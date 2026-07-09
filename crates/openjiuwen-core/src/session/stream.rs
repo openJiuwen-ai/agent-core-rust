@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Stream mode for session output.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum StreamMode {
     Output,
     Trace,

@@ -119,19 +119,19 @@ impl AgentRail for JniCallbackRail {
         self.priority
     }
 
-    async fn before_tool_call(&self, ctx: &AgentCallbackContext) {
+    async fn before_tool_call(&self, ctx: &AgentCallbackContext<'_>) {
         if self.event == AgentCallbackEvent::BeforeToolCall {
             let _ = self.dispatch(ctx);
         }
     }
 
-    async fn after_tool_call(&self, ctx: &AgentCallbackContext) {
+    async fn after_tool_call(&self, ctx: &AgentCallbackContext<'_>) {
         if self.event == AgentCallbackEvent::AfterToolCall {
             let _ = self.dispatch(ctx);
         }
     }
 
-    async fn on_tool_exception(&self, ctx: &AgentCallbackContext) {
+    async fn on_tool_exception(&self, ctx: &AgentCallbackContext<'_>) {
         if self.event == AgentCallbackEvent::OnToolException {
             let _ = self.dispatch(ctx);
         }
