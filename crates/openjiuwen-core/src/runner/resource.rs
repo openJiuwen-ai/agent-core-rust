@@ -573,7 +573,8 @@ mod tests {
         async fn invoke(&mut self, _inputs: serde_json::Value, _session: Option<Session>) -> Result<serde_json::Value, crate::common::exception::BaseError> {
             Ok(serde_json::json!({"dummy": true}))
         }
-        fn stream(&mut self, _inputs: serde_json::Value, _session: Option<Session>) -> Pin<Box<dyn Stream<Item = OutputSchema> + Send>> {
+        fn stream(self: Box<Self>, _inputs: serde_json::Value, _session: Option<Session>) -> Pin<Box<dyn Stream<Item = OutputSchema> + Send>> {
+            drop(self);
             Box::pin(futures::stream::empty())
         }
     }

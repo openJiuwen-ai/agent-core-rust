@@ -111,21 +111,17 @@ impl BaseAgent for ControllerAgent {
     }
 
     fn stream(
-        &mut self,
-        inputs: serde_json::Value,
-        session: Option<Session>,
+        self: Box<Self>,
+        _inputs: serde_json::Value,
+        _session: Option<Session>,
     ) -> Pin<Box<dyn Stream<Item = OutputSchema> + Send>> {
-        let conversation_id = inputs.get("conversation_id").and_then(|c| c.as_str());
-        let session = match session {
-            Some(s) => s,
-            None => create_agent_session(conversation_id, Some(self.card.id())),
-        };
-
-        // ControllerAgent.stream() is complex (requires async setup).
-        // The BaseAgent trait's stream() is a sync method returning a Stream.
-        // For ControllerAgent, callers should use controller().stream() directly
-        // which returns (Vec<ControllerOutputChunk>, Session).
-        // This returns an empty stream as placeholder.
+        // ControllerAgent streaming goes through `controller().stream()`,
+        // which returns `(Vec<ControllerOutputChunk>, Session)` - a different
+        // shape than the BaseAgent stream channel. The BaseAgent::stream
+        // trait method is retained for trait completeness; ControllerAgent
+        // callers should use `controller().stream()` directly. This drops the
+        // owned agent and returns an empty stream.
+        drop(self);
         Box::pin(futures::stream::empty())
     }
 }

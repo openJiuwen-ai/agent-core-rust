@@ -547,19 +547,39 @@ impl BaseAgent for ReActAgent {
     }
 
     fn stream(
-        &mut self,
+        self: Box<Self>,
         inputs: serde_json::Value,
         session: Option<Session>,
     ) -> Pin<Box<dyn Stream<Item = OutputSchema> + Send>> {
         let conversation_id = inputs.get("conversation_id").and_then(|c| c.as_str());
+        let query = inputs
+            .get("query")
+            .and_then(|q| q.as_str())
+            .unwrap_or("")
+            .to_string();
+        let agent_id = self.card.id().to_string();
+
         let mut session = match session {
             Some(s) => s,
-            None => create_agent_session(conversation_id, Some(self.card.id())),
+            None => create_agent_session(conversation_id, Some(&agent_id)),
         };
 
         let rx = session.take_stream_rx().unwrap_or_else(|| {
             let (_, rx) = tokio::sync::mpsc::channel(1);
             rx
+        });
+
+        // Move the owned agent + session into a worker task that drives the
+        // ReAct streaming loop. The loop writes OutputSchema chunks into the
+        // session's stream channel (stream_tx); the caller drains `rx`. When
+        // the loop finishes (or errors) the task drops the session, dropping
+        // stream_tx, which closes the channel and ends the receiver stream.
+        // This is the same shape as the JNI/PyO3 streaming bindings, minus
+        // the `Arc<Mutex<>>` (the agent here is freshly built per call and
+        // owned, not shared across calls).
+        tokio::spawn(async move {
+            let mut agent = *self;
+            let _ = agent.react_loop_stream(&mut session, &query).await;
         });
 
         Box::pin(tokio_stream::wrappers::ReceiverStream::new(rx))
