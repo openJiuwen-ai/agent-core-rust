@@ -7,3 +7,4 @@
 //! bindings in the binding crates (same pattern as `foundation::tool::mcp`).
 
 pub mod a2a;
+pub mod store;
