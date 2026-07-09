@@ -1,6 +1,8 @@
 use async_trait::async_trait;
 use futures::Stream;
+use std::collections::HashMap;
 use std::pin::Pin;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::common::exception::{BaseError, StatusCode, build_error, build_error_with_cause};
 use crate::foundation::llm::chunk::AssistantMessageChunk;
@@ -27,16 +29,94 @@ pub trait BaseModelClient: Send + Sync {
     ) -> Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>>;
 }
 
-/// Create a ModelClient based on the provider configuration.
+/// Factory SPI for model clients.
+///
+/// Mirrors Java `Model.ModelClientFactory`: a `providerName()` + a `create`
+/// that builds a client from the request/client configs. Providers register a
+/// factory under their name; `create_model_client` looks one up by the
+/// `client_provider` string (exact match, then case-insensitive) and errors
+/// `MODEL_PROVIDER_INVALID` if none is registered.
+pub trait ModelClientFactory: Send + Sync {
+    fn provider_name(&self) -> &str;
+    fn create(
+        &self,
+        model_config: ModelRequestConfig,
+        client_config: ModelClientConfig,
+    ) -> Result<Box<dyn BaseModelClient>, BaseError>;
+}
+
+// ---------------------------------------------------------------------------
+// Factory registry (mirrors Java Model.registerFactory + SPI auto-registration)
+// ---------------------------------------------------------------------------
+
+static FACTORIES: OnceLock<Mutex<HashMap<String, Arc<dyn ModelClientFactory>>>> = OnceLock::new();
+
+fn factories() -> &'static Mutex<HashMap<String, Arc<dyn ModelClientFactory>>> {
+    FACTORIES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Register the built-in OpenAI-compatible factory under the known provider
+/// names. Idempotent. Mirrors Java's `DefaultModelClientFactories.ensureRegistered()`.
+/// DashScope is registered here as OpenAI-compatible because jiuwen-bbp uses it
+/// for text chat (DashScope exposes an OpenAI-compatible endpoint); the
+/// multimodal DashScope client is deferred (0 consumption).
+fn ensure_default_factories(map: &mut HashMap<String, Arc<dyn ModelClientFactory>>) {
+    if map.contains_key("OpenAI") {
+        return;
+    }
+    let openai_compat: Arc<dyn ModelClientFactory> = Arc::new(OpenAICompatibleFactory);
+    for name in [
+        "OpenAI",
+        "OpenRouter",
+        "SiliconFlow",
+        "DeepSeek",
+        "DashScope",
+        "intelli_router",
+    ] {
+        map.insert(name.to_string(), openai_compat.clone());
+    }
+}
+
+/// Register a model client factory under its `provider_name`
+/// (mirrors Java `Model.registerFactory`).
+pub fn register_factory(factory: Arc<dyn ModelClientFactory>) {
+    let mut map = factories().lock().expect("model factory registry lock poisoned");
+    ensure_default_factories(&mut map);
+    map.insert(factory.provider_name().to_string(), factory);
+}
+
+/// Whether a factory is registered for `provider` (exact or case-insensitive).
+pub fn has_factory(provider: &str) -> bool {
+    get_factory(provider).is_some()
+}
+
+/// Look up a factory by provider name (exact match, then case-insensitive).
+pub fn get_factory(provider: &str) -> Option<Arc<dyn ModelClientFactory>> {
+    let mut map = factories().lock().expect("model factory registry lock poisoned");
+    ensure_default_factories(&mut map);
+    if let Some(f) = map.get(provider) {
+        return Some(f.clone());
+    }
+    let lower = provider.to_lowercase();
+    map.iter()
+        .find(|(k, _)| k.to_lowercase() == lower)
+        .map(|(_, v)| v.clone())
+}
+
+/// Create a ModelClient via the factory registry. Looks up a factory by
+/// `client_config.client_provider` (exact then case-insensitive); errors
+/// `MODEL_PROVIDER_INVALID` if no factory is registered.
 pub fn create_model_client(
     client_config: &ModelClientConfig,
     model_config: &ModelRequestConfig,
 ) -> Result<Box<dyn BaseModelClient>, BaseError> {
-    // All providers are treated as OpenAI-compatible
-    Ok(Box::new(OpenAIModelClient::new(
-        model_config.clone(),
-        client_config.clone(),
-    )))
+    let factory = get_factory(&client_config.client_provider).ok_or_else(|| {
+        build_error(
+            StatusCode::ModelProviderInvalid,
+            format!("unavailable model provider: {}", client_config.client_provider),
+        )
+    })?;
+    factory.create(model_config.clone(), client_config.clone())
 }
 
 /// OpenAI-compatible API client.
@@ -373,5 +453,112 @@ impl BaseModelClient for OpenAIModelClient {
         };
 
         Box::pin(stream)
+    }
+}
+
+/// OpenAI-compatible factory - covers OpenAI/OpenRouter/SiliconFlow/DeepSeek/
+/// DashScope(text)/intelli_router, all of which speak the OpenAI chat-completions
+/// wire format. Registered under each provider name by `ensure_default_factories`.
+struct OpenAICompatibleFactory;
+
+impl ModelClientFactory for OpenAICompatibleFactory {
+    fn provider_name(&self) -> &str {
+        "OpenAI"
+    }
+
+    fn create(
+        &self,
+        model_config: ModelRequestConfig,
+        client_config: ModelClientConfig,
+    ) -> Result<Box<dyn BaseModelClient>, BaseError> {
+        Ok(Box::new(OpenAIModelClient::new(model_config, client_config)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_factories_registered_for_known_providers() {
+        for name in ["OpenAI", "OpenRouter", "SiliconFlow", "DeepSeek", "DashScope", "intelli_router"] {
+            assert!(has_factory(name), "missing default factory for {}", name);
+        }
+    }
+
+    #[test]
+    fn get_factory_case_insensitive() {
+        assert!(get_factory("openai").is_some());
+        assert!(get_factory("OPENAI").is_some());
+        assert!(get_factory("deepseek").is_some());
+    }
+
+    #[test]
+    fn get_factory_unknown_returns_none() {
+        assert!(get_factory("nope_provider").is_none());
+    }
+
+    #[test]
+    fn create_model_client_unknown_provider_errors() {
+        let cc = ModelClientConfig::new("nope_provider", "key", "https://x/v1");
+        let mc = ModelRequestConfig::new("m");
+        let res = create_model_client(&cc, &mc);
+        assert!(res.is_err());
+        assert_eq!(res.err().unwrap().status(), StatusCode::ModelProviderInvalid);
+    }
+
+    #[test]
+    fn create_model_client_known_provider_succeeds() {
+        let cc = ModelClientConfig::new("OpenAI", "key", "https://x/v1");
+        let mc = ModelRequestConfig::new("m");
+        let client = create_model_client(&cc, &mc);
+        assert!(client.is_ok(), "expected Ok, got {:?}", client.err());
+    }
+
+    #[test]
+    fn create_model_client_case_insensitive_provider_succeeds() {
+        let cc = ModelClientConfig::new("dashscope", "key", "https://x/v1");
+        let mc = ModelRequestConfig::new("m");
+        assert!(create_model_client(&cc, &mc).is_ok());
+    }
+
+    /// A dummy factory that records it was called, for registry-mutation tests.
+    struct DummyFactory {
+        name: &'static str,
+    }
+    impl ModelClientFactory for DummyFactory {
+        fn provider_name(&self) -> &str {
+            self.name
+        }
+        fn create(
+            &self,
+            _model_config: ModelRequestConfig,
+            _client_config: ModelClientConfig,
+        ) -> Result<Box<dyn BaseModelClient>, BaseError> {
+            Err(build_error(StatusCode::ModelCallFailed, "dummy factory"))
+        }
+    }
+
+    #[test]
+    fn register_factory_overrides_default() {
+        register_factory(Arc::new(DummyFactory { name: "OpenAI" }));
+        // Now the OpenAI factory is the dummy, which errors on create.
+        let cc = ModelClientConfig::new("OpenAI", "key", "https://x/v1");
+        let mc = ModelRequestConfig::new("m");
+        let res = create_model_client(&cc, &mc);
+        assert!(res.is_err());
+        assert_eq!(res.err().unwrap().status(), StatusCode::ModelCallFailed);
+        // Restore the default for other tests.
+        register_factory(Arc::new(OpenAICompatibleFactory));
+    }
+
+    #[test]
+    fn register_custom_factory_is_found() {
+        register_factory(Arc::new(DummyFactory { name: "CustomProvider" }));
+        assert!(has_factory("CustomProvider"));
+        assert!(has_factory("customprovider"));
+        let cc = ModelClientConfig::new("CustomProvider", "key", "https://x/v1");
+        let mc = ModelRequestConfig::new("m");
+        assert!(create_model_client(&cc, &mc).is_err()); // dummy errors
     }
 }

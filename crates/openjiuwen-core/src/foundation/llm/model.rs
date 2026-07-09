@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use futures::Stream;
 use std::pin::Pin;
+use std::sync::Arc;
 
 use crate::foundation::llm::chunk::AssistantMessageChunk;
 use crate::foundation::llm::config::{ModelClientConfig, ModelRequestConfig};
@@ -9,7 +10,7 @@ use crate::foundation::llm::tool_call::ToolCall;
 use crate::foundation::tool::schema::ToolInfo;
 use crate::common::exception::{BaseError, StatusCode, build_error};
 
-use super::client::{BaseModelClient, create_model_client};
+use super::client::{BaseModelClient, ModelClientFactory, create_model_client, register_factory};
 
 /// Unified LLM invocation entry point.
 ///
@@ -68,5 +69,12 @@ impl Model {
 
     pub fn supports_kv_cache_release(&self) -> bool {
         false
+    }
+
+    /// Register a model client factory under its `provider_name`
+    /// (mirrors Java `Model.registerFactory`). The step-3 Java epidermis calls
+    /// this to plug in provider implementations.
+    pub fn register_factory(factory: Arc<dyn ModelClientFactory>) {
+        register_factory(factory);
     }
 }
