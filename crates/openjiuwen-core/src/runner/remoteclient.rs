@@ -1,0 +1,498 @@
+//! Remote-client subsystem - `RemoteClient` trait + `RemoteClientConfig` +
+//! `ProtocolEnum` + `RemoteClientProvider` + `RemoteClientFactory` +
+//! `A2aCapableRemoteAgent` + `RemoteAgent`.
+//!
+//! Mirrors Java `com.openjiuwen.core.runner.remoteclient.*`. These are the
+//! pure-foundation pieces: protocols, configs, the provider/factory registry,
+//! and the `RemoteAgent`/`A2aCapableRemoteAgent` value objects. The actual
+//! `run_agent` dispatch that drives a `RemoteAgent` against a live `RemoteClient`
+//! is step-2 (C-tier) work (it couples to `BaseAgent` ↔ `AgentSessionApi`).
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use serde::{Deserialize, Serialize};
+
+use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::runner::base::{TagMatchStrategy, tags_match};
+
+// ---------------------------------------------------------------------------
+// ProtocolEnum
+// ---------------------------------------------------------------------------
+
+/// Remote-client protocol.
+///
+/// Mirrors Java `ProtocolEnum` (MQ / A2A).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ProtocolEnum {
+    Mq,
+    A2a,
+}
+
+impl ProtocolEnum {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ProtocolEnum::Mq => "mq",
+            ProtocolEnum::A2a => "a2a",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s.to_ascii_lowercase().as_str() {
+            "mq" => Some(ProtocolEnum::Mq),
+            "a2a" => Some(ProtocolEnum::A2a),
+            _ => None,
+        }
+    }
+}
+
+impl Default for ProtocolEnum {
+    fn default() -> Self {
+        ProtocolEnum::Mq
+    }
+}
+
+// ---------------------------------------------------------------------------
+// RemoteClientConfig
+// ---------------------------------------------------------------------------
+
+/// Configuration for a single remote client.
+///
+/// Mirrors Java `RemoteClientConfig` (`@Data @Builder`):
+/// id / version / name / description / protocol / type / topic / url / kwargs.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemoteClientConfig {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default = "default_version")]
+    pub version: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub protocol: ProtocolEnum,
+    /// MQ backend type string (e.g. "pulsar" / "fake") when protocol == Mq.
+    #[serde(default)]
+    pub type_: String,
+    #[serde(default)]
+    pub topic: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub kwargs: HashMap<String, serde_json::Value>,
+}
+
+fn default_version() -> String {
+    "v1".to_string()
+}
+
+impl Default for RemoteClientConfig {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            version: default_version(),
+            name: String::new(),
+            description: String::new(),
+            protocol: ProtocolEnum::default(),
+            type_: String::new(),
+            topic: String::new(),
+            url: String::new(),
+            kwargs: HashMap::new(),
+        }
+    }
+}
+
+impl RemoteClientConfig {
+    pub fn builder() -> RemoteClientConfigBuilder {
+        RemoteClientConfigBuilder::default()
+    }
+}
+
+#[derive(Default)]
+pub struct RemoteClientConfigBuilder {
+    id: Option<String>,
+    version: Option<String>,
+    name: Option<String>,
+    description: Option<String>,
+    protocol: Option<ProtocolEnum>,
+    type_: Option<String>,
+    topic: Option<String>,
+    url: Option<String>,
+    kwargs: Option<HashMap<String, serde_json::Value>>,
+}
+
+impl RemoteClientConfigBuilder {
+    pub fn id(mut self, v: impl Into<String>) -> Self { self.id = Some(v.into()); self }
+    pub fn version(mut self, v: impl Into<String>) -> Self { self.version = Some(v.into()); self }
+    pub fn name(mut self, v: impl Into<String>) -> Self { self.name = Some(v.into()); self }
+    pub fn description(mut self, v: impl Into<String>) -> Self { self.description = Some(v.into()); self }
+    pub fn protocol(mut self, v: ProtocolEnum) -> Self { self.protocol = Some(v); self }
+    pub fn type_(mut self, v: impl Into<String>) -> Self { self.type_ = Some(v.into()); self }
+    pub fn topic(mut self, v: impl Into<String>) -> Self { self.topic = Some(v.into()); self }
+    pub fn url(mut self, v: impl Into<String>) -> Self { self.url = Some(v.into()); self }
+    pub fn kwargs(mut self, v: HashMap<String, serde_json::Value>) -> Self { self.kwargs = Some(v); self }
+
+    pub fn build(self) -> RemoteClientConfig {
+        RemoteClientConfig {
+            id: self.id.unwrap_or_default(),
+            version: self.version.unwrap_or_else(default_version),
+            name: self.name.unwrap_or_default(),
+            description: self.description.unwrap_or_default(),
+            protocol: self.protocol.unwrap_or_default(),
+            type_: self.type_.unwrap_or_default(),
+            topic: self.topic.unwrap_or_default(),
+            url: self.url.unwrap_or_default(),
+            kwargs: self.kwargs.unwrap_or_default(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// RemoteClient + RemoteClientProvider + RemoteClientFactory
+// ---------------------------------------------------------------------------
+
+/// Output of a remote invocation - opaque map (mirrors Java `Map<String,Object>`).
+pub type RemoteInvokeResult = HashMap<String, serde_json::Value>;
+
+/// A streaming frame emitted by `RemoteClient::stream` / `stream_async`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RemoteStreamFrame {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Remote-client contract.
+///
+/// Mirrors Java `RemoteClient` interface: synchronous `invoke`/`stream` plus
+/// reactive async defaults. The Rust trait exposes `invoke`/`stream` as
+/// `async fn` (the Java reactive variants become the async counterparts);
+/// concrete providers (`MqRemoteClient`, `A2aRemoteClient`) land in step 2
+/// together with the live dispatch path.
+#[async_trait::async_trait]
+pub trait RemoteClient: Send + Sync {
+    fn protocol(&self) -> ProtocolEnum;
+
+    async fn start(&self) -> Result<(), BaseError>;
+    async fn stop(&self) -> Result<(), BaseError>;
+    fn is_started(&self) -> bool;
+    fn is_stopped(&self) -> bool;
+
+    /// Invoke the remote agent with inputs and a timeout (seconds).
+    async fn invoke(
+        &self,
+        inputs: HashMap<String, serde_json::Value>,
+        timeout: f64,
+    ) -> Result<RemoteInvokeResult, BaseError>;
+
+    /// Stream from the remote agent. Yields frames until a `done`/`error` frame.
+    async fn stream(
+        &self,
+        inputs: HashMap<String, serde_json::Value>,
+        timeout: f64,
+    ) -> Result<Vec<RemoteStreamFrame>, BaseError>;
+}
+
+/// Provider SPI for `RemoteClient`.
+///
+/// Mirrors Java `RemoteClientProvider`: a `typeName` + a factory that builds a
+/// client from a `RemoteClientConfig`.
+pub trait RemoteClientProvider: Send + Sync {
+    fn type_name(&self) -> &'static str;
+    fn create(&self, config: RemoteClientConfig) -> Result<Arc<dyn RemoteClient>, BaseError>;
+}
+
+/// Registry of remote-client providers.
+///
+/// Mirrors Java `RemoteClientFactory.REGISTRY` (ConcurrentHashMap) + ServiceLoader
+/// discovery. Rust uses an explicit `register` API instead of classpath
+/// ServiceLoader; the JNI host wires providers at startup.
+pub struct RemoteClientFactory {
+    providers: Mutex<HashMap<String, Arc<dyn RemoteClientProvider>>>,
+}
+
+impl RemoteClientFactory {
+    fn new() -> Self {
+        Self { providers: Mutex::new(HashMap::new()) }
+    }
+
+    fn global() -> &'static RemoteClientFactory {
+        static FACTORY: OnceLock<RemoteClientFactory> = OnceLock::new();
+        FACTORY.get_or_init(RemoteClientFactory::new)
+    }
+
+    /// Register a provider under its `typeName` (mirrors `register(provider)`).
+    pub fn register(provider: Arc<dyn RemoteClientProvider>) {
+        let name = provider.type_name().to_string();
+        if let Ok(mut map) = Self::global().providers.lock() {
+            map.insert(name, provider);
+        }
+    }
+
+    /// Whether a provider is registered for the given type name.
+    pub fn has_provider(type_name: &str) -> bool {
+        Self::global()
+            .providers
+            .lock()
+            .map(|m| m.contains_key(type_name))
+            .unwrap_or(false)
+    }
+
+    /// Create a client from config. The protocol (MQ/A2A) drives provider
+    /// lookup; MQ falls back to a registered default when no `type`-specific
+    /// provider is found (mirrors Java's MQ fallback path).
+    pub fn create(config: RemoteClientConfig) -> Result<Arc<dyn RemoteClient>, BaseError> {
+        let map = Self::global()
+            .providers
+            .lock()
+            .map_err(|e| build_error(StatusCode::ResourceProviderInvalid, format!("provider registry lock poisoned: {e}")))?;
+        // Try type-specific provider first, then protocol name.
+        if !config.type_.is_empty() {
+            if let Some(p) = map.get(&config.type_) {
+                return p.create(config);
+            }
+        }
+        if let Some(p) = map.get(config.protocol.as_str()) {
+            return p.create(config);
+        }
+        // MQ fallback: any provider tagged "mq".
+        if config.protocol == ProtocolEnum::Mq {
+            if let Some(p) = map.values().next() {
+                return p.create(config);
+            }
+        }
+        Err(build_error(
+            StatusCode::ResourceProviderInvalid,
+            format!("no RemoteClientProvider for protocol={:?} type={}", config.protocol, config.type_),
+        ))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A2aCapableRemoteAgent
+// ---------------------------------------------------------------------------
+
+/// Capability trait for agents that can be driven over A2A.
+///
+/// Mirrors Java `A2aCapableRemoteAgent`: getAgentId / isStreamingEnabled /
+/// invoke / invokeStreaming(inputs, Consumer) / cancelRemoteTask / stop.
+///
+/// The streaming variant uses a channel sender as the `Consumer` analogue.
+/// Implementations land in step 2 with the live dispatch path.
+#[async_trait::async_trait]
+pub trait A2aCapableRemoteAgent: Send + Sync {
+    fn agent_id(&self) -> &str;
+
+    fn is_streaming_enabled(&self) -> bool;
+
+    async fn invoke(
+        &self,
+        inputs: HashMap<String, serde_json::Value>,
+    ) -> Result<RemoteInvokeResult, BaseError>;
+
+    /// Stream frames to `sink` until done/error. Returns the final result map.
+    async fn invoke_streaming(
+        &self,
+        inputs: HashMap<String, serde_json::Value>,
+        sink: futures::channel::mpsc::Sender<RemoteStreamFrame>,
+    ) -> Result<RemoteInvokeResult, BaseError>;
+
+    async fn cancel_remote_task(&self) -> Result<(), BaseError>;
+    async fn stop(&self) -> Result<(), BaseError>;
+}
+
+// ---------------------------------------------------------------------------
+// RemoteAgent
+// ---------------------------------------------------------------------------
+
+/// A remote-agent descriptor + bound client.
+///
+/// Mirrors Java `RemoteAgent`: carries agentId / version / description / topic
+/// / protocol, and a `client` built via `RemoteClientFactory.create` from the
+/// descriptor. The descriptor is a pure value; the client is `Option` because
+/// constructing it may fail or be deferred (mirrors Java's lazy build).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemoteAgentDescriptor {
+    #[serde(default)]
+    pub agent_id: String,
+    #[serde(default = "default_version")]
+    pub version: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub topic: String,
+    #[serde(default)]
+    pub protocol: ProtocolEnum,
+    #[serde(default)]
+    pub type_: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub kwargs: HashMap<String, serde_json::Value>,
+}
+
+impl Default for RemoteAgentDescriptor {
+    fn default() -> Self {
+        Self {
+            agent_id: String::new(),
+            version: default_version(),
+            description: String::new(),
+            topic: String::new(),
+            protocol: ProtocolEnum::default(),
+            type_: String::new(),
+            url: String::new(),
+            kwargs: HashMap::new(),
+        }
+    }
+}
+
+impl RemoteAgentDescriptor {
+    /// Build a `RemoteClientConfig` from this descriptor (for `RemoteClientFactory`).
+    pub fn to_client_config(&self, name: &str) -> RemoteClientConfig {
+        RemoteClientConfig {
+            id: self.agent_id.clone(),
+            version: self.version.clone(),
+            name: name.to_string(),
+            description: self.description.clone(),
+            protocol: self.protocol,
+            type_: self.type_.clone(),
+            topic: self.topic.clone(),
+            url: self.url.clone(),
+            kwargs: self.kwargs.clone(),
+        }
+    }
+}
+
+/// A bound remote agent: descriptor + (optionally) a live client.
+///
+/// Mirrors Java `RemoteAgent`. The client is built lazily via
+/// `RemoteClientFactory::create`. In the pure-foundation slice the client is
+/// optional; step-2 dispatch attaches the live client.
+pub struct RemoteAgent {
+    pub descriptor: RemoteAgentDescriptor,
+    pub client: Option<Arc<dyn RemoteClient>>,
+}
+
+impl RemoteAgent {
+    pub fn new(descriptor: RemoteAgentDescriptor) -> Self {
+        Self { descriptor, client: None }
+    }
+
+    /// Build a client from the descriptor and attach it.
+    /// Idempotent: returns the existing client if already built.
+    pub fn build_client(&mut self) -> Result<Arc<dyn RemoteClient>, BaseError> {
+        if let Some(c) = &self.client {
+            return Ok(c.clone());
+        }
+        let cfg = self.descriptor.to_client_config(&self.descriptor.agent_id);
+        let c = RemoteClientFactory::create(cfg)?;
+        self.client = Some(c.clone());
+        Ok(c)
+    }
+
+    pub fn agent_id(&self) -> &str {
+        &self.descriptor.agent_id
+    }
+    pub fn version(&self) -> &str {
+        &self.descriptor.version
+    }
+    pub fn protocol(&self) -> ProtocolEnum {
+        self.descriptor.protocol
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tag-based filtering for remote agents (mirrors ResourceMgr tag matching).
+// ---------------------------------------------------------------------------
+
+/// Decide whether a remote agent whose tags are `resource_tags` matches a
+/// query for `query_tags` under `strategy`. Re-exported from base::tags_match.
+pub fn remote_tags_match(
+    resource_tags: &[String],
+    query_tags: &[String],
+    strategy: &TagMatchStrategy,
+) -> bool {
+    tags_match(resource_tags, query_tags, *strategy)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn protocol_roundtrip() {
+        assert_eq!(ProtocolEnum::from_str("mq"), Some(ProtocolEnum::Mq));
+        assert_eq!(ProtocolEnum::from_str("A2A"), Some(ProtocolEnum::A2a));
+        assert_eq!(ProtocolEnum::from_str("nope"), None);
+        assert_eq!(ProtocolEnum::default(), ProtocolEnum::Mq);
+    }
+
+    #[test]
+    fn config_builder_roundtrip() {
+        let cfg = RemoteClientConfig::builder()
+            .id("agent-1")
+            .version("v2")
+            .name("name")
+            .protocol(ProtocolEnum::A2a)
+            .topic("t")
+            .url("http://x")
+            .build();
+        assert_eq!(cfg.id, "agent-1");
+        assert_eq!(cfg.version, "v2");
+        assert_eq!(cfg.protocol, ProtocolEnum::A2a);
+        assert_eq!(cfg.url, "http://x");
+    }
+
+    #[test]
+    fn factory_create_without_provider_errors() {
+        // Use a protocol/type unlikely to have a registered provider.
+        let cfg = RemoteClientConfig::builder()
+            .id("nope")
+            .protocol(ProtocolEnum::A2a)
+            .type_("__missing__")
+            .build();
+        let res = RemoteClientFactory::create(cfg);
+        assert!(res.is_err());
+    }
+
+    struct DummyProvider;
+    impl RemoteClientProvider for DummyProvider {
+        fn type_name(&self) -> &'static str { "dummy" }
+        fn create(&self, _config: RemoteClientConfig) -> Result<Arc<dyn RemoteClient>, BaseError> {
+            Err(build_error(StatusCode::ResourceProviderInvalid, "dummy"))
+        }
+    }
+
+    #[test]
+    fn factory_register_and_has_provider() {
+        RemoteClientFactory::register(Arc::new(DummyProvider));
+        assert!(RemoteClientFactory::has_provider("dummy"));
+    }
+
+    #[test]
+    fn descriptor_to_client_config_carries_fields() {
+        let mut d = RemoteAgentDescriptor::default();
+        d.agent_id = "a1".into();
+        d.version = "v9".into();
+        d.protocol = ProtocolEnum::A2a;
+        d.topic = "topic".into();
+        let cfg = d.to_client_config("nm");
+        assert_eq!(cfg.id, "a1");
+        assert_eq!(cfg.version, "v9");
+        assert_eq!(cfg.name, "nm");
+        assert_eq!(cfg.topic, "topic");
+        assert_eq!(cfg.protocol, ProtocolEnum::A2a);
+    }
+
+    #[test]
+    fn remote_tags_match_delegates_to_base() {
+        let s = crate::runner::base::TagMatchStrategy::All;
+        assert!(remote_tags_match(&["t1".into()], &[], &s));
+        assert!(remote_tags_match(&["t1".into(), "t2".into()], &["t1".into()], &s));
+        assert!(!remote_tags_match(&["t1".into()], &["t1".into(), "t2".into()], &s));
+    }
+}

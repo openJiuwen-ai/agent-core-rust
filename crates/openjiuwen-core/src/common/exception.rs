@@ -27,6 +27,12 @@ pub enum StatusCode {
     AgentControllerTaskParamError = 120140,
     AgentToolNotFound = 120200,
 
+    // Runner 130000–139999
+    RunnerError = 130000,
+    RunnerRunAgentError = 130100,
+    ResourceProviderInvalid = 130200,
+    RemoteAgentExecutionError = 130300,
+
     // Model 181000–181999
     ModelServiceConfigError = 181000,
     ModelProviderInvalid = 181001,
@@ -64,6 +70,10 @@ impl StatusCode {
             StatusCode::AgentControllerEventHandlerError => "AGENT_CONTROLLER_EVENT_HANDLER_ERROR",
             StatusCode::AgentControllerTaskParamError => "AGENT_CONTROLLER_TASK_PARAM_ERROR",
             StatusCode::AgentToolNotFound => "AGENT_TOOL_NOT_FOUND",
+            StatusCode::RunnerError => "RUNNER_ERROR",
+            StatusCode::RunnerRunAgentError => "RUNNER_RUN_AGENT_ERROR",
+            StatusCode::ResourceProviderInvalid => "RESOURCE_PROVIDER_INVALID",
+            StatusCode::RemoteAgentExecutionError => "REMOTE_AGENT_EXECUTION_ERROR",
             StatusCode::ModelServiceConfigError => "MODEL_SERVICE_CONFIG_ERROR",
             StatusCode::ModelProviderInvalid => "MODEL_PROVIDER_INVALID",
             StatusCode::ModelCallFailed => "MODEL_CALL_FAILED",
@@ -87,6 +97,7 @@ impl StatusCode {
                 | StatusCode::ConfigError
                 | StatusCode::ParamError
                 | StatusCode::AgentControllerTaskParamError
+                | StatusCode::ResourceProviderInvalid
         )
     }
 
@@ -101,6 +112,8 @@ impl StatusCode {
                 | StatusCode::ModelCallFailed
                 | StatusCode::ToolExecutionError
                 | StatusCode::SysOperationError
+                | StatusCode::RunnerRunAgentError
+                | StatusCode::RemoteAgentExecutionError
         )
     }
 }
