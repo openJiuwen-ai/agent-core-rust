@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>com.openjiuwen</groupId>
+    <artifactId>agent-core-rust</artifactId>
+    <version>0.1.12</version>
+    <packaging>jar</packaging>
+
+    <name>agent-core-rust</name>
+    <description>Agent Core Rust - JNI-backed agent-core API compatible with agent-core-java (0.1.12).
+        Provides com.openjiuwen.core.* Java classes backed by Rust openjiuwen-core via JNI.</description>
+
+    <properties>
+        <maven.compiler.release>21</maven.compiler.release>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <lombok.version>1.18.32</lombok.version>
+        <jackson.version>2.17.0</jackson.version>
+        <slf4j.version>2.0.9</slf4j.version>
+
+        <!-- ── Native library packaging ──────────────────────────────────────
+             The Rust [lib] name is "jiuwenrust_jni" → libjiuwenrust_jni.so on
+             Linux. The cargo build (run by build.sh BEFORE mvn) drops it at
+             ${project.basedir}/../.. /target/debug (workspace root). We copy it
+             into the jar as native/<os>/<arch>/libjiuwenrust_jni.<ext> so
+             NativeLibLoader can extract+System.load it at runtime — no
+             -Djava.library.path needed by consumers.
+
+             os.detected.name / os.detected.arch are resolved by the
+             os-maven-plugin (below); they use the same directory convention
+             as sqlite-jdbc (Linux/Mac/Windows × x86_64/aarch64/...).
+        -->
+        <native.lib.name>libjiuwenrust_jni</native.lib.name>
+        <native.workspace.dir>${project.basedir}/../..</native.workspace.dir>
+        <native.target.dir>${native.workspace.dir}/target/debug</native.target.dir>
+        <native.classifier.dir>native/${os.detected.name}/${os.detected.arch}</native.classifier.dir>
+    </properties>
+
+    <dependencies>
+        <!-- Gson for JSON serialization (used by streamEvents adapter) -->
+        <dependency>
+            <groupId>com.google.code.gson</groupId>
+            <artifactId>gson</artifactId>
+            <version>2.11.0</version>
+        </dependency>
+        <!-- Lombok - used by most POJOs (ToolCall, McpServerConfig, Skill, LocalWorkConfig,
+             SysOperationCard, AgentCallbackContext, ToolCallInputs, ...). Provided scope:
+             stays out of the consumer's fat jar, annotation processor runs at compile time. -->
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <version>${lombok.version}</version>
+            <scope>provided</scope>
+        </dependency>
+        <!-- Jackson annotations + databind. databind is needed by jiuwen_sa_java's
+             SqliteKVStore (ObjectMapper for checkpointer state); declaring it here so
+             it's transitively available to consumers on the rust backend. -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-annotations</artifactId>
+            <version>${jackson.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+            <version>${jackson.version}</version>
+        </dependency>
+        <!-- slf4j-api - used by A2ARemoteClient / JniA2aServer and MCP/harness logging.
+             API only; consumers (jiuwen_sa_java) supply the runtime binding (slf4j-simple). -->
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+            <version>${slf4j.version}</version>
+        </dependency>
+        <!-- A2A wire protocol is handled entirely in Rust (extension/a2a: LfA2aClient
+             + a2a-server-lf axum server) reached via JNI (JniA2aClient / JniA2aServer).
+             No org.a2aproject.sdk dependency on this jar's classpath. -->
+    </dependencies>
+
+    <build>
+        <sourceDirectory>java</sourceDirectory>
+        <extensions>
+            <!-- os-maven-plugin: resolves ${os.detected.name} (Linux/Mac/Windows)
+                 and ${os.detected.arch} (x86_64/aarch64/...) at BUILD time, so the
+                 native lib lands at the right native/<os>/<arch>/ path in the jar.
+                 Same convention sqlite-jdbc uses. -->
+            <extension>
+                <groupId>kr.motd.maven</groupId>
+                <artifactId>os-maven-plugin</artifactId>
+                <version>1.7.1</version>
+            </extension>
+        </extensions>
+        <plugins>
+            <!-- Copy the Rust .so (built by cargo in build.sh BEFORE mvn) into
+                 target/classes/native/<os>/<arch>/ so it ships inside this jar.
+                 NativeLibLoader extracts it to ~/.hupii_agent/native/<hash>/ and
+                 System.load()s it at runtime → consumers need no java.library.path.
+                 If the .so is absent (e.g. mvn run before cargo), this silently
+                 copies nothing and the jar ships class-only (NativeLibLoader then
+                 falls back to System.loadLibrary). -->
+            <plugin>
+                <artifactId>maven-resources-plugin</artifactId>
+                <version>3.3.1</version>
+                <executions>
+                    <execution>
+                        <id>copy-native-lib</id>
+                        <phase>process-resources</phase>
+                        <goals><goal>copy-resources</goal></goals>
+                        <configuration>
+                            <outputDirectory>${project.build.outputDirectory}/${native.classifier.dir}</outputDirectory>
+                            <resources>
+                                <resource>
+                                    <directory>${native.target.dir}</directory>
+                                    <includes>
+                                        <include>${native.lib.name}.so</include>
+                                        <include>${native.lib.name}.dylib</include>
+                                        <include>${native.lib.name}.dll</include>
+                                    </includes>
+                                </resource>
+                            </resources>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.11.0</version>
+                <configuration>
+                    <release>21</release>
+                    <annotationProcessorPaths>
+                        <path>
+                            <groupId>org.projectlombok</groupId>
+                            <artifactId>lombok</artifactId>
+                            <version>${lombok.version}</version>
+                        </path>
+                    </annotationProcessorPaths>
+                </configuration>
+            </plugin>
+            <!-- No shade plugin needed - this is a library jar, not a fat runnable.
+                 Consumers (jiuwen_sa_java) will shade their own fat jar. -->
+        </plugins>
+    </build>
+</project>

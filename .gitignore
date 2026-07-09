@@ -1,0 +1,44 @@
+# ── Rust build artifacts (target/ is ~14G — NEVER commit) ──────────────────
+/target/
+**/target/
+
+# ── Cargo lockfile policy ──────────────────────────────────────────────────
+# Workspace is an application (not a published library) → keep Cargo.lock.
+# (No entry for Cargo.lock here, so it stays tracked.)
+
+# ── Maven build artifacts ──────────────────────────────────────────────────
+**/target/classes/
+**/target/test-classes/
+**/target/maven-archiver/
+**/target/maven-status/
+**/target/generated-sources/
+**/target/generated-test-sources/
+**/target/surefire-reports/
+*.class
+
+# ── Java / JNI native build droppings ─────────────────────────────────────
+*.jar
+!crates/**/lib/*.jar
+hs_err_pid*.log
+replay_pid*.log
+
+# ── IDE / editor ───────────────────────────────────────────────────────────
+.idea/
+*.iml
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# ── Logs ───────────────────────────────────────────────────────────────────
+/logs/
+**/logs/
+*.log
+
+# ── Python (openjiuwen-py crate's maturin env droppings, if any) ──────────
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/

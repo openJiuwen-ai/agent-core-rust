@@ -1,0 +1,178 @@
+use tokio::sync::mpsc;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::Arc;
+use uuid::Uuid;
+
+use crate::session::checkpointer::{Checkpointer, SharedCheckpointer};
+use crate::session::config::Config;
+use crate::session::state::SessionState;
+use crate::session::stream::OutputSchema;
+
+/// Session — represents a single agent conversation session.
+///
+/// Manages:
+/// - Session ID and metadata
+/// - Stream output (write/read chunks)
+/// - Session state (key-value store)
+/// - Checkpointer (optional; persists conversation messages for restart-resume)
+pub struct Session {
+    session_id: String,
+    config: Config,
+    state: SessionState,
+    agent_id: Option<String>,
+    stream_tx: mpsc::Sender<OutputSchema>,
+    stream_rx: Option<mpsc::Receiver<OutputSchema>>,
+    checkpointer: Option<SharedCheckpointer>,
+}
+
+impl Session {
+    pub fn new(session_id: Option<&str>) -> Self {
+        let id = session_id.map(|s| s.to_string()).unwrap_or_else(|| Uuid::new_v4().to_string());
+        let (tx, rx) = mpsc::channel(1000);
+        // Auto-pick up the process-global default checkpointer (installed by
+        // a binding host at startup, or falls back to in-memory). A caller
+        // can still override per-session via `set_checkpointer`.
+        let checkpointer = Some(crate::session::checkpointer::get_default_checkpointer());
+        Self {
+            session_id: id,
+            config: Config::new(),
+            state: SessionState::new(),
+            agent_id: None,
+            stream_tx: tx,
+            stream_rx: Some(rx),
+            checkpointer,
+        }
+    }
+
+    pub fn with_agent(session_id: Option<&str>, agent_id: &str) -> Self {
+        let mut session = Self::new(session_id);
+        session.agent_id = Some(agent_id.to_string());
+        session
+    }
+
+    pub fn get_session_id(&self) -> &str {
+        &self.session_id
+    }
+
+    pub fn agent_id(&self) -> Option<&str> {
+        self.agent_id.as_deref()
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    pub fn config_mut(&mut self) -> &mut Config {
+        &mut self.config
+    }
+
+    /// Get the session's checkpointer, if any.
+    ///
+    /// Returns a cloned `Arc<dyn Checkpointer>` (cheap — just bumps the refcount)
+    /// so callers can `await` on it without borrowing `self`.
+    pub fn checkpointer(&self) -> Option<SharedCheckpointer> {
+        self.checkpointer.clone()
+    }
+
+    /// Set (or replace) the session's checkpointer.
+    ///
+    /// Pass `None` to clear. Setting a checkpointer does NOT auto-recover —
+    /// the ReAct loop calls `checkpointer.recover()` at loop start.
+    pub fn set_checkpointer(&mut self, cp: Option<SharedCheckpointer>) {
+        self.checkpointer = cp;
+    }
+
+    /// Write an output schema to the stream.
+    pub async fn write_stream(&self, schema: OutputSchema) -> Result<(), String> {
+        self.stream_tx.send(schema).await
+            .map_err(|e| format!("Stream closed: {}", e))
+    }
+
+    /// Take the stream receiver (can only be called once).
+    pub fn take_stream_rx(&mut self) -> Option<mpsc::Receiver<OutputSchema>> {
+        self.stream_rx.take()
+    }
+
+    /// Get a clone of the stream sender for external use.
+    pub fn stream_sender(&self) -> mpsc::Sender<OutputSchema> {
+        self.stream_tx.clone()
+    }
+
+    pub fn update_state(&mut self, data: HashMap<String, serde_json::Value>) {
+        self.state.update_global(&data);
+    }
+
+    pub fn get_state(&self, key: &str) -> Option<&serde_json::Value> {
+        self.state.get_global(key)
+    }
+
+    pub fn dump_state(&self) -> HashMap<String, serde_json::Value> {
+        self.state.dump()
+    }
+}
+
+/// Create a new agent session.
+pub fn create_agent_session(session_id: Option<&str>, agent_id: Option<&str>) -> Session {
+    match agent_id {
+        Some(id) => Session::with_agent(session_id, id),
+        None => Session::new(session_id),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_new_auto_id() {
+        let session = Session::new(None);
+        assert!(!session.get_session_id().is_empty());
+    }
+
+    #[test]
+    fn session_new_custom_id() {
+        let session = Session::new(Some("my-session"));
+        assert_eq!(session.get_session_id(), "my-session");
+    }
+
+    #[test]
+    fn session_with_agent() {
+        let session = Session::with_agent(Some("s1"), "agent-1");
+        assert_eq!(session.get_session_id(), "s1");
+        assert_eq!(session.agent_id(), Some("agent-1"));
+    }
+
+    #[test]
+    fn create_agent_session_no_agent() {
+        let session = create_agent_session(Some("s2"), None);
+        assert_eq!(session.get_session_id(), "s2");
+        assert!(session.agent_id().is_none());
+    }
+
+    #[tokio::test]
+    async fn session_write_stream() {
+        let session = Session::new(None);
+        let schema = crate::session::stream::OutputSchema::answer("hello");
+        let result = session.write_stream(schema).await;
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn session_take_stream_rx_once() {
+        let mut session = Session::new(None);
+        let rx = session.take_stream_rx();
+        assert!(rx.is_some());
+        let rx2 = session.take_stream_rx();
+        assert!(rx2.is_none());
+    }
+
+    #[test]
+    fn session_state() {
+        let mut session = Session::new(None);
+        session.update_state(HashMap::from([
+            ("key".to_string(), serde_json::json!("value")),
+        ]));
+        assert_eq!(session.get_state("key").unwrap(), &serde_json::json!("value"));
+    }
+}

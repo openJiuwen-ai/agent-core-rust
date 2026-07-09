@@ -1,0 +1,149 @@
+package com.openjiuwen.jni;
+
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.openjiuwen.core.foundation.tool.mcp.McpClient;
+import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
+import com.openjiuwen.core.foundation.tool.mcp.McpToolCard;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * JNI-backed MCP client — bridges to the Rust {@code StdioMcpClient}
+ * (rmcp-based stdio transport) via native methods on {@code com.openjiuwen.jni}.
+ *
+ * <p>Replaces {@code StubMcpClient} on the rust backend: each {@link McpClient}
+ * method delegates to a native call that {@code block_on}s the matching async
+ * Rust method on the shared tokio runtime. The Rust side owns the child
+ * process (npx/uvx/binary) and the rmcp session; Java only holds the
+ * {@code long handle} into the Rust registry.
+ *
+ * <p>JSON at the boundary:
+ * <ul>
+ *   <li>{@code nativeCreate(configJson)} — config serialized from {@link McpServerConfig}</li>
+ *   <li>{@code nativeListTools} → JSON array of {@link McpToolCard}-shaped objects</li>
+ *   <li>{@code nativeCallTool} → JSON-encoded result (text string or placeholder)</li>
+ * </ul>
+ *
+ * <p>Lifecycle: {@link #destroy()} (or JVM shutdown hook) must drop the handle
+ * so Rust kills the child subprocess.
+ */
+public class JniMcpClient implements McpClient {
+
+    private static final Logger log = LoggerFactory.getLogger(JniMcpClient.class);
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    static {
+        NativeLibLoader.load();
+    }
+
+    private final long handle;
+    private final String serverPath;
+    private final String serverName;
+
+    public JniMcpClient(McpServerConfig config) {
+        String cfgJson;
+        try {
+            cfgJson = MAPPER.writeValueAsString(config);
+        } catch (Exception e) {
+            throw new IllegalArgumentException("Failed to serialize McpServerConfig", e);
+        }
+        this.handle = nativeCreate(cfgJson);
+        if (this.handle == 0) {
+            throw new RuntimeException("JniMcpClient.nativeCreate returned 0 (config parse failed in Rust) for server: "
+                    + config.getServerName());
+        }
+        this.serverPath = config.getServerPath();
+        this.serverName = config.getServerName();
+        log.debug("JniMcpClient created: server='{}' handle={}", serverName, handle);
+    }
+
+    // --- native methods (registered by Rust JNI_OnLoad) ---
+
+    private native long nativeCreate(String configJson);
+    private native boolean nativeConnect(long handle, int retryTimes, float timeout);
+    private native boolean nativeDisconnect(long handle, float timeout);
+    private native String nativeListTools(long handle, float timeout);
+    private native String nativeCallTool(long handle, String toolName, String argsJson, float timeout);
+    private native void nativeDestroy(long handle);
+
+    // --- McpClient implementation ---
+
+    @Override
+    public boolean connect(int retryTimes, float timeout) throws Exception {
+        log.debug("connect: server='{}' retries={} timeout={}", serverName, retryTimes, timeout);
+        return nativeConnect(handle, retryTimes, timeout);
+    }
+
+    @Override
+    public boolean disconnect(float timeout) throws Exception {
+        log.debug("disconnect: server='{}'", serverName);
+        return nativeDisconnect(handle, timeout);
+    }
+
+    @Override
+    public List<Object> listTools(float timeout) throws Exception {
+        String json = nativeListTools(handle, timeout);
+        if (json == null || json.isEmpty()) {
+            return List.of();
+        }
+        // Rust returns either a JSON array of McpToolCard, or a JSON string
+        // error message. Detect array vs string.
+        String trimmed = json.trim();
+        if (trimmed.startsWith("[")) {
+            List<McpToolCard> cards = MAPPER.readValue(trimmed, new TypeReference<List<McpToolCard>>() {});
+            // Return as List<Object> per the interface contract (callers cast).
+            return List.copyOf(cards);
+        }
+        // Error string from Rust — surface as exception.
+        String errMsg = MAPPER.readValue(trimmed, String.class);
+        throw new RuntimeException("MCP listTools failed for server '" + serverName + "': " + errMsg);
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public Object callTool(String toolName, Map<String, Object> arguments, float timeout) throws Exception {
+        String argsJson = arguments != null ? MAPPER.writeValueAsString(arguments) : "{}";
+        String json = nativeCallTool(handle, toolName, argsJson, timeout);
+        if (json == null) {
+            return null;
+        }
+        String trimmed = json.trim();
+        // Rust returns either a JSON-encoded McpToolResult (string value) or
+        // a JSON string error. Parse: a JSON string scalar → extract the text.
+        Object parsed = MAPPER.readValue(trimmed, Object.class);
+        if (parsed instanceof String s) {
+            return s;
+        }
+        return parsed;
+    }
+
+    @Override
+    public Optional<Object> getToolInfo(String toolName, float timeout) throws Exception {
+        List<Object> tools = listTools(timeout);
+        for (Object t : tools) {
+            if (t instanceof McpToolCard c && c.getName() != null && c.getName().equals(toolName)) {
+                return Optional.of(c);
+            }
+        }
+        return Optional.empty();
+    }
+
+    @Override
+    public String getServerPath() {
+        return serverPath != null ? serverPath : "";
+    }
+
+    /** Drop the Rust handle — kills the child subprocess. Idempotent. */
+    public void destroy() {
+        if (handle != 0) {
+            nativeDestroy(handle);
+            log.debug("destroyed: server='{}' handle={}", serverName, handle);
+        }
+    }
+}

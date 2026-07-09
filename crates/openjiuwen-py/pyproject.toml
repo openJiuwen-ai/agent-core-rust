@@ -1,0 +1,19 @@
+[build-system]
+requires = ["maturin>=1.0,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "openjiuwenrust"
+version = "0.1.0"
+description = "Rust-backed openjiuwen core for jiuwen_sa (PyO3 bindings)"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+
+[tool.maturin]
+# 编译产物是 openjiuwenrust/_rust*.so（单个 PyO3 扩展模块）。
+# Rust 侧 #[pymodule] 函数名必须叫 _rust，这样 PyInit 符号是 PyInit__rust，
+# 与 module-name 的最后一段 _rust 对齐。
+module-name = "openjiuwenrust._rust"
+manifest-path = "Cargo.toml"
+# python/ 目录作为纯 Python 包打进 wheel（镜像 openjiuwen.* 的目录树）
+python-source = "python"

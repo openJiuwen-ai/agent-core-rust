@@ -1,0 +1,37 @@
+[package]
+name = "openjiuwen-jni"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "JNI bindings for openjiuwen-core"
+
+[dependencies]
+openjiuwen-core = { path = "../openjiuwen-core", default-features = false }
+jni = { workspace = true }
+tokio = { workspace = true }
+tokio-stream = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+lazy_static = { workspace = true }
+futures = { workspace = true }
+async-trait = { workspace = true }
+log = { workspace = true }
+
+[lib]
+name = "jiuwenrust_jni"
+crate-type = ["cdylib"]
+
+[features]
+# Compile-time log-level ceiling — passthrough to openjiuwen-core (which
+# forwards to log/max_level_*). `default-features = false` on the core dep
+# ensures only ONE level is active; otherwise cargo feature unification would
+# merge e.g. max_level_info + core's default max_level_debug and the more
+# verbose (debug) would win, defeating the ceiling. See openjiuwen-core/Cargo.toml.
+default = ["max_level_debug"]
+max_level_off = ["openjiuwen-core/max_level_off"]
+max_level_error = ["openjiuwen-core/max_level_error"]
+max_level_warn = ["openjiuwen-core/max_level_warn"]
+max_level_info = ["openjiuwen-core/max_level_info"]
+max_level_debug = ["openjiuwen-core/max_level_debug"]
+max_level_trace = ["openjiuwen-core/max_level_trace"]

@@ -1,0 +1,101 @@
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+
+use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::schema::BaseCard;
+use crate::foundation::tool::schema::ToolInfo;
+
+/// Tool card — metadata for a tool (extends BaseCard).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ToolCard {
+    #[serde(flatten)]
+    pub base: BaseCard,
+    #[serde(default)]
+    pub input_params: serde_json::Value,
+    #[serde(default)]
+    pub properties: serde_json::Value,
+}
+
+impl ToolCard {
+    pub fn new(id: &str, name: &str, description: &str) -> Self {
+        Self {
+            base: BaseCard::with_id(id, name, description),
+            input_params: serde_json::Value::Object(serde_json::Map::new()),
+            properties: serde_json::Value::Object(serde_json::Map::new()),
+        }
+    }
+
+    pub fn with_params(mut self, params: serde_json::Value) -> Self {
+        self.input_params = params;
+        self
+    }
+
+    pub fn id(&self) -> &str { &self.base.id }
+    pub fn name(&self) -> &str { &self.base.name }
+    pub fn description(&self) -> &str { &self.base.description }
+
+    pub fn tool_info(&self) -> ToolInfo {
+        ToolInfo {
+            name: self.base.name.clone(),
+            description: self.base.description.clone(),
+            parameters: self.input_params.clone(),
+        }
+    }
+}
+
+/// Tool trait — the core interface for tool execution.
+///
+/// Each tool has a card (identity) and two execution modes:
+/// - `invoke`: batch execution, returns final result
+/// - `stream`: streaming execution, yields incremental results
+#[async_trait]
+pub trait Tool: Send + Sync {
+    fn card(&self) -> &ToolCard;
+
+    async fn invoke(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError>;
+
+    /// Streaming execution — default implementation invokes once and yields the result.
+    /// Override for tools that support incremental output.
+    async fn invoke_as_stream(&self, inputs: serde_json::Value) -> Vec<Result<serde_json::Value, BaseError>> {
+        vec![self.invoke(inputs).await]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tool_card_new() {
+        let card = ToolCard::new("t1", "search", "search the web");
+        assert_eq!(card.id(), "t1");
+        assert_eq!(card.name(), "search");
+        assert_eq!(card.description(), "search the web");
+        assert!(card.input_params.is_object());
+    }
+
+    #[test]
+    fn tool_card_with_params() {
+        let params = serde_json::json!({"type": "object", "properties": {"q": {"type": "string"}}});
+        let card = ToolCard::new("t1", "search", "desc").with_params(params.clone());
+        assert_eq!(card.input_params, params);
+    }
+
+    #[test]
+    fn tool_card_tool_info() {
+        let card = ToolCard::new("t1", "calculator", "do math")
+            .with_params(serde_json::json!({"type": "object"}));
+        let info = card.tool_info();
+        assert_eq!(info.name, "calculator");
+        assert_eq!(info.description, "do math");
+    }
+
+    #[test]
+    fn tool_card_serde_roundtrip() {
+        let card = ToolCard::new("t1", "test", "desc")
+            .with_params(serde_json::json!({"type": "object"}));
+        let json = serde_json::to_string(&card).unwrap();
+        let back: ToolCard = serde_json::from_str(&json).unwrap();
+        assert_eq!(card, back);
+    }
+}

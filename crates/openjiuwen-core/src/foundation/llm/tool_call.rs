@@ -1,0 +1,47 @@
+use serde::{Deserialize, Serialize};
+
+/// Tool call from LLM response.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ToolCall {
+    pub id: Option<String>,
+    pub type_: String,
+    pub name: String,
+    pub arguments: String,
+    #[serde(default)]
+    pub index: Option<u32>,
+}
+
+impl ToolCall {
+    pub fn new(id: &str, name: &str, arguments: &str) -> Self {
+        Self {
+            id: Some(id.to_string()),
+            type_: "function".to_string(),
+            name: name.to_string(),
+            arguments: arguments.to_string(),
+            index: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tool_call_new() {
+        let tc = ToolCall::new("call_1", "search", "{\"q\": \"test\"}");
+        assert_eq!(tc.id, Some("call_1".to_string()));
+        assert_eq!(tc.type_, "function");
+        assert_eq!(tc.name, "search");
+        assert_eq!(tc.arguments, "{\"q\": \"test\"}");
+        assert!(tc.index.is_none());
+    }
+
+    #[test]
+    fn tool_call_serde_roundtrip() {
+        let tc = ToolCall::new("id1", "tool", "{}");
+        let json = serde_json::to_string(&tc).unwrap();
+        let back: ToolCall = serde_json::from_str(&json).unwrap();
+        assert_eq!(tc, back);
+    }
+}
