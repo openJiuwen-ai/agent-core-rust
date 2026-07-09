@@ -47,6 +47,50 @@ impl SessionSnapshot {
     }
 }
 
+/// Snapshot of workflow state to persist.
+///
+/// Mirrors Java `InMemoryWorkflowStorage` (keyed by `(session_id, workflow_id)`):
+/// the assembled workflow state plus optional pending commit updates. Workflow
+/// storage is a separate channel from the agent message snapshot - a session
+/// may have multiple concurrent workflows, each checkpointed independently.
+///
+/// Deepcopy is free in Rust: `Clone` on `serde_json::Value` is already a deep
+/// copy (no shared mutable interior), so Java's manual `deepCopyMap`/`copyValue`
+/// recursion is unnecessary here.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct WorkflowSnapshot {
+    /// Schema version - bump when fields change.
+    pub version: u32,
+    /// Assembled workflow state (io/global/comp/workflow/trace partitions).
+    pub state: serde_json::Value,
+    /// Pending commit updates (None if this snapshot is not a `WorkflowCommitState`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updates: Option<serde_json::Value>,
+}
+
+impl WorkflowSnapshot {
+    /// Current workflow snapshot schema version.
+    pub const VERSION: u32 = 1;
+
+    /// Build a workflow snapshot from assembled state.
+    pub fn new(state: serde_json::Value) -> Self {
+        Self {
+            version: Self::VERSION,
+            state,
+            updates: None,
+        }
+    }
+
+    /// Build a workflow snapshot with pending commit updates.
+    pub fn with_updates(state: serde_json::Value, updates: serde_json::Value) -> Self {
+        Self {
+            version: Self::VERSION,
+            state,
+            updates: Some(updates),
+        }
+    }
+}
+
 /// Checkpointer — persists and restores session snapshots.
 ///
 /// Mirrors Python `openjiuwen.core.session.checkpointer.base.Checkpointer`.
@@ -68,6 +112,52 @@ pub trait Checkpointer: Send + Sync {
 
     /// Clear the snapshot for `session_id` (session teardown / explicit reset).
     async fn clear(&self, session_id: &str) -> Result<(), BaseError>;
+
+    /// Save a workflow snapshot keyed by `(session_id, workflow_id)`.
+    /// Default: no-op (backends that don't support workflow storage silently skip).
+    async fn save_workflow(
+        &self,
+        _session_id: &str,
+        _workflow_id: &str,
+        _snapshot: &WorkflowSnapshot,
+    ) -> Result<(), BaseError> {
+        Ok(())
+    }
+
+    /// Recover a workflow snapshot keyed by `(session_id, workflow_id)`.
+    /// Default: `Ok(None)` (no workflow state on backends that don't support it).
+    async fn recover_workflow(
+        &self,
+        _session_id: &str,
+        _workflow_id: &str,
+    ) -> Result<Option<WorkflowSnapshot>, BaseError> {
+        Ok(None)
+    }
+
+    /// Clear a workflow snapshot keyed by `(session_id, workflow_id)`.
+    /// Default: no-op.
+    async fn clear_workflow(
+        &self,
+        _session_id: &str,
+        _workflow_id: &str,
+    ) -> Result<(), BaseError> {
+        Ok(())
+    }
+
+    /// Whether any checkpointed state exists for `session_id` (agent or
+    /// workflow channel). Default: checks the agent channel via `recover`.
+    async fn session_exists(&self, session_id: &str) -> Result<bool, BaseError> {
+        Ok(self.recover(session_id).await?.is_some())
+    }
+
+    /// Release all checkpointed state for `session_id` - clears the agent
+    /// snapshot AND every workflow snapshot for the session. Mirrors Java
+    /// `Checkpointer.release(sessionId)` walking `sessionToWorkflowIds`.
+    /// Default: clears only the agent channel; backends with workflow
+    /// storage should override to clear workflows too.
+    async fn release(&self, session_id: &str) -> Result<(), BaseError> {
+        self.clear(session_id).await
+    }
 }
 
 /// Type alias for the shared checkpointer reference held by `Session`.
