@@ -34,6 +34,8 @@ pub struct ReActAgent {
     rails: Vec<Box<dyn AgentRail>>,
 }
 
+impl crate::single_agent::rail::AgentRef for ReActAgent {}
+
 impl ReActAgent {
     pub fn new(card: AgentCard) -> Self {
         let config = ReActAgentConfig::default();
@@ -495,6 +497,7 @@ impl ReActAgent {
             extra: std::collections::HashMap::new(),
             exception: exception.map(|s| s.to_string()),
             retry_attempt: 0,
+            ..AgentCallbackContext::default()
         };
         for rail in &self.rails {
             // Rail event methods return () (default impls are no-ops). One
@@ -519,7 +522,9 @@ impl BaseAgent for ReActAgent {
     fn prompt_builder_mut(&mut self) -> &mut SystemPromptBuilder { &mut self.prompt_builder }
 
     async fn register_rail(&mut self, mut rail: Box<dyn AgentRail>) -> Result<(), BaseError> {
-        rail.init();
+        // `init` receives the agent as an opaque `AgentRef` (Java: `init(Object
+        // agent)`). ReActAgent implements the empty AgentRef marker trait.
+        rail.init(self as &dyn crate::single_agent::rail::AgentRef);
         self.rails.push(rail);
         Ok(())
     }
