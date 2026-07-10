@@ -4,8 +4,12 @@
 
 package com.openjiuwen.core.singleagent;
 
+import com.openjiuwen.core.foundation.llm.schema.ToolCall;
+import com.openjiuwen.core.foundation.llm.schema.ToolMessage;
 import com.openjiuwen.core.foundation.tool.ToolCard;
 import com.openjiuwen.core.foundation.tool.schema.ToolInfo;
+import com.openjiuwen.core.session.Session;
+import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
 
 import java.util.ArrayList;
@@ -106,4 +110,44 @@ public class AbilityManager {
 
     /** Result returned by {@link #add(Object)}. */
     public record AddAbilityResult(boolean added) {}
+
+    /**
+     * Entry holding the result of a single tool execution (result + tool message).
+     *
+     * <p>Mirrors agent-core-java's {@code AbilityManager.ToolExecutionEntry}. The record
+     * is the unit returned by {@link #execute} and {@link #executeSingleToolCall}; the
+     * consuming subclass {@code CockpitAbilityManager} overrides both and constructs
+     * entries directly.
+     */
+    public record ToolExecutionEntry(Object result, ToolMessage toolMessage) {
+    }
+
+    /**
+     * Execute one or more tool calls within a rail callback context.
+     *
+     * <p>Phase 3c skeleton: the behavioral backing (parallel/sequential tool dispatch,
+     * rail interception, interrupt handling) lives in Rust and lands in Phase 3d. Until
+     * wired, this throws {@link UnsupportedOperationException}. The signature mirrors the
+     * vendored original so {@code CockpitAbilityManager.execute} overrides and compiles
+     * unchanged.
+     */
+    public List<ToolExecutionEntry> execute(
+            AgentCallbackContext ctx,
+            Object toolCall,
+            Session session,
+            String tag) {
+        throw new UnsupportedOperationException("execute not wired until Phase 3d");
+    }
+
+    /**
+     * Execute a single tool call.
+     *
+     * <p>Phase 3c skeleton: delegates to Rust in Phase 3d. The signature mirrors the
+     * vendored original so {@code CockpitAbilityManager.executeSingleToolCall} overrides
+     * and can call {@code super.executeSingleToolCall(...)} (compiles; runtime backing
+     * lands in 3d).
+     */
+    public ToolExecutionEntry executeSingleToolCall(ToolCall toolCall, Session session, String tag) {
+        throw new UnsupportedOperationException("executeSingleToolCall not wired until Phase 3d");
+    }
 }
