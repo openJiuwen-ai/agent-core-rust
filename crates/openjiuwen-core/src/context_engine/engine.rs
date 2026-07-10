@@ -119,7 +119,10 @@ impl ContextEngine {
     /// processors attached. Centralizes the fresh-creation path used by both
     /// create_context and recover_context.
     fn fresh_context(&self, session_id: &str) -> ModelContext {
-        let mut ctx = ModelContext::new(session_id, self.config.max_context_message_num);
+        // Pass the full config so get_context_window/compress_context can read
+        // window/round/token defaults. token_counter is None for now (stats
+        // degrade to 0 tokens; wire SimpleTokenCounter when real stats needed).
+        let mut ctx = ModelContext::with_config(session_id, self.config.clone(), None);
         ctx.set_processors(self.build_processors());
         ctx
     }
@@ -162,7 +165,6 @@ impl ContextEngine {
         session: &crate::session::session::Session,
     ) -> Result<ModelContext, BaseError> {
         let session_id = session.get_session_id();
-        let max = self.config.max_context_message_num;
 
         // If the engine already has an in-memory context for this session
         // (same-process reuse), use it as the base — recover only overlays.

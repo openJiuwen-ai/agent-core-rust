@@ -1,9 +1,16 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use crate::context_engine::config::ContextEngineConfig;
+use crate::context_engine::context_utils::{
+    find_all_dialogue_round, find_last_n_dialogue_round, is_compression_processor,
+    resolve_context_max,
+};
 use crate::context_engine::processor::base::{ContextProcessor, ProcessorContext};
-use crate::context_engine::schema::OffloadCapableContext;
+use crate::context_engine::schema::{ContextStats, ContextWindow, OffloadCapableContext};
+use crate::context_engine::token::TokenCounter;
 use crate::foundation::llm::message::BaseMessage;
 use crate::foundation::tool::schema::ToolInfo;
 
@@ -30,20 +37,38 @@ pub struct ModelContext {
     session_id: String,
     messages: Vec<BaseMessage>,
     tools: Vec<ToolInfo>,
-    max_messages: u32,
     processors: Vec<SharedProcessor>,
     workspace_dir: String,
+    config: ContextEngineConfig,
+    token_counter: Option<Arc<dyn TokenCounter>>,
 }
 
 impl ModelContext {
+    /// Back-compat constructor: a context with a given message cap and default
+    /// config (used by tests). Engine code prefers [`ModelContext::with_config`].
     pub fn new(session_id: &str, max_messages: u32) -> Self {
+        let mut config = ContextEngineConfig::new();
+        config.max_context_message_num = max_messages;
+        Self::with_config(session_id, config, None)
+    }
+
+    /// Build a context from a full config + optional token counter (mirrors
+    /// Java `SessionModelContext(config, ...)`). The token counter drives
+    /// `ContextStats` token tallies in `get_context_window`; when `None`, token
+    /// stats degrade to 0 (matches Java `tokenCounter == null`).
+    pub fn with_config(
+        session_id: &str,
+        config: ContextEngineConfig,
+        token_counter: Option<Arc<dyn TokenCounter>>,
+    ) -> Self {
         Self {
             session_id: session_id.to_string(),
             messages: Vec::new(),
             tools: Vec::new(),
-            max_messages: max_messages,
             processors: Vec::new(),
             workspace_dir: String::new(),
+            config,
+            token_counter,
         }
     }
 
@@ -59,8 +84,8 @@ impl ModelContext {
             self.messages.push(m);
         }
         // Truncate if exceeds limit
-        if self.messages.len() > self.max_messages as usize {
-            let excess = self.messages.len() - self.max_messages as usize;
+        if self.messages.len() > self.config.max_context_message_num as usize {
+            let excess = self.messages.len() - self.config.max_context_message_num as usize;
             self.messages.drain(0..excess);
         }
     }
@@ -141,6 +166,330 @@ impl ModelContext {
     pub fn session_id(&self) -> &str {
         &self.session_id
     }
+
+    /// The bound config (for diagnostics / engine wiring).
+    pub fn config(&self) -> &ContextEngineConfig {
+        &self.config
+    }
+
+    /// The bound token counter (if any).
+    pub fn token_counter(&self) -> Option<&Arc<dyn TokenCounter>> {
+        self.token_counter.as_ref()
+    }
+
+    // -- Batch add (Java `addMessages` parity) ------------------------------
+
+    /// Append a batch of messages, routing through the `on_add_messages`
+    /// processor pipeline first (mirrors Java `SessionModelContext.addMessages`).
+    /// Returns the (possibly transformed) batch that was actually appended.
+    pub fn add_messages(&mut self, messages: Vec<BaseMessage>) -> Vec<BaseMessage> {
+        let mut batch = messages;
+        batch = self.run_add_messages_processors(batch);
+        let cap = self.config.max_context_message_num as usize;
+        for m in &batch {
+            self.messages.push(m.clone());
+        }
+        if self.messages.len() > cap {
+            let excess = self.messages.len() - cap;
+            self.messages.drain(0..excess);
+        }
+        batch
+    }
+
+    // -- Context window (Java `getContextWindow` parity) --------------------
+
+    /// Build the context window for a model call.
+    ///
+    /// Mirrors Java `SessionModelContext.getContextWindow(systemMessages, tools,
+    /// windowSize, dialogueRound, kwargs)`:
+    /// 1. Validate windowSize/dialogueRound (>0).
+    /// 2. Prepend system messages (+ reloader prompt when `enable_reload`).
+    /// 3. Slice the message buffer by dialogue round then window size.
+    /// 4. Run `on_get_context_window` processors (gated by `trigger_*`).
+    /// 5. Strip leading tool messages (`validate_and_fix_context_window`).
+    /// 6. Attach `ContextStats` (`stat_context_window`).
+    ///
+    /// Stubs (deferred, non-blocking): `KVCacheManager.release` and
+    /// `ContextProcessorStateRecorder` telemetry - neither affects the returned
+    /// window.
+    pub fn get_context_window(
+        &mut self,
+        system_messages: Vec<BaseMessage>,
+        tools: Vec<ToolInfo>,
+        window_size: Option<u32>,
+        dialogue_round: Option<u32>,
+        kwargs: &mut HashMap<String, Value>,
+    ) -> ContextWindow {
+        if let Some(w) = window_size {
+            assert!(w > 0, "window size should be larger than 0");
+        }
+        if let Some(r) = dialogue_round {
+            assert!(r > 0, "dialogue round should be larger than 0");
+        }
+
+        // Step 2 - system messages (+ reloader prompt when enabled).
+        let mut sys_msgs = system_messages;
+        if self.config.enable_reload {
+            sys_msgs.push(BaseMessage {
+                role: "system".to_string(),
+                content: Value::String(Self::RELOADER_SYSTEM_PROMPT.to_string()),
+                name: None,
+                tool_call_id: None,
+                tool_calls: None,
+                reasoning_content: None,
+                metadata: None,
+            });
+        }
+
+        // Step 3+4 - window messages (round slice + size slice) then build.
+        let (sys_msgs, context_msgs) =
+            self.get_window_messages(sys_msgs, window_size, dialogue_round);
+        let mut window = ContextWindow {
+            system_messages: sys_msgs,
+            context_messages: context_msgs,
+            tools,
+            statistic: ContextStats::default(),
+        };
+
+        // Side-effect: inject window_size into kwargs (Java parity - processors
+        // and callers observe it). Telemetry-only contextMax is stubbed.
+        kwargs.insert(
+            "window_size".to_string(),
+            serde_json::to_value(window_size).unwrap_or(Value::Null),
+        );
+
+        // Step 5 - run on_get_context_window processors.
+        window = self.run_get_context_window_processors(window);
+
+        // Step 6 - strip leading tool messages.
+        Self::validate_and_fix_context_window(&mut window);
+
+        // Step 7 - KV cache release: stub (KVCacheManager not yet ported).
+
+        // Attach stats.
+        window.statistic = self.stat_context_window(&window);
+        window
+    }
+
+    /// Slice the message buffer for the context window (Java `getWindowMessages`).
+    /// Returns `(system_messages, context_messages)`. Round-based slice is
+    /// applied before the window-size slice (matches Java order).
+    fn get_window_messages(
+        &self,
+        mut system_messages: Vec<BaseMessage>,
+        window_size: Option<u32>,
+        dialogue_round: Option<u32>,
+    ) -> (Vec<BaseMessage>, Vec<BaseMessage>) {
+        let mut context_messages = self.messages.clone();
+
+        // Round-based slice: keep messages from the start of the last N rounds.
+        let effective_round = dialogue_round.or(self.config.default_window_round_num);
+        if let Some(round) = effective_round {
+            let round_index = find_last_n_dialogue_round(&context_messages, round as usize);
+            if round_index >= 0 && (round_index as usize) < context_messages.len() {
+                context_messages = context_messages[round_index as usize..].to_vec();
+            }
+        }
+
+        // Window-size slice: keep the last `effective_window` messages total,
+        // split as sysSize (last N system msgs) + contextSize (last N context msgs).
+        let effective_window = window_size.or(self.config.default_window_message_num);
+        if let Some(window) = effective_window {
+            let window = window as usize;
+            let sys_size = std::cmp::min(system_messages.len(), window);
+            system_messages = if sys_size == 0 {
+                Vec::new()
+            } else {
+                system_messages[system_messages.len() - sys_size..].to_vec()
+            };
+            let context_size = window.saturating_sub(sys_size);
+            if context_size > 0 {
+                let start = context_messages.len().saturating_sub(context_size);
+                context_messages = context_messages[start..].to_vec();
+            } else {
+                context_messages.clear();
+            }
+        }
+
+        (system_messages, context_messages)
+    }
+
+    /// Run `trigger_get_context_window`/`on_get_context_window` over the
+    /// attached processors (Java `getContextWindow` step 5). Each processor may
+    /// replace the window via `ProcessResult.context_window`; pass a clone so a
+    /// pass-through processor (returning `None`) leaves the window intact.
+    fn run_get_context_window_processors(&mut self, mut window: ContextWindow) -> ContextWindow {
+        if self.processors.is_empty() {
+            return window;
+        }
+        let procs: Vec<SharedProcessor> = self.processors.clone();
+        for proc_arc in procs {
+            let mut proc = match proc_arc.lock() {
+                Ok(g) => g,
+                Err(p) => {
+                    log::warn!("context processor poisoned, skipping: {}", p);
+                    continue;
+                }
+            };
+            if proc.trigger_get_context_window(self as &dyn ProcessorContext, &window) {
+                log::info!("trigger context processor {} on GET", proc.processor_type());
+                let result =
+                    proc.on_get_context_window(self as &mut dyn ProcessorContext, window.clone());
+                if let Some(w) = result.context_window {
+                    window = w;
+                }
+            }
+        }
+        window
+    }
+
+    /// Strip leading `tool` messages from `context_messages` (Java
+    /// `validateAndFixContextWindow`). A leading tool message with no preceding
+    /// assistant tool_call is invalid for the LLM; if the entire context is
+    /// tool messages, empty it.
+    fn validate_and_fix_context_window(window: &mut ContextWindow) {
+        let msgs = &mut window.context_messages;
+        if msgs.is_empty() {
+            return;
+        }
+        let first_non_tool = msgs
+            .iter()
+            .position(|m| m.role != "tool")
+            .unwrap_or(msgs.len());
+        if first_non_tool == msgs.len() {
+            msgs.clear();
+        } else if first_non_tool > 0 {
+            *msgs = msgs[first_non_tool..].to_vec();
+        }
+    }
+
+    /// Compute `ContextStats` for a window (Java `statContextWindow`).
+    fn stat_context_window(&self, window: &ContextWindow) -> ContextStats {
+        let messages = window.get_messages();
+        let tools = window.get_tool_list();
+        let mut stat = ContextStats::default();
+        Self::stat_messages(&mut stat, &messages, self.token_counter.as_deref());
+        Self::stat_tools(&mut stat, tools, self.token_counter.as_deref());
+        stat.total_dialogues = find_all_dialogue_round(&messages).len() as i32;
+        stat
+    }
+
+    fn stat_messages(
+        stat: &mut ContextStats,
+        messages: &[BaseMessage],
+        counter: Option<&dyn TokenCounter>,
+    ) {
+        stat.total_messages = messages.len() as i32;
+        for msg in messages {
+            let tokens = counter
+                .map(|c| c.count_messages(std::slice::from_ref(msg), "") as i32)
+                .unwrap_or(0);
+            match msg.role.as_str() {
+                "assistant" => {
+                    stat.assistant_messages += 1;
+                    stat.assistant_message_tokens += tokens;
+                }
+                "user" => {
+                    stat.user_messages += 1;
+                    stat.user_message_tokens += tokens;
+                }
+                "system" => {
+                    stat.system_messages += 1;
+                    stat.system_message_tokens += tokens;
+                }
+                "tool" => {
+                    stat.tool_messages += 1;
+                    stat.tool_message_tokens += tokens;
+                }
+                _ => {}
+            }
+        }
+        stat.total_tokens += stat.assistant_message_tokens
+            + stat.user_message_tokens
+            + stat.system_message_tokens
+            + stat.tool_message_tokens;
+    }
+
+    fn stat_tools(stat: &mut ContextStats, tools: &[ToolInfo], counter: Option<&dyn TokenCounter>) {
+        stat.tools = tools.len() as i32;
+        let tool_tokens = counter
+            .map(|c| c.count_tools(tools, "") as i32)
+            .unwrap_or(0);
+        stat.tool_tokens = tool_tokens;
+        stat.total_tokens += tool_tokens;
+    }
+
+    // -- Compress (Java `compressContext` parity) ---------------------------
+
+    /// Actively run compression processors (mirrors Java `compressContext`).
+    /// Returns `"compressed"` if any processor reported modified messages,
+    /// else `"noop"`. Reuses `on_add_messages` with an empty batch as the
+    /// compress signal (Java has no dedicated compress hook). Selects only
+    /// compression processors, optionally filtered by `processor_types`.
+    pub fn compress_context(
+        &mut self,
+        processor_types: Option<&[String]>,
+        _kwargs: &mut HashMap<String, Value>,
+    ) -> String {
+        let selected = self.select_processors(processor_types, true);
+        if selected.is_empty() {
+            return "noop".to_string();
+        }
+        let mut is_changed = false;
+        for proc_arc in selected {
+            let mut proc = match proc_arc.lock() {
+                Ok(g) => g,
+                Err(p) => {
+                    log::warn!("context processor poisoned, skipping: {}", p);
+                    continue;
+                }
+            };
+            // Direct on_add_messages with an empty batch (no trigger check).
+            let result = proc.on_add_messages(self as &mut dyn ProcessorContext, Vec::new());
+            if let Some(event) = &result.event {
+                if !event.messages_to_modify.is_empty() {
+                    is_changed = true;
+                }
+            }
+        }
+        if is_changed {
+            "compressed".to_string()
+        } else {
+            "noop".to_string()
+        }
+    }
+
+    /// Select processors, optionally filtered by type and/or restricted to
+    /// compression processors (Java `selectProcessors`).
+    fn select_processors(
+        &self,
+        processor_types: Option<&[String]>,
+        compression_only: bool,
+    ) -> Vec<SharedProcessor> {
+        let mut selected: Vec<SharedProcessor> = self.processors.clone();
+        if let Some(types) = processor_types {
+            if !types.is_empty() {
+                selected.retain(|p| {
+                    p.lock()
+                        .map(|g| types.iter().any(|t| t == g.processor_type()))
+                        .unwrap_or(false)
+                });
+            }
+        }
+        if compression_only {
+            selected.retain(|p| {
+                p.lock()
+                    .map(|g| is_compression_processor(g.processor_type(), ""))
+                    .unwrap_or(false)
+            });
+        }
+        selected
+    }
+
+    /// System prompt appended when `enable_reload` is on (Java
+    /// `RELOADER_SYSTEM_PROMPT`). Instructs the model how to reload offloaded
+    /// context via the `reload_original_context_messages` tool.
+    const RELOADER_SYSTEM_PROMPT: &'static str = "You may see offloaded content markers in your context: [[OFFLOAD: handle=<id>, type=<type>]].\n\nWhen you see an offloaded-content marker and believe retrieving it will help your answer, feel free to call reload_original_context_messages:\n- Call reload_original_context_messages(offload_handle=\"<id>\", offload_type=\"<type>\") with the exact values from the marker\n- Do not guess or make up the missing content\n\nStorage types: \"in_memory\" (session cache).";
 }
 
 /// Clone-like interface for context sharing.
@@ -150,10 +499,11 @@ impl Clone for ModelContext {
             session_id: self.session_id.clone(),
             messages: self.messages.clone(),
             tools: self.tools.clone(),
-            max_messages: self.max_messages,
             // Arc clones - processor state is shared, not forked.
             processors: self.processors.clone(),
             workspace_dir: self.workspace_dir.clone(),
+            config: self.config.clone(),
+            token_counter: self.token_counter.clone(),
         }
     }
 }
@@ -186,8 +536,10 @@ impl ProcessorContext for ModelContext {
         &self.workspace_dir
     }
 
-    fn count_messages_tokens(&self, _messages: &[BaseMessage]) -> Option<u32> {
-        None
+    fn count_messages_tokens(&self, messages: &[BaseMessage]) -> Option<u32> {
+        self.token_counter
+            .as_ref()
+            .map(|c| c.count_messages(messages, ""))
     }
 
     fn as_offload_capable(&mut self) -> Option<&mut dyn OffloadCapableContext> {
@@ -360,5 +712,175 @@ mod tests {
             ctx.get_messages()[0].content,
             serde_json::Value::String("hello".into())
         );
+    }
+
+    // -- get_context_window / compress_context / add_messages tests ----------
+
+    fn helper_msg(role: &str, content: &str) -> BaseMessage {
+        BaseMessage {
+            role: role.into(),
+            content: serde_json::Value::String(content.into()),
+            name: None,
+            tool_call_id: None,
+            tool_calls: None,
+            reasoning_content: None,
+            metadata: None,
+        }
+    }
+
+    /// Config with no default window/round truncation so tests control slicing
+    /// via explicit `window_size`/`dialogue_round` args.
+    fn window_test_config() -> ContextEngineConfig {
+        let mut c = ContextEngineConfig::new();
+        c.default_window_round_num = None;
+        c.default_window_message_num = None;
+        c
+    }
+
+    #[test]
+    fn add_messages_batch_appends_all() {
+        let mut ctx = ModelContext::new("s1", 200);
+        let batch = vec![helper_msg("user", "a"), helper_msg("assistant", "b")];
+        let appended = ctx.add_messages(batch);
+        assert_eq!(appended.len(), 2);
+        assert_eq!(ctx.get_messages().len(), 2);
+    }
+
+    #[test]
+    fn get_context_window_slices_by_window_size() {
+        let mut ctx = ModelContext::with_config("s1", window_test_config(), None);
+        for i in 0..6 {
+            ctx.add_message(helper_msg("user", &format!("u{}", i)));
+            ctx.add_message(helper_msg("assistant", &format!("a{}", i)));
+        }
+        // 12 messages; window_size=4, no system msgs -> last 4 context msgs.
+        let mut kwargs = HashMap::new();
+        let window = ctx.get_context_window(vec![], vec![], Some(4), None, &mut kwargs);
+        assert_eq!(window.system_messages.len(), 0);
+        assert_eq!(window.context_messages.len(), 4);
+        assert_eq!(window.context_messages[0].content, serde_json::Value::String("u4".into()));
+        assert_eq!(window.context_messages[3].content, serde_json::Value::String("a5".into()));
+        // kwargs side-effect: window_size injected.
+        assert_eq!(kwargs.get("window_size").and_then(|v| v.as_u64()), Some(4));
+    }
+
+    #[test]
+    fn get_context_window_keeps_system_messages() {
+        let mut ctx = ModelContext::with_config("s1", window_test_config(), None);
+        ctx.add_message(helper_msg("user", "hi"));
+        let sys = vec![helper_msg("system", "you are helpful")];
+        let mut kwargs = HashMap::new();
+        let window = ctx.get_context_window(sys, vec![], None, None, &mut kwargs);
+        assert_eq!(window.system_messages.len(), 1);
+        assert_eq!(window.context_messages.len(), 1);
+        assert_eq!(window.context_messages[0].role, "user");
+    }
+
+    #[test]
+    fn get_context_window_slices_by_dialogue_round() {
+        let mut ctx = ModelContext::with_config("s1", window_test_config(), None);
+        for i in 0..3 {
+            ctx.add_message(helper_msg("user", &format!("u{}", i)));
+            ctx.add_message(helper_msg("assistant", &format!("a{}", i)));
+        }
+        // 6 messages, 3 rounds; dialogue_round=1 -> last round only (u2, a2).
+        let mut kwargs = HashMap::new();
+        let window = ctx.get_context_window(vec![], vec![], None, Some(1), &mut kwargs);
+        assert_eq!(window.context_messages.len(), 2);
+        assert_eq!(window.context_messages[0].content, serde_json::Value::String("u2".into()));
+        assert_eq!(window.context_messages[1].content, serde_json::Value::String("a2".into()));
+    }
+
+    #[test]
+    fn get_context_window_strips_leading_tool_messages() {
+        let mut ctx = ModelContext::with_config("s1", window_test_config(), None);
+        ctx.add_message(helper_msg("tool", "result1"));
+        ctx.add_message(helper_msg("tool", "result2"));
+        ctx.add_message(helper_msg("user", "hello"));
+        let mut kwargs = HashMap::new();
+        let window = ctx.get_context_window(vec![], vec![], None, None, &mut kwargs);
+        assert_eq!(window.context_messages.len(), 1);
+        assert_eq!(window.context_messages[0].role, "user");
+    }
+
+    #[test]
+    fn get_context_window_all_tool_messages_empties_context() {
+        let mut ctx = ModelContext::with_config("s1", window_test_config(), None);
+        ctx.add_message(helper_msg("tool", "r1"));
+        ctx.add_message(helper_msg("tool", "r2"));
+        let mut kwargs = HashMap::new();
+        let window = ctx.get_context_window(vec![], vec![], None, None, &mut kwargs);
+        assert!(window.context_messages.is_empty());
+    }
+
+    #[test]
+    fn get_context_window_attaches_stats() {
+        let mut ctx = ModelContext::with_config("s1", window_test_config(), None);
+        ctx.add_message(helper_msg("system", "sys"));
+        ctx.add_message(helper_msg("user", "u"));
+        ctx.add_message(helper_msg("assistant", "a"));
+        let mut kwargs = HashMap::new();
+        let window = ctx.get_context_window(vec![], vec![], None, None, &mut kwargs);
+        let stat = &window.statistic;
+        assert_eq!(stat.total_messages, 3);
+        assert_eq!(stat.system_messages, 1);
+        assert_eq!(stat.user_messages, 1);
+        assert_eq!(stat.assistant_messages, 1);
+        assert!(stat.total_dialogues >= 1);
+    }
+
+    #[test]
+    fn compress_context_noop_without_compression_processor() {
+        use crate::context_engine::processor::base::ContextProcessor;
+        struct NoOpProc;
+        impl ContextProcessor for NoOpProc {
+            fn processor_type(&self) -> &str {
+                "NoOp"
+            }
+        }
+        let mut ctx = ModelContext::new("s1", 200);
+        ctx.add_message(helper_msg("user", "hi"));
+        ctx.set_processors(vec![Arc::new(Mutex::new(
+            Box::new(NoOpProc) as Box<dyn ContextProcessor + Send>
+        ))]);
+        let mut kwargs = HashMap::new();
+        let result = ctx.compress_context(None, &mut kwargs);
+        assert_eq!(result, "noop");
+    }
+
+    #[test]
+    fn compress_context_runs_compression_processor() {
+        use crate::context_engine::processor::base::{ContextProcessor, ProcessResult};
+        use crate::context_engine::schema::ContextEvent;
+        // A compressor-type processor that reports a modified index on the
+        // empty-batch compress signal.
+        struct StubCompressor;
+        impl ContextProcessor for StubCompressor {
+            fn processor_type(&self) -> &str {
+                "MicroCompactCompressor"
+            }
+            fn on_add_messages(
+                &mut self,
+                _ctx: &mut dyn ProcessorContext,
+                messages_to_add: Vec<BaseMessage>,
+            ) -> ProcessResult {
+                ProcessResult {
+                    event: Some(ContextEvent {
+                        event_type: Some("compress".into()),
+                        messages_to_modify: vec![0],
+                    }),
+                    messages: Some(messages_to_add),
+                    context_window: None,
+                }
+            }
+        }
+        let mut ctx = ModelContext::new("s1", 200);
+        ctx.add_message(helper_msg("user", "hi"));
+        ctx.set_processors(vec![Arc::new(Mutex::new(
+            Box::new(StubCompressor) as Box<dyn ContextProcessor + Send>
+        ))]);
+        let mut kwargs = HashMap::new();
+        let result = ctx.compress_context(None, &mut kwargs);
+        assert_eq!(result, "compressed");
     }
 }
