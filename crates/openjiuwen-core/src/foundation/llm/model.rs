@@ -58,6 +58,37 @@ impl Model {
         self.client.stream(model, messages, tools)
     }
 
+    /// Non-streaming invoke with a per-call `ModelRequestConfig` override.
+    ///
+    /// The override is merged over the build-time config (see {@link
+    /// BaseModelClient::invoke_with_config}); this is the sink for the Java
+    /// `Model.invoke` per-call args (temperature / top_p / max_tokens / stop /
+    /// model_name). `None` → use the build-time config (same as {@link invoke}).
+    pub async fn invoke_with_config(
+        &self,
+        model: &str,
+        messages: &[BaseMessage],
+        tools: Option<&[ToolInfo]>,
+        override_config: Option<&ModelRequestConfig>,
+    ) -> Result<AssistantMessage, BaseError> {
+        self.client
+            .invoke_with_config(model, messages, tools, override_config)
+            .await
+    }
+
+    /// Streaming invoke with a per-call `ModelRequestConfig` override
+    /// (see {@link Model::invoke_with_config}).
+    pub fn stream_with_config(
+        &self,
+        model: &str,
+        messages: &[BaseMessage],
+        tools: Option<&[ToolInfo]>,
+        override_config: Option<&ModelRequestConfig>,
+    ) -> Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>> {
+        self.client
+            .stream_with_config(model, messages, tools, override_config)
+    }
+
     /// Convenience method with default model name from config.
     pub async fn invoke_default(
         &self,
@@ -65,6 +96,13 @@ impl Model {
         tools: Option<&[ToolInfo]>,
     ) -> Result<AssistantMessage, BaseError> {
         self.invoke(&self.model_config.model_name, messages, tools).await
+    }
+
+    /// The configured model name (mirrors Java `ModelRequestConfig.modelName`).
+    /// Exposed so the JNI bridge can fall back to it when the caller omits a
+    /// model-name override (Java `Model.invoke` passes `null` for "use config").
+    pub fn model_name(&self) -> &str {
+        &self.model_config.model_name
     }
 
     pub fn supports_kv_cache_release(&self) -> bool {

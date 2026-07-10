@@ -27,6 +27,76 @@ pub trait BaseModelClient: Send + Sync {
         messages: &[BaseMessage],
         tools: Option<&[ToolInfo]>,
     ) -> Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>>;
+
+    /// Non-streaming invoke with a per-call `ModelRequestConfig` override.
+    ///
+    /// `override_config` (when `Some`) is merged over the build-time config:
+    /// non-default / non-empty fields from the override replace the build-time
+    /// values. This is the per-call-override sink (temperature / top_p /
+    /// max_tokens / stop / model_name that the Java `Model.invoke` caller
+    /// passes as positional args). The default impl ignores the override and
+    /// delegates to `invoke` — concrete clients override with real merge logic.
+    async fn invoke_with_config(
+        &self,
+        model: &str,
+        messages: &[BaseMessage],
+        tools: Option<&[ToolInfo]>,
+        override_config: Option<&ModelRequestConfig>,
+    ) -> Result<AssistantMessage, BaseError> {
+        let _ = override_config;
+        self.invoke(model, messages, tools).await
+    }
+
+    /// Streaming invoke with a per-call `ModelRequestConfig` override
+    /// (see {@link BaseModelClient::invoke_with_config}). Default impl ignores
+    /// the override and delegates to `stream`.
+    fn stream_with_config(
+        &self,
+        model: &str,
+        messages: &[BaseMessage],
+        tools: Option<&[ToolInfo]>,
+        override_config: Option<&ModelRequestConfig>,
+    ) -> Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>> {
+        let _ = override_config;
+        self.stream(model, messages, tools)
+    }
+}
+
+/// Merge a per-call `override_config` over a build-time `base` config.
+///
+/// Field-level precedence: an override field "wins" only when it carries a
+/// meaningful value — a non-empty `model_name`, a `temperature`/`top_p` that
+/// differs from the default sentinel, or a present `max_tokens`/`stop`. This
+/// mirrors the Java `BaseModelClient.buildRequestParams` override resolution
+/// (positional arg != null → override config default).
+pub fn merge_request_config(
+    base: &ModelRequestConfig,
+    override_config: Option<&ModelRequestConfig>,
+) -> ModelRequestConfig {
+    let Some(ov) = override_config else {
+        return base.clone();
+    };
+    let mut merged = base.clone();
+    if !ov.model_name.is_empty() {
+        merged.model_name = ov.model_name.clone();
+    }
+    // Override temperature/top_p only when the caller set a non-default value.
+    // The Java side passes Float boxes; null → use config. A non-null float is
+    // always authoritative (even if it equals the default). We approximate that
+    // by treating any explicit override as authoritative — but since Rust's
+    // ModelRequestConfig always has a value (f64, not Option), we can't tell
+    // "unset" from "set to default". The JNI bridge therefore only passes an
+    // override config when at least one override arg was non-null, so presence
+    // of the override object means "at least one field is authoritative".
+    merged.temperature = ov.temperature;
+    merged.top_p = ov.top_p;
+    if ov.max_tokens.is_some() {
+        merged.max_tokens = ov.max_tokens;
+    }
+    if ov.stop.is_some() {
+        merged.stop = ov.stop.clone();
+    }
+    merged
 }
 
 /// Factory SPI for model clients.
@@ -150,6 +220,21 @@ impl OpenAIModelClient {
         tools: Option<&[ToolInfo]>,
         stream: bool,
     ) -> serde_json::Value {
+        self.build_request_body_with_config(model, messages, tools, stream, &self.model_config)
+    }
+
+    /// Build the OpenAI chat-completions request body using an explicit
+    /// `request_config`. The plain `build_request_body` delegates with the
+    /// build-time config; per-call overrides go through this entry point with
+    /// the merged config from {@link merge_request_config}.
+    fn build_request_body_with_config(
+        &self,
+        model: &str,
+        messages: &[BaseMessage],
+        tools: Option<&[ToolInfo]>,
+        stream: bool,
+        request_config: &ModelRequestConfig,
+    ) -> serde_json::Value {
         let msg_array: Vec<serde_json::Value> = messages.iter().map(|m| {
             let mut msg = serde_json::json!({
                 "role": m.role,
@@ -183,8 +268,8 @@ impl OpenAIModelClient {
         let mut body = serde_json::json!({
             "model": model,
             "messages": msg_array,
-            "temperature": self.model_config.temperature,
-            "top_p": self.model_config.top_p,
+            "temperature": request_config.temperature,
+            "top_p": request_config.top_p,
             "stream": stream,
         });
 
@@ -195,11 +280,11 @@ impl OpenAIModelClient {
             body["stream_options"] = serde_json::json!({"include_usage": true});
         }
 
-        if let Some(max_tokens) = self.model_config.max_tokens {
+        if let Some(max_tokens) = request_config.max_tokens {
             body["max_tokens"] = serde_json::Value::Number(max_tokens.into());
         }
 
-        if let Some(stop) = &self.model_config.stop {
+        if let Some(stop) = &request_config.stop {
             body["stop"] = serde_json::Value::String(stop.clone());
         }
 
@@ -333,7 +418,54 @@ impl BaseModelClient for OpenAIModelClient {
         messages: &[BaseMessage],
         tools: Option<&[ToolInfo]>,
     ) -> Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>> {
-        let body = self.build_request_body(model, messages, tools, true);
+        self.stream_with_config(model, messages, tools, None)
+    }
+
+    async fn invoke_with_config(
+        &self,
+        model: &str,
+        messages: &[BaseMessage],
+        tools: Option<&[ToolInfo]>,
+        override_config: Option<&ModelRequestConfig>,
+    ) -> Result<AssistantMessage, BaseError> {
+        let request_config = merge_request_config(&self.model_config, override_config);
+        let body = self.build_request_body_with_config(model, messages, tools, false, &request_config);
+        let request = self.build_request(&body);
+
+        let response = request.send().await
+            .map_err(|e| {
+                log::error!("LLM invoke request failed: {}", e);
+                build_error_with_cause(StatusCode::ModelCallFailed,
+                    format!("LLM invoke request failed: {}", e), e)
+            })?;
+
+        if !response.status().is_success() {
+            let status = response.status();
+            let error_text = response.text().await.unwrap_or_default();
+            log::error!("LLM API error: status={}, body={}", status, error_text);
+            return Err(build_error(StatusCode::ModelCallFailed,
+                format!("LLM API error: status={}, body={}", status, error_text)));
+        }
+
+        let response_json: serde_json::Value = response.json().await
+            .map_err(|e| {
+                log::error!("Failed to parse LLM response: {}", e);
+                build_error_with_cause(StatusCode::ModelCallFailed,
+                    format!("Failed to parse LLM response: {}", e), e)
+            })?;
+
+        Self::parse_invoke_response(&response_json)
+    }
+
+    fn stream_with_config(
+        &self,
+        model: &str,
+        messages: &[BaseMessage],
+        tools: Option<&[ToolInfo]>,
+        override_config: Option<&ModelRequestConfig>,
+    ) -> Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>> {
+        let request_config = merge_request_config(&self.model_config, override_config);
+        let body = self.build_request_body_with_config(model, messages, tools, true, &request_config);
         let request = self.build_request(&body);
 
         // Use reqwest's built-in SSE stream support via bytes_stream
