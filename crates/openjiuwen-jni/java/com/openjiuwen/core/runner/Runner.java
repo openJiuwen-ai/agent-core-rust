@@ -9,6 +9,7 @@ import com.openjiuwen.core.runner.resourcemanager.ResourceMgr;
 import com.openjiuwen.core.runner.base.Result;
 import com.openjiuwen.core.session.stream.StreamMode;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
+import com.openjiuwen.jni.JniRunner;
 
 import java.util.Iterator;
 import java.util.List;
@@ -46,24 +47,27 @@ public final class Runner {
 
     /**
      * Start the runner (initialize global resources).
-     * <p>Mirrors agent-core-java's {@code Runner.start}; the Rust runtime
-     * is wired in Phase 3d.
+     * <p>Delegates to the Rust {@code Runner::start} (process-global flag flip,
+     * idempotent) via the {@code JniRunner} native bridge. The Rust runtime is
+     * the live runtime; this Java facade only delegates (core rule).
      *
      * @return true on success
      */
     public static boolean start() {
-        throw new UnsupportedOperationException("Runner.start not wired until Phase 3d");
+        JniRunner.nativeStart();
+        return true;
     }
 
     /**
      * Stop the runner and clean up resources.
-     * <p>Mirrors agent-core-java's {@code Runner.stop}; the Rust runtime
-     * is wired in Phase 3d.
+     * <p>Delegates to the Rust {@code Runner::stop} (process-global flag flip,
+     * idempotent) via the {@code JniRunner} native bridge.
      *
      * @return true on success
      */
     public static boolean stop() {
-        throw new UnsupportedOperationException("Runner.stop not wired until Phase 3d");
+        JniRunner.nativeStop();
+        return true;
     }
 
     // ========== Agent execution ==========
@@ -117,10 +121,13 @@ public final class Runner {
 
     /**
      * Release resources associated with a session.
+     * <p>Delegates to the Rust {@code Runner::release(sessionId)} (clears the
+     * session's checkpointer state on the tokio runtime; idempotent) via the
+     * {@code JniRunner} native bridge.
      *
      * @param sessionId ID of the session to clean up
      */
     public static void release(String sessionId) {
-        throw new UnsupportedOperationException("Runner.release not wired until Phase 3d");
+        JniRunner.nativeRelease(sessionId == null ? "" : sessionId);
     }
 }
