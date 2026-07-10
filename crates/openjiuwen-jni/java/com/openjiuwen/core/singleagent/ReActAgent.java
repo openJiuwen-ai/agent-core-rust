@@ -8,6 +8,8 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.openjiuwen.core.foundation.tool.Tool;
 import com.openjiuwen.core.foundation.tool.ToolCard;
+import com.openjiuwen.core.session.Session;
+import com.openjiuwen.core.session.stream.StreamMode;
 import com.openjiuwen.core.singleagent.agents.ReActAgentConfig;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
 import com.openjiuwen.core.singleagent.stream.AgentStreamEvent;
@@ -93,7 +95,7 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
      * @return invoke result (Map with "output" and "result_type")
      */
     @Override
-    public Object invoke(Object inputs, Object session) {
+    public Object invoke(Object inputs, Session session) {
         Map<String, Object> inputsMap;
         if (inputs instanceof Map) {
             inputsMap = (Map<String, Object>) inputs;
@@ -215,7 +217,7 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
      * <p>Mirrors agent-core-java's {@code BaseAgent.stream(Object, Session, List)}.</p>
      */
     @Override
-    public Iterator<Object> stream(Object inputs, Object session, List<Object> streamModes) {
+    public Iterator<Object> stream(Object inputs, Session session, List<StreamMode> streamModes) {
         // Delegate to streamEvents and wrap as Object iterator
         Iterator<AgentStreamEvent> events = streamEvents(inputs, session);
         return new Iterator<Object>() {

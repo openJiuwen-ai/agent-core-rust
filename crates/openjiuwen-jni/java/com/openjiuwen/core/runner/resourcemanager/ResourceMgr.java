@@ -9,6 +9,7 @@ import com.openjiuwen.core.foundation.tool.ToolCard;
 import com.openjiuwen.core.runner.base.Ok;
 import com.openjiuwen.core.runner.base.Result;
 import com.openjiuwen.core.runner.base.TagMatchStrategy;
+import com.openjiuwen.core.singleagent.schema.AgentCard;
 import com.openjiuwen.core.sysop.SysOperation;
 import com.openjiuwen.core.sysop.SysOperationCard;
 
@@ -16,6 +17,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 
 /**
  * Resource Manager facade for Tool registry.
@@ -94,6 +96,125 @@ public class ResourceMgr {
             }
         }
         return result;
+    }
+
+    // ========== Agent lookup ==========
+
+    /**
+     * Resolve a registered agent instance by id.
+     * <p>Mirrors agent-core-java's {@code getAgent}; the Rust-backed agent
+     * registry is wired in Phase 3d.
+     *
+     * @param agentId the agent card id
+     * @return the agent instance, or {@code null} if not found
+     */
+    public Object getAgent(String agentId) {
+        throw new UnsupportedOperationException("ResourceMgr.getAgent not wired until Phase 3d");
+    }
+
+    /**
+     * Resolve a registered agent instance by id with tag + strategy.
+     * <p>Mirrors agent-core-java's {@code getAgent(String, Object, TagMatchStrategy)}.
+     */
+    public Object getAgent(String agentId, Object tag, TagMatchStrategy tagMatchStrategy) {
+        throw new UnsupportedOperationException("ResourceMgr.getAgent(tag) not wired until Phase 3d");
+    }
+
+    // ========== Agent registration ==========
+
+    /**
+     * Register an agent card with a lazy supplier.
+     * <p>Mirrors agent-core-java's {@code addAgent(AgentCard, Supplier, Object)};
+     * the Rust-backed agent registry is wired in Phase 3d.
+     *
+     * @param card  the agent card
+     * @param agent supplier that builds the agent instance
+     * @param tag   optional owner tag
+     * @return {@code Ok(card)} on success
+     */
+    public Result<AgentCard> addAgent(AgentCard card,
+                                      Supplier<Object> agent,
+                                      Object tag) {
+        throw new UnsupportedOperationException("ResourceMgr.addAgent not wired until Phase 3d");
+    }
+
+    /**
+     * Remove a registered agent by id.
+     * <p>Mirrors agent-core-java's {@code removeAgent}.
+     *
+     * @param agentId            the agent id
+     * @param tag                owner tag
+     * @param tagMatchStrategy   tag match strategy
+     * @param shouldSkipMissingTag whether to skip missing-tag agents
+     * @return the removed agent (or {@code null})
+     */
+    public Object removeAgent(Object agentId, Object tag,
+                              TagMatchStrategy tagMatchStrategy,
+                              boolean shouldSkipMissingTag) {
+        throw new UnsupportedOperationException("ResourceMgr.removeAgent not wired until Phase 3d");
+    }
+
+    // ========== MCP tool lookup ==========
+
+    /**
+     * Resolve MCP tools by name / server.
+     * <p>Mirrors agent-core-java's {@code getMcpTool}; the Rust-backed MCP
+     * tool registry is wired in Phase 3d.
+     *
+     * @param name               tool name (or list of names)
+     * @param serverId           MCP server id
+     * @param serverName         MCP server name
+     * @param tag                owner tag
+     * @param tagMatchStrategy   tag match strategy
+     * @param shouldSkipMissingTag whether to skip missing-tag servers
+     * @return a list of resolved {@link Tool}s
+     */
+    public Object getMcpTool(Object name, Object serverId, Object serverName,
+                             Object tag, TagMatchStrategy tagMatchStrategy,
+                             boolean shouldSkipMissingTag) {
+        throw new UnsupportedOperationException("ResourceMgr.getMcpTool not wired until Phase 3d");
+    }
+
+    // ========== Tool / MCP-server lifecycle ==========
+
+    /**
+     * Remove a registered tool by id.
+     * <p>Mirrors agent-core-java's {@code removeTool}; the Rust-backed resource
+     * registry is wired in Phase 3d.
+     */
+    public Object removeTool(Object toolId, Object tag,
+                              TagMatchStrategy tagMatchStrategy,
+                              boolean shouldSkipMissingTag) {
+        throw new UnsupportedOperationException("ResourceMgr.removeTool not wired until Phase 3d");
+    }
+
+    /**
+     * Add an MCP server and discover its tools.
+     * <p>Mirrors agent-core-java's {@code addMcpServer}; sinks to Rust in Phase 3d.
+     */
+    public List<Result<String>> addMcpServer(Object serverConfig, Object tag, Double expiryTime) throws Exception {
+        throw new UnsupportedOperationException("ResourceMgr.addMcpServer not wired until Phase 3d");
+    }
+
+    /**
+     * Remove MCP servers by id/name.
+     * <p>Mirrors agent-core-java's {@code removeMcpServer}; sinks to Rust in Phase 3d.
+     */
+    public List<Result<String>> removeMcpServer(Object serverId, Object serverName,
+                                                 Object tag, TagMatchStrategy tagMatchStrategy,
+                                                 boolean shouldSkipMissingTag) throws Exception {
+        throw new UnsupportedOperationException("ResourceMgr.removeMcpServer not wired until Phase 3d");
+    }
+
+    /**
+     * Refresh an MCP server's tool list.
+     * <p>Mirrors agent-core-java's {@code refreshMcpServer}; sinks to Rust in Phase 3d.
+     */
+    public List<Result<String>> refreshMcpServer(Object serverId, Object serverName,
+                                                  Object tag, TagMatchStrategy tagMatchStrategy,
+                                                  boolean shouldIgnoreException,
+                                                  boolean shouldSkipMissingTag) {
+        throw new UnsupportedOperationException("ResourceMgr.refreshMcpServer not wired until Phase 3d");
     }
 
     /**

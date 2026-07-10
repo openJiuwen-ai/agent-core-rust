@@ -102,7 +102,9 @@ public class ContextEngine {
     }
 
     public static void registerProcessor(
-            String processorType, Class<? extends ContextProcessor> processorClass, Object config) {
+            String processorType,
+            Class<? extends ContextProcessor> processorClass,
+            java.util.function.Function<Object, ContextProcessor> factory) {
         throw new UnsupportedOperationException("registerProcessor not exercised on production paths");
     }
 

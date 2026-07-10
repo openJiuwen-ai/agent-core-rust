@@ -4,6 +4,9 @@
 
 package com.openjiuwen.core.singleagent.agents;
 
+import com.openjiuwen.core.foundation.llm.schema.ModelClientConfig;
+import com.openjiuwen.core.foundation.llm.schema.ModelRequestConfig;
+
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,6 +29,8 @@ public class ReActAgentConfig {
     private List<Map<String, String>> promptTemplate = new ArrayList<>();
     private int maxIterations = 5;
     private Map<String, Object> customHeaders;
+    /** Context processors declared as raw maps (converted to ProcessorSpec by the consumer). */
+    private List<Object> contextProcessors;
     /** Sys-operation id — set by jiuwen_sa_java before configure() so lazyInitSkill builds the SkillManager. */
     private String sysOperationId;
 
@@ -43,6 +48,7 @@ public class ReActAgentConfig {
         private List<Map<String, String>> promptTemplate = new ArrayList<>();
         private int maxIterations = 5;
         private Map<String, Object> customHeaders;
+        private List<Object> contextProcessors;
 
         public Builder memScopeId(String memScopeId) { this.memScopeId = memScopeId; return this; }
         public Builder modelName(String modelName) { this.modelName = modelName; return this; }
@@ -52,6 +58,7 @@ public class ReActAgentConfig {
         public Builder promptTemplateName(String name) { this.promptTemplateName = name; return this; }
         public Builder promptTemplate(List<Map<String, String>> promptTemplate) { this.promptTemplate = promptTemplate; return this; }
         public Builder maxIterations(int maxIterations) { this.maxIterations = maxIterations; return this; }
+        public Builder contextProcessors(List<Object> contextProcessors) { this.contextProcessors = contextProcessors; return this; }
         public Builder customHeaders(Map<String, Object> customHeaders) { this.customHeaders = customHeaders; return this; }
         public ReActAgentConfig build() { return new ReActAgentConfig(this); }
     }
@@ -68,6 +75,7 @@ public class ReActAgentConfig {
         this.promptTemplate = b.promptTemplate;
         this.maxIterations = b.maxIterations;
         this.customHeaders = b.customHeaders;
+        this.contextProcessors = b.contextProcessors;
     }
 
     // ========== Chainable configuration methods ==========
@@ -110,6 +118,14 @@ public class ReActAgentConfig {
     }
 
     /**
+     * Configure context processors (raw maps; converted to ProcessorSpec by the consumer).
+     */
+    public ReActAgentConfig configureContextProcessors(List<Object> contextProcessors) {
+        this.contextProcessors = contextProcessors;
+        return this;
+    }
+
+    /**
      * Configure model client — primary method used by jiuwen_sa_java.
      * Translates to the JNI Rust ReActAgentConfig JSON format.
      */
@@ -130,6 +146,37 @@ public class ReActAgentConfig {
 
     public String getMemScopeId() { return memScopeId; }
     public String getModelName() { return modelName; }
+
+    /**
+     * Build a {@link ModelClientConfig} from the configured provider/credentials.
+     * <p>
+     * Mirrors agent-core-java's Lombok-generated getter for the
+     * {@code modelClientConfig} field; here it is materialized on demand from
+     * the primitive fields so the thin-delegator {@code Model} can be
+     * constructed. {@code client_id} is synthesized (as in {@link #toConfigMap()})
+     * because Rust's {@code ModelClientConfig} requires it.
+     */
+    public ModelClientConfig getModelClientConfig() {
+        return ModelClientConfig.builder()
+                .clientId("sa_java_" + java.util.UUID.randomUUID())
+                .clientProvider(modelProvider)
+                .apiKey(apiKey)
+                .apiBase(apiBase)
+                .verifySsl(false)
+                .build();
+    }
+
+    /**
+     * Build a {@link ModelRequestConfig} from the configured model name.
+     * Mirrors agent-core-java's Lombok-generated getter for the
+     * {@code modelConfigObj} field.
+     */
+    public ModelRequestConfig getModelConfigObj() {
+        return ModelRequestConfig.builder()
+                .modelName(modelName)
+                .build();
+    }
+
     public String getModelProvider() { return modelProvider; }
     public String getApiKey() { return apiKey; }
     public String getApiBase() { return apiBase; }
@@ -137,6 +184,14 @@ public class ReActAgentConfig {
     public List<Map<String, String>> getPromptTemplate() { return promptTemplate; }
     public int getMaxIterations() { return maxIterations; }
     public Map<String, Object> getCustomHeaders() { return customHeaders; }
+
+    /**
+     * Context processors declared on this config (raw maps — converted to
+     * {@link com.openjiuwen.core.context.ContextEngine.ProcessorSpec} by the
+     * consumer, e.g. {@code ReactLoop}). Mirrors agent-core-java's
+     * Lombok-generated getter for the {@code contextProcessors} field.
+     */
+    public List<Object> getContextProcessors() { return contextProcessors; }
 
     /** Sys-operation id (set by jiuwen_sa_java before configure). */
     public String getSysOperationId() { return sysOperationId; }

@@ -4,10 +4,12 @@
 
 package com.openjiuwen.core.singleagent;
 
+import com.openjiuwen.core.session.Session;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackEvent;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
 import com.openjiuwen.core.singleagent.skills.SkillUtil;
+import com.openjiuwen.core.session.stream.StreamMode;
 
 import java.util.Iterator;
 import java.util.List;
@@ -74,10 +76,10 @@ public abstract class BaseAgent {
     }
 
     /** Non-streaming invoke. */
-    public abstract Object invoke(Object inputs, Object session);
+    public abstract Object invoke(Object inputs, Session session);
 
     /** Streaming execution. */
-    public abstract Iterator<Object> stream(Object inputs, Object session, List<Object> streamModes);
+    public abstract Iterator<Object> stream(Object inputs, Session session, List<StreamMode> streamModes);
 
     /**
      * Register a rail/callback for a specific event.
@@ -96,6 +98,34 @@ public abstract class BaseAgent {
                                       Consumer<AgentCallbackContext> callback,
                                       int priority) {
         // no-op default — Rust-backed ReActAgent overrides
+        return this;
+    }
+
+    /**
+     * Register an {@link com.openjiuwen.core.singleagent.rail.AgentRail} on this agent.
+     * <p>Mirrors agent-core-java's {@code BaseAgent.registerRail}. The slim
+     * jar default is a no-op: in the rust-backed flow the rail is registered
+     * on the Rust side via JNI (Phase 3d) and fired from the Rust
+     * react_loop_stream at the matching lifecycle boundary. Until then this
+     * satisfies compile-time symbol resolution for consumers that register
+     * rails during bootstrap (e.g. {@code SystemAgentBootstrap}).
+     *
+     * @param rail the rail to register
+     * @return this agent
+     */
+    public BaseAgent registerRail(com.openjiuwen.core.singleagent.rail.AgentRail rail) {
+        // no-op default — Rust-backed agents register rails via JNI in Phase 3d
+        return this;
+    }
+
+    /**
+     * Unregister an {@link com.openjiuwen.core.singleagent.rail.AgentRail} from this agent.
+     *
+     * @param rail the rail to unregister
+     * @return this agent
+     */
+    public BaseAgent unregisterRail(com.openjiuwen.core.singleagent.rail.AgentRail rail) {
+        // no-op default — Rust-backed agents unregister rails via JNI in Phase 3d
         return this;
     }
 }
