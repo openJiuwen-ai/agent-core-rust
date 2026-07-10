@@ -27,7 +27,10 @@ use crate::foundation::tool::schema::ToolInfo;
 /// can also build a `ProcessorSpec` directly with `serde_json::Value`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct ProcessorSpec {
-    #[serde(default)]
+    /// `alias = "processorType"` so the Java `ContextEngine.ProcessorSpec` record
+    /// (Jackson-serialized as `{processorType, config}`) deserializes cleanly across
+    /// the JNI boundary; rust callers still use `processor_type` for serialize.
+    #[serde(default, alias = "processorType")]
     pub processor_type: String,
     #[serde(default)]
     pub config: Value,

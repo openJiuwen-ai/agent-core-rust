@@ -51,6 +51,31 @@ public final class JniContextEngine {
 
     public static native void nativeSaveContexts(String handle, String sessionId, String contextIdsJson);
 
+    // --- ModelContext ops (back JniModelContext's 12 abstract methods).
+    // All take the context key returned by nativeCreateContext. ---
+
+    public static native int nativeContextSize(String handle);
+
+    public static native String nativeContextGetMessages(String handle);
+
+    public static native String nativeContextAddMessages(String handle, String messagesJson);
+
+    public static native void nativeContextSetMessages(String handle, String messagesJson);
+
+    public static native String nativeContextPopMessages(String handle, int size, boolean withHistory);
+
+    public static native void nativeContextClearMessages(String handle, boolean withHistory);
+
+    public static native String nativeContextSessionId(String handle);
+
+    public static native String nativeContextContextId(String handle);
+
+    public static native String nativeContextStatistic(String handle);
+
+    public static native String nativeContextGetContextWindow(
+            String handle, String systemMessagesJson, String toolsJson,
+            String windowSizeJson, String dialogueRoundJson, String kwargsJson);
+
     // --- Java-friendly wrappers ---
 
     public static String create(Object config) {

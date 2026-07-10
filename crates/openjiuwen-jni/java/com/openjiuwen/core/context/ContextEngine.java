@@ -96,20 +96,41 @@ public class ContextEngine {
         JniContextEngine.saveContexts(handle, sessionId, contextIds != null ? contextIds : new ArrayList<>());
     }
 
+    /**
+     * Registered processor classes (and optional factories) keyed by type name.
+     *
+     * <p>Mirrors the vendored {@code PROCESSOR_FACTORY_MAP}. In the Rust-sink
+     * architecture the Rust controller attaches its own (Rust-registered)
+     * processors to its own {@code ModelContext}; this Java map exists so that
+     * class-load-time {@code registerProcessor} calls (e.g. from
+     * {@code AgentConfigLoader}) no longer crash, and so the Java context path
+     * can still resolve processor classes if exercised.
+     */
+    private static final Map<String, ProcessorRegistration> PROCESSOR_REGISTRY = new ConcurrentHashMap<>();
+
+    private record ProcessorRegistration(
+            Class<? extends ContextProcessor> clazz,
+            java.util.function.Function<Object, ContextProcessor> factory) {
+    }
+
     public static void registerProcessor(
             String processorType, Class<? extends ContextProcessor> processorClass) {
-        throw new UnsupportedOperationException("registerProcessor not exercised on production paths");
+        registerProcessor(processorType, processorClass, null);
     }
 
     public static void registerProcessor(
             String processorType,
             Class<? extends ContextProcessor> processorClass,
             java.util.function.Function<Object, ContextProcessor> factory) {
-        throw new UnsupportedOperationException("registerProcessor not exercised on production paths");
+        if (processorType == null || processorClass == null) {
+            return;
+        }
+        PROCESSOR_REGISTRY.put(processorType, new ProcessorRegistration(processorClass, factory));
     }
 
     public static Class<? extends ContextProcessor> getProcessorClass(String processorType) {
-        throw new UnsupportedOperationException("getProcessorClass not exercised on production paths");
+        ProcessorRegistration reg = processorType == null ? null : PROCESSOR_REGISTRY.get(processorType);
+        return reg != null ? reg.clazz() : null;
     }
 
     public record ProcessorSpec(String processorType, Object config) {
@@ -119,6 +140,6 @@ public class ContextEngine {
         if (contextHandle == null || contextHandle.isEmpty() || "null".equals(contextHandle)) {
             return null;
         }
-        return null;
+        return new JniModelContext(contextHandle);
     }
 }

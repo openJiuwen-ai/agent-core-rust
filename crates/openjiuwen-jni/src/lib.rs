@@ -19,6 +19,8 @@ mod jni_sysop;
 mod jni_model;
 mod jni_chunk_merge;
 mod jni_runner;
+mod jni_context_engine;
+mod jni_redis_store;
 
 use std::sync::atomic::{AtomicPtr, Ordering};
 
@@ -67,6 +69,8 @@ pub extern "system" fn JNI_OnLoad(
     jni_model::register_model_methods(&mut env);
     jni_chunk_merge::register_chunk_merge_methods(&mut env);
     jni_runner::register_runner_methods(&mut env);
+    jni_context_engine::register_context_engine_methods(&mut env);
+    jni_redis_store::register_redis_store_methods(&mut env);
 
     log::info!("openjiuwen-jni JNI_OnLoad complete");
 

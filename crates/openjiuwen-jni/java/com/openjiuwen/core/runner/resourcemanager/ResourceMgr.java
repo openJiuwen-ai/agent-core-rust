@@ -31,6 +31,23 @@ public class ResourceMgr {
     private final ConcurrentHashMap<String, Tool> toolRegistryWithTag = new ConcurrentHashMap<>();
     /** SysOperation instances keyed by their card id. */
     private final ConcurrentHashMap<String, SysOperation> sysOpRegistry = new ConcurrentHashMap<>();
+    /** Agent factories keyed by agent card id (Java-side holding tank). */
+    private final ConcurrentHashMap<String, AgentEntry> agentRegistry = new ConcurrentHashMap<>();
+
+    /** A registered agent: its card, lazy supplier, owner tag, and cached instance. */
+    private static final class AgentEntry {
+        final AgentCard card;
+        final Supplier<Object> supplier;
+        final Object tag;
+        final java.util.concurrent.atomic.AtomicReference<Object> instance =
+                new java.util.concurrent.atomic.AtomicReference<>();
+
+        AgentEntry(AgentCard card, Supplier<Object> supplier, Object tag) {
+            this.card = card;
+            this.supplier = supplier;
+            this.tag = tag;
+        }
+    }
 
     /**
      * Add a tool instance with an optional owner tag.
@@ -101,31 +118,30 @@ public class ResourceMgr {
     // ========== Agent lookup ==========
 
     /**
-     * Resolve a registered agent instance by id.
-     * <p>Mirrors agent-core-java's {@code getAgent}; the Rust-backed agent
-     * registry is wired in Phase 3d.
+     * Resolve a registered agent instance by id. The supplier registered via
+     * {@link #addAgent} is invoked once (lazily) and the instance is cached.
      *
      * @param agentId the agent card id
      * @return the agent instance, or {@code null} if not found
      */
     public Object getAgent(String agentId) {
-        throw new UnsupportedOperationException("ResourceMgr.getAgent not wired until Phase 3d");
+        AgentEntry entry = agentId == null ? null : agentRegistry.get(agentId);
+        return entry == null ? null : entry.instance.updateAndGet(v -> v != null ? v : entry.supplier.get());
     }
 
     /**
-     * Resolve a registered agent instance by id with tag + strategy.
-     * <p>Mirrors agent-core-java's {@code getAgent(String, Object, TagMatchStrategy)}.
+     * Resolve a registered agent instance by id with tag + strategy (tag/strategy
+     * ignored - direct id lookup, matching the simplified agent-core-rust model).
      */
     public Object getAgent(String agentId, Object tag, TagMatchStrategy tagMatchStrategy) {
-        throw new UnsupportedOperationException("ResourceMgr.getAgent(tag) not wired until Phase 3d");
+        return getAgent(agentId);
     }
 
     // ========== Agent registration ==========
 
     /**
-     * Register an agent card with a lazy supplier.
-     * <p>Mirrors agent-core-java's {@code addAgent(AgentCard, Supplier, Object)};
-     * the Rust-backed agent registry is wired in Phase 3d.
+     * Register an agent card with a lazy supplier. The supplier builds the agent
+     * instance on first {@link #getAgent}; the instance is then cached.
      *
      * @param card  the agent card
      * @param agent supplier that builds the agent instance
@@ -135,23 +151,24 @@ public class ResourceMgr {
     public Result<AgentCard> addAgent(AgentCard card,
                                       Supplier<Object> agent,
                                       Object tag) {
-        throw new UnsupportedOperationException("ResourceMgr.addAgent not wired until Phase 3d");
+        if (card == null) {
+            return new com.openjiuwen.core.runner.base.Error<>(new RuntimeException("AgentCard must not be null"));
+        }
+        agentRegistry.put(card.getId(), new AgentEntry(card, agent, tag));
+        return new Ok<>(card);
     }
 
     /**
-     * Remove a registered agent by id.
-     * <p>Mirrors agent-core-java's {@code removeAgent}.
-     *
-     * @param agentId            the agent id
-     * @param tag                owner tag
-     * @param tagMatchStrategy   tag match strategy
-     * @param shouldSkipMissingTag whether to skip missing-tag agents
-     * @return the removed agent (or {@code null})
+     * Remove a registered agent by id. Returns the cached instance (or null).
      */
     public Object removeAgent(Object agentId, Object tag,
                               TagMatchStrategy tagMatchStrategy,
                               boolean shouldSkipMissingTag) {
-        throw new UnsupportedOperationException("ResourceMgr.removeAgent not wired until Phase 3d");
+        if (agentId == null) {
+            return null;
+        }
+        AgentEntry entry = agentRegistry.remove(String.valueOf(agentId));
+        return entry == null ? null : entry.instance.get();
     }
 
     // ========== MCP tool lookup ==========
