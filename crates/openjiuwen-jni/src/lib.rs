@@ -17,6 +17,7 @@ mod react_agent;
 mod controller_agent;
 mod jni_sysop;
 mod jni_model;
+mod jni_chunk_merge;
 
 use std::sync::atomic::{AtomicPtr, Ordering};
 
@@ -63,6 +64,7 @@ pub extern "system" fn JNI_OnLoad(
     jni_a2a::register_a2a_methods(&mut env);
     jni_a2a_server::register_a2a_server_methods(&mut env);
     jni_model::register_model_methods(&mut env);
+    jni_chunk_merge::register_chunk_merge_methods(&mut env);
 
     log::info!("openjiuwen-jni JNI_OnLoad complete");
 
