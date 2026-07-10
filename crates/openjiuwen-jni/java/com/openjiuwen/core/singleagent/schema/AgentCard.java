@@ -151,18 +151,10 @@ public class AgentCard extends BaseCard {
     /**
      * Auto-generated for codecheck compliance.
      */
-    @Override
-    /**
-     * Auto-generated for codecheck compliance.
-     */
     public Object getInputParams() {
         return inputParams;
     }
 
-    /**
-     * Auto-generated for codecheck compliance.
-     */
-    @Override
     /**
      * Auto-generated for codecheck compliance.
      */

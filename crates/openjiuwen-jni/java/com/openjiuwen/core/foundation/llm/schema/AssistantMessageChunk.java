@@ -7,6 +7,7 @@ package com.openjiuwen.core.foundation.llm.schema;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.openjiuwen.core.common.logging.Loggers;
 import com.openjiuwen.core.common.logging.LoggerProtocol;
+import com.openjiuwen.jni.JniChunkMerge;
 import java.util.List;
 import java.util.Map;
 

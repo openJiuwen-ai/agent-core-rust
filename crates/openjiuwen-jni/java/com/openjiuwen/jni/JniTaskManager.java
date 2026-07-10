@@ -1,0 +1,118 @@
+package com.openjiuwen.jni;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.openjiuwen.core.controller.ControllerConfig;
+import com.openjiuwen.core.controller.modules.TaskFilter;
+import com.openjiuwen.core.controller.modules.TaskManagerState;
+import com.openjiuwen.core.controller.schema.Task;
+import com.openjiuwen.core.controller.schema.TaskStatus;
+
+import java.util.List;
+
+/**
+ * JNI bridge for Rust {@code AsyncTaskManager} (the controller task store).
+ *
+ * <p>The actual task-management behavior (add/get/update/pop/remove, priority index,
+ * parent-child hierarchy, deep-copy snapshots) lives in Rust at
+ * {@code controller/modules/task_manager.rs}. The Java side is a thin delegation
+ * shell: it serializes {@link Task} / {@link TaskManagerState} to JSON, calls the
+ * native method with a registry handle, and deserializes the result. No behavioral
+ * logic lives in Java (core rule: Rust implements behavior, Java is a thin
+ * delegation glue layer).
+ *
+ * <p>Registry-id model: {@link #nativeCreate(String)} returns a process-unique
+ * String id (the Rust side keeps an {@code Arc<AsyncTaskManager>} in a global
+ * registry). All subsequent calls take that id. {@link #nativeDispose(String)}
+ * drops the entry.
+ *
+ * <p>The native methods are registered by Rust {@code JNI_OnLoad}. Until wired
+ * (step 3c Rust follow-up), calls raise {@link UnsatisfiedLinkError}.
+ *
+ * <p>Only the production-exercised subset is bridged:
+ * {@code addTask}, {@code getTask}, {@code updateTaskStatus} (2+3-arg),
+ * {@code getState}, {@code loadState}. The unused {@code popTask}/{@code updateTask}/
+ * {@code removeTask}/{@code getChildTask}/{@code setPriority}/{@code clearState}/
+ * {@code getConfig}/{@code setConfig} are not bridged (Rust has them or they're unused).
+ */
+public final class JniTaskManager {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    static {
+        NativeLibLoader.load();
+    }
+
+    private JniTaskManager() {
+    }
+
+    /** Create a Rust {@code AsyncTaskManager} from a {@link ControllerConfig} JSON. */
+    public static native String nativeCreate(String configJson);
+
+    public static native void nativeDispose(String handle);
+
+    public static native void nativeAddTask(String handle, String taskJson);
+
+    public static native String nativeGetTask(String handle, String filterJson);
+
+    public static native void nativeUpdateTaskStatus(String handle, String taskId, String newStatus);
+
+    public static native void nativeUpdateTaskStatusWithErr(String handle, String taskId, String newStatus, String errorMessage);
+
+    public static native String nativeGetState(String handle);
+
+    public static native void nativeLoadState(String handle, String stateJson);
+
+    // --- Java-friendly wrappers ---
+
+    public static String create(ControllerConfig config) {
+        try {
+            return nativeCreate(MAPPER.writeValueAsString(config));
+        } catch (Exception e) {
+            throw new RuntimeException("JniTaskManager.create serialize config failed: " + e.getMessage(), e);
+        }
+    }
+
+    public static void addTask(String handle, Task task) {
+        try {
+            nativeAddTask(handle, MAPPER.writeValueAsString(task));
+        } catch (Exception e) {
+            throw new RuntimeException("JniTaskManager.addTask serialize task failed: " + e.getMessage(), e);
+        }
+    }
+
+    public static List<Task> getTask(String handle, TaskFilter filter) {
+        try {
+            String filterJson = MAPPER.writeValueAsString(filter);
+            String json = nativeGetTask(handle, filterJson);
+            return MAPPER.readValue(json,
+                    MAPPER.getTypeFactory().constructCollectionType(List.class, Task.class));
+        } catch (Exception e) {
+            throw new RuntimeException("JniTaskManager.getTask failed: " + e.getMessage(), e);
+        }
+    }
+
+    public static void updateTaskStatus(String handle, String taskId, TaskStatus newStatus) {
+        nativeUpdateTaskStatus(handle, taskId, newStatus.name());
+    }
+
+    public static void updateTaskStatus(String handle, String taskId, TaskStatus newStatus, String errorMessage) {
+        nativeUpdateTaskStatusWithErr(handle, taskId, newStatus.name(), errorMessage);
+    }
+
+    public static TaskManagerState getState(String handle) {
+        String json = nativeGetState(handle);
+        try {
+            return MAPPER.readValue(json, TaskManagerState.class);
+        } catch (Exception e) {
+            throw new RuntimeException("JniTaskManager.getState deserialize failed: " + e.getMessage(), e);
+        }
+    }
+
+    public static void loadState(String handle, TaskManagerState state) {
+        try {
+            nativeLoadState(handle, MAPPER.writeValueAsString(state));
+        } catch (Exception e) {
+            throw new RuntimeException("JniTaskManager.loadState serialize failed: " + e.getMessage(), e);
+        }
+    }
+}
