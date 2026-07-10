@@ -200,6 +200,7 @@ impl McpClient for StdioMcpClient {
         let cards = tools
             .into_iter()
             .map(|t: Tool| McpToolCard {
+                id: String::new(),
                 name: t.name.to_string(),
                 server_name: self.config.server_name.clone(),
                 description: t.description.unwrap_or_default().to_string(),
@@ -369,6 +370,8 @@ mod tests {
             server_path: "".to_string(),
             client_type: "stdio".to_string(),
             params,
+            auth_headers: HashMap::new(),
+            auth_query_params: HashMap::new(),
         }
     }
 
@@ -393,6 +396,8 @@ mod tests {
             server_path: "".into(),
             client_type: "stdio".into(),
             params,
+            auth_headers: HashMap::new(),
+            auth_query_params: HashMap::new(),
         };
         let client = StdioMcpClient::new(cfg);
         assert!(client.build_command().is_err());

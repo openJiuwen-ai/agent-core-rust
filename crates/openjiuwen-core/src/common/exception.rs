@@ -32,6 +32,14 @@ pub enum StatusCode {
     RunnerRunAgentError = 130100,
     ResourceProviderInvalid = 130200,
     RemoteAgentExecutionError = 130300,
+    // MCP server resource errors - numeric values mirror Java StatusCode
+    // (110510-110515) so errors surfacing across the JNI boundary match.
+    ResourceMcpServerParamInvalid = 110510,
+    ResourceMcpServerConnectionError = 110511,
+    ResourceMcpServerAddError = 110512,
+    ResourceMcpServerRefreshError = 110513,
+    ResourceMcpServerRemoveError = 110514,
+    ResourceMcpToolGetError = 110515,
 
     // Context 140000–149999
     ContextEngineError = 140000,
@@ -44,6 +52,10 @@ pub enum StatusCode {
     // Tool 182000–182999
     ToolCardInvalid = 182000,
     ToolExecutionError = 182100,
+    // MCP tool errors - numeric values mirror Java StatusCode.
+    ToolStreamNotSupported = 182010,
+    ToolMcpClientNotSupported = 182300,
+    ToolMcpExecutionError = 182301,
 
     // Common 188000–188999
     ConfigError = 188000,
@@ -77,12 +89,21 @@ impl StatusCode {
             StatusCode::RunnerRunAgentError => "RUNNER_RUN_AGENT_ERROR",
             StatusCode::ResourceProviderInvalid => "RESOURCE_PROVIDER_INVALID",
             StatusCode::RemoteAgentExecutionError => "REMOTE_AGENT_EXECUTION_ERROR",
+            StatusCode::ResourceMcpServerParamInvalid => "RESOURCE_MCP_SERVER_PARAM_INVALID",
+            StatusCode::ResourceMcpServerConnectionError => "RESOURCE_MCP_SERVER_CONNECTION_ERROR",
+            StatusCode::ResourceMcpServerAddError => "RESOURCE_MCP_SERVER_ADD_ERROR",
+            StatusCode::ResourceMcpServerRefreshError => "RESOURCE_MCP_SERVER_REFRESH_ERROR",
+            StatusCode::ResourceMcpServerRemoveError => "RESOURCE_MCP_SERVER_REMOVE_ERROR",
+            StatusCode::ResourceMcpToolGetError => "RESOURCE_MCP_TOOL_GET_ERROR",
             StatusCode::ContextEngineError => "CONTEXT_ENGINE_ERROR",
             StatusCode::ModelServiceConfigError => "MODEL_SERVICE_CONFIG_ERROR",
             StatusCode::ModelProviderInvalid => "MODEL_PROVIDER_INVALID",
             StatusCode::ModelCallFailed => "MODEL_CALL_FAILED",
             StatusCode::ToolCardInvalid => "TOOL_CARD_INVALID",
             StatusCode::ToolExecutionError => "TOOL_EXECUTION_ERROR",
+            StatusCode::ToolStreamNotSupported => "TOOL_STREAM_NOT_SUPPORTED",
+            StatusCode::ToolMcpClientNotSupported => "TOOL_MCP_CLIENT_NOT_SUPPORTED",
+            StatusCode::ToolMcpExecutionError => "TOOL_MCP_EXECUTION_ERROR",
             StatusCode::ConfigError => "CONFIG_ERROR",
             StatusCode::ParamError => "PARAM_ERROR",
             StatusCode::SessionError => "SESSION_ERROR",
@@ -103,6 +124,9 @@ impl StatusCode {
                 | StatusCode::AgentControllerTaskParamError
                 | StatusCode::ResourceProviderInvalid
                 | StatusCode::ContextEngineError
+                | StatusCode::ResourceMcpServerParamInvalid
+                | StatusCode::ToolStreamNotSupported
+                | StatusCode::ToolMcpClientNotSupported
         )
     }
 
@@ -119,6 +143,12 @@ impl StatusCode {
                 | StatusCode::SysOperationError
                 | StatusCode::RunnerRunAgentError
                 | StatusCode::RemoteAgentExecutionError
+                | StatusCode::ResourceMcpServerConnectionError
+                | StatusCode::ResourceMcpServerAddError
+                | StatusCode::ResourceMcpServerRefreshError
+                | StatusCode::ResourceMcpServerRemoveError
+                | StatusCode::ResourceMcpToolGetError
+                | StatusCode::ToolMcpExecutionError
         )
     }
 }

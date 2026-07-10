@@ -203,6 +203,7 @@ impl McpClient for StreamableHttpMcpClient {
         let cards = tools
             .into_iter()
             .map(|t: Tool| McpToolCard {
+                id: String::new(),
                 name: t.name.to_string(),
                 server_name: self.config.server_name.clone(),
                 description: t.description.unwrap_or_default().to_string(),

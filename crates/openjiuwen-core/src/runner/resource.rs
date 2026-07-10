@@ -1,8 +1,12 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::common::exception::{BaseError, StatusCode, build_error};
 use crate::foundation::tool::base::Tool;
-use crate::runner::base::{TagMatchStrategy, tags_match};
+use crate::foundation::tool::mcp::{McpClient, McpServerConfig, McpTool, NO_TIMEOUT, create_client};
+use crate::foundation::tool::schema::ToolInfo;
+use crate::runner::base::{RunnerResult, TagMatchStrategy, tags_match};
 use crate::single_agent::base::BaseAgent;
 use crate::single_agent::card::AgentCard;
 use crate::sys_operation::card::SysOperationCard;
@@ -160,6 +164,23 @@ impl AgentEntry {
 }
 
 // ---------------------------------------------------------------------------
+// McpServerResource
+// ---------------------------------------------------------------------------
+
+/// A registered MCP server: its config, live client, discovered tool ids, and
+/// refresh timing. Mirrors Java `ToolMgr.McpServerResource` record.
+pub struct McpServerResource {
+    pub config: McpServerConfig,
+    pub client: Arc<dyn McpClient>,
+    pub tool_ids: Vec<String>,
+    /// Epoch millis of the last tool-list refresh.
+    pub last_update_time: u64,
+    /// Optional refresh expiry in seconds (None = never expire).
+    pub expiry_time: Option<f64>,
+}
+
+
+// ---------------------------------------------------------------------------
 // ResourceMgr
 // ---------------------------------------------------------------------------
 
@@ -183,6 +204,13 @@ pub struct ResourceMgr {
     tools: TaggedRegistry<Arc<dyn Tool>>,
     sys_operations: TaggedRegistry<Arc<SysOperationRuntime>>,
     agents: TaggedRegistry<AgentEntry>,
+    /// MCP server resources keyed by `server_id` (mirrors Java
+    /// `ToolMgr.mcpServerResources`). Holds the live client + discovered tool
+    /// ids + refresh timing.
+    mcp_server_resources: HashMap<String, McpServerResource>,
+    /// `server_name` -> list of `server_id`s (mirrors Java
+    /// `ToolMgr.mcpServerNameToIds`), for name-based lookup.
+    mcp_server_name_to_ids: HashMap<String, Vec<String>>,
 }
 
 impl ResourceMgr {
@@ -191,6 +219,8 @@ impl ResourceMgr {
             tools: TaggedRegistry::new(),
             sys_operations: TaggedRegistry::new(),
             agents: TaggedRegistry::new(),
+            mcp_server_resources: HashMap::new(),
+            mcp_server_name_to_ids: HashMap::new(),
         }
     }
 
@@ -210,6 +240,14 @@ impl ResourceMgr {
         let card = tool.card().clone();
         let name = card.name().to_string();
         self.tools.add(&name, tool, tag);
+    }
+
+    /// Add a tool under an explicit registry id (mirrors Java `addTool(toolId,
+    /// tool)`). Used by the MCP registry, where the id is the composite
+    /// `serverId.serverName.toolName` (not the card name) so the tool is
+    /// addressable by that composite key.
+    pub fn add_tool_with_id(&mut self, id: &str, tool: Arc<dyn Tool>, tag: &str) {
+        self.tools.add(id, tool, tag);
     }
 
     /// Get a tool by name (any tag) - the path `AbilityManager::execute`
@@ -381,6 +419,310 @@ impl ResourceMgr {
     pub fn list_agents(&self) -> Vec<&str> {
         self.agents.list_ids()
     }
+
+    // ---- MCP servers (mirrors Java ToolMgr + ResourceMgr MCP facade) ----
+
+    /// Composite MCP tool id: `serverId.serverName.toolName` (mirrors Java
+    /// `ToolMgr.generateMcpToolId`).
+    pub fn generate_mcp_tool_id(server_id: &str, server_name: &str, tool_name: &str) -> String {
+        format!("{}.{}.{}", server_id, server_name, tool_name)
+    }
+
+    /// Add an MCP server: validate the config, create + connect a client, list
+    /// its tools, wrap each into an [`McpTool`], register them under the tag,
+    /// and store the server resource. Returns one result per server
+    /// (Ok(server_id) / Error). Mirrors Java `ResourceMgr.addMcpServer` +
+    /// `ToolMgr.addToolServer`.
+    pub async fn add_mcp_server(
+        &mut self,
+        config: McpServerConfig,
+        tag: &str,
+        expiry_time: Option<f64>,
+    ) -> Vec<RunnerResult<String>> {
+        let ct = config.client_type.as_str();
+        if !matches!(ct, "sse" | "stdio" | "streamable_http")
+            && !crate::foundation::tool::mcp::has_provider(ct)
+        {
+            return vec![RunnerResult::Error(build_error(
+                StatusCode::ResourceMcpServerParamInvalid,
+                format!("param=client_type, reason=Unsupported MCP client type: {}", ct),
+            ))];
+        }
+        if expiry_time.map(|e| e <= 0.0).unwrap_or(false) {
+            return vec![RunnerResult::Error(build_error(
+                StatusCode::ResourceMcpServerParamInvalid,
+                "param=expire_time, reason=expire time <= 0",
+            ))];
+        }
+        if self.mcp_server_resources.contains_key(&config.server_id) {
+            return vec![RunnerResult::Error(build_error(
+                StatusCode::ResourceMcpServerAddError,
+                format!("server_config={}, reason=server_id is already exist", config.server_id),
+            ))];
+        }
+        let server_id = config.server_id.clone();
+        match self.inner_add_mcp_server(config, tag, expiry_time).await {
+            Ok(sid) => {
+                log::info!("add mcp server succeed, serverId={}", sid);
+                vec![RunnerResult::Ok(sid)]
+            }
+            Err(e) => {
+                log::error!("add mcp server failed, serverId={}: {}", server_id, e);
+                vec![RunnerResult::Error(e)]
+            }
+        }
+    }
+
+    async fn inner_add_mcp_server(
+        &mut self,
+        config: McpServerConfig,
+        tag: &str,
+        expiry_time: Option<f64>,
+    ) -> Result<String, BaseError> {
+        let client = create_client(config.clone());
+        let connected = client.connect(1, NO_TIMEOUT).await.map_err(|e| {
+            build_error(
+                StatusCode::ResourceMcpServerConnectionError,
+                format!("server_config={}, reason={}", config.server_id, e),
+            )
+        })?;
+        if !connected {
+            return Err(build_error(
+                StatusCode::ResourceMcpServerConnectionError,
+                format!("server_config={}, reason=connect returned false", config.server_id),
+            ));
+        }
+        let tool_ids = self
+            .inner_refresh_mcp_tools(&client, &config, tag)
+            .await
+            .map_err(|e| {
+                build_error(StatusCode::ResourceMcpServerAddError, format!("server_config, reason={}", e))
+            })?;
+        let server_id = config.server_id.clone();
+        let server_name = config.server_name.clone();
+        self.mcp_server_name_to_ids
+            .entry(server_name)
+            .or_default()
+            .push(server_id.clone());
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        self.mcp_server_resources.insert(
+            server_id.clone(),
+            McpServerResource {
+                config,
+                client,
+                tool_ids,
+                last_update_time: now,
+                expiry_time,
+            },
+        );
+        Ok(server_id)
+    }
+
+    /// List tools from the client, wrap each into an [`McpTool`] keyed by the
+    /// composite id, and register under `tag`. Returns the tool ids.
+    /// Mirrors Java `ToolMgr.innerRefreshMcpTools`.
+    async fn inner_refresh_mcp_tools(
+        &mut self,
+        client: &Arc<dyn McpClient>,
+        config: &McpServerConfig,
+        tag: &str,
+    ) -> Result<Vec<String>, BaseError> {
+        let cards = client.list_tools(NO_TIMEOUT).await.map_err(|e| {
+            build_error(
+                StatusCode::ResourceMcpServerRefreshError,
+                format!("server_id={}, reason={}", config.server_id, e),
+            )
+        })?;
+        let mut tool_ids = Vec::with_capacity(cards.len());
+        for card in cards {
+            let tool_id =
+                Self::generate_mcp_tool_id(&config.server_id, &config.server_name, &card.name);
+            let mcp_tool = McpTool::new(client.clone(), card, tool_id.clone());
+            self.add_tool_with_id(&tool_id, Arc::new(mcp_tool), tag);
+            tool_ids.push(tool_id);
+        }
+        Ok(tool_ids)
+    }
+
+    /// Resolve server ids to operate on: prefer an explicit `server_id`, else
+    /// fall back to all ids registered under `server_name`.
+    fn resolve_mcp_server_ids(
+        &self,
+        server_id: Option<&str>,
+        server_name: Option<&str>,
+    ) -> Vec<String> {
+        if let Some(sid) = server_id {
+            if !sid.is_empty() {
+                return vec![sid.to_string()];
+            }
+        }
+        if let Some(sname) = server_name {
+            if !sname.is_empty() {
+                return self
+                    .mcp_server_name_to_ids
+                    .get(sname)
+                    .cloned()
+                    .unwrap_or_default();
+            }
+        }
+        Vec::new()
+    }
+
+    /// Remove MCP server(s) by id or name: disconnect the client (best-effort),
+    /// drop their tools, and untrack the server. Returns one result per server.
+    /// Mirrors Java `ResourceMgr.removeMcpServer` + `ToolMgr.removeToolServer`.
+    pub async fn remove_mcp_server(
+        &mut self,
+        server_id: Option<&str>,
+        server_name: Option<&str>,
+        tag: &[String],
+        strategy: TagMatchStrategy,
+        skip_missing: bool,
+    ) -> Vec<RunnerResult<String>> {
+        let server_ids = self.resolve_mcp_server_ids(server_id, server_name);
+        let mut results = Vec::with_capacity(server_ids.len());
+        for sid in server_ids {
+            match self.mcp_server_resources.remove(&sid) {
+                None => {
+                    if !skip_missing {
+                        results.push(RunnerResult::Error(build_error(
+                            StatusCode::ResourceMcpServerRemoveError,
+                            format!("server_id={}, reason=server is not exist", sid),
+                        )));
+                    }
+                }
+                Some(resource) => {
+                    let _ = resource.client.disconnect(NO_TIMEOUT).await;
+                    for tool_id in &resource.tool_ids {
+                        let _ = self.tools.remove(tool_id, tag, strategy);
+                    }
+                    let sname = resource.config.server_name.clone();
+                    if let Some(ids) = self.mcp_server_name_to_ids.get_mut(&sname) {
+                        ids.retain(|x| x != &sid);
+                        if ids.is_empty() {
+                            self.mcp_server_name_to_ids.remove(&sname);
+                        }
+                    }
+                    results.push(RunnerResult::Ok(sid));
+                }
+            }
+        }
+        results
+    }
+
+    /// Refresh an MCP server's tool list. Currently a stub returning empty
+    /// (mirrors Java `ResourceMgr.refreshMcpServer`, which is also a stub).
+    pub async fn refresh_mcp_server(
+        &mut self,
+        _server_id: Option<&str>,
+        _server_name: Option<&str>,
+        _tag: &[String],
+        _strategy: TagMatchStrategy,
+        _should_ignore_exception: bool,
+        _should_skip_missing_tag: bool,
+    ) -> Vec<RunnerResult<String>> {
+        Vec::new()
+    }
+
+    /// Get a single MCP tool by name + server id (mirrors `ToolMgr.getMcpTool`).
+    pub fn get_mcp_tool(&self, tool_name: &str, server_id: &str) -> Option<Arc<dyn Tool>> {
+        let resource = self.mcp_server_resources.get(server_id)?;
+        let tool_id = Self::generate_mcp_tool_id(server_id, &resource.config.server_name, tool_name);
+        self.tools.get_by_id(&tool_id).cloned()
+    }
+
+    /// Get all tools for an MCP server (mirrors `ToolMgr.getMcpTools`).
+    pub fn get_mcp_tools(&self, server_id: &str) -> Vec<Arc<dyn Tool>> {
+        match self.mcp_server_resources.get(server_id) {
+            None => Vec::new(),
+            Some(resource) => resource
+                .tool_ids
+                .iter()
+                .filter_map(|id| self.tools.get_by_id(id).cloned())
+                .collect(),
+        }
+    }
+
+    /// Get tool infos for MCP tools by name + server (mirrors
+    /// `ResourceMgr.getMcpToolInfos`). When `tool_names` is empty, returns
+    /// infos for all tools on the server.
+    pub fn get_mcp_tool_infos(&self, tool_names: &[String], server_id: &str) -> Vec<ToolInfo> {
+        let resource = match self.mcp_server_resources.get(server_id) {
+            None => return Vec::new(),
+            Some(r) => r,
+        };
+        let target_ids: Vec<String> = if tool_names.is_empty() {
+            resource.tool_ids.clone()
+        } else {
+            tool_names
+                .iter()
+                .map(|n| Self::generate_mcp_tool_id(server_id, &resource.config.server_name, n))
+                .collect()
+        };
+        let mut out = Vec::with_capacity(target_ids.len());
+        for id in target_ids {
+            if let Some(tool) = self.tools.get_by_id(&id) {
+                out.push(tool.card().tool_info());
+            }
+        }
+        out
+    }
+
+    /// List resources exposed by an MCP server (mirrors `ToolMgr.listMcpResources`).
+    pub async fn list_mcp_resources(
+        &self,
+        server_id: &str,
+    ) -> Result<Vec<serde_json::Value>, BaseError> {
+        let resource = self.mcp_server_resources.get(server_id).ok_or_else(|| {
+            build_error(
+                StatusCode::ResourceMcpToolGetError,
+                format!("server_id={}, reason=MCP server not found", server_id),
+            )
+        })?;
+        resource.client.list_resources(NO_TIMEOUT).await
+    }
+
+    /// Read one resource by URI from an MCP server (mirrors `ToolMgr.readMcpResource`).
+    pub async fn read_mcp_resource(
+        &self,
+        server_id: &str,
+        uri: &str,
+    ) -> Result<Vec<serde_json::Value>, BaseError> {
+        let resource = self.mcp_server_resources.get(server_id).ok_or_else(|| {
+            build_error(
+                StatusCode::ResourceMcpToolGetError,
+                format!("server_id={}, reason=MCP server not found", server_id),
+            )
+        })?;
+        resource.client.read_resource(uri, NO_TIMEOUT).await
+    }
+
+    /// All registered MCP server ids.
+    pub fn list_mcp_servers(&self) -> Vec<&str> {
+        self.mcp_server_resources.keys().map(|s| s.as_str()).collect()
+    }
+
+    /// Disconnect all MCP clients and clear the MCP registries (mirrors the
+    /// MCP portion of `ToolMgr.release`).
+    pub async fn release_mcp_servers(&mut self) {
+        let resources: Vec<McpServerResource> = self
+            .mcp_server_resources
+            .drain()
+            .map(|(_, v)| v)
+            .collect();
+        for resource in &resources {
+            let _ = resource.client.disconnect(NO_TIMEOUT).await;
+        }
+        for resource in &resources {
+            for id in &resource.tool_ids {
+                let _ = self.tools.remove(id, &[], TagMatchStrategy::All);
+            }
+        }
+        self.mcp_server_name_to_ids.clear();
+    }
 }
 
 impl Default for ResourceMgr {
@@ -403,6 +745,10 @@ mod tests {
 
     use crate::session::session::Session;
     use crate::session::stream::OutputSchema;
+    use crate::foundation::tool::mcp::{
+        McpClient, McpClientProvider, McpToolCard, McpToolResult, register_provider,
+    };
+    use std::sync::Once;
 
     // ---- TaggedRegistry unit tests (T = String) ----
 
@@ -625,5 +971,164 @@ mod tests {
         );
         let agent = entry.build();
         assert_eq!(agent.card().id(), "x");
+    }
+
+    // ---- MCP registry tests ----
+
+    struct MockMcpClient {
+        server_path: String,
+    }
+
+    #[async_trait]
+    impl McpClient for MockMcpClient {
+        async fn connect(&self, _retry_times: u32, _timeout: f32) -> Result<bool, BaseError> {
+            Ok(true)
+        }
+        async fn disconnect(&self, _timeout: f32) -> Result<bool, BaseError> {
+            Ok(true)
+        }
+        async fn list_tools(&self, _timeout: f32) -> Result<Vec<McpToolCard>, BaseError> {
+            Ok(vec![
+                McpToolCard {
+                    id: String::new(),
+                    name: "search".to_string(),
+                    server_name: "mock".to_string(),
+                    description: "mock search".to_string(),
+                    input_params: serde_json::json!({"type": "object"}),
+                },
+                McpToolCard {
+                    id: String::new(),
+                    name: "calc".to_string(),
+                    server_name: "mock".to_string(),
+                    description: "mock calc".to_string(),
+                    input_params: serde_json::json!({"type": "object"}),
+                },
+            ])
+        }
+        async fn call_tool(
+            &self,
+            tool_name: &str,
+            _arguments: &serde_json::Value,
+            _timeout: f32,
+        ) -> Result<McpToolResult, BaseError> {
+            Ok(McpToolResult::Text(format!("result for {}", tool_name)))
+        }
+        fn server_path(&self) -> &str {
+            &self.server_path
+        }
+    }
+
+    struct MockMcpProvider;
+    impl McpClientProvider for MockMcpProvider {
+        fn type_name(&self) -> &str {
+            "test_mock_mcp_v1"
+        }
+        fn create(&self, config: McpServerConfig) -> Arc<dyn McpClient> {
+            Arc::new(MockMcpClient {
+                server_path: config.server_path.clone(),
+            })
+        }
+    }
+
+    fn ensure_mock_mcp_provider() {
+        static INIT: Once = Once::new();
+        INIT.call_once(|| {
+            register_provider(Arc::new(MockMcpProvider));
+        });
+    }
+
+    fn mock_mcp_config(id: &str) -> McpServerConfig {
+        McpServerConfig {
+            server_id: id.to_string(),
+            server_name: "mock".to_string(),
+            server_path: "/mock".to_string(),
+            client_type: "test_mock_mcp_v1".to_string(),
+            params: HashMap::new(),
+            auth_headers: HashMap::new(),
+            auth_query_params: HashMap::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn mcp_add_server_registers_tools() {
+        ensure_mock_mcp_provider();
+        let mut mgr = ResourceMgr::new();
+        let results = mgr.add_mcp_server(mock_mcp_config("srv-1"), "tag-1", None).await;
+        assert_eq!(results.len(), 1);
+        assert!(results[0].is_ok());
+        assert_eq!(mgr.list_tools().len(), 2);
+        assert_eq!(mgr.list_mcp_servers().len(), 1);
+        // tool is addressable by composite id and invokes through the mock client
+        let tool = mgr.get_mcp_tool("search", "srv-1").expect("tool found");
+        let result = tool.invoke(serde_json::json!({"q": "hi"})).await.unwrap();
+        assert_eq!(result["result"], "result for search");
+    }
+
+    #[tokio::test]
+    async fn mcp_get_tool_infos_and_tools() {
+        ensure_mock_mcp_provider();
+        let mut mgr = ResourceMgr::new();
+        mgr.add_mcp_server(mock_mcp_config("srv-2"), "t", None).await;
+        let infos = mgr.get_mcp_tool_infos(&[], "srv-2");
+        assert_eq!(infos.len(), 2);
+        let names: Vec<&str> = infos.iter().map(|i| i.name.as_str()).collect();
+        assert!(names.contains(&"search"));
+        assert!(names.contains(&"calc"));
+        let tools = mgr.get_mcp_tools("srv-2");
+        assert_eq!(tools.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn mcp_remove_server_drops_tools() {
+        ensure_mock_mcp_provider();
+        let mut mgr = ResourceMgr::new();
+        mgr.add_mcp_server(mock_mcp_config("srv-3"), "t", None).await;
+        assert_eq!(mgr.list_tools().len(), 2);
+        let results = mgr
+            .remove_mcp_server(Some("srv-3"), None, &[], TagMatchStrategy::All, true)
+            .await;
+        assert_eq!(results.len(), 1);
+        assert!(results[0].is_ok());
+        assert_eq!(mgr.list_tools().len(), 0);
+        assert!(mgr.list_mcp_servers().is_empty());
+    }
+
+    #[tokio::test]
+    async fn mcp_add_duplicate_server_errors() {
+        ensure_mock_mcp_provider();
+        let mut mgr = ResourceMgr::new();
+        mgr.add_mcp_server(mock_mcp_config("srv-4"), "t", None).await;
+        let results = mgr.add_mcp_server(mock_mcp_config("srv-4"), "t", None).await;
+        assert!(results[0].is_error());
+    }
+
+    #[tokio::test]
+    async fn mcp_invalid_client_type_errors() {
+        let mut mgr = ResourceMgr::new();
+        let mut cfg = mock_mcp_config("srv-5");
+        cfg.client_type = "bogus_transport".to_string();
+        let results = mgr.add_mcp_server(cfg, "t", None).await;
+        assert!(results[0].is_error());
+    }
+
+    #[tokio::test]
+    async fn mcp_remove_missing_server_respects_skip() {
+        let mut mgr = ResourceMgr::new();
+        // skip_missing=true -> no error, empty results
+        let results = mgr
+            .remove_mcp_server(Some("ghost"), None, &[], TagMatchStrategy::All, true)
+            .await;
+        assert!(results.is_empty());
+        // skip_missing=false -> error
+        let results = mgr
+            .remove_mcp_server(Some("ghost"), None, &[], TagMatchStrategy::All, false)
+            .await;
+        assert!(results[0].is_error());
+    }
+
+    #[test]
+    fn mcp_generate_tool_id_format() {
+        let id = ResourceMgr::generate_mcp_tool_id("srv", "mock", "search");
+        assert_eq!(id, "srv.mock.search");
     }
 }
