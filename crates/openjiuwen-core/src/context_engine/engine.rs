@@ -1,9 +1,69 @@
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::common::exception::{BaseError, StatusCode, build_error};
 use crate::context_engine::config::ContextEngineConfig;
-use crate::context_engine::context::ModelContext;
+use crate::context_engine::context::{ModelContext, SharedProcessor};
+use crate::context_engine::processor::base::ContextProcessor;
+use crate::context_engine::schema::ProcessorSpec;
 use crate::session::checkpointer::SessionSnapshot;
+
+// ---------------------------------------------------------------------------
+// Processor registry (mirrors Java ContextEngine.registerProcessor +
+// PROCESSOR_FACTORY_MAP). A global type-name -> factory map; createContext
+// resolves each ProcessorSpec through it to instantiate processors onto a
+// ModelContext. Binding hosts (Java/JNI) register host-side processors here
+// via a JNI-bridge factory; pure-rust callers register rust factories.
+// ---------------------------------------------------------------------------
+
+/// Factory: config JSON -> fresh processor instance. The config is
+/// serde_json::Value so it crosses the JNI boundary cleanly (Java host
+/// serializes its processor-config record to JSON).
+pub type ProcessorFactory =
+    Arc<dyn Fn(serde_json::Value) -> Box<dyn ContextProcessor + Send> + Send + Sync>;
+
+static PROCESSOR_FACTORY_MAP: OnceLock<Mutex<HashMap<String, ProcessorFactory>>> = OnceLock::new();
+
+fn factory_map() -> &'static Mutex<HashMap<String, ProcessorFactory>> {
+    PROCESSOR_FACTORY_MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Register a processor factory under processor_type (mirrors Java
+/// ContextEngine.registerProcessor(type, clazz, factory)). Overwrites any
+/// prior factory for the same type (Java map-put semantics).
+pub fn register_processor(processor_type: &str, factory: ProcessorFactory) {
+    let mut map = factory_map().lock().expect("processor factory map poisoned");
+    map.insert(processor_type.to_string(), factory);
+    log::debug!("register_processor: registered '{}'", processor_type);
+}
+
+/// Whether a processor is registered under processor_type. Mirrors the
+/// Java getProcessorClass(type) != null already-registered check.
+pub fn has_processor(processor_type: &str) -> bool {
+    factory_map()
+        .lock()
+        .expect("processor factory map poisoned")
+        .contains_key(processor_type)
+}
+
+/// Instantiate a processor from a ProcessorSpec via the registry.
+fn create_processor(spec: &ProcessorSpec) -> Result<Box<dyn ContextProcessor + Send>, BaseError> {
+    let factory = {
+        let map = factory_map().lock().expect("processor factory map poisoned");
+        map.get(&spec.processor_type)
+            .cloned()
+            .ok_or_else(|| {
+                build_error(
+                    StatusCode::ContextEngineError,
+                    format!(
+                        "create_processor: no processor registered for type '{}'",
+                        spec.processor_type
+                    ),
+                )
+            })?
+    };
+    Ok(factory(spec.config.clone()))
+}
 
 /// Context engine — manages conversation context for agents.
 ///
@@ -14,6 +74,9 @@ use crate::session::checkpointer::SessionSnapshot;
 pub struct ContextEngine {
     config: ContextEngineConfig,
     contexts: HashMap<String, ModelContext>,
+    /// Specs for processors to attach to each fresh context (mirrors Java
+    /// ReActAgentConfig.contextProcessors -> createContext(..., specs)).
+    processor_specs: Vec<ProcessorSpec>,
 }
 
 impl ContextEngine {
@@ -21,7 +84,44 @@ impl ContextEngine {
         Self {
             config,
             contexts: HashMap::new(),
+            processor_specs: Vec::new(),
         }
+    }
+
+    /// Set the processor specs to attach to subsequently-created contexts
+    /// (mirrors Java ReActAgent.initContext passing config.getContextProcessors()
+    /// into createContext). Callers (e.g. ReActAgent) set this from their
+    /// config before the loop runs.
+    pub fn set_processor_specs(&mut self, specs: Vec<ProcessorSpec>) {
+        self.processor_specs = specs;
+    }
+
+    /// Instantiate a processor per registered spec. A spec whose type isn't
+    /// registered is skipped with a warning (rather than failing the whole
+    /// context creation) - matches Java's defensive behavior when a processor
+    /// type is misconfigured.
+    fn build_processors(&self) -> Vec<SharedProcessor> {
+        let mut procs = Vec::with_capacity(self.processor_specs.len());
+        for spec in &self.processor_specs {
+            match create_processor(spec) {
+                Ok(p) => procs.push(Arc::new(Mutex::new(p))),
+                Err(e) => log::warn!(
+                    "build_processors: failed to create '{}': {}",
+                    spec.processor_type,
+                    e.message()
+                ),
+            }
+        }
+        procs
+    }
+
+    /// Build a fresh ModelContext for session_id with the registered
+    /// processors attached. Centralizes the fresh-creation path used by both
+    /// create_context and recover_context.
+    fn fresh_context(&self, session_id: &str) -> ModelContext {
+        let mut ctx = ModelContext::new(session_id, self.config.max_context_message_num);
+        ctx.set_processors(self.build_processors());
+        ctx
     }
 
     /// Create a new context for a session, or return existing one.
@@ -30,7 +130,7 @@ impl ContextEngine {
             return ctx.clone();
         }
 
-        let ctx = ModelContext::new(session_id, self.config.max_context_message_num);
+        let ctx = self.fresh_context(session_id);
         self.contexts.insert(session_id.to_string(), ctx.clone());
         ctx
     }
@@ -67,9 +167,11 @@ impl ContextEngine {
         // If the engine already has an in-memory context for this session
         // (same-process reuse), use it as the base — recover only overlays.
         let in_mem_count = self.contexts.get(session_id).map(|c| c.get_messages().len()).unwrap_or(0);
-        let mut ctx = self.contexts.get(session_id).cloned().unwrap_or_else(|| {
-            ModelContext::new(session_id, max)
-        });
+        let mut ctx = self
+            .contexts
+            .get(session_id)
+            .cloned()
+            .unwrap_or_else(|| self.fresh_context(session_id));
         log::debug!(
             "recover_context: session={} in_mem_ctx_msgs={} has_cp={}",
             session_id, in_mem_count, session.checkpointer().is_some()
@@ -151,6 +253,7 @@ impl Clone for ContextEngine {
         Self {
             config: self.config.clone(),
             contexts: self.contexts.clone(),
+            processor_specs: self.processor_specs.clone(),
         }
     }
 }
@@ -195,5 +298,81 @@ mod tests {
         engine.create_context("s1");
         let cloned = engine.clone();
         assert!(cloned.get_context("s1").is_some());
+    }
+
+    #[test]
+    fn register_and_lookup_processor() {
+        use crate::context_engine::processor::base::ContextProcessor;
+        use crate::context_engine::schema::ProcessorSpec;
+        use std::sync::Arc;
+
+        struct EchoProc;
+        impl ContextProcessor for EchoProc {
+            fn processor_type(&self) -> &str {
+                "EchoProc"
+            }
+        }
+        // Unique type name - the registry is process-global and shared
+        // across tests running in parallel.
+        let type_name = "test-echo-proc-2c";
+        if !has_processor(type_name) {
+            register_processor(
+                type_name,
+                Arc::new(|_cfg| Box::new(EchoProc) as Box<dyn ContextProcessor + Send>),
+            );
+        }
+        assert!(has_processor(type_name));
+        let spec = ProcessorSpec::new(type_name, serde_json::Value::Null);
+        let proc = create_processor(&spec).expect("create_processor should succeed");
+        assert_eq!(proc.processor_type(), "EchoProc");
+    }
+
+    #[test]
+    fn create_context_attaches_registered_processors() {
+        use crate::context_engine::processor::base::ContextProcessor;
+        use crate::context_engine::schema::ProcessorSpec;
+        use std::sync::Arc;
+
+        struct TaggingProc;
+        impl ContextProcessor for TaggingProc {
+            fn processor_type(&self) -> &str {
+                "TaggingProc"
+            }
+        }
+        let type_name = "test-tagging-proc-2c";
+        if !has_processor(type_name) {
+            register_processor(
+                type_name,
+                Arc::new(|_cfg| Box::new(TaggingProc) as Box<dyn ContextProcessor + Send>),
+            );
+        }
+        let config = ContextEngineConfig::default();
+        let mut engine = ContextEngine::new(config);
+        engine.set_processor_specs(vec![ProcessorSpec::new(type_name, serde_json::Value::Null)]);
+        let ctx = engine.create_context("s1");
+        assert_eq!(ctx.processors().len(), 1);
+    }
+
+    #[test]
+    fn create_context_skips_unregistered_processor_type() {
+        use crate::context_engine::schema::ProcessorSpec;
+        let config = ContextEngineConfig::default();
+        let mut engine = ContextEngine::new(config);
+        engine.set_processor_specs(vec![ProcessorSpec::new(
+            "definitely-not-registered-2c",
+            serde_json::Value::Null,
+        )]);
+        let ctx = engine.create_context("s1");
+        // Unregistered type -> skipped (warning), 0 processors attached.
+        assert_eq!(ctx.processors().len(), 0);
+    }
+
+    #[test]
+    fn processor_spec_serde_roundtrip() {
+        use crate::context_engine::schema::ProcessorSpec;
+        let spec = ProcessorSpec::new("MicroCompactProcessor", serde_json::json!({"max_messages": 10}));
+        let json = serde_json::to_string(&spec).unwrap();
+        let back: ProcessorSpec = serde_json::from_str(&json).unwrap();
+        assert_eq!(spec, back);
     }
 }

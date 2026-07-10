@@ -17,6 +17,31 @@ use serde_json::Value;
 use crate::foundation::llm::message::BaseMessage;
 use crate::foundation::tool::schema::ToolInfo;
 
+/// A processor to attach to a context, mirroring Java
+/// `ContextEngine.ProcessorSpec(String processorType, Object config)`.
+///
+/// `config` is a JSON value so it crosses the JNI boundary cleanly: the Java
+/// host serializes its processor-config record to JSON, and the registered
+/// rust factory deserializes it into the concrete rust config type (or a
+/// JNI-bridge processor holds the Java config opaquely). Pure-rust callers
+/// can also build a `ProcessorSpec` directly with `serde_json::Value`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ProcessorSpec {
+    #[serde(default)]
+    pub processor_type: String,
+    #[serde(default)]
+    pub config: Value,
+}
+
+impl ProcessorSpec {
+    pub fn new(processor_type: impl Into<String>, config: Value) -> Self {
+        Self {
+            processor_type: processor_type.into(),
+            config,
+        }
+    }
+}
+
 /// Token-usage snapshot for a context container. Mirrors Java `ContextStats`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct ContextStats {

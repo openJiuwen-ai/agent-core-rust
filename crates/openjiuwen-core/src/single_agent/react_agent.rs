@@ -39,7 +39,8 @@ impl crate::single_agent::rail::AgentRef for ReActAgent {}
 impl ReActAgent {
     pub fn new(card: AgentCard) -> Self {
         let config = ReActAgentConfig::default();
-        let context_engine = ContextEngine::new(config.context_engine_config.clone());
+        let mut context_engine = ContextEngine::new(config.context_engine_config.clone());
+        context_engine.set_processor_specs(config.context_processors.clone());
 
         Self {
             card,
@@ -53,7 +54,8 @@ impl ReActAgent {
     }
 
     pub fn with_config(card: AgentCard, config: ReActAgentConfig) -> Self {
-        let context_engine = ContextEngine::new(config.context_engine_config.clone());
+        let mut context_engine = ContextEngine::new(config.context_engine_config.clone());
+        context_engine.set_processor_specs(config.context_processors.clone());
 
         Self {
             card,
@@ -78,6 +80,9 @@ impl ReActAgent {
         if self.config.context_engine_config != config.context_engine_config {
             self.context_engine = ContextEngine::new(config.context_engine_config.clone());
         }
+        // (Re)apply processor specs so a configure() with new processors takes
+        // effect on subsequently-created contexts.
+        self.context_engine.set_processor_specs(config.context_processors.clone());
 
         let system_content = config.prompt_template.iter()
             .filter_map(|msg| {

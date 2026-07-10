@@ -33,6 +33,9 @@ pub enum StatusCode {
     ResourceProviderInvalid = 130200,
     RemoteAgentExecutionError = 130300,
 
+    // Context 140000–149999
+    ContextEngineError = 140000,
+
     // Model 181000–181999
     ModelServiceConfigError = 181000,
     ModelProviderInvalid = 181001,
@@ -74,6 +77,7 @@ impl StatusCode {
             StatusCode::RunnerRunAgentError => "RUNNER_RUN_AGENT_ERROR",
             StatusCode::ResourceProviderInvalid => "RESOURCE_PROVIDER_INVALID",
             StatusCode::RemoteAgentExecutionError => "REMOTE_AGENT_EXECUTION_ERROR",
+            StatusCode::ContextEngineError => "CONTEXT_ENGINE_ERROR",
             StatusCode::ModelServiceConfigError => "MODEL_SERVICE_CONFIG_ERROR",
             StatusCode::ModelProviderInvalid => "MODEL_PROVIDER_INVALID",
             StatusCode::ModelCallFailed => "MODEL_CALL_FAILED",
@@ -98,6 +102,7 @@ impl StatusCode {
                 | StatusCode::ParamError
                 | StatusCode::AgentControllerTaskParamError
                 | StatusCode::ResourceProviderInvalid
+                | StatusCode::ContextEngineError
         )
     }
 
