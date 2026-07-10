@@ -11,9 +11,12 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 
 use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::extension::a2a::client::LfA2aClient;
+use crate::extension::a2a::{A2aClient, A2aClientConfig, DEFAULT_TIMEOUT as A2A_DEFAULT_TIMEOUT};
 use crate::runner::base::{TagMatchStrategy, tags_match};
 
 // ---------------------------------------------------------------------------
@@ -217,7 +220,14 @@ pub struct RemoteClientFactory {
 
 impl RemoteClientFactory {
     fn new() -> Self {
-        Self { providers: Mutex::new(HashMap::new()) }
+        let factory = Self { providers: Mutex::new(HashMap::new()) };
+        // Built-in default: the A2A provider (mirrors Java's bundled
+        // `A2ARemoteClientProvider`). The Java host's richer
+        // `JiuwenA2aRemoteClientProvider` overrides "a2a" via `register` once
+        // the JNI bridge wires it; this Rust default is the fallback when no
+        // Java provider is registered.
+        let _ = factory.register_internal("a2a", Arc::new(A2aRemoteClientProvider));
+        factory
     }
 
     fn global() -> &'static RemoteClientFactory {
@@ -225,50 +235,225 @@ impl RemoteClientFactory {
         FACTORY.get_or_init(RemoteClientFactory::new)
     }
 
-    /// Register a provider under its `typeName` (mirrors `register(provider)`).
-    pub fn register(provider: Arc<dyn RemoteClientProvider>) {
-        let name = provider.type_name().to_string();
-        if let Ok(mut map) = Self::global().providers.lock() {
-            map.insert(name, provider);
+    fn register_internal(&self, type_name: &str, provider: Arc<dyn RemoteClientProvider>) {
+        if let Ok(mut map) = self.providers.lock() {
+            map.insert(type_name.to_string(), provider);
         }
     }
 
-    /// Whether a provider is registered for the given type name.
+    /// Register a provider under its `typeName`, case-insensitively (mirrors
+    /// Java `register(provider)`, which keys on `typeName` and is overridden by
+    /// a later registration with the same name). Lower-casing lets a Java
+    /// provider registered as `"A2A"` override the bundled `"a2a"` default.
+    pub fn register(provider: Arc<dyn RemoteClientProvider>) {
+        let name = provider.type_name().to_lowercase();
+        Self::global().register_internal(&name, provider);
+    }
+
+    /// Whether a provider is registered for the given type name
+    /// (case-insensitive lookup).
     pub fn has_provider(type_name: &str) -> bool {
+        let key = type_name.to_lowercase();
         Self::global()
             .providers
             .lock()
-            .map(|m| m.contains_key(type_name))
+            .map(|m| m.contains_key(&key))
             .unwrap_or(false)
     }
 
-    /// Create a client from config. The protocol (MQ/A2A) drives provider
-    /// lookup; MQ falls back to a registered default when no `type`-specific
-    /// provider is found (mirrors Java's MQ fallback path).
+    /// Create a client from config. Lookup order: `type` (case-insensitive),
+    /// then protocol name (`"a2a"` / `"mq"`). Mirrors Java
+    /// `RemoteClientFactory.create`, which resolves by protocol and throws
+    /// `REMOTE_AGENT_EXECUTION_ERROR` when no provider is registered.
     pub fn create(config: RemoteClientConfig) -> Result<Arc<dyn RemoteClient>, BaseError> {
         let map = Self::global()
             .providers
             .lock()
             .map_err(|e| build_error(StatusCode::ResourceProviderInvalid, format!("provider registry lock poisoned: {e}")))?;
-        // Try type-specific provider first, then protocol name.
+        // Try type-specific provider first (case-insensitive).
         if !config.type_.is_empty() {
-            if let Some(p) = map.get(&config.type_) {
+            if let Some(p) = map.get(&config.type_.to_lowercase()) {
                 return p.create(config);
             }
         }
+        // Then protocol name.
         if let Some(p) = map.get(config.protocol.as_str()) {
             return p.create(config);
         }
-        // MQ fallback: any provider tagged "mq".
-        if config.protocol == ProtocolEnum::Mq {
-            if let Some(p) = map.values().next() {
-                return p.create(config);
+        Err(build_error(
+            StatusCode::RemoteAgentExecutionError,
+            format!("agent_id={}, reason=No RemoteClientProvider registered for protocol={:?} type={}", config.id, config.protocol, config.type_),
+        ))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A2aRemoteClient - RemoteClient backed by the A2A LF SDK
+// ---------------------------------------------------------------------------
+
+/// A [`RemoteClient`] backed by the A2A protocol, delegating to an internal
+/// [`LfA2aClient`] (JSON-RPC over HTTP with SSE streaming).
+///
+/// Mirrors Java `A2ARemoteClient implements RemoteClient`: `start`/`stop` flip
+/// a started flag; `invoke` sends a non-streaming `message/send` and returns
+/// the final text under `"result"`; `stream` sends a streaming
+/// `message/stream` and collects the A2A events into frames. The Java
+/// extension's richer `JiuwenA2aRemoteClient` (with `invokeStreaming` /
+/// `cancelTask`) stays in Java and registers its own provider over the JNI
+/// boundary (step 3); this Rust default is the fallback when no Java provider
+/// is registered.
+pub struct A2aRemoteClient {
+    config: RemoteClientConfig,
+    client: LfA2aClient,
+    started: Mutex<bool>,
+}
+
+impl A2aRemoteClient {
+    /// Build an A2A remote client from a config (requires a non-empty `url`).
+    /// Mirrors Java `A2ARemoteClient(RemoteClientConfig)`, which throws
+    /// `IllegalArgumentException` on a blank endpoint.
+    pub fn new(config: RemoteClientConfig) -> Result<Self, BaseError> {
+        if config.url.is_empty() {
+            return Err(build_error(
+                StatusCode::RemoteAgentExecutionError,
+                format!(
+                    "agent_id={}, reason=A2A remote client requires a non-empty url",
+                    config.id
+                ),
+            ));
+        }
+        let a2a_cfg = A2aClientConfig {
+            endpoint: config.url.clone(),
+            streaming: true,
+        };
+        Ok(Self {
+            config,
+            client: LfA2aClient::new(a2a_cfg),
+            started: Mutex::new(false),
+        })
+    }
+
+    fn ensure_started(&self) {
+        if let Ok(mut s) = self.started.lock() {
+            *s = true;
+        }
+    }
+
+    /// The bound config (for diagnostics).
+    pub fn config(&self) -> &RemoteClientConfig {
+        &self.config
+    }
+}
+
+#[async_trait::async_trait]
+impl RemoteClient for A2aRemoteClient {
+    fn protocol(&self) -> ProtocolEnum {
+        ProtocolEnum::A2a
+    }
+
+    async fn start(&self) -> Result<(), BaseError> {
+        if let Ok(mut s) = self.started.lock() {
+            *s = true;
+        }
+        Ok(())
+    }
+
+    async fn stop(&self) -> Result<(), BaseError> {
+        if let Ok(mut s) = self.started.lock() {
+            *s = false;
+        }
+        Ok(())
+    }
+
+    fn is_started(&self) -> bool {
+        self.started.lock().map(|s| *s).unwrap_or(false)
+    }
+
+    fn is_stopped(&self) -> bool {
+        !self.is_started()
+    }
+
+    async fn invoke(
+        &self,
+        inputs: HashMap<String, serde_json::Value>,
+        timeout: f64,
+    ) -> Result<RemoteInvokeResult, BaseError> {
+        self.ensure_started();
+        let request = serde_json::to_value(&inputs)
+            .unwrap_or_else(|_| serde_json::Value::Object(serde_json::Map::new()));
+        let to = if timeout > 0.0 {
+            timeout as f32
+        } else {
+            A2A_DEFAULT_TIMEOUT
+        };
+        let text = self.client.send_message(&request, to).await?;
+        let mut result = HashMap::new();
+        result.insert("result".to_string(), serde_json::Value::String(text));
+        Ok(result)
+    }
+
+    async fn stream(
+        &self,
+        inputs: HashMap<String, serde_json::Value>,
+        timeout: f64,
+    ) -> Result<Vec<RemoteStreamFrame>, BaseError> {
+        self.ensure_started();
+        let request = serde_json::to_value(&inputs)
+            .unwrap_or_else(|_| serde_json::Value::Object(serde_json::Map::new()));
+        let to = if timeout > 0.0 {
+            timeout as f32
+        } else {
+            A2A_DEFAULT_TIMEOUT
+        };
+        let mut event_stream = self.client.send_streaming(&request, to).await?;
+        let mut frames = Vec::new();
+        while let Some(item) = event_stream.next().await {
+            match item {
+                Ok(event) => {
+                    let payload = serde_json::to_value(&event).ok();
+                    frames.push(RemoteStreamFrame {
+                        payload,
+                        done: Some(false),
+                        error: None,
+                    });
+                }
+                Err(err) => {
+                    frames.push(RemoteStreamFrame {
+                        payload: None,
+                        done: Some(true),
+                        error: Some(err.to_string()),
+                    });
+                    return Ok(frames);
+                }
             }
         }
-        Err(build_error(
-            StatusCode::ResourceProviderInvalid,
-            format!("no RemoteClientProvider for protocol={:?} type={}", config.protocol, config.type_),
-        ))
+        // Mark the final frame as done (empty stream -> single synthetic done).
+        if let Some(last) = frames.last_mut() {
+            last.done = Some(true);
+        } else {
+            frames.push(RemoteStreamFrame {
+                payload: None,
+                done: Some(true),
+                error: None,
+            });
+        }
+        Ok(frames)
+    }
+}
+
+/// Provider SPI for [`A2aRemoteClient`] - mirrors Java
+/// `A2ARemoteClientProvider` (`typeName="A2A"`). Registered under `"a2a"` (the
+/// [`ProtocolEnum::A2a`] string) so `RemoteClientFactory::create` picks it up
+/// for A2A-protocol configs when no Java provider is registered.
+pub struct A2aRemoteClientProvider;
+
+impl RemoteClientProvider for A2aRemoteClientProvider {
+    fn type_name(&self) -> &'static str {
+        "a2a"
+    }
+
+    fn create(&self, config: RemoteClientConfig) -> Result<Arc<dyn RemoteClient>, BaseError> {
+        Ok(Arc::new(A2aRemoteClient::new(config)?))
     }
 }
 
@@ -449,10 +634,11 @@ mod tests {
 
     #[test]
     fn factory_create_without_provider_errors() {
-        // Use a protocol/type unlikely to have a registered provider.
+        // MQ has no built-in provider (A2A does), so this hits the
+        // "no provider registered" branch.
         let cfg = RemoteClientConfig::builder()
             .id("nope")
-            .protocol(ProtocolEnum::A2a)
+            .protocol(ProtocolEnum::Mq)
             .type_("__missing__")
             .build();
         let res = RemoteClientFactory::create(cfg);
@@ -470,7 +656,62 @@ mod tests {
     #[test]
     fn factory_register_and_has_provider() {
         RemoteClientFactory::register(Arc::new(DummyProvider));
+        // Case-insensitive lookup (registered "dummy", queried "DUMMY").
         assert!(RemoteClientFactory::has_provider("dummy"));
+        assert!(RemoteClientFactory::has_provider("DUMMY"));
+    }
+
+    #[test]
+    fn factory_a2a_provider_registered_by_default() {
+        // The A2A default provider is auto-registered under "a2a".
+        assert!(RemoteClientFactory::has_provider("a2a"));
+        assert!(RemoteClientFactory::has_provider("A2A"));
+    }
+
+    #[test]
+    fn a2a_remote_client_requires_url() {
+        let cfg = RemoteClientConfig::builder()
+            .id("a2a-1")
+            .protocol(ProtocolEnum::A2a)
+            .build();
+        let res = A2aRemoteClient::new(cfg);
+        assert!(res.is_err());
+    }
+
+    #[test]
+    fn a2a_remote_client_lifecycle() {
+        let cfg = RemoteClientConfig::builder()
+            .id("a2a-2")
+            .protocol(ProtocolEnum::A2a)
+            .url("http://127.0.0.1:8001/a2a/jsonrpc/")
+            .build();
+        let client = A2aRemoteClient::new(cfg).expect("valid url builds a client");
+        assert_eq!(client.protocol(), ProtocolEnum::A2a);
+        assert!(!client.is_started());
+        assert!(client.is_stopped());
+        // start/stop are async; drive them on a fresh runtime.
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime builds");
+        rt.block_on(async {
+            client.start().await.expect("start ok");
+            assert!(client.is_started());
+            client.stop().await.expect("stop ok");
+            assert!(!client.is_started());
+        });
+    }
+
+    #[test]
+    fn a2a_provider_create_returns_client() {
+        let cfg = RemoteClientConfig::builder()
+            .id("a2a-3")
+            .protocol(ProtocolEnum::A2a)
+            .url("http://127.0.0.1:8001/a2a/jsonrpc/")
+            .build();
+        let client = RemoteClientFactory::create(cfg).expect("A2A provider builds a client");
+        assert_eq!(client.protocol(), ProtocolEnum::A2a);
+        assert!(client.is_stopped());
     }
 
     #[test]
