@@ -19,6 +19,7 @@
         <lombok.version>1.18.32</lombok.version>
         <jackson.version>2.17.0</jackson.version>
         <slf4j.version>2.0.9</slf4j.version>
+        <reactor.version>3.6.2</reactor.version>
 
         <!-- ── Native library packaging ──────────────────────────────────────
              The Rust [lib] name is "jiuwenrust_jni" → libjiuwenrust_jni.so on
@@ -77,6 +78,14 @@
         <!-- A2A wire protocol is handled entirely in Rust (extension/a2a: LfA2aClient
              + a2a-server-lf axum server) reached via JNI (JniA2aClient / JniA2aServer).
              No org.a2aproject.sdk dependency on this jar's classpath. -->
+        <!-- Reactor Core - used by RemoteClient.invokeAsync/streamAsync and
+             ReactiveAdapters (Mono/Flux wrappers over blocking Iterator APIs).
+             Pinned to 3.6.2 to match jiuwen-bbp's reactor-core version. -->
+        <dependency>
+            <groupId>io.projectreactor</groupId>
+            <artifactId>reactor-core</artifactId>
+            <version>${reactor.version}</version>
+        </dependency>
     </dependencies>
 
     <build>
