@@ -1,16 +1,19 @@
 package com.openjiuwen.jni;
 
 /**
- * JNI bridge for the Rust {@code Runner} lifecycle (step 3d-3).
+ * JNI bridge for the Rust {@code Runner} lifecycle + agent execution
+ * (steps 3d-3 / 3d-4).
  *
  * <p>The Java {@link com.openjiuwen.core.runner.Runner} facade routes
- * {@code start()} / {@code stop()} / {@code release(sessionId)} through here
- * so the actual lifecycle flag flips + checkpointer release run in Rust on the
- * tokio runtime. The Java side is a thin glue layer (core rule: Rust implements
- * behavior, Java only delegates).
+ * {@code start()} / {@code stop()} / {@code release(sessionId)} (3d-3) and
+ * {@code runAgent} / {@code runAgentStreaming} (3d-4) through here so the
+ * actual lifecycle flag flips, checkpointer release and agent execution run in
+ * Rust on the tokio runtime. The Java side is a thin glue layer (core rule:
+ * Rust implements behavior, Java only delegates).
  *
- * <p>Static utility — the native methods take no instance handle (the Rust
- * {@code Runner} is itself a process-global singleton).
+ * <p>Static utility - the native methods take no instance handle (the Rust
+ * {@code Runner} is itself a process-global singleton; agent ids resolve
+ * against the Rust agent registries).
  *
  * <p>The native methods are registered by Rust {@code JNI_OnLoad} via
  * {@code register_runner_methods}. Until then they raise
@@ -43,7 +46,49 @@ public final class JniRunner {
     /**
      * Release a session's checkpointer state (idempotent; unknown session is a no-op).
      *
-     * @param sessionId the session id to release (empty → no-op)
+     * @param sessionId the session id to release (empty -> no-op)
      */
     public static native void nativeRelease(String sessionId);
+
+    /**
+     * Set the global runner config on the Rust side (mirrors {@code Runner.setConfig}).
+     *
+     * <p>The {@code configJson} must use snake_case field names (matching Rust's
+     * serde defaults) so the Rust {@code RunnerConfig} deserializes correctly;
+     * the Java caller serializes with a SNAKE_CASE naming strategy.
+     *
+     * @param configJson snake_case JSON of {@link com.openjiuwen.core.runner.RunnerConfig}
+     */
+    public static native void nativeSetConfig(String configJson);
+
+    /**
+     * Run an agent (non-streaming) on the Rust execution sink.
+     *
+     * <p>The {@code agentId} is resolved against the Rust agent registries
+     * (controller-agent registry first, then react-agent registry) and invoked
+     * on the tokio runtime. For controller agents the {@code ControllerOutput}
+     * is reduced to a {@code {output, result_type}} answer map; for react
+     * agents the {@code {output, result_type}} value is returned as-is.
+     *
+     * @param agentId    the agent card id (registered via JniControllerAgent / JniReActAgent)
+     * @param inputsJson JSON inputs (e.g. {@code {"query": "...", "conversation_id": "..."}})
+     * @param sessionId  optional session / conversation id (empty or null for a fresh session)
+     * @return JSON result string: {@code {"output": "...", "result_type": "answer"}}
+     *         on success, or an error object on failure
+     */
+    public static native String nativeRunAgent(String agentId, String inputsJson, String sessionId);
+
+    /**
+     * Run an agent in streaming mode on the Rust execution sink.
+     *
+     * <p>Collects the stream chunks on the Rust side and returns them as a JSON
+     * array string. Each element is a {@code {output, result_type}} answer map
+     * (controller) or a {@code {type, payload}} chunk map (react).
+     *
+     * @param agentId    the agent card id
+     * @param inputsJson JSON inputs
+     * @param sessionId  optional session id
+     * @return JSON array string of chunk objects, or an error object on failure
+     */
+    public static native String nativeRunAgentStreaming(String agentId, String inputsJson, String sessionId);
 }

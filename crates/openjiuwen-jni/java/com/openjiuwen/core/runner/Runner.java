@@ -1,16 +1,22 @@
 /*
- * agent-core-rust — API compatible with agent-core-java (0.1.12)
+ * agent-core-rust - API compatible with agent-core-java (0.1.12)
  */
 
 package com.openjiuwen.core.runner;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.core.context.ModelContext;
 import com.openjiuwen.core.runner.resourcemanager.ResourceMgr;
 import com.openjiuwen.core.runner.base.Result;
+import com.openjiuwen.core.session.Session;
 import com.openjiuwen.core.session.stream.StreamMode;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
+import com.openjiuwen.jni.JniControllerAgent;
+import com.openjiuwen.jni.JniReActAgent;
 import com.openjiuwen.jni.JniRunner;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -25,14 +31,23 @@ import java.util.function.Supplier;
  * static facade so cockpit consumers ({@code RunnerA2aAgentHandler},
  * {@code ReActControllerAgent}) compile unchanged.
  *
- * <p><b>Phase 3c state:</b> method bodies raise
- * {@link UnsupportedOperationException} — the Rust agent-execution sink and
- * the native {@code JniRunner} bridge are wired in Phase 3d. Until then this
- * jar satisfies compile-time symbol resolution only.
+ * <p><b>Phase 3d state:</b> {@code start}/{@code stop}/{@code release} (3d-3)
+ * and {@code runAgent}/{@code runAgentStreaming} (3d-4) delegate to the Rust
+ * agent-execution sink via the {@code JniRunner} native bridge. The agent id is
+ * resolved against the Rust agent registries and the agent runs on the tokio
+ * runtime; this Java facade only resolves the id + serializes inputs (core
+ * rule: Rust implements behavior, Java only delegates).
  */
 public final class Runner {
 
     private static final ResourceMgr RESOURCE_MGR = new ResourceMgr();
+
+    /** Jackson mapper for inputs serialization + result parsing. */
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    /** SNAKE_CASE mapper for {@link RunnerConfig} serialization (aligns with Rust serde). */
+    private static final ObjectMapper SNAKE_MAPPER = new ObjectMapper()
+            .setPropertyNamingStrategy(com.fasterxml.jackson.databind.PropertyNamingStrategies.SNAKE_CASE);
 
     private Runner() {}
 
@@ -75,14 +90,15 @@ public final class Runner {
     /**
      * Execute a single agent with given inputs.
      *
-     * @param agent   Agent name (String) or agent instance
-     * @param inputs  Input data for the agent
-     * @param session Session ID or session instance
-     * @param context Model context
-     * @return Agent execution result
+     * @param agent   Agent id (String) or agent instance (JniControllerAgent / JniReActAgent)
+     * @param inputs  Input data for the agent (Map / List / JSON string)
+     * @param session Session id (String) or session instance (implements {@link Session})
+     * @param context Model context (unused by the Rust sink; kept for API parity)
+     * @return Agent execution result - a {@code Map<String,Object>} with an
+     *         {@code output} key on success
      */
     public static Object runAgent(Object agent, Object inputs, Object session, ModelContext context) {
-        throw new UnsupportedOperationException("Runner.runAgent not wired until Phase 3d");
+        return runAgent(agent, inputs, session, context, null);
     }
 
     /**
@@ -90,22 +106,27 @@ public final class Runner {
      */
     public static Object runAgent(Object agent, Object inputs, Object session, ModelContext context,
                                   Map<String, Object> envs) {
-        throw new UnsupportedOperationException("Runner.runAgent(envs) not wired until Phase 3d");
+        String agentId = resolveAgentId(agent);
+        String inputsJson = toJson(inputs);
+        String sessionId = resolveSessionId(session);
+        String resultJson = JniRunner.nativeRunAgent(agentId, inputsJson, sessionId);
+        return parseResultMap(resultJson, "runAgent");
     }
 
     /**
      * Execute a single agent with streaming output support.
      *
-     * @param agent       Agent name (String) or agent instance
+     * @param agent       Agent id (String) or agent instance
      * @param inputs      Input data for the agent
-     * @param session     Session ID or session instance
-     * @param context     Model context
-     * @param streamModes Types of streaming data to output
-     * @return Iterator of streaming chunks
+     * @param session     Session id or session instance
+     * @param context     Model context (unused by the Rust sink)
+     * @param streamModes Types of streaming data to output (unused by the Rust sink)
+     * @return Iterator of streaming chunks (each a {@code Map<String,Object>})
      */
+    @SuppressWarnings("unchecked")
     public static Iterator<Object> runAgentStreaming(Object agent, Object inputs, Object session,
                                                       ModelContext context, List<StreamMode> streamModes) {
-        throw new UnsupportedOperationException("Runner.runAgentStreaming not wired until Phase 3d");
+        return runAgentStreaming(agent, inputs, session, context, streamModes, null);
     }
 
     /**
@@ -114,7 +135,11 @@ public final class Runner {
     public static Iterator<Object> runAgentStreaming(Object agent, Object inputs, Object session,
                                                       ModelContext context, List<StreamMode> streamModes,
                                                       Map<String, Object> envs) {
-        throw new UnsupportedOperationException("Runner.runAgentStreaming(envs) not wired until Phase 3d");
+        String agentId = resolveAgentId(agent);
+        String inputsJson = toJson(inputs);
+        String sessionId = resolveSessionId(session);
+        String resultJson = JniRunner.nativeRunAgentStreaming(agentId, inputsJson, sessionId);
+        return parseResultIterator(resultJson);
     }
 
     // ========== Release ==========
@@ -129,5 +154,177 @@ public final class Runner {
      */
     public static void release(String sessionId) {
         JniRunner.nativeRelease(sessionId == null ? "" : sessionId);
+    }
+
+    // ========== Config ==========
+
+    /**
+     * Set the global runner configuration.
+     * <p>Stores the config Java-side (so {@link #getConfig()} sees it) and
+     * delegates to the Rust {@code Runner::set_config} via the
+     * {@code JniRunner} native bridge so the Rust runtime receives the
+     * checkpointer / kv / vector store SPI maps (consumed by the 3d-5 sinks).
+     * The SNAKE_CASE serialization aligns with Rust's serde field names;
+     * mismatched fields fall back to Rust defaults.
+     *
+     * @param config the runner config
+     */
+    public static void setConfig(RunnerConfig config) {
+        RunnerConfig.setRunnerConfig(config);
+        try {
+            JniRunner.nativeSetConfig(SNAKE_MAPPER.writeValueAsString(config));
+        } catch (Exception e) {
+            // best-effort: Rust side keeps defaults; Java side still has the config.
+            System.err.println("[Runner.setConfig] failed to delegate to Rust: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Get the global runner configuration (the default if none has been set).
+     *
+     * @return the active runner config
+     */
+    public static RunnerConfig getConfig() {
+        return RunnerConfig.getRunnerConfig();
+    }
+
+    // ========== Internal helpers ==========
+
+    /**
+     * Resolve the agent id from a {@code String} id or a
+     * {@link JniControllerAgent} / {@link JniReActAgent} instance.
+     */
+    private static String resolveAgentId(Object agent) {
+        if (agent == null) {
+            throw new IllegalArgumentException("agent must not be null");
+        }
+        if (agent instanceof String s) {
+            return s;
+        }
+        if (agent instanceof JniControllerAgent c) {
+            return c.getAgentId();
+        }
+        if (agent instanceof JniReActAgent r) {
+            return r.getAgentId();
+        }
+        throw new IllegalArgumentException(
+                "Unsupported agent type: " + agent.getClass().getName()
+                        + " (expected String, JniControllerAgent or JniReActAgent)");
+    }
+
+    /**
+     * Resolve the session id from a {@code String} or a session instance that
+     * implements {@link Session} (e.g. {@code AgentSessionApi} and subclasses).
+     * Returns {@code null} for a null / unrecognized session so the Rust side
+     * creates a fresh one.
+     */
+    private static String resolveSessionId(Object session) {
+        if (session == null) {
+            return null;
+        }
+        if (session instanceof String s) {
+            return s;
+        }
+        if (session instanceof Session sess) {
+            return sess.getSessionId();
+        }
+        return null;
+    }
+
+    /** Serialize inputs to JSON. Strings are passed through as-is. */
+    private static String toJson(Object inputs) {
+        if (inputs == null) {
+            return "{}";
+        }
+        if (inputs instanceof String s) {
+            return s;
+        }
+        try {
+            return MAPPER.writeValueAsString(inputs);
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to serialize runAgent inputs: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Parse a {@code nativeRunAgent} result JSON into a {@code Map}. A result
+     * carrying an {@code output} key is the success shape; an error object
+     * (carrying {@code error} / {@code message} / {@code code} or
+     * {@code result_type == "error"}) is raised as a runtime exception.
+     */
+    @SuppressWarnings("unchecked")
+    private static Object parseResultMap(String resultJson, String opName) {
+        if (resultJson == null || resultJson.isEmpty()) {
+            throw new RuntimeException("Runner." + opName + " returned an empty result");
+        }
+        Object parsed;
+        try {
+            parsed = MAPPER.readValue(resultJson, Object.class);
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to parse Runner." + opName + " result: " + e.getMessage(), e);
+        }
+        if (!(parsed instanceof Map<?, ?> rawMap)) {
+            return parsed;
+        }
+        Map<String, Object> map = (Map<String, Object>) rawMap;
+        if (map.containsKey("output")) {
+            return map;
+        }
+        // Error path - extract a human-readable message.
+        Object errMsg = map.get("error");
+        if (errMsg == null) {
+            errMsg = map.get("message");
+        }
+        if (errMsg == null && map.containsKey("code")) {
+            errMsg = "code=" + map.get("code");
+        }
+        if (errMsg != null || "error".equals(map.get("result_type"))) {
+            throw new RuntimeException("Runner." + opName + " failed: " + errMsg);
+        }
+        return map;
+    }
+
+    /**
+     * Parse a {@code nativeRunAgentStreaming} result JSON into a chunk iterator.
+     * A JSON array yields one map per chunk; an error object is raised as a
+     * runtime exception; anything else yields an empty iterator.
+     */
+    @SuppressWarnings("unchecked")
+    private static Iterator<Object> parseResultIterator(String resultJson) {
+        if (resultJson == null || resultJson.isEmpty()) {
+            return Collections.<Object>emptyList().iterator();
+        }
+        Object parsed;
+        try {
+            parsed = MAPPER.readValue(resultJson, Object.class);
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to parse Runner.runAgentStreaming result: " + e.getMessage(), e);
+        }
+        if (parsed instanceof Map<?, ?> rawMap) {
+            Map<String, Object> map = (Map<String, Object>) rawMap;
+            Object errMsg = map.get("error");
+            if (errMsg == null) {
+                errMsg = map.get("message");
+            }
+            if (errMsg == null && map.containsKey("code")) {
+                errMsg = "code=" + map.get("code");
+            }
+            if (errMsg != null || "error".equals(map.get("result_type"))) {
+                throw new RuntimeException("Runner.runAgentStreaming failed: " + errMsg);
+            }
+            return Collections.<Object>emptyList().iterator();
+        }
+        if (parsed instanceof List<?> list) {
+            List<Object> chunks = new ArrayList<>();
+            for (Object item : list) {
+                if (item != null) {
+                    chunks.add(item);
+                }
+            }
+            return chunks.iterator();
+        }
+        return Collections.<Object>emptyList().iterator();
     }
 }
