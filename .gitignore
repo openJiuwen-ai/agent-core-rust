@@ -42,3 +42,7 @@ __pycache__/
 *.egg-info/
 .venv/
 venv/
+# Maturin-built native extension (rebuilt per toolchain/platform; ~20MB binary)
+**/openjiuwenrust/_rust.*.so
+**/openjiuwenrust/_rust.*.pyd
+**/openjiuwenrust/_rust.*.dylib
