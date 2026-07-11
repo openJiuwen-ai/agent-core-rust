@@ -30,7 +30,12 @@ import com.openjiuwen.core.controller.schema.Event;
  */
 public final class JniEventQueue {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    // SNAKE_CASE so the Java camelCase ControllerConfig fields (maxConcurrentTasks,
+    // scheduleInterval, ...) align with Rust's snake_case serde fields across the
+    // JSON boundary (same convention as JniTaskManager).
+    private static final ObjectMapper MAPPER = new ObjectMapper()
+            .setPropertyNamingStrategy(
+                    com.fasterxml.jackson.databind.PropertyNamingStrategies.SNAKE_CASE);
 
     static {
         NativeLibLoader.load();

@@ -147,12 +147,12 @@ public class TaskManager {
     }
 
     /**
-     * Remove matching tasks. Not exercised on production paths.
+     * Remove matching tasks.
      *
      * @param taskFilter filter
      */
     public void removeTask(TaskFilter taskFilter) {
-        throw new UnsupportedOperationException("removeTask not exercised on production paths");
+        JniTaskManager.removeTask(handle, taskFilter);
     }
 
     /**

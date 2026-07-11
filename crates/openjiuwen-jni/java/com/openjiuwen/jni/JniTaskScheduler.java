@@ -1,5 +1,8 @@
 package com.openjiuwen.jni;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.openjiuwen.core.controller.ControllerConfig;
+
 /**
  * JNI bridge for Rust {@code TaskScheduler} (the async task scheduling surface).
  *
@@ -22,6 +25,12 @@ package com.openjiuwen.jni;
  */
 public final class JniTaskScheduler {
 
+    // SNAKE_CASE so the Java camelCase ControllerConfig fields align with Rust's
+    // snake_case serde fields across the JSON boundary.
+    private static final ObjectMapper MAPPER = new ObjectMapper()
+            .setPropertyNamingStrategy(
+                    com.fasterxml.jackson.databind.PropertyNamingStrategies.SNAKE_CASE);
+
     static {
         NativeLibLoader.load();
     }
@@ -41,9 +50,12 @@ public final class JniTaskScheduler {
 
     public static native boolean nativeCancelTask(String handle, String taskId);
 
-    public static String create(Object config) {
-        // Config is serialized on the delegator side if/when a Rust ctor signature lands.
-        // For the skeleton milestone the handle is allocated but not yet backed by Rust.
-        return nativeCreate(config != null ? config.toString() : "null");
+    public static String create(ControllerConfig config) {
+        try {
+            return nativeCreate(config != null
+                    ? MAPPER.writeValueAsString(config) : "{}");
+        } catch (Exception e) {
+            return nativeCreate("{}");
+        }
     }
 }

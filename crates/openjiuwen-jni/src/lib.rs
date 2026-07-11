@@ -21,6 +21,11 @@ mod jni_chunk_merge;
 mod jni_runner;
 mod jni_context_engine;
 mod jni_redis_store;
+mod jni_token_counter;
+mod jni_inmemory_checkpointer;
+mod jni_task_manager;
+mod jni_event_queue;
+mod jni_task_scheduler;
 
 use std::sync::atomic::{AtomicPtr, Ordering};
 
@@ -71,6 +76,11 @@ pub extern "system" fn JNI_OnLoad(
     jni_runner::register_runner_methods(&mut env);
     jni_context_engine::register_context_engine_methods(&mut env);
     jni_redis_store::register_redis_store_methods(&mut env);
+    jni_token_counter::register_token_counter_methods(&mut env);
+    jni_inmemory_checkpointer::register_inmemory_checkpointer_methods(&mut env);
+    jni_task_manager::register_task_manager_methods(&mut env);
+    jni_event_queue::register_event_queue_methods(&mut env);
+    jni_task_scheduler::register_task_scheduler_methods(&mut env);
 
     log::info!("openjiuwen-jni JNI_OnLoad complete");
 

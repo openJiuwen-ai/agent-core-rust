@@ -10,16 +10,23 @@ import com.openjiuwen.core.controller.modules.EventHandler;
 import com.openjiuwen.core.controller.modules.EventQueue;
 import com.openjiuwen.core.controller.modules.TaskExecutor;
 import com.openjiuwen.core.controller.modules.TaskExecutorDependencies;
+import com.openjiuwen.core.controller.modules.TaskFilter;
 import com.openjiuwen.core.controller.modules.TaskManager;
+import com.openjiuwen.core.controller.modules.TaskManagerState;
 import com.openjiuwen.core.controller.modules.TaskScheduler;
 import com.openjiuwen.core.controller.schema.ControllerOutput;
+import com.openjiuwen.core.controller.schema.ControllerOutputChunk;
+import com.openjiuwen.core.controller.schema.ControllerOutputPayload;
 import com.openjiuwen.core.controller.schema.InputEvent;
+import com.openjiuwen.core.controller.schema.Task;
+import com.openjiuwen.core.controller.schema.TaskStatus;
 import com.openjiuwen.core.session.AgentSessionApi;
 import com.openjiuwen.core.session.stream.StreamMode;
 
-import java.util.Collections;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 
 /**
@@ -148,6 +155,13 @@ public class Controller {
     }
 
     public void start() {
+        if (eventQueue != null) {
+            eventQueue.start();
+            // Wire the handler into the event queue here (mirrors the vendored
+            // original): setEventHandler stores it on the Java handler object but
+            // the queue only picks it up at start time.
+            eventQueue.setEventHandler(eventHandler);
+        }
         if (taskScheduler != null) {
             taskScheduler.start();
         }
@@ -158,7 +172,108 @@ public class Controller {
         if (taskScheduler != null) {
             taskScheduler.stop();
         }
+        if (eventQueue != null) {
+            eventQueue.stop();
+        }
         this.started = false;
+    }
+
+    /**
+     * Restore the TaskManager state previously persisted into the session's
+     * {@code controller} state blob (under the {@code task_manager_state} key).
+     *
+     * <p>The actual task-store behaviour lives in Rust ({@code AsyncTaskManager}
+     * via {@code JniTaskManager.loadState}); this is the Java glue that reads the
+     * checkpoint blob from the session and feeds it to the Rust store. Returns
+     * {@code true} when a saved state was found and loaded.
+     *
+     * @param session session whose checkpoint to restore
+     * @return whether a saved TaskManager state was restored
+     */
+    public boolean restoreTaskManagerState(AgentSessionApi session) {
+        if (session == null || taskManager == null) {
+            return false;
+        }
+        try {
+            Object controllerState = session.getState("controller");
+            if (!(controllerState instanceof Map<?, ?> stateMap)) {
+                return false;
+            }
+            Object tmState = stateMap.get("task_manager_state");
+            if (!(tmState instanceof Map<?, ?>)) {
+                return false;
+            }
+            @SuppressWarnings("unchecked")
+            Map<String, Object> tmMap = (Map<String, Object>) tmState;
+            taskManager.loadState(TaskManagerState.fromMap(tmMap));
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * Snapshot the current TaskManager state into the session's {@code controller}
+     * state blob (under the {@code task_manager_state} key) so it can be restored
+     * by {@link #restoreTaskManagerState} on a later stream for the same session.
+     *
+     * <p>The snapshot itself is produced by Rust ({@code AsyncTaskManager} via
+     * {@code JniTaskManager.getState}); this is the Java glue that writes it into
+     * the session. Existing {@code controller} blob entries are preserved.
+     *
+     * @param session session to persist the TaskManager state into
+     */
+    public void saveTaskManagerState(AgentSessionApi session) {
+        if (session == null || taskManager == null) {
+            return;
+        }
+        try {
+            Map<String, Object> stateMap = new HashMap<>();
+            Object existing = session.getState("controller");
+            if (existing instanceof Map<?, ?> map) {
+                for (Map.Entry<?, ?> entry : map.entrySet()) {
+                    if (entry.getKey() instanceof String key && entry.getValue() != null) {
+                        stateMap.put(key, entry.getValue());
+                    }
+                }
+            }
+            stateMap.put("task_manager_state", taskManager.getState().toMap());
+            session.updateState(Map.of("controller", (Object) stateMap));
+        } catch (Exception e) {
+            // Best-effort persistence: a snapshot failure must not break the stream.
+        }
+    }
+
+    /**
+     * Emit the {@code all_tasks_processed} completion chunk to the session stream
+     * when no active (SUBMITTED/WORKING) tasks remain for the session.
+     *
+     * <p>On the Cockpit parallel-streaming path the completion signal is driven by
+     * the Java {@code CockpitTaskScheduler}; this base hook exists so the app's
+     * reflective {@code ControllerAccess} lookup resolves at class-load time. The
+     * task-state read is served by Rust ({@code JniTaskManager.getTask}).
+     *
+     * @param session session to emit the completion signal to
+     */
+    public void emitCompletionSignalIfIdle(AgentSessionApi session) {
+        if (session == null || taskManager == null) {
+            return;
+        }
+        try {
+            List<Task> tasks = taskManager.getTask(TaskFilter.bySessionId(session.getSessionId()));
+            boolean allDone = tasks.isEmpty() || tasks.stream().noneMatch(t ->
+                    t.getStatus() == TaskStatus.SUBMITTED || t.getStatus() == TaskStatus.WORKING);
+            if (!allDone) {
+                return;
+            }
+            ControllerOutputChunk completionChunk = new ControllerOutputChunk(
+                    0,
+                    ControllerOutputPayload.allTasksProcessed("All tasks have been successfully processed"),
+                    true);
+            session.writeStream(completionChunk);
+        } catch (Exception e) {
+            // Best-effort: a completion-signal failure must not break the stream.
+        }
     }
 
     public ControllerOutput invoke(InputEvent inputs, AgentSessionApi session) {
@@ -169,9 +284,135 @@ public class Controller {
             InputEvent inputs,
             AgentSessionApi session,
             List<StreamMode> streamModes) {
+        // Ensure started
         if (!started) {
             start();
         }
-        return Collections.emptyIterator();
+
+        String agentId = card != null ? card.getId() : null;
+        String sessionId = session.getSessionId();
+
+        // Restore any previously persisted TaskManager state for this session.
+        restoreTaskManagerState(session);
+
+        // Register the session so the scheduler can resolve it for task execution.
+        if (taskScheduler != null) {
+            taskScheduler.getSessions().put(sessionId, session);
+        }
+
+        try {
+            // Subscribe to events + publish the input event (the handler creates
+            // the task). The dispatch behaviour lives in Rust/ParallelEventQueue.
+            if (eventQueue != null) {
+                eventQueue.subscribe(agentId, sessionId);
+                eventQueue.publishEvent(agentId, session, inputs);
+            }
+            emitCompletionSignalIfIdle(session);
+
+            // Return an iterator that reads from the session stream and stops on
+            // the all_tasks_processed completion signal.
+            @SuppressWarnings("deprecation")
+            Iterator<Object> sessionStream = session.streamIterator();
+            return new ControllerStreamIterator(
+                    sessionStream, session, agentId, sessionId, this
+            );
+        } catch (RuntimeException e) {
+            cleanup(agentId, sessionId, session);
+            throw e;
+        } catch (Exception e) {
+            cleanup(agentId, sessionId, session);
+            throw new RuntimeException("Controller runtime error: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Tear down a stream's subscriptions + persist TaskManager state. Called by
+     * {@link ControllerStreamIterator} when the stream completes.
+     */
+    private void cleanup(String agentId, String sessionId, AgentSessionApi session) {
+        saveTaskManagerState(session);
+        if (eventQueue != null) {
+            eventQueue.unsubscribe(agentId, sessionId);
+        }
+        if (taskScheduler != null) {
+            taskScheduler.getSessions().remove(sessionId);
+        }
+    }
+
+    /**
+     * Wrapping iterator that reads from the session stream, detects the
+     * {@code all_tasks_processed} completion signal, and runs {@link #cleanup}
+     * when the stream ends.
+     */
+    private static final class ControllerStreamIterator implements Iterator<Object>, AutoCloseable {
+
+        private final Iterator<Object> delegate;
+        private final AgentSessionApi session;
+        private final String agentId;
+        private final String sessionId;
+        private final Controller controller;
+
+        private Object nextItem;
+        private boolean done = false;
+
+        ControllerStreamIterator(Iterator<Object> delegate, AgentSessionApi session,
+                                 String agentId, String sessionId, Controller controller) {
+            this.delegate = delegate;
+            this.session = session;
+            this.agentId = agentId;
+            this.sessionId = sessionId;
+            this.controller = controller;
+        }
+
+        @Override
+        public boolean hasNext() {
+            if (done) {
+                return false;
+            }
+            if (nextItem != null) {
+                return true;
+            }
+            while (delegate.hasNext()) {
+                Object item = delegate.next();
+
+                if (item instanceof ControllerOutputChunk chunk) {
+                    if (chunk.getControllerPayload() != null
+                            && ControllerOutputPayload.ALL_TASKS_PROCESSED.equals(
+                                    chunk.getControllerPayload().getType())) {
+                        finishStream();
+                        return false;
+                    }
+                }
+
+                nextItem = item;
+                return true;
+            }
+
+            // Stream ended naturally
+            finishStream();
+            return false;
+        }
+
+        @Override
+        public Object next() {
+            if (done || nextItem == null) {
+                throw new java.util.NoSuchElementException();
+            }
+            Object result = nextItem;
+            nextItem = null;
+            return result;
+        }
+
+        private void finishStream() {
+            if (!done) {
+                done = true;
+                controller.cleanup(agentId, sessionId, session);
+            }
+        }
+
+        @Override
+        public void close() {
+            finishStream();
+        }
     }
 }

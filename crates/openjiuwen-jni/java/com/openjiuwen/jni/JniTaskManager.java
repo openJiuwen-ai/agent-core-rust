@@ -36,7 +36,11 @@ import java.util.List;
  */
 public final class JniTaskManager {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    // SNAKE_CASE so Java camelCase fields (sessionId, taskId, priorityIndex, ...)
+    // align with Rust's snake_case serde fields across the JSON boundary.
+    private static final ObjectMapper MAPPER = new ObjectMapper()
+            .setPropertyNamingStrategy(
+                    com.fasterxml.jackson.databind.PropertyNamingStrategies.SNAKE_CASE);
 
     static {
         NativeLibLoader.load();
@@ -53,6 +57,8 @@ public final class JniTaskManager {
     public static native void nativeAddTask(String handle, String taskJson);
 
     public static native String nativeGetTask(String handle, String filterJson);
+
+    public static native void nativeRemoveTask(String handle, String filterJson);
 
     public static native void nativeUpdateTaskStatus(String handle, String taskId, String newStatus);
 
@@ -88,6 +94,15 @@ public final class JniTaskManager {
                     MAPPER.getTypeFactory().constructCollectionType(List.class, Task.class));
         } catch (Exception e) {
             throw new RuntimeException("JniTaskManager.getTask failed: " + e.getMessage(), e);
+        }
+    }
+
+    public static void removeTask(String handle, TaskFilter filter) {
+        try {
+            String filterJson = filter != null ? MAPPER.writeValueAsString(filter) : "{}";
+            nativeRemoveTask(handle, filterJson);
+        } catch (Exception e) {
+            throw new RuntimeException("JniTaskManager.removeTask serialize filter failed: " + e.getMessage(), e);
         }
     }
 
