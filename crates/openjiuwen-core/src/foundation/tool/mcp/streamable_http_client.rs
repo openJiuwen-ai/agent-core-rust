@@ -294,6 +294,89 @@ impl McpClient for StreamableHttpMcpClient {
     fn server_path(&self) -> &str {
         &self.config.server_path
     }
+
+    async fn send_custom_request(
+        &self,
+        method: &str,
+        params: &serde_json::Value,
+        _timeout: f32,
+    ) -> Result<serde_json::Value, BaseError> {
+        use rmcp::model::{ClientRequest, CustomRequest, ServerResult};
+
+        let build_req = || {
+            CustomRequest::new(
+                method.to_string(),
+                if params.is_null() {
+                    None
+                } else {
+                    Some(params.clone())
+                },
+            )
+        };
+
+        let send = |peer: Peer<RoleClient>| {
+            let req = ClientRequest::CustomRequest(build_req());
+            async move { peer.send_request(req).await }
+        };
+
+        let result = match self.peer().ok() {
+            Some(peer) => match send(peer.clone()).await {
+                Ok(r) => r,
+                Err(e) if is_recoverable_transport_error(&e) => {
+                    log::warn!(
+                        "MCP streamable_http send_custom '{}' transport error on server '{}', reconnecting: {}",
+                        method,
+                        self.config.server_name,
+                        e
+                    );
+                    self.reconnect().await?;
+                    send(self.peer()?).await.map_err(|e| {
+                        build_error(
+                            StatusCode::ToolMcpExecutionError,
+                            format!(
+                                "MCP send_custom '{}' failed on server '{}' (after reconnect): {}",
+                                method, self.config.server_name, e
+                            ),
+                        )
+                    })?
+                }
+                Err(e) => {
+                    return Err(build_error(
+                        StatusCode::ToolMcpExecutionError,
+                        format!(
+                            "MCP send_custom '{}' failed on server '{}': {}",
+                            method, self.config.server_name, e
+                        ),
+                    ))
+                }
+            },
+            None => {
+                log::debug!(
+                    "MCP streamable_http send_custom '{}': no session for server '{}', reconnecting",
+                    method,
+                    self.config.server_name
+                );
+                self.reconnect().await?;
+                send(self.peer()?).await.map_err(|e| {
+                    build_error(
+                        StatusCode::ToolMcpExecutionError,
+                        format!(
+                            "MCP send_custom '{}' failed on server '{}' (after reconnect): {}",
+                            method, self.config.server_name, e
+                        ),
+                    )
+                })?
+            }
+        };
+
+        // CustomResult is the catch-all for custom methods; a strongly-typed
+        // ServerResult variant may still come back for a method rmcp knows
+        // (e.g. a plain tools/call). Accept both — the host adapter parses.
+        match result {
+            ServerResult::CustomResult(c) => Ok(c.0),
+            other => Ok(serde_json::to_value(other).unwrap_or(serde_json::Value::Null)),
+        }
+    }
 }
 
 impl StreamableHttpMcpClient {
@@ -302,16 +385,17 @@ impl StreamableHttpMcpClient {
     /// owns the reqwest client + SSE stream + POST channel internally; the
     /// `RunningService` owns the transport.
     async fn try_connect_once(&self) -> Result<(), BaseError> {
-        let url = self.config.params.get("url").and_then(|v| v.as_str()).ok_or_else(|| {
-            build_error(
+        let url = self.url();
+        if url.is_empty() {
+            return Err(build_error(
                 StatusCode::ConfigError,
                 format!(
-                    "streamable_http MCP server '{}' missing params.url",
+                    "streamable_http MCP server '{}' missing url (checked params.url and server_path)",
                     self.config.server_name
                 ),
-            )
-        })?;
-        let transport = StreamableHttpClientTransport::from_uri(url);
+            ));
+        }
+        let transport = StreamableHttpClientTransport::from_uri(url.as_str());
         let service = serve_client((), transport).await.map_err(|e| {
             build_error(
                 StatusCode::ToolExecutionError,

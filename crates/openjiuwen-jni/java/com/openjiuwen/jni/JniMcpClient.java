@@ -70,6 +70,7 @@ public class JniMcpClient implements McpClient {
     private native boolean nativeDisconnect(long handle, float timeout);
     private native String nativeListTools(long handle, float timeout);
     private native String nativeCallTool(long handle, String toolName, String argsJson, float timeout);
+    private native String nativeSendCustomRequest(long handle, String method, String paramsJson, float timeout);
     private native void nativeDestroy(long handle);
 
     // --- McpClient implementation ---
@@ -137,6 +138,32 @@ public class JniMcpClient implements McpClient {
     @Override
     public String getServerPath() {
         return serverPath != null ? serverPath : "";
+    }
+
+    /**
+     * Send an arbitrary MCP JSON-RPC request and return the raw parsed response.
+     *
+     * <p>Used by MCP extension methods (e.g. {@code tasks/get}, {@code tasks/update},
+     * {@code tasks/result}, or a task-augmented {@code tools/call} carrying
+     * {@code _meta} and a {@code task} field). The core does NOT interpret task
+     * semantics — an extension adapter builds the {@code params} payload per the
+     * MCP spec and parses the returned JSON itself. This keeps core free of any
+     * extension types (no dependency on CockpitMcpClientCapabilities), while still
+     * letting the host route task RPC through the Rust rmcp kernel.
+     *
+     * @param method the JSON-RPC method name (e.g. {@code "tasks/get"})
+     * @param params the request params as a Map (serialized to JSON); {@code null} → no-params request
+     * @param timeout seconds ({@code -1} = no timeout)
+     * @return the raw response parsed to a Java Object (Map / List / scalar), or {@code null}
+     * @throws Exception on serialization or Rust-side transport error
+     */
+    public Object sendCustomRequest(String method, Map<String, Object> params, float timeout) throws Exception {
+        String paramsJson = params != null ? MAPPER.writeValueAsString(params) : "{}";
+        String json = nativeSendCustomRequest(handle, method, paramsJson, timeout);
+        if (json == null) {
+            return null;
+        }
+        return MAPPER.readValue(json.trim(), Object.class);
     }
 
     /** Drop the Rust handle — kills the child subprocess. Idempotent. */

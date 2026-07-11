@@ -156,6 +156,29 @@ pub trait McpClient: Send + Sync {
 
     /// Server path / identifier (for logging).
     fn server_path(&self) -> &str;
+
+    /// Send an arbitrary MCP JSON-RPC request and return the raw response.
+    ///
+    /// Used for MCP extension methods (e.g. `tasks/get`, `tasks/update`,
+    /// `tasks/result`, or a task-augmented `tools/call` carrying `_meta` and
+    /// a `task` field). The core does NOT interpret task semantics — the
+    /// caller (host binding / extension adapter) builds the `params` payload
+    /// per the MCP spec and parses the returned JSON itself.
+    ///
+    /// `params` may be `Value::Null` for methods that take no params; the
+    /// implementation maps that to a params-less request. Default impl
+    /// returns unsupported so concrete clients must opt in.
+    async fn send_custom_request(
+        &self,
+        _method: &str,
+        _params: &serde_json::Value,
+        _timeout: f32,
+    ) -> Result<serde_json::Value, BaseError> {
+        Err(build_error(
+            StatusCode::ToolMcpExecutionError,
+            "send_custom_request is not supported by this client",
+        ))
+    }
 }
 
 /// Construct a concrete [`McpClient`] from a server config, dispatching on

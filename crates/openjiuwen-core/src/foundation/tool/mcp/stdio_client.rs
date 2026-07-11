@@ -252,6 +252,38 @@ impl McpClient for StdioMcpClient {
     fn server_path(&self) -> &str {
         &self.config.server_path
     }
+
+    async fn send_custom_request(
+        &self,
+        method: &str,
+        params: &serde_json::Value,
+        _timeout: f32,
+    ) -> Result<serde_json::Value, BaseError> {
+        use rmcp::model::{ClientRequest, CustomRequest, ServerResult};
+
+        let peer = self.peer()?;
+        let req = ClientRequest::CustomRequest(CustomRequest::new(
+            method.to_string(),
+            if params.is_null() {
+                None
+            } else {
+                Some(params.clone())
+            },
+        ));
+        let result = peer.send_request(req).await.map_err(|e| {
+            build_error(
+                StatusCode::ToolMcpExecutionError,
+                format!(
+                    "MCP send_custom '{}' failed on server '{}': {}",
+                    method, self.config.server_name, e
+                ),
+            )
+        })?;
+        match result {
+            ServerResult::CustomResult(c) => Ok(c.0),
+            other => Ok(serde_json::to_value(other).unwrap_or(serde_json::Value::Null)),
+        }
+    }
 }
 
 impl StdioMcpClient {

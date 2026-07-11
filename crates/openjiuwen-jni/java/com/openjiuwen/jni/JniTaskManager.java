@@ -138,6 +138,9 @@ public final class JniTaskManager {
             return elem;
         }
         if (elem instanceof Map<?, ?> map) {
+            // Restore ToolCall fidelity (case 2 fix, 4b37f03): a ToolCall that
+            // round-trips through Rust loses its type and comes back as a
+            // {type:"function", name, arguments} Map.
             if ("function".equals(map.get("type"))
                     && map.get("name") != null
                     && map.get("arguments") != null) {

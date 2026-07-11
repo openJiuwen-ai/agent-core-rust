@@ -139,16 +139,84 @@ public class AbilityManager {
      * Get ToolInfo list (for LLM usage).
      */
     public List<ToolInfo> listToolInfo() {
+        return listToolInfo(null, null);
+    }
+
+    /**
+     * Get ToolInfo list (for LLM usage) with optional name/server filtering.
+     * <p>Mirrors agent-core-java's {@code listToolInfo} — surfaces MCP tools by
+     * querying {@link com.openjiuwen.core.runner.Runner#resourceMgr()} and
+     * caching their cards into the {@code tools} map.
+     *
+     * @param names          optional tool names to include
+     * @param mcpServerName  optional MCP server name to include
+     * @return list of ToolInfo objects
+     */
+    public List<ToolInfo> listToolInfo(List<String> names, String mcpServerName) {
         List<ToolInfo> toolInfos = new ArrayList<>();
+
         for (ToolCard toolCard : tools.values()) {
-            appendToolInfo(toolInfos, toolCard.toolInfo());
+            if (names == null || names.contains(toolCard.getName())) {
+                appendToolInfo(toolInfos, toolCard.toolInfo());
+            }
         }
+
+        for (WorkflowCard wfCard : workflows.values()) {
+            if (names == null || names.contains(wfCard.getName())) {
+                appendToolInfo(toolInfos, wfCard.toolInfo());
+            }
+        }
+
         for (AgentCard agentCard : agents.values()) {
-            // AgentCard.toolInfo() is declared to return Object (inherits BaseCard.toolInfo():Object)
-            // - match agent-core-java's defensive instanceof check rather than a direct cast.
-            appendToolInfo(toolInfos, agentCard.toolInfo());
+            if (names == null || names.contains(agentCard.getName())) {
+                // AgentCard.toolInfo() is declared to return Object (inherits BaseCard.toolInfo():Object)
+                // - match agent-core-java's defensive instanceof check rather than a direct cast.
+                appendToolInfo(toolInfos, agentCard.toolInfo());
+            }
         }
+
+        for (McpServerConfig mcpServer : mcpServers.values()) {
+            if (mcpServerName != null && !mcpServerName.equals(mcpServer.getServerName())) {
+                continue;
+            }
+            appendMcpToolInfos(toolInfos, names, mcpServer);
+        }
+
         return toolInfos;
+    }
+
+    /** Surface MCP tools for one server: query ResourceMgr, cache each card. */
+    private void appendMcpToolInfos(List<ToolInfo> toolInfos, List<String> names, McpServerConfig mcpServer) {
+        try {
+            Object mcpTools = Runner.resourceMgr().getMcpTool(
+                    names,
+                    mcpServer.getServerId(),
+                    mcpServer.getServerName(),
+                    null,
+                    TagMatchStrategy.ALL,
+                    true
+            );
+            if (mcpTools instanceof List<?> toolList) {
+                for (Object toolObj : toolList) {
+                    cacheMcpToolInfo(toolInfos, toolObj);
+                }
+            } else {
+                cacheMcpToolInfo(toolInfos, mcpTools);
+            }
+        } catch (Exception e) {
+            Loggers.AGENT.warning("Failed to list MCP tool infos for server " + mcpServer.getServerName()
+                    + ": " + e.getMessage());
+        }
+    }
+
+    /** Cache an MCP tool's card into the tools map and append its ToolInfo. */
+    private void cacheMcpToolInfo(List<ToolInfo> toolInfos, Object toolObj) {
+        if (!(toolObj instanceof Tool tool) || tool.getCard() == null) {
+            return;
+        }
+        String toolName = tool.getCard().getName();
+        tools.put(toolName, tool.getCard());
+        appendToolInfo(toolInfos, tool.getCard().toolInfo());
     }
 
     /** Add a toolInfo object to the list only if it is actually a {@link ToolInfo}. */

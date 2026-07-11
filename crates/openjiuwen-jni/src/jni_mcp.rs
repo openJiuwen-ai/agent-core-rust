@@ -215,6 +215,56 @@ pub extern "system" fn nativeDestroy(
     let _ = crate::TOKIO_RUNTIME.block_on(async { remove(handle).await });
 }
 
+/// JniMcpClient.nativeSendCustomRequest(handle, method, paramsJson, timeout) -> String
+/// Sends an arbitrary MCP JSON-RPC request (e.g. `tasks/get`, `tasks/update`,
+/// `tasks/result`, or a task-augmented `tools/call` carrying `_meta`/`task`)
+/// and returns the raw response JSON. Core does NOT interpret task semantics
+/// — the host (extension adapter) builds `params` per the MCP spec and parses
+/// the returned JSON itself.
+#[no_mangle]
+pub extern "system" fn nativeSendCustomRequest(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    method: JString,
+    params_json: JString,
+    timeout: jfloat,
+) -> jstring {
+    let client = match crate::TOKIO_RUNTIME.block_on(async { get(handle).await }) {
+        Some(c) => c,
+        None => return jni_error_string(&mut env, "MCP client not found"),
+    };
+    let method_s: String = match env.get_string(&method) {
+        Ok(s) => s.into(),
+        Err(_) => return jni_error_string(&mut env, "method get_string failed"),
+    };
+    let params_str: String = match env.get_string(&params_json) {
+        Ok(s) => s.into(),
+        Err(_) => "".to_string(),
+    };
+    let params: serde_json::Value = if params_str.is_empty() {
+        serde_json::Value::Null
+    } else {
+        serde_json::from_str(&params_str).unwrap_or(serde_json::Value::Null)
+    };
+    let result = crate::TOKIO_RUNTIME.block_on(async {
+        client.send_custom_request(&method_s, &params, timeout as f32).await
+    });
+    match result {
+        Ok(v) => {
+            let json = serde_json::to_string(&v).unwrap_or_else(|_| "null".to_string());
+            match env.new_string(&json) {
+                Ok(s) => s.into_raw(),
+                Err(_) => std::ptr::null_mut(),
+            }
+        }
+        Err(e) => jni_error_string(
+            &mut env,
+            &format!("sendCustomRequest '{}' failed: {}", method_s, e.message()),
+        ),
+    }
+}
+
 /// Register JniMcpClient native methods — called from JNI_OnLoad.
 pub fn register_mcp_methods(env: &mut JNIEnv) {
     let methods = [
@@ -242,6 +292,11 @@ pub fn register_mcp_methods(env: &mut JNIEnv) {
             name: jni::strings::JNIString::from("nativeCallTool"),
             sig: jni::strings::JNIString::from("(JLjava/lang/String;Ljava/lang/String;F)Ljava/lang/String;"),
             fn_ptr: nativeCallTool as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeSendCustomRequest"),
+            sig: jni::strings::JNIString::from("(JLjava/lang/String;Ljava/lang/String;F)Ljava/lang/String;"),
+            fn_ptr: nativeSendCustomRequest as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeDestroy"),
