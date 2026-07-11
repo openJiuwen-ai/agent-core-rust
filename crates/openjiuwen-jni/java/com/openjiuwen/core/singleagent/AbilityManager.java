@@ -1,19 +1,33 @@
 /*
- * agent-core-rust — API compatible with agent-core-java (0.1.12)
+ * agent-core-rust - API compatible with agent-core-java (0.1.12)
  */
 
 package com.openjiuwen.core.singleagent;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.openjiuwen.core.common.exception.BaseError;
+import com.openjiuwen.core.common.exception.StatusCode;
+import com.openjiuwen.core.common.logging.Loggers;
 import com.openjiuwen.core.foundation.llm.schema.ToolCall;
 import com.openjiuwen.core.foundation.llm.schema.ToolMessage;
+import com.openjiuwen.core.foundation.tool.Tool;
 import com.openjiuwen.core.foundation.tool.ToolCard;
+import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
 import com.openjiuwen.core.foundation.tool.schema.ToolInfo;
+import com.openjiuwen.core.runner.Runner;
+import com.openjiuwen.core.runner.base.TagMatchStrategy;
+import com.openjiuwen.core.session.AgentSessionApi;
 import com.openjiuwen.core.session.Session;
+import com.openjiuwen.core.session.SessionContextHolder;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
+import com.openjiuwen.core.workflow.WorkflowCard;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -24,30 +38,58 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class AbilityManager {
 
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
     private final ConcurrentHashMap<String, ToolCard> tools = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, WorkflowCard> workflows = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, AgentCard> agents = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, McpServerConfig> mcpServers = new ConcurrentHashMap<>();
 
     /**
      * Add an ability card.
      *
-     * @param ability the ability card to add (ToolCard or AgentCard)
+     * @param ability the ability card to add (ToolCard, WorkflowCard, AgentCard, or McpServerConfig;
+     *               a {@link List} of these is also accepted)
      * @return whether a new ability name was added
      */
     public AddAbilityResult add(Object ability) {
-        boolean added = addSingle(ability);
-        return new AddAbilityResult(added);
+        if (ability instanceof List<?> list) {
+            boolean any = false;
+            for (Object item : list) {
+                any = addSingle(item) || any;
+            }
+            return new AddAbilityResult(any);
+        }
+        return new AddAbilityResult(addSingle(ability));
     }
 
     private boolean addSingle(Object ability) {
         if (ability instanceof ToolCard toolCard) {
-            boolean added = !tools.containsKey(toolCard.getName());
-            tools.put(toolCard.getName(), toolCard);
+            String key = (toolCard.getName() == null || toolCard.getName().isBlank())
+                    ? toolCard.getId() : toolCard.getName();
+            boolean added = !tools.containsKey(key);
+            tools.put(key, toolCard);
+            return added;
+        } else if (ability instanceof WorkflowCard wfCard) {
+            String key = (wfCard.getName() == null || wfCard.getName().isBlank())
+                    ? wfCard.getId() : wfCard.getName();
+            boolean added = !workflows.containsKey(key);
+            workflows.put(key, wfCard);
             return added;
         } else if (ability instanceof AgentCard agentCard) {
-            boolean added = !agents.containsKey(agentCard.getName());
-            agents.put(agentCard.getName(), agentCard);
+            String key = (agentCard.getName() == null || agentCard.getName().isBlank())
+                    ? agentCard.getId() : agentCard.getName();
+            boolean added = !agents.containsKey(key);
+            agents.put(key, agentCard);
+            return added;
+        } else if (ability instanceof McpServerConfig mcpConfig) {
+            String key = mcpConfig.getServerName();
+            boolean added = !mcpServers.containsKey(key);
+            mcpServers.put(key, mcpConfig);
             return added;
         }
+        Loggers.AGENT.warning("Unknown ability type: "
+                + (ability != null ? ability.getClass().getName() : "null"));
         return false;
     }
 
@@ -59,7 +101,9 @@ public class AbilityManager {
      */
     public Object remove(String name) {
         Object removed = tools.remove(name);
+        if (removed == null) removed = workflows.remove(name);
         if (removed == null) removed = agents.remove(name);
+        if (removed == null) removed = mcpServers.remove(name);
         return removed;
     }
 
@@ -72,7 +116,11 @@ public class AbilityManager {
     public Object get(String name) {
         Object result = tools.get(name);
         if (result != null) return result;
-        return agents.get(name);
+        result = workflows.get(name);
+        if (result != null) return result;
+        result = agents.get(name);
+        if (result != null) return result;
+        return mcpServers.get(name);
     }
 
     /**
@@ -81,7 +129,9 @@ public class AbilityManager {
     public List<Object> list() {
         List<Object> abilities = new ArrayList<>();
         abilities.addAll(tools.values());
+        abilities.addAll(workflows.values());
         abilities.addAll(agents.values());
+        abilities.addAll(mcpServers.values());
         return abilities;
     }
 
@@ -95,7 +145,7 @@ public class AbilityManager {
         }
         for (AgentCard agentCard : agents.values()) {
             // AgentCard.toolInfo() is declared to return Object (inherits BaseCard.toolInfo():Object)
-            // — match agent-core-java's defensive instanceof check rather than a direct cast.
+            // - match agent-core-java's defensive instanceof check rather than a direct cast.
             appendToolInfo(toolInfos, agentCard.toolInfo());
         }
         return toolInfos;
@@ -142,12 +192,226 @@ public class AbilityManager {
     /**
      * Execute a single tool call.
      *
-     * <p>Phase 3c skeleton: delegates to Rust in Phase 3d. The signature mirrors the
-     * vendored original so {@code CockpitAbilityManager.executeSingleToolCall} overrides
-     * and can call {@code super.executeSingleToolCall(...)} (compiles; runtime backing
-     * lands in 3d).
+     * <p>Mirrors agent-core-java's {@code AbilityManager.executeSingleToolCall}: dispatches
+     * by ability type &mdash; registered {@link ToolCard} via the resource manager, registered
+     * {@link WorkflowCard} via {@code Runner.runWorkflow}, registered {@link AgentCard} as an
+     * agent-to-agent call via {@code Runner.runAgent}, and MCP tools resolved from
+     * {@code mcpServers}. The cockpit subclass {@code CockpitAbilityManager} overrides this
+     * and only {@code super}-calls here for {@link WorkflowCard}/{@link AgentCard}/unknown
+     * tools, so this is the core fallback dispatch.
      */
     public ToolExecutionEntry executeSingleToolCall(ToolCall toolCall, Session session, String tag) {
-        throw new UnsupportedOperationException("executeSingleToolCall not wired until Phase 3d");
+        String toolName = toolCall.getName();
+
+        Map<String, Object> toolArgs = parseToolArgs(toolCall.getArguments());
+
+        Object result;
+
+        if (tools.containsKey(toolName)) {
+            ToolCard toolCard = tools.get(toolName);
+            String toolId = toolCard.getId() != null ? toolCard.getId() : toolCard.getName();
+            Tool tool = getToolFromResourceMgr(toolId, tag);
+            if (tool == null) {
+                throw buildExecutionError(toolCall, "Tool instance not found in resource_mgr: " + toolId);
+            }
+            try {
+                result = invokeTool(tool, toolArgs, session);
+                logToolResult(result);
+            } catch (Exception e) {
+                String errorMsg = "Tool execution error: "
+                        + (e instanceof BaseError be ? be.toString() : e.getMessage());
+                Loggers.AGENT.error(errorMsg);
+                Loggers.TOOL.info("Tool result: None");
+                throw buildExecutionError(toolCall, errorMsg);
+            }
+        } else if (workflows.containsKey(toolName)) {
+            WorkflowCard workflowCard = workflows.get(toolName);
+            String workflowId = workflowCard.getId() != null ? workflowCard.getId() : workflowCard.getName();
+            // Runner.runWorkflow is not yet ported to agent-core-rust; surface a clear error
+            // instead of crashing the ReAct loop. (Workflow execution is a deferred core gap.)
+            throw buildExecutionError(toolCall,
+                    "Workflow execution not yet ported to agent-core-rust: " + workflowId);
+        } else if (agents.containsKey(toolName)) {
+            AgentCard agentCard = agents.get(toolName);
+            String agentId = agentCard.getId() != null ? agentCard.getId() : agentCard.getName();
+            Object agentInstance = Runner.resourceMgr().getAgent(agentId);
+            if (agentInstance == null) {
+                throw buildExecutionError(toolCall, "Agent instance not found in resource_mgr: " + agentId);
+            }
+            try {
+                String childSessionId = session != null
+                        ? session.getSessionId() + ":" + toolCall.getId()
+                        : "default_session:" + toolCall.getId();
+                toolArgs.put("conversation_id", childSessionId);
+                AgentSessionApi childSession = AgentSessionApi.create(childSessionId, null, agentCard);
+                result = Runner.runAgent(agentInstance, toolArgs, childSession, null);
+            } catch (Exception e) {
+                String errorMsg = "Agent execution error: "
+                        + (e instanceof BaseError be ? be.toString() : e.getMessage());
+                Loggers.AGENT.error(errorMsg);
+                Loggers.TOOL.info("Tool result: None");
+                throw buildExecutionError(toolCall, errorMsg);
+            }
+        } else if (!mcpServers.isEmpty()) {
+            Tool tool = resolveMcpToolByName(toolName);
+            if (tool != null) {
+                try {
+                    result = invokeTool(tool, toolArgs, session);
+                    logToolResult(result);
+                } catch (Exception e) {
+                    String errorMsg = "Tool execution error: "
+                            + (e instanceof BaseError be ? be.toString() : e.getMessage());
+                    Loggers.AGENT.error(errorMsg);
+                    Loggers.TOOL.info("Tool result: None");
+                    throw buildExecutionError(toolCall, errorMsg);
+                }
+            } else if (mcpServers.containsKey(toolName)) {
+                throw buildExecutionError(toolCall,
+                        "MCP server name is not directly executable: " + toolName
+                                + ". Call one of its tools instead.");
+            } else {
+                Tool fallbackTool = getToolFromResourceMgr(toolName, tag);
+                if (fallbackTool == null) {
+                    throw buildExecutionError(toolCall, "Ability not found in resource_mgr: " + toolName);
+                }
+                try {
+                    result = invokeTool(fallbackTool, toolArgs, session);
+                    logToolResult(result);
+                } catch (Exception e) {
+                    String errorMsg = "Tool execution error: "
+                            + (e instanceof BaseError be ? be.toString() : e.getMessage());
+                    Loggers.AGENT.error(errorMsg);
+                    Loggers.TOOL.info("Tool result: None");
+                    throw buildExecutionError(toolCall, errorMsg);
+                }
+            }
+        } else if (mcpServers.containsKey(toolName)) {
+            throw buildExecutionError(toolCall, "MCP tool execution not yet implemented: " + toolName);
+        } else {
+            Tool tool = getToolFromResourceMgr(toolName, tag);
+            if (tool == null) {
+                throw buildExecutionError(toolCall, "Ability not found in resource_mgr: " + toolName);
+            }
+            try {
+                result = invokeTool(tool, toolArgs, session);
+                logToolResult(result);
+            } catch (Exception e) {
+                String errorMsg = "Tool execution error: "
+                        + (e instanceof BaseError be ? be.toString() : e.getMessage());
+                Loggers.AGENT.error(errorMsg);
+                Loggers.TOOL.info("Tool result: None");
+                throw buildExecutionError(toolCall, errorMsg);
+            }
+        }
+
+        String content = String.valueOf(result);
+        ToolMessage toolMessage = ToolMessage.builder()
+                .content(content)
+                .toolCallId(toolCall.getId())
+                .build();
+
+        return new ToolExecutionEntry(result, toolMessage);
+    }
+
+    private static AbilityExecutionError buildExecutionError(ToolCall toolCall, String message) {
+        return new AbilityExecutionError(
+                StatusCode.AGENT_TOOL_EXECUTION_ERROR,
+                message,
+                ToolMessage.builder()
+                        .content(message)
+                        .toolCallId(toolCall.getId())
+                        .build()
+        );
+    }
+
+    private static Map<String, Object> parseToolArgs(String rawArgs) {
+        if (rawArgs == null || rawArgs.isBlank()) {
+            return new LinkedHashMap<>();
+        }
+        try {
+            return MAPPER.readValue(rawArgs, new TypeReference<>() {});
+        } catch (Exception ignored) {
+            String normalized = normalizePythonLikeJson(rawArgs);
+            if (normalized != null && !normalized.isBlank()) {
+                try {
+                    return MAPPER.readValue(normalized, new TypeReference<>() {});
+                } catch (Exception ignoredAgain) {
+                    return new LinkedHashMap<>();
+                }
+            }
+            return new LinkedHashMap<>();
+        }
+    }
+
+    private static String normalizePythonLikeJson(String raw) {
+        String text = raw == null ? "" : raw.trim();
+        if (text.isEmpty()) {
+            return text;
+        }
+        text = text.replace("None", "null").replace("True", "true").replace("False", "false");
+        text = text.replace('\'', '"');
+        return text;
+    }
+
+    private static void logToolResult(Object result) {
+        Loggers.TOOL.info("Tool result: " + String.valueOf(result));
+    }
+
+    private Tool getToolFromResourceMgr(String toolId, String tag) {
+        Object toolObj = tag != null && !tag.isBlank()
+                ? Runner.resourceMgr().getTool(toolId, tag, TagMatchStrategy.ALL)
+                : Runner.resourceMgr().getTool(toolId);
+        return toolObj instanceof Tool tool ? tool : null;
+    }
+
+    private Object invokeTool(Tool tool, Map<String, Object> toolArgs, Session session) throws Exception {
+        Map<String, Object> kwargs = new LinkedHashMap<>();
+        if (session != null) {
+            kwargs.put("session", session);
+            SessionContextHolder.setCurrentSession(session);
+        }
+        try {
+            return tool.invoke(toolArgs, kwargs);
+        } finally {
+            SessionContextHolder.clearCurrentSession();
+        }
+    }
+
+    private Tool resolveMcpToolByName(String toolName) {
+        for (McpServerConfig mcpServer : mcpServers.values()) {
+            try {
+                String toolId = com.openjiuwen.core.runner.resourcemanager.ToolMgr.generateMcpToolId(
+                        mcpServer.getServerId(),
+                        mcpServer.getServerName(),
+                        toolName
+                );
+                Tool directTool = getToolFromResourceMgr(toolId, null);
+                if (directTool != null && directTool.getCard() != null) {
+                    tools.put(directTool.getCard().getName(), directTool.getCard());
+                    return directTool;
+                }
+
+                Object toolsObj = Runner.resourceMgr().getMcpTool(
+                        List.of(toolName),
+                        mcpServer.getServerId(),
+                        mcpServer.getServerName(),
+                        null,
+                        TagMatchStrategy.ALL,
+                        true
+                );
+                if (toolsObj instanceof List<?> toolList) {
+                    for (Object toolObj : toolList) {
+                        if (toolObj instanceof Tool tool && tool.getCard() != null) {
+                            tools.put(tool.getCard().getName(), tool.getCard());
+                            return tool;
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                Loggers.AGENT.warning("Failed to resolve MCP tool " + toolName
+                        + " from server " + mcpServer.getServerName() + ": " + e.getMessage());
+            }
+        }
+        return null;
     }
 }

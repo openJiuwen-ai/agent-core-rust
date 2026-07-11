@@ -17,12 +17,14 @@ import com.openjiuwen.core.controller.modules.TaskScheduler;
 import com.openjiuwen.core.controller.schema.ControllerOutput;
 import com.openjiuwen.core.controller.schema.ControllerOutputChunk;
 import com.openjiuwen.core.controller.schema.ControllerOutputPayload;
+import com.openjiuwen.core.controller.schema.EventType;
 import com.openjiuwen.core.controller.schema.InputEvent;
 import com.openjiuwen.core.controller.schema.Task;
 import com.openjiuwen.core.controller.schema.TaskStatus;
 import com.openjiuwen.core.session.AgentSessionApi;
 import com.openjiuwen.core.session.stream.StreamMode;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -276,8 +278,26 @@ public class Controller {
         }
     }
 
+    /**
+     * Batch execution: collect all stream output into a single result. Mirrors
+     * the original agent-core-java {@code Controller.invoke} - drives {@link
+     * #stream} and reduces the chunks (dropping the {@code ALL_TASKS_PROCESSED}
+     * completion marker) into a {@link ControllerOutput}.
+     */
     public ControllerOutput invoke(InputEvent inputs, AgentSessionApi session) {
-        throw new UnsupportedOperationException("invoke not wired until Phase 3d");
+        List<Object> outputs = new ArrayList<>();
+        Iterator<Object> it = stream(inputs, session, List.of(StreamMode.OUTPUT));
+        while (it.hasNext()) {
+            Object obj = it.next();
+            if (obj instanceof ControllerOutputChunk chunk
+                    && chunk.getControllerPayload() != null
+                    && ControllerOutputPayload.ALL_TASKS_PROCESSED.equals(
+                            chunk.getControllerPayload().getType())) {
+                continue;
+            }
+            outputs.add(obj);
+        }
+        return new ControllerOutput(EventType.TASK_COMPLETION.getValue(), outputs);
     }
 
     public Iterator<Object> stream(

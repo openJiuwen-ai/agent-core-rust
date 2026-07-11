@@ -8,8 +8,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.core.context.ModelContext;
 import com.openjiuwen.core.runner.resourcemanager.ResourceMgr;
 import com.openjiuwen.core.runner.base.Result;
+import com.openjiuwen.core.session.AgentSessionApi;
 import com.openjiuwen.core.session.Session;
 import com.openjiuwen.core.session.stream.StreamMode;
+import com.openjiuwen.core.singleagent.BaseAgent;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
 import com.openjiuwen.jni.JniControllerAgent;
 import com.openjiuwen.jni.JniReActAgent;
@@ -106,6 +108,10 @@ public final class Runner {
      */
     public static Object runAgent(Object agent, Object inputs, Object session, ModelContext context,
                                   Map<String, Object> envs) {
+        BaseAgent javaAgent = resolveJavaAgent(agent);
+        if (javaAgent != null) {
+            return invokeJavaAgent(javaAgent, inputs, session);
+        }
         String agentId = resolveAgentId(agent);
         String inputsJson = toJson(inputs);
         String sessionId = resolveSessionId(session);
@@ -135,6 +141,10 @@ public final class Runner {
     public static Iterator<Object> runAgentStreaming(Object agent, Object inputs, Object session,
                                                       ModelContext context, List<StreamMode> streamModes,
                                                       Map<String, Object> envs) {
+        BaseAgent javaAgent = resolveJavaAgent(agent);
+        if (javaAgent != null) {
+            return streamJavaAgent(javaAgent, inputs, session, streamModes);
+        }
         String agentId = resolveAgentId(agent);
         String inputsJson = toJson(inputs);
         String sessionId = resolveSessionId(session);
@@ -210,6 +220,80 @@ public final class Runner {
         throw new IllegalArgumentException(
                 "Unsupported agent type: " + agent.getClass().getName()
                         + " (expected String, JniControllerAgent or JniReActAgent)");
+    }
+
+    /**
+     * Resolve a Java {@link BaseAgent} (registered in {@link ResourceMgr}, e.g.
+     * the cockpit/demo {@code SystemAgent}) from an agent id or instance, for
+     * direct in-Java invocation. Returns {@code null} for Rust-registered agents
+     * ({@link JniControllerAgent}/{@link JniReActAgent}) so those route to the
+     * Rust sink via {@code nativeRunAgent}.
+     * <p>
+     * Mirrors the original agent-core-java {@code RunnerImpl}, which invoked any
+     * registered Java agent directly via reflection. agent-core-rust's Rust sink
+     * only knows the two Rust registries, so Java agents (the cockpit/demo path)
+     * must be resolved and invoked in this facade. This also preserves the real
+     * Java chunk types ({@code ControllerOutputChunk} et al.) the cockpit
+     * consumers expect, instead of the JSON-{@code Map} shape the Rust sink
+     * returns.
+     */
+    private static BaseAgent resolveJavaAgent(Object agent) {
+        if (agent instanceof BaseAgent b
+                && !(agent instanceof JniControllerAgent)
+                && !(agent instanceof JniReActAgent)) {
+            return b;
+        }
+        String id = null;
+        if (agent instanceof String s) {
+            id = s;
+        } else if (agent instanceof JniControllerAgent c) {
+            id = c.getAgentId();
+        } else if (agent instanceof JniReActAgent r) {
+            id = r.getAgentId();
+        }
+        if (id == null) {
+            return null;
+        }
+        try {
+            Object resolved = RESOURCE_MGR.getAgent(id);
+            if (resolved instanceof BaseAgent b
+                    && !(resolved instanceof JniControllerAgent)
+                    && !(resolved instanceof JniReActAgent)) {
+                return b;
+            }
+        } catch (Exception e) {
+            // not a Java agent (or construction failed); fall through to the Rust path
+        }
+        return null;
+    }
+
+    /** Invoke a Java agent directly (non-streaming), mirroring {@code RunnerImpl}. */
+    private static Object invokeJavaAgent(BaseAgent agent, Object inputs, Object session) {
+        return agent.invoke(inputs, resolveJavaSession(session));
+    }
+
+    /** Stream a Java agent directly, mirroring {@code RunnerImpl}. */
+    private static Iterator<Object> streamJavaAgent(BaseAgent agent, Object inputs, Object session,
+                                                    List<StreamMode> streamModes) {
+        return agent.stream(inputs, resolveJavaSession(session),
+                streamModes == null ? List.of() : streamModes);
+    }
+
+    /**
+     * Resolve a {@link Session} for direct Java-agent invocation. A session
+     * instance is used as-is; a String id yields a minimal core
+     * {@link AgentSessionApi} (the cockpit layer normally builds a richer
+     * session, but the demo always passes a session instance).
+     */
+    private static Session resolveJavaSession(Object session) {
+        if (session instanceof Session s) {
+            return s;
+        }
+        if (session instanceof String id) {
+            return AgentSessionApi.create(id, null, null);
+        }
+        throw new IllegalArgumentException(
+                "Unsupported session for Java agent invocation: " + session);
     }
 
     /**
