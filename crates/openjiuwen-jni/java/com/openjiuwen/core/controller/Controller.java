@@ -93,6 +93,21 @@ public class Controller {
 
     public void setConfig(ControllerConfig config) {
         this.config = config;
+        // Re-propagate to the event handler so a late setConfig (e.g.
+        // ReActControllerAgent calling controller.setConfig(flagTrueConfig) AFTER
+        // setEventHandler ran in the constructor with the default flag-false config)
+        // reaches the handler. Without this the RoutingEventHandler keeps the default
+        // config and ParallelCoordination.isEnabled returns false (no_matcher) even
+        // though the flag was later set on the controller.
+        //
+        // Unlike the vendored openjiuwen_src original (which also re-pushes config to
+        // taskManager/eventQueue/taskScheduler), these three hold their config in
+        // `final` fields here and treat it as immutable post-construction - their
+        // setConfig is intentionally a stub. The demo boot path never relied on
+        // re-propagating to them (the prior no-op setConfig worked), so we skip them.
+        if (eventHandler != null) {
+            eventHandler.setConfig(config);
+        }
     }
 
     public ContextEngine getContextEngine() {
