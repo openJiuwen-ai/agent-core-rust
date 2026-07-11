@@ -12,12 +12,10 @@ import java.util.Map;
  * MCP Tool — wraps an MCP server tool for LLM function calling.
  *
  * <p>Slim version of agent-core-java's {@code McpTool}. {@code invoke}
- * delegates to {@link McpClient#callTool(String, Map)}. <b>Note</b>: on the
- * rust backend this tool is never instantiated in practice —
- * {@code OfficialMcpClientFactory.create} returns a stub whose
- * {@code listTools()} is empty, so {@code McpToolRegistrar} registers 0 MCP
- * tools. The class is here for API compatibility (and for when the real
- * Rust MCP client lands).
+ * delegates to {@link McpClient#callTool(String, Map)}. On the rust backend
+ * {@code OfficialMcpClientFactory.create} returns a real {@code JniMcpClient}
+ * backed by the rmcp kernel, so {@code listTools()} surfaces the server's
+ * tools and {@code McpToolRegistrar} registers them for LLM function calling.
  */
 public class McpTool extends Tool {
 
