@@ -6,8 +6,11 @@ import com.openjiuwen.core.controller.modules.TaskFilter;
 import com.openjiuwen.core.controller.modules.TaskManagerState;
 import com.openjiuwen.core.controller.schema.Task;
 import com.openjiuwen.core.controller.schema.TaskStatus;
+import com.openjiuwen.core.foundation.llm.schema.ToolCall;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * JNI bridge for Rust {@code AsyncTaskManager} (the controller task store).
@@ -90,11 +93,62 @@ public final class JniTaskManager {
         try {
             String filterJson = MAPPER.writeValueAsString(filter);
             String json = nativeGetTask(handle, filterJson);
-            return MAPPER.readValue(json,
+            List<Task> tasks = MAPPER.readValue(json,
                     MAPPER.getTypeFactory().constructCollectionType(List.class, Task.class));
+            restoreTypedInputs(tasks);
+            return tasks;
         } catch (Exception e) {
             throw new RuntimeException("JniTaskManager.getTask failed: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * Cross-boundary type restoration for {@code task.inputs}.
+     * <p>
+     * A matcher ToolCall round-trips through Rust ({@code Vec<DataFrame>} stores it
+     * as {@code DataFrame::Json}, and {@code denormalize_task_inputs} unwraps it back
+     * to its raw JSON) and is deserialised here as a generic {@code Map}
+     * ({@code {type:"function", name, arguments}}), losing the {@link ToolCall} type.
+     * Consumers that branch on {@code instanceof ToolCall} (e.g. the demo
+     * {@code CarControlTaskExecutor}) then fall through to the Map branch and read
+     * the wrapper fields instead of {@code arguments}. Restoring the ToolCall
+     * instance here keeps the JNI boundary transparent so Java callers see the same
+     * typed objects they stored (as under agent-core-java's in-JVM identity).
+     * Non-ToolCall elements (params Maps, etc.) are left untouched.
+     */
+    private static void restoreTypedInputs(List<Task> tasks) {
+        if (tasks == null) {
+            return;
+        }
+        for (Task task : tasks) {
+            List<Object> inputs = task.getInputs();
+            if (inputs == null || inputs.isEmpty()) {
+                continue;
+            }
+            List<Object> restored = new ArrayList<>(inputs.size());
+            for (Object elem : inputs) {
+                restored.add(restoreTypedInput(elem));
+            }
+            task.setInputs(restored);
+        }
+    }
+
+    private static Object restoreTypedInput(Object elem) {
+        if (elem instanceof ToolCall) {
+            return elem;
+        }
+        if (elem instanceof Map<?, ?> map) {
+            if ("function".equals(map.get("type"))
+                    && map.get("name") != null
+                    && map.get("arguments") != null) {
+                try {
+                    return MAPPER.convertValue(map, ToolCall.class);
+                } catch (Exception ignored) {
+                    // leave as Map if conversion fails
+                }
+            }
+        }
+        return elem;
     }
 
     public static void removeTask(String handle, TaskFilter filter) {
