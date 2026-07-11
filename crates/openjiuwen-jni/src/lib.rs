@@ -12,7 +12,6 @@ mod jni_callback_rail;
 mod jni_checkpointer;
 mod jni_mcp;
 mod jni_a2a;
-mod jni_a2a_server;
 mod react_agent;
 mod controller_agent;
 mod jni_sysop;
@@ -70,7 +69,6 @@ pub extern "system" fn JNI_OnLoad(
     jni_checkpointer::register_checkpointer_methods(&mut env);
     jni_mcp::register_mcp_methods(&mut env);
     jni_a2a::register_a2a_methods(&mut env);
-    jni_a2a_server::register_a2a_server_methods(&mut env);
     jni_model::register_model_methods(&mut env);
     jni_chunk_merge::register_chunk_merge_methods(&mut env);
     jni_runner::register_runner_methods(&mut env);
