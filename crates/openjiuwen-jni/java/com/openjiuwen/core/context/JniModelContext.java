@@ -156,7 +156,15 @@ public class JniModelContext extends ModelContext {
             return MAPPER.readValue(json,
                     MAPPER.getTypeFactory().constructCollectionType(List.class, elementClass));
         } catch (Exception e) {
-            throw new RuntimeException("JniModelContext deserialize list failed: " + e.getMessage(), e);
+            // Include the raw JSON so the underlying Rust error envelope (code/message)
+            // is visible: 120301 = unknown context handle, 120303 = invalid messages
+            // json, 120302 = serialize error. Truncate to keep logs readable.
+            String snippet = json == null ? "null" : json;
+            if (snippet.length() > 400) {
+                snippet = snippet.substring(0, 400) + "...(truncated)";
+            }
+            throw new RuntimeException("JniModelContext deserialize list failed: " + e.getMessage()
+                    + " [raw=" + snippet + "]", e);
         }
     }
 }

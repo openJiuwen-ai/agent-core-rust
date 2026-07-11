@@ -112,13 +112,29 @@ fn task_status_java_name(s: &TaskStatus) -> &'static str {
 fn normalize_task_inputs(v: &mut Value) {
     if let Some(arr) = v.as_array_mut() {
         for elem in arr.iter_mut() {
-            let has_type = elem.get("type").is_some();
-            if !has_type {
+            // DataFrame is `#[serde(tag="type", rename_all="lowercase")]` with
+            // variants text/file/json. Only elements already shaped as one of those
+            // variants pass through unwrapped; anything else is wrapped as
+            // `{"type":"json","data":...}`. The prior `elem.get("type").is_some()`
+            // check was too coarse: a matcher ToolCall carries `type:"function"`,
+            // which is NOT a DataFrame variant, so it was left raw and failed serde
+            // ("unknown variant `function`, expected one of `text`, `file`, `json`").
+            if !is_dataframe_tagged(elem) {
                 let original = std::mem::take(elem);
                 *elem = serde_json::json!({"type": "json", "data": original});
             }
         }
     }
+}
+
+/// True if `elem` already carries a valid DataFrame discriminator (`type` is one of
+/// text/file/json). Anything else (a ToolCall's `type:"function"`, an Event, a
+/// params Map with no `type`, ...) must be Json-wrapped by `normalize_task_inputs`.
+fn is_dataframe_tagged(elem: &Value) -> bool {
+    matches!(
+        elem.get("type").and_then(|t| t.as_str()),
+        Some("text") | Some("file") | Some("json")
+    )
 }
 
 /// Inverse: unwrap `{"type":"json","data":X}` back to `X` so Java receives the
@@ -530,4 +546,68 @@ pub fn register_task_manager_methods(env: &mut JNIEnv) {
     env.register_native_methods(CLASS_PATH, &methods).unwrap_or_else(|e| {
         log::error!("Failed to register JniTaskManager native methods: {}", e)
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn normalize_wraps_tool_call_as_json_dataframe() {
+        // A matcher ToolCall carries type:"function" - NOT a DataFrame variant.
+        // It must be wrapped so Vec<DataFrame> can hold it.
+        let mut v = json!({
+            "session_id": "s1",
+            "task_id": "t1",
+            "task_type": "car_control",
+            "inputs": [
+                {"id": "car_control_matcher", "type": "function", "name": "car_control", "arguments": "{\"action\":\"open\"}"}
+            ]
+        });
+        normalize_task_value(&mut v);
+        let inputs = v.get("inputs").unwrap().as_array().unwrap();
+        assert_eq!(inputs.len(), 1);
+        assert_eq!(inputs[0]["type"], "json");
+        // original ToolCall preserved inside data
+        assert_eq!(inputs[0]["data"]["type"], "function");
+        assert_eq!(inputs[0]["data"]["name"], "car_control");
+        // and it now deserialises into a Task
+        let task: Task = serde_json::from_value(v).expect("task must deserialize");
+        assert_eq!(task.inputs.len(), 1);
+    }
+
+    #[test]
+    fn normalize_passes_through_text_dataframe() {
+        let mut v = json!({"inputs": [{"type": "text", "text": "hello"}]});
+        normalize_task_value(&mut v);
+        let inputs = v.get("inputs").unwrap().as_array().unwrap();
+        assert_eq!(inputs[0]["type"], "text");
+        assert_eq!(inputs[0]["text"], "hello");
+    }
+
+    #[test]
+    fn normalize_wraps_typeless_map() {
+        // matchResult.params() is a Map with no type field.
+        let mut v = json!({"inputs": [{"action": "open", "target": "window"}]});
+        normalize_task_value(&mut v);
+        let inputs = v.get("inputs").unwrap().as_array().unwrap();
+        assert_eq!(inputs[0]["type"], "json");
+        assert_eq!(inputs[0]["data"]["action"], "open");
+    }
+
+    #[test]
+    fn denormalize_round_trips_tool_call() {
+        let mut v = json!({
+            "inputs": [{"id": "m", "type": "function", "name": "car_control", "arguments": "{}"}]
+        });
+        normalize_task_value(&mut v);
+        // simulate Rust -> Java: unwrap json back to the raw ToolCall shape
+        if let Some(inputs) = v.get_mut("inputs") {
+            denormalize_task_inputs(inputs);
+        }
+        let inputs = v.get("inputs").unwrap().as_array().unwrap();
+        assert_eq!(inputs[0]["type"], "function");
+        assert_eq!(inputs[0]["name"], "car_control");
+    }
 }
