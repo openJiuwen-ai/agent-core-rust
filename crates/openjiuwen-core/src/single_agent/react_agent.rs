@@ -34,10 +34,13 @@ pub struct ReActAgent {
     rails: Vec<Box<dyn AgentRail>>,
 }
 
+impl crate::single_agent::rail::AgentRef for ReActAgent {}
+
 impl ReActAgent {
     pub fn new(card: AgentCard) -> Self {
         let config = ReActAgentConfig::default();
-        let context_engine = ContextEngine::new(config.context_engine_config.clone());
+        let mut context_engine = ContextEngine::new(config.context_engine_config.clone());
+        context_engine.set_processor_specs(config.context_processors.clone());
 
         Self {
             card,
@@ -51,7 +54,8 @@ impl ReActAgent {
     }
 
     pub fn with_config(card: AgentCard, config: ReActAgentConfig) -> Self {
-        let context_engine = ContextEngine::new(config.context_engine_config.clone());
+        let mut context_engine = ContextEngine::new(config.context_engine_config.clone());
+        context_engine.set_processor_specs(config.context_processors.clone());
 
         Self {
             card,
@@ -76,6 +80,9 @@ impl ReActAgent {
         if self.config.context_engine_config != config.context_engine_config {
             self.context_engine = ContextEngine::new(config.context_engine_config.clone());
         }
+        // (Re)apply processor specs so a configure() with new processors takes
+        // effect on subsequently-created contexts.
+        self.context_engine.set_processor_specs(config.context_processors.clone());
 
         let system_content = config.prompt_template.iter()
             .filter_map(|msg| {
@@ -495,6 +502,7 @@ impl ReActAgent {
             extra: std::collections::HashMap::new(),
             exception: exception.map(|s| s.to_string()),
             retry_attempt: 0,
+            ..AgentCallbackContext::default()
         };
         for rail in &self.rails {
             // Rail event methods return () (default impls are no-ops). One
@@ -519,7 +527,9 @@ impl BaseAgent for ReActAgent {
     fn prompt_builder_mut(&mut self) -> &mut SystemPromptBuilder { &mut self.prompt_builder }
 
     async fn register_rail(&mut self, mut rail: Box<dyn AgentRail>) -> Result<(), BaseError> {
-        rail.init();
+        // `init` receives the agent as an opaque `AgentRef` (Java: `init(Object
+        // agent)`). ReActAgent implements the empty AgentRef marker trait.
+        rail.init(self as &dyn crate::single_agent::rail::AgentRef);
         self.rails.push(rail);
         Ok(())
     }
@@ -542,19 +552,39 @@ impl BaseAgent for ReActAgent {
     }
 
     fn stream(
-        &mut self,
+        self: Box<Self>,
         inputs: serde_json::Value,
         session: Option<Session>,
     ) -> Pin<Box<dyn Stream<Item = OutputSchema> + Send>> {
         let conversation_id = inputs.get("conversation_id").and_then(|c| c.as_str());
+        let query = inputs
+            .get("query")
+            .and_then(|q| q.as_str())
+            .unwrap_or("")
+            .to_string();
+        let agent_id = self.card.id().to_string();
+
         let mut session = match session {
             Some(s) => s,
-            None => create_agent_session(conversation_id, Some(self.card.id())),
+            None => create_agent_session(conversation_id, Some(&agent_id)),
         };
 
         let rx = session.take_stream_rx().unwrap_or_else(|| {
             let (_, rx) = tokio::sync::mpsc::channel(1);
             rx
+        });
+
+        // Move the owned agent + session into a worker task that drives the
+        // ReAct streaming loop. The loop writes OutputSchema chunks into the
+        // session's stream channel (stream_tx); the caller drains `rx`. When
+        // the loop finishes (or errors) the task drops the session, dropping
+        // stream_tx, which closes the channel and ends the receiver stream.
+        // This is the same shape as the JNI/PyO3 streaming bindings, minus
+        // the `Arc<Mutex<>>` (the agent here is freshly built per call and
+        // owned, not shared across calls).
+        tokio::spawn(async move {
+            let mut agent = *self;
+            let _ = agent.react_loop_stream(&mut session, &query).await;
         });
 
         Box::pin(tokio_stream::wrappers::ReceiverStream::new(rx))

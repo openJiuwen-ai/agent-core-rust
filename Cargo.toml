@@ -30,7 +30,7 @@ pyo3 = { version = "0.20", features = ["extension-module"] }
 pyo3-asyncio = { version = "0.20", features = ["tokio-runtime"] }
 lazy_static = "1"
 jni = "0.21"
-rmcp = { version = "1.7", features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest"] }
+rmcp = { version = "1.8", features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest"] }
 # A2A (Agent2Agent) protocol — official a2aproject LF SDK. client+server both pull
 # a2a-pb (tonic/prost/protoc-bin-vendored) as a hard dep; that stack is added once
 # and shared. client uses rustls-tls (matches workspace style); server keeps

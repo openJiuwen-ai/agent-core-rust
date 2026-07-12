@@ -4,6 +4,8 @@
 
 package com.openjiuwen.core.singleagent.agents;
 
+import com.openjiuwen.core.session.Session;
+import com.openjiuwen.core.session.stream.StreamMode;
 import com.openjiuwen.core.singleagent.AbilityManager;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
 
@@ -35,12 +37,12 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.BaseAgent {
     }
 
     @Override
-    public Object invoke(Object inputs, Object session) {
+    public Object invoke(Object inputs, Session session) {
         throw new UnsupportedOperationException("invoke() must be called on the top-level ReActAgent subclass");
     }
 
     @Override
-    public Iterator<Object> stream(Object inputs, Object session, List<Object> streamModes) {
+    public Iterator<Object> stream(Object inputs, Session session, List<StreamMode> streamModes) {
         throw new UnsupportedOperationException("stream() must be called on the top-level ReActAgent subclass");
     }
 }

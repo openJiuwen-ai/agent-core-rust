@@ -1,21 +1,20 @@
 /*
  * agent-core-rust — API compatible with agent-core-java (0.1.12)
  *
- * Minimal AgentCallbackContext. agent-core-java's version carries typed
+ * AgentCallbackContext. agent-core-java's version carries typed
  * Session/ModelContext fields and full lifecycle orchestration (fire/
- * lifecycle/steering/retry/force-finish). The slim rust jar only needs the
- * shape that jiuwen_sa_java reads inside its registerCallback lambdas:
- *   - getInputs()  → Object (instanceof ToolCallInputs)
- *   - getException() → Exception
- *
- * Heavy framework-typed fields (session, context) are kept as Object to
- * avoid pulling in core.session.* / core.context.* (not in the slim jar).
- * The fire()/lifecycle() methods are kept as no-ops: in the rust-backed
- * flow, rails are fired from the Rust react_loop_stream at the tool-call
- * boundaries, NOT from Java-side fire(). Java only consumes the context.
+ * lifecycle/steering/retry/force-finish). The rust jar mirrors the typed
+ * field shape (Session/ModelContext) so cockpit consumers can read them
+ * without casting. The fire()/lifecycle() methods are kept as no-ops: in
+ * the rust-backed flow, rails are fired from the Rust react_loop_stream
+ * at the tool-call boundaries, NOT from Java-side fire(). Java only
+ * consumes the context.
  */
 
 package com.openjiuwen.core.singleagent.rail;
+
+import com.openjiuwen.core.context.ModelContext;
+import com.openjiuwen.core.session.Session;
 
 import lombok.Builder;
 import lombok.Data;
@@ -39,11 +38,11 @@ public class AgentCallbackContext {
     /** Opaque runtime config (framework type not in slim jar). */
     private Object config;
 
-    /** Opaque Session reference (core.session.Session not in slim jar). */
-    private Object session;
+    /** Typed Session reference (core.session.Session). */
+    private Session session;
 
-    /** Opaque ModelContext reference (core.context.ModelContext not in slim jar). */
-    private Object context;
+    /** Typed ModelContext reference (core.context.ModelContext). */
+    private ModelContext context;
 
     @Builder.Default
     private Map<String, Object> extra = new HashMap<>();
@@ -98,6 +97,15 @@ public class AgentCallbackContext {
 
     public void bindSteeringQueue(java.util.Queue<String> queue) {
         this.steeringQueue = queue;
+    }
+
+    /**
+     * Whether the context is bound to a steering queue.
+     *
+     * @return true when a queue is bound
+     */
+    public boolean hasSteeringQueue() {
+        return steeringQueue != null;
     }
 
     public void pushSteering(String msg) {

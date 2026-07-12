@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use futures::Stream;
 use std::pin::Pin;
+use std::sync::Arc;
 
 use crate::foundation::llm::chunk::AssistantMessageChunk;
 use crate::foundation::llm::config::{ModelClientConfig, ModelRequestConfig};
@@ -9,7 +10,7 @@ use crate::foundation::llm::tool_call::ToolCall;
 use crate::foundation::tool::schema::ToolInfo;
 use crate::common::exception::{BaseError, StatusCode, build_error};
 
-use super::client::{BaseModelClient, create_model_client};
+use super::client::{BaseModelClient, ModelClientFactory, create_model_client, register_factory};
 
 /// Unified LLM invocation entry point.
 ///
@@ -57,6 +58,37 @@ impl Model {
         self.client.stream(model, messages, tools)
     }
 
+    /// Non-streaming invoke with a per-call `ModelRequestConfig` override.
+    ///
+    /// The override is merged over the build-time config (see {@link
+    /// BaseModelClient::invoke_with_config}); this is the sink for the Java
+    /// `Model.invoke` per-call args (temperature / top_p / max_tokens / stop /
+    /// model_name). `None` → use the build-time config (same as {@link invoke}).
+    pub async fn invoke_with_config(
+        &self,
+        model: &str,
+        messages: &[BaseMessage],
+        tools: Option<&[ToolInfo]>,
+        override_config: Option<&ModelRequestConfig>,
+    ) -> Result<AssistantMessage, BaseError> {
+        self.client
+            .invoke_with_config(model, messages, tools, override_config)
+            .await
+    }
+
+    /// Streaming invoke with a per-call `ModelRequestConfig` override
+    /// (see {@link Model::invoke_with_config}).
+    pub fn stream_with_config(
+        &self,
+        model: &str,
+        messages: &[BaseMessage],
+        tools: Option<&[ToolInfo]>,
+        override_config: Option<&ModelRequestConfig>,
+    ) -> Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>> {
+        self.client
+            .stream_with_config(model, messages, tools, override_config)
+    }
+
     /// Convenience method with default model name from config.
     pub async fn invoke_default(
         &self,
@@ -66,7 +98,21 @@ impl Model {
         self.invoke(&self.model_config.model_name, messages, tools).await
     }
 
+    /// The configured model name (mirrors Java `ModelRequestConfig.modelName`).
+    /// Exposed so the JNI bridge can fall back to it when the caller omits a
+    /// model-name override (Java `Model.invoke` passes `null` for "use config").
+    pub fn model_name(&self) -> &str {
+        &self.model_config.model_name
+    }
+
     pub fn supports_kv_cache_release(&self) -> bool {
         false
+    }
+
+    /// Register a model client factory under its `provider_name`
+    /// (mirrors Java `Model.registerFactory`). The step-3 Java epidermis calls
+    /// this to plug in provider implementations.
+    pub fn register_factory(factory: Arc<dyn ModelClientFactory>) {
+        register_factory(factory);
     }
 }

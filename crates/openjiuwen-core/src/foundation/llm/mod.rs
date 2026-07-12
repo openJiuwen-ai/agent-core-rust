@@ -12,4 +12,4 @@ pub use tool_call::ToolCall;
 pub use usage::UsageMetadata;
 pub use chunk::AssistantMessageChunk;
 pub use model::Model;
-pub use client::{BaseModelClient, OpenAIModelClient};
+pub use client::{BaseModelClient, ModelClientFactory, OpenAIModelClient};

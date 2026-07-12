@@ -8,10 +8,12 @@ use std::sync::atomic::Ordering;
 
 use openjiuwen_core::single_agent::card::AgentCard;
 use openjiuwen_core::single_agent::controller_agent::ControllerAgent;
+use openjiuwen_core::single_agent::react_config::ReActAgentConfig;
 use openjiuwen_core::controller::config::ControllerConfig;
 use openjiuwen_core::controller::schema::event::InputEvent;
 use openjiuwen_core::controller::modules::event_handler::{EventHandler, EventHandlerInput};
 use openjiuwen_core::controller::modules::task_executor::{TaskExecutor, TaskExecutorDependencies};
+use openjiuwen_core::controller::modules::react_task_executor::ReactTaskExecutor;
 use openjiuwen_core::controller::schema::controller_output::ControllerOutputChunk;
 use openjiuwen_core::session::session::{Session, create_agent_session};
 use openjiuwen_core::single_agent::base::BaseAgent;
@@ -87,13 +89,43 @@ pub extern "system" fn ctrl_native_create(
 
     let card = AgentCard::new(&id_str, &name_str, &desc_str);
 
-    let config: ControllerConfig = if config_str.is_empty() {
-        ControllerConfig::default()
+    // The config JSON carries both ControllerConfig fields (flattened) and an
+    // optional `react_config` sub-object (a ReActAgentConfig). Parse the value
+    // once and derive both: ControllerConfig keeps its PartialEq derive
+    // (ReActAgentConfig doesn't implement it), so react_config lives outside it.
+    let config_value: serde_json::Value = if config_str.is_empty() {
+        serde_json::Value::Null
     } else {
-        serde_json::from_str(&config_str).unwrap_or(ControllerConfig::default())
+        serde_json::from_str(&config_str).unwrap_or(serde_json::Value::Null)
     };
+    let config: ControllerConfig =
+        serde_json::from_value(config_value.clone()).unwrap_or_default();
+    let react_config: Option<ReActAgentConfig> = config_value
+        .get("react_config")
+        .and_then(|v| serde_json::from_value(v.clone()).ok());
 
-    let agent = ControllerAgent::new(card, config);
+    let default_task_type = config.default_task_type.clone();
+    let agent = ControllerAgent::new(card.clone(), config);
+
+    // Wire the built-in ReAct task executor for the default task type so
+    // JniControllerAgent.invoke runs a real ReAct loop on the no-matcher default
+    // path. Without this, invoke finds no executor and returns empty.
+    if let Some(rc) = react_config {
+        let exec_card = card.clone();
+        let builder: Box<
+            dyn Fn(TaskExecutorDependencies) -> Box<dyn TaskExecutor> + Send + Sync,
+        > = Box::new(move |deps| {
+            Box::new(ReactTaskExecutor::new(
+                exec_card.clone(),
+                rc.clone(),
+                deps.task_manager.clone(),
+            )) as Box<dyn TaskExecutor>
+        });
+        crate::TOKIO_RUNTIME.block_on(async {
+            agent.add_task_executor(&default_task_type, builder).await;
+        });
+    }
+
     let agent_id = agent.card().id().to_string();
     register_controller_agent(&agent_id, agent);
 

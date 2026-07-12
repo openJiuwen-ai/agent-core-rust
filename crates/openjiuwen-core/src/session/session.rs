@@ -103,7 +103,7 @@ impl Session {
         self.state.update_global(&data);
     }
 
-    pub fn get_state(&self, key: &str) -> Option<&serde_json::Value> {
+    pub fn get_state(&self, key: &str) -> Option<serde_json::Value> {
         self.state.get_global(key)
     }
 
@@ -173,6 +173,6 @@ mod tests {
         session.update_state(HashMap::from([
             ("key".to_string(), serde_json::json!("value")),
         ]));
-        assert_eq!(session.get_state("key").unwrap(), &serde_json::json!("value"));
+        assert_eq!(session.get_state("key").unwrap(), serde_json::json!("value"));
     }
 }

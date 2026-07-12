@@ -4,13 +4,22 @@
 
 package com.openjiuwen.core.singleagent;
 
+import com.openjiuwen.core.session.Session;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackEvent;
+import com.openjiuwen.core.singleagent.rail.AgentCallbackFirer;
+import com.openjiuwen.core.singleagent.rail.AgentRail;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
 import com.openjiuwen.core.singleagent.skills.SkillUtil;
+import com.openjiuwen.core.session.stream.StreamMode;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
 /**
@@ -20,12 +29,22 @@ import java.util.function.Consumer;
  * ability_manager, skill util, invoke/stream, and registerCallback.
  * </p>
  */
-public abstract class BaseAgent {
+public abstract class BaseAgent implements AgentCallbackFirer {
 
     private final AgentCard card;
     private final AbilityManager abilityManager;
     /** Skill util — lazily built during {@code configure()} via {@link #lazyInitSkill(String)}. */
     protected SkillUtil skillUtil;
+
+    /**
+     * Registered rails, kept in registration order. Priority is honoured at fire
+     * time (lower runs first, registration order breaks ties) to mirror
+     * agent-core-java's {@code AgentCallbackManager}.
+     */
+    private final List<AgentRail> rails = new CopyOnWriteArrayList<>();
+    /** Cached per-rail overridden-callback map (rebuilt on register/unregister). */
+    private final Map<AgentRail, Map<AgentCallbackEvent, Consumer<AgentCallbackContext>>> railCallbacks =
+            new ConcurrentHashMap<>();
 
     protected BaseAgent(AgentCard card) {
         this.card = card;
@@ -74,10 +93,10 @@ public abstract class BaseAgent {
     }
 
     /** Non-streaming invoke. */
-    public abstract Object invoke(Object inputs, Object session);
+    public abstract Object invoke(Object inputs, Session session);
 
     /** Streaming execution. */
-    public abstract Iterator<Object> stream(Object inputs, Object session, List<Object> streamModes);
+    public abstract Iterator<Object> stream(Object inputs, Session session, List<StreamMode> streamModes);
 
     /**
      * Register a rail/callback for a specific event.
@@ -97,5 +116,70 @@ public abstract class BaseAgent {
                                       int priority) {
         // no-op default — Rust-backed ReActAgent overrides
         return this;
+    }
+
+    /**
+     * Register an {@link AgentRail} on this agent.
+     * <p>Mirrors agent-core-java's {@code BaseAgent.registerRail}. The rail's
+     * overridden hook methods are reflected once (via
+     * {@link AgentRail#getCallbacks()}) and dispatched from
+     * {@link #fireCallbackEvent} when the Java-side loop (e.g. the extension's
+     * {@code ReactLoop}) fires an event through
+     * {@code AgentCallbackContext#fire}. Rails registered here drive the Java
+     * {@code ReactLoop} path; the Rust {@code react_loop_stream} path is
+     * separate and not affected.
+     *
+     * @param rail the rail to register
+     * @return this agent
+     */
+    public BaseAgent registerRail(AgentRail rail) {
+        if (rail != null) {
+            rails.add(rail);
+            railCallbacks.put(rail, rail.getCallbacks());
+            rail.init(this);
+        }
+        return this;
+    }
+
+    /**
+     * Unregister an {@link com.openjiuwen.core.singleagent.rail.AgentRail} from this agent.
+     *
+     * @param rail the rail to unregister
+     * @return this agent
+     */
+    public BaseAgent unregisterRail(AgentRail rail) {
+        if (rail != null && rails.remove(rail)) {
+            railCallbacks.remove(rail);
+            rail.uninit(this);
+        }
+        return this;
+    }
+
+    /**
+     * Dispatch a callback event to every registered rail whose overridden hook
+     * matches the event, in priority order (lower first, registration order
+     * breaks ties). Mirrors agent-core-java's
+     * {@code BaseAgent.fireCallbackEvent} -> {@code AgentCallbackManager.execute}.
+     *
+     * <p>This is the Java-side dispatch path invoked by
+     * {@code AgentCallbackContext#fire}; it is what makes force-finish / skip
+     * signals from rails observable to the Java {@code ReactLoop}.
+     *
+     * @param event the event to fire
+     * @param ctx   the callback context
+     */
+    @Override
+    public void fireCallbackEvent(AgentCallbackEvent event, AgentCallbackContext ctx) {
+        if (rails.isEmpty()) {
+            return;
+        }
+        List<AgentRail> snapshot = new ArrayList<>(rails);
+        snapshot.sort(Comparator.comparingInt(AgentRail::getPriority));
+        for (AgentRail rail : snapshot) {
+            Consumer<AgentCallbackContext> callback = railCallbacks.get(rail).get(event);
+            if (callback != null) {
+                callback.accept(ctx);
+            }
+        }
     }
 }

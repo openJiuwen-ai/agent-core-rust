@@ -29,9 +29,18 @@ pub trait BaseAgent: Send + Sync {
         session: Option<Session>,
     ) -> Result<serde_json::Value, BaseError>;
 
-    /// Streaming execution — stream agent output.
+    /// Streaming execution - stream agent output.
+    ///
+    /// Consumes the agent (`self: Box<Self>`) so the implementation can move
+    /// the owned agent into a worker task that drives the streaming loop. This
+    /// mirrors how the JNI/PyO3 bindings stream: they own the agent (there via
+    /// `Arc<Mutex<>>`; here via `Box`) and spawn a task that runs the
+    /// type-specific streaming loop, writing `OutputSchema` chunks into the
+    /// session's stream channel while the caller drains the receiver. The
+    /// receiver type `Box<Self>` is object-safe, so this remains callable on a
+    /// `Box<dyn BaseAgent>`.
     fn stream(
-        &mut self,
+        self: Box<Self>,
         inputs: serde_json::Value,
         session: Option<Session>,
     ) -> Pin<Box<dyn Stream<Item = OutputSchema> + Send>>;

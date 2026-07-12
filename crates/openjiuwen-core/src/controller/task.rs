@@ -129,7 +129,8 @@ impl Task {
 }
 
 /// Task filter — query parameters for TaskManager.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct TaskFilter {
     pub task_id: Option<String>,
     pub task_ids: Option<Vec<String>>,

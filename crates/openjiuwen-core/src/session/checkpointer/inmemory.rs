@@ -11,7 +11,7 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 
-use super::{Checkpointer, SessionSnapshot};
+use super::{Checkpointer, SessionSnapshot, WorkflowSnapshot};
 use crate::common::exception::{BaseError, StatusCode, build_error};
 
 /// Process-lifetime in-memory checkpointer.
@@ -20,12 +20,14 @@ use crate::common::exception::{BaseError, StatusCode, build_error};
 /// a process crash or restart loses everything.
 pub struct InMemoryCheckpointer {
     snapshots: Mutex<HashMap<String, SessionSnapshot>>,
+    workflow_snapshots: Mutex<HashMap<String, HashMap<String, WorkflowSnapshot>>>,
 }
 
 impl InMemoryCheckpointer {
     pub fn new() -> Self {
         Self {
             snapshots: Mutex::new(HashMap::new()),
+            workflow_snapshots: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -76,6 +78,109 @@ impl Checkpointer for InMemoryCheckpointer {
         log::debug!("InMemoryCheckpointer.clear: session={}", session_id);
         Ok(())
     }
+
+    async fn save_workflow(
+        &self,
+        session_id: &str,
+        workflow_id: &str,
+        snapshot: &WorkflowSnapshot,
+    ) -> Result<(), BaseError> {
+        let mut store = self.workflow_snapshots.lock().map_err(|e| {
+            build_error(StatusCode::SessionError, format!("checkpointer save_workflow lock: {e}"))
+        })?;
+        store
+            .entry(session_id.to_string())
+            .or_default()
+            .insert(workflow_id.to_string(), snapshot.clone());
+        log::debug!(
+            "InMemoryCheckpointer.save_workflow: session={} workflow={}",
+            session_id,
+            workflow_id
+        );
+        Ok(())
+    }
+
+    async fn recover_workflow(
+        &self,
+        session_id: &str,
+        workflow_id: &str,
+    ) -> Result<Option<WorkflowSnapshot>, BaseError> {
+        let store = self.workflow_snapshots.lock().map_err(|e| {
+            build_error(StatusCode::SessionError, format!("checkpointer recover_workflow lock: {e}"))
+        })?;
+        let snapshot = store
+            .get(session_id)
+            .and_then(|m| m.get(workflow_id))
+            .cloned();
+        if snapshot.is_some() {
+            log::debug!(
+                "InMemoryCheckpointer.recover_workflow: session={} workflow={}",
+                session_id,
+                workflow_id
+            );
+        } else {
+            log::debug!(
+                "InMemoryCheckpointer.recover_workflow: session={} workflow={} (no snapshot)",
+                session_id,
+                workflow_id
+            );
+        }
+        Ok(snapshot)
+    }
+
+    async fn clear_workflow(
+        &self,
+        session_id: &str,
+        workflow_id: &str,
+    ) -> Result<(), BaseError> {
+        let mut store = self.workflow_snapshots.lock().map_err(|e| {
+            build_error(StatusCode::SessionError, format!("checkpointer clear_workflow lock: {e}"))
+        })?;
+        let removed = store
+            .get_mut(session_id)
+            .and_then(|m| m.remove(workflow_id));
+        // Drop the session entry if it has no workflows left, to keep the map tidy.
+        if store.get(session_id).map_or(true, |m| m.is_empty()) {
+            store.remove(session_id);
+        }
+        if removed.is_some() {
+            log::debug!(
+                "InMemoryCheckpointer.clear_workflow: session={} workflow={}",
+                session_id,
+                workflow_id
+            );
+        }
+        Ok(())
+    }
+
+    async fn session_exists(&self, session_id: &str) -> Result<bool, BaseError> {
+        let agent = self.snapshots.lock().map_err(|e| {
+            build_error(StatusCode::SessionError, format!("checkpointer session_exists lock: {e}"))
+        })?;
+        if agent.contains_key(session_id) {
+            return Ok(true);
+        }
+        let wf = self.workflow_snapshots.lock().map_err(|e| {
+            build_error(StatusCode::SessionError, format!("checkpointer session_exists lock: {e}"))
+        })?;
+        Ok(wf.contains_key(session_id) && !wf.get(session_id).map_or(true, |m| m.is_empty()))
+    }
+
+    async fn release(&self, session_id: &str) -> Result<(), BaseError> {
+        // Clear the agent channel.
+        self.clear(session_id).await?;
+        // Clear ALL workflow snapshots for this session.
+        let mut wf = self.workflow_snapshots.lock().map_err(|e| {
+            build_error(StatusCode::SessionError, format!("checkpointer release lock: {e}"))
+        })?;
+        let removed_count = wf.remove(session_id).map(|m| m.len()).unwrap_or(0);
+        log::debug!(
+            "InMemoryCheckpointer.release: session={} workflows_cleared={}",
+            session_id,
+            removed_count
+        );
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -104,6 +209,112 @@ mod tests {
                 metadata: None,
             },
         ]
+    }
+
+    #[tokio::test]
+    async fn workflow_save_recover_roundtrip() {
+        let cp = InMemoryCheckpointer::new();
+        let snap = WorkflowSnapshot::new(serde_json::json!({"step": 1, "vals": {"a": 1}}));
+        cp.save_workflow("sess", "wf-1", &snap).await.unwrap();
+        let recovered = cp
+            .recover_workflow("sess", "wf-1")
+            .await
+            .unwrap()
+            .expect("workflow snapshot should exist");
+        assert_eq!(recovered.version, WorkflowSnapshot::VERSION);
+        assert_eq!(recovered.state["step"], 1);
+        assert!(recovered.updates.is_none());
+    }
+
+    #[tokio::test]
+    async fn workflow_recover_missing_returns_none() {
+        let cp = InMemoryCheckpointer::new();
+        assert!(cp.recover_workflow("nope", "nope").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn workflow_clear_removes_snapshot() {
+        let cp = InMemoryCheckpointer::new();
+        let snap = WorkflowSnapshot::new(serde_json::json!({}));
+        cp.save_workflow("sess", "wf-1", &snap).await.unwrap();
+        assert!(cp.recover_workflow("sess", "wf-1").await.unwrap().is_some());
+        cp.clear_workflow("sess", "wf-1").await.unwrap();
+        assert!(cp.recover_workflow("sess", "wf-1").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn workflow_multiple_workflows_per_session_isolated() {
+        let cp = InMemoryCheckpointer::new();
+        cp.save_workflow("sess", "wf-a", &WorkflowSnapshot::new(serde_json::json!({"who": "a"})))
+            .await
+            .unwrap();
+        cp.save_workflow("sess", "wf-b", &WorkflowSnapshot::new(serde_json::json!({"who": "b"})))
+            .await
+            .unwrap();
+        assert_eq!(cp.recover_workflow("sess", "wf-a").await.unwrap().unwrap().state["who"], "a");
+        assert_eq!(cp.recover_workflow("sess", "wf-b").await.unwrap().unwrap().state["who"], "b");
+        // Clearing one leaves the other intact.
+        cp.clear_workflow("sess", "wf-a").await.unwrap();
+        assert!(cp.recover_workflow("sess", "wf-a").await.unwrap().is_none());
+        assert!(cp.recover_workflow("sess", "wf-b").await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn workflow_snapshot_deepcopy_isolation() {
+        // Mutating the recovered snapshot must not affect the stored one
+        // (Clone on serde_json::Value is a deep copy - no shared interior).
+        let cp = InMemoryCheckpointer::new();
+        let snap = WorkflowSnapshot::new(serde_json::json!({"nested": {"v": 1}}));
+        cp.save_workflow("sess", "wf-1", &snap).await.unwrap();
+        let mut r1 = cp.recover_workflow("sess", "wf-1").await.unwrap().unwrap();
+        r1.state["nested"]["v"] = serde_json::json!(999);
+        // Recover again - stored value must be unchanged.
+        let r2 = cp.recover_workflow("sess", "wf-1").await.unwrap().unwrap();
+        assert_eq!(r2.state["nested"]["v"], 1);
+    }
+
+    #[tokio::test]
+    async fn session_exists_checks_both_channels() {
+        let cp = InMemoryCheckpointer::new();
+        assert!(!cp.session_exists("sess").await.unwrap());
+        // Workflow-only entry counts as existence.
+        cp.save_workflow("sess", "wf-1", &WorkflowSnapshot::new(serde_json::json!({})))
+            .await
+            .unwrap();
+        assert!(cp.session_exists("sess").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn release_clears_agent_and_all_workflows() {
+        let cp = InMemoryCheckpointer::new();
+        cp.save("sess", &SessionSnapshot::from_messages(&sample_messages()))
+            .await
+            .unwrap();
+        cp.save_workflow("sess", "wf-1", &WorkflowSnapshot::new(serde_json::json!({})))
+            .await
+            .unwrap();
+        cp.save_workflow("sess", "wf-2", &WorkflowSnapshot::new(serde_json::json!({})))
+            .await
+            .unwrap();
+        assert!(cp.session_exists("sess").await.unwrap());
+        cp.release("sess").await.unwrap();
+        assert!(!cp.session_exists("sess").await.unwrap());
+        assert!(cp.recover("sess").await.unwrap().is_none());
+        assert!(cp.recover_workflow("sess", "wf-1").await.unwrap().is_none());
+        assert!(cp.recover_workflow("sess", "wf-2").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn workflow_snapshot_serde_roundtrip() {
+        let snap = WorkflowSnapshot::with_updates(
+            serde_json::json!({"step": 2}),
+            serde_json::json!({"pending": [1, 2]}),
+        );
+        let json = serde_json::to_string(&snap).unwrap();
+        let back: WorkflowSnapshot = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.version, WorkflowSnapshot::VERSION);
+        assert_eq!(back.state["step"], 2);
+        assert_eq!(back.updates.unwrap()["pending"][1], 2);
     }
 
     #[tokio::test]

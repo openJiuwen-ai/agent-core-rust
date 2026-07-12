@@ -4,11 +4,22 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ToolCall {
     pub id: Option<String>,
+    // JSON key is "type" (OpenAI convention; matches Java ToolCall.type and the
+    // existing rename pattern in agent_session.rs / jni_chunk_merge.rs). Without
+    // this rename, serde serializes/deserializes "type_", so a Java ToolCall
+    // (which emits "type":"function") fails to deserialize into Vec<BaseMessage>
+    // -> addMessages returns "invalid messages json" (120303) whenever a matcher
+    // produces tool_calls (e.g. car_control).
+    #[serde(rename = "type", default = "default_function_type")]
     pub type_: String,
     pub name: String,
     pub arguments: String,
     #[serde(default)]
     pub index: Option<u32>,
+}
+
+fn default_function_type() -> String {
+    "function".to_string()
 }
 
 impl ToolCall {

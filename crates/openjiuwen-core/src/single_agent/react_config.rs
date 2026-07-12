@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::context_engine::config::ContextEngineConfig;
+use crate::context_engine::schema::ProcessorSpec;
 use crate::foundation::llm::config::{ModelClientConfig, ModelRequestConfig};
 
 /// ReActAgent configuration.
@@ -32,6 +33,11 @@ pub struct ReActAgentConfig {
     pub sys_operation_id: Option<String>,
     #[serde(default)]
     pub context_engine_config: ContextEngineConfig,
+    /// Processor specs to attach to each context the engine creates (mirrors
+    /// Java `ReActAgentConfig.contextProcessors`, a `List<ContextEngine.ProcessorSpec>`).
+    /// The ReActAgent forwards these to `ContextEngine::set_processor_specs`.
+    #[serde(default)]
+    pub context_processors: Vec<ProcessorSpec>,
     #[serde(default)]
     pub workspace: Option<serde_json::Value>,
 }
@@ -55,6 +61,7 @@ impl ReActAgentConfig {
             model_config_obj: None,
             sys_operation_id: None,
             context_engine_config: ContextEngineConfig::default(),
+            context_processors: Vec::new(),
             workspace: None,
         }
     }

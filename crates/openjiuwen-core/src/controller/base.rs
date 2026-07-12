@@ -40,13 +40,21 @@ impl Controller {
     ) -> Self {
         let task_manager = Arc::new(AsyncTaskManager::new(config.clone()));
         let event_queue = Arc::new(EventQueue::new(config.clone()));
-        let scheduler = Arc::new(TaskScheduler::new(config.clone(), task_manager.clone()));
+        let ability_manager = Arc::new(Mutex::new(ability_manager));
+        let context_engine = Arc::new(Mutex::new(context_engine));
+        let scheduler = Arc::new(TaskScheduler::new(
+            config.clone(),
+            task_manager.clone(),
+            ability_manager.clone(),
+            context_engine.clone(),
+            event_queue.clone(),
+        ));
 
         Self {
             card,
             config,
-            ability_manager: Arc::new(Mutex::new(ability_manager)),
-            context_engine: Arc::new(Mutex::new(context_engine)),
+            ability_manager,
+            context_engine,
             task_manager,
             event_queue,
             task_scheduler: scheduler,
@@ -130,10 +138,6 @@ impl Controller {
         // Restore state
         self.restore_task_manager_state(&session_id, &session).await;
 
-        // Register session in task scheduler (session with stream tx for writing output)
-        let scheduler_session = create_agent_session(Some(&session_id), Some(self.card.id()));
-        self.task_scheduler.register_session(&session_id, scheduler_session).await;
-
         // Subscribe to events
         self.event_queue.subscribe(self.card.id(), &session_id).await.ok();
 
@@ -144,11 +148,34 @@ impl Controller {
             inputs.base.clone(),
         ).await?;
 
-        // Check if any tasks were created
+        // Take the stream receiver BEFORE registering the session: the scheduler
+        // holds the session (and its stream_tx) so task executors can write
+        // output chunks via write_stream; we hold the matching rx. (Previously a
+        // separate scheduler_session was registered, leaving executors writing
+        // to a channel nobody read.)
+        let rx = session.take_stream_rx();
+        self.task_scheduler.register_session(&session_id, session).await;
+
+        // Submit the default task for this input. The Rust controller has no
+        // matchers (3e gap), so every input routes to default_task_type; the
+        // executor for that type (e.g. the built-in ReAct executor wired at
+        // JniControllerAgent.create) does the real work. This MUST happen
+        // before the completion check below, so the session has an active
+        // (Submitted) task and the check doesn't prematurely signal completion.
+        let task = crate::controller::task::Task::new(
+            &session_id,
+            &format!("task_{}", inputs.base.event_id),
+            &self.config.default_task_type,
+        )
+        .with_inputs(inputs.input_data.clone());
+        self.task_manager.add_task(task).await?;
+        self.task_scheduler.notify_task_submitted();
+
+        // With a Submitted (active) task present, this won't prematurely signal
+        // completion; the executor's spawned task calls
+        // maybe_send_completion_signal once it finishes.
         self.task_scheduler.ensure_session_completion_signal(&session_id).await;
 
-        // Take the stream receiver before reading
-        let rx = session.take_stream_rx();
         let mut chunks = Vec::new();
 
         if let Some(rx) = rx {
@@ -180,17 +207,25 @@ impl Controller {
                 }
                 Ok(None) => {}
                 Err(_) => {
+                    // Cleanup before returning the error.
+                    let _ = self.task_scheduler.remove_session(&session_id).await;
+                    self.event_queue.unsubscribe(self.card.id(), &session_id).await;
                     return Err(build_error(StatusCode::AgentControllerRuntimeError, "Stream first frame timeout"));
                 }
             }
         }
 
-        // Cleanup
-        self.save_task_manager_state(&mut session).await;
+        // Cleanup: retrieve the session back from the scheduler (it owns the
+        // session executors wrote to) so task-manager state can be saved, then
+        // drop it. ControllerAgent.invoke discards the returned session (it only
+        // keeps the chunks), so we return a fresh empty session.
+        if let Some(session_arc) = self.task_scheduler.remove_session(&session_id).await {
+            let mut s = session_arc.lock().await;
+            self.save_task_manager_state(&mut s).await;
+        }
         self.event_queue.unsubscribe(self.card.id(), &session_id).await;
-        self.task_scheduler.remove_session(&session_id).await;
 
-        Ok((chunks, session))
+        Ok((chunks, create_agent_session(Some(&session_id), Some(self.card.id()))))
     }
 
     /// Batch execution — invoke the controller and collect all output.

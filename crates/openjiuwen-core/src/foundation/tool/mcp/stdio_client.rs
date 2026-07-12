@@ -200,6 +200,7 @@ impl McpClient for StdioMcpClient {
         let cards = tools
             .into_iter()
             .map(|t: Tool| McpToolCard {
+                id: String::new(),
                 name: t.name.to_string(),
                 server_name: self.config.server_name.clone(),
                 description: t.description.unwrap_or_default().to_string(),
@@ -250,6 +251,38 @@ impl McpClient for StdioMcpClient {
 
     fn server_path(&self) -> &str {
         &self.config.server_path
+    }
+
+    async fn send_custom_request(
+        &self,
+        method: &str,
+        params: &serde_json::Value,
+        _timeout: f32,
+    ) -> Result<serde_json::Value, BaseError> {
+        use rmcp::model::{ClientRequest, CustomRequest, ServerResult};
+
+        let peer = self.peer()?;
+        let req = ClientRequest::CustomRequest(CustomRequest::new(
+            method.to_string(),
+            if params.is_null() {
+                None
+            } else {
+                Some(params.clone())
+            },
+        ));
+        let result = peer.send_request(req).await.map_err(|e| {
+            build_error(
+                StatusCode::ToolMcpExecutionError,
+                format!(
+                    "MCP send_custom '{}' failed on server '{}': {}",
+                    method, self.config.server_name, e
+                ),
+            )
+        })?;
+        match result {
+            ServerResult::CustomResult(c) => Ok(c.0),
+            other => Ok(serde_json::to_value(other).unwrap_or(serde_json::Value::Null)),
+        }
     }
 }
 
@@ -369,6 +402,8 @@ mod tests {
             server_path: "".to_string(),
             client_type: "stdio".to_string(),
             params,
+            auth_headers: HashMap::new(),
+            auth_query_params: HashMap::new(),
         }
     }
 
@@ -393,6 +428,8 @@ mod tests {
             server_path: "".into(),
             client_type: "stdio".into(),
             params,
+            auth_headers: HashMap::new(),
+            auth_query_params: HashMap::new(),
         };
         let client = StdioMcpClient::new(cfg);
         assert!(client.build_command().is_err());
