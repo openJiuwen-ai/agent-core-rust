@@ -4,6 +4,8 @@
 
 package com.openjiuwen.core.singleagent.stream;
 
+import com.openjiuwen.core.session.stream.StreamSchema;
+
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -14,7 +16,7 @@ import java.util.Objects;
  * Delta events carry incremental text. End events carry markers/state only.
  * {@code AGENT_RESULT} carries the final invoke payload.
  */
-public final class AgentStreamEvent {
+public final class AgentStreamEvent implements StreamSchema {
 
     private final AgentStreamEventType type;
     private final String replyId;
