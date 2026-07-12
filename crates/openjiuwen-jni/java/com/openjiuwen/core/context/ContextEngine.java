@@ -12,6 +12,7 @@ import com.openjiuwen.core.session.Session;
 import com.openjiuwen.jni.JniContextEngine;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -63,12 +64,26 @@ public class ContextEngine {
             List<ProcessorSpec> processors,
             List<BaseMessage> historyMessages,
             TokenCounter tokenCounter) {
+        String processedContextId = processContextId(contextId);
         String sessionId = session != null ? session.getSessionId() : "default_session_id";
+        String cacheKey = sessionId + "_" + processedContextId;
+
+        // Cache hit: reuse the existing context so messages committed to the
+        // shared buffer persist across repeated createContext calls for the same
+        // session+context (mirrors agent-core-java's contextPool). Persisted
+        // session state is still re-hydrated on a hit.
+        if (contextPool.containsKey(cacheKey)) {
+            ModelContext cached = contextPool.get(cacheKey);
+            loadStateFromSession(cached, session, historyMessages, processedContextId);
+            return cached;
+        }
+
         String contextHandle = JniContextEngine.createContext(
                 handle, contextId, sessionId, processors, historyMessages, tokenCounter);
         ModelContext context = lookupContext(contextHandle);
         if (context != null) {
-            contextPool.put(sessionId + "_" + (contextId != null ? contextId : ""), context);
+            contextPool.put(cacheKey, context);
+            loadStateFromSession(context, session, historyMessages, processedContextId);
         }
         return context;
     }
@@ -78,13 +93,14 @@ public class ContextEngine {
     }
 
     public ModelContext getContext(String contextId, String sessionId) {
-        String cacheKey = sessionId + "_" + (contextId != null ? contextId : "");
-        ModelContext cached = contextPool.get(cacheKey);
-        if (cached != null) {
-            return cached;
-        }
-        String contextHandle = JniContextEngine.getContext(handle, contextId, sessionId);
-        return lookupContext(contextHandle);
+        // Mirrors agent-core-java: the pool is scoped to this engine instance, so
+        // a fresh engine returns null and callers fall back to createContext.
+        // Do NOT consult the global Rust CONTEXT_REGISTRY here - it is keyed only
+        // by (sessionId, contextId) and would leak contexts across engine
+        // instances (e.g. across test classes that reuse a sessionId), producing
+        // stale shared-buffer pollution.
+        String cacheKey = sessionId + "_" + processContextId(contextId);
+        return contextPool.getOrDefault(cacheKey, null);
     }
 
     public ModelContext getContext(String contextId) {
@@ -141,5 +157,77 @@ public class ContextEngine {
             return null;
         }
         return new JniModelContext(contextHandle);
+    }
+
+    /**
+     * Normalise a context id the way agent-core-java does: a null id collapses
+     * to the shared-buffer sentinel {@code "default_context_id"} (which
+     * {@code SessionSharedBufferLock.isSharedSessionBuffer} recognises) and dots
+     * are replaced with underscores. This MUST stay in sync with the Rust
+     * {@code context_key} sentinel in {@code jni_context_engine.rs}.
+     */
+    private static String processContextId(String contextId) {
+        if (contextId == null) {
+            return "default_context_id";
+        }
+        return contextId.replace(".", "_");
+    }
+
+    /**
+     * Hydrate a context from persisted session state, mirroring agent-core-java's
+     * {@code loadStateFromSession}. The session's {@code "context"} state holds a
+     * map keyed by context id; each entry's {@code "messages"} list rebuilds the
+     * buffer. When the session has no persisted context state this is a no-op,
+     * so messages already committed to a shared buffer are preserved across
+     * {@code createContext} calls. If {@code historyMessages} is non-empty it
+     * overrides the persisted messages for this context id.
+     *
+     * <p>Inlined here (rather than going through {@code StatefulContext.loadState})
+     * because {@link JniModelContext} is a thin Rust delegate and does not
+     * implement {@code StatefulContext}; the wholesale {@code setMessages}
+     * primitive is the correct restore path into Rust.
+     */
+    @SuppressWarnings("unchecked")
+    private static void loadStateFromSession(
+            ModelContext context,
+            Session session,
+            List<BaseMessage> historyMessages,
+            String contextId) {
+        if (context == null || session == null) {
+            return;
+        }
+        Object rawStates = session.getState("context");
+        if (!(rawStates instanceof Map)) {
+            return;
+        }
+        Map<String, Object> states = (Map<String, Object>) rawStates;
+        Map<String, Object> ctxState = (Map<String, Object>) states.getOrDefault(contextId, new HashMap<>());
+        List<BaseMessage> messages = null;
+        if (historyMessages != null && !historyMessages.isEmpty()) {
+            messages = historyMessages;
+        } else {
+            Object rawMessages = ctxState.get("messages");
+            if (rawMessages instanceof List) {
+                messages = coerceMessages((List<Object>) rawMessages);
+            }
+        }
+        if (messages != null && !messages.isEmpty()) {
+            context.setMessages(messages, false);
+        }
+    }
+
+    /**
+     * Coerce a raw persisted message list (typed {@link BaseMessage} instances
+     * when kept in-memory, as the tests do) into a typed list, skipping any
+     * element that is not a {@link BaseMessage}.
+     */
+    private static List<BaseMessage> coerceMessages(List<Object> rawMessages) {
+        List<BaseMessage> messages = new ArrayList<>(rawMessages.size());
+        for (Object elem : rawMessages) {
+            if (elem instanceof BaseMessage) {
+                messages.add((BaseMessage) elem);
+            }
+        }
+        return messages;
     }
 }

@@ -60,7 +60,10 @@ lazy_static::lazy_static! {
 }
 
 /// Context registry key - matches Java's `contextPool` key shape
-/// (`sessionId + "_" + contextId`). A null/empty id collapses to `default`.
+/// (`sessionId + "_" + processContextId(contextId)`). A null/empty id collapses
+/// to `default_context_id`, mirroring agent-core-java's `processContextId` so
+/// that `SessionSharedBufferLock.isSharedSessionBuffer(contextId)` recognises
+/// the shared buffer.
 fn context_key(session_id: &str, context_id: &str) -> String {
     let sid = if session_id.is_empty() || session_id == "null" {
         "default_session_id"
@@ -68,7 +71,7 @@ fn context_key(session_id: &str, context_id: &str) -> String {
         session_id
     };
     let cid = if context_id.is_empty() || context_id == "null" {
-        "default"
+        "default_context_id"
     } else {
         context_id
     };
@@ -174,7 +177,7 @@ pub extern "system" fn ce_native_create_context(
     };
 
     let cid_clean = if context_id.is_empty() || context_id == "null" {
-        "default".to_string()
+        "default_context_id".to_string()
     } else {
         context_id
     };

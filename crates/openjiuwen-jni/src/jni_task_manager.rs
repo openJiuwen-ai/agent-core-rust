@@ -168,6 +168,18 @@ fn normalize_task_value(v: &mut Value) {
                 Value::String(task_status_rust_name(&ts).to_string()),
             );
         }
+        // Java's Task leaves `inputs` (and sometimes `outputs`) as null when
+        // unset; Jackson serialises that as an explicit `"inputs": null`. Rust's
+        // `#[serde(default)]` only fires when the field is ABSENT, not when it
+        // is explicitly null, so a null would fail deserialisation
+        // ("invalid type: null, expected a sequence") and the task would be
+        // silently dropped. Strip null collection keys so the default empty
+        // Vec applies.
+        for key in ["inputs", "outputs"] {
+            if obj.get(key).map_or(false, |v| v.is_null()) {
+                obj.remove(key);
+            }
+        }
     }
     if let Some(inputs) = v.get_mut("inputs") {
         normalize_task_inputs(inputs);
