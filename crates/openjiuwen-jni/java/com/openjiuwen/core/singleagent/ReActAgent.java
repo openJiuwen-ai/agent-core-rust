@@ -12,8 +12,6 @@ import com.openjiuwen.core.session.Session;
 import com.openjiuwen.core.session.stream.StreamMode;
 import com.openjiuwen.core.singleagent.agents.ReActAgentConfig;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
-import com.openjiuwen.core.singleagent.stream.AgentStreamEvent;
-import com.openjiuwen.core.singleagent.stream.AgentStreamEventType;
 import com.openjiuwen.jni.JniReActAgent;
 import com.openjiuwen.jni.JniStreamCallback;
 
@@ -38,7 +36,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   <li>{@code ReActAgent(AgentCard)} — constructor</li>
  *   <li>{@code configure(ReActAgentConfig)} — config with chainable methods</li>
  *   <li>{@code invoke(Map, Map)} — non-streaming invoke</li>
- *   <li>{@code streamEvents(Map, Map)} — streaming via Iterator&lt;AgentStreamEvent&gt;</li>
+ *   <li>{@code stream(Map, Map, List)} - streaming via Iterator&lt;Object&gt;</li>
  *   <li>{@code getCard()} — returns the AgentCard</li>
  *   <li>{@code getAbilityManager()} — returns AbilityManager for tool metadata</li>
  * </ul>
@@ -120,14 +118,23 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
     }
 
     /**
-     * Stream fine-grained AgentStreamEvents from the ReAct lifecycle.
-     * <p>Mirrors agent-core-java's {@code ReActAgent.streamEvents(Map, Session)}.</p>
+     * Stream execution (output iterator).
+     * <p>Mirrors agent-core-java's {@code BaseAgent.stream(Object, Session, List)}.</p>
+     *
+     * <p>Emits raw Rust chunks as {@code Map<String,Object>} of shape
+     * {@code {type, payload}}, where {@code payload} is the Rust
+     * {@code OutputSchema.payload} JSON delivered verbatim by the stream callback.
+     * agent-core-java's fine-grained {@code AgentStreamEvent} adaptation is owned
+     * by the cockpit layer (which has its own {@code AgentStreamEvent} type); this
+     * core mirror stays a thin relay and does not construct cockpit stream events.</p>
      *
      * @param inputs invoke inputs (Map with "query" and "conversation_id")
-     * @param session null (not used)
-     * @return iterator over AgentStreamEvents
+     * @param session null (not used in agent-core-rust)
+     * @param streamModes stream modes (ignored - Rust controls chunking)
+     * @return iterator over raw chunk maps of shape {type, payload}
      */
-    public Iterator<AgentStreamEvent> streamEvents(Object inputs, Object session) {
+    @Override
+    public Iterator<Object> stream(Object inputs, Session session, List<StreamMode> streamModes) {
         Map<String, Object> inputsMap;
         if (inputs instanceof Map) {
             inputsMap = (Map<String, Object>) inputs;
@@ -142,24 +149,22 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
         String conversationId = inputsMap.get("conversation_id") != null
                 ? String.valueOf(inputsMap.get("conversation_id")) : null;
 
-        // Use the callback-based stream to produce AgentStreamEvents.
-        // Each Rust OutputSchema chunk is translated to the agent-core-java
-        // AgentStreamEvent payload format that JiuwenSaAgent.stream() expects.
-        LinkedBlockingQueue<AgentStreamEvent> eventQueue = new LinkedBlockingQueue<>();
+        // Relay each Rust OutputSchema chunk verbatim as {type, payload}.
+        LinkedBlockingQueue<Object> chunkQueue = new LinkedBlockingQueue<>();
         AtomicBoolean completed = new AtomicBoolean(false);
+        final Object streamEnd = new Object();
 
         JniStreamCallback cb = (type, payloadJson) -> {
             try {
                 Map<String, Object> raw = GSON.fromJson(payloadJson, Map.class);
                 if (raw == null) raw = Map.of();
-
-                AgentStreamEvent event = adaptChunk(type, raw);
-                if (event != null) {
-                    eventQueue.put(event);
-                }
+                Map<String, Object> chunk = new LinkedHashMap<>();
+                chunk.put("type", type);
+                chunk.put("payload", raw);
+                chunkQueue.put(chunk);
             } catch (Exception e) {
                 // Swallow parse errors to avoid breaking the stream
-                System.err.println("streamEvents parse error: " + e.getMessage());
+                System.err.println("stream parse error: " + e.getMessage());
             }
         };
 
@@ -171,9 +176,9 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
                 System.err.println("streamCb error: " + e.getMessage());
             } finally {
                 completed.set(true);
-                // Push a sentinel AGENT_END event
+                // Push a sentinel to unblock the iterator's take()
                 try {
-                    eventQueue.put(AgentStreamEvent.agentEnd(null));
+                    chunkQueue.put(streamEnd);
                 } catch (InterruptedException ignored) {}
             }
         }, "react-stream-" + card.getId());
@@ -181,17 +186,17 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
         streamThread.start();
 
         // Return an iterator that pulls from the queue
-        return new Iterator<AgentStreamEvent>() {
-            private AgentStreamEvent nextEvent = null;
+        return new Iterator<Object>() {
+            private Object nextChunk = null;
             private boolean done = false;
 
             @Override
             public boolean hasNext() {
                 if (done) return false;
-                if (nextEvent != null) return true;
+                if (nextChunk != null) return true;
                 try {
-                    nextEvent = eventQueue.take();
-                    if (nextEvent.getType() == AgentStreamEventType.AGENT_END && completed.get()) {
+                    nextChunk = chunkQueue.take();
+                    if (nextChunk == streamEnd && completed.get()) {
                         done = true;
                         return false;
                     }
@@ -203,161 +208,13 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
             }
 
             @Override
-            public AgentStreamEvent next() {
+            public Object next() {
                 if (!hasNext()) throw new NoSuchElementException();
-                AgentStreamEvent event = nextEvent;
-                nextEvent = null;
-                return event;
+                Object chunk = nextChunk;
+                nextChunk = null;
+                return chunk;
             }
         };
-    }
-
-    /**
-     * Stream execution (output iterator).
-     * <p>Mirrors agent-core-java's {@code BaseAgent.stream(Object, Session, List)}.</p>
-     */
-    @Override
-    public Iterator<Object> stream(Object inputs, Session session, List<StreamMode> streamModes) {
-        // Delegate to streamEvents and wrap as Object iterator
-        Iterator<AgentStreamEvent> events = streamEvents(inputs, session);
-        return new Iterator<Object>() {
-            @Override
-            public boolean hasNext() { return events.hasNext(); }
-            @Override
-            public Object next() { return events.next(); }
-        };
-    }
-
-    /**
-     * Get the agent card.
-     */
-    @Override
-    public AgentCard getCard() { return card; }
-
-    /**
-     * Get the ability manager.
-     */
-    @Override
-    public AbilityManager getAbilityManager() { return abilityManager; }
-
-    /**
-     * Get the current config.
-     */
-    @Override
-    public Object getConfig() { return config; }
-
-    // ========== Internal helpers ==========
-
-    /**
-     * Adapt a Rust OutputSchema chunk to an agent-core-java AgentStreamEvent.
-     *
-     * Rust side emits chunks with these type/payload formats (payload is the
-     * OutputSchema.payload JSON, delivered verbatim by JniStreamCallback):
-     *   "llm_output"    → {content, result_type}            → TEXT_BLOCK_DELTA {text}
-     *   "llm_reasoning" → {content, result_type}            → TEXT_BLOCK_DELTA {text, is_reasoning:true}
-     *   "llm_usage"     → {input_tokens,output_tokens,...}  → MODEL_CALL_END {usage:{usage_metadata:{...}}}
-     *   "tool_call"     → {tool_name, tool_args, tool_call_id} → TOOL_CALL_START {tool_call_id, tool_name, arguments}
-     *   "tool_result"   → {tool_name, tool_result, tool_args, tool_call_id} → TOOL_RESULT_END {tool_call_id, tool_name, result, state}
-     *   "answer"        → {output, result_type, status}     → AGENT_RESULT {result:{output}}
-     *   "final"         → {status, ...}                     → AGENT_RESULT {result:{output}}
-     *   "error"         → {error, message, status}          → AGENT_RESULT {result:{output:<msg>}}
-     *
-     * <p>Tool events carry the real arguments/result text in the payload (enriched
-     * here from the Rust OutputSchema) so JiuwenSaAgent can emit populated
-     * chat.tool_call / chat.tool_result SSE directly from the chunk path — no
-     * reliance on the BEFORE/AFTER_TOOL_CALL rail (which raced and produced
-     * empty cards via the GSON snake_case/camelCase mismatch on ToolCallInputs).
-     *
-     * <p>Returns null for chunks that have no agent-core-java equivalent (skipped).
-     */
-    private AgentStreamEvent adaptChunk(String type, Map<String, Object> raw) {
-        if (type == null) return null;
-        switch (type) {
-            case "llm_output":
-            case "llm_reasoning": {
-                // Rust payload: {content, result_type} → java expects {text}.
-                // llm_reasoning carries is_reasoning=true so JiuwenSaAgent can
-                // route it to chat.reasoning (matching jiuwen_sa/python behavior).
-                String content = raw.get("content") != null ? String.valueOf(raw.get("content")) : "";
-                if (content.isEmpty()) return null;
-                Map<String, Object> payload = new LinkedHashMap<>();
-                payload.put("text", content);
-                payload.put("block_id", "text");
-                if (type.equals("llm_reasoning")) {
-                    payload.put("is_reasoning", true);
-                }
-                return new AgentStreamEvent(AgentStreamEventType.TEXT_BLOCK_DELTA, null, payload);
-            }
-            case "llm_usage": {
-                // Rust payload: {input_tokens,output_tokens,total_tokens,cache_tokens,model_name}
-                // (the raw OutputSchema.payload is UsageMetadata::to_json() directly — there
-                // is no wrapping "usage_metadata" key here). Java expects MODEL_CALL_END with
-                // {usage:{usage_metadata:{...}}} (agent-core-java modelCallEnd shape), which
-                // JiuwenSaAgent reads as payload.get("usage").usage_metadata.
-                Map<String, Object> usageWrapper = new LinkedHashMap<>();
-                Map<String, Object> usage = new LinkedHashMap<>();
-                usage.put("usage_metadata", raw);
-                usageWrapper.put("usage", usage);
-                return new AgentStreamEvent(AgentStreamEventType.MODEL_CALL_END, null, usageWrapper);
-            }
-            case "tool_call": {
-                // Rust payload: {tool_name, tool_args, tool_call_id}
-                // Enrich with the real arguments so the WebUI tool_call card renders content
-                // (the AGENT_EVENTS channel used to carry only id+name). JiuwenSaAgent emits
-                // the chat.tool_call SSE from this TOOL_CALL_START event.
-                String toolName = raw.get("tool_name") != null ? String.valueOf(raw.get("tool_name")) : "";
-                String toolCallId = raw.get("tool_call_id") != null
-                        ? String.valueOf(raw.get("tool_call_id"))
-                        : "tc-" + System.nanoTime();
-                Object toolArgs = raw.get("tool_args");
-                if (toolArgs == null) toolArgs = Map.of();
-                Map<String, Object> payload = new LinkedHashMap<>();
-                payload.put("tool_call_id", toolCallId);
-                payload.put("tool_name", toolName);
-                payload.put("arguments", toolArgs);
-                return new AgentStreamEvent(AgentStreamEventType.TOOL_CALL_START, null, payload);
-            }
-            case "tool_result": {
-                // Rust payload: {tool_name, tool_result(str), tool_args, tool_call_id}
-                // Enrich with the real result text so the WebUI tool_result card renders content.
-                // JiuwenSaAgent emits the chat.tool_result SSE from this TOOL_RESULT_END event.
-                String toolName = raw.get("tool_name") != null ? String.valueOf(raw.get("tool_name")) : "";
-                String toolCallId = raw.get("tool_call_id") != null
-                        ? String.valueOf(raw.get("tool_call_id"))
-                        : "tc-" + System.nanoTime();
-                String result = raw.get("tool_result") != null ? String.valueOf(raw.get("tool_result")) : "";
-                Map<String, Object> payload = new LinkedHashMap<>();
-                payload.put("tool_call_id", toolCallId);
-                payload.put("tool_name", toolName);
-                payload.put("result", result);
-                payload.put("state", "success");
-                return new AgentStreamEvent(AgentStreamEventType.TOOL_RESULT_END, null, payload);
-            }
-            case "answer":
-            case "final":
-            case "error": {
-                // Rust answer: {output, result_type, status}
-                // Rust final:  {status, result_type, ...}
-                // Rust error:  {error/message, status}
-                // → java expects {result:{output:<text>}}
-                String output = "";
-                if (raw.get("output") != null) {
-                    output = String.valueOf(raw.get("output"));
-                } else if (raw.get("message") != null) {
-                    output = String.valueOf(raw.get("message"));
-                } else if (raw.get("error") != null) {
-                    output = String.valueOf(raw.get("error"));
-                }
-                Map<String, Object> result = new LinkedHashMap<>();
-                result.put("output", output);
-                Map<String, Object> payload = new LinkedHashMap<>();
-                payload.put("result", result);
-                return new AgentStreamEvent(AgentStreamEventType.AGENT_RESULT, null, payload);
-            }
-            default:
-                // Unknown chunk type — skip
-                return null;
-        }
     }
 
     /**
