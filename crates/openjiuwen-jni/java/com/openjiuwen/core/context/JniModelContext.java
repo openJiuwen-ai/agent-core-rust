@@ -7,7 +7,11 @@ package com.openjiuwen.core.context;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.openjiuwen.core.context.token.TokenCounter;
+import com.openjiuwen.core.foundation.llm.schema.AssistantMessage;
 import com.openjiuwen.core.foundation.llm.schema.BaseMessage;
+import com.openjiuwen.core.foundation.llm.schema.SystemMessage;
+import com.openjiuwen.core.foundation.llm.schema.ToolMessage;
+import com.openjiuwen.core.foundation.llm.schema.UserMessage;
 import com.openjiuwen.core.foundation.tool.Tool;
 import com.openjiuwen.core.foundation.tool.schema.ToolInfo;
 import com.openjiuwen.jni.JniContextEngine;
@@ -55,7 +59,7 @@ public class JniModelContext extends ModelContext {
     @Override
     public List<BaseMessage> getMessages(Integer size, boolean withHistory) {
         String json = JniContextEngine.nativeContextGetMessages(contextHandle);
-        List<BaseMessage> all = fromJsonList(json, BaseMessage.class);
+        List<BaseMessage> all = fromJsonMessages(json);
         if (size == null || size >= all.size()) {
             return all;
         }
@@ -72,7 +76,7 @@ public class JniModelContext extends ModelContext {
     @Override
     public List<BaseMessage> popMessages(int size, boolean withHistory) {
         String json = JniContextEngine.nativeContextPopMessages(contextHandle, size, withHistory);
-        return fromJsonList(json, BaseMessage.class);
+        return fromJsonMessages(json);
     }
 
     @Override
@@ -83,7 +87,7 @@ public class JniModelContext extends ModelContext {
     @Override
     public List<BaseMessage> addMessages(List<BaseMessage> messages) {
         String json = JniContextEngine.nativeContextAddMessages(contextHandle, toJson(messages));
-        return fromJsonList(json, BaseMessage.class);
+        return fromJsonMessages(json);
     }
 
     @Override
@@ -101,7 +105,10 @@ public class JniModelContext extends ModelContext {
                 toJson(dialogueRound),
                 toJson(kwargs != null ? kwargs : Map.of()));
         try {
-            return MAPPER.readValue(json, ContextWindow.class);
+            ContextWindow window = MAPPER.readValue(json, ContextWindow.class);
+            window.setSystemMessages(restoreMessageSubtypes(window.getSystemMessages()));
+            window.setContextMessages(restoreMessageSubtypes(window.getContextMessages()));
+            return window;
         } catch (Exception e) {
             throw new RuntimeException("JniModelContext.getContextWindow deserialize failed: " + e.getMessage(), e);
         }
@@ -166,5 +173,78 @@ public class JniModelContext extends ModelContext {
             throw new RuntimeException("JniModelContext deserialize list failed: " + e.getMessage()
                     + " [raw=" + snippet + "]", e);
         }
+    }
+
+    /**
+     * Deserialize a JSON message array restoring the concrete message subtype
+     * (SystemMessage/UserMessage/AssistantMessage/ToolMessage) based on each
+     * element's {@code role}. Rust stores all messages as flat BaseMessage JSON;
+     * Java callers (e.g. cockpit matcher/react tests) assert the typed subtypes,
+     * so the JNI boundary restores them -- same adaptation pattern as ToolCall
+     * restore in JniTaskManager.
+     */
+    private static List<BaseMessage> fromJsonMessages(String json) {
+        try {
+            List<Map<String, Object>> raw = MAPPER.readValue(json,
+                    MAPPER.getTypeFactory().constructCollectionType(List.class, Map.class));
+            List<BaseMessage> result = new ArrayList<>(raw.size());
+            for (Map<String, Object> map : raw) {
+                Object roleObj = map.get("role");
+                String role = roleObj == null ? null : String.valueOf(roleObj);
+                result.add(MAPPER.convertValue(map, messageSubtypeFor(role)));
+            }
+            return result;
+        } catch (Exception e) {
+            String snippet = json == null ? "null" : json;
+            if (snippet.length() > 400) {
+                snippet = snippet.substring(0, 400) + "...(truncated)";
+            }
+            throw new RuntimeException("JniModelContext deserialize messages failed: " + e.getMessage()
+                    + " [raw=" + snippet + "]", e);
+        }
+    }
+
+    private static Class<? extends BaseMessage> messageSubtypeFor(String role) {
+        if (role == null) {
+            return BaseMessage.class;
+        }
+        switch (role) {
+            case "system":
+                return SystemMessage.class;
+            case "user":
+                return UserMessage.class;
+            case "assistant":
+                return AssistantMessage.class;
+            case "tool":
+                return ToolMessage.class;
+            default:
+                return BaseMessage.class;
+        }
+    }
+
+    /**
+     * Restores concrete message subtypes for messages that Jackson materialized
+     * as the declared {@link BaseMessage} element type (e.g. inside a
+     * {@link ContextWindow}'s {@code List<BaseMessage>} fields). Peeks each
+     * message's role and re-marshals to the matching subtype.
+     */
+    private static List<BaseMessage> restoreMessageSubtypes(List<BaseMessage> messages) {
+        if (messages == null || messages.isEmpty()) {
+            return messages;
+        }
+        List<BaseMessage> result = new ArrayList<>(messages.size());
+        for (BaseMessage msg : messages) {
+            if (msg == null) {
+                result.add(null);
+                continue;
+            }
+            Class<? extends BaseMessage> target = messageSubtypeFor(msg.getRole());
+            if (target == BaseMessage.class || target.isInstance(msg)) {
+                result.add(msg);
+            } else {
+                result.add(MAPPER.convertValue(msg, target));
+            }
+        }
+        return result;
     }
 }
