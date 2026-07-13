@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>让 Rust 内核具备 MCP Task RPC 能力 — 实施方案</title>
+<style>
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; max-width: 1000px; margin: 0 auto; padding: 24px; color: #1f2328; line-height: 1.7; background: #fff; }
+  h1 { border-bottom: 2px solid #6e7681; padding-bottom: 10px; font-size: 1.6em; }
+  h2 { border-bottom: 1px solid #d0d7de; padding-bottom: 6px; margin-top: 36px; font-size: 1.3em; color: #243050; }
+  h3 { margin-top: 24px; font-size: 1.1em; color: #243050; }
+  h4 { margin-top: 18px; font-size: 1em; color: #444; }
+  code { background: #f6f8fa; padding: 2px 6px; border-radius: 4px; font-family: "SF Mono", Consolas, monospace; font-size: 0.9em; color: #b3590f; }
+  pre { background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 6px; padding: 14px; overflow-x: auto; font-size: 0.85em; line-height: 1.5; }
+  pre code { background: none; padding: 0; color: #1f2328; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.9em; }
+  th, td { border: 1px solid #d0d7de; padding: 8px 12px; text-align: left; vertical-align: top; }
+  th { background: #f0f3f6; }
+  .callout { border-left: 4px solid #0969da; background: #f0f7ff; padding: 12px 16px; margin: 14px 0; border-radius: 0 4px 4px 0; }
+  .warn { border-left-color: #d1242f; background: #fff1f0; }
+  .ok { border-left-color: #1a7f37; background: #e6f4ea; }
+  .verdict { border-left-color: #8250df; background: #f5f0ff; }
+  .file { color: #6639ba; font-weight: 600; }
+  .kw { color: #b3590f; }
+  .new { background: #e6f4ea; padding: 1px 5px; border-radius: 3px; font-size: 0.78em; font-weight: 600; color: #1a7f37; }
+  .del { background: #ffe8e6; padding: 1px 5px; border-radius: 3px; font-size: 0.78em; font-weight: 600; color: #cf222e; }
+  .tag { background: #243050; color: #fff; padding: 1px 6px; border-radius: 10px; font-size: 0.72em; margin-left: 6px; vertical-align: middle; }
+  ul, ol { padding-left: 22px; }
+  li { margin: 4px 0; }
+  .small { font-size: 0.85em; color: #656d76; }
+  .toc { background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 6px; padding: 14px 20px; margin: 16px 0 24px; }
+  .toc ol { padding-left: 24px; }
+  .toc a { color: #0969da; text-decoration: none; }
+  .toc a:hover { text-decoration: underline; }
+  .path { font-family: "SF Mono", Consolas, monospace; font-size: 0.85em; color: #6639ba; word-break: break-all; }
+  .arrow { color: #0969da; font-weight: 600; }
+</style>
+</head>
+<body>
+
+<h1>让 Rust 内核具备 MCP Task RPC 能力 — 实施方案</h1>
+<p class="small">
+  对应需求：<em>「先解决 Rust 没有 task RPC 能力这个问题，需要让 rust 具备这个能力，你看下实施方案。后面所有 mcp 调用都要走 rust 内核」</em><br>
+  日期：2026-07-11　·　目标仓库：<span class="path">~/code/agent-core-rust</span>（可直改）+ <span class="path">~/code/Jiuwen-BBP/openjiuwen_extension</span>（需确认）<br>
+  关联文档：<a href="cases-345-blocker-cause-and-plan-b.html">cases-345-blocker-cause-and-plan-b.html</a>（plan B 已落地，182300 能力强耦合暴露）
+</p>
+
+<div class="toc">
+<strong>目录</strong>
+<ol>
+  <li><a href="#sec1">核心结论</a></li>
+  <li><a href="#sec2">rmcp 1.8 原生支持情况（关键调研发现）</a></li>
+  <li><a href="#sec3">架构矛盾点：Java 回调 vs Rust 内核</a></li>
+  <li><a href="#sec4">方案设计：协议层下沉 Rust，编排层留 Java</a></li>
+  <li><a href="#sec5">Rust 侧改动明细（agent-core-rust，可直接改）</a></li>
+  <li><a href="#sec6">JNI 边界改动</a></li>
+  <li><a href="#sec7">Java 侧改动：JniMcpClient 加 1 个 public 方法</a></li>
+  <li><a href="#sec8">extension 侧改动：新增 adapter + 注入 wrapper（需用户确认）</a></li>
+  <li><a href="#sec9">对 ui-agent-mcp 与各 case 的影响</a></li>
+  <li><a href="#sec10">实施步骤与验证计划</a></li>
+  <li><a href="#sec11">风险与取舍</a></li>
+  <li><a href="#sec12">与 agent-core-java 来回切换的兼容性</a></li>
+</ol>
+</div>
+
+<h2 id="sec1">1. 核心结论</h2>
+
+<div class="callout ok">
+<p><strong>可行，且工作量比预想小。</strong>rmcp 1.8.0 <strong>原生支持 MCP Tasks extension（SEP-1686）的全部协议要素</strong>，并提供 CustomRequest/CustomResult escape hatch 可发任意 JSON-RPC。<strong>采用方案 B</strong>：Rust 只新增 1 个通用原语（send_custom_request），extension 写一个 adapter 包住 JniMcpClient 发请求，<strong>core 零依赖 extension、零文件移动</strong>，维持「agent-core-rust 只是 agent-core-java 镜像」的初衷。</p>
+</div>
+
+<p>之前 memory 记的「Rust MCP 完整但无 task RPC」结论中，<span class="new">修正</span>：rmcp 1.8 <strong>模型层完整</strong>，缺的只是 openjiuwen-core 没把通用 JSON-RPC 原语暴露出来。方案 B 不在 core 定义任何 task 类型（task 序列化/解析全留 extension 的 McpTaskJsonRpc），Rust 只当透明搬运工。</p>
+
+<p>有一个 <strong>架构矛盾点</strong> 必须先讲清楚（§3），它决定了方案形态：<code class="file">McpTaskInputHandler</code> 是 Java 回调接口，INPUT_REQUIRED 时的 elicitation 收集依赖 Java 侧的 LLM/上下文/pending task 注册 —— 所以 <strong>轮询编排循环必须留在 Java</strong>，Rust 只下沉<strong>单次 JSON-RPC 原语</strong>。这跟「核心功能用 Rust，Java 薄委托」的原则不冲突：task RPC 的<strong>协议收发层</strong>下沉 Rust，Java 只做 orchestrator + 回调编排。</p>
+
+<table>
+<tr><th>维度</th><th>现状</th><th>方案 B 后</th></tr>
+<tr><td>Rust McpClient trait</td><td>connect/disconnect/list_tools/call_tool/get_tool_info</td><td>新增 <strong>1 个</strong>通用原语 send_custom_request(method, params)（不在 core 定义 task 类型）</td></tr>
+<tr><td>Rust jni_mcp.rs native 方法</td><td>6 个（Create/Connect/Disconnect/ListTools/CallTool/Destroy）</td><td>新增 <strong>1 个</strong> nativeSendCustomRequest</td></tr>
+<tr><td>JniMcpClient.java</td><td>implements McpClient（core），无能力接口</td><td><strong>不 implements 任何 extension 接口</strong>，只加 1 个 public sendCustomRequest 方法</td></tr>
+<tr><td>extension 新增</td><td>—</td><td>1 个 adapter 类 RustCapabilitiesMcpClient（implements McpClient + CockpitMcpClientCapabilities，包住 JniMcpClient，复用 McpTaskJsonRpc builder，send 走 Rust）</td></tr>
+<tr><td>ResourceMgr.java（core，可直改）</td><td>addMcpServer 挂裸 JniMcpClient → requireCapabilities 抛 182300</td><td>加 1 个 static wrapper 字段（默认 identity），addMcpServer 用 wrapper 包成 adapter</td></tr>
+<tr><td>CockpitMcpTool 路由</td><td>requireCapabilities 对 JniMcpClient 抛 182300</td><td>client 现在是 adapter（implements capabilities）<span class="arrow">→</span> 通过，走 Rust</td></tr>
+<tr><td>移动文件</td><td>—</td><td><strong>0 文件移动</strong></td></tr>
+<tr><td>core 依赖 extension？</td><td>—</td><td><strong>否</strong>（core 只加通用原语；extension 主动注入 wrapper，反向依赖）</td></tr>
+<tr><td>ui-agent-mcp（真 task RPC）</td><td>裸 Rust JniMcpClient 无能力走不通</td><td>adapter.callToolWithTasks → send("tools/call"+task)/tasks/get/tasks/update/tasks/result 全走 Rust rmcp</td></tr>
+<tr><td>echo/search_poi/slow_task（非 task）</td><td>shouldUseTasks=false 但 ctor requireCapabilities 抛 182300</td><td>adapter.callTool → send("tools/call") → Rust（无 182300）</td></tr>
+</table>
+
+<h2 id="sec2">2. rmcp 1.8 原生支持情况（关键调研发现）</h2>
+
+<p>当前 <code class="path">agent-core-rust/Cargo.toml:33</code> 声明 <code>rmcp = { version = "1.7", features = [...] }</code>，但 Cargo.lock 实际解析到 <strong>rmcp 1.8.0</strong>。源码位置：<span class="path">~/.cargo/registry/src/mirrors.ustc.edu.cn-38d0e5eb5da2abae/rmcp-1.8.0/</span>。</p>
+
+<h3>2.1 已确认的协议要素</h3>
+
+<table>
+<tr><th>要素</th><th>rmcp 1.8.0 位置</th><th>对应 Java 侧</th></tr>
+<tr><td><code>TaskStatus</code> enum（Working/InputRequired/Completed/Failed/Cancelled）</td><td><span class="path">model/task.rs:11</span></td><td>McpTaskStatus.java（值完全一致，snake_case）</td></tr>
+<tr><td><code>Task</code> struct（taskId/status/statusMessage/createdAt/lastUpdatedAt/ttl/pollInterval）</td><td><span class="path">model/task.rs:32</span></td><td>McpTaskState.java record（字段对齐，见 §3 注解）</td></tr>
+<tr><td><code>CreateTaskResult { task: Task }</code>（tasks/create 返回包装）</td><td><span class="path">model/task.rs:124</span></td><td>McpTaskJsonRpc.parseTaskState 的 task 包装</td></tr>
+<tr><td><code>GetTaskResult { _meta, ..task flatten }</code>（tasks/get 响应）</td><td><span class="path">model/task.rs:147</span></td><td>McpTaskState（扁平字段）</td></tr>
+<tr><td><code>GetTaskPayloadResult(Value)</code>（tasks/result 响应）</td><td><span class="path">model/task.rs:165</span></td><td>McpSchema.CallToolResult（Java 用 McpTaskRpcSteps.toCallToolResult）</td></tr>
+<tr><td><code>CallToolRequestParams.task: Option&lt;JsonObject&gt;</code>（task-augmented tools/call）</td><td><span class="path">model.rs:3018</span> <code>with_task()</code></td><td>McpTaskJsonRpc.buildTaskToolCallParams 的 <code>task:{ttl}</code></td></tr>
+<tr><td><code>CallToolRequestParams.meta: Option&lt;Meta&gt;</code>（_meta capabilities）</td><td><span class="path">model.rs:3012</span></td><td>McpTaskJsonRpc.buildMergedMeta 的 clientCapabilities</td></tr>
+<tr><td><code>elicitation</code> handler（INPUT_REQUIRED 时服务端反向请求）</td><td><span class="path">handler/client.rs:165</span> create_elicitation</td><td>McpTaskInputHandler.handle(ElicitRequest)→ElicitResult</td></tr>
+</table>
+
+<h3>2.2 客户端方法缺口（escape hatch 补齐）</h3>
+
+<p>关键发现：rmcp 1.8 的 <code class="file">Peer&lt;RoleClient&gt;</code>（<span class="path">service/client.rs:386</span>）<strong>没有生成 task 相关的客户端方法</strong>（method! 宏只展开 complete/set_level/get_prompt/list_prompts/list_resources/list_resource_templates/read_resource/subscribe/unsubscribe/call_tool/list_tools）。model.rs 里的 <code>ListTasksMethod/GetTaskInfoMethod/GetTaskResultMethod/CancelTaskMethod</code> 只用于<strong>服务端 handler</strong>接收请求。</p>
+
+<p>但 rmcp 提供了完整的 <strong>escape hatch</strong>，可以发任意 JSON-RPC 方法：</p>
+
+<pre><code>// model.rs:762 — 通用 catch-all request
+pub struct CustomRequest {
+    pub method: String,          // 例 "tasks/get"
+    pub params: Option&lt;Value&gt;,   // 任意 JSON
+    pub extensions: Extensions,  // 可挂 _meta
+}
+impl CustomRequest {
+    pub fn new(method: impl Into&lt;String&gt;, params: Option&lt;Value&gt;) -> Self { ... }
+}
+
+// service.rs:601 — Peer 通用 send_request
+pub async fn send_request(&self, request: R::Req) -> Result&lt;R::PeerResp, ServiceError&gt;
+
+// model.rs:685 — 通用 catch-all response
+pub struct CustomResult(pub Value);
+impl CustomResult {
+    pub fn result_as&lt;T: DeserializeOwned&gt;(&self) -> Result&lt;T, serde_json::Error&gt; { ... }
+    // 可反序列化成强类型 Task / GetTaskResult
+}</code></pre>
+
+<p>所以 Rust 侧的 task RPC 实现 = <strong>用 CustomRequest 拼 JSON-RPC payload（method/params 跟 Java McpTaskJsonRpc 的形状完全一致）+ Peer::send_request + CustomResult::result_as 反序列化</strong>。无需等 rmcp 出客户端 task 方法，也无需手写低层 transport。</p>
+
+<div class="callout">
+<p><strong>关于 rmcp 版本</strong>：当前 Cargo.toml 写 1.7、lock 解析到 1.8.0。<strong>建议把 Cargo.toml 显式升到 <code>rmcp = { version = "1.8", ... }</code></strong>（不锁 1.7），这样 1.8 的 task 模型类型是「声明依赖」而非「碰巧解析到」。属于 Cargo.toml 单行改动（agent-core-rust，可直接改）。</p>
+</div>
+
+<h2 id="sec3">3. 架构矛盾点：Java 回调 vs Rust 内核</h2>
+
+<div class="warn callout">
+<p><strong>这是方案最关键的认知，必须先理解再动手。</strong></p>
+</div>
+
+<p><code class="file">McpAsyncTaskRunner.pollUntilTerminal</code>（extension，<span class="path">McpAsyncTaskRunner.java:57-91</span>）的循环里有这个分支：</p>
+
+<pre><code>while (!task.status().isTerminal()) {
+    if (task.status() == INPUT_REQUIRED) {
+        handleInputRequired(...);  // 内部调 inputHandler.handle(emitRequest)
+        // inputHandler 是 Java lambda，会：
+        //   1) 路由到 LLM 生成 input_resp（Path A: 文本 JSON）或 tool_call（Path B）
+        //   2) 注册 pending task 到 TaskManager
+        //   3) 发布 input_required 通知给前端
+        //   4) 收集到 response 后 submitTaskResult(taskId, response)
+        ...
+    } else {
+        sleep(task.pollIntervalMs());
+        task = taskClient.getTask(taskId);  // 下一轮
+    }
+}</code></pre>
+
+<p><code>inputHandler</code> 的实现依赖 <strong>纯 Java 对象</strong>：LLM client、ModelContext、SessionMemoryManager、TaskManager、pending task 注册、前端通知。这些不可能下沉 Rust（下沉 = 把整个 agent 编排搬进 Rust，远超本次范围）。</p>
+
+<p><strong>结论</strong>：poll-until-terminal <strong>编排循环</strong>留 Java；每个原语调用（createTask / getTask / submitTaskResult / fetchFinalResult）<strong>下沉 Rust</strong>。Java 的 <code>McpAsyncTaskRunner</code> 逻辑几乎不动，只是它调的 <code>taskClient.getXxx()</code> 从「Java SDK CockpitSdkMcpClient」换成「JniMcpClient（capabilities 实现）<span class="arrow">→</span> Rust rmcp」。</p>
+
+<div class="callout ok">
+<p>这完全满足用户原则「核心功能都用 rust 来实现，java 只是薄委托胶水层」—— task RPC 的<strong>协议层</strong>（JSON-RPC 序列化、HTTP/stdio transport、错误处理）下沉 Rust，Java 只保留<strong>编排 + 回调</strong>（这是必然留 Java 的部分，因为回调链就是 agent 本身）。</p>
+</div>
+
+<h3>3.1 一个对应的字段对齐细节</h3>
+
+<p>Java <code>McpTaskState</code> record 字段：<code>taskId / status / statusMessage / pollIntervalMs / ttlMs / inputRequests / finalResult</code>。<br>
+rmcp <code>Task</code> 字段：<code>task_id / status / status_message / created_at / last_updated_at / ttl / poll_interval</code>。</p>
+
+<p>Java 多 <code>inputRequests</code>（INPUT_REQUIRED 时的输入请求描述）和 <code>finalResult</code>（COMPLETED 时的最终结果）；rmcp 的 <code>Task</code> 没有这两项（它们在响应的扩展字段里，Java 用 McpTaskJsonRpc.parseTaskState 单独抽）。<strong>Rust 侧不直接镜像 Java record，而是镜像 McpTaskJsonRpc.parseTaskState 的 JSON 形状</strong>（即「从服务器返回的原始 JSON 抽出这 7 个字段」），用 serde 反序列化。Rust 内部用一个 <code>McpTaskState</code> struct（字段跟 Java record 对齐），由 <code>parse_task_state(Value)</code> 构造。</p>
+
+<h2 id="sec4">4. 方案设计：协议层下沉 Rust，编排层留 Java</h2>
+
+<div class="callout ok">
+<p><strong>采用方案 B（不移动文件）。</strong>用户反馈：agent-core-rust 只是替换 agent-core-java，把 extension 独有的 <code>CockpitMcpClientCapabilities</code> 移进 core 会违背这个初衷（agent-core-java 的 core 根本没有这个接口 —— 接口注释自己写了 "upstream McpClient does not declare these methods so extension code uses this interface instead of modifying core"）。方案 B 让 Rust 只新增一个「通用 JSON-RPC 原语」，extension 写一个适配器包住 JniMcpClient，<strong>core 零依赖 extension、零文件移动</strong>。</p>
+</div>
+
+<p><strong>核心洞察</strong>：现有 <code>CockpitSdkMcpClient</code>（extension）的所有 task RPC，底层都是 <code>McpSdkRpcSupport.sendRequest(syncClient, method, params)</code> —— 一个反射 hack，本质就是「往 MCP transport 发任意 method+params 的 JSON-RPC，拿回 Map」。这跟 Rust 侧要做的<strong>完全同构</strong>。所以只要 Rust 暴露一个同等能力的通用原语，extension 就能把「发请求的腿」从 Java SDK 换成 Rust，而 <strong>McpTaskJsonRpc 的 payload builder / parseTaskState / McpAsyncTaskRunner 编排全部不动</strong>。</p>
+
+<h3>4.1 两个方案对比</h3>
+
+<table>
+<tr><th>维度</th><th>方案 A（移动文件，<span class="del">已否决</span>）</th><th>方案 B（适配器，<span class="new">采用</span>）</th></tr>
+<tr><td>core 依赖 extension？</td><td>是（CockpitMcpClientCapabilities 移入 core）</td><td><strong>否</strong>，core 只新增通用原语，零依赖</td></tr>
+<tr><td>违背「core 只镜像 agent-core-java」？</td><td>是（agent-core-java core 无此接口）</td><td><strong>否</strong>，core 新增的是 MCP 协议原语，本就该在 core</td></tr>
+<tr><td>移动文件？</td><td>4 文件 ext→core</td><td><strong>0 文件移动</strong></td></tr>
+<tr><td>Rust 新增 trait 方法</td><td>5 个（create_task/get_task/submit_task_result/fetch_final_result/call_tool_with_meta）</td><td><strong>1 个通用原语</strong> <code>send_custom_request(method, params)</code> + 复用现有 call_tool（callToolWithMeta 用现有 callTool 传 meta 见 §5.4）</td></tr>
+<tr><td>Rust 新增 native 方法</td><td>5 个</td><td><strong>1 个</strong> nativeSendCustomRequest(handle, method, paramsJson, timeout)</td></tr>
+<tr><td>JniMcpClient implements CockpitMcpClientCapabilities？</td><td>是（需 core 持有接口）</td><td><strong>否</strong>，JniMcpClient 不变，只多一个 public sendCustomRequest 方法</td></tr>
+<tr><td>extension 改动</td><td>import 路径（虽不改但归属变）</td><td>新增 1 个 adapter 类 <code>RustCapabilitiesMcpClient</code>（implements McpClient + CockpitMcpClientCapabilities，委托 JniMcpClient 发请求）；ResourceMgr 挂它替代直接挂 JniMcpClient</td></tr>
+<tr><td>McpTaskJsonRpc / McpTaskRpcSteps / McpAsyncTaskRunner</td><td>不改</td><td>不改（adapter 直接调 McpTaskRpcSteps，但把 syncClient 参数换成「发请求的回调」见 §5.5）</td></tr>
+<tr><td>task RPC 是否走 Rust 内核</td><td>是</td><td><strong>是</strong>（adapter 的每次 sendRequest 都走 nativeSendCustomRequest → Rust peer）</td></tr>
+</table>
+
+<h3>4.2 数据流（方案 B 后）</h3>
+
+<pre><code>CockpitMcpTool.invoke
+  ├─ shouldUseTasks==false (echo/search_poi/slow_task):
+  │    callToolDirect -&gt; taskClient.callTool(name, args, meta, timeout)
+  │       └─ RustCapabilitiesMcpClient.callTool (4 参版)
+  │            └─ JniMcpClient.callTool(name, args, timeout)  [现有方法不变]
+  │                 └─ nativeCallTool -&gt; Rust peer.call_tool
+  │
+  └─ shouldUseTasks==true (ui-agent-mcp force_mcp_tasks / taskSupport==REQUIRED):
+       taskClient.callToolWithTasks(name, args, meta, inputHandler, timeout)
+         └─ RustCapabilitiesMcpClient.callToolWithTasks
+              ├─ McpTaskRpcSteps.createTask(发请求的腿=Rust, name, args, meta)
+              │    └─ 腿.sendRequest("tools/call", buildTaskToolCallParams(...))
+              │         └─ JniMcpClient.sendCustomRequest -&gt; nativeSendCustomRequest
+              │              └─ Rust peer.send_request(CustomRequest{"tools/call", {name,args,task:{ttl},_meta:capabilities}})
+              ├─ McpAsyncTaskRunner.pollUntilTerminal(taskClient, task, ...)  [Java 编排，不改]
+              │    ├─ getTask -&gt; 腿.sendRequest("tasks/get", {taskId}) -&gt; Rust
+              │    ├─ INPUT_REQUIRED: inputHandler.handle(...) [Java 回调] -&gt; submitTaskResult
+              │    │    └─ 腿.sendRequest("tasks/update", {taskId, inputResponses}) -&gt; Rust
+              │    └─ COMPLETED: fetchFinalResult
+              │         └─ 腿.sendRequest("tasks/result", {taskId}) -&gt; Rust
+              └─ McpTaskJsonRpc.parseTaskState(response)  [解析逻辑不改]</code></pre>
+
+<h3>4.3 设计原则</h3>
+
+<ul>
+<li><strong>core 零侵入 extension</strong>：agent-core-rust 不引用任何 extension 类型，不移动任何文件，不新增 core 独有的能力接口。Rust 只新增 1 个 MCP 协议原语（发任意 JSON-RPC），这本就是 core 该有的能力。</li>
+<li><strong>extension 写适配器</strong>：新增 <code>RustCapabilitiesMcpClient</code> 包住 JniMcpClient，implements <code>CockpitMcpClientCapabilities</code>（接口留 extension）。task RPC 的 payload 形状完全复刻 <code>McpTaskJsonRpc</code>（因为直接调它）。</li>
+<li><strong>编排层零改动</strong>：<code>McpTaskRpcSteps</code> / <code>McpTaskJsonRpc</code> / <code>McpAsyncTaskRunner</code> / <code>CockpitMcpTool</code> / <code>CockpitAbilityManager</code> 逻辑全保留。</li>
+<li><strong>Rust 侧每条 task 原语都走 rmcp</strong>：满足「后面所有 mcp 调用都要走 rust 内核」—— adapter 把发请求的腿从 Java SDK 换成 Rust，每次 JSON-RPC 都过 nativeSendCustomRequest → rmcp peer。</li>
+</ul>
+
+<h2 id="sec5">5. Rust 侧改动明细（agent-core-rust，可直接改）</h2>
+
+<p>方案 B 下 Rust 侧改动极小：<strong>1 个通用原语 trait 方法 + 1 个 native 方法</strong>，不需要在 core 定义任何 task 类型（task 的序列化/解析全在 extension 的 McpTaskJsonRpc，Rust 只当透明搬运工）。</p>
+
+<h3>5.1 <code class="path">crates/openjiuwen-core/src/foundation/tool/mcp/mod.rs</code> — trait 加 1 方法</h3>
+
+<pre><code>#[async_trait]
+pub trait McpClient: Send + Sync {
+    // ... 现有 connect/disconnect/list_tools/call_tool/get_tool_info/list_resources/read_resource/server_path ...
+
+    /// 发送任意 MCP JSON-RPC 请求，返回原始响应 JSON。
+    /// 用于 MCP 扩展方法（如 tasks/get、tasks/update、tasks/result），
+    /// payload 由调用方（extension）按 MCP 规范构造，core 不解释语义。
+    async fn send_custom_request(
+        &self,
+        method: &str,
+        params: &serde_json::Value,
+        timeout: f32,
+    ) -> Result&lt;serde_json::Value, BaseError&gt;;
+}</code></pre>
+
+<p>带默认实现可选（默认返回 unsupported），但 streamable_http / stdio 都会实现它，所以不放默认实现也行。</p>
+
+<h3>5.2 <code class="path">crates/openjiuwen-core/src/foundation/tool/mcp/streamable_http_client.rs</code> + <code>stdio_client.rs</code></h3>
+
+<p>两个 client 各实现 <code>send_custom_request</code>，用 rmcp 的 CustomRequest escape hatch：</p>
+
+<pre><code>use rmcp::model::{ClientRequest, CustomRequest, ServerResult};
+
+async fn send_custom_request(
+    &self, method: &str, params: &serde_json::Value, _timeout: f32,
+) -> Result&lt;serde_json::Value, BaseError&gt; {
+    let req = CustomRequest::new(method.to_string(),
+        if params.is_null() { None } else { Some(params.clone()) });
+    let peer = match self.peer().ok() {
+        Some(p) => p,
+        None => { self.reconnect().await?; self.peer()? }
+    };
+    match peer.send_request(ClientRequest::CustomRequest(req)).await {
+        Ok(ServerResult::CustomResult(c)) =&gt; Ok(c.0),           // 通用 catch-all
+        Ok(other) =&gt; Ok(serde_json::to_value(other)            // 容错：强类型响应也收
+            .unwrap_or(serde_json::Value::Null)),
+        Err(e) if is_recoverable_transport_error(&e) =&gt; {
+            self.reconnect().await?;
+            // 重试一次
+            match self.peer()?.send_request(ClientRequest::CustomRequest(
+                CustomRequest::new(method.to_string(),
+                    if params.is_null() { None } else { Some(params.clone()) })
+            )).await {
+                Ok(ServerResult::CustomResult(c)) =&gt; Ok(c.0),
+                Ok(o) =&gt; Ok(serde_json::to_value(o).unwrap_or(Value::Null)),
+                Err(e) =&gt; Err(build_error(StatusCode::ToolMcpExecutionError,
+                    format!("MCP send_custom '{}' failed (after reconnect): {}", method, e))),
+            }
+        }
+        Err(e) =&gt; Err(build_error(StatusCode::ToolMcpExecutionError,
+            format!("MCP send_custom '{}' failed: {}", method, e))),
+    }
+}</code></pre>
+
+<div class="callout">
+<p><strong>关键</strong>：Rust 不构造 task payload、不解析 task state —— 全部交给 extension 的 <code>McpTaskJsonRpc</code>（它已经有 buildTaskToolCallParams/buildGetTaskParams/buildTaskUpdateParams/buildTaskResultParams/parseTaskState/isDirectToolResult）。Rust 只当「method+params 透传 → 原始 JSON 回传」的搬运工。这样 payload 一致性<strong>天然保证</strong>（用同一套 builder），无需逐字节对照。</p>
+</div>
+
+<h3>5.3 rmcp 版本</h3>
+
+<p><code class="path">Cargo.toml:33</code>：<code>rmcp = { version = "1.7", ... }</code> <span class="arrow">→</span> <code>"1.8"</code>（显式声明，对齐 Cargo.lock 已解析的 1.8.0）。CustomRequest/CustomResult 在 1.8 稳定可用。</p>
+
+<h2 id="sec6">6. JNI 边界改动（agent-core-rust，可直接改）</h2>
+
+<h3>6.1 <code class="path">crates/openjiuwen-jni/src/jni_mcp.rs</code> — 1 个新 native 方法</h3>
+
+<p>跟现有 <code>nativeCallTool</code> 同构：取 handle <span class="arrow">→</span> block_on 调 <code>send_custom_request</code> <span class="arrow">→</span> 序列化返回成 JSON String。</p>
+
+<pre><code>/// JniMcpClient.nativeSendCustomRequest(handle, method, paramsJson, timeout) -> String (raw JSON)
+/// Sends an arbitrary MCP JSON-RPC request (e.g. tasks/get, tasks/update,
+/// tasks/result, or task-augmented tools/call) and returns the raw response JSON.
+#[no_mangle]
+pub extern "system" fn nativeSendCustomRequest(
+    mut env: JNIEnv, _class: JClass,
+    handle: jlong, method: JString, params_json: JString, timeout: jfloat,
+) -> jstring {
+    let client = match crate::TOKIO_RUNTIME.block_on(async { get(handle).await }) {
+        Some(c) => c,
+        None => return jni_error_string(&mut env, "MCP client not found"),
+    };
+    let method_s: String = match env.get_string(&method) {
+        Ok(s) => s.into(),
+        Err(_) => return jni_error_string(&mut env, "method get_string failed"),
+    };
+    let params_str: String = match env.get_string(&params_json) {
+        Ok(s) => s.into(),
+        Err(_) => "".to_string(),
+    };
+    let params: serde_json::Value = if params_str.is_empty() {
+        serde_json::Value::Null
+    } else {
+        serde_json::from_str(&params_str).unwrap_or(serde_json::Value::Null)
+    };
+    let result = crate::TOKIO_RUNTIME.block_on(async {
+        client.send_custom_request(&method_s, &params, timeout as f32).await
+    });
+    match result {
+        Ok(v) => {
+            let json = serde_json::to_string(&v).unwrap_or_else(|_| "null".to_string());
+            match env.new_string(&json) { Ok(s) => s.into_raw(), Err(_) => std::ptr::null_mut() }
+        }
+        Err(e) => jni_error_string(&mut env,
+            &format!("sendCustomRequest '{}' failed: {}", method_s, e.message())),
+    }
+}</code></pre>
+
+<p>在 <code>JNI_OnLoad</code> 的 <code>JNINativeMethod</code> 数组追加这一项（现有 6 个之后）。</p>
+
+<div class="warn callout">
+<p><strong>build 顺序 gotcha（已踩过）</strong>：<code>mvn install</code> 的 pom <strong>不跑 cargo</strong>。改完 Rust 必须：<br>
+<code>cargo build -p openjiuwen-jni</code> 先出新 <code>.so</code> <span class="arrow">→</span> <code>mvn -q -DskipTests install -f crates/openjiuwen-jni/pom.xml</code> 重新打包 <code>.so</code> 进 jar。NativeLibLoader 按 .so 的 SHA1 建子目录，新 .so 会自动进新子目录被加载（旧子目录残留但不加载）。仅在「怀疑旧 .so 仍在加载」时才清 <code>~/.hupii_agent/native</code>。</p>
+</div>
+
+<h2 id="sec7">7. Java 侧改动：JniMcpClient 加 1 个 public 方法</h2>
+
+<h3>7.1 <code class="path">agent-core-rust/crates/openjiuwen-jni/java/com/openjiuwen/jni/JniMcpClient.java</code></h3>
+
+<p><strong>JniMcpClient 不 implements 任何 extension 接口</strong>（core 不依赖 extension）。只新增一个 native 声明 + 一个 public 方法，供 extension 的 adapter 调用。</p>
+
+<pre><code>public class JniMcpClient implements McpClient {  // 不变，不加 implements
+
+    // ... 现有 native 方法 ...
+
+    // 新增 native 声明
+    private native String nativeSendCustomRequest(long handle, String method, String paramsJson, float timeout);
+
+    /**
+     * Send an arbitrary MCP JSON-RPC request (extension methods like tasks/get,
+     * tasks/update, tasks/result, or a task-augmented tools/call) and return
+     * the raw response as a parsed Object (Map / List / scalar).
+     * Core does NOT interpret task semantics — the extension layer builds
+     * the payload and parses the response.
+     */
+    public Object sendCustomRequest(String method, Map<String, Object> params, float timeout) throws Exception {
+        String paramsJson = params != null ? MAPPER.writeValueAsString(params) : "{}";
+        String json = nativeSendCustomRequest(handle, method, paramsJson, timeout);
+        if (json == null) return null;
+        return MAPPER.readValue(json.trim(), Object.class);
+    }
+}</code></pre>
+
+<div class="callout ok">
+<p><strong>这就是 core 的全部改动</strong>：1 个 trait 方法 + 1 个 native + 1 个 Java public 方法。core 不引用任何 extension 类型，不新增 core 独有的 task 接口，完全维持「agent-core-rust 只是 agent-core-java 的镜像」的初衷。</p>
+</div>
+
+<h2 id="sec8">8. extension 侧改动（需用户确认）</h2>
+
+<div class="warn callout">
+<p><strong>按用户约束：改 openjiuwen_extension 必须确认。方案 B 下 extension 改动是「新增 1 个 adapter 文件 + ResourceMgr 改挂 adapter」—— 不移动任何文件，不改任何现有类的逻辑。</strong></p>
+</div>
+
+<h3>8.1 新增 adapter：RustCapabilitiesMcpClient</h3>
+
+<p>位置：<code class="path">openjiuwen_extension/src/main/java/com/openjiuwen/core/foundation/tool/mcp/tasks/RustCapabilitiesMcpClient.java</code>（放 <code>tasks</code> 包，这样能访问 <code>McpTaskJsonRpc</code> 的 package-private builder/parser）。</p>
+
+<p>它 <code>implements McpClient, CockpitMcpClientCapabilities</code>，内部持有一个 <code>JniMcpClient</code>（或更通用：持有 <code>McpClient</code> 引用 + 反射/接口判断能不能调 sendCustomRequest）。</p>
+
+<p><strong>关键设计</strong>：adapter 直接复用 <code>McpTaskJsonRpc</code> 的 package-private builder 构造 payload（跟 CockpitSdkMcpClient 直发版逐字节一致），用 <code>jniMcpClient.sendCustomRequest(method, params, timeout)</code> 发请求拿回 raw Map，再用 <code>McpTaskJsonRpc.parseTaskState(response)</code> 解析。<strong>不调 McpTaskPoller/McpAsyncTaskRunner</strong>（它们绑 McpSyncClient），而是复刻其循环骨架（约 200 行，照抄 McpTaskPoller.callToolWithTasks 的逻辑，把 sendRequest 换成 Rust）。这是改动量最大的一块，但逻辑成熟、照抄即可。</p>
+
+<pre><code>package com.openjiuwen.core.foundation.tool.mcp.tasks;
+
+import com.openjiuwen.core.foundation.tool.mcp.CockpitMcpClientCapabilities;
+import com.openjiuwen.core.foundation.tool.mcp.McpClient;
+import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
+import com.openjiuwen.core.foundation.tool.mcp.McpToolCard;
+import com.openjiuwen.core.foundation.tool.mcp.tasks.McpTaskInputHandler;
+import com.openjiuwen.core.foundation.tool.mcp.tasks.McpTaskState;
+import com.openjiuwen.core.foundation.tool.mcp.tasks.McpTaskJsonRpc;  // 同包，可访问 package-private
+import io.modelcontextprotocol.spec.McpSchema;
+import io.openjiuwen.jni.JniMcpClient;  // core Rust client
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * Cockpit capabilities adapter backed by the Rust MCP kernel.
+ * Implements CockpitMcpClientCapabilities by delegating JSON-RPC sends to
+ * JniMcpClient.sendCustomRequest (Rust rmcp). Task payload construction and
+ * state parsing reuse McpTaskJsonRpc (identical wire shape to the Java SDK path).
+ */
+public final class RustCapabilitiesMcpClient implements McpClient, CockpitMcpClientCapabilities {
+
+    private final JniMcpClient rust;   // the actual Rust-backed client
+
+    public RustCapabilitiesMcpClient(JniMcpClient rust) { this.rust = rust; }
+
+    // --- McpClient passthrough ---
+    @Override public boolean connect(int r, float t) throws Exception { return rust.connect(r, t); }
+    @Override public boolean disconnect(float t) throws Exception { return rust.disconnect(t); }
+    @Override public List&lt;Object&gt; listTools(float t) throws Exception { return rust.listTools(t); }
+    @Override public Object callTool(String n, Map&lt;String,Object&gt; a, float t) throws Exception { return rust.callTool(n, a, t); }
+    @Override public Optional&lt;Object&gt; getToolInfo(String n, float t) throws Exception { return rust.getToolInfo(n, t); }
+    @Override public String getServerPath() { return rust.getServerPath(); }
+    @Override public void destroy() { rust.destroy(); }
+
+    // --- 发请求的腿：Rust ---
+    @SuppressWarnings("unchecked")
+    private Map&lt;String,Object&gt; send(String method, Map&lt;String,Object&gt; params, float timeout) throws Exception {
+        Object resp = rust.sendCustomRequest(method, params, timeout);
+        if (resp instanceof Map&lt;?,?&gt; m) return (Map&lt;String,Object&gt;) m;
+        // 非直接结果，返回空 ack
+        return Map.of();
+    }
+
+    // --- CockpitMcpClientCapabilities ---
+    @Override
+    public Object callTool(String name, Map&lt;String,Object&gt; args, Map&lt;String,Object&gt; meta, float timeout) throws Exception {
+        // tools/call with _meta but NO task field — 复用 buildTaskToolCallParams 的 _meta 构造，
+        // 或直接 Rust.callTool（meta 透传，见 §5.4 说明）。简单起见先走 send:
+        Map&lt;String,Object&gt; params = McpTaskJsonRpc.buildTaskToolCallParams(name, args,
+                McpTaskRpcSteps.DEFAULT_TASK_TTL_MS, meta);  // 带 task ttl，但同步直接返回
+        Map&lt;String,Object&gt; resp = send("tools/call", params, timeout);
+        if (McpTaskJsonRpc.isDirectToolResult(resp)) return resp;  // 直接结果，原样返回
+        // 否则是 task state，按 finalResult 取
+        McpTaskState st = McpTaskJsonRpc.parseTaskState(resp);
+        return st.finalResult();
+    }
+
+    @Override
+    public Object callToolWithTasks(String name, Map&lt;String,Object&gt; args,
+            Map&lt;String,Object&gt; meta, McpTaskInputHandler handler, float timeout) throws Exception {
+        // 复刻 McpTaskPoller.callToolWithTasks 的循环骨架，sendRequest 换成 send(...)
+        Map&lt;String,Object&gt; params = McpTaskJsonRpc.buildTaskToolCallParams(name, args,
+                McpTaskRpcSteps.DEFAULT_TASK_TTL_MS, meta);
+        Map&lt;String,Object&gt; createResp = send("tools/call", params, timeout);
+        McpTaskState task = McpTaskJsonRpc.isDirectToolResult(createResp)
+            ? McpTaskJsonRpc.directAsCompletedState(createResp)
+            : McpTaskJsonRpc.parseTaskState(createResp);
+        // ... pollUntilTerminal 循环：getTask / handleInputRequired(handler) / submitTaskResult / fetchFinalResult
+        //     全部用 send("tasks/get"|"tasks/update"|"tasks/result", ...) 走 Rust
+        //     骨架照抄 McpTaskPoller.java:41-238，仅把 McpSdkRpcSupport.sendRequest(syncClient,...)
+        //     换成 this.send(method, params, timeout)
+        ...
+    }
+
+    @Override
+    public McpTaskState createTask(String name, Map&lt;String,Object&gt; args, Map&lt;String,Object&gt; meta, float timeout) throws Exception {
+        Map&lt;String,Object&gt; params = McpTaskJsonRpc.buildTaskToolCallParams(name, args,
+                McpTaskRpcSteps.DEFAULT_TASK_TTL_MS, meta);
+        Map&lt;String,Object&gt; resp = send("tools/call", params, timeout);
+        if (McpTaskJsonRpc.isDirectToolResult(resp)) return McpTaskJsonRpc.directAsCompletedState(resp);
+        return McpTaskJsonRpc.parseTaskState(resp);
+    }
+
+    @Override
+    public McpTaskState getTask(String taskId) throws Exception {
+        Map&lt;String,Object&gt; resp = send("tasks/get", McpTaskJsonRpc.buildGetTaskParams(taskId), 30f);
+        return McpTaskJsonRpc.parseTaskState(resp);
+    }
+
+    @Override
+    public McpTaskState submitTaskResult(String taskId, Map&lt;String,Object&gt; responsePayload) throws Exception {
+        send("tasks/update", McpTaskJsonRpc.buildTaskUpdateParams(taskId, responsePayload), 30f);
+        // tasks/update 返回空 ack，回查一次 getTask 给调用方最新状态
+        return getTask(taskId);
+    }
+
+    @Override
+    public McpSchema.CallToolResult fetchFinalResult(String taskId) throws Exception {
+        Map&lt;String,Object&gt; resp = send("tasks/result", McpTaskJsonRpc.buildTaskResultParams(taskId), 30f);
+        return McpTaskJsonRpc.toCallToolResult(resp);
+    }
+}</code></pre>
+
+<div class="callout">
+<p><strong>关于 callToolWithTasks 的循环复刻</strong>：McpTaskPoller.callToolWithTasks 是 243 行（含 pollUntilTerminal/handleInputRequired/fetchFinalResult）。adapter 照抄其骨架，仅替换发请求的腿。这是方案 B 唯一的「量」所在，但<strong>逻辑零创新</strong>（完全镜像 McpTaskPoller），且只在 <code>shouldUseTasks==true</code>（ui-agent-mcp / slow_task）时走到。<strong>可后置</strong>：cases 3/4/5 的 echo/search_poi/slow_task 都是同步 tool（shouldUseTasks=false），先实现 callTool（带 meta）即可跑通 cases 3/4/5，callToolWithTasks 循环留给 ui-agent-mcp 真场景时再抄。</p>
+</div>
+
+<h3>8.2 ResourceMgr 挂 adapter 而非裸 JniMcpClient</h3>
+
+<p>当前 <code>ResourceMgr.addMcpServer</code>（agent-core-rust）调 <code>OfficialMcpClientFactory.create(config)</code> 得到 <code>JniMcpClient</code>，然后 <code>new McpTool(client, card)</code>。要让 CockpitMcpTool 的 <code>requireCapabilities</code> 通过，<code>McpTool.mcpClient</code> 字段得是 adapter 而非裸 JniMcpClient。</p>
+
+<p>两个做法（都需用户确认，因涉及「McpTool 里塞什么」）：</p>
+
+<table>
+<tr><th>做法</th><th>位置</th><th>说明</th></tr>
+<tr><td><strong>B1. ResourceMgr 包一层 <span class="new">推荐</span></strong></td><td>agent-core-rust ResourceMgr.java（可直改）</td><td><code>McpTool</code> ctor 收 <code>McpClient</code>。ResourceMgr <code>new McpTool(wrapIfNeeded(client), card)</code>。但 ResourceMgr 在 core，不能 import extension 的 <code>RustCapabilitiesMcpClient</code>。<strong>所以 wrap 逻辑只能放 extension</strong>（见 B2）。</td></tr>
+<tr><td><strong>B2. extension 注册一个工厂钩子 <span class="new">推荐</span></strong></td><td>extension（需确认）+ ResourceMgr（可直改）</td><td>ResourceMgr 暴露一个 <code>static Function&lt;McpClient, McpClient&gt; MCP_TOOL_WRAPPER</code>（默认 identity）。extension boot 时 <code>ResourceMgr.MCP_TOOL_WRAPPER = c -> new RustCapabilitiesMcpClient((JniMcpClient) c)</code>。addMcpServer 时 <code>new McpTool(MCP_TOOL_WRAPPER.apply(client), card)</code>。core 不依赖 extension，extension 主动注入。这是<strong>最干净的反向依赖</strong>。</td></tr>
+<tr><td>B3. OfficialMcpClientFactory 直接返回 adapter</td><td>core（不可，会依赖 extension）</td><td>否决：factory 在 core，不能造 extension 类型。</td></tr>
+</table>
+
+<p><strong>推荐 B2</strong>：core 的 ResourceMgr 加 1 个 static wrapper 字段 + 1 行 apply；extension boot 注入 wrapper。<strong>core 改动 <code>ResourceMgr.java</code> 是可直改的（agent-core-rust），extension 的注入点是新增代码需确认</strong>。</p>
+
+<h3>8.3 不需要改的点</h3>
+
+<ul>
+<li><code>CockpitAbilityManager.resolveCockpitMcpTool</code> <strong>不改</strong>：仍 <code>new CockpitMcpTool(client, card)</code>，client 现在是 adapter（implements capabilities），requireCapabilities 通过。</li>
+<li><code>CockpitMcpTool.invoke / shouldUseTasks / callToolDirect</code> <strong>不改</strong>：分流不变，taskClient 现在是 adapter。</li>
+<li><code>McpTaskJsonRpc / McpTaskRpcSteps / McpAsyncTaskRunner / McpTaskPoller</code> <strong>不改</strong>：adapter 直接用 McpTaskJsonRpc 的 builder（同包），不碰 McpTaskPoller/AsyncRunner（它们留 Java SDK 路径用，Jiuwen-BBP 不走但保留）。</li>
+<li><code>CockpitSdkMcpClient</code> <strong>不改不删</strong>：留作 Java SDK 直发版，Jiuwen-BBP 不走但保留能力。</li>
+<li><code>CockpitMcpClientRegistrar</code> <strong>不改</strong>。</li>
+</ul>
+
+<h2 id="sec9">9. 对 ui-agent-mcp 与各 case 的影响</h2>
+
+<table>
+<tr><th>case</th><th>工具</th><th>shouldUseTasks</th><th>方案后路径</th><th>预期</th></tr>
+<tr><td>1</td><td>weather (stdio)</td><td>false</td><td>callToolDirect → adapter.callTool → JniMcpClient.callTool → Rust rmcp（与现有一致）</td><td>不变，仍通</td></tr>
+<tr><td>2</td><td>car_control (stdio)</td><td>false</td><td>同上</td><td>不变，仍通</td></tr>
+<tr><td>3</td><td>echo (streamable_http)</td><td>false（普通 tool）</td><td>callToolDirect → adapter.callTool(name,args,meta,t) → send("tools/call", buildTaskToolCallParams) → Rust <strong>不再抛 182300</strong></td><td><strong>新通</strong></td></tr>
+<tr><td>4</td><td>slow_task_a/b 并行</td><td>false</td><td>同 echo</td><td><strong>新通</strong></td></tr>
+<tr><td>5</td><td>search_poi (streamable_http)</td><td>false</td><td>同 echo</td><td><strong>新通</strong></td></tr>
+<tr><td>—</td><td>ui-agent-mcp / 真 task RPC</td><td>true</td><td>callToolWithTasks → adapter.callToolWithTasks → send("tools/call"+task) / send("tasks/get") / send("tasks/update") / send("tasks/result") 全走 Rust rmcp</td><td><strong>通</strong>（需复刻 pollUntilTerminal 循环，可后置）</td></tr>
+</table>
+
+<div class="callout ok">
+<p><strong>对 ui-agent-mcp</strong>：方案前它被 ResourceMgr 挂成裸 Rust JniMcpClient（无 capabilities，182300）；方案后挂的是 adapter（implements capabilities），<strong>ui-agent-mcp 的 task RPC 全程走 Rust rmcp</strong>（adapter.send → nativeSendCustomRequest → Rust peer）。满足用户硬要求「后面所有 mcp 调用都要走 rust 内核」。</p>
+</div>
+
+<h2 id="sec10">10. 实施步骤与验证计划</h2>
+
+<h3>10.1 实施顺序（依赖链）</h3>
+
+<p><strong>阶段 1：Rust 通用原语（可直改 agent-core-rust，立即可验 cases 3/4/5）</strong></p>
+<ol>
+<li><strong>Rust trait</strong>（mod.rs）：McpClient 加 <code>send_custom_request</code> 1 方法。<span class="tag">agent-core-rust</span></li>
+<li><strong>Rust 实现</strong>（streamable_http_client.rs + stdio_client.rs）：用 CustomRequest escape hatch 实现 send_custom_request。<span class="tag">agent-core-rust</span></li>
+<li><strong>rmcp 版本</strong>（Cargo.toml）：1.7 → 1.8。<span class="tag">agent-core-rust</span></li>
+<li><strong>JNI native</strong>（jni_mcp.rs）：nativeSendCustomRequest + JNI_OnLoad 注册。<span class="tag">agent-core-rust</span></li>
+<li><strong>JniMcpClient.java</strong>：加 sendCustomRequest public 方法。<span class="tag">agent-core-rust</span></li>
+<li><strong>ResourceMgr.java</strong>：加 static MCP_TOOL_WRAPPER 字段（默认 identity）+ addMcpServer 用 wrapper。<span class="tag">agent-core-rust</span></li>
+<li><strong>cargo + mvn install</strong> 重打包。<span class="tag">agent-core-rust</span></li>
+</ol>
+
+<p><strong>阶段 2：extension adapter（需用户确认，验 ui-agent-mcp / slow_task 真 task RPC）</strong></p>
+<ol start="8">
+<li><strong>新增 RustCapabilitiesMcpClient.java</strong>（tasks 包）：implements McpClient + CockpitMcpClientCapabilities。先实现 callTool（带 meta，走 send "tools/call"）—— 这一层就够 cases 3/4/5。<span class="tag">需确认</span></li>
+<li><strong>extension boot 注入 wrapper</strong>：<code>ResourceMgr.MCP_TOOL_WRAPPER = c -> new RustCapabilitiesMcpClient((JniMcpClient) c)</code>。注入点在 CockpitMcpClientRegistrar 或新 boot hook。<span class="tag">需确认</span></li>
+<li><strong>复刻 callToolWithTasks 循环</strong>（照抄 McpTaskPoller 骨架，send 换 Rust）—— 给 ui-agent-mcp / 真 task RPC 用。<span class="tag">需确认，可后置</span></li>
+<li><strong>mvn install extension</strong>，重启 demo，跑 5 case + ui-agent-mcp。</li>
+</ol>
+
+<h3>10.2 验证检查点</h3>
+
+<table>
+<tr><th>检查点</th><th>命令/观察</th><th>期望</th></tr>
+<tr><td>cargo 编译</td><td><code>cargo build -p openjiuwen-jni</code></td><td>0 error</td></tr>
+<tr><td>case 1/2 回归</td><td>weather / car_control</td><td>仍通</td></tr>
+<tr><td>case 3 echo（阶段 1+2 前）</td><td>问 hello-mcp</td><td>阶段 2 前仍 182300；阶段 2 后 echo 真执行</td></tr>
+<tr><td>case 4 并行 slow_task</td><td>双 tool call</td><td>两 tool 都执行，无 182300</td></tr>
+<tr><td>case 5 search_poi</td><td>POI 查询</td><td>返回 POI 数据</td></tr>
+<tr><td>ui-agent-mcp task RPC</td><td>触发慢任务场景</td><td>看到 tasks/get tasks/update tasks/result 走 Rust 日志（需阶段 2 步骤 9 复刻循环）</td></tr>
+<tr><td>Rust 侧日志</td><td>grep <code>MCP streamable_http</code> + <code>send_custom</code></td><td>Rust 侧有 send_custom "tasks/*" 日志</td></tr>
+</table>
+
+<h2 id="sec11">11. 风险与取舍</h2>
+
+<table>
+<tr><th>风险</th><th>影响</th><th>缓解</th></tr>
+<tr><td>rmcp CustomRequest 响应分发不命中 CustomResult</td><td>send_custom_request 拿不到值</td><td>已看源码：ServerResult 有 CustomResult catch-all；容错分支 <code>Ok(serde::to_value(other)?)</code> 兜底</td></tr>
+<tr><td>adapter callTool 走 send("tools/call", buildTaskToolCallParams) 会带 task:{ttl} 字段</td><td>同步 tool 收到 task 字段，服务端可能误开启 task 模式</td><td>echo 等同步服务端通常忽略 task 字段直接返回 isDirectToolResult（adapter 已处理该分支）；若服务端敏感，adapter.callTool 改用不带 task 的 payload（只带 _meta），或直接调 JniMcpClient.callTool 透传 meta（需 Rust callTool 支持 meta，见下）</td></tr>
+<tr><td>JniMcpClient.callTool 当前不带 meta 参数</td><td>adapter.callTool 透传 meta 需 Rust callTool 加 meta</td><td>两个选择：(a) adapter.callTool 走 send("tools/call", {...带 _meta}) 通用路径，不依赖 callTool；(b) 给 Rust callTool 加可选 meta 参数（CallToolRequestParams.meta 原生支持）。(a) 更省事，先走 (a)</td></tr>
+<tr><td>callToolWithTasks 循环复刻有量</td><td>~200 行照抄</td><td>逻辑零创新（镜像 McpTaskPoller）；可后置，先让 cases 3/4/5 通</td></tr>
+<tr><td>ResourceMgr.MCP_TOOL_WRAPPER 注入点在 extension boot</td><td>注入时机晚于 addMcpServer 会漏包</td><td>注入放 CockpitMcpClientRegistrar.ensureRegistered()（boot 早期，先于 ResourceMgr.addMcpServer）；或 extension 的 SystemAgentBootstrap</td></tr>
+<tr><td>adapter 持 JniMcpClient 强类型</td><td>若 OfficialMcpClientFactory 将来返回非 JniMcpClient 会 ClassCast</td><td>adapter ctor 收 McpClient，内部 <code>instanceof JniMcpClient ? cast : fallback</code>；或 wrapper 工厂里 cast 前断言</td></tr>
+<tr><td>rmcp 1.8 升级带来 breaking</td><td>list_tools/call_tool 行为变</td><td>1.7→1.8 已实际解析到、运行中；显式声明只对齐现状</td></tr>
+</table>
+
+<h3>11.1 为什么不直接把整个 McpAsyncTaskRunner 也下沉 Rust</h3>
+
+<p>因为 <code>inputHandler.handle(ElicitRequest)</code> 的实现是 <strong>Java agent 编排的一部分</strong>（调 LLM、注册 pending task、发前端通知）。下沉它 = 下沉整个 agent react loop，远超本次范围。方案 B 把<strong>可下沉的协议层</strong>（JSON-RPC 收发）下沉 Rust、<strong>不可下沉的编排层</strong>（回调链）留 Java，是符合原则的最小正确切口。</p>
+
+<h3>11.2 为什么不移动能力接口到 core（方案 A 被否的原因）</h3>
+
+<p>用户原则：agent-core-rust 只是 agent-core-java 的镜像替换。而 <code>CockpitMcpClientCapabilities</code> 是 <strong>extension 独有</strong>的（agent-core-java 的 core 没有它——接口注释自述 "upstream McpClient does not declare these methods so extension code uses this interface instead of modifying core"）。把它移进 core = core 凭空多出 agent-core-java core 没有的东西，违背镜像初衷。方案 B 用 adapter 让 core 保持纯净，能力接口留 extension，是正确的依赖方向。</p>
+
+<h2 id="sec12">12. 与 agent-core-java 来回切换的兼容性</h2>
+
+<div class="callout ok">
+<p><strong>方案 B 天然兼容来回切换</strong>。用户会在 agent-core-java 和 agent-core-rust 之间切换（改 <code>openjiuwen_extension/pom.xml</code> 的 core 依赖），方案 B 不破坏切换、不碰 <code>openjiuwen_src</code>，切回 agent-core-java 时 MCP 走原 Java SDK 路径，一切照旧。</p>
+</div>
+
+<h3>12.1 切换机制</h3>
+
+<p>切换 = 改 <code>openjiuwen_extension/pom.xml</code> 的 core 依赖（agent-core-java ↔ agent-core-rust）+ 相应的 <code>openjiuwen_src</code>。方案 B 不碰这个切换点。</p>
+
+<h3>12.2 agent-core-java 侧零影响（关键）</h3>
+
+<p>两个 ResourceMgr 是<strong>完全独立的代码</strong>：</p>
+
+<table>
+<tr><th></th><th>agent-core-java (<code>openjiuwen_src</code>)</th><th>agent-core-rust</th></tr>
+<tr><td>ResourceMgr 位置</td><td><code class="path">openjiuwen_src/.../resourcemanager/ResourceMgr.java</code></td><td><code class="path">agent-core-rust/crates/openjiuwen-jni/java/.../ResourceMgr.java</code></td></tr>
+<tr><td>addMcpServer 实现</td><td><code>resourceRegistry.tool().addToolServer(config)</code>（Java 实现链）</td><td><code>OfficialMcpClientFactory.create(config)</code> → JniMcpClient（Rust）</td></tr>
+<tr><td>MCP_TOOL_WRAPPER 字段</td><td>无（方案 B 不加）</td><td>有（方案 B 新增）</td></tr>
+<tr><td>MCP client 类型</td><td>CockpitSdkMcpClient（Java SDK，implements capabilities）</td><td>JniMcpClient（Rust）→ 经 wrapper 包成 adapter</td></tr>
+</table>
+
+<p>方案 B 改的是 <strong>agent-core-rust 这份</strong> ResourceMgr。agent-core-java 那份 <code>openjiuwen_src/ResourceMgr.java</code> <strong>绝对不改</strong>（用户硬约束 + 它压根不需要：自己的 Java 实现链 + CockpitSdkMcpClient 本来就 implements capabilities，没有 182300 问题）。</p>
+
+<h3>12.3 切回 agent-core-java 时 MCP 怎么走</h3>
+
+<p>切回 agent-core-java：<code>ResourceMgr</code> 解析到 <code>openjiuwen_src</code> 版本（无 <code>MCP_TOOL_WRAPPER</code> 字段），<code>addMcpServer</code> 走自己的 <code>addToolServer</code> → CockpitSdkMcpClient（Java SDK，自带 capabilities）。<strong>MCP 全程走 Java SDK，跟方案 B 之前一模一样</strong>。extension 的 adapter 类虽然存在，但<strong>不会被走到</strong>（wrapper 没注入）。</p>
+
+<h3>12.4 唯一兼容点：wrapper 注入的防御性写法</h3>
+
+<p>extension 的 boot 注入代码 <code>ResourceMgr.MCP_TOOL_WRAPPER = ...</code> 在 agent-core-java 下会<strong>编译失败</strong>（字段不存在）。必须用防御性写法，让<strong>同一份 extension 代码</strong>在两个 core 下都能编译运行：</p>
+
+<pre><code>// extension 注入点（CockpitMcpClientRegistrar 或新 boot hook）
+static {
+    injectRustMcpWrapperIfPresent();
+}
+
+private static void injectRustMcpWrapperIfPresent() {
+    try {
+        // 反射读字段——agent-core-rust 才有 MCP_TOOL_WRAPPER
+        java.lang.reflect.Field f =
+            ResourceMgr.class.getDeclaredField("MCP_TOOL_WRAPPER");
+        f.setAccessible(true);
+        // 仅当字段存在且为默认 identity 时注入
+        f.set(null, (java.util.function.Function<com.openjiuwen.core.foundation.tool.mcp.McpClient,
+                com.openjiuwen.core.foundation.tool.mcp.McpClient>) client ->
+            (client instanceof io.openjiuwen.jni.JniMcpClient rust)
+                ? new RustCapabilitiesMcpClient(rust)
+                : client);
+    } catch (NoSuchFieldException e) {
+        // agent-core-java：无此字段，不注入。MCP 走 CockpitSdkMcpClient 原路径。
+        // 留空——这是预期的兼容降级。
+    } catch (Throwable t) {
+        // 注入失败不阻断 boot，记日志后降级
+        // LOG.warn("inject Rust MCP wrapper failed, falling back", t);
+    }
+}</code></pre>
+
+<div class="callout">
+<p><strong>关键性质</strong>：这个 <code>try/catch NoSuchFieldException</code> 让 extension <strong>一份代码两用</strong>——agent-core-rust 下注入 adapter（MCP 走 Rust），agent-core-java 下跳过注入（MCP 走 Java SDK）。切换时<strong>无需改 extension 任何代码</strong>，只改 pom 依赖。<code>RustCapabilitiesMcpClient</code> 类本身在 agent-core-java 下也安全：它 <code>import io.openjiuwen.jni.JniMcpClient</code>，只要这个类在 classpath 上（agent-core-rust jar 被替换成 agent-core-java 时 JniMcpClient 不在了），需要确认编译——见 12.5。</p>
+</div>
+
+<h3>12.5 adapter 对 JniMcpClient 的编译依赖</h3>
+
+<p><code>RustCapabilitiesMcpClient</code> 引用了 <code>JniMcpClient</code>（agent-core-rust 的类）。切回 agent-core-java 时 classpath 上没 <code>JniMcpClient</code>，<strong>编译会失败</strong>。两个处理：</p>
+
+<table>
+<tr><th>方式</th><th>做法</th><th>优劣</th></tr>
+<tr><td><strong>方式 a <span class="new">推荐</span></strong></td><td>adapter 不直接持有 <code>JniMcpClient</code> 类型，而是持有 <code>McpClient</code>，通过反射调 <code>sendCustomRequest</code>（<code>client.getClass().getMethod("sendCustomRequest", ...)</code>）。这样 adapter 只依赖 core 的 <code>McpClient</code> 接口（agent-core-java 也有），两个 core 下都编译通过。agent-core-java 下 wrapper 不注入，adapter 不实例化，反射永不触发。</td><td>零硬依赖，一份代码两用。代价：反射调用 sendCustomRequest（性能可忽略，MCP 是 IO 密集）。</td></tr>
+<tr><td>方式 b</td><td>用 maven profile，切到 agent-core-java 时排除 <code>RustCapabilitiesMcpClient.java</code> 不编译。</td><td>要改 build 配置，切换多一步。否决。</td></tr>
+</table>
+
+<p>所以最终 adapter 设计：<strong>持 <code>McpClient</code>（core 接口，两边都有）+ 反射调 sendCustomRequest</strong>，不硬引用 <code>JniMcpClient</code>。这才是真正"一份代码两用"的写法。</p>
+
+<h3>12.6 阶段 1 对切换完全透明</h3>
+
+<p>方案 B 阶段 1 改的全在 agent-core-rust 内：McpClient trait + <code>send_custom_request</code> + nativeSendCustomRequest + JniMcpClient.sendCustomRequest + ResourceMgr.MCP_TOOL_WRAPPER 字段。切回 agent-core-java 时这些代码不在 classpath 上（agent-core-java jar 不含），<strong>零影响</strong>。唯一要注意的只是阶段 2 的 extension 注入用 12.4 的防御写法。</p>
+
+<h3>12.7 兼容性总结</h3>
+
+<table>
+<tr><th>问题</th><th>答案</th></tr>
+<tr><td>方案 B 影响 agent-core-java 自身吗</td><td><strong>不影响</strong>。agent-core-java 的 ResourceMgr/MCP 链是独立代码，方案 B 不碰 openjiuwen_src</td></tr>
+<tr><td>切回 agent-core-java 还能正常跑吗</td><td><strong>能</strong>，MCP 走原 Java SDK 路径（CockpitSdkMcpClient），跟方案 B 前一模一样</td></tr>
+<tr><td>切换时需要改 extension 代码吗</td><td><strong>不需要</strong>——adapter 用方式 a（反射调 sendCustomRequest，不硬引用 JniMcpClient）+ 注入用 12.4 防御写法（try/catch NoSuchFieldException），同一份 extension 编译/运行于两个 core 下</td></tr>
+<tr><td>有副作用吗</td><td>无。adapter 在 agent-core-java 下不被走到也不报错；Rust 原语在 agent-core-java 下不在 classpath，无影响</td></tr>
+</table>
+
+<div class="callout ok">
+<p><strong>方案 B 的兼容优势</strong>：方案 A 移动文件会在 classpath 上产生两个同名 class（core 版 + extension 版），破坏 agent-core-java 的 extension 编译；方案 B 是纯增量（core 加通用原语 + extension 加 adapter），agent-core-java 下不被走到也不报错。<strong>来回切换零摩擦</strong>。</p>
+</div>
+
+<hr>
+<p class="small">本文档为实施方案（方案 B：不移动文件 + 防御性注入兼容切换）。阶段 1（Rust 通用原语）可在 agent-core-rust 内独立完成，不碰 extension，对切换完全透明。阶段 2（extension adapter + 注入）需用户确认，用反射 + 防御性写法保证一份代码两用。</p>
+
+</body>
+</html>
