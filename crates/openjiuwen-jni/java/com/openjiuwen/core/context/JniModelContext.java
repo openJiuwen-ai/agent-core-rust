@@ -106,8 +106,19 @@ public class JniModelContext extends ModelContext {
                 toJson(kwargs != null ? kwargs : Map.of()));
         try {
             ContextWindow window = MAPPER.readValue(json, ContextWindow.class);
-            window.setSystemMessages(restoreMessageSubtypes(window.getSystemMessages()));
-            window.setContextMessages(restoreMessageSubtypes(window.getContextMessages()));
+            // readValue deserializes contextMessages into a plain List<BaseMessage>
+            // and silently drops tool_calls: Rust's BaseMessage carries tool_calls
+            // but the Java BaseMessage mirror does not, so the field is treated as
+            // an unknown property and ignored. restoreMessageSubtypes cannot
+            // recover it afterwards -- the data is already gone. Re-read the
+            // system/context messages from the raw JSON tree as Maps and
+            // convertValue to the role subtype (same pattern as fromJsonMessages)
+            // so assistant tool_calls survive the JNI round-trip. Without this,
+            // RUST mode's LLM cannot see the prior navi tool_call on resume and
+            // re-invokes navi until the 120s remote-delegation timeout fires.
+            com.fasterxml.jackson.databind.JsonNode root = MAPPER.readTree(json);
+            window.setSystemMessages(restoreMessagesFromNode(root.get("system_messages")));
+            window.setContextMessages(restoreMessagesFromNode(root.get("context_messages")));
             return window;
         } catch (Exception e) {
             throw new RuntimeException("JniModelContext.getContextWindow deserialize failed: " + e.getMessage(), e);
@@ -244,6 +255,34 @@ public class JniModelContext extends ModelContext {
             } else {
                 result.add(MAPPER.convertValue(msg, target));
             }
+        }
+        return result;
+    }
+
+    /**
+     * Re-hydrate a messages JSON array into concrete subtypes while preserving
+     * fields the Java {@link BaseMessage} mirror lacks (notably {@code tool_calls}
+     * and {@code tool_call_id}, which Rust's {@code BaseMessage} carries). Each
+     * element is read as a {@code Map} first -- so no field is dropped by a static
+     * {@code BaseMessage} deserialization -- and then {@code convertValue}-ed to
+     * the role subtype. Identical to {@link #fromJsonMessages(String)} but
+     * operating on a {@link com.fasterxml.jackson.databind.JsonNode} subtree.
+     */
+    @SuppressWarnings("unchecked")
+    private static List<BaseMessage> restoreMessagesFromNode(com.fasterxml.jackson.databind.JsonNode node) {
+        if (node == null || node.isNull() || !node.isArray()) {
+            return new ArrayList<>();
+        }
+        List<BaseMessage> result = new ArrayList<>(node.size());
+        for (com.fasterxml.jackson.databind.JsonNode element : node) {
+            if (element == null || element.isNull()) {
+                result.add(null);
+                continue;
+            }
+            Map<String, Object> map = MAPPER.convertValue(element, Map.class);
+            Object roleObj = map.get("role");
+            String role = roleObj == null ? null : String.valueOf(roleObj);
+            result.add(MAPPER.convertValue(map, messageSubtypeFor(role)));
         }
         return result;
     }

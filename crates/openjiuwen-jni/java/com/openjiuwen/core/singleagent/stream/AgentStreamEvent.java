@@ -109,10 +109,18 @@ public final class AgentStreamEvent implements StreamSchema {
 
     public static AgentStreamEvent toolResultTextDelta(
             String replyId, String toolCallId, String toolName, String text) {
+        return toolResultTextDelta(replyId, toolCallId, toolName, text, null);
+    }
+
+    public static AgentStreamEvent toolResultTextDelta(
+            String replyId, String toolCallId, String toolName, String text, String displayStyle) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("tool_call_id", toolCallId);
         payload.put("tool_name", toolName);
         payload.put("text", text != null ? text : "");
+        if (displayStyle != null && !displayStyle.isBlank()) {
+            payload.put("display_style", displayStyle);
+        }
         return new AgentStreamEvent(AgentStreamEventType.TOOL_RESULT_TEXT_DELTA, replyId, payload);
     }
 
