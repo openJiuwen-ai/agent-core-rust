@@ -1,0 +1,76 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
+ */
+
+package com.openjiuwen.extensions.a2a.server;
+
+import com.openjiuwen.extensions.a2a.common.A2aUrlUtils;
+
+/**
+ * Deployment properties for exposing the A2A HTTP endpoint.
+ */
+public record DeploymentProperties(String host, int port, String contextPath) {
+
+    private static final String DEFAULT_HOST = "localhost";
+
+    public String resolveBaseUrl() {
+        String normalizedHost = host != null && !host.isBlank() ? host : DEFAULT_HOST;
+        String normalizedPath = normalizePath(contextPath);
+        return "http://" + normalizedHost + ":" + port + normalizedPath;
+    }
+
+    public String resolveJsonRpcUrl() {
+        return A2aUrlUtils.appendJsonRpcPath(resolveBaseUrl());
+    }
+
+    public String resolveTransportPath() {
+        String normalizedPath = normalizePath(contextPath);
+        if (normalizedPath.isEmpty()) {
+            return A2aServerConstants.JSON_RPC_PATH;
+        }
+        return normalizedPath + A2aServerConstants.JSON_RPC_PATH;
+    }
+
+    public String resolveTransportHost() {
+        return host != null && !host.isBlank() ? host : DEFAULT_HOST;
+    }
+
+    private static String normalizePath(String path) {
+        if (path == null || path.isBlank() || "/".equals(path)) {
+            return "";
+        }
+        return path.startsWith("/") ? path : "/" + path;
+    }
+
+    public static Builder builder() {
+        return new Builder();
+    }
+
+    public static final class Builder {
+        private String host;
+        private Integer port;
+        private String contextPath;
+
+        public Builder host(String host) {
+            this.host = host;
+            return this;
+        }
+
+        public Builder port(Integer port) {
+            this.port = port;
+            return this;
+        }
+
+        public Builder contextPath(String contextPath) {
+            this.contextPath = contextPath;
+            return this;
+        }
+
+        public DeploymentProperties build() {
+            if (port == null) {
+                throw new IllegalArgumentException("port must be configured");
+            }
+            return new DeploymentProperties(host, port, contextPath);
+        }
+    }
+}
