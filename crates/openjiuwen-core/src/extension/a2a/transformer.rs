@@ -230,6 +230,110 @@ mod tests {
         assert_eq!(collect_final_text(&events), "direct reply");
     }
 
+    /// SPIKE (D4): confirm LF SDK serialization shapes vs Java's expected
+    /// normalized map, and confirm the `is_terminal_state` lowercase-match bug.
+    /// Prints actual JSON with --nocapture so field alignment is visible.
+    #[test]
+    fn spike_lf_sdk_field_alignment() {
+        use a2a::{
+            Artifact, StreamResponse, Task, TaskArtifactUpdateEvent, TaskState, TaskStatus,
+            TaskStatusUpdateEvent,
+        };
+
+        // 1. TaskState serializes to SCREAMING_SNAKE_CASE (types.rs:108-122).
+        let completed = serde_json::to_value(TaskState::Completed).unwrap();
+        assert_eq!(completed, json!("TASK_STATE_COMPLETED"));
+        // LF SDK is_terminal() = Completed|Failed|Canceled|Rejected (NOT InputRequired).
+        assert!(TaskState::Completed.is_terminal());
+        assert!(!TaskState::InputRequired.is_terminal());
+
+        // 2. CONFIRMED BUG: is_terminal_state matches lowercase, LF SDK emits
+        //    SCREAMING_SNAKE, so the terminal-rescan branch in collect_final_text
+        //    (line 112) never fires for a real LF Task. Existing tests use
+        //    lowercase "completed" - a false positive (input that won't occur).
+        assert!(!is_terminal_state("TASK_STATE_COMPLETED")); // BUG: should be true
+        assert!(is_terminal_state("completed")); // false-positive test input
+
+        // 3. StreamResponse::StatusUpdate -> {"statusUpdate": {taskId, contextId, status}}
+        let su = StreamResponse::StatusUpdate(TaskStatusUpdateEvent {
+            task_id: "t1".into(),
+            context_id: "c1".into(),
+            status: TaskStatus {
+                state: TaskState::Working,
+                message: None,
+                timestamp: None,
+            },
+            metadata: None,
+        });
+        let suv = serde_json::to_value(&su).unwrap();
+        eprintln!("[spike] StreamResponse::StatusUpdate = {suv}");
+        assert_eq!(suv["statusUpdate"]["taskId"], "t1");
+        assert_eq!(suv["statusUpdate"]["contextId"], "c1");
+        assert_eq!(suv["statusUpdate"]["status"]["state"], "TASK_STATE_WORKING");
+        // Java A2aClientSpecMapper.clientEventToMap expects
+        //   {status_update:{task_id,context_id,status,final}}
+        // -> MISMATCH: statusUpdate vs status_update, taskId vs task_id, no `final`.
+
+        // 4. A2aEvent::StatusUpdate (openjiuwen wrapper, tag="kind", field="event")
+        let ev = A2aEvent::StatusUpdate {
+            event: serde_json::to_value(&TaskStatusUpdateEvent {
+                task_id: "t1".into(),
+                context_id: "c1".into(),
+                status: TaskStatus {
+                    state: TaskState::Completed,
+                    message: None,
+                    timestamp: None,
+                },
+                metadata: None,
+            })
+            .unwrap(),
+        };
+        let evj = serde_json::to_value(&ev).unwrap();
+        eprintln!("[spike] A2aEvent::StatusUpdate = {evj}");
+        assert_eq!(evj["kind"], "StatusUpdate");
+        assert_eq!(evj["event"]["taskId"], "t1");
+        assert_eq!(evj["event"]["status"]["state"], "TASK_STATE_COMPLETED");
+
+        // 5. Task serialization (print to confirm field names: id? taskId? contextId?)
+        let task = Task {
+            id: "t1".into(),
+            context_id: "c1".into(),
+            status: TaskStatus {
+                state: TaskState::Completed,
+                message: None,
+                timestamp: None,
+            },
+            artifacts: None,
+            history: None,
+            metadata: None,
+        };
+        let tv = serde_json::to_value(&task).unwrap();
+        eprintln!("[spike] Task = {tv}");
+        // Java A2aClientTaskSupport.extractTaskId reads task.id / task.task_id.
+
+        // 6. ArtifactUpdate -> {"artifactUpdate": {taskId, contextId, artifact, lastChunk?}}
+        let au = StreamResponse::ArtifactUpdate(TaskArtifactUpdateEvent {
+            task_id: "t1".into(),
+            context_id: "c1".into(),
+            artifact: Artifact {
+                artifact_id: "nav_result".into(),
+                name: None,
+                description: None,
+                parts: vec![Part::text("final answer")],
+                metadata: None,
+                extensions: None,
+            },
+            append: None,
+            last_chunk: Some(true),
+            metadata: None,
+        });
+        let auv = serde_json::to_value(&au).unwrap();
+        eprintln!("[spike] StreamResponse::ArtifactUpdate = {auv}");
+        assert_eq!(auv["artifactUpdate"]["taskId"], "t1");
+        assert_eq!(auv["artifactUpdate"]["lastChunk"], true);
+        assert_eq!(auv["artifactUpdate"]["artifact"]["artifactId"], "nav_result");
+    }
+
     fn artifact_update(id: &str, text: &str) -> A2aEvent {
         A2aEvent::ArtifactUpdate {
             event: json!({
