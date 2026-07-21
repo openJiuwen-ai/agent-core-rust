@@ -175,6 +175,41 @@ pub extern "system" fn a2a_native_get_task(
     }
 }
 
+/// JniA2aClient.nativeCancelTask(handle, taskId, timeout) -> String (JSON Task)
+/// Returns the cancelled Task JSON on success, or a JSON string error on
+/// failure (e.g. task already terminal -> server returns TaskNotCancelableError,
+/// surfaced as an error string the Java side maps to "already terminal").
+#[no_mangle]
+pub extern "system" fn a2a_native_cancel_task(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    task_id: JString,
+    timeout: jfloat,
+) -> jstring {
+    let client = match crate::TOKIO_RUNTIME.block_on(async { get(handle).await }) {
+        Some(c) => c,
+        None => return jni_error_string(&mut env, "A2A client not found"),
+    };
+    let tid: String = match env.get_string(&task_id) {
+        Ok(s) => s.into(),
+        Err(_) => return jni_error_string(&mut env, "taskId get_string failed"),
+    };
+    let result = crate::TOKIO_RUNTIME.block_on(async {
+        client.cancel_task(&tid, timeout as f32).await
+    });
+    match result {
+        Ok(task) => {
+            let json = serde_json::to_string(&task).unwrap_or_else(|_| "null".to_string());
+            match env.new_string(&json) {
+                Ok(s) => s.into_raw(),
+                Err(_) => std::ptr::null_mut(),
+            }
+        }
+        Err(e) => jni_error_string(&mut env, &format!("cancelTask failed: {}", e.message())),
+    }
+}
+
 /// JniA2aClient.nativeDestroy(handle) -> void
 #[no_mangle]
 pub extern "system" fn a2a_native_destroy(
@@ -272,7 +307,9 @@ pub extern "system" fn a2a_native_send_streaming_start(
 }
 
 /// JniA2aClient.nativePollEvent(streamHandle, timeoutMs) -> String
-/// Returns the next event JSON, or null (stream ended / timeout / unknown handle).
+/// Returns the next event as a normalized wire-map JSON (`{"task"|"message"|
+/// "status_update"|"artifact_update"}` via `transformer::client_event_to_map`),
+/// or null (stream ended / timeout / unknown handle).
 #[no_mangle]
 pub extern "system" fn a2a_native_poll_event(
     mut env: JNIEnv,
@@ -304,13 +341,20 @@ pub extern "system" fn a2a_native_poll_event(
         }
     });
     match item {
-        Some(Ok(ev)) => match serde_json::to_string(&ev) {
-            Ok(s) => match env.new_string(&s) {
-                Ok(s) => s.into_raw(),
+        Some(Ok(ev)) => {
+            // Normalize to the wire map Java consumes ({"task"|"message"|
+            // "status_update"|"artifact_update"}) via transformer::client_event_to_map
+            // (task 1.5), so Java no longer needs A2aClientSpecMapper.clientEventToMap
+            // on a SDK ClientEvent -- the native poll already returns the mapped form.
+            let mapped = openjiuwen_core::extension::a2a::transformer::client_event_to_map(&ev);
+            match serde_json::to_string(&mapped) {
+                Ok(s) => match env.new_string(&s) {
+                    Ok(s) => s.into_raw(),
+                    Err(_) => std::ptr::null_mut(),
+                },
                 Err(_) => std::ptr::null_mut(),
-            },
-            Err(_) => std::ptr::null_mut(),
-        },
+            }
+        }
         Some(Err(msg)) => jni_error_string(&mut env, &msg),
         None => std::ptr::null_mut(),
     }
@@ -354,6 +398,11 @@ pub fn register_a2a_methods(env: &mut JNIEnv) {
             name: jni::strings::JNIString::from("nativeGetTask"),
             sig: jni::strings::JNIString::from("(JLjava/lang/String;F)Ljava/lang/String;"),
             fn_ptr: a2a_native_get_task as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeCancelTask"),
+            sig: jni::strings::JNIString::from("(JLjava/lang/String;F)Ljava/lang/String;"),
+            fn_ptr: a2a_native_cancel_task as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeDestroy"),

@@ -36,4 +36,4 @@
 - [x] 5.2 `./build.sh --install` 成功,无编译错误,`~/.m2/repository/com/openjiuwen/agent-core-rust/0.1.12/` jar 已刷新 — `./build.sh --clean --install` 18:36 完成,jar 62MB(基线 61MB),`~/.m2` 已刷新,零编译错误。
 - [x] 5.3 确认 `openjiuwen_src` 零改动、Jiuwen-BBP 零改动(本次全程仅 agent-core-rust 仓库) — `openjiuwen_src` 子模块 git status 干净(零改动);Jiuwen-BBP 工作树的 `start.sh`/`stop.sh`/`switch-agent-core.py`/`contains.py` 改动 mtime 为 7/17(本次会话 7/20),是会话前既有,与本次无关;本次对 BBP 全程只读(`Read`/`find`/`grep`/`unzip -l`/`cp` 读出)。仅 agent-core-rust 仓库有改动(pom + 新 java 文件)。
 - [x] 5.4 确认 demo 仍按现状运行(阶段 1 不切 demo 依赖,demo 仍依赖 cockpit jar,未受影响) — 逻辑成立:本次未触碰 Jiuwen-BBP demo 的 pom/依赖,demo 仍按现状(依赖 cockpit jar + rust jar);阶段 1 只增不删,rust jar 新增类不破坏现有 demo。未做运行时回归(无改动到 demo 运行路径)。
-- [ ] 5.5 提交 agent-core-rust 仓库改动;在 commit 信息标注阶段 1 完成、阶段 2(切依赖)需跨仓许可 — 待提交。
+- [x] 5.5 提交 agent-core-rust 仓库改动;在 commit 信息标注阶段 1 完成、阶段 2(切依赖)需跨仓许可 — 已在新分支 `rust-integrate-agent-core-cockpit` 提交(173 文件:pom + 162 java + 8 openspec artifact),commit message 标注阶段 1 完成、阶段 2-3 需跨仓许可、未含在其中。未推送到 remote(等用户决定)。

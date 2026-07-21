@@ -12,16 +12,8 @@ import com.openjiuwen.extensions.a2a.common.A2AAgentCardAdapter;
 import com.openjiuwen.extensions.a2a.client.discovery.card.AgentCardResolver;
 import com.openjiuwen.extensions.a2a.common.A2ATransformer;
 import com.openjiuwen.extensions.a2a.common.A2aTimingLog;
-import org.a2aproject.sdk.client.Client;
-import org.a2aproject.sdk.client.ClientEvent;
-import org.a2aproject.sdk.client.config.ClientConfig;
-import org.a2aproject.sdk.client.transport.jsonrpc.JSONRPCTransport;
-import org.a2aproject.sdk.client.transport.jsonrpc.JSONRPCTransportConfig;
-import org.a2aproject.sdk.spec.A2AClientException;
-import org.a2aproject.sdk.spec.AgentCard;
-import org.a2aproject.sdk.spec.CancelTaskParams;
-import org.a2aproject.sdk.spec.Message;
-import org.a2aproject.sdk.spec.TaskNotCancelableError;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.openjiuwen.jni.JniA2aClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -29,32 +21,34 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
- * A2A remote client backed directly by {@link org.a2aproject.sdk.client.Client} from the official SDK.
+ * A2A remote client backed by the native Rust a2a client (via {@link JniA2aClient}).
+ *
+ * <p>Streaming invokes use the pull-mode JNI bridge: a Rust tokio task drives the remote
+ * JSON-RPC stream into an mpsc channel, and the Java side polls normalized wire-map events
+ * ({"task"|"message"|"status_update"|"artifact_update"}) one at a time.
+ * {@link #cancelTask} is also native (Rust {@code tasks/cancel} via {@link JniA2aClient}).
  *
  * <p>Instantiate via {@link com.openjiuwen.core.runner.drunner.remoteclient.RemoteClientFactory#createA2a}
- * or the {@link RemoteClientConfig} constructors. TCP connections are opened per invoke; there is no
+ * or the {@link RemoteClientConfig} constructors. Connections are opened per invoke; there is no
  * separate connect/disconnect lifecycle.
  */
 public class A2ARemoteClient implements RemoteClient {
 
     private static final Logger LOG = LoggerFactory.getLogger(A2ARemoteClient.class);
+    private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final long DEFAULT_TIMEOUT_SECONDS = 120L;
 
     private final String endpoint;
     private final Map<String, Object> card;
     private final DiscoveryRequest discoveryRequest;
 
-    private volatile Client activeSdkClient;
+    private volatile JniA2aClient activeJniClient;
     private volatile String activeTaskId;
 
     public A2ARemoteClient(
@@ -103,15 +97,19 @@ public class A2ARemoteClient implements RemoteClient {
 
     @Override
     public void start() {
-        // RemoteAgent lifecycle hook; SDK clients are created per invoke.
+        // RemoteAgent lifecycle hook; native clients are created per invoke.
     }
 
     @Override
     public void stop() {
-        Client client = activeSdkClient;
+        JniA2aClient client = activeJniClient;
         if (client != null) {
-            client.close();
-            activeSdkClient = null;
+            try {
+                client.destroy();
+            } catch (Throwable t) {
+                LOG.debug("A2ARemoteClient.stop: native destroy ignored: {}", t.toString());
+            }
+            activeJniClient = null;
         }
     }
 
@@ -136,7 +134,7 @@ public class A2ARemoteClient implements RemoteClient {
             if (!A2aClientSpecMapper.hasResolvableUrl(resolveEffectiveCard())) {
                 return A2aEventResultMerger.merge(List.of());
             }
-            return invokeStreamingViaSdk(inputs, onEvent);
+            return invokeStreamingViaNative(inputs, onEvent);
         } catch (RuntimeException e) {
             stop();
             throw e;
@@ -144,19 +142,15 @@ public class A2ARemoteClient implements RemoteClient {
     }
 
     /**
-     * Hook to enrich the wire A2A request map before it is converted to an SDK {@link Message}.
+     * Hook to enrich the wire A2A request map before it is sent as the native
+     * streaming request JSON (via {@link JniA2aClient}).
      * <p>
-     * Subclasses may inject {@code message.metadata} (for example cloud session propagation)
-     * without reimplementing the SDK streaming client.
+     * Subclasses may inject {@code message.metadata} (for example cloud session
+     * propagation) without reimplementing the native streaming poll loop.
      */
     protected Map<String, Object> enrichA2aRequest(
             Map<String, Object> a2aRequest, Map<String, Object> inputs) {
         return a2aRequest;
-    }
-
-    protected Message buildOutboundMessage(Map<String, Object> inputs) {
-        Map<String, Object> a2aRequest = enrichA2aRequest(A2ATransformer.toA2aRequest(inputs), inputs);
-        return A2aClientSpecMapper.toMessage(a2aRequest);
     }
 
     public boolean cancelTask(String taskId) {
@@ -164,18 +158,22 @@ public class A2ARemoteClient implements RemoteClient {
             LOG.warn("No A2A task id to cancel");
             return false;
         }
-        AgentCard agentCard = A2aClientSpecMapper.toAgentCard(resolveEffectiveCard());
-        try (Client sdkClient = Client.builder(agentCard)
-                .clientConfig(new ClientConfig.Builder().setStreaming(false).setPolling(false).build())
-                .withTransport(JSONRPCTransport.class, new JSONRPCTransportConfig())
-                .build()) {
-            sdkClient.cancelTask(new CancelTaskParams(taskId), null);
-            return true;
-        } catch (A2AClientException e) {
-            if (isTaskAlreadyTerminal(e)) {
-                return true;
+        Map<String, Object> effectiveCard = resolveEffectiveCard();
+        if (!A2aClientSpecMapper.hasResolvableUrl(effectiveCard)) {
+            return false;
+        }
+        String jsonRpcUrl = A2aClientSpecMapper.normalizeJsonRpcUrl(
+                A2aClientSpecMapper.resolveServiceBaseUrl(effectiveCard));
+        float timeoutSec = (float) resolveStreamingWaitTimeoutSeconds();
+        JniA2aClient jniClient = new JniA2aClient(jsonRpcUrl);
+        try {
+            return jniClient.cancelTask(taskId, timeoutSec);
+        } finally {
+            try {
+                jniClient.destroy();
+            } catch (Throwable t) {
+                LOG.debug("A2ARemoteClient.cancelTask: native destroy ignored: {}", t.toString());
             }
-            throw new RuntimeException("Failed to cancel A2A task " + taskId, e);
         }
     }
 
@@ -183,7 +181,7 @@ public class A2ARemoteClient implements RemoteClient {
     public Iterator<Object> stream(Map<String, Object> inputs, Double timeoutSeconds) throws Exception {
         List<Map<String, Object>> collected = new ArrayList<>();
         if (A2aClientSpecMapper.hasResolvableUrl(resolveEffectiveCard())) {
-            invokeStreamingViaSdk(inputs, collected::add);
+            invokeStreamingViaNative(inputs, collected::add);
         }
         Iterator<Map<String, Object>> delegate = collected.iterator();
         long startedAt = System.nanoTime();
@@ -217,60 +215,77 @@ public class A2ARemoteClient implements RemoteClient {
         };
     }
 
-    private Map<String, Object> invokeStreamingViaSdk(
+    private Map<String, Object> invokeStreamingViaNative(
             Map<String, Object> inputs, Consumer<Map<String, Object>> onEvent) {
         Map<String, Object> effectiveCard = resolveEffectiveCard();
-        AgentCard agentCard = A2aClientSpecMapper.toAgentCard(effectiveCard);
-        Message message = buildOutboundMessage(inputs);
+        String jsonRpcUrl = A2aClientSpecMapper.normalizeJsonRpcUrl(
+                A2aClientSpecMapper.resolveServiceBaseUrl(effectiveCard));
+        // Native path: pass flat host inputs ({query, conversation_id, ...}) to
+        // Rust; build_send_message_request on the Rust side converts to the A2A
+        // wire SendMessageRequest. Calling Java A2ATransformer.toA2aRequest here
+        // would pre-convert to wire ({message:{parts:[{text:query}]}}), which
+        // Rust then rejects as "a2a request missing 'query'" (double transform).
+        Map<String, Object> a2aRequest = enrichA2aRequest(new java.util.LinkedHashMap<>(inputs), inputs);
+        String requestJson;
+        try {
+            requestJson = MAPPER.writeValueAsString(a2aRequest);
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to serialize A2A request", e);
+        }
+
         List<Map<String, Object>> rawEvents = new ArrayList<>();
-        CompletableFuture<Void> done = new CompletableFuture<>();
         activeTaskId = null;
         String agentName = resolveAgentName(effectiveCard);
         A2aTimingLog.Span timing = A2aTimingLog.clientSpan(agentName);
-        timing.mark("invoke_start", A2aTimingLog.extra("resumeTaskId", message.taskId()));
+        timing.mark("invoke_start", A2aTimingLog.extra("resumeTaskId", a2aRequest.get("task_id")));
         AtomicInteger eventCounter = new AtomicInteger();
         AtomicBoolean firstEventLogged = new AtomicBoolean();
 
-        ClientConfig clientConfig = new ClientConfig.Builder()
-                .setStreaming(true)
-                .setPolling(false)
-                .build();
+        float timeoutSec = (float) resolveStreamingWaitTimeoutSeconds();
+        long pollTimeoutMs = Math.max(1000L, resolveStreamingWaitTimeoutSeconds() * 1000L);
 
-        List<BiConsumer<ClientEvent, AgentCard>> consumers = new ArrayList<>();
-        consumers.add((event, ignored) -> handleSdkEvent(
-                event, rawEvents, onEvent, done, timing, eventCounter, firstEventLogged));
-
-        try (Client sdkClient = Client.builder(agentCard)
-                .clientConfig(clientConfig)
-                .withTransport(JSONRPCTransport.class, new JSONRPCTransportConfig())
-                .addConsumers(consumers)
-                .streamingErrorHandler(done::completeExceptionally)
-                .build()) {
+        JniA2aClient jniClient = new JniA2aClient(jsonRpcUrl);
+        activeJniClient = jniClient;
+        long streamHandle = 0L;
+        try {
             timing.mark("client_connected");
-            activeSdkClient = sdkClient;
-            sdkClient.sendMessage(message);
+            streamHandle = jniClient.sendStreamingStart(requestJson, timeoutSec);
+            if (streamHandle == 0L) {
+                throw new RuntimeException("A2A native stream failed to start (endpoint=" + jsonRpcUrl + ")");
+            }
             timing.mark("message_sent");
-            done.get(resolveStreamingWaitTimeoutSeconds(), TimeUnit.SECONDS);
+            while (true) {
+                String eventJson = jniClient.pollEvent(streamHandle, pollTimeoutMs);
+                if (eventJson == null || eventJson.isEmpty()) {
+                    break; // stream ended or poll timed out (treated as overall wait timeout)
+                }
+                Map<String, Object> mapped = parseEventMap(eventJson);
+                if (mapped == null || mapped.isEmpty()) {
+                    continue;
+                }
+                if (handleNativeEvent(mapped, rawEvents, onEvent, timing, eventCounter, firstEventLogged)) {
+                    break;
+                }
+            }
             timing.complete("invoke_complete", A2aTimingLog.extra(Map.of(
                     "taskId", activeTaskId,
                     "eventCount", eventCounter.get())));
-        } catch (ExecutionException e) {
-            Throwable cause = e.getCause() != null ? e.getCause() : e;
-            LOG.error("A2A streaming error from remote agent [{}] (taskId={})", endpoint, activeTaskId, cause);
-            if (cause instanceof RuntimeException runtimeException) {
-                throw runtimeException;
-            }
-            throw new RuntimeException("A2A client error", cause);
-        } catch (TimeoutException e) {
-            throw new RuntimeException("Timed out waiting for A2A response", e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new RuntimeException("Interrupted while waiting for A2A response", e);
-        } catch (A2AClientException e) {
-            throw new RuntimeException("Failed to send A2A message", e);
         } finally {
-            activeSdkClient = null;
+            if (streamHandle != 0L) {
+                try {
+                    jniClient.sendStreamingStop(streamHandle);
+                } catch (Throwable t) {
+                    LOG.debug("A2ARemoteClient: nativeSendStreamingStop ignored: {}", t.toString());
+                }
+            }
+            try {
+                jniClient.destroy();
+            } catch (Throwable t) {
+                LOG.debug("A2ARemoteClient: native destroy ignored: {}", t.toString());
+            }
+            activeJniClient = null;
         }
+
         Map<String, Object> merged = A2aEventResultMerger.merge(rawEvents);
         if (!merged.containsKey("task_id") && activeTaskId != null && !activeTaskId.isBlank()) {
             merged.put("task_id", activeTaskId);
@@ -281,23 +296,13 @@ public class A2ARemoteClient implements RemoteClient {
         return merged;
     }
 
-    private void handleSdkEvent(
-            ClientEvent event,
+    private boolean handleNativeEvent(
+            Map<String, Object> mapped,
             List<Map<String, Object>> rawEvents,
             Consumer<Map<String, Object>> onEvent,
-            CompletableFuture<Void> done,
             A2aTimingLog.Span timing,
             AtomicInteger eventCounter,
             AtomicBoolean firstEventLogged) {
-        A2aClientTaskSupport.extractTaskId(event).ifPresent(id -> activeTaskId = id);
-        Map<String, Object> mapped = A2aClientSpecMapper.clientEventToMap(event);
-        if (mapped.isEmpty()) {
-            if (A2aClientTaskSupport.isTerminalClientEvent(event)) {
-                timing.mark("terminal_empty_event", A2aTimingLog.extra("taskId", activeTaskId));
-                done.complete(null);
-            }
-            return;
-        }
         A2aClientTaskSupport.extractTaskId(mapped).ifPresent(id -> activeTaskId = id);
         int eventIndex = eventCounter.incrementAndGet();
         if (firstEventLogged.compareAndSet(false, true)) {
@@ -310,23 +315,37 @@ public class A2ARemoteClient implements RemoteClient {
         if (onEvent != null) {
             onEvent.accept(A2ATransformer.fromA2aResponse(mapped));
         }
-        if (A2aClientTaskSupport.isTerminalClientEvent(event)) {
+        if (A2aClientTaskSupport.isTerminalClientEvent(mapped)) {
             timing.mark("terminal_event", A2aTimingLog.extra(Map.of(
                     "taskId", activeTaskId,
                     "eventIndex", eventIndex,
                     "eventKind", A2aClientTaskSupport.describeMappedEventKind(mapped))));
-            done.complete(null);
-            return;
+            return true;
         }
         // input-required is non-terminal in A2A, but for the caller it means "remote agent
-        // suspended to ask the user" — release the blocking wait early so the prompt can be
+        // suspended to ask the user" - release the blocking wait early so the prompt can be
         // surfaced to the user. The task stays in the remote TaskStore; a follow-up message
         // (same task id) resumes it. See OpenJiuwenA2aAgentExecutor.requiresInput emission.
         if (isInputRequiredEvent(mapped)) {
             timing.mark("input_required_release", A2aTimingLog.extra(Map.of(
                     "taskId", activeTaskId,
                     "eventIndex", eventIndex)));
-            done.complete(null);
+            return true;
+        }
+        return false;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> parseEventMap(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            Object parsed = MAPPER.readValue(json.trim(), Object.class);
+            return parsed instanceof Map<?, ?> map ? (Map<String, Object>) map : null;
+        } catch (Exception e) {
+            LOG.warn("A2ARemoteClient: skip unparseable native event: {}", json);
+            return null;
         }
     }
 
@@ -355,22 +374,6 @@ public class A2ARemoteClient implements RemoteClient {
 
     static long resolveStreamingWaitTimeoutSeconds() {
         return DeferredA2aHandoffSettle.resolveDeferredHandoffTimeoutSeconds();
-    }
-
-    @SuppressWarnings("unchecked")
-    private static boolean isTaskAlreadyTerminal(A2AClientException error) {
-        Throwable current = error;
-        while (current != null) {
-            if (current instanceof TaskNotCancelableError) {
-                return true;
-            }
-            String message = current.getMessage();
-            if (message != null && message.contains("Task cannot be canceled")) {
-                return true;
-            }
-            current = current.getCause();
-        }
-        return false;
     }
 
     private static com.openjiuwen.core.singleagent.schema.AgentCard resolveCard(

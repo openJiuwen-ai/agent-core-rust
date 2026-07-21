@@ -4,12 +4,6 @@
 
 package com.openjiuwen.extensions.a2a.client;
 
-import org.a2aproject.sdk.client.ClientEvent;
-import org.a2aproject.sdk.client.TaskEvent;
-import org.a2aproject.sdk.client.TaskUpdateEvent;
-import org.a2aproject.sdk.spec.Task;
-import org.a2aproject.sdk.spec.TaskStatusUpdateEvent;
-
 import java.util.Map;
 import java.util.Optional;
 
@@ -22,44 +16,54 @@ public final class A2aClientTaskSupport {
     }
 
     /**
-     * Returns true when the SDK event indicates the remote task reached a terminal state.
+     * Returns true when the normalized event map (output of
+     * {@code A2aClientSpecMapper.clientEventToMap}, or the Rust native poll's
+     * wire-map form produced by {@code transformer::client_event_to_map})
+     * indicates a terminal state. Mirrors Rust
+     * {@code transformer::is_terminal_client_event}: a {@code task} with a
+     * terminal {@code status.state}, or a {@code status_update}/
+     * {@code artifact_update} whose {@code final} flag is true.
      */
-    public static boolean isTerminalClientEvent(ClientEvent event) {
-        if (event instanceof TaskUpdateEvent taskUpdateEvent) {
-            if (taskUpdateEvent.getUpdateEvent() instanceof TaskStatusUpdateEvent statusUpdate
-                    && statusUpdate.isFinal()) {
-                return true;
-            }
-            return isTerminalTask(taskUpdateEvent.getTask());
+    @SuppressWarnings("unchecked")
+    public static boolean isTerminalClientEvent(Map<String, Object> mappedEvent) {
+        if (mappedEvent == null || mappedEvent.isEmpty()) {
+            return false;
         }
-        if (event instanceof TaskEvent taskEvent) {
-            return isTerminalTask(taskEvent.getTask());
+        Object taskNode = mappedEvent.get("task");
+        if (taskNode instanceof Map<?, ?> taskMap) {
+            return isTerminalTaskState((Map<String, Object>) taskMap);
+        }
+        Object statusUpdate = mappedEvent.get("status_update");
+        if (statusUpdate instanceof Map<?, ?> statusMap) {
+            Map<String, Object> su = (Map<String, Object>) statusMap;
+            return Boolean.TRUE.equals(su.get("final")) || isTerminalTaskState(su);
+        }
+        Object artifactUpdate = mappedEvent.get("artifact_update");
+        if (artifactUpdate instanceof Map<?, ?> artifactMap) {
+            return Boolean.TRUE.equals(((Map<String, Object>) artifactMap).get("final"));
         }
         return false;
     }
 
-    public static boolean isTerminalTask(Task task) {
-        return task != null
-                && task.status() != null
-                && task.status().state() != null
-                && task.status().state().isFinal();
+    /**
+     * True if a container map's {@code status.state} is a terminal LF SDK state
+     * (SCREAMING_SNAKE; mirrors Rust {@code is_terminal_state}).
+     */
+    @SuppressWarnings("unchecked")
+    private static boolean isTerminalTaskState(Map<String, Object> container) {
+        Object status = container.get("status");
+        if (!(status instanceof Map<?, ?> statusMap)) {
+            return false;
+        }
+        Object state = ((Map<String, Object>) statusMap).get("state");
+        if (state == null) {
+            return false;
+        }
+        String s = String.valueOf(state);
+        return s.equals("TASK_STATE_COMPLETED") || s.equals("TASK_STATE_FAILED")
+                || s.equals("TASK_STATE_CANCELED") || s.equals("TASK_STATE_REJECTED");
     }
 
-    public static Optional<String> extractTaskId(ClientEvent event) {
-        if (event instanceof TaskUpdateEvent taskUpdateEvent) {
-            Task task = taskUpdateEvent.getTask();
-            if (task != null && task.id() != null && !task.id().isBlank()) {
-                return Optional.of(task.id());
-            }
-        }
-        if (event instanceof TaskEvent taskEvent) {
-            Task task = taskEvent.getTask();
-            if (task != null && task.id() != null && !task.id().isBlank()) {
-                return Optional.of(task.id());
-            }
-        }
-        return Optional.empty();
-    }
 
     @SuppressWarnings("unchecked")
     public static Optional<String> extractTaskId(Map<String, Object> mappedEvent) {

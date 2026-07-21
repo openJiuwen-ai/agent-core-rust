@@ -120,6 +120,29 @@ D4 是本变更最重部分,apply 前做两个 spike 验证可行性(代码已�
 2. **Jiuwen-BBP 侧**(跨仓):starter controller/config/properties 的 7 处 sdk 引用改本地类型;5 个服务 pom 移除 sdk 直接依赖。`./switch-agent-core.sh rust` + `./start.sh` 验证全服务启动 + a2a endpoint。
 3. **回滚**:保留 git 历史;若 Rust server 桥接出问题,`switch-agent-core.sh java` 切回 java 模式(`openjiuwen_extension` 仍含完整 sdk a2a 实现,Stage 3 取消保留了它)。
 
+## 分阶段执行(本轮 client 侧 / 下阶段 server 全下沉)
+
+调研发现 D2「删除 `OpenJiuwenA2aAgentExecutor` + 全移除 a2a-java-sdk」被 `DeferredA2aHandoffSettle` 阻塞:它是 Java-only sticky-session 委派核心,`complete()` 唯一调用点在 Java `ReActTaskExecutor:371`,Rust React 路径不发布 settle;executor 610 行编排逻辑(deferred handoff/settling/cancel)短期无法下沉 Rust。且 server executor 桥是 push 模式(Rust 主动调 Java,`AttachCurrentThread`+`GlobalRef`),比 client streaming 的 pull 模式(spike 2 已验证)高风险,未 spike。对齐 integration plan §5.2「逐步替代」,本 change 内部分两阶段(单 change 不拆分):
+
+### 阶段 A(本轮):client 侧去 sdk + AgentCard 本地化
+
+- D3:新建 `extensions.a2a.spec.AgentCard` + 8 嵌套类型(1:1 对齐 Rust 14 字段)
+- D4:`A2ARemoteClient` 委托 Rust `JniA2aClient` + helper 下沉 `transformer.rs` + `nativeSendStreaming` pull 桥 Java 侧(spike 2 Rust 侧已做)+ `CloudSessionA2ARemoteClient` lockstep
+- 1.5/1.6:`transformer.rs` 补 8 项能力 + 修 `is_terminal_state` bug
+- D6(client 侧):pom 移除 `a2a-java-sdk-client` + `-client-transport-jsonrpc` + `-transport-jsonrpc` + property;5 服务 pom 移除 client 直接依赖
+- 删除 client 侧 sdk 耦合类(`A2aClientSpecMapper`/`A2aClientTaskSupport`/`A2aEventResultMerger`/`A2AAgentCardAdapter` 等);server 侧类(`OpenJiuwenA2aServer`/`OpenJiuwenA2aAgentExecutor`/transport 等)保留至阶段 B
+- client 侧已 spike 1(LF SDK 字段对齐)/ spike 2(pull 模式 streaming 桥)验证,可闭环
+
+### 阶段 B(TODO,下阶段实施):server 桥接 + 全下沉 + sdk 全移除
+
+- D1/D2:`nativeServe`/`nativeShutdown` JNI 桥接 + `OpenJiuwenA2aServer` 重构为 Rust handle 薄封装 + 删 sdk 装配链
+- D5:Rust Redis TaskStore + `RedisA2aTaskStore` 薄桥接
+- D6(server 侧):pom 移除 `a2a-java-sdk-server-common` + `a2a-java-sdk-bom` + `protobuf-java`(验证无其它引用)+ 删 server 侧 Java 类
+- 前置 1(deferred handoff 下沉):Rust 实现 `DeferredA2aHandoffSettle` 等价(`tokio::sync::oneshot` + `HashMap<String, oneshot::Sender>` + task-local `current_a2a_task_id`),在 Rust `ControllerAgent::invoke`/`ReActAgent::react_loop_*` 的 `background_delegation_handoff` 出口发布 settle;下沉 settling 规则 / `ServerMessageConvertUtil` / cancel(`A2aTaskExecutionRegistry` -> `CancellationToken`)
+- 前置 2(server executor push 桥 spike 3):验证 Rust `JavaCallbackExecutor` impl `AgentExecutor`,`execute(ctx)` spawn tokio task -> `AttachCurrentThread` -> JNI 调 `OpenJiuwenA2aAgentExecutor.execute(ctx, emitter)`,emitter 用 `GlobalRef` 持有,`addArtifact`/`complete`/`requiresInput`/`fail` 经 JNI 回调 push 到 Rust mpsc -> `BoxStream`(pull)。解决 `JNIEnv` 线程亲和 + `GlobalRef` 生命周期
+- 前置 3:`DefaultRequestHandler::new(executor: impl AgentExecutor, ...)` 泛型单态化(非 `Box<dyn>`),`nativeServe` 需具体 executor 类型(或 enum 内部分发)
+- 阶段 B 完成后 a2a-java-sdk 全移除,rust jar 摆脱 sdk
+
 ## Open Questions
 
 - D5: 已决策 → Rust Redis TaskStore + Java 薄桥接(详见上 D5)。

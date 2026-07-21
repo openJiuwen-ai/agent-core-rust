@@ -10,10 +10,6 @@ import com.openjiuwen.extensions.a2a.common.A2aConstants;
 import com.openjiuwen.extensions.a2a.common.A2aMapUtils;
 import com.openjiuwen.extensions.a2a.common.A2aSdkAgentCardFactory;
 import com.openjiuwen.extensions.a2a.common.A2aUrlUtils;
-import org.a2aproject.sdk.client.ClientEvent;
-import org.a2aproject.sdk.client.MessageEvent;
-import org.a2aproject.sdk.client.TaskEvent;
-import org.a2aproject.sdk.client.TaskUpdateEvent;
 import org.a2aproject.sdk.jsonrpc.common.json.JsonProcessingException;
 import org.a2aproject.sdk.jsonrpc.common.json.JsonUtil;
 import org.a2aproject.sdk.spec.AgentCard;
@@ -109,65 +105,8 @@ public final class A2aClientSpecMapper {
         messageMap.put("metadata", merged);
     }
 
-    public static Map<String, Object> clientEventToMap(ClientEvent event) {
-        if (event instanceof TaskEvent taskEvent) {
-            return Map.of("task", specToMap(taskEvent.getTask()));
-        }
-        if (event instanceof MessageEvent messageEvent) {
-            return Map.of("message", specToMap(messageEvent.getMessage()));
-        }
-        if (event instanceof TaskUpdateEvent taskUpdateEvent) {
-            return taskUpdateEventToMap(taskUpdateEvent);
-        }
-        return Map.of();
-    }
-
     public static String normalizeJsonRpcUrl(String url) {
         return A2aUrlUtils.normalizeJsonRpcUrl(url);
-    }
-
-    private static Map<String, Object> taskUpdateEventToMap(TaskUpdateEvent taskUpdateEvent) {
-        UpdateEvent updateEvent = taskUpdateEvent.getUpdateEvent();
-        Task task = taskUpdateEvent.getTask();
-        if (updateEvent instanceof TaskStatusUpdateEvent statusUpdate) {
-            Map<String, Object> statusUpdateMap = new LinkedHashMap<>();
-            if (task != null) {
-                statusUpdateMap.put("task_id", task.id());
-                statusUpdateMap.put("context_id", task.contextId());
-            }
-            statusUpdateMap.put("status", specToMap(statusUpdate.status()));
-            statusUpdateMap.put("final", statusUpdate.isFinal());
-            if (statusUpdate.metadata() != null && !statusUpdate.metadata().isEmpty()) {
-                statusUpdateMap.put("metadata", statusUpdate.metadata());
-            }
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("status_update", statusUpdateMap);
-            // Keep status_update (with prompt message) even when the SDK marks the event final;
-            // previously only the terminal task map was returned and merger lost INPUT_REQUIRED text.
-            if (statusUpdate.isFinal() && task != null) {
-                payload.put("task", specToMap(task));
-            }
-            return payload;
-        }
-        if (updateEvent instanceof TaskArtifactUpdateEvent artifactUpdate) {
-            Map<String, Object> artifactUpdateMap = new LinkedHashMap<>();
-            if (task != null) {
-                artifactUpdateMap.put("task_id", task.id());
-                artifactUpdateMap.put("context_id", task.contextId());
-            }
-            if (artifactUpdate.artifact() != null) {
-                artifactUpdateMap.put("artifact", specToMap(artifactUpdate.artifact()));
-            }
-            artifactUpdateMap.put("final", Boolean.TRUE.equals(artifactUpdate.lastChunk()));
-            if (artifactUpdate.metadata() != null && !artifactUpdate.metadata().isEmpty()) {
-                artifactUpdateMap.put("metadata", artifactUpdate.metadata());
-            }
-            return Map.of("artifact_update", artifactUpdateMap);
-        }
-        if (task != null) {
-            return Map.of("task", specToMap(task));
-        }
-        return Map.of();
     }
 
     private static Map<String, Object> specToMap(Object specObject) {

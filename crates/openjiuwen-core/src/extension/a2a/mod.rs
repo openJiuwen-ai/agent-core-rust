@@ -126,6 +126,13 @@ pub trait A2aClient: Send + Sync {
         timeout: f32,
     ) -> Result<serde_json::Value, BaseError>;
 
+    /// Cancel a task by id (`tasks/cancel`). Returns the cancelled Task JSON.
+    async fn cancel_task(
+        &self,
+        task_id: &str,
+        timeout: f32,
+    ) -> Result<serde_json::Value, BaseError>;
+
     /// Tear down the transport (mirrors Python `client.close()`).
     async fn destroy(&self) -> Result<(), BaseError>;
 

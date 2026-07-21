@@ -50,6 +50,16 @@ public class OpenJiuwenA2aServer {
         return agentCard;
     }
 
+    /**
+     * Stage A 4.1: return the local spec {@code com.openjiuwen.extensions.a2a.spec.AgentCard}
+     * POJO (aligned with the Rust LF SDK wire) so the Spring Boot starter's
+     * {@code AgentCardController} no longer depends on the SDK spec. The SDK
+     * {@link AgentCard} is still built for the JSON-RPC handler (stage B removes it).
+     */
+    public com.openjiuwen.extensions.a2a.spec.AgentCard getLocalAgentCard() {
+        return com.openjiuwen.extensions.a2a.spec.A2aSpecConverter.toLocalCard(agentCard);
+    }
+
     public A2aAgentHandler getHandler() {
         return handler;
     }

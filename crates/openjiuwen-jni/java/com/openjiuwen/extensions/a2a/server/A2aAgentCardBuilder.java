@@ -6,6 +6,7 @@ package com.openjiuwen.extensions.a2a.server;
 
 import com.openjiuwen.extensions.a2a.common.A2aConstants;
 import com.openjiuwen.extensions.a2a.common.A2aSdkAgentCardFactory;
+import com.openjiuwen.extensions.a2a.spec.A2aSpecConverter;
 import org.a2aproject.sdk.spec.AgentCapabilities;
 import org.a2aproject.sdk.spec.AgentCard;
 import org.a2aproject.sdk.spec.AgentSkill;
@@ -63,8 +64,37 @@ public final class A2aAgentCardBuilder {
         return this;
     }
 
+    /**
+     * Stage A 4.4: accept the local spec {@code com.openjiuwen.extensions.a2a.spec.AgentCapabilities}
+     * POJO (starter no longer imports the SDK spec), converting to the SDK record
+     * the JSON-RPC handler still requires (removed in stage B).
+     */
+    public A2aAgentCardBuilder capabilities(com.openjiuwen.extensions.a2a.spec.AgentCapabilities localCapabilities) {
+        this.capabilities = A2aSpecConverter.toSdkCapabilities(localCapabilities);
+        return this;
+    }
+
     public A2aAgentCardBuilder skills(List<AgentSkill> skills) {
         this.skills = skills == null ? List.of() : List.copyOf(skills);
+        return this;
+    }
+
+    /**
+     * Stage A 4.4: accept local spec {@code com.openjiuwen.extensions.a2a.spec.AgentSkill}
+     * POJOs (starter no longer imports the SDK spec).
+     */
+    public A2aAgentCardBuilder skillsLocal(List<com.openjiuwen.extensions.a2a.spec.AgentSkill> localSkills) {
+        if (localSkills == null || localSkills.isEmpty()) {
+            this.skills = List.of();
+        } else {
+            List<AgentSkill> mapped = new ArrayList<>(localSkills.size());
+            for (com.openjiuwen.extensions.a2a.spec.AgentSkill skill : localSkills) {
+                if (skill != null) {
+                    mapped.add(A2aSpecConverter.toSdkSkill(skill));
+                }
+            }
+            this.skills = List.copyOf(mapped);
+        }
         return this;
     }
 

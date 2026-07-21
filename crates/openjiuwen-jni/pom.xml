@@ -86,19 +86,19 @@
             <artifactId>jedis</artifactId>
             <version>${jedis.version}</version>
         </dependency>
-        <!-- A2A Protocol SDK - used by extensions.a2a.* (36 classes) migrated
-             from agent-core-java-cockpit, AND by core.* classes that reference
-             a2a clients (StreamingRemoteAgent / RemoteA2aStreamBridge /
-             RemoteA2aProgressSpeakBridge). Versions managed via the BOM
-             (a2a.sdk.version=1.0.0.Final), aligned with Jiuwen-BBP. -->
+        <!-- A2A Protocol SDK - spec types (AgentCard/Task/Message/Part/...) shared
+             by extensions.a2a.* (48 references, server+client) and core.* a2a
+             bridge classes. Versions managed via the BOM (a2a.sdk.version). -->
         <dependency>
             <groupId>org.a2aproject.sdk</groupId>
-            <artifactId>a2a-java-sdk-client</artifactId>
+            <artifactId>a2a-java-sdk-spec</artifactId>
         </dependency>
-        <dependency>
-            <groupId>org.a2aproject.sdk</groupId>
-            <artifactId>a2a-java-sdk-client-transport-jsonrpc</artifactId>
-        </dependency>
+        <!-- a2a-java-sdk-client + a2a-java-sdk-client-transport-jsonrpc removed
+             (3.1a): A2ARemoteClient moved to native Rust streaming/cancel
+             (JniA2aClient), A2aClientTaskSupport/A2aClientSpecMapper dead SDK
+             ClientEvent methods deleted, WellKnownAgentCardResolver switched to
+             native HttpClient fetch. org.a2aproject.sdk.client.* now has zero
+             references. Server-side deps below are retained (Stage B). -->
         <dependency>
             <groupId>org.a2aproject.sdk</groupId>
             <artifactId>a2a-java-sdk-server-common</artifactId>
@@ -154,9 +154,10 @@
             <artifactId>slf4j-api</artifactId>
             <version>${slf4j.version}</version>
         </dependency>
-        <!-- A2A wire protocol is handled entirely in Rust (extension/a2a: LfA2aClient
-             + a2a-server-lf axum server) reached via JNI (JniA2aClient / JniA2aServer).
-             No org.a2aproject.sdk dependency on this jar's classpath. -->
+        <!-- A2A client wire protocol is handled in Rust (extension/a2a: LfA2aClient
+             via JniA2aClient) - a2a-java-sdk-client was removed in 3.1a (native
+             streaming/cancel + local card fetch). Server-side a2a-java-sdk-spec /
+             -server-common / -transport-jsonrpc remain until Stage B sinking. -->
         <!-- Reactor Core - used by RemoteClient.invokeAsync/streamAsync and
              ReactiveAdapters (Mono/Flux wrappers over blocking Iterator APIs).
              Pinned to 3.6.2 to match jiuwen-bbp's reactor-core version. -->
