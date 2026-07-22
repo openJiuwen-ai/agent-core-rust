@@ -30,8 +30,8 @@ use a2a_server::jsonrpc::jsonrpc_router;
 // depend on a2a-lf / a2a-server-lf directly (mirrors the MCP bridge pattern of
 // going through openjiuwen-core's public surface).
 pub use a2a::{
-    A2AError, AgentCapabilities, AgentCard, AgentInterface, AgentSkill, Artifact, Part,
-    StreamResponse, Task, TaskArtifactUpdateEvent, TaskId, TaskState, TaskStatus,
+    A2AError, AgentCapabilities, AgentCard, AgentInterface, AgentProvider, AgentSkill, Artifact,
+    Part, StreamResponse, Task, TaskArtifactUpdateEvent, TaskId, TaskState, TaskStatus,
     TaskStatusUpdateEvent, TRANSPORT_PROTOCOL_JSONRPC,
 };
 pub use a2a_server::{
@@ -80,6 +80,27 @@ where
     E: AgentExecutor,
     F: std::future::Future<Output = ()> + Send + 'static,
 {
+    let listener = TcpListener::bind(addr)
+        .await
+        .map_err(|e| build_error(StatusCode::SysOperationError, format!("bind {addr}: {e}")))?;
+    serve_with_listener(card, executor, listener, shutdown).await
+}
+
+/// Like [`serve_with_shutdown`] but accepts a pre-bound [`TcpListener`].
+/// Tests bind on `127.0.0.1:0` (OS-assigned port) so they don't collide;
+/// callers that already hold a listener (e.g. sharing a port with a Java
+/// sidecar) can also use this directly. The handler/router wiring is identical
+/// to [`serve_with_shutdown`].
+pub async fn serve_with_listener<E, F>(
+    card: AgentCard,
+    executor: E,
+    listener: TcpListener,
+    shutdown: F,
+) -> Result<(), BaseError>
+where
+    E: AgentExecutor,
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
     let handler = Arc::new(DefaultRequestHandler::new(executor, InMemoryTaskStore::default()));
     // jsonrpc_router mounts its route at "/"; nest it under /a2a/jsonrpc so the
     // POST endpoint is /a2a/jsonrpc/ (trailing slash, matching the nav/pc
@@ -89,9 +110,10 @@ where
     let card_router = agent_card_router(Arc::new(StaticAgentCard::new(card)));
     let app = jsonrpc.merge(card_router);
 
-    let listener = TcpListener::bind(addr)
-        .await
-        .map_err(|e| build_error(StatusCode::SysOperationError, format!("bind {addr}: {e}")))?;
+    let addr = listener
+        .local_addr()
+        .map(|a| a.to_string())
+        .unwrap_or_else(|_| "unknown".to_string());
     log::info!("a2a server listening on {addr}");
     axum::serve(listener, app.into_make_service())
         .with_graceful_shutdown(shutdown)
@@ -126,11 +148,79 @@ pub fn build_card_from_json(json: &serde_json::Value) -> Result<AgentCard, BaseE
         .and_then(|v| v.as_str())
         .unwrap_or(a2a::VERSION)
         .to_string();
-    let endpoint = json
-        .get("endpoint")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| build_error(StatusCode::ParamError, "agent card json missing 'endpoint'"))?
-        .to_string();
+
+    // supportedInterfaces (camelCase, local spec POJO) preferred; fall back to a
+    // single `endpoint` string (echo/demo convenience) so existing callers keep
+    // working. Stage B-1 ignores protocolVersion/tenant (AgentInterface::new
+    // leaves them at defaults).
+    let supported_interfaces = if let Some(arr) =
+        json.get("supportedInterfaces").and_then(|v| v.as_array())
+    {
+        arr.iter()
+            .filter_map(|iface| {
+                let url = iface.get("url")?.as_str()?.to_string();
+                let protocol = iface
+                    .get("protocolBinding")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(TRANSPORT_PROTOCOL_JSONRPC)
+                    .to_string();
+                Some(AgentInterface::new(url, protocol))
+            })
+            .collect::<Vec<_>>()
+    } else {
+        let endpoint = json
+            .get("endpoint")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| {
+                build_error(
+                    StatusCode::ParamError,
+                    "agent card json missing 'endpoint' or 'supportedInterfaces'",
+                )
+            })?
+            .to_string();
+        vec![AgentInterface::new(endpoint, TRANSPORT_PROTOCOL_JSONRPC)]
+    };
+
+    // capabilities: streaming / pushNotifications / extendedAgentCard. Stage B-1
+    // ignores extensions (no AgentExtension wire parsing yet).
+    let capabilities = if let Some(c) = json.get("capabilities") {
+        AgentCapabilities {
+            streaming: c.get("streaming").and_then(|v| v.as_bool()).or(Some(true)),
+            push_notifications: c
+                .get("pushNotifications")
+                .and_then(|v| v.as_bool())
+                .or(Some(false)),
+            extensions: None,
+            extended_agent_card: c.get("extendedAgentCard").and_then(|v| v.as_bool()),
+        }
+    } else {
+        AgentCapabilities {
+            streaming: Some(true),
+            push_notifications: Some(false),
+            extensions: None,
+            extended_agent_card: None,
+        }
+    };
+
+    let default_input_modes = json
+        .get("defaultInputModes")
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_else(|| vec!["text".to_string()]);
+    let default_output_modes = json
+        .get("defaultOutputModes")
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_else(|| vec!["text".to_string()]);
+
     let skills = json
         .get("skills")
         .and_then(|v| v.as_array())
@@ -158,9 +248,18 @@ pub fn build_card_from_json(json: &serde_json::Value) -> Result<AgentCard, BaseE
                                     .collect()
                             })
                             .unwrap_or_default(),
-                        examples: None,
-                        input_modes: None,
-                        output_modes: None,
+                        examples: s
+                            .get("examples")
+                            .and_then(|v| v.as_array())
+                            .map(|a| a.iter().filter_map(|t| t.as_str().map(String::from)).collect()),
+                        input_modes: s
+                            .get("inputModes")
+                            .and_then(|v| v.as_array())
+                            .map(|a| a.iter().filter_map(|t| t.as_str().map(String::from)).collect()),
+                        output_modes: s
+                            .get("outputModes")
+                            .and_then(|v| v.as_array())
+                            .map(|a| a.iter().filter_map(|t| t.as_str().map(String::from)).collect()),
                         security_requirements: None,
                     })
                 })
@@ -168,23 +267,39 @@ pub fn build_card_from_json(json: &serde_json::Value) -> Result<AgentCard, BaseE
         })
         .unwrap_or_default();
 
+    let provider = json.get("provider").and_then(|p| {
+        let organization = p
+            .get("organization")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let url = p.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if organization.is_empty() && url.is_empty() {
+            None
+        } else {
+            Some(AgentProvider { organization, url })
+        }
+    });
+    let documentation_url = json
+        .get("documentationUrl")
+        .and_then(|v| v.as_str())
+        .map(String::from);
+    let icon_url = json.get("iconUrl").and_then(|v| v.as_str()).map(String::from);
+
+    // securitySchemes / securityRequirements / signatures: Stage B-1 leaves them
+    // unset (Rust server doesn't enforce auth on the JSON-RPC path yet).
     Ok(AgentCard {
         name,
         description,
         version,
-        supported_interfaces: vec![AgentInterface::new(endpoint, TRANSPORT_PROTOCOL_JSONRPC)],
-        capabilities: AgentCapabilities {
-            streaming: Some(true),
-            push_notifications: Some(false),
-            extensions: None,
-            extended_agent_card: None,
-        },
-        default_input_modes: vec!["text".to_string()],
-        default_output_modes: vec!["text".to_string()],
+        supported_interfaces,
+        capabilities,
+        default_input_modes,
+        default_output_modes,
         skills,
-        provider: None,
-        documentation_url: None,
-        icon_url: None,
+        provider,
+        documentation_url,
+        icon_url,
         security_schemes: None,
         security_requirements: None,
         signatures: None,
@@ -334,5 +449,49 @@ mod tests {
         assert_eq!(card.supported_interfaces.len(), 1);
         assert_eq!(card.supported_interfaces[0].protocol_binding, "JSONRPC");
         assert_eq!(card.capabilities.streaming, Some(true));
+    }
+
+    /// End-to-end round-trip: bind a server on an OS-assigned port, send a
+    /// `message/send` via the real LF client, and assert the echo reply. This
+    /// exercises the whole server transport stack (axum router → jsonrpc_router
+    /// → DefaultRequestHandler → EchoExecutor → SSE stream back to the client)
+    /// that `nativeServe` will hand Java in B-2.
+    #[tokio::test]
+    async fn serve_with_listener_echo_round_trip() {
+        use crate::extension::a2a::client::LfA2aClient;
+        use crate::extension::a2a::{A2aClient, A2aClientConfig};
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let endpoint = format!("http://{addr}/a2a/jsonrpc/");
+        let card = echo_agent_card(&endpoint);
+
+        let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            serve_with_listener(card, EchoExecutor, listener, async move {
+                let _ = shutdown_rx.await;
+            })
+            .await
+        });
+
+        // Let the server start accepting connections before we send.
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+
+        let client = LfA2aClient::new(A2aClientConfig {
+            endpoint: endpoint.clone(),
+            streaming: true,
+        });
+        let reply = client
+            .send_message(&serde_json::json!({"query": "hello"}), 30.0)
+            .await
+            .expect("send_message should succeed");
+
+        assert!(
+            reply.contains("echo: hello"),
+            "expected echo reply containing 'echo: hello', got: {reply}"
+        );
+
+        let _ = shutdown_tx.send(());
+        let _ = server.await;
     }
 }

@@ -1,0 +1,382 @@
+//! Rust A2A server executor (Stage B-1): bridges a2a-server-lf's `AgentExecutor`
+//! trait to the Rust agent registry (controller + react agents), replacing the
+//! Java `OpenJiuwenA2aAgentExecutor` + SDK server transport when the server is
+//! started via `nativeServe`.
+//!
+//! `execute` spawns a background task on the tokio runtime that drives the
+//! resolved Rust agent (controller first, then react - same lookup order as
+//! `runner_native_run_agent`) and feeds mapped `StreamResponse`s through an mpsc
+//! channel. This avoids `block_on`-from-within-runtime panics (execute is
+//! invoked from inside the axum handler, i.e. already on the runtime) and lets
+//! the LF server pull events as a `BoxStream`.
+//!
+//! Settling rules mirror the Java `OpenJiuwenA2aAgentExecutor`:
+//! - controller `task_interaction`  -> `ArtifactUpdate` + `Task(InputRequired)`
+//! - controller `task_completion`   -> `ArtifactUpdate` + `Task(Completed)`
+//! - controller `task_failed`       -> `Task(Failed)`
+//! - controller `processing` / `all_tasks_processed` -> non-terminal `ArtifactUpdate`
+//! - react `answer`                 -> `ArtifactUpdate` + `Task(Completed)`
+//! - react `llm_output`/`llm_reasoning` -> non-terminal `ArtifactUpdate`
+//! - react `error`                  -> `Task(Failed)`
+//!
+//! Deferred handoff / background delegation settle (B-2) is not yet sunk; the
+//! Rust react path has no `background_delegation_handoff` exit, so that chunk
+//! type simply does not occur here.
+
+use futures::stream::{self, BoxStream, StreamExt};
+use tokio::sync::mpsc;
+use tokio_stream::wrappers::ReceiverStream;
+
+use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
+use openjiuwen_core::controller::schema::controller_output::{
+    ControllerOutputChunk, ControllerOutputPayload,
+};
+use openjiuwen_core::controller::schema::dataframe::DataFrame;
+use openjiuwen_core::controller::schema::event::InputEvent;
+use openjiuwen_core::extension::a2a::server::{
+    A2AError, AgentExecutor, Artifact, ExecutorContext, Part, StreamResponse, Task,
+    TaskArtifactUpdateEvent, TaskState, TaskStatus,
+};
+use openjiuwen_core::session::session::create_agent_session;
+use openjiuwen_core::session::stream::OutputSchema;
+
+use crate::registry::{get_controller_agent, get_react_agent};
+
+/// A2A server executor backed by a Rust agent in the registry.
+///
+/// `agent_id` resolves against the controller-agent registry first (navi-style
+/// agents that emit `task_interaction` for input-required), then the react-agent
+/// registry - same order as `runner_native_run_agent`.
+pub struct RustA2aExecutor {
+    pub agent_id: String,
+}
+
+impl RustA2aExecutor {
+    pub fn new(agent_id: impl Into<String>) -> Self {
+        Self {
+            agent_id: agent_id.into(),
+        }
+    }
+}
+
+impl AgentExecutor for RustA2aExecutor {
+    fn execute(&self, ctx: ExecutorContext) -> BoxStream<'static, Result<StreamResponse, A2AError>> {
+        let task_id: String = ctx.task_id.clone();
+        let context_id: String = ctx.context_id.clone();
+        let query: String = ctx
+            .message
+            .as_ref()
+            .and_then(|m| m.parts.iter().find_map(|p| p.as_text().map(|s| s.to_string())))
+            .unwrap_or_default();
+        let agent_id = self.agent_id.clone();
+
+        let (tx, rx) = mpsc::channel::<Result<StreamResponse, A2AError>>(64);
+        crate::TOKIO_RUNTIME.spawn(async move {
+            if let Err(e) = drive_agent(&agent_id, &query, &task_id, &context_id, tx).await {
+                log::error!(
+                    "RustA2aExecutor: agent {} drive failed: {}",
+                    agent_id,
+                    e.message()
+                );
+            }
+        });
+        Box::pin(ReceiverStream::new(rx))
+    }
+
+    fn cancel(&self, ctx: ExecutorContext) -> BoxStream<'static, Result<StreamResponse, A2AError>> {
+        let task = Task {
+            id: ctx.task_id,
+            context_id: ctx.context_id,
+            status: TaskStatus {
+                state: TaskState::Canceled,
+                message: None,
+                timestamp: None,
+            },
+            artifacts: None,
+            history: None,
+            metadata: None,
+        };
+        Box::pin(stream::once(async move { Ok(StreamResponse::Task(task)) }))
+    }
+}
+
+/// Resolve `agent_id` against the registries and feed mapped `StreamResponse`s
+/// into `tx`. Mirrors `runner_native_run_agent_streaming`'s lookup + collection
+/// logic, but streams mapped responses instead of collecting a JSON array.
+async fn drive_agent(
+    agent_id: &str,
+    query: &str,
+    task_id: &str,
+    context_id: &str,
+    tx: mpsc::Sender<Result<StreamResponse, A2AError>>,
+) -> Result<(), BaseError> {
+    // Controller-agent registry first (navi-style; task_interaction -> input-required).
+    if let Some(arc) = get_controller_agent(agent_id) {
+        let agent = arc.lock().await;
+        let session = create_agent_session(None, Some(agent_id));
+        let input_event = if query.is_empty() {
+            InputEvent::from_json(serde_json::Value::Object(serde_json::Map::new()))
+        } else {
+            InputEvent::from_text(query)
+        };
+        let (chunks, _session) = agent.controller().stream(input_event, session).await?;
+        for chunk in chunks {
+            for resp in map_controller_chunk(&chunk, task_id, context_id) {
+                if tx.send(Ok(resp)).await.is_err() {
+                    return Ok(()); // receiver dropped (client cancelled / stream ended)
+                }
+            }
+        }
+        return Ok(());
+    }
+
+    // React-agent registry (token streaming; no input-required).
+    if let Some(arc) = get_react_agent(agent_id) {
+        let mut session = create_agent_session(None, Some(agent_id));
+        let rx = session.take_stream_rx().unwrap_or_else(|| {
+            let (_, rx) = tokio::sync::mpsc::channel(1);
+            rx
+        });
+        let q = query.to_string();
+        let arc_clone = arc.clone();
+        let agent_task = tokio::spawn(async move {
+            let mut agent = arc_clone.lock().await;
+            let _ = agent.react_loop_stream(&mut session, &q).await;
+        });
+        let mut s = ReceiverStream::new(rx);
+        while let Some(schema) = s.next().await {
+            for resp in map_react_schema(&schema, task_id, context_id) {
+                if tx.send(Ok(resp)).await.is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = agent_task.await;
+        return Ok(());
+    }
+
+    Err(build_error(
+        StatusCode::SysOperationError,
+        format!("Agent {} not found in any registry", agent_id),
+    ))
+}
+
+/// Map a controller output chunk to zero or more `StreamResponse`s.
+fn map_controller_chunk(
+    chunk: &ControllerOutputChunk,
+    task_id: &str,
+    context_id: &str,
+) -> Vec<StreamResponse> {
+    let payload = &chunk.payload;
+    let text = extract_payload_text(payload);
+    match payload.type_.as_str() {
+        "task_interaction" => {
+            let mut v = Vec::with_capacity(2);
+            if let Some(t) = &text {
+                v.push(artifact_update(t, task_id, context_id, false));
+            }
+            v.push(task_state(TaskState::InputRequired, task_id, context_id));
+            v
+        }
+        "task_completion" => {
+            let mut v = Vec::with_capacity(2);
+            if let Some(t) = &text {
+                v.push(artifact_update(t, task_id, context_id, true));
+            }
+            v.push(task_state(TaskState::Completed, task_id, context_id));
+            v
+        }
+        "task_failed" => vec![task_state(TaskState::Failed, task_id, context_id)],
+        "processing" | "all_tasks_processed" => text
+            .map(|t| vec![artifact_update(&t, task_id, context_id, false)])
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+/// Map a react-agent `OutputSchema` to zero or more `StreamResponse`s.
+fn map_react_schema(
+    schema: &OutputSchema,
+    task_id: &str,
+    context_id: &str,
+) -> Vec<StreamResponse> {
+    match schema.type_.as_str() {
+        "llm_output" | "llm_reasoning" => schema
+            .payload
+            .get("content")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|t| vec![artifact_update(t, task_id, context_id, false)])
+            .unwrap_or_default(),
+        "answer" => {
+            let text = schema
+                .payload
+                .get("output")
+                .and_then(|v| v.as_str())
+                .or_else(|| schema.payload.get("content").and_then(|v| v.as_str()));
+            let mut v = Vec::with_capacity(2);
+            if let Some(t) = text {
+                v.push(artifact_update(t, task_id, context_id, true));
+            }
+            v.push(task_state(TaskState::Completed, task_id, context_id));
+            v
+        }
+        "error" => vec![task_state(TaskState::Failed, task_id, context_id)],
+        _ => Vec::new(), // tool_call / tool_result / llm_usage - not surfaced as artifacts
+    }
+}
+
+/// Extract displayable text from a controller payload's DataFrames.
+fn extract_payload_text(payload: &ControllerOutputPayload) -> Option<String> {
+    for df in &payload.data {
+        match df {
+            DataFrame::Json { data } => {
+                if let Some(obj) = data.as_object() {
+                    if let Some(out) = obj.get("output").and_then(|v| v.as_str()) {
+                        if !out.is_empty() {
+                            return Some(out.to_string());
+                        }
+                    }
+                    if let Some(resp) = obj.get("response").and_then(|v| v.as_str()) {
+                        if !resp.is_empty() {
+                            return Some(resp.to_string());
+                        }
+                    }
+                }
+            }
+            DataFrame::Text { text } => {
+                if !text.trim().is_empty() {
+                    return Some(text.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn artifact_update(text: &str, task_id: &str, context_id: &str, last_chunk: bool) -> StreamResponse {
+    StreamResponse::ArtifactUpdate(TaskArtifactUpdateEvent {
+        task_id: task_id.to_string(),
+        context_id: context_id.to_string(),
+        artifact: Artifact {
+            artifact_id: "agent-response".to_string(),
+            name: None,
+            description: None,
+            parts: vec![Part::text(text.to_string())],
+            metadata: None,
+            extensions: None,
+        },
+        append: Some(true),
+        last_chunk: Some(last_chunk),
+        metadata: None,
+    })
+}
+
+fn task_state(state: TaskState, task_id: &str, context_id: &str) -> StreamResponse {
+    StreamResponse::Task(Task {
+        id: task_id.to_string(),
+        context_id: context_id.to_string(),
+        status: TaskStatus {
+            state,
+            message: None,
+            timestamp: None,
+        },
+        artifacts: None,
+        history: None,
+        metadata: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openjiuwen_core::controller::schema::controller_output::ControllerOutputPayload;
+    use openjiuwen_core::controller::schema::dataframe::DataFrame;
+
+    fn chunk(payload: ControllerOutputPayload) -> ControllerOutputChunk {
+        ControllerOutputChunk::new(0, payload)
+    }
+
+    #[test]
+    fn map_controller_task_interaction_yields_input_required() {
+        let c = chunk(ControllerOutputPayload::task_interaction(vec![DataFrame::text(
+            "您要去第几个？",
+        )]));
+        let rs = map_controller_chunk(&c, "t1", "c1");
+        assert_eq!(rs.len(), 2);
+        assert!(matches!(&rs[0], StreamResponse::ArtifactUpdate(_)));
+        assert!(matches!(
+            &rs[1],
+            StreamResponse::Task(t) if matches!(t.status.state, TaskState::InputRequired)
+        ));
+    }
+
+    #[test]
+    fn map_controller_task_completion_yields_completed() {
+        let c = chunk(ControllerOutputPayload::task_completion(vec![DataFrame::text("done")]));
+        let rs = map_controller_chunk(&c, "t1", "c1");
+        assert_eq!(rs.len(), 2);
+        assert!(matches!(
+            &rs[1],
+            StreamResponse::Task(t) if matches!(t.status.state, TaskState::Completed)
+        ));
+    }
+
+    #[test]
+    fn map_controller_task_failed_yields_failed() {
+        let c = chunk(ControllerOutputPayload::task_failed("boom"));
+        let rs = map_controller_chunk(&c, "t1", "c1");
+        assert_eq!(rs.len(), 1);
+        assert!(matches!(
+            &rs[0],
+            StreamResponse::Task(t) if matches!(t.status.state, TaskState::Failed)
+        ));
+    }
+
+    #[test]
+    fn map_controller_processing_is_non_terminal_artifact() {
+        let c = chunk(ControllerOutputPayload::processing(vec![DataFrame::text("...")]));
+        let rs = map_controller_chunk(&c, "t1", "c1");
+        assert_eq!(rs.len(), 1);
+        assert!(matches!(&rs[0], StreamResponse::ArtifactUpdate(_)));
+    }
+
+    #[test]
+    fn map_react_answer_yields_completed() {
+        let schema = OutputSchema::new(
+            "answer",
+            0,
+            serde_json::json!({"output":"hi","result_type":"answer"}),
+        );
+        let rs = map_react_schema(&schema, "t1", "c1");
+        assert_eq!(rs.len(), 2);
+        assert!(matches!(
+            &rs[1],
+            StreamResponse::Task(t) if matches!(t.status.state, TaskState::Completed)
+        ));
+    }
+
+    #[test]
+    fn map_react_llm_output_yields_artifact() {
+        let schema = OutputSchema::new("llm_output", 0, serde_json::json!({"content":"delta"}));
+        let rs = map_react_schema(&schema, "t1", "c1");
+        assert_eq!(rs.len(), 1);
+        assert!(matches!(&rs[0], StreamResponse::ArtifactUpdate(_)));
+    }
+
+    #[test]
+    fn map_react_error_yields_failed() {
+        let schema = OutputSchema::new(
+            "error",
+            0,
+            serde_json::json!({"output":"boom","result_type":"error"}),
+        );
+        let rs = map_react_schema(&schema, "t1", "c1");
+        assert_eq!(rs.len(), 1);
+        assert!(matches!(
+            &rs[0],
+            StreamResponse::Task(t) if matches!(t.status.state, TaskState::Failed)
+        ));
+    }
+}

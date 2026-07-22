@@ -18,6 +18,7 @@
 //! artifacts, returns the terminal text) — no JNI streaming iterator needed.
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,10 +29,14 @@ use jni::JNIEnv;
 use jni::sys::{jfloat, jlong, jstring};
 use lazy_static::lazy_static;
 use tokio::sync::mpsc;
+use tokio::sync::oneshot;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
+use openjiuwen_core::extension::a2a::server::{build_card_from_json, serve_with_shutdown};
 use openjiuwen_core::extension::a2a::{A2aClient, A2aClientConfig, A2aEvent, A2aEventStream};
+
+use crate::a2a_server_executor::RustA2aExecutor;
 
 const CLASS_PATH: &str = "com/openjiuwen/jni/JniA2aClient";
 
@@ -43,10 +48,20 @@ struct StreamSlot {
     join: Mutex<Option<JoinHandle<()>>>,
 }
 
+/// Per-server slot for the JNI server bridge (Stage B-1). `shutdown_tx` fires
+/// the axum graceful-shutdown signal; `join` awaits the serve task's exit.
+/// `shutdown_tx` is `Option` so `nativeShutdown` can take it (oneshot consumes).
+struct ServerSlot {
+    shutdown_tx: Option<oneshot::Sender<()>>,
+    join: JoinHandle<()>,
+}
+
 lazy_static! {
     static ref A2A_REGISTRY: Arc<Mutex<HashMap<u64, Arc<dyn A2aClient>>>> =
         Arc::new(Mutex::new(HashMap::new()));
     static ref STREAM_REGISTRY: Arc<Mutex<HashMap<u64, Arc<StreamSlot>>>> =
+        Arc::new(Mutex::new(HashMap::new()));
+    static ref SERVER_REGISTRY: Arc<Mutex<HashMap<u64, ServerSlot>>> =
         Arc::new(Mutex::new(HashMap::new()));
     static ref NEXT_ID: Arc<std::sync::atomic::AtomicU64> =
         Arc::new(std::sync::atomic::AtomicU64::new(1));
@@ -379,6 +394,140 @@ pub extern "system" fn a2a_native_send_streaming_stop(
             slot.rx.lock().await.take(); // drop receiver
         });
     }
+}
+
+/// JniA2aServer.nativeServe(agentCardJson, configJson) -> long handle
+///
+/// Spawns the Rust axum A2A server (`server::serve_with_shutdown`) on the tokio
+/// runtime, backed by a `RustA2aExecutor` that resolves `agent_id` against the
+/// Rust agent registry. Non-blocking: returns immediately with a handle for
+/// `nativeShutdown`. Returns 0 on any setup error (parse / bind).
+///
+/// `agentCardJson`: the agent card fields (name/description/version/endpoint/
+/// skills/...) - see `server::build_card_from_json`.
+/// `configJson`: `{"agent_id":"navi","host":"0.0.0.0","port":8083}`.
+#[no_mangle]
+pub extern "system" fn a2a_native_serve(
+    mut env: JNIEnv,
+    _class: JClass,
+    agent_card_json: JString,
+    config_json: JString,
+) -> jlong {
+    let card_str: String = match env.get_string(&agent_card_json) {
+        Ok(s) => s.into(),
+        Err(_) => return 0,
+    };
+    let card_value: serde_json::Value = match serde_json::from_str(&card_str) {
+        Ok(v) => v,
+        Err(e) => {
+            log::error!("JniA2aServer.nativeServe: parse agent card json failed: {}", e);
+            return 0;
+        }
+    };
+    let card = match build_card_from_json(&card_value) {
+        Ok(c) => c,
+        Err(e) => {
+            log::error!("JniA2aServer.nativeServe: build card failed: {}", e.message());
+            return 0;
+        }
+    };
+
+    let cfg_str: String = match env.get_string(&config_json) {
+        Ok(s) => s.into(),
+        Err(_) => return 0,
+    };
+    let config: serde_json::Value = match serde_json::from_str(&cfg_str) {
+        Ok(v) => v,
+        Err(e) => {
+            log::error!("JniA2aServer.nativeServe: parse config json failed: {}", e);
+            return 0;
+        }
+    };
+    let agent_id = match config.get("agent_id").and_then(|v| v.as_str()) {
+        Some(s) => s.to_string(),
+        None => {
+            log::error!("JniA2aServer.nativeServe: config missing 'agent_id'");
+            return 0;
+        }
+    };
+    let host = config
+        .get("host")
+        .and_then(|v| v.as_str())
+        .unwrap_or("0.0.0.0");
+    let port = config.get("port").and_then(|v| v.as_u64()).unwrap_or(0) as u16;
+    let addr: SocketAddr = match format!("{}:{}", host, port).parse() {
+        Ok(a) => a,
+        Err(e) => {
+            log::error!(
+                "JniA2aServer.nativeServe: invalid addr {}:{}: {}",
+                host,
+                port,
+                e
+            );
+            return 0;
+        }
+    };
+
+    let executor = RustA2aExecutor::new(agent_id);
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+    log::info!("JniA2aServer.nativeServe: starting A2A server on {}", addr);
+    let join = crate::TOKIO_RUNTIME.spawn(async move {
+        let shutdown = async move {
+            let _ = shutdown_rx.await;
+        };
+        if let Err(e) = serve_with_shutdown(card, executor, addr, shutdown).await {
+            log::error!("JniA2aServer native serve exited: {}", e.message());
+        }
+    });
+
+    let h = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+    crate::TOKIO_RUNTIME.block_on(async {
+        SERVER_REGISTRY.lock().await.insert(
+            h,
+            ServerSlot {
+                shutdown_tx: Some(shutdown_tx),
+                join,
+            },
+        );
+    });
+    h as jlong
+}
+
+/// JniA2aServer.nativeShutdown(handle) -> void
+///
+/// Signals axum graceful-shutdown (drains in-flight requests) and awaits the
+/// serve task's exit. Safe to call with an unknown / already-stopped handle.
+#[no_mangle]
+pub extern "system" fn a2a_native_shutdown(_env: JNIEnv, _class: JClass, handle: jlong) {
+    let slot = crate::TOKIO_RUNTIME
+        .block_on(async { SERVER_REGISTRY.lock().await.remove(&(handle as u64)) });
+    if let Some(mut slot) = slot {
+        if let Some(tx) = slot.shutdown_tx.take() {
+            let _ = tx.send(());
+        }
+        let _ = crate::TOKIO_RUNTIME.block_on(async { slot.join.await });
+        log::info!("JniA2aServer.nativeShutdown: server handle {} stopped", handle);
+    }
+}
+
+const SERVER_CLASS_PATH: &str = "com/openjiuwen/jni/JniA2aServer";
+
+/// Register JniA2aServer native methods - called from JNI_OnLoad.
+pub fn register_a2a_server_methods(env: &mut JNIEnv) {
+    let methods = [
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeServe"),
+            sig: jni::strings::JNIString::from("(Ljava/lang/String;Ljava/lang/String;)J"),
+            fn_ptr: a2a_native_serve as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeShutdown"),
+            sig: jni::strings::JNIString::from("(J)V"),
+            fn_ptr: a2a_native_shutdown as *mut std::ffi::c_void,
+        },
+    ];
+    env.register_native_methods(SERVER_CLASS_PATH, &methods)
+        .unwrap_or_else(|e| log::error!("Failed to register JniA2aServer native methods: {}", e));
 }
 
 /// Register JniA2aClient native methods - called from JNI_OnLoad.

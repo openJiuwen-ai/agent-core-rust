@@ -3,7 +3,12 @@
 调研发现 D2「删除 `OpenJiuwenA2aAgentExecutor` + 全移除 a2a-java-sdk」被 `DeferredA2aHandoffSettle`(Java-only sticky-session 委派核心,`complete()` 唯一调用点在 Java `ReActTaskExecutor:371`,Rust React 路径不发布 settle)阻塞,server executor 桥是 push 模式(`AttachCurrentThread`+`GlobalRef`,比 client streaming pull 模式高风险,未 spike)。对齐 integration plan §5.2「逐步替代」,本 change 内部分两阶段(单 change 不拆分),详见 `design.md`「分阶段执行」:
 
 - **阶段 A(本轮)**:client 侧去 sdk + AgentCard 本地化(D3/D4/D6-client)。已 spike 1/2 验证可闭环。
-- **阶段 B(TODO,下阶段实施)**:server 桥接 + 全下沉 + sdk 全移除(D1/D2/D5/D6-server)。前置:deferred handoff 下沉 Rust + server executor push 桥 spike 3。
+- **阶段 B(进行中)**:server 桥接 + executor 下沉 + sdk 全移除(D1/D2/D5/D6-server)。
+  - **B-1(✅ 2026-07-20 完成,纯 Rust 独立验证)**:`nativeServe`/`nativeShutdown` JNI 桥(`jni_a2a.rs` `SERVER_REGISTRY` + `a2a_native_serve`/`a2a_native_shutdown`)+ `serve_with_shutdown`/`serve_with_listener`(`server.rs`)+ `RustA2aExecutor` impl `AgentExecutor`(调 Rust registry,controller/react `OutputSchema`/`ControllerOutputChunk` -> `StreamResponse` 映射,`drive_agent` spawn 在 `TOKIO_RUNTIME` + mpsc)+ `build_card_from_json` 14 字段 camelCase + `JniA2aServer.java` 薄封装。Rust 集成测试全过(7 executor 映射单元测试:`map_controller_task_interaction_yields_input_required`/`task_completion`/`task_failed`/`processing`,`map_react_answer`/`llm_output`/`error`;+ `serve_with_listener_echo_round_trip` EchoExecutor + LfA2aClient `send_message` 全链路 server transport round-trip OK,reply="echo: hello");mvn compile `JniA2aServer.class` 生成。
+  - **重新评估结论(方案 Y agent 下沉取消)**:navi agent 是 Java `ReActControllerAgent`(经 `Runner.resourceMgr.addAgent` 注册为 Java agent,不在 Rust registry;rust mode 走 `invokeJavaAgent`/`streamJavaAgent` Java 路径;input-required 是 Java Rail `StopReactAfterToolRail`/`NaviPoiSelectionRail`),navi HTTP 是 Spring Boot Tomcat(`A2aJsonRpcController` @PostMapping /a2a/jsonrpc -> `OpenJiuwenA2aServer.getJsonRpcTransportWrapper().handleRequest`),cockpit 11748 行下沉成本极高。**方案 Y「agent 执行全下沉 Rust」不可行**。Stage B 调整为:**server transport 下沉 Rust**(`nativeServe`)+ **executor 下沉**(B-1 `RustA2aExecutor` 调 Rust registry 验证 / B-2 JNI callback to Java `Runner.runAgentStreaming` 遍历 Java Iterator + chunk 序列化 + settling 映射)+ **agent 保留 Java** + **deferred handoff 不下沉**(1.9 取消)。注:B-1 `RustA2aExecutor` 调 Rust registry,仅对已注册 Rust agent(`JniControllerAgent`/`JniReActAgent`)生效;navi(Java agent)走 B-2 JNI callback 版本。
+  - **B-2(TODO)**:executor JNI callback to Java `Runner.runAgentStreaming`(遍历 Java `Iterator<Object>` + chunk 序列化 + settling 映射)+ navi 接管(Rust server 独立端口 + agent card 指向 + demo 审批)+ navi e2e + `OpenJiuwenA2aServer` 重构(2.2)+ `A2aAgentCardBuilder`(2.3)。
+  - **B-3(TODO)**:sdk server transport 移除 + Java executor(`OpenJiuwenA2aAgentExecutor`)删 + starter 适配(`A2aJsonRpcController` 移除/绕过)。
+  - **B-4(TODO)**:全服务 e2e + `agent-card.json` 契约 + navi `tasks/cancel` 支持。
 
 ## 1. Rust JNI 桥接
 
@@ -16,12 +21,13 @@
 
 ### 阶段 B(TODO,下阶段实施)
 
-- [ ] 1.1 `nativeServe(agentCardJson, configJson) -> long handle`,调 `serve()`,handle 存入 server registry // TODO 阶段B
-- [ ] 1.2 `nativeShutdown(handle)`,停止 axum + tokio task // TODO 阶段B
-- [ ] 1.3 `register_a2a_methods` 注册 server JNI 方法;`server.rs` 暴露 shutdown 句柄(`serve_with_shutdown`) // TODO 阶段B
+- [x] 1.1 `nativeServe(agentCardJson, configJson) -> long handle`,调 `serve_with_shutdown`(spawn 在 `TOKIO_RUNTIME` + oneshot shutdown),handle 存入 `SERVER_REGISTRY`(`jni_a2a.rs:a2a_native_serve`) // B-1 ✅
+- [x] 1.2 `nativeShutdown(handle)`,停 `SERVER_REGISTRY` slot 的 shutdown_tx + await join(`jni_a2a.rs:a2a_native_shutdown`) // B-1 ✅
+- [x] 1.3 `register_a2a_server_methods` 注册 server JNI 方法(nativeServe sig `(Ljava/lang/String;Ljava/lang/String;)J` + nativeShutdown `(J)V`,class `com/openjiuwen/jni/JniA2aServer`);`server.rs` 暴露 `serve_with_shutdown` + `serve_with_listener`(预绑定 listener,测试用) // B-1 ✅
 - [ ] 1.7 Rust 端 Redis TaskStore(impl `a2a-server-lf` TaskStore trait + redis crate),供 `RedisA2aTaskStore` 薄桥接(D5) // TODO 阶段B
-- [ ] 1.8 spike 3:server executor push 桥(`JavaCallbackExecutor` impl `AgentExecutor`,`AttachCurrentThread`+`GlobalRef`+emitter 回调 -> mpsc -> `BoxStream`) // TODO 阶段B 新增
-- [ ] 1.9 deferred handoff 下沉 Rust(`DeferredA2aHandoffSettle` 等价 + Rust React 路径 `background_delegation_handoff` 出口发布 settle + settling 规则 + `ServerMessageConvertUtil` + cancel `CancellationToken`) // TODO 阶段B 新增
+- [x] 1.8a `RustA2aExecutor` impl `AgentExecutor`(调 Rust registry:controller `agent.controller().stream` -> `ControllerOutputChunk`,react `take_stream_rx` + `react_loop_stream` -> `OutputSchema`;`map_controller_chunk`/`map_react_schema` -> `StreamResponse`;`drive_agent` spawn 在 `TOKIO_RUNTIME` + mpsc -> `ReceiverStream`);7 映射单元测试全过 // B-1 ✅
+- [ ] 1.8b server executor JNI callback 桥(`JavaCallbackExecutor` impl `AgentExecutor`,`AttachCurrentThread`+`GlobalRef`+`Runner.runAgentStreaming` 遍历 Java `Iterator<Object>` + chunk 序列化 + settling 映射 -> mpsc -> `BoxStream`),供 navi(Java agent)接管 // TODO B-2
+- [~] 1.9 ~~deferred handoff 下沉 Rust~~ **已取消**:重新评估结论--agent 保留 Java(deferred handoff 是 Java `ReActTaskExecutor:371` 唯一 settle 调用点,Rust React 路径不发布 settle,下沉需重写 settling 规则 + `ServerMessageConvertUtil` + cancel `CancellationToken`,成本超出 Stage B 范围)。settling 由 B-2 JNI callback 桥在 Java 侧保留
 
 ## 2. Java a2a 薄接口化(agent-core-rust 侧)
 
