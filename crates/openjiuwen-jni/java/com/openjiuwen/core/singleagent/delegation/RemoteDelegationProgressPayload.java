@@ -24,6 +24,7 @@ public final class RemoteDelegationProgressPayload {
     public static final String STAGE_INPUT_REQUIRED = "input_required";
     public static final String STAGE_COMPLETED = "completed";
     public static final String STAGE_CANCELLED = "cancelled";
+    public static final String STAGE_FAILED = "failed";
 
     public static final String SYNTHETIC_USER_QUERY_PREFIX = "远程委派进度通知：";
 
@@ -84,7 +85,14 @@ public final class RemoteDelegationProgressPayload {
     }
 
     public boolean isTerminal() {
-        return STAGE_COMPLETED.equalsIgnoreCase(stage) || STAGE_CANCELLED.equalsIgnoreCase(stage);
+        return STAGE_COMPLETED.equalsIgnoreCase(stage)
+                || STAGE_CANCELLED.equalsIgnoreCase(stage)
+                || STAGE_FAILED.equalsIgnoreCase(stage);
+    }
+
+    /** MCP Tasks long-hang progress carries a task id; routing uses this, not remote agent name. */
+    public boolean isMcpTaskProgress() {
+        return mcpTaskId != null && !mcpTaskId.isBlank();
     }
 
     public Map<String, Object> toProgressMap() {
@@ -140,7 +148,7 @@ public final class RemoteDelegationProgressPayload {
         if (payload == null) {
             return "";
         }
-        String agent = payload.getToolName() != null ? payload.getToolName() : "ui-agent";
+        String agent = payload.getToolName() != null ? payload.getToolName() : "remote-agent";
         String body = payload.getMessage() != null && !payload.getMessage().isBlank()
                 ? payload.getMessage().trim()
                 : "（无正文）";

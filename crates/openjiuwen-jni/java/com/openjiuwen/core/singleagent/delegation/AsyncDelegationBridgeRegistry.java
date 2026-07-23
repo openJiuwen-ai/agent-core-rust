@@ -37,8 +37,26 @@ public final class AsyncDelegationBridgeRegistry {
     }
 
     /**
-     * Scheme 2 supersede: resolve the live A2A host on {@code delegateSessionId} when an older
+     * Whether any MCP bridge still points at {@code a2aTaskId} (stream should stay open for
+     * progress / terminal MCP stages).
+     */
+    public static boolean hasBridgeForA2aTaskId(String a2aTaskId) {
+        if (a2aTaskId == null || a2aTaskId.isBlank()) {
+            return false;
+        }
+        for (AsyncDelegationBridge bridge : BY_MCP_TASK_ID.values()) {
+            if (bridge != null && a2aTaskId.equals(bridge.getA2aTaskId())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Resolve the live A2A host on {@code delegateSessionId} when an older
      * {@code supersededMcpTaskId} was cancelled — returns T2's task id when a newer bridge exists.
+     * Prefer the original MCP→A2A binding for progress; use this only as a last-resort fallback
+     * when the original deferred slot is already gone.
      */
     public static String resolveLiveA2aTaskId(String delegateSessionId, String supersededMcpTaskId) {
         AsyncDelegationBridge live = getByDelegateSessionId(delegateSessionId);
@@ -63,7 +81,7 @@ public final class AsyncDelegationBridgeRegistry {
     }
 
     /** Clears all entries — test only. */
-    static void clearForTests() {
+    public static void clearForTests() {
         BY_MCP_TASK_ID.clear();
         BY_DELEGATE_SESSION.clear();
     }

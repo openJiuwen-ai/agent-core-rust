@@ -298,7 +298,7 @@ public class CockpitMcpTool extends McpTool {
         }
         if (card instanceof CockpitMcpToolCard cockpitCard) {
             McpTaskSupportMode mode = McpTaskSupportMode.fromValue(cockpitCard.getTaskSupport());
-            if ("ui-agent-mcp".equals(cockpitCard.getServerId())) {
+            if ("media-agent-mcp".equals(cockpitCard.getServerId())) {
                 return true;
             }
             if (mode == McpTaskSupportMode.REQUIRED) {
@@ -309,7 +309,7 @@ public class CockpitMcpTool extends McpTool {
             }
             return false;
         }
-        if (card instanceof McpToolCard mcpCard && "ui-agent-mcp".equals(mcpCard.getServerId())) {
+        if (card instanceof McpToolCard mcpCard && "media-agent-mcp".equals(mcpCard.getServerId())) {
             return true;
         }
         return false;

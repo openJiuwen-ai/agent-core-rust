@@ -67,15 +67,15 @@ public final class DeferredA2aHandoffSettle {
         return a2aTaskId != null && !a2aTaskId.isBlank() && PENDING.containsKey(a2aTaskId);
     }
 
-    public static void complete(String a2aTaskId, Map<String, Object> result) {
+    public static boolean complete(String a2aTaskId, Map<String, Object> result) {
         if (a2aTaskId == null || a2aTaskId.isBlank()) {
-            return;
+            return false;
         }
         CompletableFuture<Map<String, Object>> future = PENDING.get(a2aTaskId);
         if (future == null) {
-            Loggers.AGENT.debug(
+            Loggers.AGENT.warning(
                     "No deferred A2A handoff settle pending for taskId={}", a2aTaskId);
-            return;
+            return false;
         }
         Map<String, Object> payload = result != null ? result : Map.of();
         future.complete(payload);
@@ -83,6 +83,7 @@ public final class DeferredA2aHandoffSettle {
                 "Completed deferred A2A handoff settle taskId={}, resultType={}",
                 a2aTaskId,
                 payload.get("result_type"));
+        return true;
     }
 
     public static void fail(String a2aTaskId, Throwable error) {

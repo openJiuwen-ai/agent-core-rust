@@ -1,5 +1,5 @@
 /*
- * agent-core-rust — API compatible with agent-core-java (0.1.12)
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.core.singleagent.stream;
@@ -11,10 +11,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Fine-grained lifecycle event emitted during {@code streamEvents()} execution.
- * <p>
- * Delta events carry incremental text. End events carry markers/state only.
- * {@code AGENT_RESULT} carries the final invoke payload.
+ * Fine-grained lifecycle event emitted during agent streaming execution.
  */
 public final class AgentStreamEvent implements StreamSchema {
 
@@ -28,16 +25,22 @@ public final class AgentStreamEvent implements StreamSchema {
         this.payload = payload != null ? Map.copyOf(payload) : Map.of();
     }
 
-    public AgentStreamEventType getType() { return type; }
-    public String getReplyId() { return replyId; }
-    public Map<String, Object> getPayload() { return payload; }
+    public AgentStreamEventType getType() {
+        return type;
+    }
+
+    public String getReplyId() {
+        return replyId;
+    }
+
+    public Map<String, Object> getPayload() {
+        return payload;
+    }
 
     public String getText() {
         Object text = payload.get("text");
         return text == null ? null : String.valueOf(text);
     }
-
-    // ========== Factory methods ==========
 
     public static AgentStreamEvent agentStart(String replyId) {
         return new AgentStreamEvent(AgentStreamEventType.AGENT_START, replyId, Map.of());
@@ -133,14 +136,17 @@ public final class AgentStreamEvent implements StreamSchema {
         return new AgentStreamEvent(AgentStreamEventType.TOOL_RESULT_END, replyId, payload);
     }
 
-    /** Parse from a map. */
     @SuppressWarnings("unchecked")
     public static AgentStreamEvent fromMap(Map<String, Object> data) {
-        if (data == null) throw new IllegalArgumentException("data is null");
+        if (data == null) {
+            throw new IllegalArgumentException("data is null");
+        }
         Object typeValue = data.get("type");
-        if (typeValue == null) throw new IllegalArgumentException("type is required");
-        AgentStreamEventType type = typeValue instanceof AgentStreamEventType et
-                ? et
+        if (typeValue == null) {
+            throw new IllegalArgumentException("type is required");
+        }
+        AgentStreamEventType type = typeValue instanceof AgentStreamEventType eventType
+                ? eventType
                 : AgentStreamEventType.valueOf(String.valueOf(typeValue));
         String replyId = data.get("reply_id") != null ? String.valueOf(data.get("reply_id")) : null;
         Object payloadValue = data.get("payload");
@@ -153,7 +159,9 @@ public final class AgentStreamEvent implements StreamSchema {
     public Map<String, Object> toMap() {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("type", type.name());
-        if (replyId != null) map.put("reply_id", replyId);
+        if (replyId != null) {
+            map.put("reply_id", replyId);
+        }
         map.put("payload", payload);
         return map;
     }
@@ -168,13 +176,19 @@ public final class AgentStreamEvent implements StreamSchema {
 
     @Override
     public boolean equals(Object o) {
-        if (this == o) return true;
-        if (!(o instanceof AgentStreamEvent that)) return false;
+        if (this == o) {
+            return true;
+        }
+        if (!(o instanceof AgentStreamEvent that)) {
+            return false;
+        }
         return type == that.type && Objects.equals(replyId, that.replyId) && Objects.equals(payload, that.payload);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(type, replyId, payload); }
+    public int hashCode() {
+        return Objects.hash(type, replyId, payload);
+    }
 
     @Override
     public String toString() {

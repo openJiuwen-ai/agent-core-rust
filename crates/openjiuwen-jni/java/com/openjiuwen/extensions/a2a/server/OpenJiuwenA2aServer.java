@@ -6,10 +6,10 @@ package com.openjiuwen.extensions.a2a.server;
 
 import com.openjiuwen.extensions.a2a.server.registry.AgentRegistry;
 import com.openjiuwen.extensions.a2a.server.registry.AgentRegistryService;
+import com.openjiuwen.extensions.a2a.server.tasks.A2aTaskStore;
 import com.openjiuwen.extensions.a2a.server.transport.JsonRpcTransportWrapper;
 import com.openjiuwen.extensions.a2a.server.transport.TransportProperties;
 import org.a2aproject.sdk.server.requesthandlers.RequestHandler;
-import org.a2aproject.sdk.server.tasks.TaskStore;
 import org.a2aproject.sdk.spec.AgentCard;
 import org.a2aproject.sdk.transport.jsonrpc.handler.JSONRPCHandler;
 import org.slf4j.Logger;
@@ -48,16 +48,6 @@ public class OpenJiuwenA2aServer {
 
     public AgentCard getAgentCard() {
         return agentCard;
-    }
-
-    /**
-     * Stage A 4.1: return the local spec {@code com.openjiuwen.extensions.a2a.spec.AgentCard}
-     * POJO (aligned with the Rust LF SDK wire) so the Spring Boot starter's
-     * {@code AgentCardController} no longer depends on the SDK spec. The SDK
-     * {@link AgentCard} is still built for the JSON-RPC handler (stage B removes it).
-     */
-    public com.openjiuwen.extensions.a2a.spec.AgentCard getLocalAgentCard() {
-        return com.openjiuwen.extensions.a2a.spec.A2aSpecConverter.toLocalCard(agentCard);
     }
 
     public A2aAgentHandler getHandler() {
@@ -114,7 +104,7 @@ public class OpenJiuwenA2aServer {
         private final List<AgentRegistry> agentRegistries = new LinkedList<>();
         private AgentRegistryService agentRegistryService;
         private Set<TransportProperties> transportProperties = Set.of();
-        private TaskStore taskStore;
+        private A2aTaskStore taskStore;
 
         private Builder(A2aAgentHandler handler) {
             this.handler = handler;
@@ -145,7 +135,7 @@ public class OpenJiuwenA2aServer {
             return this;
         }
 
-        public Builder taskStore(TaskStore taskStore) {
+        public Builder taskStore(A2aTaskStore taskStore) {
             this.taskStore = taskStore;
             return this;
         }

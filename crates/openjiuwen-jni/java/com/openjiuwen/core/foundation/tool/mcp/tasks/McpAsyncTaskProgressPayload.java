@@ -88,7 +88,8 @@ public final class McpAsyncTaskProgressPayload {
 
     public boolean isTerminal() {
         return RemoteDelegationProgressPayload.STAGE_COMPLETED.equalsIgnoreCase(stage)
-                || RemoteDelegationProgressPayload.STAGE_CANCELLED.equalsIgnoreCase(stage);
+                || RemoteDelegationProgressPayload.STAGE_CANCELLED.equalsIgnoreCase(stage)
+                || RemoteDelegationProgressPayload.STAGE_FAILED.equalsIgnoreCase(stage);
     }
 
     public Map<String, Object> toNotifyMap() {

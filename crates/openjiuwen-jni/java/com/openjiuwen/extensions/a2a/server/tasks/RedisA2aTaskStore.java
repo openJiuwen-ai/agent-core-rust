@@ -11,7 +11,6 @@ import org.a2aproject.sdk.jsonrpc.common.json.JsonProcessingException;
 import org.a2aproject.sdk.jsonrpc.common.json.JsonUtil;
 import org.a2aproject.sdk.jsonrpc.common.wrappers.ListTasksResult;
 import org.a2aproject.sdk.server.tasks.TaskStateProvider;
-import org.a2aproject.sdk.server.tasks.TaskStore;
 import org.a2aproject.sdk.spec.ListTasksParams;
 import org.a2aproject.sdk.spec.Task;
 import org.a2aproject.sdk.spec.TaskState;
@@ -26,9 +25,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Redis-backed A2A {@link TaskStore} for multi-instance Navi deployments.
+ * Redis-backed A2A {@link A2aTaskStore} for multi-instance Navi deployments.
  */
-public final class RedisA2aTaskStore implements TaskStore, TaskStateProvider {
+public final class RedisA2aTaskStore implements A2aTaskStore, TaskStateProvider {
 
     private static final Logger LOG = LoggerFactory.getLogger(RedisA2aTaskStore.class);
     private static final String KEY_PREFIX = "openjiuwen:a2a:task:";

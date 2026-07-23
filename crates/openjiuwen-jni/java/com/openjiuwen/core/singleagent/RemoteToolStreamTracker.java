@@ -26,7 +26,7 @@ public final class RemoteToolStreamTracker {
         }
         StringBuilder buffer = buffers.computeIfAbsent(toolCallId, ignored -> new StringBuilder());
         String accumulated = buffer.toString();
-        if (incoming.equals(accumulated)) {
+        if (incoming.equals(accumulated) || sameVisibleText(incoming, accumulated)) {
             return "";
         }
         if (!accumulated.isEmpty() && incoming.startsWith(accumulated)) {
@@ -53,15 +53,29 @@ public final class RemoteToolStreamTracker {
         return buffer != null && !buffer.isEmpty();
     }
 
+    /** Whether any track has already streamed visible text. */
+    public boolean hasAnyAccumulated() {
+        for (StringBuilder buffer : buffers.values()) {
+            if (buffer != null && !buffer.isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * Whether {@code incoming} duplicates text already accumulated on another track
      * (e.g. JSON stream with reply_id followed by plain AGENT_RESULT replay).
+     *
+     * <p>Whitespace-insensitive: streamed deltas may omit a space that the final
+     * completion message still contains (e.g. {@code 5号} vs {@code 5 号}).</p>
      */
     public boolean matchesTextOnOtherTrack(String streamKey, String incoming) {
         if (incoming == null || incoming.isBlank()) {
             return false;
         }
         String trimmed = incoming.trim();
+        String normalizedIncoming = normalizeVisibleText(trimmed);
         for (Map.Entry<String, StringBuilder> entry : buffers.entrySet()) {
             if (streamKey != null && streamKey.equals(entry.getKey())) {
                 continue;
@@ -70,13 +84,32 @@ public final class RemoteToolStreamTracker {
             if (accumulated.isEmpty()) {
                 continue;
             }
-            if (accumulated.equals(trimmed)) {
+            if (accumulated.equals(trimmed) || sameVisibleText(accumulated, trimmed)) {
                 return true;
             }
             if (trimmed.length() > 8 && accumulated.endsWith(trimmed)) {
                 return true;
             }
+            String normalizedAccumulated = normalizeVisibleText(accumulated);
+            if (trimmed.length() > 8 && normalizedAccumulated.endsWith(normalizedIncoming)) {
+                return true;
+            }
         }
         return false;
+    }
+
+    static boolean sameVisibleText(String left, String right) {
+        if (left == null || right == null) {
+            return false;
+        }
+        return normalizeVisibleText(left).equals(normalizeVisibleText(right));
+    }
+
+    /** Collapse whitespace so token-boundary spacing differences do not defeat dedup. */
+    static String normalizeVisibleText(String text) {
+        if (text == null) {
+            return "";
+        }
+        return text.trim().replaceAll("\\s+", "");
     }
 }

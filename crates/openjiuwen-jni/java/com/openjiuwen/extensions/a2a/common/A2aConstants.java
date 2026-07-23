@@ -27,6 +27,39 @@ public final class A2aConstants {
 
     public static final String AGENT_EVENT_ARTIFACT_DELTA = "artifact_delta";
 
+    /**
+     * Mid-flight progress while a deferred A2A handoff is still pending.
+     * Keep identical to core {@code DeferredA2aHandoffSettle.RESULT_TYPE_DELEGATION_PROGRESS}.
+     */
+    public static final String RESULT_TYPE_DELEGATION_PROGRESS = "delegation_progress";
+
+    /**
+     * System property for deferred A2A handoff settle timeout (seconds).
+     * Keep identical to core {@code DeferredA2aHandoffSettle.DEFERRED_HANDOFF_TIMEOUT_PROPERTY}.
+     */
+    public static final String DEFERRED_HANDOFF_TIMEOUT_PROPERTY =
+            "openjiuwen.a2a.deferred-handoff-timeout-seconds";
+
+    private static final long DEFAULT_DEFERRED_HANDOFF_TIMEOUT_SECONDS = 600L;
+
     private A2aConstants() {
+    }
+
+    public static boolean isDelegationProgressType(Object resultType) {
+        return resultType != null
+                && RESULT_TYPE_DELEGATION_PROGRESS.equalsIgnoreCase(String.valueOf(resultType).trim());
+    }
+
+    /** Timeout used when the A2A executor waits for a deferred handoff settle. */
+    public static long resolveDeferredHandoffTimeoutSeconds() {
+        String configured = System.getProperty(DEFERRED_HANDOFF_TIMEOUT_PROPERTY);
+        if (configured != null && !configured.isBlank()) {
+            try {
+                return Long.parseLong(configured.trim());
+            } catch (NumberFormatException ignored) {
+                // fall through
+            }
+        }
+        return DEFAULT_DEFERRED_HANDOFF_TIMEOUT_SECONDS;
     }
 }

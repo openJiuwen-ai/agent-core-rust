@@ -14,7 +14,7 @@ public record DeploymentProperties(String host, int port, String contextPath) {
     private static final String DEFAULT_HOST = "localhost";
 
     public String resolveBaseUrl() {
-        String normalizedHost = normalizeExportHost(host);
+        String normalizedHost = host != null && !host.isBlank() ? host : DEFAULT_HOST;
         String normalizedPath = normalizePath(contextPath);
         return "http://" + normalizedHost + ":" + port + normalizedPath;
     }
@@ -32,25 +32,7 @@ public record DeploymentProperties(String host, int port, String contextPath) {
     }
 
     public String resolveTransportHost() {
-        return normalizeExportHost(host);
-    }
-
-    /**
-     * Normalizes the export host for any URL that gets serialized into the agent
-     * card or handed to an A2A client. A wildcard bind address ({@code 0.0.0.0} /
-     * {@code ::} / {@code *}) is fine for listening but never reachable as a client
-     * target, so map it to {@link #DEFAULT_HOST} (mirrors
-     * {@code A2aServerWarmupRunner.resolveLocalBaseUrl}).
-     */
-    private static String normalizeExportHost(String host) {
-        if (host == null || host.isBlank()) {
-            return DEFAULT_HOST;
-        }
-        String trimmed = host.trim();
-        if ("0.0.0.0".equalsIgnoreCase(trimmed) || "::".equalsIgnoreCase(trimmed) || "*".equals(trimmed)) {
-            return DEFAULT_HOST;
-        }
-        return trimmed;
+        return host != null && !host.isBlank() ? host : DEFAULT_HOST;
     }
 
     private static String normalizePath(String path) {

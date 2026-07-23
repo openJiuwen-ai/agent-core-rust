@@ -18,6 +18,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Default {@link A2aAgentHandler} that delegates to the local openJiuwen {@link Runner}.
@@ -213,6 +214,22 @@ public class RunnerA2aAgentHandler implements A2aAgentHandler {
     @Override
     public void cancel(String taskId) {
         A2aTaskExecutionRegistry.global().cancel(taskId);
+    }
+
+    @Override
+    public boolean hasPendingDeferredHandoff(String a2aTaskId) {
+        return DeferredA2aHandoffSettle.hasPending(a2aTaskId);
+    }
+
+    @Override
+    public Map<String, Object> awaitDeferredHandoff(
+            String a2aTaskId, long timeout, TimeUnit unit) {
+        return DeferredA2aHandoffSettle.await(a2aTaskId, timeout, unit);
+    }
+
+    @Override
+    public void rearmDeferredHandoff(String a2aTaskId) {
+        DeferredA2aHandoffSettle.register(a2aTaskId);
     }
 
     private static Map<String, Object> stringifyKeys(Map<?, ?> map) {
