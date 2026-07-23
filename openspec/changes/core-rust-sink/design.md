@@ -68,6 +68,25 @@ foundation/llm 是阶段 1 先下沉模块。源码级盘点 java 能力 vs rust
 - `controller`↔`singleagent` 互依(61/40,最强循环)
 - `foundation` 依赖 `controller`(13)/`singleagent`(15)(java 侧,非 rust 侧,见 §4)
 
+### 2.4 foundation/tool 能力盘点 + 差距(阶段 1,源码验证 2026-07-20)
+
+foundation/tool 4 类(`Tool`/`ToolCard`/`function.LocalFunction`/`schema/ToolInfo`)盘点。**关键发现:`Tool.invoke` 执行逻辑已通过 `JniCallbackTool` 桥接下沉**(prior stage:`ReActAgent.cardJsonFor` GSON 手动 snake_case 键 + `native_add_callback_tool` + `JniCallbackTool::invoke` 回调 java `JniToolCallback.invoke`),1.2 不改此路径。
+
+| java 能力 | rust 对应 | 状态 |
+|-----------|-----------|------|
+| `Tool.invoke/stream`(abstract + 便利重载) | `Tool` trait `invoke`/`invoke_as_stream` + `JniCallbackTool` 桥接 | ✅ 已下沉(prior stage) |
+| `LocalFunction.invoke`(用户 Function 体) | `function.rs::LocalFunction::invoke`(handler) + `JniCallbackTool` fast path(`localFunc.getFunc().apply`) | ✅ 执行路径已下沉(用户 java lambda 体留 java) |
+| `ToolCard` POJO + Builder | `base.rs::ToolCard` struct + `new`/`with_params` | ✅ POJO 数据契约(保留 java Builder,demo/extension 大量用) |
+| `ToolInfo` POJO | `schema.rs::ToolInfo` struct | ✅ POJO 数据契约(保留 java) |
+| `ToolCard.toolInfo()` blank-fallback(name 空->id,desc 空->"") | `base.rs::ToolCard::tool_info()` | ⚠️ **1.2a 补 blank-fallback**(原直接用 name/desc,无 fallback) |
+| `Tool` constructor 校验(card 非 null + id 非空) | rust `Tool` trait 无 constructor;`ToolCard::new` 无校验(对齐 java `ToolCard` lombok 无校验) | ➖ 保留 java abstract 契约(子类 super(card) 触发,rust 侧不对应) |
+| `LocalFunction.stream`(func 返回 Iterator 则返回,否则抛 `UnsupportedOperationException`) | rust `LocalFunction` 无 `invoke_as_stream` override,用 trait default(invoke once) | ➖ 死代码(demo/extension main 无 `tool.stream(` 调用),rust 不补 override 对齐 |
+| `ToolInfo.type` 字段(默认 "function") | rust `ToolInfo` 无 `type` 字段;`to_openai_tool()` 输出补 `type:"function"` | ➖ POJO 契约不对齐(serde 忽略未知字段,java->rust JSON 中转 `type` 被丢弃;**勿加** `deny_unknown_fields` 会 break) |
+
+**结论**:foundation/tool 核心逻辑(invoke 执行)已下沉,1.2 仅补 1 项 rust 逻辑(`tool_info()` blank-fallback,1.2a),其余 4 类全保留 java(POJO `ToolCard`/`ToolInfo` + abstract `Tool` + 用户 Function 体 `LocalFunction`)。**零新 native 方法**(规避 1.1d sig 陷阱)。见 tasks.md 1.2a-1.2c。
+
+**保留 java 边界**(demo/extensions 用):`Tool`(abstract,子类继承链 + `instanceof` + 返回类型契约,不可薄壳化)/`ToolCard`(POJO + Builder,数据契约)/`LocalFunction`(用户 Function 体不可下沉)/`ToolInfo`(POJO,`List<ToolInfo>` 类型签名广泛用)。
+
 ## 3. 下沉模式详解(JNI bridge)
 
 ### 3.1 桥接模式(参考已有 9 native 类)

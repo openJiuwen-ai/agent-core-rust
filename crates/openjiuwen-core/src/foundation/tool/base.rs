@@ -35,9 +35,20 @@ impl ToolCard {
     pub fn description(&self) -> &str { &self.base.description }
 
     pub fn tool_info(&self) -> ToolInfo {
+        // Mirror java ToolCard.toolInfo(): blank-fallback name -> id, blank desc -> "".
+        let name = if self.base.name.trim().is_empty() {
+            self.base.id.clone()
+        } else {
+            self.base.name.clone()
+        };
+        let description = if self.base.description.trim().is_empty() {
+            String::new()
+        } else {
+            self.base.description.clone()
+        };
         ToolInfo {
-            name: self.base.name.clone(),
-            description: self.base.description.clone(),
+            name,
+            description,
             parameters: self.input_params.clone(),
         }
     }
@@ -88,6 +99,20 @@ mod tests {
         let info = card.tool_info();
         assert_eq!(info.name, "calculator");
         assert_eq!(info.description, "do math");
+    }
+
+    #[test]
+    fn tool_card_tool_info_blank_fallback() {
+        // name blank -> fallback id; desc blank -> "" (mirrors java ToolCard.toolInfo)
+        let card = ToolCard::new("t1", "", "   ");
+        let info = card.tool_info();
+        assert_eq!(info.name, "t1");
+        assert_eq!(info.description, "");
+        // name/desc non-blank -> used as-is
+        let card2 = ToolCard::new("t1", "calc", "do math");
+        let info2 = card2.tool_info();
+        assert_eq!(info2.name, "calc");
+        assert_eq!(info2.description, "do math");
     }
 
     #[test]
