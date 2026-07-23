@@ -9,29 +9,37 @@ package com.openjiuwen.core.foundation.llm;
  * {@code Before request chat model} logs can share the same {@code model_call_id}
  * as {@code [LLM-INPUT]} / {@code [LLM-OUTPUT]}.
  *
- * <p>Lives in openjiuwen_extension (not openjiuwen_src) so core stays clean.
+ * <p>Sunk to Rust (step 1.1d): the ThreadLocal state lives in the Rust
+ * {@code model_call_id} module (thread_local!); this class is a thin native
+ * shell. JNI native methods execute on the calling Java thread, so the rust
+ * thread_local and the former java ThreadLocal occupy the same thread.
  */
 public final class ModelCallIdContext {
 
-    private static final ThreadLocal<String> CURRENT = new ThreadLocal<>();
+    static {
+        com.openjiuwen.jni.NativeLibLoader.load();
+    }
 
     private ModelCallIdContext() {
     }
 
     public static void set(String modelCallId) {
-        if (modelCallId == null || modelCallId.isBlank()) {
-            CURRENT.remove();
-            return;
-        }
-        CURRENT.set(modelCallId.trim());
+        // Rust `model_call_id::set` trims and treats a blank id as "clear",
+        // matching the former java ThreadLocal remove-on-blank behavior.
+        nativeSetModelCallId(modelCallId == null ? "" : modelCallId);
     }
 
     public static String get() {
-        String id = CURRENT.get();
-        return id != null ? id : "";
+        return nativeGetModelCallId();
     }
 
     public static void clear() {
-        CURRENT.remove();
+        nativeClearModelCallId();
     }
+
+    private static native void nativeSetModelCallId(String modelCallId);
+
+    private static native String nativeGetModelCallId();
+
+    private static native void nativeClearModelCallId();
 }

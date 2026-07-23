@@ -14,13 +14,14 @@ use std::sync::{Arc, Mutex};
 
 use jni::JNIEnv;
 use jni::objects::{JClass, JString};
-use jni::sys::jstring;
+use jni::sys::{jboolean, jint, jstring};
 
 use openjiuwen_core::common::exception::BaseError;
 use openjiuwen_core::foundation::llm::chunk::AssistantMessageChunk;
 use openjiuwen_core::foundation::llm::config::{ModelClientConfig, ModelRequestConfig};
 use openjiuwen_core::foundation::llm::message::BaseMessage;
 use openjiuwen_core::foundation::llm::model::Model;
+use openjiuwen_core::foundation::llm::model_call_id;
 use openjiuwen_core::foundation::tool::schema::ToolInfo;
 
 use crate::helpers::*;
@@ -80,6 +81,27 @@ pub fn register_model_methods(env: &mut JNIEnv) {
                 "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
             ),
             fn_ptr: model_native_stream as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeGenerateImage"),
+            sig: jni::strings::JNIString::from(
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IZZI)Ljava/lang/String;",
+            ),
+            fn_ptr: model_native_generate_image as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeGenerateSpeech"),
+            sig: jni::strings::JNIString::from(
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+            ),
+            fn_ptr: model_native_generate_speech as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeGenerateVideo"),
+            sig: jni::strings::JNIString::from(
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IZZLjava/lang/String;I)Ljava/lang/String;",
+            ),
+            fn_ptr: model_native_generate_video as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeDestroy"),
@@ -312,6 +334,265 @@ pub extern "system" fn model_native_destroy(
 ) {
     let handle_str = extract_jstring(&mut env, handle);
     remove_model(&handle_str);
+}
+
+// ---------------------------------------------------------------------------
+// Image / Speech / Video generation (step 1.1d). These delegate to the Rust
+// `Model.generate_image/speech/video`, which in turn hit the underlying
+// `BaseModelClient` trait method. The default trait impl returns
+// `ModelCallFailed` until a provider wires a real generation endpoint - the
+// Java side surfaces that as a regular error (replacing the prior
+// `UnsupportedOperationException` stub).
+// ---------------------------------------------------------------------------
+
+#[no_mangle]
+pub extern "system" fn model_native_generate_image(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: JString,
+    messages_json: JString,
+    model_name: JString,
+    size: JString,
+    negative_prompt: JString,
+    n: jint,
+    prompt_extend: jboolean,
+    watermark: jboolean,
+    seed: jint,
+) -> jstring {
+    let handle_str = extract_jstring(&mut env, handle);
+    let messages_str = extract_jstring(&mut env, messages_json);
+    let model_name_str = extract_jstring(&mut env, model_name);
+    let size_str = extract_jstring(&mut env, size);
+    let negative_prompt_str = extract_jstring(&mut env, negative_prompt);
+
+    let model = match get_model(&handle_str) {
+        Some(m) => m,
+        None => {
+            return jni_error_json(&mut env, &format!("JniModelClient: handle not found: {}", handle_str), 120100);
+        }
+    };
+
+    let result: Result<serde_json::Value, BaseError> = (|| {
+        let messages: Vec<BaseMessage> = serde_json::from_str(&messages_str).map_err(|e| {
+            openjiuwen_core::common::exception::build_error(
+                openjiuwen_core::common::exception::StatusCode::ModelServiceConfigError,
+                format!("nativeGenerateImage: invalid messages json: {}", e),
+            )
+        })?;
+        let model_name_arg = if model_name_str.is_empty() {
+            model.model_name().to_string()
+        } else {
+            model_name_str
+        };
+        let outcome = crate::TOKIO_RUNTIME.block_on(async {
+            model
+                .generate_image(
+                    &model_name_arg,
+                    &messages,
+                    &size_str,
+                    &negative_prompt_str,
+                    n as u32,
+                    prompt_extend != 0,
+                    watermark != 0,
+                    seed as u32,
+                )
+                .await
+        });
+        outcome.map(serde_json::to_value).and_then(|v| v.map_err(|e| {
+            openjiuwen_core::common::exception::build_error(
+                openjiuwen_core::common::exception::StatusCode::ModelServiceConfigError,
+                format!("nativeGenerateImage: serialize result failed: {}", e),
+            )
+        }))
+    })();
+
+    jni_result_or_error(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn model_native_generate_speech(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: JString,
+    messages_json: JString,
+    model_name: JString,
+    voice: JString,
+    language_type: JString,
+) -> jstring {
+    let handle_str = extract_jstring(&mut env, handle);
+    let messages_str = extract_jstring(&mut env, messages_json);
+    let model_name_str = extract_jstring(&mut env, model_name);
+    let voice_str = extract_jstring(&mut env, voice);
+    let language_type_str = extract_jstring(&mut env, language_type);
+
+    let model = match get_model(&handle_str) {
+        Some(m) => m,
+        None => {
+            return jni_error_json(&mut env, &format!("JniModelClient: handle not found: {}", handle_str), 120100);
+        }
+    };
+
+    let result: Result<serde_json::Value, BaseError> = (|| {
+        let messages: Vec<BaseMessage> = serde_json::from_str(&messages_str).map_err(|e| {
+            openjiuwen_core::common::exception::build_error(
+                openjiuwen_core::common::exception::StatusCode::ModelServiceConfigError,
+                format!("nativeGenerateSpeech: invalid messages json: {}", e),
+            )
+        })?;
+        let model_name_arg = if model_name_str.is_empty() {
+            model.model_name().to_string()
+        } else {
+            model_name_str
+        };
+        let outcome = crate::TOKIO_RUNTIME.block_on(async {
+            model
+                .generate_speech(&model_name_arg, &messages, &voice_str, &language_type_str)
+                .await
+        });
+        outcome.map(serde_json::to_value).and_then(|v| v.map_err(|e| {
+            openjiuwen_core::common::exception::build_error(
+                openjiuwen_core::common::exception::StatusCode::ModelServiceConfigError,
+                format!("nativeGenerateSpeech: serialize result failed: {}", e),
+            )
+        }))
+    })();
+
+    jni_result_or_error(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn model_native_generate_video(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: JString,
+    messages_json: JString,
+    img_url: JString,
+    audio_url: JString,
+    model_name: JString,
+    size: JString,
+    resolution: JString,
+    duration: jint,
+    prompt_extend: jboolean,
+    watermark: jboolean,
+    negative_prompt: JString,
+    seed: jint,
+) -> jstring {
+    let handle_str = extract_jstring(&mut env, handle);
+    let messages_str = extract_jstring(&mut env, messages_json);
+    let img_url_str = extract_jstring(&mut env, img_url);
+    let audio_url_str = extract_jstring(&mut env, audio_url);
+    let model_name_str = extract_jstring(&mut env, model_name);
+    let size_str = extract_jstring(&mut env, size);
+    let resolution_str = extract_jstring(&mut env, resolution);
+    let negative_prompt_str = extract_jstring(&mut env, negative_prompt);
+
+    let model = match get_model(&handle_str) {
+        Some(m) => m,
+        None => {
+            return jni_error_json(&mut env, &format!("JniModelClient: handle not found: {}", handle_str), 120100);
+        }
+    };
+
+    let result: Result<serde_json::Value, BaseError> = (|| {
+        let messages: Vec<BaseMessage> = serde_json::from_str(&messages_str).map_err(|e| {
+            openjiuwen_core::common::exception::build_error(
+                openjiuwen_core::common::exception::StatusCode::ModelServiceConfigError,
+                format!("nativeGenerateVideo: invalid messages json: {}", e),
+            )
+        })?;
+        let model_name_arg = if model_name_str.is_empty() {
+            model.model_name().to_string()
+        } else {
+            model_name_str
+        };
+        let seed_opt = if seed < 0 { None } else { Some(seed as u32) };
+        let outcome = crate::TOKIO_RUNTIME.block_on(async {
+            model
+                .generate_video(
+                    &model_name_arg,
+                    &messages,
+                    &img_url_str,
+                    &audio_url_str,
+                    &size_str,
+                    &resolution_str,
+                    duration as u32,
+                    prompt_extend != 0,
+                    watermark != 0,
+                    &negative_prompt_str,
+                    seed_opt,
+                )
+                .await
+        });
+        outcome.map(serde_json::to_value).and_then(|v| v.map_err(|e| {
+            openjiuwen_core::common::exception::build_error(
+                openjiuwen_core::common::exception::StatusCode::ModelServiceConfigError,
+                format!("nativeGenerateVideo: serialize result failed: {}", e),
+            )
+        }))
+    })();
+
+    jni_result_or_error(&mut env, result)
+}
+
+// ---------------------------------------------------------------------------
+// ModelCallIdContext (step 1.1d) - thread-scoped id for one chat-model
+// invocation. The Java `ModelCallIdContext` becomes a thin native shell; the
+// ThreadLocal state lives in the Rust `model_call_id` module (thread_local!).
+// JNI native methods execute on the calling Java thread, so the rust
+// thread_local and the java ThreadLocal occupy the same thread.
+// ---------------------------------------------------------------------------
+
+const MODEL_CALL_ID_CLASS_PATH: &str = "com/openjiuwen/core/foundation/llm/ModelCallIdContext";
+
+/// Register ModelCallIdContext native methods - called from JNI_OnLoad.
+pub fn register_model_call_id_methods(env: &mut JNIEnv) {
+    let methods = [
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeSetModelCallId"),
+            sig: jni::strings::JNIString::from("(Ljava/lang/String;)V"),
+            fn_ptr: model_call_id_native_set as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeGetModelCallId"),
+            sig: jni::strings::JNIString::from("()Ljava/lang/String;"),
+            fn_ptr: model_call_id_native_get as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeClearModelCallId"),
+            sig: jni::strings::JNIString::from("()V"),
+            fn_ptr: model_call_id_native_clear as *mut std::ffi::c_void,
+        },
+    ];
+
+    env.register_native_methods(MODEL_CALL_ID_CLASS_PATH, &methods)
+        .unwrap_or_else(|e| log::error!("Failed to register ModelCallIdContext native methods: {}", e));
+}
+
+#[no_mangle]
+pub extern "system" fn model_call_id_native_set(
+    mut env: JNIEnv,
+    _class: JClass,
+    model_call_id: JString,
+) {
+    let id = extract_jstring(&mut env, model_call_id);
+    model_call_id::set(&id);
+}
+
+#[no_mangle]
+pub extern "system" fn model_call_id_native_get(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    let id = model_call_id::get();
+    new_jstring(&mut env, &id)
+}
+
+#[no_mangle]
+pub extern "system" fn model_call_id_native_clear(
+    _env: JNIEnv,
+    _class: JClass,
+) {
+    model_call_id::clear();
 }
 
 #[cfg(test)]

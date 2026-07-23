@@ -72,6 +72,7 @@ pub extern "system" fn JNI_OnLoad(
     jni_a2a::register_a2a_methods(&mut env);
     jni_a2a::register_a2a_server_methods(&mut env);
     jni_model::register_model_methods(&mut env);
+    jni_model::register_model_call_id_methods(&mut env);
     jni_chunk_merge::register_chunk_merge_methods(&mut env);
     jni_runner::register_runner_methods(&mut env);
     jni_context_engine::register_context_engine_methods(&mut env);

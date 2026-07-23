@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crate::foundation::llm::chunk::AssistantMessageChunk;
 use crate::foundation::llm::config::{ModelClientConfig, ModelRequestConfig};
 use crate::foundation::llm::message::{AssistantMessage, BaseMessage};
+use crate::foundation::llm::generation::{AudioGenerationResponse, ImageGenerationResponse, VideoGenerationResponse};
 use crate::foundation::llm::tool_call::ToolCall;
 use crate::foundation::tool::schema::ToolInfo;
 use crate::common::exception::{BaseError, StatusCode, build_error};
@@ -87,6 +88,61 @@ impl Model {
     ) -> Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>> {
         self.client
             .stream_with_config(model, messages, tools, override_config)
+    }
+
+    /// Generate an image from a text prompt (mirrors Java
+    /// `BaseModelClient.generateImage`). Delegates to the underlying client;
+    /// the default trait impl returns `ModelCallFailed` until a provider wires
+    /// a real image endpoint.
+    pub async fn generate_image(
+        &self,
+        model: &str,
+        messages: &[BaseMessage],
+        size: &str,
+        negative_prompt: &str,
+        n: u32,
+        prompt_extend: bool,
+        watermark: bool,
+        seed: u32,
+    ) -> Result<ImageGenerationResponse, BaseError> {
+        self.client
+            .generate_image(model, messages, size, negative_prompt, n, prompt_extend, watermark, seed)
+            .await
+    }
+
+    /// Generate speech audio from text (mirrors Java
+    /// `BaseModelClient.generateSpeech`).
+    pub async fn generate_speech(
+        &self,
+        model: &str,
+        messages: &[BaseMessage],
+        voice: &str,
+        language_type: &str,
+    ) -> Result<AudioGenerationResponse, BaseError> {
+        self.client
+            .generate_speech(model, messages, voice, language_type)
+            .await
+    }
+
+    /// Generate video from a text prompt (mirrors Java
+    /// `BaseModelClient.generateVideo`).
+    pub async fn generate_video(
+        &self,
+        model: &str,
+        messages: &[BaseMessage],
+        img_url: &str,
+        audio_url: &str,
+        size: &str,
+        resolution: &str,
+        duration: u32,
+        prompt_extend: bool,
+        watermark: bool,
+        negative_prompt: &str,
+        seed: Option<u32>,
+    ) -> Result<VideoGenerationResponse, BaseError> {
+        self.client
+            .generate_video(model, messages, img_url, audio_url, size, resolution, duration, prompt_extend, watermark, negative_prompt, seed)
+            .await
     }
 
     /// Convenience method with default model name from config.

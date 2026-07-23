@@ -1,0 +1,100 @@
+# Tasks: core-rust-sink
+
+## 分阶段说明
+
+`com.openjiuwen.core` 9 模块 ~45k 行 java 下沉 rust,按**依赖底层先 + 循环依赖协调 + demo 用类保留 java 接口**分 6 阶段。每阶段交付:rust 实现 + JNI bridge + java 薄接口化 + `mvn` rust jar 重建 + `mvn Jiuwen-BBP rust mode` + e2e smoke(navi POI 6/6 基线不破坏)。
+
+**下沉模式 + 全能力下沉原则**(参考已有 9 个 native 类 `JniRunner`/`JniController`/`JniContextEngine`):
+- **全部 java 逻辑能力下沉 rust**(用户决策,通用,含 demo 当前未用的),rust 成为能力唯一来源;demo/extensions 用的类保留 java 薄接口(public API 不变,方法体调 native),都不用的 java 可删
+- POJO 数据类(如 `llm.schema` 消息类)**保留 java**(数据契约),不下沉 native,rust 侧 JNI 转换;POJO 的逻辑方法下沉
+- `sysop`/`workflow`:保留 java 薄壳(用户决策:不全删,便于 extensions 依赖与回退)
+
+**下沉顺序**(用户决策:阶段 1/2 互换,先 foundation 后 session/context):
+- `foundation` 阶段 1 先下沉:被 `context`(38)/`controller`(55)/`singleagent`(45) 大依赖,先 rust 化让 `context` 阶段 2 直接用 rust foundation(解 38 依赖)
+- `common` 与 `foundation` 同阶段 1(底层工具,foundation 依赖 common 20)
+- `foundation` 自身依赖 `controller`(13)/`singleagent`(15)(循环,阶段 3/5 未下沉),通过 rust trait 抽象 + java JNI 回调解耦(见 design.md R-1)
+- `controller` 阶段 3 先于 `singleagent` 阶段 5
+
+**阶段 0(已完成)**:9 个核心入口类已 native(`Controller`/`Runner`/`ContextEngine`/`AgentSession`/`TaskScheduler`/`EventQueue`/`SysOperation`/`AgentSessionApi`/`AssistantMessageChunk`)。
+
+---
+
+## 阶段 1: foundation(llm + tool) + common
+
+`foundation` 被 `context`(38)/`controller`(55)/`singleagent`(45) 大依赖,先下沉(用户决策:阶段 1/2 互换)。用户决策:**先 foundation/llm,后 foundation/tool,每子 task 验证**。`foundation` rust 自包含(R-2,只依赖 common),`common` 底层工具同阶段(rust 已实现,java 下沉可后置)。
+
+**全能力下沉原则**(用户决策,通用):openjiuwen-jni 内全部 java 逻辑能力(含 demo 未用)下沉 rust,rust 为唯一来源;demo/extensions 用的类保留 java 薄接口,都不用的 java 可删;POJO 数据类保留 java(数据契约),逻辑方法下沉。详见 design.md §3。
+
+- [x] 1.1 `foundation/llm` 全能力下沉(先 llm,每子 task 验证):
+  - [x] 1.1a 补 rust `BaseModelClient` trait `generate_image/speech/video`(default impl 返回 `ModelCallFailed`,匹配 java `UnsupportedOperationException`;java 亦无真实现)+ 新建 `generation.rs`(`GenerationResponse`/`ImageGenerationResponse`/`AudioGenerationResponse`/`VideoGenerationResponse` struct,对应 java POJO);cargo test 54 passed
+  - [x] 1.1b 补 rust `ModelCallIdContext`(thread-local set/get/clear,对应 java ThreadLocal;extensions `ModelCallIdBuildRequestParams` 用 get);cargo test 6 passed
+  - [x] 1.1c 补 rust `BaseModelClient` `validate_config`/`get_client_name`(`OpenAIModelClient::new` 显式 validate api_key/api_base 非空,对应 java `BaseModelClient.validateConfig`);cargo test 5 passed
+  - [x] 1.1d JNI 桥接:`generateImage/speech/video` native(`Model.java` 薄壳调 native,rust 返回错误)+ `ModelCallIdContext` native(set/get/clear 调 rust thread-local,java 薄壳化);rust `Model.generate_image/speech/video` 转发 + jni_model.rs 6 native + `register_model_call_id_methods`;cargo build + mvn clean compile 验证通过
+  - [x] 1.1e java 清理:删 `Model.invokeAsync`/`streamAsync`(demo/extensions 均无 `.invokeAsync`/`.streamAsync` 引用,reactive 薄壳)+ 关联 `ReactiveAdapters`/`Mono`/`Flux` import;**保留** `BaseModelClient` concrete(`buildRequestParams`/`buildHttpClient`/`applyConfiguredHeaders`/`convertMessages`/`convertTools`)+ `DefaultModelClientFactories` + `Generation*Response` POJO —— extensions `ModelCallIdObservabilityRegistrar`(`registerFactory`/`ModelClientFactory` SPI/`DefaultModelClientFactories.ensureRegistered`)+`ModelCallIdBuildRequestParams`(调 `convertMessages`/`convertTools`)+`ModelCallIdAware*ModelClient`(override `buildRequestParams`)依赖,属"extensions 用保留 java 接口";下沉后 `Model.invoke/stream/generate*` 走 rust,java `BaseModelClient` 链仅供 extensions observability 编译;mvn clean compile 验证通过(432 files)
+  - [x] 1.1f `foundation/llm` 验证:cargo test(434 passed) + `./build.sh --clean --install` + mvn Jiuwen-BBP rust mode(17/17 BUILD SUCCESS) + e2e smoke navi POI 6/6(TC-E2E-0017 100%,6 城市 PASS);**修复 1.1d 运行时 bug**:`nativeGenerateVideo` 注册 sig 漏 `negativePrompt` String(`7 String;IZZI` 应为 `7 String;IZZLjava/lang/String;I`),致 JNI_OnLoad `NoSuchMethodError`、5 服务启动崩溃;修正 sig + 重编 .so + 重启服务全起、e2e 通过
+- [ ] 1.2 `foundation/tool` 全能力下沉(后 tool):`Tool`/`ToolCard`/`function.LocalFunction`/`schema.ToolInfo` 全能力下沉(demo 用 4);`crates/openjiuwen-core/src/foundation/tool/` 已有 base/function/schema 实现,补全 java 逻辑能力;每子 task cargo test 验证
+- [ ] 1.3 `foundation/tool/mcp` 基础类:`McpClient`/`McpClientFactory`/`McpClientProvider`/`McpServerConfig`/`McpTool`/`McpToolCard`/`McpInvokeResultNormalizer`/`McpToolsChangeListener` + Cockpit* 系列全能力下沉(rust 侧 `streamable_http_client`/`stdio_client` 已实现,自包含);mcp/sdk 4 类评估(Cockpit SDK 封装,保留 java or 下沉)
+- [ ] 1.4 `foundation/tool/mcp/tasks` + `CockpitMcpTool`:**延后下沉**(关键风险 R-1):15 类依赖未下沉的 `controller`/`singleagent`,阶段 1 保留 java 实现不变,待阶段 5 singleagent 下沉后再下沉(移至阶段 6.3)。详见 design.md R-1
+- [ ] 1.5 `common` 全能力下沉(底层工具,可后置):`Loggers` + 基础工具类全能力下沉(`crates/openjiuwen-core/src/common/` 已有 625 行,补全);新增 `JniCommon` bridge;`Loggers` 保留 java 接口(demo 用)
+- [ ] 1.6 **POJO JNI 转换**(关键风险 R-3,跨 foundation):`foundation/llm/schema` 保留 java,rust foundation 调 LLM 需 java POJO <-> rust struct 转换;采用 JSON 中转(java POJO <-> JSON <-> rust struct via serde,复用 `ToolCall` `type` 重命名模式);`Model.java` 已用 jackson JSON 中转(Phase 3d-1),核对字段完备性。详见 design.md R-3
+- [ ] 1.7 阶段 1 验证:cargo test + `./build.sh --clean --install` + mvn Jiuwen-BBP rust mode BUILD SUCCESS + e2e smoke navi POI 6/6
+
+## 阶段 2: session + context + sysop + workflow
+
+`context` 依赖 `foundation`(38)已 rust,下沉顺。`session`/`context`/`sysop` 已有 native 入口,补全模块内其余类。
+
+- [ ] 2.1 `session`(44 类,5163 行,demo 用 5: `AgentSessionApi`/`CockpitAgentSessionApi`/`Session`/`OutputSchema`/`StreamMode`):`AgentSession`/`AgentSessionApi` 已 native(2),补全 `Session`/`stream.*`/`checkpointer.*`;`crates/openjiuwen-core/src/session/` 已有 3447 行
+- [ ] 2.2 `context`(19 类,2522 行,demo 用 8: `ContextEngine`/`ContextStats`/`ContextWindow`/`ModelContext`/`ContextUtils`/`ContextProcessor`/`ContextEngineConfig`/`TokenCounter`):`ContextEngine` 已 native(1),补全 `ContextWindow`/`ModelContext`/`processor.*`/`token.*`/`schema.*`;`crates/openjiuwen-core/src/context_engine/` 已有 4661 行;context 依赖 foundation 已 rust,直接用
+- [ ] 2.3 `sysop`(23 类,1079 行,demo 用 0):`SysOperation` 已 native(1);demo 不用,**保留 java 薄壳**(public API 委托 rust,不删)
+- [ ] 2.4 `workflow`(2 类,216 行,demo 用 0):demo 不用,**保留 java 薄壳**(不删)
+- [ ] 2.5 阶段 2 验证:cargo test + mvn rust jar + Jiuwen-BBP rust mode + e2e smoke
+
+## 阶段 3: controller(编排核心,循环 singleagent)
+
+`Controller`/`TaskScheduler`/`EventQueue` 已 native(3),补全模块内其余类。循环依赖 `singleagent`,先下沉 controller。
+
+- [ ] 3.1 `controller/react`:`ReactLoop`(222 行 rust 重构 relay-raw-chunks,保留 rust 行为)/`ReactRuntimeConfig`/`BackgroundCompletionPolicy`/`SessionHistoryLoader`/`AbandonedCallHistoryFilterRail`/`BackgroundHistoryRail`/`TaskScopedModelFilterRail` 下沉(demo 用 7)
+- [ ] 3.2 `controller/modules`:`TaskManager`/`TaskExecutor`/`TaskFilter`/`TaskExecutorDependencies`/`matcher.*` 下沉(`TaskScheduler`/`EventQueue` 已 native,demo 用 8)
+- [ ] 3.3 `controller/schema`:`ControllerOutput`/`ControllerOutputChunk`/`ControllerOutputPayload`/`DataFrame`/`Event`/`EventType`/`Task`/`TaskStatus` POJO 保留或下沉(demo 用 8)
+- [ ] 3.4 `controller`:`CockpitController`/`CockpitControllerConfig`/`ControllerConfig` 下沉(`Controller` 已 native,demo 用 3);注意 `CockpitControllerUaSupport` 关联类方法签名差异(本会话发现)
+- [ ] 3.5 阶段 3 验证:cargo test + mvn rust jar + Jiuwen-BBP rust mode + e2e smoke
+
+## 阶段 4: runner(执行)
+
+`Runner` 已 native(1),补全模块内其余类。
+
+- [ ] 4.1 `runner`:`RunnerConfig`/`base.Result`/`base.TagMatchStrategy`/`drunner.remoteclient.ProtocolEnum`/`drunner.remoteclient.StreamingRemoteAgent` 下沉(demo 用 6);`crates/openjiuwen-core/src/runner/` 已有 2806 行
+- [ ] 4.2 阶段 4 验证:cargo test + mvn rust jar + Jiuwen-BBP rust mode + e2e smoke
+
+## 阶段 5: singleagent(最上层,循环 controller/foundation)
+
+demo 用最多(30),最上层,最后下沉。循环依赖 `controller`/`foundation`(已先下沉),此时 foundation 的 `SingleAgentPort` trait 可由 rust 原生 singleagent 实现(替换阶段 1 的 JNI 回调桩)。
+
+- [ ] 5.1 `singleagent`(顶层):`AbilityManager`/`CockpitAbilityManager`/`ReActControllerAgent`/`RemoteToolStreamTracker` 下沉(demo 用 4);注意 `CockpitAbilityManager` 关联类方法签名差异(本会话发现)
+- [ ] 5.2 `singleagent/delegation`:`AsyncDelegationBridge`/`AsyncDelegationBridgeRegistry`/`DeferredA2aHandoffSettle`/`RemoteDelegationProgressPayload`/`InFlightDelegation`/`PendingRemoteDelegation*` 等 16 类下沉(demo 用 16,刚同步 cockpit)
+- [ ] 5.3 `singleagent/rail`:`AgentRail`/`AgentCallbackContext`/`ModelCallInputs`/`ToolCallInputs`/`CockpitToolCallInputs` 下沉(demo 用 5)
+- [ ] 5.4 `singleagent/stream`:`AgentStreamEvent`/`AgentStreamEventEmitter`/`AgentStreamEventType`/`AgentStreamSessionSupport` 下沉(demo 用 4,刚同步 cockpit)
+- [ ] 5.5 `singleagent/schema`:`AgentCard` 下沉(demo 用 1)
+- [ ] 5.6 **替换 JNI 回调桩**:singleagent 下沉后,foundation 阶段 1 的 `SingleAgentPort` JNI 回调桩替换为 rust 原生实现(消除 JNI 回调开销)
+- [ ] 5.7 阶段 5 验证:cargo test + mvn rust jar + Jiuwen-BBP rust mode + e2e smoke
+
+## 阶段 6: 验证 + 清理
+
+- [ ] 6.1 全量 e2e(149 用例)通过率对比 java 模式基线
+- [ ] 6.2 `sysop`(23)/`workflow`(2)保留 java 薄壳确认(public API 委托 rust,未删,可供 extensions 依赖)
+- [ ] 6.3 **mcp/tasks + CockpitMcpTool 下沉**(延后自阶段 1.6):singleagent/controller 已 rust 化,15 类(`CockpitMcpTool` + 14 tasks)此时可下沉,rust 侧直接用 rust controller/singleagent(无 JNI 回调)
+- [ ] 6.4 rust jar 体积对比(java 薄接口化前后)
+- [ ] 6.5 双实现消除确认(rust 侧为唯一核心逻辑源,java 仅薄接口)
+- [ ] 6.6 循环依赖解耦确认(`controller`↔`singleagent` rust 侧 trait 全部原生实现,无 JNI 回调桩残留;mcp/tasks 已下沉,无 java 残留)
+
+---
+
+## 跨阶段约束
+
+- **不修改 `openjiuwen_demo`**:每阶段 e2e smoke 验证 demo 服务功能正常(navi POI / carcontrol / 跨领域并行)
+- **保留 java 接口**:demo 用的 105 类 public API(类名/包名/方法签名/字段)不变,仅方法体改 native
+- **POJO 保留 java**:`llm.schema` 消息类等 POJO 不下沉,rust 侧 JNI 转换(用户决策)
+- **sysop/workflow 保留薄壳**:demo 不用但不删,public API 委托 rust(用户决策)
+- **rust 仓已有实现对齐**:下沉时核对 rust 侧已有实现(`crates/openjiuwen-core/src/`)与 java 行为差异(如 `ReactLoop` relay-raw-chunks),以 rust 为准
+- **循环依赖**:严格按阶段顺序(foundation -> controller -> singleagent),foundation 阶段 1 用 trait+JNI 回调桩过渡,阶段 5 替换为原生
+- **每阶段独立可验证**:每阶段交付完整(rust + JNI + java 薄接口 + e2e),不依赖后续阶段

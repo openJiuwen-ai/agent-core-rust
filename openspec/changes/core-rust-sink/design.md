@@ -1,0 +1,322 @@
+# Design: core-rust-sink
+
+## 1. 概述
+
+将 `com.openjiuwen.core`(~45k 行 java,9 模块)**全部 java 逻辑能力下沉 rust native**(含 demo 当前未用的),rust 成为能力唯一来源;java 侧仅保留 demo/extensions 用的类作为薄接口(public API 不变,方法体调 native),都不用的 java 可删。本设计含:全能力下沉原则、下沉模式、模块依赖分析、6 阶段顺序设计、循环依赖处理、POJO 转换策略、rust/java 行为对齐、JNI bridge 设计、**关键风险验证(含源码级已验证结论)**。
+
+### 约束(用户明确)
+
+- 不修改 `openjiuwen_demo`;`openjiuwen-jni` 保留 demo/extensions 用的 core 类的类名/包名/方法签名/字段不变
+- **全部 java 能力下沉 rust**(用户决策,通用原则):openjiuwen-jni 内全部 java 逻辑能力(含 demo 当前未用的)下沉 rust,rust 为唯一来源;demo/extensions 用的类保留 java 薄接口,都不用的 java 可删;POJO 数据类保留 java(数据契约),逻辑方法下沉。**适用所有模块**(foundation/llm、foundation/tool、context、session、controller、runner、singleagent 等)
+- POJO/数据类(`llm.schema` 消息类)**保留 java**(不下沉 native)
+- `sysop`/`workflow`:保留 java 薄壳(用户之前决策:不全删,便于 extensions 依赖与回退)
+- 本 proposal 只改 `agent-core-rust` 仓;`jiuwen-bbp`(`openjiuwen_extension`/`openjiuwen_src`)只读参考(extensions 用到的 core 类必须保留 java 接口,否则 extensions 编译失败)
+- 下沉顺序:foundation 先于 session/context(用户决策,阶段 1/2 互换);foundation 内先 llm 后 tool,每子 task 验证
+
+## 2. 现状分析
+
+### 2.1 双实现并存
+
+| 侧 | 位置 | 规模 | 状态 |
+|----|------|------|------|
+| java | `crates/openjiuwen-jni/java/com/openjiuwen/core/` | ~45k 行,~340 类 | 9 类 native,其余纯 java 核心逻辑 |
+| rust | `crates/openjiuwen-core/src/` | ~28k 行 | 已有完整模块实现,未通过 JNI 全暴露 |
+
+9 个已 native 入口类(阶段 0):`Controller`/`Runner`/`ContextEngine`/`AgentSession`/`TaskScheduler`/`EventQueue`/`SysOperation`/`AgentSessionApi`/`AssistantMessageChunk`。
+
+### 2.2 java 侧依赖矩阵(import 数)
+
+```
+模块\依赖      common  context  controller  foundation  runner  session  singleagent  sysop  workflow
+common         -       .        .           .           .       .        .            .      .
+context        .       -        2           38          .       2        .            4      .
+controller     30      21       -           55          .       35       61           .      .
+foundation     20      .        13          -           .       11       15           .      .
+runner         4       1        .           8           -       3        4            2      .
+session        18      .        .           .           .       -        .            .      3
+singleagent    22      11       40          45          8       45       -            .      2
+sysop          3       .        .           1           .       .        .            -      .
+workflow       2       .        .           1           .       1        .            .      -
+```
+
+### 2.3 foundation/llm 能力盘点 + 差距(阶段 1 先行模块,源码验证)
+
+foundation/llm 是阶段 1 先下沉模块。源码级盘点 java 能力 vs rust 实现(2026-07-20 验证):
+
+| java 能力 | rust 对应 | 状态 |
+|-----------|-----------|------|
+| `Model.invoke/stream` | `OpenAIModelClient::invoke/stream` + `jni_model.rs` | ✅ 已下沉(Phase 3d-1) |
+| `Model.invoke_with_config/stream_with_config` | `OpenAIModelClient::invoke_with_config/stream_with_config` + `merge_request_config` | ✅ 已下沉 |
+| `AssistantMessageChunk.merge` | `chunk.rs` + `jni_chunk_merge.rs` | ✅ 已下沉 |
+| `BaseModelClient.buildRequestParams` | `OpenAIModelClient::build_request_body_with_config` + `merge_request_config` | ✅ 能力已在 rust |
+| `BaseModelClient.buildHttpClient/applyConfiguredHeaders` | `OpenAIModelClient::new`(http_client) + `build_request`(header) | ✅ 能力已在 rust |
+| `BaseModelClient.convertMessagesToDict/convertToolsToDict` | `OpenAIModelClient::build_request_body`(msg_array/tools_json) | ✅ 能力已在 rust |
+| `DefaultModelClientFactories.ensureRegistered` | `ensure_default_factories` + `FACTORIES` registry | ✅ 能力已在 rust |
+| POJO 转换(AssistantMessage/BaseMessage/ToolCall 等) | jackson JSON 中转(`Model.java`)+ serde | ✅ 已实现(R-3) |
+| `BaseModelClient.generateImage/Speech/Video`(abstract,Model throw) | rust trait 无 | ❌ **需补**(rust trait 加方法,default impl 返回错误匹配 java throw) |
+| `ModelCallIdContext` set/get/clear(ThreadLocal,extensions 用 get) | rust 无 | ❌ **需补**(rust thread-local + JNI) |
+| `BaseModelClient.validateConfig/getClientName` | `OpenAIModelClient::new` 隐式 validate | ⚠️ **需补显式 validate**(api_key/api_base 非空) |
+| `BaseOutputParser` parse/streamParse(abstract,无子类,`Model.invoke` 参数契约) | rust 无 | ➖ 保留 java 接口契约(rust `Model.invoke` 不接收 outputParser,无需对应) |
+| `Model.invokeAsync/streamAsync`(reactive 包装) | rust `invoke/stream` 已有能力 | ➖ 删 java(demo/extensions 不用);reactive 包装是 java 生态,rust 用 async |
+
+**结论**:foundation/llm 核心已下沉(Phase 3d-1),但按"全能力下沉"原则仍需补 3 项 rust 能力(generateImage/Speech/Video + ModelCallIdContext + validateConfig),并清理 java 死代码(invokeAsync/streamAsync/DefaultModelClientFactories/Generation*Response/BaseModelClient concrete 死代码)。见 tasks.md 1.1a-1.1f。
+
+**保留 java 边界**(demo/extensions 用):`Model`(薄壳,ReactLoop 用)/`AssistantMessageChunk`(薄壳)/schema POJO(数据契约)/`ModelCallIdContext`(薄壳调 native)/`BaseModelClient` abstract(extensions `ModelCallIdBuildRequestParams` 用类型)/`BaseOutputParser`(`Model.invoke` 参数契约)。
+
+关键观察:
+- `context` 依赖 `foundation` **38 处**(最大跨模块依赖)
+- `controller`↔`singleagent` 互依(61/40,最强循环)
+- `foundation` 依赖 `controller`(13)/`singleagent`(15)(java 侧,非 rust 侧,见 §4)
+
+## 3. 下沉模式详解(JNI bridge)
+
+### 3.1 桥接模式(参考已有 9 native 类)
+
+```
+java 类(薄接口)              JNI bridge(rust)           rust 实现
+┌──────────────┐  native方法  ┌──────────────┐  调用   ┌──────────────┐
+│ ReactLoop    │ ──────────→ │ JniReactLoop │ ──────→ │ react_task   │
+│ (public API  │              │ (jni_*.rs)   │         │ _executor.rs │
+│  保留,方法体 │ ←────────── │              │ ←────── │              │
+│  native)     │  返回值/JNI  │              │  结果   │              │
+└──────────────┘  回调 java   └──────────────┘         └──────────────┘
+```
+
+- **java 侧**:类/方法签名/字段不变,方法体改 `private native ...` + `System.loadLibrary` 已在 JniRunner 静态块完成
+- **JNI bridge**(`crates/openjiuwen-jni/src/jni_*.rs`):`#[no_mangle] pub extern "system" fn Java_com_openjiuwen_core_...`,参数 `JNIEnv`/`JClass`/`JObject`,通过 `JNIEnv` 读 java 字段/调 java 方法(回调),转 rust 调用
+- **rust 实现**(`crates/openjiuwen-core/src/`):核心逻辑,接收 rust struct(由 java 对象转换),返回 rust struct(转回 java)
+
+### 3.2 已有 bridge 参考
+
+`JniRunner`/`JniController`/`JniContextEngine` 已建立模式:
+- 对象句柄:`JObject` -> 全局引用存 rust 侧 `Box<T>` 或 java 字段存 long handle
+- POJO 转换:java POJO <-> JSON string <-> rust struct(serde,见 §7)
+- 集合转换:`JList`/`JMap` <-> `Vec`/`HashMap`
+- 回调 java:rust 通过 `JNIEnv` 调 java 方法(如 ReactLoop relay chunk 回调 emitter)
+
+## 4. 模块依赖分析(rust 侧,源码验证)
+
+### 4.1 rust 侧依赖链(已通过 grep `use crate::` 验证)
+
+```
+common ←── foundation ←── context_engine ←── controller ←── single_agent
+                              ↑                  ↑              ↑
+                              └── session ───────┴──────────────┘
+```
+
+- `foundation` rust **自包含**:仅 `use crate::common::exception::{BaseError, StatusCode}` + `use crate::common::schema::BaseCard`,**不依赖 controller/singleagent/session/context**(R-2 ✅ 验证)
+- `context_engine` 依赖 `foundation`(`BaseMessage`/`ToolInfo`/`ToolCall` 多处,R-5 ✅ 验证)
+- `controller` 依赖 `context_engine`/`session`/`single_agent`(`AbilityManager`/`AgentCard`/`ReActAgent`)
+- `single_agent` 依赖 `foundation`/`controller`/`context_engine`/`session`(最上层,依赖最多)
+- **rust 侧循环**:`controller` ↔ `single_agent`(controller 用 single_agent 的 AbilityManager/AgentCard/ReActAgent;single_agent 用 controller 的 Controller/ControllerConfig/EventHandler/InputEvent)
+
+### 4.2 java 侧 foundation 循环的真相(R-1 关键修正)
+
+java 依赖矩阵显示 `foundation` 依赖 `controller`(13)/`singleagent`(15),但源码验证发现:**这些依赖全部集中在 `foundation/tool/mcp/tasks/`(14 类)+ `CockpitMcpTool`**,引用的是:
+- controller:`Controller`/`CockpitController`/`controller.schema.*`(`ControllerOutputChunk`/`ControllerOutputPayload`/`InputEvent`/`EventType`/`DataFrame`/`Event`/`Task`)
+- singleagent:`rail.*`(`AgentRail`/`AgentCallbackContext`/`ModelCallInputs`/`ToolCallInputs`)、`delegation.*`(`AsyncDelegationBridge`/`AsyncDelegationBridgeRegistry`/`RemoteDelegationProgressPayload`/`InFlightDelegationKeys`/`PendingRemoteDelegationKeys`/`DeferredA2aHandoffSettle`)、`stream.*`(`AgentStreamEvent`/`AgentStreamEventType`)
+
+**结论**:`foundation` 核心部分(`llm`/`tool` 基础/`mcp` client)rust 自包含,无循环。循环仅来自 `mcp/tasks`(异步任务编排,逻辑上更接近 controller/singleagent 编排层)。处理见 §6.1。
+
+## 5. 下沉顺序设计(6 阶段)
+
+### 5.1 顺序与依据
+
+| 阶段 | 模块 | 依据 |
+|------|------|------|
+| 1 | common + foundation(llm+tool+mcp-client) | foundation rust 自包含(R-2),被 context(38)大依赖,先下沉让 context 阶段 2 直接用 rust foundation(R-5) |
+| 2 | session + context + sysop + workflow | context 依赖 foundation(38)已 rust,下沉顺;sysop/workflow 保留薄壳 |
+| 3 | controller | 编排核心,循环 singleagent;`Controller`/`TaskScheduler`/`EventQueue` 已 native |
+| 4 | runner | `Runner` 已 native,执行层 |
+| 5 | singleagent | 最上层,demo 用最多(30);循环 controller/foundation 已先下沉 |
+| 6 | 验证 + mcp/tasks 下沉 + 清理 | singleagent 已 rust,mcp/tasks(R-1 延后)此时下沉无循环 |
+
+### 5.2 顺序调整理由(用户决策:阶段 1/2 互换)
+
+原方案先 session/context(阶段 1),后 foundation(阶段 2)。问题:`context` 依赖 `foundation` 38 处,若 context 先下沉,rust context 需 38 处 JNI 回调 java foundation(大量回调,复杂且慢)。
+
+调整后 foundation 先下沉(阶段 1):`context` 阶段 2 下沉时直接用 rust foundation(零 JNI 回调)。`foundation` 自身虽 java 侧 mcp/tasks 依赖 controller/singleagent,但该部分延后(§6.1),foundation 核心下沉无循环。净收益:消除 context→foundation 38 处 JNI 回调,仅引入 mcp/tasks 15 类延后(可控)。
+
+## 6. 循环依赖处理
+
+### 6.1 mcp/tasks 延后(R-1,阶段 1 → 阶段 6.3)
+
+`foundation/tool/mcp/tasks`(14 类)+ `CockpitMcpTool` 依赖未下沉的 controller/singleagent。阶段 1 策略:
+- **保留 java 实现不变**(不下沉、不改薄壳),15 类继续纯 java 运行
+- `mcp` client 基础(`McpClient`/`McpClientFactory`/`McpServerConfig`/`McpToolCard`)阶段 1 下沉(rust `streamable_http_client`/`stdio_client` 自包含)
+- 阶段 6.3:singleagent/controller 已 rust 化,mcp/tasks 15 类此时下沉,rust 侧直接用 rust controller/singleagent(无 JNI 回调)
+
+**风险**:阶段 1-5 期间 mcp/tasks 是 java,调用已下沉的 rust mcp-client 需 JNI(java mcp/tasks -> native -> rust mcp-client)。可接受(mcp-client 是基础能力,mcp/tasks 是编排,边界清晰)。
+
+### 6.2 controller↔singleagent 循环(R-6,阶段 3/5)
+
+rust 侧真实循环(controller 用 single_agent;single_agent 用 controller)。处理:
+- 阶段 3 下沉 controller:controller rust 实现依赖 `single_agent::ability::AbilityManager`/`card::AgentCard`/`react_agent::ReActAgent`(未下沉)。定义 rust trait 抽象 controller 所需的 singleagent 能力(`AgentPort`:提供 ability 查询/agent card/react 执行),controller 调 trait;阶段 3 用 JNI 回调桩实现 trait(回调 java singleagent),阶段 5 singleagent 下沉后替换为 rust 原生实现。
+- 阶段 5 下沉 singleagent:singleagent rust 实现依赖 `controller::base::Controller`(已 rust)。此时直接用 rust controller(无回调),并替换阶段 3 的 `AgentPort` JNI 桩为原生。
+
+**接口解耦原则**:循环模块的类保留 java public API(稳定契约),rust 侧通过 trait(port)解耦,下沉顺序保证被依赖方先 rust 化(或用 JNI 桩过渡)。
+
+## 7. POJO 保留 java 的 JNI 转换策略(R-3)
+
+### 7.1 转换模式(JSON 中转)
+
+`foundation/llm/schema` 消息类(`AssistantMessage`/`UserMessage`/`SystemMessage`/`ToolMessage`/`BaseMessage`/`ToolCall`/`ModelRequestConfig`)保留 java POJO。rust foundation 调 LLM 时需 java POJO <-> rust struct 转换:
+
+```
+java AssistantMessage ──toJson()──→ JSON string ──serde_json::from_str──→ rust AssistantMessage
+rust AssistantMessage ──serde_json::to_string──→ JSON string ──fromJson()──→ java AssistantMessage
+```
+
+### 7.2 字段对齐(源码验证 ✅)
+
+rust `BaseMessage`/`AssistantMessage`/`ToolCall` 结构已与 java 对齐:
+- `BaseMessage`:role/content/name/tool_call_id/tool_calls/reasoning_content/metadata
+- `AssistantMessage`:role/content/tool_calls/usage_metadata/finish_reason/reasoning_content/prompt_token_ids/completion_token_ids/logprobs/name/metadata
+- `ToolCall`:id/type_/name/arguments/index,其中 `type_` 用 `#[serde(rename = "type")]`(处理 rust 关键字 <-> java `type`)
+
+**已有经验**:`ToolCall` 注释记载 car_control 用例 120303 错误(`invalid messages json`),根因是 serde 未重命名 `type_` -> `type`,导致 java ToolCall(`"type":"function"`)反序列化失败。已修复。证明 JSON 中转模式成熟。
+
+### 7.3 JniMessageCodec
+
+新增 `crates/openjiuwen-jni/src/jni_message_codec.rs`:
+- `jobject_to_message(env, jobj) -> Result<BaseMessage>`:读 java POJO 字段 -> JSON -> serde 反序列化(或直接读字段逐个转)
+- `message_to_jobject(env, msg) -> Result<JObject>`:rust struct -> serde 序列化 -> JSON -> java `new AssistantMessage(json)` 或逐字段 set
+- 优先 JSON 中转(简单、字段完备性由 serde 保证);性能敏感路径(如 chunk 流)可逐字段转换
+
+## 8. rust/java 行为差异对齐(R-4)
+
+### 8.1 ReactLoop relay-raw-chunks
+
+git log `26f6061 refactor(jni): drop streamEvents/adaptChunk from core ReActAgent, relay raw chunks` 已重构 rust `ReActAgent` 为 relay raw chunks(不再 adaptChunk)。java `controller/react/ReactLoop.java`(222 行)是 cockpit 迁移版本,可能保留旧 adaptChunk 行为。
+
+阶段 3 下沉 `ReactLoop` 时核对:
+- rust 侧对应 `controller/modules/react_task_executor.rs`(125 行)+ `single_agent/react_agent.rs`
+- 以 **rust 行为为准**(relay raw chunks),java ReactLoop 薄接口化后方法体调 native,rust 实现按 relay-raw-chunks
+- 验证:e2e carcontrol(流式工具调用)+ navi POI(stream events)行为对比 java 模式基线
+
+### 8.2 其他已知差异(本会话发现)
+
+- `CockpitControllerUaSupport.wireCheckpointPersist`:cockpit 新增,rust 侧无(本会话批量 cp 致编译错误,已 git checkout 还原)。下沉 controller 时核对。
+- `CockpitAbilityManager` `RemoteA2aProgressSpeakBridge.forward` 签名:cockpit 4 参数 vs rust 3 参数。下沉 singleagent 时核对。
+- `McpAsyncTaskContext.buildFailedPrompt`:cockpit 新增,rust 无。下沉 mcp/tasks(阶段 6.3)时核对。
+
+下沉原则:**以 rust 仓已有实现为准**,java 薄接口对齐 rust;cockpit 专有新增方法若 demo 不用,java 侧删除(不影响 demo)。
+
+## 9. JNI bridge 设计
+
+### 9.1 新增 bridge 类
+
+| bridge | 阶段 | 对应模块 | 参考 |
+|--------|------|----------|------|
+| `JniCommon` | 1 | common(Loggers/工具) | - |
+| `JniFoundation` | 1 | foundation(llm client/tool base/mcp client) | `JniRunner` |
+| `JniMessageCodec` | 1 | POJO 转换(§7) | `jni_chunk_merge.rs` |
+| `JniSession` | 2 | session(补全) | `JniContextEngine` |
+| `JniContextEngine` 扩展 | 2 | context(补全,已有 1 native) | 已有 |
+| `JniSysop` | 2 | sysop 薄壳 | - |
+| `JniController` 扩展 | 3 | controller(补全,已有 3 native) | 已有 |
+| `JniRunner` 扩展 | 4 | runner(补全,已有 1 native) | 已有 |
+| `JniSingleAgent` | 5 | singleagent | `JniController` |
+| `JniMcpTasks` | 6 | mcp/tasks(延后) | - |
+
+### 9.2 对象生命周期
+
+- **短生命周期对象**(方法内):JNI 局部引用,方法结束自动释放
+- **长生命周期对象**(session/agent):java 字段存 `long handle`(rust `Box::into_raw`),native 方法用 handle 取回 `&T`/`&mut T`;finalize 时 native 释放(`Box::from_raw`)
+- **回调 java**:rust 持有 `JNIEnv` + 全局引用(`GlobalRef`),通过 `JNIEnv::call_method` 调 java 方法(如 emitter.emit)
+
+## 10. 关键风险验证
+
+### R-1: mcp/tasks 循环依赖(阶段 1 风险)
+
+- **风险**:`foundation/tool/mcp/tasks`(14)+ `CockpitMcpTool` 依赖未下沉的 controller/singleagent,阶段 1 下沉会循环卡住
+- **验证(✅ 已完成,源码级)**:
+  - `grep use crate:: foundation/` 确认 foundation rust 只依赖 `common::exception` + `common::schema::BaseCard`,**不依赖 controller/singleagent**
+  - `grep import foundation/ controller|singleagent` 确认 java foundation 对 controller/singleagent 的依赖**全部集中在 mcp/tasks + CockpitMcpTool**(15 类)
+- **处理**:阶段 1 延后 mcp/tasks(保留 java),阶段 6.3 下沉(§6.1)
+- **结论**:foundation 核心阶段 1 可独立下沉,无循环阻塞
+
+### R-2: foundation rust 自包含性(阶段 1 风险)
+
+- **风险**:foundation rust 若依赖 java common/session(未下沉),下沉需 JNI 回调 java
+- **验证(✅ 已完成)**:`grep "use crate::" foundation/` 确认 foundation rust 仅依赖 `crate::common`(exception/schema),common 与 foundation 同阶段 1 下沉
+- **结论**:foundation rust 自包含,阶段 1 下沉零 JNI 回调 java 其他模块
+
+### R-3: POJO JNI 转换正确性(阶段 1 风险)
+
+- **风险**:`llm.schema` 保留 java,rust foundation 调 LLM 需 java POJO <-> rust struct 转换,字段遗漏/类型不符致消息损坏
+- **验证(✅ 已完成)**:
+  - rust `BaseMessage`/`AssistantMessage`/`ToolCall` 结构与 java POJO 字段对齐(§7.2)
+  - `ToolCall` `#[serde(rename = "type")]` 注解 + car_control 120303 修复注释,证明 JSON 中转模式已验证
+- **处理**:JSON 中转 + `JniMessageCodec`(§7.3);e2e carcontrol(工具调用)+ navi POI 验证消息完整性
+- **结论**:转换模式成熟,风险可控
+
+### R-4: ReactLoop 行为对齐(阶段 3 风险,待验证)
+
+- **风险**:java `ReactLoop`(cockpit 迁移版,可能 adaptChunk)与 rust `react_task_executor`/`react_agent`(relay-raw-chunks)行为差异
+- **验证(部分完成)**:
+  - ✅ rust controller 无 `ReactLoop` 类,对应 `react_task_executor.rs`(125 行)
+  - ✅ git log `26f6061` 确认 rust ReActAgent 已 relay raw chunks
+  - ⏳ 阶段 3 spike:逐方法对比 java ReactLoop 与 rust react_task_executor,以 rust 为准
+- **处理**:阶段 3 下沉时行为对齐(§8.1),e2e carcontrol/navi POI 对比基线
+- **结论**:风险识别清晰,阶段 3 处理
+
+### R-5: foundation 先下沉顺序(阶段 1 风险)
+
+- **风险**:foundation 先下沉是否真让 context 阶段 2 受益(避免 JNI 回调)
+- **验证(✅ 已完成)**:
+  - `grep "use crate::foundation" context_engine/` 确认 context_engine 多处依赖 foundation(`BaseMessage`/`ToolInfo`/`ToolCall`,§4.1)
+  - foundation rust 自包含(R-2),可独立先下沉
+  - rust 依赖链 foundation <- context_engine <- controller <- single_agent(§4.1)
+- **结论**:foundation 先下沉正确,context 阶段 2 直接用 rust foundation,零 JNI 回调
+
+### R-6: controller↔singleagent 循环(阶段 3/5 风险,待验证)
+
+- **风险**:rust 侧 controller↔singleagent 真实循环,下沉顺序错误卡住
+- **验证(部分完成)**:
+  - ✅ grep 确认 controller 用 single_agent(AbilityManager/AgentCard/ReActAgent),single_agent 用 controller(Controller/ControllerConfig/EventHandler/InputEvent)
+  - ⏳ 阶段 3 spike:定义 `AgentPort` trait 抽象 controller 所需 singleagent 能力,验证 JNI 回调桩可行
+- **处理**:阶段 3 controller 先下沉(JNI 回调桩),阶段 5 singleagent 下沉(替换原生,§6.2)
+- **结论**:rust 循环真实,trait + JNI 桩过渡方案可行(参考阶段 0 已有 9 native 类的 bridge 经验)
+
+## 11. 验证策略
+
+### 11.1 每阶段验证(门禁)
+
+1. `cargo test -p openjiuwen-core`(rust 单测)
+2. `./build.sh --clean --install`(rust jar 重建,PyO3 maturin + cargo .so + mvn jar)
+3. `mvn Jiuwen-BBP rust mode` BUILD SUCCESS(rust jar 集成)
+4. e2e smoke(navi POI 6/6 基线 + carcontrol + 跨领域并行不破坏)
+
+### 11.2 阶段 6 全量验证
+
+- 149 用例 e2e 通过率对比 java 模式基线
+- rust jar 体积对比(java 薄接口化前后)
+- 双实现消除确认(rust 唯一核心逻辑源)
+- 循环依赖解耦确认(controller↔singleagent trait 全原生,mcp/tasks 已下沉)
+
+### 11.3 回退策略
+
+- 每阶段独立 git commit,失败可 `git revert` 单阶段
+- java 薄接口化保留 public API,demo 不受影响(最坏情况:java 方法体 fallback 纯 java,但需保留原实现注释)
+- rust jar 与 java jar 可共存(`switch-agent-core.py` rust/java 模式切换)
+
+## 12. 不在范围
+
+- `com.openjiuwen.extensions`(依赖 core,core 下沉完成后独立 proposal)
+- `openjiuwen_demo`(不修改,仅 e2e 验证)
+- `jiuwen-bbp` 仓(`openjiuwen_extension`/`openjiuwen_src` 只读参考)
+- `openjiuwen_cockpit_eval`(不修改)
+
+## 13. 关键风险验证总结
+
+| 风险 | 阶段 | 状态 | 结论 |
+|------|------|------|------|
+| R-1 mcp/tasks 循环 | 1 | ✅ 源码验证 | foundation 核心自包含,mcp/tasks 延后阶段 6.3 |
+| R-2 foundation 自包含 | 1 | ✅ 源码验证 | foundation rust 只依赖 common,零 JNI 回调 |
+| R-3 POJO 转换 | 1 | ✅ 源码验证 | JSON 中转成熟(ToolCall type 重命名已验证) |
+| R-4 ReactLoop 对齐 | 3 | ⏳ 阶段 3 spike | 以 rust relay-raw-chunks 为准 |
+| R-5 foundation 先下沉 | 1 | ✅ 源码验证 | context 依赖 foundation 38 处,先下沉正确 |
+| R-6 controller↔singleagent | 3/5 | ⏳ 阶段 3 spike | trait + JNI 桩过渡,阶段 5 替换原生 |
+
+**阶段 1 启动门禁**:R-1/R-2/R-3/R-5 已源码验证通过,foundation 阶段 1 可启动实施。R-4/R-6 为阶段 3/5 风险,阶段 1 不阻塞。
