@@ -161,6 +161,17 @@ pub fn merge_request_config(
     if ov.stop.is_some() {
         merged.stop = ov.stop.clone();
     }
+    // user / seed / extra_fields override (mirrors the positional-arg override
+    // semantics above: presence in the override wins).
+    if ov.user.is_some() {
+        merged.user = ov.user.clone();
+    }
+    if ov.seed.is_some() {
+        merged.seed = ov.seed;
+    }
+    if ov.extra_fields.is_some() {
+        merged.extra_fields = ov.extra_fields.clone();
+    }
     merged
 }
 
@@ -399,6 +410,29 @@ impl OpenAIModelClient {
             body["stop"] = serde_json::Value::String(stop.clone());
         }
 
+        // Forward OpenAI `user` (end-user id) and `seed` (deterministic
+        // sampling) when the config carries them - mirrors java
+        // `ModelRequestConfig.user`/`seed` which flatten to top-level request
+        // keys. Without this the params survive the java->rust JSON crossing
+        // but never reach the provider.
+        if let Some(user) = &request_config.user {
+            body["user"] = serde_json::Value::String(user.clone());
+        }
+        if let Some(seed) = request_config.seed {
+            body["seed"] = serde_json::Value::Number(seed.into());
+        }
+
+        // Flatten extra provider-specific params (frequency_penalty /
+        // presence_penalty / logit_bias / ...) to top-level keys, matching
+        // java `ModelRequestConfig` `@JsonAnyGetter` flattening. Keys already
+        // set above (model/messages/temperature/top_p/stream/max_tokens/stop/
+        // user/seed/tools) take precedence - extra_fields only adds new keys.
+        if let Some(serde_json::Value::Object(extra)) = &request_config.extra_fields {
+            for (key, value) in extra {
+                body[key] = value.clone();
+            }
+        }
+
         if let Some(tool_infos) = tools {
             let tools_json: Vec<serde_json::Value> = tool_infos.iter().map(|t| {
                 serde_json::json!({
@@ -631,9 +665,16 @@ impl BaseModelClient for OpenAIModelClient {
 
                     if let Some(data) = line.strip_prefix("data: ") {
                         if let Ok(json) = serde_json::from_str::<serde_json::Value>(data) {
-                            if let Some(delta) = json.get("choices")
-                                .and_then(|c| c.get(0))
-                                .and_then(|c| c.get("delta"))
+                            // `finish_reason` rides on the choice (null
+                            // mid-stream, set on the final chunk). Hoist the
+                            // choice once so both the delta and usage branches
+                            // can read it.
+                            let choice = json.get("choices").and_then(|c| c.get(0));
+                            let finish_reason = choice
+                                .and_then(|c| c.get("finish_reason"))
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string());
+                            if let Some(delta) = choice.and_then(|c| c.get("delta"))
                             {
                                 let content = delta.get("content")
                                     .and_then(|c| c.as_str())
@@ -668,6 +709,7 @@ impl BaseModelClient for OpenAIModelClient {
                                     reasoning_content,
                                     tool_calls: chunk_tool_calls,
                                     usage_metadata: None,
+                                    finish_reason: finish_reason.clone(),
                                     prompt_token_ids: None,
                                     completion_token_ids: None,
                                     logprobs: None,
@@ -684,6 +726,7 @@ impl BaseModelClient for OpenAIModelClient {
                                     reasoning_content: None,
                                     tool_calls: None,
                                     usage_metadata: Some(metadata),
+                                    finish_reason: finish_reason.clone(),
                                     prompt_token_ids: None,
                                     completion_token_ids: None,
                                     logprobs: None,

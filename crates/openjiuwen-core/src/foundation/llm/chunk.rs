@@ -14,6 +14,15 @@ pub struct AssistantMessageChunk {
     pub tool_calls: Option<Vec<ToolCall>>,
     #[serde(default)]
     pub usage_metadata: Option<UsageMetadata>,
+    /// Finish reason from the final streaming chunk (`"stop"` / `"tool_calls"`
+    /// / `"length"` / `"content_filter"`) - mirrors java
+    /// `AssistantMessageChunk.finishReason` (inherited from
+    /// `AssistantMessage`, `@JsonProperty("finish_reason")`).
+    /// OpenAI-compatible providers send this on the last SSE chunk; without
+    /// it the Java host cannot tell how the stream terminated. `add()` takes
+    /// the latter (the final chunk carrying the reason wins).
+    #[serde(default)]
+    pub finish_reason: Option<String>,
     #[serde(default)]
     pub prompt_token_ids: Option<Vec<u32>>,
     #[serde(default)]
@@ -29,6 +38,7 @@ impl AssistantMessageChunk {
             reasoning_content: None,
             tool_calls: None,
             usage_metadata: None,
+            finish_reason: None,
             prompt_token_ids: None,
             completion_token_ids: None,
             logprobs: None,
@@ -107,6 +117,11 @@ impl AssistantMessageChunk {
         if other.usage_metadata.is_some() {
             self.usage_metadata = other.usage_metadata.clone();
         }
+
+        // Take the last finish_reason (sent on the final chunk).
+        if other.finish_reason.is_some() {
+            self.finish_reason = other.finish_reason.clone();
+        }
     }
 }
 
@@ -139,6 +154,7 @@ mod tests {
             reasoning_content: None,
             tool_calls: None,
             usage_metadata: None,
+            finish_reason: None,
             prompt_token_ids: None,
             completion_token_ids: None,
             logprobs: None,
@@ -170,6 +186,7 @@ mod tests {
             reasoning_content: None,
             tool_calls: Some(vec![tc]),
             usage_metadata: None,
+            finish_reason: None,
             prompt_token_ids: None,
             completion_token_ids: None,
             logprobs: None,
@@ -206,5 +223,47 @@ mod tests {
         };
         let result = merge_chunks(left, &right);
         assert_eq!(result.content, Some("ab".into()));
+    }
+
+    #[test]
+    fn chunk_finish_reason_latter_wins() {
+        // OpenAI sends finish_reason on the final chunk; add() must let the
+        // later (final) value win so the merged chunk reports how the stream
+        // terminated.
+        let mut left = AssistantMessageChunk {
+            finish_reason: Some("stop".into()),
+            ..AssistantMessageChunk::empty()
+        };
+        let right = AssistantMessageChunk {
+            finish_reason: Some("tool_calls".into()),
+            ..AssistantMessageChunk::empty()
+        };
+        left.add(&right);
+        assert_eq!(left.finish_reason, Some("tool_calls".into()));
+    }
+
+    #[test]
+    fn chunk_finish_reason_kept_when_other_none() {
+        let mut left = AssistantMessageChunk {
+            finish_reason: Some("length".into()),
+            ..AssistantMessageChunk::empty()
+        };
+        let right = AssistantMessageChunk::empty();
+        left.add(&right);
+        assert_eq!(left.finish_reason, Some("length".into()));
+    }
+
+    #[test]
+    fn chunk_finish_reason_roundtrip() {
+        let chunk = AssistantMessageChunk {
+            content: Some("hi".into()),
+            finish_reason: Some("stop".into()),
+            ..AssistantMessageChunk::empty()
+        };
+        let json = serde_json::to_string(&chunk).unwrap();
+        assert!(json.contains("\"finish_reason\":\"stop\""),
+            "finish_reason must serialize: {}", json);
+        let back: AssistantMessageChunk = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.finish_reason, Some("stop".into()));
     }
 }

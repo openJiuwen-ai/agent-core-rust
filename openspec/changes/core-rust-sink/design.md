@@ -234,7 +234,7 @@ java AssistantMessage ──toJson()──→ JSON string ──serde_json::from
 rust AssistantMessage ──serde_json::to_string──→ JSON string ──fromJson()──→ java AssistantMessage
 ```
 
-### 7.2 字段对齐(源码验证 ✅)
+### 7.2 字段对齐(源码验证 ✅,1.6 审计补全)
 
 rust `BaseMessage`/`AssistantMessage`/`ToolCall` 结构已与 java 对齐:
 - `BaseMessage`:role/content/name/tool_call_id/tool_calls/reasoning_content/metadata
@@ -242,6 +242,18 @@ rust `BaseMessage`/`AssistantMessage`/`ToolCall` 结构已与 java 对齐:
 - `ToolCall`:id/type_/name/arguments/index,其中 `type_` 用 `#[serde(rename = "type")]`(处理 rust 关键字 <-> java `type`)
 
 **已有经验**:`ToolCall` 注释记载 car_control 用例 120303 错误(`invalid messages json`),根因是 serde 未重命名 `type_` -> `type`,导致 java ToolCall(`"type":"function"`)反序列化失败。已修复。证明 JSON 中转模式成熟。
+
+**1.6 字段完备性审计(14 schema 类逐字段核对)修复**:
+- `ModelClientConfig.custom_headers`:加 `#[serde(rename = "headers")]`。rust `OpenAIModelClient::build_request` 实际读此字段发 HTTP header,但 java `@JsonProperty("headers")` 发 "headers" 反序列化到 rust `custom_headers`(无 rename)为 None,自定义 header(鉴权/代理)静默丢失。**当前激活路径**。
+- `ModelRequestConfig`:补 `user`/`seed`/`extra_fields`。java POJO 有 user(OpenAI end-user id)/seed(可复现性)/extraFields(`@JsonAnyGetter` 平铺 frequency_penalty/presence_penalty 等),rust 无则 java->rust 丢弃。`extra_fields` 用 `#[serde(flatten)] Option<Value>` 捕获未知 key;`build_request_body_with_config` 透传 user/seed/extra_fields 到 OpenAI 请求。
+- `AssistantMessageChunk`:补 `finish_reason`。OpenAI streaming 最后 chunk 的 choice.finish_reason(stop/tool_calls/length)rust 丢弃,java 收不到终止原因。chunk.rs 加字段 + `add()` 取 latter + client.rs stream 解析 choice.finish_reason。
+- `AudioGenerationResponse.audio_data`/`VideoGenerationResponse.video_data`:`Vec<u8>` -> `String`(base64)。jackson byte[] 序列化为 base64 字符串,serde Vec<u8> 序列化为 JSON number array,不兼容。当前 rust `generate_speech/video` 抛 not implemented(schema 对齐为后续实现铺路)。
+
+**1.6 审计"不修"决策(方向性核对,避免误报)**:
+- `UsageMetadata` java 7 个监控字段(code/errMsg/totalLatency/firstTokenTime/requestStartTime/prompt/taskId):rust `parse_invoke_response` 只从 provider 取 token 计数,**不产生**这些 java 业务监控字段;rust->java 时 jackson 缺失字段用默认值,java 业务层自填。不修。
+- `AssistantMessage.parser_content`:java output parser 后处理产物,rust 不产生。不修。
+- `ModelRequestConfig.model_name` `alias="model"`:当前只 java->rust 单向(Model 构造),alias 够用,改 rename 无收益引风险。不修。
+- `AssistantMessageChunk.content` `Option<String>` vs java `Object`:OpenAI streaming delta.content 都是 String,multimodal 不在 streaming,当前无影响;改类型牵连 `add()` 合并逻辑。不修(标已知限制)。
 
 ### 7.3 JniMessageCodec
 
@@ -312,11 +324,12 @@ git log `26f6061 refactor(jni): drop streamEvents/adaptChunk from core ReActAgen
 ### R-3: POJO JNI 转换正确性(阶段 1 风险)
 
 - **风险**:`llm.schema` 保留 java,rust foundation 调 LLM 需 java POJO <-> rust struct 转换,字段遗漏/类型不符致消息损坏
-- **验证(✅ 已完成)**:
+- **验证(✅ 已完成,1.6 逐字段审计补全)**:
   - rust `BaseMessage`/`AssistantMessage`/`ToolCall` 结构与 java POJO 字段对齐(§7.2)
   - `ToolCall` `#[serde(rename = "type")]` 注解 + car_control 120303 修复注释,证明 JSON 中转模式已验证
+  - **1.6**:14 schema 类逐字段核对,修 4 处不对齐(ModelClientConfig headers rename / ModelRequestConfig user-seed-extra_fields / AssistantMessageChunk finish_reason / Generation*Response byte[]->String base64),3 处经方向性核对确认不修(UsageMetadata 监控字段/AssistantMessage.parser_content/ModelRequestConfig.model_name alias,均 java 业务层产物 rust 不产生或当前无回传路径)。详见 §7.2
 - **处理**:JSON 中转 + `JniMessageCodec`(§7.3);e2e carcontrol(工具调用)+ navi POI 验证消息完整性
-- **结论**:转换模式成熟,风险可控
+- **结论**:转换模式成熟,风险可控;1.6 审计后字段完备性已闭环
 
 ### R-4: ReactLoop 行为对齐(阶段 3 风险,待验证)
 
