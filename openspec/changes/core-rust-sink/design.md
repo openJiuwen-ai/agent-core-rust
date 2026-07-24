@@ -202,16 +202,22 @@ java 依赖矩阵显示 `foundation` 依赖 `controller`(13)/`singleagent`(15),�
 
 原方案先 session/context(阶段 1),后 foundation(阶段 2)。问题:`context` 依赖 `foundation` 38 处,若 context 先下沉,rust context 需 38 处 JNI 回调 java foundation(大量回调,复杂且慢)。
 
-调整后 foundation 先下沉(阶段 1):`context` 阶段 2 下沉时直接用 rust foundation(零 JNI 回调)。`foundation` 自身虽 java 侧 mcp/tasks 依赖 controller/singleagent,但该部分延后(§6.1),foundation 核心下沉无循环。净收益:消除 context→foundation 38 处 JNI 回调,仅引入 mcp/tasks 15 类延后(可控)。
+调整后 foundation 先下沉(阶段 1):`context` 阶段 2 下沉时直接用 rust foundation(零 JNI 回调)。`foundation` 自身虽 java 侧 mcp/tasks 依赖 controller/singleagent,但该部分延后(§6.1),foundation 核心下沉无循环。净收益:消除 context→foundation 38 处 JNI 回调,仅引入 mcp/tasks 7 类真耦合延后(可控,另 21 类纯逻辑随消费端在阶段 3/5/6.3 下沉,见 §6.1)。
 
 ## 6. 循环依赖处理
 
-### 6.1 mcp/tasks 延后(R-1,阶段 1 → 阶段 6.3)
+### 6.1 mcp/tasks 延后(R-1,阶段 1 → 阶段 6.3,2026-07-24 逐文件复核修正)
 
-`foundation/tool/mcp/tasks`(14 类)+ `CockpitMcpTool` 依赖未下沉的 controller/singleagent。阶段 1 策略:
-- **保留 java 实现不变**(不下沉、不改薄壳),15 类继续纯 java 运行
-- `mcp` client 基础(`McpClient`/`McpClientFactory`/`McpServerConfig`/`McpToolCard`)阶段 1 下沉(rust `streamable_http_client`/`stdio_client` 自包含)
-- 阶段 6.3:singleagent/controller 已 rust 化,mcp/tasks 15 类此时下沉,rust 侧直接用 rust controller/singleagent(无 JNI 回调)
+`foundation/tool/mcp/tasks`(27 类)+ `CockpitMcpTool` 原笼统标"15 类依赖 controller/singleagent"。逐文件 `import` 边界复核后分两档:
+
+- **7 类真耦合 controller/singleagent/session(延后 6.3)**:`McpAsyncTaskContext`(758 行)/`McpAsyncTaskProgressEventPublisher`/`McpAsyncTaskProgressPayload`/`McpAsyncTaskRunner`/`McpInputRespRail`/`McpSessionStreamSupport`/`CockpitMcpTool`(358 行)—— 直接 import `controller.*`/`singleagent.*`/`session.*`,必须等阶段 3/5 下沉后 rust 化
+- **21 类 0 跨模块依赖纯逻辑/工具/POJO(随消费端下沉,非 R-1 阻塞)**:`McpTaskPoller`/`McpTaskJsonRpc`/`McpInputRespJsonUtil`/`McpPendingInputRegistry`/`McpAsyncTaskPrompts`/`RustCapabilitiesMcpClient`/`McpTaskRpcSteps` 等 21 类只 import `common`(已 rust)/`foundation`(已 rust)/mcp SDK,**不依赖 controller/singleagent/session/context/runner**;但其 java consumer 分布在:`CockpitMcpTool`(延后 6.3)/`CockpitSdkMcpClient`+`CockpitMcpClientRegistrar`(sdk 4 类,留 java)/`ReactLoop`+`ReActTaskExecutor`+`BackgroundCompletionAsyncEventEmitter`(controller 阶段 3)/`CockpitAbilityManager`+`BackgroundDelegationResultPublisher`(singleagent 阶段 5)
+
+阶段 1 策略(决策:**21 类随消费端下沉,不在阶段 1 下沉**):
+- **保留 java 实现不变**(不下沉、不改薄壳),7 类真耦合 + 21 类纯逻辑均继续纯 java 运行
+- **不在阶段 1 下沉 21 类纯逻辑**:rust 侧下沉后无 consumer 链路 = 死代码,e2e 验证不到(POJO 中转那种 JSON 边界触达不到 task 编排逻辑),违背"每步验证"原则;且 `McpAsyncTaskContext`(758 行,真耦合)无论何时都留 6.3,21 类单独下沉价值有限。**21 类随消费端下沉**:阶段 3 controller 下沉 `ReactLoop`/`ReActTaskExecutor` 时一并 rust 化其引用的 task 类,阶段 5 singleagent 下沉 `CockpitAbilityManager` 时同;`CockpitMcpTool`+其消费的 task 类一并留 6.3
+- `mcp` client 基础(`McpClient`/`McpClientFactory`/`McpServerConfig`/`McpToolCard`)阶段 1 已下沉(rust `streamable_http_client`/`stdio_client` 自包含,1.3 完成)
+- 阶段 6.3:singleagent/controller 已 rust 化,7 类真耦合 + `CockpitMcpTool`+其消费的 task 类此时下沉,rust 侧直接用 rust controller/singleagent(无 JNI 回调);阶段 3/5 已下沉的 task 类此时对齐
 
 **风险**:阶段 1-5 期间 mcp/tasks 是 java,调用已下沉的 rust mcp-client 需 JNI(java mcp/tasks -> native -> rust mcp-client)。可接受(mcp-client 是基础能力,mcp/tasks 是编排,边界清晰)。
 
@@ -308,11 +314,11 @@ git log `26f6061 refactor(jni): drop streamEvents/adaptChunk from core ReActAgen
 
 ### R-1: mcp/tasks 循环依赖(阶段 1 风险)
 
-- **风险**:`foundation/tool/mcp/tasks`(14)+ `CockpitMcpTool` 依赖未下沉的 controller/singleagent,阶段 1 下沉会循环卡住
-- **验证(✅ 已完成,源码级)**:
+- **风险**:`foundation/tool/mcp/tasks`(27 类)+ `CockpitMcpTool` 依赖未下沉的 controller/singleagent,阶段 1 下沉会循环卡住
+- **验证(✅ 已完成,源码级,2026-07-24 逐文件复核)**:
   - `grep use crate:: foundation/` 确认 foundation rust 只依赖 `common::exception` + `common::schema::BaseCard`,**不依赖 controller/singleagent**
-  - `grep import foundation/ controller|singleagent` 确认 java foundation 对 controller/singleagent 的依赖**全部集中在 mcp/tasks + CockpitMcpTool**(15 类)
-- **处理**:阶段 1 延后 mcp/tasks(保留 java),阶段 6.3 下沉(§6.1)
+  - `grep import foundation/ controller|singleagent` 确认 java foundation 对 controller/singleagent 的依赖**集中在 mcp/tasks + CockpitMcpTool**(7 类真耦合:`McpAsyncTaskContext`/`McpAsyncTaskProgressEventPublisher`/`McpAsyncTaskProgressPayload`/`McpAsyncTaskRunner`/`McpInputRespRail`/`McpSessionStreamSupport`/`CockpitMcpTool`);另 21 类纯逻辑 0 跨模块依赖,但 java consumer 在 controller/singleagent/sdk,随消费端阶段 3/5/6.3 下沉(见 §6.1)
+- **处理**:阶段 1 延后 mcp/tasks(7 类真耦合保留 java + 21 类纯逻辑随消费端,不下沉),阶段 6.3 下沉 7 类真耦合 + CockpitMcpTool(§6.1)
 - **结论**:foundation 核心阶段 1 可独立下沉,无循环阻塞
 
 ### R-2: foundation rust 自包含性(阶段 1 风险)
