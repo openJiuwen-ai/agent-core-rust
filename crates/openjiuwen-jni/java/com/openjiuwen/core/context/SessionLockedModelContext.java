@@ -32,8 +32,17 @@ public final class SessionLockedModelContext extends ModelContext {
         this.delegate = delegate;
     }
 
-    ModelContext unwrap() {
+    public ModelContext unwrap() {
         return delegate;
+    }
+
+    /** Unwrap nested locks to the underlying buffer context. */
+    public static ModelContext unwrapFully(ModelContext context) {
+        ModelContext current = context;
+        while (current instanceof SessionLockedModelContext locked) {
+            current = locked.unwrap();
+        }
+        return current;
     }
 
     @Override

@@ -13,6 +13,7 @@ use crate::context_engine::schema::{ContextStats, ContextWindow, OffloadCapableC
 use crate::context_engine::token::TokenCounter;
 use crate::foundation::llm::message::BaseMessage;
 use crate::foundation::tool::schema::ToolInfo;
+use crate::sys_operation::runtime::SysOperationRuntime;
 
 /// Model context — holds conversation history and manages context window.
 ///
@@ -41,6 +42,11 @@ pub struct ModelContext {
     workspace_dir: String,
     config: ContextEngineConfig,
     token_counter: Option<Arc<dyn TokenCounter>>,
+    /// Optional `SysOperationRuntime` for filesystem offload (mirrors Java
+    /// `ModelContext.sysOperation()`). When `None`, the Filesystem offload
+    /// path falls back to a direct `std::fs::write` for absolute paths (same
+    /// as Java's `sysOperation == null` → `Files.writeString` fallback).
+    sys_operation: Option<Arc<SysOperationRuntime>>,
 }
 
 impl ModelContext {
@@ -69,7 +75,18 @@ impl ModelContext {
             workspace_dir: String::new(),
             config,
             token_counter,
+            sys_operation: None,
         }
+    }
+
+    /// Attach a `SysOperationRuntime` for filesystem offload support (mirrors
+    /// Java `ModelContext` carrying `sysOperation`). When set, the Filesystem
+    /// offload branch routes writes through `SysOperationRuntime::write_file_sync`
+    /// (honoring `work_dir` resolution); when unset, it falls back to direct
+    /// `std::fs::write` for absolute paths (matching Java's null-sysOperation
+    /// fallback).
+    pub fn with_sys_operation(&mut self, sys_op: Arc<SysOperationRuntime>) {
+        self.sys_operation = Some(sys_op);
     }
 
     pub fn add_message(&mut self, message: BaseMessage) {
@@ -504,6 +521,7 @@ impl Clone for ModelContext {
             workspace_dir: self.workspace_dir.clone(),
             config: self.config.clone(),
             token_counter: self.token_counter.clone(),
+            sys_operation: self.sys_operation.clone(),
         }
     }
 }
@@ -544,6 +562,10 @@ impl ProcessorContext for ModelContext {
 
     fn as_offload_capable(&mut self) -> Option<&mut dyn OffloadCapableContext> {
         None
+    }
+
+    fn sys_operation(&self) -> Option<&SysOperationRuntime> {
+        self.sys_operation.as_deref()
     }
 }
 

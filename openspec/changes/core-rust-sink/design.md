@@ -135,6 +135,23 @@ common 38 类盘点(constants 1 + exception 28 + logging 5 + reactive 1 + schema
 
 **UUID 格式跨边界说明**(源码验证):java UUID 格式**不一致**--部分去横线(`BaseCard.id`/`McpServerConfig.serverId`/`BackgroundCompletionAsyncEventEmitter.replyId`/`ContextProcessor.offloadHandle`/`AgentStreamEventEmitter`/`A2ATransformer.message_id`),部分保留横线(`AgentSessionApi.sessionId`/`Event.eventId`/`RunnerConfig.instanceId`/`ModelClientConfig.clientId`/`McpAsyncTaskRunner.correlationId`)。rust 现状全用带横线 `Uuid::new_v4().to_string()`。1.5a 仅对齐 `BaseCard.id`(common 范围,java 去横线);其他模块 rust UUID 生成点(`session`/`event`/`instance`/`client` id)java 对应字段多保留横线,rust 现状已匹配,**各模块下沉阶段(2-5)逐个核对 java 对应字段格式**(若 java 去横线则 rust 同步 `.simple()`)。
 
+### 2.7 context 能力盘点 + 差距(阶段 2.2,逐类源码验证 2026-07-24)
+
+`context` 19 类 2522 行,rust `context_engine/` 4661 行(超量 1.85×),JNI 桥接 14 native 已就绪,rust 覆盖度 ~95%。真差距仅 4 处:
+
+| 差距 | 处置 | 验证 |
+|---|---|---|
+| (G1)`ContextEngineConfig.validate()` rust 无 | 补 rust `validate() -> Result<(), String>` 镜像 java 4 条 gt=0 校验 | +5 测试 |
+| (G2)`offload_messages` Filesystem 分支 no-op fallback | `SysOperationRuntime` 加同步 `write_file_sync`(core 不能 block_on jni TOKIO_RUNTIME);`ModelContext` 加 `sys_operation` 字段;`ProcessorContext` trait 加 `sys_operation()` 默认 None;Filesystem 分支:有 sysop→write_file_sync,无 sysop→绝对路径 std::fs::write(对齐 java `sysOperation==null` Files.writeString),失败回 in-memory | +3 测试 |
+| (G3)`compressContext` JNI 桥接缺 | `ce_context_compress` native + 注册(rust `compress_context` 已实现);`JniContextEngine.nativeContextCompress` + `compress` wrapper;`JniModelContext.compressContext` override(原 java 抛 UnsupportedOperationException) | mvn compile + e2e 起服务验证 JNI_OnLoad |
+| (G4)`SessionLockedModelContext.unwrapFully` 缺 | 补 `unwrapFully` 公共静态方法 + `unwrap()` 改 public,对齐 extension 版本(`UaCommitHelper:206` 真用) | mvn compile(extension override 副本同签名兼容) |
+
+**保留 java(13 类,已对齐不下沉)**:POJO 7(`ContextStats`/`ContextWindow`/`ContextEngineConfig`/`ContextEvent`/`OffloadMessages`+4 子类/`OffloadMixin` serde 镜像);interface/abstract 4(`ModelContext`/`OffloadCapableContext`/`StatefulContext`/`TokenCounter` rust trait/concrete 对应,java 类型系统保留供 demo 扩展点如 `UppercaseRoleContextProcessor extends ContextProcessor`);并发原语 2(`SessionSharedBufferLock`/`SessionLockedModelContext` JVM ReentrantLock,rust 用 Arc<Mutex> 等价)。
+
+**方向性确认保留 java(非缺口)**:`ContextEngine.contextPool`/`loadStateFromSession`/`coerceMessages`/`processContextId`/`PROCESSOR_REGISTRY`/`registerProcessor` 是**有意保留的 per-engine java 缓存层**(java 注释明确"Do NOT consult global Rust CONTEXT_REGISTRY"——rust `CONTEXT_REGISTRY` 是全局的,跨 engine 实例会泄漏 stale shared-buffer pollution,下沉到 rust = 重复造全局 registry)。`registerProcessor(Class)` 反射路径保留 java,demo 的 Java processor 子类当前 disabled 不真生效,rust `build_processors` 有"warn skip"防御,Java host processor 经 JNI 反调桥接作为独立子任务推迟。
+
+**延后(不在 2.2 范围)**:`CockpitContextEngine` 依赖 `controller.ControllerConfig`+`CockpitControllerConfigSupport` → 阶段 3 controller 下沉后处理;`ContextEngine.loadStateFromSession` rust 化依赖 session 桥接统一;Java host processor 桥接独立子任务。
+
 ## 3. 下沉模式详解(JNI bridge)
 
 ### 3.1 桥接模式(参考已有 9 native 类)

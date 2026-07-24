@@ -159,6 +159,15 @@ public class JniModelContext extends ModelContext {
         return null;
     }
 
+    @Override
+    public String compressContext(List<String> processorTypes, Map<String, Object> kwargs) {
+        // Delegate to the Rust compression-processor pipeline
+        // (ContextEngine.compress_context on the bound ModelContext). The base
+        // class raises UnsupportedOperationException; the Rust impl actually
+        // runs compression processors, so override to surface it.
+        return JniContextEngine.compress(contextHandle, processorTypes, kwargs);
+    }
+
     // --- JSON helpers ---
 
     private static String toJson(Object value) {

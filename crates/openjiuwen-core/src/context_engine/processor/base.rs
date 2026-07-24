@@ -85,6 +85,15 @@ pub trait ProcessorContext {
     /// use this for in-memory offload. Returns `None` for contexts that don't
     /// implement `OffloadCapableContext`.
     fn as_offload_capable(&mut self) -> Option<&mut dyn crate::context_engine::schema::OffloadCapableContext>;
+
+    /// Optional `SysOperationRuntime` for filesystem offload (mirrors Java
+    /// `ModelContext.sysOperation()`). Returns `None` when no sysop is
+    /// attached; the Filesystem offload branch then falls back to direct
+    /// `std::fs::write` for absolute paths (matching Java's null-sysOperation
+    /// `Files.writeString` fallback).
+    fn sys_operation(&self) -> Option<&crate::sys_operation::runtime::SysOperationRuntime> {
+        None
+    }
 }
 
 /// The ContextProcessor contract. Mirrors Java's abstract `ContextProcessor`.
@@ -190,10 +199,35 @@ pub fn offload_messages(
             offload_messages_to_memory(role, content, messages, context, &handle, extra_fields)
         }
         OffloadType::Filesystem { path } => {
-            // Filesystem offload needs SysOperation (step 1c) to actually write.
-            // Until then, fall back to in-memory offload — same behavior as Java's
-            // `writeOffloadToFile` returning false on missing SysOperation.
-            let _ = path;
+            // Filesystem offload writes the messages to `path` as JSON, then
+            // replaces them with a marker message (mirrors Java
+            // `ContextProcessor.writeOffloadToFile` + `offloadMessages`).
+            // Resolution/write honors the context's `SysOperationRuntime`
+            // (when attached) for `work_dir` resolution + error shape;
+            // otherwise falls back to direct `std::fs::write` for absolute
+            // paths (matching Java's `sysOperation == null` →
+            // `Files.writeString` fallback, which also requires an absolute
+            // path). On any write failure, degrades to in-memory offload
+            // (same as Java returning false).
+            if let Some(path_str) = path.as_deref().filter(|p| !p.is_empty()) {
+                let payload = build_offload_payload(&handle, messages);
+                let content_json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into());
+                let written = write_offload_file(context, path_str, content_json);
+                if written {
+                    let marked = format!(
+                        "{}[[OFFLOAD: handle={}, type=filesystem]]",
+                        content, handle
+                    );
+                    return Some(create_offload_message(
+                        role,
+                        &marked,
+                        &handle,
+                        "filesystem",
+                        extra_fields,
+                    ));
+                }
+            }
+            // No path / write failed → degrade to in-memory (Java false path).
             offload_messages_to_memory(role, content, messages, context, &handle, extra_fields)
         }
     }
@@ -219,6 +253,51 @@ fn offload_messages_to_memory(
     } else {
         None
     }
+}
+
+/// Build the on-disk offload payload: `{ offload_handle, messages: [...] }`,
+/// mirroring Java `writeOffloadToFile`'s payload (where each message is
+/// `messageToMap`). Rust's `BaseMessage` serializes directly via serde, so
+/// no per-message map conversion is needed.
+fn build_offload_payload(offload_handle: &str, messages: &[BaseMessage]) -> Value {
+    let mut map = serde_json::Map::new();
+    map.insert("offload_handle".into(), Value::String(offload_handle.to_string()));
+    let msgs: Vec<Value> = messages
+        .iter()
+        .map(|m| serde_json::to_value(m).unwrap_or(Value::Null))
+        .collect();
+    map.insert("messages".into(), Value::Array(msgs));
+    Value::Object(map)
+}
+
+/// Write the offload payload to `path`. When the context carries a
+/// `SysOperationRuntime`, route through `write_file_sync` (honors `work_dir`
+/// resolution, creates parent dirs). Otherwise fall back to direct
+/// `std::fs::write` for absolute paths only — matching Java's
+/// `sysOperation == null` branch, which returns false for relative paths.
+/// Returns `true` on success, `false` on any error (caller degrades to
+/// in-memory offload, same as Java's false return).
+fn write_offload_file(
+    context: &dyn ProcessorContext,
+    path: &str,
+    content_json: String,
+) -> bool {
+    if let Some(sysop) = context.sys_operation() {
+        return sysop.write_file_sync(path, content_json).is_ok();
+    }
+    // Java null-sysOperation fallback: absolute path only.
+    let p = std::path::Path::new(path);
+    if !p.is_absolute() {
+        return false;
+    }
+    if let Some(parent) = p.parent() {
+        if !parent.as_os_str().is_empty() {
+            if std::fs::create_dir_all(parent).is_err() {
+                return false;
+            }
+        }
+    }
+    std::fs::write(p, content_json).is_ok()
 }
 
 /// Create an offloaded message of the appropriate role, marking it with
@@ -452,5 +531,146 @@ mod tests {
         };
         let extra = HashMap::new();
         assert!(offload_messages("user", "x", &[], &mut ctx, None, &OffloadType::InMemory, &extra).is_none());
+    }
+
+    /// A `MockContext` variant that carries a `SysOperationRuntime`, to exercise
+    /// the `write_file_sync` path of filesystem offload.
+    struct MockContextWithSysop {
+        inner: MockContext,
+        sysop: crate::sys_operation::runtime::SysOperationRuntime,
+    }
+
+    impl ProcessorContext for MockContextWithSysop {
+        fn messages(&self) -> &[BaseMessage] {
+            self.inner.messages()
+        }
+        fn set_messages(&mut self, messages: Vec<BaseMessage>) {
+            self.inner.set_messages(messages);
+        }
+        fn session_id(&self) -> &str {
+            self.inner.session_id()
+        }
+        fn workspace_dir(&self) -> &str {
+            self.inner.workspace_dir()
+        }
+        fn as_offload_capable(&mut self) -> Option<&mut dyn crate::context_engine::schema::OffloadCapableContext> {
+            self.inner.as_offload_capable()
+        }
+        fn sys_operation(&self) -> Option<&crate::sys_operation::runtime::SysOperationRuntime> {
+            Some(&self.sysop)
+        }
+    }
+
+    fn temp_offload_path() -> String {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let n = SEQ.fetch_add(1, Ordering::Relaxed);
+        let mut p = std::env::temp_dir();
+        p.push(format!("offload_test_{}_{}.json", std::process::id(), n));
+        p.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn filesystem_offload_writes_file_and_marks_filesystem_type() {
+        // No sysop attached → direct std::fs::write for absolute paths.
+        let mut ctx = MockContext {
+            session_id: "s1".into(),
+            workspace_dir: "".into(),
+            messages: vec![],
+            offloaded: RefCell::new(HashMap::new()),
+        };
+        let path = temp_offload_path();
+        let _ = std::fs::remove_file(&path);
+        let to_offload = vec![msg("tool", "big result payload")];
+        let extra = HashMap::new();
+        let replacement = offload_messages(
+            "tool",
+            "trimmed",
+            &to_offload,
+            &mut ctx,
+            None,
+            &OffloadType::Filesystem { path: Some(path.clone()) },
+            &extra,
+        )
+        .expect("filesystem offload returns a marker");
+        // File written
+        assert!(std::path::Path::new(&path).exists(), "offload file should exist");
+        let written = std::fs::read_to_string(&path).unwrap();
+        assert!(written.contains("offload_handle"), "payload should carry handle");
+        assert!(written.contains("big result payload"), "payload should carry message content");
+        // Marker marked filesystem
+        assert!(replacement.content_str().contains("type=filesystem"));
+        let meta = replacement.metadata.expect("metadata set");
+        let obj = meta.as_object().expect("metadata object");
+        assert_eq!(obj.get("offload_type").and_then(|v| v.as_str()), Some("filesystem"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn filesystem_offload_relative_path_no_sysop_falls_back_to_memory() {
+        // Without a sysop, a relative path can't be resolved → fall back to
+        // in-memory offload (mirrors Java's `sysOperation == null` returning
+        // false for non-absolute paths).
+        let mut ctx = MockContext {
+            session_id: "s1".into(),
+            workspace_dir: "".into(),
+            messages: vec![],
+            offloaded: RefCell::new(HashMap::new()),
+        };
+        let to_offload = vec![msg("tool", "result")];
+        let extra = HashMap::new();
+        let replacement = offload_messages(
+            "tool",
+            "trimmed",
+            &to_offload,
+            &mut ctx,
+            None,
+            &OffloadType::Filesystem { path: Some("relative/no/abs.json".into()) },
+            &extra,
+        )
+        .expect("fallback produced an in-memory marker");
+        // Degraded to in-memory: buffer has the messages + marker says in_memory.
+        assert_eq!(ctx.offloaded.borrow().len(), 1);
+        assert!(replacement.content_str().contains("type=in_memory"));
+    }
+
+    #[test]
+    fn filesystem_offload_with_sysop_uses_work_dir_resolution() {
+        // sysop with work_dir=/tmp resolves a relative path against /tmp.
+        let card = crate::sys_operation::card::SysOperationCard::new(
+            crate::sys_operation::card::OperationMode::Local,
+            serde_json::json!({ "work_dir": std::env::temp_dir().to_string_lossy().to_string() }),
+        );
+        let sysop = crate::sys_operation::runtime::SysOperationRuntime::new(card);
+        let mut ctx = MockContextWithSysop {
+            inner: MockContext {
+                session_id: "s1".into(),
+                workspace_dir: "".into(),
+                messages: vec![],
+                offloaded: RefCell::new(HashMap::new()),
+            },
+            sysop,
+        };
+        // Relative path — sysop resolves against work_dir (temp dir).
+        let rel = format!("offload_sysop_test_{}.json", std::process::id());
+        let to_offload = vec![msg("tool", "sysop-resolved payload")];
+        let extra = HashMap::new();
+        let replacement = offload_messages(
+            "tool",
+            "trimmed",
+            &to_offload,
+            &mut ctx,
+            None,
+            &OffloadType::Filesystem { path: Some(rel.clone()) },
+            &extra,
+        )
+        .expect("sysop offload returns a marker");
+        assert!(replacement.content_str().contains("type=filesystem"));
+        // File landed under temp dir.
+        let resolved = std::env::temp_dir().join(&rel);
+        assert!(resolved.exists(), "file should exist at {:?}", resolved);
+        let written = std::fs::read_to_string(&resolved).unwrap();
+        assert!(written.contains("sysop-resolved payload"));
+        let _ = std::fs::remove_file(&resolved);
     }
 }
