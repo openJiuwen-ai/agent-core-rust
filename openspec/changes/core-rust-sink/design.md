@@ -87,6 +87,32 @@ foundation/tool 4 类(`Tool`/`ToolCard`/`function.LocalFunction`/`schema/ToolInf
 
 **保留 java 边界**(demo/extensions 用):`Tool`(abstract,子类继承链 + `instanceof` + 返回类型契约,不可薄壳化)/`ToolCard`(POJO + Builder,数据契约)/`LocalFunction`(用户 Function 体不可下沉)/`ToolInfo`(POJO,`List<ToolInfo>` 类型签名广泛用)。
 
+### 2.5 foundation/tool/mcp 能力盘点 + 差距(阶段 1,源码验证 2026-07-20)
+
+foundation/tool/mcp 基础类 17 类盘点(基础 8:`McpClient`/`McpClientFactory`/`McpClientProvider`/`McpServerConfig`/`McpTool`/`McpToolCard`/`McpInvokeResultNormalizer`/`McpToolsChangeListener`;Cockpit* 5:`CockpitMcpClientCapabilities`/`CockpitMcpClientRegistrar`/`CockpitMcpClients`/`CockpitMcpToolCard`/`CockpitMcpToolCards`;sdk 4:`CockpitSdkMcpClient`/`CockpitSdkTransportSupport`/`OfficialMcpClientFactory`/`SdkMcpToolResultMapper`;**不含** tasks/ 子包 27 类 + `CockpitMcpTool.java`,延后 1.4 R-1)。**关键发现:rust 侧 MCP 传输层 + client trait + JNI 桥接已自包含**(prior stage:`StdioMcpClient`/`StreamableHttpMcpClient` rmcp 实现 + `McpClient` trait + `build_client`/`create_client` 工厂 + `McpClientProvider` SPI + `jni_mcp.rs` 7 native `nativeCreate`/`Connect`/`Disconnect`/`ListTools`/`CallTool`/`SendCustomRequest`/`Destroy`),1.3 不改传输/JNI 路径。
+
+| java 能力 | rust 对应 | 状态 |
+|-----------|-----------|------|
+| `McpClient` interface(connect/disconnect/listTools/callTool/getToolInfo/getServerPath/setToolsChangeListener) | `McpClient` trait(全方法除 setToolsChangeListener)+ `StdioMcpClient`/`StreamableHttpMcpClient` rmcp 实现 | ✅ 传输 + 基础 RPC 已下沉(prior stage) |
+| `McpServerConfig` POJO(serverId 默认随机 UUID/serverName/serverPath/clientType/params/authHeaders/authQueryParams) | `McpServerConfig` struct(字段全对齐) | ✅ POJO 数据契约(保留 java) |
+| `McpToolCard` POJO(extends ToolCard:+ serverName/serverId) | `McpToolCard` struct(id/name/server_name/server_id/description/input_params) | ⚠️ **1.3a 补 `server_id` 字段**(原缺,rust list_tools 不设 serverId 致 java 路由失效) |
+| `McpTool` extends Tool(invoke->callTool,stream->抛异常) | `McpTool` struct impl Tool(invoke->call_tool,invoke_as_stream->ToolStreamNotSupported) | ✅ 已下沉(prior stage) |
+| `McpClientFactory`(REGISTRY + ServiceLoader + register/create/hasProvider) | `create_client`/`register_provider`/`has_provider`(无 ServiceLoader,rust 显式 register) | ✅ 工厂逻辑已下沉(java REGISTRY 独立注册表保留,注册 java provider 如 CockpitSdkMcpClient) |
+| `McpClientProvider` SPI(typeName/create) | `McpClientProvider` trait | ✅ SPI 已下沉(java 接口保留供 CockpitSdkMcpClientProvider 实现) |
+| `OfficialMcpClientFactory.create`(按 client_type 路由 JniMcpClient/StubMcpClient) | `build_client`(按 client_type 分发 stdio/streamable_http/stdio fallback) | ✅ 路由逻辑已下沉(java 入口保留,决定 native vs stub) |
+| `McpInvokeResultNormalizer`(normalize/extractResponseMeta/extractToolResultContent) | `extract_result_content`(只返回字符串,不提取 _meta) | ➖ 部分(rust 路径 JniMcpClient 不经此,直接返回字符串;_meta 仅 CockpitSdkMcpClient 路径用,保留 java) |
+| `McpToolsChangeListener`(@FunctionalInterface,onToolsChanged) | 无 | ➖ 无业务需求(rust rmcp 未暴露 list_changed 给 host;保留 java 接口预留) |
+| `CockpitSdkMcpClient`(封装官方 io.modelcontextprotocol McpSyncClient,273 行,含 task RPC) | 无(rust 用 rmcp,非官方 java sdk) | ➖ 官方 SDK 封装保留 java(rust 无对应官方 sdk 桥接;rmcp 等价传输已下沉) |
+| `CockpitSdkTransportSupport`/`SdkMcpToolResultMapper`(官方 SDK URI 解析/结果映射) | 无 | ➖ 官方 SDK 专属,随 CockpitSdkMcpClient 保留 java |
+| `CockpitMcpClientCapabilities`(task RPC 扩展契约) | `send_custom_request` 通用 RPC 透传(不解释 task 语义) | ➖ task 语义延后 1.4(tasks/ 子包绑定下沉) |
+| `CockpitMcpClientRegistrar`/`CockpitMcpClients`/`CockpitMcpToolCard`/`CockpitMcpToolCards`(cockpit 适配层:注册/反射取私有字段/POJO + taskSupport 升级) | 无 | ➖ cockpit 扩展层(java 反射 + taskSupport 概念,依赖 tasks/ 子包,保留 java) |
+
+**结论**:mcp 基础类传输 + client 契约已下沉(prior stage),1.3 仅补 1 项 rust 字段(`McpToolCard.server_id`,1.3a,对齐 java SDK 路径 `CockpitSdkMcpClient.listTools:84` `setServerId(config.getServerId())`),修复 rust/JniMcpClient 路径 serverId 恒空致 `CockpitMcpToolCards.upgrade:55`(ui-agent-mcp)/`CockpitMcpTool:301,312`(media-agent-mcp)路由失效 + 复合 id `serverId.serverName.toolName` 前导点 bug。`properties` 字段非差距(java SDK 路径亦不设,rmcp Tool 无此概念,rust `ToolCard` 已有该字段默认空 Object,不下沉)。**零新 native 方法**(规避 1.1d sig 陷阱;1.3 纯 rust struct 字段 + 2 处 list_tools 设值 + 2 处 test mock,无 JNI bridge 改动)。见 tasks.md 1.3a-1.3c。
+
+**保留 java 边界**(17 类全保留,0 删):POJO(`McpServerConfig`/`McpToolCard`/`CockpitMcpToolCard`,数据契约 + JSON 载体,demo/cockpit_eval 业务用);接口(`McpClient`/`McpClientProvider`/`McpToolsChangeListener`/`CockpitMcpClientCapabilities`,rust trait 不直接对应 java interface,java 侧需接口供 JniMcpClient/CockpitSdkMcpClient 实现);工厂/注册器(`McpClientFactory`/`OfficialMcpClientFactory`/`CockpitMcpClientRegistrar`,java SPI/反射机制,rust 无对应);工具类(`McpInvokeResultNormalizer`/`CockpitMcpClients`/`CockpitMcpToolCards`/`CockpitSdkTransportSupport`/`SdkMcpToolResultMapper`,java 专属逻辑或 rust 缺口补齐);官方 SDK 封装(`CockpitSdkMcpClient`,封装 io.modelcontextprotocol,rust 用 rmcp 等价传输已下沉,官方 sdk 桥接不下沉)。
+
+**sdk 4 类评估结论**:`CockpitSdkMcpClient`/`CockpitSdkTransportSupport`/`OfficialMcpClientFactory`/`SdkMcpToolResultMapper` 位于 sdk/ 子包。`OfficialMcpClientFactory` 路由逻辑已下沉(`build_client`);其余 3 类封装官方 mcp java sdk(io.modelcontextprotocol.*),rust 侧用 rmcp crate(非官方 sdk)已实现等价传输(stdio/streamable_http)。**保留 java**(rust 无官方 sdk 桥接,rmcp 已等价覆盖传输能力;task RPC 语义延后 1.4 随 tasks/ 下沉)。
+
 ## 3. 下沉模式详解(JNI bridge)
 
 ### 3.1 桥接模式(参考已有 9 native 类)
