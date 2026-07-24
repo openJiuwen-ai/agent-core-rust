@@ -187,6 +187,70 @@ common 38 类盘点(constants 1 + exception 28 + logging 5 + reactive 1 + schema
 
 **方向性确认(非缺口,设计意图)**:workflow 的真实消费方是 extension `CockpitAbilityManager`(`instanceof WorkflowCard` 做类型判别,line 541/544)——属 java 侧类型判别,非 rust 执行路径。rust `Ability::Workflow` 是占位,设计上 workflow 的"编排执行"能力本就由上层 singleagent/controller(java 薄壳)驱动,rust 不持有 workflow 执行逻辑(符合"sysop/workflow 保留 java 薄壳"原则)。rust 0 consumer = 无下沉必要,保留 java 薄壳 POJO + 标记接口供 demo/extension 类型判别。
 
+### 2.10 session 能力盘点 + 差距(阶段 2.1,逐类源码验证 2026-07-24)
+
+`session` 44 类 5163 行(java)vs rust `session/` 10 文件 3447 行。**rust 已有 22 类对应 struct/enum/trait**,20 类 java 无 rust 对应。本阶段(2.1)结论:**0 代码变更,纯文档 + 逐类源码核实**(`JniAgentSessionApi.java` 仅注释更新,不改 native 声明/方法签名)。核心是**架构真相核实**——决定 java `AgentSessionApi` 全能力是否需要在阶段 2 接线下沉。
+
+#### 架构真相:rust 用 minimal `Session` struct,java 用对象图层,两者不共享对象
+
+- **rust `Session` struct**(`session.rs:19`,178 行)= **活跃生产路径**,被 `react_agent.rs`/`controller_agent.rs`/`react_task_executor.rs`/`single_agent/react_agent.rs` 大量 `create_agent_session()` 构造使用。**完全镜像 java `Session` interface**(64 行,`getSessionId`/`getState`/`updateState`/`writeStream`/`setCurrentOperatorId`/`getCurrentOperatorId`)+ 6 测试。
+- **跨 rust↔java 边界只传 `session_id: String` + event JSON**:rust `JniEventHandler.handle_input` 调 java `handleInput(eventJson, session_id)`(`controller_agent.rs:310`),rust `JniTaskExecutor.execute_ability` 调 java `executeAbility(task_id, session_id)`(`controller_agent.rs:482`)。**rust 从不从 java 拿 `AgentSessionApi`/`Session` 对象回来用**(grep 确认 0 hit)。
+- **java `AgentSessionApi`/`AgentSession`/`CockpitAgentSessionApi` 是 java controller(阶段 3)+ singleagent(阶段 5)的 java 对象图**:task-scoped stream routing(`CockpitAgentSessionApi.writeStreamForTask`)、ref-counted stream reopen(`SessionStreamRefRegistry.getRefCount`)、java reflection 私有字段访问(`RUN_STATE_FIELD`/`EMITTER_CLOSED_FIELD`)、callback 反射调度(`CallbackManager` 用 `Method.invoke` 调用户 java `BaseHandler` 子类)。全绑 JVM,不跨 rust 边界。
+
+#### navi POI 生产路径核实(全 java controller)
+
+```
+HostReActAgent(extends ReActControllerAgent)
+  → ReActControllerAgent.invokeController(inputs, session)
+  → toAgentSession(session)                    // 包装 java CockpitAgentSessionApi
+  → Controller.invoke(inputEvent, agentSession) // 纯 java Controller(Controller.java:302)
+    → stream(inputs, session, modes)
+      → restoreTaskManagerState(session)       // session.getState("controller")
+      → taskScheduler.getSessions().put(sessionId, session)  // java Map 缓存 java 对象
+      → eventQueue.subscribe(agentId, sessionId)   // rust JniEventQueue 桥接(阶段0/1 已做)
+      → eventQueue.publishEvent(agentId, session, inputs)  // 跨边界只传 sessionId+eventJson
+      → emitCompletionSignalIfIdle(session)     // session.writeStream
+```
+
+`ReactLoop.java`(1615 行)22 处方法签名传 `AgentSessionApi`,**实际行为调用仅 3 个 `Session` interface method**:`getSessionId`(大量)+ `updateState`(1 处 line 1387)+ `writeStream`(1 处 line 1388)。rust `Session` struct 三者已实现。`Controller.saveTaskManagerState`/`restoreTaskManagerState`/`emitCompletionSignalIfIdle` 同样只用 `getState`/`updateState`/`writeStream`。**rust `single_agent/react_agent.rs::react_loop_invoke`(592 行真 ReAct 循环)是另一条 agent 注册路径(`JniReActAgent`),navi 不走它**。
+
+#### 44 类 4 组分类
+
+| 组 | 类数 | rust 对应 | demo 用 | 处置 |
+|---|---|---|---|---|
+| **A. rust Session struct 已覆盖** | 1(`Session` interface) | `Session` struct ✅ | 13 | 已下沉,跨边界契约已通 |
+| **B. rust 已有等价 struct** | 17(`AgentSessionApi`/`CockpitAgentSessionApi`/`WorkflowSessionApi`/`internal.AgentSession`/`SessionStreamRefRegistry`/`TraceSchema`/`AgentCard`+`Config`+`AgentConfigMeta`/`SessionState`+`State`(via SessionState)/`OutputSchema`+`StreamMode`+`AsyncStreamQueue`+`StreamEmitter`+`StreamWriter`+`StreamWriterManager`/`InMemoryCheckpointer`+`Checkpointer` trait/`SessionSnapshot`+`WorkflowSnapshot`/`InteractiveInput`+`AgentInterrupt`+`SimpleAgentInteraction`) | rust 各 struct/enum/trait ✅ | 多数 | 实现已对齐,java 侧作薄壳/java 对象图保留 |
+| **C. 纯 java 类型系统/POJO/常量(无 rust 对应)** | 20 | rust 无(设计性) | 部分 | 保留 java(理由见下) |
+| **D. 桥接壳未接线** | 1(`JniAgentSessionApi`) | rust `agent_session.rs` 孤儿 | 0(内部) | 注释更新,保留待阶段5 |
+
+#### C 组 20 类保留 java 的理由(逐类方向性核实)
+
+- **`BaseSession`(abstract,135)**:java 类型系统扩展层(`Session`→全子系统访问),rust 用 `AgentSession` concrete 直接聚合无继承层。保留 java 供 `internal.AgentSession extends BaseSession`。
+- **`SessionContextHolder`(49,demo 1)**:`ThreadLocal<Session>` 持 **java Session 对象**,JVM thread-local,rust 等价 `task_local!` 但不持 java 对象。保留 java(被 `CockpitAbilityManager`/`AbilityManager` 用,阶段5)。
+- **`CallbackManager`+`BaseHandler`+`TriggerEvent`(281,demo 0)**:**纯 java 反射调度器**(`handler.getClass().getMethods()` + `Method.invoke` 调用户 java `BaseHandler` 子类)。回调 handler 是用户 java 类,**无法下沉 rust**(JVM 反射绑定)。保留 java。
+- **`CheckpointerFactory`(46,demo 2)**:静态 `defaultCheckpointer` 持 java `Checkpointer` 对象。rust 已有等价 `set_default_checkpointer`/`get_default_checkpointer`/`has_persistent_default`/`default_inmemory`(`checkpointer/mod.rs`),但持 rust trait 对象。两对象图分离,java factory 供 java controller 用。保留 java。
+- **`PersistenceCheckpointer`(53,demo 0)**:**注释明确 STUB**,`save`/`recover`/`clear` 全 no-op("Rust ReActAgent does not currently checkpoint"),jiuwen_sa_java 只构造+设默认。设计未实现。保留 java STUB。
+- **state 9 类(745 行)**(`AgentStateCollection`/`CommitStateLike`/`InMemoryCommitState`/`InMemoryState`/`InMemoryStateLike`/`ReadableState`/`RecoverableState`/`State`/`StateLike`/`WorkflowCommitState`/`WorkflowStateCollection`):java state 分区对象图(global/agent/trace),rust 等价 `SessionState`(`state.rs`,update_global/get_global/dump/clear)。但 java `AgentStateCollection` 是 java `AgentSession` 的 java 字段被 java controller 直接操作。保留 java 对象图。
+- **`CustomSchema`(65,demo 1)+`StreamSchema`(11,demo 1)**:`CustomSchema` POJO implements `WorkflowChunk`(workflow marker,2.4 已确认保留 java),`StreamSchema` 空 marker interface。纯 POJO,rust `OutputSchema` 已覆盖 schema 类型。保留 java POJO。
+- **`SessionUtils`(527,demo 0)**:纯 java 嵌套路径解析工具(`${xxx.yyy}` ref path、`splitNestedPath`、`camelToSnake`),服务 java callback ref-path 解析。rust 无 consumer(callback 反射不下沉)。保留 java 工具。
+
+#### 唯一决策点:`JniAgentSessionApi` 桥接壳(选项 B,不接线,保留待阶段5)
+
+`JniAgentSessionApi.java`(9 native 声明 + 4 wrapper)和 rust `agent_session.rs`(1308 行,79 pub fn)都是**孤儿**——java 桥接壳未调(rust JNI_OnLoad 未注册,无 `jni_agent_session.rs` 文件)、rust `AgentSessionApi` struct 无 consumer。**处置:保留不动**(不删——删了阶段5 要用得重写;留着作阶段5 singleagent 下沉 java controller 时的桥接预备),`JniAgentSessionApi.java` 注释更新标注阶段2 不接线理由 + 阶段5 预案。
+
+**不接线的理由(源码核实)**:
+1. java `AgentSessionApi` 真实 consumer 是 java controller(阶段3)+singleagent(阶段5),阶段2 接线 = 无上层 consumer 的半截下沉(1.4 教训重演:rust 实现了但无 consumer 链路 = 死代码)
+2. 接线需双 state 图同步:java `CockpitAgentSessionApi` override `writeStream` task-routing + reflection 访问 `runState`/`emitter.isClosed` 私有字段会失效,rust/java 双对象图同步地狱
+3. rust `Session` minimal struct 已是活跃生产路径,java `Session` interface 契约已对齐——跨边界已通,navi POI e2e 已验证 6/6
+4. 阶段5 singleagent 下沉 java controller 时,java `AgentSessionApi` 的 java 对象图与 rust `Session` 可统一(controller 改走 rust,session 对象图随之 rust 化),`JniAgentSessionApi` 桥接壳那时再接线有明确 consumer;若双图问题阶段5 不可解,可重新设计——阶段2 不接线不阻塞阶段5
+
+#### 延后(不在 2.1 范围)
+
+- `JniAgentSessionApi` 9 native 接线 + rust `jni_agent_session.rs` 注册 → 阶段5 singleagent 下沉 java controller 后处理(那时有真 consumer)
+- `CallbackManager` java 反射调度 → 无法下沉(JVM 反射绑定用户 java handler 子类),永久保留 java
+- state 9 类 java 对象图 → 阶段5 java controller rust 化时统一
+- `SessionUtils` 527 行 → rust 无 consumer(callback 不下沉),保留 java
+
 ## 3. 下沉模式详解(JNI bridge)
 
 ### 3.1 桥接模式(参考已有 9 native 类)
