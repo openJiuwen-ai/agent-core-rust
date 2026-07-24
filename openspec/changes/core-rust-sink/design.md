@@ -113,6 +113,28 @@ foundation/tool/mcp 基础类 17 类盘点(基础 8:`McpClient`/`McpClientFactor
 
 **sdk 4 类评估结论**:`CockpitSdkMcpClient`/`CockpitSdkTransportSupport`/`OfficialMcpClientFactory`/`SdkMcpToolResultMapper` 位于 sdk/ 子包。`OfficialMcpClientFactory` 路由逻辑已下沉(`build_client`);其余 3 类封装官方 mcp java sdk(io.modelcontextprotocol.*),rust 侧用 rmcp crate(非官方 sdk)已实现等价传输(stdio/streamable_http)。**保留 java**(rust 无官方 sdk 桥接,rmcp 已等价覆盖传输能力;task RPC 语义延后 1.4 随 tasks/ 下沉)。
 
+### 2.6 common 能力盘点 + 差距(阶段 1,源码验证 2026-07-20)
+
+common 38 类盘点(constants 1 + exception 28 + logging 5 + reactive 1 + schema 1 + security 1 + utils 1)。**关键发现:rust 侧 common 已自包含**(`exception.rs` 335 行 `StatusCode` enum ~30 成员 + `BaseError` enum 3 变体(Framework/Validation/Execution)+ `build_error`/`build_error_with_cause` 工厂;`schema.rs` 288 行 `BaseCard` struct + `ParamType`/`Param`;`logging.rs` 66 行 env_logger 后端),覆盖 rust core 自身需求,1.5 不改 exception/logging 路径。
+
+| java 能力 | rust 对应 | 状态 |
+|-----------|-----------|------|
+| `BaseCard` POJO(id 默认 UUID **去横线** 32 hex/name/description + Builder/copy) | `schema.rs::BaseCard` struct + `new`/`with_id`/`Default` + serde + PartialEq | ⚠️ **1.5a 补 id 格式**(原 `Uuid::new_v4().to_string()` 带横线 36 字符,java 去横线 32 字符 -> 跨边界 id 格式不一致;改 `.simple().to_string()`) |
+| `BaseError` + `StatusCode` + `ErrorHelper`/`StatusMapping`(错误类层级 + 工厂 + 码段映射) | `exception.rs::BaseError` enum(3 变体)+ `StatusCode` enum(~30 成员)+ `build_error`/`build_error_with_cause` | ✅ rust core 错误语义已下沉(java 28 类异常层级 + 子类解析留 java,java 异常必须 extends RuntimeException) |
+| `Loggers`(18 命名 logger 单例)+ `LogManager`/`LazyLogger`/`DefaultLogger`/`LoggerProtocol` | `logging.rs` env_logger + `log` crate 宏 | ➖ 两侧各用各的(java JDK logging 壳层 + rust log crate;Loggers demo/extensions 重度耦合 166+37 引用,留 java 门面) |
+| `SslUtils`(PEM CA 加载 + SAFE_CERT_DIR 校验 + insecure context + HttpClient SSL 配置) | 无独立模块(rust HTTP 走 reqwest + rustls-tls,TLS 内置) | ➖ thin utility 留 java(rust reqwest 自带 TLS;java HttpClient SSL 配置非 core agent 行为,同 DefaultLogger 定位) |
+| `SchemaUtils`(JSON Schema 校验 + 默认值填充,Jackson 反射 + pydantic 错误格式) | 无通用校验器(rust 用 serde 反序列化 + `Param.validate()` 针对性校验) | ➖ thin utility 留 java(强 Jackson/pydantic 依赖,rust core 用 serde 自带反序列化;下沉成本中等收益低) |
+| `ReactiveAdapters`(阻塞 Iterator/Callable -> Reactor Flux/Mono 适配) | 不需要(rust 原生 async tokio + futures::stream) | ➖ 两侧各用各的(java 壳层 Reactor + rust tokio,流式桥接已在 jni_stream_callback) |
+| `Constant`(13 static final 常量:IR 字段键/workflow 标记/安全上限) | 无(rust 内联字面量) | ➖ 纯数据契约,rust 自带字面量,留 java 壳层(31 引用) |
+| exception 23 个模块子类(`AgentError`/`ContextError`/`ModelError`/`RunnerError`/`SessionError`/`ToolError`/`WorkflowError`/`GuardrailError` 等,34-82 行纯构造器 POJO) | 归入 `BaseError` 3 变体 + 对应 `StatusCode` 码段 | ➖ java 异常子类层级留 java(StatusMapping 13 子类解析 + ErrorHelper switch case 依赖;rust 用 StatusCode 单 enum 替代) |
+| `StatusCodeTemplate`/`StatusCodeSpec`/`ErrorMessageTemplate`(codegen 三件套,0 运行时引用) | 无 | ➖ codegen 工具留 java(运行时 0 引用,候选阶段 B 确认 codegen 管线是否活跃后清理) |
+
+**结论**:common 错误语义(`BaseError`/`StatusCode`/`build_error`)+ `BaseCard` 数据契约已下沉(prior stage),1.5 仅补 1 项 rust 格式对齐(`BaseCard.id` 去横线,1.5a,对齐 java `BaseCard:18` `UUID.randomUUID().toString().replace("-", "")`),修复跨边界 id 格式不一致(rust 带横线 36 字符 vs java 去横线 32 字符)致潜在去重/匹配 bug。**零新 native 方法**(规避 1.1d sig 陷阱;1.5 纯 rust struct 字段格式,无 JNI bridge 改动)。见 tasks.md 1.5a-1.5c。
+
+**保留 java 边界**(38 类全保留,0 删):POJO/数据契约(`BaseCard`/`Constant`/exception 28 类,java 异常必须 extends RuntimeException,rust trait/enum 不对应 java 异常层级);thin utility(`Loggers`/`LogManager`/`LazyLogger`/`DefaultLogger`/`LoggerProtocol`/`SslUtils`/`SchemaUtils`/`ReactiveAdapters`,rust 各有等价方案 log crate/reqwest TLS/serde/tokio,两侧各用各的,同 `DefaultLogger` 注释「thin utility stays in Java」原则);codegen(`StatusCodeTemplate`/`StatusCodeSpec`/`ErrorMessageTemplate`,运行时 0 引用,候选阶段 B 清理)。**无 JniCommon bridge**(38 类无新增 native 需求)。
+
+**UUID 格式跨边界说明**(源码验证):java UUID 格式**不一致**--部分去横线(`BaseCard.id`/`McpServerConfig.serverId`/`BackgroundCompletionAsyncEventEmitter.replyId`/`ContextProcessor.offloadHandle`/`AgentStreamEventEmitter`/`A2ATransformer.message_id`),部分保留横线(`AgentSessionApi.sessionId`/`Event.eventId`/`RunnerConfig.instanceId`/`ModelClientConfig.clientId`/`McpAsyncTaskRunner.correlationId`)。rust 现状全用带横线 `Uuid::new_v4().to_string()`。1.5a 仅对齐 `BaseCard.id`(common 范围,java 去横线);其他模块 rust UUID 生成点(`session`/`event`/`instance`/`client` id)java 对应字段多保留横线,rust 现状已匹配,**各模块下沉阶段(2-5)逐个核对 java 对应字段格式**(若 java 去横线则 rust 同步 `.simple()`)。
+
 ## 3. 下沉模式详解(JNI bridge)
 
 ### 3.1 桥接模式(参考已有 9 native 类)
