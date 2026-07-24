@@ -152,6 +152,41 @@ common 38 类盘点(constants 1 + exception 28 + logging 5 + reactive 1 + schema
 
 **延后(不在 2.2 范围)**:`CockpitContextEngine` 依赖 `controller.ControllerConfig`+`CockpitControllerConfigSupport` → 阶段 3 controller 下沉后处理;`ContextEngine.loadStateFromSession` rust 化依赖 session 桥接统一;Java host processor 桥接独立子任务。
 
+### 2.8 sysop 能力盘点 + 差距(阶段 2.3,逐类源码验证 2026-07-24)
+
+`sysop` 24 类 1079 行,rust `sys_operation/` 510 行(4 文件:`runtime.rs` 399 + `card.rs` 63 + `config.rs` 45 + `mod.rs` 3)。**真下沉已在阶段 0(初始 rust 镜像)+ 2.2b2(`write_file_sync` 同步变体)完成**——rust `SysOperationRuntime` 覆盖 fs 4(read/write/list/search)+ code 1(execute_code)+ shell 1(execute_cmd)全套,java `Local*Operation` 已全部薄壳委托 native。本阶段(2.3)结论:**0 代码变更,纯文档+核实**。
+
+逐类分类(24 类):
+
+| 分类 | 类(行数) | rust 对应 | 处置 |
+|---|---|---|---|
+| 入口委托(已薄壳) | `SysOperation`(103,fs/code/shell→Local→native) | `SysOperationRuntime` 全套 | ✅ 已下沉,java 保留薄壳入口供 demo |
+| 本地操作(已薄壳) | `LocalFsOperation`(105)/`LocalShellOperation`(46)/`LocalCodeOperation`(49) | rust runtime 6 method | ✅ 已下沉,java 仅委托 native |
+| 卡片 POJO | `SysOperationCard`(245) | `card.rs`(63 serde 镜像) | ✅ R-3 JSON 中转,字段已对齐 |
+| 抽象基类(java 类型系统) | `BaseOperation`(43)/`BaseFsOperation`(46)/`BaseCodeOperation`(26)/`BaseShellOperation`(27) | rust 无(直接 impl Runtime,无继承层) | 保留 java 抽象层级供 demo 扩展点 |
+| 枚举 | `OperationMode`(41,LOCAL/...) | rust 用 enum 等价但内联 | 保留 java 枚举 |
+| 代理 | `ToolIdProxy`(47) | rust 无对应(java 反射桥接用) | 保留 java |
+| 配置 POJO | `LocalWorkConfig`(39)/`SandboxGatewayConfig`(52) | rust 无 mirror | 保留 java POJO |
+| 结果 POJO(11) | `BaseResult`(41)+`ExecuteCmdData/Result`(17/15)+`ExecuteCodeData/Result`(19/18)+`ListFilesResult`(16)+`ReadFileData/Result`(18/19)+`SearchFilesResult`(16)+`WriteFileData/Result`(16/15) | rust Outcome 结构 serde 镜像 | ✅ R-3 JSON 中转,保留 java POJO |
+
+**方向性确认(非缺口)**:
+- `shellAllowlist`:`LocalWorkConfig.java:31` 定义 24 条默认命令白名单,**全代码库无消费方**(grep 确认仅定义行,`LocalShellOperation.executeCmd` 不做白名单过滤,直接委托 native;rust `execute_cmd` 也不过滤)。属**死字段**(java 定义了从不用),rust 不镜像是正确的,非安全功能缺失。
+- `SandboxGatewayConfig`:`SysOperationCard.gatewayConfig` 字段持纯 java POJO,**rust 0 consumer**(grep 确认 rust 无 `SandboxGateway`/`sandbox_gateway`),保留 java 配置持有者。sandbox 模式为**设计未实现**(无 runtime 消费方),不属 2.3 下沉缺口。
+- `ToolIdProxy`:java 反射桥接辅助类,rust 无对应类型系统需求,保留 java。
+
+**保留 java 边界(不下沉)**:所有 24 类保留 java(薄壳入口 4 + 抽象基类 4 + POJO 14 + 枚举 1 + 代理 1),符合"POJO 保留 java / 薄壳保留 java"原则。rust 侧实现完整,无方向性缺口。
+
+### 2.9 workflow 能力盘点 + 差距(阶段 2.4,逐类源码验证 2026-07-24)
+
+`workflow` 2 类 216 行(`WorkflowCard` 201 + `WorkflowChunk` 15),rust **0 实现 0 consumer**(rust 无 `workflow/` 模块,仅 `single_agent/ability.rs:18` 有 `Workflow(serde_json::Value)` 占位 variant)。本阶段(2.4)结论:**0 代码变更,纯文档+核实**。
+
+| 类(行数) | 性质 | rust 对应 | 处置 |
+|---|---|---|---|
+| `WorkflowCard`(201,`extends BaseCard`) | POJO + Builder | rust 无(占位 `serde_json::Value`) | 保留 java POJO(R-3 JSON 中转时透明序列化) |
+| `WorkflowChunk`(15,`interface extends StreamSchema`) | 标记接口 | rust 无对应 | 保留 java 接口 |
+
+**方向性确认(非缺口,设计意图)**:workflow 的真实消费方是 extension `CockpitAbilityManager`(`instanceof WorkflowCard` 做类型判别,line 541/544)——属 java 侧类型判别,非 rust 执行路径。rust `Ability::Workflow` 是占位,设计上 workflow 的"编排执行"能力本就由上层 singleagent/controller(java 薄壳)驱动,rust 不持有 workflow 执行逻辑(符合"sysop/workflow 保留 java 薄壳"原则)。rust 0 consumer = 无下沉必要,保留 java 薄壳 POJO + 标记接口供 demo/extension 类型判别。
+
 ## 3. 下沉模式详解(JNI bridge)
 
 ### 3.1 桥接模式(参考已有 9 native 类)
