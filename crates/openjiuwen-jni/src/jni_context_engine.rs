@@ -279,7 +279,12 @@ pub extern "system" fn ce_context_add_messages(
         Some(e) => e,
         None => return jni_error_json(&mut env, &format!("addMessages: unknown context '{}'", h), 120301),
     };
-    let appended = entry.context.lock().unwrap().add_messages(messages);
+    let appended = {
+        let mut ctx = entry.context.lock().unwrap();
+        // `add_messages` is `async` (processors may call `Model::invoke`);
+        // drive it on the crate `TOKIO_RUNTIME`.
+        crate::TOKIO_RUNTIME.block_on(ctx.add_messages(messages))
+    };
     match serde_json::to_value(&appended) {
         Ok(v) => jni_ok_json(&mut env, &v),
         Err(e) => jni_error_json(&mut env, &format!("addMessages serialize: {}", e), 120302),
@@ -439,7 +444,10 @@ pub extern "system" fn ce_context_get_context_window(
         // by passing through only strictly-positive values (None = use config default).
         let ws = window_size.filter(|&w| w > 0);
         let dr = dialogue_round.filter(|&r| r > 0);
-        ctx.get_context_window(system_msgs, tools, ws, dr, &mut kwargs)
+        // `get_context_window` is `async` (processors may call `Model::invoke`);
+        // drive it on the crate `TOKIO_RUNTIME` (Java callers are synchronous).
+        crate::TOKIO_RUNTIME
+            .block_on(ctx.get_context_window(system_msgs, tools, ws, dr, &mut kwargs))
     };
     match serde_json::to_value(&window) {
         Ok(v) => jni_ok_json(&mut env, &v),
@@ -483,7 +491,10 @@ pub extern "system" fn ce_context_compress(
 
     let result = {
         let mut ctx = entry.context.lock().unwrap();
-        ctx.compress_context(processor_types.as_deref(), &mut kwargs)
+        // `compress_context` is `async` (compression processors call
+        // `Model::invoke`); drive it on the crate `TOKIO_RUNTIME`.
+        crate::TOKIO_RUNTIME
+            .block_on(ctx.compress_context(processor_types.as_deref(), &mut kwargs))
     };
     jni_ok_json(&mut env, &Value::String(result))
 }

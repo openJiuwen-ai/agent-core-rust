@@ -1,5 +1,6 @@
 pub mod config;
 pub mod context;
+pub mod context_message_buffer;
 pub mod context_utils;
 pub mod engine;
 pub mod processor;

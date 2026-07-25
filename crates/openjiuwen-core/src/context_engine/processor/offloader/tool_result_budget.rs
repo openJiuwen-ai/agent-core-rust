@@ -5,6 +5,7 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
+use async_trait::async_trait;
 use serde_json::Value;
 
 use crate::context_engine::context_utils::{estimate_message_tokens, find_all_dialogue_round};
@@ -18,7 +19,7 @@ use crate::foundation::llm::message::BaseMessage;
 pub const PERSISTED_OUTPUT_TAG: &str = "<persisted-output>";
 pub const PERSISTED_OUTPUT_CLOSING_TAG: &str = "</persisted-output>";
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Deserialize)]
 pub struct ToolResultBudgetProcessorConfig {
     pub tokens_threshold: u32,
     pub large_message_threshold: u32,
@@ -284,6 +285,7 @@ impl ToolResultBudgetProcessor {
     }
 }
 
+#[async_trait]
 impl ContextProcessor for ToolResultBudgetProcessor {
     fn processor_type(&self) -> &str {
         "ToolResultBudgetProcessor"
@@ -299,7 +301,7 @@ impl ContextProcessor for ToolResultBudgetProcessor {
         !self.rounds_exceeding_budget(&all, context).is_empty()
     }
 
-    fn on_add_messages(
+    async fn on_add_messages(
         &mut self,
         context: &mut dyn ProcessorContext,
         messages_to_add: Vec<BaseMessage>,
@@ -455,8 +457,8 @@ mod tests {
         assert!(p.trigger_add_messages(&ctx, &[]));
     }
 
-    #[test]
-    fn on_add_offloads_to_persisted_output() {
+    #[tokio::test]
+    async fn on_add_offloads_to_persisted_output() {
         let mut p = ToolResultBudgetProcessor::new(ToolResultBudgetProcessorConfig {
             tokens_threshold: 50,
             large_message_threshold: 10,
@@ -472,7 +474,7 @@ mod tests {
             workspace_dir: String::new(),
             offloaded: RefCell::new(HashMap::new()),
         };
-        let result = p.on_add_messages(&mut ctx, Vec::new());
+        let result = p.on_add_messages(&mut ctx, Vec::new()).await;
         assert!(result.event.is_some());
         // the offloaded tool message now contains <persisted-output>
         let offloaded_tool = ctx

@@ -163,7 +163,8 @@ impl ReActAgent {
             tool_calls: None,
             reasoning_content: None,
             metadata: None,
-        });
+        })
+        .await;
 
         let tools = self.ability_manager.list_tool_info();
 
@@ -185,7 +186,8 @@ impl ReActAgent {
                 tool_calls: ai_message.tool_calls.clone(),
                 reasoning_content: ai_message.reasoning_content.clone(),
                 metadata: None,
-            });
+            })
+            .await;
 
             if !ai_message.has_tool_calls() {
                 let output = ai_message.content_str();
@@ -227,7 +229,8 @@ impl ReActAgent {
                         tool_calls: None,
                         reasoning_content: None,
                         metadata: msg.metadata.clone(),
-                    });
+                    })
+                    .await;
                 }
             }
         }
@@ -257,7 +260,8 @@ impl ReActAgent {
             tool_calls: None,
             reasoning_content: None,
             metadata: None,
-        });
+        })
+        .await;
 
         let tools = self.ability_manager.list_tool_info();
 
@@ -335,7 +339,8 @@ impl ReActAgent {
                 tool_calls: ai_message.tool_calls.clone(),
                 reasoning_content: ai_message.reasoning_content.clone(),
                 metadata: None,
-            });
+            })
+            .await;
 
             if !ai_message.has_tool_calls() {
                 let output = ai_message.content_str();
@@ -443,7 +448,8 @@ impl ReActAgent {
                         tool_calls: None,
                         reasoning_content: None,
                         metadata: msg.metadata.clone(),
-                    });
+                    })
+                    .await;
                 }
             }
 

@@ -13,6 +13,7 @@
 
 use std::collections::HashMap;
 
+use async_trait::async_trait;
 use serde_json::Value;
 
 use crate::context_engine::schema::{ContextEvent, ContextWindow};
@@ -55,7 +56,7 @@ impl ProcessResult {
 /// behavior class). The concrete context implements this trait; processors
 /// read/replace the message list and, when supported, offload messages to an
 /// in-memory buffer.
-pub trait ProcessorContext {
+pub trait ProcessorContext: Send {
     /// Current messages (in order).
     fn messages(&self) -> &[BaseMessage];
 
@@ -100,7 +101,15 @@ pub trait ProcessorContext {
 ///
 /// Default implementations are no-op pass-throughs, exactly like Java.
 /// `processor_type` returns the registered type string (Java's simple class name).
-pub trait ContextProcessor {
+///
+/// `on_add_messages`/`on_get_context_window` are `async` because compression /
+/// offload processors may invoke an LLM (`Model::invoke`) to summarize or
+/// compress messages. `trigger_*`/`processor_type`/`load_state`/`save_state`
+/// stay sync - they only inspect sizes/state, never doing I/O. `ProcessorContext`
+/// (the view processors read/replace messages through) also stays sync: it is
+/// pure data access.
+#[async_trait]
+pub trait ContextProcessor: Send + Sync {
     /// Registered processor type string (simple name).
     fn processor_type(&self) -> &str;
 
@@ -114,7 +123,7 @@ pub trait ContextProcessor {
     }
 
     /// Transform/filter the incoming message batch. Default: pass-through.
-    fn on_add_messages(
+    async fn on_add_messages(
         &mut self,
         _context: &mut dyn ProcessorContext,
         messages_to_add: Vec<BaseMessage>,
@@ -132,7 +141,7 @@ pub trait ContextProcessor {
     }
 
     /// Mutate the outgoing context window. Default: pass-through.
-    fn on_get_context_window(
+    async fn on_get_context_window(
         &mut self,
         _context: &mut dyn ProcessorContext,
         window: ContextWindow,

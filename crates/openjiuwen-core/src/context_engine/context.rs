@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use crate::context_engine::config::ContextEngineConfig;
+use crate::context_engine::context_message_buffer::ContextMessageBuffer;
 use crate::context_engine::context_utils::{
     find_all_dialogue_round, find_last_n_dialogue_round, is_compression_processor,
     resolve_context_max,
@@ -21,11 +22,14 @@ use crate::sys_operation::runtime::SysOperationRuntime;
 /// - Adding messages (user, assistant, tool)
 /// - Getting all messages for LLM input
 /// - Truncation based on max_context_message_num
-/// A processor held by a `ModelContext`, shared via `Arc<Mutex<>>` so cloning
-/// the context (the engine keeps a copy, the ReAct loop mutates another)
-/// shares processor state rather than forking it. `std::sync::Mutex` because
-/// `add_message`/the pipeline run synchronously.
-pub(crate) type SharedProcessor = Arc<Mutex<Box<dyn ContextProcessor + Send>>>;
+/// A processor held by a `ModelContext`, shared via `Arc<tokio::sync::Mutex<>>`
+/// so cloning the context (the engine keeps a copy, the ReAct loop mutates
+/// another) shares processor state rather than forking it. `tokio::sync::Mutex`
+/// because `on_add_messages`/`on_get_context_window` are `async` (compression
+/// processors call `Model::invoke`) and the guard is held across the `.await`;
+/// `tokio::sync::MutexGuard` is `Send`, keeping the surrounding future `Send`
+/// (the ReAct loop is `tokio::spawn`ed from the JNI layer).
+pub(crate) type SharedProcessor = Arc<tokio::sync::Mutex<Box<dyn ContextProcessor + Send>>>;
 
 /// Model context - holds conversation history and manages context window.
 ///
@@ -36,7 +40,14 @@ pub(crate) type SharedProcessor = Arc<Mutex<Box<dyn ContextProcessor + Send>>>;
 /// - Truncation based on max_context_message_num
 pub struct ModelContext {
     session_id: String,
-    messages: Vec<BaseMessage>,
+    /// Conversation history, held in a [`ContextMessageBuffer`] (mirrors Java
+    /// `SessionModelContext.contextMessageBuffer`). Constructed with no cap and
+    /// no history (`ContextMessageBuffer::new`), so it behaves as a plain
+    /// `Vec<BaseMessage>` - matching the pre-2.2f `messages: Vec<BaseMessage>`
+    /// storage. `add_message`/`add_messages` still enforce
+    /// `max_context_message_num` front-truncation; history tracking is opt-in
+    /// (unused today) so existing e2e behavior is unchanged.
+    message_buffer: ContextMessageBuffer,
     tools: Vec<ToolInfo>,
     processors: Vec<SharedProcessor>,
     workspace_dir: String,
@@ -69,7 +80,7 @@ impl ModelContext {
     ) -> Self {
         Self {
             session_id: session_id.to_string(),
-            messages: Vec::new(),
+            message_buffer: ContextMessageBuffer::new(),
             tools: Vec::new(),
             processors: Vec::new(),
             workspace_dir: String::new(),
@@ -89,21 +100,20 @@ impl ModelContext {
         self.sys_operation = Some(sys_op);
     }
 
-    pub fn add_message(&mut self, message: BaseMessage) {
+    pub async fn add_message(&mut self, message: BaseMessage) {
         // Route the incoming batch through the processor pipeline before
         // appending. A processor's `trigger_add_messages` decides whether it
         // intervenes; if so, `on_add_messages` may transform/replace the
         // batch (mirrors Java `ModelContext.addMessage` -> processor chain).
         // Pass-through processors (trigger=false) leave the batch untouched.
         let mut batch = vec![message];
-        batch = self.run_add_messages_processors(batch);
-        for m in batch {
-            self.messages.push(m);
-        }
+        batch = self.run_add_messages_processors(batch).await;
+        self.message_buffer.add_back(&batch);
         // Truncate if exceeds limit
-        if self.messages.len() > self.config.max_context_message_num as usize {
-            let excess = self.messages.len() - self.config.max_context_message_num as usize;
-            self.messages.drain(0..excess);
+        let cap = self.config.max_context_message_num as usize;
+        if self.message_buffer.len() > cap {
+            let excess = self.message_buffer.len() - cap;
+            self.message_buffer.drain_front(excess);
         }
     }
 
@@ -112,24 +122,20 @@ impl ModelContext {
     /// Arcs are cloned out first so the loop body can borrow `self` (as the
     /// `&mut dyn ProcessorContext` the hooks read/replace messages through)
     /// without holding a borrow of `self.processors` simultaneously.
-    fn run_add_messages_processors(&mut self, mut batch: Vec<BaseMessage>) -> Vec<BaseMessage> {
+    async fn run_add_messages_processors(&mut self, mut batch: Vec<BaseMessage>) -> Vec<BaseMessage> {
         if self.processors.is_empty() {
             return batch;
         }
         let procs: Vec<SharedProcessor> = self.processors.clone();
         for proc_arc in procs {
-            let mut proc = match proc_arc.lock() {
-                Ok(g) => g,
-                Err(p) => {
-                    log::warn!("context processor poisoned, skipping: {}", p);
-                    continue;
-                }
-            };
+            let mut proc = proc_arc.lock().await;
             if proc.trigger_add_messages(self as &dyn ProcessorContext, &batch) {
                 // Clone the batch into the hook: if the processor returns
                 // `messages: None` (pass-through / only a context_window), the
                 // original batch is retained; if `Some`, it's replaced.
-                let result = proc.on_add_messages(self as &mut dyn ProcessorContext, batch.clone());
+                let result = proc
+                    .on_add_messages(self as &mut dyn ProcessorContext, batch.clone())
+                    .await;
                 if let Some(msgs) = result.messages {
                     batch = msgs;
                 }
@@ -139,16 +145,16 @@ impl ModelContext {
     }
 
     pub fn get_messages(&self) -> &[BaseMessage] {
-        &self.messages
+        self.message_buffer.messages()
     }
 
     /// Replace all messages at once (bypasses max_messages truncation).
     ///
     /// Used by checkpointer recover to restore the full conversation history
     /// — `add_message` would truncate a long history to `max_messages`, which
-    /// is wrong for restore. This replaces wholesale.
+    /// is wrong for restore. This replaces wholesale (buffer history reset).
     pub fn set_messages(&mut self, messages: Vec<BaseMessage>) {
-        self.messages = messages;
+        self.message_buffer.replace_all(messages);
     }
 
     pub fn set_tools(&mut self, tools: Vec<ToolInfo>) {
@@ -160,7 +166,7 @@ impl ModelContext {
     }
 
     pub fn clear_messages(&mut self) {
-        self.messages.clear();
+        self.message_buffer.clear();
     }
 
     /// Attach context processors (mirrors Java `createContext(..., specs)`
@@ -199,16 +205,14 @@ impl ModelContext {
     /// Append a batch of messages, routing through the `on_add_messages`
     /// processor pipeline first (mirrors Java `SessionModelContext.addMessages`).
     /// Returns the (possibly transformed) batch that was actually appended.
-    pub fn add_messages(&mut self, messages: Vec<BaseMessage>) -> Vec<BaseMessage> {
+    pub async fn add_messages(&mut self, messages: Vec<BaseMessage>) -> Vec<BaseMessage> {
         let mut batch = messages;
-        batch = self.run_add_messages_processors(batch);
+        batch = self.run_add_messages_processors(batch).await;
         let cap = self.config.max_context_message_num as usize;
-        for m in &batch {
-            self.messages.push(m.clone());
-        }
-        if self.messages.len() > cap {
-            let excess = self.messages.len() - cap;
-            self.messages.drain(0..excess);
+        self.message_buffer.add_back(&batch);
+        if self.message_buffer.len() > cap {
+            let excess = self.message_buffer.len() - cap;
+            self.message_buffer.drain_front(excess);
         }
         batch
     }
@@ -229,7 +233,7 @@ impl ModelContext {
     /// Stubs (deferred, non-blocking): `KVCacheManager.release` and
     /// `ContextProcessorStateRecorder` telemetry - neither affects the returned
     /// window.
-    pub fn get_context_window(
+    pub async fn get_context_window(
         &mut self,
         system_messages: Vec<BaseMessage>,
         tools: Vec<ToolInfo>,
@@ -276,7 +280,7 @@ impl ModelContext {
         );
 
         // Step 5 - run on_get_context_window processors.
-        window = self.run_get_context_window_processors(window);
+        window = self.run_get_context_window_processors(window).await;
 
         // Step 6 - strip leading tool messages.
         Self::validate_and_fix_context_window(&mut window);
@@ -297,7 +301,7 @@ impl ModelContext {
         window_size: Option<u32>,
         dialogue_round: Option<u32>,
     ) -> (Vec<BaseMessage>, Vec<BaseMessage>) {
-        let mut context_messages = self.messages.clone();
+        let mut context_messages = self.message_buffer.messages().to_vec();
 
         // Round-based slice: keep messages from the start of the last N rounds.
         let effective_round = dialogue_round.or(self.config.default_window_round_num);
@@ -335,23 +339,18 @@ impl ModelContext {
     /// attached processors (Java `getContextWindow` step 5). Each processor may
     /// replace the window via `ProcessResult.context_window`; pass a clone so a
     /// pass-through processor (returning `None`) leaves the window intact.
-    fn run_get_context_window_processors(&mut self, mut window: ContextWindow) -> ContextWindow {
+    async fn run_get_context_window_processors(&mut self, mut window: ContextWindow) -> ContextWindow {
         if self.processors.is_empty() {
             return window;
         }
         let procs: Vec<SharedProcessor> = self.processors.clone();
         for proc_arc in procs {
-            let mut proc = match proc_arc.lock() {
-                Ok(g) => g,
-                Err(p) => {
-                    log::warn!("context processor poisoned, skipping: {}", p);
-                    continue;
-                }
-            };
+            let mut proc = proc_arc.lock().await;
             if proc.trigger_get_context_window(self as &dyn ProcessorContext, &window) {
                 log::info!("trigger context processor {} on GET", proc.processor_type());
-                let result =
-                    proc.on_get_context_window(self as &mut dyn ProcessorContext, window.clone());
+                let result = proc
+                    .on_get_context_window(self as &mut dyn ProcessorContext, window.clone())
+                    .await;
                 if let Some(w) = result.context_window {
                     window = w;
                 }
@@ -443,26 +442,22 @@ impl ModelContext {
     /// else `"noop"`. Reuses `on_add_messages` with an empty batch as the
     /// compress signal (Java has no dedicated compress hook). Selects only
     /// compression processors, optionally filtered by `processor_types`.
-    pub fn compress_context(
+    pub async fn compress_context(
         &mut self,
         processor_types: Option<&[String]>,
         _kwargs: &mut HashMap<String, Value>,
     ) -> String {
-        let selected = self.select_processors(processor_types, true);
+        let selected = self.select_processors(processor_types, true).await;
         if selected.is_empty() {
             return "noop".to_string();
         }
         let mut is_changed = false;
         for proc_arc in selected {
-            let mut proc = match proc_arc.lock() {
-                Ok(g) => g,
-                Err(p) => {
-                    log::warn!("context processor poisoned, skipping: {}", p);
-                    continue;
-                }
-            };
+            let mut proc = proc_arc.lock().await;
             // Direct on_add_messages with an empty batch (no trigger check).
-            let result = proc.on_add_messages(self as &mut dyn ProcessorContext, Vec::new());
+            let result = proc
+                .on_add_messages(self as &mut dyn ProcessorContext, Vec::new())
+                .await;
             if let Some(event) = &result.event {
                 if !event.messages_to_modify.is_empty() {
                     is_changed = true;
@@ -478,7 +473,7 @@ impl ModelContext {
 
     /// Select processors, optionally filtered by type and/or restricted to
     /// compression processors (Java `selectProcessors`).
-    fn select_processors(
+    async fn select_processors(
         &self,
         processor_types: Option<&[String]>,
         compression_only: bool,
@@ -486,19 +481,27 @@ impl ModelContext {
         let mut selected: Vec<SharedProcessor> = self.processors.clone();
         if let Some(types) = processor_types {
             if !types.is_empty() {
-                selected.retain(|p| {
-                    p.lock()
-                        .map(|g| types.iter().any(|t| t == g.processor_type()))
-                        .unwrap_or(false)
-                });
+                // Collect matches first to avoid holding locks across the retain
+                // closure's multiple lock acquisitions.
+                let mut keep: Vec<bool> = Vec::with_capacity(selected.len());
+                for p in &selected {
+                    let g = p.lock().await;
+                    let m = types.iter().any(|t| t == g.processor_type());
+                    keep.push(m);
+                }
+                let mut iter = keep.into_iter();
+                selected.retain(|_| iter.next().unwrap_or(false));
             }
         }
         if compression_only {
-            selected.retain(|p| {
-                p.lock()
-                    .map(|g| is_compression_processor(g.processor_type(), ""))
-                    .unwrap_or(false)
-            });
+            let mut keep: Vec<bool> = Vec::with_capacity(selected.len());
+            for p in &selected {
+                let g = p.lock().await;
+                let m = is_compression_processor(g.processor_type(), "");
+                keep.push(m);
+            }
+            let mut iter = keep.into_iter();
+            selected.retain(|_| iter.next().unwrap_or(false));
         }
         selected
     }
@@ -514,7 +517,7 @@ impl Clone for ModelContext {
     fn clone(&self) -> Self {
         Self {
             session_id: self.session_id.clone(),
-            messages: self.messages.clone(),
+            message_buffer: self.message_buffer.clone(),
             tools: self.tools.clone(),
             // Arc clones - processor state is shared, not forked.
             processors: self.processors.clone(),
@@ -535,15 +538,18 @@ impl Clone for ModelContext {
 /// processor-facing view, unified.
 impl ProcessorContext for ModelContext {
     fn messages(&self) -> &[BaseMessage] {
-        &self.messages
+        self.message_buffer.messages()
     }
 
     fn set_messages(&mut self, messages: Vec<BaseMessage>) {
-        self.messages = messages;
+        self.message_buffer.replace_all(messages);
     }
 
     fn size(&self) -> usize {
-        self.messages.len()
+        // Raw (uncapped) count: the buffer is constructed with no cap, so this
+        // equals the pre-2.2f `self.messages.len()` and matches the Java
+        // `contextMessages.size()` view used by processors.
+        self.message_buffer.size()
     }
 
     fn session_id(&self) -> &str {
@@ -573,6 +579,7 @@ impl ProcessorContext for ModelContext {
 mod tests {
     use super::*;
     use crate::foundation::llm::message::BaseMessage;
+    use async_trait::async_trait;
 
     #[test]
     fn model_context_new() {
@@ -581,8 +588,8 @@ mod tests {
         assert!(ctx.get_messages().is_empty());
     }
 
-    #[test]
-    fn model_context_add_message() {
+    #[tokio::test]
+    async fn model_context_add_message() {
         let mut ctx = ModelContext::new("s1", 200);
         ctx.add_message(BaseMessage {
             role: "user".into(),
@@ -592,12 +599,13 @@ mod tests {
             tool_calls: None,
             reasoning_content: None,
             metadata: None,
-        });
+        })
+        .await;
         assert_eq!(ctx.get_messages().len(), 1);
     }
 
-    #[test]
-    fn model_context_truncation() {
+    #[tokio::test]
+    async fn model_context_truncation() {
         let mut ctx = ModelContext::new("s1", 3);
         for i in 0..5 {
             ctx.add_message(BaseMessage {
@@ -608,15 +616,16 @@ mod tests {
                 tool_calls: None,
                 reasoning_content: None,
                 metadata: None,
-            });
+            })
+            .await;
         }
         assert_eq!(ctx.get_messages().len(), 3);
         // Oldest messages should be dropped
         assert_eq!(ctx.get_messages()[0].content, serde_json::Value::String("msg 2".into()));
     }
 
-    #[test]
-    fn model_context_clear() {
+    #[tokio::test]
+    async fn model_context_clear() {
         let mut ctx = ModelContext::new("s1", 200);
         ctx.add_message(BaseMessage {
             role: "user".into(),
@@ -626,13 +635,14 @@ mod tests {
             tool_calls: None,
             reasoning_content: None,
             metadata: None,
-        });
+        })
+        .await;
         ctx.clear_messages();
         assert!(ctx.get_messages().is_empty());
     }
 
-    #[test]
-    fn model_context_clone() {
+    #[tokio::test]
+    async fn model_context_clone() {
         let mut ctx = ModelContext::new("s1", 200);
         ctx.add_message(BaseMessage {
             role: "user".into(),
@@ -642,18 +652,21 @@ mod tests {
             tool_calls: None,
             reasoning_content: None,
             metadata: None,
-        });
+        })
+        .await;
         let cloned = ctx.clone();
         assert_eq!(cloned.get_messages().len(), 1);
     }
 
-    #[test]
-    fn add_message_runs_processor_pipeline() {
+    #[tokio::test]
+    async fn add_message_runs_processor_pipeline() {
         use crate::context_engine::processor::base::{ContextProcessor, ProcessResult};
-        use std::sync::{Arc, Mutex};
+        use std::sync::Arc;
+        use tokio::sync::Mutex;
 
         // A processor that uppercases every incoming message's content.
         struct UppercaseProcessor;
+        #[async_trait]
         impl ContextProcessor for UppercaseProcessor {
             fn processor_type(&self) -> &str {
                 "Uppercase"
@@ -665,7 +678,7 @@ mod tests {
             ) -> bool {
                 true
             }
-            fn on_add_messages(
+            async fn on_add_messages(
                 &mut self,
                 _ctx: &mut dyn ProcessorContext,
                 messages_to_add: Vec<BaseMessage>,
@@ -695,7 +708,8 @@ mod tests {
             tool_calls: None,
             reasoning_content: None,
             metadata: None,
-        });
+        })
+        .await;
         assert_eq!(ctx.get_messages().len(), 1);
         assert_eq!(
             ctx.get_messages()[0].content,
@@ -703,14 +717,16 @@ mod tests {
         );
     }
 
-    #[test]
-    fn passthrough_processor_leaves_batch_untouched() {
+    #[tokio::test]
+    async fn passthrough_processor_leaves_batch_untouched() {
         use crate::context_engine::processor::base::ContextProcessor;
-        use std::sync::{Arc, Mutex};
+        use std::sync::Arc;
+        use tokio::sync::Mutex;
 
         // trigger_add_messages defaults to false -> on_add_messages never
         // called, the batch passes through unchanged.
         struct NoOpProcessor;
+        #[async_trait]
         impl ContextProcessor for NoOpProcessor {
             fn processor_type(&self) -> &str {
                 "NoOp"
@@ -729,7 +745,8 @@ mod tests {
             tool_calls: None,
             reasoning_content: None,
             metadata: None,
-        });
+        })
+        .await;
         assert_eq!(
             ctx.get_messages()[0].content,
             serde_json::Value::String("hello".into())
@@ -759,25 +776,25 @@ mod tests {
         c
     }
 
-    #[test]
-    fn add_messages_batch_appends_all() {
+    #[tokio::test]
+    async fn add_messages_batch_appends_all() {
         let mut ctx = ModelContext::new("s1", 200);
         let batch = vec![helper_msg("user", "a"), helper_msg("assistant", "b")];
-        let appended = ctx.add_messages(batch);
+        let appended = ctx.add_messages(batch).await;
         assert_eq!(appended.len(), 2);
         assert_eq!(ctx.get_messages().len(), 2);
     }
 
-    #[test]
-    fn get_context_window_slices_by_window_size() {
+    #[tokio::test]
+    async fn get_context_window_slices_by_window_size() {
         let mut ctx = ModelContext::with_config("s1", window_test_config(), None);
         for i in 0..6 {
-            ctx.add_message(helper_msg("user", &format!("u{}", i)));
-            ctx.add_message(helper_msg("assistant", &format!("a{}", i)));
+            ctx.add_message(helper_msg("user", &format!("u{}", i))).await;
+            ctx.add_message(helper_msg("assistant", &format!("a{}", i))).await;
         }
         // 12 messages; window_size=4, no system msgs -> last 4 context msgs.
         let mut kwargs = HashMap::new();
-        let window = ctx.get_context_window(vec![], vec![], Some(4), None, &mut kwargs);
+        let window = ctx.get_context_window(vec![], vec![], Some(4), None, &mut kwargs).await;
         assert_eq!(window.system_messages.len(), 0);
         assert_eq!(window.context_messages.len(), 4);
         assert_eq!(window.context_messages[0].content, serde_json::Value::String("u4".into()));
@@ -786,63 +803,63 @@ mod tests {
         assert_eq!(kwargs.get("window_size").and_then(|v| v.as_u64()), Some(4));
     }
 
-    #[test]
-    fn get_context_window_keeps_system_messages() {
+    #[tokio::test]
+    async fn get_context_window_keeps_system_messages() {
         let mut ctx = ModelContext::with_config("s1", window_test_config(), None);
-        ctx.add_message(helper_msg("user", "hi"));
+        ctx.add_message(helper_msg("user", "hi")).await;
         let sys = vec![helper_msg("system", "you are helpful")];
         let mut kwargs = HashMap::new();
-        let window = ctx.get_context_window(sys, vec![], None, None, &mut kwargs);
+        let window = ctx.get_context_window(sys, vec![], None, None, &mut kwargs).await;
         assert_eq!(window.system_messages.len(), 1);
         assert_eq!(window.context_messages.len(), 1);
         assert_eq!(window.context_messages[0].role, "user");
     }
 
-    #[test]
-    fn get_context_window_slices_by_dialogue_round() {
+    #[tokio::test]
+    async fn get_context_window_slices_by_dialogue_round() {
         let mut ctx = ModelContext::with_config("s1", window_test_config(), None);
         for i in 0..3 {
-            ctx.add_message(helper_msg("user", &format!("u{}", i)));
-            ctx.add_message(helper_msg("assistant", &format!("a{}", i)));
+            ctx.add_message(helper_msg("user", &format!("u{}", i))).await;
+            ctx.add_message(helper_msg("assistant", &format!("a{}", i))).await;
         }
         // 6 messages, 3 rounds; dialogue_round=1 -> last round only (u2, a2).
         let mut kwargs = HashMap::new();
-        let window = ctx.get_context_window(vec![], vec![], None, Some(1), &mut kwargs);
+        let window = ctx.get_context_window(vec![], vec![], None, Some(1), &mut kwargs).await;
         assert_eq!(window.context_messages.len(), 2);
         assert_eq!(window.context_messages[0].content, serde_json::Value::String("u2".into()));
         assert_eq!(window.context_messages[1].content, serde_json::Value::String("a2".into()));
     }
 
-    #[test]
-    fn get_context_window_strips_leading_tool_messages() {
+    #[tokio::test]
+    async fn get_context_window_strips_leading_tool_messages() {
         let mut ctx = ModelContext::with_config("s1", window_test_config(), None);
-        ctx.add_message(helper_msg("tool", "result1"));
-        ctx.add_message(helper_msg("tool", "result2"));
-        ctx.add_message(helper_msg("user", "hello"));
+        ctx.add_message(helper_msg("tool", "result1")).await;
+        ctx.add_message(helper_msg("tool", "result2")).await;
+        ctx.add_message(helper_msg("user", "hello")).await;
         let mut kwargs = HashMap::new();
-        let window = ctx.get_context_window(vec![], vec![], None, None, &mut kwargs);
+        let window = ctx.get_context_window(vec![], vec![], None, None, &mut kwargs).await;
         assert_eq!(window.context_messages.len(), 1);
         assert_eq!(window.context_messages[0].role, "user");
     }
 
-    #[test]
-    fn get_context_window_all_tool_messages_empties_context() {
+    #[tokio::test]
+    async fn get_context_window_all_tool_messages_empties_context() {
         let mut ctx = ModelContext::with_config("s1", window_test_config(), None);
-        ctx.add_message(helper_msg("tool", "r1"));
-        ctx.add_message(helper_msg("tool", "r2"));
+        ctx.add_message(helper_msg("tool", "r1")).await;
+        ctx.add_message(helper_msg("tool", "r2")).await;
         let mut kwargs = HashMap::new();
-        let window = ctx.get_context_window(vec![], vec![], None, None, &mut kwargs);
+        let window = ctx.get_context_window(vec![], vec![], None, None, &mut kwargs).await;
         assert!(window.context_messages.is_empty());
     }
 
-    #[test]
-    fn get_context_window_attaches_stats() {
+    #[tokio::test]
+    async fn get_context_window_attaches_stats() {
         let mut ctx = ModelContext::with_config("s1", window_test_config(), None);
-        ctx.add_message(helper_msg("system", "sys"));
-        ctx.add_message(helper_msg("user", "u"));
-        ctx.add_message(helper_msg("assistant", "a"));
+        ctx.add_message(helper_msg("system", "sys")).await;
+        ctx.add_message(helper_msg("user", "u")).await;
+        ctx.add_message(helper_msg("assistant", "a")).await;
         let mut kwargs = HashMap::new();
-        let window = ctx.get_context_window(vec![], vec![], None, None, &mut kwargs);
+        let window = ctx.get_context_window(vec![], vec![], None, None, &mut kwargs).await;
         let stat = &window.statistic;
         assert_eq!(stat.total_messages, 3);
         assert_eq!(stat.system_messages, 1);
@@ -851,37 +868,43 @@ mod tests {
         assert!(stat.total_dialogues >= 1);
     }
 
-    #[test]
-    fn compress_context_noop_without_compression_processor() {
+    #[tokio::test]
+    async fn compress_context_noop_without_compression_processor() {
         use crate::context_engine::processor::base::ContextProcessor;
+        use std::sync::Arc;
+        use tokio::sync::Mutex;
         struct NoOpProc;
+        #[async_trait]
         impl ContextProcessor for NoOpProc {
             fn processor_type(&self) -> &str {
                 "NoOp"
             }
         }
         let mut ctx = ModelContext::new("s1", 200);
-        ctx.add_message(helper_msg("user", "hi"));
+        ctx.add_message(helper_msg("user", "hi")).await;
         ctx.set_processors(vec![Arc::new(Mutex::new(
             Box::new(NoOpProc) as Box<dyn ContextProcessor + Send>
         ))]);
         let mut kwargs = HashMap::new();
-        let result = ctx.compress_context(None, &mut kwargs);
+        let result = ctx.compress_context(None, &mut kwargs).await;
         assert_eq!(result, "noop");
     }
 
-    #[test]
-    fn compress_context_runs_compression_processor() {
+    #[tokio::test]
+    async fn compress_context_runs_compression_processor() {
         use crate::context_engine::processor::base::{ContextProcessor, ProcessResult};
         use crate::context_engine::schema::ContextEvent;
+        use std::sync::Arc;
+        use tokio::sync::Mutex;
         // A compressor-type processor that reports a modified index on the
         // empty-batch compress signal.
         struct StubCompressor;
+        #[async_trait]
         impl ContextProcessor for StubCompressor {
             fn processor_type(&self) -> &str {
                 "MicroCompactCompressor"
             }
-            fn on_add_messages(
+            async fn on_add_messages(
                 &mut self,
                 _ctx: &mut dyn ProcessorContext,
                 messages_to_add: Vec<BaseMessage>,
@@ -897,12 +920,12 @@ mod tests {
             }
         }
         let mut ctx = ModelContext::new("s1", 200);
-        ctx.add_message(helper_msg("user", "hi"));
+        ctx.add_message(helper_msg("user", "hi")).await;
         ctx.set_processors(vec![Arc::new(Mutex::new(
             Box::new(StubCompressor) as Box<dyn ContextProcessor + Send>
         ))]);
         let mut kwargs = HashMap::new();
-        let result = ctx.compress_context(None, &mut kwargs);
+        let result = ctx.compress_context(None, &mut kwargs).await;
         assert_eq!(result, "compressed");
     }
 }
