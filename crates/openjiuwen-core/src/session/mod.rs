@@ -7,6 +7,7 @@ pub mod interaction;
 pub mod session;
 pub mod session_api;
 pub mod state;
+pub mod state_traits;
 pub mod store;
 pub mod stream;
 pub mod stream_emitter;
