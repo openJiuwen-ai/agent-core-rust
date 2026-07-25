@@ -206,6 +206,7 @@ impl McpClient for StreamableHttpMcpClient {
                 id: String::new(),
                 name: t.name.to_string(),
                 server_name: self.config.server_name.clone(),
+                server_id: self.config.server_id.clone(),
                 description: t.description.unwrap_or_default().to_string(),
                 input_params: serde_json::to_value(&*t.input_schema)
                     .unwrap_or(serde_json::Value::Null),

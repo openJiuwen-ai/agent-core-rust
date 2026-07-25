@@ -18,21 +18,50 @@
 //! artifacts, returns the terminal text) — no JNI streaming iterator needed.
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Duration;
 
+use futures::StreamExt;
 use jni::objects::{JClass, JString};
 use jni::JNIEnv;
-use jni::sys::{jfloat, jstring};
-use jni::sys::jlong;
+use jni::sys::{jfloat, jlong, jstring};
 use lazy_static::lazy_static;
+use tokio::sync::mpsc;
+use tokio::sync::oneshot;
 use tokio::sync::Mutex;
+use tokio::task::JoinHandle;
 
-use openjiuwen_core::extension::a2a::{A2aClient, A2aClientConfig};
+use openjiuwen_core::extension::a2a::server::{build_card_from_json, serve_with_shutdown};
+use openjiuwen_core::extension::a2a::{A2aClient, A2aClientConfig, A2aEvent, A2aEventStream};
+
+use crate::a2a_server_executor::RustA2aExecutor;
 
 const CLASS_PATH: &str = "com/openjiuwen/jni/JniA2aClient";
 
+/// SPIKE (D4): per-stream slot for the pull-mode streaming bridge.
+/// `rx`/`join` are wrapped in `Option` so `nativeSendStreamingStop` can take
+/// them (dropping the receiver ends the driver task; aborting the join halts it).
+struct StreamSlot {
+    rx: Mutex<Option<mpsc::Receiver<Result<A2aEvent, String>>>>,
+    join: Mutex<Option<JoinHandle<()>>>,
+}
+
+/// Per-server slot for the JNI server bridge (Stage B-1). `shutdown_tx` fires
+/// the axum graceful-shutdown signal; `join` awaits the serve task's exit.
+/// `shutdown_tx` is `Option` so `nativeShutdown` can take it (oneshot consumes).
+struct ServerSlot {
+    shutdown_tx: Option<oneshot::Sender<()>>,
+    join: JoinHandle<()>,
+}
+
 lazy_static! {
     static ref A2A_REGISTRY: Arc<Mutex<HashMap<u64, Arc<dyn A2aClient>>>> =
+        Arc::new(Mutex::new(HashMap::new()));
+    static ref STREAM_REGISTRY: Arc<Mutex<HashMap<u64, Arc<StreamSlot>>>> =
+        Arc::new(Mutex::new(HashMap::new()));
+    static ref SERVER_REGISTRY: Arc<Mutex<HashMap<u64, ServerSlot>>> =
         Arc::new(Mutex::new(HashMap::new()));
     static ref NEXT_ID: Arc<std::sync::atomic::AtomicU64> =
         Arc::new(std::sync::atomic::AtomicU64::new(1));
@@ -161,6 +190,41 @@ pub extern "system" fn a2a_native_get_task(
     }
 }
 
+/// JniA2aClient.nativeCancelTask(handle, taskId, timeout) -> String (JSON Task)
+/// Returns the cancelled Task JSON on success, or a JSON string error on
+/// failure (e.g. task already terminal -> server returns TaskNotCancelableError,
+/// surfaced as an error string the Java side maps to "already terminal").
+#[no_mangle]
+pub extern "system" fn a2a_native_cancel_task(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    task_id: JString,
+    timeout: jfloat,
+) -> jstring {
+    let client = match crate::TOKIO_RUNTIME.block_on(async { get(handle).await }) {
+        Some(c) => c,
+        None => return jni_error_string(&mut env, "A2A client not found"),
+    };
+    let tid: String = match env.get_string(&task_id) {
+        Ok(s) => s.into(),
+        Err(_) => return jni_error_string(&mut env, "taskId get_string failed"),
+    };
+    let result = crate::TOKIO_RUNTIME.block_on(async {
+        client.cancel_task(&tid, timeout as f32).await
+    });
+    match result {
+        Ok(task) => {
+            let json = serde_json::to_string(&task).unwrap_or_else(|_| "null".to_string());
+            match env.new_string(&json) {
+                Ok(s) => s.into_raw(),
+                Err(_) => std::ptr::null_mut(),
+            }
+        }
+        Err(e) => jni_error_string(&mut env, &format!("cancelTask failed: {}", e.message())),
+    }
+}
+
 /// JniA2aClient.nativeDestroy(handle) -> void
 #[no_mangle]
 pub extern "system" fn a2a_native_destroy(
@@ -174,7 +238,299 @@ pub extern "system" fn a2a_native_destroy(
     let _ = crate::TOKIO_RUNTIME.block_on(async { remove(handle).await });
 }
 
-/// Register JniA2aClient native methods — called from JNI_OnLoad.
+// ---------------------------------------------------------------------------
+// SPIKE (D4): pull-mode streaming bridge.
+//
+// Java calls `nativeSendStreamingStart` once (returns a stream handle), then
+// loops `nativePollEvent(streamHandle, timeoutMs)` to pull events one-by-one
+// until null (stream ended / timeout), then `nativeSendStreamingStop`.
+//
+// Rust side: `send_streaming` yields an `A2aEventStream` (Pin<Box<dyn Stream +
+// Send>>); a background tokio task drives it into an mpsc channel, and each
+// `nativePollEvent` does a bounded `recv` with timeout. This keeps the JNIEnv
+// on the Java thread - only plain JSON strings cross the boundary, no
+// AttachCurrentThread / GlobalRef needed (the hard part of a push-mode bridge).
+// ---------------------------------------------------------------------------
+
+/// Drive an A2A event stream into an mpsc channel on a background task.
+/// Returns the receiver + the driver's JoinHandle (abort to stop early).
+fn spawn_stream_driver(
+    stream: A2aEventStream,
+) -> (mpsc::Receiver<Result<A2aEvent, String>>, JoinHandle<()>) {
+    let (tx, rx) = mpsc::channel::<Result<A2aEvent, String>>(16);
+    let join = crate::TOKIO_RUNTIME.spawn(async move {
+        let mut stream = stream;
+        while let Some(item) = stream.next().await {
+            if tx.send(item.map_err(|e| e.message().to_string())).await.is_err() {
+                break; // receiver dropped (stop called) - stop driving
+            }
+        }
+    });
+    (rx, join)
+}
+
+/// JniA2aClient.nativeSendStreamingStart(handle, requestJson, timeout) -> long
+/// Starts a streaming send; returns a stream handle (>0), or 0 on error.
+#[no_mangle]
+pub extern "system" fn a2a_native_send_streaming_start(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    request_json: JString,
+    timeout: jfloat,
+) -> jlong {
+    let client = match crate::TOKIO_RUNTIME.block_on(async { get(handle).await }) {
+        Some(c) => c,
+        None => return 0,
+    };
+    let req_str: String = match env.get_string(&request_json) {
+        Ok(s) => s.into(),
+        Err(_) => return 0,
+    };
+    let req: serde_json::Value = if req_str.is_empty() {
+        serde_json::Value::Null
+    } else {
+        match serde_json::from_str(&req_str) {
+            Ok(v) => v,
+            Err(_) => return 0,
+        }
+    };
+    let stream = match crate::TOKIO_RUNTIME.block_on(async {
+        client.send_streaming(&req, timeout as f32).await
+    }) {
+        Ok(s) => s,
+        Err(e) => {
+            log::error!(
+                "JniA2aClient.nativeSendStreamingStart: send_streaming failed: {}",
+                e.message()
+            );
+            return 0;
+        }
+    };
+    let (rx, join) = spawn_stream_driver(stream);
+    let h = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+    crate::TOKIO_RUNTIME.block_on(async {
+        STREAM_REGISTRY.lock().await.insert(
+            h,
+            Arc::new(StreamSlot {
+                rx: Mutex::new(Some(rx)),
+                join: Mutex::new(Some(join)),
+            }),
+        );
+    });
+    h as jlong
+}
+
+/// JniA2aClient.nativePollEvent(streamHandle, timeoutMs) -> String
+/// Returns the next event as a normalized wire-map JSON (`{"task"|"message"|
+/// "status_update"|"artifact_update"}` via `transformer::client_event_to_map`),
+/// or null (stream ended / timeout / unknown handle).
+#[no_mangle]
+pub extern "system" fn a2a_native_poll_event(
+    mut env: JNIEnv,
+    _class: JClass,
+    stream_handle: jlong,
+    timeout_ms: jlong,
+) -> jstring {
+    let slot = crate::TOKIO_RUNTIME
+        .block_on(async { STREAM_REGISTRY.lock().await.get(&(stream_handle as u64)).cloned() });
+    let slot = match slot {
+        Some(s) => s,
+        None => return std::ptr::null_mut(),
+    };
+    let item = crate::TOKIO_RUNTIME.block_on(async {
+        let mut guard = slot.rx.lock().await;
+        let rx = match guard.as_mut() {
+            Some(rx) => rx,
+            None => return None,
+        };
+        let dur = if timeout_ms > 0 {
+            Duration::from_millis(timeout_ms as u64)
+        } else {
+            Duration::from_secs(30)
+        };
+        match tokio::time::timeout(dur, rx.recv()).await {
+            Ok(Some(item)) => Some(item),
+            Ok(None) => None, // stream ended
+            Err(_) => None,   // timeout
+        }
+    });
+    match item {
+        Some(Ok(ev)) => {
+            // Normalize to the wire map Java consumes ({"task"|"message"|
+            // "status_update"|"artifact_update"}) via transformer::client_event_to_map
+            // (task 1.5), so Java no longer needs A2aClientSpecMapper.clientEventToMap
+            // on a SDK ClientEvent -- the native poll already returns the mapped form.
+            let mapped = openjiuwen_core::extension::a2a::transformer::client_event_to_map(&ev);
+            match serde_json::to_string(&mapped) {
+                Ok(s) => match env.new_string(&s) {
+                    Ok(s) => s.into_raw(),
+                    Err(_) => std::ptr::null_mut(),
+                },
+                Err(_) => std::ptr::null_mut(),
+            }
+        }
+        Some(Err(msg)) => jni_error_string(&mut env, &msg),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// JniA2aClient.nativeSendStreamingStop(streamHandle) -> void
+/// Aborts the driver task and drops the receiver.
+#[no_mangle]
+pub extern "system" fn a2a_native_send_streaming_stop(
+    mut _env: JNIEnv,
+    _class: JClass,
+    stream_handle: jlong,
+) {
+    let slot = crate::TOKIO_RUNTIME.block_on(async {
+        STREAM_REGISTRY.lock().await.remove(&(stream_handle as u64))
+    });
+    if let Some(slot) = slot {
+        crate::TOKIO_RUNTIME.block_on(async {
+            if let Some(join) = slot.join.lock().await.take() {
+                join.abort();
+            }
+            slot.rx.lock().await.take(); // drop receiver
+        });
+    }
+}
+
+/// JniA2aServer.nativeServe(agentCardJson, configJson) -> long handle
+///
+/// Spawns the Rust axum A2A server (`server::serve_with_shutdown`) on the tokio
+/// runtime, backed by a `RustA2aExecutor` that resolves `agent_id` against the
+/// Rust agent registry. Non-blocking: returns immediately with a handle for
+/// `nativeShutdown`. Returns 0 on any setup error (parse / bind).
+///
+/// `agentCardJson`: the agent card fields (name/description/version/endpoint/
+/// skills/...) - see `server::build_card_from_json`.
+/// `configJson`: `{"agent_id":"navi","host":"0.0.0.0","port":8083}`.
+#[no_mangle]
+pub extern "system" fn a2a_native_serve(
+    mut env: JNIEnv,
+    _class: JClass,
+    agent_card_json: JString,
+    config_json: JString,
+) -> jlong {
+    let card_str: String = match env.get_string(&agent_card_json) {
+        Ok(s) => s.into(),
+        Err(_) => return 0,
+    };
+    let card_value: serde_json::Value = match serde_json::from_str(&card_str) {
+        Ok(v) => v,
+        Err(e) => {
+            log::error!("JniA2aServer.nativeServe: parse agent card json failed: {}", e);
+            return 0;
+        }
+    };
+    let card = match build_card_from_json(&card_value) {
+        Ok(c) => c,
+        Err(e) => {
+            log::error!("JniA2aServer.nativeServe: build card failed: {}", e.message());
+            return 0;
+        }
+    };
+
+    let cfg_str: String = match env.get_string(&config_json) {
+        Ok(s) => s.into(),
+        Err(_) => return 0,
+    };
+    let config: serde_json::Value = match serde_json::from_str(&cfg_str) {
+        Ok(v) => v,
+        Err(e) => {
+            log::error!("JniA2aServer.nativeServe: parse config json failed: {}", e);
+            return 0;
+        }
+    };
+    let agent_id = match config.get("agent_id").and_then(|v| v.as_str()) {
+        Some(s) => s.to_string(),
+        None => {
+            log::error!("JniA2aServer.nativeServe: config missing 'agent_id'");
+            return 0;
+        }
+    };
+    let host = config
+        .get("host")
+        .and_then(|v| v.as_str())
+        .unwrap_or("0.0.0.0");
+    let port = config.get("port").and_then(|v| v.as_u64()).unwrap_or(0) as u16;
+    let addr: SocketAddr = match format!("{}:{}", host, port).parse() {
+        Ok(a) => a,
+        Err(e) => {
+            log::error!(
+                "JniA2aServer.nativeServe: invalid addr {}:{}: {}",
+                host,
+                port,
+                e
+            );
+            return 0;
+        }
+    };
+
+    let executor = RustA2aExecutor::new(agent_id);
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+    log::info!("JniA2aServer.nativeServe: starting A2A server on {}", addr);
+    let join = crate::TOKIO_RUNTIME.spawn(async move {
+        let shutdown = async move {
+            let _ = shutdown_rx.await;
+        };
+        if let Err(e) = serve_with_shutdown(card, executor, addr, shutdown).await {
+            log::error!("JniA2aServer native serve exited: {}", e.message());
+        }
+    });
+
+    let h = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+    crate::TOKIO_RUNTIME.block_on(async {
+        SERVER_REGISTRY.lock().await.insert(
+            h,
+            ServerSlot {
+                shutdown_tx: Some(shutdown_tx),
+                join,
+            },
+        );
+    });
+    h as jlong
+}
+
+/// JniA2aServer.nativeShutdown(handle) -> void
+///
+/// Signals axum graceful-shutdown (drains in-flight requests) and awaits the
+/// serve task's exit. Safe to call with an unknown / already-stopped handle.
+#[no_mangle]
+pub extern "system" fn a2a_native_shutdown(_env: JNIEnv, _class: JClass, handle: jlong) {
+    let slot = crate::TOKIO_RUNTIME
+        .block_on(async { SERVER_REGISTRY.lock().await.remove(&(handle as u64)) });
+    if let Some(mut slot) = slot {
+        if let Some(tx) = slot.shutdown_tx.take() {
+            let _ = tx.send(());
+        }
+        let _ = crate::TOKIO_RUNTIME.block_on(async { slot.join.await });
+        log::info!("JniA2aServer.nativeShutdown: server handle {} stopped", handle);
+    }
+}
+
+const SERVER_CLASS_PATH: &str = "com/openjiuwen/jni/JniA2aServer";
+
+/// Register JniA2aServer native methods - called from JNI_OnLoad.
+pub fn register_a2a_server_methods(env: &mut JNIEnv) {
+    let methods = [
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeServe"),
+            sig: jni::strings::JNIString::from("(Ljava/lang/String;Ljava/lang/String;)J"),
+            fn_ptr: a2a_native_serve as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeShutdown"),
+            sig: jni::strings::JNIString::from("(J)V"),
+            fn_ptr: a2a_native_shutdown as *mut std::ffi::c_void,
+        },
+    ];
+    env.register_native_methods(SERVER_CLASS_PATH, &methods)
+        .unwrap_or_else(|e| log::error!("Failed to register JniA2aServer native methods: {}", e));
+}
+
+/// Register JniA2aClient native methods - called from JNI_OnLoad.
 pub fn register_a2a_methods(env: &mut JNIEnv) {
     let methods = [
         jni::NativeMethod {
@@ -193,9 +549,29 @@ pub fn register_a2a_methods(env: &mut JNIEnv) {
             fn_ptr: a2a_native_get_task as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeCancelTask"),
+            sig: jni::strings::JNIString::from("(JLjava/lang/String;F)Ljava/lang/String;"),
+            fn_ptr: a2a_native_cancel_task as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeDestroy"),
             sig: jni::strings::JNIString::from("(J)V"),
             fn_ptr: a2a_native_destroy as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeSendStreamingStart"),
+            sig: jni::strings::JNIString::from("(JLjava/lang/String;F)J"),
+            fn_ptr: a2a_native_send_streaming_start as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativePollEvent"),
+            sig: jni::strings::JNIString::from("(JJ)Ljava/lang/String;"),
+            fn_ptr: a2a_native_poll_event as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeSendStreamingStop"),
+            sig: jni::strings::JNIString::from("(J)V"),
+            fn_ptr: a2a_native_send_streaming_stop as *mut std::ffi::c_void,
         },
     ];
 
@@ -210,5 +586,51 @@ fn jni_error_string(env: &mut JNIEnv, msg: &str) -> jstring {
     match env.new_string(&json) {
         Ok(s) => s.into_raw(),
         Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[cfg(test)]
+mod spike_tests {
+    use super::*;
+    use openjiuwen_core::common::exception::BaseError;
+    use openjiuwen_core::extension::a2a::A2aEvent;
+    use serde_json::json;
+
+    /// SPIKE (D4): verify the pull-mode channel bridge - a mock A2aEventStream
+    /// (3 events then end) is driven into an mpsc channel, and polling yields
+    /// the events in order followed by None (stream ended).
+    #[test]
+    fn spike_stream_channel_bridge_pull_mode() {
+        let events: Vec<Result<A2aEvent, BaseError>> = vec![
+            Ok(A2aEvent::Message {
+                message: json!({ "parts": [{ "text": "a" }] }),
+            }),
+            Ok(A2aEvent::Message {
+                message: json!({ "parts": [{ "text": "b" }] }),
+            }),
+            Ok(A2aEvent::Message {
+                message: json!({ "parts": [{ "text": "c" }] }),
+            }),
+        ];
+        let stream: A2aEventStream = Box::pin(futures::stream::iter(events));
+        let (rx, join) = spawn_stream_driver(stream);
+
+        crate::TOKIO_RUNTIME.block_on(async {
+            let mut rx = rx;
+            let e1 = rx.recv().await.unwrap().unwrap();
+            let e2 = rx.recv().await.unwrap().unwrap();
+            let e3 = rx.recv().await.unwrap().unwrap();
+            let end = rx.recv().await;
+            assert!(end.is_none(), "stream should end after 3 events");
+
+            let s1 = serde_json::to_string(&e1).unwrap();
+            let s2 = serde_json::to_string(&e2).unwrap();
+            let s3 = serde_json::to_string(&e3).unwrap();
+            assert!(s1.contains("\"a\""), "first event text: {s1}");
+            assert!(s2.contains("\"b\""), "second event text: {s2}");
+            assert!(s3.contains("\"c\""), "third event text: {s3}");
+
+            join.await.unwrap();
+        });
     }
 }

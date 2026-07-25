@@ -447,6 +447,49 @@ pub extern "system" fn ce_context_get_context_window(
     }
 }
 
+/// `nativeContextCompress(handle, processorTypesJson, kwargsJson) -> String`
+///
+/// Runs the compression-processor pipeline on the context (mirrors Java
+/// `ModelContext.compressContext(List<String>, Map)`). `processorTypesJson`
+/// is a JSON array of processor-type names to filter to (or `null`/`[]` for
+/// all compression processors); `kwargsJson` is a JSON object forwarded to
+/// each processor. Returns `"compressed"` or `"noop"` (Java's return shape)
+/// inside the standard `{code,errMsg,data}` envelope.
+#[no_mangle]
+pub extern "system" fn ce_context_compress(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: JString,
+    processor_types_json: JString,
+    kwargs_json: JString,
+) -> jstring {
+    let h = extract_jstring(&mut env, handle);
+    let entry = match lookup_context(&h) {
+        Some(e) => e,
+        None => return jni_error_json(&mut env, &format!("compressContext: unknown context '{}'", h), 120301),
+    };
+    let processor_types: Option<Vec<String>> = {
+        let s = extract_jstring(&mut env, processor_types_json);
+        if s.is_empty() || s == "null" {
+            None
+        } else {
+            serde_json::from_str::<Vec<String>>(&s)
+                .ok()
+                .filter(|v| !v.is_empty())
+        }
+    };
+    let mut kwargs: HashMap<String, Value> =
+        parse_json(&extract_jstring(&mut env, kwargs_json)).unwrap_or_default();
+
+    let result = {
+        let mut ctx = entry.context.lock().unwrap();
+        ctx.compress_context(processor_types.as_deref(), &mut kwargs)
+    };
+    jni_ok_json(&mut env, &Value::String(result))
+}
+
+
+
 // ---------------------------------------------------------------------------
 // Registration
 // ---------------------------------------------------------------------------
@@ -532,6 +575,13 @@ pub fn register_context_engine_methods(env: &mut JNIEnv) {
                 "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
             ),
             fn_ptr: ce_context_get_context_window as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeContextCompress"),
+            sig: jni::strings::JNIString::from(
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+            ),
+            fn_ptr: ce_context_compress as *mut std::ffi::c_void,
         },
     ];
 

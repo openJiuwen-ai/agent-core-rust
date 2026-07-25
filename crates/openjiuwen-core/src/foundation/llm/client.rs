@@ -5,8 +5,10 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::common::exception::{BaseError, StatusCode, build_error, build_error_with_cause};
+use crate::common::security::configure_http_client_ssl;
 use crate::foundation::llm::chunk::AssistantMessageChunk;
 use crate::foundation::llm::config::{ModelClientConfig, ModelRequestConfig};
+use crate::foundation::llm::generation::{AudioGenerationResponse, ImageGenerationResponse, VideoGenerationResponse};
 use crate::foundation::llm::message::{AssistantMessage, BaseMessage};
 use crate::foundation::llm::tool_call::ToolCall;
 use crate::foundation::tool::schema::ToolInfo;
@@ -60,6 +62,79 @@ pub trait BaseModelClient: Send + Sync {
         let _ = override_config;
         self.stream(model, messages, tools)
     }
+
+    /// Image generation (mirrors java `BaseModelClient.generateImage`).
+    ///
+    /// Default impl returns `ModelCallFailed` to match the java behavior:
+    /// java `BaseModelClient.generateImage` is abstract (no implementation)
+    /// and `Model.generateImage` throws `UnsupportedOperationException`
+    /// ("Rust Model does not yet expose generateImage"). Rust therefore
+    /// carries the same capability surface (the method exists + errors
+    /// uniformly) without a real image-API call - which java also lacks.
+    /// A concrete client overrides this when a real provider is wired.
+    async fn generate_image(
+        &self,
+        model: &str,
+        messages: &[BaseMessage],
+        size: &str,
+        negative_prompt: &str,
+        n: u32,
+        prompt_extend: bool,
+        watermark: bool,
+        seed: u32,
+    ) -> Result<ImageGenerationResponse, BaseError> {
+        let _ = (model, messages, size, negative_prompt, n, prompt_extend, watermark, seed);
+        Err(build_error(
+            StatusCode::ModelCallFailed,
+            "generate_image not implemented (Rust sink mirrors java UnsupportedOperationException)",
+        ))
+    }
+
+    /// Audio / speech generation (mirrors java `BaseModelClient.generateSpeech`).
+    async fn generate_speech(
+        &self,
+        model: &str,
+        messages: &[BaseMessage],
+        voice: &str,
+        language_type: &str,
+    ) -> Result<AudioGenerationResponse, BaseError> {
+        let _ = (model, messages, voice, language_type);
+        Err(build_error(
+            StatusCode::ModelCallFailed,
+            "generate_speech not implemented (Rust sink mirrors java UnsupportedOperationException)",
+        ))
+    }
+
+    /// Video generation (mirrors java `BaseModelClient.generateVideo`).
+    async fn generate_video(
+        &self,
+        model: &str,
+        messages: &[BaseMessage],
+        img_url: &str,
+        audio_url: &str,
+        size: &str,
+        resolution: &str,
+        duration: u32,
+        prompt_extend: bool,
+        watermark: bool,
+        negative_prompt: &str,
+        seed: Option<u32>,
+    ) -> Result<VideoGenerationResponse, BaseError> {
+        let _ = (model, messages, img_url, audio_url, size, resolution, duration, prompt_extend, watermark, negative_prompt, seed);
+        Err(build_error(
+            StatusCode::ModelCallFailed,
+            "generate_video not implemented (Rust sink mirrors java UnsupportedOperationException)",
+        ))
+    }
+
+    /// Whether this client supports KV-cache release (mirrors the java
+    /// InferenceAffinity capability). Default `false`; `InferenceAffinity-
+    /// ModelClient` overrides to `true` so `Model::supports_kv_cache_release`
+    /// can delegate to the underlying client. Adding this as a default trait
+    /// method is non-breaking — existing clients inherit `false`.
+    fn supports_kv_cache_release(&self) -> bool {
+        false
+    }
 }
 
 /// Merge a per-call `override_config` over a build-time `base` config.
@@ -96,6 +171,17 @@ pub fn merge_request_config(
     if ov.stop.is_some() {
         merged.stop = ov.stop.clone();
     }
+    // user / seed / extra_fields override (mirrors the positional-arg override
+    // semantics above: presence in the override wins).
+    if ov.user.is_some() {
+        merged.user = ov.user.clone();
+    }
+    if ov.seed.is_some() {
+        merged.seed = ov.seed;
+    }
+    if ov.extra_fields.is_some() {
+        merged.extra_fields = ov.extra_fields.clone();
+    }
     merged
 }
 
@@ -129,7 +215,11 @@ fn factories() -> &'static Mutex<HashMap<String, Arc<dyn ModelClientFactory>>> {
 /// names. Idempotent. Mirrors Java's `DefaultModelClientFactories.ensureRegistered()`.
 /// DashScope is registered here as OpenAI-compatible because jiuwen-bbp uses it
 /// for text chat (DashScope exposes an OpenAI-compatible endpoint); the
-/// multimodal DashScope client is deferred (0 consumption).
+/// multimodal DashScope client is registered separately under
+/// `"DashScopeMultimodal"` so callers that need image/speech/video resolve to
+/// the multimodal-capable client. InferenceAffinity is registered under both
+/// `"InferenceAffinity"` and `"inference_affinity"` (PascalCase + snake_case
+/// alias) so vLLM callers using either form resolve.
 fn ensure_default_factories(map: &mut HashMap<String, Arc<dyn ModelClientFactory>>) {
     if map.contains_key("OpenAI") {
         return;
@@ -145,6 +235,17 @@ fn ensure_default_factories(map: &mut HashMap<String, Arc<dyn ModelClientFactory
     ] {
         map.insert(name.to_string(), openai_compat.clone());
     }
+    // InferenceAffinity (vLLM) — registered under PascalCase + snake_case alias.
+    let inference_affinity: Arc<dyn ModelClientFactory> =
+        Arc::new(crate::foundation::llm::inference_affinity_client::InferenceAffinityFactory::default_factory());
+    for name in ["InferenceAffinity", "inference_affinity"] {
+        map.insert(name.to_string(), inference_affinity.clone());
+    }
+    // DashScope multimodal (image/speech/video) — distinct from the chat
+    // registration above.
+    let dashscope_multimodal: Arc<dyn ModelClientFactory> =
+        Arc::new(crate::foundation::llm::dash_scope_client::DashScopeMultimodalFactory);
+    map.insert("DashScopeMultimodal".to_string(), dashscope_multimodal);
 }
 
 /// Register a model client factory under its `provider_name`
@@ -192,6 +293,7 @@ pub fn create_model_client(
 /// OpenAI-compatible API client.
 ///
 /// Supports GPT models and any OpenAI-compatible service (DeepSeek, SiliconFlow, DashScope, etc.)
+#[derive(Debug)]
 pub struct OpenAIModelClient {
     model_config: ModelRequestConfig,
     model_client_config: ModelClientConfig,
@@ -199,18 +301,77 @@ pub struct OpenAIModelClient {
 }
 
 impl OpenAIModelClient {
-    pub fn new(model_config: ModelRequestConfig, model_client_config: ModelClientConfig) -> Self {
-        let http_client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(model_client_config.timeout as u64))
-            .danger_accept_invalid_certs(!model_client_config.verify_ssl)
-            .build()
-            .expect("Failed to create HTTP client");
+    const CLIENT_NAME: &'static str = "OpenAIModelClient";
 
-        Self {
+    pub fn new(
+        model_config: ModelRequestConfig,
+        model_client_config: ModelClientConfig,
+    ) -> Result<Self, BaseError> {
+        Self::validate_config(&model_client_config)?;
+        // SSL/TLS config mirrors java `BaseModelClient.buildHttpClient` ->
+        // `SslUtils.configureHttpClientSsl(builder, apiBase, verifySsl, sslCert)`:
+        // strict (default CAs + optional pinned cert via SAFE_CERT_DIR) when
+        // verify_ssl, danger_accept_invalid_certs when not. Reuses the common
+        // SslUtils so cert-path validation + rustls TLS 1.2+ floor stay uniform
+        // across HTTP clients (previously this was a reqwest-only
+        // danger_accept_invalid_certs shortcut that skipped `ssl_cert`).
+        let builder = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(model_client_config.timeout as u64));
+        let builder = configure_http_client_ssl(
+            builder,
+            &model_client_config.api_base,
+            model_client_config.verify_ssl,
+            model_client_config.ssl_cert.as_deref(),
+        );
+        let http_client = builder
+            .build()
+            .map_err(|e| {
+                build_error_with_cause(
+                    StatusCode::ModelServiceConfigError,
+                    format!("Failed to create HTTP client for {}: {}", Self::CLIENT_NAME, e),
+                    e,
+                )
+            })?;
+
+        Ok(Self {
             model_config,
             model_client_config,
             http_client,
+        })
+    }
+
+    /// Mirror of java `BaseModelClient.getClientName()` — the concrete client
+    /// class name, surfaced in `validate_config` error messages. Rust has no
+    /// subclassing here, so this is a fixed constant rather than a reflected
+    /// class name.
+    pub fn get_client_name(&self) -> &'static str {
+        Self::CLIENT_NAME
+    }
+
+    /// Mirror of java `BaseModelClient.validateConfig()` — rejects empty
+    /// `api_key` / `api_base` with `MODEL_SERVICE_CONFIG_ERROR` before the
+    /// client is built, so an invalid provider config fails fast at
+    /// `create_model_client` rather than surfacing on the first HTTP call.
+    pub fn validate_config(client_config: &ModelClientConfig) -> Result<(), BaseError> {
+        if client_config.api_key.is_empty() {
+            return Err(build_error(
+                StatusCode::ModelServiceConfigError,
+                format!(
+                    "model client config api_key is required for {}.",
+                    Self::CLIENT_NAME
+                ),
+            ));
         }
+        if client_config.api_base.is_empty() {
+            return Err(build_error(
+                StatusCode::ModelServiceConfigError,
+                format!(
+                    "model client config api_base is required for {}.",
+                    Self::CLIENT_NAME
+                ),
+            ));
+        }
+        Ok(())
     }
 
     fn build_request_body(
@@ -288,6 +449,29 @@ impl OpenAIModelClient {
             body["stop"] = serde_json::Value::String(stop.clone());
         }
 
+        // Forward OpenAI `user` (end-user id) and `seed` (deterministic
+        // sampling) when the config carries them - mirrors java
+        // `ModelRequestConfig.user`/`seed` which flatten to top-level request
+        // keys. Without this the params survive the java->rust JSON crossing
+        // but never reach the provider.
+        if let Some(user) = &request_config.user {
+            body["user"] = serde_json::Value::String(user.clone());
+        }
+        if let Some(seed) = request_config.seed {
+            body["seed"] = serde_json::Value::Number(seed.into());
+        }
+
+        // Flatten extra provider-specific params (frequency_penalty /
+        // presence_penalty / logit_bias / ...) to top-level keys, matching
+        // java `ModelRequestConfig` `@JsonAnyGetter` flattening. Keys already
+        // set above (model/messages/temperature/top_p/stream/max_tokens/stop/
+        // user/seed/tools) take precedence - extra_fields only adds new keys.
+        if let Some(serde_json::Value::Object(extra)) = &request_config.extra_fields {
+            for (key, value) in extra {
+                body[key] = value.clone();
+            }
+        }
+
         if let Some(tool_infos) = tools {
             let tools_json: Vec<serde_json::Value> = tool_infos.iter().map(|t| {
                 serde_json::json!({
@@ -301,6 +485,21 @@ impl OpenAIModelClient {
             }).collect();
             body["tools"] = serde_json::Value::Array(tools_json);
         }
+
+        // Log LLM request params (mirrors java `BaseModelClient.buildRequestParams`
+        // "Before request chat model, LLM request params ready..." info log).
+        log::info!(
+            target: "openjiuwen.llm",
+            "Before request chat model, LLM request params ready. model_name={}, model_provider={}, messages={}, tools={}, temperature={}, top_p={}, max_tokens={}, is_stream={}",
+            model,
+            self.model_client_config.client_provider,
+            body.get("messages").map(|v| v.to_string()).unwrap_or_default(),
+            body.get("tools").map(|v| v.to_string()).unwrap_or_default(),
+            request_config.temperature,
+            request_config.top_p,
+            request_config.max_tokens.map(|m| m.to_string()).unwrap_or_else(|| "null".to_string()),
+            stream,
+        );
 
         body
     }
@@ -372,6 +571,7 @@ impl OpenAIModelClient {
             logprobs: None,
             name: None,
             metadata: None,
+            parser_content: None,
         })
     }
 }
@@ -520,9 +720,16 @@ impl BaseModelClient for OpenAIModelClient {
 
                     if let Some(data) = line.strip_prefix("data: ") {
                         if let Ok(json) = serde_json::from_str::<serde_json::Value>(data) {
-                            if let Some(delta) = json.get("choices")
-                                .and_then(|c| c.get(0))
-                                .and_then(|c| c.get("delta"))
+                            // `finish_reason` rides on the choice (null
+                            // mid-stream, set on the final chunk). Hoist the
+                            // choice once so both the delta and usage branches
+                            // can read it.
+                            let choice = json.get("choices").and_then(|c| c.get(0));
+                            let finish_reason = choice
+                                .and_then(|c| c.get("finish_reason"))
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string());
+                            if let Some(delta) = choice.and_then(|c| c.get("delta"))
                             {
                                 let content = delta.get("content")
                                     .and_then(|c| c.as_str())
@@ -557,9 +764,14 @@ impl BaseModelClient for OpenAIModelClient {
                                     reasoning_content,
                                     tool_calls: chunk_tool_calls,
                                     usage_metadata: None,
+                                    finish_reason: finish_reason.clone(),
                                     prompt_token_ids: None,
                                     completion_token_ids: None,
                                     logprobs: None,
+                                    role: None,
+                                    name: None,
+                                    metadata: None,
+                                    parser_content: None,
                                 });
                             }
 
@@ -573,9 +785,14 @@ impl BaseModelClient for OpenAIModelClient {
                                     reasoning_content: None,
                                     tool_calls: None,
                                     usage_metadata: Some(metadata),
+                                    finish_reason: finish_reason.clone(),
                                     prompt_token_ids: None,
                                     completion_token_ids: None,
                                     logprobs: None,
+                                    role: None,
+                                    name: None,
+                                    metadata: None,
+                                    parser_content: None,
                                 });
                             }
                         }
@@ -603,7 +820,7 @@ impl ModelClientFactory for OpenAICompatibleFactory {
         model_config: ModelRequestConfig,
         client_config: ModelClientConfig,
     ) -> Result<Box<dyn BaseModelClient>, BaseError> {
-        Ok(Box::new(OpenAIModelClient::new(model_config, client_config)))
+        Ok(Box::new(OpenAIModelClient::new(model_config, client_config)?))
     }
 }
 
@@ -613,7 +830,17 @@ mod tests {
 
     #[test]
     fn default_factories_registered_for_known_providers() {
-        for name in ["OpenAI", "OpenRouter", "SiliconFlow", "DeepSeek", "DashScope", "intelli_router"] {
+        for name in [
+            "OpenAI",
+            "OpenRouter",
+            "SiliconFlow",
+            "DeepSeek",
+            "DashScope",
+            "intelli_router",
+            "InferenceAffinity",
+            "inference_affinity",
+            "DashScopeMultimodal",
+        ] {
             assert!(has_factory(name), "missing default factory for {}", name);
         }
     }
@@ -692,5 +919,79 @@ mod tests {
         let cc = ModelClientConfig::new("CustomProvider", "key", "https://x/v1");
         let mc = ModelRequestConfig::new("m");
         assert!(create_model_client(&cc, &mc).is_err()); // dummy errors
+    }
+
+    #[test]
+    fn generate_image_default_returns_model_call_failed() {
+        let cc = ModelClientConfig::new("OpenAI", "key", "https://x/v1");
+        let mc = ModelRequestConfig::new("dall-e-3");
+        let client = OpenAIModelClient::new(mc, cc).expect("valid OpenAIModelClient");
+        let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+        let res = rt.block_on(client.generate_image("dall-e-3", &[], "1024x1024", "", 1, false, false, 0));
+        assert!(res.is_err());
+        assert_eq!(res.err().unwrap().status(), StatusCode::ModelCallFailed);
+    }
+
+    #[test]
+    fn generate_speech_default_returns_model_call_failed() {
+        let cc = ModelClientConfig::new("OpenAI", "key", "https://x/v1");
+        let mc = ModelRequestConfig::new("tts-1");
+        let client = OpenAIModelClient::new(mc, cc).expect("valid OpenAIModelClient");
+        let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+        let res = rt.block_on(client.generate_speech("tts-1", &[], "alloy", "en"));
+        assert!(res.is_err());
+        assert_eq!(res.err().unwrap().status(), StatusCode::ModelCallFailed);
+    }
+
+    #[test]
+    fn generate_video_default_returns_model_call_failed() {
+        let cc = ModelClientConfig::new("OpenAI", "key", "https://x/v1");
+        let mc = ModelRequestConfig::new("sora");
+        let client = OpenAIModelClient::new(mc, cc).expect("valid OpenAIModelClient");
+        let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+        let res = rt.block_on(client.generate_video("sora", &[], "", "", "1920x1080", "1080p", 5, false, false, "", None));
+        assert!(res.is_err());
+        assert_eq!(res.err().unwrap().status(), StatusCode::ModelCallFailed);
+    }
+
+    #[test]
+    fn validate_config_rejects_empty_api_key() {
+        let cc = ModelClientConfig::new("OpenAI", "", "https://x/v1");
+        let res = OpenAIModelClient::validate_config(&cc);
+        assert!(res.is_err());
+        assert_eq!(res.err().unwrap().status(), StatusCode::ModelServiceConfigError);
+    }
+
+    #[test]
+    fn validate_config_rejects_empty_api_base() {
+        let cc = ModelClientConfig::new("OpenAI", "key", "");
+        let res = OpenAIModelClient::validate_config(&cc);
+        assert!(res.is_err());
+        assert_eq!(res.err().unwrap().status(), StatusCode::ModelServiceConfigError);
+    }
+
+    #[test]
+    fn validate_config_accepts_non_empty_key_and_base() {
+        let cc = ModelClientConfig::new("OpenAI", "key", "https://x/v1");
+        assert!(OpenAIModelClient::validate_config(&cc).is_ok());
+    }
+
+    #[test]
+    fn new_rejects_empty_api_key_with_config_error() {
+        // Empty api_key must fail at construction (fail-fast), not defer to
+        // the first HTTP call. Mirrors java BaseModelClient.validateConfig.
+        let cc = ModelClientConfig::new("OpenAI", "", "https://x/v1");
+        let mc = ModelRequestConfig::new("gpt-4");
+        let res = OpenAIModelClient::new(mc, cc);
+        assert!(res.is_err());
+        assert_eq!(res.err().unwrap().status(), StatusCode::ModelServiceConfigError);
+    }
+
+    #[test]
+    fn get_client_name_returns_openai_model_client() {
+        let cc = ModelClientConfig::new("OpenAI", "key", "https://x/v1");
+        let mc = ModelRequestConfig::new("gpt-4");
+        let client = OpenAIModelClient::new(mc, cc).expect("valid OpenAIModelClient");
+        assert_eq!(client.get_client_name(), "OpenAIModelClient");
     }
 }

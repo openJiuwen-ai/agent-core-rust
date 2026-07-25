@@ -24,8 +24,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use a2a::{
-    AgentCapabilities, AgentCard, AgentInterface, A2AError, GetTaskRequest, StreamResponse,
-    TRANSPORT_PROTOCOL_JSONRPC,
+    AgentCapabilities, AgentCard, AgentInterface, A2AError, CancelTaskRequest, GetTaskRequest,
+    StreamResponse, TRANSPORT_PROTOCOL_JSONRPC,
 };
 use a2a_client::{A2AClient, A2AClientFactory, Transport};
 use futures::StreamExt;
@@ -176,6 +176,41 @@ impl A2aClient for LfA2aClient {
             None => fut.await,
         }
         .map_err(|e| a2a_error_to_base(e, "get_task"))?;
+        serde_json::to_value(&task)
+            .map_err(|e| build_error(StatusCode::ToolExecutionError, format!("serialize task: {e}")))
+    }
+
+    async fn cancel_task(
+        &self,
+        task_id: &str,
+        timeout: f32,
+    ) -> Result<serde_json::Value, BaseError> {
+        let req = CancelTaskRequest {
+            id: task_id.to_string(),
+            metadata: None,
+            tenant: None,
+        };
+        // Hold the lock across the call - cancel_task is a short request/response,
+        // not a long-lived stream, so this is fine (same as get_task).
+        let mut guard = self.inner.lock().await;
+        if guard.is_none() {
+            let client = self.build_client().await?;
+            *guard = Some(client);
+        }
+        let client = guard.as_ref().expect("client initialized");
+        let fut = client.cancel_task(&req);
+        let task = match timeout_secs(timeout) {
+            Some(secs) => tokio::time::timeout(secs, fut)
+                .await
+                .map_err(|_| {
+                    build_error(
+                        StatusCode::ToolExecutionError,
+                        format!("a2a cancel_task timed out after {timeout}s"),
+                    )
+                })?,
+            None => fut.await,
+        }
+        .map_err(|e| a2a_error_to_base(e, "cancel_task"))?;
         serde_json::to_value(&task)
             .map_err(|e| build_error(StatusCode::ToolExecutionError, format!("serialize task: {e}")))
     }

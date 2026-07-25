@@ -6,7 +6,6 @@ package com.openjiuwen.core.foundation.llm;
 
 import com.openjiuwen.core.common.exception.ErrorHelper;
 import com.openjiuwen.core.common.exception.StatusCode;
-import com.openjiuwen.core.common.reactive.ReactiveAdapters;
 import com.openjiuwen.core.foundation.llm.model_clients.BaseModelClient;
 import com.openjiuwen.core.foundation.llm.model_clients.DefaultModelClientFactories;
 import com.openjiuwen.core.foundation.llm.output_parsers.BaseOutputParser;
@@ -31,9 +30,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.ServiceLoader;
-
-import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
 
 /**
  * Thin-delegator skeleton for {@code Model} (signature-mirrored).
@@ -249,12 +245,12 @@ public class Model {
                                                  boolean watermark,
                                                  int seed,
                                                  Map<String, Object> kwargs) throws Exception {
-        if (client == null) {
-            throw new UnsupportedOperationException("Rust Model does not yet expose generateImage; "
-                    + "and no legacy Java client is registered (3d-1 sink covers invoke/stream only)");
-        }
-        return client.generateImage(messages, model, size, negativePrompt, n,
-                promptExtend, watermark, seed, kwargs);
+        String messagesJson = JSON_MAPPER.writeValueAsString(messages);
+        String modelName = model != null ? model : "";
+        String negPrompt = negativePrompt != null ? negativePrompt : "";
+        String resultJson = jniModelClient.generateImage(messagesJson, modelName, size,
+                negPrompt, n, promptExtend, watermark, seed);
+        return parseGenerationResult(resultJson, ImageGenerationResponse.class, "generateImage");
     }
 
     public AudioGenerationResponse generateSpeech(List<UserMessage> messages,
@@ -262,11 +258,12 @@ public class Model {
                                                   String voice,
                                                   String languageType,
                                                   Map<String, Object> kwargs) throws Exception {
-        if (client == null) {
-            throw new UnsupportedOperationException("Rust Model does not yet expose generateSpeech; "
-                    + "and no legacy Java client is registered (3d-1 sink covers invoke/stream only)");
-        }
-        return client.generateSpeech(messages, model, voice, languageType, kwargs);
+        String messagesJson = JSON_MAPPER.writeValueAsString(messages);
+        String modelName = model != null ? model : "";
+        String voiceArg = voice != null ? voice : "";
+        String langType = languageType != null ? languageType : "";
+        String resultJson = jniModelClient.generateSpeech(messagesJson, modelName, voiceArg, langType);
+        return parseGenerationResult(resultJson, AudioGenerationResponse.class, "generateSpeech");
     }
 
     public VideoGenerationResponse generateVideo(List<UserMessage> messages,
@@ -281,40 +278,15 @@ public class Model {
                                                  String negativePrompt,
                                                  Integer seed,
                                                  Map<String, Object> kwargs) throws Exception {
-        if (client == null) {
-            throw new UnsupportedOperationException("Rust Model does not yet expose generateVideo; "
-                    + "and no legacy Java client is registered (3d-1 sink covers invoke/stream only)");
-        }
-        return client.generateVideo(messages, imgUrl, audioUrl, model, size, resolution,
-                duration, promptExtend, watermark, negativePrompt, seed, kwargs);
-    }
-
-    public Mono<AssistantMessage> invokeAsync(Object messages,
-                                              Object tools,
-                                              Float temperature,
-                                              Float topP,
-                                              String model,
-                                              Integer maxTokens,
-                                              String stop,
-                                              BaseOutputParser outputParser,
-                                              Float timeout,
-                                              Map<String, Object> kwargs) {
-        return ReactiveAdapters.fromCallable(() -> invoke(messages, tools, temperature, topP, model,
-                maxTokens, stop, outputParser, timeout, kwargs));
-    }
-
-    public Flux<AssistantMessageChunk> streamAsync(Object messages,
-                                                   Object tools,
-                                                   Float temperature,
-                                                   Float topP,
-                                                   String model,
-                                                   Integer maxTokens,
-                                                   String stop,
-                                                   BaseOutputParser outputParser,
-                                                   Float timeout,
-                                                   Map<String, Object> kwargs) {
-        return ReactiveAdapters.fromAutoCloseableIterator(() -> stream(messages, tools, temperature, topP, model,
-                maxTokens, stop, outputParser, timeout, kwargs));
+        String messagesJson = JSON_MAPPER.writeValueAsString(messages);
+        String modelName = model != null ? model : "";
+        String imgUrlArg = imgUrl != null ? imgUrl : "";
+        String audioUrlArg = audioUrl != null ? audioUrl : "";
+        String negPrompt = negativePrompt != null ? negativePrompt : "";
+        int seedArg = seed != null ? seed : -1;
+        String resultJson = jniModelClient.generateVideo(messagesJson, imgUrlArg, audioUrlArg,
+                modelName, size, resolution, duration, promptExtend, watermark, negPrompt, seedArg);
+        return parseGenerationResult(resultJson, VideoGenerationResponse.class, "generateVideo");
     }
 
     // ==================== Sink Helpers ====================
@@ -425,5 +397,32 @@ public class Model {
             cfg.setStop(stop);
         }
         return JSON_MAPPER.writeValueAsString(cfg);
+    }
+
+    /**
+     * Parse a generation-result JSON from the Rust bridge into the given
+     * response type. Mirrors the error handling in {@link #invoke} / {@link #stream}:
+     * on parse failure the JSON is assumed to be an {@code {"error":..., "code":...}}
+     * object and the message is surfaced as {@code MODEL_CALL_FAILED}.
+     */
+    private <T> T parseGenerationResult(String resultJson, Class<T> type, String opName) throws Exception {
+        if (resultJson == null || resultJson.isEmpty()) {
+            throw ErrorHelper.buildError(StatusCode.MODEL_CALL_FAILED,
+                    "error_msg", "Rust model " + opName + " returned empty result");
+        }
+        try {
+            return JSON_MAPPER.readValue(resultJson, type);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException parseErr) {
+            String errMsg;
+            try {
+                com.fasterxml.jackson.databind.JsonNode node = JSON_MAPPER.readTree(resultJson);
+                com.fasterxml.jackson.databind.JsonNode errNode = node.get("error");
+                errMsg = errNode != null && !errNode.isNull() ? errNode.asText() : resultJson;
+            } catch (Exception ignored) {
+                errMsg = resultJson;
+            }
+            throw ErrorHelper.buildError(StatusCode.MODEL_CALL_FAILED,
+                    "error_msg", "Rust model " + opName + " failed: " + errMsg);
+        }
     }
 }

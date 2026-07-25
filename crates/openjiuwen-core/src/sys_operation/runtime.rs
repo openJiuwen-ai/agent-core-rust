@@ -135,6 +135,43 @@ impl SysOperationRuntime {
         })
     }
 
+    /// Synchronous variant of `write_file` for non-async call sites (e.g. the
+    /// context-processor offload path, which is invoked synchronously from
+    /// `ContextEngine::build_processors` and cannot `block_on` — the runtime
+    /// lives in the jni crate, not in core). Mirrors Java
+    /// `ContextProcessor.writeOffloadToFile`'s `Files.writeString` semantics:
+    /// resolves the path against `work_dir`, creates parent dirs, writes
+    /// content, returns the outcome. On IO error returns the same
+    /// `SysOperationError` shape as the async variant.
+    pub fn write_file_sync(&self, path: &str, content: String) -> Result<WriteFileOutcome, BaseError> {
+        if path.is_empty() {
+            return Err(build_error(StatusCode::SysOperationError, "path cannot be empty"));
+        }
+        let resolved = self.resolve_path(path);
+        if let Some(parent) = resolved.parent() {
+            if !parent.as_os_str().is_empty() {
+                if let Err(e) = std::fs::create_dir_all(parent) {
+                    return Err(build_error(
+                        StatusCode::SysOperationError,
+                        format!("write_file_sync mkdir failed for {}: {}", path, e),
+                    ));
+                }
+            }
+        }
+        let size = content.len();
+        if let Err(e) = std::fs::write(&resolved, content) {
+            return Err(build_error(
+                StatusCode::SysOperationError,
+                format!("write_file_sync failed for {}: {}", path, e),
+            ));
+        }
+        Ok(WriteFileOutcome {
+            path: resolved.to_string_lossy().into_owned(),
+            size,
+            mode: "overwrite".to_string(),
+        })
+    }
+
     pub async fn list_files(&self, path: &str, recursive: bool, max_depth: usize) -> Result<Vec<FileEntry>, BaseError> {
         let resolved = self.resolve_path(path);
         let path_str = path.to_string();

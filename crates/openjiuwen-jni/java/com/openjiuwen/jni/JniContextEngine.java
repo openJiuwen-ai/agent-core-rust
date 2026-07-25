@@ -76,6 +76,9 @@ public final class JniContextEngine {
             String handle, String systemMessagesJson, String toolsJson,
             String windowSizeJson, String dialogueRoundJson, String kwargsJson);
 
+    public static native String nativeContextCompress(
+            String handle, String processorTypesJson, String kwargsJson);
+
     // --- Java-friendly wrappers ---
 
     public static String create(Object config) {
@@ -114,6 +117,26 @@ public final class JniContextEngine {
             nativeSaveContexts(handle, sessionId != null ? sessionId : "null", idsJson);
         } catch (Exception e) {
             throw new RuntimeException("JniContextEngine.saveContexts serialize failed: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Run the compression-processor pipeline on the context bound to
+     * {@code handle}, mirroring Java {@code ModelContext.compressContext(List, Map)}.
+     *
+     * @param handle         context handle from {@link #createContext}
+     * @param processorTypes  processor-type names to filter to (null/empty = all compression processors)
+     * @param kwargs          kwargs forwarded to each processor (null = empty)
+     * @return {@code "compressed"} or {@code "noop"} (Java's return shape),
+     *         wrapped in the standard {@code {code,errMsg,data}} envelope
+     */
+    public static String compress(String handle, List<String> processorTypes, Map<String, Object> kwargs) {
+        try {
+            String typesJson = processorTypes != null ? MAPPER.writeValueAsString(processorTypes) : "null";
+            String kwargsJson = kwargs != null ? MAPPER.writeValueAsString(kwargs) : "null";
+            return nativeContextCompress(handle, typesJson, kwargsJson);
+        } catch (Exception e) {
+            throw new RuntimeException("JniContextEngine.compress serialize failed: " + e.getMessage(), e);
         }
     }
 

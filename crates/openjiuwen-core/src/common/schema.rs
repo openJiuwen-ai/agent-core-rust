@@ -13,9 +13,17 @@ pub struct BaseCard {
 }
 
 impl BaseCard {
+    /// Create a card with an auto-generated id.
+    ///
+    /// The id is a 32-char hex UUID **without hyphens** (e.g.
+    /// `"a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6"`), matching Java `BaseCard`'s
+    /// default `UUID.randomUUID().toString().replace("-", "")`. Keeping the
+    /// format aligned avoids dedup/match bugs when cards cross the JNI
+    /// boundary (java strips hyphens; rust's default `Uuid::to_string`
+    /// would keep them).
     pub fn new(name: &str, description: &str) -> Self {
         Self {
-            id: Uuid::new_v4().to_string(),
+            id: Uuid::new_v4().simple().to_string(),
             name: name.to_string(),
             description: description.to_string(),
         }
@@ -32,12 +40,25 @@ impl BaseCard {
     pub fn to_str(&self) -> String {
         format!("id={},name={}", self.id, self.name)
     }
+
+    /// Tool-specific information; override in specialized card types.
+    /// Mirrors Java `BaseCard.toolInfo()` (default null).
+    pub fn tool_info(&self) -> Option<serde_json::Value> {
+        None
+    }
+
+    /// Shallow copy of this card (mirrors Java `BaseCard.copy()`).
+    /// Rust's derived `Clone` already provides this; `copy()` is kept for
+    /// API parity with the Java surface.
+    pub fn copy(&self) -> Self {
+        self.clone()
+    }
 }
 
 impl Default for BaseCard {
     fn default() -> Self {
         Self {
-            id: Uuid::new_v4().to_string(),
+            id: Uuid::new_v4().simple().to_string(),
             name: String::new(),
             description: String::new(),
         }
@@ -205,9 +226,19 @@ mod tests {
     #[test]
     fn base_card_new_generates_uuid() {
         let card = BaseCard::new("test", "a test card");
-        assert!(!card.id.is_empty());
+        // Java BaseCard default id = UUID without hyphens (32 hex chars);
+        // rust must match so cards cross the JNI boundary consistently.
+        assert_eq!(card.id.len(), 32, "id should be 32 hex chars (no hyphens): {}", card.id);
+        assert!(!card.id.contains('-'), "id must not contain hyphens: {}", card.id);
         assert_eq!(card.name, "test");
         assert_eq!(card.description, "a test card");
+    }
+
+    #[test]
+    fn base_card_default_generates_no_hyphen_uuid() {
+        let card = BaseCard::default();
+        assert_eq!(card.id.len(), 32);
+        assert!(!card.id.contains('-'));
     }
 
     #[test]
@@ -221,6 +252,22 @@ mod tests {
         let card = BaseCard::with_id("abc", "hello", "");
         assert!(card.to_str().contains("abc"));
         assert!(card.to_str().contains("hello"));
+    }
+
+    #[test]
+    fn base_card_tool_info_default_none() {
+        // Java BaseCard.toolInfo() defaults to null; rust returns None.
+        let card = BaseCard::with_id("abc", "hello", "");
+        assert_eq!(card.tool_info(), None);
+    }
+
+    #[test]
+    fn base_card_copy_preserves_fields() {
+        let card = BaseCard::with_id("abc", "hello", "desc");
+        let copied = card.copy();
+        assert_eq!(copied.id, "abc");
+        assert_eq!(copied.name, "hello");
+        assert_eq!(copied.description, "desc");
     }
 
     #[test]

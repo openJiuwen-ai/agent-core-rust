@@ -1,0 +1,24 @@
+## ADDED Requirements
+
+### Requirement: Mirrored core classes SHALL match the openjiuwen_src contract
+
+When a migrated extension class references a mirrored core class whose signature has drifted from `openjiuwen_src` (the API contract source), the mirrored class in `crates/openjiuwen-jni/java/` SHALL be corrected to align with the src contract. `openjiuwen_src` SHALL NOT be modified.
+
+#### Scenario: tool_calls signature drift is fixed in the mirror
+
+- **WHEN** a migrated extension class references `JniModelContext.getContextWindow` and the `tool_calls` field is dropped relative to the src contract
+- **THEN** the mirrored class in `crates/openjiuwen-jni/java/` SHALL be corrected so `tool_calls` is preserved, matching the src contract, and `openjiuwen_src` SHALL remain unchanged
+
+#### Scenario: src is never edited to fix mirror drift
+
+- **WHEN** any mirror-class API drift is discovered during migration
+- **THEN** the fix SHALL be applied only under `crates/openjiuwen-jni/java/` (or the Rust side that feeds the mirror), and the `openjiuwen_src` tree SHALL have zero file modifications attributable to this change
+
+### Requirement: Alignment direction SHALL be mirror-to-src, not src-to-mirror
+
+When a signature mismatch is found between a mirrored class and the corresponding `openjiuwen_src` class, the mirrored class SHALL be changed to match the src signature, and the src class SHALL NOT be modified. This fixes the alignment direction as mirror-to-src so `openjiuwen_src` remains the authoritative API reference the rust jar mirrors.
+
+#### Scenario: Drift resolved toward src
+
+- **WHEN** a signature mismatch is found between a mirrored class and the corresponding `openjiuwen_src` class
+- **THEN** the mirrored class SHALL be changed to match the src signature, and the src class SHALL NOT be changed to match the mirror

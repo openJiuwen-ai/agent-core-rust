@@ -25,6 +25,17 @@ a2a-lf = { workspace = true }
 a2a-client-lf = { workspace = true }
 a2a-server-lf = { workspace = true }
 axum = { workspace = true }
+flate2 = { workspace = true }
+serde_yaml = { workspace = true }
+url = { workspace = true }
+urlencoding = { workspace = true }
+# Request F (core-rust-sink 1.9): regex + base64 for JsonOutputParser /
+# MarkdownOutputParser (regex) and DashScope speech audio_data base64
+# encoding (base64). Both were previously transitive-only (via env_filter
+# and reqwest respectively); declared directly so the llm parsers + the
+# DashScope multimodal client have a stable, non-transitive dependency.
+regex = "1"
+base64 = "0.22"
 
 [features]
 # Compile-time log-level ceiling. The `log` crate strips any macro above the

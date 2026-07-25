@@ -324,6 +324,7 @@ impl ReActAgent {
                 logprobs: None,
                 name: None,
                 metadata: None,
+                parser_content: None,
             };
 
             context.add_message(BaseMessage {

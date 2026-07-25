@@ -99,6 +99,67 @@ public final class JniModelClient {
                                             String overrideConfigJson);
 
     /**
+     * Generate an image via the Rust {@code Model} (non-streaming).
+     *
+     * @param handle         the registry handle from {@link #nativeCreate}
+     * @param messagesJson   JSON array of {@link com.openjiuwen.core.foundation.llm.schema.BaseMessage}
+     * @param model          model-name override (null / empty -> use config default)
+     * @param size           image size, e.g. {@code "1024x1024"}
+     * @param negativePrompt negative prompt (may be empty)
+     * @param n              number of images
+     * @param promptExtend   whether to extend the prompt
+     * @param watermark      whether to add a watermark
+     * @param seed           generation seed
+     * @return {@link com.openjiuwen.core.foundation.llm.schema.ImageGenerationResponse} JSON,
+     *         or an error object
+     */
+    public static native String nativeGenerateImage(String handle, String messagesJson,
+                                                    String model, String size,
+                                                    String negativePrompt, int n,
+                                                    boolean promptExtend, boolean watermark,
+                                                    int seed);
+
+    /**
+     * Generate speech audio via the Rust {@code Model} (non-streaming).
+     *
+     * @param handle       the registry handle from {@link #nativeCreate}
+     * @param messagesJson JSON array of {@link com.openjiuwen.core.foundation.llm.schema.BaseMessage}
+     * @param model        model-name override (null / empty -> use config default)
+     * @param voice        voice id
+     * @param languageType language type
+     * @return {@link com.openjiuwen.core.foundation.llm.schema.AudioGenerationResponse} JSON,
+     *         or an error object
+     */
+    public static native String nativeGenerateSpeech(String handle, String messagesJson,
+                                                     String model, String voice,
+                                                     String languageType);
+
+    /**
+     * Generate video via the Rust {@code Model} (non-streaming).
+     *
+     * @param handle         the registry handle from {@link #nativeCreate}
+     * @param messagesJson   JSON array of {@link com.openjiuwen.core.foundation.llm.schema.BaseMessage}
+     * @param imgUrl         reference image url (may be empty)
+     * @param audioUrl       reference audio url (may be empty)
+     * @param model          model-name override (null / empty -> use config default)
+     * @param size           video size
+     * @param resolution     video resolution
+     * @param duration       duration in seconds
+     * @param promptExtend   whether to extend the prompt
+     * @param watermark      whether to add a watermark
+     * @param negativePrompt negative prompt (may be empty)
+     * @param seed           generation seed (negative -> Rust treats as {@code None})
+     * @return {@link com.openjiuwen.core.foundation.llm.schema.VideoGenerationResponse} JSON,
+     *         or an error object
+     */
+    public static native String nativeGenerateVideo(String handle, String messagesJson,
+                                                    String imgUrl, String audioUrl,
+                                                    String model, String size,
+                                                    String resolution, int duration,
+                                                    boolean promptExtend, boolean watermark,
+                                                    String negativePrompt, int seed);
+
+    /**
      * Drop the Rust {@code Arc<Model>} from the registry.
      *
      * @param handle the registry handle from {@link #nativeCreate}
@@ -123,6 +184,35 @@ public final class JniModelClient {
     public String stream(String messagesJson, String toolsJson, String modelName,
                          String overrideConfigJson) {
         return nativeStream(handle, messagesJson, toolsJson, modelName, overrideConfigJson);
+    }
+
+    /**
+     * Generate an image with this wrapper's handle - convenience for the {@code Model} delegation path.
+     */
+    public String generateImage(String messagesJson, String model, String size,
+                                String negativePrompt, int n, boolean promptExtend,
+                                boolean watermark, int seed) {
+        return nativeGenerateImage(handle, messagesJson, model, size, negativePrompt,
+                n, promptExtend, watermark, seed);
+    }
+
+    /**
+     * Generate speech with this wrapper's handle - convenience for the {@code Model} delegation path.
+     */
+    public String generateSpeech(String messagesJson, String model, String voice,
+                                 String languageType) {
+        return nativeGenerateSpeech(handle, messagesJson, model, voice, languageType);
+    }
+
+    /**
+     * Generate video with this wrapper's handle - convenience for the {@code Model} delegation path.
+     */
+    public String generateVideo(String messagesJson, String imgUrl, String audioUrl,
+                                String model, String size, String resolution, int duration,
+                                boolean promptExtend, boolean watermark,
+                                String negativePrompt, int seed) {
+        return nativeGenerateVideo(handle, messagesJson, imgUrl, audioUrl, model, size,
+                resolution, duration, promptExtend, watermark, negativePrompt, seed);
     }
 
     public void destroy() {

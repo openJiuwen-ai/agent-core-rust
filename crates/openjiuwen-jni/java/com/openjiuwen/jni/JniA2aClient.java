@@ -76,7 +76,16 @@ public class JniA2aClient {
     private native long nativeCreate(String configJson);
     private native String nativeSendMessage(long handle, String requestJson, float timeout);
     private native String nativeGetTask(long handle, String taskId, float timeout);
+    private native String nativeCancelTask(long handle, String taskId, float timeout);
     private native void nativeDestroy(long handle);
+    // Streaming (pull-mode poll loop, task 1.4; Rust side spike 2 in jni_a2a.rs).
+    // nativePollEvent returns each event already normalized to the wire-map form
+    // ({"task"|"message"|"status_update"|"artifact_update"}) by Rust
+    // transformer::client_event_to_map (task 1.5), so callers do NOT need
+    // A2aClientSpecMapper.clientEventToMap on a SDK ClientEvent.
+    private native long nativeSendStreamingStart(long handle, String requestJson, float timeout);
+    private native String nativePollEvent(long streamHandle, long timeoutMs);
+    private native void nativeSendStreamingStop(long streamHandle);
 
     // --- A2A client API ---
 
@@ -130,6 +139,89 @@ public class JniA2aClient {
     /** Convenience: send with the default timeout. */
     public Map<String, Object> sendMessage(Map<String, Object> inputs) {
         return sendMessage(inputs, DEFAULT_TIMEOUT);
+    }
+
+    /**
+     * Cancel a task by id ({@code tasks/cancel}). Returns {@code true} if the
+     * task was cancelled or was already terminal (the server returns
+     * TaskNotCancelableError, treated as already-canceled); {@code false} on
+     * other failures.
+     *
+     * @param taskId  the A2A task id to cancel
+     * @param timeout seconds (≤0 = no timeout; use {@link #DEFAULT_TIMEOUT})
+     */
+    public boolean cancelTask(String taskId, float timeout) {
+        String json;
+        try {
+            json = nativeCancelTask(handle, taskId, timeout);
+        } catch (Throwable t) {
+            log.error("JniA2aClient.cancelTask native error (endpoint={}): {}", endpoint, t.toString(), t);
+            return false;
+        }
+        if (json == null || json.isEmpty()) {
+            return false;
+        }
+        String trimmed = json.trim();
+        // Success: Rust returns the cancelled Task JSON object ("{...").
+        if (trimmed.startsWith("{")) {
+            return true;
+        }
+        // Error: Rust returns a JSON-quoted string (jni_error_string). A task that
+        // is already terminal surfaces as "Task cannot be canceled" / similar from
+        // the server -> treat as already-canceled (true), matching the prior SDK
+        // isTaskAlreadyTerminal behavior; other errors are real failures (false).
+        try {
+            Object parsed = MAPPER.readValue(trimmed, Object.class);
+            if (parsed instanceof String msg) {
+                if (msg.contains("cannot be canceled") || msg.contains("cannot be cancelled")
+                        || msg.contains("TaskNotCancelable")) {
+                    return true;
+                }
+                log.warn("JniA2aClient.cancelTask failed (endpoint={}): {}", endpoint, msg);
+                return false;
+            }
+        } catch (Exception ignored) {
+            // fall through
+        }
+        log.warn("JniA2aClient.cancelTask unexpected result (endpoint={}): {}", endpoint, trimmed);
+        return false;
+    }
+
+    // --- streaming API (pull-mode poll loop; task 1.4) ---
+    // Rust side (jni_a2a.rs) drives the A2aEventStream on a tokio task and feeds
+    // events through an mpsc channel; Java polls. The poll loop itself (terminal
+    // / input-required detection, onEvent dispatch, merge) lives in the caller
+    // (A2ARemoteClient.invokeStreaming) -- these are thin low-level wrappers.
+
+    /**
+     * Start a streaming send. Returns a stream handle ({@code >0}), or {@code 0}
+     * on error. Pair with {@link #pollEvent} / {@link #sendStreamingStop}.
+     *
+     * @param requestJson {@code {"query":"...","conversation_id":"..."}} (same
+     *                    shape as {@link #sendMessage}'s inputs, serialized)
+     * @param timeout     seconds (≤0 = no timeout; use {@link #DEFAULT_TIMEOUT})
+     */
+    public long sendStreamingStart(String requestJson, float timeout) {
+        return nativeSendStreamingStart(handle, requestJson, timeout);
+    }
+
+    /**
+     * Poll the next normalized event map as JSON. Returns {@code null} when the
+     * stream ended, the poll timed out, or the handle is unknown.
+     *
+     * @param streamHandle handle from {@link #sendStreamingStart}
+     * @param timeoutMs    max wait for the next event (≤0 = 30s default)
+     */
+    public String pollEvent(long streamHandle, long timeoutMs) {
+        return nativePollEvent(streamHandle, timeoutMs);
+    }
+
+    /**
+     * Abort the stream driver and drop the receiver. Safe to call after
+     * {@link #pollEvent} returned {@code null}.
+     */
+    public void sendStreamingStop(long streamHandle) {
+        nativeSendStreamingStop(streamHandle);
     }
 
     /** The configured endpoint URL. */
