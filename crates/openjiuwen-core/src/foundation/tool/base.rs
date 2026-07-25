@@ -47,6 +47,7 @@ impl ToolCard {
             self.base.description.clone()
         };
         ToolInfo {
+            type_: "function".to_string(),
             name,
             description,
             parameters: self.input_params.clone(),

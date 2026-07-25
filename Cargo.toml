@@ -16,7 +16,7 @@ rust-version = "1.75"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "system-proxy"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 thiserror = "2"
 anyhow = "1"
@@ -40,3 +40,11 @@ a2a-client-lf = { version = "0.2.0", default-features = false, features = ["rust
 a2a-server-lf = { version = "0.4.0", default-features = false }
 # axum is a hard dep of a2a-server-lf; pin at the same major for our serve() helper.
 axum = "0.8"
+# flate2: gzip/deflate response decompression for foundation/tool/service_api parser.
+flate2 = "1.0"
+# serde_yaml: OpenAPI spec (YAML) parsing for foundation/tool/mcp OpenApiClient.
+serde_yaml = "0.9"
+# url: URL parsing for common/url_utils SSRF checks and RestfulApi URL building.
+url = "2"
+# urlencoding: percent-encoding for auth query params in mcp AbstractHttpMcpClient.
+urlencoding = "2"

@@ -25,6 +25,10 @@ a2a-lf = { workspace = true }
 a2a-client-lf = { workspace = true }
 a2a-server-lf = { workspace = true }
 axum = { workspace = true }
+flate2 = { workspace = true }
+serde_yaml = { workspace = true }
+url = { workspace = true }
+urlencoding = { workspace = true }
 
 [features]
 # Compile-time log-level ceiling. The `log` crate strips any macro above the
