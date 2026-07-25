@@ -64,6 +64,15 @@ pub struct ModelClientConfig {
     /// (auth/proxy headers never reach the provider).
     #[serde(default, rename = "headers")]
     pub custom_headers: Option<serde_json::Value>,
+    /// Extra connection-level config keys flattened from java
+    /// `ModelClientConfig.extraFields` (`@JsonAnyGetter`/`@JsonAnySetter`).
+    /// Captures every JSON key not claimed by a named field above (`headers`
+    /// is already claimed by `custom_headers`). Mirrors
+    /// `ModelRequestConfig.extra_fields` so provider-specific connection
+    /// overrides survive the java->rust JSON crossing instead of being
+    /// silently dropped by serde (no `deny_unknown_fields`).
+    #[serde(default, flatten, skip_serializing_if = "Option::is_none")]
+    pub extra_fields: Option<serde_json::Value>,
 }
 
 fn default_timeout() -> f64 { 60.0 }
@@ -81,6 +90,7 @@ impl ModelClientConfig {
             verify_ssl: false,
             ssl_cert: None,
             custom_headers: None,
+            extra_fields: None,
         }
     }
 
@@ -299,6 +309,41 @@ mod tests {
         cfg.extra_fields = Some(serde_json::json!({"frequency_penalty": 0.3}));
         let json = serde_json::to_string(&cfg).unwrap();
         assert!(json.contains("frequency_penalty"),
+            "extra_fields should flatten to top-level: {}", json);
+        assert!(!json.contains("extra_fields"),
+            "should not nest under extra_fields key: {}", json);
+    }
+
+    #[test]
+    fn model_client_config_extra_fields_captures_unknown_keys() {
+        // java ModelClientConfig flattens extraFields (@JsonAnyGetter) to
+        // top-level keys; rust #[serde(flatten)] extra_fields captures them.
+        // `headers` is still claimed by custom_headers (rename), so only the
+        // genuinely unknown keys land in extra_fields.
+        let json = r#"{
+            "client_id": "c1", "client_provider": "OpenAI",
+            "api_key": "k", "api_base": "https://x/v1",
+            "headers": {"X-Custom": "v"},
+            "proxy_url": "http://proxy:8080", "region": "cn-east-1"
+        }"#;
+        let cfg: ModelClientConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(cfg.client_provider, "OpenAI");
+        // headers still routes to custom_headers, not extra_fields
+        assert!(cfg.custom_headers.is_some());
+        let extra = cfg.extra_fields.as_ref().expect("extra_fields captured");
+        let map = extra.as_object().expect("extra_fields is object");
+        assert_eq!(map.get("proxy_url").and_then(|v| v.as_str()), Some("http://proxy:8080"));
+        assert_eq!(map.get("region").and_then(|v| v.as_str()), Some("cn-east-1"));
+        // headers must NOT leak into extra_fields
+        assert!(!map.contains_key("headers"), "headers must route to custom_headers, not extra_fields: {:?}", map);
+    }
+
+    #[test]
+    fn model_client_config_extra_fields_serialize_flattens() {
+        let mut cfg = ModelClientConfig::new("OpenAI", "k", "https://x/v1");
+        cfg.extra_fields = Some(serde_json::json!({"region": "cn-east-1"}));
+        let json = serde_json::to_string(&cfg).unwrap();
+        assert!(json.contains("\"region\":\"cn-east-1\""),
             "extra_fields should flatten to top-level: {}", json);
         assert!(!json.contains("extra_fields"),
             "should not nest under extra_fields key: {}", json);

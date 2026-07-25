@@ -546,6 +546,7 @@ impl OpenAIModelClient {
             logprobs: None,
             name: None,
             metadata: None,
+            parser_content: None,
         })
     }
 }
@@ -742,6 +743,10 @@ impl BaseModelClient for OpenAIModelClient {
                                     prompt_token_ids: None,
                                     completion_token_ids: None,
                                     logprobs: None,
+                                    role: None,
+                                    name: None,
+                                    metadata: None,
+                                    parser_content: None,
                                 });
                             }
 
@@ -759,6 +764,10 @@ impl BaseModelClient for OpenAIModelClient {
                                     prompt_token_ids: None,
                                     completion_token_ids: None,
                                     logprobs: None,
+                                    role: None,
+                                    name: None,
+                                    metadata: None,
+                                    parser_content: None,
                                 });
                             }
                         }

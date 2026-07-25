@@ -60,6 +60,13 @@ pub struct AssistantMessage {
     pub name: Option<String>,
     #[serde(default)]
     pub metadata: Option<serde_json::Value>,
+    /// Output-parser backfill slot (mirrors java
+    /// `AssistantMessage.parserContent`, `@JsonProperty("parser_content")`).
+    /// Rust carries it for JSON transit; the java output-parser layer
+    /// populates it. Without this field the parser result is silently
+    /// dropped at the serde boundary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parser_content: Option<serde_json::Value>,
 }
 
 fn default_assistant_role() -> String { "assistant".to_string() }
@@ -78,6 +85,7 @@ impl AssistantMessage {
             logprobs: None,
             name: None,
             metadata: None,
+            parser_content: None,
         }
     }
 
@@ -94,6 +102,7 @@ impl AssistantMessage {
             logprobs: None,
             name: None,
             metadata: None,
+            parser_content: None,
         }
     }
 
@@ -139,6 +148,9 @@ impl AssistantMessage {
         }
         if let Some(rc) = &self.reasoning_content {
             result["reasoning_content"] = serde_json::Value::String(rc.clone());
+        }
+        if let Some(pc) = &self.parser_content {
+            result["parser_content"] = pc.clone();
         }
         result
     }
