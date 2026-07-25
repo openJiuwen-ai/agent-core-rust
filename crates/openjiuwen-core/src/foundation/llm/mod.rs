@@ -5,6 +5,7 @@ pub mod generation;
 pub mod message;
 pub mod model;
 pub mod model_call_id;
+pub mod output_parser;
 pub mod tool_call;
 pub mod usage;
 

@@ -5,6 +5,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::common::exception::{BaseError, StatusCode, build_error, build_error_with_cause};
+use crate::common::security::configure_http_client_ssl;
 use crate::foundation::llm::chunk::AssistantMessageChunk;
 use crate::foundation::llm::config::{ModelClientConfig, ModelRequestConfig};
 use crate::foundation::llm::generation::{AudioGenerationResponse, ImageGenerationResponse, VideoGenerationResponse};
@@ -282,9 +283,22 @@ impl OpenAIModelClient {
         model_client_config: ModelClientConfig,
     ) -> Result<Self, BaseError> {
         Self::validate_config(&model_client_config)?;
-        let http_client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(model_client_config.timeout as u64))
-            .danger_accept_invalid_certs(!model_client_config.verify_ssl)
+        // SSL/TLS config mirrors java `BaseModelClient.buildHttpClient` ->
+        // `SslUtils.configureHttpClientSsl(builder, apiBase, verifySsl, sslCert)`:
+        // strict (default CAs + optional pinned cert via SAFE_CERT_DIR) when
+        // verify_ssl, danger_accept_invalid_certs when not. Reuses the common
+        // SslUtils so cert-path validation + rustls TLS 1.2+ floor stay uniform
+        // across HTTP clients (previously this was a reqwest-only
+        // danger_accept_invalid_certs shortcut that skipped `ssl_cert`).
+        let builder = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(model_client_config.timeout as u64));
+        let builder = configure_http_client_ssl(
+            builder,
+            &model_client_config.api_base,
+            model_client_config.verify_ssl,
+            model_client_config.ssl_cert.as_deref(),
+        );
+        let http_client = builder
             .build()
             .map_err(|e| {
                 build_error_with_cause(
@@ -446,6 +460,21 @@ impl OpenAIModelClient {
             }).collect();
             body["tools"] = serde_json::Value::Array(tools_json);
         }
+
+        // Log LLM request params (mirrors java `BaseModelClient.buildRequestParams`
+        // "Before request chat model, LLM request params ready..." info log).
+        log::info!(
+            target: "openjiuwen.llm",
+            "Before request chat model, LLM request params ready. model_name={}, model_provider={}, messages={}, tools={}, temperature={}, top_p={}, max_tokens={}, is_stream={}",
+            model,
+            self.model_client_config.client_provider,
+            body.get("messages").map(|v| v.to_string()).unwrap_or_default(),
+            body.get("tools").map(|v| v.to_string()).unwrap_or_default(),
+            request_config.temperature,
+            request_config.top_p,
+            request_config.max_tokens.map(|m| m.to_string()).unwrap_or_else(|| "null".to_string()),
+            stream,
+        );
 
         body
     }
