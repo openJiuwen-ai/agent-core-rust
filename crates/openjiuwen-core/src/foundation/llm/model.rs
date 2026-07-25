@@ -161,8 +161,12 @@ impl Model {
         &self.model_config.model_name
     }
 
+    /// Whether the underlying client supports KV-cache release. Delegates to
+    /// the client's `supports_kv_cache_release` trait method (default `false`;
+    /// `InferenceAffinityModelClient` overrides to `true`). Mirrors the java
+    /// `Model.supportsKvCacheRelease` capability check.
     pub fn supports_kv_cache_release(&self) -> bool {
-        false
+        self.client.supports_kv_cache_release()
     }
 
     /// Register a model client factory under its `provider_name`

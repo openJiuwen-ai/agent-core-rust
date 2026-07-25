@@ -126,6 +126,15 @@ pub trait BaseModelClient: Send + Sync {
             "generate_video not implemented (Rust sink mirrors java UnsupportedOperationException)",
         ))
     }
+
+    /// Whether this client supports KV-cache release (mirrors the java
+    /// InferenceAffinity capability). Default `false`; `InferenceAffinity-
+    /// ModelClient` overrides to `true` so `Model::supports_kv_cache_release`
+    /// can delegate to the underlying client. Adding this as a default trait
+    /// method is non-breaking — existing clients inherit `false`.
+    fn supports_kv_cache_release(&self) -> bool {
+        false
+    }
 }
 
 /// Merge a per-call `override_config` over a build-time `base` config.
@@ -206,7 +215,11 @@ fn factories() -> &'static Mutex<HashMap<String, Arc<dyn ModelClientFactory>>> {
 /// names. Idempotent. Mirrors Java's `DefaultModelClientFactories.ensureRegistered()`.
 /// DashScope is registered here as OpenAI-compatible because jiuwen-bbp uses it
 /// for text chat (DashScope exposes an OpenAI-compatible endpoint); the
-/// multimodal DashScope client is deferred (0 consumption).
+/// multimodal DashScope client is registered separately under
+/// `"DashScopeMultimodal"` so callers that need image/speech/video resolve to
+/// the multimodal-capable client. InferenceAffinity is registered under both
+/// `"InferenceAffinity"` and `"inference_affinity"` (PascalCase + snake_case
+/// alias) so vLLM callers using either form resolve.
 fn ensure_default_factories(map: &mut HashMap<String, Arc<dyn ModelClientFactory>>) {
     if map.contains_key("OpenAI") {
         return;
@@ -222,6 +235,17 @@ fn ensure_default_factories(map: &mut HashMap<String, Arc<dyn ModelClientFactory
     ] {
         map.insert(name.to_string(), openai_compat.clone());
     }
+    // InferenceAffinity (vLLM) — registered under PascalCase + snake_case alias.
+    let inference_affinity: Arc<dyn ModelClientFactory> =
+        Arc::new(crate::foundation::llm::inference_affinity_client::InferenceAffinityFactory::default_factory());
+    for name in ["InferenceAffinity", "inference_affinity"] {
+        map.insert(name.to_string(), inference_affinity.clone());
+    }
+    // DashScope multimodal (image/speech/video) — distinct from the chat
+    // registration above.
+    let dashscope_multimodal: Arc<dyn ModelClientFactory> =
+        Arc::new(crate::foundation::llm::dash_scope_client::DashScopeMultimodalFactory);
+    map.insert("DashScopeMultimodal".to_string(), dashscope_multimodal);
 }
 
 /// Register a model client factory under its `provider_name`
@@ -269,6 +293,7 @@ pub fn create_model_client(
 /// OpenAI-compatible API client.
 ///
 /// Supports GPT models and any OpenAI-compatible service (DeepSeek, SiliconFlow, DashScope, etc.)
+#[derive(Debug)]
 pub struct OpenAIModelClient {
     model_config: ModelRequestConfig,
     model_client_config: ModelClientConfig,
@@ -805,7 +830,17 @@ mod tests {
 
     #[test]
     fn default_factories_registered_for_known_providers() {
-        for name in ["OpenAI", "OpenRouter", "SiliconFlow", "DeepSeek", "DashScope", "intelli_router"] {
+        for name in [
+            "OpenAI",
+            "OpenRouter",
+            "SiliconFlow",
+            "DeepSeek",
+            "DashScope",
+            "intelli_router",
+            "InferenceAffinity",
+            "inference_affinity",
+            "DashScopeMultimodal",
+        ] {
             assert!(has_factory(name), "missing default factory for {}", name);
         }
     }
