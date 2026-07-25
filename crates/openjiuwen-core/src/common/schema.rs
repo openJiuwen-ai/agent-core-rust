@@ -40,6 +40,19 @@ impl BaseCard {
     pub fn to_str(&self) -> String {
         format!("id={},name={}", self.id, self.name)
     }
+
+    /// Tool-specific information; override in specialized card types.
+    /// Mirrors Java `BaseCard.toolInfo()` (default null).
+    pub fn tool_info(&self) -> Option<serde_json::Value> {
+        None
+    }
+
+    /// Shallow copy of this card (mirrors Java `BaseCard.copy()`).
+    /// Rust's derived `Clone` already provides this; `copy()` is kept for
+    /// API parity with the Java surface.
+    pub fn copy(&self) -> Self {
+        self.clone()
+    }
 }
 
 impl Default for BaseCard {
@@ -239,6 +252,22 @@ mod tests {
         let card = BaseCard::with_id("abc", "hello", "");
         assert!(card.to_str().contains("abc"));
         assert!(card.to_str().contains("hello"));
+    }
+
+    #[test]
+    fn base_card_tool_info_default_none() {
+        // Java BaseCard.toolInfo() defaults to null; rust returns None.
+        let card = BaseCard::with_id("abc", "hello", "");
+        assert_eq!(card.tool_info(), None);
+    }
+
+    #[test]
+    fn base_card_copy_preserves_fields() {
+        let card = BaseCard::with_id("abc", "hello", "desc");
+        let copied = card.copy();
+        assert_eq!(copied.id, "abc");
+        assert_eq!(copied.name, "hello");
+        assert_eq!(copied.description, "desc");
     }
 
     #[test]
