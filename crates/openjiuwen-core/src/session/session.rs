@@ -1,11 +1,13 @@
 use tokio::sync::mpsc;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
+use crate::common::exception::BaseError;
 use crate::session::checkpointer::{Checkpointer, SharedCheckpointer};
 use crate::session::config::Config;
+use crate::session::session_api::SessionApi;
 use crate::session::state::SessionState;
 use crate::session::stream::OutputSchema;
 
@@ -22,8 +24,14 @@ pub struct Session {
     state: SessionState,
     agent_id: Option<String>,
     stream_tx: mpsc::Sender<OutputSchema>,
-    stream_rx: Option<mpsc::Receiver<OutputSchema>>,
+    // `Mutex` so `Session: Sync` (mpsc::Receiver is Send but not Sync). Required
+    // for `impl SessionApi for Session` (SessionApi: Send + Sync) so `&dyn Session`
+    // can be held across `.await` in callback/tracer/checkpointer hooks.
+    stream_rx: Mutex<Option<mpsc::Receiver<OutputSchema>>>,
     checkpointer: Option<SharedCheckpointer>,
+    // Interior-mutable so the `SessionApi::set_current_operator_id(&self, …)`
+    // trait method (takes `&self`) can mutate it.
+    current_operator_id: Mutex<Option<String>>,
 }
 
 impl Session {
@@ -40,8 +48,9 @@ impl Session {
             state: SessionState::new(),
             agent_id: None,
             stream_tx: tx,
-            stream_rx: Some(rx),
+            stream_rx: Mutex::new(Some(rx)),
             checkpointer,
+            current_operator_id: Mutex::new(None),
         }
     }
 
@@ -91,16 +100,12 @@ impl Session {
 
     /// Take the stream receiver (can only be called once).
     pub fn take_stream_rx(&mut self) -> Option<mpsc::Receiver<OutputSchema>> {
-        self.stream_rx.take()
+        self.stream_rx.lock().unwrap().take()
     }
 
     /// Get a clone of the stream sender for external use.
     pub fn stream_sender(&self) -> mpsc::Sender<OutputSchema> {
         self.stream_tx.clone()
-    }
-
-    pub fn update_state(&mut self, data: HashMap<String, serde_json::Value>) {
-        self.state.update_global(&data);
     }
 
     pub fn get_state(&self, key: &str) -> Option<serde_json::Value> {
@@ -109,6 +114,44 @@ impl Session {
 
     pub fn dump_state(&self) -> HashMap<String, serde_json::Value> {
         self.state.dump()
+    }
+}
+
+/// `Session` implements [`SessionApi`] (the Java `Session` interface port) so
+/// it can be used through `&dyn SessionApi` / `Arc<dyn SessionApi>` by the
+/// session subsystem (context holder, callbacks, tracers, checkpointers).
+///
+/// `write_stream` keeps the trait's default no-op here - the concrete streaming
+/// path is the inherent async `write_stream(OutputSchema)` used by react_agent;
+/// wiring the trait to it lands in Commit 2 (stream parity).
+impl SessionApi for Session {
+    fn get_session_id(&self) -> &str {
+        &self.session_id
+    }
+
+    fn get_state(&self, key: &str) -> Option<serde_json::Value> {
+        self.state.get_global(key)
+    }
+
+    fn update_state(
+        &self,
+        state: &HashMap<String, serde_json::Value>,
+    ) -> Result<(), BaseError> {
+        self.state.update_global(state);
+        Ok(())
+    }
+
+    fn set_current_operator_id(&self, operator_id: Option<&str>) {
+        if let Ok(mut m) = self.current_operator_id.lock() {
+            *m = operator_id.map(|s| s.to_string());
+        }
+    }
+
+    fn get_current_operator_id(&self) -> Option<String> {
+        self.current_operator_id
+            .lock()
+            .ok()
+            .and_then(|m| m.clone())
     }
 }
 
@@ -169,10 +212,42 @@ mod tests {
 
     #[test]
     fn session_state() {
-        let mut session = Session::new(None);
-        session.update_state(HashMap::from([
-            ("key".to_string(), serde_json::json!("value")),
-        ]));
+        let session = Session::new(None);
+        session
+            .update_state(&HashMap::from([
+                ("key".to_string(), serde_json::json!("value")),
+            ]))
+            .unwrap();
         assert_eq!(session.get_state("key").unwrap(), serde_json::json!("value"));
+    }
+
+    #[test]
+    fn session_impls_session_api() {
+        let session = Session::new(Some("api-1"));
+        let api: &dyn SessionApi = &session;
+        assert_eq!(api.get_session_id(), "api-1");
+        // Trait-dispatched update_state takes &self (interior mutability).
+        let mut upd = HashMap::new();
+        upd.insert("k".to_string(), serde_json::json!(1));
+        api.update_state(&upd).unwrap();
+        assert_eq!(api.get_state("k"), Some(serde_json::json!(1)));
+    }
+
+    #[test]
+    fn session_current_operator_id_via_trait() {
+        let session = Session::new(None);
+        let api: &dyn SessionApi = &session;
+        assert!(api.get_current_operator_id().is_none());
+        api.set_current_operator_id(Some("op-1"));
+        assert_eq!(api.get_current_operator_id(), Some("op-1".to_string()));
+        api.set_current_operator_id(None);
+        assert!(api.get_current_operator_id().is_none());
+    }
+
+    #[test]
+    fn session_is_send_sync() {
+        // Session must be Send + Sync so Arc<dyn SessionApi> can cross awaits.
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<Session>();
     }
 }

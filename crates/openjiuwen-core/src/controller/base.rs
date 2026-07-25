@@ -13,6 +13,7 @@ use crate::controller::modules::task_scheduler::TaskScheduler;
 use crate::controller::schema::controller_output::{ControllerOutput, ControllerOutputChunk, ControllerOutputPayload};
 use crate::controller::schema::event::{EventType, InputEvent};
 use crate::session::session::{Session, create_agent_session};
+use crate::session::session_api::SessionApi;
 use crate::single_agent::ability::AbilityManager;
 use crate::single_agent::card::AgentCard;
 
@@ -122,7 +123,7 @@ impl Controller {
         });
         let mut map = std::collections::HashMap::new();
         map.insert("controller".to_string(), controller_state);
-        session.update_state(map);
+        let _ = session.update_state(&map);
     }
 
     /// Streaming execution — main Controller.stream() flow.
