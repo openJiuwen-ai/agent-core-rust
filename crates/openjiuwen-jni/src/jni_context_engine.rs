@@ -319,7 +319,7 @@ pub extern "system" fn ce_context_pop_messages(
     _class: JClass,
     handle: JString,
     size: jint,
-    _with_history: jboolean,
+    with_history: jboolean,
 ) -> jstring {
     let h = extract_jstring(&mut env, handle);
     let entry = match lookup_context(&h) {
@@ -327,17 +327,19 @@ pub extern "system" fn ce_context_pop_messages(
         None => return jni_error_json(&mut env, &format!("popMessages: unknown context '{}'", h), 120301),
     };
     let n = if size < 0 { 0 } else { size as usize };
+    // Delegate to `ModelContext::pop_messages`, which mirrors Java
+    // `SessionModelContext.popMessages` -> `ContextMessageBuffer.popBack`:
+    // pops the NEWEST `n` messages. The prior inline `msgs[..take]` popped the
+    // OLDEST, which mismatched Java's popBack semantics (the `ModelContext`
+    // javadoc saying "oldest" is misleading - the real impl is popBack). With
+    // the method now in place, the bridge delegates rather than re-implementing.
+    // `with_history` is a no-op distinction (Rust ModelContext holds a single
+    // message store, no separate persistent-history buffer) but threaded for parity.
+    let with_history = with_history != 0;
     let popped = {
         let mut ctx = entry.context.lock().unwrap();
-        let msgs = ctx.get_messages().to_vec();
-        let take = n.min(msgs.len());
-        let popped: Vec<BaseMessage> = msgs[..take].to_vec();
-        let remaining: Vec<BaseMessage> = msgs[take..].to_vec();
-        ctx.set_messages(remaining);
-        popped
+        ctx.pop_messages(n, with_history)
     };
-    // with_history is a no-op distinction: Rust ModelContext holds a single message
-    // store (no separate persistent-history buffer), so pop always removes from it.
     match serde_json::to_value(&popped) {
         Ok(v) => jni_ok_json(&mut env, &v),
         Err(e) => jni_error_json(&mut env, &format!("popMessages serialize: {}", e), 120302),

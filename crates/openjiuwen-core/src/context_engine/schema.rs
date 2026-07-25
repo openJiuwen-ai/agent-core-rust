@@ -132,6 +132,19 @@ pub trait OffloadCapableContext: Send {
     fn offload_messages(&mut self, offload_handle: &str, messages: Vec<BaseMessage>);
 }
 
+/// `ModelContext` stores offloaded messages in an owned
+/// `HashMap<String, Vec<BaseMessage>>` keyed by offload handle; this impl lets
+/// `ProcessorContext::as_offload_capable` hand processors a
+/// `&mut dyn OffloadCapableContext` view of that buffer. Mirrors Java
+/// `SessionModelContext implements OffloadCapableContext` (whose `offloadMessages`
+/// is a no-op delegate; here the buffer is the real store so offload is
+/// functional, not a stub).
+impl OffloadCapableContext for HashMap<String, Vec<BaseMessage>> {
+    fn offload_messages(&mut self, offload_handle: &str, messages: Vec<BaseMessage>) {
+        self.insert(offload_handle.to_string(), messages);
+    }
+}
+
 /// Trait for context implementations that support state persistence.
 /// Mirrors Java `StatefulContext`.
 pub trait StatefulContext {

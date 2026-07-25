@@ -10,7 +10,9 @@ use crate::context_engine::context_utils::{
     resolve_context_max,
 };
 use crate::context_engine::processor::base::{ContextProcessor, ProcessorContext};
-use crate::context_engine::schema::{ContextStats, ContextWindow, OffloadCapableContext};
+use crate::context_engine::schema::{
+    ContextStats, ContextWindow, OffloadCapableContext, StatefulContext,
+};
 use crate::context_engine::token::TokenCounter;
 use crate::foundation::llm::message::BaseMessage;
 use crate::foundation::tool::schema::ToolInfo;
@@ -40,6 +42,13 @@ pub(crate) type SharedProcessor = Arc<tokio::sync::Mutex<Box<dyn ContextProcesso
 /// - Truncation based on max_context_message_num
 pub struct ModelContext {
     session_id: String,
+    /// Context identifier (mirrors Java `ModelContext.contextId()`). Defaults
+    /// to `"default_context_id"` - the shared-buffer sentinel Java's
+    /// `processContextId` collapses a null id to. The multi-context dimension
+    /// (session+context keying) lives in the JNI bridge's global registry; the
+    /// rust `ContextEngine` is single-context-per-session, so this field is
+    /// informational/identity only here, matching Java `ModelContext.contextId()`.
+    context_id: String,
     /// Conversation history, held in a [`ContextMessageBuffer`] (mirrors Java
     /// `SessionModelContext.contextMessageBuffer`). Constructed with no cap and
     /// no history (`ContextMessageBuffer::new`), so it behaves as a plain
@@ -58,6 +67,12 @@ pub struct ModelContext {
     /// path falls back to a direct `std::fs::write` for absolute paths (same
     /// as Java's `sysOperation == null` → `Files.writeString` fallback).
     sys_operation: Option<Arc<SysOperationRuntime>>,
+    /// In-memory offload buffer (mirrors Java `SessionModelContext` implementing
+    /// `OffloadCapableContext`). Maps `offload_handle` -> offloaded messages.
+    /// The offload processors (`MessageOffloader`/`MessageSummaryOffloader`/
+    /// `ToolResultBudgetProcessor`) reach this via `as_offload_capable()`; a
+    /// future reload tool reads it back via [`ModelContext::get_offloaded_messages`].
+    offload_buffer: HashMap<String, Vec<BaseMessage>>,
 }
 
 impl ModelContext {
@@ -80,6 +95,7 @@ impl ModelContext {
     ) -> Self {
         Self {
             session_id: session_id.to_string(),
+            context_id: "default_context_id".to_string(),
             message_buffer: ContextMessageBuffer::new(),
             tools: Vec::new(),
             processors: Vec::new(),
@@ -87,6 +103,7 @@ impl ModelContext {
             config,
             token_counter,
             sys_operation: None,
+            offload_buffer: HashMap::new(),
         }
     }
 
@@ -188,6 +205,47 @@ impl ModelContext {
 
     pub fn session_id(&self) -> &str {
         &self.session_id
+    }
+
+    /// The context identifier (mirrors Java `ModelContext.contextId()`).
+    /// Defaults to `"default_context_id"` (the shared-buffer sentinel).
+    pub fn context_id(&self) -> &str {
+        &self.context_id
+    }
+
+    /// Set the context identifier (mirrors Java `processContextId`-normalized id).
+    pub fn set_context_id(&mut self, id: impl Into<String>) {
+        self.context_id = id.into();
+    }
+
+    /// Retrieve messages from the context (mirrors Java
+    /// `ModelContext.getMessages(Integer size, boolean withHistory)`).
+    ///
+    /// `size=None` returns all messages; `size=Some(n)` returns the most recent
+    /// `n` in chronological order. `with_history` toggles whether the buffer's
+    /// history prefix is included (the buffer is constructed with no history, so
+    /// this is a no-op today - retained for Java API parity).
+    pub fn get_messages_with(
+        &self,
+        size: Option<usize>,
+        with_history: bool,
+    ) -> Vec<BaseMessage> {
+        self.message_buffer.get_back(size, with_history)
+    }
+
+    /// Remove and return the oldest `size` messages (mirrors Java
+    /// `ModelContext.popMessages(int size, boolean withHistory)`).
+    pub fn pop_messages(&mut self, size: usize, with_history: bool) -> Vec<BaseMessage> {
+        self.message_buffer.pop_back(Some(size), with_history)
+    }
+
+    /// Read back messages offloaded under `handle` (cloned). Mirrors the
+    /// retrieval side of Java's offload/reload flow: a reload tool resolves an
+    /// offload marker's handle through this accessor. Returns `None` when no
+    /// messages were offloaded under `handle` (e.g. filesystem offload, which
+    /// writes to disk instead of this buffer).
+    pub fn get_offloaded_messages(&self, handle: &str) -> Option<Vec<BaseMessage>> {
+        self.offload_buffer.get(handle).cloned()
     }
 
     /// The bound config (for diagnostics / engine wiring).
@@ -517,6 +575,7 @@ impl Clone for ModelContext {
     fn clone(&self) -> Self {
         Self {
             session_id: self.session_id.clone(),
+            context_id: self.context_id.clone(),
             message_buffer: self.message_buffer.clone(),
             tools: self.tools.clone(),
             // Arc clones - processor state is shared, not forked.
@@ -525,17 +584,19 @@ impl Clone for ModelContext {
             config: self.config.clone(),
             token_counter: self.token_counter.clone(),
             sys_operation: self.sys_operation.clone(),
+            offload_buffer: self.offload_buffer.clone(),
         }
     }
 }
 
 /// `ModelContext` as a `ProcessorContext` - the view context processors
-/// read/replace messages through. `ModelContext` does not support in-memory
-/// offload (no offload buffer), so `as_offload_capable` returns `None`;
-/// offload-capable processors fall back to their non-offload path. This mirrors
-/// Java `SessionModelContext implements ModelContext` (the processor-facing
-/// interface) - the rust `ModelContext` is both the concrete context and its
-/// processor-facing view, unified.
+/// read/replace messages through. `ModelContext` carries its own in-memory
+/// offload buffer (mirrors Java `SessionModelContext implements
+/// OffloadCapableContext`), so `as_offload_capable` returns `Some` and the
+/// offload processors can store offloaded messages + produce markers. This
+/// mirrors Java `SessionModelContext implements ModelContext` (the
+/// processor-facing interface) - the rust `ModelContext` is both the concrete
+/// context and its processor-facing view, unified.
 impl ProcessorContext for ModelContext {
     fn messages(&self) -> &[BaseMessage] {
         self.message_buffer.messages()
@@ -567,11 +628,31 @@ impl ProcessorContext for ModelContext {
     }
 
     fn as_offload_capable(&mut self) -> Option<&mut dyn OffloadCapableContext> {
-        None
+        // ModelContext carries its own in-memory offload buffer (mirrors Java
+        // `SessionModelContext implements OffloadCapableContext`), so offload
+        // processors can store offloaded messages + produce replacement markers.
+        Some(&mut self.offload_buffer)
     }
 
     fn sys_operation(&self) -> Option<&SysOperationRuntime> {
         self.sys_operation.as_deref()
+    }
+}
+
+/// `ModelContext` as a `StatefulContext` (mirrors Java `SessionModelContext
+/// implements StatefulContext`). No-op like the Java delegate: the rust context
+/// owns its message state in `message_buffer`, and persistence flows through the
+/// session checkpointer (`ContextEngine::save_contexts`/`recover_context`), not
+/// through this hook. Implemented for API parity so consuming code that expects
+/// the `StatefulContext` contract compiles unchanged.
+impl StatefulContext for ModelContext {
+    fn save_state(&self) -> HashMap<String, Value> {
+        HashMap::new()
+    }
+
+    fn load_state(&mut self, _state: &HashMap<String, Value>) {
+        // No-op: message state is owned by `message_buffer` and restored via
+        // `set_messages` from the checkpointer path, not from this map.
     }
 }
 
@@ -927,5 +1008,114 @@ mod tests {
         let mut kwargs = HashMap::new();
         let result = ctx.compress_context(None, &mut kwargs).await;
         assert_eq!(result, "compressed");
+    }
+
+    // -- A1: offload buffer -----------------------------------------------
+
+    #[tokio::test]
+    async fn model_context_offload_buffer_stores_and_marks() {
+        use crate::context_engine::processor::base::{offload_messages, OffloadType};
+        use std::collections::HashMap;
+        let mut ctx = ModelContext::new("s1", 200);
+        let to_offload = vec![helper_msg("tool", "big result payload")];
+        let extra = HashMap::new();
+        let replacement = offload_messages(
+            "tool",
+            "trimmed",
+            &to_offload,
+            &mut ctx,
+            Some("h1"),
+            &OffloadType::InMemory,
+            &extra,
+        )
+        .expect("offload produces a marker against a real ModelContext");
+        // messages stored in the buffer under h1
+        assert_eq!(ctx.get_offloaded_messages("h1").map(|v| v.len()), Some(1));
+        assert_eq!(
+            ctx.get_offloaded_messages("h1").map(|v| v[0].content_str()),
+            Some("big result payload".to_string())
+        );
+        // marker produced
+        assert!(replacement.content_str().contains("[[OFFLOAD:"));
+        let meta = replacement.metadata.expect("metadata set");
+        let obj = meta.as_object().expect("metadata object");
+        assert_eq!(obj.get("offload_type").and_then(|v| v.as_str()), Some("in_memory"));
+        assert_eq!(obj.get("offload_handle").and_then(|v| v.as_str()), Some("h1"));
+    }
+
+    #[test]
+    fn model_context_offload_buffer_unknown_handle_returns_none() {
+        let ctx = ModelContext::new("s1", 200);
+        assert!(ctx.get_offloaded_messages("nope").is_none());
+    }
+
+    // -- A2: context_id ----------------------------------------------------
+
+    #[test]
+    fn model_context_default_context_id() {
+        let ctx = ModelContext::new("s1", 200);
+        assert_eq!(ctx.context_id(), "default_context_id");
+    }
+
+    #[test]
+    fn model_context_set_context_id() {
+        let mut ctx = ModelContext::new("s1", 200);
+        ctx.set_context_id("my_ctx");
+        assert_eq!(ctx.context_id(), "my_ctx");
+    }
+
+    #[test]
+    fn model_context_clone_preserves_context_id() {
+        let mut ctx = ModelContext::new("s1", 200);
+        ctx.set_context_id("c1");
+        let cloned = ctx.clone();
+        assert_eq!(cloned.context_id(), "c1");
+    }
+
+    // -- A3: popMessages (newest N, mirrors Java popMessages -> popBack) ---
+
+    #[tokio::test]
+    async fn model_context_pop_messages_removes_newest() {
+        let mut ctx = ModelContext::new("s1", 200);
+        ctx.add_message(helper_msg("user", "a")).await;
+        ctx.add_message(helper_msg("user", "b")).await;
+        ctx.add_message(helper_msg("user", "c")).await;
+        // Java popMessages -> popBack pops the NEWEST N ([b, c]), leaving [a].
+        let popped = ctx.pop_messages(2, true);
+        assert_eq!(popped.len(), 2);
+        assert_eq!(popped[0].content_str(), "b");
+        assert_eq!(popped[1].content_str(), "c");
+        assert_eq!(ctx.get_messages().len(), 1);
+        assert_eq!(ctx.get_messages()[0].content_str(), "a");
+    }
+
+    // -- A4: getMessages(size, withHistory) --------------------------------
+
+    #[tokio::test]
+    async fn model_context_get_messages_with_recent_n() {
+        let mut ctx = ModelContext::new("s1", 200);
+        ctx.add_message(helper_msg("user", "a")).await;
+        ctx.add_message(helper_msg("user", "b")).await;
+        ctx.add_message(helper_msg("user", "c")).await;
+        // None = all
+        let all = ctx.get_messages_with(None, true);
+        assert_eq!(all.len(), 3);
+        // Some(2) = newest 2 in chronological order ([b, c])
+        let recent = ctx.get_messages_with(Some(2), true);
+        assert_eq!(recent.len(), 2);
+        assert_eq!(recent[0].content_str(), "b");
+        assert_eq!(recent[1].content_str(), "c");
+    }
+
+    // -- B3: StatefulContext (no-op parity) --------------------------------
+
+    #[test]
+    fn model_context_stateful_context_noop() {
+        use crate::context_engine::schema::StatefulContext;
+        let mut ctx = ModelContext::new("s1", 200);
+        let saved = ctx.save_state();
+        assert!(saved.is_empty());
+        // load_state is a no-op; must not panic on an empty map.
+        ctx.load_state(&saved);
     }
 }
