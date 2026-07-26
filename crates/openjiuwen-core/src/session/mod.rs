@@ -1,4 +1,11 @@
 pub mod agent_session;
+
+// First-class re-export: `SessionApi` is the minimal session interface consumed
+// by the operator framework and controllers. Mirrors the pattern other modules
+// expect (`crate::session::SessionApi`) without forcing callers to reach into
+// the `session_api` submodule.
+pub use session_api::SessionApi;
+
 pub mod callback;
 pub mod checkpointer;
 pub mod config;

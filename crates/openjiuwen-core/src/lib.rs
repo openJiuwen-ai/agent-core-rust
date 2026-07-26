@@ -15,6 +15,7 @@ pub mod extension;
 pub mod foundation;
 pub mod graph;
 pub mod logging;
+pub mod operator;
 pub mod runner;
 pub mod session;
 pub mod single_agent;
