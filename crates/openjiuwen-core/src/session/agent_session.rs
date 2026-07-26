@@ -330,6 +330,9 @@ impl BaseSession for AgentSession {
     fn shared_state(&self) -> Arc<dyn State> {
         self.state.clone()
     }
+    fn as_checkpoint_session(&self) -> &dyn CheckpointSession {
+        self
+    }
     /// The agent's root span - parent for decorator-created child spans.
     fn current_span(&self) -> Option<SpanKind> {
         Some(SpanKind::Agent(self.agent_span.clone()))

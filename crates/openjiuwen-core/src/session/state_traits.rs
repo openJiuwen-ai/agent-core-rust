@@ -87,6 +87,18 @@ pub trait State: RecoverableState {
     fn update(&self, data: Map<String, Value>) -> Result<(), BaseError>;
     fn get(&self, key: &Value) -> Option<Value>;
     fn dump(&self) -> Map<String, Value>;
+
+    // ---- workflow partition surface (Java: `instanceof WorkflowStateCollection`
+    // gates these; non-workflow states skip them). Mirrors Java's
+    // `WorkflowStateCollection#getWorkflow` / `updateWorkflow` / `commitCmp` /
+    // `commitWorkflow`. Default no-ops so non-workflow `State` impls (e.g.
+    // `SessionState`) behave like the Java "not an instance -> skip" branch.
+    fn get_workflow(&self, _key: &Value) -> Option<Value> {
+        None
+    }
+    fn update_workflow(&self, _data: Map<String, Value>) {}
+    fn commit_cmp(&self) {}
+    fn commit_workflow(&self) {}
 }
 
 // ---- State key constants (Java: `State` interface constants) ----
@@ -628,6 +640,20 @@ impl State for WorkflowStateCollection {
         );
         r
     }
+
+    // ---- workflow partition overrides (delegate to the inherent methods;
+    // `&self` here is `WorkflowStateCollection` so the inherent bodies resolve
+    // to the same `*self.workflow_state` / `*self.comp_state` partitions). ----
+
+    fn get_workflow(&self, key: &Value) -> Option<Value> {
+        WorkflowStateCollection::get_workflow(self, key)
+    }
+    fn update_workflow(&self, data: Map<String, Value>) {
+        WorkflowStateCollection::update_workflow(self, data);
+    }
+    fn commit_cmp(&self) {
+        WorkflowStateCollection::commit_cmp(self);
+    }
 }
 
 // ============================= WorkflowCommitState ==========================
@@ -861,6 +887,23 @@ impl State for WorkflowCommitState {
     }
     fn dump(&self) -> Map<String, Value> {
         self.base.dump()
+    }
+    // ---- workflow partition overrides. Java parity: `WorkflowInteraction`
+    // nests `instanceof WorkflowCommitState -> commitWorkflow()`; the other 3
+    // are inherited from `WorkflowStateCollection`. `WorkflowCommitState`
+    // owns `commit_workflow` (commits only `workflow_state`); the other 3
+    // delegate to `self.base.*` (same partitions).
+    fn get_workflow(&self, key: &Value) -> Option<Value> {
+        self.base.get_workflow(key)
+    }
+    fn update_workflow(&self, data: Map<String, Value>) {
+        self.base.update_workflow(data);
+    }
+    fn commit_cmp(&self) {
+        self.base.commit_cmp();
+    }
+    fn commit_workflow(&self) {
+        WorkflowCommitState::commit_workflow(self);
     }
 }
 

@@ -124,6 +124,14 @@ pub trait BaseSession: CheckpointSession {
     fn current_span(&self) -> Option<SpanKind> {
         None
     }
+
+    /// Manual upcast to `&dyn CheckpointSession` (rust 1.75 has no trait
+    /// upcasting coercion, so `&dyn BaseSession` cannot implicitly become
+    /// `&dyn CheckpointSession`). Used by the interaction layer to pass the
+    /// session to `Checkpointer::interrupt_agent_execute`. Required (not a
+    /// default) because the `&Self -> &dyn CheckpointSession` coercion needs
+    /// `Self: Sized`, which only holds in concrete impl blocks.
+    fn as_checkpoint_session(&self) -> &dyn CheckpointSession;
 }
 
 /// Bridge a `&dyn BaseSession` to `&dyn TraceSession` for `TracerWorkflowUtils`.
@@ -181,6 +189,12 @@ impl<'a> TraceSession for BaseTraceAdapter<'a> {
 /// Node-scoped session. Mirrors Java `internal.NodeSession`. Holds a node id,
 /// an executable id (`parent_executable.node_id`), an inherited or node-scoped
 /// state, and the workflow lineage (workflow id / depth / main workflow id).
+///
+/// `Clone` is cheap (all fields are `Arc`/`String`/scalar): cloning yields
+/// another handle to the SAME shared state + parent session. Used by
+/// `NodeSessionApi::interact` to build a short-lived `WorkflowInteraction`
+/// (`Arc::new(self.inner.clone())`) without moving out of the API struct.
+#[derive(Clone)]
 pub struct NodeSession {
     node_id: String,
     node_type: Option<String>,
@@ -316,6 +330,9 @@ impl BaseSession for NodeSession {
     }
     fn shared_state(&self) -> Arc<dyn State> {
         self.state.clone()
+    }
+    fn as_checkpoint_session(&self) -> &dyn CheckpointSession {
+        self
     }
     fn actor_manager(&self) -> Option<Arc<dyn ActorManager>> {
         self.parent_session.actor_manager()
@@ -453,6 +470,9 @@ impl BaseSession for SubWorkflowSession {
     }
     fn shared_state(&self) -> Arc<dyn State> {
         self.node.shared_state()
+    }
+    fn as_checkpoint_session(&self) -> &dyn CheckpointSession {
+        self
     }
     fn actor_manager(&self) -> Option<Arc<dyn ActorManager>> {
         self.actor_manager
@@ -649,6 +669,9 @@ impl BaseSession for WorkflowSession {
     fn shared_state(&self) -> Arc<dyn State> {
         self.state.clone()
     }
+    fn as_checkpoint_session(&self) -> &dyn CheckpointSession {
+        self
+    }
     fn actor_manager(&self) -> Option<Arc<dyn ActorManager>> {
         self.actor_manager.clone()
     }
@@ -747,6 +770,9 @@ mod tests {
         }
         fn shared_state(&self) -> Arc<dyn State> {
             self.state.clone()
+        }
+        fn as_checkpoint_session(&self) -> &dyn CheckpointSession {
+            self
         }
     }
 

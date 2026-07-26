@@ -3,15 +3,17 @@
 //! A thin, user-facing wrapper over an internal `NodeSession`: exposes the
 //! node's identity (workflow id / component id / type / executable id / session
 //! id), delegates state read/write and stream writes to the underlying session,
-//! and routes `trace` / `trace_error` through the tracer utils (bridging the
-//! `BaseSession` -> `TraceSession` gap via `BaseTraceAdapter`).
+//! and routes `trace` / `trace_error` / `interact` through the tracer utils +
+//! interaction layer (bridging the `BaseSession` -> `TraceSession` gap via
+//! `BaseTraceAdapter`).
 //!
 //! `interact` / `user_latest_input` guard against stream mode (transform /
-//! collect) by raising `CompSessionInteractError` - the same guard Java uses.
-//! The non-stream-mode path creates a `WorkflowInteraction`; that class is
-//! ported in a later commit, so until then `interact` raises
-//! `CompSessionInteractError` with a "not yet ported" reason. The stream-mode
-//! rejection (the tested behavior) is fully implemented here.
+//! collect) by raising `CompSessionInteractError` (the `StreamModeRejected`
+//! variant) - the same guard Java uses. The non-stream path builds a
+//! `WorkflowInteraction` over a clone of the inner `NodeSession` (shares the
+//! same state/parent via `Arc`), calls `wait_user_inputs` / `user_latest_input`,
+//! traces the returned inputs, and propagates the `GraphInterrupt` as the
+//! `Interrupt` variant (Java throws `GraphInterruptRuntimeWrapper`).
 
 use std::sync::Arc;
 
@@ -19,16 +21,90 @@ use serde_json::{Map, Value};
 
 use crate::common::exception::{BaseError, StatusCode, build_error_with_kv};
 use crate::session::checkpointer::CheckpointSession;
+use crate::session::interaction::{Interaction, InteractionError, WorkflowInteraction};
 use crate::session::internal::{BaseSession, BaseTraceAdapter, NodeSession};
 use crate::session::state_traits::State;
 use crate::session::stream::OutputSchema;
-use crate::session::tracer::workflow_utils::{TraceSession, trace, trace_error};
+use crate::session::tracer::workflow_utils::{
+    TraceSession, trace, trace_component_interactive_inputs, trace_error,
+};
 
 /// Node session façade. Mirrors Java `NodeSessionApi`.
 pub struct NodeSessionApi {
     inner: NodeSession,
     stream_mode: bool,
     description: String,
+}
+
+/// Error surface of `NodeSessionApi::interact` / `user_latest_input`. Java
+/// distinguishes two thrown kinds:
+/// - `ErrorHelper.buildError(COMP_SESSION_INTERACT_ERROR, ...)` for the
+///   stream-mode guard — a real error status (`StreamModeRejected`).
+/// - `GraphInterruptRuntimeWrapper(GraphInterrupt(Interrupt(...)))` for the
+///   no-input control-flow signal — NOT an error status, a recoverable
+///   interrupt the graph engine catches (`Interrupt`). Rust keeps both
+///   type-distinct so callers can `match` without downcasting.
+#[derive(Debug)]
+pub enum NodeSessionInteractError {
+    /// Stream-mode guard (Java `CompSessionInteractError`). Carries the
+    /// rendered reason + comp_id + workflow so the caller can surface them.
+    StreamModeRejected {
+        reason: String,
+        comp_id: String,
+        workflow: String,
+    },
+    /// Graph control-flow interrupt (Java `GraphInterrupt`). The graph engine
+    /// recovers from this with the carried `Interrupt(outputData)` value.
+    Interrupt(crate::session::ext::GraphInterrupt),
+}
+
+impl std::fmt::Display for NodeSessionInteractError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::StreamModeRejected { reason, .. } => write!(f, "{}", reason),
+            Self::Interrupt(g) => write!(f, "{}", g),
+        }
+    }
+}
+
+impl std::error::Error for NodeSessionInteractError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Interrupt(g) => Some(g),
+            _ => None,
+        }
+    }
+}
+
+impl From<&NodeSessionInteractError> for BaseError {
+    /// Render the stream-mode rejection back into a `BaseError` (parity with
+    /// Java's `CompSessionInteractError`). `Interrupt` is a control-flow signal,
+    /// not a `BaseError` — callers match on it, not render it.
+    fn from(err: &NodeSessionInteractError) -> Self {
+        match err {
+            NodeSessionInteractError::StreamModeRejected { reason, comp_id, workflow } => {
+                build_error_with_kv(
+                    StatusCode::CompSessionInteractError,
+                    "",
+                    &[
+                        ("reason", Value::String(reason.clone())),
+                        ("comp_id", Value::String(comp_id.clone())),
+                        ("workflow", Value::String(workflow.clone())),
+                    ],
+                )
+            }
+            // Interrupt as a BaseError would lose the recoverable type; render
+            // its message but keep the GraphInterrupt as the cause so callers
+            // can downcast it back out.
+            NodeSessionInteractError::Interrupt(g) => {
+                crate::common::exception::build_error_with_cause(
+                    StatusCode::CompSessionInteractError,
+                    g.to_string(),
+                    g.clone(),
+                )
+            }
+        }
+    }
 }
 
 impl NodeSessionApi {
@@ -169,42 +245,66 @@ impl NodeSessionApi {
 
     // ---- interaction (Java interact / userLatestInput) ----
 
-    /// Java `interact(Object value)`. Stream mode is rejected with
-    /// `CompSessionInteractError`; the non-stream path would build a
-    /// `WorkflowInteraction` and wait, but that is ported in a later commit, so
-    /// it currently raises `CompSessionInteractError` with a "not yet ported"
-    /// reason.
-    pub fn interact(&self, _value: Value) -> Result<Value, BaseError> {
-        let comp_id = self.inner.node_id().unwrap_or("").to_string();
-        let workflow = self.inner.workflow_id().to_string();
-        if self.stream_mode {
-            return Err(build_error_with_kv(
-                StatusCode::CompSessionInteractError,
-                "",
-                &[
-                    (
-                        "reason",
-                        Value::String(
-                            "Interact during streaming process (transform or collect) is not supported."
-                                .to_string(),
-                        ),
-                    ),
-                    ("comp_id", Value::String(comp_id)),
-                    ("workflow", Value::String(workflow)),
-                ],
-            ));
+    /// Stream-mode rejection shared by `interact` / `user_latest_input`. Java
+    /// builds the `CompSessionInteractError` with `reason` + `comp_id` +
+    /// `workflow`; Rust carries the same three in `StreamModeRejected`.
+    fn stream_mode_rejected(&self) -> NodeSessionInteractError {
+        NodeSessionInteractError::StreamModeRejected {
+            reason: "Interact during streaming process (transform or collect) is not supported."
+                .to_string(),
+            comp_id: self.inner.node_id().unwrap_or("").to_string(),
+            workflow: self.inner.workflow_id().to_string(),
         }
-        // WorkflowInteraction is ported in a later commit; until then interact
-        // is a stub that raises the same status with a "not yet ported" reason.
-        Err(build_error_with_kv(
-            StatusCode::CompSessionInteractError,
-            "",
-            &[
-                ("reason", Value::String("WorkflowInteraction not yet ported".to_string())),
-                ("comp_id", Value::String(comp_id)),
-                ("workflow", Value::String(workflow)),
-            ],
-        ))
+    }
+
+    /// Java `interact(Object value) -> <T> userInputs`. Stream mode is rejected
+    /// (`StreamModeRejected`); otherwise build a `WorkflowInteraction` over a
+    /// clone of the inner `NodeSession` (shares state + parent via `Arc`), call
+    /// `wait_user_inputs`, trace the returned inputs, and propagate the
+    /// `GraphInterrupt` as `Interrupt`.
+    ///
+    /// `WorkflowInteraction` is rebuilt per call. Java caches it in a field, but
+    /// `getWorkflowInteractiveInput` (run only at construction) consumes + clears
+    /// the seeded workflow input, so a second construction finds none —
+    /// functionally identical to reusing the cached instance.
+    pub fn interact(&self, value: Value) -> Result<Value, NodeSessionInteractError> {
+        if self.stream_mode {
+            return Err(self.stream_mode_rejected());
+        }
+        let session: Arc<dyn BaseSession> = Arc::new(self.inner.clone()) as Arc<dyn BaseSession>;
+        let interaction = WorkflowInteraction::new(session);
+        let user_inputs = match interaction.wait_user_inputs(value) {
+            Ok(v) => v,
+            Err(InteractionError::Graph(g)) => return Err(NodeSessionInteractError::Interrupt(g)),
+            // WorkflowInteraction only raises Graph; Agent can't occur here.
+            Err(other) => unreachable!("WorkflowInteraction raised {other:?}, expected Graph"),
+        };
+        if !self.inner.skip_trace() {
+            let adapter = BaseTraceAdapter::new(&self.inner);
+            trace_component_interactive_inputs(&adapter, user_inputs.clone(), true);
+        }
+        Ok(user_inputs)
+    }
+
+    /// Java `userLatestInput(Object value) -> <T> userInputs`. Same guard + flow
+    /// as `interact`, but calls `user_latest_input` (returns the last queued
+    /// input without consuming the queue; raises `GraphInterrupt` when none).
+    pub fn user_latest_input(&self, value: Value) -> Result<Value, NodeSessionInteractError> {
+        if self.stream_mode {
+            return Err(self.stream_mode_rejected());
+        }
+        let session: Arc<dyn BaseSession> = Arc::new(self.inner.clone()) as Arc<dyn BaseSession>;
+        let interaction = WorkflowInteraction::new(session);
+        let user_inputs = match interaction.user_latest_input(value) {
+            Ok(v) => v,
+            Err(InteractionError::Graph(g)) => return Err(NodeSessionInteractError::Interrupt(g)),
+            Err(other) => unreachable!("WorkflowInteraction raised {other:?}, expected Graph"),
+        };
+        if !self.inner.skip_trace() {
+            let adapter = BaseTraceAdapter::new(&self.inner);
+            trace_component_interactive_inputs(&adapter, user_inputs.clone(), true);
+        }
+        Ok(user_inputs)
     }
 
     // ---- misc (Java getCallbackManager / getEnv) ----
@@ -224,6 +324,7 @@ impl NodeSessionApi {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use crate::session::agent_session::AgentSession;
     use crate::session::internal::WorkflowSession;
 
@@ -248,29 +349,89 @@ mod tests {
     fn interact_rejected_in_stream_mode() {
         let api = node_api(true, "node-S");
         let err = api.interact(Value::Null).unwrap_err();
-        assert_eq!(err.status(), StatusCode::CompSessionInteractError);
-        // The stream-mode reason (not the "not yet ported" reason).
-        let reason = err
-            .params()
-            .get("reason")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        assert!(reason.contains("streaming"), "reason was: {reason}");
-        assert_eq!(err.params().get("comp_id").and_then(|v| v.as_str()), Some("node-S"));
-        assert_eq!(err.params().get("workflow").and_then(|v| v.as_str()), Some("wf-1"));
+        match err {
+            NodeSessionInteractError::StreamModeRejected { reason, comp_id, workflow } => {
+                assert!(reason.contains("streaming"), "reason was: {reason}");
+                assert_eq!(comp_id, "node-S");
+                assert_eq!(workflow, "wf-1");
+            }
+            other => panic!("expected StreamModeRejected, got {other:?}"),
+        }
+        // user_latest_input shares the same guard.
+        match api.user_latest_input(Value::Null).unwrap_err() {
+            NodeSessionInteractError::StreamModeRejected { reason, .. } => {
+                assert!(reason.contains("streaming"));
+            }
+            other => panic!("expected StreamModeRejected, got {other:?}"),
+        }
     }
 
     #[test]
-    fn interact_non_stream_mode_is_not_yet_ported_stub() {
+    fn interact_non_stream_raises_graph_interrupt_when_no_input() {
+        // WorkflowSession parent -> node has a WorkflowCommitState (workflow
+        // state partition). No seeded INTERACTIVE_INPUT -> getWorkflowInteractiveInput
+        // returns None -> wait_user_inputs raises GraphInterrupt (propagated as
+        // Interrupt). The Interrupt carries the outputData {type,index,payload}.
         let api = node_api(false, "node-N");
-        let err = api.interact(Value::Null).unwrap_err();
-        assert_eq!(err.status(), StatusCode::CompSessionInteractError);
-        let reason = err
-            .params()
-            .get("reason")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        assert!(reason.contains("not yet ported"), "reason was: {reason}");
+        let err = api.interact(json!("reply")).unwrap_err();
+        match err {
+            NodeSessionInteractError::Interrupt(g) => {
+                let v = g.value().expect("GraphInterrupt carries Interrupt");
+                assert_eq!(v.0["type"], json!(crate::common::constants::INTERACTION));
+                assert_eq!(v.0["payload"]["value"], json!("reply"));
+                // NodeSession -> node_executable_id is Some -> node_id branch.
+                assert_eq!(v.0["payload"]["id"], json!("node-N"));
+            }
+            other => panic!("expected Interrupt, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn interact_returns_queued_workflow_input() {
+        // Seed INTERACTIVE_INPUT on the parent's workflow partition BEFORE
+        // building the node, then COMMIT it (update_workflow only buffers by
+        // node_id; commit_workflow flushes it so getWorkflowInteractiveInput's
+        // get_workflow read sees it). The node shares the parent's
+        // WorkflowCommitState (create_node_state returns Some with the same
+        // shared workflow_state Arc), so the seeded input is visible. interact
+        // returns it (no interrupt); a second interact finds none (seed
+        // consumed + cleared) -> GraphInterrupt.
+        //
+        // Java `getWorkflowInteractiveInput` returns the seeded value verbatim
+        // (the Object under INTERACTIVE_INPUT), so a scalar seed surfaces as a
+        // scalar — matches `WorkflowInteraction.wait_user_inputs` returning
+        // `getNextInteractiveInput()` (the whole seeded default input).
+        use crate::common::constants::INTERACTIVE_INPUT;
+        use crate::session::state_traits::State;
+        let parent: Arc<dyn BaseSession> =
+            Arc::new(WorkflowSession::root(Some("wf-q"))) as Arc<dyn BaseSession>;
+        let mut seed = Map::new();
+        seed.insert(INTERACTIVE_INPUT.to_string(), json!("queued"));
+        parent.shared_state().update_workflow(seed);
+        parent.shared_state().commit_workflow();
+        let node = NodeSession::with_id(parent, "node-Q");
+        let api = NodeSessionApi::with_session(node);
+
+        let got = api.interact(json!("_")).unwrap();
+        assert_eq!(got, json!("queued"));
+        // Second call: queue exhausted + seed cleared -> GraphInterrupt.
+        let err = api.interact(json!("_")).unwrap_err();
+        assert!(matches!(err, NodeSessionInteractError::Interrupt(_)));
+    }
+
+    #[test]
+    fn interact_interrupt_renders_to_base_error_with_cause() {
+        // The Interrupt is a control-flow signal, but a caller that wants a
+        // single `BaseError` can convert it (carrying the GraphInterrupt as the
+        // source, so it stays downcast-recoverable).
+        use crate::session::ext::GraphInterrupt;
+        let api = node_api(false, "node-R");
+        let err = api.interact(json!("v")).unwrap_err();
+        let base: BaseError = (&err).into();
+        assert_eq!(base.status(), StatusCode::CompSessionInteractError);
+        // Source is the GraphInterrupt (downcast-recoverable).
+        let src = std::error::Error::source(&base).expect("cause present");
+        assert!(src.downcast_ref::<GraphInterrupt>().is_some());
     }
 
     #[test]
