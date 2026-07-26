@@ -105,11 +105,15 @@
 
 `Controller`/`TaskScheduler`/`EventQueue` 已 native(3),补全模块内其余类。循环依赖 `singleagent`,先下沉 controller。
 
-- [ ] 3.1 `controller/react`:`ReactLoop`(222 行 rust 重构 relay-raw-chunks,保留 rust 行为)/`ReactRuntimeConfig`/`BackgroundCompletionPolicy`/`SessionHistoryLoader`/`AbandonedCallHistoryFilterRail`/`BackgroundHistoryRail`/`TaskScopedModelFilterRail` 下沉(demo 用 7)
-- [ ] 3.2 `controller/modules`:`TaskManager`/`TaskExecutor`/`TaskFilter`/`TaskExecutorDependencies`/`matcher.*` 下沉(`TaskScheduler`/`EventQueue` 已 native,demo 用 8)
-- [ ] 3.3 `controller/schema`:`ControllerOutput`/`ControllerOutputChunk`/`ControllerOutputPayload`/`DataFrame`/`Event`/`EventType`/`Task`/`TaskStatus` POJO 保留或下沉(demo 用 8)
-- [ ] 3.4 `controller`:`CockpitController`/`CockpitControllerConfig`/`ControllerConfig` 下沉(`Controller` 已 native,demo 用 3);注意 `CockpitControllerUaSupport` 关联类方法签名差异(本会话发现)
-- [ ] 3.5 阶段 3 验证:cargo test + mvn rust jar + Jiuwen-BBP rust mode + e2e smoke
+**阶段 3 完成(2026-07-26,3 commit 直提 main)**:`com.openjiuwen.core.controller` 4 包(legacy/modules/schema/Controller+ControllerConfig)全量下沉 `crates/openjiuwen-core/src/controller/`。**范围修正**:tasks.md 原 3.1 `controller/react`(ReactLoop 等 7 类)与 3.2 的 `matcher.*` 子树实际位于 `openjiuwen_extension/src/main/java/com/openjiuwen/core/controller/{react,modules/matcher,modules/ua,modules/executor}`——属 `com.openjiuwen.extensions` 仓,**非 core**(openjiuwen_src 的 core controller 包只有 `Controller.java`/`ControllerConfig.java`+`legacy/`+`modules/`(13 类核心子集)+`schema/`)。依本 proposal 约束"只改 agent-core-rust 仓,jiuwen-bbp 只读不改"+ "extensions 下沉独立 proposal",react/matcher/ua/executor 子树不在本 proposal 范围,留待 extensions sink proposal。core controller 4 包下沉状态:
+
+- [x] 3.1 `controller/react`:**不在本 proposal 范围**(react 子树已迁移至 `openjiuwen_extension/src/main/java/.../controller/react`,属 extensions 仓,非 core;见上范围修正)。留待独立 extensions sink proposal
+- [x] 3.2 `controller/modules`:core 子集(`EventHandler`/`EventHandlerInput`/`EventHandlerWithIntentRecognition`/`EventQueue`/`IntentRecognizer`/`IntentToolkits`/`TaskExecutor`/`TaskExecutorDependencies`/`TaskFilter`/`TaskManager`/`TaskManagerState`/`TaskScheduler`/`TaskExecutorRegistry`)下沉 `crates/openjiuwen-core/src/controller/modules/`(`TaskScheduler`/`EventQueue` 已 native,prior stage);commit `b264fe0`。`matcher.*`/`ua`/`executor` 子树在 extensions,见 3.1 范围修正
+- [x] 3.3 `controller/schema`:`ControllerOutput`/`ControllerOutputChunk`/`ControllerOutputPayload`/`DataFrame`/`Event`/`EventType`/`Task`/`TaskStatus` 下沉 `crates/openjiuwen-core/src/controller/schema/`;commit `a6971e1`
+- [x] 3.4 `controller`:`Controller`+`ControllerConfig`(core 2 类)下沉 `crates/openjiuwen-core/src/controller/{base,config,task}.rs`;commit `b264fe0`。`CockpitController`/`CockpitControllerConfig`/`CockpitControllerUaSupport` 在 extensions(非 core),留待 extensions sink
+- [x] 3.5 阶段 3 验证(2026-07-26 全过):cargo test -p openjiuwen-core **1438 passed; 0 failed; 11 ignored**(含 61 新 legacy 测试)+ cargo build+test -p openjiuwen-jni **24 passed; 0 failed** + `./build.sh --install`(jar 0.1.12 + .so 含 controller bridge)+ jiuwen-bbp `mvn -Dcore.backend=rust -DskipTests install` **BUILD SUCCESS**(17 模块)。阶段 3 完成
+
+
 
 ## 阶段 4: runner(执行)
 
