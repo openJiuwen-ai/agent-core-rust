@@ -98,11 +98,9 @@ impl ReActAgent {
         self.config = config;
 
         self.prompt_builder = SystemPromptBuilder::new();
-        self.prompt_builder.add_section(PromptSection {
-            name: "identity".to_string(),
-            content: serde_json::Value::String(system_content),
-            priority: 10,
-        });
+        self.prompt_builder.add_section(PromptSection::single(
+            "cn", "identity", system_content, 10,
+        ));
 
         self
     }
