@@ -2,8 +2,9 @@
 //! primitive `Session`/`Config`/`SessionState`/`Checkpointer`/`StreamWriterManager`.
 //!
 //! Mirrors the Java `com.openjiuwen.core.session` package's top three layers:
-//! - `AgentSession` (internal) — concrete, owns Config/State/StreamWriterManager/
-//!   Checkpointer/card; provides `agent_id`/`agent_name`/`agent_description`.
+//! - `AgentSession` (internal) - concrete, owns Config/State/StreamWriterManager/
+//!   CallbackManager/Tracer/Checkpointer/root-agent-span/card; provides
+//!   `agent_id`/`agent_name`/`agent_description` + `create_workflow_session`.
 //! - `AgentSessionApi` — user-facing façade: CAS-idempotent `pre_run`/`post_run`,
 //!   state/stream/interaction delegation, `get_inner`.
 //! - `CockpitAgentSessionApi` — extension-layer session with task-scoped stream
@@ -13,29 +14,35 @@
 //!   fields; Rust has direct field access — no `setAccessible` reflection at all.
 //!
 //! Also here: `SessionStreamRefRegistry` (global per-sessionId refcount for
-//! active parallel streams / MCP async holds) and `WorkflowSessionApi` /
-//! `TraceSchema` placeholders (the Java versions lean on the CallbackManager /
-//! Tracer / Workflow subsystems, which are deferred to a later step — kept as
-//! minimal shells so the surface compiles and the façade methods that build
-//! them don't lose information).
+//! active parallel streams / MCP async holds), `WorkflowSessionApi` (a thin
+//! holder for session id + envs + callback manager + parent `BaseSession` +
+//! workflow card, mirroring Java), `AgentGroupSessionApi` (extends the agent
+//! facade with team-broadcast stream enrichment - `source_team_id` /
+//! `source_agent_id`, the latter skipped for p2p payloads), and `TraceSchema`.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
+use serde_json::Map;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::common::exception::{BaseError, StatusCode, build_error};
 use crate::common::schema::BaseCard;
+use crate::session::callback::CallbackManager;
 use crate::session::checkpointer::{
-    SessionSnapshot, SharedCheckpointer, get_default_checkpointer,
+    CheckpointSession, SessionSnapshot, SharedCheckpointer, get_default_checkpointer,
 };
 use crate::session::config::{AgentConfigMeta, Config};
 use crate::session::interaction::{AgentInterrupt, SimpleAgentInteraction};
+use crate::session::internal::{BaseSession, WorkflowSession};
 use crate::session::state::SessionState;
+use crate::session::state_traits::{InMemoryState, State};
 use crate::session::stream::{OutputSchema, StreamMode};
 use crate::session::stream_emitter::StreamWriterManager;
+use crate::session::tracer::span::{SpanKind, TraceAgentSpan};
+use crate::session::tracer::tracer::Tracer;
 
 /// Bit set in `run_state` once `pre_run` has executed (PRE_DONE = 0x1).
 const PRE_DONE: u8 = 0x1;
@@ -102,25 +109,32 @@ impl Default for AgentCard {
 // ---------------------------------------------------------------------------
 
 /// Internal agent session — owns the Config, State, StreamWriterManager,
-/// Checkpointer, and card. Mirrors Java `internal.AgentSession`.
+/// CallbackManager, Tracer, Checkpointer, the root agent span, and the card.
+/// Mirrors Java `internal.AgentSession extends BaseSession`.
 ///
-/// The Java `AgentSession` also owns a `CallbackManager` + `Tracer` + a
-/// `TraceAgentSpan`; those subsystems are deferred to a later step (they lean
-/// on the reflection-driven callback registry), so they are absent here. The
-/// `agent_id`/`agent_name`/`agent_description` reads they don't participate in
-/// — those read only Config + card — so the façade surface stays complete.
+/// `current_operator_id` mirrors Java `BaseSession.currentOperatorId` (a base
+/// field, but in Rust `AgentSession: BaseSession` so it lives here). The Tracer
+/// is `init`-ed with the stream-writer-manager + callback-manager (swm first,
+/// matching Java `Tracer.init(swm, cb)`), and the root `TraceAgentSpan` is
+/// created from the tracer's span manager with no parent — it is the parent
+/// span for every workflow/component span the agent's run creates.
 pub struct AgentSession {
     session_id: String,
     config: Arc<Config>,
     state: Arc<SessionState>,
     stream_writer_manager: Arc<StreamWriterManager>,
+    callback_manager: Arc<CallbackManager>,
+    tracer: Arc<Tracer>,
     checkpointer: SharedCheckpointer,
+    agent_span: TraceAgentSpan,
+    current_operator_id: Mutex<Option<String>>,
     card: AgentCard,
 }
 
 impl AgentSession {
     /// Construct with all subsystems. `stream_modes` selects the writer set;
-    /// `None` uses the Output/Trace/Custom defaults.
+    /// `None` uses the Output/Trace/Custom defaults. Mirrors Java
+    /// `AgentSession(sessionId, config, checkpointer, card, streamModes)`.
     pub fn new(
         session_id: String,
         config: Arc<Config>,
@@ -130,13 +144,27 @@ impl AgentSession {
     ) -> Self {
         let stream_writer_manager = Arc::new(StreamWriterManager::new(stream_modes));
         let state = Arc::new(SessionState::new());
+        let callback_manager = Arc::new(CallbackManager::new());
+        // Java: `Tracer tracer = new Tracer(); tracer.init(swm, cb);` - swm first.
+        let tracer = {
+            let t = Arc::new(Tracer::new());
+            t.init(stream_writer_manager.clone(), callback_manager.clone());
+            t
+        };
+        // Java: `agentSpan = tracer.getTracerAgentSpanManager().createAgentSpan(null)`
+        // - no parent, so this span IS the agent's root span.
+        let agent_span = tracer.get_tracer_agent_span_manager().create_agent_span(None);
         let cp = checkpointer.unwrap_or_else(get_default_checkpointer);
         Self {
             session_id,
             config,
             state,
             stream_writer_manager,
+            callback_manager,
+            tracer,
             checkpointer: cp,
+            agent_span,
+            current_operator_id: Mutex::new(None),
             card,
         }
     }
@@ -203,6 +231,108 @@ impl AgentSession {
     /// Agent description: from the card.
     pub fn agent_description(&self) -> Option<String> {
         self.card.description()
+    }
+
+    /// Callback manager (Java `callbackManager()`).
+    pub fn callback_manager(&self) -> &CallbackManager {
+        &self.callback_manager
+    }
+
+    /// Tracer (Java `tracerTyped()`).
+    pub fn tracer(&self) -> &Tracer {
+        &self.tracer
+    }
+
+    /// Root agent span (Java `span()`).
+    pub fn span(&self) -> &TraceAgentSpan {
+        &self.agent_span
+    }
+
+    /// Current operator id (Java `BaseSession.getCurrentOperatorId()`).
+    pub fn current_operator_id(&self) -> Option<String> {
+        self.current_operator_id
+            .lock()
+            .ok()
+            .and_then(|m| m.clone())
+    }
+
+    /// Set the current operator id (Java `BaseSession.setCurrentOperatorId(...)`).
+    pub fn set_current_operator_id(&self, operator_id: Option<&str>) {
+        if let Ok(mut m) = self.current_operator_id.lock() {
+            *m = operator_id.map(|s| s.to_string());
+        }
+    }
+
+    /// Create a workflow session from this agent session. Mirrors Java
+    /// `AgentSession.createWorkflowSession()`: seeds the workflow's global state
+    /// from this agent's global state (`state.getGlobal(null)` -> the whole
+    /// global map), then `new WorkflowSession(null /*workflowId*/, this,
+    /// this.sessionId, workflowState, null /*callbackManager*/)`.
+    ///
+    /// Takes `self: Arc<Self>` so the new workflow can hold this agent as its
+    /// `parent` (Java passes `this`); `config()`/`checkpointer()` then delegate
+    /// here. The façade `AgentSessionApi::create_workflow_session` builds a
+    /// `WorkflowSessionApi` (a holder) instead - the two are independent Java
+    /// paths mirrored exactly.
+    pub fn create_workflow_session(self: Arc<Self>) -> WorkflowSession {
+        // Java `stateField.getGlobal(null)` returns the whole global map; the
+        // Rust `SessionState::dump() -> HashMap` is that map (global-only state).
+        let global_map: Map<String, serde_json::Value> = self
+            .state
+            .dump()
+            .into_iter()
+            .collect();
+        let workflow_state = InMemoryState::create(None, Some(global_map), None, None, None);
+        WorkflowSession::new(
+            None,                           // workflowId = null
+            Some(self.clone()),             // parent = this AgentSession
+            Some(self.session_id.as_str()), // sessionId = this.sessionId
+            Some(Arc::new(workflow_state)), // state = seeded WorkflowCommitState
+            None,                           // callbackManager = null
+        )
+    }
+}
+
+/// `AgentSession` adapts to the checkpointer's minimal session view. Mirrors
+/// Java `AgentSession extends BaseSession` (which `implements Session`); here
+/// `BaseSession: CheckpointSession`, so one impl pair covers both surfaces.
+///
+/// `agent_id()` keeps the `CheckpointSession` default (session id): the real
+/// agent id is a computed `Option<String>` with no stable storage to borrow, so
+/// it can't back `agent_id(&self) -> &str` (documented divergence - same as the
+/// `Session` struct). `workflow_id()` likewise keeps the default (session id) -
+/// an agent has no workflow id of its own.
+impl CheckpointSession for AgentSession {
+    fn session_id(&self) -> &str {
+        &self.session_id
+    }
+    fn state(&self) -> &dyn State {
+        self.state.as_ref()
+    }
+    fn config(&self) -> &Config {
+        &self.config
+    }
+}
+
+impl BaseSession for AgentSession {
+    fn tracer(&self) -> Option<&Tracer> {
+        Some(self.tracer.as_ref())
+    }
+    fn stream_writer_manager(&self) -> Option<&StreamWriterManager> {
+        Some(self.stream_writer_manager.as_ref())
+    }
+    fn callback_manager(&self) -> &CallbackManager {
+        self.callback_manager.as_ref()
+    }
+    fn checkpointer(&self) -> Option<&SharedCheckpointer> {
+        Some(&self.checkpointer)
+    }
+    fn shared_state(&self) -> Arc<dyn State> {
+        self.state.clone()
+    }
+    /// The agent's root span - parent for decorator-created child spans.
+    fn current_span(&self) -> Option<SpanKind> {
+        Some(SpanKind::Agent(self.agent_span.clone()))
     }
 }
 
@@ -511,10 +641,15 @@ impl AgentSessionApi {
         Self::new(session_id, envs, card)
     }
 
-    /// Create a workflow session from this agent session (placeholder — full
-    /// WorkflowSessionApi is deferred).
+    /// Create a workflow session from this agent session. Mirrors Java
+    /// `AgentSessionApi.createWorkflowSession()` -> `new WorkflowSessionApi(inner,
+    /// getSessionId())`: the internal `AgentSession` is the parent, the session
+    /// id carries over. The `WorkflowSessionApi` is a holder (it does NOT build
+    /// an internal `WorkflowSession` - that's the separate
+    /// `AgentSession::create_workflow_session` path).
     pub fn create_workflow_session(&self) -> WorkflowSessionApi {
-        WorkflowSessionApi::from_parent(&self.session_id, None)
+        let parent: Arc<dyn BaseSession> = self.inner.clone();
+        WorkflowSessionApi::new(Some(parent), Some(self.session_id.as_str()), None)
     }
 
     // ---- CAS internals ----
@@ -893,7 +1028,7 @@ impl SessionStreamRefRegistry {
 }
 
 // ---------------------------------------------------------------------------
-// TraceSchema + WorkflowSessionApi placeholders
+// TraceSchema + WorkflowSessionApi + AgentGroupSessionApi
 // ---------------------------------------------------------------------------
 
 /// Trace stream schema — (type, payload). Mirrors Java `TraceSchema`.
@@ -936,23 +1071,74 @@ impl TraceSchema {
     }
 }
 
-/// Workflow session façade — placeholder. Full WorkflowSessionApi leans on
-/// the CallbackManager / Workflow subsystem (deferred); this shell carries
-/// the session id + envs + a note so `create_workflow_session()` compiles.
+/// Workflow session facade. Mirrors Java `WorkflowSessionApi` - a thin holder
+/// for the session id, envs, a fresh `CallbackManager`, the parent `BaseSession`
+/// (the internal `AgentSession` that created it), and a mutable `workflow_card`.
+/// It does NOT own or build an internal `WorkflowSession` (that's the separate
+/// `AgentSession::create_workflow_session` path); the engine constructs the
+/// `WorkflowSession` itself when it actually runs the workflow.
 pub struct WorkflowSessionApi {
     session_id: String,
     envs: HashMap<String, serde_json::Value>,
+    callback_manager: Arc<CallbackManager>,
+    parent: Option<Arc<dyn BaseSession>>,
+    workflow_card: Mutex<Option<serde_json::Value>>,
 }
 
 impl WorkflowSessionApi {
-    pub fn from_parent(
-        session_id: &str,
+    /// Mirrors Java `WorkflowSessionApi(BaseSession parent, String sessionId,
+    /// Map envs)`: fresh callback manager; when a parent is present the session
+    /// id defaults to a fresh UUID if unset and the envs come from the parent's
+    /// config (`parent.config().getEnvs()`); otherwise the passed values stand
+    /// (session id defaulting to a fresh UUID).
+    pub fn new(
+        parent: Option<Arc<dyn BaseSession>>,
+        session_id: Option<&str>,
         envs: Option<&HashMap<String, serde_json::Value>>,
     ) -> Self {
+        let callback_manager = Arc::new(CallbackManager::new());
+        let (session_id, envs) = match &parent {
+            Some(p) => {
+                let sid = session_id
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| Uuid::new_v4().to_string());
+                // Java: `parent.config() != null ? parent.config().getEnvs() : envs`.
+                // Rust `config()` is never null, so the parent's envs win.
+                (sid, p.config().get_envs())
+            }
+            None => {
+                let sid = session_id
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| Uuid::new_v4().to_string());
+                (sid, envs.cloned().unwrap_or_default())
+            }
+        };
         Self {
-            session_id: session_id.to_string(),
-            envs: envs.cloned().unwrap_or_default(),
+            session_id,
+            envs,
+            callback_manager,
+            parent,
+            workflow_card: Mutex::new(None),
         }
+    }
+
+    /// `WorkflowSessionApi(parent, sessionId)` -> `new(parent, sessionId, None)`.
+    pub fn with_parent(parent: Option<Arc<dyn BaseSession>>, session_id: Option<&str>) -> Self {
+        Self::new(parent, session_id, None)
+    }
+
+    /// `WorkflowSessionApi(sessionId)` -> `new(None, sessionId, None)`.
+    pub fn with_id(session_id: Option<&str>) -> Self {
+        Self::new(None, session_id, None)
+    }
+
+    /// Java `create(parent, sessionId, envs)`.
+    pub fn create(
+        parent: Option<Arc<dyn BaseSession>>,
+        session_id: Option<&str>,
+        envs: Option<&HashMap<String, serde_json::Value>>,
+    ) -> Self {
+        Self::new(parent, session_id, envs)
     }
 
     pub fn session_id(&self) -> &str {
@@ -961,6 +1147,164 @@ impl WorkflowSessionApi {
 
     pub fn envs(&self) -> &HashMap<String, serde_json::Value> {
         &self.envs
+    }
+
+    pub fn callback_manager(&self) -> &CallbackManager {
+        &self.callback_manager
+    }
+
+    /// Typed shared handle (parity with Java `getCallbackManager()` ownership).
+    pub fn callback_manager_handle(&self) -> Arc<CallbackManager> {
+        self.callback_manager.clone()
+    }
+
+    pub fn parent(&self) -> Option<&Arc<dyn BaseSession>> {
+        self.parent.as_ref()
+    }
+
+    /// Java `setWorkflowCard(Object)`.
+    pub fn set_workflow_card(&self, card: serde_json::Value) {
+        if let Ok(mut m) = self.workflow_card.lock() {
+            *m = Some(card);
+        }
+    }
+
+    /// Java `getWorkflowCard()`.
+    pub fn workflow_card(&self) -> Option<serde_json::Value> {
+        self.workflow_card.lock().ok().and_then(|m| m.clone())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// AgentGroupSessionApi - team-broadcast stream enrichment
+// ---------------------------------------------------------------------------
+
+/// Agent-group session facade. Mirrors Java `AgentGroupSessionApi extends
+/// AgentSessionApi`: wraps the agent facade (Rust composes an
+/// `Arc<AgentSessionApi>` since Rust has no inheritance) and enriches outgoing
+/// stream frames with team metadata before they hit the output writer.
+///
+/// Enrichment (Java `enrichWithTeamMetadata`), applied to Map payloads:
+/// - `source_team_id` is added when `team_id` is set and the key is absent -
+///   ALWAYS, even for p2p payloads (the team id identifies the sender's team
+///   regardless of routing).
+/// - `source_agent_id` is added when `current_agent_id` is set and the key is
+///   absent, EXCEPT for p2p payloads (a p2p message already names its target;
+///   tagging the source agent would be redundant/noisy). p2p is detected by the
+///   presence of a `"p2p"` key in the payload map.
+/// Non-Map payloads pass through unchanged.
+pub struct AgentGroupSessionApi {
+    inner: Arc<AgentSessionApi>,
+    team_id: Mutex<Option<String>>,
+    current_agent_id: Mutex<Option<String>>,
+}
+
+impl AgentGroupSessionApi {
+    pub fn from_inner(inner: Arc<AgentSessionApi>) -> Self {
+        Self {
+            inner,
+            team_id: Mutex::new(None),
+            current_agent_id: Mutex::new(None),
+        }
+    }
+
+    /// `AgentGroupSessionApi(sessionId, envs)` -> `super(sessionId, envs, null)`.
+    pub fn new(
+        session_id: Option<&str>,
+        envs: Option<&HashMap<String, serde_json::Value>>,
+    ) -> Self {
+        let api = AgentSessionApi::with_envs(session_id, envs);
+        Self::from_inner(Arc::new(api))
+    }
+
+    /// `AgentGroupSessionApi(sessionId)` -> `this(sessionId, null)`.
+    pub fn with_id(session_id: Option<&str>) -> Self {
+        Self::new(session_id, None)
+    }
+
+    /// `AgentGroupSessionApi()` -> `this(null, null)`.
+    pub fn empty() -> Self {
+        Self::new(None, None)
+    }
+
+    /// Java `create(sessionId, envs)`.
+    pub fn create(
+        session_id: Option<&str>,
+        envs: Option<&HashMap<String, serde_json::Value>>,
+    ) -> Self {
+        Self::new(session_id, envs)
+    }
+
+    pub fn get_inner(&self) -> &AgentSessionApi {
+        &self.inner
+    }
+
+    pub fn session_id(&self) -> &str {
+        self.inner.session_id()
+    }
+
+    pub fn team_id(&self) -> Option<String> {
+        self.team_id.lock().ok().and_then(|m| m.clone())
+    }
+
+    pub fn set_team_id(&self, team_id: Option<&str>) {
+        if let Ok(mut m) = self.team_id.lock() {
+            *m = team_id.map(|s| s.to_string());
+        }
+    }
+
+    pub fn current_agent_id(&self) -> Option<String> {
+        self.current_agent_id.lock().ok().and_then(|m| m.clone())
+    }
+
+    pub fn set_current_agent_id(&self, agent_id: Option<&str>) {
+        if let Ok(mut m) = self.current_agent_id.lock() {
+            *m = agent_id.map(|s| s.to_string());
+        }
+    }
+
+    /// Enrich a Map payload with team metadata (Java `enrichWithTeamMetadata`).
+    /// Non-Map values pass through unchanged. See the struct doc for the
+    /// p2p-vs-broadcast rule.
+    fn enrich_with_team_metadata(&self, data: serde_json::Value) -> serde_json::Value {
+        let team_id = self.team_id.lock().ok().and_then(|m| m.clone());
+        let current_agent_id = self.current_agent_id.lock().ok().and_then(|m| m.clone());
+        match data {
+            serde_json::Value::Object(mut map) => {
+                let p2p_payload = map.contains_key("p2p");
+                if let Some(tid) = &team_id {
+                    if !map.contains_key("source_team_id") {
+                        map.insert(
+                            "source_team_id".to_string(),
+                            serde_json::Value::String(tid.clone()),
+                        );
+                    }
+                }
+                if !p2p_payload {
+                    if let Some(aid) = &current_agent_id {
+                        if !map.contains_key("source_agent_id") {
+                            map.insert(
+                                "source_agent_id".to_string(),
+                                serde_json::Value::String(aid.clone()),
+                            );
+                        }
+                    }
+                }
+                serde_json::Value::Object(map)
+            }
+            other => other,
+        }
+    }
+
+    /// Write a stream frame with team-metadata enrichment (Java `writeStream`).
+    /// The enriched payload is wrapped as an `OutputSchema("message", 0, ...)`
+    /// and written synchronously to the output writer (no-op when absent).
+    pub fn write_stream(&self, data: serde_json::Value) -> Result<(), BaseError> {
+        let enriched = self.enrich_with_team_metadata(data);
+        if let Some(w) = self.inner.get_inner().stream_writer_manager().get_output_writer() {
+            w.write_sync(OutputSchema::new("message", 0, enriched))?;
+        }
+        Ok(())
     }
 }
 
@@ -1304,5 +1648,83 @@ mod tests {
         let t = TraceSchema::from_map(&map).unwrap();
         assert_eq!(t.type_, "node");
         assert_eq!(t.payload["x"], 2);
+    }
+
+    #[test]
+    fn agent_group_session_api_team_enrichment() {
+        let api = AgentGroupSessionApi::with_id(Some("grp-1"));
+        api.set_team_id(Some("team-A"));
+        api.set_current_agent_id(Some("agent-B"));
+
+        // Broadcast payload: both source_team_id and source_agent_id added.
+        let broadcast = serde_json::json!({"text": "hi"});
+        let m = api
+            .enrich_with_team_metadata(broadcast)
+            .as_object()
+            .expect("map").clone();
+        assert_eq!(m["source_team_id"], "team-A");
+        assert_eq!(m["source_agent_id"], "agent-B");
+
+        // p2p payload: source_team_id added, source_agent_id SKIPPED.
+        let p2p = serde_json::json!({"text": "dm", "p2p": "agent-C"});
+        let m2 = api
+            .enrich_with_team_metadata(p2p)
+            .as_object()
+            .expect("map").clone();
+        assert_eq!(m2["source_team_id"], "team-A");
+        assert!(!m2.contains_key("source_agent_id"), "p2p must skip source_agent_id");
+
+        // Existing keys are NOT overwritten.
+        let preset = serde_json::json!({"text": "hi", "source_team_id": "team-Z", "source_agent_id": "agent-Y"});
+        let m3 = api
+            .enrich_with_team_metadata(preset)
+            .as_object()
+            .expect("map").clone();
+        assert_eq!(m3["source_team_id"], "team-Z");
+        assert_eq!(m3["source_agent_id"], "agent-Y");
+
+        // Non-map passes through unchanged.
+        assert_eq!(
+            api.enrich_with_team_metadata(serde_json::json!("plain")),
+            serde_json::json!("plain")
+        );
+
+        // No team/agent set -> no enrichment.
+        let api2 = AgentGroupSessionApi::with_id(Some("grp-2"));
+        let m4 = api2
+            .enrich_with_team_metadata(serde_json::json!({"text": "hi"}))
+            .as_object()
+            .expect("map").clone();
+        assert!(!m4.contains_key("source_team_id"));
+        assert!(!m4.contains_key("source_agent_id"));
+    }
+
+    #[test]
+    fn agent_session_create_workflow_session_seeds_state() {
+        let config = Arc::new(Config::new());
+        let agent = Arc::new(AgentSession::new(
+            "agent-1".to_string(),
+            config,
+            None,
+            AgentCard::None,
+            None,
+        ));
+        // Seed global state on the agent.
+        let mut g = HashMap::new();
+        g.insert("k".to_string(), serde_json::json!("v"));
+        agent.state().update_global(&g);
+
+        let wf: WorkflowSession = agent.clone().create_workflow_session();
+        // Session id carries over from the agent.
+        assert_eq!(wf.session_id(), "agent-1");
+        // config() delegates to the parent agent (same Config).
+        assert!(std::ptr::eq(wf.config(), agent.config()));
+        // parent is the agent.
+        assert!(wf.parent().is_some());
+        // Global state was seeded into the workflow's WorkflowCommitState.
+        assert_eq!(
+            wf.state().get_global(&serde_json::json!("k")),
+            Some(serde_json::json!("v"))
+        );
     }
 }

@@ -131,6 +131,7 @@ mod tests {
     use crate::session::callback::CallbackManager;
     use crate::session::config::Config;
     use crate::session::state::SessionState;
+    use crate::session::state_traits::State;
     use crate::session::stream_emitter::StreamWriterManager;
     use crate::session::tracer::span::SpanKind;
     use crate::session::tracer::tracer::Tracer;
@@ -172,7 +173,7 @@ mod tests {
         fn config(&self) -> &Config {
             &self.config
         }
-        fn state(&self) -> &SessionState {
+        fn state(&self) -> &dyn State {
             &self.state
         }
         fn workflow_id(&self) -> &str {
@@ -267,7 +268,7 @@ mod tests {
             fn config(&self) -> &Config {
                 &self.config
             }
-            fn state(&self) -> &SessionState {
+            fn state(&self) -> &dyn State {
                 &self.state
             }
             fn workflow_id(&self) -> &str {

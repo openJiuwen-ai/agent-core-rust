@@ -18,6 +18,7 @@ use crate::common::exception::BaseError;
 use crate::session::config::Config;
 use crate::session::constants::{INDEX, LOOP_ID};
 use crate::session::state::SessionState;
+use crate::session::state_traits::State;
 use crate::session::tracer::enums::{TraceException, TracerEvent, WorkflowEvent};
 use crate::session::tracer::tracer::Tracer;
 use crate::session::utils::NESTED_PATH_SPLIT;
@@ -29,7 +30,12 @@ pub trait TraceSession {
     fn tracer(&self) -> Option<&Tracer>;
     fn session_id(&self) -> &str;
     fn config(&self) -> &Config;
-    fn state(&self) -> &SessionState;
+    /// Session state. Relaxed from `&SessionState` to `&dyn State` so internal
+    /// session types that hold a `WorkflowCommitState` (workflow/node sessions)
+    /// can satisfy the trait - they don't own a `SessionState`. Callers query
+    /// via `State::get_global(&Value)` (the `&str` inherent method is only on
+    /// the concrete `SessionState`).
+    fn state(&self) -> &dyn State;
     /// Workflow id (WorkflowSession: its id; NodeSession: parent workflow id).
     fn workflow_id(&self) -> &str;
     /// Executable id (NodeSession: its executable id; WorkflowSession: session id).
@@ -97,11 +103,11 @@ pub fn get_component_metadata(session: &dyn TraceSession) -> Map<String, Value> 
     m.insert("component_type".into(), Value::String(node_type.to_string()));
     m.insert("workflow_id".into(), Value::String(session.workflow_id().to_string()));
 
-    if let Some(loop_id) = session.state().get_global(LOOP_ID) {
+    if let Some(loop_id) = session.state().get_global(&Value::String(LOOP_ID.to_string())) {
         if let Some(id_str) = loop_id.as_str() {
             m.insert("loop_node_id".into(), Value::String(id_str.to_string()));
             let idx_key = format!("{}{}{}", id_str, NESTED_PATH_SPLIT, INDEX);
-            if let Some(idx) = session.state().get_global(&idx_key) {
+            if let Some(idx) = session.state().get_global(&Value::String(idx_key)) {
                 m.insert("loop_index".into(), idx);
             }
         }
@@ -237,7 +243,11 @@ pub fn trace_component_done(session: &dyn TraceSession) {
         parent_node_id: parent_node_id.clone(),
         outputs: Value::Null,
     }));
-    if session.state().get_global(LOOP_ID).is_some() {
+    if session
+        .state()
+        .get_global(&Value::String(LOOP_ID.to_string()))
+        .is_some()
+    {
         tracer.pop_workflow_span(&invoke_id, &parent_node_id);
     }
 }
@@ -329,7 +339,7 @@ mod tests {
         fn config(&self) -> &Config {
             &self.config
         }
-        fn state(&self) -> &SessionState {
+        fn state(&self) -> &dyn State {
             &self.state
         }
         fn workflow_id(&self) -> &str {
@@ -470,7 +480,7 @@ mod tests {
             fn config(&self) -> &Config {
                 &self.config
             }
-            fn state(&self) -> &SessionState {
+            fn state(&self) -> &dyn State {
                 &self.state
             }
             fn workflow_id(&self) -> &str {
