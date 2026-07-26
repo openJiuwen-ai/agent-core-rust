@@ -5,10 +5,11 @@ use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 use crate::common::exception::BaseError;
-use crate::session::checkpointer::{Checkpointer, SharedCheckpointer};
+use crate::session::checkpointer::{CheckpointSession, Checkpointer, SharedCheckpointer};
 use crate::session::config::Config;
 use crate::session::session_api::SessionApi;
 use crate::session::state::SessionState;
+use crate::session::state_traits::State;
 use crate::session::stream::OutputSchema;
 
 /// Session — represents a single agent conversation session.
@@ -32,6 +33,28 @@ pub struct Session {
     // Interior-mutable so the `SessionApi::set_current_operator_id(&self, …)`
     // trait method (takes `&self`) can mutate it.
     current_operator_id: Mutex<Option<String>>,
+}
+
+/// `Session` adapts to the checkpointer's minimal session view (Java
+/// `BaseSession`, narrowed). `agent_id` falls back to `session_id` when unset
+/// (Java `getAgentId` reflective fallback) - matching the `CheckpointSession`
+/// default, but overridden here so a real agent id is used when present.
+impl CheckpointSession for Session {
+    fn session_id(&self) -> &str {
+        &self.session_id
+    }
+
+    fn state(&self) -> &dyn State {
+        &self.state
+    }
+
+    fn config(&self) -> &Config {
+        &self.config
+    }
+
+    fn agent_id(&self) -> &str {
+        self.agent_id.as_deref().unwrap_or(&self.session_id)
+    }
 }
 
 impl Session {

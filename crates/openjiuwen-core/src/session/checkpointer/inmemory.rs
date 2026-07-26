@@ -1,26 +1,55 @@
-//! InMemoryCheckpointer — process-lifetime, no-persistence default.
+//! InMemoryCheckpointer - process-lifetime, no-persistence default.
 //!
-//! Mirrors Python `openjiuwen.core.session.checkpointer.inmemory.InMemoryCheckpointer`.
-//! Snapshots live in a `HashMap<String, SessionSnapshot>` guarded by a `Mutex`.
-//! When the process exits, all snapshots are lost — use a persistent impl
-//! (`SqliteCheckpointer` / `JniKvStoreCheckpointer`) for restart-resilient
-//! persistence.
+//! Mirrors Java `com.openjiuwen.core.session.checkpointer.InMemoryCheckpointer`.
+//!
+//! Two parallel persistence channels:
+//! - **message channel** (`snapshots` / `workflow_snapshots`): the
+//!   `SessionSnapshot` / `WorkflowSnapshot` save/recover/clear path (the
+//!   pre-existing async `save`/`recover`/`clear`/`save_workflow`/... API).
+//! - **state-map channel** (`agent_state_blobs` / `workflow_state_blobs` /
+//!   `workflow_update_blobs` / `session_to_workflow_ids`): the lifecycle-hook
+//!   path that saves/restores the session's full state map (Java
+//!   `InMemoryAgentStorage` / `InMemoryWorkflowStorage`). Added non-breaking.
+//!
+//! `graph_store` is an [`InMemoryStore`] (Java `new InMemoryStore()`).
 
-use std::collections::HashMap;
-use std::sync::Mutex;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
+use serde_json::{Map, Value};
 
-use super::{Checkpointer, SessionSnapshot, WorkflowSnapshot};
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use super::{
+    CheckpointSession, Checkpointer, CheckpointerProvider, SessionSnapshot, SharedCheckpointer,
+    WorkflowSnapshot, TYPE_IN_MEMORY,
+};
+use crate::common::constants::INTERACTIVE_INPUT;
+use crate::common::exception::{BaseError, StatusCode, build_error, build_error_with_kv};
+use crate::session::constants::FORCE_DEL_WORKFLOW_STATE_KEY;
+use crate::session::ext::{GraphStore, InMemoryStore, TASK_STATUS_INTERRUPT};
+use crate::session::interaction::InteractiveInput;
 
 /// Process-lifetime in-memory checkpointer.
 ///
-/// Fine for tests and ephemeral sessions. Not suitable for restart-resume —
+/// Fine for tests and ephemeral sessions. Not suitable for restart-resume -
 /// a process crash or restart loses everything.
 pub struct InMemoryCheckpointer {
+    // ---- message channel (pre-existing) ----
     snapshots: Mutex<HashMap<String, SessionSnapshot>>,
     workflow_snapshots: Mutex<HashMap<String, HashMap<String, WorkflowSnapshot>>>,
+    // ---- state-map channel (Java InMemoryAgentStorage / InMemoryWorkflowStorage) ----
+    /// `session_id -> agent_id -> state map` (Java `InMemoryAgentStorage.stateBlobs`).
+    agent_state_blobs: Mutex<HashMap<String, HashMap<String, Map<String, Value>>>>,
+    /// `session_id -> workflow_id -> state map` (Java `InMemoryWorkflowStorage.stateBlobs`).
+    workflow_state_blobs: Mutex<HashMap<String, HashMap<String, Map<String, Value>>>>,
+    /// `session_id -> workflow_id -> pending updates` (Java `stateUpdatesBlobs`).
+    /// Populated only when the session exposes a `WorkflowCommitState` (workflow
+    /// sessions, landed in a later commit); agent sessions leave it empty.
+    workflow_update_blobs: Mutex<HashMap<String, HashMap<String, Map<String, Value>>>>,
+    /// `session_id -> {workflow_id}` (Java `sessionToWorkflowIds`).
+    session_to_workflow_ids: Mutex<HashMap<String, HashSet<String>>>,
+    /// Graph checkpoint store (Java `graphStore = new InMemoryStore()`).
+    graph_store: InMemoryStore,
 }
 
 impl InMemoryCheckpointer {
@@ -28,7 +57,176 @@ impl InMemoryCheckpointer {
         Self {
             snapshots: Mutex::new(HashMap::new()),
             workflow_snapshots: Mutex::new(HashMap::new()),
+            agent_state_blobs: Mutex::new(HashMap::new()),
+            workflow_state_blobs: Mutex::new(HashMap::new()),
+            workflow_update_blobs: Mutex::new(HashMap::new()),
+            session_to_workflow_ids: Mutex::new(HashMap::new()),
+            graph_store: InMemoryStore::new(),
         }
+    }
+
+    // ---- state-map channel helpers (Java InMemoryAgentStorage) ----
+
+    /// Save the agent state map keyed by `(session_id, agent_id)`.
+    fn save_agent_state(&self, session: &dyn CheckpointSession) -> Result<(), BaseError> {
+        let session_id = session.session_id().to_string();
+        let agent_id = session.agent_id().to_string();
+        let state = session.state().get_state();
+        let mut store = self
+            .agent_state_blobs
+            .lock()
+            .map_err(|e| build_error(StatusCode::SessionError, format!("agent_state lock: {e}")))?;
+        store.entry(session_id).or_default().insert(agent_id, state);
+        Ok(())
+    }
+
+    /// Recover the agent state map for `(session_id, agent_id)` into `session.state()`.
+    fn recover_agent_state(&self, session: &dyn CheckpointSession) -> Result<(), BaseError> {
+        let session_id = session.session_id().to_string();
+        let agent_id = session.agent_id().to_string();
+        let state = {
+            let store = self
+                .agent_state_blobs
+                .lock()
+                .map_err(|e| build_error(StatusCode::SessionError, format!("agent_state lock: {e}")))?;
+            store
+                .get(&session_id)
+                .and_then(|m| m.get(&agent_id))
+                .cloned()
+        };
+        if let Some(state) = state {
+            session.state().set_state(state);
+        }
+        Ok(())
+    }
+
+    // ---- state-map channel helpers (Java InMemoryWorkflowStorage) ----
+
+    /// Save the workflow state map keyed by `(session_id, workflow_id)`.
+    fn save_workflow_state(&self, session: &dyn CheckpointSession) -> Result<(), BaseError> {
+        let session_id = session.session_id().to_string();
+        let workflow_id = session.workflow_id().to_string();
+        let state = session.state().get_state();
+        {
+            let mut store = self
+                .workflow_state_blobs
+                .lock()
+                .map_err(|e| build_error(StatusCode::SessionError, format!("wf_state lock: {e}")))?;
+            store
+                .entry(session_id.clone())
+                .or_default()
+                .insert(workflow_id.clone(), state);
+        }
+        // Updates (Java `stateUpdatesBlobs`) require a `WorkflowCommitState` to
+        // read pending commit updates; detection of that lands with the workflow
+        // session types (later commit). The state map alone is saved here.
+        let mut ids = self
+            .session_to_workflow_ids
+            .lock()
+            .map_err(|e| build_error(StatusCode::SessionError, format!("wf_ids lock: {e}")))?;
+        ids.entry(session_id).or_default().insert(workflow_id);
+        Ok(())
+    }
+
+    /// Recover the workflow state map for `(session_id, workflow_id)`.
+    fn recover_workflow_state(&self, session: &dyn CheckpointSession) -> Result<(), BaseError> {
+        let session_id = session.session_id().to_string();
+        let workflow_id = session.workflow_id().to_string();
+        let state = {
+            let store = self
+                .workflow_state_blobs
+                .lock()
+                .map_err(|e| build_error(StatusCode::SessionError, format!("wf_state lock: {e}")))?;
+            store
+                .get(&session_id)
+                .and_then(|m| m.get(&workflow_id))
+                .cloned()
+        };
+        if let Some(state) = state {
+            session.state().set_state(state);
+        }
+        Ok(())
+    }
+
+    fn workflow_state_exists(
+        &self,
+        session_id: &str,
+        workflow_id: &str,
+    ) -> Result<bool, BaseError> {
+        let store = self
+            .workflow_state_blobs
+            .lock()
+            .map_err(|e| build_error(StatusCode::SessionError, format!("wf_state lock: {e}")))?;
+        Ok(store
+            .get(session_id)
+            .and_then(|m| m.get(workflow_id))
+            .is_some())
+    }
+
+    /// Synchronous existence check across both channels (message + state-map).
+    /// Used by the sync lifecycle hooks / tests; the async [`Checkpointer::session_exists`]
+    /// is the public API.
+    pub fn session_exists_sync(&self, session_id: &str) -> bool {
+        if let Ok(s) = self.snapshots.lock() {
+            if s.contains_key(session_id) {
+                return true;
+            }
+        }
+        if let Ok(wf) = self.workflow_snapshots.lock() {
+            if wf.contains_key(session_id) && !wf.get(session_id).map_or(true, |m| m.is_empty()) {
+                return true;
+            }
+        }
+        if let Ok(a) = self.agent_state_blobs.lock() {
+            if a.contains_key(session_id) {
+                return true;
+            }
+        }
+        if let Ok(w) = self.workflow_state_blobs.lock() {
+            if w.contains_key(session_id) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Clear the workflow state map for `(session_id, workflow_id)`.
+    fn clear_workflow_state(
+        &self,
+        session_id: &str,
+        workflow_id: &str,
+    ) -> Result<(), BaseError> {
+        let mut store = self
+            .workflow_state_blobs
+            .lock()
+            .map_err(|e| build_error(StatusCode::SessionError, format!("wf_state lock: {e}")))?;
+        if let Some(m) = store.get_mut(session_id) {
+            m.remove(workflow_id);
+            if m.is_empty() {
+                store.remove(session_id);
+            }
+        }
+        let mut upd = self
+            .workflow_update_blobs
+            .lock()
+            .map_err(|e| build_error(StatusCode::SessionError, format!("wf_upd lock: {e}")))?;
+        if let Some(m) = upd.get_mut(session_id) {
+            m.remove(workflow_id);
+            if m.is_empty() {
+                upd.remove(session_id);
+            }
+        }
+        let mut ids = self
+            .session_to_workflow_ids
+            .lock()
+            .map_err(|e| build_error(StatusCode::SessionError, format!("wf_ids lock: {e}")))?;
+        if let Some(set) = ids.get_mut(session_id) {
+            set.remove(workflow_id);
+            if set.is_empty() {
+                ids.remove(session_id);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -154,6 +352,7 @@ impl Checkpointer for InMemoryCheckpointer {
     }
 
     async fn session_exists(&self, session_id: &str) -> Result<bool, BaseError> {
+        // Message channel.
         let agent = self.snapshots.lock().map_err(|e| {
             build_error(StatusCode::SessionError, format!("checkpointer session_exists lock: {e}"))
         })?;
@@ -163,23 +362,304 @@ impl Checkpointer for InMemoryCheckpointer {
         let wf = self.workflow_snapshots.lock().map_err(|e| {
             build_error(StatusCode::SessionError, format!("checkpointer session_exists lock: {e}"))
         })?;
-        Ok(wf.contains_key(session_id) && !wf.get(session_id).map_or(true, |m| m.is_empty()))
+        if wf.contains_key(session_id) && !wf.get(session_id).map_or(true, |m| m.is_empty()) {
+            return Ok(true);
+        }
+        // State-map channel (Java `sessionExists`: agentStores OR workflowStores).
+        let agent_blobs = self.agent_state_blobs.lock().map_err(|e| {
+            build_error(StatusCode::SessionError, format!("checkpointer session_exists lock: {e}"))
+        })?;
+        if agent_blobs.contains_key(session_id) {
+            return Ok(true);
+        }
+        let wf_blobs = self.workflow_state_blobs.lock().map_err(|e| {
+            build_error(StatusCode::SessionError, format!("checkpointer session_exists lock: {e}"))
+        })?;
+        Ok(wf_blobs.contains_key(session_id))
     }
 
     async fn release(&self, session_id: &str) -> Result<(), BaseError> {
-        // Clear the agent channel.
+        // Message channel.
         self.clear(session_id).await?;
-        // Clear ALL workflow snapshots for this session.
         let mut wf = self.workflow_snapshots.lock().map_err(|e| {
             build_error(StatusCode::SessionError, format!("checkpointer release lock: {e}"))
         })?;
-        let removed_count = wf.remove(session_id).map(|m| m.len()).unwrap_or(0);
+        let _ = wf.remove(session_id);
+        // State-map channel: graph delete per workflow id, then drop the stores
+        // (Java `release`: for each workflowId -> graphStore.delete; remove stores).
+        let workflow_ids: Vec<String> = {
+            let mut ids = self.session_to_workflow_ids.lock().map_err(|e| {
+                build_error(StatusCode::SessionError, format!("checkpointer release lock: {e}"))
+            })?;
+            ids.remove(session_id)
+                .map(|s| s.into_iter().collect())
+                .unwrap_or_default()
+        };
+        for wf_id in &workflow_ids {
+            self.graph_store.delete(session_id, Some(wf_id));
+        }
+        if let Ok(mut store) = self.workflow_state_blobs.lock() {
+            store.remove(session_id);
+        }
+        if let Ok(mut upd) = self.workflow_update_blobs.lock() {
+            upd.remove(session_id);
+        }
+        if let Ok(mut agent) = self.agent_state_blobs.lock() {
+            agent.remove(session_id);
+        }
         log::debug!(
             "InMemoryCheckpointer.release: session={} workflows_cleared={}",
             session_id,
-            removed_count
+            workflow_ids.len()
         );
         Ok(())
+    }
+
+    // ---- Lifecycle hooks (Java InMemoryCheckpointer overrides) ----
+
+    fn pre_workflow_execute(
+        &self,
+        session: &dyn CheckpointSession,
+        inputs: Option<&InteractiveInput>,
+    ) -> Result<(), BaseError> {
+        let session_id = session.session_id().to_string();
+        let workflow_id = session.workflow_id().to_string();
+
+        // Ensure the workflow store + session-to-workflow-ids entries exist
+        // (Java `workflowStores.computeIfAbsent` + `sessionToWorkflowIds.computeIfAbsent`).
+        {
+            let mut store = self
+                .workflow_state_blobs
+                .lock()
+                .map_err(|e| build_error(StatusCode::SessionError, format!("wf_state lock: {e}")))?;
+            store.entry(session_id.clone()).or_default();
+        }
+        {
+            let mut ids = self
+                .session_to_workflow_ids
+                .lock()
+                .map_err(|e| build_error(StatusCode::SessionError, format!("wf_ids lock: {e}")))?;
+            ids.entry(session_id.clone()).or_default();
+        }
+
+        if inputs.is_some() {
+            // Restore the workflow state map. The interactive-input processing
+            // (Java `processInteractiveInputs`) and pending-updates restore need
+            // `NodeSession` + `WorkflowCommitState` detection, which land with
+            // the workflow session types in a later commit; deferred here.
+            self.recover_workflow_state(session)?;
+            log::warn!(
+                "InMemoryCheckpointer.pre_workflow_execute: interactive-input processing deferred \
+                 (NodeSession lands in a later commit); session={}, workflow={}",
+                session_id,
+                workflow_id
+            );
+            return Ok(());
+        }
+
+        // No interactive input: either force-clear or error if state lingers.
+        if !self.workflow_state_exists(&session_id, &workflow_id)? {
+            return Ok(());
+        }
+        let force_delete = session
+            .config()
+            .get_env_or(FORCE_DEL_WORKFLOW_STATE_KEY, Value::Bool(false))
+            .as_bool()
+            .unwrap_or(false);
+        if force_delete {
+            log::debug!(
+                "InMemoryCheckpointer.pre_workflow_execute: force-clearing workflow checkpoints, \
+                 session={}, workflow={}",
+                session_id,
+                workflow_id
+            );
+            self.clear_workflow_state(&session_id, &workflow_id)?;
+            self.graph_store.delete(&session_id, Some(&workflow_id));
+            return Ok(());
+        }
+        Err(build_error_with_kv(
+            StatusCode::CheckpointerPreWorkflowExecutionError,
+            "workflow state exists but non-interactive input and cleanup is disabled",
+            &[
+                ("session_id", Value::String(session_id)),
+                ("workflow", Value::String(workflow_id)),
+                (
+                    "reason",
+                    Value::String(
+                        "workflow state exists but non-interactive input and cleanup is disabled"
+                            .to_string(),
+                    ),
+                ),
+            ],
+        ))
+    }
+
+    fn post_workflow_execute(
+        &self,
+        session: &dyn CheckpointSession,
+        result: Option<&Value>,
+        exception: Option<&BaseError>,
+    ) -> Result<(), BaseError> {
+        let session_id = session.session_id().to_string();
+        let workflow_id = session.workflow_id().to_string();
+
+        if exception.is_some() {
+            // Java: if workflowStore == null -> throw POST error; else save + rethrow.
+            // Rust: `BaseError` is not `Clone` (it carries a `Box<dyn Error>` source),
+            // so the hook saves the checkpoint and returns `Ok` - the caller (workflow
+            // runtime) propagates the original exception it already holds. If no store
+            // exists (pre_workflow_execute never ran), return a POST error (parity).
+            let has_store = {
+                let store = self
+                    .workflow_state_blobs
+                    .lock()
+                    .map_err(|e| build_error(StatusCode::SessionError, format!("wf_state lock: {e}")))?;
+                store.contains_key(&session_id)
+            };
+            if !has_store {
+                return Err(build_error_with_kv(
+                    StatusCode::CheckpointerPostWorkflowExecutionError,
+                    "workflow store not found",
+                    &[
+                        ("workflow", Value::String(workflow_id)),
+                        ("reason", Value::String("workflow store not found".to_string())),
+                    ],
+                ));
+            }
+            self.save_workflow_state(session)?;
+            return Ok(());
+        }
+
+        // Interrupt result: a map carrying `TASK_STATUS_INTERRUPT` -> save + return.
+        if let Some(res) = result {
+            if let Some(map) = res.as_object() {
+                if map.contains_key(TASK_STATUS_INTERRUPT) {
+                    self.save_workflow_state(session)?;
+                    return Ok(());
+                }
+            }
+        }
+
+        // Normal completion - clear checkpoints (Java: graphStore.delete + clear).
+        log::debug!(
+            "InMemoryCheckpointer.post_workflow_execute: clearing on completion, session={}, \
+             workflow={}",
+            session_id,
+            workflow_id
+        );
+        self.graph_store.delete(&session_id, Some(&workflow_id));
+        self.clear_workflow_state(&session_id, &workflow_id)?;
+        Ok(())
+    }
+
+    fn pre_agent_execute(
+        &self,
+        session: &dyn CheckpointSession,
+        inputs: Option<&Value>,
+    ) -> Result<(), BaseError> {
+        let session_id = session.session_id().to_string();
+        // Ensure the agent store entry exists (Java `agentStores.computeIfAbsent`).
+        {
+            let mut store = self
+                .agent_state_blobs
+                .lock()
+                .map_err(|e| build_error(StatusCode::SessionError, format!("agent_state lock: {e}")))?;
+            store.entry(session_id).or_default();
+        }
+        self.recover_agent_state(session)?;
+        if let Some(inputs) = inputs {
+            // Java: `state.update(Map.of(INTERACTIVE_INPUT, List.of(inputs)))`.
+            let mut m = Map::new();
+            m.insert(
+                INTERACTIVE_INPUT.to_string(),
+                Value::Array(vec![inputs.clone()]),
+            );
+            session.state().update(m)?;
+        }
+        Ok(())
+    }
+
+    fn interrupt_agent_execute(
+        &self,
+        session: &dyn CheckpointSession,
+    ) -> Result<(), BaseError> {
+        let session_id = session.session_id();
+        let has_store = {
+            let store = self
+                .agent_state_blobs
+                .lock()
+                .map_err(|e| build_error(StatusCode::SessionError, format!("agent_state lock: {e}")))?;
+            store.contains_key(session_id)
+        };
+        if !has_store {
+            return Err(build_error_with_kv(
+                StatusCode::CheckpointerInterruptAgentError,
+                "agent store not found",
+                &[
+                    ("session_id", Value::String(session_id.to_string())),
+                    ("reason", Value::String("agent store not found".to_string())),
+                ],
+            ));
+        }
+        self.save_agent_state(session)
+    }
+
+    fn post_agent_execute(&self, session: &dyn CheckpointSession) -> Result<(), BaseError> {
+        let session_id = session.session_id();
+        let has_store = {
+            let store = self
+                .agent_state_blobs
+                .lock()
+                .map_err(|e| build_error(StatusCode::SessionError, format!("agent_state lock: {e}")))?;
+            store.contains_key(session_id)
+        };
+        if !has_store {
+            return Err(build_error_with_kv(
+                StatusCode::CheckpointerPostAgentExecutionError,
+                "agent store not found",
+                &[
+                    ("session_id", Value::String(session_id.to_string())),
+                    ("reason", Value::String("agent store not found".to_string())),
+                ],
+            ));
+        }
+        self.save_agent_state(session)
+    }
+
+    fn graph_store(&self) -> Option<&dyn GraphStore> {
+        Some(&self.graph_store)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Provider (Java `InMemoryCheckpointerProvider`)
+// ---------------------------------------------------------------------------
+
+/// Built-in provider for the in-memory checkpointer (Java
+/// `InMemoryCheckpointerProvider`). Returns a shared singleton - matching
+/// Java's `private static final Checkpointer INSTANCE`.
+#[derive(Default)]
+pub struct InMemoryCheckpointerProvider;
+
+impl InMemoryCheckpointerProvider {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl CheckpointerProvider for InMemoryCheckpointerProvider {
+    fn type_name(&self) -> &str {
+        TYPE_IN_MEMORY
+    }
+
+    fn create(
+        &self,
+        _conf: &HashMap<String, Value>,
+    ) -> Result<SharedCheckpointer, BaseError> {
+        static INSTANCE: OnceLock<SharedCheckpointer> = OnceLock::new();
+        Ok(INSTANCE
+            .get_or_init(|| Arc::new(InMemoryCheckpointer::new()))
+            .clone())
     }
 }
 
@@ -187,6 +667,9 @@ impl Checkpointer for InMemoryCheckpointer {
 mod tests {
     use super::*;
     use crate::foundation::llm::message::BaseMessage;
+    use crate::session::config::Config;
+    use crate::session::state::SessionState;
+    use crate::session::state_traits::State;
 
     fn sample_messages() -> Vec<BaseMessage> {
         vec![
@@ -209,6 +692,41 @@ mod tests {
                 metadata: None,
             },
         ]
+    }
+
+    /// Minimal `CheckpointSession` impl backed by a `Session`-like struct, for
+    /// driving the lifecycle hooks in tests without the full `Session` runtime.
+    struct TestSession {
+        session_id: String,
+        agent_id: String,
+        config: Config,
+        state: SessionState,
+    }
+
+    impl TestSession {
+        fn new(session_id: &str, agent_id: &str) -> Self {
+            Self {
+                session_id: session_id.to_string(),
+                agent_id: agent_id.to_string(),
+                config: Config::new(),
+                state: SessionState::new(),
+            }
+        }
+    }
+
+    impl CheckpointSession for TestSession {
+        fn session_id(&self) -> &str {
+            &self.session_id
+        }
+        fn state(&self) -> &dyn State {
+            &self.state
+        }
+        fn config(&self) -> &Config {
+            &self.config
+        }
+        fn agent_id(&self) -> &str {
+            &self.agent_id
+        }
     }
 
     #[tokio::test]
@@ -361,17 +879,147 @@ mod tests {
         assert_eq!(back.version, SessionSnapshot::VERSION);
     }
 
+    // ---- lifecycle-hook (state-map channel) tests ----
+
+    #[test]
+    fn agent_pre_recover_then_post_save_roundtrip() {
+        // pre -> post on a fresh session: post saves the (empty) state; a second
+        // pre on the SAME session recovers it. State mutated between is persisted.
+        let cp = InMemoryCheckpointer::new();
+        let sess = TestSession::new("s1", "a1");
+        cp.pre_agent_execute(&sess, None).unwrap();
+        // Mutate state, then post -> save.
+        let mut m = Map::new();
+        m.insert("k".to_string(), Value::String("v".to_string()));
+        sess.state().update(m).unwrap();
+        cp.post_agent_execute(&sess).unwrap();
+        assert!(cp.session_exists_sync("s1"));
+
+        // New session handle, same id/agent: pre should restore the saved state.
+        let sess2 = TestSession::new("s1", "a1");
+        cp.pre_agent_execute(&sess2, None).unwrap();
+        assert_eq!(
+            sess2.state().get(&Value::String("k".to_string())),
+            Some(Value::String("v".to_string()))
+        );
+    }
+
+    #[test]
+    fn agent_pre_with_inputs_seeds_interactive_input() {
+        let cp = InMemoryCheckpointer::new();
+        let sess = TestSession::new("s2", "a1");
+        cp.pre_agent_execute(&sess, Some(&Value::String("ask-user".to_string())))
+            .unwrap();
+        // `update` writes into the global partition; query via `State::get`.
+        let ii = sess
+            .state()
+            .get(&Value::String(INTERACTIVE_INPUT.to_string()))
+            .expect("INTERACTIVE_INPUT seeded");
+        let arr = ii.as_array().expect("value is a list");
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0], Value::String("ask-user".to_string()));
+    }
+
+    #[test]
+    fn interrupt_without_pre_errors() {
+        // Java: interruptAgentExecute throws if the agent store was never created.
+        let cp = InMemoryCheckpointer::new();
+        let sess = TestSession::new("s3", "a1");
+        let err = cp.interrupt_agent_execute(&sess).unwrap_err();
+        assert_eq!(err.status(), StatusCode::CheckpointerInterruptAgentError);
+    }
+
+    #[test]
+    fn post_without_pre_errors() {
+        let cp = InMemoryCheckpointer::new();
+        let sess = TestSession::new("s4", "a1");
+        let err = cp.post_agent_execute(&sess).unwrap_err();
+        assert_eq!(err.status(), StatusCode::CheckpointerPostAgentExecutionError);
+    }
+
+    #[test]
+    fn workflow_pre_no_inputs_no_state_is_noop() {
+        // Fresh workflow, no inputs, no prior state -> pre returns Ok (no-op).
+        let cp = InMemoryCheckpointer::new();
+        let sess = TestSession::new("w1", "w1");
+        cp.pre_workflow_execute(&sess, None).unwrap();
+    }
+
+    #[test]
+    fn workflow_pre_no_inputs_with_lingering_state_errors_without_force_delete() {
+        let cp = InMemoryCheckpointer::new();
+        let sess = TestSession::new("w2", "w2");
+        // Plant lingering workflow state by running a save via post (interrupt path).
+        cp.pre_workflow_execute(&sess, None).unwrap();
+        let res = serde_json::json!({ TASK_STATUS_INTERRUPT: true });
+        cp.post_workflow_execute(&sess, Some(&res), None).unwrap();
+        // Now pre with no inputs and no force-delete should error.
+        let err = cp.pre_workflow_execute(&sess, None).unwrap_err();
+        assert_eq!(err.status(), StatusCode::CheckpointerPreWorkflowExecutionError);
+    }
+
+    #[test]
+    fn workflow_pre_no_inputs_with_force_delete_clears() {
+        let cp = InMemoryCheckpointer::new();
+        let sess = TestSession::new("w3", "w3");
+        sess.config
+            .set_env(FORCE_DEL_WORKFLOW_STATE_KEY, Value::Bool(true));
+        cp.pre_workflow_execute(&sess, None).unwrap();
+        let res = serde_json::json!({ TASK_STATUS_INTERRUPT: true });
+        cp.post_workflow_execute(&sess, Some(&res), None).unwrap();
+        // Force-delete path: pre clears instead of erroring.
+        cp.pre_workflow_execute(&sess, None).unwrap();
+    }
+
+    #[test]
+    fn workflow_post_normal_completion_clears_state() {
+        let cp = InMemoryCheckpointer::new();
+        let sess = TestSession::new("w4", "w4");
+        cp.pre_workflow_execute(&sess, None).unwrap();
+        // Normal completion (no interrupt key, no exception) -> state cleared.
+        cp.post_workflow_execute(&sess, Some(&Value::Null), None).unwrap();
+        assert!(!cp.session_exists_sync("w4"));
+    }
+
+    #[test]
+    fn workflow_post_interrupt_saves_state() {
+        let cp = InMemoryCheckpointer::new();
+        let sess = TestSession::new("w5", "w5");
+        cp.pre_workflow_execute(&sess, None).unwrap();
+        let mut m = Map::new();
+        m.insert("phase".to_string(), Value::Number(7.into()));
+        sess.state().update(m).unwrap();
+        let res = serde_json::json!({ TASK_STATUS_INTERRUPT: true });
+        cp.post_workflow_execute(&sess, Some(&res), None).unwrap();
+        assert!(cp.session_exists_sync("w5"));
+    }
+
+    #[test]
+    fn graph_store_override_returns_inmemory_store() {
+        let cp = InMemoryCheckpointer::new();
+        let gs = cp.graph_store().expect("InMemory exposes a graph store");
+        gs.save("g1", "ns1", crate::session::ext::GraphStoreState::new(serde_json::json!({"v": 1})));
+        let got = gs.get("g1", "ns1").expect("saved state present");
+        assert_eq!(got.value()["v"], 1);
+        gs.delete("g1", Some("ns1"));
+        assert!(gs.get("g1", "ns1").is_none());
+    }
+
+    #[test]
+    fn inmemory_provider_returns_singleton() {
+        let p = InMemoryCheckpointerProvider::new();
+        let a = p.create(&HashMap::new()).unwrap();
+        let b = p.create(&HashMap::new()).unwrap();
+        // Same singleton (Arc ptr eq).
+        assert!(Arc::ptr_eq(&a, &b));
+        assert_eq!(p.type_name(), TYPE_IN_MEMORY);
+    }
+
     // ========================================================================
     // Stress tests (opt-in via #[ignore]; run with `cargo test -- --ignored`).
-    //
-    // These cover the concurrency/long-run paths that the roundtrip tests
-    // above do not: many sessions saved concurrently against one shared
-    // checkpointer (the Mutex must not deadlock / cross-contaminate), and
-    // a long run of save→recover→append→save cycles on one session (the
-    // growth pattern the ReAct loop produces across many turns).
     // ========================================================================
 
-    /// Stress 1 — concurrent save/recover across many sessions on ONE
+    /// Stress 1 - concurrent save/recover across many sessions on ONE
     /// shared checkpointer (mirrors the global-default usage: many
     /// sessions, one `Arc<dyn Checkpointer>`). Each task writes its own
     /// session and reads it back; asserts no cross-session bleed and the
@@ -410,7 +1058,7 @@ mod tests {
         assert_eq!(present, n, "all {} sessions should persist", n);
     }
 
-    /// Stress 2 — long run of save→recover→append→save on one session,
+    /// Stress 2 - long run of save->recover->append->save on one session,
     /// mirroring the ReAct loop's per-turn writeback. After N rounds the
     /// recovered message count should equal 2 (initial) + N (appended).
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
@@ -424,7 +1072,7 @@ mod tests {
 
         let rounds = 200;
         for i in 0..rounds {
-            // Recover, append, save — the ReAct loop's pattern.
+            // Recover, append, save - the ReAct loop's pattern.
             let mut r = cp.recover(id).await.unwrap().expect("must exist");
             r.messages.push(BaseMessage {
                 role: "assistant".to_string(),
@@ -448,13 +1096,12 @@ mod tests {
         );
     }
 
-    /// Stress 3 — clear on a missing session is a no-op (not an error).
-    /// The ReAct loop may call clear on a fresh session; it must not throw.
+    /// Stress 3 - clear on a missing session is a no-op (not an error).
     #[tokio::test]
     #[ignore = "stress: clear-missing idempotency"]
     async fn stress_clear_missing_is_noop() {
         let cp = InMemoryCheckpointer::new();
-        // Repeatedly clear a session that was never saved — no error.
+        // Repeatedly clear a session that was never saved - no error.
         for _ in 0..50 {
             cp.clear("never-existed").await.unwrap();
         }

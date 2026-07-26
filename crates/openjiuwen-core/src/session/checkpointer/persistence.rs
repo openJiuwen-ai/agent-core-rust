@@ -1,0 +1,1051 @@
+//! PersistenceCheckpointer - `BaseKVStore`-backed checkpointer.
+//!
+//! Mirrors Java `com.openjiuwen.core.session.checkpointer.PersistenceCheckpointer`.
+//! Delegates to three inner storages:
+//! - [`PersistenceAgentStorage`] - agent state map (Java `PersistenceAgentStorage`).
+//! - [`PersistenceWorkflowStorage`] - workflow state map + pending updates
+//!   (Java `PersistenceWorkflowStorage`).
+//! - [`PersistenceGraphStore`] - graph checkpoint state (Java `PersistenceGraphStore`).
+//!
+//! ## Encoding
+//! Java stores state maps / graph state as Java-serialized objects and tags
+//! each blob with a `*_dump_type` marker (`"java_serialized"`). Rust has no
+//! Java serialization; blobs are stored as JSON strings (`RedisValue::String`)
+//! and tagged `"rust_serialized"`. The dump-type marker is written for parity
+//! and `is_exists` checks (both keys present), but recovery parses the blob
+//! JSON directly - it does not gate on the marker, so a rust-written blob is
+//! recoverable regardless of the marker value.
+//!
+//! ## Deferrals
+//! `processInteractiveInputs` (needs `NodeSession`) and the
+//! `WorkflowCommitState` pending-updates save/restore (needs `CommitStateLike`
+//! detection from `&dyn State`) land with the workflow session types in a
+//! later commit. The state map is saved/restored now; updates + interactive
+//! input are no-ops until then (logged).
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use serde_json::{Map, Value};
+
+use super::{
+    CheckpointSession, Checkpointer, CheckpointerProvider, SessionSnapshot, SharedCheckpointer,
+    Storage, WorkflowSnapshot, SESSION_NAMESPACE_AGENT, SESSION_NAMESPACE_WORKFLOW,
+    TYPE_PERSISTENCE, WORKFLOW_NAMESPACE_GRAPH, build_key, build_key_with_namespace,
+};
+use crate::common::constants::INTERACTIVE_INPUT;
+use crate::common::exception::{BaseError, StatusCode, build_error, build_error_with_kv};
+use crate::extension::store::kv::{BaseKVStore, RedisValue, StoreError};
+use crate::session::constants::FORCE_DEL_WORKFLOW_STATE_KEY;
+use crate::session::ext::{GraphStore, GraphStoreState, TASK_STATUS_INTERRUPT};
+use crate::session::interaction::InteractiveInput;
+
+// ---- dump-type marker + blob-name constants (Java parity) ----
+
+/// Dump-type marker written alongside every blob (Java `"java_serialized"`;
+/// Rust stores JSON, so the marker is `"rust_serialized"`).
+const RUST_SERIALIZED: &str = "rust_serialized";
+
+const AGENT_STATE_BLOBS: &str = "agent_state_blobs";
+const AGENT_STATE_BLOBS_DUMP_TYPE: &str = "agent_state_blobs_dump_type";
+
+const WORKFLOW_STATE_BLOBS: &str = "workflow_state_blobs";
+const WORKFLOW_STATE_BLOBS_DUMP_TYPE: &str = "workflow_state_blobs_dump_type";
+const WORKFLOW_UPDATE_BLOBS: &str = "workflow_update_blobs";
+const WORKFLOW_UPDATE_BLOBS_DUMP_TYPE: &str = "workflow_update_blobs_dump_type";
+
+const GRAPH_DATA_TYPE: &str = "checkpoint_data_type";
+const GRAPH_DATA_VALUE: &str = "checkpoint_data_value";
+
+// ---- Rust-extension namespaces for the message-channel snapshots ----
+// (Java's PersistenceCheckpointer has no message channel; these keys persist
+// `SessionSnapshot`/`WorkflowSnapshot` JSON so the trait's save/recover/clear
+// are functional. All keys share the `session_id:` prefix, so `release`'s
+// `deleteByPrefix("session_id:")` clears them too.)
+const SESSION_SNAPSHOT_NAMESPACE: &str = "session";
+const SESSION_SNAPSHOT_ENTITY: &str = "snapshot";
+const WORKFLOW_SNAPSHOT_NAMESPACE: &str = "workflow-snapshot";
+
+/// Map a KV-store error to a `BaseError` (Java bubbles `RuntimeException` up
+/// through the checkpointer; Rust converts at the SPI boundary).
+fn map_store_err(e: StoreError) -> BaseError {
+    build_error(StatusCode::SessionError, format!("kv store: {e}"))
+}
+
+/// Serialize a state map to a JSON string for storage.
+fn state_map_to_json(state: &Map<String, Value>) -> String {
+    serde_json::to_string(state).unwrap_or_else(|_| "{}".to_string())
+}
+
+/// Parse a stored blob (`RedisValue::String` holding JSON) back into a state
+/// map. Returns `None` for non-string / unparseable / null blobs.
+fn parse_state_map(rv: &RedisValue) -> Option<Map<String, Value>> {
+    let s = rv.as_str()?;
+    if s.is_empty() {
+        return None;
+    }
+    serde_json::from_str::<Map<String, Value>>(s).ok()
+}
+
+// ===========================================================================
+// PersistenceAgentStorage (Java `PersistenceAgentStorage extends Storage`)
+// ===========================================================================
+
+/// Agent state storage backed by `BaseKVStore`. Keys:
+/// `session_id:agent:agent_id:agent_state_blobs[_dump_type]`.
+pub struct PersistenceAgentStorage {
+    kv: Arc<dyn BaseKVStore>,
+}
+
+impl PersistenceAgentStorage {
+    pub fn new(kv: Arc<dyn BaseKVStore>) -> Self {
+        Self { kv }
+    }
+
+    fn dump_key(session_id: &str, agent_id: &str) -> String {
+        build_key_with_namespace(
+            session_id,
+            SESSION_NAMESPACE_AGENT,
+            agent_id,
+            &[AGENT_STATE_BLOBS_DUMP_TYPE],
+        )
+    }
+
+    fn blob_key(session_id: &str, agent_id: &str) -> String {
+        build_key_with_namespace(
+            session_id,
+            SESSION_NAMESPACE_AGENT,
+            agent_id,
+            &[AGENT_STATE_BLOBS],
+        )
+    }
+
+    /// Save the agent state map (Java `save(session)`).
+    pub fn save(&self, session: &dyn CheckpointSession) -> Result<(), BaseError> {
+        let session_id = session.session_id();
+        let agent_id = session.agent_id();
+        let state = session.state().get_state();
+        let pipeline = self.kv.pipeline().map_err(map_store_err)?;
+        pipeline.set(
+            Self::dump_key(session_id, agent_id),
+            RedisValue::from_string(RUST_SERIALIZED),
+        );
+        pipeline.set(
+            Self::blob_key(session_id, agent_id),
+            RedisValue::from_string(state_map_to_json(&state)),
+        );
+        let _ = pipeline.execute();
+        Ok(())
+    }
+
+    /// Recover the agent state map (Java `recover(session, inputs)` - inputs
+    /// ignored for the agent channel).
+    pub fn recover(
+        &self,
+        session: &dyn CheckpointSession,
+        _inputs: Option<&InteractiveInput>,
+    ) -> Result<(), BaseError> {
+        let session_id = session.session_id();
+        let agent_id = session.agent_id();
+        let pipeline = self.kv.pipeline().map_err(map_store_err)?;
+        pipeline.get(Self::dump_key(session_id, agent_id));
+        pipeline.get(Self::blob_key(session_id, agent_id));
+        let results = pipeline.execute();
+        if results.len() != 2 {
+            return Ok(());
+        }
+        if let Some(map) = parse_state_map(&results[1]) {
+            session.state().set_state(map);
+        }
+        Ok(())
+    }
+
+    /// Clear by `(agent_id, session_id)` (Java `clear(agentId, sessionId)`).
+    pub fn clear(&self, agent_id: &str, session_id: &str) -> Result<(), BaseError> {
+        self.kv
+            .delete(&Self::dump_key(session_id, agent_id))
+            .map_err(map_store_err)?;
+        self.kv
+            .delete(&Self::blob_key(session_id, agent_id))
+            .map_err(map_store_err)?;
+        Ok(())
+    }
+
+    /// Whether a checkpoint exists for `(session_id, agent_id)` (Java `isExists(session)`).
+    pub fn is_exists(&self, session: &dyn CheckpointSession) -> Result<bool, BaseError> {
+        let session_id = session.session_id();
+        let agent_id = session.agent_id();
+        Ok(self
+            .kv
+            .is_exists(&Self::dump_key(session_id, agent_id))
+            .map_err(map_store_err)?
+            && self
+                .kv
+                .is_exists(&Self::blob_key(session_id, agent_id))
+                .map_err(map_store_err)?)
+    }
+}
+
+impl Storage for PersistenceAgentStorage {
+    fn save(&self, session: &dyn CheckpointSession) -> Result<(), BaseError> {
+        PersistenceAgentStorage::save(self, session)
+    }
+    fn recover(
+        &self,
+        session: &dyn CheckpointSession,
+        inputs: Option<&InteractiveInput>,
+    ) -> Result<(), BaseError> {
+        PersistenceAgentStorage::recover(self, session, inputs)
+    }
+    /// No-op parity (Java `clear(String id)` - needs sessionId too; use
+    /// [`PersistenceAgentStorage::clear`] with both ids).
+    fn clear(&self, _id: &str) -> Result<(), BaseError> {
+        Ok(())
+    }
+    fn is_exists(&self, session: &dyn CheckpointSession) -> Result<bool, BaseError> {
+        PersistenceAgentStorage::is_exists(self, session)
+    }
+}
+
+// ===========================================================================
+// PersistenceWorkflowStorage (Java `PersistenceWorkflowStorage extends Storage`)
+// ===========================================================================
+
+/// Workflow state storage backed by `BaseKVStore`. Keys (4):
+/// `session_id:workflow:workflow_id:workflow_state_blobs[_dump_type]` and
+/// `...:workflow_update_blobs[_dump_type]`.
+///
+/// Pending-updates save/restore is deferred (needs `CommitStateLike` detection
+/// from `&dyn State`); the four keys are still written/cleared for parity so a
+/// later commit can fill in the updates payload without a key-schema change.
+pub struct PersistenceWorkflowStorage {
+    kv: Arc<dyn BaseKVStore>,
+}
+
+impl PersistenceWorkflowStorage {
+    pub fn new(kv: Arc<dyn BaseKVStore>) -> Self {
+        Self { kv }
+    }
+
+    fn state_dump_key(session_id: &str, workflow_id: &str) -> String {
+        build_key_with_namespace(
+            session_id,
+            SESSION_NAMESPACE_WORKFLOW,
+            workflow_id,
+            &[WORKFLOW_STATE_BLOBS_DUMP_TYPE],
+        )
+    }
+    fn state_blob_key(session_id: &str, workflow_id: &str) -> String {
+        build_key_with_namespace(
+            session_id,
+            SESSION_NAMESPACE_WORKFLOW,
+            workflow_id,
+            &[WORKFLOW_STATE_BLOBS],
+        )
+    }
+    fn updates_dump_key(session_id: &str, workflow_id: &str) -> String {
+        build_key_with_namespace(
+            session_id,
+            SESSION_NAMESPACE_WORKFLOW,
+            workflow_id,
+            &[WORKFLOW_UPDATE_BLOBS_DUMP_TYPE],
+        )
+    }
+    fn updates_blob_key(session_id: &str, workflow_id: &str) -> String {
+        build_key_with_namespace(
+            session_id,
+            SESSION_NAMESPACE_WORKFLOW,
+            workflow_id,
+            &[WORKFLOW_UPDATE_BLOBS],
+        )
+    }
+
+    /// Save the workflow state map (Java `save(session)`). Pending updates are
+    /// deferred (needs `CommitStateLike`); the update-blob keys are NOT written
+    /// until that lands.
+    pub fn save(&self, session: &dyn CheckpointSession) -> Result<(), BaseError> {
+        let session_id = session.session_id();
+        let workflow_id = session.workflow_id();
+        let state = session.state().get_state();
+        let pipeline = self.kv.pipeline().map_err(map_store_err)?;
+        pipeline.set(
+            Self::state_dump_key(session_id, workflow_id),
+            RedisValue::from_string(RUST_SERIALIZED),
+        );
+        pipeline.set(
+            Self::state_blob_key(session_id, workflow_id),
+            RedisValue::from_string(state_map_to_json(&state)),
+        );
+        let _ = pipeline.execute();
+        Ok(())
+    }
+
+    /// Recover the workflow state map (Java `recover(session, inputs)`).
+    /// `processInteractiveInputs` + pending-updates restore are deferred.
+    pub fn recover(
+        &self,
+        session: &dyn CheckpointSession,
+        _inputs: Option<&InteractiveInput>,
+    ) -> Result<(), BaseError> {
+        let session_id = session.session_id();
+        let workflow_id = session.workflow_id();
+        let pipeline = self.kv.pipeline().map_err(map_store_err)?;
+        pipeline.get(Self::state_dump_key(session_id, workflow_id));
+        pipeline.get(Self::state_blob_key(session_id, workflow_id));
+        pipeline.get(Self::updates_dump_key(session_id, workflow_id));
+        pipeline.get(Self::updates_blob_key(session_id, workflow_id));
+        let results = pipeline.execute();
+        // results[1] = state blob; results[3] = updates blob (deferred).
+        if results.len() != 4 {
+            return Ok(());
+        }
+        if let Some(map) = parse_state_map(&results[1]) {
+            session.state().set_state(map);
+        }
+        // Interactive-input processing + updates restore deferred (later commit).
+        if _inputs.is_some() {
+            log::warn!(
+                "PersistenceWorkflowStorage.recover: interactive-input processing deferred \
+                 (NodeSession lands in a later commit); session={}, workflow={}",
+                session_id,
+                workflow_id
+            );
+        }
+        Ok(())
+    }
+
+    /// Clear by `(workflow_id, session_id)` (Java `clear(workflowId, sessionId)`).
+    /// Deletes all four keys (state + updates).
+    pub fn clear(&self, workflow_id: &str, session_id: &str) -> Result<(), BaseError> {
+        for key in &[
+            Self::state_dump_key(session_id, workflow_id),
+            Self::state_blob_key(session_id, workflow_id),
+            Self::updates_dump_key(session_id, workflow_id),
+            Self::updates_blob_key(session_id, workflow_id),
+        ] {
+            self.kv.delete(key).map_err(map_store_err)?;
+        }
+        Ok(())
+    }
+
+    /// Whether a state checkpoint exists (Java `isExists(session)`).
+    pub fn is_exists(&self, session: &dyn CheckpointSession) -> Result<bool, BaseError> {
+        let session_id = session.session_id();
+        let workflow_id = session.workflow_id();
+        Ok(self
+            .kv
+            .is_exists(&Self::state_dump_key(session_id, workflow_id))
+            .map_err(map_store_err)?
+            && self
+                .kv
+                .is_exists(&Self::state_blob_key(session_id, workflow_id))
+                .map_err(map_store_err)?)
+    }
+}
+
+impl Storage for PersistenceWorkflowStorage {
+    fn save(&self, session: &dyn CheckpointSession) -> Result<(), BaseError> {
+        PersistenceWorkflowStorage::save(self, session)
+    }
+    fn recover(
+        &self,
+        session: &dyn CheckpointSession,
+        inputs: Option<&InteractiveInput>,
+    ) -> Result<(), BaseError> {
+        PersistenceWorkflowStorage::recover(self, session, inputs)
+    }
+    fn clear(&self, _id: &str) -> Result<(), BaseError> {
+        Ok(())
+    }
+    fn is_exists(&self, session: &dyn CheckpointSession) -> Result<bool, BaseError> {
+        PersistenceWorkflowStorage::is_exists(self, session)
+    }
+}
+
+// ===========================================================================
+// PersistenceGraphStore (Java `PersistenceGraphStore implements Store`)
+// ===========================================================================
+
+/// Graph state store backed by `BaseKVStore` (Java `PersistenceGraphStore`).
+/// Keys: `session_id:workflow-graph:ns:checkpoint_data_type` / `..._value`.
+pub struct PersistenceGraphStore {
+    kv: Arc<dyn BaseKVStore>,
+}
+
+impl PersistenceGraphStore {
+    pub fn new(kv: Arc<dyn BaseKVStore>) -> Self {
+        Self { kv }
+    }
+
+    fn type_key(session_id: &str, ns: &str) -> String {
+        build_key_with_namespace(session_id, WORKFLOW_NAMESPACE_GRAPH, ns, &[GRAPH_DATA_TYPE])
+    }
+    fn value_key(session_id: &str, ns: &str) -> String {
+        build_key_with_namespace(session_id, WORKFLOW_NAMESPACE_GRAPH, ns, &[GRAPH_DATA_VALUE])
+    }
+}
+
+impl GraphStore for PersistenceGraphStore {
+    fn get(&self, session_id: &str, ns: &str) -> Option<GraphStoreState> {
+        let pipeline = self.kv.pipeline().ok()?;
+        pipeline.get(Self::type_key(session_id, ns));
+        pipeline.get(Self::value_key(session_id, ns));
+        let results = pipeline.execute();
+        if results.len() != 2 {
+            return None;
+        }
+        let type_val = &results[0];
+        let value_val = &results[1];
+        if type_val.is_null() || value_val.is_null() {
+            return None;
+        }
+        let s = value_val.as_str()?;
+        let value: Value = serde_json::from_str(s).ok()?;
+        Some(GraphStoreState::new(value))
+    }
+
+    fn save(&self, session_id: &str, ns: &str, state: GraphStoreState) {
+        let Ok(pipeline) = self.kv.pipeline() else {
+            return;
+        };
+        let json = serde_json::to_string(state.value()).unwrap_or_else(|_| "null".to_string());
+        pipeline.set(
+            Self::type_key(session_id, ns),
+            RedisValue::from_string(RUST_SERIALIZED),
+        );
+        pipeline.set(
+            Self::value_key(session_id, ns),
+            RedisValue::from_string(json),
+        );
+        let _ = pipeline.execute();
+    }
+
+    fn delete(&self, session_id: &str, ns: Option<&str>) {
+        let prefix = match ns {
+            None | Some("") => build_key(&[session_id, WORKFLOW_NAMESPACE_GRAPH]),
+            Some(ns) => build_key_with_namespace(session_id, WORKFLOW_NAMESPACE_GRAPH, ns, &[]),
+        };
+        let _ = self.kv.delete_by_prefix(&prefix, None);
+    }
+}
+
+// ===========================================================================
+// PersistenceCheckpointer (Java `PersistenceCheckpointer extends Checkpointer`)
+// ===========================================================================
+
+/// `BaseKVStore`-backed checkpointer (Java `PersistenceCheckpointer`).
+///
+/// Constructed with a KV store; the three inner storages share it. Lifecycle
+/// hooks delegate to the storages; `session_exists`/`release` use prefix
+/// scans over the `session_id:` namespace.
+pub struct PersistenceCheckpointer {
+    kv: Arc<dyn BaseKVStore>,
+    agent_storage: PersistenceAgentStorage,
+    workflow_storage: PersistenceWorkflowStorage,
+    graph_store: PersistenceGraphStore,
+}
+
+impl PersistenceCheckpointer {
+    pub fn new(kv: Arc<dyn BaseKVStore>) -> Self {
+        Self {
+            agent_storage: PersistenceAgentStorage::new(kv.clone()),
+            workflow_storage: PersistenceWorkflowStorage::new(kv.clone()),
+            graph_store: PersistenceGraphStore::new(kv.clone()),
+            kv,
+        }
+    }
+
+    fn session_snapshot_key(session_id: &str) -> String {
+        build_key_with_namespace(
+            session_id,
+            SESSION_SNAPSHOT_NAMESPACE,
+            SESSION_SNAPSHOT_ENTITY,
+            &[],
+        )
+    }
+
+    fn workflow_snapshot_key(session_id: &str, workflow_id: &str) -> String {
+        build_key_with_namespace(
+            session_id,
+            WORKFLOW_SNAPSHOT_NAMESPACE,
+            workflow_id,
+            &[],
+        )
+    }
+
+    /// Synchronous existence check (prefix scan over `session_id:`). Used by
+    /// the sync lifecycle hooks / tests; the async [`Checkpointer::session_exists`]
+    /// is the public API.
+    pub fn session_exists_sync(&self, session_id: &str) -> bool {
+        let prefix = format!("{session_id}:");
+        self.kv
+            .get_by_prefix(&prefix)
+            .map(|m| !m.is_empty())
+            .unwrap_or(false)
+    }
+}
+
+#[async_trait]
+impl Checkpointer for PersistenceCheckpointer {
+    // ---- message channel (Rust extension; JSON via kv_store) ----
+
+    async fn save(&self, session_id: &str, snapshot: &SessionSnapshot) -> Result<(), BaseError> {
+        let key = Self::session_snapshot_key(session_id);
+        let json = serde_json::to_string(snapshot)
+            .map_err(|e| build_error(StatusCode::SessionError, format!("snapshot encode: {e}")))?;
+        self.kv
+            .set(&key, &RedisValue::from_string(json))
+            .map_err(map_store_err)
+    }
+
+    async fn recover(&self, session_id: &str) -> Result<Option<SessionSnapshot>, BaseError> {
+        let key = Self::session_snapshot_key(session_id);
+        let rv = self.kv.get(&key).map_err(map_store_err)?;
+        if rv.is_null() {
+            return Ok(None);
+        }
+        let s = rv.as_str().ok_or_else(|| {
+            build_error(
+                StatusCode::SessionError,
+                "snapshot blob is not a string".to_string(),
+            )
+        })?;
+        let snap: SessionSnapshot = serde_json::from_str(s)
+            .map_err(|e| build_error(StatusCode::SessionError, format!("snapshot decode: {e}")))?;
+        Ok(Some(snap))
+    }
+
+    async fn clear(&self, session_id: &str) -> Result<(), BaseError> {
+        self.kv
+            .delete(&Self::session_snapshot_key(session_id))
+            .map_err(map_store_err)
+    }
+
+    async fn save_workflow(
+        &self,
+        session_id: &str,
+        workflow_id: &str,
+        snapshot: &WorkflowSnapshot,
+    ) -> Result<(), BaseError> {
+        let key = Self::workflow_snapshot_key(session_id, workflow_id);
+        let json = serde_json::to_string(snapshot)
+            .map_err(|e| build_error(StatusCode::SessionError, format!("wf snapshot encode: {e}")))?;
+        self.kv
+            .set(&key, &RedisValue::from_string(json))
+            .map_err(map_store_err)
+    }
+
+    async fn recover_workflow(
+        &self,
+        session_id: &str,
+        workflow_id: &str,
+    ) -> Result<Option<WorkflowSnapshot>, BaseError> {
+        let key = Self::workflow_snapshot_key(session_id, workflow_id);
+        let rv = self.kv.get(&key).map_err(map_store_err)?;
+        if rv.is_null() {
+            return Ok(None);
+        }
+        let s = rv.as_str().ok_or_else(|| {
+            build_error(
+                StatusCode::SessionError,
+                "wf snapshot blob is not a string".to_string(),
+            )
+        })?;
+        let snap: WorkflowSnapshot = serde_json::from_str(s).map_err(|e| {
+            build_error(StatusCode::SessionError, format!("wf snapshot decode: {e}"))
+        })?;
+        Ok(Some(snap))
+    }
+
+    async fn clear_workflow(
+        &self,
+        session_id: &str,
+        workflow_id: &str,
+    ) -> Result<(), BaseError> {
+        self.kv
+            .delete(&Self::workflow_snapshot_key(session_id, workflow_id))
+            .map_err(map_store_err)
+    }
+
+    async fn session_exists(&self, session_id: &str) -> Result<bool, BaseError> {
+        // Java: `kvStore.getByPrefix(sessionId + ":")` non-empty.
+        let prefix = format!("{session_id}:");
+        let entries = self.kv.get_by_prefix(&prefix).map_err(map_store_err)?;
+        Ok(!entries.is_empty())
+    }
+
+    async fn release(&self, session_id: &str) -> Result<(), BaseError> {
+        // Java: `kvStore.deleteByPrefix(sessionId + ":", null)`.
+        let prefix = format!("{session_id}:");
+        self.kv
+            .delete_by_prefix(&prefix, None)
+            .map_err(map_store_err)
+    }
+
+    // ---- lifecycle hooks (Java PersistenceCheckpointer overrides) ----
+
+    fn pre_workflow_execute(
+        &self,
+        session: &dyn CheckpointSession,
+        inputs: Option<&InteractiveInput>,
+    ) -> Result<(), BaseError> {
+        let session_id = session.session_id();
+        let workflow_id = session.workflow_id();
+        if inputs.is_some() {
+            self.workflow_storage.recover(session, inputs)?;
+            return Ok(());
+        }
+        if !self.workflow_storage.is_exists(session)? {
+            return Ok(());
+        }
+        let force_delete = session
+            .config()
+            .get_env_or(FORCE_DEL_WORKFLOW_STATE_KEY, Value::Bool(false))
+            .as_bool()
+            .unwrap_or(false);
+        if force_delete {
+            self.graph_store.delete(session_id, Some(workflow_id));
+            self.workflow_storage.clear(workflow_id, session_id)?;
+            return Ok(());
+        }
+        Err(build_error_with_kv(
+            StatusCode::CheckpointerPreWorkflowExecutionError,
+            "workflow state exists but non-interactive input and cleanup is disabled",
+            &[
+                ("session_id", Value::String(session_id.to_string())),
+                ("workflow", Value::String(workflow_id.to_string())),
+                (
+                    "reason",
+                    Value::String(
+                        "workflow state exists but non-interactive input and cleanup is disabled"
+                            .to_string(),
+                    ),
+                ),
+            ],
+        ))
+    }
+
+    fn post_workflow_execute(
+        &self,
+        session: &dyn CheckpointSession,
+        result: Option<&Value>,
+        exception: Option<&BaseError>,
+    ) -> Result<(), BaseError> {
+        let session_id = session.session_id();
+        let workflow_id = session.workflow_id();
+        if exception.is_some() {
+            // Java: `workflowStorage.save(session)` then rethrow. Rust: save and
+            // return Ok - the caller propagates the original exception it holds
+            // (`BaseError` is not `Clone`).
+            self.workflow_storage.save(session)?;
+            return Ok(());
+        }
+        if let Some(res) = result {
+            if let Some(map) = res.as_object() {
+                if map.contains_key(TASK_STATUS_INTERRUPT) {
+                    self.workflow_storage.save(session)?;
+                    return Ok(());
+                }
+            }
+        }
+        // Normal completion - clear.
+        self.graph_store.delete(session_id, Some(workflow_id));
+        self.workflow_storage.clear(workflow_id, session_id)?;
+        Ok(())
+    }
+
+    fn pre_agent_execute(
+        &self,
+        session: &dyn CheckpointSession,
+        inputs: Option<&Value>,
+    ) -> Result<(), BaseError> {
+        self.agent_storage.recover(session, None)?;
+        if let Some(inputs) = inputs {
+            let mut m = Map::new();
+            m.insert(
+                INTERACTIVE_INPUT.to_string(),
+                Value::Array(vec![inputs.clone()]),
+            );
+            session.state().update(m)?;
+        }
+        Ok(())
+    }
+
+    fn interrupt_agent_execute(&self, session: &dyn CheckpointSession) -> Result<(), BaseError> {
+        self.agent_storage.save(session)
+    }
+
+    fn post_agent_execute(&self, session: &dyn CheckpointSession) -> Result<(), BaseError> {
+        self.agent_storage.save(session)
+    }
+
+    fn graph_store(&self) -> Option<&dyn GraphStore> {
+        Some(&self.graph_store)
+    }
+}
+
+// ===========================================================================
+// PersistenceCheckpointerProvider (Java `PersistenceCheckpointerProvider`)
+// ===========================================================================
+
+/// Provider for the persistence checkpointer (Java `PersistenceCheckpointerProvider`).
+///
+/// Java reads `conf.get("kv_store")` and checks `instanceof BaseKVStore`. Rust's
+/// `Value` cannot carry a `BaseKVStore` trait object, so the KV store is supplied
+/// via [`with_kv_store`](Self::with_kv_store) at construction; `create` then
+/// ignores `conf`. With no KV store set, `create` falls back to an
+/// `InMemoryCheckpointer` - matching Java's fallback when `kv_store` is absent.
+pub struct PersistenceCheckpointerProvider {
+    kv_store: Option<Arc<dyn BaseKVStore>>,
+}
+
+impl Default for PersistenceCheckpointerProvider {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PersistenceCheckpointerProvider {
+    pub fn new() -> Self {
+        Self { kv_store: None }
+    }
+
+    /// Bind a KV store that `create` will use to build `PersistenceCheckpointer`s.
+    pub fn with_kv_store(kv: Arc<dyn BaseKVStore>) -> Self {
+        Self { kv_store: Some(kv) }
+    }
+}
+
+impl CheckpointerProvider for PersistenceCheckpointerProvider {
+    fn type_name(&self) -> &str {
+        TYPE_PERSISTENCE
+    }
+
+    fn create(
+        &self,
+        _conf: &std::collections::HashMap<String, Value>,
+    ) -> Result<SharedCheckpointer, BaseError> {
+        if let Some(kv) = &self.kv_store {
+            Ok(Arc::new(PersistenceCheckpointer::new(kv.clone())))
+        } else {
+            // Java fallback: no kv_store -> InMemoryCheckpointer.
+            Ok(Arc::new(super::inmemory::InMemoryCheckpointer::new()))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extension::store::kv::InProcessRedisClient;
+    use crate::foundation::llm::message::BaseMessage;
+    use crate::session::config::Config;
+    use crate::session::state::SessionState;
+    use crate::session::state_traits::State;
+    use std::collections::HashMap;
+
+    fn sample_messages() -> Vec<BaseMessage> {
+        vec![BaseMessage {
+            role: "user".to_string(),
+            content: serde_json::Value::String("hello".to_string()),
+            name: None,
+            tool_call_id: None,
+            tool_calls: None,
+            reasoning_content: None,
+            metadata: None,
+        }]
+    }
+
+    struct TestSession {
+        session_id: String,
+        agent_id: String,
+        workflow_id: String,
+        config: Config,
+        state: SessionState,
+    }
+
+    impl TestSession {
+        fn new_agent(session_id: &str, agent_id: &str) -> Self {
+            Self {
+                session_id: session_id.to_string(),
+                agent_id: agent_id.to_string(),
+                workflow_id: session_id.to_string(),
+                config: Config::new(),
+                state: SessionState::new(),
+            }
+        }
+        fn new_workflow(session_id: &str, workflow_id: &str) -> Self {
+            Self {
+                session_id: session_id.to_string(),
+                agent_id: session_id.to_string(),
+                workflow_id: workflow_id.to_string(),
+                config: Config::new(),
+                state: SessionState::new(),
+            }
+        }
+    }
+
+    impl CheckpointSession for TestSession {
+        fn session_id(&self) -> &str {
+            &self.session_id
+        }
+        fn state(&self) -> &dyn State {
+            &self.state
+        }
+        fn config(&self) -> &Config {
+            &self.config
+        }
+        fn workflow_id(&self) -> &str {
+            &self.workflow_id
+        }
+        fn agent_id(&self) -> &str {
+            &self.agent_id
+        }
+    }
+
+    fn cp() -> PersistenceCheckpointer {
+        PersistenceCheckpointer::new(Arc::new(InProcessRedisClient::new()))
+    }
+
+    // ---- message channel save/recover/clear via InProcessRedisClient ----
+
+    #[tokio::test]
+    async fn message_save_recover_clear_roundtrip() {
+        let cp = cp();
+        let snap = SessionSnapshot::from_messages(&sample_messages());
+        cp.save("s1", &snap).await.unwrap();
+        let got = cp.recover("s1").await.unwrap().expect("snapshot present");
+        assert_eq!(got.messages.len(), 1);
+        assert_eq!(got.messages[0].role, "user");
+        assert_eq!(got.version, SessionSnapshot::VERSION);
+        cp.clear("s1").await.unwrap();
+        assert!(cp.recover("s1").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn message_recover_missing_is_none() {
+        let cp = cp();
+        assert!(cp.recover("nope").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn workflow_snapshot_save_recover_clear() {
+        let cp = cp();
+        let snap = WorkflowSnapshot::new(serde_json::json!({"step": 3}));
+        cp.save_workflow("s2", "wf-1", &snap).await.unwrap();
+        let got = cp
+            .recover_workflow("s2", "wf-1")
+            .await
+            .unwrap()
+            .expect("present");
+        assert_eq!(got.state["step"], 3);
+        cp.clear_workflow("s2", "wf-1").await.unwrap();
+        assert!(cp.recover_workflow("s2", "wf-1").await.unwrap().is_none());
+    }
+
+    // ---- agent state-map channel (hooks) ----
+
+    #[test]
+    fn agent_pre_recover_post_save_roundtrip() {
+        let cp = cp();
+        let sess = TestSession::new_agent("a1", "agent-x");
+        cp.pre_agent_execute(&sess, None).unwrap();
+        let mut m = Map::new();
+        m.insert("count".to_string(), Value::Number(42.into()));
+        sess.state().update(m).unwrap();
+        cp.post_agent_execute(&sess).unwrap();
+        assert!(cp.session_exists_sync("a1"));
+
+        // New handle, same ids: pre recovers the saved state.
+        let sess2 = TestSession::new_agent("a1", "agent-x");
+        cp.pre_agent_execute(&sess2, None).unwrap();
+        assert_eq!(
+            sess2.state().get(&Value::String("count".to_string())),
+            Some(Value::Number(42.into()))
+        );
+    }
+
+    #[test]
+    fn agent_pre_with_inputs_seeds_interactive_input() {
+        let cp = cp();
+        let sess = TestSession::new_agent("a2", "agent-x");
+        cp.pre_agent_execute(&sess, Some(&Value::String("ping".to_string())))
+            .unwrap();
+        let ii = sess
+            .state()
+            .get(&Value::String(INTERACTIVE_INPUT.to_string()))
+            .expect("seeded");
+        assert_eq!(ii.as_array().unwrap()[0], Value::String("ping".to_string()));
+    }
+
+    #[test]
+    fn agent_storage_is_exists_after_save() {
+        let cp = cp();
+        let sess = TestSession::new_agent("a3", "agent-x");
+        assert!(!cp.agent_storage.is_exists(&sess).unwrap());
+        cp.agent_storage.save(&sess).unwrap();
+        assert!(cp.agent_storage.is_exists(&sess).unwrap());
+    }
+
+    // ---- workflow state-map channel (hooks) ----
+
+    #[test]
+    fn workflow_post_interrupt_saves_then_pre_no_input_errors() {
+        let cp = cp();
+        let sess = TestSession::new_workflow("w1", "wf-1");
+        cp.pre_workflow_execute(&sess, None).unwrap();
+        let mut m = Map::new();
+        m.insert("phase".to_string(), Value::Number(1.into()));
+        sess.state().update(m).unwrap();
+        let res = serde_json::json!({ TASK_STATUS_INTERRUPT: true });
+        cp.post_workflow_execute(&sess, Some(&res), None).unwrap();
+        assert!(cp.session_exists_sync("w1"));
+
+        // A second pre with no inputs and no force-delete should error (state lingers).
+        let err = cp.pre_workflow_execute(&sess, None).unwrap_err();
+        assert_eq!(err.status(), StatusCode::CheckpointerPreWorkflowExecutionError);
+    }
+
+    #[test]
+    fn workflow_post_normal_completion_clears() {
+        let cp = cp();
+        let sess = TestSession::new_workflow("w2", "wf-1");
+        cp.pre_workflow_execute(&sess, None).unwrap();
+        cp.post_workflow_execute(&sess, Some(&Value::Null), None).unwrap();
+        assert!(!cp.session_exists_sync("w2"));
+    }
+
+    #[test]
+    fn workflow_force_delete_clears_instead_of_erroring() {
+        let cp = cp();
+        let sess = TestSession::new_workflow("w3", "wf-1");
+        sess.config
+            .set_env(FORCE_DEL_WORKFLOW_STATE_KEY, Value::Bool(true));
+        cp.pre_workflow_execute(&sess, None).unwrap();
+        let res = serde_json::json!({ TASK_STATUS_INTERRUPT: true });
+        cp.post_workflow_execute(&sess, Some(&res), None).unwrap();
+        // Force-delete path: pre clears instead of erroring.
+        cp.pre_workflow_execute(&sess, None).unwrap();
+    }
+
+    #[test]
+    fn workflow_exception_saves_checkpoint() {
+        let cp = cp();
+        let sess = TestSession::new_workflow("w4", "wf-1");
+        cp.pre_workflow_execute(&sess, None).unwrap();
+        let mut m = Map::new();
+        m.insert("err".to_string(), Value::Bool(true));
+        sess.state().update(m).unwrap();
+        let exc = build_error(StatusCode::SessionError, "boom");
+        cp.post_workflow_execute(&sess, None, Some(&exc)).unwrap();
+        assert!(cp.session_exists_sync("w4"));
+    }
+
+    // ---- graph store ----
+
+    #[test]
+    fn graph_store_save_get_delete() {
+        let cp = cp();
+        let gs = cp.graph_store().expect("persistence exposes a graph store");
+        gs.save(
+            "g1",
+            "ns1",
+            GraphStoreState::new(serde_json::json!({"node": "a"})),
+        );
+        let got = gs.get("g1", "ns1").expect("present");
+        assert_eq!(got.value()["node"], "a");
+        gs.delete("g1", Some("ns1"));
+        assert!(gs.get("g1", "ns1").is_none());
+    }
+
+    #[test]
+    fn graph_store_delete_all_namespaces() {
+        let cp = cp();
+        let gs = cp.graph_store().unwrap();
+        gs.save("g2", "ns1", GraphStoreState::new(serde_json::json!({})));
+        gs.save("g2", "ns2", GraphStoreState::new(serde_json::json!({})));
+        // delete(session, None) wipes all namespaces for the session.
+        gs.delete("g2", None);
+        assert!(gs.get("g2", "ns1").is_none());
+        assert!(gs.get("g2", "ns2").is_none());
+    }
+
+    // ---- release + session_exists (prefix scan) ----
+
+    #[tokio::test]
+    async fn release_clears_all_session_keys() {
+        let cp = cp();
+        let sess = TestSession::new_agent("r1", "agent-x");
+        cp.pre_agent_execute(&sess, None).unwrap();
+        sess.state()
+            .update({
+                let mut m = Map::new();
+                m.insert("k".to_string(), Value::String("v".to_string()));
+                m
+            })
+            .unwrap();
+        cp.post_agent_execute(&sess).unwrap();
+        cp.save("r1", &SessionSnapshot::from_messages(&sample_messages()))
+            .await
+            .unwrap();
+        assert!(cp.session_exists("r1").await.unwrap());
+        cp.release("r1").await.unwrap();
+        assert!(!cp.session_exists("r1").await.unwrap());
+        // Agent state gone too.
+        let sess2 = TestSession::new_agent("r1", "agent-x");
+        cp.pre_agent_execute(&sess2, None).unwrap();
+        assert!(sess2
+            .state()
+            .get(&Value::String("k".to_string()))
+            .is_none());
+    }
+
+    // ---- provider ----
+
+    #[test]
+    fn provider_without_kv_falls_back_to_inmemory() {
+        let p = PersistenceCheckpointerProvider::new();
+        let cp = p.create(&HashMap::new()).unwrap();
+        // No kv_store -> InMemoryCheckpointer fallback. Verify it's usable via a
+        // save/recover round-trip (InMemory message channel).
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let snap = SessionSnapshot::from_messages(&sample_messages());
+        rt.block_on(async { cp.save("fb1", &snap).await }).unwrap();
+        let got = rt.block_on(async { cp.recover("fb1").await }).unwrap();
+        assert!(got.is_some());
+    }
+
+    #[test]
+    fn provider_with_kv_creates_persistence() {
+        let p =
+            PersistenceCheckpointerProvider::with_kv_store(Arc::new(InProcessRedisClient::new()));
+        let cp = p.create(&HashMap::new()).unwrap();
+        assert_eq!(p.type_name(), TYPE_PERSISTENCE);
+        // Round-trip a message snapshot to confirm it's the KV-backed impl.
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let snap = SessionSnapshot::from_messages(&sample_messages());
+        rt.block_on(async { cp.save("pv1", &snap).await }).unwrap();
+        let got = rt.block_on(async { cp.recover("pv1").await }).unwrap();
+        assert!(got.is_some());
+    }
+
+    // ---- factory registration (cross-module) ----
+
+    #[test]
+    fn factory_create_persistence_via_registered_provider() {
+        use super::super::{CheckpointerConfig, CheckpointerFactory};
+        CheckpointerFactory::register(
+            TYPE_PERSISTENCE,
+            Arc::new(PersistenceCheckpointerProvider::with_kv_store(Arc::new(
+                InProcessRedisClient::new(),
+            ))),
+        );
+        let conf = CheckpointerConfig::with(Some(TYPE_PERSISTENCE), None);
+        let cp = CheckpointerFactory::create_from_config(&conf).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let snap = SessionSnapshot::from_messages(&sample_messages());
+        rt.block_on(async { cp.save("fv1", &snap).await }).unwrap();
+        let got = rt.block_on(async { cp.recover("fv1").await }).unwrap();
+        assert!(got.is_some());
+    }
+}
