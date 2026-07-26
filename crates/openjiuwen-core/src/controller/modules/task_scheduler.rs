@@ -382,7 +382,9 @@ async fn maybe_send_completion_signal(
         let session = session_arc.lock().await;
         let chunk = ControllerOutputChunk::new(
             0,
-            ControllerOutputPayload::all_tasks_processed(),
+            ControllerOutputPayload::all_tasks_processed(
+                "All tasks have been successfully processed",
+            ),
         )
         .with_last_chunk();
         let _ = session.write_stream(chunk.to_output_schema()).await;

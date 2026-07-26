@@ -142,9 +142,13 @@ fn extract_controller_answer(output_json: &serde_json::Value) -> serde_json::Val
         Ok(o) => o,
         Err(_) => return serde_json::json!({"output": "", "result_type": "answer"}),
     };
-    for chunk in &output.data {
-        if let Some(v) = extract_answer_from_payload(&chunk.payload) {
-            return v;
+    // Mirrors java `getDataAsChunks()`: only the chunk-list variant carries
+    // answer payloads; a map-variant output falls through to the default.
+    if let Some(chunks) = output.data_as_chunks() {
+        for chunk in chunks {
+            if let Some(v) = extract_answer_from_payload(&chunk.payload) {
+                return v;
+            }
         }
     }
     serde_json::json!({"output": "", "result_type": "answer"})
