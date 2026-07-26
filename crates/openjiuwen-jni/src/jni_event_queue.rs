@@ -32,7 +32,10 @@ use serde_json::Value;
 
 use openjiuwen_core::controller::config::ControllerConfig;
 use openjiuwen_core::controller::modules::event_queue::EventQueue;
-use openjiuwen_core::controller::schema::event::{Event, EventType};
+use openjiuwen_core::controller::schema::event::{
+    ControllerEvent, Event, EventType, FollowUpEvent, InputEvent, TaskCompletionEvent,
+    TaskFailedEvent, TaskInteractionEvent,
+};
 
 use crate::helpers::*;
 
@@ -84,6 +87,17 @@ fn normalize_event(v: &mut Value) {
         }
         if let Some(eid) = obj.remove("eventId").or_else(|| obj.remove("event_id")) {
             obj.insert("event_id".to_string(), eid);
+        }
+        // Subclass field names (camelCase -> snake_case). Accepted in either
+        // form so both a camelCase and a SNAKE_CASE Java mapper work.
+        for (camel, snake) in [
+            ("inputData", "input_data"),
+            ("taskResult", "task_result"),
+            ("errorMessage", "error_message"),
+        ] {
+            if let Some(val) = obj.remove(camel) {
+                obj.insert(snake.to_string(), val);
+            }
         }
     }
 }
@@ -219,7 +233,30 @@ pub extern "system" fn eq_native_publish_event(
         }
     };
     normalize_event(&mut val);
-    let event: Event = match serde_json::from_value(val) {
+    // Deserialize into the concrete ControllerEvent variant based on
+    // event_type (more robust than `#[serde(untagged)]` elimination, and
+    // surfaces malformed events instead of silently mistyping them).
+    let et_str = val.get("event_type").and_then(|v| v.as_str());
+    let event_result: Result<ControllerEvent, serde_json::Error> = match et_str.and_then(parse_event_type) {
+        Some(EventType::Input) => serde_json::from_value::<InputEvent>(val).map(ControllerEvent::Input),
+        Some(EventType::TaskInteraction) => {
+            serde_json::from_value::<TaskInteractionEvent>(val).map(ControllerEvent::TaskInteraction)
+        }
+        Some(EventType::TaskCompletion) => {
+            serde_json::from_value::<TaskCompletionEvent>(val).map(ControllerEvent::TaskCompletion)
+        }
+        Some(EventType::TaskFailed) => {
+            serde_json::from_value::<TaskFailedEvent>(val).map(ControllerEvent::TaskFailed)
+        }
+        Some(EventType::FollowUp) => {
+            serde_json::from_value::<FollowUpEvent>(val).map(ControllerEvent::FollowUp)
+        }
+        None => {
+            log::error!("eq_publish_event: unknown/missing event_type");
+            return;
+        }
+    };
+    let event: ControllerEvent = match event_result {
         Ok(e) => e,
         Err(e) => {
             log::error!("eq_publish_event: deserialize event failed: {}", e);

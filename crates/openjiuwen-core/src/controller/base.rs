@@ -7,7 +7,7 @@ use crate::context_engine::engine::ContextEngine;
 use crate::controller::config::ControllerConfig;
 use crate::controller::modules::event_handler::EventHandler;
 use crate::controller::modules::event_queue::EventQueue;
-use crate::controller::modules::task_executor::TaskExecutorDependencies;
+use crate::controller::modules::task_executor::{TaskExecutor, TaskExecutorDependencies};
 use crate::controller::modules::task_manager::{AsyncTaskManager, TaskManagerState};
 use crate::controller::modules::task_scheduler::TaskScheduler;
 use crate::controller::schema::controller_output::{ControllerOutput, ControllerOutputChunk, ControllerOutputPayload};
@@ -44,6 +44,7 @@ impl Controller {
         let ability_manager = Arc::new(Mutex::new(ability_manager));
         let context_engine = Arc::new(Mutex::new(context_engine));
         let scheduler = Arc::new(TaskScheduler::new(
+            card.clone(),
             config.clone(),
             task_manager.clone(),
             ability_manager.clone(),
@@ -84,11 +85,84 @@ impl Controller {
         registry.remove_task_executor(task_type);
     }
 
-    async fn ensure_started(&self) {
+    /// Resolve a [`TaskExecutor`] for a task type (mirrors java
+    /// `getTaskExecutor(taskType, dependencies)`). Delegates to the
+    /// scheduler's registry.
+    pub async fn get_task_executor(
+        &self,
+        task_type: &str,
+        dependencies: TaskExecutorDependencies,
+    ) -> Result<Box<dyn TaskExecutor>, BaseError> {
+        let registry = self.task_scheduler.task_executor_registry().lock().await;
+        registry.get_task_executor(task_type, dependencies)
+    }
+
+    /// Start the controller (mirrors java `start`): start the event queue,
+    /// re-bind the event handler if one is set, start the task scheduler, and
+    /// mark started. Idempotent.
+    pub async fn start(&self) {
+        self.event_queue.start();
+        // Re-bind the handler to the queue (java: eventQueue.setEventHandler).
+        let handler = self.event_handler.lock().await.clone();
+        if let Some(handler) = handler {
+            self.event_queue.set_event_handler(handler).await;
+        }
+        self.task_scheduler.start().await;
         let mut started = self.started.lock().await;
-        if !*started {
-            self.task_scheduler.start().await;
-            *started = true;
+        *started = true;
+    }
+
+    /// Stop the controller (mirrors java `stop`): stop the scheduler, stop the
+    /// event queue, clear started.
+    pub async fn stop(&self) {
+        self.task_scheduler.stop().await;
+        self.event_queue.stop().await;
+        let mut started = self.started.lock().await;
+        *started = false;
+    }
+
+    /// Update the controller config and propagate to the task manager, event
+    /// queue, and task scheduler (mirrors java `setConfig`). Each component
+    /// keeps its own config snapshot; already-running tasks are unaffected.
+    ///
+    /// Requires `&mut self` because the controller's own config snapshot is an
+    /// owned field - call before sharing the controller via `Arc`, or via
+    /// `Arc::get_mut`. The component-level `set_config` calls are `&self`
+    /// (interior mutability) and propagate immediately.
+    ///
+    /// NOTE: java additionally calls `eventHandler.setConfig(config)`; the rust
+    /// `EventHandler` trait has no `set_config`, so handler config is NOT
+    /// propagated (handlers capture config at construction).
+    pub async fn set_config(&mut self, config: ControllerConfig) {
+        self.config = config.clone();
+        self.task_manager.set_config(config.clone()).await;
+        self.event_queue.set_config(config.clone()).await;
+        self.task_scheduler.set_config(config).await;
+    }
+
+    /// Replace the controller's context engine (mirrors java `setContextEngine`).
+    ///
+    /// Shallow - like java, only updates the controller's field; the task
+    /// scheduler / event handler keep their originally-injected context engine.
+    /// Requires `&mut self` (see [`Controller::set_config`]).
+    pub fn set_context_engine(&mut self, context_engine: ContextEngine) {
+        self.context_engine = Arc::new(Mutex::new(context_engine));
+    }
+
+    /// Replace the controller's ability manager (mirrors java
+    /// `setAbilityManager`). Shallow (see [`Controller::set_context_engine`]).
+    /// Requires `&mut self` (see [`Controller::set_config`]).
+    pub fn set_ability_manager(&mut self, ability_manager: AbilityManager) {
+        self.ability_manager = Arc::new(Mutex::new(ability_manager));
+    }
+
+    async fn ensure_started(&self) {
+        // Check-then-start without holding the `started` lock across `start()`
+        // (start() re-locks `started`; tokio::Mutex is not reentrant). start()
+        // is idempotent, so a benign race here is harmless.
+        let needs_start = !*self.started.lock().await;
+        if needs_start {
+            self.start().await;
         }
     }
 
@@ -146,7 +220,7 @@ impl Controller {
         self.event_queue.publish_event(
             self.card.id(),
             &session_id,
-            inputs.base.clone(),
+            crate::controller::schema::event::ControllerEvent::Input(inputs.clone()),
         ).await?;
 
         // Take the stream receiver BEFORE registering the session: the scheduler

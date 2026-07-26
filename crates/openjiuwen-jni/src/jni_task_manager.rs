@@ -355,6 +355,10 @@ pub extern "system" fn tm_native_get_task(
         serde_json::from_value(val).unwrap_or_default()
     };
     let tasks = crate::TOKIO_RUNTIME.block_on(async move { mgr.get_task(&filter).await });
+    let tasks = tasks.unwrap_or_else(|e| {
+        log::warn!("native_get_task: get_task failed: {}", e);
+        Vec::new()
+    });
     let mut arr: Vec<Value> = Vec::with_capacity(tasks.len());
     for t in tasks {
         let mut val = serde_json::to_value(&t).unwrap_or(Value::Null);

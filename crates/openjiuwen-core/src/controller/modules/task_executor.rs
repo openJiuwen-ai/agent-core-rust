@@ -28,6 +28,34 @@ use tokio::sync::Mutex;
 ///
 /// Each task type (nav, pc, etc.) implements this trait to define
 /// how tasks are executed, paused, and canceled.
+/// Result of a pause-ability check (mirrors java
+/// `TaskExecutor.PauseCheckResult` record).
+#[derive(Debug, Clone)]
+pub struct PauseCheckResult {
+    pub can_pause: bool,
+    pub reason: String,
+}
+
+impl PauseCheckResult {
+    pub fn new(can_pause: bool, reason: impl Into<String>) -> Self {
+        Self { can_pause, reason: reason.into() }
+    }
+}
+
+/// Result of a cancel-ability check (mirrors java
+/// `TaskExecutor.CancelCheckResult` record).
+#[derive(Debug, Clone)]
+pub struct CancelCheckResult {
+    pub can_cancel: bool,
+    pub reason: String,
+}
+
+impl CancelCheckResult {
+    pub fn new(can_cancel: bool, reason: impl Into<String>) -> Self {
+        Self { can_cancel, reason: reason.into() }
+    }
+}
+
 #[async_trait]
 pub trait TaskExecutor: Send + Sync {
     async fn execute_ability(
@@ -36,10 +64,10 @@ pub trait TaskExecutor: Send + Sync {
         session: &mut Session,
     ) -> Pin<Box<dyn Stream<Item = ControllerOutputChunk> + Send>>;
 
-    async fn can_pause(&self, task_id: &str, session: &Session) -> (bool, String);
-    async fn pause(&self, task_id: &str, session: &Session) -> bool;
-    async fn can_cancel(&self, task_id: &str, session: &Session) -> (bool, String);
-    async fn cancel(&self, task_id: &str, session: &Session) -> bool;
+    async fn can_pause(&self, task_id: &str, session_id: &str) -> PauseCheckResult;
+    async fn pause(&self, task_id: &str, session_id: &str) -> bool;
+    async fn can_cancel(&self, task_id: &str, session_id: &str) -> CancelCheckResult;
+    async fn cancel(&self, task_id: &str, session_id: &str) -> bool;
 }
 
 /// Registry mapping task_type → builder function.

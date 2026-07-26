@@ -192,6 +192,52 @@ impl FollowUpEvent {
     }
 }
 
+/// Concrete controller event (mirrors java's polymorphic `Event` subtype
+/// hierarchy). Java models `InputEvent` / `TaskInteractionEvent` /
+/// `TaskCompletionEvent` / `TaskFailedEvent` as subclasses of `Event`; rust
+/// flattens each into a separate struct (see [`Event`]) and uses this enum to
+/// carry the concrete variant through the event-queue / handler path so
+/// handlers can access subclass-specific fields (`input_data`, `interaction`,
+/// `task_result`, `error_message`) without reflection.
+///
+/// `#[serde(untagged)]` round-trips by elimination: each variant's flattened
+/// `base.event_type` plus its required subclass field uniquely identifies it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum ControllerEvent {
+    Input(InputEvent),
+    TaskInteraction(TaskInteractionEvent),
+    TaskCompletion(TaskCompletionEvent),
+    TaskFailed(TaskFailedEvent),
+    FollowUp(FollowUpEvent),
+}
+
+impl ControllerEvent {
+    /// The event type of the concrete variant (mirrors `Event.event_type`).
+    pub fn event_type(&self) -> EventType {
+        match self {
+            ControllerEvent::Input(_) => EventType::Input,
+            ControllerEvent::TaskInteraction(_) => EventType::TaskInteraction,
+            ControllerEvent::TaskCompletion(_) => EventType::TaskCompletion,
+            ControllerEvent::TaskFailed(_) => EventType::TaskFailed,
+            ControllerEvent::FollowUp(_) => EventType::FollowUp,
+        }
+    }
+
+    /// Borrow the common base [`Event`] (event_type / event_id / metadata).
+    /// Used by the JNI bridge to serialize the base-event wire format Java
+    /// expects (the subclass-specific fields stay on the rust side).
+    pub fn base(&self) -> &Event {
+        match self {
+            ControllerEvent::Input(e) => &e.base,
+            ControllerEvent::TaskInteraction(e) => &e.base,
+            ControllerEvent::TaskCompletion(e) => &e.base,
+            ControllerEvent::TaskFailed(e) => &e.base,
+            ControllerEvent::FollowUp(e) => &e.base,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::{Mutex, Notify};
 use tokio::task::JoinHandle;
 use futures::StreamExt;
@@ -7,12 +8,17 @@ use futures::StreamExt;
 use crate::context_engine::engine::ContextEngine;
 use crate::controller::config::ControllerConfig;
 use crate::controller::modules::event_queue::EventQueue;
-use crate::controller::modules::task_executor::{TaskExecutorDependencies, TaskExecutorRegistry};
+use crate::controller::modules::task_executor::{TaskExecutor, TaskExecutorDependencies, TaskExecutorRegistry};
 use crate::controller::modules::task_manager::AsyncTaskManager;
 use crate::controller::schema::controller_output::{ControllerOutputChunk, ControllerOutputPayload};
+use crate::controller::schema::dataframe::DataFrame;
+use crate::controller::schema::event::{
+    ControllerEvent, TaskCompletionEvent, TaskFailedEvent, TaskInteractionEvent,
+};
 use crate::controller::task::{TaskFilter, TaskStatus};
 use crate::session::session::Session;
 use crate::single_agent::ability::AbilityManager;
+use crate::single_agent::card::AgentCard;
 
 /// TaskScheduler — background schedule loop with concurrent task execution.
 ///
@@ -23,7 +29,7 @@ pub struct TaskScheduler {
     task_manager: Arc<AsyncTaskManager>,
     task_executor_registry: Arc<Mutex<TaskExecutorRegistry>>,
     sessions: Arc<Mutex<HashMap<String, Arc<Mutex<Session>>>>>,
-    running_tasks: Arc<Mutex<HashMap<String, JoinHandle<()>>>>,
+    running_tasks: Arc<Mutex<HashMap<String, RunningTaskEntry>>>,
     running: Arc<Mutex<bool>>,
     scheduler_task: Arc<Mutex<Option<JoinHandle<()>>>>,
     submit_notify: Arc<Notify>,
@@ -31,10 +37,32 @@ pub struct TaskScheduler {
     ability_manager: Arc<Mutex<AbilityManager>>,
     context_engine: Arc<Mutex<ContextEngine>>,
     event_queue: Arc<EventQueue>,
+    card: AgentCard,
+}
+
+/// Tracks a running task's executor + spawn handle (mirrors java
+/// `RunningTaskEntry { executor, taskThread }`). The executor is resolved
+/// after the task is spawned (initially `None`, set once the scheduler
+/// resolves the executor for the task type), so pause/cancel can negotiate
+/// with it via `can_pause`/`pause` / `can_cancel`/`cancel` before aborting
+/// the handle.
+struct RunningTaskEntry {
+    executor: Option<Arc<dyn TaskExecutor>>,
+    handle: JoinHandle<()>,
+}
+
+impl RunningTaskEntry {
+    fn new(handle: JoinHandle<()>) -> Self {
+        Self {
+            executor: None,
+            handle,
+        }
+    }
 }
 
 impl TaskScheduler {
     pub fn new(
+        card: AgentCard,
         config: ControllerConfig,
         task_manager: Arc<AsyncTaskManager>,
         ability_manager: Arc<Mutex<AbilityManager>>,
@@ -53,6 +81,7 @@ impl TaskScheduler {
             ability_manager,
             context_engine,
             event_queue,
+            card,
         }
     }
 
@@ -102,6 +131,7 @@ impl TaskScheduler {
         let ability_manager = self.ability_manager.clone();
         let context_engine = self.context_engine.clone();
         let event_queue = self.event_queue.clone();
+        let card = self.card.clone();
 
         let task = tokio::spawn(async move {
             log::info!("TaskScheduler schedule loop started");
@@ -110,7 +140,8 @@ impl TaskScheduler {
                 // 1. Get submitted tasks
                 let submitted = task_manager
                     .get_task(&TaskFilter::by_status(TaskStatus::Submitted))
-                    .await;
+                    .await
+                    .unwrap_or_default();
 
                 // 2. Launch each submitted task that isn't already running,
                 //    respecting max_concurrent_tasks.
@@ -148,7 +179,10 @@ impl TaskScheduler {
                     let executor = match executor {
                         Ok(e) => {
                             log::info!("scheduler: executor resolved for type {}", task.task_type);
-                            e
+                            // Registry returns Box<dyn TaskExecutor>; promote to Arc so
+                            // the entry + spawn closure can share it (needed for
+                            // pause/cancel executor negotiation via RunningTaskEntry).
+                            Arc::from(e) as Arc<dyn TaskExecutor>
                         }
                         Err(e) => {
                             log::warn!(
@@ -207,27 +241,139 @@ impl TaskScheduler {
 
                     let task_id = task.task_id.clone();
                     let session_id = task.session_id.clone();
-                    let tm = task_manager.clone();
+                    let tm_exec = task_manager.clone();
+                    let tm_outer = task_manager.clone();
                     let cfg_for_completion = config.clone();
                     let tm_for_completion = task_manager.clone();
                     let sessions_for_completion = sessions.clone();
+                    let eq_clone = event_queue.clone();
+                    let card_clone = card.clone();
+                    let running_tasks_clone = running_tasks.clone();
+                    let executor_for_entry = executor.clone();
 
                     let handle = tokio::spawn(async move {
-                        // Drive the executor stream and forward each chunk to
-                        // the controller session stream.
-                        let mut session = session_arc.lock().await;
-                        let mut chunk_stream =
-                            executor.execute_ability(&task_id, &mut session).await;
-                        while let Some(chunk) = chunk_stream.next().await {
-                            let _ = session.write_stream(chunk.to_output_schema()).await;
-                        }
-                        // Release the session lock before the completion
-                        // check (which re-locks the sessions map + session).
-                        drop(session);
+                        // Drive the executor stream. Each chunk is written to the
+                        // session stream; terminal payload types
+                        // (task_completion / task_interaction / task_failed)
+                        // update the task status and publish a task event, then
+                        // break (mirrors java executeTask).
+                        let execute_future = async {
+                            let mut session = session_arc.lock().await;
+                            let mut chunk_stream =
+                                executor.execute_ability(&task_id, &mut session).await;
+                            let mut terminal = false;
+                            while let Some(chunk) = chunk_stream.next().await {
+                                let _ = session.write_stream(chunk.to_output_schema()).await;
+                                let payload_type = chunk.payload.type_.as_str();
+                                match payload_type {
+                                    "task_completion" => {
+                                        log::info!("Task {} completed", task_id);
+                                        tm_exec
+                                            .update_task_status(&task_id, TaskStatus::Completed, None)
+                                            .await;
+                                        publish_task_event(
+                                            eq_clone.clone(),
+                                            card_clone.clone(),
+                                            tm_exec.clone(),
+                                            &task_id,
+                                            &session_id,
+                                            &chunk,
+                                        )
+                                        .await;
+                                        terminal = true;
+                                        break;
+                                    }
+                                    "task_interaction" => {
+                                        log::info!("Task {} requires interaction", task_id);
+                                        tm_exec
+                                            .update_task_status(
+                                                &task_id,
+                                                TaskStatus::InputRequired,
+                                                None,
+                                            )
+                                            .await;
+                                        publish_task_event(
+                                            eq_clone.clone(),
+                                            card_clone.clone(),
+                                            tm_exec.clone(),
+                                            &task_id,
+                                            &session_id,
+                                            &chunk,
+                                        )
+                                        .await;
+                                        terminal = true;
+                                        break;
+                                    }
+                                    "task_failed" => {
+                                        log::error!("Task {} failed", task_id);
+                                        tm_exec
+                                            .update_task_status(&task_id, TaskStatus::Failed, None)
+                                            .await;
+                                        publish_task_event(
+                                            eq_clone.clone(),
+                                            card_clone.clone(),
+                                            tm_exec.clone(),
+                                            &task_id,
+                                            &session_id,
+                                            &chunk,
+                                        )
+                                        .await;
+                                        terminal = true;
+                                        break;
+                                    }
+                                    _ => {} // "processing" -> continue
+                                }
+                            }
+                            // Release the session lock before the completion
+                            // check (which re-locks the sessions map + session).
+                            drop(session);
+                            terminal
+                        };
 
-                        // Mark the task Completed (the executor already
-                        // emitted its task_completion/task_failed chunk).
-                        tm.update_task_status(&task_id, TaskStatus::Completed, None).await;
+                        // Wrap in a timeout watchdog if configured (mirrors java
+                        // executeTaskWrapper). On timeout, mark FAILED + publish a
+                        // task_failed event.
+                        let timeout_secs = cfg_for_completion.lock().await.task_timeout;
+                        let outcome = match timeout_secs {
+                            Some(secs) if secs > 0.0 => {
+                                match tokio::time::timeout(
+                                    Duration::from_secs_f64(secs),
+                                    execute_future,
+                                )
+                                .await
+                                {
+                                    Ok(terminal) => Ok(terminal),
+                                    Err(_) => {
+                                        let msg = format!("Task timeout after {} seconds", secs);
+                                        log::error!("Task {} {}", task_id, msg);
+                                        handle_task_execution_failure(
+                                            eq_clone.clone(),
+                                            card_clone.clone(),
+                                            tm_outer.clone(),
+                                            &task_id,
+                                            &session_id,
+                                            &msg,
+                                        )
+                                        .await;
+                                        Err(())
+                                    }
+                                }
+                            }
+                            _ => Ok(execute_future.await),
+                        };
+
+                        // If the executor finished without emitting a terminal
+                        // chunk, mark Completed (mirrors java's end-of-stream
+                        // fallthrough).
+                        if let Ok(false) = outcome {
+                            tm_outer
+                                .update_task_status(&task_id, TaskStatus::Completed, None)
+                                .await;
+                        }
+
+                        // Remove from running_tasks (mirrors java
+                        // executeTaskWrapper `finally { runningTasks.remove }`).
+                        running_tasks_clone.lock().await.remove(&task_id);
 
                         // If this was the last active task for the session,
                         // emit the all_tasks_processed completion signal so
@@ -241,7 +387,9 @@ impl TaskScheduler {
                         .await;
                     });
 
-                    running_tasks.lock().await.insert(task.task_id.clone(), handle);
+                    let mut entry = RunningTaskEntry::new(handle);
+                    entry.executor = Some(executor_for_entry);
+                    running_tasks.lock().await.insert(task.task_id.clone(), entry);
                 }
 
                 // 3. Reap finished tasks so running_tasks doesn't grow unbounded.
@@ -249,7 +397,7 @@ impl TaskScheduler {
                     let mut rt = running_tasks.lock().await;
                     let done: Vec<String> = rt
                         .iter()
-                        .filter(|(_, h)| h.is_finished())
+                        .filter(|(_, e)| e.handle.is_finished())
                         .map(|(k, _)| k.clone())
                         .collect();
                     for id in done {
@@ -282,8 +430,8 @@ impl TaskScheduler {
 
         // Cancel all running tasks
         let mut rt = self.running_tasks.lock().await;
-        for (_, handle) in rt.drain() {
-            handle.abort();
+        for (_, entry) in rt.drain() {
+            entry.handle.abort();
         }
 
         // Cancel scheduler loop
@@ -304,42 +452,190 @@ impl TaskScheduler {
         .await;
     }
 
-    /// Pause a running task.
+    /// Pause a running task. Mirrors java `pauseTask`: look up the task + its
+    /// session, negotiate with the executor (`canPause` -> `pause`), then abort
+    /// the spawn handle and mark PAUSED. Returns `false` if the task isn't
+    /// running or the executor refuses the pause.
     pub async fn pause_task(&self, task_id: &str) -> bool {
-        let mut rt = self.running_tasks.lock().await;
-        if !rt.contains_key(task_id) {
+        let tasks = self
+            .task_manager
+            .get_task(&TaskFilter::by_task_id(task_id))
+            .await
+            .unwrap_or_default();
+        let task = match tasks.into_iter().next() {
+            Some(t) => t,
+            None => {
+                log::warn!("pause_task: task {} not found in TaskManager", task_id);
+                return false;
+            }
+        };
+
+        if !self.sessions.lock().await.contains_key(&task.session_id) {
+            log::warn!(
+                "pause_task: session {} not found for task {}",
+                task.session_id,
+                task_id
+            );
             return false;
         }
-        if let Some(handle) = rt.remove(task_id) {
-            handle.abort();
+
+        // Negotiate with the executor (no session lock needed - can_pause
+        // takes session_id, avoiding deadlock with the running spawn which
+        // holds the session lock during execute_ability).
+        let executor = {
+            let rt = self.running_tasks.lock().await;
+            rt.get(task_id).and_then(|e| e.executor.clone())
+        };
+        if let Some(executor) = executor {
+            let check = executor.can_pause(task_id, &task.session_id).await;
+            if !check.can_pause {
+                log::warn!(
+                    "pause_task: task {} cannot be paused, reason: {}",
+                    task_id,
+                    check.reason
+                );
+                return false;
+            }
+            executor.pause(task_id, &task.session_id).await;
         }
-        self.task_manager.update_task_status(task_id, TaskStatus::Paused, None).await;
+
+        // Abort the spawn handle (mirrors java interrupting the task thread).
+        let removed = {
+            let mut rt = self.running_tasks.lock().await;
+            rt.remove(task_id)
+        };
+        if let Some(entry) = removed {
+            entry.handle.abort();
+        } else {
+            log::warn!("pause_task: task {} was already removed", task_id);
+            return false;
+        }
+
+        self.task_manager
+            .update_task_status(task_id, TaskStatus::Paused, None)
+            .await;
+        log::info!("pause_task: task {} paused successfully", task_id);
         true
     }
 
-    /// Cancel a task (submitted or running).
+    /// Cancel a task (submitted or running). Mirrors java `cancelTask`:
+    /// submitted tasks are marked CANCELED directly; running tasks negotiate
+    /// with the executor (`canCancel` -> `cancel`), then abort the handle and
+    /// mark CANCELED. Terminal tasks are a no-op success.
     pub async fn cancel_task(&self, task_id: &str) -> bool {
-        let tasks = self.task_manager.get_task(&TaskFilter::by_task_id(task_id)).await;
-        if tasks.is_empty() {
-            return false;
-        }
-        let task = &tasks[0];
+        let tasks = self
+            .task_manager
+            .get_task(&TaskFilter::by_task_id(task_id))
+            .await
+            .unwrap_or_default();
+        let task = match tasks.into_iter().next() {
+            Some(t) => t,
+            None => {
+                log::warn!("cancel_task: task {} not found in TaskManager", task_id);
+                return false;
+            }
+        };
 
         if task.status == TaskStatus::Submitted {
-            self.task_manager.update_task_status(task_id, TaskStatus::Canceled, None).await;
+            self.task_manager
+                .update_task_status(task_id, TaskStatus::Canceled, None)
+                .await;
             return true;
         }
-
         if task.status.is_terminal() {
             return true;
         }
 
-        let mut rt = self.running_tasks.lock().await;
-        if let Some(handle) = rt.remove(task_id) {
-            handle.abort();
+        if !self.sessions.lock().await.contains_key(&task.session_id) {
+            log::warn!(
+                "cancel_task: session {} not found for task {}",
+                task.session_id,
+                task_id
+            );
+            return false;
         }
-        self.task_manager.update_task_status(task_id, TaskStatus::Canceled, None).await;
+
+        // Negotiate with the executor.
+        let executor = {
+            let rt = self.running_tasks.lock().await;
+            rt.get(task_id).and_then(|e| e.executor.clone())
+        };
+        if let Some(executor) = executor {
+            let check = executor.can_cancel(task_id, &task.session_id).await;
+            if !check.can_cancel {
+                log::warn!(
+                    "cancel_task: task {} cannot be cancelled: {}",
+                    task_id,
+                    check.reason
+                );
+                return false;
+            }
+            executor.cancel(task_id, &task.session_id).await;
+        }
+
+        let removed = {
+            let mut rt = self.running_tasks.lock().await;
+            rt.remove(task_id)
+        };
+        if let Some(entry) = removed {
+            entry.handle.abort();
+        } else {
+            log::warn!("cancel_task: task {} was already removed", task_id);
+            return false;
+        }
+
+        self.task_manager
+            .update_task_status(task_id, TaskStatus::Canceled, None)
+            .await;
+        log::info!("cancel_task: task {} cancelled successfully", task_id);
         true
+    }
+
+    /// Write an [`OutputSchema`] chunk to a registered session's stream
+    /// (mirrors java `AgentSessionApi.writeStream`). Used by event handlers
+    /// that need to push data to the session without holding the session
+    /// directly. Returns `Err` if the session is not registered.
+    pub async fn write_stream(
+        &self,
+        session_id: &str,
+        schema: crate::session::stream::OutputSchema,
+    ) -> Result<(), String> {
+        let session_arc = self.sessions.lock().await.get(session_id).cloned();
+        match session_arc {
+            Some(session_arc) => {
+                let session = session_arc.lock().await;
+                session.write_stream(schema).await
+            }
+            None => Err(format!("session {} not found", session_id)),
+        }
+    }
+
+    /// Mirrors java `getConfig`.
+    pub async fn get_config(&self) -> ControllerConfig {
+        self.config.lock().await.clone()
+    }
+
+    /// Mirrors java `setConfig` - updates the config snapshot used by the
+    /// scheduler loop and newly-spawned executors. Already-running tasks
+    /// keep their resolved executor/config (java has the same behavior).
+    pub async fn set_config(&self, config: ControllerConfig) {
+        *self.config.lock().await = config;
+    }
+
+    /// Mirrors java `getSessions` - returns the registered session ids.
+    pub async fn get_sessions(&self) -> Vec<String> {
+        self.sessions.lock().await.keys().cloned().collect()
+    }
+
+    /// Mirrors java `getTaskManager`.
+    pub fn task_manager(&self) -> Arc<AsyncTaskManager> {
+        self.task_manager.clone()
+    }
+
+    /// The controller card id (used as the event-queue agent id when
+    /// publishing task events, mirroring java `card.getId()`).
+    pub fn card_id(&self) -> &str {
+        self.card.id()
     }
 }
 
@@ -367,7 +663,7 @@ async fn maybe_send_completion_signal(
     }
 
     let all_done = {
-        let tasks = task_manager.get_task(&TaskFilter::by_session_id(session_id)).await;
+        let tasks = task_manager.get_task(&TaskFilter::by_session_id(session_id)).await.unwrap_or_default();
         tasks.is_empty() || !tasks.iter().any(|t| t.status.is_active())
     };
     if !all_done {
@@ -392,6 +688,100 @@ async fn maybe_send_completion_signal(
     }
 }
 
+/// Build a task event from a terminal [`ControllerOutputChunk`] and publish it
+/// to the event queue (mirrors java `publishTaskEvent`). The chunk's payload
+/// type determines the event variant: `task_completion` ->
+/// [`TaskCompletionEvent`], `task_interaction` -> [`TaskInteractionEvent`],
+/// `task_failed` -> [`TaskFailedEvent`] (carrying the error message from the
+/// first text data frame). The originating task is fetched from the
+/// [`AsyncTaskManager`] and attached to the event.
+///
+/// Free function so it can be called from the scheduler's background spawn
+/// (which holds clones of the scheduler's Arc fields, not `&self`).
+async fn publish_task_event(
+    event_queue: Arc<EventQueue>,
+    card: AgentCard,
+    task_manager: Arc<AsyncTaskManager>,
+    task_id: &str,
+    session_id: &str,
+    chunk: &ControllerOutputChunk,
+) {
+    let payload_type = chunk.payload.type_.as_str();
+    if payload_type.is_empty() {
+        log::error!("publish_task_event: invalid chunk for task {}: missing payload type", task_id);
+        return;
+    }
+
+    let task = match task_manager
+        .get_task(&TaskFilter::by_task_id(task_id))
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .next()
+    {
+        Some(t) => t,
+        None => {
+            log::error!("publish_task_event: task {} not found in TaskManager", task_id);
+            return;
+        }
+    };
+
+    let payload_data: Vec<DataFrame> = chunk.payload.data.clone();
+    let payload_metadata = chunk.payload.metadata.clone();
+
+    let event: ControllerEvent = match payload_type {
+        "task_completion" => {
+            let mut ev = TaskCompletionEvent::new(payload_data).with_task(task);
+            ev.base.metadata = payload_metadata;
+            ControllerEvent::TaskCompletion(ev)
+        }
+        "task_interaction" => {
+            let mut ev = TaskInteractionEvent::new(payload_data).with_task(task);
+            ev.base.metadata = payload_metadata;
+            ControllerEvent::TaskInteraction(ev)
+        }
+        "task_failed" => {
+            let error_msg = payload_data
+                .first()
+                .and_then(|df| df.as_text())
+                .unwrap_or("Unknown error")
+                .to_string();
+            let mut task = task;
+            task.error_message = Some(error_msg.clone());
+            let ev = TaskFailedEvent::new(&error_msg).with_task(task);
+            ControllerEvent::TaskFailed(ev)
+        }
+        other => {
+            log::error!("publish_task_event: unsupported payload type: {}", other);
+            return;
+        }
+    };
+
+    if let Err(e) = event_queue.publish_event(card.id(), session_id, event).await {
+        log::error!("publish_task_event: publish {} for task {} failed: {}", payload_type, task_id, e.message());
+    } else {
+        log::info!("publish_task_event: published {} for task {}", payload_type, task_id);
+    }
+}
+
+/// Mark a task FAILED and publish a `task_failed` event for it (mirrors java
+/// `handleTaskExecutionFailure`). Used by the timeout watchdog and unexpected
+/// execution failures.
+async fn handle_task_execution_failure(
+    event_queue: Arc<EventQueue>,
+    card: AgentCard,
+    task_manager: Arc<AsyncTaskManager>,
+    task_id: &str,
+    session_id: &str,
+    error_msg: &str,
+) {
+    task_manager
+        .update_task_status(task_id, TaskStatus::Failed, Some(error_msg))
+        .await;
+    let failed_chunk = ControllerOutputChunk::new(0, ControllerOutputPayload::task_failed(error_msg));
+    publish_task_event(event_queue, card, task_manager, task_id, session_id, &failed_chunk).await;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -408,7 +798,9 @@ mod tests {
         let context_engine =
             Arc::new(Mutex::new(ContextEngine::new(ContextEngineConfig::default())));
         let event_queue = Arc::new(EventQueue::new(config.clone()));
+        let card = AgentCard::new("sched-test", "TaskScheduler", "test scheduler");
         TaskScheduler::new(
+            card,
             config,
             task_manager,
             ability_manager,
@@ -480,7 +872,7 @@ mod tests {
         let result = scheduler.cancel_task("t1").await;
         assert!(result);
 
-        let tasks = task_manager.get_task(&TaskFilter::by_task_id("t1")).await;
+        let tasks = task_manager.get_task(&TaskFilter::by_task_id("t1")).await.unwrap();
         assert_eq!(tasks[0].status, TaskStatus::Canceled);
     }
 }
