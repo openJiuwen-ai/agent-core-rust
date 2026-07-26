@@ -6,9 +6,10 @@ use futures::Stream;
 use tokio::sync::RwLock;
 
 use crate::common::exception::{BaseError, StatusCode, build_error};
-use crate::runner::base::RunnerResult;
+use crate::runner::base::{Error as RError, Ok as ROk, Result as RResult};
 use crate::runner::callback::CallbackFramework;
 use crate::runner::config::{RunnerConfig, get_runner_config, set_runner_config};
+use crate::runner::mq::LocalMessageQueue;
 use crate::runner::resource::ResourceMgr;
 use crate::session::checkpointer::get_default_checkpointer;
 use crate::session::session::Session;
@@ -56,16 +57,22 @@ impl AgentRef {
     }
 
     /// Build/extract the agent to run against `mgr`'s registry.
-    fn into_agent(self, mgr: &ResourceMgr) -> RunnerResult<Box<dyn BaseAgent>> {
+    ///
+    /// Returns a plain `Result<Box<dyn BaseAgent>, BaseError>` rather than
+    /// `Arc<dyn Result<...>>` because the agent handle is `Box<dyn BaseAgent>`
+    /// (not `Clone`) and this is a private helper consumed immediately at the
+    /// single call site — the trait-object shape is reserved for the public
+    /// batch/return boundaries (`run_agent` results, `ResourceMgr` batches).
+    fn into_agent(self, mgr: &ResourceMgr) -> Result<Box<dyn BaseAgent>, BaseError> {
         match self {
             AgentRef::Id(id) => match mgr.get_agent_by_id(&id) {
-                Some(entry) => RunnerResult::Ok(entry.build()),
-                None => RunnerResult::Error(build_error(
+                Some(entry) => Ok(entry.build()),
+                None => Err(build_error(
                     StatusCode::RunnerRunAgentError,
                     format!("run_agent: agent not registered: {}", id),
                 )),
             },
-            AgentRef::Instance(agent) => RunnerResult::Ok(agent),
+            AgentRef::Instance(agent) => Ok(agent),
         }
     }
 }
@@ -85,8 +92,29 @@ impl Runner {
     }
 
     /// The process-global callback framework (mirrors `Runner.callbackFramework()`).
-    pub fn callback_framework() -> CallbackFramework {
-        CallbackFramework::new()
+    ///
+    /// Holds a process-global `Arc<CallbackFramework>` (initialized lazily via
+    /// a `OnceLock`) so that all callers — including the JNI/PyO3 bindings and
+    /// the runtime dispatch path — share a single callback registry. Java's
+    /// `Runner.callbackFramework()` returns the shared singleton instance.
+    pub fn callback_framework() -> Arc<CallbackFramework> {
+        static CALLBACK_FRAMEWORK: OnceLock<Arc<CallbackFramework>> = OnceLock::new();
+        CALLBACK_FRAMEWORK
+            .get_or_init(|| Arc::new(CallbackFramework::new()))
+            .clone()
+    }
+
+    /// The process-global local pub-sub queue (mirrors `Runner.pubsub()`).
+    ///
+    /// Java's `pubsub()` returns the singleton `LocalMessageQueue` (a no-op
+    /// stub used as the local-channel facade). In rust we hold a process-global
+    /// `LocalMessageQueue` in a `OnceLock`; `start()`/`stop()` are no-ops that
+    /// return `true`. The distributed variant (`Runner.distPubsub()`) is wired
+    /// at the JNI/PyO3 layer per `RunnerConfig.distributed_config` (the rust
+    /// core exposes [`MessageQueueInMemory`] for in-memory pub-sub).
+    pub fn pubsub() -> LocalMessageQueue {
+        static PUBSUB: OnceLock<LocalMessageQueue> = OnceLock::new();
+        PUBSUB.get_or_init(LocalMessageQueue::new).clone()
     }
 
     // ---- Lifecycle (mirrors Runner.start / stop / isStarted / isStopped) ----
@@ -142,13 +170,13 @@ impl Runner {
         agent_ref: AgentRef,
         inputs: serde_json::Value,
         session: Option<Session>,
-    ) -> RunnerResult<serde_json::Value> {
+    ) -> Arc<dyn RResult<serde_json::Value>> {
         let outcome: Result<serde_json::Value, BaseError> = async {
             let agent_id = agent_ref.agent_id();
 
             let mgr = Self::resource_mgr();
             let mgr_guard = mgr.read().await;
-            let mut agent = agent_ref.into_agent(&mgr_guard).into_result()?;
+            let mut agent = agent_ref.into_agent(&mgr_guard)?;
             drop(mgr_guard);
 
             let session = match session {
@@ -160,8 +188,8 @@ impl Runner {
         }
         .await;
         match outcome {
-            Ok(v) => RunnerResult::Ok(v),
-            Err(e) => RunnerResult::Error(e),
+            Ok(v) => Arc::new(ROk::new(v)),
+            Err(e) => Arc::new(RError::new(e)),
         }
     }
 
@@ -180,13 +208,19 @@ impl Runner {
         agent_ref: AgentRef,
         inputs: serde_json::Value,
         session: Option<Session>,
-    ) -> RunnerResult<Pin<Box<dyn Stream<Item = OutputSchema> + Send>>> {
-        let outcome: Result<Pin<Box<dyn Stream<Item = OutputSchema> + Send>>, BaseError> = async {
+    ) -> Result<Pin<Box<dyn Stream<Item = OutputSchema> + Send>>, BaseError> {
+        // Returns a plain `Result<..., BaseError>` (not `Arc<dyn Result<T>>`)
+        // because the stream handle `Pin<Box<dyn Stream + Send>>` is `Send` but
+        // not `Sync`, so it cannot sit behind the `Send + Sync`-bound
+        // `Ok<T>`/`Error<T>` structs. This is the single-result, immediate-
+        // consume path (not a batch collection), so the trait-object shape is
+        // unnecessary here anyway.
+        async {
             let agent_id = agent_ref.agent_id();
 
             let mgr = Self::resource_mgr();
             let mgr_guard = mgr.read().await;
-            let agent = agent_ref.into_agent(&mgr_guard).into_result()?;
+            let agent = agent_ref.into_agent(&mgr_guard)?;
             drop(mgr_guard);
 
             let session = match session {
@@ -196,11 +230,7 @@ impl Runner {
 
             Ok(agent.stream(inputs, Some(session)))
         }
-        .await;
-        match outcome {
-            Ok(s) => RunnerResult::Ok(s),
-            Err(e) => RunnerResult::Error(e),
-        }
+        .await
     }
 
     // ---- Release (mirrors Runner.release) ----
@@ -349,8 +379,8 @@ mod tests {
         }
         let inputs = serde_json::json!({"query": "hello"});
         let res = Runner::run_agent(AgentRef::Id(id.to_string()), inputs, None).await;
-        assert!(res.is_ok(), "expected ok, got {:?}", res.error());
-        let v = res.value().unwrap();
+        assert!(res.is_ok(), "expected ok, got {:?}", res.get_error());
+        let v = res.get_value().unwrap();
         assert_eq!(v["query"], "hello");
     }
 
@@ -359,8 +389,8 @@ mod tests {
         let agent = Box::new(EchoAgent::new("runner-echo-instance"));
         let inputs = serde_json::json!({"query": "world"});
         let res = Runner::run_agent(AgentRef::Instance(agent), inputs, None).await;
-        assert!(res.is_ok(), "expected ok, got {:?}", res.error());
-        assert_eq!(res.value().unwrap()["query"], "world");
+        assert!(res.is_ok(), "expected ok, got {:?}", res.get_error());
+        assert_eq!(res.get_value().unwrap()["query"], "world");
     }
 
     #[tokio::test]
@@ -369,7 +399,7 @@ mod tests {
             Runner::run_agent(AgentRef::Id("runner-echo-ghost".to_string()), serde_json::json!({}), None)
                 .await;
         assert!(res.is_error());
-        assert_eq!(res.error().unwrap().status(), StatusCode::RunnerRunAgentError);
+        assert_eq!(res.get_error().unwrap().status(), StatusCode::RunnerRunAgentError);
     }
 
     #[tokio::test]
@@ -378,8 +408,7 @@ mod tests {
         let inputs = serde_json::json!({"query": "x"});
         let res =
             Runner::run_agent_streaming(AgentRef::Instance(agent), inputs, None).await;
-        assert!(res.is_ok(), "expected ok, got {:?}", res.error());
-        let stream = res.into_result().unwrap();
+        let stream = res.expect("streaming should succeed");
         let chunks: Vec<OutputSchema> = stream.collect().await;
         assert!(!chunks.is_empty(), "stream should yield the echo chunk");
     }

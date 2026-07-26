@@ -6,7 +6,9 @@ use crate::common::exception::{BaseError, StatusCode, build_error};
 use crate::foundation::tool::base::Tool;
 use crate::foundation::tool::mcp::{McpClient, McpServerConfig, McpTool, NO_TIMEOUT, create_client};
 use crate::foundation::tool::schema::ToolInfo;
-use crate::runner::base::{RunnerResult, TagMatchStrategy, tags_match};
+use crate::runner::base::{
+    Error as RError, Ok as ROk, Result as RResult, TagMatchStrategy, tags_match,
+};
 use crate::single_agent::base::BaseAgent;
 use crate::single_agent::card::AgentCard;
 use crate::sys_operation::card::SysOperationCard;
@@ -438,37 +440,37 @@ impl ResourceMgr {
         config: McpServerConfig,
         tag: &str,
         expiry_time: Option<f64>,
-    ) -> Vec<RunnerResult<String>> {
+    ) -> Vec<Arc<dyn RResult<String>>> {
         let ct = config.client_type.as_str();
         if !matches!(ct, "sse" | "stdio" | "streamable_http")
             && !crate::foundation::tool::mcp::has_provider(ct)
         {
-            return vec![RunnerResult::Error(build_error(
+            return vec![Arc::new(RError::new(build_error(
                 StatusCode::ResourceMcpServerParamInvalid,
                 format!("param=client_type, reason=Unsupported MCP client type: {}", ct),
-            ))];
+            )))];
         }
         if expiry_time.map(|e| e <= 0.0).unwrap_or(false) {
-            return vec![RunnerResult::Error(build_error(
+            return vec![Arc::new(RError::new(build_error(
                 StatusCode::ResourceMcpServerParamInvalid,
                 "param=expire_time, reason=expire time <= 0",
-            ))];
+            )))];
         }
         if self.mcp_server_resources.contains_key(&config.server_id) {
-            return vec![RunnerResult::Error(build_error(
+            return vec![Arc::new(RError::new(build_error(
                 StatusCode::ResourceMcpServerAddError,
                 format!("server_config={}, reason=server_id is already exist", config.server_id),
-            ))];
+            )))];
         }
         let server_id = config.server_id.clone();
         match self.inner_add_mcp_server(config, tag, expiry_time).await {
             Ok(sid) => {
                 log::info!("add mcp server succeed, serverId={}", sid);
-                vec![RunnerResult::Ok(sid)]
+                vec![Arc::new(ROk::new(sid))]
             }
             Err(e) => {
                 log::error!("add mcp server failed, serverId={}: {}", server_id, e);
-                vec![RunnerResult::Error(e)]
+                vec![Arc::new(RError::new(e))]
             }
         }
     }
@@ -581,17 +583,17 @@ impl ResourceMgr {
         tag: &[String],
         strategy: TagMatchStrategy,
         skip_missing: bool,
-    ) -> Vec<RunnerResult<String>> {
+    ) -> Vec<Arc<dyn RResult<String>>> {
         let server_ids = self.resolve_mcp_server_ids(server_id, server_name);
-        let mut results = Vec::with_capacity(server_ids.len());
+        let mut results: Vec<Arc<dyn RResult<String>>> = Vec::with_capacity(server_ids.len());
         for sid in server_ids {
             match self.mcp_server_resources.remove(&sid) {
                 None => {
                     if !skip_missing {
-                        results.push(RunnerResult::Error(build_error(
+                        results.push(Arc::new(RError::new(build_error(
                             StatusCode::ResourceMcpServerRemoveError,
                             format!("server_id={}, reason=server is not exist", sid),
-                        )));
+                        ))));
                     }
                 }
                 Some(resource) => {
@@ -606,7 +608,7 @@ impl ResourceMgr {
                             self.mcp_server_name_to_ids.remove(&sname);
                         }
                     }
-                    results.push(RunnerResult::Ok(sid));
+                    results.push(Arc::new(ROk::new(sid)));
                 }
             }
         }
@@ -623,7 +625,7 @@ impl ResourceMgr {
         _strategy: TagMatchStrategy,
         _should_ignore_exception: bool,
         _should_skip_missing_tag: bool,
-    ) -> Vec<RunnerResult<String>> {
+    ) -> Vec<Arc<dyn RResult<String>>> {
         Vec::new()
     }
 
