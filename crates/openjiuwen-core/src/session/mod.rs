@@ -1,4 +1,5 @@
 pub mod agent_session;
+pub mod callback;
 pub mod checkpointer;
 pub mod config;
 pub mod constants;
@@ -12,4 +13,5 @@ pub mod state_traits;
 pub mod store;
 pub mod stream;
 pub mod stream_emitter;
+pub mod tracer;
 pub mod utils;
