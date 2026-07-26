@@ -3,7 +3,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::common::exception::{BaseError, build_error};
-use crate::session::ext::{StreamSchema, WorkflowChunk};
+use crate::workflow::WorkflowChunk;
+
+/// Marker for any streamable schema (Java `com.openjiuwen.core.session.stream.StreamSchema`).
+///
+/// `WorkflowChunk` (in [`crate::workflow`]) extends this marker, mirroring the
+/// Java `core.workflow.WorkflowChunk extends core.session.stream.StreamSchema`
+/// cross-package relationship exactly.
+pub trait StreamSchema: Send + Sync {}
 
 /// Stream mode for session output.
 ///

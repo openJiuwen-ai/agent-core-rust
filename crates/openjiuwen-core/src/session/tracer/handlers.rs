@@ -590,7 +590,7 @@ mod tests {
     fn workflow_invoke_graph_interrupt_sets_interrupted_status() {
         let mgr = Arc::new(SpanManager::with_parent("trace-wf", "n"));
         let h = TraceWorkflowHandler::new(None, Arc::clone(&mgr));
-        use crate::session::ext::GraphInterrupt;
+        use crate::graph::GraphInterrupt;
 
         h.handle(&TracerEvent::Workflow(WorkflowEvent::Invoke {
             invoke_id: "wf-i".into(),

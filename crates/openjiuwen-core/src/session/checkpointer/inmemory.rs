@@ -26,7 +26,7 @@ use super::{
 use crate::common::constants::INTERACTIVE_INPUT;
 use crate::common::exception::{BaseError, StatusCode, build_error, build_error_with_kv};
 use crate::session::constants::FORCE_DEL_WORKFLOW_STATE_KEY;
-use crate::session::ext::{GraphStore, InMemoryStore, TASK_STATUS_INTERRUPT};
+use crate::graph::{GraphStore, InMemoryStore, TASK_STATUS_INTERRUPT};
 use crate::session::interaction::InteractiveInput;
 
 /// Process-lifetime in-memory checkpointer.
@@ -998,7 +998,7 @@ mod tests {
     fn graph_store_override_returns_inmemory_store() {
         let cp = InMemoryCheckpointer::new();
         let gs = cp.graph_store().expect("InMemory exposes a graph store");
-        gs.save("g1", "ns1", crate::session::ext::GraphStoreState::new(serde_json::json!({"v": 1})));
+        gs.save("g1", "ns1", crate::graph::GraphStoreState::new(serde_json::json!({"v": 1})));
         let got = gs.get("g1", "ns1").expect("saved state present");
         assert_eq!(got.value()["v"], 1);
         gs.delete("g1", Some("ns1"));

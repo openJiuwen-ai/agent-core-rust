@@ -37,7 +37,7 @@ use crate::common::constants::INTERACTIVE_INPUT;
 use crate::common::exception::{BaseError, StatusCode, build_error, build_error_with_kv};
 use crate::extension::store::kv::{BaseKVStore, RedisValue, StoreError};
 use crate::session::constants::FORCE_DEL_WORKFLOW_STATE_KEY;
-use crate::session::ext::{GraphStore, GraphStoreState, TASK_STATUS_INTERRUPT};
+use crate::graph::{GraphStore, GraphStoreState, TASK_STATUS_INTERRUPT};
 use crate::session::interaction::InteractiveInput;
 
 // ---- dump-type marker + blob-name constants (Java parity) ----

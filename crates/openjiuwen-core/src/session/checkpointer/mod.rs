@@ -24,8 +24,8 @@ use serde_json::Value;
 
 use crate::common::exception::{BaseError, StatusCode, build_error, build_error_with_kv};
 use crate::foundation::llm::message::BaseMessage;
+use crate::graph::GraphStore;
 use crate::session::config::Config;
-use crate::session::ext::GraphStore;
 use crate::session::interaction::InteractiveInput;
 use crate::session::state_traits::State;
 

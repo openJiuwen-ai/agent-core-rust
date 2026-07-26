@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use crate::common::constants::{INTERACTION, INTERACTIVE_INPUT};
 use crate::common::exception::{BaseError, StatusCode, build_error, build_error_with_kv};
 use crate::session::checkpointer::{Checkpointer, CheckpointSession};
-use crate::session::ext::{GraphInterrupt, Interrupt};
+use crate::graph::{GraphInterrupt, Interrupt};
 use crate::session::internal::BaseSession;
 use crate::session::state_traits::State;
 use crate::session::stream::OutputSchema;

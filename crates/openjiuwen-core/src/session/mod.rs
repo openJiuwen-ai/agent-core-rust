@@ -4,7 +4,6 @@ pub mod checkpointer;
 pub mod config;
 pub mod constants;
 pub mod context_holder;
-pub mod ext;
 pub mod interaction;
 pub mod internal;
 pub mod node_session_api;

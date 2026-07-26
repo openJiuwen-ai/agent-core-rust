@@ -55,7 +55,7 @@ pub enum NodeSessionInteractError {
     },
     /// Graph control-flow interrupt (Java `GraphInterrupt`). The graph engine
     /// recovers from this with the carried `Interrupt(outputData)` value.
-    Interrupt(crate::session::ext::GraphInterrupt),
+    Interrupt(crate::graph::GraphInterrupt),
 }
 
 impl std::fmt::Display for NodeSessionInteractError {
@@ -424,7 +424,7 @@ mod tests {
         // The Interrupt is a control-flow signal, but a caller that wants a
         // single `BaseError` can convert it (carrying the GraphInterrupt as the
         // source, so it stays downcast-recoverable).
-        use crate::session::ext::GraphInterrupt;
+        use crate::graph::GraphInterrupt;
         let api = node_api(false, "node-R");
         let err = api.interact(json!("v")).unwrap_err();
         let base: BaseError = (&err).into();

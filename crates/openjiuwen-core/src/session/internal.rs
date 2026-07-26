@@ -32,8 +32,8 @@ use crate::session::callback::CallbackManager;
 use crate::session::checkpointer::{
     CheckpointSession, SharedCheckpointer, get_default_checkpointer,
 };
+use crate::graph::ActorManager;
 use crate::session::config::Config;
-use crate::session::ext::ActorManager;
 use crate::session::state_traits::{InMemoryState, State, WorkflowCommitState};
 use crate::session::stream_emitter::StreamWriterManager;
 use crate::session::tracer::span::SpanKind;
