@@ -3,6 +3,61 @@
 //! Mirrors Java `com.openjiuwen.core.common.constants.Constant`.
 //! Utility class - no instantiation.
 
+use serde::{Deserialize, Serialize};
+
+// ======================== Task Type ========================
+
+/// Task type enumeration. Mirrors Java
+/// `com.openjiuwen.core.common.constants.TaskType`.
+///
+/// Defines the supported task types for agent execution. Each variant carries
+/// a lowercase string `value` (Java's `getValue()`); `from_value` parses a
+/// string back into the enum, falling back to [`TaskType::Undefined`] on
+/// mismatch (Java `fromValue` semantics).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TaskType {
+    Plugin,
+    Workflow,
+    Mcp,
+    Undefined,
+}
+
+impl TaskType {
+    /// Lowercase string value (Java `getValue()`).
+    pub fn value(&self) -> &'static str {
+        match self {
+            TaskType::Plugin => "plugin",
+            TaskType::Workflow => "workflow",
+            TaskType::Mcp => "mcp",
+            TaskType::Undefined => "undefined",
+        }
+    }
+
+    /// Parse a string into a [`TaskType`]; returns [`TaskType::Undefined`] when
+    /// no variant matches (Java `fromValue` fallback).
+    pub fn from_value(value: &str) -> Self {
+        match value {
+            "plugin" => TaskType::Plugin,
+            "workflow" => TaskType::Workflow,
+            "mcp" => TaskType::Mcp,
+            _ => TaskType::Undefined,
+        }
+    }
+}
+
+impl Default for TaskType {
+    fn default() -> Self {
+        TaskType::Undefined
+    }
+}
+
+impl std::fmt::Display for TaskType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.value())
+    }
+}
+
 // ======================== IR Fields ========================
 
 /// IR userFields key

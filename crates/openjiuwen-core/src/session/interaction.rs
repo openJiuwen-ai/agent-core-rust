@@ -23,7 +23,7 @@ use crate::session::stream::OutputSchema;
 /// `InteractionInputInvalid` (code 111110). `set_raw_inputs` / serde
 /// deserialization do NOT re-validate (Java parity - validation lives only in
 /// the explicit constructor + `update`).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct InteractiveInput {
     #[serde(default)]
     user_inputs: HashMap<String, Value>,
