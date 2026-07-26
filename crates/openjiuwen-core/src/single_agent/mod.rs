@@ -1,4 +1,6 @@
 pub mod ability;
+pub mod ability_execution_error;
+pub mod agent_callback_manager;
 pub mod base;
 pub mod card;
 pub mod controller_agent;
