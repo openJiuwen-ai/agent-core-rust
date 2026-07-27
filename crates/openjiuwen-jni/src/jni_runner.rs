@@ -74,6 +74,13 @@ pub fn register_runner_methods(env: &mut JNIEnv) {
             ),
             fn_ptr: runner_native_run_agent_streaming as *mut std::ffi::c_void,
         },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeGenerateWorkflowKey"),
+            sig: jni::strings::JNIString::from(
+                "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+            ),
+            fn_ptr: runner_native_generate_workflow_key as *mut std::ffi::c_void,
+        },
     ];
 
     env.register_native_methods(CLASS_PATH, &methods)
@@ -142,9 +149,13 @@ fn extract_controller_answer(output_json: &serde_json::Value) -> serde_json::Val
         Ok(o) => o,
         Err(_) => return serde_json::json!({"output": "", "result_type": "answer"}),
     };
-    for chunk in &output.data {
-        if let Some(v) = extract_answer_from_payload(&chunk.payload) {
-            return v;
+    // Mirrors java `getDataAsChunks()`: only the chunk-list variant carries
+    // answer payloads; a map-variant output falls through to the default.
+    if let Some(chunks) = output.data_as_chunks() {
+        for chunk in chunks {
+            if let Some(v) = extract_answer_from_payload(&chunk.payload) {
+                return v;
+            }
         }
     }
     serde_json::json!({"output": "", "result_type": "answer"})
@@ -313,4 +324,22 @@ pub extern "system" fn runner_native_run_agent_streaming(
         &format!("Agent {} not found in any registry", agent_id),
         120100,
     )
+}
+
+/// Build the workflow cache key (mirrors `Runner.generateWorkflowKey` ->
+/// Rust `Runner::generate_workflow_key`). A null/empty `workflow_version`
+/// collapses to `None`, yielding `"{workflowId}_"` (matching Java's
+/// `workflowId + "_" + (workflowVersion != null ? workflowVersion : "")`).
+#[no_mangle]
+pub extern "system" fn runner_native_generate_workflow_key(
+    mut env: JNIEnv,
+    _class: JClass,
+    workflow_id: JString,
+    workflow_version: JString,
+) -> jstring {
+    let id = extract_jstring(&mut env, workflow_id);
+    let version = extract_optional_jstring(&mut env, workflow_version)
+        .filter(|v| !v.is_empty());
+    let key = Runner::generate_workflow_key(&id, version.as_deref());
+    new_jstring(&mut env, &key)
 }

@@ -4,6 +4,8 @@
 
 use std::collections::HashMap;
 
+use async_trait::async_trait;
+
 use crate::context_engine::context_utils::resolve_tool_name_from_message;
 use crate::context_engine::processor::base::{ProcessResult, ProcessorContext};
 use crate::context_engine::processor::{ContextEvent, ContextProcessor};
@@ -12,7 +14,7 @@ use crate::foundation::llm::message::BaseMessage;
 use serde_json::Value;
 
 /// Configuration for [`MicroCompactProcessor`]. Mirrors Java `MicroCompactProcessorConfig`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Deserialize)]
 pub struct MicroCompactProcessorConfig {
     pub trigger_threshold: u32,
     pub compactable_tool_names: Vec<String>,
@@ -131,6 +133,7 @@ impl MicroCompactProcessor {
     }
 }
 
+#[async_trait]
 impl ContextProcessor for MicroCompactProcessor {
     fn processor_type(&self) -> &str {
         "MicroCompactProcessor"
@@ -149,7 +152,7 @@ impl ContextProcessor for MicroCompactProcessor {
         self.has_any_tool_exceed_threshold(&all_messages)
     }
 
-    fn on_add_messages(
+    async fn on_add_messages(
         &mut self,
         context: &mut dyn ProcessorContext,
         messages_to_add: Vec<BaseMessage>,
@@ -316,8 +319,8 @@ mod tests {
         assert!(p.trigger_add_messages(&ctx, &[]));
     }
 
-    #[test]
-    fn on_add_clears_all_but_recent_per_tool() {
+    #[tokio::test]
+    async fn on_add_clears_all_but_recent_per_tool() {
         let mut p = MicroCompactProcessor::new(MicroCompactProcessorConfig {
             trigger_threshold: 2,
             keep_recent_per_tool: 1,
@@ -326,7 +329,7 @@ mod tests {
         .unwrap();
         let msgs = build_round_with_tool_results(5);
         let mut ctx = MockCtx { messages: msgs };
-        let result = p.on_add_messages(&mut ctx, Vec::new());
+        let result = p.on_add_messages(&mut ctx, Vec::new()).await;
         // context now mutated: all but the last grep result cleared
         let cleared = ctx
             .messages
@@ -341,8 +344,8 @@ mod tests {
         assert_eq!(ev.messages_to_modify.len(), 4);
     }
 
-    #[test]
-    fn does_not_clear_non_compactable_tool() {
+    #[tokio::test]
+    async fn does_not_clear_non_compactable_tool() {
         let mut p = MicroCompactProcessor::new(MicroCompactProcessorConfig {
             trigger_threshold: 1,
             keep_recent_per_tool: 1,
@@ -358,7 +361,7 @@ mod tests {
         }
         msgs.push(assistant_final("done"));
         let mut ctx = MockCtx { messages: msgs };
-        let _ = p.on_add_messages(&mut ctx, Vec::new());
+        let _ = p.on_add_messages(&mut ctx, Vec::new()).await;
         // bash is not compactable → nothing cleared
         let cleared = ctx
             .messages

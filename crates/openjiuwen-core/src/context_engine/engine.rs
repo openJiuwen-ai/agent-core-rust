@@ -5,6 +5,17 @@ use crate::common::exception::{BaseError, StatusCode, build_error};
 use crate::context_engine::config::ContextEngineConfig;
 use crate::context_engine::context::{ModelContext, SharedProcessor};
 use crate::context_engine::processor::base::ContextProcessor;
+use crate::context_engine::processor::compressor::{
+    CurrentRoundCompressor, CurrentRoundCompressorConfig, DialogueCompressor,
+    DialogueCompressorConfig, FullCompactProcessor, FullCompactProcessorConfig,
+    MicroCompactProcessor, MicroCompactProcessorConfig, RoundLevelCompressor,
+    RoundLevelCompressorConfig,
+};
+use crate::context_engine::processor::offloader::{
+    MessageOffloader, MessageOffloaderConfig, MessageSummaryOffloader,
+    MessageSummaryOffloaderConfig, ToolResultBudgetProcessor,
+    ToolResultBudgetProcessorConfig,
+};
 use crate::context_engine::schema::ProcessorSpec;
 use crate::session::checkpointer::SessionSnapshot;
 
@@ -65,6 +76,78 @@ fn create_processor(spec: &ProcessorSpec) -> Result<Box<dyn ContextProcessor + S
     Ok(factory(spec.config.clone()))
 }
 
+/// Register all built-in rust processors into the global factory map (mirrors
+/// Java `ContextEngine`'s static initializer, `ContextEngine.java:74-89`).
+/// Idempotent + override-friendly: each type is registered only if no factory
+/// is already registered for it, so a host that registers a custom factory
+/// (e.g. a JNI-bridge processor holding a live `Model`) keeps its override.
+/// Called from [`ContextEngine::new`].
+///
+/// The 5 LLM compressors (`CurrentRound`/`Dialogue`/`FullCompact`/`RoundLevel`/
+/// `MessageSummaryOffloader`) build their `Model` lazily from the
+/// `ModelClientConfig`/`ModelRequestConfig` carried in the deserialized config
+/// (at instantiation time inside `Processor::new`, not at registration). When
+/// the host supplies no model config they degrade to the no-LLM fallback path
+/// (matching Java's null-client behavior). `RoundLevelCompressor`'s `Model`
+/// field is `#[serde(skip)]` (`Model` isn't `Deserialize`), so it registers
+/// with `model: None` via this factory; a host wanting LLM compression for it
+/// registers a custom factory with a live `Arc<Model>`.
+fn ensure_default_processors() {
+    macro_rules! register_default {
+        ($type:expr, $config:ty, $processor:ty) => {
+            if !has_processor($type) {
+                register_processor($type, Arc::new(|cfg: serde_json::Value| {
+                    let config = serde_json::from_value::<$config>(cfg).unwrap_or_default();
+                    Box::new(<$processor>::new(config).unwrap_or_else(|e| {
+                        log::warn!(
+                            "ensure_default_processors: {} invalid config ({}), using default",
+                            $type,
+                            e
+                        );
+                        <$processor>::new(<$config>::default()).unwrap()
+                    })) as Box<dyn ContextProcessor + Send>
+                }));
+            }
+        };
+    }
+    register_default!(
+        "CurrentRoundCompressor",
+        CurrentRoundCompressorConfig,
+        CurrentRoundCompressor
+    );
+    register_default!(
+        "DialogueCompressor",
+        DialogueCompressorConfig,
+        DialogueCompressor
+    );
+    register_default!(
+        "FullCompactProcessor",
+        FullCompactProcessorConfig,
+        FullCompactProcessor
+    );
+    register_default!(
+        "MicroCompactProcessor",
+        MicroCompactProcessorConfig,
+        MicroCompactProcessor
+    );
+    register_default!("MessageOffloader", MessageOffloaderConfig, MessageOffloader);
+    register_default!(
+        "MessageSummaryOffloader",
+        MessageSummaryOffloaderConfig,
+        MessageSummaryOffloader
+    );
+    register_default!(
+        "ToolResultBudgetProcessor",
+        ToolResultBudgetProcessorConfig,
+        ToolResultBudgetProcessor
+    );
+    register_default!(
+        "RoundLevelCompressor",
+        RoundLevelCompressorConfig,
+        RoundLevelCompressor
+    );
+}
+
 /// Context engine — manages conversation context for agents.
 ///
 /// Responsibilities:
@@ -81,6 +164,7 @@ pub struct ContextEngine {
 
 impl ContextEngine {
     pub fn new(config: ContextEngineConfig) -> Self {
+        ensure_default_processors();
         Self {
             config,
             contexts: HashMap::new(),
@@ -104,7 +188,9 @@ impl ContextEngine {
         let mut procs = Vec::with_capacity(self.processor_specs.len());
         for spec in &self.processor_specs {
             match create_processor(spec) {
-                Ok(p) => procs.push(Arc::new(Mutex::new(p))),
+                // SharedProcessor is `Arc<tokio::sync::Mutex<...>>` (processor
+                // hooks are `async`, the guard is held across `.await`).
+                Ok(p) => procs.push(Arc::new(tokio::sync::Mutex::new(p))),
                 Err(e) => log::warn!(
                     "build_processors: failed to create '{}': {}",
                     spec.processor_type,
@@ -327,6 +413,33 @@ mod tests {
         let spec = ProcessorSpec::new(type_name, serde_json::Value::Null);
         let proc = create_processor(&spec).expect("create_processor should succeed");
         assert_eq!(proc.processor_type(), "EchoProc");
+    }
+
+    #[test]
+    fn ensure_default_processors_registers_builtins() {
+        // ContextEngine::new triggers ensure_default_processors (idempotent).
+        let _engine = ContextEngine::new(ContextEngineConfig::default());
+        for ty in [
+            "CurrentRoundCompressor",
+            "DialogueCompressor",
+            "FullCompactProcessor",
+            "MicroCompactProcessor",
+            "MessageOffloader",
+            "MessageSummaryOffloader",
+            "ToolResultBudgetProcessor",
+            "RoundLevelCompressor",
+        ] {
+            assert!(
+                has_processor(ty),
+                "ensure_default_processors should register {}",
+                ty
+            );
+        }
+        // A built-in spec with a null config resolves through the factory to a
+        // real processor (deserialize Null -> Config::default() -> Processor::new).
+        let spec = ProcessorSpec::new("MicroCompactProcessor", serde_json::Value::Null);
+        let proc = create_processor(&spec).expect("MicroCompactProcessor should resolve");
+        assert_eq!(proc.processor_type(), "MicroCompactProcessor");
     }
 
     #[test]

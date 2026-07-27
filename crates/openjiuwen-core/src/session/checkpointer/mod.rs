@@ -14,12 +14,96 @@
 //! NOT persisted yet.
 
 pub mod inmemory;
+pub mod persistence;
 
 use async_trait::async_trait;
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::common::exception::BaseError;
+use serde_json::Value;
+
+use crate::common::exception::{BaseError, StatusCode, build_error, build_error_with_kv};
 use crate::foundation::llm::message::BaseMessage;
+use crate::graph::GraphStore;
+use crate::session::config::Config;
+use crate::session::interaction::InteractiveInput;
+use crate::session::state_traits::State;
+
+// ---- Namespace constants + key builders (Java `Checkpointer`) ----
+
+/// Namespace for agent state under a session (Java `SESSION_NAMESPACE_AGENT`).
+pub const SESSION_NAMESPACE_AGENT: &str = "agent";
+
+/// Namespace for workflow state under a session (Java `SESSION_NAMESPACE_WORKFLOW`).
+pub const SESSION_NAMESPACE_WORKFLOW: &str = "workflow";
+
+/// Namespace for graph state under a workflow (Java `WORKFLOW_NAMESPACE_GRAPH`).
+pub const WORKFLOW_NAMESPACE_GRAPH: &str = "workflow-graph";
+
+/// Join key parts with `:` (Java `Checkpointer.buildKey`).
+pub fn build_key(parts: &[&str]) -> String {
+    parts.join(":")
+}
+
+/// Build a namespaced key `session_id:namespace:entity_id[:suffix...]`
+/// (Java `Checkpointer.buildKeyWithNamespace`). The leading three parts are
+/// mandatory; suffixes are optional.
+pub fn build_key_with_namespace(
+    session_id: &str,
+    namespace: &str,
+    entity_id: &str,
+    suffixes: &[&str],
+) -> String {
+    let mut s = String::with_capacity(
+        session_id.len() + namespace.len() + entity_id.len() + suffixes.iter().map(|x| x.len() + 1).sum::<usize>() + 2,
+    );
+    s.push_str(session_id);
+    s.push(':');
+    s.push_str(namespace);
+    s.push(':');
+    s.push_str(entity_id);
+    for suf in suffixes {
+        s.push(':');
+        s.push_str(suf);
+    }
+    s
+}
+
+/// Minimal session view the checkpointer lifecycle hooks need (Java
+/// `BaseSession`, narrowed to avoid a forward dependency on the concrete
+/// `BaseSession` struct - which lands in a later commit).
+///
+/// The hooks call `session.sessionId()`, `session.state().getState()` /
+/// `setState()` / `update()`, `session.config().getEnv(...)`, plus
+/// `getWorkflowId(session)` / `getAgentId(session)` (which fall back to
+/// `session_id` when the session is not a workflow/node session). Those
+/// fallbacks are encoded as default trait methods here so a plain agent
+/// session only has to implement `session_id` / `state` / `config`.
+pub trait CheckpointSession: Send + Sync {
+    /// Session id (Java `BaseSession.sessionId()`).
+    fn session_id(&self) -> &str;
+
+    /// Session state (Java `BaseSession.state()`). Returned as `&dyn State` so
+    /// the hooks can call `get_state` / `set_state` / `update` uniformly across
+    /// `SessionState` (agent) and `WorkflowCommitState` (workflow) state impls.
+    fn state(&self) -> &dyn State;
+
+    /// Session config (Java `BaseSession.config()`), for `get_env` lookups.
+    fn config(&self) -> &Config;
+
+    /// Workflow id for thread-id keying. Java `getWorkflowId` returns the
+    /// workflow id for `WorkflowSession` / `NodeSession`, else `session_id`.
+    /// Default: `session_id` (agent sessions have no workflow id).
+    fn workflow_id(&self) -> &str {
+        self.session_id()
+    }
+
+    /// Agent id for agent-storage keying. Java `getAgentId` reflectively reads
+    /// `session.agentId()`, falling back to `session_id`. Default: `session_id`.
+    fn agent_id(&self) -> &str {
+        self.session_id()
+    }
+}
 
 /// Snapshot of session state to persist.
 ///
@@ -158,6 +242,72 @@ pub trait Checkpointer: Send + Sync {
     async fn release(&self, session_id: &str) -> Result<(), BaseError> {
         self.clear(session_id).await
     }
+
+    // ---- Lifecycle hooks (Java `Checkpointer` abstract methods) ----
+    //
+    // Default no-op (Java's abstract methods have no default; the no-op default
+    // here is the non-breaking extension so existing impls keep compiling).
+    // `InMemoryCheckpointer` / `PersistenceCheckpointer` override these to
+    // save/restore the full session state map (a parallel channel to the
+    // message `save`/`recover` above).
+
+    /// Pre-workflow execution hook (Java `preWorkflowExecute`). Recovers
+    /// workflow state when `inputs` is `Some` (interactive resume); otherwise
+    /// either force-clears (config `FORCE_DEL_WORKFLOW_STATE_KEY`) or errors.
+    fn pre_workflow_execute(
+        &self,
+        _session: &dyn CheckpointSession,
+        _inputs: Option<&InteractiveInput>,
+    ) -> Result<(), BaseError> {
+        Ok(())
+    }
+
+    /// Post-workflow execution hook (Java `postWorkflowExecute`). On exception
+    /// or interrupt-result, saves the workflow checkpoint; on normal completion,
+    /// clears it.
+    fn post_workflow_execute(
+        &self,
+        _session: &dyn CheckpointSession,
+        _result: Option<&Value>,
+        _exception: Option<&BaseError>,
+    ) -> Result<(), BaseError> {
+        Ok(())
+    }
+
+    /// Pre-agent execution hook (Java `preAgentExecute`). Recovers agent state;
+    /// when `inputs` is `Some`, seeds `INTERACTIVE_INPUT` into state.
+    fn pre_agent_execute(
+        &self,
+        _session: &dyn CheckpointSession,
+        _inputs: Option<&Value>,
+    ) -> Result<(), BaseError> {
+        Ok(())
+    }
+
+    /// Interrupt agent execution for interaction (Java `interruptAgentExecute`).
+    /// Saves the agent checkpoint so a later `pre_agent_execute` can resume.
+    fn interrupt_agent_execute(
+        &self,
+        _session: &dyn CheckpointSession,
+    ) -> Result<(), BaseError> {
+        Ok(())
+    }
+
+    /// Post-agent execution hook (Java `postAgentExecute`). Saves the agent
+    /// checkpoint on completion.
+    fn post_agent_execute(
+        &self,
+        _session: &dyn CheckpointSession,
+    ) -> Result<(), BaseError> {
+        Ok(())
+    }
+
+    /// Graph store for workflow-graph checkpoints (Java `graphStore()`). Default
+    /// `None` (backends without graph storage return no store); `InMemory` /
+    /// `Persistence` override to return their graph store.
+    fn graph_store(&self) -> Option<&dyn GraphStore> {
+        None
+    }
 }
 
 /// Type alias for the shared checkpointer reference held by `Session`.
@@ -234,6 +384,241 @@ pub fn get_default_checkpointer() -> SharedCheckpointer {
 /// Useful for diagnostics ("persistence: enabled/disabled").
 pub fn has_persistent_default() -> bool {
     DEFAULT_CHECKPOINTER.get().is_some()
+}
+
+// ---------------------------------------------------------------------------
+// Config / Provider / Factory (Java `CheckpointerConfig` + `CheckpointerProvider`
+// + `CheckpointerFactory`)
+// ---------------------------------------------------------------------------
+
+/// Checkpointer configuration (Java `CheckpointerConfig`). `type` selects the
+/// provider (default `"in_memory"`); `conf` is the provider-specific config map
+/// (e.g. `{"kv_store": <BaseKVStore>}` for the persistence provider).
+#[derive(Debug, Clone)]
+pub struct CheckpointerConfig {
+    type_: String,
+    conf: HashMap<String, Value>,
+}
+
+impl Default for CheckpointerConfig {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CheckpointerConfig {
+    /// Default config: type `"in_memory"`, empty conf.
+    pub fn new() -> Self {
+        Self {
+            type_: TYPE_IN_MEMORY.to_string(),
+            conf: HashMap::new(),
+        }
+    }
+
+    /// Build a config with an explicit type + conf (both null-coalesce:
+    /// `type` -> `"in_memory"`, `conf` -> empty map).
+    pub fn with(type_: Option<&str>, conf: Option<HashMap<String, Value>>) -> Self {
+        Self {
+            type_: type_.unwrap_or(TYPE_IN_MEMORY).to_string(),
+            conf: conf.unwrap_or_default(),
+        }
+    }
+
+    pub fn type_(&self) -> &str {
+        &self.type_
+    }
+
+    pub fn set_type(&mut self, type_: &str) {
+        self.type_ = type_.to_string();
+    }
+
+    pub fn conf(&self) -> &HashMap<String, Value> {
+        &self.conf
+    }
+
+    pub fn set_conf(&mut self, conf: HashMap<String, Value>) {
+        self.conf = conf;
+    }
+}
+
+/// Provider that builds a checkpointer from a config map (Java
+/// `CheckpointerProvider`, discovered via `ServiceLoader` in Java; in Rust,
+/// providers are registered programmatically into [`CheckpointerFactory`]).
+pub trait CheckpointerProvider: Send + Sync {
+    /// Type name this provider handles (e.g. `"in_memory"`, `"persistence"`).
+    fn type_name(&self) -> &str;
+    /// Build a checkpointer from the config map.
+    fn create(&self, conf: &HashMap<String, Value>) -> Result<SharedCheckpointer, BaseError>;
+}
+
+// ---- type-name constants ----
+
+/// `"in_memory"` (Java `InMemoryCheckpointerProvider.typeName()`).
+pub const TYPE_IN_MEMORY: &str = "in_memory";
+/// `"persistence"` (Java `PersistenceCheckpointerProvider.typeName()`).
+pub const TYPE_PERSISTENCE: &str = "persistence";
+
+/// Checkpointer registry/factory (Java `CheckpointerFactory`). Holds two maps:
+/// `REGISTRY` (type-name -> provider, drives [`CheckpointerFactory::create`])
+/// and `TYPE_CHECKPOINTERS` (store-type -> pre-built instance, drives
+/// [`CheckpointerFactory::get_checkpointer`]). A process-default checkpointer
+/// mirrors Java's `defaultCheckpointer` field (and the existing
+/// [`set_default_checkpointer`]/[`get_default_checkpointer`] pair - the factory
+/// methods delegate to those to keep a single source of truth).
+pub struct CheckpointerFactory;
+
+impl CheckpointerFactory {
+    /// Provider registry: type-name -> provider.
+    fn registry() -> &'static std::sync::Mutex<HashMap<String, Arc<dyn CheckpointerProvider>>> {
+        static REGISTRY: std::sync::OnceLock<std::sync::Mutex<HashMap<String, Arc<dyn CheckpointerProvider>>>> =
+            std::sync::OnceLock::new();
+        REGISTRY.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+    }
+
+    /// Pre-built instance cache: store-type -> checkpointer (Java
+    /// `TYPE_CHECKPOINTERS`).
+    fn type_checkpointers() -> &'static std::sync::Mutex<HashMap<String, SharedCheckpointer>> {
+        static TYPE_CHECKPOINTERS: std::sync::OnceLock<std::sync::Mutex<HashMap<String, SharedCheckpointer>>> =
+            std::sync::OnceLock::new();
+        TYPE_CHECKPOINTERS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+    }
+
+    /// Register a provider under `name` (Java `register` - overwrites).
+    pub fn register(name: &str, provider: Arc<dyn CheckpointerProvider>) {
+        if let Ok(mut reg) = Self::registry().lock() {
+            reg.insert(name.to_string(), provider);
+            // Java's static init aliases redis -> redis_checkpointer_cluster.
+            // Mirror for the persistence type: a `redis_checkpointer_cluster`
+            // alias pointing at the persistence provider when only one is set.
+            if name == TYPE_PERSISTENCE
+                && !reg.contains_key(TYPE_REDIS_CLUSTER)
+            {
+                if let Some(p) = reg.get(TYPE_PERSISTENCE).cloned() {
+                    reg.insert(TYPE_REDIS_CLUSTER.to_string(), p);
+                }
+            }
+        }
+    }
+
+    /// Create a checkpointer from a [`CheckpointerConfig`] (Java `create(config)`).
+    pub fn create_from_config(
+        conf: &CheckpointerConfig,
+    ) -> Result<SharedCheckpointer, BaseError> {
+        Self::create(conf.type_(), conf.conf())
+    }
+
+    /// Create a checkpointer by provider type-name + conf map (Java
+    /// `create(type, conf)`). Errors if no provider is registered for `type`.
+    pub fn create(
+        type_: &str,
+        conf: &HashMap<String, Value>,
+    ) -> Result<SharedCheckpointer, BaseError> {
+        let provider = {
+            let reg = Self::registry()
+                .lock()
+                .map_err(|e| build_error(StatusCode::CheckpointerConfigError, format!("registry lock: {e}")))?;
+            reg.get(type_)
+                .cloned()
+                .ok_or_else(|| {
+                    build_error_with_kv(
+                        StatusCode::CheckpointerConfigError,
+                        "",
+                        &[
+                            ("reason", Value::String(format!("No checkpointer provider registered for type: {type_}"))),
+                        ],
+                    )
+                })?
+        };
+        provider.create(conf)
+    }
+
+    /// Set a pre-built checkpointer for `store_type` (Java `setCheckpointer`).
+    pub fn set_checkpointer(store_type: &str, checkpointer: SharedCheckpointer) {
+        if let Ok(mut tc) = Self::type_checkpointers().lock() {
+            tc.insert(store_type.to_string(), checkpointer);
+        }
+    }
+
+    /// Resolve a checkpointer for `store_type` (Java `getCheckpointer(storeType)`).
+    /// Resolution order: (1) `TYPE_CHECKPOINTERS[store_type]` if non-empty;
+    /// (2) `"in_memory"` -> a shared in-memory singleton; (3) the process
+    /// default if set; (4) the in-memory singleton fallback.
+    pub fn get_checkpointer(store_type: Option<&str>) -> SharedCheckpointer {
+        if let Some(st) = store_type {
+            if !st.is_empty() {
+                if let Ok(tc) = Self::type_checkpointers().lock() {
+                    if let Some(cp) = tc.get(st) {
+                        return Arc::clone(cp);
+                    }
+                }
+                if st == TYPE_IN_MEMORY {
+                    return default_inmemory_singleton();
+                }
+            }
+        }
+        if has_persistent_default() {
+            return get_default_checkpointer();
+        }
+        default_inmemory_singleton()
+    }
+
+    /// Resolve the default checkpointer (Java `getCheckpointer()`).
+    pub fn get_default() -> SharedCheckpointer {
+        Self::get_checkpointer(None)
+    }
+}
+
+/// Alias for the redis-cluster checkpointer (Java static-init alias of `redis`).
+pub const TYPE_REDIS_CLUSTER: &str = "redis_checkpointer_cluster";
+
+/// Shared in-memory singleton (Java `DEFAULT_INMEMORY_CHECKPOINTER`) - a single
+/// `InMemoryCheckpointer` reused across `get_checkpointer("in_memory")` calls so
+/// save/recover stay correlated.
+fn default_inmemory_singleton() -> SharedCheckpointer {
+    static SINGLETON: std::sync::OnceLock<SharedCheckpointer> = std::sync::OnceLock::new();
+    SINGLETON
+        .get_or_init(|| Arc::new(inmemory::InMemoryCheckpointer::new()))
+        .clone()
+}
+
+// ---------------------------------------------------------------------------
+// Storage trait (Java `Storage` abstract class)
+// ---------------------------------------------------------------------------
+
+/// Agent/workflow state storage base (Java `Storage`). The persistence
+/// checkpointer's per-channel storages (agent / workflow) implement this so the
+/// lifecycle hooks can delegate `save` / `recover` / `is_exists` uniformly.
+///
+/// `clear(id)` mirrors Java's abstract `clear(String id)` - which is a no-op in
+/// both Java impls (clearing needs both the entity id AND the session id); the
+/// real clear is the checkpointer's [`Checkpointer::release`] / a session-scoped
+/// clear. The no-op default here preserves that parity.
+pub trait Storage: Send + Sync {
+    /// Persist the session's full state map (Java `save(session)`).
+    fn save(&self, session: &dyn CheckpointSession) -> Result<(), BaseError>;
+
+    /// Restore the session's full state map (Java `recover(session, inputs)`).
+    /// `inputs` is the interactive-resume input (workflow channel); agent
+    /// storages ignore it.
+    fn recover(
+        &self,
+        session: &dyn CheckpointSession,
+        inputs: Option<&InteractiveInput>,
+    ) -> Result<(), BaseError>;
+
+    /// Clear by entity id (Java `clear(id)` - no-op parity, needs session id).
+    fn clear(&self, _id: &str) -> Result<(), BaseError> {
+        Ok(())
+    }
+
+    /// Whether a checkpoint exists for the session (Java `isExists(session)`).
+    fn is_exists(&self, session: &dyn CheckpointSession) -> Result<bool, BaseError>;
+
+    /// Convenience: recover without interactive input (Java `recover(session)`
+    /// overload -> `recover(session, null)`).
+    fn recover_default(&self, session: &dyn CheckpointSession) -> Result<(), BaseError> {
+        self.recover(session, None)
+    }
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use futures::Stream;
 use std::pin::Pin;
+use std::sync::Arc;
 
 use crate::common::exception::{BaseError, StatusCode, build_error};
 use crate::context_engine::context::ModelContext;
@@ -12,11 +13,15 @@ use crate::foundation::tool::schema::ToolInfo;
 use crate::session::session::{Session, create_agent_session};
 use crate::session::stream::OutputSchema;
 use crate::single_agent::ability::AbilityManager;
+use crate::single_agent::agent_callback_manager::{AgentCallback, AgentCallbackManager};
 use crate::single_agent::base::BaseAgent;
 use crate::single_agent::card::AgentCard;
 use crate::single_agent::prompt_builder::{PromptSection, SystemPromptBuilder};
+use crate::single_agent::rail::{
+    AgentCallbackContext, AgentCallbackEvent, AgentRail,
+};
 use crate::single_agent::react_config::ReActAgentConfig;
-use crate::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail};
+use crate::single_agent::skills::{GitHubTree, SkillUtil};
 
 /// ReActAgent — Reasoning + Acting paradigm agent implementation.
 ///
@@ -31,7 +36,15 @@ pub struct ReActAgent {
     prompt_builder: SystemPromptBuilder,
     llm: Option<Model>,
     context_engine: ContextEngine,
-    rails: Vec<Box<dyn AgentRail>>,
+    /// Callback/rail registry. Absorbs java `BaseAgent.agentCallbackManager`
+    /// (rails + standalone callbacks), dispatching in-process via
+    /// [`AgentCallbackManager::execute`] (rust has no `Runner.callbackFramework()`
+    /// global registry). Replaces the prior `rails: Vec<Box<dyn AgentRail>>` +
+    /// hand-rolled `fire_tool_event` dispatch.
+    callback_manager: AgentCallbackManager,
+    /// Lazy-initialized skill registry. `None` until `lazy_init_skill` runs with
+    /// a non-empty `sys_operation_id` (mirrors java `BaseAgent.skillUtil`).
+    skill_util: Option<SkillUtil>,
 }
 
 impl crate::single_agent::rail::AgentRef for ReActAgent {}
@@ -42,49 +55,94 @@ impl ReActAgent {
         let mut context_engine = ContextEngine::new(config.context_engine_config.clone());
         context_engine.set_processor_specs(config.context_processors.clone());
 
-        Self {
-            card,
+        let mut agent = Self {
+            card: card.clone(),
             config,
             ability_manager: AbilityManager::new(),
             prompt_builder: SystemPromptBuilder::new(),
             llm: None,
             context_engine,
-            rails: Vec::new(),
-        }
+            callback_manager: AgentCallbackManager::new(card.id()),
+            skill_util: None,
+        };
+        // java `BaseAgent` ctor calls `lazyInitSkill()`; with the default config
+        // `sys_operation_id` is `None`, so this is a no-op here (parity).
+        agent.lazy_init_skill();
+        agent
     }
 
     pub fn with_config(card: AgentCard, config: ReActAgentConfig) -> Self {
         let mut context_engine = ContextEngine::new(config.context_engine_config.clone());
         context_engine.set_processor_specs(config.context_processors.clone());
 
-        Self {
-            card,
+        let mut agent = Self {
+            card: card.clone(),
             config,
             ability_manager: AbilityManager::new(),
             prompt_builder: SystemPromptBuilder::new(),
             llm: None,
             context_engine,
-            rails: Vec::new(),
-        }
+            callback_manager: AgentCallbackManager::new(card.id()),
+            skill_util: None,
+        };
+        // Parity with java ctor: lazy-init the skill registry if the config
+        // carries a sys_operation_id. The prompt builder is intentionally left
+        // empty here (matching the prior rust behavior) - it is populated by
+        // `configure()` / `rebuild_prompt_builder_from_config()` when the host
+        // applies a config explicitly.
+        agent.lazy_init_skill();
+        agent
     }
 
     /// Configure the agent. Replaces config and resets LLM if provider changed.
+    ///
+    /// Mirrors java `ReActAgent.configure(ReActAgentConfig)`: resets the LLM
+    /// when the model provider/key/base changes, rebuilds the context engine
+    /// when its config changes, (re)inits the skill registry when
+    /// `sys_operation_id` changes, and rebuilds the prompt builder from the
+    /// new config. `initMemoryScope` (LongTermMemory) is deferred - see
+    /// [`Self::init_memory_scope`].
     pub fn configure(&mut self, config: ReActAgentConfig) -> &mut Self {
-        if self.config.model_provider != config.model_provider
-            || self.config.api_key != config.api_key
-            || self.config.api_base != config.api_base
+        let old_config = std::mem::replace(&mut self.config, config);
+
+        // Reset LLM if model config changed.
+        if old_config.model_provider != self.config.model_provider
+            || old_config.api_key != self.config.api_key
+            || old_config.api_base != self.config.api_base
         {
             self.llm = None;
         }
 
-        if self.config.context_engine_config != config.context_engine_config {
-            self.context_engine = ContextEngine::new(config.context_engine_config.clone());
+        // Rebuild context engine if its config changed.
+        if old_config.context_engine_config != self.config.context_engine_config {
+            self.context_engine = ContextEngine::new(self.config.context_engine_config.clone());
         }
         // (Re)apply processor specs so a configure() with new processors takes
         // effect on subsequently-created contexts.
-        self.context_engine.set_processor_specs(config.context_processors.clone());
+        self.context_engine.set_processor_specs(self.config.context_processors.clone());
 
-        let system_content = config.prompt_template.iter()
+        // Re-init memory scope if changed (deferred - LongTermMemory not ported).
+        if old_config.mem_scope_id != self.config.mem_scope_id {
+            self.init_memory_scope();
+        }
+
+        // Reset skill registry if sys_operation_id changed.
+        if old_config.sys_operation_id != self.config.sys_operation_id {
+            self.lazy_init_skill();
+        }
+
+        self.rebuild_prompt_builder_from_config();
+
+        self
+    }
+
+    /// Rebuild the prompt builder from the current config. Mirrors java
+    /// `rebuildPromptBuilderFromConfig()`: collects the `system` role messages
+    /// from `prompt_template` into an identity section, and constructs the
+    /// builder with the config's `prompt_mode` (java 2-arg ctor
+    /// `new SystemPromptBuilder(DEFAULT_LANGUAGE, promptMode)`).
+    fn rebuild_prompt_builder_from_config(&mut self) {
+        let system_content = self.config.prompt_template.iter()
             .filter_map(|msg| {
                 if msg.get("role").and_then(|r| r.as_str()) == Some("system") {
                     msg.get("content").and_then(|c| c.as_str())
@@ -95,16 +153,54 @@ impl ReActAgent {
             .collect::<Vec<_>>()
             .join("\n\n");
 
-        self.config = config;
+        self.prompt_builder = SystemPromptBuilder::with_language_mode(
+            crate::single_agent::prompt_builder::DEFAULT_LANGUAGE,
+            &self.config.prompt_mode,
+        );
+        self.prompt_builder.add_section(PromptSection::single(
+            "cn", "identity", system_content, 10,
+        ));
+    }
 
-        self.prompt_builder = SystemPromptBuilder::new();
-        self.prompt_builder.add_section(PromptSection {
-            name: "identity".to_string(),
-            content: serde_json::Value::String(system_content),
-            priority: 10,
-        });
+    /// Lazy-init the skill registry from the config's `sys_operation_id`.
+    /// Mirrors java `BaseAgent.lazyInitSkill()`: creates a `SkillUtil` on first
+    /// sight of a non-empty sys op id, or updates the existing one's id.
+    /// No-op when `sys_operation_id` is `None`.
+    fn lazy_init_skill(&mut self) {
+        let Some(sysop) = self.config.sys_operation_id.as_ref() else {
+            return;
+        };
+        if sysop.is_empty() {
+            return;
+        }
+        if let Some(util) = self.skill_util.as_mut() {
+            util.set_sys_operation_id(sysop);
+        } else {
+            self.skill_util = Some(SkillUtil::new(sysop));
+        }
+    }
 
-        self
+    /// Initialize the long-term memory scope. **Deferred**: rust has no
+    /// `LongTermMemory` singleton (the memory module is a separate proposal).
+    /// Kept as a no-op stub so `configure`'s parity flow (java calls
+    /// `initMemoryScope` when `memScopeId` changes) compiles and is documented;
+    /// the actual memory-scope wiring lands with the memory module sink.
+    fn init_memory_scope(&self) {
+        // no-op: LongTermMemory not yet ported (see plan §DEFER).
+    }
+
+    /// Return the active LLM instance, or `None` when it has not been
+    /// initialized. Mirrors java `peekLlm()`. Does NOT lazy-create (use
+    /// [`Self::get_llm`] for the lazy-create path).
+    pub fn peek_llm(&self) -> Option<&Model> {
+        self.llm.as_ref()
+    }
+
+    /// Override the active LLM instance for subsequent model calls. Mirrors java
+    /// `setLlm(Model)`: a `None` clears the override and lets the agent lazily
+    /// rebuild from configuration on the next [`Self::get_llm`].
+    pub fn set_llm(&mut self, llm: Option<Model>) {
+        self.llm = llm;
     }
 
     /// Get or lazy-create the LLM model instance.
@@ -163,7 +259,8 @@ impl ReActAgent {
             tool_calls: None,
             reasoning_content: None,
             metadata: None,
-        });
+        })
+        .await;
 
         let tools = self.ability_manager.list_tool_info();
 
@@ -185,7 +282,8 @@ impl ReActAgent {
                 tool_calls: ai_message.tool_calls.clone(),
                 reasoning_content: ai_message.reasoning_content.clone(),
                 metadata: None,
-            });
+            })
+            .await;
 
             if !ai_message.has_tool_calls() {
                 let output = ai_message.content_str();
@@ -227,7 +325,8 @@ impl ReActAgent {
                         tool_calls: None,
                         reasoning_content: None,
                         metadata: msg.metadata.clone(),
-                    });
+                    })
+                    .await;
                 }
             }
         }
@@ -257,7 +356,8 @@ impl ReActAgent {
             tool_calls: None,
             reasoning_content: None,
             metadata: None,
-        });
+        })
+        .await;
 
         let tools = self.ability_manager.list_tool_info();
 
@@ -335,7 +435,8 @@ impl ReActAgent {
                 tool_calls: ai_message.tool_calls.clone(),
                 reasoning_content: ai_message.reasoning_content.clone(),
                 metadata: None,
-            });
+            })
+            .await;
 
             if !ai_message.has_tool_calls() {
                 let output = ai_message.content_str();
@@ -443,7 +544,8 @@ impl ReActAgent {
                         tool_calls: None,
                         reasoning_content: None,
                         metadata: msg.metadata.clone(),
-                    });
+                    })
+                    .await;
                 }
             }
 
@@ -487,7 +589,7 @@ impl ReActAgent {
         tool_msg: Option<serde_json::Value>,
         exception: Option<&str>,
     ) {
-        if self.rails.is_empty() {
+        if !self.callback_manager.has_hooks(event) {
             return;
         }
         let inputs = serde_json::json!({
@@ -497,7 +599,7 @@ impl ReActAgent {
             "tool_result": tool_result,
             "tool_msg": tool_msg,
         });
-        let ctx = AgentCallbackContext {
+        let mut ctx = AgentCallbackContext {
             event: Some(event),
             inputs,
             extra: std::collections::HashMap::new(),
@@ -505,17 +607,7 @@ impl ReActAgent {
             retry_attempt: 0,
             ..AgentCallbackContext::default()
         };
-        for rail in &self.rails {
-            // Rail event methods return () (default impls are no-ops). One
-            // failing rail must not poison the others or the loop — but since
-            // they return (), there's nothing to propagate; just call them.
-            match event {
-                AgentCallbackEvent::BeforeToolCall => rail.before_tool_call(&ctx).await,
-                AgentCallbackEvent::AfterToolCall => rail.after_tool_call(&ctx).await,
-                AgentCallbackEvent::OnToolException => rail.on_tool_exception(&ctx).await,
-                _ => {}
-            }
-        }
+        self.callback_manager.execute(event, &mut ctx).await;
     }
 }
 
@@ -527,11 +619,120 @@ impl BaseAgent for ReActAgent {
     fn prompt_builder(&self) -> &SystemPromptBuilder { &self.prompt_builder }
     fn prompt_builder_mut(&mut self) -> &mut SystemPromptBuilder { &mut self.prompt_builder }
 
+    fn agent_callback_manager(&self) -> &AgentCallbackManager {
+        &self.callback_manager
+    }
+
+    fn agent_callback_manager_mut(&mut self) -> &mut AgentCallbackManager {
+        &mut self.callback_manager
+    }
+
+    /// Mirrors java `BaseAgent.configure(Object)`. The trait dispatch path
+    /// takes a `serde_json::Value` (object-safe; java `Object`); the concrete
+    /// [`ReActAgent::configure`] (takes `ReActAgentConfig`) is the host path
+    /// used by the PyO3 bindings. Here we deserialize the value into a
+    /// `ReActAgentConfig` and delegate.
+    async fn configure(&mut self, config: serde_json::Value) -> Result<(), BaseError> {
+        let cfg: ReActAgentConfig = if config.is_null() {
+            ReActAgentConfig::default()
+        } else {
+            serde_json::from_value(config).map_err(|e| {
+                build_error(
+                    StatusCode::ConfigError,
+                    format!("invalid ReActAgentConfig: {}", e),
+                )
+            })?
+        };
+        ReActAgent::configure(self, cfg);
+        Ok(())
+    }
+
+    fn get_config(&self) -> serde_json::Value {
+        serde_json::to_value(&self.config).unwrap_or(serde_json::Value::Null)
+    }
+
+    /// Register skills from a path holder. Mirrors java
+    /// `BaseAgent.registerSkill(skillPath)`: lazy-inits the `SkillUtil`, then
+    /// delegates. `skill_path` is a JSON string or array of strings.
+    fn register_skill(&mut self, skill_path: &serde_json::Value) {
+        self.lazy_init_skill();
+        if let Some(util) = self.skill_util.as_mut() {
+            util.register_skills(skill_path);
+        }
+    }
+
+    /// Register remote skills from GitHub. Mirrors java
+    /// `registerRemoteSkills(skillsDir, githubTree, token)`: delegates to the
+    /// `SkillUtil` (lazy-inited first so a host can call this before
+    /// `register_skill`).
+    async fn register_remote_skills(
+        &mut self,
+        skills_dir: &str,
+        github_tree: &GitHubTree,
+        token: Option<&str>,
+    ) -> Result<(), BaseError> {
+        self.lazy_init_skill();
+        if let Some(util) = self.skill_util.as_mut() {
+            util.register_remote_skills(skills_dir, github_tree, token)
+                .await
+                .map_err(|e| BaseError::from(&e))?;
+        }
+        Ok(())
+    }
+
+    /// Register a standalone callback for an event. Mirrors java
+    /// `BaseAgent.registerCallback(event, callback, priority)` -> forwards to
+    /// the agent's callback manager.
+    fn register_callback(
+        &mut self,
+        event: AgentCallbackEvent,
+        callback: Arc<dyn AgentCallback>,
+        priority: i32,
+    ) {
+        self.callback_manager.register_callback(event, callback, priority);
+    }
+
+    /// Unregister a rail. Mirrors java `BaseAgent.unregisterRail(rail)`: removes
+    /// it from the manager, then runs `uninit` and removes the rail's tools
+    /// from the `AbilityManager`. The manager matches by raw pointer identity
+    /// (rust has no `Object.equals`).
+    async fn unregister_rail(&mut self, rail: &dyn AgentRail) -> Result<(), BaseError> {
+        let key = rail as *const dyn AgentRail as *const () as usize;
+        let removed = self.callback_manager.unregister_rail_by_key(key);
+        if let Some(mut r) = removed {
+            r.uninit(self as &dyn crate::single_agent::rail::AgentRef);
+            // Drop the rail's tools from the ability manager (java parity).
+            for tool in r.tools() {
+                self.ability_manager.remove(tool.name());
+            }
+        }
+        Ok(())
+    }
+
+    /// Dispatch a callback event to all registered rails/callbacks. Mirrors
+    /// java `BaseAgent.fireCallbackEvent(event, ctx)` ->
+    /// `agentCallbackManager.execute`.
+    fn fire_callback_event<'a, 'b>(
+        &'b self,
+        event: AgentCallbackEvent,
+        ctx: &'b mut AgentCallbackContext<'a>,
+    ) -> Pin<Box<dyn std::future::Future<Output = ()> + Send + 'b>>
+    where
+        'a: 'b,
+    {
+        Box::pin(self.callback_manager.execute(event, ctx))
+    }
+
     async fn register_rail(&mut self, mut rail: Box<dyn AgentRail>) -> Result<(), BaseError> {
         // `init` receives the agent as an opaque `AgentRef` (Java: `init(Object
         // agent)`). ReActAgent implements the empty AgentRef marker trait.
         rail.init(self as &dyn crate::single_agent::rail::AgentRef);
-        self.rails.push(rail);
+        // Add the rail's tools to the ability manager (java `BaseAgent.registerRail`
+        // loops `rail.tools()` into `abilityManager.add`).
+        for tool in rail.tools() {
+            self.ability_manager.add(tool);
+        }
+        self.callback_manager.register_rail(rail);
         Ok(())
     }
 
@@ -589,5 +790,205 @@ impl BaseAgent for ReActAgent {
         });
 
         Box::pin(tokio_stream::wrappers::ReceiverStream::new(rx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::foundation::tool::base::ToolCard;
+    use crate::single_agent::prompt_builder::PromptSection;
+    use std::sync::{Arc, Mutex};
+
+    /// Build a config with the given system-role prompt content, prompt mode,
+    /// and optional `sys_operation_id`.
+    fn config_with(system_content: &str, prompt_mode: &str, sysop: Option<&str>) -> ReActAgentConfig {
+        let mut cfg = ReActAgentConfig::default();
+        if !system_content.is_empty() {
+            cfg.prompt_template = vec![serde_json::json!({
+                "role": "system",
+                "content": system_content,
+            })];
+        }
+        cfg.prompt_mode = prompt_mode.to_string();
+        cfg.sys_operation_id = sysop.map(|s| s.to_string());
+        cfg
+    }
+
+    #[test]
+    fn peek_llm_none_on_new_agent() {
+        let agent = ReActAgent::new(AgentCard::new("a1", "A", ""));
+        assert!(agent.peek_llm().is_none());
+    }
+
+    #[test]
+    fn set_llm_clear_overrides_to_none() {
+        let mut agent = ReActAgent::new(AgentCard::new("a1", "A", ""));
+        // set_llm(None) on an uninitialized agent stays None (clears override).
+        agent.set_llm(None);
+        assert!(agent.peek_llm().is_none());
+    }
+
+    #[test]
+    fn lazy_init_skill_noop_without_sysop() {
+        let agent = ReActAgent::new(AgentCard::new("a1", "A", ""));
+        assert!(agent.skill_util.is_none());
+    }
+
+    #[test]
+    fn lazy_init_skill_creates_skill_util_for_sysop() {
+        let agent = ReActAgent::with_config(
+            AgentCard::new("a1", "A", ""),
+            config_with("", "full", Some("sysop-1")),
+        );
+        assert!(agent.skill_util.is_some());
+    }
+
+    #[test]
+    fn configure_applies_identity_section() {
+        let mut agent = ReActAgent::new(AgentCard::new("a1", "A", ""));
+        agent.configure(config_with("hello-system", "full", None));
+        assert!(agent.prompt_builder().build().contains("hello-system"));
+    }
+
+    #[test]
+    fn configure_prompt_mode_none_excludes_non_identity_sections() {
+        let mut agent = ReActAgent::new(AgentCard::new("a1", "A", ""));
+        agent.configure(config_with("id-content", "none", None));
+        agent
+            .prompt_builder_mut()
+            .add_section(PromptSection::single("cn", "extra", "EXTRA", 5));
+        let built = agent.prompt_builder().build();
+        assert!(built.contains("id-content"));
+        assert!(!built.contains("EXTRA"));
+    }
+
+    #[test]
+    fn configure_prompt_mode_full_includes_non_identity_sections() {
+        let mut agent = ReActAgent::new(AgentCard::new("a1", "A", ""));
+        agent.configure(config_with("id-content", "full", None));
+        agent
+            .prompt_builder_mut()
+            .add_section(PromptSection::single("cn", "extra", "EXTRA", 5));
+        let built = agent.prompt_builder().build();
+        assert!(built.contains("EXTRA"));
+    }
+
+    #[tokio::test]
+    async fn trait_configure_deserializes_value() {
+        let mut agent = ReActAgent::new(AgentCard::new("a1", "A", ""));
+        let val = serde_json::json!({
+            "prompt_mode": "full",
+            "prompt_template": [{"role": "system", "content": "from-json"}],
+        });
+        BaseAgent::configure(&mut agent, val).await.unwrap();
+        assert!(agent.prompt_builder().build().contains("from-json"));
+    }
+
+    #[tokio::test]
+    async fn trait_configure_rejects_invalid_value() {
+        let mut agent = ReActAgent::new(AgentCard::new("a1", "A", ""));
+        let err = BaseAgent::configure(&mut agent, serde_json::json!("not-an-object"))
+            .await
+            .unwrap_err();
+        assert_eq!(err.status(), StatusCode::ConfigError);
+    }
+
+    #[test]
+    fn get_config_serializes_config() {
+        let mut agent = ReActAgent::new(AgentCard::new("a1", "A", ""));
+        agent.configure(config_with("", "minimal", Some("sysop-x")));
+        let cfg = agent.get_config();
+        assert_eq!(
+            cfg.get("prompt_mode").and_then(|v| v.as_str()),
+            Some("minimal")
+        );
+        assert_eq!(
+            cfg.get("sys_operation_id").and_then(|v| v.as_str()),
+            Some("sysop-x")
+        );
+    }
+
+    // --- callback manager wiring ---
+
+    /// A test rail that exposes tools and records the tool-lifecycle events it
+    /// receives (mirrors the `RecordingRail` pattern in agent_callback_manager).
+    struct ToolRail {
+        tools: Vec<ToolCard>,
+        events: Arc<Mutex<Vec<AgentCallbackEvent>>>,
+    }
+
+    #[async_trait]
+    impl AgentRail for ToolRail {
+        fn tools(&self) -> Vec<ToolCard> {
+            self.tools.clone()
+        }
+        async fn before_tool_call(&self, _ctx: &AgentCallbackContext<'_>) {
+            self.events
+                .lock()
+                .unwrap()
+                .push(AgentCallbackEvent::BeforeToolCall);
+        }
+        async fn after_tool_call(&self, _ctx: &AgentCallbackContext<'_>) {
+            self.events
+                .lock()
+                .unwrap()
+                .push(AgentCallbackEvent::AfterToolCall);
+        }
+    }
+
+    #[tokio::test]
+    async fn register_rail_adds_rail_tools_to_ability_manager() {
+        let mut agent = ReActAgent::new(AgentCard::new("a1", "A", ""));
+        let rail = Box::new(ToolRail {
+            tools: vec![ToolCard::new("t1", "search", "search the web")],
+            events: Arc::new(Mutex::new(vec![])),
+        });
+        agent.register_rail(rail).await.unwrap();
+        let infos = agent.ability_manager().list_tool_info();
+        assert!(infos.iter().any(|t| t.name == "search"));
+    }
+
+    #[tokio::test]
+    async fn fire_tool_event_dispatches_via_callback_manager() {
+        let mut agent = ReActAgent::new(AgentCard::new("a1", "A", ""));
+        let events = Arc::new(Mutex::new(vec![]));
+        let rail = Box::new(ToolRail {
+            tools: vec![],
+            events: events.clone(),
+        });
+        agent.register_rail(rail).await.unwrap();
+        agent
+            .fire_tool_event(
+                AgentCallbackEvent::BeforeToolCall,
+                &serde_json::Value::Null,
+                "search",
+                &serde_json::Value::Null,
+                None,
+                None,
+                None,
+            )
+            .await;
+        assert!(events
+            .lock()
+            .unwrap()
+            .contains(&AgentCallbackEvent::BeforeToolCall));
+    }
+
+    #[tokio::test]
+    async fn fire_tool_event_noop_without_hooks() {
+        let agent = ReActAgent::new(AgentCard::new("a1", "A", ""));
+        // No rails/callbacks registered -> fire is a no-op (must not panic).
+        agent
+            .fire_tool_event(
+                AgentCallbackEvent::BeforeToolCall,
+                &serde_json::Value::Null,
+                "search",
+                &serde_json::Value::Null,
+                None,
+                None,
+                None,
+            )
+            .await;
     }
 }

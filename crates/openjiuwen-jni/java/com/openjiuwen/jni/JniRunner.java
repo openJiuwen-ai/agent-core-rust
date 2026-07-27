@@ -91,4 +91,13 @@ public final class JniRunner {
      * @return JSON array string of chunk objects, or an error object on failure
      */
     public static native String nativeRunAgentStreaming(String agentId, String inputsJson, String sessionId);
+
+    /**
+     * Build the workflow cache key (mirrors {@code Runner.generateWorkflowKey}).
+     *
+     * @param workflowId      the workflow id (required)
+     * @param workflowVersion the workflow version (null/empty -> treated as absent)
+     * @return {@code workflowId + "_" + (workflowVersion ?: "")}
+     */
+    public static native String nativeGenerateWorkflowKey(String workflowId, String workflowVersion);
 }

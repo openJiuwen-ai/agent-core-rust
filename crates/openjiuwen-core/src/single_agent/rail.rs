@@ -84,6 +84,10 @@ pub trait EventInputs: Serialize {}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InvokeInputs {
     pub query: Option<String>,
+    /// Raw query payload (java `Object queryPayload`) — JSON-transparent at
+    /// the rail/JNI boundary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query_payload: Option<serde_json::Value>,
     pub conversation_id: Option<String>,
     pub result: Option<serde_json::Value>,
 }

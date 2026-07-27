@@ -24,6 +24,22 @@ impl EventType {
             EventType::FollowUp => "follow_up",
         }
     }
+
+    /// Mirrors java `fromValue(String)`; returns `None` for unknown values
+    /// (rust idiom - callers decide how to handle, vs java's
+    /// `IllegalArgumentException`). Note: java `EventType` has only 4
+    /// variants (no `FollowUp`); `follow_up` is a rust-only extension used
+    /// by the controller's follow-up loop and is never produced by java.
+    pub fn from_str(value: &str) -> Option<Self> {
+        match value {
+            "input" => Some(EventType::Input),
+            "task_interaction" => Some(EventType::TaskInteraction),
+            "task_completion" => Some(EventType::TaskCompletion),
+            "task_failed" => Some(EventType::TaskFailed),
+            "follow_up" => Some(EventType::FollowUp),
+            _ => None,
+        }
+    }
 }
 
 /// Event base — common fields for all events.
@@ -87,6 +103,13 @@ impl TaskCompletionEvent {
             task: None,
         }
     }
+
+    /// Attach the originating task (mirrors java `setTask(Task)`). Builder
+    /// counterpart to the java ctor `TaskCompletionEvent(List, Task)`.
+    pub fn with_task(mut self, task: crate::controller::task::Task) -> Self {
+        self.task = Some(task);
+        self
+    }
 }
 
 /// Task interaction event — task needs user input.
@@ -106,6 +129,21 @@ impl TaskInteractionEvent {
             interaction,
             task: None,
         }
+    }
+
+    /// Attach the originating task (mirrors java `setTask(Task)`). Builder
+    /// counterpart to the java ctor `TaskInteractionEvent(List, Task)`.
+    ///
+    /// NOTE: java `TaskInteractionEvent` declares its OWN `metadata` field
+    /// that shadows the inherited `Event.metadata`. Rust represents both as
+    /// the single flattened `base.metadata` (one `metadata` key in JSON,
+    /// matching java's effective Jackson output - the subclass getter
+    /// overrides the parent's, so only one `metadata` is serialized). A
+    /// duplicate subclass-local field would collide with the flattened base
+    /// under serde, so it is intentionally omitted.
+    pub fn with_task(mut self, task: crate::controller::task::Task) -> Self {
+        self.task = Some(task);
+        self
     }
 }
 
@@ -128,6 +166,13 @@ impl TaskFailedEvent {
             task: None,
         }
     }
+
+    /// Attach the originating task (mirrors java `setTask(Task)`). Builder
+    /// counterpart to the java ctor `TaskFailedEvent(String, Task)`.
+    pub fn with_task(mut self, task: crate::controller::task::Task) -> Self {
+        self.task = Some(task);
+        self
+    }
 }
 
 /// Follow-up event — continues the task loop with new input.
@@ -143,6 +188,52 @@ impl FollowUpEvent {
         Self {
             base: Event::new(EventType::FollowUp),
             input_data: vec![DataFrame::text(text)],
+        }
+    }
+}
+
+/// Concrete controller event (mirrors java's polymorphic `Event` subtype
+/// hierarchy). Java models `InputEvent` / `TaskInteractionEvent` /
+/// `TaskCompletionEvent` / `TaskFailedEvent` as subclasses of `Event`; rust
+/// flattens each into a separate struct (see [`Event`]) and uses this enum to
+/// carry the concrete variant through the event-queue / handler path so
+/// handlers can access subclass-specific fields (`input_data`, `interaction`,
+/// `task_result`, `error_message`) without reflection.
+///
+/// `#[serde(untagged)]` round-trips by elimination: each variant's flattened
+/// `base.event_type` plus its required subclass field uniquely identifies it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum ControllerEvent {
+    Input(InputEvent),
+    TaskInteraction(TaskInteractionEvent),
+    TaskCompletion(TaskCompletionEvent),
+    TaskFailed(TaskFailedEvent),
+    FollowUp(FollowUpEvent),
+}
+
+impl ControllerEvent {
+    /// The event type of the concrete variant (mirrors `Event.event_type`).
+    pub fn event_type(&self) -> EventType {
+        match self {
+            ControllerEvent::Input(_) => EventType::Input,
+            ControllerEvent::TaskInteraction(_) => EventType::TaskInteraction,
+            ControllerEvent::TaskCompletion(_) => EventType::TaskCompletion,
+            ControllerEvent::TaskFailed(_) => EventType::TaskFailed,
+            ControllerEvent::FollowUp(_) => EventType::FollowUp,
+        }
+    }
+
+    /// Borrow the common base [`Event`] (event_type / event_id / metadata).
+    /// Used by the JNI bridge to serialize the base-event wire format Java
+    /// expects (the subclass-specific fields stay on the rust side).
+    pub fn base(&self) -> &Event {
+        match self {
+            ControllerEvent::Input(e) => &e.base,
+            ControllerEvent::TaskInteraction(e) => &e.base,
+            ControllerEvent::TaskCompletion(e) => &e.base,
+            ControllerEvent::TaskFailed(e) => &e.base,
+            ControllerEvent::FollowUp(e) => &e.base,
         }
     }
 }
@@ -185,6 +276,46 @@ mod tests {
         let event = InputEvent::from_text("hello");
         let json = serde_json::to_string(&event).unwrap();
         let back: InputEvent = serde_json::from_str(&json).unwrap();
+        assert_eq!(event, back);
+    }
+
+    #[test]
+    fn event_type_from_str() {
+        assert_eq!(EventType::from_str("input"), Some(EventType::Input));
+        assert_eq!(
+            EventType::from_str("task_interaction"),
+            Some(EventType::TaskInteraction)
+        );
+        assert_eq!(
+            EventType::from_str("task_completion"),
+            Some(EventType::TaskCompletion)
+        );
+        assert_eq!(EventType::from_str("task_failed"), Some(EventType::TaskFailed));
+        // rust-only extension
+        assert_eq!(EventType::from_str("follow_up"), Some(EventType::FollowUp));
+        assert_eq!(EventType::from_str("bogus"), None);
+    }
+
+    #[test]
+    fn task_event_with_task_builders() {
+        let task = crate::controller::task::Task::new("s1", "t1", "nav");
+        let c = TaskCompletionEvent::new(vec![DataFrame::text("ok")]).with_task(task.clone());
+        assert_eq!(c.task.as_ref().unwrap().task_id, "t1");
+
+        let i = TaskInteractionEvent::new(vec![DataFrame::text("ask")]).with_task(task.clone());
+        assert_eq!(i.task.as_ref().unwrap().task_id, "t1");
+
+        let f = TaskFailedEvent::new("boom").with_task(task);
+        assert_eq!(f.task.as_ref().unwrap().task_id, "t1");
+        assert_eq!(f.error_message.as_deref(), Some("boom"));
+    }
+
+    #[test]
+    fn task_completion_event_serde_with_task() {
+        let task = crate::controller::task::Task::new("s1", "t1", "nav");
+        let event = TaskCompletionEvent::new(vec![DataFrame::text("ok")]).with_task(task);
+        let json = serde_json::to_string(&event).unwrap();
+        let back: TaskCompletionEvent = serde_json::from_str(&json).unwrap();
         assert_eq!(event, back);
     }
 }

@@ -12,7 +12,7 @@ use openjiuwen_core::single_agent::react_config::ReActAgentConfig;
 use openjiuwen_core::controller::config::ControllerConfig;
 use openjiuwen_core::controller::schema::event::InputEvent;
 use openjiuwen_core::controller::modules::event_handler::{EventHandler, EventHandlerInput};
-use openjiuwen_core::controller::modules::task_executor::{TaskExecutor, TaskExecutorDependencies};
+use openjiuwen_core::controller::modules::task_executor::{TaskExecutor, TaskExecutorDependencies, PauseCheckResult, CancelCheckResult};
 use openjiuwen_core::controller::modules::react_task_executor::ReactTaskExecutor;
 use openjiuwen_core::controller::schema::controller_output::ControllerOutputChunk;
 use openjiuwen_core::session::session::{Session, create_agent_session};
@@ -310,35 +310,35 @@ impl JniEventHandler {
 #[async_trait]
 impl EventHandler for JniEventHandler {
     async fn handle_input(&self, input: EventHandlerInput) -> Option<serde_json::Value> {
-        let event_json = serde_json::to_string(&input.event).unwrap_or_default();
+        let event_json = serde_json::to_string(input.event.base()).unwrap_or_default();
         tokio::task::block_in_place(|| {
             self.call_java_method("handleInput", &event_json, &input.session_id)
         })
     }
 
     async fn handle_task_interaction(&self, input: EventHandlerInput) -> Option<serde_json::Value> {
-        let event_json = serde_json::to_string(&input.event).unwrap_or_default();
+        let event_json = serde_json::to_string(input.event.base()).unwrap_or_default();
         tokio::task::block_in_place(|| {
             self.call_java_method("handleTaskInteraction", &event_json, &input.session_id)
         })
     }
 
     async fn handle_task_completion(&self, input: EventHandlerInput) -> Option<serde_json::Value> {
-        let event_json = serde_json::to_string(&input.event).unwrap_or_default();
+        let event_json = serde_json::to_string(input.event.base()).unwrap_or_default();
         tokio::task::block_in_place(|| {
             self.call_java_method("handleTaskCompletion", &event_json, &input.session_id)
         })
     }
 
     async fn handle_task_failed(&self, input: EventHandlerInput) -> Option<serde_json::Value> {
-        let event_json = serde_json::to_string(&input.event).unwrap_or_default();
+        let event_json = serde_json::to_string(input.event.base()).unwrap_or_default();
         tokio::task::block_in_place(|| {
             self.call_java_method("handleTaskFailed", &event_json, &input.session_id)
         })
     }
 
     async fn handle_follow_up(&self, input: EventHandlerInput) -> Option<serde_json::Value> {
-        let event_json = serde_json::to_string(&input.event).unwrap_or_default();
+        let event_json = serde_json::to_string(input.event.base()).unwrap_or_default();
         tokio::task::block_in_place(|| {
             self.call_java_method("handleFollowUp", &event_json, &input.session_id)
         })
@@ -488,39 +488,35 @@ impl TaskExecutor for JniTaskExecutor {
         Box::pin(futures::stream::iter(chunks))
     }
 
-    async fn can_pause(&self, task_id: &str, session: &Session) -> (bool, String) {
-        let session_id = session.get_session_id().to_string();
+    async fn can_pause(&self, task_id: &str, session_id: &str) -> PauseCheckResult {
         let result_str = tokio::task::block_in_place(|| {
-            self.call_java_string_method("canPause", task_id, &session_id)
+            self.call_java_string_method("canPause", task_id, session_id)
         });
         let result: serde_json::Value = serde_json::from_str(&result_str).unwrap_or(serde_json::Value::Null);
         let can = result.get("can").and_then(|c| c.as_bool()).unwrap_or(false);
         let reason = result.get("reason").and_then(|r| r.as_str()).unwrap_or("").to_string();
-        (can, reason)
+        PauseCheckResult::new(can, reason)
     }
 
-    async fn pause(&self, task_id: &str, session: &Session) -> bool {
-        let session_id = session.get_session_id().to_string();
+    async fn pause(&self, task_id: &str, session_id: &str) -> bool {
         tokio::task::block_in_place(|| {
-            self.call_java_boolean_method("pause", task_id, &session_id)
+            self.call_java_boolean_method("pause", task_id, session_id)
         })
     }
 
-    async fn can_cancel(&self, task_id: &str, session: &Session) -> (bool, String) {
-        let session_id = session.get_session_id().to_string();
+    async fn can_cancel(&self, task_id: &str, session_id: &str) -> CancelCheckResult {
         let result_str = tokio::task::block_in_place(|| {
-            self.call_java_string_method("canCancel", task_id, &session_id)
+            self.call_java_string_method("canCancel", task_id, session_id)
         });
         let result: serde_json::Value = serde_json::from_str(&result_str).unwrap_or(serde_json::Value::Null);
         let can = result.get("can").and_then(|c| c.as_bool()).unwrap_or(false);
         let reason = result.get("reason").and_then(|r| r.as_str()).unwrap_or("").to_string();
-        (can, reason)
+        CancelCheckResult::new(can, reason)
     }
 
-    async fn cancel(&self, task_id: &str, session: &Session) -> bool {
-        let session_id = session.get_session_id().to_string();
+    async fn cancel(&self, task_id: &str, session_id: &str) -> bool {
         tokio::task::block_in_place(|| {
-            self.call_java_boolean_method("cancel", task_id, &session_id)
+            self.call_java_boolean_method("cancel", task_id, session_id)
         })
     }
 }
@@ -571,19 +567,19 @@ impl TaskExecutor for JniTaskExecutorWrapper {
         self.inner.execute_ability(task_id, session).await
     }
 
-    async fn can_pause(&self, task_id: &str, session: &Session) -> (bool, String) {
-        self.inner.can_pause(task_id, session).await
+    async fn can_pause(&self, task_id: &str, session_id: &str) -> PauseCheckResult {
+        self.inner.can_pause(task_id, session_id).await
     }
 
-    async fn pause(&self, task_id: &str, session: &Session) -> bool {
-        self.inner.pause(task_id, session).await
+    async fn pause(&self, task_id: &str, session_id: &str) -> bool {
+        self.inner.pause(task_id, session_id).await
     }
 
-    async fn can_cancel(&self, task_id: &str, session: &Session) -> (bool, String) {
-        self.inner.can_cancel(task_id, session).await
+    async fn can_cancel(&self, task_id: &str, session_id: &str) -> CancelCheckResult {
+        self.inner.can_cancel(task_id, session_id).await
     }
 
-    async fn cancel(&self, task_id: &str, session: &Session) -> bool {
-        self.inner.cancel(task_id, session).await
+    async fn cancel(&self, task_id: &str, session_id: &str) -> bool {
+        self.inner.cancel(task_id, session_id).await
     }
 }

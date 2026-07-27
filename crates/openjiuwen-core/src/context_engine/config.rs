@@ -21,6 +21,14 @@ pub struct ContextEngineConfig {
     pub enable_reload: bool,
     #[serde(default)]
     pub enable_kv_cache_release: bool,
+    /// Whether to enable the Python-compatible tiktoken counter flag (mirrors
+    /// Java `ContextEngineConfig.isTiktokenCounterEnabled`,
+    /// `@JsonProperty("enable_tiktoken_counter")`). Rust has no tiktoken binding
+    /// (`SimpleTokenCounter` is a char-heuristic estimator), so this is a serde
+    /// parity flag today - it round-trips through config JSON without being
+    /// dropped, and gates a future tiktoken-backed counter when one is wired.
+    #[serde(default)]
+    pub enable_tiktoken_counter: bool,
     /// Fallback context-window token budget for `resolveContextMax` (telemetry).
     #[serde(default)]
     pub context_window_tokens: Option<u32>,
@@ -43,6 +51,7 @@ impl ContextEngineConfig {
             default_window_message_num: None,
             enable_reload: false,
             enable_kv_cache_release: false,
+            enable_tiktoken_counter: false,
             context_window_tokens: None,
             model_name: None,
             model_context_window_tokens: None,
@@ -145,5 +154,19 @@ mod tests {
             ..ContextEngineConfig::default()
         };
         assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn config_enable_tiktoken_counter_serde_roundtrip() {
+        // Java `@JsonProperty("enable_tiktoken_counter")` field round-trips
+        // without being dropped (serde parity - rust has no tiktoken impl, so
+        // the flag is stored but not yet acted on).
+        let json = r#"{"max_context_message_num":100,"enable_tiktoken_counter":true}"#;
+        let cfg: ContextEngineConfig = serde_json::from_str(json).unwrap();
+        assert!(cfg.enable_tiktoken_counter);
+        let back = serde_json::to_string(&cfg).unwrap();
+        assert!(back.contains("\"enable_tiktoken_counter\":true"));
+        // default = false
+        assert!(!ContextEngineConfig::default().enable_tiktoken_counter);
     }
 }

@@ -3,7 +3,7 @@ use futures::Stream;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use crate::controller::modules::task_executor::TaskExecutor;
+use crate::controller::modules::task_executor::{CancelCheckResult, PauseCheckResult, TaskExecutor};
 use crate::controller::modules::task_manager::AsyncTaskManager;
 use crate::controller::schema::controller_output::{ControllerOutputChunk, ControllerOutputPayload};
 use crate::controller::schema::dataframe::DataFrame;
@@ -50,7 +50,8 @@ impl ReactTaskExecutor {
         let tasks = self
             .task_manager
             .get_task(&TaskFilter::by_task_id(task_id))
-            .await;
+            .await
+            .unwrap_or_default();
         tasks
             .first()
             .and_then(|t| t.inputs.first())
@@ -107,19 +108,16 @@ impl TaskExecutor for ReactTaskExecutor {
         Box::pin(futures::stream::iter(vec![chunk]))
     }
 
-    async fn can_pause(&self, _task_id: &str, _session: &Session) -> (bool, String) {
-        (false, "ReactTaskExecutor does not support pause".to_string())
+    async fn can_pause(&self, _task_id: &str, _session_id: &str) -> PauseCheckResult {
+        PauseCheckResult::new(false, "ReactTaskExecutor does not support pause")
     }
-    async fn pause(&self, _task_id: &str, _session: &Session) -> bool {
+    async fn pause(&self, _task_id: &str, _session_id: &str) -> bool {
         false
     }
-    async fn can_cancel(&self, _task_id: &str, _session: &Session) -> (bool, String) {
-        (
-            false,
-            "ReactTaskExecutor does not support cancel".to_string(),
-        )
+    async fn can_cancel(&self, _task_id: &str, _session_id: &str) -> CancelCheckResult {
+        CancelCheckResult::new(false, "ReactTaskExecutor does not support cancel")
     }
-    async fn cancel(&self, _task_id: &str, _session: &Session) -> bool {
+    async fn cancel(&self, _task_id: &str, _session_id: &str) -> bool {
         false
     }
 }

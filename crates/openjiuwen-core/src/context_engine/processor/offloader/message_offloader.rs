@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 
+use async_trait::async_trait;
 use serde_json::Value;
 
 use crate::context_engine::context_utils::{
@@ -24,7 +25,7 @@ use crate::foundation::llm::message::BaseMessage;
 use crate::foundation::llm::tool_call::ToolCall;
 
 /// Configuration for [`MessageOffloader`]. Mirrors Java `MessageOffloaderConfig`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Deserialize)]
 pub struct MessageOffloaderConfig {
     pub messages_threshold: Option<u32>,
     pub tokens_threshold: u32,
@@ -381,6 +382,7 @@ fn glob_simple(text: &[u8], pattern: &[u8]) -> bool {
     dp[n][m]
 }
 
+#[async_trait]
 impl ContextProcessor for MessageOffloader {
     fn processor_type(&self) -> &str {
         "MessageOffloader"
@@ -415,7 +417,7 @@ impl ContextProcessor for MessageOffloader {
         false
     }
 
-    fn on_add_messages(
+    async fn on_add_messages(
         &mut self,
         context: &mut dyn ProcessorContext,
         messages_to_add: Vec<BaseMessage>,

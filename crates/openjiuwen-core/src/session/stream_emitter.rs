@@ -20,11 +20,13 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use serde_json::{Map, Value};
 use tokio::sync::mpsc;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
-use crate::session::stream::{OutputSchema, StreamMode};
+use crate::common::exception::{BaseError, StatusCode, build_error, build_error_with_kv};
+use crate::session::stream::{CustomSchema, OutputSchema, StreamMode, TraceSchema};
 
 /// Sentinel emitted on close — marks end-of-stream for consumers.
 ///
@@ -50,6 +52,12 @@ pub struct AsyncStreamQueue {
 }
 
 impl AsyncStreamQueue {
+    // Java `AsyncStreamQueue` public constants.
+    pub const DEFAULT_SEND_ATTEMPT_TIMEOUT_MS: u64 = 200;
+    pub const DEFAULT_MAX_SEND_RETRIES: u32 = 5;
+    pub const DEFAULT_RECEIVE_TIMEOUT_MS: i64 = -1;
+    pub const DEFAULT_CLOSE_TIMEOUT_MS: u64 = 5000;
+
     /// Wrap an existing channel sender + shared closed-flag.
     pub fn new(sender: mpsc::Sender<OutputSchema>, is_closed: Arc<AtomicBool>) -> Self {
         Self { sender, is_closed }
@@ -115,6 +123,48 @@ impl AsyncStreamQueue {
                     "Stream queue closed (receiver dropped).",
                 ),
             })
+    }
+
+    /// Synchronous retry-with-timeout send (Java `send(data, attemptTimeout,
+    /// maxRetries)`). Polls `try_send` with `attempt_timeout_ms` spacing between
+    /// attempts (an approximation of Java's blocking `offer(data, timeout,
+    /// unit)` - tokio's async `mpsc` has no sync blocking offer-with-timeout).
+    ///
+    /// On exhaustion the data is **silently dropped** (Java parity - no throw);
+    /// the only error path is a closed queue. Intended for synchronous callers
+    /// (e.g. the JNI host thread) - async callers should prefer `send().await`.
+    pub fn send_with_retry(
+        &self,
+        data: OutputSchema,
+        attempt_timeout_ms: u64,
+        max_retries: u32,
+    ) -> Result<(), BaseError> {
+        if self.is_closed() {
+            return Err(build_error(
+                StatusCode::SessionError,
+                "StreamQueue is already closed",
+            ));
+        }
+        for attempt in 1..=max_retries {
+            match self.sender.try_send(data.clone()) {
+                Ok(()) => {
+                    log::debug!("Sent stream data on attempt {attempt}");
+                    return Ok(());
+                }
+                Err(mpsc::error::TrySendError::Full(_)) => {
+                    log::warn!("Stream queue full; retry {attempt}/{max_retries}");
+                    std::thread::sleep(Duration::from_millis(attempt_timeout_ms));
+                }
+                Err(mpsc::error::TrySendError::Closed(_)) => {
+                    return Err(build_error(
+                        StatusCode::SessionError,
+                        "Stream queue closed (receiver dropped).",
+                    ));
+                }
+            }
+        }
+        log::error!("Failed to send stream data after {max_retries} retries (dropped)");
+        Ok(())
     }
 }
 
@@ -240,15 +290,66 @@ impl Default for StreamEmitter {
 pub struct StreamWriter {
     mode: StreamMode,
     emitter: Arc<StreamEmitter>,
+    /// Optional validator coercing a `Map` into the typed frame (Java
+    /// `Function<Map, S> validator`). `Arc` so the writer stays `Clone`.
+    validator: Option<Arc<dyn Fn(&Map<String, Value>) -> Result<OutputSchema, BaseError> + Send + Sync>>,
+    schema_type_name: &'static str,
+}
+
+impl Clone for StreamWriter {
+    fn clone(&self) -> Self {
+        Self {
+            mode: self.mode,
+            emitter: self.emitter.clone(),
+            validator: self.validator.clone(),
+            schema_type_name: self.schema_type_name,
+        }
+    }
+}
+
+impl std::fmt::Debug for StreamWriter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StreamWriter")
+            .field("mode", &self.mode)
+            .field("schema_type_name", &self.schema_type_name)
+            .field("has_validator", &self.validator.is_some())
+            .finish()
+    }
 }
 
 impl StreamWriter {
     pub fn new(mode: StreamMode, emitter: Arc<StreamEmitter>) -> Self {
-        Self { mode, emitter }
+        Self {
+            mode,
+            emitter,
+            validator: None,
+            schema_type_name: "",
+        }
+    }
+
+    /// Build a writer with a validator (Java `StreamWriter(emitter, schemaType,
+    /// validator)`). `schema_type_name` is the Java `schemaType.getSimpleName()`
+    /// used in validation-error messages.
+    pub fn with_validator(
+        mode: StreamMode,
+        emitter: Arc<StreamEmitter>,
+        schema_type_name: &'static str,
+        validator: impl Fn(&Map<String, Value>) -> Result<OutputSchema, BaseError> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            mode,
+            emitter,
+            validator: Some(Arc::new(validator)),
+            schema_type_name,
+        }
     }
 
     pub fn mode(&self) -> StreamMode {
         self.mode
+    }
+
+    pub fn schema_type_name(&self) -> &'static str {
+        self.schema_type_name
     }
 
     /// Write a payload: the caller supplies the ready `OutputSchema` (so trace
@@ -261,6 +362,68 @@ impl StreamWriter {
     /// Synchronous write (try_send path).
     pub fn write_sync(&self, frame: OutputSchema) -> Result<(), BaseError> {
         self.emitter.emit_sync(frame)
+    }
+
+    /// Write a raw `Value` through the validator (Java `StreamWriter.write(Object)`).
+    /// A `null` input, or a validator failure, throws
+    /// `STREAM_WRITER_WRITE_STREAM_VALIDATION_ERROR`; an emit failure throws
+    /// `STREAM_WRITER_WRITE_STREAM_ERROR`. Without a validator the value is
+    /// framed as an `OutputSchema` directly (object map -> `from_map`, else
+    /// wrapped as a `custom` frame).
+    pub async fn write_value(&self, data: Value) -> Result<(), BaseError> {
+        if data.is_null() {
+            return Err(build_error_with_kv(
+                StatusCode::StreamWriterWriteStreamValidationError,
+                "",
+                &[
+                    ("schema_type", Value::String(self.schema_type_name.to_string())),
+                    ("stream_data", Value::Null),
+                    ("reason", Value::String("stream data is null".into())),
+                ],
+            ));
+        }
+        let frame = match &self.validator {
+            Some(v) => {
+                let map = match data {
+                    Value::Object(m) => m,
+                    other => {
+                        let mut m = Map::new();
+                        m.insert("payload".into(), other);
+                        m
+                    }
+                };
+                match v(&map) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        return Err(build_error_with_kv(
+                            StatusCode::StreamWriterWriteStreamValidationError,
+                            "",
+                            &[
+                                ("schema_type", Value::String(self.schema_type_name.to_string())),
+                                ("stream_data", Value::Object(map)),
+                                ("reason", Value::String(format!("{e}"))),
+                            ],
+                        ));
+                    }
+                }
+            }
+            None => match data {
+                Value::Object(m) => OutputSchema::from_map(&m),
+                other => OutputSchema::new("custom", 0, other),
+            },
+        };
+        let frame_for_err = frame.clone();
+        match self.emitter.emit(frame).await {
+            Ok(()) => Ok(()),
+            Err(e) => Err(build_error_with_kv(
+                StatusCode::StreamWriterWriteStreamError,
+                "",
+                &[
+                    ("stream_data", Value::Object(frame_for_err.to_map())),
+                    ("reason", Value::String(format!("{e}"))),
+                ],
+            )),
+        }
     }
 }
 
@@ -295,7 +458,7 @@ impl StreamWriterManager {
         });
         let mut writers = HashMap::new();
         for m in &default_modes {
-            writers.insert(*m, StreamWriter::new(*m, emitter.clone()));
+            writers.insert(*m, default_writer(*m, emitter.clone()));
         }
         Self {
             stream_emitter: emitter,
@@ -331,9 +494,36 @@ impl StreamWriterManager {
         self.writers.lock().expect("writers mutex poisoned").insert(mode, writer);
     }
 
-    /// Remove a writer for a mode.
-    pub fn remove_writer(&self, mode: StreamMode) -> Option<StreamWriter> {
-        self.writers.lock().expect("writers mutex poisoned").remove(&mode)
+    /// Remove a writer for a mode. Default modes (Output/Trace/Custom) cannot be
+    /// removed - throws `STREAM_WRITER_MANAGER_REMOVE_WRITER_ERROR` (Java parity).
+    pub fn remove_writer(&self, mode: StreamMode) -> Result<StreamWriter, BaseError> {
+        if self.default_modes.contains(&mode) {
+            return Err(build_error_with_kv(
+                StatusCode::StreamWriterManagerRemoveWriterError,
+                "",
+                &[
+                    ("mode", Value::String(mode.to_string())),
+                    (
+                        "reason",
+                        Value::String(format!("Cannot remove default writer for mode {mode}")),
+                    ),
+                ],
+            ));
+        }
+        self.writers
+            .lock()
+            .expect("writers mutex poisoned")
+            .remove(&mode)
+            .ok_or_else(|| {
+                build_error_with_kv(
+                    StatusCode::StreamWriterManagerRemoveWriterError,
+                    "",
+                    &[
+                        ("mode", Value::String(mode.to_string())),
+                        ("reason", Value::String("writer not found".into())),
+                    ],
+                )
+            })
     }
 
     /// Get the writer for a mode (cloned handle — cheap, the emitter is Arc).
@@ -342,7 +532,7 @@ impl StreamWriterManager {
             .lock()
             .expect("writers mutex poisoned")
             .get(&mode)
-            .map(|w| StreamWriter::new(w.mode(), self.stream_emitter.clone()))
+            .cloned()
     }
 
     /// Output writer (mirrors `getOutputWriter()`).
@@ -385,6 +575,218 @@ impl StreamWriterManager {
             }
         }
         out
+    }
+
+    /// Stream output to a callback until END_FRAME, with first-frame /
+    /// subsequent timeouts (Java `streamOutput(firstFrameTimeoutMs, timeoutMs,
+    /// needClose, consumer)`). `timeout_ms <= 0` means block forever.
+    ///
+    /// Throws `STREAM_OUTPUT_FIRST_CHUNK_INTERVAL_TIMEOUT` if the first frame
+    /// doesn't arrive in time, `STREAM_OUTPUT_CHUNK_INTERVAL_TIMEOUT` for a
+    /// subsequent frame. Channel-close (no END_FRAME) ends the loop cleanly.
+    pub async fn stream_output<F>(
+        &self,
+        first_frame_timeout_ms: i64,
+        timeout_ms: i64,
+        need_close: bool,
+        mut callback: F,
+    ) -> Result<(), BaseError>
+    where
+        F: FnMut(OutputSchema),
+    {
+        let mut guard = self.receiver.lock().expect("receiver mutex poisoned");
+        let rx = match guard.as_mut() {
+            Some(rx) => rx,
+            None => return Ok(()),
+        };
+        let mut first_frame = true;
+        loop {
+            let to = if first_frame {
+                first_frame_timeout_ms
+            } else {
+                timeout_ms
+            };
+            let frame = if to <= 0 {
+                rx.recv().await
+            } else {
+                match tokio::time::timeout(Duration::from_millis(to as u64), rx.recv()).await {
+                    Ok(v) => v,
+                    Err(_) => {
+                        let status = if first_frame {
+                            StatusCode::StreamOutputFirstChunkIntervalTimeout
+                        } else {
+                            StatusCode::StreamOutputChunkIntervalTimeout
+                        };
+                        return Err(build_error_with_kv(
+                            status,
+                            "",
+                            &[
+                                ("timeout", Value::String(format_timeout_seconds(to))),
+                                ("reason", Value::String("".into())),
+                            ],
+                        ));
+                    }
+                }
+            };
+            first_frame = false;
+            match frame {
+                None => break, // channel closed -> end
+                Some(f) if f.type_ == "end_frame" => {
+                    if need_close {
+                        self.stream_emitter.get_stream_queue().mark_closed();
+                    }
+                    break;
+                }
+                Some(f) => callback(f),
+            }
+        }
+        Ok(())
+    }
+
+    /// Default-timeout `stream_output` (block forever both frames, close on end)
+    /// - Java `streamOutput(consumer)`.
+    pub async fn stream_output_simple<F>(&self, callback: F) -> Result<(), BaseError>
+    where
+        F: FnMut(OutputSchema),
+    {
+        self.stream_output(-1, -1, true, callback).await
+    }
+
+    /// Blocking iterator over stream frames (Java `streamIterator()`). Default
+    /// timeouts (block forever), close on END_FRAME. Takes the receiver out of
+    /// the manager (single-consumer) so iteration needs no lock across awaits.
+    pub fn stream_iterator(&self) -> StreamIterator {
+        self.stream_iterator_with(-1, -1, true)
+    }
+
+    /// Iterator with explicit first-frame / subsequent timeouts + close policy
+    /// (Java `streamIterator(firstFrameTimeoutMs, timeoutMs, needClose)`).
+    pub fn stream_iterator_with(
+        &self,
+        first_frame_timeout_ms: i64,
+        timeout_ms: i64,
+        need_close: bool,
+    ) -> StreamIterator {
+        let rx = self.receiver.lock().expect("receiver mutex poisoned").take();
+        StreamIterator {
+            rx,
+            first_frame: true,
+            first_frame_timeout_ms,
+            timeout_ms,
+            need_close,
+            done: false,
+            emitter: self.stream_emitter.clone(),
+        }
+    }
+}
+
+/// Pull-based stream iterator (Java `streamIterator()` returns a `java.util.Iterator`).
+/// Owns the receiver (taken from the manager) so `next()` holds no lock across
+/// the await. Same first-frame / subsequent timeout + error-code semantics as
+/// `StreamWriterManager::stream_output`.
+pub struct StreamIterator {
+    rx: Option<mpsc::Receiver<OutputSchema>>,
+    first_frame: bool,
+    first_frame_timeout_ms: i64,
+    timeout_ms: i64,
+    need_close: bool,
+    done: bool,
+    emitter: Arc<StreamEmitter>,
+}
+
+impl StreamIterator {
+    /// Next frame, or `Ok(None)` at end (END_FRAME or channel close). Throws
+    /// `STREAM_OUTPUT_*_TIMEOUT` on timeout.
+    pub async fn next(&mut self) -> Result<Option<OutputSchema>, BaseError> {
+        if self.done {
+            return Ok(None);
+        }
+        let rx = match self.rx.as_mut() {
+            Some(rx) => rx,
+            None => return Ok(None),
+        };
+        let to = if self.first_frame {
+            self.first_frame_timeout_ms
+        } else {
+            self.timeout_ms
+        };
+        let frame = if to <= 0 {
+            rx.recv().await
+        } else {
+            match tokio::time::timeout(Duration::from_millis(to as u64), rx.recv()).await {
+                Ok(v) => v,
+                Err(_) => {
+                    let status = if self.first_frame {
+                        StatusCode::StreamOutputFirstChunkIntervalTimeout
+                    } else {
+                        StatusCode::StreamOutputChunkIntervalTimeout
+                    };
+                    return Err(build_error_with_kv(
+                        status,
+                        "",
+                        &[
+                            ("timeout", Value::String(format_timeout_seconds(to))),
+                            ("reason", Value::String("".into())),
+                        ],
+                    ));
+                }
+            }
+        };
+        self.first_frame = false;
+        match frame {
+            None => {
+                self.done = true;
+                Ok(None)
+            }
+            Some(f) if f.type_ == "end_frame" => {
+                if self.need_close {
+                    self.emitter.get_stream_queue().mark_closed();
+                }
+                self.done = true;
+                Ok(None)
+            }
+            Some(f) => Ok(Some(f)),
+        }
+    }
+}
+
+/// Build the default writer for a mode, wiring the Java `fromMap` validator
+/// (Java `StreamWriterManager.addDefaultWriters`).
+fn default_writer(mode: StreamMode, emitter: Arc<StreamEmitter>) -> StreamWriter {
+    match mode {
+        StreamMode::Output => StreamWriter::with_validator(
+            mode,
+            emitter,
+            "OutputSchema",
+            |m| Ok(OutputSchema::from_map(m)),
+        ),
+        StreamMode::Trace => StreamWriter::with_validator(
+            mode,
+            emitter,
+            "TraceSchema",
+            |m| TraceSchema::from_map(m).map(|t| t.into_output()),
+        ),
+        StreamMode::Custom => StreamWriter::with_validator(
+            mode,
+            emitter,
+            "CustomSchema",
+            |m| Ok(CustomSchema::from_map(m.clone()).into_output()),
+        ),
+    }
+}
+
+/// Format a timeout (ms) as seconds for error messages (Java
+/// `formatTimeoutSeconds`: `<0` -> the raw number string; else ms/1000 with
+/// trailing zeros stripped, e.g. `200` -> `"0.2"`, `5000` -> `"5"`).
+fn format_timeout_seconds(timeout_ms: i64) -> String {
+    if timeout_ms < 0 {
+        return timeout_ms.to_string();
+    }
+    let secs = timeout_ms as f64 / 1000.0;
+    if secs.fract() == 0.0 {
+        format!("{}", secs as i64)
+    } else {
+        format!("{secs}")
     }
 }
 
@@ -462,12 +864,117 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn add_remove_writer() {
+    async fn remove_writer_rejects_default_modes() {
         let mgr = StreamWriterManager::default_manager();
         assert!(mgr.get_writer(StreamMode::Output).is_some());
+        // Default modes cannot be removed (Java parity).
+        let err = mgr.remove_writer(StreamMode::Output).unwrap_err();
+        assert_eq!(
+            err.status(),
+            StatusCode::StreamWriterManagerRemoveWriterError
+        );
+        // Still present after the rejected removal.
+        assert!(mgr.get_writer(StreamMode::Output).is_some());
+    }
+
+    #[tokio::test]
+    async fn remove_writer_non_default_mode_ok() {
+        // Manager with NO default modes -> every added writer is removable.
+        let mgr = StreamWriterManager::new(Some(vec![]));
+        let emitter = mgr.get_stream_emitter();
+        mgr.add_writer(StreamMode::Output, StreamWriter::new(StreamMode::Output, emitter));
+        assert!(mgr.get_writer(StreamMode::Output).is_some());
         let removed = mgr.remove_writer(StreamMode::Output);
-        assert!(removed.is_some());
+        assert!(removed.is_ok());
         assert!(mgr.get_writer(StreamMode::Output).is_none());
+        // Removing again -> not-found error.
+        assert!(mgr.remove_writer(StreamMode::Output).is_err());
+    }
+
+    #[tokio::test]
+    async fn write_value_routes_through_validator() {
+        let mgr = StreamWriterManager::default_manager();
+        let w = mgr.get_output_writer().expect("output writer");
+        // Object map -> validated as OutputSchema via from_map.
+        let mut m = serde_json::Map::new();
+        m.insert("type".into(), serde_json::json!("answer"));
+        m.insert("index".into(), serde_json::json!(0));
+        m.insert("payload".into(), serde_json::json!({"output": "hi"}));
+        w.write_value(serde_json::Value::Object(m)).await.unwrap();
+        let mut rx = mgr.take_receiver().expect("receiver");
+        let frame = rx.recv().await.expect("frame");
+        assert_eq!(frame.type_, "answer");
+        assert_eq!(frame.payload["output"], "hi");
+    }
+
+    #[tokio::test]
+    async fn write_value_null_rejected() {
+        let mgr = StreamWriterManager::default_manager();
+        let w = mgr.get_output_writer().unwrap();
+        let err = w.write_value(serde_json::Value::Null).await.unwrap_err();
+        assert_eq!(
+            err.status(),
+            StatusCode::StreamWriterWriteStreamValidationError
+        );
+    }
+
+    #[tokio::test]
+    async fn send_with_retry_drops_silently_when_closed() {
+        let (emitter, _rx) = StreamEmitter::new();
+        let q = emitter.get_stream_queue();
+        // Close the queue -> send_with_retry errors.
+        q.mark_closed();
+        let err = q
+            .send_with_retry(OutputSchema::answer("x"), 1, 1)
+            .unwrap_err();
+        assert_eq!(err.status(), StatusCode::SessionError);
+    }
+
+    #[tokio::test]
+    async fn stream_output_callback_receives_frames_until_end() {
+        let mgr = StreamWriterManager::default_manager();
+        let w = mgr.get_output_writer().unwrap();
+        w.write(OutputSchema::answer("a")).await.unwrap();
+        w.write(OutputSchema::answer("b")).await.unwrap();
+        mgr.get_stream_emitter().close().await; // pushes end_frame
+        let mut collected = Vec::new();
+        mgr.stream_output_simple(|f| collected.push(f)).await.unwrap();
+        assert_eq!(collected.len(), 2);
+        assert_eq!(collected[0].payload["output"], "a");
+        assert_eq!(collected[1].payload["output"], "b");
+    }
+
+    #[tokio::test]
+    async fn stream_output_first_frame_timeout() {
+        // No producer, receiver present, short timeout -> first-frame timeout.
+        let mgr = StreamWriterManager::default_manager();
+        let err = mgr.stream_output(50, 50, true, |_| {}).await.unwrap_err();
+        assert_eq!(
+            err.status(),
+            StatusCode::StreamOutputFirstChunkIntervalTimeout
+        );
+    }
+
+    #[tokio::test]
+    async fn stream_iterator_pulls_frames() {
+        let mgr = StreamWriterManager::default_manager();
+        let w = mgr.get_output_writer().unwrap();
+        w.write(OutputSchema::answer("one")).await.unwrap();
+        mgr.get_stream_emitter().close().await;
+        let mut it = mgr.stream_iterator();
+        let f1 = it.next().await.unwrap().expect("frame");
+        assert_eq!(f1.payload["output"], "one");
+        // Next is the end_frame -> None (iterator done).
+        assert!(it.next().await.unwrap().is_none());
+        assert!(it.next().await.unwrap().is_none()); // stays done
+    }
+
+    #[test]
+    fn format_timeout_seconds_parity() {
+        assert_eq!(format_timeout_seconds(-1), "-1");
+        assert_eq!(format_timeout_seconds(200), "0.2");
+        assert_eq!(format_timeout_seconds(5000), "5");
+        assert_eq!(format_timeout_seconds(1000), "1");
     }
 
     #[test]

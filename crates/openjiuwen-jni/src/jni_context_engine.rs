@@ -279,7 +279,12 @@ pub extern "system" fn ce_context_add_messages(
         Some(e) => e,
         None => return jni_error_json(&mut env, &format!("addMessages: unknown context '{}'", h), 120301),
     };
-    let appended = entry.context.lock().unwrap().add_messages(messages);
+    let appended = {
+        let mut ctx = entry.context.lock().unwrap();
+        // `add_messages` is `async` (processors may call `Model::invoke`);
+        // drive it on the crate `TOKIO_RUNTIME`.
+        crate::TOKIO_RUNTIME.block_on(ctx.add_messages(messages))
+    };
     match serde_json::to_value(&appended) {
         Ok(v) => jni_ok_json(&mut env, &v),
         Err(e) => jni_error_json(&mut env, &format!("addMessages serialize: {}", e), 120302),
@@ -314,7 +319,7 @@ pub extern "system" fn ce_context_pop_messages(
     _class: JClass,
     handle: JString,
     size: jint,
-    _with_history: jboolean,
+    with_history: jboolean,
 ) -> jstring {
     let h = extract_jstring(&mut env, handle);
     let entry = match lookup_context(&h) {
@@ -322,17 +327,19 @@ pub extern "system" fn ce_context_pop_messages(
         None => return jni_error_json(&mut env, &format!("popMessages: unknown context '{}'", h), 120301),
     };
     let n = if size < 0 { 0 } else { size as usize };
+    // Delegate to `ModelContext::pop_messages`, which mirrors Java
+    // `SessionModelContext.popMessages` -> `ContextMessageBuffer.popBack`:
+    // pops the NEWEST `n` messages. The prior inline `msgs[..take]` popped the
+    // OLDEST, which mismatched Java's popBack semantics (the `ModelContext`
+    // javadoc saying "oldest" is misleading - the real impl is popBack). With
+    // the method now in place, the bridge delegates rather than re-implementing.
+    // `with_history` is a no-op distinction (Rust ModelContext holds a single
+    // message store, no separate persistent-history buffer) but threaded for parity.
+    let with_history = with_history != 0;
     let popped = {
         let mut ctx = entry.context.lock().unwrap();
-        let msgs = ctx.get_messages().to_vec();
-        let take = n.min(msgs.len());
-        let popped: Vec<BaseMessage> = msgs[..take].to_vec();
-        let remaining: Vec<BaseMessage> = msgs[take..].to_vec();
-        ctx.set_messages(remaining);
-        popped
+        ctx.pop_messages(n, with_history)
     };
-    // with_history is a no-op distinction: Rust ModelContext holds a single message
-    // store (no separate persistent-history buffer), so pop always removes from it.
     match serde_json::to_value(&popped) {
         Ok(v) => jni_ok_json(&mut env, &v),
         Err(e) => jni_error_json(&mut env, &format!("popMessages serialize: {}", e), 120302),
@@ -439,7 +446,10 @@ pub extern "system" fn ce_context_get_context_window(
         // by passing through only strictly-positive values (None = use config default).
         let ws = window_size.filter(|&w| w > 0);
         let dr = dialogue_round.filter(|&r| r > 0);
-        ctx.get_context_window(system_msgs, tools, ws, dr, &mut kwargs)
+        // `get_context_window` is `async` (processors may call `Model::invoke`);
+        // drive it on the crate `TOKIO_RUNTIME` (Java callers are synchronous).
+        crate::TOKIO_RUNTIME
+            .block_on(ctx.get_context_window(system_msgs, tools, ws, dr, &mut kwargs))
     };
     match serde_json::to_value(&window) {
         Ok(v) => jni_ok_json(&mut env, &v),
@@ -483,7 +493,10 @@ pub extern "system" fn ce_context_compress(
 
     let result = {
         let mut ctx = entry.context.lock().unwrap();
-        ctx.compress_context(processor_types.as_deref(), &mut kwargs)
+        // `compress_context` is `async` (compression processors call
+        // `Model::invoke`); drive it on the crate `TOKIO_RUNTIME`.
+        crate::TOKIO_RUNTIME
+            .block_on(ctx.compress_context(processor_types.as_deref(), &mut kwargs))
     };
     jni_ok_json(&mut env, &Value::String(result))
 }
