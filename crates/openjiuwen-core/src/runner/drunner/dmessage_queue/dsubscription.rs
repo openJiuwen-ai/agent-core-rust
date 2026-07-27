@@ -356,12 +356,16 @@ impl ResponseCollector {
                     Ok(Some(CollectorItem::Message(message))) => {
                         match this.check_message(&message) {
                             Ok(()) => {
-                                let body = message.body().cloned().unwrap_or(Value::Null);
                                 if message.is_last_chunk() {
+                                    // java `ResponseCollector.stream`: on
+                                    // `isLastChunk()` it sets `done=true`,
+                                    // closes with FINISH, and returns WITHOUT
+                                    // enqueuing the body — the final (empty)
+                                    // chunk is just the end-of-stream sentinel.
                                     this.close_with_reason(CancelReason::Finish);
-                                    let _ = out_tx.send(Ok(body)).await;
                                     return;
                                 }
+                                let body = message.body().cloned().unwrap_or(Value::Null);
                                 if out_tx.send(Ok(body)).await.is_err() {
                                     // Consumer dropped the stream.
                                     this.close_with_reason(CancelReason::Finish);
@@ -753,7 +757,10 @@ mod tests {
     #[tokio::test]
     async fn stream_emits_chunks_until_last() {
         let collector = ResponseCollector::new("m4", "r4", Some("req1".into()), Some(5.0));
-        // Produce three chunks; last has last_chunk=true.
+        // Produce three chunks; last has last_chunk=true. Mirrors java
+        // `ResponseCollector`: the iterator yields chunk bodies UNTIL the
+        // last-chunk sentinel, whose body is NOT emitted (java `hasNext()`
+        // returns false on `isLastChunk()` without enqueuing the body).
         for i in 0..3 {
             let last = i == 2;
             collector
@@ -762,7 +769,7 @@ mod tests {
         }
         let stream = collector.stream(Some(2.0)).await;
         let collected: Vec<Result<Value, BaseError>> = stream.collect().await;
-        assert_eq!(collected.len(), 3);
+        assert_eq!(collected.len(), 2);
         for (i, item) in collected.iter().enumerate() {
             let v = item.as_ref().unwrap();
             assert_eq!(v, &json!({"i": i}));
