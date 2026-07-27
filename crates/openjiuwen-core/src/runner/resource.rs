@@ -3,6 +3,8 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::foundation::llm::Model;
+use crate::foundation::prompt::PromptTemplate;
 use crate::foundation::tool::base::Tool;
 use crate::foundation::tool::mcp::{McpClient, McpServerConfig, McpTool, NO_TIMEOUT, create_client};
 use crate::foundation::tool::schema::ToolInfo;
@@ -144,6 +146,46 @@ impl<T> TaggedRegistry<T> {
     }
 }
 
+/// Generic tagged-registry removal shared by `remove_tool` / `remove_model` /
+/// `remove_prompt` (mirrors Java `ResourceMgr.innerRemoveResources`).
+///
+/// `Ok(Some(v))` if removed; `Ok(None)` if skipped (not found or tag mismatch
+/// with `skip_missing_tag=true`); `Err` otherwise. `not_found_status` is the
+/// error code raised on a non-skipped miss (tool vs model/prompt differ).
+fn remove_tagged_entry<T>(
+    reg: &mut TaggedRegistry<T>,
+    id: &str,
+    query_tags: &[String],
+    strategy: TagMatchStrategy,
+    skip_missing_tag: bool,
+    not_found_status: StatusCode,
+    type_name: &str,
+) -> Result<Option<T>, BaseError> {
+    match reg.remove(id, query_tags, strategy) {
+        RemoveOutcome::Removed(v) => Ok(Some(v)),
+        RemoveOutcome::NotFound => {
+            if skip_missing_tag {
+                Ok(None)
+            } else {
+                Err(build_error(
+                    not_found_status,
+                    format!("{} '{}' not found", type_name, id),
+                ))
+            }
+        }
+        RemoveOutcome::TagMismatch => {
+            if skip_missing_tag {
+                Ok(None)
+            } else {
+                Err(build_error(
+                    not_found_status,
+                    format!("{} '{}' tag mismatch", type_name, id),
+                ))
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Agent factory + entry
 // ---------------------------------------------------------------------------
@@ -211,6 +253,13 @@ pub struct ResourceMgr {
     tools: TaggedRegistry<Arc<dyn Tool>>,
     sys_operations: TaggedRegistry<Arc<SysOperationRuntime>>,
     agents: TaggedRegistry<AgentEntry>,
+    /// Model registry (mirrors Java `ResourceMgr` model registry). Dormant - no
+    /// current Rust caller; `Model` is sunk to `foundation::llm`, so the
+    /// capability lives in Rust per "全部 java 能力下沉 rust".
+    models: TaggedRegistry<Arc<Model>>,
+    /// Prompt-template registry (mirrors Java `ResourceMgr` prompt registry).
+    /// Dormant; `PromptTemplate` is sunk to `foundation::prompt`.
+    prompts: TaggedRegistry<Arc<PromptTemplate>>,
     /// MCP server resources keyed by `server_id` (mirrors Java
     /// `ToolMgr.mcpServerResources`). Holds the live client + discovered tool
     /// ids + refresh timing.
@@ -226,6 +275,8 @@ impl ResourceMgr {
             tools: TaggedRegistry::new(),
             sys_operations: TaggedRegistry::new(),
             agents: TaggedRegistry::new(),
+            models: TaggedRegistry::new(),
+            prompts: TaggedRegistry::new(),
             mcp_server_resources: HashMap::new(),
             mcp_server_name_to_ids: HashMap::new(),
         }
@@ -284,29 +335,15 @@ impl ResourceMgr {
         strategy: TagMatchStrategy,
         skip_missing_tag: bool,
     ) -> Result<Option<Arc<dyn Tool>>, crate::common::exception::BaseError> {
-        match self.tools.remove(name, query_tags, strategy) {
-            RemoveOutcome::Removed(t) => Ok(Some(t)),
-            RemoveOutcome::NotFound => {
-                if skip_missing_tag {
-                    Ok(None)
-                } else {
-                    Err(crate::common::exception::build_error(
-                        crate::common::exception::StatusCode::ToolCardInvalid,
-                        format!("tool '{}' not found", name),
-                    ))
-                }
-            }
-            RemoveOutcome::TagMismatch => {
-                if skip_missing_tag {
-                    Ok(None)
-                } else {
-                    Err(crate::common::exception::build_error(
-                        crate::common::exception::StatusCode::ToolCardInvalid,
-                        format!("tool '{}' tag mismatch", name),
-                    ))
-                }
-            }
-        }
+        remove_tagged_entry(
+            &mut self.tools,
+            name,
+            query_tags,
+            strategy,
+            skip_missing_tag,
+            StatusCode::ToolCardInvalid,
+            "tool",
+        )
     }
 
     /// List all registered tool names.
@@ -425,6 +462,200 @@ impl ResourceMgr {
     /// List all registered agent ids.
     pub fn list_agents(&self) -> Vec<&str> {
         self.agents.list_ids()
+    }
+
+    // ---- Models (mirrors Java ResourceMgr model registry; dormant) --------
+    //
+    // `Model` is sunk to `foundation::llm`, so the model-registry capability
+    // lives in Rust per "全部 java 能力下沉 rust". No current Rust caller
+    // (dormant); the Java facade methods (JNI) are deferred until a consumer
+    // emerges (marshalling `Model` across JNI is non-trivial for an unused
+    // registry). Java `addModel` takes a `Supplier<Model>` (lazy); Rust stores
+    // an eager `Arc<Model>` - documented divergence (immaterial while dormant).
+
+    /// Add a model under `id` + `tag` (mirrors Java `addModel`).
+    pub fn add_model(&mut self, id: &str, model: Arc<Model>, tag: &str) {
+        self.models.add(id, model, tag);
+    }
+
+    /// Get a model by id (any tag) - mirrors Java `getModel(id)`.
+    pub fn get_model(&self, id: &str) -> Option<Arc<Model>> {
+        self.models.get_by_id(id).cloned()
+    }
+
+    /// Get a model by id + tag query - mirrors Java `getModel(id, tag, strategy)`.
+    pub fn get_model_with_tag(
+        &self,
+        id: &str,
+        query_tags: &[String],
+        strategy: TagMatchStrategy,
+    ) -> Option<Arc<Model>> {
+        self.models.get(id, query_tags, strategy).cloned()
+    }
+
+    /// Remove a model by id + tag query - mirrors Java `removeModel`.
+    pub fn remove_model(
+        &mut self,
+        id: &str,
+        query_tags: &[String],
+        strategy: TagMatchStrategy,
+        skip_missing_tag: bool,
+    ) -> Result<Option<Arc<Model>>, BaseError> {
+        remove_tagged_entry(
+            &mut self.models,
+            id,
+            query_tags,
+            strategy,
+            skip_missing_tag,
+            StatusCode::ParamError,
+            "model",
+        )
+    }
+
+    /// List all registered model ids.
+    pub fn list_models(&self) -> Vec<&str> {
+        self.models.list_ids()
+    }
+
+    // ---- Prompts (mirrors Java ResourceMgr prompt registry; dormant) ------
+    //
+    // `PromptTemplate` is sunk to `foundation::prompt`; dormant (no Rust
+    // caller); Java facade (JNI) deferred (same rationale as models).
+
+    /// Add a prompt template under `id` + `tag` (mirrors Java `addPrompt`).
+    pub fn add_prompt(&mut self, id: &str, template: Arc<PromptTemplate>, tag: &str) {
+        self.prompts.add(id, template, tag);
+    }
+
+    /// Get a prompt by id (any tag) - mirrors Java `getPrompt(id)`.
+    pub fn get_prompt(&self, id: &str) -> Option<Arc<PromptTemplate>> {
+        self.prompts.get_by_id(id).cloned()
+    }
+
+    /// Get a prompt by id + tag query - mirrors Java `getPrompt(id, tag, strategy)`.
+    pub fn get_prompt_with_tag(
+        &self,
+        id: &str,
+        query_tags: &[String],
+        strategy: TagMatchStrategy,
+    ) -> Option<Arc<PromptTemplate>> {
+        self.prompts.get(id, query_tags, strategy).cloned()
+    }
+
+    /// Remove a prompt by id + tag query - mirrors Java `removePrompt`.
+    pub fn remove_prompt(
+        &mut self,
+        id: &str,
+        query_tags: &[String],
+        strategy: TagMatchStrategy,
+        skip_missing_tag: bool,
+    ) -> Result<Option<Arc<PromptTemplate>>, BaseError> {
+        remove_tagged_entry(
+            &mut self.prompts,
+            id,
+            query_tags,
+            strategy,
+            skip_missing_tag,
+            StatusCode::ParamError,
+            "prompt",
+        )
+    }
+
+    /// List all registered prompt ids.
+    pub fn list_prompts(&self) -> Vec<&str> {
+        self.prompts.list_ids()
+    }
+
+    // ---- Workflow cards (BLOCKED - engine retained in java per R-2/R-3) ---
+    //
+    // Java separates the workflow CARD metadata registry from the engine
+    // execution. The engine is retained in java per R-2/R-3, and the
+    // `WorkflowCard` metadata type is not sunk to Rust, so the card registry
+    // is surfaced as a `ConfigError` stub (Rust is the single source of truth
+    // that the capability is not yet sunk) rather than ported to a net-new
+    // dormant type.
+
+    /// Add a workflow card (BLOCKED).
+    pub fn add_workflow(
+        &mut self,
+        _workflow: &serde_json::Value,
+        _tag: &str,
+    ) -> Result<(), BaseError> {
+        Err(build_error(
+            StatusCode::ConfigError,
+            "workflow engine retained in java per R-2/R-3 (not sunk to rust core)",
+        ))
+    }
+
+    /// Get a workflow card (BLOCKED).
+    pub fn get_workflow(
+        &self,
+        _id: &str,
+        _query_tags: &[String],
+        _strategy: TagMatchStrategy,
+    ) -> Result<(), BaseError> {
+        Err(build_error(
+            StatusCode::ConfigError,
+            "workflow engine retained in java per R-2/R-3 (not sunk to rust core)",
+        ))
+    }
+
+    /// Remove a workflow card (BLOCKED).
+    pub fn remove_workflow(
+        &mut self,
+        _id: &str,
+        _query_tags: &[String],
+        _strategy: TagMatchStrategy,
+        _skip_missing_tag: bool,
+    ) -> Result<(), BaseError> {
+        Err(build_error(
+            StatusCode::ConfigError,
+            "workflow engine retained in java per R-2/R-3 (not sunk to rust core)",
+        ))
+    }
+
+    // ---- Agent groups (BLOCKED - agentteams not yet sunk) ----------------
+    //
+    // `GroupCard` is not sunk to Rust (agentteams runtime retained); surfaced
+    // as a `ConfigError` stub.
+
+    /// Add an agent group (BLOCKED).
+    pub fn add_agent_group(
+        &mut self,
+        _group: &serde_json::Value,
+        _tag: &str,
+    ) -> Result<(), BaseError> {
+        Err(build_error(
+            StatusCode::ConfigError,
+            "agentteams agent-group runtime not yet sunk to rust core",
+        ))
+    }
+
+    /// Get an agent group (BLOCKED).
+    pub fn get_agent_group(
+        &self,
+        _id: &str,
+        _query_tags: &[String],
+        _strategy: TagMatchStrategy,
+    ) -> Result<(), BaseError> {
+        Err(build_error(
+            StatusCode::ConfigError,
+            "agentteams agent-group runtime not yet sunk to rust core",
+        ))
+    }
+
+    /// Remove an agent group (BLOCKED).
+    pub fn remove_agent_group(
+        &mut self,
+        _id: &str,
+        _query_tags: &[String],
+        _strategy: TagMatchStrategy,
+        _skip_missing_tag: bool,
+    ) -> Result<(), BaseError> {
+        Err(build_error(
+            StatusCode::ConfigError,
+            "agentteams agent-group runtime not yet sunk to rust core",
+        ))
     }
 
     // ---- MCP servers (mirrors Java ToolMgr + ResourceMgr MCP facade) ----
@@ -744,6 +975,8 @@ impl ResourceMgr {
         self.tools.clear();
         self.sys_operations.clear();
         self.agents.clear();
+        self.models.clear();
+        self.prompts.clear();
     }
 }
 
@@ -770,7 +1003,108 @@ mod tests {
     use crate::foundation::tool::mcp::{
         McpClient, McpClientProvider, McpToolCard, McpToolResult, register_provider,
     };
+    use crate::foundation::llm::ModelClientConfig;
     use std::sync::Once;
+
+    // ---- Model / prompt registries (1f) ----
+
+    fn test_model() -> Arc<Model> {
+        // OpenAI provider builds without connecting (client construction is
+        // lazy); sufficient for registry round-trip tests.
+        let cc = ModelClientConfig::new("OpenAI", "key", "https://x/v1");
+        Arc::new(Model::new(cc, None).expect("model build"))
+    }
+
+    #[test]
+    fn model_registry_add_get_remove_roundtrip() {
+        let mut mgr = ResourceMgr::new();
+        let m = test_model();
+        mgr.add_model("gpt-x", m.clone(), "prod");
+        assert_eq!(mgr.list_models(), vec!["gpt-x"]);
+        assert!(mgr.get_model("gpt-x").is_some());
+        assert!(mgr
+            .get_model_with_tag("gpt-x", &["prod".to_string()], TagMatchStrategy::All)
+            .is_some());
+        assert!(mgr
+            .get_model_with_tag("gpt-x", &["dev".to_string()], TagMatchStrategy::All)
+            .is_none());
+        let removed = mgr.remove_model(
+            "gpt-x",
+            &["prod".to_string()],
+            TagMatchStrategy::All,
+            false,
+        );
+        assert!(removed.is_ok());
+        assert!(mgr.get_model("gpt-x").is_none());
+    }
+
+    #[test]
+    fn model_registry_remove_missing_errors_without_skip() {
+        let mut mgr = ResourceMgr::new();
+        // Model isn't Debug, so avoid `.unwrap_err()` (which would require the
+        // Ok variant Option<Arc<Model>>: Debug); match the error out instead.
+        let err = match mgr.remove_model("nope", &[], TagMatchStrategy::All, false) {
+            Err(e) => e,
+            Ok(_) => panic!("expected error for missing model"),
+        };
+        assert_eq!(err.status(), StatusCode::ParamError);
+        // skip_missing_tag=true -> Ok(None), no error
+        assert!(mgr
+            .remove_model("nope", &[], TagMatchStrategy::All, true)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn prompt_registry_add_get_remove_roundtrip() {
+        let mut mgr = ResourceMgr::new();
+        let tpl = Arc::new(PromptTemplate::new("hello {name}"));
+        mgr.add_prompt("greet", tpl, "v1");
+        assert_eq!(mgr.list_prompts(), vec!["greet"]);
+        let got = mgr.get_prompt("greet").expect("prompt present");
+        assert_eq!(got.content(), "hello {name}");
+        assert!(mgr
+            .get_prompt_with_tag("greet", &["v1".to_string()], TagMatchStrategy::All)
+            .is_some());
+        assert!(mgr.remove_prompt("greet", &["v1".to_string()], TagMatchStrategy::All, false).is_ok());
+        assert!(mgr.get_prompt("greet").is_none());
+    }
+
+    #[test]
+    fn blocked_workflow_and_agent_group_stubs_return_config_error() {
+        let mut mgr = ResourceMgr::new();
+        let v = serde_json::Value::Null;
+        assert_eq!(mgr.add_workflow(&v, "").unwrap_err().status(), StatusCode::ConfigError);
+        assert_eq!(
+            mgr.get_workflow("wf", &[], TagMatchStrategy::All).unwrap_err().status(),
+            StatusCode::ConfigError
+        );
+        assert_eq!(
+            mgr.remove_workflow("wf", &[], TagMatchStrategy::All, false).unwrap_err().status(),
+            StatusCode::ConfigError
+        );
+        assert_eq!(mgr.add_agent_group(&v, "").unwrap_err().status(), StatusCode::ConfigError);
+        assert_eq!(
+            mgr.get_agent_group("g", &[], TagMatchStrategy::All).unwrap_err().status(),
+            StatusCode::ConfigError
+        );
+        assert_eq!(
+            mgr.remove_agent_group("g", &[], TagMatchStrategy::All, false).unwrap_err().status(),
+            StatusCode::ConfigError
+        );
+    }
+
+    #[test]
+    fn release_clears_model_and_prompt_registries() {
+        let mut mgr = ResourceMgr::new();
+        mgr.add_model("m1", test_model(), "");
+        mgr.add_prompt("p1", Arc::new(PromptTemplate::new("x")), "");
+        assert!(!mgr.list_models().is_empty());
+        assert!(!mgr.list_prompts().is_empty());
+        mgr.release();
+        assert!(mgr.list_models().is_empty());
+        assert!(mgr.list_prompts().is_empty());
+    }
 
     // ---- TaggedRegistry unit tests (T = String) ----
 
