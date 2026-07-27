@@ -140,6 +140,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn pulsar_without_provider_errors() {
         unregister_pulsar_provider();
         let cfg = MessageQueueConfig::new(MessageQueueType::Pulsar);
@@ -155,7 +156,9 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn pulsar_with_provider_returns_queue() {
+        unregister_pulsar_provider();
         register_pulsar_provider(Arc::new(StubProvider));
         assert!(has_pulsar_provider());
         let cfg = MessageQueueConfig::new(MessageQueueType::Pulsar);

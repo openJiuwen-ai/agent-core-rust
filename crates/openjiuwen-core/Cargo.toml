@@ -37,6 +37,12 @@ urlencoding = { workspace = true }
 regex = "1"
 base64 = "0.22"
 
+[dev-dependencies]
+# serial_test: tests that mutate global singletons (RemoteClientFactory /
+# MessageQueueFactory Pulsar registry / DistributedRunner static holder) must
+# not run concurrently with each other. `#[serial]` gates them.
+serial_test = "3"
+
 [features]
 # Compile-time log-level ceiling. The `log` crate strips any macro above the
 # selected level at compile time (zero cost). Pick the MOST verbose level you

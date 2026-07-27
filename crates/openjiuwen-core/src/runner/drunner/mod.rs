@@ -21,5 +21,6 @@
 //! [`dmessage_queue::message`] and [`dmessage_queue::serializer`].
 
 pub mod dmessage_queue;
+pub mod distributed_runner;
 pub mod remoteclient;
 pub mod server_adapter;
