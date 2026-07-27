@@ -5,6 +5,7 @@
 package com.openjiuwen.core.runner;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.openjiuwen.core.common.reactive.ReactiveAdapters;
 import com.openjiuwen.core.context.ModelContext;
 import com.openjiuwen.core.runner.resourcemanager.ResourceMgr;
 import com.openjiuwen.core.runner.base.Result;
@@ -17,9 +18,13 @@ import com.openjiuwen.core.runner.spawn.SpawnAgentConfig;
 import com.openjiuwen.core.runner.spawn.SpawnConfig;
 import com.openjiuwen.core.runner.spawn.SpawnProcesses;
 import com.openjiuwen.core.runner.spawn.SpawnedProcessHandle;
+import com.openjiuwen.core.workflow.WorkflowChunk;
 import com.openjiuwen.jni.JniControllerAgent;
 import com.openjiuwen.jni.JniReActAgent;
 import com.openjiuwen.jni.JniRunner;
+
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -216,6 +221,152 @@ public final class Runner {
             return normalized;
         }
         return Map.of("data", inputs);
+    }
+
+    // ========== Reactive agent execution ==========
+
+    /**
+     * Reactive version of {@link #runAgent(Object, Object, Object, ModelContext, Map)}.
+     * <p>Wraps the (Rust-backed) synchronous {@code runAgent} in a Reactor
+     * {@link Mono} via {@link ReactiveAdapters#fromCallable}, subscribing on
+     * {@code boundedElastic} so the blocking JNI call does not pin the caller's
+     * thread. Mirrors agent-core-java's {@code RunnerImpl.runAgentAsync}, which
+     * is likewise a {@code Mono.fromCallable(runAgent)} adapter (core rule: the
+     * Rust sink remains the single source of behavior; this facade only lifts
+     * the sync call to reactive).
+     *
+     * @param agent   agent instance or identifier
+     * @param inputs  agent inputs
+     * @param session session object, nullable
+     * @param context model context, nullable
+     * @param envs    environment values, nullable
+     * @return Mono emitting the agent result
+     */
+    public static Mono<Object> runAgentAsync(Object agent, Object inputs, Object session,
+                                             ModelContext context, Map<String, Object> envs) {
+        return ReactiveAdapters.fromCallable(() -> runAgent(agent, inputs, session, context, envs));
+    }
+
+    /**
+     * Reactive version of {@link #runAgentStreaming(Object, Object, Object, ModelContext, List, Map)}.
+     * <p>Lazily creates the (Rust-backed) streaming iterator and lifts it to a
+     * Reactor {@link Flux} via {@link ReactiveAdapters#fromCallableIterator},
+     * draining on {@code boundedElastic}. Mirrors agent-core-java's
+     * {@code RunnerImpl.runAgentStreamingAsync} (a deferred iterator->Flux
+     * adapter); the Rust sink remains the single source of behavior.
+     *
+     * @param agent       agent instance or identifier
+     * @param inputs      agent inputs
+     * @param session     session object, nullable
+     * @param context     model context, nullable
+     * @param streamModes stream output modes
+     * @param envs        environment values, nullable
+     * @return Flux emitting stream chunks
+     */
+    public static Flux<Object> runAgentStreamingAsync(Object agent, Object inputs, Object session,
+                                                      ModelContext context, List<StreamMode> streamModes,
+                                                      Map<String, Object> envs) {
+        return ReactiveAdapters.fromCallableIterator(
+                () -> runAgentStreaming(agent, inputs, session, context, streamModes, envs));
+    }
+
+    // ========== Workflow (BLOCKED - engine retained in java per R-2/R-3) =====
+
+    /**
+     * Execute a workflow with given inputs.
+     * <p><b>BLOCKED:</b> the workflow execution engine (sysop/workflow) is
+     * intentionally retained as a java thin-shell per the core-rust-sink
+     * proposal (R-2/R-3); the Rust core exposes only a {@code ConfigError}
+     * stub ({@code Runner::run_workflow}) as the single source of truth that
+     * the capability is not yet sunk. This facade surfaces that as an
+     * {@link UnsupportedOperationException} so callers fail fast with a clear
+     * reason rather than silently no-op'ing.
+     */
+    public static Object runWorkflow(Object workflow, Object inputs, Object session, ModelContext context) {
+        return runWorkflow(workflow, inputs, session, context, null);
+    }
+
+    /**
+     * Execute a workflow with given inputs and environment overrides (BLOCKED).
+     */
+    public static Object runWorkflow(Object workflow, Object inputs, Object session, ModelContext context,
+                                     Map<String, Object> envs) {
+        throw new UnsupportedOperationException(
+                "Runner.runWorkflow: workflow engine retained in java per R-2/R-3 (not sunk to rust core)");
+    }
+
+    /**
+     * Execute a workflow with streaming output support (BLOCKED).
+     */
+    public static Iterator<WorkflowChunk> runWorkflowStreaming(Object workflow, Object inputs, Object session,
+                                                               ModelContext context, List<StreamMode> streamModes) {
+        return runWorkflowStreaming(workflow, inputs, session, context, streamModes, null);
+    }
+
+    /**
+     * Execute a workflow with streaming output support and environment overrides (BLOCKED).
+     */
+    public static Iterator<WorkflowChunk> runWorkflowStreaming(Object workflow, Object inputs, Object session,
+                                                               ModelContext context, List<StreamMode> streamModes,
+                                                               Map<String, Object> envs) {
+        throw new UnsupportedOperationException(
+                "Runner.runWorkflowStreaming: workflow engine retained in java per R-2/R-3 (not sunk to rust core)");
+    }
+
+    /**
+     * Build the workflow cache key (mirrors agent-core-java
+     * {@code RunnerImpl.generateWorkflowKey}). Delegates to the Rust
+     * {@code Runner::generate_workflow_key} via the {@code JniRunner} native
+     * bridge so Rust remains the single source ({@code workflowId + "_" + (workflowVersion ?: "")}).
+     *
+     * @param workflowId      the workflow id
+     * @param workflowVersion the workflow version (null/empty -> absent)
+     * @return the workflow cache key
+     */
+    public static String generateWorkflowKey(String workflowId, String workflowVersion) {
+        return JniRunner.nativeGenerateWorkflowKey(
+                workflowId == null ? "" : workflowId,
+                workflowVersion);
+    }
+
+    // ========== Agent Group (BLOCKED - agentteams not yet sunk) =============
+
+    /**
+     * Execute a group of agents with given inputs (BLOCKED).
+     * <p><b>BLOCKED:</b> the agentteams group runtime is not yet sunk to the
+     * Rust core; the Rust {@code Runner::run_agent_group} stub returns
+     * {@code ConfigError} as the single source of truth. Surfaced here as an
+     * {@link UnsupportedOperationException}.
+     */
+    public static Object runAgentGroup(Object agentGroup, Object inputs, Object session, ModelContext context) {
+        return runAgentGroup(agentGroup, inputs, session, context, null);
+    }
+
+    /**
+     * Execute a group of agents with given inputs and environment overrides (BLOCKED).
+     */
+    public static Object runAgentGroup(Object agentGroup, Object inputs, Object session, ModelContext context,
+                                       Map<String, Object> envs) {
+        throw new UnsupportedOperationException(
+                "Runner.runAgentGroup: agentteams agent-group runtime not yet sunk to rust core");
+    }
+
+    /**
+     * Execute a group of agents with streaming output support (BLOCKED).
+     */
+    public static Iterator<Object> runAgentGroupStreaming(Object agentGroup, Object inputs, Object session,
+                                                          ModelContext context, List<StreamMode> streamModes) {
+        return runAgentGroupStreaming(agentGroup, inputs, session, context, streamModes, null);
+    }
+
+    /**
+     * Execute a group of agents with streaming output support and environment overrides (BLOCKED).
+     */
+    public static Iterator<Object> runAgentGroupStreaming(Object agentGroup, Object inputs, Object session,
+                                                          ModelContext context, List<StreamMode> streamModes,
+                                                          Map<String, Object> envs) {
+        throw new UnsupportedOperationException(
+                "Runner.runAgentGroupStreaming: agentteams agent-group runtime not yet sunk to rust core");
     }
 
     // ========== Release ==========
