@@ -1405,6 +1405,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "openjiuwen-spawn"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "env_logger",
+ "futures",
+ "log",
+ "openjiuwen-core",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "openssl-probe"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

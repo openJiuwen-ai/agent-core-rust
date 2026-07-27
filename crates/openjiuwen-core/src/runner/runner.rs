@@ -1,6 +1,7 @@
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::collections::HashMap;
 
 use futures::Stream;
 use tokio::sync::RwLock;
@@ -11,7 +12,10 @@ use crate::runner::callback::CallbackFramework;
 use crate::runner::config::{RunnerConfig, get_runner_config, set_runner_config};
 use crate::runner::mq::LocalMessageQueue;
 use crate::runner::resource::ResourceMgr;
-use crate::session::checkpointer::get_default_checkpointer;
+use crate::runner::spawn::{SpawnConfig, SpawnProcesses, SpawnedProcessHandle};
+use crate::session::checkpointer::{
+    CheckpointerFactory, get_default_checkpointer, set_default_checkpointer,
+};
 use crate::session::session::Session;
 use crate::session::stream::OutputSchema;
 use crate::single_agent::base::BaseAgent;
@@ -125,11 +129,64 @@ impl Runner {
     }
 
     /// Mark the Runner as started (mirrors `Runner.start()`). Idempotent.
+    ///
+    /// Initializes the process-default checkpointer from
+    /// `RunnerConfig.checkpointer_config` (java reads `type` defaulting to
+    /// `"in_memory"` + `conf` defaulting to an empty map, then
+    /// `CheckpointerFactory.create` + `setDefaultCheckpointer`). On failure the
+    /// default in-memory checkpointer remains (java rethrows; rust `start` is
+    /// infallible and logs instead - a bad checkpointer must not prevent the
+    /// runner from coming up).
+    ///
+    /// The distributed-mode branch (java `isDistributedMode()` -> start a
+    /// distributed `MessageQueue` + `ReplyTopicSubscription`) is NOT sunk to
+    /// the rust core: the distributed runner lives in `drunner/` (Step 2). The
+    /// local `pubsub()` facade is a no-op whose start/stop are implicitly true.
     pub fn start() {
         Self::started_flag().store(true, Ordering::SeqCst);
+
+        // Initialize checkpointer if configured (mirrors java start()).
+        let config = Self::get_config();
+        if let Some(cc) = config.checkpointer_config.as_ref() {
+            let type_ = cc
+                .get("type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("in_memory");
+            let conf: HashMap<String, serde_json::Value> = cc
+                .get("conf")
+                .and_then(|v| v.as_object())
+                .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                .unwrap_or_default();
+            log::info!("Runner::start: initializing checkpointer (type={})", type_);
+            match CheckpointerFactory::create(type_, &conf) {
+                Ok(cp) => {
+                    set_default_checkpointer(cp);
+                    log::info!("Runner::start: default checkpointer installed (type={})", type_);
+                }
+                Err(e) => {
+                    // java rethrows; rust keeps the default in-memory checkpointer
+                    // so a misconfigured persistence backend doesn't block startup.
+                    log::error!(
+                        "Runner::start: failed to init checkpointer (type={}): {}",
+                        type_,
+                        e.message()
+                    );
+                }
+            }
+        }
+        // Distributed message-queue branch (java start() under
+        // isDistributedMode()) is deferred to Step 2 (drunner/).
     }
 
     /// Mark the Runner as stopped (mirrors `Runner.stop()`). Idempotent.
+    ///
+    /// Java `stop()` deactivates the distributed reply subscription + stops the
+    /// distributed message queue (under `isDistributedMode()`) and calls
+    /// `resourceManager.release()` in a `finally`. The distributed branch is
+    /// deferred to Step 2 (`drunner/`); the rust core has no distributed MQ to
+    /// stop, and `ResourceMgr::release()` is exposed separately (clearing the
+    /// in-memory registries is the caller's responsibility - the process-global
+    /// `ResourceMgr` outlives any single `stop()`).
     pub fn stop() {
         Self::started_flag().store(false, Ordering::SeqCst);
     }
@@ -251,6 +308,103 @@ impl Runner {
             );
         }
     }
+
+    // ---- Workflow key (mirrors RunnerImpl.generateWorkflowKey) ----
+
+    /// Build the workflow cache key (mirrors Java
+    /// `RunnerImpl.generateWorkflowKey(workflowId, workflowVersion)`).
+    ///
+    /// `workflowId + "_" + (workflowVersion ?: "")` - a `None` version
+    /// collapses to the id with a trailing underscore (matching Java's
+    /// `null`-handling exactly, e.g. `("wf", None) -> "wf_"`).
+    pub fn generate_workflow_key(workflow_id: &str, workflow_version: Option<&str>) -> String {
+        format!("{}_{}", workflow_id, workflow_version.unwrap_or(""))
+    }
+
+    // ---- Workflow / agent-group (BLOCKED stubs) ---------------------------
+    //
+    // The workflow execution engine (sysop/workflow) is intentionally retained
+    // as a java thin-shell per the core-rust-sink proposal (R-2/R-3), and the
+    // agentteams group runtime is not yet sunk. These rust stubs are the single
+    // source of truth for the capability: they report it as not-yet-sunk via
+    // `ConfigError` so the JNI/PyO3 wrappers surface a uniform error rather
+    // than silently no-op'ing. Signatures mirror the dispatch methods
+    // (`run_agent` / `run_agent_streaming`) so a future sink drops in without
+    // reshaping the call sites.
+
+    /// Run a workflow (BLOCKED - workflow engine retained in java per R-2/R-3).
+    pub async fn run_workflow(
+        _workflow: &serde_json::Value,
+        _inputs: &serde_json::Value,
+        _session: Option<&str>,
+    ) -> Result<serde_json::Value, BaseError> {
+        Err(build_error(
+            StatusCode::ConfigError,
+            "workflow engine retained in java per R-2/R-3 (not sunk to rust core)",
+        ))
+    }
+
+    /// Run a workflow with streaming output (BLOCKED - workflow engine
+    /// retained in java per R-2/R-3).
+    pub async fn run_workflow_streaming(
+        _workflow: &serde_json::Value,
+        _inputs: &serde_json::Value,
+        _session: Option<&str>,
+    ) -> Result<Pin<Box<dyn Stream<Item = OutputSchema> + Send>>, BaseError> {
+        Err(build_error(
+            StatusCode::ConfigError,
+            "workflow streaming retained in java per R-2/R-3 (not sunk to rust core)",
+        ))
+    }
+
+    /// Run an agent group (BLOCKED - agentteams not yet sunk).
+    pub async fn run_agent_group(
+        _agent_group: &serde_json::Value,
+        _inputs: &serde_json::Value,
+        _session: Option<&str>,
+    ) -> Result<serde_json::Value, BaseError> {
+        Err(build_error(
+            StatusCode::ConfigError,
+            "agentteams agent-group runtime not yet sunk to rust core",
+        ))
+    }
+
+    /// Run an agent group with streaming output (BLOCKED - agentteams not yet
+    /// sunk).
+    pub async fn run_agent_group_streaming(
+        _agent_group: &serde_json::Value,
+        _inputs: &serde_json::Value,
+        _session: Option<&str>,
+    ) -> Result<Pin<Box<dyn Stream<Item = OutputSchema> + Send>>, BaseError> {
+        Err(build_error(
+            StatusCode::ConfigError,
+            "agentteams agent-group streaming not yet sunk to rust core",
+        ))
+    }
+
+    /// Spawn a child process for agent isolation (mirrors Java
+    /// `Runner.spawnAgent` -> `SpawnProcesses.spawnProcess`).
+    ///
+    /// Delegates to [`SpawnProcesses::spawn_process`], which routes by
+    /// `agent_kind`: `class_agent` / `team_agent` -> a java child
+    /// (`ChildProcess`); `rust_agent` -> the `openjiuwen-spawn` binary (B1,
+    /// dormant - no current caller sends `rust_agent`). The `agent_config` +
+    /// `inputs` are forwarded as opaque values in the initial `INPUT` payload
+    /// (the child parses its own route-specific fields); `session_id` is
+    /// resolved on the Java side and carried inside `agent_config`, so it is
+    /// not a separate parameter here (mirrors Java `RunnerImpl.spawnAgent`,
+    /// which sets `agentConfig.setSessionId(...)` before calling `spawnProcess`).
+    ///
+    /// This is a synchronous entry (it spawns + sends the initial `INPUT` and
+    /// returns once the child is up); the handle's `receive_message` /
+    /// `wait_for_completion` methods then block as needed.
+    pub fn spawn_agent(
+        agent_config: &serde_json::Value,
+        inputs: &serde_json::Value,
+        spawn_config: Option<&SpawnConfig>,
+    ) -> Result<SpawnedProcessHandle, BaseError> {
+        SpawnProcesses::spawn_process(agent_config, inputs, spawn_config)
+    }
 }
 
 #[cfg(test)]
@@ -323,6 +477,29 @@ mod tests {
     fn echo_factory(id: &str) -> AgentFactory {
         let id = id.to_string();
         Arc::new(move || Box::new(EchoAgent::new(&id)) as Box<dyn BaseAgent>)
+    }
+
+    #[test]
+    fn generate_workflow_key_matches_java() {
+        // Java: workflowId + "_" + (workflowVersion != null ? workflowVersion : "")
+        assert_eq!(Runner::generate_workflow_key("wf", Some("1")), "wf_1");
+        assert_eq!(Runner::generate_workflow_key("wf", None), "wf_");
+        assert_eq!(Runner::generate_workflow_key("wf", Some("")), "wf_");
+        assert_eq!(
+            Runner::generate_workflow_key("order-flow", Some("v2")),
+            "order-flow_v2"
+        );
+    }
+
+    #[tokio::test]
+    async fn blocked_workflow_stubs_return_config_error() {
+        // The workflow engine + agentteams are not sunk; rust is the single
+        // source of truth and reports ConfigError so wrappers surface it.
+        let v = serde_json::Value::Null;
+        let err = Runner::run_workflow(&v, &v, None).await.unwrap_err();
+        assert_eq!(err.status(), StatusCode::ConfigError);
+        let err = Runner::run_agent_group(&v, &v, None).await.unwrap_err();
+        assert_eq!(err.status(), StatusCode::ConfigError);
     }
 
     #[test]

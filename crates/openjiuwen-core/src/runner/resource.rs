@@ -53,6 +53,11 @@ impl<T> TaggedRegistry<T> {
         Self { entries: HashMap::new() }
     }
 
+    /// Remove all entries (mirrors Java `ResourceRegistry.clearAll()`).
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
     /// Register `value` under `id` with `tag`. If `id` already exists, the
     /// value is replaced and `tag` is added to its tag set (mirrors Java's
     /// `innerAddResource` + `tagMgr.tagResource` accumulation). An empty
@@ -724,6 +729,21 @@ impl ResourceMgr {
             }
         }
         self.mcp_server_name_to_ids.clear();
+    }
+
+    /// Clear all in-memory registries (mirrors Java `ResourceMgr.release()`).
+    ///
+    /// Java `release()` clears the resource registry + tag manager + id->card
+    /// map + the MCP refresh bookkeeping; it does NOT touch the live MCP client
+    /// map (`mcpServerResources`) - that is [`release_mcp_servers`], which
+    /// awaits `client.disconnect()` before dropping. Mirroring that here: only
+    /// the three `TaggedRegistry`s (tools / sys_operations / agents) are
+    /// cleared, never `mcp_server_resources` (dropping an `Arc<McpClient>`
+    /// without `disconnect()` would leak the connection).
+    pub fn release(&mut self) {
+        self.tools.clear();
+        self.sys_operations.clear();
+        self.agents.clear();
     }
 }
 

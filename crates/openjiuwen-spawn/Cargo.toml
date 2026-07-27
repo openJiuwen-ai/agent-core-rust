@@ -1,0 +1,23 @@
+[package]
+name = "openjiuwen-spawn"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Standalone rust subprocess entry for spawn isolation (B1) - the rust analogue of java ChildProcess"
+
+[dependencies]
+openjiuwen-core = { path = "../openjiuwen-core" }
+tokio = { workspace = true }
+serde_json = { workspace = true }
+async-trait = { workspace = true }
+futures = { workspace = true }
+log = { workspace = true }
+env_logger = { workspace = true }
+
+[dev-dependencies]
+openjiuwen-core = { path = "../openjiuwen-core" }
+
+[[bin]]
+name = "openjiuwen-spawn"
+path = "src/main.rs"
