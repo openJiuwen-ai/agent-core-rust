@@ -12,7 +12,6 @@ use crate::runner::callback::CallbackFramework;
 use crate::runner::config::{RunnerConfig, get_runner_config, set_runner_config};
 use crate::runner::mq::LocalMessageQueue;
 use crate::runner::resource::ResourceMgr;
-use crate::runner::spawn::{SpawnConfig, SpawnProcesses, SpawnedProcessHandle};
 use crate::session::checkpointer::{
     CheckpointerFactory, get_default_checkpointer, set_default_checkpointer,
 };
@@ -380,30 +379,6 @@ impl Runner {
             StatusCode::ConfigError,
             "agentteams agent-group streaming not yet sunk to rust core",
         ))
-    }
-
-    /// Spawn a child process for agent isolation (mirrors Java
-    /// `Runner.spawnAgent` -> `SpawnProcesses.spawnProcess`).
-    ///
-    /// Delegates to [`SpawnProcesses::spawn_process`], which routes by
-    /// `agent_kind`: `class_agent` / `team_agent` -> a java child
-    /// (`ChildProcess`); `rust_agent` -> the `openjiuwen-spawn` binary (B1,
-    /// dormant - no current caller sends `rust_agent`). The `agent_config` +
-    /// `inputs` are forwarded as opaque values in the initial `INPUT` payload
-    /// (the child parses its own route-specific fields); `session_id` is
-    /// resolved on the Java side and carried inside `agent_config`, so it is
-    /// not a separate parameter here (mirrors Java `RunnerImpl.spawnAgent`,
-    /// which sets `agentConfig.setSessionId(...)` before calling `spawnProcess`).
-    ///
-    /// This is a synchronous entry (it spawns + sends the initial `INPUT` and
-    /// returns once the child is up); the handle's `receive_message` /
-    /// `wait_for_completion` methods then block as needed.
-    pub fn spawn_agent(
-        agent_config: &serde_json::Value,
-        inputs: &serde_json::Value,
-        spawn_config: Option<&SpawnConfig>,
-    ) -> Result<SpawnedProcessHandle, BaseError> {
-        SpawnProcesses::spawn_process(agent_config, inputs, spawn_config)
     }
 }
 

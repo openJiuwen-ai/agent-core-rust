@@ -4,7 +4,6 @@ members = [
     "crates/openjiuwen-core",
     "crates/openjiuwen-py",
     "crates/openjiuwen-jni",
-    "crates/openjiuwen-spawn",
 ]
 
 [workspace.package]

@@ -14,10 +14,6 @@ import com.openjiuwen.core.session.Session;
 import com.openjiuwen.core.session.stream.StreamMode;
 import com.openjiuwen.core.singleagent.BaseAgent;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
-import com.openjiuwen.core.runner.spawn.SpawnAgentConfig;
-import com.openjiuwen.core.runner.spawn.SpawnConfig;
-import com.openjiuwen.core.runner.spawn.SpawnProcesses;
-import com.openjiuwen.core.runner.spawn.SpawnedProcessHandle;
 import com.openjiuwen.core.workflow.WorkflowChunk;
 import com.openjiuwen.jni.JniControllerAgent;
 import com.openjiuwen.jni.JniReActAgent;
@@ -159,68 +155,6 @@ public final class Runner {
         String sessionId = resolveSessionId(session);
         String resultJson = JniRunner.nativeRunAgentStreaming(agentId, inputsJson, sessionId);
         return parseResultIterator(resultJson);
-    }
-
-    // ========== Spawn (subprocess isolation) ==========
-
-    /** Default session id when neither inputs nor an explicit session carry one. */
-    private static final String DEFAULT_AGENT_SESSION_ID = "default_session";
-
-    /** Inputs-map key carrying the conversation / session id. */
-    private static final String AGENT_CONVERSATION_ID = "conversation_id";
-
-    /**
-     * Spawn an agent in an isolated child process.
-     * <p>Mirrors agent-core-java's {@code Runner.spawnAgent} (-> {@code RunnerImpl.spawnAgent}):
-     * normalizes the inputs, resolves the session id (from the inputs'
-     * {@code conversation_id}, else the {@code session} arg, else a default),
-     * stamps it on the agent config, then delegates to
-     * {@link SpawnProcesses#spawnProcess} - which routes to the Rust
-     * {@code SpawnProcesses::spawn_process} via {@code JniSpawnHandle}. When a
-     * non-null {@code spawnConfig} is supplied the health-check loop is started
-     * on the returned handle (mirrors the java parity class).
-     *
-     * @param agentConfig the agent spawn config (required)
-     * @param inputs      input data (a {@code Map} is passed through; any other
-     *                    object is wrapped as {@code {"data": inputs}})
-     * @param session     optional session id (String) or session object
-     * @param spawnConfig optional spawn config (timeouts); null for defaults
-     * @return a {@link SpawnedProcessHandle} backed by a Rust handle
-     */
-    public static SpawnedProcessHandle spawnAgent(SpawnAgentConfig agentConfig, Object inputs, Object session,
-                                                  SpawnConfig spawnConfig) {
-        if (agentConfig == null) {
-            throw new IllegalArgumentException("Runner.spawnAgent requires SpawnAgentConfig");
-        }
-        java.util.Map<String, Object> normalizedInputs = normalizeSpawnInputs(inputs);
-        Object sessionId = normalizedInputs.getOrDefault(
-                AGENT_CONVERSATION_ID,
-                session instanceof String ? String.valueOf(session) : DEFAULT_AGENT_SESSION_ID
-        );
-        agentConfig.setSessionId(String.valueOf(sessionId));
-        SpawnedProcessHandle handle = SpawnProcesses.spawnProcess(
-                agentConfig.toPayload(),
-                normalizedInputs,
-                spawnConfig
-        );
-        if (spawnConfig != null) {
-            handle.startHealthCheck();
-        }
-        return handle;
-    }
-
-    /**
-     * Normalize spawn inputs to a {@code Map<String, Object>} (mirrors
-     * {@code RunnerImpl.normalizeSpawnInputs}): a {@code Map} is copied
-     * string-keyed; any other object is wrapped as {@code {"data": inputs}}.
-     */
-    private static java.util.Map<String, Object> normalizeSpawnInputs(Object inputs) {
-        if (inputs instanceof Map<?, ?> rawInputs) {
-            java.util.LinkedHashMap<String, Object> normalized = new java.util.LinkedHashMap<>();
-            rawInputs.forEach((key, value) -> normalized.put(String.valueOf(key), value));
-            return normalized;
-        }
-        return Map.of("data", inputs);
     }
 
     // ========== Reactive agent execution ==========
