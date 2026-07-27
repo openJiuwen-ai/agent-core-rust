@@ -1,19 +1,21 @@
 //! Static holder for the distributed runner.
 //!
 //! Mirrors `com.openjiuwen.core.runner.drunner.DistributedRunner` (java static
-//! holder). Owns the message queue, reply-topic subscription, and distributed
-//! config; `MqRemoteClient` and `MqServerAdapter` reach into it via the
-//! static accessors (`ensureStarted` / `messageQueue` / `replySubscription`
-//! / `requestTimeout`).
+//! holder). Owns the message queue + reply-topic subscription; the
+//! `MqRemoteClient` and `MqServerAdapter` reach into it via the static
+//! accessors (`ensure_started` / `message_queue` / `reply_subscription`
+//! / `request_timeout` / `reply_topic` / `agent_topic`).
 //!
-//! ## Status (Step 2 task #169/#170)
+//! ## On `distPubsub` / `systemReplySub`
 //!
-//! This file currently hosts the **accessor surface** the MQ client + server
-//! adapter need (`ensure_started` + the getters + a `set_*` injection point
-//! used by tests and by task #171's full bootstrap). Task #171 fills in the
-//! real `start`/`stop` orchestration (config load → `MessageQueueFactory` →
-//! `ReplyTopicSubscription::activate` → registry wiring) and the
-//! `distPubsub` / `systemReplySub` connect points.
+//! Java has two parallel holders of the distributed MQ + reply subscription:
+//! this static `DistributedRunner` (used by the MQ client + server adapter)
+//! and `RunnerImpl`'s `distributeMessageQueue` / `systemReplySub` fields
+//! (exposed via `Runner.distPubsub()` / `Runner.systemReplySub()`, gated on
+//! `RunnerConfig.isDistributedMode()`). They are the same concept reached
+//! from two paths. The `RunnerImpl` field path is part of the top-level
+//! `RunnerImpl` sink (not the drunner task scope); this static holder is the
+//! one the sunk drunner components consume, so it is the one wired here.
 
 use std::sync::{Arc, OnceLock};
 
@@ -27,11 +29,13 @@ use crate::runner::drunner::dmessage_queue::fake::DmqMessageQueue;
 /// Default request timeout (seconds) when the distributed config is unset.
 const DEFAULT_REQUEST_TIMEOUT: f64 = 30.0;
 
-/// Owned runner state — the message queue + reply subscription + config.
+/// Owned runner state — the message queue + reply subscription + config +
+/// the per-start instance id (used to rebuild the reply topic on demand).
 struct RunnerState {
     message_queue: Arc<dyn DmqMessageQueue>,
     reply_subscription: Arc<ReplyTopicSubscription>,
     distributed_config: DistributedConfig,
+    instance_id: String,
 }
 
 /// Global holder. `None` until [`ensure_started`] runs.
@@ -78,6 +82,7 @@ pub async fn ensure_started_with_config(config: DistributedConfig) -> bool {
         message_queue,
         reply_subscription,
         distributed_config: config,
+        instance_id: instance_id.clone(),
     }));
     true
 }
@@ -146,4 +151,63 @@ pub async fn distributed_config() -> Option<DistributedConfig> {
         .await
         .as_ref()
         .map(|s| s.distributed_config.clone())
+}
+
+/// The reply topic for this runner instance: the loaded config's
+/// `reply_topic_template` with `{instance_id}` substituted. Mirrors java
+/// `DistributedRunner.replyTopic()`. Returns `None` if not started.
+pub async fn reply_topic() -> Option<String> {
+    state()
+        .lock()
+        .await
+        .as_ref()
+        .map(|s| s.distributed_config.reply_topic(&s.instance_id, ""))
+}
+
+/// The agent topic for an agent id + version: the loaded config's
+/// `agent_topic_template` with `{agent_id}` / `{version}` substituted.
+/// Mirrors java `DistributedRunner.agentTopic(agentId, version)`. Returns
+/// `None` if not started (the caller falls back to the bare agent id).
+pub async fn agent_topic(agent_id: &str, version: &str) -> Option<String> {
+    state()
+        .lock()
+        .await
+        .as_ref()
+        .map(|s| s.distributed_config.agent_topic(agent_id, version, ""))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn reply_and_agent_topic_resolve_after_start() {
+        stop().await;
+        // Not started → accessors return None.
+        assert!(reply_topic().await.is_none());
+        assert!(agent_topic("agent-t", "v1").await.is_none());
+
+        ensure_started().await;
+        // Default config templates are `openjiuwen.reply.runner.{instance_id}`
+        // and `openjiuwen.agent.{agent_id}.{version}` (see config.rs defaults).
+        let rt = reply_topic().await.expect("reply topic");
+        assert!(rt.starts_with("openjiuwen.reply.runner."));
+        let at = agent_topic("agent-t", "v1").await.expect("agent topic");
+        assert_eq!(at, "openjiuwen.single_agent.agent-t.v1");
+
+        stop().await;
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn ensure_started_is_idempotent() {
+        stop().await;
+        assert!(ensure_started().await);
+        // Second start is a no-op (returns false).
+        assert!(!ensure_started().await);
+        assert!(is_started().await);
+        stop().await;
+        assert!(!is_started().await);
+    }
 }
