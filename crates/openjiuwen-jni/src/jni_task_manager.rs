@@ -56,38 +56,56 @@ fn lookup(handle: &str) -> Option<Arc<AsyncTaskManager>> {
 
 // ==================== Status casing ====================
 
-/// Parse a status string in any of the wire forms Java may send
-/// (`"SUBMITTED"` / `"submitted"` / `"input-required"` / `"Submitted"`) into
-/// the Rust enum. Unknown values map to `Unknown`.
+/// Parse a status string in any of the wire forms Java may send into the
+/// Rust enum. Java's `TaskStatus` can serialise as:
+///   - `.name()`           → `"SUBMITTED"`, `"INPUT_REQUIRED"` (UPPER_SNAKE)
+///   - `getValue()`        → `"submitted"`, `"input-required"` (kebab)
+///   - Jackson default     → `"Submitted"`, `"InputRequired"` (PascalCase)
+/// The prior `to_uppercase().replace('-','_')` only handled UPPER_SNAKE and
+/// single-word PascalCase; multi-word PascalCase (`InputRequired` →
+/// `INPUTREQUIRED`) lost the word boundary and fell through to `Unknown`.
+/// Fix: split on camel-case boundaries (lower→Upper transitions) BEFORE
+/// uppercasing, so `InputRequired` → `Input_Required` → `INPUT_REQUIRED`.
+/// Then compare against each enum's UPPER_SNAKE name. Unknown → `Unknown`.
 fn parse_task_status(s: &str) -> TaskStatus {
-    let norm = s.trim().to_uppercase().replace('-', "_");
-    match norm.as_str() {
-        "SUBMITTED" => TaskStatus::Submitted,
-        "WORKING" => TaskStatus::Working,
-        "PAUSED" => TaskStatus::Paused,
-        "INPUT_REQUIRED" => TaskStatus::InputRequired,
-        "COMPLETED" => TaskStatus::Completed,
-        "CANCELED" => TaskStatus::Canceled,
-        "FAILED" => TaskStatus::Failed,
-        "WAITING" => TaskStatus::Waiting,
-        _ => TaskStatus::Unknown,
+    // Insert '_' at lower-case → upper-case boundaries so PascalCase words
+    // separate (InputRequired -> Input_Required), then normalise separators.
+    let mut sep = String::with_capacity(s.len() + 4);
+    let trimmed = s.trim();
+    let chars: Vec<char> = trimmed.chars().collect();
+    for (i, &c) in chars.iter().enumerate() {
+        if i > 0 && c.is_ascii_uppercase() && chars[i - 1].is_ascii_lowercase() {
+            sep.push('_');
+        }
+        sep.push(c);
     }
+    let norm = sep.to_uppercase().replace('-', "_");
+    for ts in [
+        TaskStatus::Submitted,
+        TaskStatus::Working,
+        TaskStatus::Paused,
+        TaskStatus::InputRequired,
+        TaskStatus::Completed,
+        TaskStatus::Canceled,
+        TaskStatus::Failed,
+        TaskStatus::Waiting,
+        TaskStatus::Unknown,
+    ] {
+        if norm == task_status_java_name(&ts) {
+            return ts;
+        }
+    }
+    TaskStatus::Unknown
 }
 
-/// Rust serde name for a status (PascalCase variant name - what Rust's
-/// derives serialise/deserialise by default).
+/// Rust serde wire name for a status. `TaskStatus` carries
+/// `#[serde(rename_all = "kebab-case")]`, so serde expects/produces the
+/// kebab-case `getValue()` form (`"submitted"`, `"input-required"`), NOT the
+/// PascalCase variant name. Returning PascalCase (`"Submitted"`) here caused
+/// `tm_add_task` to fail with `unknown variant 'Submitted'`. Reuse the enum's
+/// own `as_str()` (the single source of truth for the kebab wire form).
 fn task_status_rust_name(s: &TaskStatus) -> &'static str {
-    match s {
-        TaskStatus::Submitted => "Submitted",
-        TaskStatus::Working => "Working",
-        TaskStatus::Paused => "Paused",
-        TaskStatus::InputRequired => "InputRequired",
-        TaskStatus::Completed => "Completed",
-        TaskStatus::Canceled => "Canceled",
-        TaskStatus::Failed => "Failed",
-        TaskStatus::Waiting => "Waiting",
-        TaskStatus::Unknown => "Unknown",
-    }
+    s.as_str()
 }
 
 /// Java enum constant name (`TaskStatus.name()`) for a status.
@@ -208,13 +226,14 @@ fn denormalize_task_value(v: &mut Value) {
 
 /// Normalise a TaskFilter JSON value from the Java wire form to the Rust serde
 /// form. Java -> Rust. The only impedance is the `status` field: Java's
-/// `TaskStatus` serialises as `.name()` (`"SUBMITTED"`) or its value
-/// (`"submitted"`), while Rust's `TaskStatus` derives default (PascalCase
-/// `"Submitted"`). Without this normalisation a status-bearing filter fails to
-/// deserialise, `getTask`/`removeTask` fall back to `TaskFilter::default()`
-/// (status=None), and `candidate_ids` returns an empty set - so a
-/// `getTask(byStatus(SUBMITTED))` scan (used by the scheduler loop) would
-/// silently find no tasks.
+/// `TaskStatus` may serialise as `.name()` (`"SUBMITTED"`) or its `getValue()`
+/// (`"submitted"`), while Rust's `TaskStatus` (with `#[serde(rename_all =
+/// "kebab-case")]`) expects the kebab form (`"submitted"`, `"input-required"`).
+/// `task_status_rust_name` returns that kebab form. Without this normalisation
+/// a status-bearing filter fails to deserialise, `getTask`/`removeTask` fall
+/// back to `TaskFilter::default()` (status=None), and `candidate_ids` returns
+/// an empty set - so a `getTask(byStatus(SUBMITTED))` scan (used by the
+/// scheduler loop) would silently find no tasks.
 fn normalize_task_filter(v: &mut Value) {
     if let Some(obj) = v.as_object_mut() {
         if let Some(status) = obj.get("status").and_then(|s| s.as_str()).map(|s| s.to_string()) {
@@ -625,5 +644,34 @@ mod tests {
         let inputs = v.get("inputs").unwrap().as_array().unwrap();
         assert_eq!(inputs[0]["type"], "function");
         assert_eq!(inputs[0]["name"], "car_control");
+    }
+
+    /// Regression for the production crash: `tm_add_task` received a task whose
+    /// `status` was the Java PascalCase/UPPER name (`"Submitted"` / `"SUBMITTED"`)
+    /// and `normalize_task_value` rewrote it to the PascalCase variant name
+    /// (`"Submitted"`), but `TaskStatus` carries `#[serde(rename_all =
+    /// "kebab-case")]` so serde rejected it with
+    /// `unknown variant 'Submitted', expected ... 'submitted' ...`.
+    /// After the fix, normalize must yield the kebab form so the task
+    /// deserialises. Reproduces the exact JSON shape seen at
+    /// 2026-07-28 11:22:15Z in logs/system.log.
+    #[test]
+    fn normalize_status_kebab_enables_deserialize() {
+        for raw in ["SUBMITTED", "submitted", "Submitted", "input-required", "INPUT_REQUIRED", "InputRequired"] {
+            let mut v = json!({
+                "session_id": "s1",
+                "task_id": "t1",
+                "task_type": "navi",
+                "status": raw,
+            });
+            normalize_task_value(&mut v);
+            let task: Task = serde_json::from_value(v.clone())
+                .unwrap_or_else(|e| panic!("status=\"{raw}\" normalized to {} but failed: {e}", v["status"]));
+            assert_ne!(task.status, TaskStatus::Unknown, "status=\"{raw}\" should not map to Unknown");
+        }
+        // the kebab form must be exactly what serde emits (round-trip check)
+        let mut v = json!({"status": "SUBMITTED"});
+        normalize_task_value(&mut v);
+        assert_eq!(v["status"], "submitted");
     }
 }
