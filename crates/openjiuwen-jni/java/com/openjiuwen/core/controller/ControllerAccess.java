@@ -16,9 +16,9 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
 /**
- * Reflection access to package-private {@link Controller} internals for extension overrides.
+ * Reflection access to package-private {@link Controller} internals for duplexagent overrides.
  */
-final class ControllerAccess {
+public final class ControllerAccess {
 
     private static final Field CARD = field(Controller.class, "card");
     private static final Field CONFIG = field(Controller.class, "config");
@@ -39,7 +39,7 @@ final class ControllerAccess {
     private ControllerAccess() {
     }
 
-    static void initParallelComponents(
+    public static void initParallelComponents(
             Controller controller,
             BaseCard card,
             ControllerConfig config,
@@ -58,39 +58,39 @@ final class ControllerAccess {
         set(controller, STARTED, false);
     }
 
-    static BaseCard card(Controller controller) {
+    public static BaseCard card(Controller controller) {
         return (BaseCard) get(controller, CARD);
     }
 
-    static ControllerConfig config(Controller controller) {
+    public static ControllerConfig config(Controller controller) {
         return (ControllerConfig) get(controller, CONFIG);
     }
 
-    static TaskManager taskManager(Controller controller) {
+    public static TaskManager taskManager(Controller controller) {
         return (TaskManager) get(controller, TASK_MANAGER);
     }
 
-    static EventQueue eventQueue(Controller controller) {
+    public static EventQueue eventQueue(Controller controller) {
         return (EventQueue) get(controller, EVENT_QUEUE);
     }
 
-    static TaskScheduler taskScheduler(Controller controller) {
+    public static TaskScheduler taskScheduler(Controller controller) {
         return (TaskScheduler) get(controller, TASK_SCHEDULER);
     }
 
-    static EventHandler eventHandler(Controller controller) {
+    public static EventHandler eventHandler(Controller controller) {
         return (EventHandler) get(controller, EVENT_HANDLER);
     }
 
-    static boolean started(Controller controller) {
+    public static boolean started(Controller controller) {
         return (boolean) get(controller, STARTED);
     }
 
-    static void setStarted(Controller controller, boolean started) {
+    public static void setStarted(Controller controller, boolean started) {
         set(controller, STARTED, started);
     }
 
-    static boolean restoreTaskManagerState(Controller controller, AgentSessionApi session) {
+    public static boolean restoreTaskManagerState(Controller controller, AgentSessionApi session) {
         try {
             return (boolean) RESTORE_TASK_MANAGER_STATE.invoke(controller, session);
         } catch (ReflectiveOperationException e) {
@@ -98,7 +98,7 @@ final class ControllerAccess {
         }
     }
 
-    static void saveTaskManagerState(Controller controller, AgentSessionApi session) {
+    public static void saveTaskManagerState(Controller controller, AgentSessionApi session) {
         try {
             SAVE_TASK_MANAGER_STATE.invoke(controller, session);
         } catch (ReflectiveOperationException e) {
@@ -106,7 +106,7 @@ final class ControllerAccess {
         }
     }
 
-    static void emitCompletionSignalIfIdle(Controller controller, AgentSessionApi session) {
+    public static void emitCompletionSignalIfIdle(Controller controller, AgentSessionApi session) {
         try {
             EMIT_COMPLETION_SIGNAL_IF_IDLE.invoke(controller, session);
         } catch (ReflectiveOperationException e) {
