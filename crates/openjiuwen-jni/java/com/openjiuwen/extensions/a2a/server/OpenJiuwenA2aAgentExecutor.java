@@ -18,7 +18,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.openjiuwen.extensions.a2a.common.A2aTimingLog;
-import com.openjiuwen.core.singleagent.delegation.DeferredA2aHandoffSettle;
+import com.openjiuwen.core.duplexagent.schema.DeferredA2aHandoffSettle;
 
 import java.util.Iterator;
 import java.util.LinkedHashMap;

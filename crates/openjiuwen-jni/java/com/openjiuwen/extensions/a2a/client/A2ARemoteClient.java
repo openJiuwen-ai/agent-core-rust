@@ -6,8 +6,8 @@ package com.openjiuwen.extensions.a2a.client;
 
 import com.openjiuwen.core.runner.drunner.remoteclient.RemoteClient;
 import com.openjiuwen.core.runner.drunner.remoteclient.RemoteClientConfig;
-import com.openjiuwen.core.singleagent.delegation.DeferredA2aHandoffSettle;
-import com.openjiuwen.core.singleagent.delegation.PendingRemoteDelegationKeys;
+import com.openjiuwen.core.duplexagent.schema.DeferredA2aHandoffSettle;
+import com.openjiuwen.core.duplexagent.schema.PendingRemoteDelegationKeys;
 import com.openjiuwen.extensions.a2a.common.A2AAgentCardAdapter;
 import com.openjiuwen.extensions.a2a.client.discovery.card.AgentCardResolver;
 import com.openjiuwen.extensions.a2a.common.A2ATransformer;

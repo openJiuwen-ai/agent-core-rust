@@ -6,8 +6,8 @@ package com.openjiuwen.extensions.a2a.client;
 
 import com.openjiuwen.extensions.a2a.common.A2ATransformer;
 import com.openjiuwen.extensions.a2a.common.A2aMapUtils;
-import com.openjiuwen.core.singleagent.delegation.DeferredA2aHandoffSettle;
-import com.openjiuwen.core.singleagent.delegation.RemoteDelegationProgressPayload;
+import com.openjiuwen.core.duplexagent.schema.DeferredA2aHandoffSettle;
+import com.openjiuwen.core.duplexagent.schema.RemoteDelegationProgressPayload;
 
 import java.util.Collection;
 import java.util.LinkedHashMap;

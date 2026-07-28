@@ -11,8 +11,8 @@ import com.openjiuwen.core.controller.schema.EventType;
 import com.openjiuwen.core.runner.Runner;
 import com.openjiuwen.core.session.stream.OutputSchema;
 import com.openjiuwen.core.session.stream.StreamMode;
-import com.openjiuwen.core.singleagent.delegation.DeferredA2aHandoffSettle;
-import com.openjiuwen.core.singleagent.delegation.InFlightDelegationKeys;
+import com.openjiuwen.core.duplexagent.schema.DeferredA2aHandoffSettle;
+import com.openjiuwen.core.duplexagent.schema.InFlightDelegationKeys;
 
 import java.util.Iterator;
 import java.util.LinkedHashMap;
