@@ -10,7 +10,7 @@ import com.openjiuwen.core.common.utils.SchemaUtils;
 import com.openjiuwen.core.controller.Controller;
 import com.openjiuwen.core.duplexagent.async.client.AsyncMcpClients;
 import com.openjiuwen.core.duplexagent.async.runner.McpAsyncTaskContext;
-import com.openjiuwen.core.duplexagent.async.runner.McpAsyncTaskPrompts;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskPromptConfig;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskContracts;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSink;
 import com.openjiuwen.core.duplexagent.async.runner.McpAsyncTaskRunner;
@@ -120,7 +120,7 @@ public class AsyncMcpTool extends McpTool {
             float timeout) {
         Controller controller = kwargsValue(kwargs, McpAsyncTaskContracts.MCP_ASYNC_TASK_CONTROLLER_KWARG, Controller.class);
         McpAsyncTaskResultSink sink = kwargsValue(kwargs, McpAsyncTaskContracts.MCP_ASYNC_TASK_SINK_KWARG, McpAsyncTaskResultSink.class);
-        McpAsyncTaskPrompts prompts = kwargsValue(kwargs, McpAsyncTaskContracts.MCP_ASYNC_TASK_PROMPTS_KWARG, McpAsyncTaskPrompts.class);
+        McpAsyncTaskPromptConfig promptConfig = kwargsValue(kwargs, McpAsyncTaskContracts.MCP_ASYNC_TASK_PROMPTS_KWARG, McpAsyncTaskPromptConfig.class);
         if (controller == null || sink == null) {
             return null;
         }
@@ -145,7 +145,7 @@ public class AsyncMcpTool extends McpTool {
 
         String placeholderTaskId = "pending-" + UUID.randomUUID();
         McpAsyncTaskContext ctx = new McpAsyncTaskContext(
-                card.getName(), session, controller, placeholderTaskId, sink, prompts);
+                card.getName(), session, controller, placeholderTaskId, sink, promptConfig);
         bindDelegationBridgeIfNeeded(ctx, session);
         McpTaskState initialTask;
         try {

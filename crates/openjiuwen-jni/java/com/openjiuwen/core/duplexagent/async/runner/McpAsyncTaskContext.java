@@ -33,6 +33,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskProgressPayload;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskPromptConfig;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSink;
 import com.openjiuwen.core.duplexagent.async.progress.McpAsyncTaskPollFailures;
 import com.openjiuwen.core.duplexagent.async.progress.McpAsyncTaskProgressEventPublisher;
@@ -70,7 +71,7 @@ public class McpAsyncTaskContext {
     private final AgentSessionApi session;
     private final Controller controller;
     private final McpAsyncTaskResultSink sink;
-    private final McpAsyncTaskPrompts prompts;
+    private final McpAsyncTaskPromptConfig promptConfig;
 
     /**
      * The async task id. Mutable: an mcp-task context is initially constructed
@@ -95,7 +96,7 @@ public class McpAsyncTaskContext {
             Controller controller,
             String taskId,
             McpAsyncTaskResultSink sink) {
-        this(agentId, session, controller, taskId, sink, McpAsyncTaskPrompts.DEFAULT);
+        this(agentId, session, controller, taskId, sink, McpAsyncTaskPromptConfig.DEFAULT);
     }
 
     public McpAsyncTaskContext(
@@ -104,13 +105,13 @@ public class McpAsyncTaskContext {
             Controller controller,
             String taskId,
             McpAsyncTaskResultSink sink,
-            McpAsyncTaskPrompts prompts) {
+            McpAsyncTaskPromptConfig promptConfig) {
         this.agentId = agentId;
         this.session = session;
         this.controller = controller;
         this.taskId = taskId;
         this.sink = sink;
-        this.prompts = prompts != null ? prompts : McpAsyncTaskPrompts.DEFAULT;
+        this.promptConfig = promptConfig != null ? promptConfig : McpAsyncTaskPromptConfig.DEFAULT;
         if (taskId != null) {
             LIVE_CONTEXTS.put(taskId, this);
         }
@@ -133,7 +134,7 @@ public class McpAsyncTaskContext {
 
     public McpAsyncTaskResultSink getSink() { return sink; }
 
-    public McpAsyncTaskPrompts getPrompts() { return prompts; }
+    public McpAsyncTaskPromptConfig getPromptConfig() { return promptConfig; }
 
     /**
      * Rebind this context's authoritative task id. Called after the mcp server
@@ -332,11 +333,11 @@ public class McpAsyncTaskContext {
     /**
      * Trigger an LLM round for MCP {@code input_required} (Path B): pseudo-user event
      * that steers the LLM to invoke the same MCP tool with {@code input_resp} in arguments.
-     * Completion is handled by {@link McpInputRespRail#beforeToolCall} ({@code _skip_tool}), not
+     * Completion is handled by {@link com.openjiuwen.core.duplexagent.async.rails.McpInputRespRail#beforeToolCall} ({@code _skip_tool}), not
      * {@link com.openjiuwen.core.foundation.tool.mcp.McpTool#invoke} alone.
      *
      * <p>Path C (not implemented): virtual tool {@code submit_mcp_input_resp} and
-     * {@link #MCP_INPUT_PATH_C}; see {@link McpInputRespRail}.
+     * {@link #MCP_INPUT_PATH_C}; see {@link com.openjiuwen.core.duplexagent.async.rails.McpInputRespRail}.
      */
     public String requestLlmRoundForInputPathB(
             String prompt,
@@ -424,7 +425,7 @@ public class McpAsyncTaskContext {
             // Forbid tool calls in the final phrasing round - otherwise the LLM,
             // seeing prior MCP task tool calls in the shared history, may call tools
             // again and recurse.
-            String reply = requestLlmRound(prompts.buildCompletePrompt(resultText));
+            String reply = requestLlmRound(McpAsyncTaskPromptBuilder.buildCompletePrompt(promptConfig, resultText));
             if (sink != null) {
                 String toPublish = reply != null && !reply.isBlank() ? reply : resultText;
                 sink.publish(session.getSessionId(), Map.of(
@@ -457,7 +458,7 @@ public class McpAsyncTaskContext {
             return;
         }
         try {
-            String reply = requestLlmRound(prompts.buildCancelledPrompt(reasonText));
+            String reply = requestLlmRound(McpAsyncTaskPromptBuilder.buildCancelledPrompt(promptConfig, reasonText));
             if (sink != null) {
                 String toPublish = reply != null && !reply.isBlank() ? reply : reasonText;
                 sink.publish(session.getSessionId(), Map.of(
@@ -490,7 +491,7 @@ public class McpAsyncTaskContext {
             return;
         }
         try {
-            String reply = requestLlmRound(prompts.buildFailedPrompt(reasonText));
+            String reply = requestLlmRound(McpAsyncTaskPromptBuilder.buildFailedPrompt(promptConfig, reasonText));
             if (sink != null) {
                 String toPublish = reply != null && !reply.isBlank() ? reply : reasonText;
                 sink.publish(session.getSessionId(), Map.of(

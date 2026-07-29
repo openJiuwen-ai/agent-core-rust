@@ -14,7 +14,7 @@ import com.openjiuwen.core.foundation.llm.schema.ToolMessage;
 import com.openjiuwen.core.runner.Runner;
 import com.openjiuwen.core.session.AgentSessionApi;
 import com.openjiuwen.core.session.Session;
-import com.openjiuwen.core.duplexagent.async.runner.McpAsyncTaskPrompts;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskPromptConfig;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSink;
 import com.openjiuwen.core.runner.base.TagMatchStrategy;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
@@ -59,13 +59,13 @@ import com.openjiuwen.core.singleagent.AbilityManager.ToolExecutionEntry;
 
 import com.openjiuwen.core.singleagent.AbilityExecutionError;
 import com.openjiuwen.core.duplexagent.base.DuplexHostAgent;
-import com.openjiuwen.core.duplexagent.async.api.McpAsyncResultSinkSource;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSinkSource;
 import com.openjiuwen.core.duplexagent.base.RemoteToolStreamTracker;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskContracts;
 /**
  * Duplex {@link AbilityManager} with optional parallel tool execution per batch.
  */
-public class DuplexAbilityManager extends AbilityManager implements McpAsyncResultSinkSource {
+public class DuplexAbilityManager extends AbilityManager implements McpAsyncTaskResultSinkSource {
 
     static {
         McpTaskClientRegistrar.ensureRegistered();
@@ -75,7 +75,7 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncResu
 
     private boolean parallelToolExecutionEnabled;
     private McpAsyncTaskResultSink mcpAsyncTaskResultSink;
-    private McpAsyncTaskPrompts mcpAsyncTaskPrompts = McpAsyncTaskPrompts.DEFAULT;
+    private McpAsyncTaskPromptConfig mcpAsyncTaskPromptConfig = McpAsyncTaskPromptConfig.DEFAULT;
 
     private final ConcurrentHashMap<String, AsyncMcpTool> duplexMcpToolCache = new ConcurrentHashMap<>();
 
@@ -87,12 +87,12 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncResu
         return mcpAsyncTaskResultSink;
     }
 
-    public void setMcpAsyncTaskPrompts(McpAsyncTaskPrompts prompts) {
-        this.mcpAsyncTaskPrompts = prompts != null ? prompts : McpAsyncTaskPrompts.DEFAULT;
+    public void setMcpAsyncTaskPromptConfig(McpAsyncTaskPromptConfig promptConfig) {
+        this.mcpAsyncTaskPromptConfig = promptConfig != null ? promptConfig : McpAsyncTaskPromptConfig.DEFAULT;
     }
 
-    public McpAsyncTaskPrompts getMcpAsyncTaskPrompts() {
-        return mcpAsyncTaskPrompts;
+    public McpAsyncTaskPromptConfig getMcpAsyncTaskPromptConfig() {
+        return mcpAsyncTaskPromptConfig;
     }
 
     public boolean isParallelToolExecutionEnabled() {
@@ -637,7 +637,7 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncResu
             if (mcpAsyncTaskResultSink != null) {
                 kwargs.put(McpAsyncTaskContracts.MCP_ASYNC_TASK_SINK_KWARG, mcpAsyncTaskResultSink);
             }
-            kwargs.put(McpAsyncTaskContracts.MCP_ASYNC_TASK_PROMPTS_KWARG, mcpAsyncTaskPrompts);
+            kwargs.put(McpAsyncTaskContracts.MCP_ASYNC_TASK_PROMPTS_KWARG, mcpAsyncTaskPromptConfig);
         }
         return kwargs;
     }

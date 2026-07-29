@@ -16,9 +16,9 @@ import java.util.regex.Pattern;
 
 /**
  * Parses {@code input_resp} JSON from LLM assistant text or tool-call arguments.
- * Shared by Path A/B routing ({@link McpInputRespRail}) and planned Path C virtual tool.
- * Path B tool delivery uses {@link McpInputRespRail#beforeToolCall}, not {@link com.openjiuwen.core.foundation.tool.mcp.McpTool}
- * alone — see {@link McpInputRespRail}.
+ * Shared by Path A/B routing ({@link com.openjiuwen.core.duplexagent.async.rails.McpInputRespRail}) and planned Path C virtual tool.
+ * Path B tool delivery uses {@link com.openjiuwen.core.duplexagent.async.rails.McpInputRespRail#beforeToolCall}, not {@link com.openjiuwen.core.foundation.tool.mcp.McpTool}
+ * alone — see {@link com.openjiuwen.core.duplexagent.async.rails.McpInputRespRail}.
  */
 public final class McpInputRespJsonUtil {
 

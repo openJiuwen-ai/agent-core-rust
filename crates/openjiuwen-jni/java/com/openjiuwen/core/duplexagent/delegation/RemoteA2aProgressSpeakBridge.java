@@ -14,7 +14,7 @@ import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSink;
 import com.openjiuwen.core.session.AgentSessionApi;
 import com.openjiuwen.core.singleagent.AbilityManager;
 import com.openjiuwen.core.duplexagent.base.DuplexHostAgent;
-import com.openjiuwen.core.duplexagent.async.api.McpAsyncResultSinkSource;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSinkSource;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
 import com.openjiuwen.core.duplexagent.stream.AgentStreamEventEmitter;
 
@@ -246,7 +246,7 @@ public final class RemoteA2aProgressSpeakBridge {
         if (ctx.getAgent() instanceof DuplexHostAgent host) {
             abilityManager = host.getAbilityManager();
         }
-        return abilityManager instanceof McpAsyncResultSinkSource source
+        return abilityManager instanceof McpAsyncTaskResultSinkSource source
                 ? source.getMcpAsyncTaskResultSink()
                 : null;
     }

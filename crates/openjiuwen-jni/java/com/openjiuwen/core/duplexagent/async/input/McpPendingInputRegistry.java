@@ -17,7 +17,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * In-memory registry of MCP tasks waiting for {@code input_resp} from an LLM
  * continuation round. Keyed by {@code correlationId}; consulted by
- * {@link McpInputRespRail} and {@link McpAsyncTaskRunner}.
+ * {@link com.openjiuwen.core.duplexagent.async.rails.McpInputRespRail} and {@link McpAsyncTaskRunner}.
  */
 public final class McpPendingInputRegistry {
 

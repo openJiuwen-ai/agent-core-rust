@@ -7,7 +7,7 @@ package com.openjiuwen.core.duplexagent.async.api;
 /**
  * Ability-manager surface that can expose the async MCP/result sink used by delegation/react.
  */
-public interface McpAsyncResultSinkSource {
+public interface McpAsyncTaskResultSinkSource {
 
     McpAsyncTaskResultSink getMcpAsyncTaskResultSink();
 }

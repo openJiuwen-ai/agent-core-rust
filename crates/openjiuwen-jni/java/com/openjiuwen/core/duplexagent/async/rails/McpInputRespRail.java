@@ -2,19 +2,21 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
-package com.openjiuwen.core.duplexagent.async.input;
+package com.openjiuwen.core.duplexagent.async.rails;
 
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskContracts;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskOperations;
-import com.openjiuwen.core.duplexagent.async.api.McpPendingInputSnapshot;
-
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskPromptConfig;
+import com.openjiuwen.core.duplexagent.async.input.McpPendingInputSnapshot;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.core.common.logging.Loggers;
 import com.openjiuwen.core.duplexagent.DuplexAbilityManager;
 import com.openjiuwen.core.duplexagent.DuplexDelegationSession;
 import com.openjiuwen.core.duplexagent.base.DuplexHostAgent;
-import com.openjiuwen.core.duplexagent.async.runner.McpAsyncTaskPrompts;
+import com.openjiuwen.core.duplexagent.async.runner.McpAsyncTaskPromptBuilder;
+import com.openjiuwen.core.duplexagent.async.input.McpInputRespJsonUtil;
+import com.openjiuwen.core.duplexagent.async.input.McpPendingInputRegistry;
 import com.openjiuwen.core.duplexagent.react.ReactLoop;
 import com.openjiuwen.core.duplexagent.schema.AsyncDelegationBridge;
 import com.openjiuwen.core.duplexagent.schema.AsyncDelegationBridgeRegistry;
@@ -94,7 +96,7 @@ public final class McpInputRespRail extends AgentRail {
             return;
         }
         McpPendingInputSnapshot snapshot = snapshotOpt.get();
-        String hint = resolvePrompts(ctx).buildDelegateResumeHint(snapshot);
+        String hint = McpAsyncTaskPromptBuilder.buildDelegateResumeHint(resolvePromptConfig(ctx), snapshot);
         if (!(ctx.getInputs() instanceof ModelCallInputs inputs)) {
             return;
         }
@@ -288,13 +290,13 @@ public final class McpInputRespRail extends AgentRail {
         });
     }
 
-    private static McpAsyncTaskPrompts resolvePrompts(AgentCallbackContext ctx) {
+    private static McpAsyncTaskPromptConfig resolvePromptConfig(AgentCallbackContext ctx) {
         Object agent = ctx.getAgent();
         if (agent instanceof DuplexHostAgent host
                 && host.getAbilityManager() instanceof DuplexAbilityManager manager) {
-            return manager.getMcpAsyncTaskPrompts();
+            return manager.getMcpAsyncTaskPromptConfig();
         }
-        return McpAsyncTaskPrompts.DEFAULT;
+        return McpAsyncTaskPromptConfig.DEFAULT;
     }
 
     private static void refreshDelegationBridgeA2aTaskId(

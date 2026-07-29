@@ -5,6 +5,7 @@
 package com.openjiuwen.core.duplexagent.async.runner;
 
 import com.openjiuwen.core.common.logging.Loggers;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskPromptConfig;
 import com.openjiuwen.core.duplexagent.async.input.McpPendingInputRegistry;
 import com.openjiuwen.core.duplexagent.async.progress.McpAsyncTaskProgressDeliveryLatch;
 import com.openjiuwen.core.duplexagent.schema.RemoteDelegationProgressPayload;
@@ -37,10 +38,10 @@ import java.util.concurrent.TimeUnit;
  *       (i.e. after the server leaves the queued {@code statusMessage}); again after
  *       {@code INPUT_REQUIRED} is resolved; then sleep pollInterval and re-get.</li>
  *   <li>{@code INPUT_REQUIRED} — register pending; Path A (text JSON) first, Path B
- *       (tool-call via {@link McpInputRespRail#beforeToolCall}) fallback; collect
+ *       (tool-call via {@link com.openjiuwen.core.duplexagent.async.rails.McpInputRespRail#beforeToolCall}) fallback; collect
  *       {@code input_resp} from {@link McpPendingInputRegistry};
  *       submit via {@code tasks/update}. Path C (not implemented): virtual tool — see
- *       {@link McpInputRespRail}.</li>
+ *       {@link com.openjiuwen.core.duplexagent.async.rails.McpInputRespRail}.</li>
  *   <li>{@code COMPLETED} — {@link McpAsyncTaskContext#complete} fires the
  *       terminal event (one last LLM round to phrase the conclusion + sink
  *       publish), task ends.</li>
@@ -195,9 +196,9 @@ public final class McpAsyncTaskRunner {
 
         // Path A (preferred): pseudo-user event — LLM outputs text JSON input_resp.
         // Avoids invoking the originating MCP tool (e.g. uiagent_action/actionInfo schema conflict).
-        McpAsyncTaskPrompts prompts = ctx.getPrompts();
-        String promptA = prompts.buildInputRequiredPrompt(
-                elicitRequest, task.taskId(), correlationId);
+        McpAsyncTaskPromptConfig promptConfig = ctx.getPromptConfig();
+        String promptA = McpAsyncTaskPromptBuilder.buildInputRequiredPrompt(
+                promptConfig, elicitRequest, task.taskId(), correlationId);
         Loggers.AGENT.info("[ASYNC-MCP] taskId={} starting Path A input event, correlationId={}",
                 task.taskId(), correlationId);
         // requestLlmRoundForInput 为同步实现（阻塞直到 controller.stream 消费完毕）。
@@ -221,8 +222,8 @@ public final class McpAsyncTaskRunner {
             }
             Loggers.AGENT.info("[ASYNC-MCP] taskId={} Path A incomplete, fallback Path B, correlationId={}",
                     task.taskId(), correlationId);
-            String promptB = prompts.buildInputRequiredPathBPrompt(
-                    elicitRequest, task.taskId(), correlationId, toolName);
+            String promptB = McpAsyncTaskPromptBuilder.buildInputRequiredPathBPrompt(
+                    promptConfig, elicitRequest, task.taskId(), correlationId, toolName);
             ctx.requestLlmRoundForInputPathB(promptB, correlationId, toolName, elicitRequest);
             contentOpt = awaitInputContent(
                     mcpClient, task.taskId(), correlationId, responseFuture, 120_000);

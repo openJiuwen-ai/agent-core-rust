@@ -28,7 +28,7 @@ import com.openjiuwen.core.session.Session;
 import com.openjiuwen.core.session.stream.OutputSchema;
 import com.openjiuwen.core.session.stream.StreamMode;
 import com.openjiuwen.core.singleagent.AbilityManager;
-import com.openjiuwen.core.duplexagent.async.api.McpAsyncResultSinkSource;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSinkSource;
 import com.openjiuwen.core.duplexagent.base.RemoteToolStreamTracker;
 import com.openjiuwen.core.duplexagent.schema.BackgroundDelegationCompletionPayload;
 import com.openjiuwen.core.duplexagent.schema.BackgroundDelegationHandoff;
@@ -1784,7 +1784,7 @@ public class ReactLoop {
     }
 
     private static McpAsyncTaskResultSink resolveAsyncTaskSink(AbilityManager abilityManager) {
-        return abilityManager instanceof McpAsyncResultSinkSource source
+        return abilityManager instanceof McpAsyncTaskResultSinkSource source
                 ? source.getMcpAsyncTaskResultSink()
                 : null;
     }
