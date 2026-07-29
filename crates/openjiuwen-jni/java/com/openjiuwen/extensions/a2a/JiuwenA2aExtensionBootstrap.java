@@ -4,7 +4,8 @@
 
 package com.openjiuwen.extensions.a2a;
 
-import com.openjiuwen.core.duplexagent.mcp.DuplexMcpClientRegistrar;
+import com.openjiuwen.core.foundation.tool.mcp.client.McpTaskClientRegistrar;
+import com.openjiuwen.core.foundation.llm.model_clients.ModelCallIdObservabilityRegistrar;
 import com.openjiuwen.extensions.a2a.client.JiuwenA2aRemoteClientProvider;
 import com.openjiuwen.core.runner.drunner.remoteclient.RemoteClientFactory;
 
@@ -32,7 +33,8 @@ public final class JiuwenA2aExtensionBootstrap {
                 return;
             }
             RemoteClientFactory.register(A2A_PROVIDER.typeName(), A2A_PROVIDER);
-            DuplexMcpClientRegistrar.ensureRegistered();
+            McpTaskClientRegistrar.ensureRegistered();
+            ModelCallIdObservabilityRegistrar.ensureRegistered();
             initialized = true;
         }
     }

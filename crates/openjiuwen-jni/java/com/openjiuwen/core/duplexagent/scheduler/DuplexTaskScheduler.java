@@ -25,7 +25,7 @@ import com.openjiuwen.core.controller.schema.DataFrame;
 import com.openjiuwen.core.duplexagent.ua.SessionUaGate;
 import com.openjiuwen.core.session.AgentSessionApi;
 import com.openjiuwen.core.singleagent.AbilityManager;
-import com.openjiuwen.core.duplexagent.schema.McpAsyncTaskProgressPayload;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskProgressPayload;
 import com.openjiuwen.core.duplexagent.schema.BackgroundDelegationCompletionPayload;
 import com.openjiuwen.core.duplexagent.delegation.BackgroundDelegationResultPublisher;
 import com.openjiuwen.core.duplexagent.schema.DeferredA2aHandoffSettle;

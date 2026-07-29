@@ -10,6 +10,10 @@ import com.openjiuwen.core.duplexagent.schema.PendingRemoteDelegationKeys;
 
 /**
  * Tracks a remote agent A2A task suspended in {@code input-required} state.
+ * <p>
+ * Framework persistence DTO. Application / demo code should use
+ * {@link com.openjiuwen.core.duplexagent.schema.PendingRemoteView} via
+ * {@link com.openjiuwen.core.duplexagent.DuplexDelegationSession}.
  */
 public final class PendingRemoteDelegation {
 
@@ -65,6 +69,7 @@ public final class PendingRemoteDelegation {
         return asyncMcpInFlight;
     }
 
+    /** Stable child conversation id for a host session + remote agent. */
     public static String buildChildConversationId(String parentSessionId, String agentId) {
         if (parentSessionId == null || parentSessionId.isBlank()) {
             return agentId;

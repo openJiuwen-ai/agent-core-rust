@@ -16,6 +16,9 @@ import com.openjiuwen.core.duplexagent.schema.InFlightDelegationKeys;
 
 /**
  * Session-scoped registry of remote tool calls dispatched but not yet completed.
+ * <p>
+ * Framework-internal registry. Application / demo product code must use
+ * {@link com.openjiuwen.core.duplexagent.DuplexDelegationSession}.
  */
 public final class InFlightDelegationRegistry {
 
@@ -166,6 +169,7 @@ public final class InFlightDelegationRegistry {
     public static void clearLiveSession(String sessionId) {
         InFlightDelegationLiveStore.clear(sessionId);
         SupersededHostTaskStore.clearSession(sessionId);
+        InFlightCompletedToolStore.clearSession(sessionId);
     }
 
     private static Map<String, InFlightDelegation> mergedMap(Session session) {

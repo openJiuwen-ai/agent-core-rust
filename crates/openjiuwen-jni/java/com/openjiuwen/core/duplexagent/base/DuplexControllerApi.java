@@ -7,7 +7,7 @@ package com.openjiuwen.core.duplexagent.base;
 import com.openjiuwen.core.controller.ControllerConfig;
 import com.openjiuwen.core.duplexagent.schema.BackgroundCompletionQueryFormatter;
 import com.openjiuwen.core.duplexagent.schema.BackgroundDelegationCompletionPayload;
-import com.openjiuwen.core.duplexagent.schema.McpAsyncTaskProgressPayload;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskProgressPayload;
 import com.openjiuwen.core.duplexagent.schema.RemoteDelegationProgressPayload;
 import com.openjiuwen.core.session.AgentSessionApi;
 

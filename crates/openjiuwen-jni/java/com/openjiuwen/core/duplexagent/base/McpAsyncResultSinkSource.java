@@ -4,12 +4,14 @@
 
 package com.openjiuwen.core.duplexagent.base;
 
-import com.openjiuwen.core.duplexagent.schema.McpAsyncTaskResultSink;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSink;
 
 /**
- * Ability-manager surface that can expose the async MCP/result sink used by delegation/react.
+ * @deprecated Use {@link com.openjiuwen.core.duplexagent.async.api.McpAsyncResultSinkSource}.
  */
-public interface McpAsyncResultSinkSource {
+@Deprecated
+public interface McpAsyncResultSinkSource extends com.openjiuwen.core.duplexagent.async.api.McpAsyncResultSinkSource {
 
+    @Override
     McpAsyncTaskResultSink getMcpAsyncTaskResultSink();
 }

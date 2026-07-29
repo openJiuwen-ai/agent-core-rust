@@ -31,6 +31,10 @@ import com.openjiuwen.core.duplexagent.schema.GatedToolCallRegistry;
  * Covers registered remote delegations plus any dangling assistant tool_call row (including local
  * MCP tools such as {@code search_poi}) so parallel session queries can mockT/mockA and continue.
  * <p>
+ * When the tool has already finished but UA-atomic staging has not yet flushed T into the shared
+ * buffer (T ready / A still streaming), closes history with the <em>real</em> T and any partial
+ * assistant text instead of a fake "still executing" placeholder.
+ * <p>
  * ToolCalls registered in {@link GatedToolCallRegistry} are excluded: they are parked for SA
  * cross-DA approval and must keep the same callId until real MCP runs (no synthetic T, no
  * barge-in supersede/abandon for that call / its waiting host).
@@ -81,6 +85,7 @@ public final class InFlightPlaceholderService {
         Set<String> supersededHosts = new LinkedHashSet<>();
         Set<String> abandonedCalls = new LinkedHashSet<>();
 
+        String sessionId = session.getSessionId();
         for (InFlightDelegation delegation : InFlightDelegationRegistry.listNeedingPlaceholder(session)) {
             if (GatedToolCallRegistry.isGated(session, delegation.getCallId())) {
                 continue;
@@ -94,8 +99,12 @@ public final class InFlightPlaceholderService {
             }
             DanglingCall dangling = danglingByCallId.get(delegation.getCallId());
             InFlightDelegation withHost = ensureHostTaskId(delegation, dangling);
+            if (tryCommitRealToolResultClosing(modelContext, session, sessionId, withHost, dangling)) {
+                rememberSupersede(session, supersededHosts, abandonedCalls, withHost, false);
+                continue;
+            }
             commitPlaceholder(modelContext, session, withHost, resolvedFormatter);
-            rememberSupersede(session, supersededHosts, abandonedCalls, withHost);
+            rememberSupersede(session, supersededHosts, abandonedCalls, withHost, true);
         }
         for (DanglingCall dangling : danglingByCallId.values()) {
             if (GatedToolCallRegistry.isGated(session, dangling.callId())) {
@@ -118,13 +127,17 @@ public final class InFlightPlaceholderService {
                             .uaTurnSeq(newUaTurnSeq)
                             .placeholderCommitted(false)
                             .build();
+            if (tryCommitRealToolResultClosing(modelContext, session, sessionId, delegation, dangling)) {
+                rememberSupersede(session, supersededHosts, abandonedCalls, delegation, false);
+                continue;
+            }
             if (existing == null) {
                 InFlightDelegationRegistry.register(session, delegation);
             } else if (existing.getHostTaskId() == null || existing.getHostTaskId().isBlank()) {
                 InFlightDelegationRegistry.register(session, delegation);
             }
             commitPlaceholder(modelContext, session, delegation, resolvedFormatter);
-            rememberSupersede(session, supersededHosts, abandonedCalls, delegation);
+            rememberSupersede(session, supersededHosts, abandonedCalls, delegation, true);
         }
 
         // Do not supersede a host that still has WAITING gated toolCalls (same-callId park).
@@ -143,7 +156,8 @@ public final class InFlightPlaceholderService {
             AgentSessionApi session,
             Set<String> supersededHosts,
             Set<String> abandonedCalls,
-            InFlightDelegation delegation) {
+            InFlightDelegation delegation,
+            boolean abandonCall) {
         if (delegation == null) {
             return;
         }
@@ -152,7 +166,8 @@ public final class InFlightPlaceholderService {
                 && GatedToolCallRegistry.isGated(session, delegation.getCallId())) {
             return;
         }
-        if (delegation.getCallId() != null && !delegation.getCallId().isBlank()) {
+        // Real-T close must not mark abandoned: otherwise ReactLoop republishes staging as U*.
+        if (abandonCall && delegation.getCallId() != null && !delegation.getCallId().isBlank()) {
             abandonedCalls.add(delegation.getCallId());
         }
         String hostTaskId = delegation.getHostTaskId();
@@ -161,6 +176,55 @@ public final class InFlightPlaceholderService {
                 && !GatedToolCallRegistry.hasWaitingForHost(session, hostTaskId)) {
             supersededHosts.add(hostTaskId);
         }
+    }
+
+    /**
+     * T already finished (UA-staged) but not yet in the shared buffer: commit real T + partial A.
+     *
+     * @return true when a real closing was written (caller must not synthesize in-flight T*A*)
+     */
+    private static boolean tryCommitRealToolResultClosing(
+            ModelContext modelContext,
+            AgentSessionApi session,
+            String sessionId,
+            InFlightDelegation delegation,
+            DanglingCall dangling) {
+        if (delegation == null || delegation.getCallId() == null) {
+            return false;
+        }
+        String callId = delegation.getCallId();
+        ToolMessage realT = InFlightCompletedToolStore.getTool(sessionId, callId);
+        if (realT == null) {
+            return false;
+        }
+        String hostTaskId = delegation.getHostTaskId();
+        if ((hostTaskId == null || hostTaskId.isBlank()) && dangling != null) {
+            hostTaskId = dangling.hostTaskId();
+        }
+        if (hostTaskId == null || hostTaskId.isBlank()) {
+            hostTaskId = "in-flight-placeholder";
+        }
+        String partialA = InFlightCompletedToolStore.getPartialAssistant(sessionId, hostTaskId);
+        String closedPartialA = InterruptedAssistantXmlCloser.closeOpenTags(
+                partialA != null ? partialA : "");
+        AssistantMessage closingA = AssistantMessage.builder()
+                .content(closedPartialA)
+                .build();
+        UaCommitHelper.commitTaPair(modelContext, List.of(realT), closingA, hostTaskId, 0);
+        InFlightCompletedToolStore.removeTool(sessionId, callId);
+        InFlightDelegationRegistry.complete(session, callId);
+        Loggers.AGENT.info(
+                "[BARGE-REAL-T] callId={}, toolName={}, hostTaskId={}, "
+                        + "T:toolCallId={},content={}, partialALen={}, closedPartialALen={}, "
+                        + "rail=real_t_ready",
+                callId,
+                delegation.getToolName(),
+                hostTaskId,
+                callId,
+                oneLine(realT.getContentAsString()),
+                partialA != null ? partialA.length() : 0,
+                closedPartialA.length());
+        return true;
     }
 
     private static InFlightDelegation ensureHostTaskId(InFlightDelegation delegation, DanglingCall dangling) {

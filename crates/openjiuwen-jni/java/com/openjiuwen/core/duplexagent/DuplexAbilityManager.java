@@ -14,8 +14,8 @@ import com.openjiuwen.core.foundation.llm.schema.ToolMessage;
 import com.openjiuwen.core.runner.Runner;
 import com.openjiuwen.core.session.AgentSessionApi;
 import com.openjiuwen.core.session.Session;
-import com.openjiuwen.core.duplexagent.mcp.tasks.McpAsyncTaskPrompts;
-import com.openjiuwen.core.duplexagent.schema.McpAsyncTaskResultSink;
+import com.openjiuwen.core.duplexagent.async.runner.McpAsyncTaskPrompts;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSink;
 import com.openjiuwen.core.runner.base.TagMatchStrategy;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
 import com.openjiuwen.core.singleagent.interrupt.ToolInterruptException;
@@ -30,11 +30,11 @@ import com.openjiuwen.core.duplexagent.stream.AgentStreamEventEmitter;
 import com.openjiuwen.core.foundation.tool.Tool;
 import com.openjiuwen.core.foundation.tool.ToolCard;
 import com.openjiuwen.core.foundation.tool.schema.ToolInfo;
-import com.openjiuwen.core.duplexagent.mcp.DuplexMcpTool;
-import com.openjiuwen.core.duplexagent.mcp.DuplexMcpToolCard;
-import com.openjiuwen.core.duplexagent.mcp.DuplexMcpToolCards;
-import com.openjiuwen.core.duplexagent.mcp.DuplexMcpClients;
-import com.openjiuwen.core.duplexagent.mcp.DuplexMcpClientRegistrar;
+import com.openjiuwen.core.duplexagent.async.tool.AsyncMcpTool;
+import com.openjiuwen.core.foundation.tool.mcp.task.McpTaskToolCard;
+import com.openjiuwen.core.foundation.tool.mcp.task.McpTaskToolCards;
+import com.openjiuwen.core.duplexagent.async.client.AsyncMcpClients;
+import com.openjiuwen.core.foundation.tool.mcp.client.McpTaskClientRegistrar;
 import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
 import com.openjiuwen.core.foundation.tool.mcp.McpTool;
 import com.openjiuwen.core.foundation.tool.mcp.McpToolCard;
@@ -59,15 +59,16 @@ import com.openjiuwen.core.singleagent.AbilityManager.ToolExecutionEntry;
 
 import com.openjiuwen.core.singleagent.AbilityExecutionError;
 import com.openjiuwen.core.duplexagent.base.DuplexHostAgent;
-import com.openjiuwen.core.duplexagent.base.McpAsyncResultSinkSource;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncResultSinkSource;
 import com.openjiuwen.core.duplexagent.base.RemoteToolStreamTracker;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskContracts;
 /**
  * Duplex {@link AbilityManager} with optional parallel tool execution per batch.
  */
 public class DuplexAbilityManager extends AbilityManager implements McpAsyncResultSinkSource {
 
     static {
-        DuplexMcpClientRegistrar.ensureRegistered();
+        McpTaskClientRegistrar.ensureRegistered();
     }
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -76,7 +77,7 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncResu
     private McpAsyncTaskResultSink mcpAsyncTaskResultSink;
     private McpAsyncTaskPrompts mcpAsyncTaskPrompts = McpAsyncTaskPrompts.DEFAULT;
 
-    private final ConcurrentHashMap<String, DuplexMcpTool> duplexMcpToolCache = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, AsyncMcpTool> duplexMcpToolCache = new ConcurrentHashMap<>();
 
     public void setMcpAsyncTaskResultSink(McpAsyncTaskResultSink sink) {
         this.mcpAsyncTaskResultSink = sink;
@@ -605,7 +606,7 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncResu
             throw buildRemoteExecutionError(toolCall, errorMsg);
         }
 
-        Map<String, Object> responseMeta = DuplexMcpTool.drainResponseMetaSink(invokeKwargs);
+        Map<String, Object> responseMeta = AsyncMcpTool.drainResponseMetaSink(invokeKwargs);
         if (ctx != null && ctx.getInputs() instanceof ToolCallInputsWithMeta inputs && !responseMeta.isEmpty()) {
             inputs.setToolResponseMeta(responseMeta);
         }
@@ -623,26 +624,26 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncResu
             kwargs.put("session", session);
         }
         if (ctx != null) {
-            kwargs.put(DuplexMcpTool.RESPONSE_META_SINK_KWARG, new LinkedHashMap<>());
+            kwargs.put(McpAsyncTaskContracts.RESPONSE_META_SINK_KWARG, new LinkedHashMap<>());
             if (ctx.getInputs() instanceof ToolCallInputsWithMeta inputs
                     && inputs.getToolRequestMeta() != null
                     && !inputs.getToolRequestMeta().isEmpty()) {
-                kwargs.put(DuplexMcpTool.REQUEST_META_KWARG, inputs.getToolRequestMeta());
+                kwargs.put(McpAsyncTaskContracts.REQUEST_META_KWARG, inputs.getToolRequestMeta());
             }
             if (ctx.getAgent() instanceof DuplexHostAgent host
                     && host.getDuplexController() instanceof Controller controller) {
-                kwargs.put(DuplexMcpTool.MCP_ASYNC_TASK_CONTROLLER_KWARG, controller);
+                kwargs.put(McpAsyncTaskContracts.MCP_ASYNC_TASK_CONTROLLER_KWARG, controller);
             }
             if (mcpAsyncTaskResultSink != null) {
-                kwargs.put(DuplexMcpTool.MCP_ASYNC_TASK_SINK_KWARG, mcpAsyncTaskResultSink);
+                kwargs.put(McpAsyncTaskContracts.MCP_ASYNC_TASK_SINK_KWARG, mcpAsyncTaskResultSink);
             }
-            kwargs.put(DuplexMcpTool.MCP_ASYNC_TASK_PROMPTS_KWARG, mcpAsyncTaskPrompts);
+            kwargs.put(McpAsyncTaskContracts.MCP_ASYNC_TASK_PROMPTS_KWARG, mcpAsyncTaskPrompts);
         }
         return kwargs;
     }
 
     Tool resolveDuplexMcpTool(Tool tool) {
-        if (tool instanceof DuplexMcpTool) {
+        if (tool instanceof AsyncMcpTool) {
             return tool;
         }
         if (!(tool instanceof McpTool mcpTool)) {
@@ -653,10 +654,10 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncResu
                 ? baseCard.getId()
                 : (baseCard != null ? baseCard.getName() : tool.toString());
         return duplexMcpToolCache.computeIfAbsent(cacheKey, ignored -> {
-            DuplexMcpToolCard duplexCard = baseCard instanceof McpToolCard mcpCard
-                    ? DuplexMcpToolCards.upgrade(mcpCard)
-                    : DuplexMcpToolCards.upgrade(new McpToolCard());
-            return new DuplexMcpTool(DuplexMcpClients.resolveClient(mcpTool), duplexCard);
+            McpTaskToolCard duplexCard = baseCard instanceof McpToolCard mcpCard
+                    ? McpTaskToolCards.upgrade(mcpCard)
+                    : McpTaskToolCards.upgrade(new McpToolCard());
+            return new AsyncMcpTool(AsyncMcpClients.resolveClient(mcpTool), duplexCard);
         });
     }
 

@@ -35,7 +35,7 @@ import com.openjiuwen.core.duplexagent.schema.BackgroundDelegationCompletionPayl
 import com.openjiuwen.core.duplexagent.schema.InFlightDelegationKeys;
 import com.openjiuwen.core.duplexagent.schema.InFlightPlaceholderFormatter;
 import com.openjiuwen.core.duplexagent.delegation.InFlightPlaceholderService;
-import com.openjiuwen.core.duplexagent.schema.McpAsyncTaskProgressPayload;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskProgressPayload;
 import com.openjiuwen.core.duplexagent.schema.RemoteDelegationProgressPayload;
 
 import java.util.HashMap;
