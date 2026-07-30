@@ -28,6 +28,17 @@ pub trait DuplexHostAgent: Send + Sync {
     /// path. Mirrors java `publishBackgroundCompletionAsAsyncSummary`.
     fn publish_background_completion_as_async_summary(&self) -> bool;
 
+    /// Downcast this host agent to an [`AgentRef`] (an agent that can be passed
+    /// to `ReactLoop::run` / `run_from_pending`), or `None` when the host is not
+    /// an `AgentRef`. Mirrors Java's `ownerAgent instanceof AgentRef` (the react
+    /// executor passes the owner to the react loop as the `BaseAgent` +
+    /// `AgentRef` owner). The concrete `ReActControllerAgent` overrides this to
+    /// `Some(self)`; until it sinks, `None` means the react loop runs without
+    /// before-invoke rails - faithful to the "trait-before-impl" deferral.
+    fn as_agent_ref(&self) -> Option<&dyn crate::single_agent::rail::AgentRef> {
+        None
+    }
+
     /// Resolve the background-completion query formatter from the host's runtime
     /// config. Java resolves this reflectively: `agent instanceof
     /// BackgroundCompletionQueryFormatterSource` else `agent.getRuntimeConfig()

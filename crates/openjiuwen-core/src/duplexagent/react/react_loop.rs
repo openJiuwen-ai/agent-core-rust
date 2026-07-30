@@ -2607,17 +2607,15 @@ impl ReactLoop {
     /// Mirror Java `run(inputs, session, contextEngine, abilityManager,
     /// agentOwner, agentTag)`.
     #[allow(clippy::too_many_arguments)]
-    pub async fn run<'a, A>(
+    pub async fn run<'a>(
         &self,
         inputs: &Value,
         session: &crate::session::agent_session::AgentSessionApi,
         context_engine: &mut ContextEngine,
         ability_manager: &crate::single_agent::ability::AbilityManager,
-        agent_owner: Option<&'a A>,
+        agent_owner: Option<&'a dyn crate::single_agent::rail::AgentRef>,
         agent_tag: &str,
     ) -> Result<Value, String>
-    where
-        A: BaseAgent + crate::single_agent::rail::AgentRef + 'a,
     {
         let query = Self::require_query(inputs)?;
         let config = self.runtime_config.react_config();
@@ -2640,7 +2638,7 @@ impl ReactLoop {
         // `&mut` param, so the snapshot is never read for live state).
         let ctx_snapshot = model_context.clone();
         let mut ctx = Self::build_callback_context(
-            agent_owner.map(|a| a as &dyn crate::single_agent::rail::AgentRef),
+            agent_owner,
             config,
             session,
             &ctx_snapshot,
@@ -2654,7 +2652,7 @@ impl ReactLoop {
 
         let event_emitter = Self::resolve_stream_event_emitter(&ctx);
         let before_invoke_result = Self::fire_before_invoke(
-            agent_owner.map(|a| a as &dyn BaseAgent),
+            agent_owner.and_then(|a| a.as_base_agent()),
             &mut ctx,
             &query,
             Some(inputs),
@@ -2694,7 +2692,7 @@ impl ReactLoop {
     /// signature takes the pending pieces directly (`response`, `model_context`,
     /// `query`) until the DTO sinks. The orchestration body is faithful.
     #[allow(clippy::too_many_arguments)]
-    pub async fn run_from_pending<'a, A>(
+    pub async fn run_from_pending<'a>(
         &self,
         response: AssistantMessage,
         mut model_context: ModelContext,
@@ -2702,11 +2700,9 @@ impl ReactLoop {
         session: &crate::session::agent_session::AgentSessionApi,
         context_engine: &mut ContextEngine,
         ability_manager: &crate::single_agent::ability::AbilityManager,
-        agent_owner: Option<&'a A>,
+        agent_owner: Option<&'a dyn crate::single_agent::rail::AgentRef>,
         agent_tag: &str,
     ) -> Result<Value, String>
-    where
-        A: BaseAgent + crate::single_agent::rail::AgentRef + 'a,
     {
         let config = self.runtime_config.react_config();
         let ua_atomicity = self.is_session_ua_atomicity_enabled();
@@ -2734,7 +2730,7 @@ impl ReactLoop {
         // live `model_context` directly.
         let ctx_snapshot = model_context.clone();
         let mut ctx = Self::build_callback_context(
-            agent_owner.map(|a| a as &dyn crate::single_agent::rail::AgentRef),
+            agent_owner,
             config,
             session,
             &ctx_snapshot,
@@ -2745,7 +2741,7 @@ impl ReactLoop {
 
         let event_emitter = Self::resolve_stream_event_emitter(&ctx);
         let before_invoke_result = Self::fire_before_invoke(
-            agent_owner.map(|a| a as &dyn BaseAgent),
+            agent_owner.and_then(|a| a.as_base_agent()),
             &mut ctx,
             &query,
             Some(&serde_json::json!({"query": query})),

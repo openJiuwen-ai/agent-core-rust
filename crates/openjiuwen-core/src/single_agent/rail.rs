@@ -201,6 +201,17 @@ pub trait AgentRef: Send + Sync {
     ) -> Option<&dyn crate::duplexagent::base::DuplexHostAgent> {
         None
     }
+
+    /// Downcast this agent reference to a [`BaseAgent`], or `None` when the
+    /// underlying agent is not a `BaseAgent`. Mirrors Java's
+    /// `agent instanceof BaseAgent`. The react loop uses this to resolve the
+    /// before-invoke rail surface (`fireBeforeInvoke`) from the `AgentRef` it
+    /// receives in `run` / `run_from_pending`.
+    fn as_base_agent(
+        &self,
+    ) -> Option<&dyn crate::single_agent::base::BaseAgent> {
+        None
+    }
 }
 
 /// Opaque session reference. Java holds `Session session`. Abstracted so
