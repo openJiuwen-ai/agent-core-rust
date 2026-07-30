@@ -19,6 +19,7 @@ use crate::session::agent_session::AgentSessionApi;
 /// Limit mirrored from Java `DEFAULT_HISTORY_MESSAGE_LIMIT`.
 const DEFAULT_HISTORY_MESSAGE_LIMIT: usize = 50;
 
+#[derive(Clone)]
 pub struct MatchContext {
     session: Option<Arc<AgentSessionApi>>,
     model_context: Option<ModelContext>,
