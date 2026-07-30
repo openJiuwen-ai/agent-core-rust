@@ -6,6 +6,7 @@
 //! state APIs not yet ported; `InFlightDelegation` (pure DTO) is ported first
 //! to anchor the batch.
 
+pub mod background_delegation_event_publisher;
 pub mod in_flight_completed_tool_store;
 pub mod in_flight_delegation;
 pub mod in_flight_delegation_live_store;

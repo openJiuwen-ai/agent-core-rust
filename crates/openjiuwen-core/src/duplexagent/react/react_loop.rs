@@ -83,7 +83,7 @@ use crate::foundation::llm::usage::UsageMetadata;
 use crate::foundation::tool::schema::ToolInfo;
 use crate::session::stream::StreamMode;
 use crate::single_agent::base::BaseAgent;
-use crate::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent, InvokeInputs};
+use crate::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRef, InvokeInputs};
 use crate::single_agent::react_config::ReActAgentConfig;
 
 /// Session global flag: `llm_output` chunks were written during this ReAct run.
@@ -1492,18 +1492,17 @@ impl ReactLoop {
     /// U*, registers a deferred A2A settle, completes the in-flight
     /// delegation, and returns a non-settling A2A handoff.
     ///
-    /// **Documented divergence**: the Java method calls
-    /// `BackgroundDelegationEventPublisher.publish(agent, session, payload)`,
-    /// which resolves the host agent's `DuplexControllerApi` (a Phase-8
-    /// controller-layer type not yet sunk to rust) and publishes a synthetic
-    /// `InputEvent`. Until the controller layer lands, rust cannot resolve
-    /// the publisher — so this method performs every side-effect EXCEPT the
-    /// publish itself (A2A settle registration, in-flight completion, and
-    /// the handoff result), and logs that the publish is deferred. The A2A
-    /// task stays open (non-settling handoff) regardless, matching the java
-    /// semantics for the non-published path.
+    /// Calls `BackgroundDelegationEventPublisher.publish(agent, session, payload)`,
+    /// which resolves the host agent's `DuplexControllerApi` (via `ctx.agent`
+    /// -> `AgentRef::as_duplex_host_agent`) and publishes a synthetic
+    /// `InputEvent`. Until a `DuplexControllerApi` impl exists, the publisher
+    /// resolves no controller and logs the java-faithful "no controller"
+    /// warning (a strict improvement over the prior deferred no-op); every
+    /// other side-effect (A2A settle registration, in-flight completion, the
+    /// handoff result) runs regardless. The A2A task stays open (non-settling
+    /// handoff), matching the java semantics for the non-published path.
     pub fn publish_staging_as_background_completion(
-        _ctx: &AgentCallbackContext<'_>,
+        ctx: &AgentCallbackContext<'_>,
         session: &crate::session::agent_session::AgentSessionApi,
         staging_t: &[ToolMessage],
     ) -> Option<Value> {
@@ -1514,6 +1513,10 @@ impl ReactLoop {
         use crate::duplexagent::delegation::superseded_host_task_store::SupersededHostTaskStore;
         use crate::duplexagent::schema::background_completion::BackgroundDelegationCompletionPayload;
         use crate::duplexagent::schema::deferred_a2a_handoff_settle;
+        use crate::duplexagent::delegation::background_delegation_event_publisher::BackgroundDelegationEventPublisher;
+        // Resolve the host agent's duplex-controller surface (java: the raw
+        // `agent` is `instanceof`-checked; rust downcasts via AgentRef).
+        let host = ctx.agent.and_then(|a| a.as_duplex_host_agent());
         let mut last_finish: Option<Value> = None;
         for tool_message in staging_t {
             let call_id = &tool_message.tool_call_id;
@@ -1558,17 +1561,11 @@ impl ReactLoop {
             if let Some(ref a2a) = a2a_task_id {
                 payload = payload.with_a2a_task_id(a2a.clone());
             }
-            // Phase-8 deferred: `BackgroundDelegationEventPublisher::publish(...)`
-            // resolves the host agent's DuplexControllerApi (not yet sunk);
-            // until the controller layer lands, the synthetic InputEvent is
-            // NOT published. Log so the gap is visible.
-            log::info!(
-                "BackgroundDelegationEventPublisher.publish DEFERRED (Phase-8 controller layer) \
-                 callId={}, toolName={}, a2aTaskId={:?}",
-                payload.call_id,
-                payload.tool_name,
-                payload.a2a_task_id
-            );
+            // Publish the synthetic InputEvent through the host's
+            // DuplexControllerApi (java: BackgroundDelegationEventPublisher.publish).
+            // Until a controller impl exists, the publisher logs the
+            // java-faithful "no controller" warning and returns.
+            BackgroundDelegationEventPublisher::publish(host, session, Some(&payload));
             InFlightDelegationRegistry::complete(session, call_id);
             last_finish = Some(Self::background_staging_handoff_finish());
         }

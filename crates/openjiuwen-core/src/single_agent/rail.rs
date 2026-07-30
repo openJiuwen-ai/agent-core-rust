@@ -190,7 +190,18 @@ pub trait AgentCallbackFirer: Send + Sync {
 /// object the host agent implements; the rail subsystem never reaches into
 /// it (it only forwards `fire_callback_event` via [`AgentCallbackFirer`]),
 /// so the trait is intentionally near-empty.
-pub trait AgentRef: Send + Sync {}
+pub trait AgentRef: Send + Sync {
+    /// Downcast this agent reference to a [`DuplexHostAgent`], or `None` when
+    /// the underlying agent is not a duplex host agent. Mirrors Java's
+    /// `agent instanceof DuplexHostAgent host ? host : null`. The
+    /// background-delegation publisher uses this to resolve the host's
+    /// `DuplexControllerApi` from `ctx.agent`.
+    fn as_duplex_host_agent(
+        &self,
+    ) -> Option<&dyn crate::duplexagent::base::DuplexHostAgent> {
+        None
+    }
+}
 
 /// Opaque session reference. Java holds `Session session`. Abstracted so
 /// the rail subsystem cargo-tests without a real `Session`.
