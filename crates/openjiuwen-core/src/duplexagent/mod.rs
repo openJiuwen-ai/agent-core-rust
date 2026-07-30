@@ -14,3 +14,4 @@ pub mod delegation;
 pub mod matcher;
 pub mod async_tasks;
 pub mod react;
+pub mod scheduler;
