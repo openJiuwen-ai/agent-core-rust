@@ -194,7 +194,23 @@ pub trait AgentRef: Send + Sync {}
 
 /// Opaque session reference. Java holds `Session session`. Abstracted so
 /// the rail subsystem cargo-tests without a real `Session`.
-pub trait SessionRef: Send + Sync {}
+///
+/// Java rails downcast `ctx.getSession() instanceof AgentSessionApi` to reach
+/// the agent-session state surface (`get_state` / `update_state` / `session_id`).
+/// Rust has no runtime `instanceof`; instead the concrete [`AgentSessionApi`]
+/// implements this trait and overrides [`SessionRef::as_agent_session_api`] to
+/// return `Some(self)`. A rail that needs the session calls
+/// `ctx.session.and_then(|s| s.as_agent_session_api())`, which is a checked
+/// downcast that returns `None` for any non-agent session — preserving the
+/// Java semantics (operations are only meaningful on an agent session).
+pub trait SessionRef: Send + Sync {
+    /// Downcast this session reference to an [`AgentSessionApi`], or `None`
+    /// when the underlying session is not an agent session. Mirrors Java's
+    /// `session instanceof AgentSessionApi agentSession ? agentSession : null`.
+    fn as_agent_session_api(&self) -> Option<&crate::session::agent_session::AgentSessionApi> {
+        None
+    }
+}
 
 /// Opaque model-context reference. Java holds `ModelContext context`.
 pub trait ModelContextRef: Send + Sync {}
@@ -927,5 +943,39 @@ mod tests {
         // These have no hook → fire_rail_event returns without dispatching.
         fire_rail_event(&rail, AgentCallbackEvent::BeforeTaskIteration, &ctx).await;
         fire_rail_event(&rail, AgentCallbackEvent::AfterTaskIteration, &ctx).await;
+    }
+
+    /// A session that is *not* an agent session: `as_agent_session_api` returns
+    /// `None` via the default impl, mirroring Java's `instanceof ... ? ... : null`.
+    #[test]
+    fn non_agent_session_downcasts_to_none() {
+        struct ForeignSession;
+        impl SessionRef for ForeignSession {}
+        let s: &dyn SessionRef = &ForeignSession;
+        assert!(s.as_agent_session_api().is_none());
+    }
+
+    /// An [`AgentSessionApi`] is its own agent session: `as_agent_session_api`
+    /// returns `Some(self)`. This is the path rails use to reach the session
+    /// state surface from `ctx.session`.
+    #[test]
+    fn agent_session_api_downcasts_to_some() {
+        use crate::session::agent_session::AgentSessionApi;
+        let session = AgentSessionApi::with_id(Some("downcast-sid"));
+        let s: &dyn SessionRef = &session;
+        let downcast = s.as_agent_session_api();
+        assert!(downcast.is_some());
+        assert_eq!(downcast.unwrap().session_id(), "downcast-sid");
+    }
+
+    /// The rail-side idiom: read `ctx.session` and downcast in one step.
+    #[test]
+    fn ctx_session_downcast_idiom() {
+        use crate::session::agent_session::AgentSessionApi;
+        let session = AgentSessionApi::with_id(Some("ctx-sid"));
+        let mut ctx = AgentCallbackContext::new();
+        ctx.session = Some(&session);
+        let resolved = ctx.session.and_then(SessionRef::as_agent_session_api);
+        assert_eq!(resolved.map(|s| s.session_id()), Some("ctx-sid"));
     }
 }
