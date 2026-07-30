@@ -1,10 +1,9 @@
 //! Duplex-agent react loop support. Mirrors Java
 //! `com.openjiuwen.core.duplexagent.react`.
 //!
-//! `ReactLoop`/`ReActTaskExecutor` still depend on the live `LLM` runner and
-//! are deferred; `ReactRuntimeConfig`/`SessionHistoryLoader`/policy types are
-//! sunk here (they depend only on sunk data carriers + `context_engine`
-//! `ProcessorSpec`).
+//! `ReactLoop` (Phase 7) and `ReActTaskExecutor` (Phase 8) are sunk;
+//! `ReactRuntimeConfig`/`SessionHistoryLoader`/policy types are sunk here (they
+//! depend only on sunk data carriers + `context_engine` `ProcessorSpec`).
 
 pub mod background_completion_async_event_emitter;
 pub mod background_completion_policy;
@@ -12,6 +11,7 @@ pub mod context_commit_policy;
 pub mod context_write_phase;
 pub mod react_loop;
 pub mod react_runtime_config;
+pub mod react_task_executor;
 pub mod session_history_loader;
 pub mod task_scoped_model_filter_rail;
 
