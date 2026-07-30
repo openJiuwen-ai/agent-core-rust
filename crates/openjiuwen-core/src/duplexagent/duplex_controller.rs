@@ -18,15 +18,18 @@
 //! directly, so `ControllerAccess` collapses to ordinary accessor calls.
 //!
 //! **Sink is incremental** (faithful deferrals, each in its own chunk):
-//! - `init` wires the trio + sets the session-UA gate on the scheduler. The
-//!   `setBackgroundCompletionPinReleaser` line is deferred (the releaser is
-//!   `releaseBackgroundCompletionPin`, sunk with the parallel-streaming path).
+//! - `init` wires the trio + sets the session-UA gate on the scheduler + wires
+//!   the background-completion pin releaser (`releaseBackgroundCompletionPin`).
 //! - The `DuplexControllerApi` publish methods (`publishBackgroundDelegation*
 //!   / publishRemoteDelegationProgress / publishMcpAsyncTaskProgress`) land
-//!   with the publish chunk; `stream` / `streamParallel` /
-//!   `ParallelControllerStreamIterator` / session cleanup land with the
-//!   parallel-streaming chunk; `wireUaAtomicity` / `setEventHandler` UA wiring
-//!   land with the UA-support chunk.
+//!   with the publish chunk; the pin-release + session-cleanup chain
+//!   (`releaseBackgroundCompletionPin` / `releaseStreamRef` / `cleanupTask` /
+//!   `cleanupSession`) lands with the parallel-streaming chunk;
+//!   `stream` / `streamParallel` / `ParallelControllerStreamIterator` (the
+//!   streaming *entry* path) are deferred until their only consumer
+//!   (`McpAsyncTaskContext`, the async runner) is sunk;
+//!   `wireUaAtomicity` / `setEventHandler` UA wiring land with the UA-support
+//!   chunk.
 
 use std::sync::Arc;
 
@@ -36,10 +39,12 @@ use crate::context_engine::engine::ContextEngine;
 use crate::controller::modules::event_handler::EventHandler;
 use crate::controller::modules::task_manager::AsyncTaskManager;
 use crate::controller::schema::event::{ControllerEvent, InputEvent};
+use crate::controller::task::TaskFilter;
 use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
 use crate::duplexagent::base::duplex_controller_api::DuplexControllerApi;
 use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
 use crate::duplexagent::base::duplex_controller_config_support as config_support;
+use crate::duplexagent::delegation::in_flight_delegation_registry::InFlightDelegationRegistry;
 use crate::duplexagent::matcher::{MatcherRegistry, TaskMatcher};
 use crate::duplexagent::scheduler::duplex_task_scheduler::DuplexTaskScheduler;
 use crate::duplexagent::scheduler::parallel_event_queue::ParallelEventQueue;
@@ -48,7 +53,9 @@ use crate::duplexagent::schema::background_completion::{
 };
 use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
 use crate::duplexagent::ua::{NoOpUaCommitListener, SessionUaGate, UaCommitListener};
-use crate::session::agent_session::{AgentSessionApi, SessionStreamRefRegistry};
+use crate::session::agent_session::{
+    AgentSessionApi, CockpitAgentSessionApi, SessionStreamRefRegistry,
+};
 use crate::single_agent::ability::AbilityManager;
 use crate::single_agent::card::AgentCard;
 
@@ -100,8 +107,33 @@ impl DuplexController {
             .set_session_ua_gate(Some(Arc::clone(&session_ua_gate)))
             .await;
         // Java: `taskScheduler.setBackgroundCompletionPinReleaser(
-        //         this::releaseBackgroundCompletionPin)` - deferred to the
-        // parallel-streaming chunk (the releaser is `releaseBackgroundCompletionPin`).
+        //         this::releaseBackgroundCompletionPin)`. The releaser seam is a
+        // sync `Fn(&CockpitAgentSessionApi)` (java `Consumer`), but the rust
+        // cleanup ops are async, so `release_background_completion_pin` spawns
+        // the cleanup (the scheduler does not await it - java's releaser
+        // returns void after enqueuing). The closure captures `Arc` clones of
+        // the controller's fields (built here, not `self` - `new` is an
+        // associated fn).
+        let card_id = card.id().to_string();
+        let releaser_config = config.clone();
+        let releaser_event_queue = Arc::clone(&event_queue);
+        let releaser_task_scheduler = Arc::clone(&task_scheduler);
+        let releaser_task_manager = Arc::clone(&task_manager);
+        let releaser_session_ua_gate = Arc::clone(&session_ua_gate);
+        let releaser: Arc<dyn Fn(&CockpitAgentSessionApi) + Send + Sync> = Arc::new(move |session| {
+            Self::release_background_completion_pin(
+                session,
+                &card_id,
+                &releaser_config,
+                &releaser_event_queue,
+                &releaser_task_scheduler,
+                &releaser_task_manager,
+                &releaser_session_ua_gate,
+            );
+        });
+        task_scheduler
+            .set_background_completion_pin_releaser(Some(releaser))
+            .await;
 
         Self {
             card,
@@ -349,6 +381,163 @@ impl DuplexController {
                 e
             );
         }
+    }
+
+    // ---- background-completion pin release + session cleanup ----
+
+    /// Mirrors Java `releaseBackgroundCompletionPin(AgentSessionApi)`. Called by
+    /// the scheduler's background-completion pin releaser (wired in [`new`]).
+    /// The releaser seam is a sync `Fn(&CockpitAgentSessionApi)` (java
+    /// `Consumer`), but the rust cleanup ops are async, so the body is
+    /// `tokio::spawn`ed - the scheduler does not await the cleanup (java's
+    /// releaser returns void after running it).
+    fn release_background_completion_pin(
+        session: &CockpitAgentSessionApi,
+        card_id: &str,
+        config: &DuplexControllerConfig,
+        event_queue: &Arc<ParallelEventQueue>,
+        task_scheduler: &Arc<DuplexTaskScheduler>,
+        task_manager: &Arc<AsyncTaskManager>,
+        session_ua_gate: &Arc<SessionUaGate>,
+    ) {
+        if !config_support::is_parallel_session_queries_enabled(Some(config)) {
+            return;
+        }
+        let session_id = session.session_id().to_string();
+        let card_id = card_id.to_string();
+        let event_queue = Arc::clone(event_queue);
+        let task_scheduler = Arc::clone(task_scheduler);
+        let task_manager = Arc::clone(task_manager);
+        let session_ua_gate = Arc::clone(session_ua_gate);
+        tokio::spawn(async move {
+            Self::release_stream_ref(
+                &card_id,
+                &session_id,
+                None,
+                &event_queue,
+                &task_scheduler,
+                &task_manager,
+                &session_ua_gate,
+            )
+            .await;
+            log::info!(
+                "Released background delegation completion pin for session {}, {} stream refs remaining",
+                session_id,
+                SessionStreamRefRegistry::get_ref_count(&session_id)
+            );
+        });
+    }
+
+    /// Mirrors Java `releaseStreamRef(agentId, sessionId, session, taskId)`.
+    /// Unregisters the task session (when `task_id` is present), releases the
+    /// stream ref, and - when this was the last ref - cleans up the whole
+    /// session, else cleans up just the task.
+    ///
+    /// `unbindStreamTaskWriter(session, taskId)` needs the
+    /// `CockpitAgentSessionApi` (held by the stream path); from the releaser
+    /// path `task_id` is always `None` (no-op), so unbind lands with the stream
+    /// chunk.
+    async fn release_stream_ref(
+        agent_id: &str,
+        session_id: &str,
+        task_id: Option<&str>,
+        event_queue: &Arc<ParallelEventQueue>,
+        task_scheduler: &Arc<DuplexTaskScheduler>,
+        task_manager: &Arc<AsyncTaskManager>,
+        session_ua_gate: &Arc<SessionUaGate>,
+    ) {
+        if let Some(tid) = task_id.filter(|s| !s.is_empty()) {
+            task_scheduler.unregister_task_session(tid).await;
+        }
+        let remaining = SessionStreamRefRegistry::release(session_id);
+        if remaining <= 0 {
+            Self::cleanup_session(
+                agent_id,
+                session_id,
+                event_queue,
+                task_scheduler,
+                task_manager,
+                session_ua_gate,
+            )
+            .await;
+            return;
+        }
+        Self::cleanup_task(
+            agent_id,
+            session_id,
+            task_id,
+            event_queue,
+            task_scheduler,
+            task_manager,
+        )
+        .await;
+    }
+
+    /// Mirrors Java `cleanupSession(agentId, sessionId, session)`. Removes all
+    /// session tasks, unsubscribes, drops the scheduler session, clears the
+    /// deferred pin releases + UA gate + in-flight delegation, flushes the
+    /// checkpoint.
+    async fn cleanup_session(
+        agent_id: &str,
+        session_id: &str,
+        event_queue: &Arc<ParallelEventQueue>,
+        task_scheduler: &Arc<DuplexTaskScheduler>,
+        task_manager: &Arc<AsyncTaskManager>,
+        session_ua_gate: &Arc<SessionUaGate>,
+    ) {
+        // removeTask(TaskFilter.bySessionId(sessionId)).
+        let _ = task_manager
+            .remove_task(&TaskFilter::by_session_id(session_id))
+            .await;
+        // saveTaskManagerStateWithUaGate(this, session) - UA-support chunk.
+        // TODO(chunk: ua-support): persist task-manager state with the UA gate.
+        event_queue.unsubscribe(agent_id, session_id).await;
+        // scheduler.getSessions().remove(sessionId).
+        task_scheduler.remove_session(session_id).await;
+        // duplexScheduler.clearDeferredBackgroundPinReleases(sessionId).
+        task_scheduler
+            .clear_deferred_background_pin_releases(session_id)
+            .await;
+        session_ua_gate.remove_session(session_id);
+        // SessionSharedBufferLock.removeSession(sessionId) - the shared-buffer-
+        // lock utility is not sunk (no rust consumer of the lock);
+        // removeSession only clears an unused map entry, so it is a no-op here.
+        InFlightDelegationRegistry::clear_live_session(session_id);
+        // flushCheckpointIfIdle(session) - needs a snapshot_builder (session-
+        // internal); deferred - see
+        // DuplexTaskScheduler::post_run_background_checkpoint.
+        // TODO(chunk: ua-support): flush checkpoint when snapshot_builder available.
+        log::info!(
+            "Session {} completed, {} scheduler sessions remaining",
+            session_id,
+            task_scheduler.get_sessions().await.len()
+        );
+    }
+
+    /// Mirrors Java `cleanupTask(agentId, sessionId, session, taskId)`. Removes
+    /// the single task, unsubscribes, flushes the checkpoint.
+    async fn cleanup_task(
+        agent_id: &str,
+        session_id: &str,
+        task_id: Option<&str>,
+        event_queue: &Arc<ParallelEventQueue>,
+        task_scheduler: &Arc<DuplexTaskScheduler>,
+        task_manager: &Arc<AsyncTaskManager>,
+    ) {
+        if let Some(tid) = task_id.filter(|s| !s.is_empty()) {
+            // removeTask(TaskFilter.byTaskId(taskId)).
+            let _ = task_manager.remove_task(&TaskFilter::by_task_id(tid)).await;
+        }
+        // saveTaskManagerStateWithUaGate - UA-support chunk (stub).
+        // TODO(chunk: ua-support): persist task-manager state with the UA gate.
+        event_queue.unsubscribe(agent_id, session_id).await;
+        // flushCheckpointIfIdle - snapshot_builder gap (stub).
+        log::info!(
+            "Task {} stream released for session {}, {} scheduler sessions remaining",
+            task_id.unwrap_or("none"),
+            session_id,
+            task_scheduler.get_sessions().await.len()
+        );
     }
 }
 
@@ -603,5 +792,120 @@ mod tests {
 
         // Cleanup the background scheduler loop the spawn may have started.
         ctrl.stop().await;
+    }
+
+    // ---- Chunk 3: background-completion pin release + session cleanup ----
+
+    /// Build a task-scoped (`Cockpit`) session wrapping a plain
+    /// [`AgentSessionApi`] for cleanup tests.
+    fn cockpit_session(session_id: &str) -> Arc<CockpitAgentSessionApi> {
+        Arc::new(CockpitAgentSessionApi::from_inner(Arc::new(
+            AgentSessionApi::with_id(Some(session_id)),
+        )))
+    }
+
+    #[tokio::test]
+    async fn release_stream_ref_cleans_up_session_when_last_ref() {
+        let ctrl = make_controller().await;
+        let agent_id = ctrl.card().id().to_string();
+        let session_id = "cleanup-sid";
+        // Acquire two stream refs (pin the session twice).
+        SessionStreamRefRegistry::acquire(session_id);
+        SessionStreamRefRegistry::acquire(session_id);
+        assert_eq!(SessionStreamRefRegistry::get_ref_count(session_id), 2);
+        // Register the session so cleanup_session can remove it.
+        ctrl.task_scheduler()
+            .register_session(session_id, cockpit_session(session_id))
+            .await;
+        let eq = ctrl.event_queue();
+        let ts = ctrl.task_scheduler();
+        let tm = ctrl.task_manager();
+        let gate = ctrl.session_ua_gate();
+
+        // First release: remaining=1 -> cleanup_task (session stays pinned).
+        DuplexController::release_stream_ref(&agent_id, session_id, None, &eq, &ts, &tm, &gate)
+            .await;
+        assert_eq!(SessionStreamRefRegistry::get_ref_count(session_id), 1);
+        assert!(ts.get_sessions().await.contains(&session_id.to_string()));
+
+        // Second release: remaining=0 -> cleanup_session (session removed).
+        DuplexController::release_stream_ref(&agent_id, session_id, None, &eq, &ts, &tm, &gate)
+            .await;
+        assert_eq!(SessionStreamRefRegistry::get_ref_count(session_id), 0);
+        assert!(!ts.get_sessions().await.contains(&session_id.to_string()));
+    }
+
+    #[tokio::test]
+    async fn release_background_completion_pin_spawns_cleanup() {
+        let ctrl = make_controller().await;
+        let agent_id = ctrl.card().id().to_string();
+        let session_id = "pin-sid";
+        let config = ctrl.config().clone();
+        SessionStreamRefRegistry::acquire(session_id);
+        assert_eq!(SessionStreamRefRegistry::get_ref_count(session_id), 1);
+        let cockpit = cockpit_session(session_id);
+        ctrl.task_scheduler()
+            .register_session(session_id, Arc::clone(&cockpit))
+            .await;
+        let eq = ctrl.event_queue();
+        let ts = ctrl.task_scheduler();
+        let tm = ctrl.task_manager();
+        let gate = ctrl.session_ua_gate();
+
+        // The releaser is a sync closure that spawns the async cleanup.
+        DuplexController::release_background_completion_pin(
+            &*cockpit,
+            &agent_id,
+            &config,
+            &eq,
+            &ts,
+            &tm,
+            &gate,
+        );
+
+        // The cleanup is fire-and-forget; poll for the pin release + session
+        // removal.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            if SessionStreamRefRegistry::get_ref_count(session_id) == 0 {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "pin not released within 2s"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(!ts.get_sessions().await.contains(&session_id.to_string()));
+    }
+
+    #[tokio::test]
+    async fn release_background_completion_pin_noop_when_parallel_disabled() {
+        let mut config = make_config();
+        config.set_allow_parallel_session_queries(false);
+        let ctrl = DuplexController::new(
+            AgentCard::new("duplex-np", "Duplex", "no parallel"),
+            config,
+            AbilityManager::new(),
+            ContextEngine::new(ContextEngineConfig::default()),
+        )
+        .await;
+        let session_id = "np-sid";
+        SessionStreamRefRegistry::acquire(session_id);
+        let eq = ctrl.event_queue();
+        let ts = ctrl.task_scheduler();
+        let tm = ctrl.task_manager();
+        let gate = ctrl.session_ua_gate();
+        DuplexController::release_background_completion_pin(
+            &*cockpit_session(session_id),
+            "duplex-np",
+            ctrl.config(),
+            &eq,
+            &ts,
+            &tm,
+            &gate,
+        );
+        // Parallel disabled -> guard returns before spawning; ref unchanged.
+        assert_eq!(SessionStreamRefRegistry::get_ref_count(session_id), 1);
     }
 }
