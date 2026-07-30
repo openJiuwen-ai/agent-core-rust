@@ -2146,6 +2146,636 @@ impl ReactLoop {
         let assistant_base = assistant_base(&assistant.content_str());
         self.commit_background_ua_pair_if_enabled(model_context, query, &assistant_base).await;
     }
+
+    // ---- Chunk 3: execute_loop / run entry-point helpers ------------------
+
+    /// Mirror Java `setStampRound(int)`. Forwards to `ReactRoundContext`.
+    pub fn set_stamp_round(iteration: i32) {
+        rrc::set_stamp_round(iteration);
+    }
+
+    /// Mirror Java `refineToolCallsBeforeExecution(toolCalls, ctx, userQuery)`.
+    ///
+    /// Hook for subclasses to adjust tool calls after validation and before
+    /// execution. The base `ReactLoop` is a passthrough (java returns the
+    /// list unchanged); subclass overrides live at the live-runner layer.
+    pub fn refine_tool_calls_before_execution(
+        tool_calls: Vec<ToolCall>,
+        _ctx: &AgentCallbackContext<'_>,
+        _user_query: &str,
+    ) -> Vec<ToolCall> {
+        tool_calls
+    }
+
+    /// Mirror Java `completePendingModelWithAfterRail`. Fires
+    /// BEFORE_MODEL_CALL + AFTER_MODEL_CALL on a pre-existing pending response
+    /// (from `runFromPending`) so rails can observe its toolCalls, then
+    /// returns any force-finish a rail requested.
+    ///
+    /// **Rust deviation**: `prepareModelCallInputs` + `finalizeModelCallInputs`
+    /// are awaited here (they rebuild the ModelCallInputs + context window),
+    /// matching the java order. `ctx.fire` is async with a firer param; with no
+    /// firer bound the fire is a no-op (sets `ctx.event` only).
+    pub async fn complete_pending_model_with_after_rail(
+        &self,
+        ctx: &mut AgentCallbackContext<'_>,
+        model_context: &mut ModelContext,
+        tools: &[ToolInfo],
+        response: &AssistantMessage,
+        iteration: i32,
+        deferred_query: Option<&str>,
+        staging_t: &[ToolMessage],
+    ) -> Option<Value> {
+        Self::stamp_model_call_iteration(ctx, iteration + 1);
+        Self::prepare_model_call_inputs_query(self, ctx, model_context, tools, deferred_query);
+        self.finalize_model_call_inputs(ctx, model_context, deferred_query, staging_t, iteration).await;
+        // Attach pending response before rails so AFTER_MODEL_CALL can observe toolCalls.
+        if let Ok(mut inputs) = serde_json::from_value::<crate::single_agent::rail::ModelCallInputs>(ctx.inputs.clone()) {
+            inputs.response = serde_json::to_value(response).ok();
+            ctx.inputs = serde_json::to_value(&inputs).unwrap_or(Value::Null);
+        }
+        ctx.fire(AgentCallbackEvent::BeforeModelCall, None).await;
+        ctx.fire(AgentCallbackEvent::AfterModelCall, None).await;
+        Self::try_consume_force_finish(ctx)
+    }
+
+    /// Mirror Java `commitTaPair` (the non-background version). Delegates to
+    /// `UaCommitHelper::commit_ta_pair` after converting ToolMessage→BaseMessage.
+    pub async fn commit_ta_pair(
+        &self,
+        model_context: &mut ModelContext,
+        staging_t: &[ToolMessage],
+        assistant: &BaseMessage,
+        round: i32,
+    ) {
+        use crate::duplexagent::ua::ua_commit_helper::commit_ta_pair;
+        if staging_t.is_empty() {
+            return;
+        }
+        let staging_base: Vec<BaseMessage> =
+            staging_t.iter().map(Self::tool_message_to_base).collect();
+        commit_ta_pair(
+            model_context,
+            &staging_base,
+            assistant,
+            rrc::current_task_id().as_deref().unwrap_or(""),
+            round,
+        )
+        .await;
+    }
+
+    /// Mirror Java `prepareModelContext(contextEngine, session, query)`.
+    ///
+    /// Creates a model context for the session + query, then commits the loop
+    /// context (system + loaded history + query when UA atomicity is off).
+    ///
+    /// **Rust deviation**: Java's `ContextEngine.createContext(contextIdOverride,
+    /// session, processorSpecs, null, null)` takes a context-id override + the
+    /// session + processor specs; rust `ContextEngine::create_context(session_id)`
+    /// takes only the session id (no override / specs). The processor specs +
+    /// context-id override (background rounds) are therefore applied
+    /// out-of-band: background rounds' `resolve_background_context_id_for_round`
+    /// is honored by passing a derived session id here until the engine grows
+    /// an override-aware overload.
+    pub async fn prepare_model_context(
+        &self,
+        context_engine: &mut ContextEngine,
+        session: &crate::session::agent_session::AgentSessionApi,
+        query: Option<&str>,
+        commit_policy: ContextCommitPolicy,
+        context_id_override: Option<&str>,
+    ) -> ModelContext {
+        // Background rounds resolve a background buffer id; rust's engine keys
+        // contexts by session id, so honor the override by using it as the
+        // context key (the live-runner layer may instead grow an override-aware
+        // createContext overload; this keeps the background buffer isolated).
+        let context_key = match context_id_override {
+            Some(id) if !id.is_empty() => id.to_string(),
+            _ => session.session_id().to_string(),
+        };
+        let _ = self.resolve_processor_specs(); // rust create_context attaches its own processors
+        let mut model_context = context_engine.create_context(&context_key);
+        self.commit_loop_context_with(session, &mut model_context, query, commit_policy).await;
+        model_context
+    }
+
+    /// Mirror Java `prepareModelContext(contextEngine, session, query)` overload.
+    pub async fn prepare_model_context_query(
+        &self,
+        context_engine: &mut ContextEngine,
+        session: &crate::session::agent_session::AgentSessionApi,
+        query: &str,
+    ) -> ModelContext {
+        if self.is_session_ua_atomicity_enabled() {
+            self.prepare_model_context_for_inference(context_engine, session).await
+        } else {
+            self.prepare_model_context(context_engine, session, Some(query), ContextCommitPolicy::Loop, None).await
+        }
+    }
+
+    /// Mirror Java `prepareModelContextForInference`. History only; current-turn
+    /// user message is injected at call time.
+    pub async fn prepare_model_context_for_inference(
+        &self,
+        context_engine: &mut ContextEngine,
+        session: &crate::session::agent_session::AgentSessionApi,
+    ) -> ModelContext {
+        self.prepare_model_context(context_engine, session, None, ContextCommitPolicy::Loop, None).await
+    }
+
+    // ---- Chunk 3: execute_loop + run / run_from_pending --------------------
+    //
+    // `execute_loop` orchestrates every sunk leaf: per-iteration it
+    // force-finishes on host supersession, resolves tools, prepares the model
+    // call (or gated-tool resume), logs the LLM output, persists the
+    // assistant (UA atomicity / TA pair / plain append), invokes tools,
+    // completes gated calls, awaits/backgrounds remaining gated tools, and
+    // force-finishes on post-tool handoff. `run` / `run_from_pending` are the
+    // entry points that build the callback context, fire BEFORE_INVOKE, and
+    // save contexts in a finally block.
+
+    /// Mirror Java `executeLoop(ctx, modelContext, query, abilityManager,
+    /// session, agentTag, config, startIteration, firstAiMessage,
+    /// uaPairPreCommitted)`. Returns the terminal result map.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn execute_loop<'a>(
+        &self,
+        ctx: &mut AgentCallbackContext<'a>,
+        model_context: &mut ModelContext,
+        mut query: String,
+        ability_manager: &crate::single_agent::ability::AbilityManager,
+        session: Option<&crate::session::agent_session::AgentSessionApi>,
+        agent_tag: &str,
+        config: &ReActAgentConfig,
+        start_iteration: i32,
+        first_ai_message: Option<AssistantMessage>,
+        ua_pair_pre_committed: bool,
+    ) -> Result<Value, String> {
+        let mut stream_tracker = crate::duplexagent::base::remote_tool_stream_tracker::RemoteToolStreamTracker::new();
+        // java `pendingModelRailsFired = firstAiMessage != null`; `firstAiMessage`
+        // is moved into `ai_message`, so capture the pre-move flag for the
+        // `fromPendingReplay` predicate below.
+        let had_first_ai_message = first_ai_message.is_some();
+        let mut ai_message = first_ai_message;
+        let event_emitter = Self::resolve_stream_event_emitter(ctx);
+        let mut pending_model_rails_fired = had_first_ai_message;
+        let mut ua_pair_committed = ua_pair_pre_committed;
+        let mut skip_assistant_persist = ua_pair_pre_committed;
+        let mut staging_t: Vec<ToolMessage> = Vec::new();
+        let iteration_limit = self.resolve_iteration_limit(config);
+        let mut gated_resume_call_ids: HashSet<String> = HashSet::new();
+        let ua_atomicity = self.is_session_ua_atomicity_enabled();
+
+        let mut iteration = start_iteration;
+        while iteration < iteration_limit {
+            // Force-finish on host supersession at iteration start.
+            let staging_ref: &[ToolMessage] = &staging_t;
+            if let Some(superseded) = Self::force_finish_if_host_superseded(ctx, session, staging_ref, "iteration_start") {
+                Self::emit_terminal_outcome(ctx, event_emitter.as_ref(), superseded.clone());
+                return Ok(superseded);
+            }
+            let all_tools = ability_manager.list_tool_info();
+            let tools = self.resolve_tools_for_round(&all_tools);
+            Self::log_tools(iteration, &tools);
+            log::info!("ReactLoop iteration {}/{}", iteration + 1, iteration_limit);
+            ctx.extra.insert("react_user_query".to_string(), Value::String(query.clone()));
+
+            let mut forced_after_model: Option<Value> = None;
+            if ai_message.is_none() {
+                let gated_resume = Self::try_prepare_gated_tool_resume(session, &query);
+                if let Some(gated) = gated_resume {
+                    // Resume marker is internal — never persist as U; restore human query for UA/LLM.
+                    let restored = Self::resolve_gated_resume_user_query(session, &query);
+                    if let Some(r) = restored.as_ref().filter(|r| !r.trim().is_empty()) {
+                        query = r.clone();
+                        ctx.extra.insert("react_user_query".to_string(), Value::String(query.clone()));
+                    }
+                    ai_message = Some(gated);
+                    pending_model_rails_fired = true;
+                    // `tool_call_ids_of` takes a `&BaseMessage`; the gated resume
+                    // is an `AssistantMessage` (carries streaming fields), so
+                    // extract the call ids directly from its `tool_calls`.
+                    gated_resume_call_ids = ai_message
+                        .as_ref()
+                        .and_then(|a| a.tool_calls.as_ref())
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|tc| tc.id.clone().filter(|id| !id.trim().is_empty()))
+                        .collect();
+                    log::info!(
+                        "Gated tool resume: skip LLM, execute callIds={:?}, uaQuery={}",
+                        gated_resume_call_ids,
+                        query
+                    );
+                } else {
+                    Self::stamp_model_call_iteration(ctx, iteration + 1);
+                    let deferred_query = if self.should_defer_user_query(ua_pair_committed) {
+                        Some(query.as_str())
+                    } else {
+                        None
+                    };
+                    let staging_ref: &[ToolMessage] = &staging_t;
+                    let response = self
+                        .railed_call_model(
+                            ctx,
+                            model_context,
+                            &tools,
+                            config,
+                            session,
+                            event_emitter.as_ref(),
+                            &mut stream_tracker,
+                            deferred_query,
+                            staging_ref,
+                            iteration,
+                        )
+                        .await?;
+                    ai_message = response;
+                    if ai_message.is_none() {
+                        let forced = Self::try_consume_force_finish(ctx);
+                        if let Some(forced) = forced {
+                            // ai_message is None here; maybe_commit takes
+                            // `Option<&AssistantMessage>` (None) and flush takes
+                            // `&[BaseMessage]` (ToolMessage->BaseMessage projection).
+                            self.maybe_commit_background_progress_before_force_finish(
+                                ctx, model_context, &query, None, Some(&forced), ua_pair_committed, session,
+                            ).await;
+                            let staging_base: Vec<BaseMessage> = staging_t.iter().map(Self::tool_message_to_base).collect();
+                            self.flush_staging_ta_pair(ctx, model_context, &staging_base, iteration, None).await;
+                            Self::emit_terminal_outcome(ctx, event_emitter.as_ref(), forced.clone());
+                            return Ok(forced);
+                        }
+                        let error_result = Self::build_result("error", "Model call skipped without result");
+                        Self::emit_terminal_outcome(ctx, event_emitter.as_ref(), error_result.clone());
+                        return Ok(error_result);
+                    }
+                    forced_after_model = Self::try_consume_force_finish(ctx);
+                }
+            } else if !pending_model_rails_fired {
+                pending_model_rails_fired = true;
+                let ai_ref = ai_message.as_ref().unwrap();
+                let deferred_query = if self.should_defer_user_query(ua_pair_committed) {
+                    Some(query.as_str())
+                } else {
+                    None
+                };
+                let staging_ref: &[ToolMessage] = &staging_t;
+                forced_after_model = self
+                    .complete_pending_model_with_after_rail(
+                        ctx,
+                        model_context,
+                        &tools,
+                        ai_ref,
+                        iteration,
+                        deferred_query,
+                        staging_ref,
+                    )
+                    .await;
+            }
+
+            let raw_calls: Vec<ToolCall> = ai_message.as_ref().and_then(|a| a.tool_calls.clone()).unwrap_or_default();
+            let mut valid_tool_calls = Self::filter_valid_tool_calls(&raw_calls);
+            valid_tool_calls = Self::refine_tool_calls_before_execution(valid_tool_calls, ctx, &query);
+            if rrc::is_background_completion_round()
+                && !self.background_completion_policy().allows_tool_execution()
+                && !valid_tool_calls.is_empty()
+            {
+                log::warn!(
+                    "Background completion round ignoring unexpected tool calls: {}",
+                    Self::format_tool_calls(&valid_tool_calls)
+                );
+                valid_tool_calls = Vec::new();
+            }
+            ctx.extra.insert("react_user_query".to_string(), Value::String(query.clone()));
+
+            // java: `fromPendingReplay = firstAiMessage != null && iteration == startIteration`.
+            let from_pending_replay = had_first_ai_message && iteration == start_iteration;
+            // log_llm_output takes `&BaseMessage`; project the AssistantMessage
+            // to role+content (tool_calls are logged separately via valid_tool_calls).
+            if let Some(ai) = ai_message.as_ref() {
+                let ai_log_base = assistant_base(&ai.content_str());
+                Self::log_llm_output(session, iteration + 1, from_pending_replay, &ai_log_base, &valid_tool_calls, Some(ctx));
+            }
+            // Reusable BaseMessage view of the current model response for the
+            // force-finish / flush paths below (they take `Option<&BaseMessage>`).
+            let ai_base: Option<BaseMessage> = ai_message.as_ref().map(|a| assistant_base(&a.content_str()));
+
+            let host_superseded = session.map(|s| Self::is_current_host_superseded(s)).unwrap_or(false);
+            // Planned toolCalls must still run when a newer UA turn committed T*A*.
+            // Handoff: invoke first, then retire this FG host (do not abort A2A).
+            if host_superseded && valid_tool_calls.is_empty() {
+                let staging_ref: &[ToolMessage] = &staging_t;
+                if let Some(superseded_after_model) = Self::force_finish_if_host_superseded(ctx, session, staging_ref, "after_model") {
+                    Self::emit_terminal_outcome(ctx, event_emitter.as_ref(), superseded_after_model.clone());
+                    return Ok(superseded_after_model);
+                }
+            }
+
+            if let Some(forced) = forced_after_model {
+                self.maybe_commit_background_progress_before_force_finish(
+                    ctx, model_context, &query, ai_message.as_ref(), Some(&forced), ua_pair_committed, session,
+                ).await;
+                let staging_base: Vec<BaseMessage> = staging_t.iter().map(Self::tool_message_to_base).collect();
+                self.flush_staging_ta_pair(ctx, model_context, &staging_base, iteration, ai_base.as_ref()).await;
+                Self::emit_terminal_outcome(ctx, event_emitter.as_ref(), forced.clone());
+                return Ok(forced);
+            }
+
+            Self::set_stamp_round(iteration);
+            let assistant_to_persist = {
+                let ai = ai_message.as_ref().unwrap();
+                let tcs = if valid_tool_calls.is_empty() {
+                    None
+                } else {
+                    Some(valid_tool_calls.clone())
+                };
+                let mut am = AssistantMessage::new(&ai.content_str());
+                am.tool_calls = tcs;
+                am
+            };
+            // Newer UA already committed T*A* for dangling tool_calls — do not rewrite shared history.
+            let skip_persist_for_handoff = host_superseded && !valid_tool_calls.is_empty();
+            if skip_persist_for_handoff {
+                log::info!(
+                    "Host superseded: handoff-executing planned toolCalls without rewriting shared buffer taskId={}, toolCalls={}",
+                    rrc::current_task_id().as_deref().unwrap_or(""),
+                    Self::format_tool_calls(&valid_tool_calls)
+                );
+                skip_assistant_persist = false;
+            } else if skip_assistant_persist {
+                skip_assistant_persist = false;
+            } else if ua_atomicity && !ua_pair_committed {
+                if rrc::is_background_completion_round() {
+                    self.commit_background_ua_pair_if_enabled(model_context, &query, &assistant_base(&assistant_to_persist.content_str())).await;
+                } else {
+                    use crate::duplexagent::ua::ua_commit_helper::commit_ua_pair;
+                    let listener = self.ua_commit_listener();
+                    let session_id = session.map(|s| s.session_id().to_string()).unwrap_or_else(|| model_context.session_id().to_string());
+                    commit_ua_pair(
+                        model_context,
+                        &query,
+                        &assistant_base(&assistant_to_persist.content_str()),
+                        rrc::current_task_id().as_deref().unwrap_or(""),
+                        rrc::current_ua_turn_seq(),
+                        &session_id,
+                        Some(&*listener),
+                    ).await;
+                    ua_pair_committed = true;
+                }
+            } else if ua_atomicity && !staging_t.is_empty() {
+                if rrc::is_background_completion_round() {
+                    self.commit_background_ta_pair_if_enabled(model_context, &staging_t, &assistant_base(&assistant_to_persist.content_str()), iteration).await;
+                } else {
+                    self.commit_ta_pair(model_context, &staging_t, &assistant_base(&assistant_to_persist.content_str()), iteration).await;
+                }
+                staging_t = Vec::new();
+            } else {
+                self.add_messages_to_context(
+                    model_context,
+                    vec![assistant_base(&assistant_to_persist.content_str())],
+                    ContextWritePhase::Assistant,
+                ).await;
+            }
+
+            if valid_tool_calls.is_empty() {
+                let content = ai_message.as_ref().map(|a| a.content_str()).unwrap_or_default();
+                let result = Self::build_result("answer", &content);
+                Self::emit_terminal_outcome(ctx, event_emitter.as_ref(), result.clone());
+                return Ok(result);
+            }
+
+            let mut tool_messages = Self::invoke_tools(ctx, ability_manager, &valid_tool_calls, session).await;
+            Self::complete_gated_tool_calls(session, &gated_resume_call_ids, &valid_tool_calls);
+            gated_resume_call_ids = HashSet::new();
+            let released_gated = Self::await_or_background_remaining_gated_tools(ctx, ability_manager, session, agent_tag).await;
+            if !released_gated.is_empty() {
+                let mut merged = tool_messages;
+                merged.extend(released_gated);
+                tool_messages = merged;
+            }
+            if host_superseded || session.map(|s| Self::is_current_host_superseded(s)).unwrap_or(false) {
+                let mut handoff_finish = Self::try_consume_force_finish(ctx);
+                if handoff_finish.is_none() {
+                    let tm_ref: &[ToolMessage] = &tool_messages;
+                    handoff_finish = Self::force_finish_if_host_superseded(ctx, session, tm_ref, "after_tool_handoff");
+                } else {
+                    log::info!(
+                        "Host React superseded by newer UA turn, force-finish phase=after_tool_handoff, taskId={} (from tool rail)",
+                        rrc::current_task_id().as_deref().unwrap_or("")
+                    );
+                }
+                let handoff_finish = handoff_finish.unwrap_or_else(Self::background_staging_handoff_finish);
+                Self::emit_terminal_outcome(ctx, event_emitter.as_ref(), handoff_finish.clone());
+                return Ok(handoff_finish);
+            }
+            let tool_results_already_persisted = ctx
+                .extra
+                .get(REACT_TOOL_RESULTS_PERSISTED)
+                .map(|v| v.as_bool().unwrap_or(false))
+                .unwrap_or(false);
+            if ua_atomicity {
+                staging_t = if tool_results_already_persisted {
+                    Vec::new()
+                } else {
+                    tool_messages
+                };
+                if !staging_t.is_empty() {
+                    if let Some(session) = session {
+                        let base: Vec<BaseMessage> = staging_t.iter().map(Self::tool_message_to_base).collect();
+                        completed_tool_store::InFlightCompletedToolStore::put_tools(session.session_id(), base);
+                    }
+                }
+            } else if !tool_messages.is_empty() && !tool_results_already_persisted {
+                let base: Vec<BaseMessage> = tool_messages.iter().map(Self::tool_message_to_base).collect();
+                self.add_messages_to_context(model_context, base, ContextWritePhase::ToolResults).await;
+            }
+            if let Some(forced_after_tools) = Self::try_consume_force_finish(ctx) {
+                self.maybe_commit_background_progress_before_force_finish(
+                    ctx, model_context, &query, ai_message.as_ref(), Some(&forced_after_tools), ua_pair_committed, session,
+                ).await;
+                let staging_base: Vec<BaseMessage> = staging_t.iter().map(Self::tool_message_to_base).collect();
+                self.flush_staging_ta_pair(ctx, model_context, &staging_base, iteration, None).await;
+                Self::emit_terminal_outcome(ctx, event_emitter.as_ref(), forced_after_tools.clone());
+                return Ok(forced_after_tools);
+            }
+            ai_message = None;
+            iteration += 1;
+        }
+        let staging_base: Vec<BaseMessage> = staging_t.iter().map(Self::tool_message_to_base).collect();
+        self.flush_staging_ta_pair(ctx, model_context, &staging_base, iteration_limit - 1, None).await;
+        let error_result = Self::build_result("error", "Max iterations reached without completion");
+        Self::emit_terminal_outcome(ctx, event_emitter.as_ref(), error_result.clone());
+        Ok(error_result)
+    }
+
+    /// Mirror Java `run(inputs, session, contextEngine, abilityManager,
+    /// agentOwner, agentTag)`.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn run<'a, A>(
+        &self,
+        inputs: &Value,
+        session: &crate::session::agent_session::AgentSessionApi,
+        context_engine: &mut ContextEngine,
+        ability_manager: &crate::single_agent::ability::AbilityManager,
+        agent_owner: Option<&'a A>,
+        agent_tag: &str,
+    ) -> Result<Value, String>
+    where
+        A: BaseAgent + crate::single_agent::rail::AgentRef + 'a,
+    {
+        let query = Self::require_query(inputs)?;
+        let config = self.runtime_config.react_config();
+        let mut model_context = if rrc::is_background_completion_round() {
+            let bg_id = self.resolve_background_context_id_for_round();
+            self.prepare_model_context(
+                context_engine,
+                session,
+                Some(&query),
+                ContextCommitPolicy::Loop,
+                bg_id.as_deref(),
+            ).await
+        } else {
+            self.prepare_model_context_query(context_engine, session, &query).await
+        };
+        // build_callback_context borrows `&'a ModelContext` into the ctx for the
+        // loop's lifetime; execute_loop needs `&mut model_context`. Clone a
+        // snapshot for the ctx (rails are no-ops without a bound firer, and every
+        // loop method that mutates the context takes `model_context` as a direct
+        // `&mut` param, so the snapshot is never read for live state).
+        let ctx_snapshot = model_context.clone();
+        let mut ctx = Self::build_callback_context(
+            agent_owner.map(|a| a as &dyn crate::single_agent::rail::AgentRef),
+            config,
+            session,
+            &ctx_snapshot,
+        );
+        // rust `extra` is JSON-only; a ContextEngine cannot be stashed, so the
+        // key is a placeholder null (java stashes the engine instance).
+        ctx.extra.insert(rrc::CONTEXT_ENGINE_EXTRA_KEY.to_string(), Value::Null);
+        Self::copy_gate_meta_from_inputs(&mut ctx, inputs);
+        self.prepare_llm_streaming_session(Some(session));
+        self.register_stream_event_emitter(&mut ctx, session, ability_manager);
+
+        let event_emitter = Self::resolve_stream_event_emitter(&ctx);
+        let before_invoke_result = Self::fire_before_invoke(
+            agent_owner.map(|a| a as &dyn BaseAgent),
+            &mut ctx,
+            &query,
+            Some(inputs),
+        ).await;
+        if let Some(result) = before_invoke_result {
+            Self::emit_terminal_outcome(&ctx, event_emitter.as_ref(), result.clone());
+            // finally: save contexts
+            let _ = context_engine.save_contexts_for_agent_session(session).await;
+            return Ok(result);
+        }
+
+        let result = self
+            .execute_loop(
+                &mut ctx,
+                &mut model_context,
+                query,
+                ability_manager,
+                Some(session),
+                agent_tag,
+                config,
+                0,
+                None,
+                false,
+            )
+            .await;
+        // finally: save contexts
+        let _ = context_engine.save_contexts_for_agent_session(session).await;
+        result
+    }
+
+    /// Mirror Java `runFromPending(pending, session, contextEngine,
+    /// abilityManager, agentOwner, agentTag)`. Continue ReAct from a
+    /// concurrent `LlmPendingResult` (iteration 1 model already done).
+    ///
+    /// **Rust deviation**: `LlmPendingResult` is not yet sunk to rust (it
+    /// carries a snapshot ModelContext + response + event); this method's
+    /// signature takes the pending pieces directly (`response`, `model_context`,
+    /// `query`) until the DTO sinks. The orchestration body is faithful.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn run_from_pending<'a, A>(
+        &self,
+        response: AssistantMessage,
+        mut model_context: ModelContext,
+        query: String,
+        session: &crate::session::agent_session::AgentSessionApi,
+        context_engine: &mut ContextEngine,
+        ability_manager: &crate::single_agent::ability::AbilityManager,
+        agent_owner: Option<&'a A>,
+        agent_tag: &str,
+    ) -> Result<Value, String>
+    where
+        A: BaseAgent + crate::single_agent::rail::AgentRef + 'a,
+    {
+        let config = self.runtime_config.react_config();
+        let ua_atomicity = self.is_session_ua_atomicity_enabled();
+        let mut ua_pair_pre_committed = false;
+        if ua_atomicity {
+            self.commit_loop_context_with(session, &mut model_context, None, ContextCommitPolicy::Loop).await;
+            use crate::duplexagent::ua::ua_commit_helper::commit_ua_pair;
+            let listener = self.ua_commit_listener();
+            let session_id = session.session_id().to_string();
+            commit_ua_pair(
+                &mut model_context,
+                &query,
+                &assistant_base(&response.content_str()),
+                rrc::current_task_id().as_deref().unwrap_or(""),
+                rrc::current_ua_turn_seq(),
+                &session_id,
+                Some(&*listener),
+            ).await;
+            ua_pair_pre_committed = true;
+        } else {
+            self.commit_loop_context_with(session, &mut model_context, Some(&query), ContextCommitPolicy::Loop).await;
+        }
+
+        // Clone a snapshot for the ctx (see `run`); execute_loop mutates the
+        // live `model_context` directly.
+        let ctx_snapshot = model_context.clone();
+        let mut ctx = Self::build_callback_context(
+            agent_owner.map(|a| a as &dyn crate::single_agent::rail::AgentRef),
+            config,
+            session,
+            &ctx_snapshot,
+        );
+        ctx.extra.insert(rrc::CONTEXT_ENGINE_EXTRA_KEY.to_string(), Value::Null);
+        self.prepare_llm_streaming_session(Some(session));
+        self.register_stream_event_emitter(&mut ctx, session, ability_manager);
+
+        let event_emitter = Self::resolve_stream_event_emitter(&ctx);
+        let before_invoke_result = Self::fire_before_invoke(
+            agent_owner.map(|a| a as &dyn BaseAgent),
+            &mut ctx,
+            &query,
+            Some(&serde_json::json!({"query": query})),
+        ).await;
+        if let Some(result) = before_invoke_result {
+            Self::emit_terminal_outcome(&ctx, event_emitter.as_ref(), result.clone());
+            let _ = context_engine.save_contexts_for_agent_session(session).await;
+            return Ok(result);
+        }
+
+        let result = self
+            .execute_loop(
+                &mut ctx,
+                &mut model_context,
+                query,
+                ability_manager,
+                Some(session),
+                agent_tag,
+                config,
+                0,
+                Some(response),
+                ua_pair_pre_committed,
+            )
+            .await;
+        let _ = context_engine.save_contexts_for_agent_session(session).await;
+        result
+    }
 }
 
 /// `stampRoundForPhase` java helper — maps a `ContextWritePhase` to the round
