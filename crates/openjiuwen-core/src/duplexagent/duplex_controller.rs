@@ -28,8 +28,9 @@
 //!   `stream` / `streamParallel` / `ParallelControllerStreamIterator` (the
 //!   streaming *entry* path) are deferred until their only consumer
 //!   (`McpAsyncTaskContext`, the async runner) is sunk;
-//!   `wireUaAtomicity` / `setEventHandler` UA wiring land with the UA-support
-//!   chunk.
+//!   `wireUaAtomicity` / `setEventHandler` UA wiring +
+//!   `saveTaskManagerStateWithUaGate` cleanup persistence land with the
+//!   UA-support chunk (see [`duplex_controller_ua_support`]).
 
 use std::sync::Arc;
 
@@ -45,14 +46,17 @@ use crate::duplexagent::base::duplex_controller_api::DuplexControllerApi;
 use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
 use crate::duplexagent::base::duplex_controller_config_support as config_support;
 use crate::duplexagent::delegation::in_flight_delegation_registry::InFlightDelegationRegistry;
+use crate::duplexagent::duplex_controller_ua_support as ua_support;
 use crate::duplexagent::matcher::{MatcherRegistry, TaskMatcher};
+use crate::duplexagent::react::react_loop::ReactLoop;
 use crate::duplexagent::scheduler::duplex_task_scheduler::DuplexTaskScheduler;
 use crate::duplexagent::scheduler::parallel_event_queue::ParallelEventQueue;
+use crate::duplexagent::scheduler::routing_event_handler::RoutingEventHandler;
 use crate::duplexagent::schema::background_completion::{
     BackgroundCompletionQueryFormatter, BackgroundDelegationCompletionPayload,
 };
 use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
-use crate::duplexagent::ua::{NoOpUaCommitListener, SessionUaGate, UaCommitListener};
+use crate::duplexagent::ua::{NoOpUaCommitListener, SessionUaGate, UaCommitListener, UaGateListener};
 use crate::session::agent_session::{
     AgentSessionApi, CockpitAgentSessionApi, SessionStreamRefRegistry,
 };
@@ -192,17 +196,55 @@ impl DuplexController {
 
     /// Mirrors Java `Controller.setEventHandler` (the duplex override also sets
     /// the matcher registry on a `RoutingEventHandler` and re-wires UA
-    /// atomicity; those land with the UA-support chunk). Stores the handler and
-    /// binds it to the event queue.
+    /// atomicity). Stores the handler and binds it to the event queue.
     pub async fn set_event_handler(&self, handler: Arc<dyn EventHandler>) {
+        // Java `setEventHandler` override: if the handler is a
+        // `RoutingEventHandler`, set its matcher registry BEFORE storing
+        // (`routingHandler.setMatcherRegistry(matcherRegistry)`).
+        let any_ref: &dyn std::any::Any = &*handler;
+        if let Some(routing) = any_ref.downcast_ref::<RoutingEventHandler>() {
+            routing.set_matcher_registry(self.matcher_registry()).await;
+        }
         {
             let mut eh = self.event_handler.lock().await;
             *eh = Some(handler.clone());
         }
         self.event_queue.set_event_handler(handler).await;
-        // TODO(chunk: ua-support): if the handler is a RoutingEventHandler,
-        // set its matcher registry + session UA gate + UA commit listener
-        // (java `setEventHandler` override).
+        // Java: `wireUaAtomicityToRoutingHandler(this, sessionUaGate,
+        // uaCommitListener)` - pushes the CURRENT listener (NoOp until
+        // [`wire_ua_atomicity`] runs) onto the routing handler.
+        let listener = self.ua_commit_listener().await;
+        ua_support::wire_ua_atomicity_to_routing_handler(self, &self.session_ua_gate, &listener)
+            .await;
+    }
+
+    /// Mirrors Java `DuplexController.wireUaAtomicity(ReactLoop)` (the instance
+    /// method, called by `ReActControllerAgent.init`/`configure`). Assigns the
+    /// UA commit listener from config (`UaGateListener` when UA atomicity is
+    /// enabled, else `NoOp`), configures the react loop, enables checkpoint
+    /// persist, and pushes the listener onto the routing handler.
+    ///
+    /// Java's static `DuplexControllerUaSupport.wireUaAtomicity` overload is
+    /// dead (zero callers - the instance method inlines the same logic *and*
+    /// assigns the field) and is not ported.
+    pub async fn wire_ua_atomicity(&self, react_loop: Option<&ReactLoop>) {
+        let enabled = config_support::is_session_ua_atomicity_enabled(Some(&self.config));
+        let listener: Arc<dyn UaCommitListener> = if enabled {
+            Arc::new(UaGateListener::new(
+                Arc::clone(&self.session_ua_gate),
+                Some(Arc::new(self.config.clone())),
+            ))
+        } else {
+            Arc::new(NoOpUaCommitListener)
+        };
+        // `this.uaCommitListener = listener`.
+        self.set_ua_commit_listener(Arc::clone(&listener)).await;
+        if let Some(rl) = react_loop {
+            rl.configure_ua_atomicity(enabled, Some(Arc::clone(&listener)));
+        }
+        ua_support::wire_checkpoint_persist(Some(&self.config));
+        ua_support::wire_ua_atomicity_to_routing_handler(self, &self.session_ua_gate, &listener)
+            .await;
     }
 
     // ---- matcher registry ----
@@ -405,6 +447,11 @@ impl DuplexController {
         }
         let session_id = session.session_id().to_string();
         let card_id = card_id.to_string();
+        // The cleanup save (`saveTaskManagerStateWithUaGate`) needs the
+        // `AgentSessionApi` (for `get_state`/`update_state`); thread the inner
+        // session + a config clone into the spawned cleanup.
+        let agent_session = session.inner_arc();
+        let config = config.clone();
         let event_queue = Arc::clone(event_queue);
         let task_scheduler = Arc::clone(task_scheduler);
         let task_manager = Arc::clone(task_manager);
@@ -414,6 +461,8 @@ impl DuplexController {
                 &card_id,
                 &session_id,
                 None,
+                &agent_session,
+                &config,
                 &event_queue,
                 &task_scheduler,
                 &task_manager,
@@ -441,6 +490,8 @@ impl DuplexController {
         agent_id: &str,
         session_id: &str,
         task_id: Option<&str>,
+        session: &AgentSessionApi,
+        config: &DuplexControllerConfig,
         event_queue: &Arc<ParallelEventQueue>,
         task_scheduler: &Arc<DuplexTaskScheduler>,
         task_manager: &Arc<AsyncTaskManager>,
@@ -454,6 +505,8 @@ impl DuplexController {
             Self::cleanup_session(
                 agent_id,
                 session_id,
+                session,
+                config,
                 event_queue,
                 task_scheduler,
                 task_manager,
@@ -466,9 +519,12 @@ impl DuplexController {
             agent_id,
             session_id,
             task_id,
+            session,
+            config,
             event_queue,
             task_scheduler,
             task_manager,
+            session_ua_gate,
         )
         .await;
     }
@@ -480,6 +536,8 @@ impl DuplexController {
     async fn cleanup_session(
         agent_id: &str,
         session_id: &str,
+        session: &AgentSessionApi,
+        config: &DuplexControllerConfig,
         event_queue: &Arc<ParallelEventQueue>,
         task_scheduler: &Arc<DuplexTaskScheduler>,
         task_manager: &Arc<AsyncTaskManager>,
@@ -489,8 +547,15 @@ impl DuplexController {
         let _ = task_manager
             .remove_task(&TaskFilter::by_session_id(session_id))
             .await;
-        // saveTaskManagerStateWithUaGate(this, session) - UA-support chunk.
-        // TODO(chunk: ua-support): persist task-manager state with the UA gate.
+        // saveTaskManagerStateWithUaGate(this, session) - persists task-manager
+        // state (+ UA gate blob) BEFORE `remove_session` clears the gate.
+        ua_support::save_task_manager_state_with_ua_gate(
+            config,
+            task_manager,
+            session_ua_gate,
+            session,
+        )
+        .await;
         event_queue.unsubscribe(agent_id, session_id).await;
         // scheduler.getSessions().remove(sessionId).
         task_scheduler.remove_session(session_id).await;
@@ -506,7 +571,6 @@ impl DuplexController {
         // flushCheckpointIfIdle(session) - needs a snapshot_builder (session-
         // internal); deferred - see
         // DuplexTaskScheduler::post_run_background_checkpoint.
-        // TODO(chunk: ua-support): flush checkpoint when snapshot_builder available.
         log::info!(
             "Session {} completed, {} scheduler sessions remaining",
             session_id,
@@ -520,18 +584,27 @@ impl DuplexController {
         agent_id: &str,
         session_id: &str,
         task_id: Option<&str>,
+        session: &AgentSessionApi,
+        config: &DuplexControllerConfig,
         event_queue: &Arc<ParallelEventQueue>,
         task_scheduler: &Arc<DuplexTaskScheduler>,
         task_manager: &Arc<AsyncTaskManager>,
+        session_ua_gate: &Arc<SessionUaGate>,
     ) {
         if let Some(tid) = task_id.filter(|s| !s.is_empty()) {
             // removeTask(TaskFilter.byTaskId(taskId)).
             let _ = task_manager.remove_task(&TaskFilter::by_task_id(tid)).await;
         }
-        // saveTaskManagerStateWithUaGate - UA-support chunk (stub).
-        // TODO(chunk: ua-support): persist task-manager state with the UA gate.
+        // saveTaskManagerStateWithUaGate(this, session).
+        ua_support::save_task_manager_state_with_ua_gate(
+            config,
+            task_manager,
+            session_ua_gate,
+            session,
+        )
+        .await;
         event_queue.unsubscribe(agent_id, session_id).await;
-        // flushCheckpointIfIdle - snapshot_builder gap (stub).
+        // flushCheckpointIfIdle - snapshot_builder gap (deferred).
         log::info!(
             "Task {} stream released for session {}, {} scheduler sessions remaining",
             task_id.unwrap_or("none"),
@@ -591,6 +664,24 @@ mod tests {
     use serde_json::{json, Value};
     use std::sync::Mutex as StdMutex;
     use tokio::sync::oneshot;
+
+    // Imports for the RoutingEventHandler downcast integration test (UA-support
+    // chunk).
+    use crate::common::exception::BaseError;
+    use crate::duplexagent::base::DuplexHostAgent;
+    use crate::duplexagent::react::react_loop::ReactLoop;
+    use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
+    use crate::duplexagent::scheduler::routing_event_handler::RoutingEventHandler;
+    use crate::duplexagent::schema::in_flight_placeholder::{
+        DefaultInFlightPlaceholderFormatter, InFlightPlaceholderFormatter,
+    };
+    use crate::foundation::llm::{
+        AssistantMessage, AssistantMessageChunk, BaseModelClient, Model, ModelClientConfig,
+    };
+    use crate::foundation::tool::schema::ToolInfo;
+    use crate::single_agent::react_config::ReActAgentConfig;
+    use futures::stream::Stream;
+    use std::pin::Pin;
 
     fn make_config() -> DuplexControllerConfig {
         DuplexControllerConfig::new(ControllerConfig::default())
@@ -821,16 +912,38 @@ mod tests {
         let ts = ctrl.task_scheduler();
         let tm = ctrl.task_manager();
         let gate = ctrl.session_ua_gate();
+        let config = ctrl.config().clone();
+        let session = AgentSessionApi::with_id(Some(session_id));
 
         // First release: remaining=1 -> cleanup_task (session stays pinned).
-        DuplexController::release_stream_ref(&agent_id, session_id, None, &eq, &ts, &tm, &gate)
-            .await;
+        DuplexController::release_stream_ref(
+            &agent_id,
+            session_id,
+            None,
+            &session,
+            &config,
+            &eq,
+            &ts,
+            &tm,
+            &gate,
+        )
+        .await;
         assert_eq!(SessionStreamRefRegistry::get_ref_count(session_id), 1);
         assert!(ts.get_sessions().await.contains(&session_id.to_string()));
 
         // Second release: remaining=0 -> cleanup_session (session removed).
-        DuplexController::release_stream_ref(&agent_id, session_id, None, &eq, &ts, &tm, &gate)
-            .await;
+        DuplexController::release_stream_ref(
+            &agent_id,
+            session_id,
+            None,
+            &session,
+            &config,
+            &eq,
+            &ts,
+            &tm,
+            &gate,
+        )
+        .await;
         assert_eq!(SessionStreamRefRegistry::get_ref_count(session_id), 0);
         assert!(!ts.get_sessions().await.contains(&session_id.to_string()));
     }
@@ -907,5 +1020,187 @@ mod tests {
         );
         // Parallel disabled -> guard returns before spawning; ref unchanged.
         assert_eq!(SessionStreamRefRegistry::get_ref_count(session_id), 1);
+    }
+
+    // ---- Chunk 4: UA-support (wire_ua_atomicity + setEventHandler wiring) ----
+
+    #[tokio::test]
+    async fn wire_ua_atomicity_sets_gate_listener_when_enabled() {
+        let mut config = make_config();
+        config.set_enable_session_ua_atomicity(true);
+        let ctrl = DuplexController::new(
+            AgentCard::new("duplex-ua", "Duplex", "ua"),
+            config,
+            AbilityManager::new(),
+            ContextEngine::new(ContextEngineConfig::default()),
+        )
+        .await;
+        let gate = ctrl.session_ua_gate();
+        let turn = gate.register_turn("s1");
+        // No event handler set -> wire_ua_atomicity_to_routing_handler is a
+        // no-op; the listener is still assigned on the controller.
+        ctrl.wire_ua_atomicity(None).await;
+        let listener = ctrl.ua_commit_listener().await;
+        listener.on_ua_pair_committed("s1", turn);
+        // UaGateListener marks first A -> last_completed == turn.
+        let blob = gate.export_state("s1");
+        assert_eq!(blob["last_completed"].as_i64(), Some(turn as i64));
+    }
+
+    #[tokio::test]
+    async fn wire_ua_atomicity_sets_noop_when_disabled() {
+        let ctrl = make_controller().await; // UA atomicity off by default
+        let gate = ctrl.session_ua_gate();
+        let turn = gate.register_turn("s1");
+        ctrl.wire_ua_atomicity(None).await;
+        let listener = ctrl.ua_commit_listener().await;
+        listener.on_ua_pair_committed("s1", turn);
+        // NoOp listener -> gate untouched (last_completed stays -1).
+        let blob = gate.export_state("s1");
+        assert_eq!(blob["last_completed"].as_i64(), Some(-1));
+    }
+
+    /// Stub `BaseModelClient` for the RoutingEventHandler integration test
+    /// (mirrors `routing_event_handler` tests' `StubPlanClient`). Never invoked
+    /// - the loop is only constructed, not run.
+    struct StubPlanClient {
+        response: AssistantMessage,
+    }
+
+    #[async_trait]
+    impl BaseModelClient for StubPlanClient {
+        async fn invoke(
+            &self,
+            _model: &str,
+            _messages: &[crate::foundation::llm::BaseMessage],
+            _tools: Option<&[ToolInfo]>,
+        ) -> Result<AssistantMessage, BaseError> {
+            Ok(self.response.clone())
+        }
+        fn stream(
+            &self,
+            _model: &str,
+            _messages: &[crate::foundation::llm::BaseMessage],
+            _tools: Option<&[ToolInfo]>,
+        ) -> Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>> {
+            Box::pin(futures::stream::empty())
+        }
+    }
+
+    fn loop_with_stub_model() -> ReactLoop {
+        let cfg = ReactRuntimeConfig::new(ReActAgentConfig::new(), "system prompt");
+        let model = Model::with_client(
+            Box::new(StubPlanClient {
+                response: AssistantMessage::new("stub-plan"),
+            }),
+            ModelClientConfig::new("OpenAI", "stub", "https://stub/v1"),
+            None,
+        );
+        ReactLoop::with_model(cfg, model)
+    }
+
+    /// Minimal `DuplexHostAgent` for the RoutingEventHandler integration test
+    /// (mirrors `routing_event_handler` tests' `StubHost`).
+    struct StubHost {
+        ability: AbilityManager,
+        card: AgentCard,
+        formatter: DefaultInFlightPlaceholderFormatter,
+    }
+
+    impl DuplexHostAgent for StubHost {
+        fn get_duplex_controller(
+            &self,
+        ) -> Option<&dyn crate::duplexagent::base::DuplexControllerApi> {
+            None
+        }
+        fn get_ability_manager(&self) -> &AbilityManager {
+            &self.ability
+        }
+        fn get_card(&self) -> &AgentCard {
+            &self.card
+        }
+        fn get_in_flight_placeholder_formatter(&self) -> &dyn InFlightPlaceholderFormatter {
+            &self.formatter
+        }
+        fn publish_background_completion_as_async_summary(&self) -> bool {
+            false
+        }
+    }
+
+    /// Build a `RoutingEventHandler` wired to the controller's trio (mirrors
+    /// `routing_event_handler` tests' `make_handler`, minus the registered
+    /// session - not needed for the wiring assertions).
+    async fn make_routing_handler(
+        ctrl: &DuplexController,
+    ) -> (RoutingEventHandler, Arc<ReactLoop>) {
+        let cfg = ctrl.config().clone();
+        let tm = ctrl.task_manager();
+        let ts = ctrl.task_scheduler();
+        let react_loop = Arc::new(loop_with_stub_model());
+        let owner_agent: Arc<dyn DuplexHostAgent> = Arc::new(StubHost {
+            ability: AbilityManager::new(),
+            card: AgentCard::new(ctrl.card().id(), "host", "test"),
+            formatter: DefaultInFlightPlaceholderFormatter,
+        });
+        let handler = RoutingEventHandler::new(
+            Arc::clone(&react_loop),
+            owner_agent,
+            Arc::new(RwLock::new(cfg)),
+            Arc::new(Mutex::new(ContextEngine::new(ContextEngineConfig::default()))),
+            tm,
+            ts,
+        );
+        (handler, react_loop)
+    }
+
+    #[tokio::test]
+    async fn set_event_handler_wires_routing_handler_then_wire_ua_atomicity() {
+        let mut config = make_config();
+        config.set_enable_session_ua_atomicity(true);
+        let ctrl = DuplexController::new(
+            AgentCard::new("duplex-ua", "Duplex", "ua"),
+            config,
+            AbilityManager::new(),
+            ContextEngine::new(ContextEngineConfig::default()),
+        )
+        .await;
+        ctrl.add_matcher(stub_matcher("m1"));
+        let (handler, react_loop) = make_routing_handler(&ctrl).await;
+        // Gate unset before set_event_handler wires it.
+        assert!(handler.session_ua_gate().await.is_none());
+
+        // Java order: setEventHandler (pushes the CURRENT NoOp listener + gate)
+        // THEN wireUaAtomicity (sets UaGateListener + re-wires).
+        ctrl.set_event_handler(Arc::new(handler)).await;
+
+        let stored = ctrl.event_handler().lock().await.clone().unwrap();
+        {
+            let any_ref: &dyn std::any::Any = &*stored;
+            let routing = any_ref
+                .downcast_ref::<RoutingEventHandler>()
+                .expect("stored handler is a RoutingEventHandler");
+            // setEventHandler wired the controller's gate onto the routing
+            // handler (via wire_ua_atomicity_to_routing_handler).
+            assert!(routing.session_ua_gate().await.is_some());
+        }
+
+        // wireUaAtomicity: sets UaGateListener + configures the react loop +
+        // re-wires the routing handler with the UaGateListener.
+        ctrl.wire_ua_atomicity(Some(&react_loop)).await;
+        assert!(react_loop.is_session_ua_atomicity_enabled());
+
+        // The routing handler's listener is now the UaGateListener: committing
+        // a UA pair marks the controller's gate.
+        let any_ref: &dyn std::any::Any = &*stored;
+        let routing = any_ref
+            .downcast_ref::<RoutingEventHandler>()
+            .expect("stored handler is a RoutingEventHandler");
+        let turn = ctrl.session_ua_gate().register_turn("s1");
+        let listener = routing.ua_commit_listener().await;
+        listener.on_ua_pair_committed("s1", turn);
+        let blob = ctrl.session_ua_gate().export_state("s1");
+        assert_eq!(blob["last_completed"].as_i64(), Some(turn as i64));
+
+        ctrl.stop().await;
     }
 }
