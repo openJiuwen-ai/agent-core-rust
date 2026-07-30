@@ -35,11 +35,20 @@ use tokio::sync::{Mutex, RwLock};
 use crate::context_engine::engine::ContextEngine;
 use crate::controller::modules::event_handler::EventHandler;
 use crate::controller::modules::task_manager::AsyncTaskManager;
+use crate::controller::schema::event::{ControllerEvent, InputEvent};
+use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
+use crate::duplexagent::base::duplex_controller_api::DuplexControllerApi;
 use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
+use crate::duplexagent::base::duplex_controller_config_support as config_support;
 use crate::duplexagent::matcher::{MatcherRegistry, TaskMatcher};
 use crate::duplexagent::scheduler::duplex_task_scheduler::DuplexTaskScheduler;
 use crate::duplexagent::scheduler::parallel_event_queue::ParallelEventQueue;
+use crate::duplexagent::schema::background_completion::{
+    BackgroundCompletionQueryFormatter, BackgroundDelegationCompletionPayload,
+};
+use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
 use crate::duplexagent::ua::{NoOpUaCommitListener, SessionUaGate, UaCommitListener};
+use crate::session::agent_session::{AgentSessionApi, SessionStreamRefRegistry};
 use crate::single_agent::ability::AbilityManager;
 use crate::single_agent::card::AgentCard;
 
@@ -244,6 +253,140 @@ impl DuplexController {
     pub fn event_handler(&self) -> Arc<Mutex<Option<Arc<dyn EventHandler>>>> {
         Arc::clone(&self.event_handler)
     }
+
+    // ---- synthetic-event publish (DuplexControllerApi backing) ----
+
+    /// Fire-and-forget enqueue of a synthetic `InputEvent`. The
+    /// [`DuplexControllerApi`] trait methods are synchronous (the sync
+    /// `BackgroundDelegationEventPublisher::publish` + `ReactLoop` call them),
+    /// but the actual enqueue ([`ParallelEventQueue::publish_event`]) is async,
+    /// so the work is `tokio::spawn`ed - mirroring java's "handler runs later"
+    /// contract. The spawn captures `Arc` clones of the controller's fields
+    /// (not `self`, which is only `&Self` here), all `Send + 'static`.
+    fn spawn_publish(&self, session: &AgentSessionApi, event: InputEvent) {
+        let agent_id = self.card.id().to_string();
+        let session_id = session.session_id().to_string();
+        let event_queue = Arc::clone(&self.event_queue);
+        let task_scheduler = Arc::clone(&self.task_scheduler);
+        let event_handler = Arc::clone(&self.event_handler);
+        let started = Arc::clone(&self.started);
+        let config = self.config.clone();
+        tokio::spawn(async move {
+            Self::publish_synthetic_event(
+                event_queue,
+                task_scheduler,
+                event_handler,
+                started,
+                config,
+                agent_id,
+                session_id,
+                event,
+            )
+            .await;
+        });
+    }
+
+    /// Shared body of the three publish paths: `ensure_started` ->
+    /// `prepare_background_delegation_delivery` (pin + ensure-subscribed) ->
+    /// `publish_event`. Mirrors java
+    /// `publishBackgroundDelegationComplete` / `publishRemoteDelegationProgress`
+    /// / `publishMcpAsyncTaskProgress` (which differ only in `InputEvent`
+    /// construction, done by the caller).
+    ///
+    /// `register_session` (java `taskScheduler.getSessions().putIfAbsent`) is
+    /// deferred: the publish trait methods receive `&AgentSessionApi`, but the
+    /// scheduler's session map is `Arc<CockpitAgentSessionApi>` (a wrapper
+    /// type with no downcast from the inner `AgentSessionApi`). The common
+    /// case works - the session is already registered from the stream path, so
+    /// `RoutingEventHandler::resolve_session(session_id)` finds it; only the
+    /// late-session case (session removed after the chat stream closed) is not
+    /// re-registered yet.
+    async fn publish_synthetic_event(
+        event_queue: Arc<ParallelEventQueue>,
+        task_scheduler: Arc<DuplexTaskScheduler>,
+        event_handler: Arc<Mutex<Option<Arc<dyn EventHandler>>>>,
+        started: Arc<Mutex<bool>>,
+        config: DuplexControllerConfig,
+        agent_id: String,
+        session_id: String,
+        event: InputEvent,
+    ) {
+        // ensure_started (mirrors Controller.start; java: `if (!started) start()`).
+        let needs_start = !*started.lock().await;
+        if needs_start {
+            event_queue.start();
+            let handler = event_handler.lock().await.clone();
+            if let Some(handler) = handler {
+                event_queue.set_event_handler(handler).await;
+            }
+            Arc::clone(&task_scheduler).start().await;
+            *started.lock().await = true;
+        }
+
+        // prepare_background_delegation_delivery: pin (only when parallel
+        // same-session queries are enabled) + ensure_subscribed. The pin keeps
+        // the session alive across the last user SSE close until the completion
+        // round runs (mirrors java `pinBackgroundCompletionSession`).
+        if config_support::is_parallel_session_queries_enabled(Some(&config)) {
+            SessionStreamRefRegistry::acquire(&session_id);
+            log::info!(
+                "Pinned session {} for background delegation delivery, {} stream refs held",
+                session_id,
+                SessionStreamRefRegistry::get_ref_count(&session_id)
+            );
+        }
+        event_queue.ensure_subscribed(&agent_id, &session_id).await;
+        // TODO(chunk: parallel-streaming): register_session (putIfAbsent) once
+        // the CockpitAgentSessionApi recovery from &AgentSessionApi is wired.
+
+        if let Err(e) = event_queue
+            .publish_event(&agent_id, &session_id, ControllerEvent::Input(event))
+            .await
+        {
+            log::error!(
+                "publish_event failed for synthetic event sessionId={}: {}",
+                session_id,
+                e
+            );
+        }
+    }
+}
+
+impl DuplexControllerApi for DuplexController {
+    fn config(&self) -> &DuplexControllerConfig {
+        &self.config
+    }
+
+    fn publish_background_delegation_complete(
+        &self,
+        session: &AgentSessionApi,
+        payload: &BackgroundDelegationCompletionPayload,
+        query_formatter: Option<&dyn BackgroundCompletionQueryFormatter>,
+    ) {
+        let event = BackgroundDelegationCompletionPayload::to_input_event_with_formatter(
+            payload,
+            query_formatter,
+        );
+        self.spawn_publish(session, event);
+    }
+
+    fn publish_remote_delegation_progress(
+        &self,
+        session: &AgentSessionApi,
+        payload: &RemoteDelegationProgressPayload,
+    ) {
+        let event = RemoteDelegationProgressPayload::to_input_event(payload);
+        self.spawn_publish(session, event);
+    }
+
+    fn publish_mcp_async_task_progress(
+        &self,
+        session: &AgentSessionApi,
+        payload: &McpAsyncTaskProgressPayload,
+    ) {
+        let event = McpAsyncTaskProgressPayload::to_input_event(payload);
+        self.spawn_publish(session, event);
+    }
 }
 
 #[cfg(test)]
@@ -256,7 +399,9 @@ mod tests {
     use crate::duplexagent::matcher::AbstractTaskMatcher;
     use crate::foundation::llm::ToolCall;
     use async_trait::async_trait;
-    use serde_json::Value;
+    use serde_json::{json, Value};
+    use std::sync::Mutex as StdMutex;
+    use tokio::sync::oneshot;
 
     fn make_config() -> DuplexControllerConfig {
         DuplexControllerConfig::new(ControllerConfig::default())
@@ -390,5 +535,73 @@ mod tests {
         ctrl.remove_matcher("m1");
         assert_eq!(registry.size(), 2);
         assert!(registry.get_matcher_by_id("m1").is_none());
+    }
+
+    // ---- Chunk 2: publish (DuplexControllerApi) ----
+
+    /// `EventHandler` that signals a oneshot channel on the first
+    /// `handle_input`, so a test can observe the fire-and-forget publish spawn
+    /// dispatching the synthetic event.
+    struct SignalingHandler {
+        tx: StdMutex<Option<oneshot::Sender<()>>>,
+    }
+
+    #[async_trait]
+    impl EventHandler for SignalingHandler {
+        async fn handle_input(&self, _input: EventHandlerInput) -> Option<Value> {
+            if let Some(tx) = self.tx.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            None
+        }
+        async fn handle_task_interaction(&self, _input: EventHandlerInput) -> Option<Value> {
+            None
+        }
+        async fn handle_task_completion(&self, _input: EventHandlerInput) -> Option<Value> {
+            None
+        }
+        async fn handle_task_failed(&self, _input: EventHandlerInput) -> Option<Value> {
+            None
+        }
+        async fn handle_follow_up(&self, _input: EventHandlerInput) -> Option<Value> {
+            None
+        }
+    }
+
+    #[tokio::test]
+    async fn config_returns_duplex_config() {
+        let ctrl = make_controller().await;
+        // The DuplexControllerApi config() returns the duplex config (base
+        // reachable via .base).
+        assert_eq!(ctrl.config().base.default_task_type, ControllerConfig::default().default_task_type);
+    }
+
+    #[tokio::test]
+    async fn publish_background_delegation_complete_dispatches_synthetic_event() {
+        let ctrl = make_controller().await;
+        let session = AgentSessionApi::with_id(Some("pub-sid"));
+        let agent_id = ctrl.card().id().to_string();
+        // Subscribe so publish_event has a topic to dispatch to.
+        ctrl.event_queue().subscribe(&agent_id, "pub-sid").await.unwrap();
+        let (tx, rx) = oneshot::channel();
+        ctrl.set_event_handler(Arc::new(SignalingHandler {
+            tx: StdMutex::new(Some(tx)),
+        }))
+        .await;
+
+        // The controller's publish does NOT check is_background_completion_event_enabled
+        // (the publisher does that before calling); call the trait method directly.
+        let payload = BackgroundDelegationCompletionPayload::new("call-1", "search")
+            .with_tool_result(json!({"output": "done"}));
+        ctrl.publish_background_delegation_complete(&session, &payload, None);
+
+        // publish is fire-and-forget (spawned); await the dispatch signal.
+        tokio::time::timeout(std::time::Duration::from_secs(2), rx)
+            .await
+            .expect("publish should dispatch the synthetic event within 2s")
+            .expect("signal channel should not be dropped");
+
+        // Cleanup the background scheduler loop the spawn may have started.
+        ctrl.stop().await;
     }
 }

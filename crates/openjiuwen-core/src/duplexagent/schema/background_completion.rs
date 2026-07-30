@@ -134,10 +134,22 @@ impl BackgroundDelegationCompletionPayload {
         format_user_query(payload, None)
     }
 
-    /// Build an `InputEvent` carrying the synthetic query + completion metadata
-    /// - mirrors Java `toInputEvent`.
+    /// Build an `InputEvent` carrying the synthetic query (default formatter) +
+    /// completion metadata - mirrors Java `toInputEvent(payload)` (single-arg
+    /// overload).
     pub fn to_input_event(payload: &BackgroundDelegationCompletionPayload) -> InputEvent {
-        let query = format_user_query(Some(payload), None);
+        Self::to_input_event_with_formatter(payload, None)
+    }
+
+    /// Build an `InputEvent` carrying the synthetic query (caller-supplied
+    /// formatter, `DefaultBackgroundCompletionQueryFormatter` when `None`) +
+    /// completion metadata - mirrors Java `toInputEvent(payload,
+    /// queryFormatter)` (two-arg overload).
+    pub fn to_input_event_with_formatter(
+        payload: &BackgroundDelegationCompletionPayload,
+        query_formatter: Option<&dyn BackgroundCompletionQueryFormatter>,
+    ) -> InputEvent {
+        let query = format_user_query(Some(payload), query_formatter);
         let mut event = InputEvent::from_text(&query);
         let mut meta = metadata_map_owned(&event.base.metadata);
         meta.insert(
@@ -374,6 +386,32 @@ mod tests {
         // a2a absent -> not written
         assert!(!meta.contains_key(InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID));
         assert!(BackgroundDelegationCompletionPayload::is_background_completion_input(&ev.base));
+    }
+
+    struct CustomQueryFormatter;
+    impl BackgroundCompletionQueryFormatter for CustomQueryFormatter {
+        fn format(&self, _payload: Option<&BackgroundDelegationCompletionPayload>) -> String {
+            "CUSTOM-QUERY".to_string()
+        }
+    }
+
+    #[test]
+    fn to_input_event_with_formatter_uses_custom_formatter() {
+        let p = BackgroundDelegationCompletionPayload::new("c1", "search")
+            .with_tool_result(serde_json::json!({"output": "ok"}));
+        let ev = BackgroundDelegationCompletionPayload::to_input_event_with_formatter(
+            &p,
+            Some(&CustomQueryFormatter),
+        );
+        // The custom formatter's query is the InputEvent text (not the default).
+        use crate::controller::schema::dataframe::DataFrame;
+        match &ev.input_data[0] {
+            DataFrame::Text { text } => assert_eq!(text, "CUSTOM-QUERY"),
+            other => panic!("expected Text frame, got {:?}", other),
+        }
+        // Metadata is still carried (same as the default-formatter path).
+        let meta = ev.base.metadata.as_ref().unwrap().as_object().unwrap();
+        assert_eq!(meta[InFlightDelegationKeys::METADATA_EVENT_CALL_ID], "c1");
     }
 
     #[test]
