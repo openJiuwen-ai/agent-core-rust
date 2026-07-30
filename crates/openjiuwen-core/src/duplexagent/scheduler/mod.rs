@@ -14,4 +14,6 @@
 //! `DuplexTaskScheduler`, then `RoutingEventHandler`, then the `DuplexController`
 //! keystone that wires them.
 
+pub mod duplex_task_executor;
+pub mod duplex_task_scheduler;
 pub mod parallel_event_queue;

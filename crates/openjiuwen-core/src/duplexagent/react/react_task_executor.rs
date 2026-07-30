@@ -45,6 +45,8 @@ use std::sync::Arc;
 use serde_json::{json, Map, Value};
 use tokio::sync::Mutex;
 
+use async_trait::async_trait;
+
 use crate::context_engine::engine::ContextEngine;
 use crate::controller::modules::task_executor::TaskExecutorDependencies;
 use crate::controller::modules::task_manager::AsyncTaskManager;
@@ -59,6 +61,7 @@ use crate::duplexagent::base::ua_turn_seq_support;
 use crate::duplexagent::delegation::background_delegation_result_publisher::BackgroundDelegationResultPublisher;
 use crate::duplexagent::delegation::remote_delegation_mcp_task_lifecycle_registry as remote_mcp_lifecycle;
 use crate::duplexagent::react::react_loop::{ReactLoop, REACT_LLM_OUTPUT_STREAMED};
+use crate::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor;
 use crate::duplexagent::schema::async_delegation_bridge;
 use crate::duplexagent::schema::background_completion::BackgroundDelegationCompletionPayload;
 use crate::duplexagent::schema::deferred_a2a_handoff_settle as deferred_a2a_settle;
@@ -566,6 +569,24 @@ fn value_to_string(v: &Value) -> Option<String> {
         Value::Null => None,
         Value::String(s) => Some(s.clone()),
         other => Some(other.to_string()),
+    }
+}
+
+/// `ReActTaskExecutor` satisfies the duplex executor seam - its inherent
+/// `execute_ability` already takes `&AgentSessionApi` (matching the duplex
+/// session model, not base `TaskExecutor`'s `&mut Session`). The pause/cancel
+/// defaults (no-op) mirror Java's `ReActTaskExecutor` which does not override
+/// `canPause`/`canCancel`.
+#[async_trait]
+impl DuplexTaskExecutor for ReActTaskExecutor {
+    async fn execute_ability(
+        &self,
+        task_id: &str,
+        session: &AgentSessionApi,
+    ) -> Result<Vec<ControllerOutputChunk>, String> {
+        // Delegate to the inherent method (inherent methods take priority over
+        // trait methods, so this is not recursive).
+        ReActTaskExecutor::execute_ability(self, task_id, session).await
     }
 }
 
