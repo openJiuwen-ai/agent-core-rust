@@ -7,6 +7,7 @@
 //! to anchor the batch.
 
 pub mod background_delegation_event_publisher;
+pub mod background_delegation_result_publisher;
 pub mod in_flight_completed_tool_store;
 pub mod in_flight_delegation;
 pub mod in_flight_delegation_live_store;
