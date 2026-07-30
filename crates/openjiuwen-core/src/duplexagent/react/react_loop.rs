@@ -85,6 +85,12 @@ use crate::session::stream::StreamMode;
 use crate::single_agent::base::BaseAgent;
 use crate::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRef, InvokeInputs};
 use crate::single_agent::react_config::ReActAgentConfig;
+// `invoke_plan_model_only` deps - the speculative plan-model path wired by
+// `RoutingEventHandler`'s parallel-coordination branch.
+use crate::controller::schema::event::InputEvent;
+use crate::duplexagent::matcher::coordinator::llm_pending_result::LlmPendingResult;
+use crate::duplexagent::matcher::matcher_query_utils::MatcherQueryUtils;
+use crate::foundation::llm::message::UserMessage;
 
 /// Session global flag: `llm_output` chunks were written during this ReAct run.
 /// Mirrors Java `ReactLoop.REACT_LLM_OUTPUT_STREAMED`.
@@ -152,6 +158,20 @@ impl ReactLoop {
             session_ua_atomicity_enabled: std::sync::atomic::AtomicBool::new(false),
             ua_commit_listener: std::sync::Mutex::new(Arc::new(NoOpUaCommitListener)),
         })
+    }
+
+    /// Test-only constructor that injects a pre-built [`Model`] (built via
+    /// [`Model::with_client`]) so the model-invoke paths
+    /// (`invoke_plan_model_only`, `call_model_speculative`, ...) are unit-
+    /// testable without a live HTTP endpoint.
+    #[cfg(test)]
+    pub fn with_model(runtime_config: ReactRuntimeConfig, model: Model) -> Self {
+        Self {
+            runtime_config,
+            model,
+            session_ua_atomicity_enabled: std::sync::atomic::AtomicBool::new(false),
+            ua_commit_listener: std::sync::Mutex::new(Arc::new(NoOpUaCommitListener)),
+        }
     }
 
     /// `protected final ReactRuntimeConfig runtimeConfig;` accessor.
@@ -1825,6 +1845,71 @@ impl ReactLoop {
             .map_err(|e| e.to_string())
     }
 
+    /// Mirror Java `resolveSharedModelContext`. Resolve the shared session
+    /// buffer used by the matcher speculative LLM path - prefer the live
+    /// `getContext` snapshot (in-memory UA/TA commits not yet `saveContexts`'d
+    /// would be wiped by `createContext` reloading the checkpoint).
+    ///
+    /// **Rust deviation**: Java `ContextEngine.createContext(id, session,
+    /// processorSpecs, history, metadata)` is a 5-arg ctor; rust
+    /// [`ContextEngine::create_context`] collapses to `(session_id)` (fresh
+    /// context with engine defaults), so the `resolveProcessorSpecs()` argument
+    /// java forwards is not applicable here - the fresh context uses engine
+    /// defaults. `get_context` borrows the engine, so the existing snapshot is
+    /// cloned when present (the speculative path mutates its own copy, like the
+    /// railed path). Takes `&self` for fidelity with java's instance method;
+    /// `self` is otherwise unused because the processor-specs arg is collapsed.
+    pub fn resolve_shared_model_context(
+        &self,
+        context_engine: &mut ContextEngine,
+        session: &crate::session::agent_session::AgentSessionApi,
+    ) -> ModelContext {
+        let session_id = session.session_id().to_string();
+        if let Some(existing) = context_engine.get_context(&session_id) {
+            return existing.clone();
+        }
+        context_engine.create_context(&session_id)
+    }
+
+    /// Mirror Java `invokePlanModelOnly`. Speculative, unrailed plan-model
+    /// invoke used by `RoutingEventHandler`'s parallel-coordination branch to
+    /// feed a [`LlmPendingResult`] into the coordinator (and onward to
+    /// `run_from_pending`).
+    ///
+    /// Resolves the shared session buffer (not a fresh context, to preserve
+    /// in-memory UA/TA commits), invokes the model without rails/streaming,
+    /// and wraps the response as a pending result carrying the original event
+    /// base (so `run_from_pending` can continue from iteration 1).
+    ///
+    /// **Rust deviation**: Java takes `Event event` (base class with
+    /// `inputData`); rust's base [`Event`](crate::controller::schema::event::Event)
+    /// has no `input_data` field, so this takes [`InputEvent`] (the concrete
+    /// subclass) for [`MatcherQueryUtils::extract_query`], and forwards
+    /// `event.base` (the base `Event`) into [`LlmPendingResult::new`] - the
+    /// same base java passes through.
+    pub async fn invoke_plan_model_only(
+        &self,
+        event: &InputEvent,
+        session: &crate::session::agent_session::AgentSessionApi,
+        context_engine: &mut ContextEngine,
+        ability_manager: &crate::single_agent::ability::AbilityManager,
+    ) -> Result<LlmPendingResult, String> {
+        let query = MatcherQueryUtils::extract_query(event)
+            .map_err(|e| format!("invoke_plan_model_only failed: {}", e))?;
+        let config = self.runtime_config().react_config();
+        let model_context = self.resolve_shared_model_context(context_engine, session);
+        let tools = ability_manager.list_tool_info();
+        let ai_message = self
+            .call_model_speculative(&model_context, &query, &tools, config)
+            .await?;
+        Ok(LlmPendingResult::new(
+            ai_message,
+            UserMessage::new(&query),
+            model_context,
+            event.base.clone(),
+        ))
+    }
+
     /// Mirror Java `invokeModelBody`. The actual model call — streaming when
     /// the session has an output stream / agent events, sync otherwise.
     ///
@@ -3356,5 +3441,130 @@ mod tests {
             ReactLoop::force_finish_if_host_superseded(&mut ctx, None, &[], "test"),
             None
         );
+    }
+
+    // ---- invoke_plan_model_only + resolve_shared_model_context (chunk 3a) ----
+
+    use std::pin::Pin;
+    use async_trait::async_trait;
+    use futures::Stream;
+    use crate::common::exception::BaseError;
+    use crate::context_engine::config::ContextEngineConfig;
+    use crate::controller::schema::dataframe::DataFrame;
+    use crate::controller::schema::event::{Event, EventType};
+    use crate::foundation::llm::client::BaseModelClient;
+    use crate::foundation::llm::config::ModelClientConfig;
+    use crate::session::agent_session::AgentSessionApi;
+    use crate::single_agent::ability::AbilityManager;
+
+    /// Stub `BaseModelClient` returning a canned `AssistantMessage` from
+    /// `invoke` (stream is empty). Enables `invoke_plan_model_only` unit tests
+    /// without a live HTTP endpoint - mirrors the stub-client pattern in
+    /// `controller_agent` / `legacy_react_agent`.
+    struct StubPlanClient {
+        response: AssistantMessage,
+    }
+
+    #[async_trait]
+    impl BaseModelClient for StubPlanClient {
+        async fn invoke(
+            &self,
+            _model: &str,
+            _messages: &[BaseMessage],
+            _tools: Option<&[ToolInfo]>,
+        ) -> Result<AssistantMessage, BaseError> {
+            Ok(self.response.clone())
+        }
+
+        fn stream(
+            &self,
+            _model: &str,
+            _messages: &[BaseMessage],
+            _tools: Option<&[ToolInfo]>,
+        ) -> Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>> {
+            Box::pin(futures::stream::empty())
+        }
+    }
+
+    /// Build a `ReactLoop` backed by a `StubPlanClient` returning `response`.
+    fn loop_with_stub_model(response: AssistantMessage) -> ReactLoop {
+        let cfg = ReactRuntimeConfig::new(ReActAgentConfig::new(), "system prompt");
+        let model = Model::with_client(
+            Box::new(StubPlanClient { response }),
+            ModelClientConfig::new("OpenAI", "stub", "https://stub/v1"),
+            None,
+        );
+        ReactLoop::with_model(cfg, model)
+    }
+
+    #[tokio::test]
+    async fn resolve_shared_model_context_creates_when_absent() {
+        let loop_ = loop_with_stub_model(AssistantMessage::new("plan"));
+        let mut engine = ContextEngine::new(ContextEngineConfig::default());
+        let session = AgentSessionApi::with_id(Some("sess-absent"));
+        // No context seeded -> resolve must create one.
+        assert!(engine.get_context("sess-absent").is_none());
+        let resolved = loop_.resolve_shared_model_context(&mut engine, &session);
+        assert_eq!(resolved.session_id(), "sess-absent");
+        assert!(engine.get_context("sess-absent").is_some());
+    }
+
+    #[tokio::test]
+    async fn resolve_shared_model_context_returns_existing_session() {
+        let loop_ = loop_with_stub_model(AssistantMessage::new("plan"));
+        let mut engine = ContextEngine::new(ContextEngineConfig::default());
+        let session = AgentSessionApi::with_id(Some("sess-existing"));
+        // Seed a context; the present path returns a context for the same
+        // session without error and without touching other sessions.
+        let _seeded = engine.create_context("sess-existing");
+        assert!(engine.get_context("sess-existing").is_some());
+        let resolved = loop_.resolve_shared_model_context(&mut engine, &session);
+        assert_eq!(resolved.session_id(), "sess-existing");
+        assert!(engine.get_context("sess-other").is_none());
+    }
+
+    #[tokio::test]
+    async fn invoke_plan_model_only_wraps_stub_response() {
+        let loop_ = loop_with_stub_model(AssistantMessage::new("plan-answer"));
+        let mut engine = ContextEngine::new(ContextEngineConfig::default());
+        let session = AgentSessionApi::with_id(Some("sess-plan"));
+        let ability = AbilityManager::new();
+        let event = InputEvent::from_text("hello");
+        let pending = loop_
+            .invoke_plan_model_only(&event, &session, &mut engine, &ability)
+            .await
+            .expect("invoke_plan_model_only should succeed with stub model");
+        assert_eq!(
+            pending.response().content,
+            serde_json::Value::String("plan-answer".to_string())
+        );
+        assert_eq!(
+            pending.user_message().content,
+            serde_json::Value::String("hello".to_string())
+        );
+        assert_eq!(pending.event().event_type, EventType::Input);
+    }
+
+    #[tokio::test]
+    async fn invoke_plan_model_only_errors_on_file_input() {
+        let loop_ = loop_with_stub_model(AssistantMessage::new("plan-answer"));
+        let mut engine = ContextEngine::new(ContextEngineConfig::default());
+        let session = AgentSessionApi::with_id(Some("sess-err"));
+        let ability = AbilityManager::new();
+        // File inputs are rejected by MatcherQueryUtils::extract_query before
+        // the model is touched.
+        let event = InputEvent {
+            base: Event::new(EventType::Input),
+            input_data: vec![DataFrame::file("f.bin", "application/octet-stream")],
+        };
+        // `LlmPendingResult` doesn't impl `Debug`, so match instead of
+        // `expect_err` (which would require `T: Debug`).
+        match loop_
+            .invoke_plan_model_only(&event, &session, &mut engine, &ability)
+            .await
+        {
+            Ok(_) => panic!("file input must fail extract_query"),
+            Err(e) => assert!(e.contains("invoke_plan_model_only failed"), "got: {e}"),
+        }
     }
 }
