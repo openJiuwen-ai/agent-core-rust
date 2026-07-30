@@ -17,3 +17,6 @@
 pub mod duplex_task_executor;
 pub mod duplex_task_scheduler;
 pub mod parallel_event_queue;
+pub mod routing_event_handler;
+
+pub use routing_event_handler::RoutingEventHandler;

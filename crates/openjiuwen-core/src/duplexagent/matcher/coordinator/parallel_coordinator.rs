@@ -148,7 +148,7 @@ impl ParallelCoordinator {
         let timeout_dur = Duration::from_secs_f64(self.llm_timeout_seconds.max(0.001));
         let completed_results = matcher_result.completed_results().to_vec();
         match timeout(timeout_dur, llm_handle).await {
-            Ok(Ok(pending)) => {
+            Ok(Ok(Ok(pending))) => {
                 self.timeline_tracker.record(
                     EventKind::LlmCompleted,
                     Some("llm".to_string()),
@@ -162,6 +162,12 @@ impl ParallelCoordinator {
                     Some("use llm fallback".to_string()),
                 );
                 CoordinatorResult::from_llm(pending, completed_results)
+            }
+            // `invoke` returned `Err` (e.g. `invoke_plan_model_only` failed) -
+            // mirrors Java's exceptionally-completed `CompletableFuture`.
+            Ok(Ok(Err(e))) => {
+                Loggers::controller().error(&format!("LLM fallback failed: {}", e));
+                CoordinatorResult::error(format!("LLM fallback failed: {}", e), completed_results)
             }
             Ok(Err(_)) => {
                 Loggers::controller().error("LLM fallback failed");
@@ -262,11 +268,15 @@ mod tests {
     }
     #[async_trait::async_trait]
     impl PlanInvoker for StubPlanInvoker {
-        async fn invoke(&self, _event: Event, _session: Arc<AgentSessionApi>) -> LlmPendingResult {
+        async fn invoke(
+            &self,
+            _event: Event,
+            _session: Arc<AgentSessionApi>,
+        ) -> Result<LlmPendingResult, String> {
             if self.delay_ms > 0 {
                 tokio::time::sleep(Duration::from_millis(self.delay_ms)).await;
             }
-            self.result.clone()
+            Ok(self.result.clone())
         }
     }
 

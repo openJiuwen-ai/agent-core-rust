@@ -14,6 +14,14 @@
 //! (`ReactLoop::invoke_plan_model_only`) is wired when `RoutingEventHandler`
 //! sinks; until then the trait is exercised through mocks, matching the
 //! `DuplexHostAgent` / `DuplexControllerApi` "trait-before-impl" pattern.
+//!
+//! `invoke` returns `Result<LlmPendingResult, String>` (not a bare
+//! `LlmPendingResult`) so the real impl can surface
+//! `invoke_plan_model_only`'s `Result` without panicking: Java's
+//! `invokePlanModelOnly` throws, which surfaces as a `CompletableFuture` that
+//! completes exceptionally; the `ParallelCoordinator` then treats the failed
+//! future as an LLM-fallback error (see `coordinate_internal`). Rust mirrors
+//! that by carrying the `Err` through the spawned handle.
 
 use std::sync::Arc;
 
@@ -28,9 +36,22 @@ use super::llm_pending_result::LlmPendingResult;
 
 /// Produces a pending LLM plan result without mutating conversation context.
 /// Mirrors Java `ReactLlmRunner.PlanInvoker`.
+///
+/// The `event: Event` parameter mirrors Java's `InputEvent` parameter. The real
+/// impl (`ReactPlanInvoker` in `routing_event_handler`) needs the full
+/// `InputEvent` (for `MatcherQueryUtils::extract_query` + the model-context
+/// path), but the coordinator only has the base `Event`. Rather than widen the
+/// coordinator's `event` type, the real impl **captures** the originating
+/// `InputEvent` at construction and ignores this parameter (Java passes the
+/// same event the coordinator holds, so the capture is equivalent). Mocks likewise
+/// ignore it.
 #[async_trait]
 pub trait PlanInvoker: Send + Sync {
-    async fn invoke(&self, event: Event, session: Arc<AgentSessionApi>) -> LlmPendingResult;
+    async fn invoke(
+        &self,
+        event: Event,
+        session: Arc<AgentSessionApi>,
+    ) -> Result<LlmPendingResult, String>;
 }
 
 /// `LlmAsyncRunner` for ReAct plan generation. Mirrors Java `ReactLlmRunner`.
@@ -54,7 +75,7 @@ impl LlmAsyncRunner for ReactLlmRunner {
         &self,
         event: &Event,
         session: Arc<AgentSessionApi>,
-    ) -> JoinHandle<LlmPendingResult> {
+    ) -> JoinHandle<Result<LlmPendingResult, String>> {
         let invoker = self.plan_invoker.clone();
         let event = event.clone();
         tokio::spawn(async move { invoker.invoke(event, session).await })
@@ -83,8 +104,12 @@ mod tests {
     }
     #[async_trait]
     impl PlanInvoker for ImmediateInvoker {
-        async fn invoke(&self, _event: Event, _session: Arc<AgentSessionApi>) -> LlmPendingResult {
-            self.result.clone()
+        async fn invoke(
+            &self,
+            _event: Event,
+            _session: Arc<AgentSessionApi>,
+        ) -> Result<LlmPendingResult, String> {
+            Ok(self.result.clone())
         }
     }
 
@@ -95,7 +120,10 @@ mod tests {
         }));
         let session = Arc::new(AgentSessionApi::with_id(Some("s1")));
         let handle = runner.call_model_only(&Event::new(EventType::Input), session);
-        let result = handle.await.expect("invoke should not panic");
+        let result = handle
+            .await
+            .expect("task should not panic")
+            .expect("invoke should succeed");
         assert_eq!(result.response().content_str(), "plan");
     }
 
@@ -105,9 +133,13 @@ mod tests {
     }
     #[async_trait]
     impl PlanInvoker for DelayedInvoker {
-        async fn invoke(&self, _event: Event, _session: Arc<AgentSessionApi>) -> LlmPendingResult {
+        async fn invoke(
+            &self,
+            _event: Event,
+            _session: Arc<AgentSessionApi>,
+        ) -> Result<LlmPendingResult, String> {
             tokio::time::sleep(Duration::from_millis(self.delay_ms)).await;
-            self.result.clone()
+            Ok(self.result.clone())
         }
     }
 

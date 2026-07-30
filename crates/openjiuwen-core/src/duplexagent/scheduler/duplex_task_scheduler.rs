@@ -280,6 +280,18 @@ impl DuplexTaskScheduler {
         self.sessions.read().await.get(&task.session_id).cloned()
     }
 
+    /// Resolve the primary session for a session id (mirrors Java
+    /// `sessions.get(sessionId)`). Used by `RoutingEventHandler` to recover the
+    /// live session from the `session_id` carried by `EventHandlerInput`: rust
+    /// `EventHandlerInput` carries only `session_id` (no session reference),
+    /// unlike Java `EventHandlerInput.getSession()`.
+    pub async fn resolve_session(
+        &self,
+        session_id: &str,
+    ) -> Option<Arc<CockpitAgentSessionApi>> {
+        self.sessions.read().await.get(session_id).cloned()
+    }
+
     // ---- pure helpers ----
 
     /// Mirrors Java static `isBackgroundCheckpointRound(Task)`: a background

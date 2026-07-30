@@ -38,7 +38,6 @@
 //! `async` too.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
@@ -119,10 +118,13 @@ impl InFlightPlaceholderService {
         context_engine: &mut ContextEngine,
         session: &AgentSessionApi,
         new_ua_turn_seq: i32,
-        formatter: Option<Arc<dyn InFlightPlaceholderFormatter>>,
+        formatter: Option<&dyn InFlightPlaceholderFormatter>,
     ) -> CommitResult {
-        let resolved_formatter: Arc<dyn InFlightPlaceholderFormatter> = formatter
-            .unwrap_or_else(|| Arc::new(DefaultInFlightPlaceholderFormatter));
+        // `None` (or a Java `null` formatter) falls back to the default
+        // formatter - mirrors Java `InFlightPlaceholderFormatter.DEFAULT`.
+        let default_formatter = DefaultInFlightPlaceholderFormatter;
+        let resolved_formatter: &dyn InFlightPlaceholderFormatter =
+            formatter.unwrap_or(&default_formatter);
 
         let session_id = session.session_id().to_string();
         // Clone the engine-backed context so we can mutate it (rust's get_context
@@ -162,7 +164,7 @@ impl InFlightPlaceholderService {
                 Self::remember_supersede(session, &mut superseded_hosts, &mut abandoned_calls, &with_host, false);
                 continue;
             }
-            Self::commit_placeholder(&mut model_context, session, &with_host, &resolved_formatter).await;
+            Self::commit_placeholder(&mut model_context, session, &with_host, resolved_formatter).await;
             Self::remember_supersede(session, &mut superseded_hosts, &mut abandoned_calls, &with_host, true);
         }
         for dangling in dangling_by_call_id.values() {
@@ -209,7 +211,7 @@ impl InFlightPlaceholderService {
                 }
                 _ => {}
             }
-            Self::commit_placeholder(&mut model_context, session, &delegation, &resolved_formatter).await;
+            Self::commit_placeholder(&mut model_context, session, &delegation, resolved_formatter).await;
             Self::remember_supersede(session, &mut superseded_hosts, &mut abandoned_calls, &delegation, true);
         }
 
@@ -343,7 +345,7 @@ impl InFlightPlaceholderService {
         model_context: &mut ModelContext,
         session: &AgentSessionApi,
         delegation: &InFlightDelegation,
-        formatter: &Arc<dyn InFlightPlaceholderFormatter>,
+        formatter: &dyn InFlightPlaceholderFormatter,
     ) {
         let call_id = delegation.call_id().to_string();
         let tool_name = delegation.tool_name().to_string();

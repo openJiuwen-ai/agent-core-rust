@@ -22,9 +22,14 @@ use super::llm_pending_result::LlmPendingResult;
 pub trait LlmAsyncRunner: Send + Sync {
     /// Kick off the LLM call and return a handle to the running computation.
     /// Mirrors Java `callModelOnly(Event, AgentSessionApi) -> CompletableFuture`.
+    ///
+    /// The `JoinHandle` carries `Result<LlmPendingResult, String>` so a failed
+    /// `invoke` (e.g. `invoke_plan_model_only` `Err`) surfaces as a completed
+    /// handle rather than a panicking task - mirroring Java's exceptionally
+    /// completed `CompletableFuture`.
     fn call_model_only(
         &self,
         event: &Event,
         session: Arc<AgentSessionApi>,
-    ) -> JoinHandle<LlmPendingResult>;
+    ) -> JoinHandle<Result<LlmPendingResult, String>>;
 }
