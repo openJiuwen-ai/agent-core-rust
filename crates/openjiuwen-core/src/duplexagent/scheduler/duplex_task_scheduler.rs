@@ -58,6 +58,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::sync::{Mutex, RwLock};
 use tokio::task::JoinHandle;
@@ -742,11 +743,442 @@ impl DuplexTaskScheduler {
         );
     }
 
-    // ---- 2b live-loop surface (stubs, filled in 2b) ----
+    // ---- 2b: live schedule loop + execute path + start/stop/pause/cancel ----
 
     /// Whether the live loop is running — mirrors Java `running`.
     pub fn is_running(&self) -> bool {
         self.running.load(Ordering::SeqCst)
+    }
+
+    /// Mirrors Java `start()`: marks running + spawns a tokio task that runs
+    /// [`Self::schedule_loop`] every `schedule_interval` seconds. Takes
+    /// `Arc<Self>` so the loop can clone the Arc into per-task spawns (the
+    /// execute path methods are `&self`, reached via Arc auto-deref). Returns
+    /// immediately; the loop self-exits when [`Self::is_running`] is false.
+    pub async fn start(self: Arc<Self>) {
+        if self.running.swap(true, Ordering::SeqCst) {
+            log::warn!("DuplexTaskScheduler is already running");
+            return;
+        }
+        let interval = self.config.read().await.base.schedule_interval;
+        let dur = if interval > 0.0 {
+            Duration::from_secs_f64(interval)
+        } else {
+            Duration::from_millis(100)
+        };
+        let this = self;
+        tokio::spawn(async move {
+            loop {
+                if !this.is_running() {
+                    break;
+                }
+                this.clone().schedule_loop().await;
+                tokio::time::sleep(dur).await;
+            }
+        });
+        log::info!("DuplexTaskScheduler started");
+    }
+
+    /// Mirrors Java `stop()`: marks not-running, aborts every running task
+    /// handle (java interrupts threads), awaits them up to 5s each, then
+    /// clears `runningTasks`. The loop task exits on its next flag check.
+    pub async fn stop(&self) {
+        if !self.running.swap(false, Ordering::SeqCst) {
+            log::warn!("DuplexTaskScheduler is not running");
+            return;
+        }
+        // Take + abort all running task handles.
+        let handles: Vec<(String, JoinHandle<()>)> = {
+            let mut rt = self.running_tasks.lock().await;
+            rt.iter_mut()
+                .filter_map(|(id, e)| e.handle.take().map(|h| (id.clone(), h)))
+                .collect()
+        };
+        for (id, h) in &handles {
+            h.abort();
+            log::info!("Cancelled task {}", id);
+        }
+        for (id, h) in handles {
+            match tokio::time::timeout(Duration::from_secs(5), h).await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => log::warn!("Task {} ended with: {}", id, e),
+                Err(_) => log::warn!("Task {} did not finish within 5s of abort", id),
+            }
+        }
+        self.running_tasks.lock().await.clear();
+        log::info!("DuplexTaskScheduler stopped");
+    }
+
+    /// Mirrors Java `scheduleLoop()`: drain SUBMITTED tasks, and for each
+    /// (under the `runningTasks` lock) enforce the global concurrency limit
+    /// (break), skip already-running (continue), enforce the per-session slot
+    /// when parallel session queries are disabled (continue), then spawn
+    /// [`Self::execute_task_wrapper`] on a tokio task + record the handle.
+    async fn schedule_loop(self: Arc<Self>) {
+        if !self.is_running() {
+            return;
+        }
+        // Read config flags + limit up front (avoid awaiting under the lock).
+        let max_concurrent = self.config.read().await.base.max_concurrent_tasks;
+        let parallel = self.is_parallel_session_queries_enabled().await;
+        let submitted = match self
+            .task_manager
+            .get_task(&TaskFilter::by_status(TaskStatus::Submitted))
+            .await
+        {
+            Ok(t) => t,
+            Err(e) => {
+                log::error!("DuplexTaskScheduler schedule loop error: {}", e);
+                return;
+            }
+        };
+        for task in submitted {
+            let session = match self.resolve_session_for_task(&task).await {
+                Some(s) => s,
+                None => {
+                    log::warn!(
+                        "Task {} session {} not found, skipping",
+                        task.task_id,
+                        task.session_id
+                    );
+                    continue;
+                }
+            };
+            let task_id = task.task_id.clone();
+            let session_id = task.session_id.clone();
+            let task_type = task.task_type.clone();
+            let mut break_outer = false;
+            {
+                let mut rt = self.running_tasks.lock().await;
+                if max_concurrent > 0 && (rt.len() as u32) >= max_concurrent {
+                    log::warn!(
+                        "Reached max concurrent tasks limit ({}), waiting for next schedule",
+                        max_concurrent
+                    );
+                    break_outer = true;
+                } else if rt.contains_key(&task_id) {
+                    // already running
+                } else if !parallel && rt.values().any(|e| e.session_id == session_id) {
+                    log::warn!(
+                        "Session {} already has a running task, task {} waits (allowParallelSessionQueries=false)",
+                        session_id,
+                        task_id
+                    );
+                } else {
+                    let s = Arc::clone(&self);
+                    let tid = task_id.clone();
+                    let sess = Arc::clone(&session);
+                    let handle = tokio::spawn(async move {
+                        s.execute_task_wrapper(&tid, sess).await;
+                    });
+                    rt.insert(
+                        task_id.clone(),
+                        RunningTaskEntry {
+                            session_id: session_id.clone(),
+                            executor: None,
+                            handle: Some(handle),
+                        },
+                    );
+                    log::info!("Task {} ({}) started", task_id, task_type);
+                }
+            }
+            if break_outer {
+                break;
+            }
+        }
+    }
+
+    /// Mirrors Java `executeTaskWrapper(taskId, session)`: runs
+    /// [`Self::execute_task`] under an optional `task_timeout` watchdog
+    /// (java: ScheduledExecutorService that interrupts the thread; rust:
+    /// `tokio::time::timeout` races + drops the future on elapsed), maps any
+    /// failure to [`Self::handle_task_execution_failure`], then ALWAYS runs
+    /// the finally cleanup (remove from `runningTasks`, release the background
+    /// pin, ensure the session completion signal).
+    async fn execute_task_wrapper(&self, task_id: &str, session: Arc<CockpitAgentSessionApi>) {
+        let timeout_opt = self.config.read().await.base.task_timeout;
+        let exec_result: Result<(), String> = match timeout_opt {
+            Some(secs) if secs > 0.0 => {
+                match tokio::time::timeout(
+                    Duration::from_secs_f64(secs),
+                    self.execute_task(task_id, &session),
+                )
+                .await
+                {
+                    Ok(inner) => inner,
+                    Err(_elapsed) => Err(format!("Task timeout after {} seconds", secs)),
+                }
+            }
+            _ => self.execute_task(task_id, &session).await,
+        };
+        if let Err(msg) = &exec_result {
+            log::error!("Task {} execution failed: {}", task_id, msg);
+            self.handle_task_execution_failure(task_id, &session, msg.as_str())
+                .await;
+        }
+        // finally: cleanup always runs (success or failure).
+        self.running_tasks.lock().await.remove(task_id);
+        self.release_background_completion_pin_if_needed(task_id, &session)
+            .await;
+        self.ensure_session_completion_signal(session.session_id())
+            .await;
+    }
+
+    /// Mirrors Java `executeTask(taskId, session)`: set the current task,
+    /// run the body, clear the current task (finally).
+    async fn execute_task(
+        &self,
+        task_id: &str,
+        session: &CockpitAgentSessionApi,
+    ) -> Result<(), String> {
+        parallel_support::set_current_task(session, task_id);
+        let result = self.execute_task_body(task_id, session).await;
+        parallel_support::clear_current_task(session);
+        result
+    }
+
+    /// Mirrors Java `executeTaskBody(taskId, session)`: fetch the task (error
+    /// if absent), and for a background checkpoint round `resetRunState` +
+    /// `preRun(Map.of())` before the body, `postRunBackgroundCheckpoint` after.
+    async fn execute_task_body(
+        &self,
+        task_id: &str,
+        session: &CockpitAgentSessionApi,
+    ) -> Result<(), String> {
+        let tasks = self
+            .task_manager
+            .get_task(&TaskFilter::by_task_id(task_id))
+            .await
+            .map_err(|e| format!("Task lookup failed for {task_id}: {e}"))?;
+        let task = tasks
+            .into_iter()
+            .next()
+            .ok_or_else(|| format!("task {} not found", task_id))?;
+        log::info!("Executing task {} (type: {})", task_id, task.task_type);
+        let checkpoint_round = Self::is_background_checkpoint_round(&task);
+        if checkpoint_round {
+            session.get_inner().reset_run_state();
+            let empty = serde_json::Value::Object(serde_json::Map::new());
+            let _ = session.get_inner().pre_run(Some(&empty)).await;
+        }
+        let result = self.execute_task_body_core(task_id, session, &task).await;
+        if checkpoint_round {
+            self.post_run_background_checkpoint(session).await;
+        }
+        result
+    }
+
+    /// Mirrors Java `executeTaskBodyCore(taskId, session, task)`: resolve the
+    /// pre-built executor, stamp it on the running entry, mark WORKING, run
+    /// `execute_ability`, and for each chunk stamp the task id + dispatch on
+    /// payload type (completion/interaction/failed -> update status, publish
+    /// event BEFORE streaming the terminal chunk, then break; processing ->
+    /// stream + continue). `execute_ability` errors propagate to
+    /// [`Self::execute_task_wrapper`].
+    async fn execute_task_body_core(
+        &self,
+        task_id: &str,
+        session: &CockpitAgentSessionApi,
+        task: &Task,
+    ) -> Result<(), String> {
+        let executor = self
+            .executor_registry
+            .get_executor(&task.task_type)
+            .await
+            .ok_or_else(|| format!("No executor registered for task type: {}", task.task_type))?;
+        {
+            let mut rt = self.running_tasks.lock().await;
+            if let Some(entry) = rt.get_mut(task_id) {
+                entry.executor = Some(Arc::clone(&executor));
+            }
+        }
+        self.task_manager
+            .update_task_status(task_id, TaskStatus::Working, None)
+            .await;
+        let chunks = executor
+            .execute_ability(task_id, session.get_inner())
+            .await?;
+        for mut chunk in chunks {
+            parallel_support::stamp_task_id(&mut chunk, task_id);
+            let ptype = chunk.payload.type_.as_str();
+            match ptype {
+                "task_completion" => {
+                    log::info!("Task {} completed", task_id);
+                    self.task_manager
+                        .update_task_status(task_id, TaskStatus::Completed, None)
+                        .await;
+                    self.publish_task_event_safely(task_id, session, &chunk).await;
+                    let _ = self.write_task_stream(session, task_id, &chunk).await;
+                    break;
+                }
+                "task_interaction" => {
+                    log::info!("Task {} requires interaction", task_id);
+                    self.task_manager
+                        .update_task_status(task_id, TaskStatus::InputRequired, None)
+                        .await;
+                    self.publish_task_event_safely(task_id, session, &chunk).await;
+                    let _ = self.write_task_stream(session, task_id, &chunk).await;
+                    break;
+                }
+                "task_failed" => {
+                    log::error!("Task {} failed", task_id);
+                    self.task_manager
+                        .update_task_status(task_id, TaskStatus::Failed, None)
+                        .await;
+                    self.publish_task_event_safely(task_id, session, &chunk).await;
+                    let _ = self.write_task_stream(session, task_id, &chunk).await;
+                    break;
+                }
+                _ => {
+                    // "processing" -> stream + continue.
+                    let _ = self.write_task_stream(session, task_id, &chunk).await;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Mirrors Java `postRunBackgroundCheckpoint(session)`. CockpitAgentSessionApi
+    /// IS the task-scoped session (java's `instanceof TaskScopedAgentSessionApi`
+    /// branch always holds - Phase 2 collapsed the instanceof to static typing),
+    /// so java calls `session.postRun()` (close emitter + save snapshot). Rust
+    /// `AgentSessionApi::post_run` requires a `snapshot_builder` (the message
+    /// list lives in the ReactLoop/host, not the session) which the scheduler
+    /// layer cannot supply - the same gap the legacy `controller_agent` stubs.
+    /// Deferred until the ReactLoop/host provides a snapshot_builder; the
+    /// checkpoint round's `reset_run_state` clears the run-state bit on the
+    /// next round so no stuck state results.
+    async fn post_run_background_checkpoint(&self, session: &CockpitAgentSessionApi) {
+        log::warn!(
+            "DuplexTaskScheduler: postRunBackgroundCheckpoint stub for session {} \
+             (snapshot_builder unavailable at scheduler layer; deferred - see controller_agent)",
+            session.session_id()
+        );
+    }
+
+    /// Mirrors Java `pauseTask(taskId)`: resolve task + session, fetch the
+    /// running entry's executor, negotiate `canPause`/`pause`, abort the
+    /// task handle (java interrupts the thread), mark PAUSED.
+    pub async fn pause_task(&self, task_id: &str) -> bool {
+        let tasks = self
+            .task_manager
+            .get_task(&TaskFilter::by_task_id(task_id))
+            .await
+            .unwrap_or_default();
+        let task = match tasks.into_iter().next() {
+            Some(t) => t,
+            None => {
+                log::error!("Task {} not found in TaskManager", task_id);
+                return false;
+            }
+        };
+        let session = match self.sessions.read().await.get(&task.session_id).cloned() {
+            Some(s) => s,
+            None => {
+                log::error!(
+                    "Session {} not found for task {}",
+                    task.session_id,
+                    task_id
+                );
+                return false;
+            }
+        };
+        let executor = {
+            let rt = self.running_tasks.lock().await;
+            rt.get(task_id).and_then(|e| e.executor.clone())
+        };
+        let Some(executor) = executor else {
+            log::warn!("Task {} is not running, cannot pause", task_id);
+            return false;
+        };
+        let check = executor.can_pause(task_id, session.session_id()).await;
+        if !check.can_pause {
+            log::warn!("Task {} cannot be paused, reason: {}", task_id, check.reason);
+            return false;
+        }
+        executor.pause(task_id, session.session_id()).await;
+        {
+            let mut rt = self.running_tasks.lock().await;
+            match rt.get_mut(task_id) {
+                Some(entry) => {
+                    if let Some(h) = &entry.handle {
+                        h.abort();
+                    }
+                }
+                None => {
+                    log::warn!("Task {} was already removed during pause operation", task_id);
+                    return false;
+                }
+            }
+        }
+        self.task_manager
+            .update_task_status(task_id, TaskStatus::Paused, None)
+            .await;
+        log::info!("Task {} paused successfully", task_id);
+        true
+    }
+
+    /// Mirrors Java `cancelTask(taskId)`: resolve task + session, fetch the
+    /// running entry's executor, negotiate `canCancel`/`cancel`, abort the
+    /// task handle, mark CANCELED, mark the UA turn skipped.
+    pub async fn cancel_task(&self, task_id: &str) -> bool {
+        let tasks = self
+            .task_manager
+            .get_task(&TaskFilter::by_task_id(task_id))
+            .await
+            .unwrap_or_default();
+        let task = match tasks.into_iter().next() {
+            Some(t) => t,
+            None => {
+                log::error!("Task {} not found in TaskManager", task_id);
+                return false;
+            }
+        };
+        let session = match self.sessions.read().await.get(&task.session_id).cloned() {
+            Some(s) => s,
+            None => {
+                log::error!(
+                    "Session {} not found for task {}",
+                    task.session_id,
+                    task_id
+                );
+                return false;
+            }
+        };
+        let executor = {
+            let rt = self.running_tasks.lock().await;
+            rt.get(task_id).and_then(|e| e.executor.clone())
+        };
+        let Some(executor) = executor else {
+            log::warn!("Task {} is not running, cannot cancel", task_id);
+            return false;
+        };
+        let check = executor.can_cancel(task_id, session.session_id()).await;
+        if !check.can_cancel {
+            log::warn!("Task {} cannot be cancelled: {}", task_id, check.reason);
+            return false;
+        }
+        executor.cancel(task_id, session.session_id()).await;
+        {
+            let mut rt = self.running_tasks.lock().await;
+            match rt.get_mut(task_id) {
+                Some(entry) => {
+                    if let Some(h) = &entry.handle {
+                        h.abort();
+                    }
+                }
+                None => {
+                    log::warn!("Task {} was already removed during cancel operation", task_id);
+                    return false;
+                }
+            }
+        }
+        self.task_manager
+            .update_task_status(task_id, TaskStatus::Canceled, None)
+            .await;
+        self.mark_ua_turn_skipped_if_needed(&task).await;
+        log::info!("Task {} cancelled successfully", task_id);
+        true
     }
 }
 
@@ -1217,5 +1649,319 @@ mod tests {
         // Parallel mode -> no-op (no write).
         s.set_config(make_config(true, 5)).await;
         s.ensure_session_completion_signal("sess-1").await;
+    }
+
+    // ---- 2b: live loop + execute path + pause/cancel ----
+
+    use crate::controller::modules::task_executor::{CancelCheckResult, PauseCheckResult};
+
+    /// Mock executor returning preset chunks (or an error).
+    struct MockExecutor {
+        chunks: Vec<ControllerOutputChunk>,
+        error: Option<String>,
+    }
+
+    #[async_trait]
+    impl DuplexTaskExecutor for MockExecutor {
+        async fn execute_ability(
+            &self,
+            _task_id: &str,
+            _session: &AgentSessionApi,
+        ) -> Result<Vec<ControllerOutputChunk>, String> {
+            match &self.error {
+                Some(e) => Err(e.clone()),
+                None => Ok(self.chunks.clone()),
+            }
+        }
+    }
+
+    /// Executor that permits pause/cancel (overrides the no-op defaults).
+    struct PausableExecutor;
+
+    #[async_trait]
+    impl DuplexTaskExecutor for PausableExecutor {
+        async fn execute_ability(
+            &self,
+            _task_id: &str,
+            _session: &AgentSessionApi,
+        ) -> Result<Vec<ControllerOutputChunk>, String> {
+            Ok(vec![])
+        }
+        async fn can_pause(&self, _task_id: &str, _session_id: &str) -> PauseCheckResult {
+            PauseCheckResult::new(true, "ok")
+        }
+        async fn pause(&self, _task_id: &str, _session_id: &str) -> bool {
+            true
+        }
+        async fn can_cancel(&self, _task_id: &str, _session_id: &str) -> CancelCheckResult {
+            CancelCheckResult::new(true, "ok")
+        }
+        async fn cancel(&self, _task_id: &str, _session_id: &str) -> bool {
+            true
+        }
+    }
+
+    fn completion_chunk() -> ControllerOutputChunk {
+        ControllerOutputChunk::new(
+            0,
+            ControllerOutputPayload::task_completion(vec![DataFrame::text("done")]),
+        )
+        .with_last_chunk()
+    }
+
+    #[tokio::test]
+    async fn execute_task_wrapper_completes_task() {
+        let s = make_scheduler(false, 5).await;
+        let completions = Arc::new(AtomicUsize::new(0));
+        let handler = Arc::new(CountingHandler {
+            completions: Arc::clone(&completions),
+            interactions: Arc::new(AtomicUsize::new(0)),
+            failures: Arc::new(AtomicUsize::new(0)),
+        });
+        s.event_queue().set_event_handler(handler).await;
+        s.event_queue().subscribe(s.card().id(), "sess-1").await.unwrap();
+        let cp = cockpit("sess-1");
+        s.register_session("sess-1", Arc::clone(&cp)).await;
+        s.register_executor(
+            "react",
+            Arc::new(MockExecutor {
+                chunks: vec![completion_chunk()],
+                error: None,
+            }),
+        )
+        .await;
+        let mut task = Task::new("sess-1", "t1", "react");
+        task.status = TaskStatus::Submitted;
+        s.task_manager().add_task(task).await.unwrap();
+        // Pre-insert a running entry (mirrors schedule_loop) so the executor
+        // can be stamped + the finally cleanup removes it.
+        {
+            let mut rt = s.running_tasks.lock().await;
+            rt.insert("t1".to_string(), RunningTaskEntry::new("sess-1"));
+        }
+        s.execute_task_wrapper("t1", Arc::clone(&cp)).await;
+        let tasks = s
+            .task_manager()
+            .get_task(&TaskFilter::by_task_id("t1"))
+            .await
+            .unwrap();
+        assert_eq!(tasks[0].status, TaskStatus::Completed);
+        assert_eq!(completions.load(Ordering::SeqCst), 1);
+        // finally cleanup removed the running entry.
+        assert!(s.running_tasks.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn execute_task_wrapper_handles_executor_error() {
+        let s = make_scheduler(false, 5).await;
+        let failures = Arc::new(AtomicUsize::new(0));
+        let handler = Arc::new(CountingHandler {
+            completions: Arc::new(AtomicUsize::new(0)),
+            interactions: Arc::new(AtomicUsize::new(0)),
+            failures: Arc::clone(&failures),
+        });
+        s.event_queue().set_event_handler(handler).await;
+        s.event_queue().subscribe(s.card().id(), "sess-1").await.unwrap();
+        let cp = cockpit("sess-1");
+        s.register_session("sess-1", Arc::clone(&cp)).await;
+        s.register_executor(
+            "react",
+            Arc::new(MockExecutor {
+                chunks: vec![],
+                error: Some("executor blew up".to_string()),
+            }),
+        )
+        .await;
+        let mut task = Task::new("sess-1", "t1", "react");
+        task.status = TaskStatus::Submitted;
+        s.task_manager().add_task(task).await.unwrap();
+        {
+            let mut rt = s.running_tasks.lock().await;
+            rt.insert("t1".to_string(), RunningTaskEntry::new("sess-1"));
+        }
+        s.execute_task_wrapper("t1", Arc::clone(&cp)).await;
+        // executeAbility error -> handle_task_execution_failure -> FAILED + published.
+        let tasks = s
+            .task_manager()
+            .get_task(&TaskFilter::by_task_id("t1"))
+            .await
+            .unwrap();
+        assert_eq!(tasks[0].status, TaskStatus::Failed);
+        assert_eq!(failures.load(Ordering::SeqCst), 1);
+        assert!(s.running_tasks.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn execute_task_wrapper_missing_executor_fails_task() {
+        let s = make_scheduler(false, 5).await;
+        let failures = Arc::new(AtomicUsize::new(0));
+        let handler = Arc::new(CountingHandler {
+            completions: Arc::new(AtomicUsize::new(0)),
+            interactions: Arc::new(AtomicUsize::new(0)),
+            failures: Arc::clone(&failures),
+        });
+        s.event_queue().set_event_handler(handler).await;
+        s.event_queue().subscribe(s.card().id(), "sess-1").await.unwrap();
+        let cp = cockpit("sess-1");
+        s.register_session("sess-1", Arc::clone(&cp)).await;
+        // No executor registered for "react".
+        let mut task = Task::new("sess-1", "t1", "react");
+        task.status = TaskStatus::Submitted;
+        s.task_manager().add_task(task).await.unwrap();
+        {
+            let mut rt = s.running_tasks.lock().await;
+            rt.insert("t1".to_string(), RunningTaskEntry::new("sess-1"));
+        }
+        s.execute_task_wrapper("t1", Arc::clone(&cp)).await;
+        let tasks = s
+            .task_manager()
+            .get_task(&TaskFilter::by_task_id("t1"))
+            .await
+            .unwrap();
+        assert_eq!(tasks[0].status, TaskStatus::Failed);
+        assert_eq!(failures.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn start_picks_up_submitted_task_and_completes() {
+        let s = Arc::new(make_scheduler(false, 5).await);
+        // Short schedule interval for a fast test.
+        {
+            let mut cfg = make_config(false, 5);
+            cfg.base.schedule_interval = 0.05;
+            s.set_config(cfg).await;
+        }
+        let cp = cockpit("sess-1");
+        s.register_session("sess-1", Arc::clone(&cp)).await;
+        s.register_executor(
+            "react",
+            Arc::new(MockExecutor {
+                chunks: vec![completion_chunk()],
+                error: None,
+            }),
+        )
+        .await;
+        let mut task = Task::new("sess-1", "t1", "react");
+        task.status = TaskStatus::Submitted;
+        s.task_manager().add_task(task).await.unwrap();
+
+        Arc::clone(&s).start().await;
+        // Poll for completion (loop runs every 50ms).
+        let mut completed = false;
+        for _ in 0..50 {
+            let tasks = s
+                .task_manager()
+                .get_task(&TaskFilter::by_task_id("t1"))
+                .await
+                .unwrap();
+            if tasks[0].status == TaskStatus::Completed {
+                completed = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        s.stop().await;
+        assert!(completed, "task should have been picked up + completed");
+        assert!(!s.is_running());
+    }
+
+    #[tokio::test]
+    async fn start_stop_lifecycle_no_tasks() {
+        let s = Arc::new(make_scheduler(false, 5).await);
+        {
+            let mut cfg = make_config(false, 5);
+            cfg.base.schedule_interval = 0.05;
+            s.set_config(cfg).await;
+        }
+        assert!(!s.is_running());
+        Arc::clone(&s).start().await;
+        assert!(s.is_running());
+        // Let the loop tick once with no tasks.
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        s.stop().await;
+        assert!(!s.is_running());
+        assert!(s.running_tasks.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn pause_cancel_not_running_returns_false() {
+        let s = make_scheduler(false, 5).await;
+        let cp = cockpit("sess-1");
+        s.register_session("sess-1", Arc::clone(&cp)).await;
+        s.task_manager()
+            .add_task(Task::new("sess-1", "t1", "react"))
+            .await
+            .unwrap();
+        // No running entry -> both return false.
+        assert!(!s.pause_task("t1").await);
+        assert!(!s.cancel_task("t1").await);
+    }
+
+    #[tokio::test]
+    async fn pause_cancel_unknown_task_returns_false() {
+        let s = make_scheduler(false, 5).await;
+        assert!(!s.pause_task("nope").await);
+        assert!(!s.cancel_task("nope").await);
+    }
+
+    #[tokio::test]
+    async fn cancel_task_with_running_entry() {
+        let s = make_scheduler(false, 5).await;
+        let cp = cockpit("sess-1");
+        s.register_session("sess-1", Arc::clone(&cp)).await;
+        s.task_manager()
+            .add_task(Task::new("sess-1", "t1", "react"))
+            .await
+            .unwrap();
+        // Plant a running entry with a cancelable executor + a dummy handle.
+        let handle = tokio::spawn(async {});
+        {
+            let mut rt = s.running_tasks.lock().await;
+            rt.insert(
+                "t1".to_string(),
+                RunningTaskEntry {
+                    session_id: "sess-1".to_string(),
+                    executor: Some(Arc::new(PausableExecutor)),
+                    handle: Some(handle),
+                },
+            );
+        }
+        assert!(s.cancel_task("t1").await);
+        let tasks = s
+            .task_manager()
+            .get_task(&TaskFilter::by_task_id("t1"))
+            .await
+            .unwrap();
+        assert_eq!(tasks[0].status, TaskStatus::Canceled);
+    }
+
+    #[tokio::test]
+    async fn pause_task_with_running_entry() {
+        let s = make_scheduler(false, 5).await;
+        let cp = cockpit("sess-1");
+        s.register_session("sess-1", Arc::clone(&cp)).await;
+        s.task_manager()
+            .add_task(Task::new("sess-1", "t1", "react"))
+            .await
+            .unwrap();
+        let handle = tokio::spawn(async {});
+        {
+            let mut rt = s.running_tasks.lock().await;
+            rt.insert(
+                "t1".to_string(),
+                RunningTaskEntry {
+                    session_id: "sess-1".to_string(),
+                    executor: Some(Arc::new(PausableExecutor)),
+                    handle: Some(handle),
+                },
+            );
+        }
+        assert!(s.pause_task("t1").await);
+        let tasks = s
+            .task_manager()
+            .get_task(&TaskFilter::by_task_id("t1"))
+            .await
+            .unwrap();
+        assert_eq!(tasks[0].status, TaskStatus::Paused);
     }
 }
