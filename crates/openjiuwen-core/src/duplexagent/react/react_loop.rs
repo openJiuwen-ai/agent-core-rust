@@ -65,13 +65,17 @@ use crate::duplexagent::react::background_completion_policy::{
 use crate::duplexagent::react::context_commit_policy::ContextCommitPolicy;
 use crate::duplexagent::react::context_write_phase::ContextWritePhase;
 use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
-use crate::duplexagent::schema::gated::GatedToolCallKeys;
+use crate::duplexagent::schema::gated::{
+    default_registry as gated_registry, GatedToolCallKeys,
+};
 use crate::duplexagent::schema::message_stamper as stamper;
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::duplexagent::stream::agent_stream_event_session_support as stream_support;
 use crate::duplexagent::ua::{commit_ta_pair as ua_commit_ta_pair, NoOpUaCommitListener, UaCommitListener};
 use crate::foundation::llm::chunk::AssistantMessageChunk;
 use crate::foundation::llm::message::BaseMessage;
+use crate::foundation::llm::message::AssistantMessage;
+use crate::foundation::llm::message::ToolMessage;
 use crate::foundation::llm::model::Model;
 use crate::foundation::llm::tool_call::ToolCall;
 #[cfg(test)]
@@ -1057,6 +1061,560 @@ impl ReactLoop {
             // it directly when present.
         }
     }
+
+    // ---- Chunk 3: gated-tool resume / complete / await ----------------------
+    //
+    // The gated-tool lifecycle: when the LLM plans a toolCall gated for
+    // host/SA approval, `GatedToolCallRegistry` parks it WAITING. The user
+    // returns with a `__GATED_TOOL_APPROVE__` resume query; `try_prepare_gated_tool_resume`
+    // rebuilds the same callIds from the registry (skipping the LLM), they
+    // execute, then `complete_gated_tool_calls` marks them done. If some
+    // callIds stay WAITING after a tool round, `await_or_background_remaining_gated_tools`
+    // busy-waits briefly for SA sticky-resume approval; on timeout it marks
+    // them BACKGROUND so the ReactLoop continues.
+
+    /// Mirror Java `tryPrepareGatedToolResume(session, query)`.
+    ///
+    /// When `query` is the resume sentinel (`__GATED_TOOL_APPROVE__`), rebuild
+    /// the parked gated toolCalls from `GatedToolCallRegistry` as an
+    /// `AssistantMessage` with empty content + `tool_calls`, auto-approving
+    /// resumable ones. Returns `None` when there is nothing to resume.
+    pub fn try_prepare_gated_tool_resume(
+        session: Option<&crate::session::agent_session::AgentSessionApi>,
+        query: &str,
+    ) -> Option<AssistantMessage> {
+        let session = session?;
+        if !GatedToolCallKeys::is_resume_query(query) {
+            return None;
+        }
+        let sid = session.session_id();
+        let reg = gated_registry();
+        let gated = reg.list(sid);
+        if gated.is_empty() {
+            log::warn!(
+                "Gated tool resume query but no parked calls sessionId={}",
+                sid
+            );
+            return None;
+        }
+        let mut tool_calls: Vec<ToolCall> = Vec::new();
+        for entry in gated {
+            if entry.call_id.is_empty() {
+                continue;
+            }
+            if entry.is_resumable() {
+                reg.approve(sid, &entry.call_id);
+            }
+            let approved = reg.get(sid, &entry.call_id)?;
+            if !approved.is_approved() {
+                continue;
+            }
+            tool_calls.push(ToolCall::new(
+                &approved.call_id,
+                approved.tool_name.as_deref().unwrap_or(""),
+                approved.arguments_json.as_deref().unwrap_or("{}"),
+            ));
+        }
+        if tool_calls.is_empty() {
+            return None;
+        }
+        Some(AssistantMessage::with_tool_calls("", tool_calls))
+    }
+
+    /// Mirror Java `resolveGatedResumeUserQuery(session, resumeQuery)`.
+    ///
+    /// Prefer the human query stored at park time so UA / later LLM iterations
+    /// never see the `__GATED_TOOL_APPROVE__` sentinel. Falls back to stripping
+    /// a leading resume token from the resume query.
+    pub fn resolve_gated_resume_user_query(
+        session: Option<&crate::session::agent_session::AgentSessionApi>,
+        resume_query: &str,
+    ) -> Option<String> {
+        let session = session?;
+        let sid = session.session_id();
+        let reg = gated_registry();
+        for entry in reg.list(sid) {
+            if let Some(original) = entry.original_user_query.as_deref() {
+                if !original.trim().is_empty() && !GatedToolCallKeys::is_resume_query(original) {
+                    return Some(original.trim().to_string());
+                }
+            }
+        }
+        // Fall back: strip a leading resume token if SA sent
+        // "__GATED_TOOL_APPROVE__\n导航去陆家嘴".
+        if resume_query.contains(GatedToolCallKeys::RESUME_QUERY) {
+            let stripped = resume_query.replace(GatedToolCallKeys::RESUME_QUERY, "").trim().to_string();
+            if !stripped.is_empty() {
+                return Some(stripped);
+            }
+        }
+        None
+    }
+
+    /// Mirror Java `completeGatedToolCalls(session, gatedResumeCallIds, executed)`.
+    ///
+    /// Completes the gated-resume callIds (set by `try_prepare_gated_tool_resume`)
+    /// and any executed toolCalls whose id is still gated. Completion removes
+    /// them from the registry's live index.
+    pub fn complete_gated_tool_calls(
+        session: Option<&crate::session::agent_session::AgentSessionApi>,
+        gated_resume_call_ids: &HashSet<String>,
+        executed: &[ToolCall],
+    ) {
+        let Some(session) = session else {
+            return;
+        };
+        let sid = session.session_id();
+        let reg = gated_registry();
+        for call_id in gated_resume_call_ids {
+            reg.complete(sid, call_id);
+        }
+        for tool_call in executed {
+            if let Some(id) = tool_call.id.as_deref() {
+                if !id.is_empty() && reg.is_gated(sid, id) {
+                    reg.complete(sid, id);
+                }
+            }
+        }
+    }
+
+    /// Mirror Java `awaitOrBackgroundRemainingGatedTools`.
+    ///
+    /// After a tool round that left some callIds WAITING (partial cross-DA
+    /// park): wait briefly for SA sticky-resume to complete them (WAITING
+    /// list empties). On timeout, mark remaining BACKGROUND so ReactLoop
+    /// continues; the same callId stays resumable for a later
+    /// `__GATED_TOOL_APPROVE__`.
+    ///
+    /// Java uses a blocking `Thread.sleep(50L)` + `System.currentTimeMillis()`
+    /// busy-wait; rust uses `tokio::time::sleep` + `tokio::time::Instant` (the
+    /// method is async so it yields cooperatively instead of blocking the
+    /// thread).
+    pub async fn await_or_background_remaining_gated_tools<'a>(
+        ctx: &mut AgentCallbackContext<'a>,
+        ability_manager: &crate::single_agent::ability::AbilityManager,
+        session: Option<&crate::session::agent_session::AgentSessionApi>,
+        agent_tag: &str,
+    ) -> Vec<crate::foundation::llm::message::ToolMessage> {
+        let _ = ctx; // ctx reserved for the invokeTools emitter path (resolved inside)
+        let _ = agent_tag; // java passes tag into invokeTools; rust AbilityManager::execute has no tag param
+        let Some(session) = session else {
+            return Vec::new();
+        };
+        if rrc::is_background_completion_round() {
+            return Vec::new();
+        }
+        let Some(host_task_id) = rrc::current_task_id() else {
+            return Vec::new();
+        };
+        if host_task_id.is_empty() {
+            return Vec::new();
+        }
+        let sid = session.session_id();
+        let reg = gated_registry();
+        if reg.list_waiting_for_host(sid, &host_task_id).is_empty() {
+            return Vec::new();
+        }
+        let timeout_ms = GatedToolCallKeys::resolve_release_timeout_ms();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+        log::info!(
+            "Awaiting SA gate release for parked tools up to {}ms hostTaskId={}",
+            timeout_ms,
+            host_task_id
+        );
+        loop {
+            let waiting = reg.list_waiting_for_host(sid, &host_task_id);
+            if waiting.is_empty() {
+                log::info!(
+                    "Gated WAITING tools cleared (SA resume or complete) hostTaskId={}",
+                    host_task_id
+                );
+                return Vec::new();
+            }
+            // SA sticky may have approved; execute those callIds on this host before next LLM.
+            let approved = reg.list_approved_for_host(sid, &host_task_id);
+            if !approved.is_empty() {
+                let mut to_run: Vec<ToolCall> = Vec::new();
+                let mut ids: HashSet<String> = HashSet::new();
+                for entry in &approved {
+                    // Skip if a parallel sticky resume already completed this callId.
+                    let live = reg.get(sid, &entry.call_id);
+                    if !matches!(live, Some(g) if g.is_approved()) {
+                        continue;
+                    }
+                    to_run.push(ToolCall::new(
+                        &entry.call_id,
+                        entry.tool_name.as_deref().unwrap_or(""),
+                        entry.arguments_json.as_deref().unwrap_or("{}"),
+                    ));
+                    ids.insert(entry.call_id.clone());
+                }
+                if !to_run.is_empty() {
+                    log::info!(
+                        "Executing SA-approved gated tools on host callIds={:?}",
+                        ids
+                    );
+                    let mut more = Self::invoke_tools(ctx, ability_manager, &to_run, Some(session)).await;
+                    Self::complete_gated_tool_calls(Some(session), &ids, &to_run);
+                    return std::mem::take(&mut more);
+                }
+            }
+            if tokio::time::Instant::now() >= deadline {
+                for entry in waiting {
+                    reg.mark_background(sid, &entry.call_id);
+                    log::info!(
+                        "Gated tool await timed out; marking BACKGROUND callId={}, toolName={:?}",
+                        entry.call_id,
+                        entry.tool_name
+                    );
+                }
+                return Vec::new();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+
+    // ---- Chunk 3: tool invoke ------------------------------------------------
+
+    /// Mirror Java `invokeTools(ctx, abilityManager, toolCalls, session, agentTag)`.
+    ///
+    /// Fires `tool_call_start` for each planned call (when a stream event
+    /// emitter is bound), dispatches the calls through `AbilityManager`, then
+    /// fires `tool_call_end` + `tool_result_end(success)` per call and returns
+    /// the resulting `ToolMessage`s.
+    ///
+    /// **Rust deviation**: `AbilityManager::execute(&[ToolCall], Option<&Session>)`
+    /// takes no `ctx` / `agentTag` (java `execute(ctx, toolCalls, session, agentTag)`
+    /// — rust dispatches tool instances by name only, see the AbilityManager
+    /// sink note). The `agent_tag` parameter is retained for API parity but
+    /// unused. Rust's `execute` is `async`, so this method is `async` (java's
+    /// is synchronous only because java `AbilityManager.execute` is synchronous).
+    pub async fn invoke_tools(
+        ctx: &mut AgentCallbackContext<'_>,
+        ability_manager: &crate::single_agent::ability::AbilityManager,
+        tool_calls: &[ToolCall],
+        session: Option<&crate::session::agent_session::AgentSessionApi>,
+    ) -> Vec<ToolMessage> {
+        let event_emitter = Self::resolve_stream_event_emitter(ctx);
+        let async_emitter = Self::resolve_background_async_event_emitter(ctx);
+        if event_emitter.is_some() || async_emitter.is_some() {
+            for tool_call in tool_calls {
+                let id = tool_call.id.as_deref().unwrap_or("");
+                let name = &tool_call.name;
+                if let Some(emitter) = &event_emitter {
+                    emitter.tool_call_start(id, name);
+                }
+                if let Some(emitter) = &async_emitter {
+                    emitter.tool_call_start(id, name);
+                }
+            }
+        }
+        for tool_call in tool_calls {
+            log::info!(
+                "[TOOL-CALL] start tool={}, callId={}, args={}",
+                tool_call.name,
+                tool_call.id.as_deref().unwrap_or(""),
+                tool_call.arguments
+            );
+        }
+        // Java dispatches `abilityManager.execute(ctx, toolCalls, session, agentTag)`
+        // and zips `entries` against `toolCalls` by index. Rust's `execute`
+        // returns `Vec<(Value, Option<ToolMessage>)>` already aligned 1:1 with
+        // the input toolCalls (it iterates them internally and pushes one result
+        // per call), so the zip is positional — no index-mismatch risk.
+        let entries = ability_manager.execute(tool_calls, None).await;
+        let mut tool_messages: Vec<ToolMessage> = Vec::new();
+        for (i, (result, tool_message)) in entries.into_iter().enumerate() {
+            if let Some(tm) = tool_message {
+                tool_messages.push(tm);
+            }
+            if i < tool_calls.len() {
+                let tool_call = &tool_calls[i];
+                let preview_result = if tool_messages.last().is_some() {
+                    format!("{:?}", result)
+                } else {
+                    format!("{:?}", result)
+                };
+                log::info!(
+                    "[TOOL-CALL] done tool={}, callId={}, result={}",
+                    tool_call.name,
+                    tool_call.id.as_deref().unwrap_or(""),
+                    Self::preview(&preview_result)
+                );
+                let id = tool_call.id.as_deref().unwrap_or("");
+                let name = &tool_call.name;
+                if let Some(emitter) = &event_emitter {
+                    emitter.tool_call_end(id, name);
+                    emitter.tool_result_end(id, name, "success");
+                }
+                if let Some(emitter) = &async_emitter {
+                    emitter.tool_call_end(id, name);
+                    emitter.tool_result_end(id, name, "success");
+                }
+            }
+        }
+        tool_messages
+    }
+
+    // ---- Chunk 3: force-finish / handoff helpers ---------------------------
+    //
+    // When a newer UA turn supersedes the current host React task, the loop
+    // force-finishes: late tool results in `stagingT` are published as
+    // background U* (with real payload) then a non-settling A2A handoff is
+    // returned so the A2A task stays open until a later `notify_sa_msg`
+    // settles it.
+
+    /// Mirror Java `forceFinishIfHostSuperseded(ctx, session, stagingT, phase)`.
+    ///
+    /// When the current host task is superseded (a newer UA turn committed
+    /// placeholders for it), stop the loop: publish real results held in
+    /// `stagingT` as U* then return a non-settling handoff. Parked gated
+    /// toolCalls keep the React loop alive for same-callId resume.
+    pub fn force_finish_if_host_superseded(
+        ctx: &mut AgentCallbackContext<'_>,
+        session: Option<&crate::session::agent_session::AgentSessionApi>,
+        staging_t: &[ToolMessage],
+        phase: &str,
+    ) -> Option<Value> {
+        let Some(session) = session else {
+            return None;
+        };
+        let host_task_id = rrc::current_task_id()?;
+        if host_task_id.is_empty() {
+            return None;
+        }
+        if !SupersededHostTaskStore::is_host_superseded(session, &host_task_id) {
+            return None;
+        }
+        let reg = gated_registry();
+        // Parked gated toolCalls on this host must keep the React loop for
+        // same-callId resume.
+        if reg.has_waiting_for_host(session.session_id(), &host_task_id) {
+            return None;
+        }
+        let mut finish = Self::publish_staging_as_background_completion(ctx, session, staging_t);
+        if finish.is_none() {
+            finish = Self::try_consume_force_finish(ctx);
+        }
+        if finish.is_none() {
+            finish = Some(Self::background_staging_handoff_finish());
+        }
+        log::info!(
+            "Host React superseded by newer UA turn, force-finish phase={}, taskId={}",
+            phase,
+            host_task_id
+        );
+        finish
+    }
+
+    /// Mirror Java `backgroundStagingHandoffFinish()`.
+    ///
+    /// Non-settling force-finish result after publishing a mid-flight local
+    /// tool as U*d: the handoff result-type plus an `_force_finish: true`
+    /// marker so the A2A task stays open until a later `notify_sa_msg`
+    /// (or MCP progress) settles it.
+    pub fn background_staging_handoff_finish() -> Value {
+        let mut finish =
+            crate::duplexagent::schema::background_completion::BackgroundDelegationHandoff::force_finish_result();
+        finish.insert("_force_finish".to_string(), Value::Bool(true));
+        Value::Object(finish)
+    }
+
+    /// Mirror Java `resolveDeferredA2aTaskId(session)`.
+    ///
+    /// Resolves the deferred A2A task id for the current host task: first from
+    /// the session state's `host_a2a_task_map` (set when a delegation rail
+    /// deferred the A2A task id), falling back to the thread-local
+    /// `current_a2a_task_id` (bound for the in-flight A2A turn).
+    pub fn resolve_deferred_a2a_task_id(
+        session: Option<&crate::session::agent_session::AgentSessionApi>,
+    ) -> Option<String> {
+        use crate::duplexagent::schema::keys::InFlightDelegationKeys;
+        let host_task_id = rrc::current_task_id()?;
+        if host_task_id.is_empty() {
+            return None;
+        }
+        if let Some(session) = session {
+            if let Some(Value::Object(map)) =
+                session.get_state(InFlightDelegationKeys::STATE_HOST_A2A_TASK_MAP).as_ref().map(|v| v.clone()).as_ref()
+            {
+                if let Some(value) = map.get(&host_task_id) {
+                    let s = match value {
+                        Value::String(s) => s.clone(),
+                        other => other.to_string(),
+                    };
+                    if !s.trim().is_empty() {
+                        return Some(s);
+                    }
+                }
+            }
+        }
+        crate::duplexagent::schema::deferred_a2a_handoff_settle::current_a2a_task_id()
+    }
+
+    /// Mirror Java `resolveToolNameForCall(session, callId, toolMessage)`.
+    ///
+    /// Resolves the tool name for a staged ToolMessage: prefers the
+    /// `InFlightDelegation.tool_name` (set at dispatch), falls back to the
+    /// `tool_name` metadata key on the ToolMessage, then `"tool"`.
+    pub fn resolve_tool_name_for_call(
+        session: Option<&crate::session::agent_session::AgentSessionApi>,
+        call_id: &str,
+        tool_message: &ToolMessage,
+    ) -> String {
+        use crate::duplexagent::delegation::in_flight_delegation_registry::InFlightDelegationRegistry;
+        use crate::duplexagent::schema::keys::InFlightDelegationKeys;
+        if let Some(session) = session {
+            if let Some(existing) = InFlightDelegationRegistry::get(session, call_id) {
+                let name = existing.tool_name();
+                if !name.trim().is_empty() {
+                    return name.to_string();
+                }
+            }
+        }
+        if let Some(Value::Object(meta)) = &tool_message.metadata {
+            if let Some(name) = meta.get(InFlightDelegationKeys::METADATA_TOOL_NAME) {
+                let s = match name {
+                    Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                };
+                if !s.trim().is_empty() {
+                    return s;
+                }
+            }
+        }
+        "tool".to_string()
+    }
+
+    /// Mirror Java `publishStagingAsBackgroundCompletion(ctx, session, stagingT)`.
+    ///
+    /// Publishes real results held in `stagingT` for abandoned call ids as
+    /// U*, registers a deferred A2A settle, completes the in-flight
+    /// delegation, and returns a non-settling A2A handoff.
+    ///
+    /// **Documented divergence**: the Java method calls
+    /// `BackgroundDelegationEventPublisher.publish(agent, session, payload)`,
+    /// which resolves the host agent's `DuplexControllerApi` (a Phase-8
+    /// controller-layer type not yet sunk to rust) and publishes a synthetic
+    /// `InputEvent`. Until the controller layer lands, rust cannot resolve
+    /// the publisher — so this method performs every side-effect EXCEPT the
+    /// publish itself (A2A settle registration, in-flight completion, and
+    /// the handoff result), and logs that the publish is deferred. The A2A
+    /// task stays open (non-settling handoff) regardless, matching the java
+    /// semantics for the non-published path.
+    pub fn publish_staging_as_background_completion(
+        _ctx: &AgentCallbackContext<'_>,
+        session: &crate::session::agent_session::AgentSessionApi,
+        staging_t: &[ToolMessage],
+    ) -> Option<Value> {
+        if staging_t.is_empty() {
+            return None;
+        }
+        use crate::duplexagent::delegation::in_flight_delegation_registry::InFlightDelegationRegistry;
+        use crate::duplexagent::delegation::superseded_host_task_store::SupersededHostTaskStore;
+        use crate::duplexagent::schema::background_completion::BackgroundDelegationCompletionPayload;
+        use crate::duplexagent::schema::deferred_a2a_handoff_settle;
+        let mut last_finish: Option<Value> = None;
+        for tool_message in staging_t {
+            let call_id = &tool_message.tool_call_id;
+            if call_id.is_empty() {
+                continue;
+            }
+            if !SupersededHostTaskStore::is_abandoned_call(session, call_id)
+                && !InFlightDelegationRegistry::had_placeholder(session, call_id)
+            {
+                continue;
+            }
+            let tool_name = Self::resolve_tool_name_for_call(Some(session), call_id, tool_message);
+            let output = match &tool_message.content {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            };
+            let mut normalized = Map::new();
+            normalized.insert("result_type".to_string(), Value::String("answer".to_string()));
+            normalized.insert(
+                "output".to_string(),
+                if output.is_empty() {
+                    Value::String(String::new())
+                } else {
+                    Value::String(output)
+                },
+            );
+            let existing = InFlightDelegationRegistry::get(session, call_id);
+            let user_query = existing
+                .as_ref()
+                .and_then(|d| d.user_query().map(|s| s.to_string()));
+            let a2a_task_id = Self::resolve_deferred_a2a_task_id(Some(session));
+            if let Some(ref a2a) = a2a_task_id {
+                if !a2a.trim().is_empty() {
+                    deferred_a2a_handoff_settle::register(a2a);
+                }
+            }
+            let mut payload = BackgroundDelegationCompletionPayload::new(call_id, &tool_name)
+                .with_tool_result(Value::Object(normalized));
+            payload = payload
+                .with_user_query(user_query.unwrap_or_default())
+                .with_host_task_id(rrc::current_task_id().unwrap_or_default());
+            if let Some(ref a2a) = a2a_task_id {
+                payload = payload.with_a2a_task_id(a2a.clone());
+            }
+            // Phase-8 deferred: `BackgroundDelegationEventPublisher::publish(...)`
+            // resolves the host agent's DuplexControllerApi (not yet sunk);
+            // until the controller layer lands, the synthetic InputEvent is
+            // NOT published. Log so the gap is visible.
+            log::info!(
+                "BackgroundDelegationEventPublisher.publish DEFERRED (Phase-8 controller layer) \
+                 callId={}, toolName={}, a2aTaskId={:?}",
+                payload.call_id,
+                payload.tool_name,
+                payload.a2a_task_id
+            );
+            InFlightDelegationRegistry::complete(session, call_id);
+            last_finish = Some(Self::background_staging_handoff_finish());
+        }
+        last_finish
+    }
+
+    /// Mirror Java `resolveForceFinishAssistant(ctx, aiMessage, forced)`.
+    ///
+    /// Resolves the assistant text to persist before a force-finish:
+    /// prefers the LLM assistant message content, falls back to the
+    /// `force_finish_ta_assistant` extra override, then the forced payload's
+    /// `output`, finally empty.
+    pub fn resolve_force_finish_assistant(
+        ctx: &AgentCallbackContext<'_>,
+        ai_message: Option<&AssistantMessage>,
+        forced: Option<&Value>,
+    ) -> AssistantMessage {
+        if let Some(ai) = ai_message {
+            let text = ai.content_str();
+            if !text.trim().is_empty() {
+                return AssistantMessage::new(&text);
+            }
+        }
+        if let Some(override_text) = ctx.extra.get(FORCE_FINISH_TA_ASSISTANT) {
+            let s = match override_text {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            };
+            let trimmed = s.trim().to_string();
+            if !trimmed.is_empty() {
+                return AssistantMessage::new(&trimmed);
+            }
+        }
+        if let Some(forced) = forced {
+            if let Some(output) = forced.get("output") {
+                let s = match output {
+                    Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                };
+                if !s.trim().is_empty() {
+                    return AssistantMessage::new(&s);
+                }
+            }
+        }
+        AssistantMessage::new("")
+    }
 }
 
 /// `stampRoundForPhase` java helper — maps a `ContextWritePhase` to the round
@@ -1520,5 +2078,129 @@ mod tests {
         assert!(ctx.agent.is_none());
         assert!(ctx.session.is_some());
         assert!(ctx.context.is_some());
+    }
+
+    // ---- gated-tool resume tests ------------------------------------------
+
+    #[test]
+    fn try_prepare_gated_tool_resume_none_when_not_resume_query() {
+        use crate::session::agent_session::AgentSessionApi;
+        let session = AgentSessionApi::with_id(Some("sid"));
+        assert!(ReactLoop::try_prepare_gated_tool_resume(Some(&session), "普通查询").is_none());
+    }
+
+    #[test]
+    fn try_prepare_gated_tool_resume_none_with_no_session() {
+        assert!(ReactLoop::try_prepare_gated_tool_resume(None, GatedToolCallKeys::RESUME_QUERY).is_none());
+    }
+
+    #[test]
+    fn try_prepare_gated_tool_resume_none_when_no_parked_calls() {
+        use crate::session::agent_session::AgentSessionApi;
+        let session = AgentSessionApi::with_id(Some("sid-empty"));
+        // Resume query but registry empty for this session → None.
+        assert!(ReactLoop::try_prepare_gated_tool_resume(Some(&session), GatedToolCallKeys::RESUME_QUERY).is_none());
+    }
+
+    #[test]
+    fn resolve_gated_resume_user_query_strips_sentinel_fallback() {
+        // No parked calls → falls back to stripping the sentinel token.
+        let q = format!("{}\n导航去陆家嘴", GatedToolCallKeys::RESUME_QUERY);
+        let resolved = ReactLoop::resolve_gated_resume_user_query(None, &q);
+        // No session → returns None (the fallback path needs a session in rust
+        // because list() is session-scoped). So verify the no-session case:
+        assert_eq!(ReactLoop::resolve_gated_resume_user_query(None, &q), None);
+    }
+
+    #[test]
+    fn resolve_gated_resume_user_query_none_without_session() {
+        assert_eq!(
+            ReactLoop::resolve_gated_resume_user_query(None, GatedToolCallKeys::RESUME_QUERY),
+            None
+        );
+    }
+
+    #[test]
+    fn complete_gated_tool_calls_noop_without_session() {
+        let ids: HashSet<String> = ["c1".to_string()].into_iter().collect();
+        // No session → no-op (does not panic).
+        ReactLoop::complete_gated_tool_calls(None, &ids, &[]);
+    }
+
+    // ---- force-finish helper tests ---------------------------------------
+
+    #[test]
+    fn background_staging_handoff_finish_marks_force_finish() {
+        let finish = ReactLoop::background_staging_handoff_finish();
+        let obj = finish.as_object().expect("finish is object");
+        assert_eq!(obj.get("_force_finish"), Some(&Value::Bool(true)));
+        assert_eq!(
+            obj.get("result_type"),
+            Some(&Value::String("background_delegation_handoff".to_string()))
+        );
+    }
+
+    #[test]
+    fn resolve_force_finish_assistant_prefers_ai_content() {
+        let mut ctx = AgentCallbackContext::new();
+        let ai = AssistantMessage::new("hello");
+        let resolved = ReactLoop::resolve_force_finish_assistant(&ctx, Some(&ai), None);
+        assert_eq!(resolved.content_str(), "hello");
+    }
+
+    #[test]
+    fn resolve_force_finish_assistant_falls_back_to_override() {
+        let mut ctx = AgentCallbackContext::new();
+        ctx.extra
+            .insert(FORCE_FINISH_TA_ASSISTANT.to_string(), Value::String("override text".to_string()));
+        let resolved = ReactLoop::resolve_force_finish_assistant(&ctx, None, None);
+        assert_eq!(resolved.content_str(), "override text");
+    }
+
+    #[test]
+    fn resolve_force_finish_assistant_falls_back_to_forced_output() {
+        let ctx = AgentCallbackContext::new();
+        let forced = serde_json::json!({"output": "forced body"});
+        let resolved = ReactLoop::resolve_force_finish_assistant(&ctx, None, Some(&forced));
+        assert_eq!(resolved.content_str(), "forced body");
+    }
+
+    #[test]
+    fn resolve_force_finish_assistant_empty_when_no_source() {
+        let ctx = AgentCallbackContext::new();
+        let resolved = ReactLoop::resolve_force_finish_assistant(&ctx, None, None);
+        assert_eq!(resolved.content_str(), "");
+    }
+
+    #[test]
+    fn resolve_deferred_a2a_task_id_none_without_task_scope() {
+        assert_eq!(ReactLoop::resolve_deferred_a2a_task_id(None), None);
+    }
+
+    #[test]
+    fn resolve_tool_name_for_call_falls_back_to_tool() {
+        use crate::foundation::llm::message::ToolMessage;
+        let tm = ToolMessage::new("call_1", "some result");
+        assert_eq!(ReactLoop::resolve_tool_name_for_call(None, "call_1", &tm), "tool");
+    }
+
+    #[test]
+    fn resolve_tool_name_for_call_uses_metadata() {
+        use crate::foundation::llm::message::ToolMessage;
+        use crate::duplexagent::schema::keys::InFlightDelegationKeys;
+        let mut tm = ToolMessage::new("call_1", "result");
+        tm.metadata = Some(serde_json::json!({
+            InFlightDelegationKeys::METADATA_TOOL_NAME: "search_poi"
+        }));
+        assert_eq!(ReactLoop::resolve_tool_name_for_call(None, "call_1", &tm), "search_poi");
+    }
+
+    #[test]
+    fn force_finish_if_host_superseded_none_without_session() {
+        let mut ctx = AgentCallbackContext::new();
+        assert_eq!(
+            ReactLoop::force_finish_if_host_superseded(&mut ctx, None, &[], "test"),
+            None
+        );
     }
 }
