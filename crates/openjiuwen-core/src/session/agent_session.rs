@@ -743,6 +743,14 @@ impl CockpitAgentSessionApi {
         &self.inner
     }
 
+    /// Clone the inner `Arc<AgentSessionApi>`. Mirrors Java holding a shared
+    /// reference to the underlying `AgentSessionApi` (e.g. `MatchContext.fromSession`
+    /// needs an owned handle). There is no Java counterpart accessor because Java
+    /// passes the reference directly.
+    pub fn inner_arc(&self) -> Arc<AgentSessionApi> {
+        Arc::clone(&self.inner)
+    }
+
     // ---- task-scoped writers ----
 
     /// Bind a writer to a task id (mirrors `bindTaskWriter(taskId, writer)`).
