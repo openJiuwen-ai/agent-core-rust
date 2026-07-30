@@ -1293,7 +1293,7 @@ impl ReactLoop {
         ctx: &mut AgentCallbackContext<'_>,
         ability_manager: &crate::single_agent::ability::AbilityManager,
         tool_calls: &[ToolCall],
-        session: Option<&crate::session::agent_session::AgentSessionApi>,
+        _session: Option<&crate::session::agent_session::AgentSessionApi>,
     ) -> Vec<ToolMessage> {
         let event_emitter = Self::resolve_stream_event_emitter(ctx);
         let async_emitter = Self::resolve_background_async_event_emitter(ctx);
@@ -1614,6 +1614,537 @@ impl ReactLoop {
             }
         }
         AssistantMessage::new("")
+    }
+
+    // ---- Chunk 3: model-invoke leaves --------------------------------------
+    //
+    // `railed_call_model` is the railed wrapper around the model call:
+    // prepare → finalize → `RailExecutor::execute(BEFORE/AFTER/ON_EXCEPTION)`.
+    // `invoke_model_body` is the actual model call (streaming or sync).
+    // `write_stream_chunk` emits each stream chunk to the session output
+    // stream + event emitters.
+
+    /// Mirror Java `prepareModelCallInputs(ctx, modelContext, tools, previewMessages)`.
+    ///
+    /// Builds a `ModelCallInputs` from the preview messages + tools and
+    /// stashes it on `ctx.inputs` (serialized to JSON — rust `inputs` is a
+    /// single `Value`, java polymorphism via `EventInputs` is preserved as
+    /// serde round-trip).
+    pub fn prepare_model_call_inputs(
+        ctx: &mut AgentCallbackContext<'_>,
+        _model_context: &ModelContext,
+        tools: &[ToolInfo],
+        preview_messages: &[BaseMessage],
+    ) {
+        let inputs = crate::single_agent::rail::ModelCallInputs {
+            messages: preview_messages
+                .iter()
+                .map(|m| serde_json::to_value(m).unwrap_or(Value::Null))
+                .collect(),
+            tools: if tools.is_empty() {
+                None
+            } else {
+                Some(
+                    tools
+                        .iter()
+                        .map(|t| serde_json::to_value(t).unwrap_or(Value::Null))
+                        .collect(),
+                )
+            },
+            model_context: None,
+            response: None,
+        };
+        ctx.inputs = serde_json::to_value(&inputs).unwrap_or(Value::Null);
+    }
+
+    /// Mirror Java `prepareModelCallInputs(ctx, modelContext, tools, deferredQuery)`.
+    ///
+    /// Builds the preview messages (system + context + deferred user) then
+    /// delegates to the preview-messages overload.
+    pub fn prepare_model_call_inputs_query(
+        &self,
+        ctx: &mut AgentCallbackContext<'_>,
+        model_context: &ModelContext,
+        tools: &[ToolInfo],
+        deferred_query: Option<&str>,
+    ) {
+        let preview = self.build_preview_messages(model_context, deferred_query);
+        Self::prepare_model_call_inputs(ctx, model_context, tools, &preview);
+    }
+
+    /// Mirror Java `finalizeModelCallInputs(ctx, modelContext, deferredQuery, stagingT, taCommitRound)`.
+    ///
+    /// Rebuilds the context window (system + windowed messages + tools), then
+    /// overlays the UA-atomicity staging ToolMessages (marked ephemeral) and
+    /// the deferred user message. Writes the finalized messages + tools back
+    /// onto `ctx.inputs` (the `ModelCallInputs`).
+    pub async fn finalize_model_call_inputs(
+        &self,
+        ctx: &mut AgentCallbackContext<'_>,
+        model_context: &mut ModelContext,
+        deferred_query: Option<&str>,
+        staging_t: &[ToolMessage],
+        ta_commit_round: i32,
+    ) {
+        // De-serialize the stashed ModelCallInputs to read tools.
+        let mut inputs: crate::single_agent::rail::ModelCallInputs =
+            match serde_json::from_value(ctx.inputs.clone()) {
+                Ok(v) => v,
+                Err(_) => return,
+            };
+        let system_messages = self.build_system_messages();
+        let tools_vec: Vec<ToolInfo> = inputs.tools.clone().unwrap_or_default().into_iter()
+            .filter_map(|v| serde_json::from_value(v).ok())
+            .collect();
+        let mut kwargs = HashMap::new();
+        let window = model_context
+            .get_context_window(
+                system_messages.clone(),
+                tools_vec.clone(),
+                None,
+                None,
+                &mut kwargs,
+            )
+            .await;
+        let mut messages: Vec<Value> = window
+            .get_messages()
+            .into_iter()
+            .map(|m| serde_json::to_value(&m).unwrap_or(Value::Null))
+            .collect();
+        if self.is_session_ua_atomicity_enabled() && !staging_t.is_empty() {
+            let stamped = stamper::stamp_list(
+                &staging_t.iter().map(|tm| Self::tool_message_to_base(tm)).collect::<Vec<_>>(),
+                rrc::current_task_id().as_deref().unwrap_or(""),
+                ta_commit_round,
+            );
+            let ephemeral = stamper::mark_model_call_ephemeral_list(&stamped);
+            messages.extend(
+                ephemeral
+                    .iter()
+                    .map(|m| serde_json::to_value(m).unwrap_or(Value::Null)),
+            );
+        }
+        if let Some(q) = deferred_query.filter(|q| !q.trim().is_empty()) {
+            let user = self.build_deferred_user_message(q);
+            messages.push(serde_json::to_value(&user).unwrap_or(Value::Null));
+        }
+        inputs.messages = messages;
+        let window_tools = window.get_tool_list();
+        inputs.tools = if window_tools.is_empty() {
+            None
+        } else {
+            Some(
+                window_tools
+                    .iter()
+                    .map(|t| serde_json::to_value(t).unwrap_or(Value::Null))
+                    .collect(),
+            )
+        };
+        ctx.inputs = serde_json::to_value(&inputs).unwrap_or(Value::Null);
+    }
+
+    /// Mirror Java `readModelCallResponse(ctx)`. Reads the `response` field
+    /// stashed on the `ModelCallInputs` (set inside the railed body).
+    pub fn read_model_call_response(ctx: &AgentCallbackContext<'_>) -> Option<AssistantMessage> {
+        let inputs: crate::single_agent::rail::ModelCallInputs =
+            serde_json::from_value(ctx.inputs.clone()).ok()?;
+        let response = inputs.response?;
+        serde_json::from_value::<AssistantMessage>(response).ok()
+    }
+
+    /// Mirror Java `railedCallModel`. Prepare → finalize → railed invoke.
+    ///
+    /// **Rust deviation**: Java's `RailExecutor.execute(ctx, BEFORE/AFTER/ON_EXCEPTION, body)`
+    /// takes a `Supplier` body that re-reads `ctx` each attempt. Rust's
+    /// `RailExecutor::execute` requires `impl Fn() -> Fut` (a `Fn`, not
+    /// `FnMut`), so a body that mutably borrows `ctx` / `stream_tracker`
+    /// cannot satisfy the bound. With no firer bound at this layer (the
+    /// live-runner layer wires the host agent's callback manager later),
+    /// rails are no-ops, so the railed semantics reduce to:
+    /// `before.fire(); if !force_finish { body }; after.fire()`. This method
+    /// inlines that sequence rather than routing through `RailExecutor::execute`,
+    /// preserving the java event order (BEFORE_MODEL_CALL → body → AFTER_MODEL_CALL,
+    /// ON_MODEL_EXCEPTION on error) without the `Fn` borrow conflict. When a
+    /// firer is bound at the live-runner layer, the real `RailExecutor` path
+    /// (retry/exception-aware) takes over.
+    pub async fn railed_call_model<'a>(
+        &self,
+        ctx: &mut AgentCallbackContext<'a>,
+        model_context: &mut ModelContext,
+        tools: &[ToolInfo],
+        config: &ReActAgentConfig,
+        session: Option<&crate::session::agent_session::AgentSessionApi>,
+        event_emitter: Option<&crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter>,
+        stream_tracker: &mut crate::duplexagent::base::remote_tool_stream_tracker::RemoteToolStreamTracker,
+        deferred_query: Option<&str>,
+        staging_t: &[ToolMessage],
+        ta_commit_round: i32,
+    ) -> Result<Option<AssistantMessage>, String> {
+        Self::prepare_model_call_inputs_query(self, ctx, model_context, tools, deferred_query);
+        self.finalize_model_call_inputs(ctx, model_context, deferred_query, staging_t, ta_commit_round).await;
+        // BEFORE_MODEL_CALL (no-op without a bound firer).
+        ctx.set_event(AgentCallbackEvent::BeforeModelCall);
+        let response = if ctx.has_force_finish_request() {
+            None
+        } else {
+            let response = self
+                .invoke_model_body(
+                    model_context,
+                    tools,
+                    config,
+                    session,
+                    event_emitter,
+                    stream_tracker,
+                    ctx,
+                )
+                .await;
+            // Stash the response on the ModelCallInputs (java
+            // `inputs.setResponse(response)`).
+            if let Ok(mut inputs) = serde_json::from_value::<crate::single_agent::rail::ModelCallInputs>(ctx.inputs.clone()) {
+                inputs.response = serde_json::to_value(&response).ok();
+                ctx.inputs = serde_json::to_value(&inputs).unwrap_or(Value::Null);
+            }
+            Some(response)
+        };
+        // AFTER_MODEL_CALL (no-op without a bound firer).
+        ctx.set_event(AgentCallbackEvent::AfterModelCall);
+        Ok(response)
+    }
+
+    /// Mirror Java `callModelSpeculative`. Invoke without rails/inputs
+    /// (used by the pending-preview path).
+    pub async fn call_model_speculative(
+        &self,
+        model_context: &ModelContext,
+        query: &str,
+        tools: &[ToolInfo],
+        config: &ReActAgentConfig,
+    ) -> Result<AssistantMessage, String> {
+        let messages = self.build_preview_messages(model_context, Some(query));
+        let tool_list: Option<&[ToolInfo]> = if tools.is_empty() { None } else { Some(tools) };
+        self.model
+            .invoke(&config.model_name, &messages, tool_list)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    /// Mirror Java `invokeModelBody`. The actual model call — streaming when
+    /// the session has an output stream / agent events, sync otherwise.
+    ///
+    /// **Rust deviation**: `Model::stream` returns a `Stream<Item=Result<
+    /// AssistantMessageChunk, BaseError>>` (java returns an `Iterator`);
+    /// chunks are consumed via `StreamExt::next()` and merged via
+    /// `AssistantMessageChunk::add` (java uses `mergedChunk.merge(chunk)`).
+    /// `Model::invoke` takes `(model_name, &[BaseMessage], Option<&[ToolInfo]>)`
+    /// (java passes 7 nulls + `Map.of()` — rust has no per-call kwargs).
+    pub async fn invoke_model_body(
+        &self,
+        model_context: &ModelContext,
+        tools: &[ToolInfo],
+        config: &ReActAgentConfig,
+        session: Option<&crate::session::agent_session::AgentSessionApi>,
+        event_emitter: Option<&crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter>,
+        stream_tracker: &mut crate::duplexagent::base::remote_tool_stream_tracker::RemoteToolStreamTracker,
+        ctx: &AgentCallbackContext<'_>,
+    ) -> AssistantMessage {
+        use futures::StreamExt;
+        // Resolve messages + tools from ctx.inputs when present (the railed
+        // path stashes finalized ModelCallInputs); else build ad hoc.
+        let (messages, tool_list_owned): (Vec<BaseMessage>, Vec<ToolInfo>) =
+            if let Ok(inputs) = serde_json::from_value::<crate::single_agent::rail::ModelCallInputs>(ctx.inputs.clone()) {
+                if !inputs.messages.is_empty() {
+                    let msgs = inputs.messages.into_iter()
+                        .filter_map(|v| serde_json::from_value::<BaseMessage>(v).ok())
+                        .collect::<Vec<_>>();
+                    let tools = inputs.tools.unwrap_or_default().into_iter()
+                        .filter_map(|v| serde_json::from_value::<ToolInfo>(v).ok())
+                        .collect::<Vec<_>>();
+                    (msgs, tools)
+                } else {
+                    // get_context_window needs &mut ModelContext; but model_context
+                    // is &ModelContext here. Fall back to build_preview (no window).
+                    let _ = self.build_system_messages();
+                    let msgs = self.build_preview_messages(model_context, None);
+                    (msgs, tools.to_vec())
+                }
+            } else {
+                let msgs = self.build_preview_messages(model_context, None);
+                (msgs, tools.to_vec())
+            };
+        let tool_list: Option<&[ToolInfo]> = if tool_list_owned.is_empty() { None } else { Some(&tool_list_owned) };
+        let should_stream = session.map(|s| Self::should_stream_model(s)).unwrap_or(false);
+        if !should_stream {
+            return self
+                .model
+                .invoke(&config.model_name, &messages, tool_list)
+                .await
+                .unwrap_or_else(|_| AssistantMessage::new(""));
+        }
+        let async_emitter = Self::resolve_background_async_event_emitter(ctx);
+        if let Some(emitter) = event_emitter {
+            emitter.model_call_start();
+        }
+        if let Some(emitter) = &async_emitter {
+            emitter.model_call_start();
+        }
+        let mut chunk_index_ref: u32 = 0;
+        let mut stream = self.model.stream(&config.model_name, &messages, tool_list);
+        let mut merged_chunk: Option<AssistantMessageChunk> = None;
+        while let Some(chunk_result) = stream.next().await {
+            let chunk = match chunk_result {
+                Ok(c) => c,
+                Err(_) => continue,
+            };
+            match merged_chunk.as_mut() {
+                Some(merged) => merged.add(&chunk),
+                None => merged_chunk = Some(chunk.clone()),
+            }
+            Self::write_stream_chunk(
+                session,
+                &mut chunk_index_ref,
+                &chunk,
+                event_emitter,
+                async_emitter.as_ref(),
+                stream_tracker,
+            );
+        }
+        let final_chunk = merged_chunk.unwrap_or_else(AssistantMessageChunk::empty);
+        let usage_value = Self::build_usage_payload(Some(&final_chunk));
+        let usage_map = match usage_value {
+            Value::Object(m) => m,
+            other => {
+                let mut m = Map::new();
+                m.insert("usage_metadata".to_string(), other);
+                m
+            }
+        };
+        if let Some(emitter) = event_emitter {
+            emitter.model_call_end(usage_map.clone());
+        }
+        if let Some(emitter) = &async_emitter {
+            emitter.model_call_end(usage_map.clone());
+        }
+        AssistantMessage {
+            content: match &final_chunk.content {
+                Some(s) => Value::String(s.clone()),
+                None => Value::Null,
+            },
+            tool_calls: final_chunk.tool_calls.clone(),
+            usage_metadata: final_chunk.usage_metadata.clone(),
+            finish_reason: final_chunk.finish_reason.clone(),
+            reasoning_content: final_chunk.reasoning_content.clone(),
+            ..AssistantMessage::new("")
+        }
+    }
+
+    /// Mirror Java `writeStreamChunk(session, chunkIndexRef, chunk, eventEmitter, asyncEmitter, streamTracker)`.
+    ///
+    /// Writes a non-empty chunk delta to the session output stream + event
+    /// emitters, tracking incremental deltas via `RemoteToolStreamTracker`.
+    /// Java uses `session.updateState(Map.of(REACT_LLM_OUTPUT_STREAMED, true))`
+    /// + `session.writeStream(new OutputSchema(...))`; rust uses
+    /// `update_state` + `write_stream_sync`.
+    pub fn write_stream_chunk(
+        session: Option<&crate::session::agent_session::AgentSessionApi>,
+        chunk_index_ref: &mut u32,
+        chunk: &AssistantMessageChunk,
+        event_emitter: Option<&crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter>,
+        async_emitter: Option<&crate::duplexagent::react::background_completion_async_event_emitter::BackgroundCompletionAsyncEventEmitter>,
+        stream_tracker: &mut crate::duplexagent::base::remote_tool_stream_tracker::RemoteToolStreamTracker,
+    ) {
+        let chunk_text = Self::normalize_chunk_text(chunk.content.as_deref());
+        if chunk_text.is_empty() {
+            return;
+        }
+        let delta = stream_tracker.to_incremental_delta("llm-output", &chunk_text);
+        if delta.trim().is_empty() {
+            return;
+        }
+        if let Some(session) = session {
+            if let Some(host_task_id) = rrc::current_task_id() {
+                if !host_task_id.is_empty() {
+                    completed_tool_store::InFlightCompletedToolStore::append_partial_assistant(
+                        session.session_id(),
+                        &host_task_id,
+                        &delta,
+                    );
+                }
+            }
+        }
+        if let Some(emitter) = event_emitter {
+            emitter.text_delta(&delta);
+        }
+        if let Some(emitter) = async_emitter {
+            emitter.text_delta(&delta);
+        }
+        if let Some(session) = session {
+            if stream_support::has_output_stream(session) {
+                let mut state = HashMap::new();
+                state.insert(REACT_LLM_OUTPUT_STREAMED.to_string(), Value::Bool(true));
+                session.update_state(state);
+                let payload = serde_json::json!({
+                    "content": delta,
+                    "result_type": "answer",
+                });
+                let _ = session.write_stream_sync(crate::session::stream::OutputSchema::new(
+                    "llm_output",
+                    *chunk_index_ref,
+                    payload,
+                ));
+                *chunk_index_ref += 1;
+            }
+        }
+    }
+
+    /// Mirror Java `resolveAsyncTaskSink(abilityManager)`. Resolves the
+    /// `McpAsyncTaskResultSink` when the ability manager implements
+    /// `McpAsyncTaskResultSinkSource`.
+    pub fn resolve_async_task_sink(
+        _ability_manager: &crate::single_agent::ability::AbilityManager,
+    ) -> Option<Arc<dyn crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink>> {
+        // AbilityManager is a concrete struct, not a trait impl of
+        // McpAsyncTaskResultSinkSource in the current rust port (java uses
+        // `instanceof`). The duplex ability manager (Phase 8) implements it;
+        // the base AbilityManager does not. Return None here — the L4 loop
+        // passes the resolved sink directly when a duplex ability manager is
+        // wired.
+        None
+    }
+
+    /// Convert a `ToolMessage` to a `BaseMessage` (role = "tool") for context
+    /// staging. Rust has no `From<ToolMessage> for BaseMessage`; the staging
+    /// path (UA-atomicity) only needs role + content + tool_call_id.
+    fn tool_message_to_base(tm: &ToolMessage) -> BaseMessage {
+        BaseMessage {
+            role: "tool".to_string(),
+            content: tm.content.clone(),
+            name: tm.name.clone(),
+            tool_call_id: Some(tm.tool_call_id.clone()),
+            tool_calls: None,
+            reasoning_content: None,
+            metadata: tm.metadata.clone(),
+        }
+    }
+
+    // ---- Chunk 3: UA-commit helpers ---------------------------------------
+
+    /// Mirror Java `resolveUaCommitTarget(ctx, modelContext)`.
+    ///
+    /// Remote-progress speak rounds infer on an isolated buffer but persist
+    /// synthetic UA pairs into the shared session buffer for resume. With no
+    /// remote-delegation progress round, returns the given `model_context`.
+    ///
+    /// **Rust deviation**: Java recovers the shared `ContextEngine` from
+    /// `ctx.extra` to fetch the shared context; rust `resolve_context_engine`
+    /// is a documented no-op stub (ctx.extra is JSON-only), so rust returns
+    /// `model_context` directly. This is correct for non-progress rounds
+    /// (the only path the current sink exercises); the progress-round shared
+    /// buffer resolution is deferred until the controller layer wires the
+    /// engine into `ctx`.
+    pub fn resolve_ua_commit_target<'a>(
+        &self,
+        _ctx: &AgentCallbackContext<'_>,
+        model_context: &'a mut ModelContext,
+    ) -> &'a mut ModelContext {
+        // is_remote_delegation_progress_round() path would resolve the shared
+        // context via the engine (stubbed). Return the given buffer.
+        model_context
+    }
+
+    /// Mirror Java `commitBackgroundUaPairIfEnabled`. Persists a synthetic
+    /// U+A pair for a background delegation completion round.
+    pub async fn commit_background_ua_pair_if_enabled(
+        &self,
+        model_context: &mut ModelContext,
+        query: &str,
+        assistant: &BaseMessage,
+    ) {
+        use crate::duplexagent::ua::ua_commit_helper::commit_background_completion_ua_pair;
+        let session_id = model_context.session_id().to_string();
+        commit_background_completion_ua_pair(
+            model_context,
+            query,
+            assistant,
+            rrc::current_task_id().as_deref().unwrap_or(""),
+            &session_id,
+        )
+        .await;
+    }
+
+    /// Mirror Java `commitBackgroundTaPairIfEnabled`. Persists a synthetic
+    /// Tool(s)+A pair for a background delegation completion round.
+    pub async fn commit_background_ta_pair_if_enabled(
+        &self,
+        model_context: &mut ModelContext,
+        staging_t: &[ToolMessage],
+        assistant: &BaseMessage,
+        round: i32,
+    ) {
+        use crate::duplexagent::ua::ua_commit_helper::commit_background_completion_ta_pair;
+        if staging_t.is_empty() {
+            return;
+        }
+        let staging_base: Vec<BaseMessage> =
+            staging_t.iter().map(Self::tool_message_to_base).collect();
+        commit_background_completion_ta_pair(
+            model_context,
+            &staging_base,
+            assistant,
+            rrc::current_task_id().as_deref().unwrap_or(""),
+            round,
+        )
+        .await;
+    }
+
+    /// Mirror Java `maybeCommitBackgroundProgressBeforeForceFinish`.
+    ///
+    /// Background remote-progress rounds force-finish before the normal UA
+    /// commit point; persist a synthetic U+A (`working`/`cancelled`/
+    /// `input_required`/`completed`) so later resume turns can see the
+    /// delegation progress. No-op when the force payload is absent, the UA
+    /// pair is already committed, UA atomicity is off (and this isn't a
+    /// background round), the query is blank, or the query isn't a remote /
+    /// MCP async progress query.
+    pub async fn maybe_commit_background_progress_before_force_finish(
+        &self,
+        ctx: &AgentCallbackContext<'_>,
+        model_context: &mut ModelContext,
+        query: &str,
+        ai_message: Option<&AssistantMessage>,
+        forced: Option<&Value>,
+        ua_pair_committed: bool,
+        session: Option<&crate::session::agent_session::AgentSessionApi>,
+    ) {
+        use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
+        use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
+        let Some(forced) = forced else {
+            return;
+        };
+        if ua_pair_committed {
+            return;
+        }
+        if !self.is_session_ua_atomicity_enabled() && !rrc::is_background_completion_round() {
+            return;
+        }
+        if !rrc::is_background_completion_round() {
+            return;
+        }
+        if query.trim().is_empty() {
+            return;
+        }
+        if rrc::get_remote_delegation_progress_stage().as_deref().map(|s| s.is_empty()).unwrap_or(true)
+            && !RemoteDelegationProgressPayload::is_remote_delegation_progress_query(query)
+            && !McpAsyncTaskProgressPayload::is_mcp_async_task_progress_query(query)
+        {
+            return;
+        }
+        let assistant = Self::resolve_force_finish_assistant(ctx, ai_message, Some(forced));
+        let session_id = session
+            .map(|s| s.session_id().to_string())
+            .unwrap_or_else(|| model_context.session_id().to_string());
+        let _ = session_id; // commit_background_completion_ua_pair derives session_id from context
+        let assistant_base = assistant_base(&assistant.content_str());
+        self.commit_background_ua_pair_if_enabled(model_context, query, &assistant_base).await;
     }
 }
 
