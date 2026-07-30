@@ -215,6 +215,11 @@ pub trait SessionRef: Send + Sync {
 /// Opaque model-context reference. Java holds `ModelContext context`.
 pub trait ModelContextRef: Send + Sync {}
 
+/// `ModelContext` is a valid opaque model-context reference (empty marker;
+/// lets `AgentCallbackContext.context` hold `&ModelContext` through the
+/// `&dyn ModelContextRef` hole).
+impl crate::single_agent::rail::ModelContextRef for crate::context_engine::context::ModelContext {}
+
 // ---------------------------------------------------------------------------
 // AgentCallbackContext
 // ---------------------------------------------------------------------------

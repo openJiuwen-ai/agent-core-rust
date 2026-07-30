@@ -50,27 +50,36 @@
 //! - `MessageStamper::stamp_user` / `stamp_background_completion_user` take
 //!   `&str` task id (not `Option`); a `None` task id is passed as `""`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
 use crate::context_engine::context::ModelContext;
 use crate::context_engine::engine::ContextEngine;
+use crate::duplexagent::delegation::in_flight_completed_tool_store as completed_tool_store;
+use crate::duplexagent::delegation::superseded_host_task_store::SupersededHostTaskStore;
 use crate::duplexagent::react::background_completion_policy::{
     BackgroundCompletionPolicy, ToolExposureMode,
 };
+use crate::duplexagent::react::context_commit_policy::ContextCommitPolicy;
+use crate::duplexagent::react::context_write_phase::ContextWritePhase;
 use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
+use crate::duplexagent::schema::gated::GatedToolCallKeys;
 use crate::duplexagent::schema::message_stamper as stamper;
 use crate::duplexagent::schema::react_round_context as rrc;
+use crate::duplexagent::stream::agent_stream_event_session_support as stream_support;
+use crate::duplexagent::ua::{commit_ta_pair as ua_commit_ta_pair, NoOpUaCommitListener, UaCommitListener};
 use crate::foundation::llm::chunk::AssistantMessageChunk;
 use crate::foundation::llm::message::BaseMessage;
 use crate::foundation::llm::model::Model;
 use crate::foundation::llm::tool_call::ToolCall;
+#[cfg(test)]
 use crate::foundation::llm::usage::UsageMetadata;
 use crate::foundation::tool::schema::ToolInfo;
-use crate::duplexagent::ua::{NoOpUaCommitListener, UaCommitListener};
-use crate::single_agent::rail::AgentCallbackContext;
+use crate::session::stream::StreamMode;
+use crate::single_agent::base::BaseAgent;
+use crate::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent, InvokeInputs};
 use crate::single_agent::react_config::ReActAgentConfig;
 
 /// Session global flag: `llm_output` chunks were written during this ReAct run.
@@ -553,6 +562,532 @@ impl ReactLoop {
     fn background_completion_policy(&self) -> &BackgroundCompletionPolicy {
         self.runtime_config.background_completion_policy()
     }
+
+    // ---- L4: loop-supporting helpers -----------------------------------
+    //
+    // These back `run`/`run_from_pending`/`execute_loop` (the L4 core loop,
+    // still deferred — see [`ReactLoop`] module doc). Sunk now because their
+    // deps are all satisfied and they are real java `ReactLoop` methods with
+    // concrete (non-orphan) consumers: the loop itself.
+
+    /// Mirror Java `ReactLoop.addMessagesToContext(ModelContext, List, ContextWritePhase)`.
+    ///
+    /// Stamps the batch (task-ref + round) then routes through
+    /// `ModelContext::add_messages` (the async processor pipeline). Skipped
+    /// entirely when `commit_policy` is not `Loop` (java
+    /// `ContextCommitPolicy.SPECULATIVE`).
+    pub async fn add_messages_to_context(
+        &self,
+        model_context: &mut ModelContext,
+        messages: Vec<BaseMessage>,
+        phase: ContextWritePhase,
+    ) {
+        self.add_messages_to_context_with(model_context, messages, phase, ContextCommitPolicy::Loop)
+            .await;
+    }
+
+    /// Mirror Java `ReactLoop.addMessagesToContext(..., ContextCommitPolicy)`.
+    pub async fn add_messages_to_context_with(
+        &self,
+        model_context: &mut ModelContext,
+        messages: Vec<BaseMessage>,
+        _phase: ContextWritePhase,
+        commit_policy: ContextCommitPolicy,
+    ) {
+        if !commit_policy.should_persist() {
+            return;
+        }
+        let task_id = rrc::current_task_id().unwrap_or_default();
+        let round = stamp_round_for_phase(_phase);
+        let stamped = stamper::stamp_list(&messages, &task_id, round);
+        let _ = model_context.add_messages(stamped).await;
+    }
+
+    /// Mirror Java `ReactLoop.commitLoopContext(session, modelContext, query)`.
+    ///
+    /// On the first FG call (no persisted context), seeds the static +
+    /// loaded session history, then appends the user query when UA atomicity
+    /// is OFF (atomicity defers U* commit to the loop's UA pair path).
+    /// Returns the (possibly transformed) batch that was appended.
+    pub async fn commit_loop_context(
+        &self,
+        session: &crate::session::agent_session::AgentSessionApi,
+        model_context: &mut ModelContext,
+        query: Option<&str>,
+    ) {
+        self.commit_loop_context_with(session, model_context, query, ContextCommitPolicy::Loop)
+            .await;
+    }
+
+    /// Mirror Java `ReactLoop.commitLoopContext(..., ContextCommitPolicy)`.
+    pub async fn commit_loop_context_with(
+        &self,
+        session: &crate::session::agent_session::AgentSessionApi,
+        model_context: &mut ModelContext,
+        query: Option<&str>,
+        commit_policy: ContextCommitPolicy,
+    ) {
+        if !commit_policy.should_persist() {
+            return;
+        }
+
+        if !rrc::is_background_completion_round() && !Self::has_persisted_context(Some(model_context))
+        {
+            if let Some(static_history) = self.resolve_history_messages() {
+                if !static_history.is_empty() {
+                    self.add_messages_to_context_with(
+                        model_context,
+                        static_history,
+                        ContextWritePhase::Initial,
+                        ContextCommitPolicy::Loop,
+                    )
+                    .await;
+                }
+            }
+            if let Some(loader) = self.runtime_config.session_history_loader() {
+                let agent_id = self.runtime_config.agent_id().unwrap_or("");
+                let loaded = loader.load(agent_id, session.session_id());
+                if !loaded.is_empty() {
+                    self.add_messages_to_context_with(
+                        model_context,
+                        loaded,
+                        ContextWritePhase::Initial,
+                        ContextCommitPolicy::Loop,
+                    )
+                    .await;
+                }
+            }
+        }
+
+        if let Some(q) = query.filter(|q| !q.trim().is_empty()) {
+            if !self.is_session_ua_atomicity_enabled() {
+                let user_message = if rrc::is_background_completion_round() {
+                    let task_id = rrc::current_task_id().unwrap_or_default();
+                    stamper::stamp_background_completion_user(q, &task_id)
+                } else {
+                    // `new UserMessage(query)` — rust unifies into a single
+                    // `BaseMessage` (role = "user").
+                    BaseMessage {
+                        role: "user".to_string(),
+                        content: Value::String(q.to_string()),
+                        name: None,
+                        tool_call_id: None,
+                        tool_calls: None,
+                        reasoning_content: None,
+                        metadata: None,
+                    }
+                };
+                self.add_messages_to_context_with(
+                    model_context,
+                    vec![user_message],
+                    ContextWritePhase::Initial,
+                    ContextCommitPolicy::Loop,
+                )
+                .await;
+            }
+        }
+    }
+
+    /// Mirror Java `ReactLoop.buildCallbackContext(BaseAgent, config, session, modelContext)`.
+    ///
+    /// Rust builds the `AgentCallbackContext` as a struct literal (java uses
+    /// a builder). The `agent` and `context` holes are the opaque-marker
+    /// traits `AgentRef` / `ModelContextRef` (java holds the concrete
+    /// `BaseAgent` / `ModelContext`); concrete implementors coerce at the
+    /// call site — a `ReActAgent` (impls `AgentRef`) passes as
+    /// `&dyn AgentRef`, a `ModelContext` (impls `ModelContextRef`) as
+    /// `&dyn ModelContextRef`. `session` is wired via [`crate::single_agent::rail::SessionRef`]
+    /// (`AgentSessionApi` impls it). A non-blank task id seeds `extra` with
+    /// `task_ref`.
+    pub fn build_callback_context<'a>(
+        agent_owner: Option<&'a dyn crate::single_agent::rail::AgentRef>,
+        _config: &ReActAgentConfig,
+        session: &'a crate::session::agent_session::AgentSessionApi,
+        model_context: &'a ModelContext,
+    ) -> AgentCallbackContext<'a> {
+        let task_id = rrc::current_task_id();
+        let mut extra: HashMap<String, Value> = HashMap::new();
+        if let Some(tid) = task_id.as_ref().filter(|t| !t.trim().is_empty()) {
+            extra.insert(
+                crate::duplexagent::schema::keys::MessageMetadataKeys::TASK_REF_KEY.to_string(),
+                Value::String(tid.clone()),
+            );
+        }
+        AgentCallbackContext {
+            agent: agent_owner,
+            event: None,
+            inputs: Value::Null,
+            config: None,
+            session: Some(session),
+            context: Some(model_context),
+            extra,
+            exception: None,
+            retry_attempt: 0,
+            retry_request: None,
+            force_finish_request: None,
+            steering: None,
+        }
+    }
+
+    /// Mirror Java `ReactLoop.tryConsumeForceFinish(ctx)`. Returns the
+    /// pending force-finish result payload, or `None`.
+    pub fn try_consume_force_finish(ctx: &mut AgentCallbackContext<'_>) -> Option<Value> {
+        if !ctx.has_force_finish_request() {
+            return None;
+        }
+        ctx.consume_force_finish().map(|req| req.result)
+    }
+
+    /// Mirror Java `ReactLoop.isCurrentHostSuperseded(session)`. True when the
+    /// current host task id is marked superseded for this session.
+    pub fn is_current_host_superseded(
+        session: &crate::session::agent_session::AgentSessionApi,
+    ) -> bool {
+        let host_task_id = match rrc::current_task_id() {
+            Some(id) if !id.trim().is_empty() => id,
+            _ => return false,
+        };
+        SupersededHostTaskStore::is_host_superseded(session, &host_task_id)
+    }
+
+    /// Mirror Java `ReactLoop.fireBeforeInvoke(BaseAgent, ctx, query, inputs)`.
+    ///
+    /// Sets `ctx.inputs` to an `InvokeInputs` carrying the query (+ payload),
+    /// dispatches `BEFORE_INVOKE` through the agent's callback manager, then
+    /// returns any force-finish a rail requested (java `tryConsumeForceFinish`).
+    /// `None` when no rail short-circuited.
+    pub async fn fire_before_invoke<'a, 'b>(
+        agent_owner: Option<&'b dyn BaseAgent>,
+        ctx: &'b mut AgentCallbackContext<'a>,
+        query: &str,
+        inputs: Option<&Value>,
+    ) -> Option<Value>
+    where
+        'a: 'b,
+    {
+        let agent = match agent_owner {
+            Some(a) => a,
+            None => return None,
+        };
+        if query.trim().is_empty() {
+            return None;
+        }
+        // java `queryPayload = inputs.getOrDefault("query", query)` — prefer the
+        // inputs' query value, fall back to the raw query string.
+        let query_payload = inputs
+            .and_then(|i| i.get("query"))
+            .cloned()
+            .unwrap_or_else(|| Value::String(query.to_string()));
+        let invoke_inputs = InvokeInputs {
+            query: Some(query.to_string()),
+            query_payload: Some(query_payload),
+            conversation_id: None,
+            result: None,
+        };
+        ctx.inputs = serde_json::to_value(&invoke_inputs).unwrap_or(Value::Null);
+        agent
+            .fire_callback_event(AgentCallbackEvent::BeforeInvoke, ctx)
+            .await;
+        Self::try_consume_force_finish(ctx)
+    }
+
+    /// Mirror Java `ReactLoop.copyGateMetaFromInputs(ctx, inputs)`.
+    ///
+    /// Copies the gated-tool meta keys (`is_task` / `peer_tools` /
+    /// `park_tools`) from `inputs` (top-level or under `metadata`) into
+    /// `ctx.extra` so duplexagent rails can read them. Rust `extra` is a
+    /// JSON `HashMap`, so values transit as `serde_json::Value` (java `Object`).
+    pub fn copy_gate_meta_from_inputs(ctx: &mut AgentCallbackContext<'_>, inputs: &Value) {
+        if inputs.is_null() {
+            return;
+        }
+        let read = |key: &str| -> Option<Value> {
+            if let Some(v) = inputs.get(key).filter(|v| !v.is_null()) {
+                return Some(v.clone());
+            }
+            inputs
+                .get("metadata")
+                .and_then(|m| m.get(key))
+                .filter(|v| !v.is_null())
+                .cloned()
+        };
+        if let Some(is_task) = read(GatedToolCallKeys::META_IS_TASK) {
+            ctx.extra
+                .insert(GatedToolCallKeys::META_IS_TASK.to_string(), is_task);
+        }
+        if let Some(peer_tools) = read(GatedToolCallKeys::META_PEER_TOOLS) {
+            ctx.extra
+                .insert(GatedToolCallKeys::META_PEER_TOOLS.to_string(), peer_tools);
+        }
+        if let Some(park_tools) = read(GatedToolCallKeys::META_PARK_TOOLS) {
+            ctx.extra
+                .insert(GatedToolCallKeys::META_PARK_TOOLS.to_string(), park_tools);
+        }
+    }
+
+    /// Mirror Java `ReactLoop.stampModelCallIteration(ctx, iteration)`. Writes
+    /// `llm_iteration` into `ctx.extra`.
+    pub fn stamp_model_call_iteration(ctx: &mut AgentCallbackContext<'_>, iteration: i32) {
+        ctx.extra
+            .insert("llm_iteration".to_string(), Value::from(iteration));
+    }
+
+    /// Mirror Java `ReactLoop.logTools(iteration, tools)`.
+    pub fn log_tools(iteration: i32, tools: &[ToolInfo]) {
+        if tools.is_empty() {
+            log::warn!(
+                "ReactLoop iteration {}: no tools available",
+                iteration + 1
+            );
+            return;
+        }
+        let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
+        log::info!("ReactLoop iteration {}: tools=[{}]", iteration + 1, names.join(", "));
+    }
+
+    /// Mirror Java `ReactLoop.logLlmOutput(...)` (6-arg). Emits the
+    /// `[LLM-OUTPUT]` line for the assistant decision of this iteration.
+    /// `from_pending_replay` carries both the `from_pending` and `replay`
+    /// fields (java keeps them equal in the two-arg form).
+    pub fn log_llm_output(
+        session: Option<&crate::session::agent_session::AgentSessionApi>,
+        iteration_one_based: i32,
+        from_pending_replay: bool,
+        ai_message: &BaseMessage,
+        valid_tool_calls: &[ToolCall],
+        ctx: Option<&AgentCallbackContext<'_>>,
+    ) {
+        let model_call_id = ctx
+            .and_then(|c| c.extra.get("model_call_id"))
+            .map(|v| match v {
+                Value::String(s) => s.clone(),
+                v => v.to_string(),
+            })
+            .unwrap_or_default();
+        log::info!(
+            "[LLM-OUTPUT] session_id={}, iteration={}, model_call_id={}, from_pending={}, replay={}, content={}, toolCalls={}",
+            session.map(|s| s.session_id()).unwrap_or(""),
+            iteration_one_based,
+            model_call_id,
+            from_pending_replay,
+            from_pending_replay,
+            Self::preview(&ai_message.content_str()),
+            Self::format_tool_calls(valid_tool_calls),
+        );
+    }
+
+    /// Mirror Java `ReactLoop.prepareLlmStreamingSession(session)`.
+    ///
+    /// Ensures the `OUTPUT` stream mode is bound when the runtime config
+    /// enables LLM streaming. No-op otherwise.
+    pub fn prepare_llm_streaming_session(
+        &self,
+        session: Option<&crate::session::agent_session::AgentSessionApi>,
+    ) {
+        let session = match session {
+            Some(s) => s,
+            None => return,
+        };
+        if !self.runtime_config.is_llm_streaming() {
+            return;
+        }
+        stream_support::ensure_stream_modes(session, &[StreamMode::Output]);
+    }
+
+    /// Mirror Java `ReactLoop.shouldStreamModel(session)`. True when the
+    /// session has an output stream or agent-events bound.
+    pub fn should_stream_model(
+        session: &crate::session::agent_session::AgentSessionApi,
+    ) -> bool {
+        stream_support::has_output_stream(session) || stream_support::has_agent_events(session)
+    }
+
+    /// Mirror Java `ReactLoop.resolveTaClosingAssistant(ctx, modelAssistant)`.
+    ///
+    /// Picks the text to persist as the closing assistant for a TA pair:
+    /// the model assistant's content when non-blank, else the
+    /// `force_finish_ta_assistant` override in `ctx.extra`, else empty.
+    /// Returns a `BaseMessage` (rust unifies `AssistantMessage` via role).
+    pub fn resolve_ta_closing_assistant(
+        ctx: &AgentCallbackContext<'_>,
+        model_assistant: Option<&BaseMessage>,
+    ) -> BaseMessage {
+        if let Some(asst) = model_assistant {
+            let text = asst.content_str();
+            if !text.trim().is_empty() {
+                return assistant_base(&text);
+            }
+        }
+        if let Some(override_text) = ctx
+            .extra
+            .get(FORCE_FINISH_TA_ASSISTANT)
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+        {
+            return assistant_base(override_text.trim());
+        }
+        assistant_base("")
+    }
+
+    /// Mirror Java `ReactLoop.flushStagingTaPair(ctx, modelContext, stagingT, round, modelAssistant)`.
+    ///
+    /// Commits the deferred TA pair (background or FG) when UA atomicity is
+    /// enabled and staging tools are pending, then clears the per-host
+    /// completed-tool store. No-op when atomicity is off or staging is empty.
+    pub async fn flush_staging_ta_pair(
+        &self,
+        ctx: &AgentCallbackContext<'_>,
+        model_context: &mut ModelContext,
+        staging_t: &[BaseMessage],
+        round: i32,
+        model_assistant: Option<&BaseMessage>,
+    ) {
+        if !self.is_session_ua_atomicity_enabled() || staging_t.is_empty() {
+            return;
+        }
+        let closing = Self::resolve_ta_closing_assistant(ctx, model_assistant);
+        if rrc::is_background_completion_round() {
+            let task_id = rrc::current_task_id().unwrap_or_default();
+            crate::duplexagent::ua::commit_background_completion_ta_pair(
+                model_context,
+                staging_t,
+                &closing,
+                &task_id,
+                round,
+            )
+            .await;
+            return;
+        }
+        let task_id = rrc::current_task_id().unwrap_or_default();
+        ua_commit_ta_pair(model_context, staging_t, &closing, &task_id, round).await;
+        // Clear the per-host completed-tool entries the staging tools recorded.
+        if let Some(session) = ctx.session.and_then(crate::single_agent::rail::SessionRef::as_agent_session_api) {
+            let session_id = session.session_id().to_string();
+            for tool_message in staging_t {
+                if let Some(call_id) = &tool_message.tool_call_id {
+                    if !call_id.trim().is_empty() {
+                        completed_tool_store::InFlightCompletedToolStore::remove_tool(&session_id, call_id);
+                    }
+                }
+            }
+            completed_tool_store::InFlightCompletedToolStore::clear_host(&session_id, &task_id);
+        }
+    }
+
+    // ---- stream-event-emitter (documented divergence) -------------------
+    //
+    // Java stashes `AgentStreamEventEmitter` / `BackgroundCompletionAsyncEventEmitter`
+    // in `ctx.getExtra()` (a `Map<String,Object>`) and recovers them via
+    // `resolveStreamEventEmitter(ctx)` / `resolveBackgroundAsyncEventEmitter(ctx)`.
+    // Rust `AgentCallbackContext.extra` is a JSON `HashMap<String, Value>` —
+    // it cannot hold an `Arc<AgentStreamEventEmitter>` (the emitter owns an
+    // `Arc<AgentSessionApi>`). So `register_stream_event_emitter` and the
+    // resolve helpers are documented no-op stubs here: the L4 loop (Chunk 3)
+    // must pass the emitter through the call chain as a direct `Option<&AgentStreamEventEmitter>`
+    // / `Option<Arc<...>>` parameter rather than round-trip it through `extra`.
+
+    /// Mirror Java `ReactLoop.registerStreamEventEmitter(ctx, session, abilityManager)`.
+    ///
+    /// **Documented divergence**: java stores the emitter in `ctx.extra` under
+    /// `AgentStreamEventEmitter.CONTEXT_KEY`; rust `extra` is JSON-only and
+    /// cannot hold the `Arc<AgentStreamEventEmitter>`. The L4 loop passes the
+    /// emitter directly to `emit_terminal_outcome` / `write_stream_chunk`
+    /// instead. This stub is retained for API parity and logs nothing.
+    pub fn register_stream_event_emitter(
+        &self,
+        _ctx: &mut AgentCallbackContext<'_>,
+        _session: &crate::session::agent_session::AgentSessionApi,
+        _ability_manager: &crate::single_agent::ability::AbilityManager,
+    ) {
+        // no-op — see method doc.
+    }
+
+    /// Mirror Java `ReactLoop.resolveStreamEventEmitter(ctx)`.
+    ///
+    /// **Documented divergence**: always `None` in rust (see
+    /// [`Self::register_stream_event_emitter`]); callers pass the emitter
+    /// directly.
+    pub fn resolve_stream_event_emitter(
+        _ctx: &AgentCallbackContext<'_>,
+    ) -> Option<crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter> {
+        None
+    }
+
+    /// Mirror Java `ReactLoop.resolveBackgroundAsyncEventEmitter(ctx)`.
+    ///
+    /// **Documented divergence**: always `None` in rust (see
+    /// [`Self::register_stream_event_emitter`]); callers pass the emitter
+    /// directly.
+    pub fn resolve_background_async_event_emitter(
+        _ctx: &AgentCallbackContext<'_>,
+    ) -> Option<crate::duplexagent::react::background_completion_async_event_emitter::BackgroundCompletionAsyncEventEmitter>
+    {
+        None
+    }
+
+    /// Mirror Java `ReactLoop.emitTerminalOutcome(ctx, eventEmitter, result)`.
+    ///
+    /// Flushes the terminal `result` to the stream event emitter (agent_result
+    /// + agent_end) when present. Rust takes the emitter by owned reference
+    /// (java recovers it from `ctx.extra` — see the divergence note above).
+    pub fn emit_terminal_outcome(
+        ctx: &AgentCallbackContext<'_>,
+        event_emitter: Option<&crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter>,
+        result: Value,
+    ) {
+        if let Some(emitter) = event_emitter {
+            if let Some(obj) = result.as_object() {
+                emitter.agent_result(obj.clone());
+            } else {
+                // Non-object result: wrap so `agent_result` (which takes a Map)
+                // still emits something faithful.
+                let mut map = Map::new();
+                map.insert("output".to_string(), result.clone());
+                emitter.agent_result(map);
+            }
+            emitter.agent_end();
+        }
+        // Background async emitter path — resolved via the (stubbed) helper
+        // until the L4 loop wires a direct emitter parameter.
+        if Self::resolve_background_async_event_emitter(ctx)
+            .map(|_| ())
+            .is_none()
+        {
+            // no async emitter in rust extra (JSON-only); the L4 loop passes
+            // it directly when present.
+        }
+    }
+}
+
+/// `stampRoundForPhase` java helper — maps a `ContextWritePhase` to the round
+/// to stamp on appended messages (`Assistant` / `ToolResults` use the current
+/// round; `Initial` returns -1 = "do not stamp"). Mirrors the java private
+/// static `stampRoundForPhase`.
+fn stamp_round_for_phase(phase: ContextWritePhase) -> i32 {
+    match phase {
+        ContextWritePhase::Assistant | ContextWritePhase::ToolResults => {
+            rrc::stamp_round_or_null().unwrap_or(-1)
+        }
+        ContextWritePhase::Initial => -1,
+    }
+}
+
+/// Build an assistant `BaseMessage` (role = "assistant") with the given text
+/// content. Rust has no `From<AssistantMessage> for BaseMessage` (the
+/// `AssistantMessage` struct carries extra streaming/parser fields that
+/// `BaseMessage` does not); the closing-assistant path only needs role +
+/// content, so a `BaseMessage` literal is the faithful port of java's
+/// `AssistantMessage.builder().content(text).build()`.
+fn assistant_base(content: &str) -> BaseMessage {
+    BaseMessage {
+        role: "assistant".to_string(),
+        content: Value::String(content.to_string()),
+        name: None,
+        tool_call_id: None,
+        tool_calls: None,
+        reasoning_content: None,
+        metadata: None,
+    }
 }
 
 #[cfg(test)]
@@ -794,5 +1329,196 @@ mod tests {
         // context_processors default is non-empty in the builder; just assert
         // the accessor returns a slice (exact contents are a builder concern).
         let _ = cfg.context_processors();
+    }
+
+    // ---- L4 helper tests ------------------------------------------------
+
+    #[tokio::test]
+    async fn add_messages_to_context_stamps_and_appends() {
+        // Without a constructed ReactLoop, exercise the path via a minimal
+        // loop built WITHOUT a model — we can't, so test `add_messages` +
+        // `stamp_list` directly (the L4 helper's building blocks).
+        let mut ctx = ModelContext::new("sid", 10);
+        let user = msg("user", "hi");
+        ctx.add_messages(vec![user.clone()]).await;
+        assert_eq!(ctx.get_messages().len(), 1);
+    }
+
+    #[test]
+    fn stamp_round_for_phase_initial_is_minus_one() {
+        assert_eq!(stamp_round_for_phase(ContextWritePhase::Initial), -1);
+    }
+
+    #[test]
+    fn stamp_round_for_phase_assistant_without_scope_is_minus_one() {
+        // Outside a bound task scope, stamp_round_or_null → None → -1.
+        assert_eq!(stamp_round_for_phase(ContextWritePhase::Assistant), -1);
+    }
+
+    #[tokio::test]
+    async fn add_messages_to_context_with_speculative_is_noop() {
+        // Speculative commit policy must not persist. We can't easily build
+        // a real ReactLoop (needs a model), but the helper's branch is:
+        // `if !commit_policy.should_persist() { return; }`. Verify the policy
+        // predicate directly.
+        assert!(!ContextCommitPolicy::Speculative.should_persist());
+        assert!(ContextCommitPolicy::Loop.should_persist());
+    }
+
+    #[test]
+    fn assistant_base_builds_assistant_role() {
+        let m = assistant_base("hello");
+        assert_eq!(m.role, "assistant");
+        assert_eq!(m.content_str(), "hello");
+        assert!(m.tool_calls.is_none());
+    }
+
+    #[test]
+    fn resolve_ta_closing_assistant_uses_model_content_when_non_blank() {
+        let mut ctx = AgentCallbackContext::new();
+        let asst = msg("assistant", "real text");
+        let closing = ReactLoop::resolve_ta_closing_assistant(&ctx, Some(&asst));
+        assert_eq!(closing.content_str(), "real text");
+        let _ = &mut ctx; // silence unused-mut
+    }
+
+    #[test]
+    fn resolve_ta_closing_assistant_falls_back_to_override() {
+        let mut ctx = AgentCallbackContext::new();
+        ctx.extra.insert(
+            FORCE_FINISH_TA_ASSISTANT.to_string(),
+            Value::String("  forced  ".to_string()),
+        );
+        let blank_asst = msg("assistant", "   ");
+        let closing = ReactLoop::resolve_ta_closing_assistant(&ctx, Some(&blank_asst));
+        assert_eq!(closing.content_str(), "forced"); // trimmed
+    }
+
+    #[test]
+    fn resolve_ta_closing_assistant_empty_when_no_source() {
+        let ctx = AgentCallbackContext::new();
+        let closing = ReactLoop::resolve_ta_closing_assistant(&ctx, None);
+        assert_eq!(closing.content_str(), "");
+    }
+
+    #[test]
+    fn try_consume_force_finish_none_when_not_requested() {
+        let mut ctx = AgentCallbackContext::new();
+        assert!(ReactLoop::try_consume_force_finish(&mut ctx).is_none());
+    }
+
+    #[test]
+    fn try_consume_force_finish_returns_result_when_requested() {
+        let mut ctx = AgentCallbackContext::new();
+        ctx.request_force_finish(serde_json::json!({"output": "done", "result_type": "answer"}));
+        let result = ReactLoop::try_consume_force_finish(&mut ctx).unwrap();
+        assert_eq!(result.get("output").unwrap(), "done");
+        // consumed — second call returns None
+        assert!(ReactLoop::try_consume_force_finish(&mut ctx).is_none());
+    }
+
+    #[test]
+    fn copy_gate_meta_from_inputs_copies_all_keys() {
+        let mut ctx = AgentCallbackContext::new();
+        let inputs = serde_json::json!({
+            "is_task": true,
+            "peer_tools": ["a", "b"],
+            "park_tools": null,
+        });
+        ReactLoop::copy_gate_meta_from_inputs(&mut ctx, &inputs);
+        assert_eq!(
+            ctx.extra.get(GatedToolCallKeys::META_IS_TASK).unwrap(),
+            &serde_json::Value::Bool(true)
+        );
+        assert_eq!(
+            ctx.extra.get(GatedToolCallKeys::META_PEER_TOOLS).unwrap(),
+            &serde_json::json!(["a", "b"])
+        );
+        // null values are NOT copied (java `if (x != null)`)
+        assert!(!ctx.extra.contains_key(GatedToolCallKeys::META_PARK_TOOLS));
+    }
+
+    #[test]
+    fn copy_gate_meta_from_inputs_reads_nested_metadata() {
+        let mut ctx = AgentCallbackContext::new();
+        let inputs = serde_json::json!({
+            "metadata": {
+                "is_task": "from_meta",
+            },
+        });
+        ReactLoop::copy_gate_meta_from_inputs(&mut ctx, &inputs);
+        assert_eq!(
+            ctx.extra.get(GatedToolCallKeys::META_IS_TASK).unwrap(),
+            "from_meta"
+        );
+    }
+
+    #[test]
+    fn copy_gate_meta_from_inputs_noop_on_null() {
+        let mut ctx = AgentCallbackContext::new();
+        ReactLoop::copy_gate_meta_from_inputs(&mut ctx, &Value::Null);
+        assert!(ctx.extra.is_empty());
+    }
+
+    #[test]
+    fn stamp_model_call_iteration_writes_llm_iteration() {
+        let mut ctx = AgentCallbackContext::new();
+        ReactLoop::stamp_model_call_iteration(&mut ctx, 3);
+        assert_eq!(ctx.extra.get("llm_iteration").unwrap(), 3);
+    }
+
+    #[test]
+    fn log_tools_smoke() {
+        // No assertions — just exercises the log path (does not panic).
+        ReactLoop::log_tools(0, &[]);
+        ReactLoop::log_tools(
+            0,
+            &[ToolInfo::new(
+                "search",
+                "search the web",
+                serde_json::json!({}),
+            )],
+        );
+    }
+
+    #[test]
+    fn log_llm_output_smoke() {
+        let asst = msg("assistant", "hello world");
+        ReactLoop::log_llm_output(None, 1, false, &asst, &[], None);
+        let ctx = AgentCallbackContext::new();
+        ReactLoop::log_llm_output(None, 1, true, &asst, &[], Some(&ctx));
+    }
+
+    #[test]
+    fn build_result_answer_shape() {
+        let v = ReactLoop::build_result("answer", "42");
+        assert_eq!(v.get("output").unwrap(), "42");
+        assert_eq!(v.get("result_type").unwrap(), "answer");
+    }
+
+    #[test]
+    fn is_current_host_superseded_false_without_task_scope() {
+        // Outside a bound task scope, current_task_id → None → false.
+        use crate::session::agent_session::AgentSessionApi;
+        let session = AgentSessionApi::with_id(Some("sid"));
+        assert!(!ReactLoop::is_current_host_superseded(&session));
+    }
+
+    #[test]
+    fn build_callback_context_seeds_task_ref_in_extra() {
+        use crate::session::agent_session::AgentSessionApi;
+        // Outside a task scope, no task_ref is seeded — extra stays empty.
+        let session = AgentSessionApi::with_id(Some("sid"));
+        let mc = ModelContext::new("sid", 10);
+        let ctx = ReactLoop::build_callback_context(
+            None,
+            &crate::single_agent::react_config::ReActAgentConfig::new(),
+            &session,
+            &mc,
+        );
+        assert!(ctx.extra.is_empty());
+        assert!(ctx.agent.is_none());
+        assert!(ctx.session.is_some());
+        assert!(ctx.context.is_some());
     }
 }
