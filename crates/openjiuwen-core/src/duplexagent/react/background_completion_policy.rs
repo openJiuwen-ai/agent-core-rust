@@ -1,0 +1,337 @@
+//! Developer-tunable policy for background delegation completion react rounds.
+//! Mirrors Java `BackgroundCompletionPolicy`. Only round capabilities are
+//! configured here; context storage/read-path visibility are framework
+//! conventions plus optional `AgentRail`s.
+
+use std::collections::HashSet;
+
+use serde_json::Value;
+
+use crate::foundation::tool::ToolInfo;
+
+pub const BACKGROUND_CONTEXT_PREFIX: &str = "background-";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolExposureMode {
+    None,
+    All,
+    AllowList,
+    DenyList,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResultDelivery {
+    /// Publish final LLM text via `BackgroundDelegationResultPublisher`.
+    AsyncSummary,
+    /// Stream `AgentStreamEvent`s to the async sink.
+    AsyncAgentEvents,
+}
+
+#[derive(Debug, Clone)]
+pub struct BackgroundCompletionPolicy {
+    tool_exposure_mode: ToolExposureMode,
+    tool_allow_list: HashSet<String>,
+    tool_deny_list: HashSet<String>,
+    max_iterations: i32,
+    result_delivery: ResultDelivery,
+}
+
+impl Default for BackgroundCompletionPolicy {
+    fn default() -> Self {
+        Self::builder().build()
+    }
+}
+
+impl BackgroundCompletionPolicy {
+    pub fn builder() -> BackgroundCompletionPolicyBuilder {
+        BackgroundCompletionPolicyBuilder::default()
+    }
+
+    /// Per-task isolated buffer id (`background-{taskId}`). Mirrors Java
+    /// `resolveBackgroundContextId`.
+    pub fn resolve_background_context_id(task_id: &str) -> String {
+        if task_id.trim().is_empty() {
+            format!("{BACKGROUND_CONTEXT_PREFIX}unknown")
+        } else {
+            format!("{BACKGROUND_CONTEXT_PREFIX}{task_id}")
+        }
+    }
+
+    /// Mirror Java `isBackgroundContextId`.
+    pub fn is_background_context_id(context_id: &str) -> bool {
+        context_id.starts_with(BACKGROUND_CONTEXT_PREFIX)
+    }
+
+    pub fn tool_exposure_mode(&self) -> ToolExposureMode {
+        self.tool_exposure_mode
+    }
+    pub fn tool_allow_list(&self) -> &HashSet<String> {
+        &self.tool_allow_list
+    }
+    pub fn tool_deny_list(&self) -> &HashSet<String> {
+        &self.tool_deny_list
+    }
+    pub fn max_iterations(&self) -> i32 {
+        self.max_iterations
+    }
+    pub fn result_delivery(&self) -> ResultDelivery {
+        self.result_delivery
+    }
+
+    /// Mirror Java `allowsToolExecution`.
+    pub fn allows_tool_execution(&self) -> bool {
+        self.tool_exposure_mode != ToolExposureMode::None
+    }
+
+    /// Mirror Java `resolveTools`.
+    pub fn resolve_tools(&self, all_tools: &[ToolInfo]) -> Vec<ToolInfo> {
+        if all_tools.is_empty() || self.tool_exposure_mode == ToolExposureMode::None {
+            return Vec::new();
+        }
+        if self.tool_exposure_mode == ToolExposureMode::All {
+            return all_tools.to_vec();
+        }
+        all_tools
+            .iter()
+            .filter(|tool| {
+                let name = tool.name.as_str();
+                match self.tool_exposure_mode {
+                    ToolExposureMode::AllowList => matches_any(name, &self.tool_allow_list),
+                    ToolExposureMode::DenyList => !matches_any(name, &self.tool_deny_list),
+                    _ => false,
+                }
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Deserialize from a config map. Mirrors Java `fromMap`. Returns `None`
+    /// when `raw` is not a JSON object.
+    pub fn from_map(raw: &Value) -> Option<Self> {
+        let map = raw.as_object()?;
+        let mut builder = Self::builder();
+        if let Some(exposure) = map.get("tool_exposure").and_then(|v| v.as_object()) {
+            builder = parse_tool_exposure(builder, exposure);
+        }
+        if let Some(max_iter) = map.get("max_iterations") {
+            if let Some(n) = max_iter.as_i64() {
+                builder = builder.max_iterations(n as i32);
+            } else if let Some(s) = max_iter.as_str() {
+                if let Ok(n) = s.parse::<i32>() {
+                    builder = builder.max_iterations(n);
+                }
+            }
+        }
+        let delivery = map
+            .get("result_delivery")
+            .and_then(|v| v.as_str())
+            .map(parse_result_delivery)
+            .unwrap_or(ResultDelivery::AsyncSummary);
+        Some(builder.result_delivery(delivery).build())
+    }
+}
+
+fn parse_tool_exposure(
+    mut builder: BackgroundCompletionPolicyBuilder,
+    exposure: &serde_json::Map<String, Value>,
+) -> BackgroundCompletionPolicyBuilder {
+    let Some(mode_raw) = exposure.get("mode").and_then(|v| v.as_str()) else {
+        return builder;
+    };
+    let mode = parse_tool_exposure_mode(mode_raw);
+    builder = builder.tool_exposure_mode(mode);
+    if let Some(tools) = exposure.get("tools").and_then(|v| v.as_array()) {
+        let names: Vec<String> = tools
+            .iter()
+            .filter_map(|v| v.as_str())
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
+        match mode {
+            ToolExposureMode::AllowList => builder = builder.tool_allow_list(names),
+            ToolExposureMode::DenyList => builder = builder.tool_deny_list(names),
+            _ => {}
+        }
+    }
+    builder
+}
+
+fn parse_tool_exposure_mode(raw: &str) -> ToolExposureMode {
+    match raw.to_lowercase().as_str() {
+        "all" => ToolExposureMode::All,
+        "allow_list" => ToolExposureMode::AllowList,
+        "deny_list" => ToolExposureMode::DenyList,
+        _ => ToolExposureMode::None,
+    }
+}
+
+fn parse_result_delivery(raw: &str) -> ResultDelivery {
+    match raw.trim().to_uppercase().as_str() {
+        "ASYNC_AGENT_EVENTS" => ResultDelivery::AsyncAgentEvents,
+        _ => ResultDelivery::AsyncSummary,
+    }
+}
+
+fn matches_any(tool_name: &str, candidates: &HashSet<String>) -> bool {
+    candidates
+        .iter()
+        .any(|c| c.eq_ignore_ascii_case(tool_name))
+}
+
+fn copy_names(names: Vec<String>) -> HashSet<String> {
+    let mut set = HashSet::new();
+    for name in names {
+        let trimmed = name.trim();
+        if !trimmed.is_empty() {
+            set.insert(trimmed.to_string());
+        }
+    }
+    set
+}
+
+pub struct BackgroundCompletionPolicyBuilder {
+    tool_exposure_mode: ToolExposureMode,
+    tool_allow_list: Vec<String>,
+    tool_deny_list: Vec<String>,
+    max_iterations: i32,
+    result_delivery: ResultDelivery,
+}
+
+impl Default for BackgroundCompletionPolicyBuilder {
+    fn default() -> Self {
+        Self {
+            tool_exposure_mode: ToolExposureMode::None,
+            tool_allow_list: Vec::new(),
+            tool_deny_list: Vec::new(),
+            max_iterations: 1,
+            result_delivery: ResultDelivery::AsyncSummary,
+        }
+    }
+}
+
+impl BackgroundCompletionPolicyBuilder {
+    pub fn tool_exposure_mode(mut self, mode: ToolExposureMode) -> Self {
+        self.tool_exposure_mode = mode;
+        self
+    }
+    pub fn tool_allow_list(mut self, list: Vec<String>) -> Self {
+        self.tool_allow_list = list;
+        self
+    }
+    pub fn tool_deny_list(mut self, list: Vec<String>) -> Self {
+        self.tool_deny_list = list;
+        self
+    }
+    pub fn max_iterations(mut self, n: i32) -> Self {
+        self.max_iterations = n;
+        self
+    }
+    pub fn result_delivery(mut self, delivery: ResultDelivery) -> Self {
+        self.result_delivery = delivery;
+        self
+    }
+    pub fn build(self) -> BackgroundCompletionPolicy {
+        BackgroundCompletionPolicy {
+            tool_exposure_mode: self.tool_exposure_mode,
+            tool_allow_list: copy_names(self.tool_allow_list),
+            tool_deny_list: copy_names(self.tool_deny_list),
+            max_iterations: if self.max_iterations > 0 {
+                self.max_iterations
+            } else {
+                1
+            },
+            result_delivery: self.result_delivery,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn tool(name: &str) -> ToolInfo {
+        ToolInfo::new(name, "", json!({}))
+    }
+
+    #[test]
+    fn default_is_none_no_tools() {
+        let p = BackgroundCompletionPolicy::default();
+        assert_eq!(p.tool_exposure_mode(), ToolExposureMode::None);
+        assert!(!p.allows_tool_execution());
+        assert!(p.resolve_tools(&[tool("a"), tool("b")]).is_empty());
+        assert_eq!(p.max_iterations(), 1);
+        assert_eq!(p.result_delivery(), ResultDelivery::AsyncSummary);
+    }
+
+    #[test]
+    fn allow_list_filters_case_insensitive() {
+        let p = BackgroundCompletionPolicy::builder()
+            .tool_exposure_mode(ToolExposureMode::AllowList)
+            .tool_allow_list(vec!["alpha".to_string(), "BETA".to_string()])
+            .build();
+        let tools = vec![tool("alpha"), tool("beta"), tool("gamma")];
+        let resolved = p.resolve_tools(&tools);
+        let names: Vec<&str> = resolved.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, vec!["alpha", "beta"]);
+    }
+
+    #[test]
+    fn deny_list_filters() {
+        let p = BackgroundCompletionPolicy::builder()
+            .tool_exposure_mode(ToolExposureMode::DenyList)
+            .tool_deny_list(vec!["gamma".to_string()])
+            .build();
+        let tools = vec![tool("alpha"), tool("gamma")];
+        let resolved = p.resolve_tools(&tools);
+        assert_eq!(resolved.len(), 1);
+        assert_eq!(resolved[0].name, "alpha");
+    }
+
+    #[test]
+    fn all_returns_copy() {
+        let p = BackgroundCompletionPolicy::builder()
+            .tool_exposure_mode(ToolExposureMode::All)
+            .build();
+        let tools = vec![tool("a"), tool("b")];
+        assert_eq!(p.resolve_tools(&tools).len(), 2);
+    }
+
+    #[test]
+    fn background_context_id_helpers() {
+        assert_eq!(
+            BackgroundCompletionPolicy::resolve_background_context_id("t1"),
+            "background-t1"
+        );
+        assert_eq!(
+            BackgroundCompletionPolicy::resolve_background_context_id("  "),
+            "background-unknown"
+        );
+        assert!(BackgroundCompletionPolicy::is_background_context_id(
+            "background-t1"
+        ));
+        assert!(!BackgroundCompletionPolicy::is_background_context_id("t1"));
+    }
+
+    #[test]
+    fn from_map_parses() {
+        let raw = json!({
+            "tool_exposure": { "mode": "allow_list", "tools": ["alpha", "  ", "beta"] },
+            "max_iterations": "3",
+            "result_delivery": "async_agent_events"
+        });
+        let p = BackgroundCompletionPolicy::from_map(&raw).unwrap();
+        assert_eq!(p.tool_exposure_mode(), ToolExposureMode::AllowList);
+        assert_eq!(p.max_iterations(), 3);
+        assert_eq!(p.result_delivery(), ResultDelivery::AsyncAgentEvents);
+        let tools = vec![tool("alpha"), tool("gamma")];
+        assert_eq!(p.resolve_tools(&tools).len(), 1);
+    }
+
+    #[test]
+    fn from_map_non_object_returns_none() {
+        assert!(BackgroundCompletionPolicy::from_map(&json!("x")).is_none());
+        assert!(BackgroundCompletionPolicy::from_map(&json!(null)).is_none());
+    }
+}

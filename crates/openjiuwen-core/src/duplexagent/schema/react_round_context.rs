@@ -1,0 +1,231 @@
+//! React round context: per-task-scope state bound for the duration of a
+//! ReAct round.
+//!
+//! Mirrors Java `ReactRoundContext` (static utility holding 7 `ThreadLocal`
+//! fields). Tokio's work-stealing runtime makes `thread_local!` unsound across
+//! `.await` points, so the 7 slots are ported as a single `task_local!`
+//! holding a `RefCell<ReactRoundState>` (one task-local, one struct - cleaner
+//! than 7 separate task-locals).
+//!
+//! The MCP async task progress slot holds a raw [`serde_json::Value`] until
+//! the strong `McpAsyncTaskProgressPayload` type is sunk (Phase 5); the async
+//! layer resolves it then.
+//!
+//! Java `resolveContextEngine(AgentCallbackContext)` is NOT ported: Java's
+//! `extra` map stores arbitrary objects (a `ContextEngine` reference), but the
+//! Rust `AgentCallbackContext.extra` is `HashMap<String, serde_json::Value>`
+//! (JSON-able only). Rust react consumers pass the `ContextEngine` directly
+//! instead of stashing it in the extra map. The `CONTEXT_ENGINE_EXTRA_KEY`
+//! constant is retained for compatibility.
+
+use std::cell::RefCell;
+
+use serde_json::Value;
+use tokio::task_local;
+
+use super::remote_delegation_progress::RemoteDelegationProgressPayload;
+
+/// Extra-map key under which Java stashed the context engine.
+pub const CONTEXT_ENGINE_EXTRA_KEY: &str = "_react_context_engine";
+
+/// Per-round state carried in the task-local. All slots optional (absent =
+/// default).
+#[derive(Default)]
+struct ReactRoundState {
+    task_id: Option<String>,
+    stamp_round: Option<i32>,
+    ua_turn_seq: Option<i32>,
+    bg_completion: bool,
+    progress_stage: Option<String>,
+    progress_payload: Option<RemoteDelegationProgressPayload>,
+    /// MCP async task progress payload (strong type pending Phase 5).
+    mcp_async_payload: Option<Value>,
+}
+
+task_local! {
+    static REACT_ROUND: RefCell<ReactRoundState>;
+}
+
+fn with_state<R>(f: impl FnOnce(&mut ReactRoundState) -> R) -> Option<R> {
+    REACT_ROUND.try_with(|c| f(&mut *c.borrow_mut())).ok()
+}
+
+/// Bind a task scope for the duration of `future`. `task_id` is cleared when
+/// blank; `stamp_round` is always reset - mirrors Java `bindTaskScope`.
+pub async fn bind_task_scope<R, F>(task_id: Option<String>, future: F) -> R
+where
+    F: std::future::Future<Output = R>,
+{
+    let task_id = task_id.filter(|s| !s.trim().is_empty());
+    let state = ReactRoundState {
+        task_id,
+        ..Default::default()
+    };
+    REACT_ROUND.scope(RefCell::new(state), future).await
+}
+
+pub fn current_task_id() -> Option<String> {
+    REACT_ROUND
+        .try_with(|c| c.borrow().task_id.clone())
+        .ok()
+        .flatten()
+}
+
+/// Alias of [`current_task_id`] - mirrors Java `currentHostTaskId`.
+pub fn current_host_task_id() -> Option<String> {
+    current_task_id()
+}
+
+/// Current UA turn sequence, defaulting to 0 outside a bound scope - mirrors
+/// Java `currentUaTurnSeq`.
+pub fn current_ua_turn_seq() -> i32 {
+    REACT_ROUND
+        .try_with(|c| c.borrow().ua_turn_seq.unwrap_or(0))
+        .ok()
+        .unwrap_or(0)
+}
+
+/// Alias of [`current_ua_turn_seq`] - mirrors Java `currentHostUaTurnSeq`.
+pub fn current_host_ua_turn_seq() -> i32 {
+    current_ua_turn_seq()
+}
+
+pub fn stamp_round_or_null() -> Option<i32> {
+    REACT_ROUND
+        .try_with(|c| c.borrow().stamp_round)
+        .ok()
+        .flatten()
+}
+
+pub fn set_stamp_round(iteration: i32) {
+    let _ = with_state(|s| s.stamp_round = Some(iteration));
+}
+
+pub fn clear_stamp_round() {
+    let _ = with_state(|s| s.stamp_round = None);
+}
+
+/// Bind the UA turn sequence; cleared when `< 0` - mirrors Java `bindUaTurnSeq`.
+pub fn bind_ua_turn_seq(ua_turn_seq: i32) {
+    let _ = with_state(|s| {
+        s.ua_turn_seq = if ua_turn_seq >= 0 {
+            Some(ua_turn_seq)
+        } else {
+            None
+        }
+    });
+}
+
+pub fn bind_background_completion_round(enabled: bool) {
+    let _ = with_state(|s| s.bg_completion = enabled);
+}
+
+pub fn is_background_completion_round() -> bool {
+    REACT_ROUND
+        .try_with(|c| c.borrow().bg_completion)
+        .ok()
+        .unwrap_or(false)
+}
+
+pub fn bind_remote_delegation_progress_stage(stage: Option<&str>) {
+    let _ = with_state(|s| {
+        s.progress_stage = stage
+            .filter(|st| !st.trim().is_empty())
+            .map(|st| st.to_string())
+    });
+}
+
+pub fn get_remote_delegation_progress_stage() -> Option<String> {
+    REACT_ROUND
+        .try_with(|c| c.borrow().progress_stage.clone())
+        .ok()
+        .flatten()
+}
+
+pub fn bind_remote_delegation_progress_payload(payload: Option<RemoteDelegationProgressPayload>) {
+    let _ = with_state(|s| s.progress_payload = payload);
+}
+
+pub fn get_remote_delegation_progress_payload() -> Option<RemoteDelegationProgressPayload> {
+    REACT_ROUND
+        .try_with(|c| c.borrow().progress_payload.clone())
+        .ok()
+        .flatten()
+}
+
+pub fn bind_mcp_async_task_progress_payload(payload: Option<Value>) {
+    let _ = with_state(|s| s.mcp_async_payload = payload);
+}
+
+pub fn get_mcp_async_task_progress_payload() -> Option<Value> {
+    REACT_ROUND
+        .try_with(|c| c.borrow().mcp_async_payload.clone())
+        .ok()
+        .flatten()
+}
+
+/// Clear all round-scoped state (within a bound scope) - mirrors Java
+/// `clearTaskScope`.
+pub fn clear_task_scope() {
+    let _ = with_state(|s| *s = ReactRoundState::default());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn bind_scope_sets_and_clears() {
+        // outside scope: defaults
+        assert!(current_task_id().is_none());
+        assert_eq!(current_ua_turn_seq(), 0);
+        assert!(!is_background_completion_round());
+
+        bind_task_scope(Some("task-1".into()), async {
+            assert_eq!(current_task_id().as_deref(), Some("task-1"));
+            bind_ua_turn_seq(5);
+            assert_eq!(current_ua_turn_seq(), 5);
+            bind_background_completion_round(true);
+            assert!(is_background_completion_round());
+
+            set_stamp_round(2);
+            assert_eq!(stamp_round_or_null(), Some(2));
+            clear_stamp_round();
+            assert_eq!(stamp_round_or_null(), None);
+
+            let p = RemoteDelegationProgressPayload::new("sa", "working").with_mcp_task_id("m1");
+            bind_remote_delegation_progress_payload(Some(p.clone()));
+            assert_eq!(
+                get_remote_delegation_progress_payload().as_ref().unwrap().mcp_task_id,
+                p.mcp_task_id
+            );
+
+            clear_task_scope();
+            assert!(current_task_id().is_none());
+            assert!(!is_background_completion_round());
+            42
+        })
+        .await;
+
+        // back outside scope
+        assert!(current_task_id().is_none());
+    }
+
+    #[tokio::test]
+    async fn blank_task_id_treated_as_absent() {
+        bind_task_scope(Some("   ".into()), async {
+            assert!(current_task_id().is_none());
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn mcp_async_payload_round_trip() {
+        bind_task_scope(Some("t".into()), async {
+            bind_mcp_async_task_progress_payload(Some(serde_json::json!({"stage": "working"})));
+            let v = get_mcp_async_task_progress_payload().unwrap();
+            assert_eq!(v["stage"], "working");
+        })
+        .await;
+    }
+}

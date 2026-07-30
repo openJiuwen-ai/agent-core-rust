@@ -26,6 +26,8 @@ pub mod sse_client;
 pub mod playwright_client;
 pub mod openapi_client;
 pub mod provider;
+pub mod task;
+pub mod normalizer;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};

@@ -1,0 +1,291 @@
+//! Step-wise MCP task RPC primitives for async task runners.
+//!
+//! Mirrors Java `com.openjiuwen.core.foundation.tool.mcp.task.McpTaskRpcSteps`,
+//! but drives every RPC via [`McpClient::send_custom_request`] instead of the
+//! Java SDK's `McpSyncClient` + reflection (`McpSdkRpcSupport`). This keeps the
+//! core transport-agnostic: any client that opts into `send_custom_request`
+//! (stdio / streamable_http) gains full task support with no SDK coupling.
+//!
+//! Lifecycle:
+//! - [`create_task`] issues a task-augmented `tools/call`. A direct
+//!   `CallToolResult` (server skipped the task lifecycle) is folded into a
+//!   terminal completed state with the result inlined as `final_result`.
+//! - [`get_task`] polls state via `tasks/get`.
+//! - [`submit_task_update`] answers an `input_required` prompt via
+//!   `tasks/update`, carrying `inputResponses` for each outstanding
+//!   elicitation key.
+//! - [`fetch_final_result`] reads the terminal `CallToolResult`: prefers an
+//!   inlined `final_result`, falls back to `tasks/result`.
+//!
+//! Elicitation helpers mirror the Java elicitation flow: an `input_required`
+//! task carries `inputRequests` keyed by request id; each entry's
+//! `elicitation/create` method+params are surfaced to the host, and the host's
+//! `ElicitResult` is folded back into `inputResponses` keyed by the same id.
+
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
+use serde_json::{Map, Value};
+
+use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::foundation::tool::mcp::NO_TIMEOUT;
+use crate::foundation::tool::mcp::McpClient;
+
+use super::elicit::{ElicitFormRequest, ElicitResult, form_request};
+use super::json_rpc;
+use super::state::McpTaskState;
+use super::status::McpTaskStatus;
+use super::DEFAULT_TASK_TTL_MS;
+
+/// Send a task-augmented `tools/call` and return the initial task state.
+///
+/// A direct `CallToolResult` (the server executed the tool inline rather than
+/// entering the task lifecycle) is folded into a terminal completed state via
+/// [`direct_as_completed_state`].
+pub async fn create_task(
+    client: &dyn McpClient,
+    tool_name: &str,
+    arguments: &Value,
+    meta: Option<&Value>,
+    timeout: f32,
+) -> Result<McpTaskState, BaseError> {
+    let params = json_rpc::build_task_tool_call_params(tool_name, arguments, DEFAULT_TASK_TTL_MS, meta);
+    let response = client
+        .send_custom_request("tools/call", &params, timeout)
+        .await?;
+    if json_rpc::is_direct_tool_result(&response) {
+        return Ok(direct_as_completed_state(response));
+    }
+    json_rpc::parse_task_state(&response)
+        .map_err(|e| build_error(StatusCode::ToolMcpExecutionError, e))
+}
+
+/// Poll a task's state via `tasks/get`.
+pub async fn get_task(client: &dyn McpClient, task_id: &str) -> Result<McpTaskState, BaseError> {
+    let params = json_rpc::build_get_task_params(task_id);
+    let response = client
+        .send_custom_request("tasks/get", &params, NO_TIMEOUT)
+        .await?;
+    json_rpc::parse_task_state(&response)
+        .map_err(|e| build_error(StatusCode::ToolMcpExecutionError, e))
+}
+
+/// Submit client responses to outstanding `inputRequests` via `tasks/update`.
+///
+/// `tasks/update` returns an empty acknowledgement, so only transport errors
+/// surface here.
+pub async fn submit_task_update(
+    client: &dyn McpClient,
+    task_id: &str,
+    input_responses: &Value,
+) -> Result<(), BaseError> {
+    let params = json_rpc::build_task_update_params(task_id, input_responses);
+    client
+        .send_custom_request("tasks/update", &params, NO_TIMEOUT)
+        .await?;
+    Ok(())
+}
+
+/// Read the terminal `CallToolResult` for a task - mirrors Java
+/// `fetchFinalResult`.
+///
+/// For `failed`/`cancelled` tasks the status message (or a generic label) is
+/// returned as an error `CallToolResult`. Otherwise prefers an inlined
+/// `final_result` (object -> compacted, scalar -> text content), falling back
+/// to `tasks/result` when absent.
+pub async fn fetch_final_result(
+    client: &dyn McpClient,
+    task: &McpTaskState,
+) -> Result<Value, BaseError> {
+    if matches!(task.status, McpTaskStatus::Failed | McpTaskStatus::Cancelled) {
+        let message = task
+            .status_message
+            .as_deref()
+            .filter(|m| !m.trim().is_empty())
+            .map(|m| m.to_string())
+            .unwrap_or_else(|| format!("MCP task {}", task.status.value()));
+        return Ok(serde_json::json!({
+            "isError": true,
+            "content": [{ "type": "text", "text": message }]
+        }));
+    }
+    if let Some(final_result) = &task.final_result {
+        if let Some(map) = final_result.as_object() {
+            if !map.is_empty() {
+                return Ok(json_rpc::to_call_tool_result(final_result));
+            }
+        }
+        // non-object finalResult (string/number/...) -> text content
+        return Ok(serde_json::json!({
+            "isError": false,
+            "content": [{ "type": "text", "text": final_result.to_string() }]
+        }));
+    }
+    let params = json_rpc::build_task_result_params(&task.task_id);
+    let response = client
+        .send_custom_request("tasks/result", &params, NO_TIMEOUT)
+        .await?;
+    Ok(json_rpc::to_call_tool_result(&response))
+}
+
+// ---------------------------------------------------------------------------
+// Elicitation helpers
+// ---------------------------------------------------------------------------
+
+/// Build an `ElicitFormRequest` from a task's first outstanding elicitation -
+/// mirrors Java `buildElicitRequest`. Falls back to a generic message + empty
+/// schema when the server sent no usable params.
+pub fn build_elicit_request(task: &McpTaskState) -> ElicitFormRequest {
+    match json_rpc::first_elicitation_request(&task.input_requests) {
+        None => form_request(
+            &format!("MCP task {} requires input", task.task_id),
+            serde_json::json!({}),
+        ),
+        Some(entry) => {
+            let params = &entry.params;
+            let message = params
+                .get("message")
+                .and_then(|v| v.as_str())
+                .filter(|m| !m.is_empty())
+                .map(|m| m.to_string())
+                .unwrap_or_else(|| format!("MCP task {} requires input", task.task_id));
+            let requested_schema = params
+                .get("requestedSchema")
+                .cloned()
+                .filter(|v| v.is_object())
+                .unwrap_or(serde_json::json!({}));
+            form_request(&message, requested_schema)
+        }
+    }
+}
+
+/// First outstanding elicitation entry, or `None` - mirrors Java
+/// `firstElicitation`.
+pub fn first_elicitation(task: &McpTaskState) -> Option<json_rpc::InputRequestEntry> {
+    json_rpc::first_elicitation_request(&task.input_requests)
+}
+
+/// Whether the task is waiting on an elicitation response - mirrors Java
+/// `hasOutstandingElicitation`.
+pub fn has_outstanding_elicitation(task: &McpTaskState) -> bool {
+    first_elicitation(task).is_some()
+}
+
+/// Key of the first outstanding elicitation, or `None` - mirrors Java
+/// `firstElicitationKey`.
+pub fn first_elicitation_key(task: &McpTaskState) -> Option<String> {
+    first_elicitation(task).map(|e| e.key)
+}
+
+/// Build the full `inputResponses` payload for a task's first outstanding
+/// elicitation from an `ElicitResult` - mirrors Java
+/// `inputResponsesForElicitResult`. Returns an empty object when the task has
+/// no outstanding elicitation (defensive; callers gate on
+/// [`has_outstanding_elicitation`]).
+pub fn input_responses_for_elicit_result(task: &McpTaskState, result: &ElicitResult) -> Value {
+    match first_elicitation(task) {
+        None => serde_json::json!({}),
+        Some(entry) => elicit_response_for_key(&entry, result),
+    }
+}
+
+/// Build a single-key `inputResponses` payload for one elicitation entry -
+/// mirrors Java `elicitResponseForKey`.
+pub fn elicit_response_for_key(
+    elicitation: &json_rpc::InputRequestEntry,
+    result: &ElicitResult,
+) -> Value {
+    let mut payload = Map::new();
+    payload.insert(
+        elicitation.key.clone(),
+        json_rpc::elicit_result_to_input_response(result),
+    );
+    Value::Object(payload)
+}
+
+// ---------------------------------------------------------------------------
+// Direct-result folding
+// ---------------------------------------------------------------------------
+
+/// Fold a direct `CallToolResult` into a terminal completed task state -
+/// mirrors Java `directAsCompletedState`.
+///
+/// Java derives the synthetic task id from `"direct-" +
+/// Integer.toHexString(response.hashCode())`. Rust has no `Object.hashCode`, so
+/// a stable hash of the serialized response substitutes (the id is only used
+/// to label a terminal state that is never polled).
+pub fn direct_as_completed_state(direct_response: Value) -> McpTaskState {
+    let suffix = deterministic_hash(&direct_response.to_string());
+    McpTaskState::new(
+        format!("direct-{:x}", suffix),
+        McpTaskStatus::Completed,
+        None,
+        0,
+        None,
+        serde_json::json!({}),
+        Some(direct_response),
+    )
+}
+
+/// Stable hash of a string for synthetic task ids. `DefaultHasher` uses a
+/// fixed seed, so identical inputs hash identically across calls.
+fn deterministic_hash(s: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    s.hash(&mut hasher);
+    hasher.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direct_result_folds_to_completed() {
+        let resp = serde_json::json!({
+            "content": [{ "type": "text", "text": "done" }]
+        });
+        let state = direct_as_completed_state(resp.clone());
+        assert_eq!(state.status, McpTaskStatus::Completed);
+        assert!(state.task_id.starts_with("direct-"));
+        assert_eq!(state.final_result, Some(resp));
+    }
+
+    #[test]
+    fn direct_state_is_terminal_and_not_polled() {
+        // direct ids are unique per distinct payload
+        let a = direct_as_completed_state(serde_json::json!({"content":[{"type":"text","text":"a"}]}));
+        let b = direct_as_completed_state(serde_json::json!({"content":[{"type":"text","text":"b"}]}));
+        assert_ne!(a.task_id, b.task_id);
+    }
+
+    #[test]
+    fn elicit_response_for_key_carries_action_and_content() {
+        let entry = json_rpc::InputRequestEntry {
+            key: "k1".to_string(),
+            params: serde_json::json!({}),
+        };
+        let result = ElicitResult {
+            action: super::super::elicit::ElicitAction::Accept,
+            content: Some(serde_json::json!({"answer": 42})),
+        };
+        let payload = elicit_response_for_key(&entry, &result);
+        assert_eq!(payload["k1"]["action"], "accept");
+        assert_eq!(payload["k1"]["content"]["answer"], 42);
+    }
+
+    #[test]
+    fn build_elicit_request_falls_back_when_no_input_requests() {
+        let task = McpTaskState::new(
+            "t1".to_string(),
+            McpTaskStatus::InputRequired,
+            None,
+            0,
+            None,
+            serde_json::json!({}),
+            None,
+        );
+        let req = build_elicit_request(&task);
+        assert!(req.message.contains("t1"));
+        assert!(req.requested_schema.is_object());
+    }
+}

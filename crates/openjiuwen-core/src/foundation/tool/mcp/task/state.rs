@@ -1,0 +1,85 @@
+//! Snapshot of an MCP task returned by `tasks/get` or task creation.
+//!
+//! Mirrors Java `record McpTaskState`. Field names follow the MCP Tasks
+//! extension specification (`io.modelcontextprotocol/tasks`); legacy server
+//! payloads without the `Ms` suffix are tolerated by
+//! [`super::json_rpc::McpTaskJsonRpc`].
+
+use serde::{Deserialize, Serialize};
+
+use super::status::McpTaskStatus;
+
+/// MCP task snapshot - mirrors Java `record McpTaskState`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpTaskState {
+    pub task_id: String,
+    pub status: McpTaskStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_message: Option<String>,
+    #[serde(default)]
+    pub poll_interval_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl_ms: Option<u64>,
+    #[serde(default)]
+    pub input_requests: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_result: Option<serde_json::Value>,
+}
+
+impl McpTaskState {
+    /// Construct a task state, applying the Java compacting-constructor defaults:
+    /// `poll_interval_ms == 0` -> 1000, `input_requests` null -> empty object.
+    ///
+    /// Callers must ensure `task_id` is non-empty (mirrors the Java record's
+    /// `IllegalArgumentException` guard); [`super::json_rpc::McpTaskJsonRpc`]
+    /// enforces this when parsing.
+    pub fn new(
+        task_id: String,
+        status: McpTaskStatus,
+        status_message: Option<String>,
+        poll_interval_ms: u64,
+        ttl_ms: Option<u64>,
+        input_requests: serde_json::Value,
+        final_result: Option<serde_json::Value>,
+    ) -> Self {
+        let poll_interval_ms = if poll_interval_ms == 0 {
+            1_000
+        } else {
+            poll_interval_ms
+        };
+        let input_requests = if input_requests.is_null() {
+            serde_json::json!({})
+        } else {
+            input_requests
+        };
+        Self {
+            task_id,
+            status,
+            status_message,
+            poll_interval_ms,
+            ttl_ms,
+            input_requests,
+            final_result,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_applied() {
+        let s = McpTaskState::new(
+            "t1".to_string(),
+            McpTaskStatus::Working,
+            None,
+            0,
+            None,
+            serde_json::Value::Null,
+            None,
+        );
+        assert_eq!(s.poll_interval_ms, 1_000);
+        assert_eq!(s.input_requests, serde_json::json!({}));
+    }
+}
