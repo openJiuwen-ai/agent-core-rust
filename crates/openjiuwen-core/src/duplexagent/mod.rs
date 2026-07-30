@@ -15,3 +15,6 @@ pub mod matcher;
 pub mod async_tasks;
 pub mod react;
 pub mod scheduler;
+pub mod duplex_controller;
+
+pub use duplex_controller::DuplexController;
