@@ -43,7 +43,7 @@ use crate::common::exception::{BaseError, StatusCode, build_error};
 use crate::context_engine::engine::ContextEngine;
 use crate::controller::modules::event_handler::EventHandler;
 use crate::controller::modules::task_manager::AsyncTaskManager;
-use crate::controller::schema::controller_output::ControllerOutputChunk;
+use crate::controller::schema::controller_output::{ControllerOutput, ControllerOutputChunk};
 use crate::controller::schema::event::{ControllerEvent, InputEvent};
 use crate::controller::task::TaskFilter;
 use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
@@ -508,6 +508,67 @@ impl DuplexController {
 
     pub fn event_handler(&self) -> Arc<Mutex<Option<Arc<dyn EventHandler>>>> {
         Arc::clone(&self.event_handler)
+    }
+
+    // ---- task executor wiring (mirrors java `Controller.addTaskExecutor`) ----
+
+    /// Register a pre-built task executor for a task type.
+    ///
+    /// Mirrors Java `Controller.addTaskExecutor(taskType, Function<deps,
+    /// TaskExecutor>)`. Java threads a per-task factory closure; rust uses a
+    /// pre-built `Arc<dyn DuplexTaskExecutor>` instead (the `ReActTaskExecutor`
+    /// only borrows long-lived `Arc`s, so it is cheap to pre-build — see the
+    /// scheduler chunk-2a rationale). Delegates to the scheduler's executor
+    /// registry (the java path went through `taskScheduler
+    /// .getTaskExecutorRegistry().addTaskExecutor`).
+    pub async fn add_task_executor(
+        &self,
+        task_type: &str,
+        executor: Arc<dyn crate::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor>,
+    ) {
+        self.task_scheduler
+            .register_executor(task_type, executor)
+            .await;
+    }
+
+    // ---- invoke (mirrors java `Controller.invoke(InputEvent, AgentSessionApi)`) ----
+
+    /// Batch execution — drain the parallel controller stream to completion
+    /// and collect the chunks into a [`ControllerOutput`].
+    ///
+    /// Mirrors Java `Controller.invoke(InputEvent, AgentSessionApi)`, which
+    /// calls `stream(inputs, session, [OUTPUT])` and collects every emitted
+    /// item except the terminal `ALL_TASKS_PROCESSED` signal into a
+    /// `ControllerOutput(TASK_COMPLETION, outputs)`.
+    ///
+    /// Rust's base `Controller::invoke`/`stream` take a concrete `Session`
+    /// (the single-agent model); the duplex path uses a
+    /// `CockpitAgentSessionApi`, and this controller is a standalone struct
+    /// (no inherited `invoke`), so this drains the already-sunk
+    /// [`stream_parallel`] surface. [`ParallelControllerStream::next`]
+    /// already suppresses the `ALL_TASKS_PROCESSED` chunk (see its doc), so
+    /// every returned chunk is collected.
+    ///
+    /// Takes `self: Arc<Self>` because [`stream_parallel`] does (it returns a
+    /// live stream whose drop-cleanup references the controller's fields via
+    /// `Arc` clones).
+    pub async fn invoke(
+        self: Arc<Self>,
+        inputs: InputEvent,
+        session: Arc<CockpitAgentSessionApi>,
+    ) -> Result<ControllerOutput, BaseError> {
+        self.ensure_started().await;
+        let mut inputs = inputs;
+        let mut stream = self.stream_parallel(&mut inputs, session).await?;
+        let mut chunks = Vec::new();
+        while let Some(chunk) = stream.next().await? {
+            chunks.push(chunk);
+        }
+        // The stream's drop impl runs the finish-cleanup; nothing to do here.
+        Ok(ControllerOutput::new(
+            crate::controller::schema::event::EventType::TaskCompletion.as_str(),
+            chunks,
+        ))
     }
 
     // ---- synthetic-event publish (DuplexControllerApi backing) ----
@@ -1611,7 +1672,6 @@ mod tests {
 
     #[tokio::test]
     async fn stream_parallel_holds_ref_and_releases_on_drop() {
-        SessionStreamRefRegistry::clear();
         let ctrl = Arc::new(make_controller().await);
         let agent_id = ctrl.card().id().to_string();
         let session_id = "stream-sid";
@@ -1676,6 +1736,98 @@ mod tests {
         let inputs = InputEvent::from_text("hi");
         let result = Arc::clone(&ctrl).stream(inputs, session, None).await;
         assert!(result.is_err(), "non-parallel branch should error");
+        ctrl.stop().await;
+    }
+
+    #[tokio::test]
+    async fn add_task_executor_registers_in_scheduler_registry() {
+        let ctrl = make_controller().await;
+        // Reuse the executor-registry test's EchoExecutor shape: a minimal
+        // executor that returns one terminal task-completion chunk.
+        struct EchoExecutor;
+        #[async_trait]
+        impl crate::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor
+            for EchoExecutor
+        {
+            async fn execute_ability(
+                &self,
+                _task_id: &str,
+                _session: &AgentSessionApi,
+            ) -> Result<Vec<ControllerOutputChunk>, String> {
+                Ok(vec![ControllerOutputChunk::new(
+                    0,
+                    crate::controller::schema::controller_output::ControllerOutputPayload::task_completion(vec![]),
+                )
+                .with_last_chunk()])
+            }
+        }
+        assert!(
+            !ctrl.task_scheduler().get_task_executor_registry().has_executor("react").await,
+            "react executor not registered yet"
+        );
+        ctrl.add_task_executor("react", Arc::new(EchoExecutor)).await;
+        assert!(
+            ctrl.task_scheduler().get_task_executor_registry().has_executor("react").await,
+            "react executor registered via add_task_executor"
+        );
+    }
+
+    #[tokio::test]
+    async fn invoke_drains_parallel_stream_into_controller_output() {
+        let ctrl = Arc::new(make_controller().await);
+        let agent_id = ctrl.card().id().to_string();
+        let session_id = "invoke-sid";
+        let session = Arc::new(CockpitAgentSessionApi::from_inner(Arc::new(
+            AgentSessionApi::with_id(Some(session_id)),
+        )));
+
+        // Register an echo executor under the config default task type ("react")
+        // so the submitted task resolves + writes a terminal chunk to the
+        // session stream.
+        struct EchoExecutor;
+        #[async_trait]
+        impl crate::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor
+            for EchoExecutor
+        {
+            async fn execute_ability(
+                &self,
+                _task_id: &str,
+                _session: &AgentSessionApi,
+            ) -> Result<Vec<ControllerOutputChunk>, String> {
+                Ok(vec![ControllerOutputChunk::new(
+                    0,
+                    crate::controller::schema::controller_output::ControllerOutputPayload::task_completion(
+                        vec![crate::controller::schema::dataframe::DataFrame::text("echo-result")],
+                    ),
+                )
+                .with_last_chunk()])
+            }
+        }
+        ctrl.add_task_executor("react", Arc::new(EchoExecutor)).await;
+
+        // Wire a real RoutingEventHandler so the Input event is routed to a
+        // react task (whose id = stream_task_id stamped on the input). The
+        // scheduler's background loop then picks up the Submitted task, runs
+        // EchoExecutor, and writes a terminal task_completion chunk stamped
+        // with the stream_task_id — which ParallelControllerStream recognizes
+        // as the end-of-stream signal. NoOpEventHandler creates no task, so
+        // the executor never runs and the stream would block forever.
+        let (handler, _react_loop) = make_routing_handler(&ctrl).await;
+        ctrl.set_event_handler(Arc::new(handler)).await;
+        ctrl.start().await;
+
+        let inputs = InputEvent::from_text("run");
+        let output = Arc::clone(&ctrl)
+            .invoke(inputs, Arc::clone(&session))
+            .await
+            .expect("invoke drains the stream");
+        // java `invoke` returns ControllerOutput(TASK_COMPLETION, outputs).
+        assert_eq!(output.type_, "task_completion");
+        // At least one chunk carries the echo payload (ALL_TASKS_PROCESSED is
+        // suppressed by ParallelControllerStream::next, so only the echo chunk
+        // survives).
+        let chunks = output.data_as_chunks().expect("invoke output is chunk list");
+        assert!(!chunks.is_empty(), "invoke collected the echo chunk");
         ctrl.stop().await;
     }
 }
