@@ -13,7 +13,7 @@ use crate::controller::config::ControllerConfig;
 const DEFAULT_TASK_TYPE: &str = "default_task_type";
 
 /// Duplex controller config (composition over `ControllerConfig`).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DuplexControllerConfig {
     pub base: ControllerConfig,
     pub enable_parallel_coordination: bool,

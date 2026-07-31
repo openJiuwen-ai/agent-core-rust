@@ -126,6 +126,12 @@ impl DuplexAbilityManager {
         &self.base
     }
 
+    /// Mutable access to the base registry (mirrors [`base`] for hosts that
+    /// need `&mut`, e.g. `BaseAgent::ability_manager_mut`).
+    pub fn base_mut(&mut self) -> &mut BaseAbilityManager {
+        &mut self.base
+    }
+
     // --- registration surface: thin forwarders to the base registry --------
 
     pub fn add(&mut self, card: ToolCard) -> AddAbilityResult {

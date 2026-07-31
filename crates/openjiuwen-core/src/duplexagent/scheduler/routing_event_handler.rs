@@ -25,7 +25,7 @@
 //! returns `Option`, not `Result`, so the error is logged (not thrown) - the
 //! event queue discards the `Option` return either way.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -55,7 +55,9 @@ use crate::duplexagent::matcher::matcher_registry::MatcherRegistry;
 use crate::duplexagent::react::react_loop::ReactLoop;
 use crate::duplexagent::react::react_task_executor::ReActTaskExecutor;
 use crate::duplexagent::schema::background_completion::BackgroundDelegationCompletionPayload;
-use crate::duplexagent::schema::in_flight_placeholder::InFlightPlaceholderFormatter;
+use crate::duplexagent::schema::in_flight_placeholder::{
+    DefaultInFlightPlaceholderFormatter, InFlightPlaceholderFormatter,
+};
 use crate::duplexagent::schema::keys::InFlightDelegationKeys;
 use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
 use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
@@ -71,7 +73,13 @@ use crate::session::agent_session::{AgentSessionApi, CockpitAgentSessionApi};
 /// `setMatcherRegistry` / `setSessionUaGate` / `setUaCommitListener`.
 pub struct RoutingEventHandler {
     react_loop: Arc<ReactLoop>,
-    owner_agent: Arc<dyn DuplexHostAgent>,
+    /// Weak back-ref to the host agent (cycle break - see
+    /// [`ReActTaskExecutor::owner_agent`](crate::duplexagent::react::ReActTaskExecutor)).
+    /// Upgraded per dispatch via [`upgrade_owner`]; the host's `&`-ref returns
+    /// borrow from the upgraded `Arc` held in the calling scope.
+    ///
+    /// [`upgrade_owner`]: RoutingEventHandler::upgrade_owner
+    owner_agent: Weak<dyn DuplexHostAgent>,
     /// Shared, replaceable config. Outer (tokio) `RwLock` allows the
     /// controller's `set_event_handler` to swap in the controller's own config
     /// `Arc` (so a late `set_config` is visible without a trait `set_config`
@@ -103,7 +111,7 @@ impl RoutingEventHandler {
     ) -> Self {
         Self {
             react_loop,
-            owner_agent,
+            owner_agent: Arc::downgrade(&owner_agent),
             config: Arc::new(RwLock::new(config)),
             context_engine,
             task_manager,
@@ -112,6 +120,14 @@ impl RoutingEventHandler {
             session_ua_gate: Arc::new(RwLock::new(None)),
             ua_commit_listener: Arc::new(RwLock::new(Arc::new(NoOpUaCommitListener))),
         }
+    }
+
+    /// Upgrade the weak host back-ref to a strong `Arc`. Returns `None` when the
+    /// host agent has been dropped (the controller/handler outlived the agent) -
+    /// routing/execution cannot proceed without a host, matching the java
+    /// invariant that `ownerAgent` is always live during dispatch.
+    fn upgrade_owner(&self) -> Option<Arc<dyn DuplexHostAgent>> {
+        self.owner_agent.upgrade()
     }
 
     /// Mirrors Java `setMatcherRegistry`.
@@ -211,7 +227,14 @@ impl RoutingEventHandler {
         if config_support::is_session_ua_atomicity_enabled(Some(config)) {
             match_context.configure_session_ua_atomicity(true);
         }
-        let ability_manager = self.owner_agent.get_ability_manager();
+        let Some(owner_agent) = self.upgrade_owner() else {
+            log::error!(
+                "[PARALLEL-COORDINATOR] host agent dropped, sessionId={}",
+                session.session_id()
+            );
+            return None;
+        };
+        let ability_manager = owner_agent.get_ability_manager();
         let event_timeout = config.base.event_timeout;
         let Some(registry) = self.matcher_registry.read().await.clone() else {
             log::error!(
@@ -224,7 +247,7 @@ impl RoutingEventHandler {
         // only has the base Event) + the shared deps; see [`ReactPlanInvoker`].
         let plan_invoker: Arc<dyn PlanInvoker> = Arc::new(ReactPlanInvoker {
             input_event: event.clone(),
-            owner_agent: Arc::clone(&self.owner_agent),
+            owner_agent: Arc::clone(&owner_agent),
             react_loop: Arc::clone(&self.react_loop),
             context_engine: Arc::clone(&self.context_engine),
         });
@@ -357,7 +380,16 @@ impl RoutingEventHandler {
         if !config_support::is_in_flight_delegation_placeholder_enabled(Some(config)) {
             return;
         }
-        let formatter = self.resolve_in_flight_formatter();
+        // Upgrade the weak host back-ref and resolve the formatter from it,
+        // holding the `Arc` for the commit call (the `&dyn` borrows from it).
+        // Java falls back to `DEFAULT` when `ownerAgent` is null; here `None`
+        // (host dropped) falls back to `DefaultInFlightPlaceholderFormatter`.
+        let owner_agent = self.upgrade_owner();
+        let default_formatter = DefaultInFlightPlaceholderFormatter;
+        let formatter: &dyn InFlightPlaceholderFormatter = owner_agent
+            .as_ref()
+            .map(|o| o.get_in_flight_placeholder_formatter())
+            .unwrap_or(&default_formatter);
         let commit_result = {
             let mut engine = self.context_engine.lock().await;
             InFlightPlaceholderService::commit_placeholders_for_new_user_turn_with_formatter(
@@ -383,14 +415,6 @@ impl RoutingEventHandler {
             "Superseded host React tasks marked for cooperative handoff/finish (no interrupt) taskIds={:?}",
             commit_result.superseded_host_task_ids
         );
-    }
-
-    /// Mirrors Java `resolveInFlightPlaceholderFormatter`. Java falls back to
-    /// `DEFAULT` when `ownerAgent == null` or the formatter is null; both are
-    /// dead in rust (`owner_agent` is always present and the trait returns a
-    /// non-null formatter), so this always returns the owner's formatter.
-    fn resolve_in_flight_formatter(&self) -> &dyn InFlightPlaceholderFormatter {
-        self.owner_agent.get_in_flight_placeholder_formatter()
     }
 
     /// Mirrors Java static `copyDeferredA2aTaskId(Event, Task)`: copies the

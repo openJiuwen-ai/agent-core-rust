@@ -40,7 +40,7 @@
 //!   return`.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use serde_json::{json, Map, Value};
 use tokio::sync::Mutex;
@@ -82,7 +82,15 @@ const RESULT_TYPE_DELEGATION_PROGRESS: &str = "delegation_progress";
 /// `ReActTaskExecutor extends TaskExecutor`.
 pub struct ReActTaskExecutor {
     react_loop: Arc<ReactLoop>,
-    owner_agent: Arc<dyn DuplexHostAgent>,
+    /// Weak back-ref to the host agent. Java holds a strong `ownerAgent` ref
+    /// (GC'd cycle: agent -> controller -> scheduler -> executor -> agent). Rust
+    /// `Arc` cycles leak, so the back-ref is `Weak`: the agent owns the executor
+    /// (via the controller/scheduler), and the executor upgrades on each
+    /// execution. If the agent is dropped mid-task the upgrade yields `None` and
+    /// the task errors out (the host is gone). Constructed from a strong
+    /// `Arc<dyn DuplexHostAgent>` (downgraded in [`new`]) so callers/tests can
+    /// pass a strong ref unchanged.
+    owner_agent: Weak<dyn DuplexHostAgent>,
     task_manager: Arc<AsyncTaskManager>,
     context_engine: Arc<Mutex<ContextEngine>>,
 }
@@ -94,7 +102,9 @@ impl ReActTaskExecutor {
     /// Construct from task-executor deps + the react loop + host agent. Mirrors
     /// Java `ReActTaskExecutor(deps, reactLoop, ownerAgent)`; only `task_manager`
     /// and `context_engine` are read from `deps` (the ability manager comes from
-    /// the host agent, shadowing `deps.ability_manager` as in Java).
+    /// the host agent, shadowing `deps.ability_manager` as in Java). The strong
+    /// `owner_agent` is downgraded to a [`Weak`] back-ref (cycle break - see
+    /// [`ReActTaskExecutor::owner_agent`]).
     pub fn new(
         deps: TaskExecutorDependencies,
         react_loop: Arc<ReactLoop>,
@@ -102,7 +112,7 @@ impl ReActTaskExecutor {
     ) -> Self {
         Self {
             react_loop,
-            owner_agent,
+            owner_agent: Arc::downgrade(&owner_agent),
             task_manager: deps.task_manager,
             context_engine: deps.context_engine,
         }
@@ -154,6 +164,14 @@ impl ReActTaskExecutor {
         let result: Result<Value, String> = rrc::bind_task_scope(
             Some(task_id.to_string()),
             async move {
+                // Upgrade the weak host back-ref once for the whole task scope.
+                // If the host agent was dropped, the task cannot execute.
+                let owner_agent = match owner_agent.upgrade() {
+                    Some(a) => a,
+                    None => {
+                        return Err("host agent dropped before task execution".to_string());
+                    }
+                };
                 let mut mcp_progress_payload: Option<McpAsyncTaskProgressPayload> = None;
                 remember_host_a2a_task_binding(session, task_id, &task);
                 if ua_turn_seq >= 0 {

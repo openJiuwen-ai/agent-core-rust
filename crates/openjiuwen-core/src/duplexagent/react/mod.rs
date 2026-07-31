@@ -9,11 +9,14 @@ pub mod background_completion_async_event_emitter;
 pub mod background_completion_policy;
 pub mod context_commit_policy;
 pub mod context_write_phase;
+pub mod react_controller_agent;
 pub mod react_loop;
 pub mod react_runtime_config;
 pub mod react_task_executor;
 pub mod session_history_loader;
 pub mod task_scoped_model_filter_rail;
+
+pub use react_controller_agent::ReActControllerAgent;
 
 pub use background_completion_policy::{BackgroundCompletionPolicy, BackgroundCompletionPolicyBuilder, ResultDelivery, ToolExposureMode};
 pub use context_commit_policy::ContextCommitPolicy;
