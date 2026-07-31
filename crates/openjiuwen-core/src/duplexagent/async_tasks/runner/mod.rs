@@ -3,3 +3,4 @@
 
 pub mod mcp_async_task_context;
 pub mod mcp_async_task_prompt_builder;
+pub mod mcp_async_task_runner;
