@@ -12,7 +12,7 @@ use crate::foundation::llm::model::Model;
 use crate::foundation::tool::schema::ToolInfo;
 use crate::session::session::{Session, create_agent_session};
 use crate::session::stream::OutputSchema;
-use crate::single_agent::ability::AbilityManager;
+use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
 use crate::single_agent::agent_callback_manager::{AgentCallback, AgentCallbackManager};
 use crate::single_agent::base::BaseAgent;
 use crate::single_agent::card::AgentCard;
@@ -32,7 +32,7 @@ use crate::single_agent::skills::{GitHubTree, SkillUtil};
 pub struct ReActAgent {
     card: AgentCard,
     config: ReActAgentConfig,
-    ability_manager: AbilityManager,
+    ability_manager: BaseAbilityManager,
     prompt_builder: SystemPromptBuilder,
     llm: Option<Model>,
     context_engine: ContextEngine,
@@ -58,7 +58,7 @@ impl ReActAgent {
         let mut agent = Self {
             card: card.clone(),
             config,
-            ability_manager: AbilityManager::new(),
+            ability_manager: BaseAbilityManager::new(),
             prompt_builder: SystemPromptBuilder::new(),
             llm: None,
             context_engine,
@@ -78,7 +78,7 @@ impl ReActAgent {
         let mut agent = Self {
             card: card.clone(),
             config,
-            ability_manager: AbilityManager::new(),
+            ability_manager: BaseAbilityManager::new(),
             prompt_builder: SystemPromptBuilder::new(),
             llm: None,
             context_engine,
@@ -310,10 +310,14 @@ impl ReActAgent {
                 let _ = session.write_stream(schema).await;
             }
 
-            let results = self.ability_manager.execute(&tool_calls, Some(session)).await;
+            let ctx = AgentCallbackContext::new();
+            let results = self
+                .ability_manager
+                .execute(&ctx, &tool_calls, Some(&*session), None)
+                .await;
 
-            for (i, (_, tool_msg)) in results.iter().enumerate() {
-                if let Some(msg) = tool_msg {
+            for (i, entry) in results.iter().enumerate() {
+                if let Some(msg) = &entry.tool_message {
                     let tc_id = tool_calls.get(i)
                         .and_then(|tc| tc.id.as_deref())
                         .unwrap_or("");
@@ -498,9 +502,15 @@ impl ReActAgent {
                 let _ = session.write_stream(schema).await;
             }
 
-            let results = self.ability_manager.execute(&tool_calls, Some(session)).await;
+            let ctx = AgentCallbackContext::new();
+            let results = self
+                .ability_manager
+                .execute(&ctx, &tool_calls, Some(&*session), None)
+                .await;
 
-            for (i, (result, tool_msg)) in results.iter().enumerate() {
+            for (i, entry) in results.iter().enumerate() {
+                let result = &entry.result;
+                let tool_msg = &entry.tool_message;
                 let tool_name = tool_calls.get(i).map(|tc| tc.name.as_str()).unwrap_or("");
                 let tc_id = tool_calls.get(i).and_then(|tc| tc.id.as_deref());
                 let result_str = serde_json::to_string(result).unwrap_or_default();
@@ -532,7 +542,7 @@ impl ReActAgent {
                 )
                 .await;
 
-                if let Some(msg) = tool_msg {
+                if let Some(msg) = tool_msg.as_ref() {
                     let tc_id = tool_calls.get(i)
                         .and_then(|tc| tc.id.as_deref())
                         .unwrap_or("");
@@ -614,8 +624,8 @@ impl ReActAgent {
 #[async_trait]
 impl BaseAgent for ReActAgent {
     fn card(&self) -> &AgentCard { &self.card }
-    fn ability_manager(&self) -> &AbilityManager { &self.ability_manager }
-    fn ability_manager_mut(&mut self) -> &mut AbilityManager { &mut self.ability_manager }
+    fn ability_manager(&self) -> &BaseAbilityManager { &self.ability_manager }
+    fn ability_manager_mut(&mut self) -> &mut BaseAbilityManager { &mut self.ability_manager }
     fn prompt_builder(&self) -> &SystemPromptBuilder { &self.prompt_builder }
     fn prompt_builder_mut(&mut self) -> &mut SystemPromptBuilder { &mut self.prompt_builder }
 

@@ -115,7 +115,7 @@ mod tests {
         DefaultInFlightPlaceholderFormatter, InFlightPlaceholderFormatter,
     };
     use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
-    use crate::single_agent::ability::AbilityManager;
+    use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
     use crate::single_agent::card::AgentCard;
     use std::sync::Mutex;
 
@@ -155,7 +155,7 @@ mod tests {
     /// Mock host wrapping an optional controller.
     struct MockHost<'c> {
         controller: Option<&'c MockController>,
-        ability: AbilityManager,
+        ability: BaseAbilityManager,
         card: AgentCard,
         placeholder: DefaultInFlightPlaceholderFormatter,
         formatter: DefaultBackgroundCompletionQueryFormatter,
@@ -165,7 +165,7 @@ mod tests {
         fn get_duplex_controller(&self) -> Option<&dyn DuplexControllerApi> {
             self.controller.map(|c| c as &dyn DuplexControllerApi)
         }
-        fn get_ability_manager(&self) -> &AbilityManager {
+        fn get_ability_manager(&self) -> &dyn AbilityManager {
             &self.ability
         }
         fn get_card(&self) -> &AgentCard {
@@ -187,7 +187,7 @@ mod tests {
     fn host<'c>(controller: Option<&'c MockController>) -> MockHost<'c> {
         MockHost {
             controller,
-            ability: AbilityManager::new(),
+            ability: BaseAbilityManager::new(),
             card: AgentCard::new("h1", "host", "test"),
             placeholder: DefaultInFlightPlaceholderFormatter,
             formatter: DefaultBackgroundCompletionQueryFormatter,

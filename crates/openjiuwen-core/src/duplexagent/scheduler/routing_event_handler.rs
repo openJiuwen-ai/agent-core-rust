@@ -580,7 +580,7 @@ mod tests {
         AssistantMessage, AssistantMessageChunk, BaseModelClient, Model, ModelClientConfig,
     };
     use crate::foundation::tool::schema::ToolInfo;
-    use crate::single_agent::ability::AbilityManager;
+    use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
     use crate::single_agent::card::AgentCard;
     use crate::single_agent::react_config::ReActAgentConfig;
     use futures::stream::Stream;
@@ -625,7 +625,7 @@ mod tests {
 
     /// Minimal `DuplexHostAgent` mock (mirrors `MockHost`).
     struct StubHost {
-        ability: AbilityManager,
+        ability: BaseAbilityManager,
         card: AgentCard,
         formatter: DefaultInFlightPlaceholderFormatter,
     }
@@ -634,7 +634,7 @@ mod tests {
         fn get_duplex_controller(&self) -> Option<&dyn crate::duplexagent::base::DuplexControllerApi> {
             None
         }
-        fn get_ability_manager(&self) -> &AbilityManager {
+        fn get_ability_manager(&self) -> &dyn AbilityManager {
             &self.ability
         }
         fn get_card(&self) -> &AgentCard {
@@ -650,7 +650,7 @@ mod tests {
 
     fn stub_host() -> StubHost {
         StubHost {
-            ability: AbilityManager::new(),
+            ability: BaseAbilityManager::new(),
             card: AgentCard::new("h1", "host", "test"),
             formatter: DefaultInFlightPlaceholderFormatter,
         }

@@ -14,7 +14,7 @@ use crate::runner::runner::Runner;
 use crate::session::agent_session::AgentSessionApi;
 use crate::session::session::{Session, create_agent_session};
 use crate::session::stream::OutputSchema;
-use crate::single_agent::ability::AbilityManager;
+use crate::single_agent::ability::BaseAbilityManager;
 use crate::single_agent::base::BaseAgent;
 use crate::single_agent::card::AgentCard;
 use crate::single_agent::prompt_builder::SystemPromptBuilder;
@@ -35,7 +35,7 @@ pub struct ControllerAgent {
 
 impl ControllerAgent {
     pub fn new(card: AgentCard, config: ControllerConfig) -> Self {
-        let ability_mgr = AbilityManager::new();
+        let ability_mgr = BaseAbilityManager::new();
         let ctx_engine = ContextEngine::new(crate::context_engine::config::ContextEngineConfig::default());
         let controller = Arc::new(Controller::init(card.clone(), config.clone(), ability_mgr, ctx_engine));
         Self { card, controller, config }
@@ -44,7 +44,7 @@ impl ControllerAgent {
     pub fn with_components(
         card: AgentCard,
         config: ControllerConfig,
-        ability_manager: AbilityManager,
+        ability_manager: BaseAbilityManager,
         context_engine: ContextEngine,
     ) -> Self {
         let controller = Arc::new(Controller::init(card.clone(), config.clone(), ability_manager, context_engine));
@@ -156,14 +156,14 @@ impl ControllerAgent {
 impl BaseAgent for ControllerAgent {
     fn card(&self) -> &AgentCard { &self.card }
 
-    fn ability_manager(&self) -> &AbilityManager {
-        // ControllerAgent uses Arc<Mutex<AbilityManager>> — not directly accessible
+    fn ability_manager(&self) -> &BaseAbilityManager {
+        // ControllerAgent uses Arc<Mutex<BaseAbilityManager>> — not directly accessible
         // as a simple reference. Callers should use controller.ability_manager() instead.
         // This method is required by BaseAgent trait but not practical for ControllerAgent.
         panic!("ControllerAgent.ability_manager() not supported — use controller().ability_manager() instead");
     }
 
-    fn ability_manager_mut(&mut self) -> &mut AbilityManager {
+    fn ability_manager_mut(&mut self) -> &mut BaseAbilityManager {
         panic!("ControllerAgent.ability_manager_mut() not supported — use controller().ability_manager() instead");
     }
 
@@ -251,7 +251,7 @@ mod tests {
     fn controller_agent_with_components() {
         let card = AgentCard::new("pc1", "PCAgent", "Handles PC automation");
         let config = ControllerConfig::default();
-        let ability_mgr = AbilityManager::new();
+        let ability_mgr = BaseAbilityManager::new();
         let ctx_engine = ContextEngine::new(crate::context_engine::config::ContextEngineConfig::default());
         let agent = ControllerAgent::with_components(card, config, ability_mgr, ctx_engine);
         assert_eq!(agent.card().id(), "pc1");

@@ -76,6 +76,7 @@ use crate::foundation::llm::chunk::AssistantMessageChunk;
 use crate::foundation::llm::message::BaseMessage;
 use crate::foundation::llm::message::AssistantMessage;
 use crate::foundation::llm::message::ToolMessage;
+use crate::single_agent::ability::ToolExecutionEntry;
 use crate::foundation::llm::model::Model;
 use crate::foundation::llm::tool_call::ToolCall;
 #[cfg(test)]
@@ -1021,7 +1022,7 @@ impl ReactLoop {
         &self,
         _ctx: &mut AgentCallbackContext<'_>,
         _session: &crate::session::agent_session::AgentSessionApi,
-        _ability_manager: &crate::single_agent::ability::AbilityManager,
+        _ability_manager: &dyn crate::single_agent::ability::AbilityManager,
     ) {
         // no-op — see method doc.
     }
@@ -1212,12 +1213,11 @@ impl ReactLoop {
     /// thread).
     pub async fn await_or_background_remaining_gated_tools<'a>(
         ctx: &mut AgentCallbackContext<'a>,
-        ability_manager: &crate::single_agent::ability::AbilityManager,
+        ability_manager: &dyn crate::single_agent::ability::AbilityManager,
         session: Option<&crate::session::agent_session::AgentSessionApi>,
         agent_tag: &str,
     ) -> Vec<crate::foundation::llm::message::ToolMessage> {
         let _ = ctx; // ctx reserved for the invokeTools emitter path (resolved inside)
-        let _ = agent_tag; // java passes tag into invokeTools; rust AbilityManager::execute has no tag param
         let Some(session) = session else {
             return Vec::new();
         };
@@ -1274,7 +1274,7 @@ impl ReactLoop {
                         "Executing SA-approved gated tools on host callIds={:?}",
                         ids
                     );
-                    let mut more = Self::invoke_tools(ctx, ability_manager, &to_run, Some(session)).await;
+                    let mut more = Self::invoke_tools(ctx, ability_manager, &to_run, Some(session), Some(agent_tag)).await;
                     Self::complete_gated_tool_calls(Some(session), &ids, &to_run);
                     return std::mem::take(&mut more);
                 }
@@ -1311,9 +1311,10 @@ impl ReactLoop {
     /// is synchronous only because java `AbilityManager.execute` is synchronous).
     pub async fn invoke_tools(
         ctx: &mut AgentCallbackContext<'_>,
-        ability_manager: &crate::single_agent::ability::AbilityManager,
+        ability_manager: &dyn crate::single_agent::ability::AbilityManager,
         tool_calls: &[ToolCall],
         _session: Option<&crate::session::agent_session::AgentSessionApi>,
+        agent_tag: Option<&str>,
     ) -> Vec<ToolMessage> {
         let event_emitter = Self::resolve_stream_event_emitter(ctx);
         let async_emitter = Self::resolve_background_async_event_emitter(ctx);
@@ -1342,9 +1343,15 @@ impl ReactLoop {
         // returns `Vec<(Value, Option<ToolMessage>)>` already aligned 1:1 with
         // the input toolCalls (it iterates them internally and pushes one result
         // per call), so the zip is positional — no index-mismatch risk.
-        let entries = ability_manager.execute(tool_calls, None).await;
+        let entries = ability_manager
+            .execute(ctx, tool_calls, None, agent_tag)
+            .await;
         let mut tool_messages: Vec<ToolMessage> = Vec::new();
-        for (i, (result, tool_message)) in entries.into_iter().enumerate() {
+        for (i, entry) in entries.into_iter().enumerate() {
+            let ToolExecutionEntry {
+                result,
+                tool_message,
+            } = entry;
             if let Some(tm) = tool_message {
                 tool_messages.push(tm);
             }
@@ -1892,7 +1899,7 @@ impl ReactLoop {
         event: &InputEvent,
         session: &crate::session::agent_session::AgentSessionApi,
         context_engine: &mut ContextEngine,
-        ability_manager: &crate::single_agent::ability::AbilityManager,
+        ability_manager: &dyn crate::single_agent::ability::AbilityManager,
     ) -> Result<LlmPendingResult, String> {
         let query = MatcherQueryUtils::extract_query(event)
             .map_err(|e| format!("invoke_plan_model_only failed: {}", e))?;
@@ -2082,7 +2089,7 @@ impl ReactLoop {
     /// `McpAsyncTaskResultSink` when the ability manager implements
     /// `McpAsyncTaskResultSinkSource`.
     pub fn resolve_async_task_sink(
-        _ability_manager: &crate::single_agent::ability::AbilityManager,
+        _ability_manager: &dyn crate::single_agent::ability::AbilityManager,
     ) -> Option<Arc<dyn crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink>> {
         // AbilityManager is a concrete struct, not a trait impl of
         // McpAsyncTaskResultSinkSource in the current rust port (java uses
@@ -2385,7 +2392,7 @@ impl ReactLoop {
         ctx: &mut AgentCallbackContext<'a>,
         model_context: &mut ModelContext,
         mut query: String,
-        ability_manager: &crate::single_agent::ability::AbilityManager,
+        ability_manager: &dyn crate::single_agent::ability::AbilityManager,
         session: Option<&crate::session::agent_session::AgentSessionApi>,
         agent_tag: &str,
         config: &ReActAgentConfig,
@@ -2625,7 +2632,7 @@ impl ReactLoop {
                 return Ok(result);
             }
 
-            let mut tool_messages = Self::invoke_tools(ctx, ability_manager, &valid_tool_calls, session).await;
+            let mut tool_messages = Self::invoke_tools(ctx, ability_manager, &valid_tool_calls, session, Some(agent_tag)).await;
             Self::complete_gated_tool_calls(session, &gated_resume_call_ids, &valid_tool_calls);
             gated_resume_call_ids = HashSet::new();
             let released_gated = Self::await_or_background_remaining_gated_tools(ctx, ability_manager, session, agent_tag).await;
@@ -2697,7 +2704,7 @@ impl ReactLoop {
         inputs: &Value,
         session: &crate::session::agent_session::AgentSessionApi,
         context_engine: &mut ContextEngine,
-        ability_manager: &crate::single_agent::ability::AbilityManager,
+        ability_manager: &dyn crate::single_agent::ability::AbilityManager,
         agent_owner: Option<&'a dyn crate::single_agent::rail::AgentRef>,
         agent_tag: &str,
     ) -> Result<Value, String>
@@ -2784,7 +2791,7 @@ impl ReactLoop {
         query: String,
         session: &crate::session::agent_session::AgentSessionApi,
         context_engine: &mut ContextEngine,
-        ability_manager: &crate::single_agent::ability::AbilityManager,
+        ability_manager: &dyn crate::single_agent::ability::AbilityManager,
         agent_owner: Option<&'a dyn crate::single_agent::rail::AgentRef>,
         agent_tag: &str,
     ) -> Result<Value, String>
@@ -3455,7 +3462,7 @@ mod tests {
     use crate::foundation::llm::client::BaseModelClient;
     use crate::foundation::llm::config::ModelClientConfig;
     use crate::session::agent_session::AgentSessionApi;
-    use crate::single_agent::ability::AbilityManager;
+    use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
 
     /// Stub `BaseModelClient` returning a canned `AssistantMessage` from
     /// `invoke` (stream is empty). Enables `invoke_plan_model_only` unit tests
@@ -3528,7 +3535,7 @@ mod tests {
         let loop_ = loop_with_stub_model(AssistantMessage::new("plan-answer"));
         let mut engine = ContextEngine::new(ContextEngineConfig::default());
         let session = AgentSessionApi::with_id(Some("sess-plan"));
-        let ability = AbilityManager::new();
+        let ability = BaseAbilityManager::new();
         let event = InputEvent::from_text("hello");
         let pending = loop_
             .invoke_plan_model_only(&event, &session, &mut engine, &ability)
@@ -3550,7 +3557,7 @@ mod tests {
         let loop_ = loop_with_stub_model(AssistantMessage::new("plan-answer"));
         let mut engine = ContextEngine::new(ContextEngineConfig::default());
         let session = AgentSessionApi::with_id(Some("sess-err"));
-        let ability = AbilityManager::new();
+        let ability = BaseAbilityManager::new();
         // File inputs are rejected by MatcherQueryUtils::extract_query before
         // the model is touched.
         let event = InputEvent {

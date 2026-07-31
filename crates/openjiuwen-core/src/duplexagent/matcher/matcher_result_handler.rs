@@ -60,7 +60,7 @@ impl MatcherResultHandler {
         matcher_registry: &MatcherRegistry,
         context_engine: &mut ContextEngine,
         task_manager: &AsyncTaskManager,
-        ability_manager: &AbilityManager,
+        ability_manager: &dyn AbilityManager,
         config: Option<&DuplexControllerConfig>,
     ) -> Result<(), String> {
         Self::handle_for_task_scheduler(
@@ -86,7 +86,7 @@ impl MatcherResultHandler {
         matcher_registry: &MatcherRegistry,
         context_engine: &mut ContextEngine,
         task_manager: &AsyncTaskManager,
-        ability_manager: &AbilityManager,
+        ability_manager: &dyn AbilityManager,
         config: Option<&DuplexControllerConfig>,
         ua_turn_seq: i32,
         listener: Option<&dyn UaCommitListener>,
@@ -138,7 +138,7 @@ impl MatcherResultHandler {
         matcher_registry: &MatcherRegistry,
         context_engine: &mut ContextEngine,
         task_manager: &AsyncTaskManager,
-        ability_manager: &AbilityManager,
+        ability_manager: &dyn AbilityManager,
         config: Option<&DuplexControllerConfig>,
         ua_turn_seq: i32,
         listener: Option<&dyn UaCommitListener>,
@@ -252,7 +252,7 @@ impl MatcherResultHandler {
         matcher_registry: &MatcherRegistry,
         context_engine: &mut ContextEngine,
         task_manager: &AsyncTaskManager,
-        ability_manager: &AbilityManager,
+        ability_manager: &dyn AbilityManager,
         config: Option<&DuplexControllerConfig>,
     ) -> Result<(), String> {
         let matcher = matcher_registry.get_matcher_by_id(match_result.matcher_id());
@@ -411,7 +411,7 @@ impl MatcherResultHandler {
         tool_calls: Option<&[ToolCall]>,
         config: Option<&DuplexControllerConfig>,
         session: &CockpitAgentSessionApi,
-        ability_manager: &AbilityManager,
+        ability_manager: &dyn AbilityManager,
         model_context: Option<&mut ModelContext>,
         task_id: &str,
         ta_atomicity_enabled: bool,
@@ -464,7 +464,7 @@ impl MatcherResultHandler {
     async fn dispatch_tool_calls(
         tool_calls: &[ToolCall],
         _session: &CockpitAgentSessionApi,
-        ability_manager: &AbilityManager,
+        ability_manager: &dyn AbilityManager,
         model_context: Option<&mut ModelContext>,
         task_id: &str,
         ta_atomicity_enabled: bool,
@@ -475,7 +475,11 @@ impl MatcherResultHandler {
                 .execute_single_tool_call(tool_call, None, None)
                 .await
             {
-                Ok(entry) => tool_messages.push(entry.tool_message),
+                Ok(entry) => {
+                    if let Some(tm) = entry.tool_message {
+                        tool_messages.push(tm);
+                    }
+                }
                 Err(e) => log::error!(
                     "Immediate matcher tool dispatch failed for {}: {}",
                     tool_call.name,
@@ -571,7 +575,7 @@ mod tests {
     use crate::duplexagent::matcher::task_matcher::TaskMatcher;
     use crate::foundation::llm::tool_call::ToolCall;
     use crate::session::agent_session::{AgentCard, CockpitAgentSessionApi};
-    use crate::single_agent::ability::AbilityManager;
+    use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
 
     /// Stub matcher that always builds a single `search` tool call.
     struct StubMatcher;
@@ -613,7 +617,7 @@ mod tests {
         let mut engine = ContextEngine::new(ContextEngineConfig::default());
         let task_mgr = AsyncTaskManager::new(ControllerConfig::default());
         let registry = MatcherRegistry::new();
-        let ability = AbilityManager::new();
+        let ability = BaseAbilityManager::new();
         let config = DuplexControllerConfig::default();
         let mr = MatchResult::qa_matched("qa", 0, json!("hello answer"));
 
@@ -647,7 +651,7 @@ mod tests {
         let mut engine = ContextEngine::new(ContextEngineConfig::default());
         let task_mgr = AsyncTaskManager::new(ControllerConfig::default());
         let registry = MatcherRegistry::new(); // no matcher registered -> fallback
-        let ability = AbilityManager::new();
+        let ability = BaseAbilityManager::new();
         let config = DuplexControllerConfig::default();
         let mut params = std::collections::HashMap::new();
         params.insert("key".to_string(), json!("value"));
@@ -680,7 +684,7 @@ mod tests {
         let task_mgr = AsyncTaskManager::new(ControllerConfig::default());
         let registry = MatcherRegistry::new();
         registry.register_matcher(Arc::new(StubMatcher));
-        let ability = AbilityManager::new();
+        let ability = BaseAbilityManager::new();
         let config = DuplexControllerConfig::default();
         let mr = MatchResult::matched_with("stub", 0, "nav", std::collections::HashMap::new());
         let event = input_with_task_id("go", "m-task");

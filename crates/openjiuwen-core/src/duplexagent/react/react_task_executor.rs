@@ -200,7 +200,7 @@ impl ReActTaskExecutor {
 
                 let run_result = {
                     let mut ce = context_engine.lock().await;
-                    let ability_manager: &AbilityManager = owner_agent.get_ability_manager();
+                    let ability_manager: &dyn AbilityManager = owner_agent.get_ability_manager();
                     let agent_tag: &str = owner_agent.get_card().id();
                     let agent_owner = owner_agent.as_agent_ref();
                     react_loop

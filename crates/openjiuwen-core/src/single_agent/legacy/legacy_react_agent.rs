@@ -324,6 +324,7 @@ pub type ReActAgent = LegacyReActAgent;
 mod tests {
     use super::*;
     use crate::common::constants::ControllerType;
+    use crate::single_agent::ability::AbilityManager;
 
     #[test]
     fn create_react_agent_config_sets_fields_and_defaults() {

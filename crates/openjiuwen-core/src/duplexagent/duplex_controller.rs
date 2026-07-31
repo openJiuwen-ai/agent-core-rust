@@ -67,7 +67,7 @@ use crate::session::agent_session::{
     AgentSessionApi, CockpitAgentSessionApi, SessionStreamRefRegistry,
 };
 use crate::session::stream::OutputSchema;
-use crate::single_agent::ability::AbilityManager;
+use crate::single_agent::ability::BaseAbilityManager;
 use crate::single_agent::card::AgentCard;
 
 /// Duplex controller - assembles the duplex scheduler trio and exposes the
@@ -84,7 +84,7 @@ pub struct DuplexController {
     /// `config()` accessor and the `DuplexControllerApi::config` trait method
     /// synchronous; config reads are short and never cross an await.
     config: Arc<std::sync::RwLock<DuplexControllerConfig>>,
-    ability_manager: Arc<Mutex<AbilityManager>>,
+    ability_manager: Arc<Mutex<BaseAbilityManager>>,
     context_engine: Arc<Mutex<ContextEngine>>,
     task_manager: Arc<AsyncTaskManager>,
     event_queue: Arc<ParallelEventQueue>,
@@ -109,7 +109,7 @@ impl DuplexController {
     pub async fn new(
         card: AgentCard,
         config: DuplexControllerConfig,
-        ability_manager: AbilityManager,
+        ability_manager: BaseAbilityManager,
         context_engine: ContextEngine,
     ) -> Self {
         let task_manager = Arc::new(AsyncTaskManager::new(config.base.clone()));
@@ -588,7 +588,7 @@ impl DuplexController {
         *self.config.write().unwrap() = config;
     }
 
-    pub fn ability_manager(&self) -> &Arc<Mutex<AbilityManager>> {
+    pub fn ability_manager(&self) -> &Arc<Mutex<BaseAbilityManager>> {
         &self.ability_manager
     }
 
@@ -1319,6 +1319,7 @@ impl DuplexControllerApi for DuplexController {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::single_agent::ability::AbilityManager;
     use crate::context_engine::config::ContextEngineConfig;
     use crate::controller::config::ControllerConfig;
     use crate::controller::modules::event_handler::EventHandlerInput;
@@ -1356,7 +1357,7 @@ mod tests {
         DuplexController::new(
             AgentCard::new("duplex-1", "Duplex", "test duplex controller"),
             make_config(),
-            AbilityManager::new(),
+            BaseAbilityManager::new(),
             ContextEngine::new(ContextEngineConfig::default()),
         )
         .await
@@ -1664,7 +1665,7 @@ mod tests {
         let ctrl = DuplexController::new(
             AgentCard::new("duplex-np", "Duplex", "no parallel"),
             config,
-            AbilityManager::new(),
+            BaseAbilityManager::new(),
             ContextEngine::new(ContextEngineConfig::default()),
         )
         .await;
@@ -1696,7 +1697,7 @@ mod tests {
         let ctrl = DuplexController::new(
             AgentCard::new("duplex-ua", "Duplex", "ua"),
             config,
-            AbilityManager::new(),
+            BaseAbilityManager::new(),
             ContextEngine::new(ContextEngineConfig::default()),
         )
         .await;
@@ -1767,7 +1768,7 @@ mod tests {
     /// Minimal `DuplexHostAgent` for the RoutingEventHandler integration test
     /// (mirrors `routing_event_handler` tests' `StubHost`).
     struct StubHost {
-        ability: AbilityManager,
+        ability: BaseAbilityManager,
         card: AgentCard,
         formatter: DefaultInFlightPlaceholderFormatter,
     }
@@ -1778,7 +1779,7 @@ mod tests {
         ) -> Option<&dyn crate::duplexagent::base::DuplexControllerApi> {
             None
         }
-        fn get_ability_manager(&self) -> &AbilityManager {
+        fn get_ability_manager(&self) -> &dyn AbilityManager {
             &self.ability
         }
         fn get_card(&self) -> &AgentCard {
@@ -1803,7 +1804,7 @@ mod tests {
         let ts = ctrl.task_scheduler();
         let react_loop = Arc::new(loop_with_stub_model());
         let owner_agent: Arc<dyn DuplexHostAgent> = Arc::new(StubHost {
-            ability: AbilityManager::new(),
+            ability: BaseAbilityManager::new(),
             card: AgentCard::new(ctrl.card().id(), "host", "test"),
             formatter: DefaultInFlightPlaceholderFormatter,
         });
@@ -1825,7 +1826,7 @@ mod tests {
         let ctrl = DuplexController::new(
             AgentCard::new("duplex-ua", "Duplex", "ua"),
             config,
-            AbilityManager::new(),
+            BaseAbilityManager::new(),
             ContextEngine::new(ContextEngineConfig::default()),
         )
         .await;
@@ -1932,7 +1933,7 @@ mod tests {
         let ctrl = Arc::new(DuplexController::new(
             AgentCard::new("duplex-np", "Duplex", "no parallel"),
             config,
-            AbilityManager::new(),
+            BaseAbilityManager::new(),
             ContextEngine::new(ContextEngineConfig::default()),
         )
         .await);

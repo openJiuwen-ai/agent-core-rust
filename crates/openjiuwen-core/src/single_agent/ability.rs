@@ -86,13 +86,57 @@ fn ability_key_from_value(v: &serde_json::Value) -> Option<String> {
     }
 }
 
+/// `AbilityManager` - the polymorphic ability-manager contract.
+///
+/// Mirrors java `AbilityManager` (which `DuplexAbilityManager extends`). Rust
+/// has no inheritance, so the base implementation lives in [`BaseAbilityManager`]
+/// and the duplex override (Phase 8 Chunk C) implements this trait separately.
+/// The surface is deliberately narrow: only the methods the ReAct loop and
+/// matcher dispatch call polymorphically (`list_tool_info` / `execute` /
+/// `execute_single_tool_call`). Registration mutators (`add` / `add_tool` /
+/// `add_ability` / ...) stay inherent on [`BaseAbilityManager`] - they run at
+/// construction time on a concrete base, never through a `&dyn`.
+#[async_trait]
+pub trait AbilityManager: Send + Sync {
+    /// List all tool info for the LLM (java `listToolInfo()`).
+    fn list_tool_info(&self) -> Vec<ToolInfo>;
+
+    /// Execute one or more tool calls within a rail callback context.
+    ///
+    /// Mirrors java `execute(AgentCallbackContext ctx, Object toolCall, Session
+    /// session, String tag) -> List<ToolExecutionEntry>`. The base impl resolves
+    /// tool instances by name only (ignoring `ctx` / `tag`, like it ignores
+    /// `session`); the duplex override (Chunk C) uses `ctx` for rail
+    /// interception, extra merge, and the mcp.task direct-connection kwargs.
+    async fn execute(
+        &self,
+        ctx: &AgentCallbackContext<'_>,
+        tool_calls: &[ToolCall],
+        session: Option<&Session>,
+        tag: Option<&str>,
+    ) -> Vec<ToolExecutionEntry>;
+
+    /// Execute a single tool call (java `executeSingleToolCall(toolCall, session,
+    /// tag)`). Dispatches by ability type; the duplex override routes MCP tools
+    /// through the async-task direct-connection chain.
+    async fn execute_single_tool_call(
+        &self,
+        tool_call: &ToolCall,
+        session: Option<&Session>,
+        tag: Option<&str>,
+    ) -> Result<ToolExecutionEntry, AbilityExecutionError>;
+}
+
+/// BaseAbilityManager - the concrete base ability manager (java `AbilityManager`
+/// sans subclass). Manages tools and abilities for an agent.
+
 /// AbilityManager — manages tools and abilities for an agent.
 ///
 /// Responsibilities:
 /// - Store available ability cards (metadata only, no instances)
 /// - Convert cards to ToolInfo for LLM usage
 /// - Execute tool calls (get instances from ResourceManager)
-pub struct AbilityManager {
+pub struct BaseAbilityManager {
     tools: HashMap<String, ToolCard>,
     tool_instances: HashMap<String, Arc<dyn Tool>>,
     /// Workflow descriptors (java `WorkflowCard`). Stored as opaque `Value`
@@ -105,7 +149,7 @@ pub struct AbilityManager {
     mcp_servers: HashMap<String, serde_json::Value>,
 }
 
-impl AbilityManager {
+impl BaseAbilityManager {
     pub fn new() -> Self {
         Self {
             tools: HashMap::new(),
@@ -222,11 +266,6 @@ impl AbilityManager {
         None
     }
 
-    /// List all tool info for LLM.
-    pub fn list_tool_info(&self) -> Vec<ToolInfo> {
-        self.tools.values().map(|c| c.tool_info()).collect()
-    }
-
     /// List all ability names.
     pub fn list(&self) -> Vec<&String> {
         self.tools.keys().collect()
@@ -258,12 +297,25 @@ impl AbilityManager {
     /// `ToolRegistry::set_tool_description` contract is satisfied trivially.
     pub fn set_tool_description(&self, _tool_name: &str, _description: &str) {}
 
+    /// Set context engine reference (for reloader tool).
+    pub fn set_context_engine(&mut self, _engine: Option<crate::context_engine::engine::ContextEngine>) {}
+}
+
+#[async_trait]
+impl AbilityManager for BaseAbilityManager {
+    /// List all tool info for LLM.
+    fn list_tool_info(&self) -> Vec<ToolInfo> {
+        self.tools.values().map(|c| c.tool_info()).collect()
+    }
+
     /// Execute tool calls.
-    pub async fn execute(
+    async fn execute(
         &self,
+        _ctx: &AgentCallbackContext<'_>,
         tool_calls: &[ToolCall],
         _session: Option<&Session>,
-    ) -> Vec<(serde_json::Value, Option<ToolMessage>)> {
+        _tag: Option<&str>,
+    ) -> Vec<ToolExecutionEntry> {
         let mut results = Vec::new();
 
         for tc in tool_calls {
@@ -307,7 +359,7 @@ impl AbilityManager {
                             tc.id.as_deref().unwrap_or(""),
                             &serde_json::to_string(&result).unwrap_or_default(),
                         );
-                        results.push((result, Some(tool_msg)));
+                        results.push(ToolExecutionEntry { result, tool_message: Some(tool_msg) });
                     }
                     Err(e) => {
                         let error_msg = format!("Tool '{}' execution error: {}", tool_name, e.message());
@@ -315,7 +367,7 @@ impl AbilityManager {
                             tc.id.as_deref().unwrap_or(""),
                             &error_msg,
                         );
-                        results.push((serde_json::json!({"error": error_msg}), Some(tool_msg)));
+                        results.push(ToolExecutionEntry { result: serde_json::json!({"error": error_msg}), tool_message: Some(tool_msg) });
                     }
                 }
             } else {
@@ -324,7 +376,7 @@ impl AbilityManager {
                     tc.id.as_deref().unwrap_or(""),
                     &error_msg,
                 );
-                results.push((serde_json::json!({"error": error_msg}), Some(tool_msg)));
+                results.push(ToolExecutionEntry { result: serde_json::json!({"error": error_msg}), tool_message: Some(tool_msg) });
             }
         }
 
@@ -350,7 +402,7 @@ impl AbilityManager {
     /// Errors are wrapped in [`AbilityExecutionError`] (carrying a
     /// `ToolMessage` for the LLM context), matching java's
     /// `buildExecutionError` + `AbilityExecutionError` shape.
-    pub async fn execute_single_tool_call(
+    async fn execute_single_tool_call(
         &self,
         tool_call: &ToolCall,
         session: Option<&Session>,
@@ -399,12 +451,9 @@ impl AbilityManager {
         let _ = session;
         Ok(ToolExecutionEntry {
             result,
-            tool_message,
+            tool_message: Some(tool_message),
         })
     }
-
-    /// Set context engine reference (for reloader tool).
-    pub fn set_context_engine(&mut self, _engine: Option<crate::context_engine::engine::ContextEngine>) {}
 }
 
 /// Parse a tool-call arguments string into a JSON value. Mirrors java
@@ -468,10 +517,10 @@ pub struct AddAbilityResult {
 #[derive(Debug, Clone)]
 pub struct ToolExecutionEntry {
     pub result: serde_json::Value,
-    pub tool_message: ToolMessage,
+    pub tool_message: Option<ToolMessage>,
 }
 
-impl Default for AbilityManager {
+impl Default for BaseAbilityManager {
     fn default() -> Self {
         Self::new()
     }
@@ -483,7 +532,7 @@ impl Default for AbilityManager {
 /// `ToolCard`, `get_tools` returns the per-agent instances (falling back to
 /// the global registry where an instance is not per-agent-registered), and
 /// `set_tool_description` is the documented no-op (immutable `ToolCard`).
-impl ToolRegistry for AbilityManager {
+impl ToolRegistry for BaseAbilityManager {
     fn get_tool_defs(&self) -> Vec<serde_json::Value> {
         self.tools
             .values()
@@ -500,7 +549,7 @@ impl ToolRegistry for AbilityManager {
 
     fn set_tool_description(&self, tool_name: &str, description: &str) {
         // Delegate to the documented no-op (immutable ToolCard).
-        AbilityManager::set_tool_description(self, tool_name, description);
+        BaseAbilityManager::set_tool_description(self, tool_name, description);
     }
 }
 
@@ -512,7 +561,7 @@ impl ToolRegistry for AbilityManager {
 /// `AbilityExecutionError` to `BaseError` (the operator contract's error
 /// type) via the `From<AbilityExecutionError> for BaseError` impl.
 #[async_trait]
-impl ToolExecutor for AbilityManager {
+impl ToolExecutor for BaseAbilityManager {
     async fn execute(
         &self,
         tool_call: serde_json::Value,
@@ -537,7 +586,7 @@ impl ToolExecutor for AbilityManager {
                 let msg = e.inner().message().to_string();
                 build_error(e.inner().status(), msg)
             })?;
-        Ok(ToolExecutionResult::new(entry.result, entry.tool_message))
+        Ok(ToolExecutionResult::new(entry.result, entry.tool_message.unwrap_or_else(|| ToolMessage::new("", ""))))
     }
 }
 
@@ -549,7 +598,7 @@ mod tests {
 
     #[test]
     fn ability_manager_add() {
-        let mut mgr = AbilityManager::new();
+        let mut mgr = BaseAbilityManager::new();
         let card = ToolCard::new("t1", "search", "search the web");
         let result = mgr.add(card);
         assert!(result.added);
@@ -558,7 +607,7 @@ mod tests {
 
     #[test]
     fn ability_manager_add_duplicate() {
-        let mut mgr = AbilityManager::new();
+        let mut mgr = BaseAbilityManager::new();
         let card1 = ToolCard::new("t1", "search", "search");
         let card2 = ToolCard::new("t2", "search", "another search");
         mgr.add(card1);
@@ -569,7 +618,7 @@ mod tests {
 
     #[test]
     fn ability_manager_remove() {
-        let mut mgr = AbilityManager::new();
+        let mut mgr = BaseAbilityManager::new();
         let card = ToolCard::new("t1", "search", "search");
         mgr.add(card);
         assert!(mgr.remove("search"));
@@ -577,7 +626,7 @@ mod tests {
 
     #[test]
     fn ability_manager_list_tool_info() {
-        let mut mgr = AbilityManager::new();
+        let mut mgr = BaseAbilityManager::new();
         let card = ToolCard::new("t1", "calc", "do math")
             .with_params(serde_json::json!({"type": "object"}));
         mgr.add(card);
@@ -588,7 +637,7 @@ mod tests {
 
     #[test]
     fn ability_manager_list() {
-        let mut mgr = AbilityManager::new();
+        let mut mgr = BaseAbilityManager::new();
         mgr.add(ToolCard::new("t1", "a", ""));
         mgr.add(ToolCard::new("t2", "b", ""));
         let names = mgr.list();
@@ -597,24 +646,26 @@ mod tests {
 
     #[tokio::test]
     async fn ability_manager_execute_tool_found() {
-        let mut mgr = AbilityManager::new();
+        let mut mgr = BaseAbilityManager::new();
         let card = ToolCard::new("echo", "echo", "returns input");
         let func = LocalFunction::new(card, |inputs| Ok(inputs));
         mgr.add_tool(std::sync::Arc::new(func));
 
         let tc = ToolCall::new("tc1", "echo", "{\"msg\": \"hello\"}");
-        let results = mgr.execute(&[tc], None).await;
+        let ctx = AgentCallbackContext::new();
+        let results = AbilityManager::execute(&mgr, &ctx, &[tc], None, None).await;
         assert_eq!(results.len(), 1);
-        assert_eq!(results[0].0["msg"], "hello");
+        assert_eq!(results[0].result["msg"], "hello");
     }
 
     #[tokio::test]
     async fn ability_manager_execute_tool_not_found() {
-        let mgr = AbilityManager::new();
+        let mgr = BaseAbilityManager::new();
         let tc = ToolCall::new("tc1", "missing", "{}");
-        let results = mgr.execute(&[tc], None).await;
+        let ctx = AgentCallbackContext::new();
+        let results = AbilityManager::execute(&mgr, &ctx, &[tc], None, None).await;
         assert_eq!(results.len(), 1);
-        assert!(results[0].0["error"].is_string());
+        assert!(results[0].result["error"].is_string());
     }
 
     /// Verify the global-registry fallback: a tool registered only in the
@@ -638,13 +689,14 @@ mod tests {
 
         // Per-agent AbilityManager has NO tool_instances entry for this name
         // (mimics agent.ability_manager.add(tool.card) — metadata only).
-        let agent_mgr = AbilityManager::new();
+        let agent_mgr = BaseAbilityManager::new();
 
         let tc = ToolCall::new("tc1", tool_name, "{\"msg\": \"from_global\"}");
-        let results = agent_mgr.execute(&[tc], None).await;
+        let ctx = AgentCallbackContext::new();
+        let results = AbilityManager::execute(&agent_mgr, &ctx, &[tc], None, None).await;
         assert_eq!(results.len(), 1);
         // Fallback hit: result is the echoed inputs, NOT a "not found" error
-        assert_eq!(results[0].0["msg"], "from_global", "fallback should invoke the tool");
+        assert_eq!(results[0].result["msg"], "from_global", "fallback should invoke the tool");
     }
 
     // -----------------------------------------------------------------------
@@ -653,7 +705,7 @@ mod tests {
 
     #[test]
     fn add_ability_workflow_and_mcp_store_opaque_values() {
-        let mut mgr = AbilityManager::new();
+        let mut mgr = BaseAbilityManager::new();
         let wf = serde_json::json!({"id": "wf1", "name": "my_workflow"});
         let mcp = serde_json::json!({"serverName": "github", "serverId": "gh1"});
         let r1 = mgr.add_workflow(wf);
@@ -669,7 +721,7 @@ mod tests {
 
     #[test]
     fn add_agent_card_round_trips() {
-        let mut mgr = AbilityManager::new();
+        let mut mgr = BaseAbilityManager::new();
         let card = AgentCard::new("a1", "sub_agent", "a sub-agent");
         let r = mgr.add_agent(card);
         assert!(r.added);
@@ -679,7 +731,7 @@ mod tests {
 
     #[test]
     fn remove_ability_across_all_maps() {
-        let mut mgr = AbilityManager::new();
+        let mut mgr = BaseAbilityManager::new();
         mgr.add(ToolCard::new("t1", "tool_a", ""));
         mgr.add_workflow(serde_json::json!({"name": "wf_a"}));
         mgr.add_agent(AgentCard::new("a1", "agent_a", ""));
@@ -694,7 +746,7 @@ mod tests {
 
     #[test]
     fn list_all_returns_every_kind() {
-        let mut mgr = AbilityManager::new();
+        let mut mgr = BaseAbilityManager::new();
         mgr.add(ToolCard::new("t1", "tool_a", ""));
         mgr.add_workflow(serde_json::json!({"name": "wf_a"}));
         mgr.add_agent(AgentCard::new("a1", "agent_a", ""));
@@ -740,7 +792,7 @@ mod tests {
 
     #[tokio::test]
     async fn execute_single_tool_call_invokes_per_agent_instance() {
-        let mut mgr = AbilityManager::new();
+        let mut mgr = BaseAbilityManager::new();
         let card = ToolCard::new("echo", "echo", "returns input");
         let func = LocalFunction::new(card, |inputs| Ok(inputs));
         mgr.add_tool(std::sync::Arc::new(func));
@@ -748,12 +800,12 @@ mod tests {
         let tc = ToolCall::new("tc1", "echo", r#"{"msg": "hi"}"#);
         let entry = mgr.execute_single_tool_call(&tc, None, None).await.unwrap();
         assert_eq!(entry.result["msg"], "hi");
-        assert_eq!(entry.tool_message.tool_call_id, "tc1");
+        assert_eq!(entry.tool_message.unwrap().tool_call_id, "tc1");
     }
 
     #[tokio::test]
     async fn execute_single_tool_call_not_found_yields_ability_error() {
-        let mgr = AbilityManager::new();
+        let mgr = BaseAbilityManager::new();
         let tc = ToolCall::new("tc1", "nope", "{}");
         let err = mgr.execute_single_tool_call(&tc, None, None).await.unwrap_err();
         assert!(err.inner().message().contains("not found"));
@@ -764,7 +816,7 @@ mod tests {
     /// `impl ToolRegistry` returns the per-agent instances from `get_tools`.
     #[test]
     fn tool_registry_get_tools_returns_per_agent_instances() {
-        let mut mgr = AbilityManager::new();
+        let mut mgr = BaseAbilityManager::new();
         let card = ToolCard::new("echo", "echo", "returns input");
         let func = LocalFunction::new(card, |inputs| Ok(inputs));
         mgr.add_tool(std::sync::Arc::new(func));
@@ -775,7 +827,7 @@ mod tests {
     /// `impl ToolExecutor` deserializes a `Value` tool call and dispatches.
     #[tokio::test]
     async fn tool_executor_dispatches_value_tool_call() {
-        let mut mgr = AbilityManager::new();
+        let mut mgr = BaseAbilityManager::new();
         let card = ToolCard::new("echo", "echo", "returns input");
         let func = LocalFunction::new(card, |inputs| Ok(inputs));
         mgr.add_tool(std::sync::Arc::new(func));

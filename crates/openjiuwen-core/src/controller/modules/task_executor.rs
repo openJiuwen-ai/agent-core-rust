@@ -11,12 +11,12 @@ use crate::controller::modules::task_manager::AsyncTaskManager;
 use crate::controller::schema::controller_output::ControllerOutputChunk;
 use crate::context_engine::engine::ContextEngine;
 use crate::session::session::Session;
-use crate::single_agent::ability::AbilityManager;
+use crate::single_agent::ability::BaseAbilityManager;
 
 /// Dependencies injected into every TaskExecutor instance.
 pub struct TaskExecutorDependencies {
     pub config: ControllerConfig,
-    pub ability_manager: Arc<Mutex<AbilityManager>>,
+    pub ability_manager: Arc<Mutex<BaseAbilityManager>>,
     pub context_engine: Arc<Mutex<ContextEngine>>,
     pub task_manager: Arc<AsyncTaskManager>,
     pub event_queue: Arc<EventQueue>,

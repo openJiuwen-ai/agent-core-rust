@@ -387,7 +387,7 @@ mod tests {
     use super::*;
     use crate::runner::config::MessageQueueType;
     use crate::runner::resource::AgentFactory;
-    use crate::single_agent::ability::AbilityManager;
+    use crate::single_agent::ability::BaseAbilityManager;
     use crate::single_agent::card::AgentCard;
     use crate::single_agent::prompt_builder::SystemPromptBuilder;
     use crate::single_agent::rail::AgentRail;
@@ -399,7 +399,7 @@ mod tests {
     /// ability/prompt fields the trait requires accessors for.
     struct EchoAgent {
         card: AgentCard,
-        ability: AbilityManager,
+        ability: BaseAbilityManager,
         prompt: SystemPromptBuilder,
     }
 
@@ -407,7 +407,7 @@ mod tests {
         fn new(id: &str) -> Self {
             Self {
                 card: AgentCard::new(id, "Echo", "echo agent"),
-                ability: AbilityManager::new(),
+                ability: BaseAbilityManager::new(),
                 prompt: SystemPromptBuilder::new(),
             }
         }
@@ -418,10 +418,10 @@ mod tests {
         fn card(&self) -> &AgentCard {
             &self.card
         }
-        fn ability_manager(&self) -> &AbilityManager {
+        fn ability_manager(&self) -> &BaseAbilityManager {
             &self.ability
         }
-        fn ability_manager_mut(&mut self) -> &mut AbilityManager {
+        fn ability_manager_mut(&mut self) -> &mut BaseAbilityManager {
             &mut self.ability
         }
         fn prompt_builder(&self) -> &SystemPromptBuilder {

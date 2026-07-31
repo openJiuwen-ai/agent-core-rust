@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crate::common::exception::BaseError;
 use crate::session::stream::OutputSchema;
 use crate::session::session::Session;
-use crate::single_agent::ability::AbilityManager;
+use crate::single_agent::ability::BaseAbilityManager;
 use crate::single_agent::agent_callback_manager::{AgentCallback, AgentCallbackManager};
 use crate::single_agent::card::AgentCard;
 use crate::single_agent::prompt_builder::SystemPromptBuilder;
@@ -35,8 +35,8 @@ use crate::single_agent::skills::GitHubTree;
 #[async_trait]
 pub trait BaseAgent: Send + Sync {
     fn card(&self) -> &AgentCard;
-    fn ability_manager(&self) -> &AbilityManager;
-    fn ability_manager_mut(&mut self) -> &mut AbilityManager;
+    fn ability_manager(&self) -> &BaseAbilityManager;
+    fn ability_manager_mut(&mut self) -> &mut BaseAbilityManager;
     fn prompt_builder(&self) -> &SystemPromptBuilder;
     fn prompt_builder_mut(&mut self) -> &mut SystemPromptBuilder;
 

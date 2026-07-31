@@ -16,7 +16,7 @@ pub trait DuplexHostAgent: Send + Sync {
     /// background-completion publisher uses this to resolve the publish surface.
     fn get_duplex_controller(&self) -> Option<&dyn DuplexControllerApi>;
 
-    fn get_ability_manager(&self) -> &AbilityManager;
+    fn get_ability_manager(&self) -> &dyn AbilityManager;
 
     fn get_card(&self) -> &AgentCard;
 
