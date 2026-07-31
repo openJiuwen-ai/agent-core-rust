@@ -75,7 +75,15 @@ use crate::single_agent::card::AgentCard;
 /// `DuplexController`. See the module doc for the standalone-struct rationale.
 pub struct DuplexController {
     card: AgentCard,
-    config: DuplexControllerConfig,
+    /// Shared, mutable controller config. `Arc<std::sync::RwLock<...>>` so a
+    /// late `set_config` (java `setConfig` pushed to the event handler) is
+    /// visible to the `RoutingEventHandler` when the two share this `Arc`
+    /// (wired in [`set_event_handler`]). Mirrors java's mutable `config` field
+    /// + the `eventHandler.setConfig(config)` re-propagation in
+    /// `Controller.setConfig`. The sync `RwLock` (not tokio) keeps the
+    /// `config()` accessor and the `DuplexControllerApi::config` trait method
+    /// synchronous; config reads are short and never cross an await.
+    config: Arc<std::sync::RwLock<DuplexControllerConfig>>,
     ability_manager: Arc<Mutex<AbilityManager>>,
     context_engine: Arc<Mutex<ContextEngine>>,
     task_manager: Arc<AsyncTaskManager>,
@@ -124,7 +132,12 @@ impl DuplexController {
         // the cleanup (the scheduler does not await it - java's releaser
         // returns void after enqueuing). The closure captures `Arc` clones of
         // the controller's fields (built here, not `self` - `new` is an
-        // associated fn).
+        // associated fn). The config is cloned out of the `RwLock` once for the
+        // releaser (java's releaser captures the controller ref and reads
+        // `config` live; rust cannot borrow `self` into the closure, and the
+        // releaser's config is not expected to reflect a late `set_config` —
+        // it is a background-completion release path that runs with the
+        // construction-time config snapshot).
         let card_id = card.id().to_string();
         let releaser_config = config.clone();
         let releaser_event_queue = Arc::clone(&event_queue);
@@ -148,7 +161,7 @@ impl DuplexController {
 
         Self {
             card,
-            config,
+            config: Arc::new(std::sync::RwLock::new(config)),
             ability_manager: Arc::new(Mutex::new(ability_manager)),
             context_engine: Arc::new(Mutex::new(context_engine)),
             task_manager,
@@ -211,6 +224,11 @@ impl DuplexController {
         let any_ref: &dyn std::any::Any = &*handler;
         if let Some(routing) = any_ref.downcast_ref::<RoutingEventHandler>() {
             routing.set_matcher_registry(self.matcher_registry()).await;
+            // Share the controller's config cell so a late `set_config`
+            // (java `Controller.setConfig` → `eventHandler.setConfig`) is
+            // visible to the handler's `ParallelCoordination::is_enabled`
+            // reads without a `set_config` method on the `EventHandler` trait.
+            routing.share_config(self.config_arc()).await;
         }
         {
             let mut eh = self.event_handler.lock().await;
@@ -235,11 +253,12 @@ impl DuplexController {
     /// dead (zero callers - the instance method inlines the same logic *and*
     /// assigns the field) and is not ported.
     pub async fn wire_ua_atomicity(&self, react_loop: Option<&ReactLoop>) {
-        let enabled = config_support::is_session_ua_atomicity_enabled(Some(&self.config));
+        let config = self.config.read().unwrap().clone();
+        let enabled = config_support::is_session_ua_atomicity_enabled(Some(&config));
         let listener: Arc<dyn UaCommitListener> = if enabled {
             Arc::new(UaGateListener::new(
                 Arc::clone(&self.session_ua_gate),
-                Some(Arc::new(self.config.clone())),
+                Some(Arc::new(config.clone())),
             ))
         } else {
             Arc::new(NoOpUaCommitListener)
@@ -249,7 +268,7 @@ impl DuplexController {
         if let Some(rl) = react_loop {
             rl.configure_ua_atomicity(enabled, Some(Arc::clone(&listener)));
         }
-        ua_support::wire_checkpoint_persist(Some(&self.config));
+        ua_support::wire_checkpoint_persist(Some(&config));
         ua_support::wire_ua_atomicity_to_routing_handler(self, &self.session_ua_gate, &listener)
             .await;
     }
@@ -263,30 +282,104 @@ impl DuplexController {
     ///
     /// Dispatch is config-driven (java parity): when parallel-session-queries
     /// is enabled (the duplex default), runs [`stream_parallel`]; otherwise it
-    /// would fall back to the base `Controller.stream` (java `super.stream`).
-    /// The duplex controller is a standalone struct (not a `Controller`
-    /// subtype), and the base `Controller::stream` takes a single-agent `Session`
-    /// by value (a different session model), so the non-parallel branch is
-    /// **faithfully deferred** — it logs and returns an error. This is
-    /// non-fatal: the duplex config default has parallel-session-queries on
-    /// (see `make_config`), so the parallel path is the only one exercised.
+    /// falls back to [`stream_non_parallel`] (java `super.stream`). The duplex
+    /// controller is a standalone struct (not a `Controller` subtype), and the
+    /// base `Controller::stream` takes a single-agent `Session` by value (a
+    /// different session model), so the non-parallel branch re-implements the
+    /// base flow against the duplex `CockpitAgentSessionApi` rather than
+    /// delegating to a `super.stream`.
     pub async fn stream(
         self: Arc<Self>,
         mut inputs: InputEvent,
         session: Arc<CockpitAgentSessionApi>,
         _stream_modes: Option<Vec<crate::session::stream::StreamMode>>,
     ) -> Result<ParallelControllerStream, BaseError> {
-        if !config_support::is_parallel_session_queries_enabled(Some(&self.config)) {
+        if !config_support::is_parallel_session_queries_enabled(Some(&*self.config.read().unwrap())) {
             // java: `return super.stream(inputs, session, streamModes);`
-            // rust has no `super.stream` to delegate to (standalone struct +
-            // base Controller::stream uses a different `Session` model).
-            return Err(build_error(
-                StatusCode::AgentControllerRuntimeError,
-                "DuplexController.stream non-parallel branch is not supported in rust; \
-                 enable allow_parallel_session_queries",
-            ));
+            return self.stream_non_parallel(&mut inputs, session).await;
         }
         self.stream_parallel(&mut inputs, session).await
+    }
+
+    /// Mirrors java base `Controller.stream` (the `super.stream` fallback when
+    /// parallel-session-queries is disabled). Restores task-manager + UA-gate
+    /// state, registers the session, subscribes, publishes the input event,
+    /// emits the `all_tasks_processed` completion signal if no task is
+    /// outstanding (java `emitCompletionSignalIfIdle`), and returns a
+    /// [`ParallelControllerStream`] in non-parallel mode — which yields the
+    /// `ALL_TASKS_PROCESSED` chunk as the terminal signal (vs the parallel
+    /// path's `stream_task_id` match) and does not pin a stream ref.
+    ///
+    /// Takes `self: Arc<Self>` for parity with [`stream_parallel`] (the
+    /// returned stream's drop-cleanup references the controller's fields via
+    /// `Arc` clones).
+    async fn stream_non_parallel(
+        self: Arc<Self>,
+        inputs: &mut InputEvent,
+        session: Arc<CockpitAgentSessionApi>,
+    ) -> Result<ParallelControllerStream, BaseError> {
+        self.ensure_started().await;
+
+        let agent_id = self.card.id().to_string();
+        let session_id = session.session_id().to_string();
+
+        // restoreTaskManagerState(session) — the UA-gate variant is parallel-
+        // only (it restores the session UA gate); non-parallel just restores
+        // task-manager state. save/restore use the same state keys, so the
+        // parallel restore helper is a safe superset here.
+        let _state_restored = {
+            let cfg = self.config.read().unwrap().clone();
+            ua_support::restore_task_manager_and_ua_gate(&cfg, &self.task_manager, &self.session_ua_gate, session.get_inner())
+                .await
+        };
+
+        self.task_scheduler
+            .register_session(&session_id, Arc::clone(&session))
+            .await;
+
+        let result: Result<ParallelControllerStream, BaseError> = async {
+            self.event_queue.subscribe(&agent_id, &session_id).await?;
+
+            // No stream_task_id stamping, no task-writer binding, no ref pin
+            // (java `super.stream` does none of these — they are
+            // `streamParallel`-only).
+
+            self.event_queue
+                .publish_event(&agent_id, &session_id, ControllerEvent::Input(inputs.clone()))
+                .await?;
+
+            // emitCompletionSignalIfIdle(session) — the scheduler helper is
+            // gated on `is_parallel_session_queries_enabled` (no-op in
+            // parallel), so in non-parallel mode it writes the
+            // `all_tasks_processed` terminal chunk when no task is outstanding.
+            self.task_scheduler
+                .ensure_session_completion_signal(&session_id)
+                .await;
+
+            let rx = session
+                .take_stream_receiver()
+                .ok_or_else(|| build_error(StatusCode::AgentControllerRuntimeError, "session stream receiver already taken"))?;
+
+            Ok(ParallelControllerStream::new_non_parallel(
+                rx,
+                Arc::clone(&self),
+                agent_id.clone(),
+                session_id.clone(),
+            ))
+        }
+        .await;
+
+        match result {
+            Ok(stream) => Ok(stream),
+            Err(e) => {
+                // Non-parallel cleanup on failure: unsubscribe + drop the
+                // scheduler session (no ref was pinned). Mirrors java's
+                // try/catch → cleanup(agentId, sessionId, session).
+                self.event_queue().unsubscribe(&agent_id, &session_id).await;
+                self.task_scheduler().remove_session(&session_id).await;
+                Err(e)
+            }
+        }
     }
 
     /// Mirrors Java `streamParallel(InputEvent, AgentSessionApi)`. Starts the
@@ -311,9 +404,11 @@ impl DuplexController {
         let session_id = session.session_id().to_string();
 
         // restoreTaskManagerAndUaGate(this, session).
-        let _state_restored =
-            ua_support::restore_task_manager_and_ua_gate(&self.config, &self.task_manager, &self.session_ua_gate, session.get_inner())
-                .await;
+        let _state_restored = {
+            let cfg = self.config.read().unwrap().clone();
+            ua_support::restore_task_manager_and_ua_gate(&cfg, &self.task_manager, &self.session_ua_gate, session.get_inner())
+                .await
+        };
 
         // taskScheduler.getSessions().put(sessionId, session) (overwrite, not
         // putIfAbsent — java's Map.put semantics; the stream path is the
@@ -407,12 +502,13 @@ impl DuplexController {
             // releaseStreamRef runs the full cleanup (unbind + unregister +
             // ref release + cleanup_session/cleanup_task).
             let agent_session = session.inner_arc();
+            let cfg = self.config.read().unwrap().clone();
             Self::release_stream_ref(
                 agent_id,
                 session_id,
                 task_id,
                 &agent_session,
-                &self.config,
+                &cfg,
                 &self.event_queue,
                 &self.task_scheduler,
                 &self.task_manager,
@@ -457,9 +553,39 @@ impl DuplexController {
     }
 
     /// The duplex config (the base config is reachable via `.base`). Mirrors
-    /// Java `getConfig()` with the downcast collapsed.
-    pub fn config(&self) -> &DuplexControllerConfig {
-        &self.config
+    /// Java `getConfig()` with the downcast collapsed. Returns an owned clone
+    /// — the config lives behind a sync `RwLock` (so a late `set_config` is
+    /// visible); a `&` borrow would tie the lifetime to the lock guard.
+    pub fn config(&self) -> DuplexControllerConfig {
+        self.config.read().unwrap().clone()
+    }
+
+    /// The shared config `Arc`. Used by [`set_event_handler`] to wire the
+    /// `RoutingEventHandler` onto the same shared config (so a late
+    /// `set_config` reaches the handler without a trait `set_config`).
+    pub(crate) fn config_arc(&self) -> Arc<std::sync::RwLock<DuplexControllerConfig>> {
+        Arc::clone(&self.config)
+    }
+
+    /// Mirrors java `Controller.setConfig(ControllerConfig)`: replace the
+    /// controller config and re-propagate it to the event handler (java
+    /// `eventHandler.setConfig(config)`) so a late `set_config` — e.g.
+    /// `ReActControllerAgent` calling `controller.setConfig(flagTrueConfig)`
+    /// after `setEventHandler` ran with the default flag-false config —
+    /// reaches the `RoutingEventHandler` (whose
+    /// `ParallelCoordination::is_enabled` reads it).
+    ///
+    /// The controller + `RoutingEventHandler` share the same
+    /// `Arc<RwLock<DuplexControllerConfig>>` (wired in [`set_event_handler`]),
+    /// so writing the shared cell here is visible to the handler without a
+    /// `set_config` method on the `EventHandler` trait (java's abstract-base
+    /// `setConfig` becomes this shared-cell write). The java re-propagation
+    /// to `taskManager`/`eventQueue`/`taskScheduler` is intentionally a stub
+    /// there (final immutable fields), and rust matches: the scheduler/event-
+    /// queue hold their own config snapshots built at construction, so this
+    /// does not push to them.
+    pub async fn set_config(&self, config: DuplexControllerConfig) {
+        *self.config.write().unwrap() = config;
     }
 
     pub fn ability_manager(&self) -> &Arc<Mutex<AbilityManager>> {
@@ -587,7 +713,7 @@ impl DuplexController {
         let task_scheduler = Arc::clone(&self.task_scheduler);
         let event_handler = Arc::clone(&self.event_handler);
         let started = Arc::clone(&self.started);
-        let config = self.config.clone();
+        let config = self.config.read().unwrap().clone();
         tokio::spawn(async move {
             Self::publish_synthetic_event(
                 event_queue,
@@ -882,6 +1008,14 @@ pub struct ParallelControllerStream {
     agent_id: String,
     session_id: String,
     stream_task_id: String,
+    /// Whether this stream runs in parallel mode (java
+    /// `isParallelSessionQueriesEnabled`). The parallel path suppresses the
+    /// `ALL_TASKS_PROCESSED` chunk and ends on a `task_completion`/`task_interaction`/
+    /// `task_failed` chunk whose `task_id` matches `stream_task_id`; the
+    /// non-parallel path (java `super.stream` fallback) yields the
+    /// `ALL_TASKS_PROCESSED` chunk as the terminal signal and does not pin a
+    /// stream ref.
+    parallel: bool,
     /// Buffered next item (java `nextItem`). `None` = not yet fetched.
     next_item: Option<ControllerOutputChunk>,
     /// Whether the stream has ended (java `done`).
@@ -899,12 +1033,36 @@ impl ParallelControllerStream {
         session_id: String,
         stream_task_id: String,
     ) -> Self {
+        Self::with_mode(rx, controller, agent_id, session_id, stream_task_id, true)
+    }
+
+    /// Build a stream in non-parallel mode (java `super.stream` fallback). The
+    /// `stream_task_id` is unused (empty); the terminal signal is the
+    /// `ALL_TASKS_PROCESSED` chunk, and no stream ref is pinned.
+    pub(crate) fn new_non_parallel(
+        rx: tokio::sync::mpsc::Receiver<OutputSchema>,
+        controller: Arc<DuplexController>,
+        agent_id: String,
+        session_id: String,
+    ) -> Self {
+        Self::with_mode(rx, controller, agent_id, session_id, String::new(), false)
+    }
+
+    fn with_mode(
+        rx: tokio::sync::mpsc::Receiver<OutputSchema>,
+        controller: Arc<DuplexController>,
+        agent_id: String,
+        session_id: String,
+        stream_task_id: String,
+        parallel: bool,
+    ) -> Self {
         Self {
             rx: tokio_stream::wrappers::ReceiverStream::new(rx),
             controller,
             agent_id,
             session_id,
             stream_task_id,
+            parallel,
             next_item: None,
             done: false,
             finish_after_next: false,
@@ -950,12 +1108,17 @@ impl ParallelControllerStream {
                         ),
                     };
                     // Suppress ALL_TASKS_PROCESSED on the parallel path.
-                    if parallel_support::should_suppress_stream_chunk(&chunk, true) {
+                    if parallel_support::should_suppress_stream_chunk(&chunk, self.parallel) {
                         continue;
                     }
-                    // Terminal chunk for this stream_task_id: yield once, then
-                    // finish on the NEXT call (java `finishAfterNext`).
-                    if parallel_support::should_end_controller_stream(&chunk, Some(&self.stream_task_id), true) {
+                    // Terminal chunk for this stream_task_id (parallel) or the
+                    // ALL_TASKS_PROCESSED signal (non-parallel): yield once,
+                    // then finish on the NEXT call (java `finishAfterNext`).
+                    if parallel_support::should_end_controller_stream(
+                        &chunk,
+                        Some(&self.stream_task_id),
+                        self.parallel,
+                    ) {
                         log::info!(
                             "Controller stream completed for session {} task {}",
                             self.session_id,
@@ -983,41 +1146,51 @@ impl ParallelControllerStream {
         }
     }
 
-    /// Mirrors java `finishStream` (idempotent). Releases the stream ref
-    /// (which runs cleanup_session / cleanup_task depending on remaining
-    /// refs). Safe to call multiple times — guarded by `done`.
+    /// Mirrors java `finishStream` (idempotent). Parallel path: releases the
+    /// stream ref (which runs cleanup_session / cleanup_task depending on
+    /// remaining refs). Non-parallel path: skips the ref (none was pinned) and
+    /// runs `cleanup_session` directly (java `Controller.cleanup`). Safe to
+    /// call multiple times — guarded by `done`.
     async fn finish_stream(&mut self) {
         if self.done {
             return;
         }
         self.done = true;
         // The cleanup needs the `AgentSessionApi` (for save/get_state). The
-        // cockpit session was registered in `stream_parallel` and is resolved
-        // from the scheduler by session_id; `release_stream_ref` takes the
+        // cockpit session was registered in `stream_parallel` /
+        // `stream_non_parallel` and is resolved from the scheduler by
+        // session_id; `release_stream_ref` / `cleanup_session` takes the
         // inner `AgentSessionApi`.
         let controller = Arc::clone(&self.controller);
         let agent_id = self.agent_id.clone();
         let session_id = self.session_id.clone();
         let stream_task_id = self.stream_task_id.clone();
+        let parallel = self.parallel;
         tokio::spawn(async move {
             Self::run_finish_cleanup(
-                &controller, &agent_id, &session_id, &stream_task_id,
+                &controller, &agent_id, &session_id, &stream_task_id, parallel,
             )
             .await;
         });
     }
 
-    /// Shared cleanup body for `finish_stream` (awaited) and `Drop` (spawned):
-    /// resolve the cockpit session from the scheduler, release the stream ref
-    /// (which unbinds + unregisters + runs cleanup_session/cleanup_task). If
-    /// the session is gone, fall back to a ref release + unsubscribe so counts
-    /// don't leak (documented divergence from java, where the session is
-    /// always live in the stream path).
+    /// Shared cleanup body for `finish_stream` (awaited) and `Drop` (spawned).
+    ///
+    /// Parallel path: resolve the cockpit session from the scheduler, release
+    /// the stream ref (which unbinds + unregisters + runs
+    /// cleanup_session/cleanup_task). If the session is gone, fall back to a
+    /// ref release + unsubscribe so counts don't leak (documented divergence
+    /// from java, where the session is always live in the stream path).
+    ///
+    /// Non-parallel path (java `Controller.cleanup`): no ref was pinned, so
+    /// skip the ref release and run `cleanup_session` directly (remove tasks +
+    /// save task-manager state + unsubscribe + drop the scheduler session).
     async fn run_finish_cleanup(
         controller: &Arc<DuplexController>,
         agent_id: &str,
         session_id: &str,
         stream_task_id: &str,
+        parallel: bool,
     ) {
         let scheduler = controller.task_scheduler();
         let cockpit = scheduler.resolve_session(session_id).await;
@@ -1029,8 +1202,17 @@ impl ParallelControllerStream {
                      cleanup limited to ref release",
                     session_id
                 );
-                let remaining = SessionStreamRefRegistry::release(session_id);
-                if remaining <= 0 {
+                // Parallel path pinned a ref; release it. Non-parallel never
+                // pinned one, so skip (release would under-count).
+                if parallel {
+                    let remaining = SessionStreamRefRegistry::release(session_id);
+                    if remaining <= 0 {
+                        controller
+                            .event_queue()
+                            .unsubscribe(agent_id, session_id)
+                            .await;
+                    }
+                } else {
                     controller
                         .event_queue()
                         .unsubscribe(agent_id, session_id)
@@ -1040,18 +1222,37 @@ impl ParallelControllerStream {
             }
         };
         let config = controller.config().clone();
-        DuplexController::release_stream_ref(
-            agent_id,
-            session_id,
-            Some(stream_task_id),
-            &agent_session,
-            &config,
-            &controller.event_queue(),
-            &controller.task_scheduler(),
-            &controller.task_manager(),
-            &controller.session_ua_gate(),
-        )
-        .await;
+        if parallel {
+            DuplexController::release_stream_ref(
+                agent_id,
+                session_id,
+                Some(stream_task_id),
+                &agent_session,
+                &config,
+                &controller.event_queue(),
+                &controller.task_scheduler(),
+                &controller.task_manager(),
+                &controller.session_ua_gate(),
+            )
+            .await;
+        } else {
+            // Non-parallel: no ref was pinned. Run the session cleanup directly
+            // (java `Controller.cleanup`: remove tasks + save state +
+            // unsubscribe + drop scheduler session). The extra parallel-only
+            // state (deferred pins / UA gate / in-flight delegation) is empty
+            // in non-parallel mode, so cleanup_session's clears are no-ops.
+            DuplexController::cleanup_session(
+                agent_id,
+                session_id,
+                &agent_session,
+                &config,
+                &controller.event_queue(),
+                &controller.task_scheduler(),
+                &controller.task_manager(),
+                &controller.session_ua_gate(),
+            )
+            .await;
+        }
     }
 }
 
@@ -1068,9 +1269,10 @@ impl Drop for ParallelControllerStream {
         let agent_id = self.agent_id.clone();
         let session_id = self.session_id.clone();
         let stream_task_id = self.stream_task_id.clone();
+        let parallel = self.parallel;
         tokio::spawn(async move {
             Self::run_finish_cleanup(
-                &controller, &agent_id, &session_id, &stream_task_id,
+                &controller, &agent_id, &session_id, &stream_task_id, parallel,
             )
             .await;
         });
@@ -1078,8 +1280,8 @@ impl Drop for ParallelControllerStream {
 }
 
 impl DuplexControllerApi for DuplexController {
-    fn config(&self) -> &DuplexControllerConfig {
-        &self.config
+    fn config(&self) -> DuplexControllerConfig {
+        DuplexController::config(self)
     }
 
     fn publish_background_delegation_complete(
@@ -1475,7 +1677,7 @@ mod tests {
         DuplexController::release_background_completion_pin(
             &*cockpit_session(session_id),
             "duplex-np",
-            ctrl.config(),
+            &ctrl.config(),
             &eq,
             &ts,
             &tm,
@@ -1608,7 +1810,7 @@ mod tests {
         let handler = RoutingEventHandler::new(
             Arc::clone(&react_loop),
             owner_agent,
-            Arc::new(RwLock::new(cfg)),
+            Arc::new(std::sync::RwLock::new(cfg)),
             Arc::new(Mutex::new(ContextEngine::new(ContextEngineConfig::default()))),
             tm,
             ts,
@@ -1720,7 +1922,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stream_non_parallel_branch_returns_error() {
+    async fn stream_non_parallel_drains_completion_signal() {
+        // Non-parallel branch (java `super.stream` fallback): no react task
+        // is created (NoOpEventHandler), so `ensure_session_completion_signal`
+        // writes the `ALL_TASKS_PROCESSED` terminal chunk, and the stream ends
+        // on it (vs the parallel path's `stream_task_id` match).
         let mut config = make_config();
         config.set_allow_parallel_session_queries(false);
         let ctrl = Arc::new(DuplexController::new(
@@ -1730,12 +1936,49 @@ mod tests {
             ContextEngine::new(ContextEngineConfig::default()),
         )
         .await);
+        let agent_id = ctrl.card().id().to_string();
+        let session_id = "np-stream";
         let session = Arc::new(CockpitAgentSessionApi::from_inner(Arc::new(
-            AgentSessionApi::with_id(Some("np-stream")),
+            AgentSessionApi::with_id(Some(session_id)),
         )));
+        ctrl.set_event_handler(Arc::new(NoOpEventHandler)).await;
+        ctrl.start().await;
+
         let inputs = InputEvent::from_text("hi");
-        let result = Arc::clone(&ctrl).stream(inputs, session, None).await;
-        assert!(result.is_err(), "non-parallel branch should error");
+        let mut stream = Arc::clone(&ctrl)
+            .stream(inputs, Arc::clone(&session), None)
+            .await
+            .expect("non-parallel branch opens a stream");
+
+        // The first (and only) chunk is the ALL_TASKS_PROCESSED terminal
+        // signal, which the non-parallel path yields then ends on.
+        let chunk = stream
+            .next()
+            .await
+            .expect("next succeeds")
+            .expect("completion chunk emitted");
+        assert_eq!(
+            chunk.payload.type_,
+            crate::controller::schema::controller_output::ControllerOutputPayload::ALL_TASKS_PROCESSED
+        );
+        // Stream ends after the terminal chunk.
+        assert!(stream
+            .next()
+            .await
+            .expect("next succeeds")
+            .is_none());
+
+        // Non-parallel cleanup ran on finish: session dropped from scheduler.
+        // (Poll — cleanup is spawned fire-and-forget.)
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            if !ctrl.task_scheduler().get_sessions().await.contains(&session_id.to_string()) {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "session not removed within 2s");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        drop(stream);
         ctrl.stop().await;
     }
 
@@ -1828,6 +2071,46 @@ mod tests {
         // survives).
         let chunks = output.data_as_chunks().expect("invoke output is chunk list");
         assert!(!chunks.is_empty(), "invoke collected the echo chunk");
+        ctrl.stop().await;
+    }
+
+    #[tokio::test]
+    async fn set_config_propagates_to_routing_handler() {
+        // Java `Controller.setConfig` re-propagates the config to the event
+        // handler (`eventHandler.setConfig(config)`) so a late flag flip —
+        // e.g. ReActControllerAgent calling `controller.setConfig(flagTrueConfig)`
+        // after `setEventHandler` ran with the default flag-false config —
+        // reaches the RoutingEventHandler's `ParallelCoordination::is_enabled`.
+        // Rust wires this via a shared config cell: `set_event_handler` calls
+        // `share_config`, so writing the controller cell in `set_config` is
+        // visible to the handler's reads.
+        let ctrl = Arc::new(make_controller().await);
+        let (handler, _react_loop) = make_routing_handler(&ctrl).await;
+        let handler: Arc<dyn EventHandler> = Arc::new(handler);
+        // Wire the handler BEFORE flipping the config (the late-setConfig
+        // scenario). share_config swaps the handler's cell for the
+        // controller's shared Arc.
+        ctrl.set_event_handler(Arc::clone(&handler)).await;
+
+        // Flip allow_parallel_session_queries on→off via set_config (a flag
+        // the RoutingEventHandler's ParallelCoordination::is_enabled reads).
+        assert!(ctrl.config().allow_parallel_session_queries, "default on");
+        let mut new_cfg = ctrl.config();
+        new_cfg.set_allow_parallel_session_queries(false);
+        ctrl.set_config(new_cfg).await;
+
+        // The controller sees the flip via its shared cell.
+        assert!(!ctrl.config().allow_parallel_session_queries, "controller sees flip");
+        // The handler reads the SAME shared cell (wired by share_config), so
+        // it sees the flip without a separate set_config call on the trait.
+        let any_ref: &dyn std::any::Any = &*handler;
+        let routing = any_ref
+            .downcast_ref::<RoutingEventHandler>()
+            .expect("handler is a RoutingEventHandler");
+        assert!(
+            !routing.config().await.allow_parallel_session_queries,
+            "handler sees the late set_config via the shared cell"
+        );
         ctrl.stop().await;
     }
 }

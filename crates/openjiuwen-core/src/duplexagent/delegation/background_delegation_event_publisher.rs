@@ -55,7 +55,8 @@ impl BackgroundDelegationEventPublisher {
             );
             return;
         };
-        if !Self::is_enabled(Some(controller.config())) {
+        let cfg = controller.config();
+        if !Self::is_enabled(Some(&cfg)) {
             return;
         }
         let formatter = Self::resolve_query_formatter(agent);
@@ -126,8 +127,8 @@ mod tests {
     }
 
     impl DuplexControllerApi for MockController {
-        fn config(&self) -> &DuplexControllerConfig {
-            &self.config
+        fn config(&self) -> DuplexControllerConfig {
+            self.config.clone()
         }
         fn publish_background_delegation_complete(
             &self,

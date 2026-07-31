@@ -72,7 +72,14 @@ use crate::session::agent_session::{AgentSessionApi, CockpitAgentSessionApi};
 pub struct RoutingEventHandler {
     react_loop: Arc<ReactLoop>,
     owner_agent: Arc<dyn DuplexHostAgent>,
-    config: Arc<RwLock<DuplexControllerConfig>>,
+    /// Shared, replaceable config. Outer (tokio) `RwLock` allows the
+    /// controller's `set_event_handler` to swap in the controller's own config
+    /// `Arc` (so a late `set_config` is visible without a trait `set_config`
+    /// method — java `eventHandler.setConfig`). Inner
+    /// `Arc<std::sync::RwLock<DuplexControllerConfig>>` is the shared cell the
+    /// controller writes in `set_config` (sync — the controller's `config()`
+    /// accessor and `DuplexControllerApi::config` trait method are sync).
+    config: Arc<RwLock<Arc<std::sync::RwLock<DuplexControllerConfig>>>>,
     context_engine: Arc<Mutex<ContextEngine>>,
     task_manager: Arc<AsyncTaskManager>,
     task_scheduler: Arc<DuplexTaskScheduler>,
@@ -89,7 +96,7 @@ impl RoutingEventHandler {
     pub fn new(
         react_loop: Arc<ReactLoop>,
         owner_agent: Arc<dyn DuplexHostAgent>,
-        config: Arc<RwLock<DuplexControllerConfig>>,
+        config: Arc<std::sync::RwLock<DuplexControllerConfig>>,
         context_engine: Arc<Mutex<ContextEngine>>,
         task_manager: Arc<AsyncTaskManager>,
         task_scheduler: Arc<DuplexTaskScheduler>,
@@ -97,7 +104,7 @@ impl RoutingEventHandler {
         Self {
             react_loop,
             owner_agent,
-            config,
+            config: Arc::new(RwLock::new(config)),
             context_engine,
             task_manager,
             task_scheduler,
@@ -110,6 +117,16 @@ impl RoutingEventHandler {
     /// Mirrors Java `setMatcherRegistry`.
     pub async fn set_matcher_registry(&self, registry: Arc<MatcherRegistry>) {
         *self.matcher_registry.write().await = Some(registry);
+    }
+
+    /// Swap the handler's config cell for the controller's shared config `Arc`
+    /// (wired by `DuplexController::set_event_handler`). After this, a late
+    /// `DuplexController::set_config` — which writes the shared cell — is
+    /// visible to the handler's `ParallelCoordination::is_enabled` reads,
+    /// mirroring java's `eventHandler.setConfig(config)` re-propagation without
+    /// adding a `set_config` method to the `EventHandler` trait.
+    pub async fn share_config(&self, shared: Arc<std::sync::RwLock<DuplexControllerConfig>>) {
+        *self.config.write().await = shared;
     }
 
     /// Mirrors Java `setSessionUaGate`.
@@ -126,6 +143,13 @@ impl RoutingEventHandler {
     /// Mirrors Java `getSessionUaGate`.
     pub async fn session_ua_gate(&self) -> Option<Arc<SessionUaGate>> {
         self.session_ua_gate.read().await.clone()
+    }
+
+    /// Snapshot of the handler's current config (read from the shared cell
+    /// wired by `share_config`). Used by tests to assert a late `set_config`
+    /// reached the handler; the live dispatch path reads the cell directly.
+    pub async fn config(&self) -> DuplexControllerConfig {
+        self.config.read().await.read().unwrap().clone()
     }
 
     /// Mirrors Java `getUaCommitListener`.
@@ -284,7 +308,7 @@ impl RoutingEventHandler {
         event: &InputEvent,
         ua_turn_seq: i32,
     ) -> Result<(), String> {
-        let config = self.config.read().await.clone();
+        let config = self.config.read().await.read().unwrap().clone();
         let task_id = parallel_support::resolve_stream_task_id(&event.base)
             .unwrap_or_else(|| Uuid::new_v4().to_string());
         let mut task = Task::new(session.session_id(), &task_id, ReActTaskExecutor::TASK_TYPE);
@@ -414,7 +438,7 @@ impl EventHandler for RoutingEventHandler {
         };
         // Snapshot config once (read lock released immediately); helpers borrow
         // this snapshot rather than re-locking.
-        let config = self.config.read().await.clone();
+        let config = self.config.read().await.read().unwrap().clone();
 
         if BackgroundDelegationCompletionPayload::is_background_completion_input(&event.base) {
             if !config_support::is_background_completion_event_enabled(Some(&config)) {
@@ -660,7 +684,7 @@ mod tests {
         let handler = RoutingEventHandler::new(
             react_loop,
             owner_agent,
-            Arc::new(RwLock::new(cfg)),
+            Arc::new(std::sync::RwLock::new(cfg)),
             Arc::new(Mutex::new(ContextEngine::new(ContextEngineConfig::default()))),
             Arc::clone(&tm),
             Arc::clone(&scheduler),

@@ -30,7 +30,12 @@ use crate::session::agent_session::AgentSessionApi;
 /// synchronous to match that contract.
 pub trait DuplexControllerApi: Send + Sync {
     /// The duplex controller config. See module docs for the downcast collapse.
-    fn config(&self) -> &DuplexControllerConfig;
+    ///
+    /// Returns an owned clone (the controller config lives behind a sync
+    /// `RwLock` so a late `set_config` is visible; a `&` borrow would tie the
+    /// lifetime to a lock guard that cannot outlive the sync call). The config
+    /// is a small value struct, so the clone is cheap.
+    fn config(&self) -> DuplexControllerConfig;
 
     /// Publish a synthetic `InputEvent` folding a completed background
     /// delegation back into the host ReAct loop. `query_formatter` is `None`

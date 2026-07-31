@@ -53,9 +53,10 @@ mod tests {
     }
 
     impl DuplexControllerApi for RecordingController {
-        fn config(&self) -> &DuplexControllerConfig {
+        fn config(&self) -> DuplexControllerConfig {
             static C: std::sync::OnceLock<DuplexControllerConfig> = std::sync::OnceLock::new();
             C.get_or_init(|| DuplexControllerConfig::new(ControllerConfig::default()))
+                .clone()
         }
         fn publish_background_delegation_complete(
             &self,
