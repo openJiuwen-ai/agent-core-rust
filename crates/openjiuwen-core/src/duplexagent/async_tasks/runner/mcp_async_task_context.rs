@@ -188,20 +188,24 @@ impl McpAsyncTaskContext {
             *guard = Some(new_id.clone());
             old
         };
-        let mut live = live_contexts().write().expect("LIVE_CONTEXTS poisoned");
-        live.insert(new_id.clone(), Arc::clone(self));
-        if let Some(old) = old_id.filter(|s| !s.is_empty()) {
-            // Java's `remove(key, value)` conditional remove — only drop the
-            // old entry when it still points at this context.
-            let is_self = live
-                .get(&old)
-                .map(|entry| Arc::ptr_eq(entry, self))
-                .unwrap_or(false);
-            if is_self {
-                live.remove(&old);
+        // Scope the `LIVE_CONTEXTS` write guard so it is provably dropped before
+        // the async `delegation_bridge` lock below — the spawned runner future
+        // must be `Send`, and `RwLockWriteGuard` is not `Send`.
+        {
+            let mut live = live_contexts().write().expect("LIVE_CONTEXTS poisoned");
+            live.insert(new_id.clone(), Arc::clone(self));
+            if let Some(old) = old_id.filter(|s| !s.is_empty()) {
+                // Java's `remove(key, value)` conditional remove — only drop the
+                // old entry when it still points at this context.
+                let is_self = live
+                    .get(&old)
+                    .map(|entry| Arc::ptr_eq(entry, self))
+                    .unwrap_or(false);
+                if is_self {
+                    live.remove(&old);
+                }
             }
         }
-        drop(live);
 
         let mut bridge_guard = self.delegation_bridge.lock().await;
         if let Some(bridge) = bridge_guard.as_mut() {
@@ -737,16 +741,32 @@ impl McpAsyncTaskContext {
 
     /// Report a failure to the frontend via the sink. Mirrors Java
     /// `fail(Throwable)`.
-    pub async fn fail(self: &Arc<Self>, error: Option<&(dyn Error + 'static)>) {
-        if self.is_delegated_mode().await {
-            let reason = mcp_async_task_poll_failures::resolve_message(error);
+    ///
+    /// Java's `fail(Throwable)` accepts any throwable; Rust narrows the
+    /// parameter to `BaseError` — the only error carrier in the core layer
+    /// (the sink's `publish_error` takes a `&BaseError`, and the runner — the
+    /// sole caller — produces `BaseError`s exclusively). This is also
+    /// sandbox-safe: this method runs from a `tokio::spawn`ed background task
+    /// whose future must be `Send`, and a `&dyn Error` is not `Send` (it may
+    /// wrap a non-`Send` source), so holding it across an `await` would make
+    /// the future non-`Send`. `BaseError: Send + Sync` avoids that. The
+    /// generic-cause-chain walk (java `getCause`) is still delegated to
+    /// [`mcp_async_task_poll_failures::resolve_message`] by upcasting
+    /// `&BaseError` to `&dyn Error` at the (synchronous) call site.
+    pub async fn fail(self: &Arc<Self>, error: Option<&BaseError>) {
+        let delegated = self.is_delegated_mode().await;
+        if delegated {
+            // Upcast to `&dyn Error` only for the synchronous `resolve_message`
+            // call (no await holds the borrowed trait object).
+            let dyn_err: Option<&(dyn Error + 'static)> = error.map(|e| e as &(dyn Error + 'static));
+            let reason = mcp_async_task_poll_failures::resolve_message(dyn_err);
             self.failed(Some(&reason)).await;
             return;
         }
-        let Some(sink) = &self.sink else { return };
         let err = error
             .map(|e| build_error(StatusCode::Error, &e.to_string()))
             .unwrap_or_else(|| build_error(StatusCode::Error, "MCP async task failed"));
+        let Some(sink) = &self.sink else { return };
         sink.publish_error(self.session.session_id(), &err);
     }
 

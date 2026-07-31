@@ -4,6 +4,8 @@
 //! Named `async_tasks` (not `async`) because `async` is a Rust keyword.
 
 pub mod api;
+pub mod client;
 pub mod input;
 pub mod progress;
 pub mod runner;
+pub mod tool;

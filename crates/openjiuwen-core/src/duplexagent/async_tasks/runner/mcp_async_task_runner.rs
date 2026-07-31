@@ -441,16 +441,19 @@ async fn await_input_content(
         let tick = Duration::from_millis(MIN_POLL_MS).min(remaining);
 
         // Race: response watch resolves, terminal-check tick fires, or the
-        // deadline lapses.
+        // deadline lapses. `rx.changed()` (output `Result<(), RecvError>`, no
+        // borrowed guard) is used instead of `wait_for` here: `wait_for`'s
+        // output `Result<&T, RecvError>` embeds a `watch::Ref`
+        // (`RwLockReadGuard`, not `Send`), and the spawned runner future must
+        // stay `Send`. After `changed()` resolves, the value is read via a
+        // `borrow().clone()` that does not cross an await.
         tokio::select! {
             biased;
-            // responseFuture.isDone() -> getNow(null): the watch holds Some.
-            // `wait_for` resolves with a reference to the current value once
-            // it becomes `Some`, so there is no second borrow of `rx` here.
-            resolved = rx.wait_for(|v| v.is_some()) => {
-                match resolved {
-                    Ok(value_ref) => {
-                        if let Some(value) = value_ref.clone() {
+            changed = rx.changed() => {
+                match changed {
+                    Ok(()) => {
+                        let content = rx.borrow().clone();
+                        if let Some(value) = content {
                             if !value_is_empty(&value) {
                                 return Ok(Some(value));
                             }
