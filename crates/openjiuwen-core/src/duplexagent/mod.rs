@@ -17,5 +17,7 @@ pub mod react;
 pub mod scheduler;
 pub mod duplex_controller;
 pub mod duplex_controller_ua_support;
+pub mod duplex_ability_manager;
 
 pub use duplex_controller::DuplexController;
+pub use duplex_ability_manager::DuplexAbilityManager;

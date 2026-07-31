@@ -555,6 +555,10 @@ impl Tool for AsyncMcpTool {
         unimplemented!("AsyncMcpTool exposes its card via the `card` field (McpTaskToolCard)")
     }
 
+    fn as_async_mcp_tool(&self) -> Option<&AsyncMcpTool> {
+        Some(self)
+    }
+
     async fn invoke(&self, inputs: Value) -> Result<Value, BaseError> {
         // No-kwargs path == direct tools/call (mirrors java invoke with an
         // empty kwargs map: no task config -> `requiresTaskMode` checks the
