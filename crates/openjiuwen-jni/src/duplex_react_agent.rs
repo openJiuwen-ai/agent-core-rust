@@ -155,10 +155,22 @@ pub extern "system" fn duplex_native_create(
     // `react_config` (a `ReActAgentConfig`, serde) carries the model-client
     // config the ReactLoop uses to build its `Model`. Mirrors the
     // `controller_agent.rs` extraction.
-    let react_config: ReActAgentConfig = config_value
-        .get("react_config")
-        .and_then(|v| serde_json::from_value(v.clone()).ok())
-        .unwrap_or_default();
+    let react_config: ReActAgentConfig = match config_value.get("react_config") {
+        Some(v) => match serde_json::from_value::<ReActAgentConfig>(v.clone()) {
+            Ok(rc) => rc,
+            Err(e) => {
+                log::warn!(
+                    "duplex_native_create: react_config deserialization FAILED: {}. raw={}",
+                    e, v
+                );
+                ReActAgentConfig::default()
+            }
+        },
+        None => {
+            log::warn!("duplex_native_create: no react_config in blob, using default");
+            ReActAgentConfig::default()
+        }
+    };
 
     let system_prompt = config_value
         .get("system_prompt")
