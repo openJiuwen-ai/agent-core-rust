@@ -6,6 +6,7 @@ package com.openjiuwen.jni;
 
 import com.openjiuwen.core.duplexagent.ReActControllerAgent;
 import com.openjiuwen.core.duplexagent.react.ReactRuntimeConfig;
+import com.openjiuwen.core.foundation.tool.function.LocalFunction;
 import com.openjiuwen.core.session.Session;
 import com.openjiuwen.core.singleagent.AbilityManager;
 import com.openjiuwen.core.singleagent.agents.ReActAgentConfig;
@@ -118,6 +119,23 @@ class NaviAgentRustSpikeTest {
             System.out.println("[spike] step3 add(toolCard) FAILED: " + t);
         }
 
+        // ── Step 3b (2c-β-6): register an EXECUTABLE echo tool instance. ─────
+        // Runner.resourceMgr().addTool sinks the instance to rust
+        // Runner::global() via the new dispatch bridge, so the rust loop's
+        // get_tool_from_resource_mgr resolves it and really invokes the java
+        // func (was: "Ability not found in resource_mgr: echo_tool"). The tag
+        // is the agent card id — the rust loop queries with the same tag.
+        try {
+            LocalFunction echoTool = new LocalFunction(toolCard, inputs -> {
+                ECHO_INVOCATION.set("inputs=" + inputs);
+                return Map.of("output", "echo: " + inputs.get("text"));
+            });
+            com.openjiuwen.core.runner.Runner.resourceMgr().addTool(echoTool, agent.getCard().getId());
+            System.out.println("[spike] step3b resourceMgr.addTool(echoTool, agentId) OK");
+        } catch (Throwable t) {
+            System.out.println("[spike] step3b resourceMgr.addTool FAILED: " + t);
+        }
+
         // ── Step 4: invoke with a normal query (no tool needed) ────────────
         // invoke() throws if session==null, so pass a minimal stub Session
         // (only the 3 abstract methods); the rust path only uses
@@ -142,10 +160,20 @@ class NaviAgentRustSpikeTest {
                 + " msg=" + rail.modelExceptionRef.get());
         System.out.println("[spike] step6 rail beforeToolCall fired = " + rail.beforeToolCall.get());
         System.out.println("[spike] step6 rail afterToolCall fired = " + rail.afterToolCall.get());
+        // 2c-β-6 proof: the java echo func really executed (called back from
+        // the rust loop through JniCallbackTool), not an ability-not-found.
+        System.out.println("[spike] step6 echo tool invoked = " + (ECHO_INVOCATION.get() != null)
+                + " " + ECHO_INVOCATION.get());
 
         assertTrue(rail.beforeInvoke.get(),
                 "beforeInvoke rail must fire (proves the 2b JNI rail bridge delivers callbacks)");
+        assertTrue(ECHO_INVOCATION.get() != null && ECHO_INVOCATION.get().contains("hello"),
+                "2c-β-6: the java echo tool must really execute via the dispatch bridge "
+                        + "(rust get_tool_from_resource_mgr -> JniCallbackTool -> LocalFunction)");
     }
+
+    /** Records the java echo func's invocation (2c-β-6 dispatch-bridge proof). */
+    private static final AtomicReference<String> ECHO_INVOCATION = new AtomicReference<>();
 
     private void invokeAndRecord(ReActControllerAgent agent, Map<String, Object> inputs,
                                  Session session, String label) {
