@@ -34,7 +34,7 @@ use jni::sys::{jint, jstring};
 
 use std::sync::Arc;
 
-use openjiuwen_core::common::exception::{BaseError, StatusCode, build_error};
+use openjiuwen_core::common::exception::BaseError;
 use openjiuwen_core::context_engine::config::ContextEngineConfig;
 use openjiuwen_core::controller::schema::controller_output::ControllerOutputChunk;
 use openjiuwen_core::controller::schema::controller_output_converter::ControllerOutputConverter;
@@ -50,7 +50,6 @@ use crate::helpers::*;
 use crate::jni_callback_rail::{DUPLEX_DISPATCH_CLASS, JniCallbackRail};
 use crate::registry::{
     get_duplex_react_agent, register_duplex_react_agent, remove_duplex_react_agent,
-    take_duplex_react_agent,
 };
 
 const CLASS_PATH: &str = "com/openjiuwen/jni/JniReActControllerAgent";
@@ -109,22 +108,6 @@ pub fn register_duplex_react_agent_methods(env: &mut JNIEnv) {
 
 fn duplex_get_agent_id_from_obj(env: &mut JNIEnv, obj: &JObject) -> String {
     get_field_string(env, obj, "agentId")
-}
-
-/// Run `configure` on a taken-out `Arc` (strong count 1) via `Arc::get_mut`.
-/// Decoupling the `&mut Arc` borrow into a free async fn keeps the borrow local
-/// (not a self-referential async block) so it borrows cleanly across the await.
-async fn configure_agent(
-    agent_arc: &mut Arc<ReActControllerAgent>,
-    config: serde_json::Value,
-) -> Result<(), BaseError> {
-    let agent = Arc::get_mut(agent_arc).ok_or_else(|| {
-        build_error(
-            StatusCode::AgentControllerRuntimeError,
-            "concurrent strong reference to duplex agent during configure",
-        )
-    })?;
-    agent.configure(config).await
 }
 
 /// Build a duplex `ReActControllerAgent` from `(id, name, description, configJson)`.
@@ -313,9 +296,17 @@ pub extern "system" fn duplex_native_stream(
     jni_result_or_error(&mut env, result)
 }
 
-/// `&mut` configure: take the `Arc` out of the registry (strong count -> 1),
-/// `Arc::get_mut`, run the async `configure`, then re-insert. If another thread
-/// holds a cloned `Arc` (invoke in flight), `get_mut` fails -> error.
+/// `&self` configure: get the `Arc` from the registry (shared ref, no take)
+/// and call `configure_shared`. 2c-β-2: the previous take→`Arc::get_mut`→
+/// re-insert path was blocked by the `init()`-stashed `Weak` back-refs (same
+/// impedance as `register_rail` — `Arc::get_mut` returns `None` while any
+/// `Weak` points at the `Arc`, regardless of `strong_count`), so `configure`
+/// always errored "concurrent strong reference". `configure_shared` writes
+/// the merged config under the agent's `Arc<RwLock<…>>` field (internal
+/// mutability), then propagates to the controller (`set_config` /
+/// `wire_ua_atomicity`, both `&self`) — no `Arc::get_mut`, no take, no
+/// re-insert, safe even with an in-flight invoke holding a shared `Arc` clone
+/// (config writes are serialized by the `RwLock`).
 #[no_mangle]
 pub extern "system" fn duplex_native_configure(
     mut env: JNIEnv,
@@ -325,7 +316,7 @@ pub extern "system" fn duplex_native_configure(
     let agent_id = duplex_get_agent_id_from_obj(&mut env, &obj);
     let config_str = extract_jstring(&mut env, config_json);
 
-    let mut agent_arc = match take_duplex_react_agent(&agent_id) {
+    let agent_arc = match get_duplex_react_agent(&agent_id) {
         Some(a) => a,
         None => return jni_error_json(&mut env, &format!("Agent {} not found", agent_id), 120100),
     };
@@ -337,13 +328,11 @@ pub extern "system" fn duplex_native_configure(
     };
 
     // java `configure(Object)` accepts a `ControllerConfig` (java-only typed
-    // replace) or a `Map` (merge). Rust `configure(Value)` always merges an
-    // object via `merge_controller_config` (snake_case keys).
-    let result = crate::TOKIO_RUNTIME.block_on(configure_agent(&mut agent_arc, config_value));
-
-    // Re-insert regardless of outcome so the agent is not lost on a configure
-    // error (caller may fix the config and retry).
-    register_duplex_react_agent(&agent_id, agent_arc);
+    // replace) or a `Map` (merge). Rust `configure_shared(Value)` always
+    // merges an object via `merge_controller_config` (snake_case keys).
+    let result =
+        crate::TOKIO_RUNTIME
+            .block_on(async { agent_arc.configure_shared(config_value).await });
 
     match result {
         Ok(()) => jni_ok_json(&mut env, &serde_json::json!({ "configured": true })),
@@ -488,9 +477,7 @@ pub extern "system" fn duplex_native_register_callback(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::registry::{
-        get_duplex_react_agent, register_duplex_react_agent, take_duplex_react_agent,
-    };
+    use crate::registry::{get_duplex_react_agent, register_duplex_react_agent};
 
     fn test_card() -> AgentCard {
         AgentCard::new("duplex-jni-test", "DuplexJniTestAgent", "test host")
@@ -548,24 +535,31 @@ mod tests {
         assert!(get_duplex_react_agent("nonexistent-agent-id").is_none());
     }
 
-    /// `duplex_native_configure` takes the `Arc` out of the registry (strong
-    /// count -> 1), `Arc::get_mut`s it, runs the async `configure`, then
-    /// re-inserts (HANDOFF §6 + the `configure_agent` helper). Verify that
-    /// take+re-insert contract: after take the id is unregistered, and after
-    /// re-insert it is lookable-up again (the configure error path re-inserts
-    /// too, so the agent is never lost on a configure failure).
+    /// `duplex_native_configure` (2c-β-2) gets the `Arc` from the registry
+    /// (shared ref, no take) and calls `configure_shared` — the previous
+    /// take→`Arc::get_mut`→re-insert path was blocked by the `init()`-stashed
+    /// `Weak` back-refs (`Arc::get_mut` returns `None` while any `Weak` points
+    /// at the `Arc`). Verify the new contract: the id stays lookable-up across
+    /// configure (never taken out), and the merged config lands on the agent.
     #[tokio::test]
-    async fn configure_take_and_reinsert_contract() {
+    async fn configure_shared_keeps_agent_registered_and_applies_config() {
         let agent = build_and_register_agent("duplex-cfg-test").await;
-        let taken = take_duplex_react_agent("duplex-cfg-test")
-            .expect("take returns the registered Arc");
-        assert!(Arc::ptr_eq(&taken, &agent));
-        // While taken out, the id is unregistered — a concurrent invoke would
-        // surface "not found" (configure is setup-time, no invoke in flight).
-        assert!(get_duplex_react_agent("duplex-cfg-test").is_none());
-        // Re-insert restores the handle.
-        register_duplex_react_agent("duplex-cfg-test", taken);
-        assert!(get_duplex_react_agent("duplex-cfg-test").is_some());
+        // Configure via the &self path the JNI caller uses.
+        let cfg = serde_json::json!({ "enable_session_ua_atomicity": true });
+        agent
+            .configure_shared(cfg)
+            .await
+            .expect("configure_shared succeeds with a shared &self");
+        // The agent was never taken out — it stays registered the whole time.
+        let still_registered = get_duplex_react_agent("duplex-cfg-test")
+            .expect("configure_shared did not take the agent out of the registry");
+        assert!(Arc::ptr_eq(&still_registered, &agent));
+        // The merged config is reflected in get_config.
+        assert_eq!(
+            still_registered.get_config()["enable_session_ua_atomicity"],
+            serde_json::Value::Bool(true)
+        );
         remove_duplex_react_agent("duplex-cfg-test");
     }
 }
+

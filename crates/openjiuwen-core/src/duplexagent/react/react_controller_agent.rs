@@ -21,6 +21,7 @@
 
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::RwLock;
 
 use async_trait::async_trait;
 use futures::Stream;
@@ -82,8 +83,12 @@ pub struct ReActControllerAgent {
     duplex_ability_manager: DuplexAbilityManager,
     /// Most recently applied config snapshot (mirrors java `config` field).
     /// The controller owns the live config (`Arc<RwLock<…>>`); this snapshot
-    /// backs `get_config` / `merge_controller_config`.
-    config: DuplexControllerConfig,
+    /// backs `get_config` / `merge_controller_config`. Held under an
+    /// `Arc<RwLock<…>>` so the JNI `configure` path can write it via a shared
+    /// `&self` (2c-β-2: `Arc::get_mut` is blocked by the `init()`-stashed
+    /// `Weak` back-refs, same impedance as `register_rail`; the internal-mutex
+    /// inbox sidesteps it).
+    config: Arc<RwLock<DuplexControllerConfig>>,
     controller: Arc<DuplexController>,
     runtime_config: ReactRuntimeConfig,
     react_loop: Arc<ReactLoop>,
@@ -120,7 +125,7 @@ impl ReActControllerAgent {
             card,
             callback_manager,
             duplex_ability_manager: DuplexAbilityManager::new(),
-            config,
+            config: Arc::new(RwLock::new(config)),
             controller: Arc::new(controller),
             runtime_config,
             react_loop,
@@ -335,7 +340,11 @@ impl ReActControllerAgent {
     /// ControllerConfig` full-replace branch is java-only (rust `configure`
     /// receives a `Value`, always merged as a map).
     fn merge_controller_config(&self, map: &Map<String, Value>) -> DuplexControllerConfig {
-        let mut merged = self.config.clone();
+        let mut merged = self
+            .config
+            .read()
+            .expect("ReActControllerAgent config lock poisoned")
+            .clone();
         for (key, value) in map {
             if !apply_config_field(&mut merged, key, value) {
                 log::warn!("Ignoring unknown ControllerConfig property: {key}");
@@ -440,6 +449,32 @@ impl ReActControllerAgent {
         self.callback_manager.register_rail_shared(rail).await;
         Ok(())
     }
+
+    /// `&self` variant of [`BaseAgent::configure`] for the duplex JNI path.
+    /// Same `Arc::get_mut` impedance as [`Self::register_rail_shared`] — the
+    /// `init()`-stashed `Weak` back-refs block the trait `&mut self` configure.
+    /// This entry writes the merged config under the `Arc<RwLock<…>>` field
+    /// (internal mutability, no `Arc::get_mut`), then propagates to the
+    /// controller (`set_config` / `wire_ua_atomicity`, both `&self`) — the
+    /// controller already uses an internal `Arc<RwLock<…>>` for its live config.
+    pub async fn configure_shared(&self, config: Value) -> Result<(), BaseError> {
+        // java: `instanceof ControllerConfig` -> replace; `instanceof Map` ->
+        // merge. Rust `configure` receives a `Value`; treat an object as a
+        // partial merge (the typed-replace branch is java-only).
+        if let Value::Object(map) = &config {
+            let merged = self.merge_controller_config(map);
+            *self
+                .config
+                .write()
+                .expect("ReActControllerAgent config lock poisoned") = merged.clone();
+            self.controller.set_config(merged).await;
+            self.apply_shared_buffer_lock_flag();
+            self.controller
+                .wire_ua_atomicity(Some(self.react_loop.as_ref()))
+                .await;
+        }
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -540,19 +575,14 @@ impl BaseAgent for ReActControllerAgent {
         // java: `instanceof ControllerConfig` -> replace; `instanceof Map` -> merge.
         // Rust `configure` receives a `Value`; treat an object as a partial merge
         // (the typed-replace branch is java-only - rust callers go through Value).
-        if let Value::Object(map) = &config {
-            self.config = self.merge_controller_config(map);
-            self.controller.set_config(self.config.clone()).await;
-            self.apply_shared_buffer_lock_flag();
-            self.controller
-                .wire_ua_atomicity(Some(self.react_loop.as_ref()))
-                .await;
-        }
-        Ok(())
+        // Delegates to [`Self::configure_shared`] so the `&mut` trait path and the
+        // JNI `&self` path share one implementation.
+        self.configure_shared(config).await
     }
 
     fn get_config(&self) -> Value {
-        serde_json::to_value(&self.config).unwrap_or(Value::Null)
+        serde_json::to_value(&*self.config.read().expect("config lock poisoned"))
+            .unwrap_or(Value::Null)
     }
 }
 
