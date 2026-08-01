@@ -165,7 +165,7 @@ public final class McpTaskRpcSteps {
         return Map.of(elicitation.key(), McpTaskJsonRpc.elicitResultToInputResponse(result));
     }
 
-    /** Wire helpers for non-SDK transports (e.g. {@link com.openjiuwen.core.foundation.tool.mcp.client.RustTaskMcpClient}). */
+    /** Wire helpers for non-SDK transports (e.g. {@link com.openjiuwen.jni.JniMcpClient}). */
     public static Map<String, Object> taskToolCallParams(
             String toolName, Map<String, Object> arguments, Map<String, Object> meta) {
         return McpTaskJsonRpc.buildTaskToolCallParams(toolName, arguments, DEFAULT_TASK_TTL_MS, meta);
