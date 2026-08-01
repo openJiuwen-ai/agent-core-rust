@@ -17,6 +17,7 @@ mod jni_streaming_remote_agent;
 mod a2a_server_executor;
 mod react_agent;
 mod controller_agent;
+mod duplex_react_agent;
 mod jni_sysop;
 mod jni_model;
 mod jni_chunk_merge;
@@ -68,6 +69,7 @@ pub extern "system" fn JNI_OnLoad(
 
     react_agent::register_react_agent_methods(&mut env);
     controller_agent::register_controller_agent_methods(&mut env);
+    duplex_react_agent::register_duplex_react_agent_methods(&mut env);
     jni_sysop::register_sysop_methods(&mut env);
     jni_checkpointer::register_checkpointer_methods(&mut env);
     jni_mcp::register_mcp_methods(&mut env);

@@ -222,7 +222,9 @@ impl ReActControllerAgent {
 
     /// Batch-execute via the controller + convert to the invoke-result contract.
     /// Mirrors java `invokeController` -> `ControllerOutputConverter.toInvokeResult`.
-    async fn invoke_controller(
+    /// `pub` so the JNI bridge can call it via `&self` (the trait `invoke` is
+    /// `&mut self` only for ceremony - this body does not mutate `self`).
+    pub async fn invoke_controller(
         &self,
         inputs: Value,
         session: &Session,
@@ -253,6 +255,31 @@ impl ReActControllerAgent {
         self.controller
             .clone()
             .stream(input_event, session, stream_modes)
+            .await
+    }
+
+    /// JNI-friendly `&self` stream entry. The inherent [`Self::stream`] takes
+    /// `self: &Arc<Self>` (so it can be called on a shared agent), but the JNI
+    /// registry stores `Arc<tokio::sync::Mutex<ReActControllerAgent>>` and a
+    /// `MutexGuard` only yields `&Self` - not `&Arc<Self>`. This helper mirrors
+    /// [`Self::stream`]'s body with a `&self` receiver: it builds the agent
+    /// session from a [`Session`] (via the private [`Self::to_agent_session`]),
+    /// stamps the deferred-A2A task id, and streams via a cloned controller
+    /// `Arc`. The returned [`ParallelControllerStream`] holds its own
+    /// `Arc<DuplexController>`, so it outlives the `&self` borrow and the JNI
+    /// caller can drain it (`next().await`) after dropping the lock.
+    pub async fn stream_via_controller(
+        &self,
+        inputs: Value,
+        session: &Session,
+        stream_modes: Option<Vec<StreamMode>>,
+    ) -> Result<ParallelControllerStream, BaseError> {
+        let mut input_event = InputEvent::from_user_input(inputs)?;
+        self.stamp_deferred_a2a_task_id(&mut input_event);
+        let agent_session = self.to_agent_session(session);
+        self.controller
+            .clone()
+            .stream(input_event, agent_session, stream_modes)
             .await
     }
 
