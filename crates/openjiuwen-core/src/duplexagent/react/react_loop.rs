@@ -2650,6 +2650,10 @@ impl ReactLoop {
                 am.tool_calls = tcs;
                 am
             };
+            // Java persists `assistantToPersist` with toolCalls intact; the
+            // content-only `assistant_base` projection would drop them and
+            // orphan the following tool-result messages (DeepSeek 400).
+            let assistant_persist_base = assistant_persist_base(&assistant_to_persist);
             // Newer UA already committed T*A* for dangling tool_calls — do not rewrite shared history.
             let skip_persist_for_handoff = host_superseded && !valid_tool_calls.is_empty();
             if skip_persist_for_handoff {
@@ -2663,7 +2667,7 @@ impl ReactLoop {
                 skip_assistant_persist = false;
             } else if ua_atomicity && !ua_pair_committed {
                 if rrc::is_background_completion_round() {
-                    self.commit_background_ua_pair_if_enabled(model_context, &query, &assistant_base(&assistant_to_persist.content_str())).await;
+                    self.commit_background_ua_pair_if_enabled(model_context, &query, &assistant_persist_base).await;
                 } else {
                     use crate::duplexagent::ua::ua_commit_helper::commit_ua_pair;
                     let listener = self.ua_commit_listener();
@@ -2671,7 +2675,7 @@ impl ReactLoop {
                     commit_ua_pair(
                         model_context,
                         &query,
-                        &assistant_base(&assistant_to_persist.content_str()),
+                        &assistant_persist_base,
                         rrc::current_task_id().as_deref().unwrap_or(""),
                         rrc::current_ua_turn_seq(),
                         &session_id,
@@ -2681,15 +2685,15 @@ impl ReactLoop {
                 }
             } else if ua_atomicity && !staging_t.is_empty() {
                 if rrc::is_background_completion_round() {
-                    self.commit_background_ta_pair_if_enabled(model_context, &staging_t, &assistant_base(&assistant_to_persist.content_str()), iteration).await;
+                    self.commit_background_ta_pair_if_enabled(model_context, &staging_t, &assistant_persist_base, iteration).await;
                 } else {
-                    self.commit_ta_pair(model_context, &staging_t, &assistant_base(&assistant_to_persist.content_str()), iteration).await;
+                    self.commit_ta_pair(model_context, &staging_t, &assistant_persist_base, iteration).await;
                 }
                 staging_t = Vec::new();
             } else {
                 self.add_messages_to_context(
                     model_context,
-                    vec![assistant_base(&assistant_to_persist.content_str())],
+                    vec![assistant_persist_base.clone()],
                     ContextWritePhase::Assistant,
                 ).await;
             }
@@ -2886,7 +2890,7 @@ impl ReactLoop {
             commit_ua_pair(
                 &mut model_context,
                 &query,
-                &assistant_base(&response.content_str()),
+                &assistant_persist_base(&response),
                 rrc::current_task_id().as_deref().unwrap_or(""),
                 rrc::current_ua_turn_seq(),
                 &session_id,
@@ -2980,6 +2984,25 @@ fn assistant_base(content: &str) -> BaseMessage {
         tool_call_id: None,
         tool_calls: None,
         reasoning_content: None,
+        metadata: None,
+    }
+}
+
+/// Build the persistable assistant `BaseMessage` from an `AssistantMessage`,
+/// preserving `tool_calls`. Java persists `assistantToPersist` /
+/// `pending.getResponse()` (AssistantMessages carrying `toolCalls`) directly,
+/// so the next model round's context window has `assistant` + `tool_calls`
+/// immediately preceding the `tool` results. A content-only projection (see
+/// `assistant_base`) drops them and DeepSeek 400s with "Messages with role
+/// 'tool' must be a response to a preceding message with 'tool_calls'".
+fn assistant_persist_base(ai: &AssistantMessage) -> BaseMessage {
+    BaseMessage {
+        role: "assistant".to_string(),
+        content: ai.content.clone(),
+        name: None,
+        tool_call_id: None,
+        tool_calls: ai.tool_calls.clone(),
+        reasoning_content: ai.reasoning_content.clone(),
         metadata: None,
     }
 }
@@ -3265,6 +3288,42 @@ mod tests {
         assert_eq!(m.role, "assistant");
         assert_eq!(m.content_str(), "hello");
         assert!(m.tool_calls.is_none());
+    }
+
+    #[test]
+    fn assistant_persist_base_preserves_tool_calls() {
+        // 2c-β-5 regression: the persisted assistant must carry tool_calls so
+        // the next round's window has assistant+tool_calls before tool results
+        // (a content-only projection makes DeepSeek 400).
+        let mut ai = AssistantMessage::new("calling tool");
+        ai.tool_calls = Some(vec![ToolCall::new("call_1", "echo_tool", "{\"text\":\"hi\"}")]);
+        let m = assistant_persist_base(&ai);
+        assert_eq!(m.role, "assistant");
+        assert_eq!(m.content_str(), "calling tool");
+        let tcs = m.tool_calls.as_ref().expect("tool_calls must be preserved");
+        assert_eq!(tcs.len(), 1);
+        assert_eq!(tcs[0].id.as_deref(), Some("call_1"));
+        assert_eq!(tcs[0].name, "echo_tool");
+    }
+
+    #[test]
+    fn assistant_persist_base_without_tool_calls_stays_none() {
+        let ai = AssistantMessage::new("final answer");
+        let m = assistant_persist_base(&ai);
+        assert!(m.tool_calls.is_none());
+        assert!(m.tool_call_id.is_none());
+    }
+
+    #[test]
+    fn assistant_persist_base_survives_model_call_inputs_serde() {
+        // The railed path round-trips messages through ModelCallInputs JSON;
+        // tool_calls must survive the serde round-trip intact.
+        let mut ai = AssistantMessage::new("tc");
+        ai.tool_calls = Some(vec![ToolCall::new("call_9", "t", "{}")]);
+        let m = assistant_persist_base(&ai);
+        let v = serde_json::to_value(&m).unwrap();
+        let back: BaseMessage = serde_json::from_value(v).unwrap();
+        assert_eq!(back.tool_calls.as_ref().unwrap()[0].id.as_deref(), Some("call_9"));
     }
 
     #[test]
