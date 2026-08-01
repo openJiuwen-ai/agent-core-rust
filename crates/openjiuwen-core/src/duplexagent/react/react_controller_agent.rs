@@ -53,10 +53,12 @@ use crate::session::agent_session::{
 use crate::session::session::Session;
 use crate::session::stream::{OutputSchema, StreamMode};
 use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
+use crate::single_agent::agent_callback_manager::AgentCallbackManager;
 use crate::single_agent::base::BaseAgent;
 use crate::single_agent::card::AgentCard;
 use crate::single_agent::prompt_builder::SystemPromptBuilder;
 use crate::single_agent::rail::AgentRef;
+use crate::single_agent::rail::AgentCallbackEvent;
 
 /// ReAct controller agent - Matcher-routed, [`ReactLoop`]-executed host.
 ///
@@ -67,6 +69,12 @@ use crate::single_agent::rail::AgentRef;
 /// gets via `instanceof`).
 pub struct ReActControllerAgent {
     card: AgentCard,
+    /// Rail registry + callback firer. The ReactLoop dispatches
+    /// BEFORE_INVOKE / BEFORE_MODEL_CALL / AFTER_MODEL_CALL / tool-call /
+    /// exception events through this manager (B5b: previously rails were
+    /// inert - `register_rail` was a no-op and the loop fired with
+    /// `firer=None`). Mirrors singleagent `ReActAgent.callback_manager`.
+    callback_manager: AgentCallbackManager,
     /// The real ability registry. The controller is given a placeholder
     /// `BaseAbilityManager` (it only exposes it, never uses it for routing -
     /// the executor resolves abilities from this host via `get_ability_manager`,
@@ -107,8 +115,10 @@ impl ReActControllerAgent {
             ReactLoop::new(runtime_config.clone())
                 .map_err(|e| build_error(StatusCode::Error, format!("ReactLoop init failed: {e}")))?,
         );
+        let callback_manager = AgentCallbackManager::new(card.id());
         Ok(Self {
             card,
+            callback_manager,
             duplex_ability_manager: DuplexAbilityManager::new(),
             config,
             controller: Arc::new(controller),
@@ -400,10 +410,44 @@ impl BaseAgent for ReActControllerAgent {
 
     async fn register_rail(
         &mut self,
-        _rail: Box<dyn crate::single_agent::rail::AgentRail>,
+        mut rail: Box<dyn crate::single_agent::rail::AgentRail>,
     ) -> Result<(), BaseError> {
-        // Duplex rails wire through the controller/react loop, not BaseAgent.
+        // B5b: duplex rails register into the agent's callback manager - the
+        // firer the ReactLoop dispatches BEFORE_INVOKE / BEFORE_MODEL_CALL /
+        // AFTER_MODEL_CALL / tool-call / exception events through. Mirrors
+        // singleagent `ReActAgent::register_rail`: init the rail with the host
+        // agent (`AgentRef`), fold the rail's tools into the ability manager,
+        // then store the rail. (Previously a no-op -> rails were inert.)
+        rail.init(self as &dyn crate::single_agent::rail::AgentRef);
+        for tool in rail.tools() {
+            self.duplex_ability_manager.add(tool);
+        }
+        self.callback_manager.register_rail(rail);
         Ok(())
+    }
+
+    /// Firer backing the ReactLoop's `agent.fire_callback_event(...)` calls
+    /// (e.g. `fire_before_invoke`). Delegates to the callback manager so
+    /// registered rails actually dispatch. Mirrors singleagent
+    /// `ReActAgent::fire_callback_event`.
+    fn fire_callback_event<'a, 'b>(
+        &'b self,
+        event: AgentCallbackEvent,
+        ctx: &'b mut crate::single_agent::rail::AgentCallbackContext<'a>,
+    ) -> Pin<Box<dyn std::future::Future<Output = ()> + Send + 'b>>
+    where
+        'a: 'b,
+    {
+        Box::pin(self.callback_manager.execute(event, ctx))
+    }
+
+    /// The callback manager backing this agent's rail registry.
+    fn agent_callback_manager(&self) -> &AgentCallbackManager {
+        &self.callback_manager
+    }
+
+    fn agent_callback_manager_mut(&mut self) -> &mut AgentCallbackManager {
+        &mut self.callback_manager
     }
 
     async fn invoke(
@@ -629,6 +673,77 @@ mod tests {
                 .background_completion_policy()
                 .result_delivery(),
             ResultDelivery::AsyncSummary
+        );
+    }
+
+    /// B5b (Phase 1a): `register_rail` stores into the agent's callback manager
+    /// and `fire_callback_event` dispatches through it - the path the ReactLoop
+    /// takes at `fire_before_invoke` (BEFORE_INVOKE) and
+    /// `complete_pending_model_with_after_rail` (BEFORE/AFTER_MODEL_CALL).
+    /// Previously `register_rail` was a no-op and the loop fired with
+    /// `firer=None`, so registered rails were inert.
+    #[tokio::test]
+    async fn register_rail_stores_and_fire_callback_event_dispatches() {
+        use crate::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail};
+        use async_trait::async_trait;
+        use std::sync::{Arc, Mutex};
+
+        struct RecordingRail {
+            events: Arc<Mutex<Vec<AgentCallbackEvent>>>,
+        }
+        #[async_trait]
+        impl AgentRail for RecordingRail {
+            async fn before_invoke(&self, _ctx: &AgentCallbackContext<'_>) {
+                self.events
+                    .lock()
+                    .unwrap()
+                    .push(AgentCallbackEvent::BeforeInvoke);
+            }
+            async fn before_model_call(&self, _ctx: &AgentCallbackContext<'_>) {
+                self.events
+                    .lock()
+                    .unwrap()
+                    .push(AgentCallbackEvent::BeforeModelCall);
+            }
+            async fn after_model_call(&self, _ctx: &AgentCallbackContext<'_>) {
+                self.events
+                    .lock()
+                    .unwrap()
+                    .push(AgentCallbackEvent::AfterModelCall);
+            }
+        }
+
+        let agent = build_agent().await;
+        let events = Arc::new(Mutex::new(Vec::new()));
+        // Single strong owner (handlers hold Weak back-refs) -> try_unwrap
+        // yields the owned agent for the `&mut self` register_rail call.
+        let mut agent =
+            Arc::try_unwrap(agent).unwrap_or_else(|_| panic!("single strong owner"));
+        agent
+            .register_rail(Box::new(RecordingRail { events: events.clone() }))
+            .await
+            .expect("register_rail ok");
+
+        // Fire through the agent's firer (the ReactLoop's dispatch path).
+        let mut ctx = AgentCallbackContext::new();
+        agent
+            .fire_callback_event(AgentCallbackEvent::BeforeInvoke, &mut ctx)
+            .await;
+        agent
+            .fire_callback_event(AgentCallbackEvent::BeforeModelCall, &mut ctx)
+            .await;
+        agent
+            .fire_callback_event(AgentCallbackEvent::AfterModelCall, &mut ctx)
+            .await;
+
+        let got = events.lock().unwrap().clone();
+        assert_eq!(
+            got,
+            vec![
+                AgentCallbackEvent::BeforeInvoke,
+                AgentCallbackEvent::BeforeModelCall,
+                AgentCallbackEvent::AfterModelCall,
+            ]
         );
     }
 }

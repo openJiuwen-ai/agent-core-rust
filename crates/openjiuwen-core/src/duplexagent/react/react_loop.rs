@@ -2263,10 +2263,12 @@ impl ReactLoop {
     ///
     /// **Rust deviation**: `prepareModelCallInputs` + `finalizeModelCallInputs`
     /// are awaited here (they rebuild the ModelCallInputs + context window),
-    /// matching the java order. `ctx.fire` is async with a firer param; with no
-    /// firer bound the fire is a no-op (sets `ctx.event` only).
+    /// matching the java order. `ctx.fire` is async with a firer param; the
+    /// host `agent` (a `BaseAgent` firer) dispatches BEFORE/AFTER_MODEL_CALL
+    /// through the agent's callback manager (B5b: previously `None` -> no-op).
     pub async fn complete_pending_model_with_after_rail(
         &self,
+        agent: Option<&'_ dyn BaseAgent>,
         ctx: &mut AgentCallbackContext<'_>,
         model_context: &mut ModelContext,
         tools: &[ToolInfo],
@@ -2283,8 +2285,20 @@ impl ReactLoop {
             inputs.response = serde_json::to_value(response).ok();
             ctx.inputs = serde_json::to_value(&inputs).unwrap_or(Value::Null);
         }
-        ctx.fire(AgentCallbackEvent::BeforeModelCall, None).await;
-        ctx.fire(AgentCallbackEvent::AfterModelCall, None).await;
+        // B5b: fire through the host agent's callback manager so registered
+        // BEFORE/AFTER_MODEL_CALL rails dispatch (mirrors `fire_before_invoke`'s
+        // `agent.fire_callback_event`); fall back to the no-firer `ctx.fire`
+        // when no agent is bound (test/no-host path).
+        match agent {
+            Some(a) => {
+                a.fire_callback_event(AgentCallbackEvent::BeforeModelCall, ctx).await;
+                a.fire_callback_event(AgentCallbackEvent::AfterModelCall, ctx).await;
+            }
+            None => {
+                ctx.fire(AgentCallbackEvent::BeforeModelCall, None).await;
+                ctx.fire(AgentCallbackEvent::AfterModelCall, None).await;
+            }
+        }
         Self::try_consume_force_finish(ctx)
     }
 
@@ -2399,7 +2413,14 @@ impl ReactLoop {
         start_iteration: i32,
         first_ai_message: Option<AssistantMessage>,
         ua_pair_pre_committed: bool,
+        agent_owner: Option<&'a dyn crate::single_agent::rail::AgentRef>,
     ) -> Result<Value, String> {
+        // B5b: derive the host agent (as a `BaseAgent` firer) so rail events
+        // fired inside the loop dispatch through the agent's callback manager.
+        // Mirrors `run`/`run_from_pending` passing `agent_owner.and_then(as_base_agent)`
+        // to `fire_before_invoke`; here it is reused at the model-call fire sites
+        // (and, in 1b, the tool-call / exception sites).
+        let agent: Option<&dyn BaseAgent> = agent_owner.and_then(|a| a.as_base_agent());
         let mut stream_tracker = crate::duplexagent::base::remote_tool_stream_tracker::RemoteToolStreamTracker::new();
         // java `pendingModelRailsFired = firstAiMessage != null`; `firstAiMessage`
         // is moved into `ai_message`, so capture the pre-move flag for the
@@ -2510,6 +2531,7 @@ impl ReactLoop {
                 let staging_ref: &[ToolMessage] = &staging_t;
                 forced_after_model = self
                     .complete_pending_model_with_after_rail(
+                        agent,
                         ctx,
                         model_context,
                         &tools,
@@ -2768,6 +2790,7 @@ impl ReactLoop {
                 0,
                 None,
                 false,
+                agent_owner,
             )
             .await;
         // finally: save contexts
@@ -2856,6 +2879,7 @@ impl ReactLoop {
                 0,
                 Some(response),
                 ua_pair_pre_committed,
+                agent_owner,
             )
             .await;
         let _ = context_engine.save_contexts_for_agent_session(session).await;
