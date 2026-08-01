@@ -10,7 +10,7 @@
 
 ## 0. 一句话现状
 
-duplex `ReActControllerAgent` 已是 JNI 薄壳,委托 rust-native agent。demo 的 **rail fire + model call + tool_call + tool rails fire + tool result 回喂最终答案** 端到端打通(2c-β-5 已修 tool-result 消息格式 400)。只剩 **tool 实例 dispatch**(2c-β-6:rust 查 `Runner::global()` 空,demo Tool 在 java)一步。
+duplex `ReActControllerAgent` 已是 JNI 薄壳,委托 rust-native agent。demo 的 **rail fire + model call + tool_call + tool rails fire + tool result 回喂最终答案 + java Tool 实例真执行** 端到端全链路打通 —— **2c-β 阶段(tool 闭环)收官**(β-1 rail / β-2 configure / β-4 schema / β-5 消息格式 / β-6 dispatch,共 6 个 commit)。
 
 ## 1. 硬约束(用户钦定,全程不变)
 
@@ -69,6 +69,8 @@ key 来源:向用户私下索取(不要写进文档/源码/commit message)。源
 | eebb0d6 | **2c-β-4**:tool schema bridge —— `shared_tool_cards` + `add_tool_shared` + java `BridgingDuplexAbilityManager` 双写下沉 → model tool_call + tool rails fire |
 | 87dda47 | docs:2c-β-4 完成 |
 | 5e08808 | **2c-β-5**(cursor 接手):tool-result message shaping —— `assistant_persist_base` 保留 tool_calls,6 个持久化点全换 → 第二轮 model call 不再 400,tool 结果回喂最终答案 |
+| a3e961e | docs:2c-β-5 完成 + cursor 环境三坑 |
+| dc8e08b | **2c-β-6**(cursor 接手):tool dispatch bridge —— `JniRunner.nativeAddCallbackTool` 下沉 java Tool 实例到 rust `Runner::global()`(id+name 双键带 tag)→ echo 真执行,**2c-β 收官** |
 
 ## 4. 核心架构(接手必读)
 
@@ -106,13 +108,13 @@ duplex ReactLoop 直接调 `agent.fire_callback_event(event, ctx)`(不经过 `Ag
 
 根因:rust 持久化 assistant 用 content-only 投影丢 `tool_calls`(java 直传带 toolCalls 的 `assistantToPersist`)。修法:`assistant_persist_base` 保留 tool_calls,6 个持久化点全换。spike step5 不再 400,模型消费 tool 结果产出真实最终答案(诊断实证 640 字符)。**cursor 环境 gate 跑法见 spike-results 2c-β-5 节(CARGO_TARGET_DIR 劫持 + 沙箱代理/DNS 假失败,必须 `env -u CARGO_TARGET_DIR -u http_proxy ...` 沙箱外跑)。**
 
-### 2c-β-6:tool 实例 dispatch bridge(让 tool 真执行 demo 的 java Tool)
+### ~~2c-β-6~~ 已完成 (commit dc8e08b, cursor 接手)
 
-`get_tool_from_resource_mgr` 查 rust `Runner::global()`(空)。两个方向:
-- **方向 A(照搬 singleagent `addCallbackTool` 先例)**:java 侧注册 tool 时,除 `Runner.resourceMgr().addTool` 外,也调 `jniAgent.addCallbackTool(callback, cardJson)` 把 Tool 实例下沉为 rust `JniCallbackTool`(`crates/openjiuwen-jni/src/jni_callback_tool.rs` 已存在!它把 java `JniToolCallback` 包成 rust `Tool`,invoke 回调 java)。duplex 需要加 `duplex_native_add_callback_tool`(类比 singleagent `native_add_callback_tool`)+ java `BridgingDuplexAbilityManager.add` 改为接收 Tool 实例(不止 ToolCard)。
-  - 但 demo 调的是 `add(tool.getCard())`(传 ToolCard,不是 Tool 实例)—— BridgingDuplexAbilityManager 只拿到 ToolCard。要拿 Tool 实例,得改 demo 调 `registerTool(tool)` —— **违反不改 demo**。需另想办法:在 java 侧 `Runner.resourceMgr().addTool(tool, tag)` 时也下沉(改 `Runner.resourceMgr()` 的 java 实现?它在 agent-core-rust 的 java 里,可改)。
-- **方向 B(dispatch 回调 java ResourceMgr)**:rust `get_tool_from_resource_mgr` 找不到时,fallback 经 jni 回调 java `Runner.resourceMgr().getTool(id, tag)` 拿 Tool 实例,包成 `JniCallbackTool` 调用。rust `Runner::global()` 加一个 java 回调钩子(类似路 C 的 schema bridge 反向)。
-- **建议先 A**(与 singleagent 一致,rust 主干;但需解决 demo 只传 ToolCard 的问题,可能要下沉 `Runner.resourceMgr` 的 java 实现)。
+方向 A 落地(按交接里的"另想办法"路线):新增 `JniRunner.nativeAddCallbackTool`(静态,进程全局,无需 agent 句柄)→ rust `Runner::global()` 注册 `JniCallbackTool`,**id+name 双键带 tag**(tag=agent card id,对齐 dispatch 的 `get_tool_with_tag(name,[agentTag],All)` 查询);java `ResourceMgr.addTool(tool, tag)` 末尾自动下沉(吞错告警,不破 java 注册)。spike 实证 java echo LocalFunction 真执行(`inputs={text=hello}`)。CI 安全回归 `ToolDispatchBridgeTest`(2 个)+ rust 2 单测。**2c-β 阶段收官。**
+
+### 下一步候选(2c-β 之外)
+
+- stream 路径真机(spike 只跑了 invoke);NaviAgent demo 端到端(BBP 侧只跑不改);gated-tool/SA resume 真机。
 
 ### 后续:
 - `register_rail_shared` 的 `rail.tools()` fold(仍无 caller,2c-β-3 已跳过;只有 demo 出现带 tools 的 rail 才需做)。
@@ -139,12 +141,13 @@ duplex ReactLoop 直接调 `agent.fire_callback_event(event, ctx)`(不经过 `Ag
 | `openspec/changes/core-rust-sink/.plan-2c-beta-tool-schema-bridge.md` | 2c-β-4 的实现计划(含路 C 方案对比) |
 | `openspec/changes/core-rust-sink/HANDOFF-2c-beta-tool-bridge.md` | 本文件 |
 
-## 7. 4-gate 现状快照(5e08808,cursor 环境跑法见第 8 节末条)
+## 7. 4-gate 现状快照(dc8e08b,cursor 环境跑法见第 8 节末条)
 
 - cargo check:0 error(core + jni)
-- core tests:2305 passed / 0 failed(2302 基线 + 3 个 2c-β-5 回归测试)
-- jni rust tests:28 passed / 0 failed
-- spike:BUILD SUCCESS(step4/step5 均 answer,rails 全 fire,模型消费 tool 结果产出真实答案)
+- core tests:2305 passed / 0 failed
+- jni rust tests:30 passed / 0 failed(28 + 2 个 2c-β-6 注册语义测试)
+- jni java tests(默认,CI 安全):2 passed(ToolDispatchBridgeTest,2c-β-6 新增)
+- spike:BUILD SUCCESS(step4/step5 均 answer,rails 全 fire,**java echo 真执行 inputs={text=hello}**)
 - jni `mvn clean install`:SUCCESS
 - BBP `mvn clean install -DskipTests`:SUCCESS
 
