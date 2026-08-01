@@ -18,12 +18,25 @@ use crate::single_agent::base::BaseAgent;
 use crate::single_agent::card::AgentCard;
 use crate::single_agent::prompt_builder::{PromptSection, SystemPromptBuilder};
 use crate::single_agent::rail::{
-    AgentCallbackContext, AgentCallbackEvent, AgentRail,
+    AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail, InvokeInputs,
+    ModelCallInputs,
 };
 use crate::single_agent::react_config::ReActAgentConfig;
 use crate::single_agent::skills::{GitHubTree, SkillUtil};
 
-/// ReActAgent — Reasoning + Acting paradigm agent implementation.
+/// Long-term memory scope port - a thin seam for java's `LongTermMemory`
+/// singleton. The memory module (`com.openjiuwen.core.memory`) is a separate
+/// proposal and is NOT sunk this round; this trait lets `init_memory_scope`
+/// compile with java parity (java calls
+/// `LongTermMemory.getInstance().setScopeConfig(scopeId, new MemoryScopeConfig())`)
+/// while defaulting to a no-op. A concrete impl is wired when the memory module
+/// is sunk. Mirrors the `AgentCallbackFirer` / `SessionRef` seam pattern.
+pub trait LongTermMemoryPort: Send + Sync {
+    /// Mirror java `setScopeConfig(scopeId, cfg)`. Default no-op.
+    fn set_scope_config(&self, _scope_id: &str) {}
+}
+
+/// ReActAgent - Reasoning + Acting paradigm agent implementation.
 ///
 /// ReAct loop: Reasoning -> Acting -> Observation -> Repeat
 ///
@@ -45,6 +58,10 @@ pub struct ReActAgent {
     /// Lazy-initialized skill registry. `None` until `lazy_init_skill` runs with
     /// a non-empty `sys_operation_id` (mirrors java `BaseAgent.skillUtil`).
     skill_util: Option<SkillUtil>,
+    /// Long-term memory scope port (java `LongTermMemory` singleton seam).
+    /// `None` (the default) leaves `init_memory_scope` a no-op; a host wires a
+    /// concrete [`LongTermMemoryPort`] when the memory module is sunk.
+    memory_port: Option<Arc<dyn LongTermMemoryPort>>,
 }
 
 impl crate::single_agent::rail::AgentRef for ReActAgent {}
@@ -64,6 +81,7 @@ impl ReActAgent {
             context_engine,
             callback_manager: AgentCallbackManager::new(card.id()),
             skill_util: None,
+            memory_port: None,
         };
         // java `BaseAgent` ctor calls `lazyInitSkill()`; with the default config
         // `sys_operation_id` is `None`, so this is a no-op here (parity).
@@ -84,6 +102,7 @@ impl ReActAgent {
             context_engine,
             callback_manager: AgentCallbackManager::new(card.id()),
             skill_util: None,
+            memory_port: None,
         };
         // Parity with java ctor: lazy-init the skill registry if the config
         // carries a sys_operation_id. The prompt builder is intentionally left
@@ -180,42 +199,57 @@ impl ReActAgent {
         }
     }
 
-    /// Initialize the long-term memory scope. **Deferred**: rust has no
-    /// `LongTermMemory` singleton (the memory module is a separate proposal).
-    /// Kept as a no-op stub so `configure`'s parity flow (java calls
-    /// `initMemoryScope` when `memScopeId` changes) compiles and is documented;
-    /// the actual memory-scope wiring lands with the memory module sink.
+    /// Initialize the long-term memory scope. Mirrors java
+    /// `initMemoryScope()` -> `LongTermMemory.getInstance().setScopeConfig(
+    /// memScopeId, new MemoryScopeConfig())`. The memory module is NOT sunk
+    /// this round, so this delegates to an optional [`LongTermMemoryPort`]
+    /// (default `None` -> no-op). A host wires the port via
+    /// [`Self::set_memory_port`] when the memory module lands.
     fn init_memory_scope(&self) {
-        // no-op: LongTermMemory not yet ported (see plan §DEFER).
+        if let Some(port) = &self.memory_port {
+            if !self.config.mem_scope_id.is_empty() {
+                port.set_scope_config(&self.config.mem_scope_id);
+            }
+        }
+    }
+
+    /// Wire a long-term memory port (java `LongTermMemory` singleton seam).
+    /// `None` (the default) keeps `init_memory_scope` a no-op.
+    pub fn set_memory_port(&mut self, port: Option<Arc<dyn LongTermMemoryPort>>) -> &mut Self {
+        self.memory_port = port;
+        self
     }
 
     /// Return the active LLM instance, or `None` when it has not been
     /// initialized. Mirrors java `peekLlm()`. Does NOT lazy-create (use
-    /// [`Self::get_llm`] for the lazy-create path).
+    /// [`Self::ensure_llm`] for the lazy-create path).
     pub fn peek_llm(&self) -> Option<&Model> {
         self.llm.as_ref()
     }
 
     /// Override the active LLM instance for subsequent model calls. Mirrors java
     /// `setLlm(Model)`: a `None` clears the override and lets the agent lazily
-    /// rebuild from configuration on the next [`Self::get_llm`].
+    /// rebuild from configuration on the next [`Self::ensure_llm`].
     pub fn set_llm(&mut self, llm: Option<Model>) {
         self.llm = llm;
     }
 
-    /// Get or lazy-create the LLM model instance.
-    fn get_llm(&mut self) -> Result<&Model, BaseError> {
+    /// Ensure the LLM is created (lazy-init from config), then drop the mutable
+    /// borrow. Used by the railed model-call path, which must borrow `llm` AND
+    /// `callback_manager` (as the firer) simultaneously as disjoint immutable
+    /// field borrows - impossible while a `&mut self`-returning `get_llm()`
+    /// borrow is outstanding. `ensure_llm` returns `()` so the mutable borrow
+    /// ends here; callers then borrow `self.llm.as_ref()` + `&self.callback_manager`
+    /// as two shared disjoint field borrows (split borrowing).
+    fn ensure_llm(&mut self) -> Result<(), BaseError> {
         if self.llm.is_none() {
             let client_config = self.config.model_client_config.as_ref()
                 .ok_or_else(|| build_error(StatusCode::ModelServiceConfigError,
                     "model_client_config is required"))?;
-
-            let model_config = self.config.model_config_obj.clone()
-                .unwrap_or_default();
-
+            let model_config = self.config.model_config_obj.clone().unwrap_or_default();
             self.llm = Some(Model::new(client_config.clone(), Some(model_config))?);
         }
-        Ok(self.llm.as_ref().unwrap())
+        Ok(())
     }
 
     /// Build messages for LLM from context + system prompt.
@@ -243,12 +277,315 @@ impl ReActAgent {
         messages
     }
 
-    /// Core ReAct loop — invoke (non-streaming) mode.
+    // ---- Rail-wrapped model calls (singleagent 2b) -------------------------
+    //
+    // Port of java `callModel` / `railedModelCall` / `railedModelStreamCall`.
+    // `RailExecutor::execute`'s `body_factory: impl Fn() -> Fut` bound (not
+    // `FnMut`) prevents the body from mutably borrowing `ctx` to stash the
+    // response (a lending-future constraint in stable Rust) - the same issue
+    // duplexagent `react_loop.rs::railed_call_model` resolved by inlining the
+    // before/body/after sequence. ReActAgent's firer IS bound (the callback
+    // manager impls `AgentCallbackFirer`), so these inline the FULL retry /
+    // on_exception semantics, not just the no-firer shortcut duplexagent takes.
+
+    /// Stash a `ModelCallInputs` (messages + tools) onto `ctx.inputs` - the
+    /// rail payload for BEFORE/AFTER_MODEL_CALL. Mirror java `callModel`'s
+    /// `ctx.setInputs(ModelCallInputs.builder()...)`.
+    fn prepare_model_call_inputs(
+        ctx: &mut AgentCallbackContext<'_>,
+        messages: &[BaseMessage],
+        tools: &[ToolInfo],
+    ) {
+        let inputs = ModelCallInputs {
+            messages: messages
+                .iter()
+                .map(|m| serde_json::to_value(m).unwrap_or(serde_json::Value::Null))
+                .collect(),
+            tools: if tools.is_empty() {
+                None
+            } else {
+                Some(
+                    tools
+                        .iter()
+                        .map(|t| serde_json::to_value(t).unwrap_or(serde_json::Value::Null))
+                        .collect(),
+                )
+            },
+            model_context: None,
+            response: None,
+        };
+        ctx.inputs = serde_json::to_value(&inputs).unwrap_or(serde_json::Value::Null);
+    }
+
+    /// Stash the model response onto the `ModelCallInputs` in `ctx.inputs`
+    /// (java `inputs.setResponse(aiMessage)`) so an AFTER_MODEL_CALL rail can
+    /// read it. Round-trips through serde since `ctx.inputs` is a `Value`.
+    fn stash_model_response(
+        ctx: &mut AgentCallbackContext<'_>,
+        response: &AssistantMessage,
+    ) {
+        if let Ok(mut inputs) = serde_json::from_value::<ModelCallInputs>(ctx.inputs.clone()) {
+            inputs.response = serde_json::to_value(response).ok();
+            ctx.inputs = serde_json::to_value(&inputs).unwrap_or(serde_json::Value::Null);
+        }
+    }
+
+    /// Fire AFTER_MODEL_CALL (mirrors `RailExecutor::fire_after_safely`).
+    async fn fire_after_model(
+        ctx: &mut AgentCallbackContext<'_>,
+        firer: Option<&dyn AgentCallbackFirer>,
+    ) {
+        ctx.fire(AgentCallbackEvent::AfterModelCall, firer).await;
+    }
+
+    /// Railed non-streaming model call - port of java `railedModelCall`.
+    /// Inlines `RailExecutor.execute(BEFORE/AFTER/ON_EXCEPTION, body)` with the
+    /// full retry loop (the firer is bound). Returns `Ok(None)` when a
+    /// force-finish was requested before the body (Skipped), `Ok(Some(msg))` on
+    /// success, `Err` when the body fails and no retry is requested.
+    async fn railed_model_call(
+        ctx: &mut AgentCallbackContext<'_>,
+        llm: &Model,
+        firer: Option<&dyn AgentCallbackFirer>,
+        model_name: &str,
+        messages: &[BaseMessage],
+        tools: Option<&[ToolInfo]>,
+    ) -> Result<Option<AssistantMessage>, BaseError> {
+        let mut attempt: u32 = 0;
+        loop {
+            // Per-attempt reset (parity with RailExecutor::execute).
+            let _ = ctx.consume_retry_request();
+            ctx.retry_attempt = attempt;
+            ctx.exception = None;
+
+            ctx.fire(AgentCallbackEvent::BeforeModelCall, firer).await;
+            if ctx.has_force_finish_request() {
+                Self::fire_after_model(ctx, firer).await;
+                return Ok(None); // Skipped (force-finish before body).
+            }
+
+            match llm.invoke(model_name, messages, tools).await {
+                Ok(ai_message) => {
+                    Self::stash_model_response(ctx, &ai_message);
+                    Self::fire_after_model(ctx, firer).await;
+                    return Ok(Some(ai_message));
+                }
+                Err(e) => {
+                    ctx.exception = Some(e.message().to_string());
+                    ctx.fire(AgentCallbackEvent::OnModelException, firer).await;
+                    match ctx.consume_retry_request() {
+                        None => {
+                            Self::fire_after_model(ctx, firer).await;
+                            return Err(e);
+                        }
+                        Some(req) => {
+                            if req.delay_seconds > 0.0 {
+                                tokio::time::sleep(std::time::Duration::from_secs_f64(
+                                    req.delay_seconds,
+                                ))
+                                .await;
+                            }
+                            attempt += 1;
+                            // after fires at the end of THIS attempt (parity
+                            // with java's finally running per iteration).
+                            Self::fire_after_model(ctx, firer).await;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Build an `AssistantMessage` from an accumulated chunk stream (parity
+    /// with the prior inline `accumulated` -> `AssistantMessage` build).
+    fn assistant_from_accumulated(accumulated: AssistantMessageChunk) -> AssistantMessage {
+        AssistantMessage {
+            role: "assistant".to_string(),
+            content: accumulated
+                .content
+                .map(serde_json::Value::String)
+                .unwrap_or(serde_json::Value::String(String::new())),
+            tool_calls: accumulated.tool_calls,
+            usage_metadata: accumulated.usage_metadata,
+            finish_reason: None,
+            reasoning_content: accumulated.reasoning_content,
+            prompt_token_ids: None,
+            completion_token_ids: None,
+            logprobs: None,
+            name: None,
+            metadata: None,
+            parser_content: None,
+        }
+    }
+
+    /// Railed streaming model call - port of java `railedModelStreamCall`.
+    /// Drives the chunk stream (writing each chunk to the session stream +
+    /// accumulating), wrapped in BEFORE/AFTER_MODEL_CALL + ON_MODEL_EXCEPTION
+    /// with retry. The merged `AssistantMessage` is stashed as the response
+    /// before AFTER_MODEL_CALL fires. Returns `Ok(None)` on force-finish skip.
+    async fn railed_model_stream_call(
+        ctx: &mut AgentCallbackContext<'_>,
+        llm: &Model,
+        firer: Option<&dyn AgentCallbackFirer>,
+        session: &mut Session,
+        model_name: &str,
+        messages: &[BaseMessage],
+        tools: Option<&[ToolInfo]>,
+    ) -> Result<Option<AssistantMessage>, BaseError> {
+        let mut attempt: u32 = 0;
+        loop {
+            let _ = ctx.consume_retry_request();
+            ctx.retry_attempt = attempt;
+            ctx.exception = None;
+
+            ctx.fire(AgentCallbackEvent::BeforeModelCall, firer).await;
+            if ctx.has_force_finish_request() {
+                Self::fire_after_model(ctx, firer).await;
+                return Ok(None);
+            }
+
+            // Body: drain the chunk stream, writing each to the session stream
+            // and accumulating into a merged AssistantMessage.
+            let mut accumulated = AssistantMessageChunk::empty();
+            let mut stream = llm.stream(model_name, messages, tools);
+            let mut stream_err: Option<BaseError> = None;
+            use futures::StreamExt;
+            while let Some(chunk_result) = stream.next().await {
+                match chunk_result {
+                    Ok(chunk) => {
+                        if let Some(content) = &chunk.content {
+                            let _ = session
+                                .write_stream(OutputSchema::llm_output(content))
+                                .await;
+                        }
+                        if let Some(rc) = &chunk.reasoning_content {
+                            let _ = session
+                                .write_stream(OutputSchema::llm_reasoning(rc))
+                                .await;
+                        }
+                        // usage_metadata is NOT emitted per-chunk (would
+                        // over-count MODEL_CALL_END); accumulate + emit once
+                        // after the stream closes (parity with prior behavior).
+                        accumulated.add(&chunk);
+                    }
+                    Err(e) => {
+                        let _ = session.write_stream(OutputSchema::error(e.message())).await;
+                        stream_err = Some(e);
+                        break;
+                    }
+                }
+            }
+
+            match stream_err {
+                None => {
+                    // One llm_usage per LLM call (final accumulated usage).
+                    if let Some(usage) = &accumulated.usage_metadata {
+                        let _ = session.write_stream(OutputSchema::llm_usage(usage)).await;
+                    }
+                    let ai_message = Self::assistant_from_accumulated(accumulated);
+                    Self::stash_model_response(ctx, &ai_message);
+                    Self::fire_after_model(ctx, firer).await;
+                    return Ok(Some(ai_message));
+                }
+                Some(e) => {
+                    ctx.exception = Some(e.message().to_string());
+                    ctx.fire(AgentCallbackEvent::OnModelException, firer).await;
+                    match ctx.consume_retry_request() {
+                        None => {
+                            Self::fire_after_model(ctx, firer).await;
+                            return Err(e);
+                        }
+                        Some(req) => {
+                            if req.delay_seconds > 0.0 {
+                                tokio::time::sleep(std::time::Duration::from_secs_f64(
+                                    req.delay_seconds,
+                                ))
+                                .await;
+                            }
+                            attempt += 1;
+                            Self::fire_after_model(ctx, firer).await;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Prepare context + railed non-streaming model call. Port of java
+    /// `callModel`: builds messages, stashes `ModelCallInputs`, calls
+    /// [`Self::railed_model_call`]. Resolves the LLM via [`Self::ensure_llm`]
+    /// then borrows `llm` + `callback_manager` (firer) as disjoint fields
+    /// (split borrowing - see [`Self::ensure_llm`]).
+    async fn call_model(
+        &mut self,
+        ctx: &mut AgentCallbackContext<'_>,
+        context: &ModelContext,
+        tools: &[ToolInfo],
+    ) -> Result<Option<AssistantMessage>, BaseError> {
+        let messages = self.build_messages(context);
+        self.ensure_llm()?;
+        let llm = self.llm.as_ref().expect("llm ensured");
+        let firer: &dyn AgentCallbackFirer = &self.callback_manager;
+        Self::prepare_model_call_inputs(ctx, &messages, tools);
+        let model_name = self.config.model_name.clone();
+        Self::railed_model_call(ctx, llm, Some(firer), &model_name, &messages, Some(tools)).await
+    }
+
+    /// Prepare context + railed streaming model call. Port of java `callModel`
+    /// (stream path). Same borrow-split as [`Self::call_model`].
+    async fn call_model_stream(
+        &mut self,
+        ctx: &mut AgentCallbackContext<'_>,
+        context: &ModelContext,
+        tools: &[ToolInfo],
+        session: &mut Session,
+    ) -> Result<Option<AssistantMessage>, BaseError> {
+        let messages = self.build_messages(context);
+        self.ensure_llm()?;
+        let llm = self.llm.as_ref().expect("llm ensured");
+        let firer: &dyn AgentCallbackFirer = &self.callback_manager;
+        Self::prepare_model_call_inputs(ctx, &messages, tools);
+        let model_name = self.config.model_name.clone();
+        Self::railed_model_stream_call(
+            ctx, llm, Some(firer), session, &model_name, &messages, Some(tools),
+        )
+        .await
+    }
+
+    /// Drain pending steering instructions and inject them as a user message
+    /// into the context. Port of java `injectPendingSteering`. No-op when no
+    /// steering queue is bound or the queue is empty.
+    async fn inject_pending_steering(
+        ctx: &AgentCallbackContext<'_>,
+        context: &mut ModelContext,
+    ) {
+        let steering = ctx.drain_steering();
+        if steering.is_empty() {
+            return;
+        }
+        context
+            .add_message(BaseMessage {
+                role: "user".to_string(),
+                content: serde_json::Value::String(format!("[STEERING] {}", steering.join("\n"))),
+                name: None,
+                tool_call_id: None,
+                tool_calls: None,
+                reasoning_content: None,
+                metadata: None,
+            })
+            .await;
+    }
+
+    /// Core ReAct loop - invoke (non-streaming) mode.
     pub async fn react_loop_invoke(
         &mut self,
         session: &mut Session,
         query: &str,
     ) -> Result<serde_json::Value, BaseError> {
+        self.init_memory_scope();
+
         let mut context = self.context_engine.create_context(session.get_session_id());
 
         context.add_message(BaseMessage {
@@ -264,89 +601,239 @@ impl ReActAgent {
 
         let tools = self.ability_manager.list_tool_info();
 
-        for iteration in 0..self.config.max_iterations {
-            log::info!("ReAct iteration {}/{}", iteration + 1, self.config.max_iterations);
+        // Invoke-scoped callback context (java builds one `AgentCallbackContext`
+        // in `invoke()` and reuses it across BeforeInvoke, each model call, and
+        // AfterInvoke). `agent`/`session`/`context` are left `None`: binding
+        // `self`/`session` would conflict with the `&mut self` / `&mut session`
+        // borrows the loop needs (java has no borrow checker), and no rail reads
+        // them on this path - `JniCallbackRail` dispatches only `inputs` +
+        // `exception` to Java. `steering` is unbound until a production
+        // `SteeringQueue` exists (none today).
+        let mut ctx = AgentCallbackContext::new();
+        ctx.config = Some(serde_json::to_value(&self.config).unwrap_or(serde_json::Value::Null));
+        ctx.inputs = serde_json::to_value(&InvokeInputs {
+            query: Some(query.to_string()),
+            query_payload: None,
+            conversation_id: Some(session.get_session_id().to_string()),
+            result: None,
+        })
+        .unwrap_or(serde_json::Value::Null);
+        ctx.bind_steering_queue(None);
 
-            let messages = self.build_messages(&context);
-            let model_name = self.config.model_name.clone();
+        // BeforeInvoke (java fires BEFORE_INVOKE before the loop).
+        ctx.fire(
+            AgentCallbackEvent::BeforeInvoke,
+            Some(&self.callback_manager as &dyn AgentCallbackFirer),
+        )
+        .await;
 
-            let llm = self.get_llm()?;
-            let ai_message = llm.invoke(&model_name, &messages, Some(&tools)).await?;
+        // Early force-finish: a BeforeInvoke rail may short-circuit the invoke.
+        let mut loop_result: Option<serde_json::Value> =
+            ctx.consume_force_finish().map(|ff| ff.result);
 
-            // Add assistant message to context (preserving tool_calls and reasoning_content for LLM)
-            context.add_message(BaseMessage {
-                role: "assistant".to_string(),
-                content: ai_message.content.clone(),
-                name: None,
-                tool_call_id: None,
-                tool_calls: ai_message.tool_calls.clone(),
-                reasoning_content: ai_message.reasoning_content.clone(),
-                metadata: None,
-            })
-            .await;
+        if loop_result.is_none() {
+            for iteration in 0..self.config.max_iterations {
+                log::info!("ReAct iteration {}/{}", iteration + 1, self.config.max_iterations);
 
-            if !ai_message.has_tool_calls() {
-                let output = ai_message.content_str();
-                return Ok(serde_json::json!({
-                    "output": output,
-                    "result_type": "answer",
-                }));
-            }
+                // injectPendingSteering: drain any steering instructions queued
+                // by a rail and inject them as a user message.
+                Self::inject_pending_steering(&ctx, &mut context).await;
 
-            // Execute tool calls
-            let tool_calls = ai_message.tool_calls.unwrap_or_default();
+                // callModel (railed: BeforeModelCall -> invoke -> AfterModelCall,
+                // with OnModelException + retry on failure). On a terminal error
+                // (no retry requested) AfterInvoke still fires (java finally).
+                let model_outcome = match self.call_model(&mut ctx, &context, &tools).await {
+                    Ok(o) => o,
+                    Err(e) => {
+                        ctx.fire(
+                            AgentCallbackEvent::AfterInvoke,
+                            Some(&self.callback_manager as &dyn AgentCallbackFirer),
+                        )
+                        .await;
+                        return Err(e);
+                    }
+                };
 
-            log::debug!(
-                "react_loop tool_calls len={} iter={}",
-                tool_calls.len(), iteration
-            );
+                // Force-finish requested during the model call -> break.
+                if let Some(ff) = ctx.consume_force_finish() {
+                    loop_result = Some(ff.result);
+                    break;
+                }
 
-            for tc in &tool_calls {
-                let schema = OutputSchema::tool_call(
-                    &tc.name,
-                    serde_json::from_str(&tc.arguments).unwrap_or(serde_json::Value::String(tc.arguments.clone())),
-                    tc.id.as_deref(),
-                );
-                let _ = session.write_stream(schema).await;
-            }
+                let ai_message = match model_outcome {
+                    Some(msg) => msg,
+                    // Skipped (force-finish before body) is handled above; if we
+                    // reach here with None, treat as an empty answer.
+                    None => {
+                        loop_result = Some(serde_json::json!({
+                            "output": "",
+                            "result_type": "answer",
+                        }));
+                        break;
+                    }
+                };
 
-            let ctx = AgentCallbackContext::new();
-            let results = self
-                .ability_manager
-                .execute(&ctx, &tool_calls, Some(&*session), None)
+                // Add assistant message to context (preserving tool_calls and
+                // reasoning_content for the next LLM round).
+                context.add_message(BaseMessage {
+                    role: "assistant".to_string(),
+                    content: ai_message.content.clone(),
+                    name: None,
+                    tool_call_id: None,
+                    tool_calls: ai_message.tool_calls.clone(),
+                    reasoning_content: ai_message.reasoning_content.clone(),
+                    metadata: None,
+                })
                 .await;
 
-            for (i, entry) in results.iter().enumerate() {
-                if let Some(msg) = &entry.tool_message {
-                    let tc_id = tool_calls.get(i)
-                        .and_then(|tc| tc.id.as_deref())
-                        .unwrap_or("");
-                    context.add_message(BaseMessage {
-                        role: "tool".to_string(),
-                        content: msg.content.clone(),
-                        name: msg.name.clone(),
-                        tool_call_id: Some(tc_id.to_string()),
-                        tool_calls: None,
-                        reasoning_content: None,
-                        metadata: msg.metadata.clone(),
+                if !ai_message.has_tool_calls() {
+                    loop_result = Some(serde_json::json!({
+                        "output": ai_message.content_str(),
+                        "result_type": "answer",
+                    }));
+                    break;
+                }
+
+                // Execute tool calls.
+                let tool_calls = ai_message.tool_calls.unwrap_or_default();
+
+                log::debug!(
+                    "react_loop tool_calls len={} iter={}",
+                    tool_calls.len(),
+                    iteration
+                );
+
+                // Pre-compute parsed args + JSON tool_call descriptors shared by
+                // the OutputSchema emit and the rail fire (matches the stream
+                // path). Tuple: (name, args, tc_json).
+                let tc_prepared: Vec<(String, serde_json::Value, serde_json::Value)> = tool_calls
+                    .iter()
+                    .map(|tc| {
+                        let args = serde_json::from_str(&tc.arguments)
+                            .unwrap_or(serde_json::Value::String(tc.arguments.clone()));
+                        let tc_json = serde_json::json!({
+                            "id": tc.id,
+                            "name": tc.name,
+                            "arguments": tc.arguments,
+                        });
+                        (tc.name.clone(), args, tc_json)
                     })
+                    .collect();
+
+                for (i, (name, args, tc_json)) in tc_prepared.iter().enumerate() {
+                    self.fire_tool_event(
+                        &mut ctx,
+                        AgentCallbackEvent::BeforeToolCall,
+                        tc_json,
+                        name,
+                        args,
+                        None,
+                        None,
+                        None,
+                    )
                     .await;
+                    let tc_id = tool_calls.get(i).and_then(|tc| tc.id.as_deref());
+                    let schema = OutputSchema::tool_call(name, args.clone(), tc_id);
+                    let _ = session.write_stream(schema).await;
+                }
+
+                let results = self
+                    .ability_manager
+                    .execute(&ctx, &tool_calls, Some(&*session), None)
+                    .await;
+
+                for (i, entry) in results.iter().enumerate() {
+                    let result = &entry.result;
+                    let tool_msg = &entry.tool_message;
+                    let tool_name = tool_calls.get(i).map(|tc| tc.name.as_str()).unwrap_or("");
+                    let tc_id = tool_calls.get(i).and_then(|tc| tc.id.as_deref());
+                    let result_str = serde_json::to_string(result).unwrap_or_default();
+                    let (args, tc_json) = tc_prepared
+                        .get(i)
+                        .map(|(_, a, j)| (a.clone(), j.clone()))
+                        .unwrap_or((serde_json::Value::Null, serde_json::Value::Null));
+                    let is_error = result.get("error").is_some();
+                    let schema =
+                        OutputSchema::tool_result(tool_name, &result_str, args.clone(), tc_id);
+                    let _ = session.write_stream(schema).await;
+                    let exception_msg = if is_error {
+                        result
+                            .get("error")
+                            .and_then(|e| e.as_str())
+                            .map(|s| s.to_string())
+                    } else {
+                        None
+                    };
+                    self.fire_tool_event(
+                        &mut ctx,
+                        if is_error {
+                            AgentCallbackEvent::OnToolException
+                        } else {
+                            AgentCallbackEvent::AfterToolCall
+                        },
+                        &tc_json,
+                        tool_name,
+                        &args,
+                        Some(result),
+                        tool_msg.as_ref().map(|m| serde_json::json!({
+                            "content": m.content,
+                            "name": m.name,
+                            "tool_call_id": m.tool_call_id,
+                        })),
+                        exception_msg.as_deref(),
+                    )
+                    .await;
+
+                    if let Some(msg) = tool_msg.as_ref() {
+                        let tc_id = tool_calls.get(i)
+                            .and_then(|tc| tc.id.as_deref())
+                            .unwrap_or("");
+                        context.add_message(BaseMessage {
+                            role: "tool".to_string(),
+                            content: msg.content.clone(),
+                            name: msg.name.clone(),
+                            tool_call_id: Some(tc_id.to_string()),
+                            tool_calls: None,
+                            reasoning_content: None,
+                            metadata: msg.metadata.clone(),
+                        })
+                        .await;
+                    }
+                }
+
+                // Force-finish requested during tool execution -> break.
+                if let Some(ff) = ctx.consume_force_finish() {
+                    loop_result = Some(ff.result);
+                    break;
                 }
             }
         }
 
-        Ok(serde_json::json!({
+        // AfterInvoke (java fires AFTER_INVOKE in a finally block).
+        ctx.fire(
+            AgentCallbackEvent::AfterInvoke,
+            Some(&self.callback_manager as &dyn AgentCallbackFirer),
+        )
+        .await;
+        // An AfterInvoke rail may override the result with a force-finish.
+        if let Some(ff) = ctx.consume_force_finish() {
+            return Ok(ff.result);
+        }
+
+        Ok(loop_result.unwrap_or_else(|| serde_json::json!({
             "output": "Max iterations reached without completion",
             "result_type": "error",
-        }))
+        })))
     }
 
-    /// Core ReAct loop — stream mode.
+    /// Core ReAct loop - stream mode.
     pub async fn react_loop_stream(
         &mut self,
         session: &mut Session,
         query: &str,
     ) -> Result<serde_json::Value, BaseError> {
+        self.init_memory_scope();
+
         // Recover prior conversation history from the checkpointer (if any).
         // On a fresh session this is a no-op; on a resumed session it loads
         // prior messages into the context so the LLM sees the full history.
@@ -365,218 +852,261 @@ impl ReActAgent {
 
         let tools = self.ability_manager.list_tool_info();
 
-        for iteration in 0..self.config.max_iterations {
-            let messages = self.build_messages(&context);
-            log::debug!(
-                "react_loop_stream: iter={} sending {} messages to LLM",
-                iteration, messages.len()
-            );
-            let model_name = self.config.model_name.clone();
+        // Invoke-scoped callback context (see react_loop_invoke for rationale:
+        // agent/session/context left None due to borrow constraints; JniCallbackRail
+        // dispatches only inputs + exception to Java).
+        let mut ctx = AgentCallbackContext::new();
+        ctx.config = Some(serde_json::to_value(&self.config).unwrap_or(serde_json::Value::Null));
+        ctx.inputs = serde_json::to_value(&InvokeInputs {
+            query: Some(query.to_string()),
+            query_payload: None,
+            conversation_id: Some(session.get_session_id().to_string()),
+            result: None,
+        })
+        .unwrap_or(serde_json::Value::Null);
+        ctx.bind_steering_queue(None);
 
-            let llm = self.get_llm()?;
-            let mut accumulated = AssistantMessageChunk::empty();
+        // BeforeInvoke (java fires BEFORE_INVOKE before the loop).
+        ctx.fire(
+            AgentCallbackEvent::BeforeInvoke,
+            Some(&self.callback_manager as &dyn AgentCallbackFirer),
+        )
+        .await;
 
-            use futures::StreamExt;
-            let mut stream = llm.stream(&model_name, &messages, Some(&tools));
+        // Early force-finish: a BeforeInvoke rail may short-circuit the invoke.
+        let mut loop_result: Option<serde_json::Value> =
+            ctx.consume_force_finish().map(|ff| ff.result);
 
-            while let Some(chunk_result) = stream.next().await {
-                match chunk_result {
-                    Ok(chunk) => {
-                        if let Some(content) = &chunk.content {
-                            let _ = session.write_stream(OutputSchema::llm_output(content)).await;
+        if loop_result.is_none() {
+            for iteration in 0..self.config.max_iterations {
+                log::debug!("react_loop_stream: iter={}", iteration);
+
+                // injectPendingSteering: drain any steering instructions queued
+                // by a rail and inject them as a user message.
+                Self::inject_pending_steering(&ctx, &mut context).await;
+
+                // callModel (railed streaming: BeforeModelCall -> stream ->
+                // AfterModelCall, chunks written to session, OnModelException +
+                // retry on failure). On a terminal error AfterInvoke still fires.
+                let model_outcome =
+                    match self.call_model_stream(&mut ctx, &context, &tools, session).await {
+                        Ok(o) => o,
+                        Err(e) => {
+                            ctx.fire(
+                                AgentCallbackEvent::AfterInvoke,
+                                Some(&self.callback_manager as &dyn AgentCallbackFirer),
+                            )
+                            .await;
+                            return Err(e);
                         }
-                        if let Some(rc) = &chunk.reasoning_content {
-                            let _ = session.write_stream(OutputSchema::llm_reasoning(rc)).await;
-                        }
-                        // Note: usage_metadata is NOT emitted per-chunk here. With
-                        // stream_options.include_usage=true, OpenAI-compatible providers
-                        // send usage on many stream chunks (each reporting the running
-                        // total). Emitting llm_usage per-chunk would cause downstream
-                        // MODEL_CALL_END counters to over-count (one "model call" per
-                        // chunk) and token accumulators to sum every chunk's total.
-                        // Instead, we accumulate (AssistantMessageChunk.add keeps the
-                        // last usage_metadata) and emit a single llm_usage after the
-                        // stream closes — one per LLM call, matching agent-core-java's
-                        // MODEL_CALL_END semantics.
-                        accumulated.add(&chunk);
-                    }
-                    Err(e) => {
-                        let _ = session.write_stream(OutputSchema::error(e.message())).await;
-                        return Err(e);
-                    }
+                    };
+
+                // Force-finish requested during the model call -> break.
+                if let Some(ff) = ctx.consume_force_finish() {
+                    loop_result = Some(ff.result);
+                    break;
                 }
-            }
 
-            // One llm_usage per LLM call (the final accumulated usage). Emitted
-            // here so downstream MODEL_CALL_END fires exactly once per iteration.
-            if let Some(usage) = &accumulated.usage_metadata {
-                let _ = session.write_stream(OutputSchema::llm_usage(usage)).await;
-            }
-
-            // Build final assistant message from accumulated chunk
-            let ai_message = AssistantMessage {
-                role: "assistant".to_string(),
-                content: accumulated.content
-                    .map(|s| serde_json::Value::String(s))
-                    .unwrap_or(serde_json::Value::String(String::new())),
-                tool_calls: accumulated.tool_calls,
-                usage_metadata: accumulated.usage_metadata,
-                finish_reason: None,
-                reasoning_content: accumulated.reasoning_content,
-                prompt_token_ids: None,
-                completion_token_ids: None,
-                logprobs: None,
-                name: None,
-                metadata: None,
-                parser_content: None,
-            };
-
-            context.add_message(BaseMessage {
-                role: "assistant".to_string(),
-                content: ai_message.content.clone(),
-                name: None,
-                tool_call_id: None,
-                tool_calls: ai_message.tool_calls.clone(),
-                reasoning_content: ai_message.reasoning_content.clone(),
-                metadata: None,
-            })
-            .await;
-
-            if !ai_message.has_tool_calls() {
-                let output = ai_message.content_str();
-                let _ = session.write_stream(OutputSchema::answer(&output)).await;
-                // post_agent_execute: persist the completed conversation (final
-                // answer included) so a restart resumes from here. Mirrors
-                // Python's post_agent_execute → agent_storage.save(session).
-                self.context_engine.update_context(session.get_session_id(), context);
-                if let Err(e) = self.context_engine.save_contexts(session).await {
-                    log::warn!("checkpointer save (answer) failed for session {}: {}",
-                        session.get_session_id(), e.message());
-                }
-                return Ok(serde_json::json!({
-                    "output": output,
-                    "result_type": "answer",
-                }));
-            }
-
-            let tool_calls = ai_message.tool_calls.unwrap_or_default();
-
-            log::debug!(
-                "react_loop_stream tool_calls len={} iter={}",
-                tool_calls.len(), iteration
-            );
-
-            // Pre-compute each tool call's parsed args + a JSON tool_call descriptor
-            // (id/name/arguments) so both the OutputSchema emit and the rail fire
-            // share the same values.
-            let tc_prepared: Vec<(String, String, serde_json::Value, serde_json::Value)> = tool_calls
-                .iter()
-                .map(|tc| {
-                    let args = serde_json::from_str(&tc.arguments)
-                        .unwrap_or(serde_json::Value::String(tc.arguments.clone()));
-                    let tc_json = serde_json::json!({
-                        "id": tc.id,
-                        "name": tc.name,
-                        "arguments": tc.arguments,
-                    });
-                    (tc.name.clone(), tc.arguments.clone(), args, tc_json)
-                })
-                .collect();
-
-            for (i, (name, _args_str, _args, tc_json)) in tc_prepared.iter().enumerate() {
-                // Fire BEFORE_TOOL_CALL to registered rails before the tool runs.
-                // JiuwenSaAgent relies on this to emit the tool_call card.
-                self.fire_tool_event(
-                    AgentCallbackEvent::BeforeToolCall,
-                    tc_json,
-                    name,
-                    &serde_json::Value::Null,
-                    None,
-                    None,
-                    None,
-                )
-                .await;
-
-                let tc_id = tool_calls.get(i).and_then(|tc| tc.id.as_deref());
-                let schema = OutputSchema::tool_call(name, _args.clone(), tc_id);
-                let _ = session.write_stream(schema).await;
-            }
-
-            let ctx = AgentCallbackContext::new();
-            let results = self
-                .ability_manager
-                .execute(&ctx, &tool_calls, Some(&*session), None)
-                .await;
-
-            for (i, entry) in results.iter().enumerate() {
-                let result = &entry.result;
-                let tool_msg = &entry.tool_message;
-                let tool_name = tool_calls.get(i).map(|tc| tc.name.as_str()).unwrap_or("");
-                let tc_id = tool_calls.get(i).and_then(|tc| tc.id.as_deref());
-                let result_str = serde_json::to_string(result).unwrap_or_default();
-                let tool_args = tc_prepared.get(i).map(|(_, _, a, _)| a.clone()).unwrap_or(serde_json::Value::Null);
-                let tc_json = tc_prepared.get(i).map(|(_, _, _, j)| j.clone()).unwrap_or(serde_json::Value::Null);
-                let is_error = result.get("error").is_some();
-                let schema = OutputSchema::tool_result(tool_name, &result_str, tool_args.clone(), tc_id);
-                let _ = session.write_stream(schema).await;
-
-                // Fire AFTER_TOOL_CALL (or ON_TOOL_EXCEPTION if the result is an
-                // error) so JiuwenSaAgent can emit the tool_result card.
-                let exception_msg = if is_error {
-                    result.get("error").and_then(|e| e.as_str()).map(|s| s.to_string())
-                } else {
-                    None
+                let ai_message = match model_outcome {
+                    Some(msg) => msg,
+                    // Skipped (force-finish before body) is handled above; if we
+                    // reach here with None, treat as an empty answer.
+                    None => {
+                        loop_result = Some(serde_json::json!({
+                            "output": "",
+                            "result_type": "answer",
+                        }));
+                        break;
+                    }
                 };
-                self.fire_tool_event(
-                    if is_error { AgentCallbackEvent::OnToolException } else { AgentCallbackEvent::AfterToolCall },
-                    &tc_json,
-                    tool_name,
-                    &tool_args,
-                    Some(result),
-                    tool_msg.as_ref().map(|m| serde_json::json!({
-                        "content": m.content,
-                        "name": m.name,
-                        "tool_call_id": m.tool_call_id,
-                    })),
-                    exception_msg.as_deref(),
-                )
+
+                context.add_message(BaseMessage {
+                    role: "assistant".to_string(),
+                    content: ai_message.content.clone(),
+                    name: None,
+                    tool_call_id: None,
+                    tool_calls: ai_message.tool_calls.clone(),
+                    reasoning_content: ai_message.reasoning_content.clone(),
+                    metadata: None,
+                })
                 .await;
 
-                if let Some(msg) = tool_msg.as_ref() {
-                    let tc_id = tool_calls.get(i)
-                        .and_then(|tc| tc.id.as_deref())
-                        .unwrap_or("");
-                    context.add_message(BaseMessage {
-                        role: "tool".to_string(),
-                        content: msg.content.clone(),
-                        name: msg.name.clone(),
-                        tool_call_id: Some(tc_id.to_string()),
-                        tool_calls: None,
-                        reasoning_content: None,
-                        metadata: msg.metadata.clone(),
-                    })
-                    .await;
+                if !ai_message.has_tool_calls() {
+                    let output = ai_message.content_str();
+                    let _ = session.write_stream(OutputSchema::answer(&output)).await;
+                    // post_agent_execute: persist the completed conversation (final
+                    // answer included) so a restart resumes from here. Mirrors
+                    // Python's post_agent_execute -> agent_storage.save(session).
+                    self.context_engine.update_context(session.get_session_id(), context);
+                    if let Err(e) = self.context_engine.save_contexts(session).await {
+                        log::warn!(
+                            "checkpointer save (answer) failed for session {}: {}",
+                            session.get_session_id(),
+                            e.message()
+                        );
+                    }
+                    loop_result = Some(serde_json::json!({
+                        "output": output,
+                        "result_type": "answer",
+                    }));
+                    break;
                 }
-            }
 
-            // after_tool_call: persist conversation (assistant tool_calls +
-            // tool results) so an interrupt/crash mid-loop resumes from the
-            // last completed tool round, not from scratch. Mirrors Python's
-            // save_contexts(session) calls after each tool round.
-            // Clone into the engine (the local `context` stays alive for the
-            // next iteration) — ModelContext is cheap to clone (Vec of messages).
-            self.context_engine.update_context(session.get_session_id(), context.clone());
-            if let Err(e) = self.context_engine.save_contexts(session).await {
-                log::warn!("checkpointer save (tool round) failed for session {}: {}",
-                    session.get_session_id(), e.message());
+                let tool_calls = ai_message.tool_calls.unwrap_or_default();
+
+                log::debug!(
+                    "react_loop_stream tool_calls len={} iter={}",
+                    tool_calls.len(),
+                    iteration
+                );
+
+                // Pre-compute parsed args + JSON tool_call descriptors shared by
+                // the OutputSchema emit and the rail fire. Tuple: (name, args, tc_json).
+                let tc_prepared: Vec<(String, serde_json::Value, serde_json::Value)> = tool_calls
+                    .iter()
+                    .map(|tc| {
+                        let args = serde_json::from_str(&tc.arguments)
+                            .unwrap_or(serde_json::Value::String(tc.arguments.clone()));
+                        let tc_json = serde_json::json!({
+                            "id": tc.id,
+                            "name": tc.name,
+                            "arguments": tc.arguments,
+                        });
+                        (tc.name.clone(), args, tc_json)
+                    })
+                    .collect();
+
+                for (i, (name, args, tc_json)) in tc_prepared.iter().enumerate() {
+                    // Fire BEFORE_TOOL_CALL to registered rails before the tool runs.
+                    // JiuwenSaAgent relies on this to emit the tool_call card.
+                    self.fire_tool_event(
+                        &mut ctx,
+                        AgentCallbackEvent::BeforeToolCall,
+                        tc_json,
+                        name,
+                        args,
+                        None,
+                        None,
+                        None,
+                    )
+                    .await;
+
+                    let tc_id = tool_calls.get(i).and_then(|tc| tc.id.as_deref());
+                    let schema = OutputSchema::tool_call(name, args.clone(), tc_id);
+                    let _ = session.write_stream(schema).await;
+                }
+
+                let results = self
+                    .ability_manager
+                    .execute(&ctx, &tool_calls, Some(&*session), None)
+                    .await;
+
+                for (i, entry) in results.iter().enumerate() {
+                    let result = &entry.result;
+                    let tool_msg = &entry.tool_message;
+                    let tool_name = tool_calls.get(i).map(|tc| tc.name.as_str()).unwrap_or("");
+                    let tc_id = tool_calls.get(i).and_then(|tc| tc.id.as_deref());
+                    let result_str = serde_json::to_string(result).unwrap_or_default();
+                    let (args, tc_json) = tc_prepared
+                        .get(i)
+                        .map(|(_, a, j)| (a.clone(), j.clone()))
+                        .unwrap_or((serde_json::Value::Null, serde_json::Value::Null));
+                    let is_error = result.get("error").is_some();
+                    let schema =
+                        OutputSchema::tool_result(tool_name, &result_str, args.clone(), tc_id);
+                    let _ = session.write_stream(schema).await;
+
+                    // Fire AFTER_TOOL_CALL (or ON_TOOL_EXCEPTION if the result is
+                    // an error) so JiuwenSaAgent can emit the tool_result card.
+                    let exception_msg = if is_error {
+                        result
+                            .get("error")
+                            .and_then(|e| e.as_str())
+                            .map(|s| s.to_string())
+                    } else {
+                        None
+                    };
+                    self.fire_tool_event(
+                        &mut ctx,
+                        if is_error {
+                            AgentCallbackEvent::OnToolException
+                        } else {
+                            AgentCallbackEvent::AfterToolCall
+                        },
+                        &tc_json,
+                        tool_name,
+                        &args,
+                        Some(result),
+                        tool_msg.as_ref().map(|m| serde_json::json!({
+                            "content": m.content,
+                            "name": m.name,
+                            "tool_call_id": m.tool_call_id,
+                        })),
+                        exception_msg.as_deref(),
+                    )
+                    .await;
+
+                    if let Some(msg) = tool_msg.as_ref() {
+                        let tc_id = tool_calls.get(i)
+                            .and_then(|tc| tc.id.as_deref())
+                            .unwrap_or("");
+                        context.add_message(BaseMessage {
+                            role: "tool".to_string(),
+                            content: msg.content.clone(),
+                            name: msg.name.clone(),
+                            tool_call_id: Some(tc_id.to_string()),
+                            tool_calls: None,
+                            reasoning_content: None,
+                            metadata: msg.metadata.clone(),
+                        })
+                        .await;
+                    }
+                }
+
+                // Force-finish requested during tool execution -> break.
+                if let Some(ff) = ctx.consume_force_finish() {
+                    loop_result = Some(ff.result);
+                    break;
+                }
+
+                // after_tool_call: persist conversation (assistant tool_calls +
+                // tool results) so an interrupt/crash mid-loop resumes from the
+                // last completed tool round, not from scratch. Mirrors Python's
+                // save_contexts(session) calls after each tool round. Clone into
+                // the engine (the local `context` stays alive for the next
+                // iteration) - ModelContext is cheap to clone (Vec of messages).
+                self.context_engine.update_context(session.get_session_id(), context.clone());
+                if let Err(e) = self.context_engine.save_contexts(session).await {
+                    log::warn!(
+                        "checkpointer save (tool round) failed for session {}: {}",
+                        session.get_session_id(),
+                        e.message()
+                    );
+                }
             }
         }
 
-        let _ = session.write_stream(OutputSchema::error("Max iterations reached")).await;
-        Ok(serde_json::json!({
-            "output": "Max iterations reached without completion",
-            "result_type": "error",
-        }))
+        // AfterInvoke (java fires AFTER_INVOKE in a finally block).
+        ctx.fire(
+            AgentCallbackEvent::AfterInvoke,
+            Some(&self.callback_manager as &dyn AgentCallbackFirer),
+        )
+        .await;
+        // An AfterInvoke rail may override the result with a force-finish.
+        if let Some(ff) = ctx.consume_force_finish() {
+            return Ok(ff.result);
+        }
+
+        match loop_result {
+            Some(result) => Ok(result),
+            None => {
+                let _ = session.write_stream(OutputSchema::error("Max iterations reached")).await;
+                Ok(serde_json::json!({
+                    "output": "Max iterations reached without completion",
+                    "result_type": "error",
+                }))
+            }
+        }
     }
 
     /// Fire a tool-call lifecycle event to all registered rails.
@@ -591,6 +1121,7 @@ impl ReActAgent {
     /// Exceptions swallowed: a rail failure must never break the ReAct loop.
     async fn fire_tool_event(
         &self,
+        ctx: &mut AgentCallbackContext<'_>,
         event: AgentCallbackEvent,
         tool_call: &serde_json::Value,
         tool_name: &str,
@@ -609,15 +1140,10 @@ impl ReActAgent {
             "tool_result": tool_result,
             "tool_msg": tool_msg,
         });
-        let mut ctx = AgentCallbackContext {
-            event: Some(event),
-            inputs,
-            extra: std::collections::HashMap::new(),
-            exception: exception.map(|s| s.to_string()),
-            retry_attempt: 0,
-            ..AgentCallbackContext::default()
-        };
-        self.callback_manager.execute(event, &mut ctx).await;
+        ctx.event = Some(event);
+        ctx.inputs = inputs;
+        ctx.exception = exception.map(|s| s.to_string());
+        self.callback_manager.execute(event, ctx).await;
     }
 }
 
@@ -806,8 +1332,11 @@ impl BaseAgent for ReActAgent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::foundation::llm::client::BaseModelClient;
+    use crate::foundation::llm::config::ModelClientConfig;
     use crate::foundation::tool::base::ToolCard;
     use crate::single_agent::prompt_builder::PromptSection;
+    use crate::single_agent::rail::SteeringQueue;
     use std::sync::{Arc, Mutex};
 
     /// Build a config with the given system-role prompt content, prompt mode,
@@ -968,8 +1497,10 @@ mod tests {
             events: events.clone(),
         });
         agent.register_rail(rail).await.unwrap();
+        let mut ctx = AgentCallbackContext::new();
         agent
             .fire_tool_event(
+                &mut ctx,
                 AgentCallbackEvent::BeforeToolCall,
                 &serde_json::Value::Null,
                 "search",
@@ -989,8 +1520,10 @@ mod tests {
     async fn fire_tool_event_noop_without_hooks() {
         let agent = ReActAgent::new(AgentCard::new("a1", "A", ""));
         // No rails/callbacks registered -> fire is a no-op (must not panic).
+        let mut ctx = AgentCallbackContext::new();
         agent
             .fire_tool_event(
+                &mut ctx,
                 AgentCallbackEvent::BeforeToolCall,
                 &serde_json::Value::Null,
                 "search",
@@ -1000,5 +1533,411 @@ mod tests {
                 None,
             )
             .await;
+    }
+
+    // --- singleagent 2b: railed model-call + invoke lifecycle tests ---
+    //
+    // These exercise the rail-wrapped model call (`railed_model_call`) and the
+    // BeforeInvoke/AfterInvoke brackets added to `react_loop_invoke`. Rails
+    // receive `&AgentCallbackContext` (immutable) and cannot mutate it, so
+    // retry/force-finish is driven through a custom `AgentCallbackFirer` (which
+    // gets `&mut ctx`) - mirroring how `AgentCallbackManager` would forward a
+    // rail's request in production.
+
+    /// Stub `BaseModelClient` returning a canned `AssistantMessage` from `invoke`
+    /// (stream is empty). Enables railed-model-call unit tests without a live
+    /// HTTP endpoint (same pattern as duplexagent `StubPlanClient`).
+    struct StubClient {
+        response: AssistantMessage,
+    }
+
+    #[async_trait]
+    impl BaseModelClient for StubClient {
+        async fn invoke(
+            &self,
+            _model: &str,
+            _messages: &[BaseMessage],
+            _tools: Option<&[ToolInfo]>,
+        ) -> Result<AssistantMessage, BaseError> {
+            Ok(self.response.clone())
+        }
+        fn stream(
+            &self,
+            _model: &str,
+            _messages: &[BaseMessage],
+            _tools: Option<&[ToolInfo]>,
+        ) -> Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>> {
+            Box::pin(futures::stream::empty())
+        }
+    }
+
+    /// Stub client that fails the first `fail_until` invocations, then returns
+    /// `response`. Counts calls so retry tests can assert the attempt count.
+    struct FlakyClient {
+        fail_until: u32,
+        calls: Arc<Mutex<u32>>,
+        response: AssistantMessage,
+    }
+
+    #[async_trait]
+    impl BaseModelClient for FlakyClient {
+        async fn invoke(
+            &self,
+            _model: &str,
+            _messages: &[BaseMessage],
+            _tools: Option<&[ToolInfo]>,
+        ) -> Result<AssistantMessage, BaseError> {
+            let mut c = self.calls.lock().unwrap();
+            *c += 1;
+            if *c <= self.fail_until {
+                Err(build_error(
+                    StatusCode::ModelServiceConfigError,
+                    "transient model error",
+                ))
+            } else {
+                Ok(self.response.clone())
+            }
+        }
+        fn stream(
+            &self,
+            _model: &str,
+            _messages: &[BaseMessage],
+            _tools: Option<&[ToolInfo]>,
+        ) -> Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>> {
+            Box::pin(futures::stream::empty())
+        }
+    }
+
+    /// Firer that records every event and, optionally, requests a force-finish
+    /// on `BeforeModelCall` or a retry on `OnModelException` (up to `max_retries`).
+    /// Stand-in for `AgentCallbackManager` in unit tests where a rail's
+    /// retry/force-finish request must be observed.
+    struct RecordingFirer {
+        events: Arc<Mutex<Vec<AgentCallbackEvent>>>,
+        force_finish_on_before_model: Option<serde_json::Value>,
+        retry_on_exception: bool,
+        max_retries: u32,
+        attempts: Arc<Mutex<u32>>,
+    }
+
+    impl AgentCallbackFirer for RecordingFirer {
+        fn fire_callback_event<'a, 'b>(
+            &'b self,
+            event: AgentCallbackEvent,
+            ctx: &'b mut AgentCallbackContext<'a>,
+        ) -> Pin<Box<dyn std::future::Future<Output = ()> + Send + 'b>>
+        where
+            'a: 'b,
+        {
+            let events = self.events.clone();
+            let ff = self.force_finish_on_before_model.clone();
+            let retry = self.retry_on_exception;
+            let max = self.max_retries;
+            let attempts = self.attempts.clone();
+            Box::pin(async move {
+                events.lock().unwrap().push(event);
+                match event {
+                    AgentCallbackEvent::BeforeModelCall => {
+                        if let Some(result) = ff {
+                            ctx.request_force_finish(result);
+                        }
+                    }
+                    AgentCallbackEvent::OnModelException => {
+                        if retry {
+                            let mut a = attempts.lock().unwrap();
+                            *a += 1;
+                            if *a <= max {
+                                ctx.request_retry(0.0); // zero delay for tests
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            })
+        }
+    }
+
+    fn stub_model(response: &str) -> Model {
+        Model::with_client(
+            Box::new(StubClient {
+                response: AssistantMessage::new(response),
+            }),
+            ModelClientConfig::new("OpenAI", "stub", "https://stub/v1"),
+            None,
+        )
+    }
+
+    #[tokio::test]
+    async fn railed_model_call_fires_before_after_model_call() {
+        let model = stub_model("hello");
+        let events = Arc::new(Mutex::new(vec![]));
+        let firer = RecordingFirer {
+            events: events.clone(),
+            force_finish_on_before_model: None,
+            retry_on_exception: false,
+            max_retries: 0,
+            attempts: Arc::new(Mutex::new(0)),
+        };
+        let mut ctx = AgentCallbackContext::new();
+        let messages: Vec<BaseMessage> = vec![];
+        let outcome = ReActAgent::railed_model_call(
+            &mut ctx,
+            &model,
+            Some(&firer),
+            "stub",
+            &messages,
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(outcome.is_some());
+        assert_eq!(outcome.unwrap().content_str(), "hello");
+        // Success path: BeforeModelCall -> (body) -> AfterModelCall.
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec![
+                AgentCallbackEvent::BeforeModelCall,
+                AgentCallbackEvent::AfterModelCall,
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn railed_model_call_retries_on_exception_then_succeeds() {
+        let calls = Arc::new(Mutex::new(0u32));
+        let model = Model::with_client(
+            Box::new(FlakyClient {
+                fail_until: 2,
+                calls: calls.clone(),
+                response: AssistantMessage::new("recovered"),
+            }),
+            ModelClientConfig::new("OpenAI", "stub", "https://stub/v1"),
+            None,
+        );
+        let events = Arc::new(Mutex::new(vec![]));
+        let firer = RecordingFirer {
+            events: events.clone(),
+            force_finish_on_before_model: None,
+            retry_on_exception: true,
+            max_retries: 5,
+            attempts: Arc::new(Mutex::new(0)),
+        };
+        let mut ctx = AgentCallbackContext::new();
+        let messages: Vec<BaseMessage> = vec![];
+        let outcome = ReActAgent::railed_model_call(
+            &mut ctx,
+            &model,
+            Some(&firer),
+            "stub",
+            &messages,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome.unwrap().content_str(), "recovered");
+        // 3 model calls: 2 failed + 1 success.
+        assert_eq!(*calls.lock().unwrap(), 3);
+        let got = events.lock().unwrap().clone();
+        // BeforeModelCall + AfterModelCall fire per attempt (3 each);
+        // OnModelException fires on the 2 failures.
+        assert_eq!(
+            got.iter()
+                .filter(|e| **e == AgentCallbackEvent::BeforeModelCall)
+                .count(),
+            3
+        );
+        assert_eq!(
+            got.iter()
+                .filter(|e| **e == AgentCallbackEvent::AfterModelCall)
+                .count(),
+            3
+        );
+        assert_eq!(
+            got.iter()
+                .filter(|e| **e == AgentCallbackEvent::OnModelException)
+                .count(),
+            2
+        );
+    }
+
+    #[tokio::test]
+    async fn railed_model_call_propagates_error_when_no_retry() {
+        let calls = Arc::new(Mutex::new(0u32));
+        let model = Model::with_client(
+            Box::new(FlakyClient {
+                fail_until: 5, // always fails within the test
+                calls: calls.clone(),
+                response: AssistantMessage::new("never"),
+            }),
+            ModelClientConfig::new("OpenAI", "stub", "https://stub/v1"),
+            None,
+        );
+        let events = Arc::new(Mutex::new(vec![]));
+        let firer = RecordingFirer {
+            events: events.clone(),
+            force_finish_on_before_model: None,
+            retry_on_exception: false, // no retry -> terminal error
+            max_retries: 0,
+            attempts: Arc::new(Mutex::new(0)),
+        };
+        let mut ctx = AgentCallbackContext::new();
+        let messages: Vec<BaseMessage> = vec![];
+        let err = ReActAgent::railed_model_call(
+            &mut ctx,
+            &model,
+            Some(&firer),
+            "stub",
+            &messages,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.status(), StatusCode::ModelServiceConfigError);
+        assert_eq!(*calls.lock().unwrap(), 1); // single attempt, no retry
+        let got = events.lock().unwrap().clone();
+        // BeforeModelCall -> OnModelException -> AfterModelCall (finally).
+        assert_eq!(
+            got,
+            vec![
+                AgentCallbackEvent::BeforeModelCall,
+                AgentCallbackEvent::OnModelException,
+                AgentCallbackEvent::AfterModelCall,
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn railed_model_call_force_finish_skips_body() {
+        let calls = Arc::new(Mutex::new(0u32));
+        let model = Model::with_client(
+            Box::new(FlakyClient {
+                fail_until: 0, // would succeed, but body must never run
+                calls: calls.clone(),
+                response: AssistantMessage::new("never"),
+            }),
+            ModelClientConfig::new("OpenAI", "stub", "https://stub/v1"),
+            None,
+        );
+        let events = Arc::new(Mutex::new(vec![]));
+        let firer = RecordingFirer {
+            events: events.clone(),
+            force_finish_on_before_model: Some(serde_json::json!({"forced": true})),
+            retry_on_exception: false,
+            max_retries: 0,
+            attempts: Arc::new(Mutex::new(0)),
+        };
+        let mut ctx = AgentCallbackContext::new();
+        let messages: Vec<BaseMessage> = vec![];
+        let outcome = ReActAgent::railed_model_call(
+            &mut ctx,
+            &model,
+            Some(&firer),
+            "stub",
+            &messages,
+            None,
+        )
+        .await
+        .unwrap();
+        // Force-finish before body -> Skipped (Ok(None)); model NOT invoked.
+        assert!(outcome.is_none());
+        assert_eq!(*calls.lock().unwrap(), 0);
+        // The request persists for the caller (react loop) to consume.
+        assert!(ctx.has_force_finish_request());
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec![
+                AgentCallbackEvent::BeforeModelCall,
+                AgentCallbackEvent::AfterModelCall,
+            ]
+        );
+    }
+
+    /// In-memory `SteeringQueue` for `inject_pending_steering` tests.
+    struct MemQueue {
+        items: Arc<Mutex<Vec<String>>>,
+    }
+    impl SteeringQueue for MemQueue {
+        fn push_steering(&self, message: &str) {
+            self.items.lock().unwrap().push(message.to_string());
+        }
+        fn drain_steering(&self) -> Vec<String> {
+            self.items.lock().unwrap().drain(..).collect()
+        }
+    }
+
+    #[tokio::test]
+    async fn inject_pending_steering_drains_into_context() {
+        let queue = MemQueue {
+            items: Arc::new(Mutex::new(vec!["steer-1".to_string()])),
+        };
+        let mut ctx = AgentCallbackContext::new();
+        ctx.bind_steering_queue(Some(&queue));
+        let mut context = ModelContext::new("sess-steer", 100);
+        ReActAgent::inject_pending_steering(&ctx, &mut context).await;
+        // Queue drained.
+        assert!(queue.items.lock().unwrap().is_empty());
+        // A [STEERING] user message was appended.
+        let last = context.get_messages().last().expect("steering message added");
+        assert_eq!(last.role, "user");
+        let content = last.content.as_str().expect("string content");
+        assert!(content.contains("[STEERING]"), "got: {content}");
+        assert!(content.contains("steer-1"), "got: {content}");
+    }
+
+    #[tokio::test]
+    async fn inject_pending_steering_noop_without_queue() {
+        // No steering queue bound -> no-op (no message added).
+        let ctx = AgentCallbackContext::new();
+        let mut context = ModelContext::new("sess-none", 100);
+        let before = context.get_messages().len();
+        ReActAgent::inject_pending_steering(&ctx, &mut context).await;
+        assert_eq!(context.get_messages().len(), before);
+    }
+
+    /// Rail that records the invoke lifecycle events (BeforeInvoke/AfterInvoke).
+    struct InvokeRail {
+        events: Arc<Mutex<Vec<AgentCallbackEvent>>>,
+    }
+    #[async_trait]
+    impl AgentRail for InvokeRail {
+        async fn before_invoke(&self, _ctx: &AgentCallbackContext<'_>) {
+            self.events
+                .lock()
+                .unwrap()
+                .push(AgentCallbackEvent::BeforeInvoke);
+        }
+        async fn after_invoke(&self, _ctx: &AgentCallbackContext<'_>) {
+            self.events
+                .lock()
+                .unwrap()
+                .push(AgentCallbackEvent::AfterInvoke);
+        }
+    }
+
+    #[tokio::test]
+    async fn react_loop_invoke_fires_before_after_invoke() {
+        let mut agent = ReActAgent::new(AgentCard::new("a1", "A", ""));
+        agent.set_llm(Some(stub_model("done")));
+        let events = Arc::new(Mutex::new(vec![]));
+        agent
+            .register_rail(Box::new(InvokeRail {
+                events: events.clone(),
+            }))
+            .await
+            .unwrap();
+        let mut session = create_agent_session(Some("sess-invoke"), Some("a1"));
+        let result = agent.react_loop_invoke(&mut session, "hi").await.unwrap();
+        // Stub returns "done" (no tool_calls) -> answer on iteration 1.
+        assert_eq!(
+            result.get("output").and_then(|v| v.as_str()),
+            Some("done")
+        );
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec![
+                AgentCallbackEvent::BeforeInvoke,
+                AgentCallbackEvent::AfterInvoke,
+            ]
+        );
     }
 }

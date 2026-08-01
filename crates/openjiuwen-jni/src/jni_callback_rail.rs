@@ -1,7 +1,8 @@
 //! Rail/callback bridge: wraps a Java `Consumer<AgentCallbackContext>` as a
-//! Rust `AgentRail` so the Rust react_loop_stream can fire lifecycle events
-//! (before_tool_call / after_tool_call / on_tool_exception) that dispatch
-//! back into Java.
+//! Rust `AgentRail` so the Rust react_loop can fire lifecycle events
+//! (before_invoke / after_invoke / before_model_call / after_model_call /
+//! on_model_exception / before_tool_call / after_tool_call / on_tool_exception)
+//! that dispatch back into Java.
 //!
 //! Pattern mirrors `jni_stream_callback.rs`: store a `GlobalRef` to the Java
 //! callback object, and on each fire (on a tokio worker thread) attach to the
@@ -133,6 +134,41 @@ impl AgentRail for JniCallbackRail {
 
     async fn on_tool_exception(&self, ctx: &AgentCallbackContext<'_>) {
         if self.event == AgentCallbackEvent::OnToolException {
+            let _ = self.dispatch(ctx);
+        }
+    }
+
+    // Model-call + invoke lifecycle hooks. Java `registerCallback(event, ...)`
+    // accepts ALL 8 events; without these overrides a Java callback bound to a
+    // model/invoke event would be silently dropped (the trait default is a
+    // no-op). Each mirrors the tool hooks: dispatch only when this rail was
+    // registered for the matching event.
+    async fn before_model_call(&self, ctx: &AgentCallbackContext<'_>) {
+        if self.event == AgentCallbackEvent::BeforeModelCall {
+            let _ = self.dispatch(ctx);
+        }
+    }
+
+    async fn after_model_call(&self, ctx: &AgentCallbackContext<'_>) {
+        if self.event == AgentCallbackEvent::AfterModelCall {
+            let _ = self.dispatch(ctx);
+        }
+    }
+
+    async fn on_model_exception(&self, ctx: &AgentCallbackContext<'_>) {
+        if self.event == AgentCallbackEvent::OnModelException {
+            let _ = self.dispatch(ctx);
+        }
+    }
+
+    async fn before_invoke(&self, ctx: &AgentCallbackContext<'_>) {
+        if self.event == AgentCallbackEvent::BeforeInvoke {
+            let _ = self.dispatch(ctx);
+        }
+    }
+
+    async fn after_invoke(&self, ctx: &AgentCallbackContext<'_>) {
+        if self.event == AgentCallbackEvent::AfterInvoke {
             let _ = self.dispatch(ctx);
         }
     }
