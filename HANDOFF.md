@@ -16,7 +16,7 @@ git log --oneline -3   # 顶部应为 fa1ee3a (Phase 2a additive)
 | 项 | 值 |
 |---|---|
 | 远端仓库 | `git@atomgit.com:hupii/agent-core-rust.git` (origin/main) |
-| 最新 commit | `fa1ee3a feat(duplexagent): add JNI bridge for rust ReActControllerAgent (core-rust-sink Phase 2a additive)` |
+| 最新 commit | `7298070 feat(duplexagent): live 转换 ReActControllerAgent.java 为 JNI 薄壳 (core-rust-sink Phase 2a live)` |
 | 关联 BBP 仓库(只读,禁止改) | `~/code/Jiuwen-BBP`(含 openjiuwen_demo,8 个 demo agent) |
 | 详细计划 | `openspec/changes/core-rust-sink/.plan-duplexagent-thinshell.md` |
 | 详细进度记忆(从原机 memory 拷贝,历史参考) | `docs/handoff/duplexagent-rust-sink-memory.md` |
@@ -62,8 +62,20 @@ git log --oneline -3   # 顶部应为 fa1ee3a (Phase 2a additive)
   - `crates/openjiuwen-core/src/duplexagent/react/react_controller_agent.rs`:`invoke_controller`/`stream_via_controller` 设 `pub`(`&self` 方法,克隆 controller 不改 self)。
   - `crates/openjiuwen-jni/java/com/openjiuwen/jni/JniReActControllerAgent.java`:薄 bridge 类。
 
-### 未做 — live 转换尚未开始
-- `crates/openjiuwen-jni/java/com/openjiuwen/core/duplexagent/ReActControllerAgent.java` **尚未改动**(仍是纯 java)。这是 live 转换的目标。
+### 已完成 — Phase 2a live 转换 (7298070, 4-gate 全过)
+- `crates/openjiuwen-jni/java/com/openjiuwen/core/duplexagent/ReActControllerAgent.java` **已改薄壳**:
+  构造建 rust `JniReActControllerAgent` 句柄(SNAKE_CASE 序列化 `ReactRuntimeConfig` 匹配 rust serde snake_case 键);
+  invoke/stream/configure 委托 native(失败回退 java 原路径,demo 构造稳健);getConfig 返 java 快照(demo `instanceof DuplexControllerConfig` mutate 不破);
+  configure 双轨(java apply 本地快照 + native sync 到 rust)。保留类名+继承+构造器签名;getController/getDuplexController/getContextEngine/getReactLoop/registerRail/getAbilityManager/configureMatchers **暂留 java**(2b/2c/3b 切)。
+- `duplex_react_agent.rs` 加 3 个 `#[cfg(test)]`(无 JVM 纯 rust):registry 注册/取回往返(`ptr_eq`)+ missing-agent 查找返 None + configure take/re-insert 契约(覆盖薄壳 rust 侧 live 契约,零网络)。
+- 4-gate 全过:core 2302 + jni 3 tests 0 fail;jni `mvn install` + BBP `mvn install` BUILD SUCCESS(demo 零修改基于含薄壳的 rust jar 编译过)。
+- **记忆**:jni registry 场景 `Arc::strong_count != 1`(core 层 ==1 断言不适用);configure 走 take→`Arc::get_mut`→re-insert,要求无额外强 Arc clone。详见 memory `duplex-jni-registry-arc-ownership`。
+
+### 未做 — 2b/2c/2d (下一步)
+- **2b Rail 桥接**:`native_register_callback` for duplex(复刻 `react_agent.rs:329`)+ java `registerRail(javaRail)` → `getCallbacks()` 反射 → `native_registerCallback`。+ DuplexControllerApi 桥(rails 调 `getDuplexController()` 须返 rust controller)。
+- **2c AbilityManager 薄壳**:java `DuplexAbilityManager` 改薄壳(add/registerAll/setters 委托 rust);`getAbilityManager()` 返该薄壳(保 `DuplexAbilityManager` 类型,SystemAgentBootstrap 强转不破)。
+- **2d NaviAgent 端到端 spike**:跑 NaviAgent 全链(SSE 流式 + 工具调用 + rails 回调 java)。**2a 末未验 invoke 真触发 ReactLoop + 序列化往返**(离线需注入 mock model,而 `ReActControllerAgent::new` 无 `with_model` 注入入口,超 2a 范围)→ 2d spike 必测,届时补 `streamCb` 增量 SSE + 验 SNAKE_CASE 序列化对 `ModelRequestConfig`(temperature/topP/maxTokens/enable_thinking)是否真被 rust serde 吃下。
+- 计划细化见 `openspec/changes/core-rust-sink/.plan-phase2a-live-thinshell.md`(2a 已完成,2b/2c/2d 按依赖排序)。
 
 ---
 
@@ -173,4 +185,8 @@ Phase 2d/3d 额外:NaviAgent/8 agent SSE 流式 + 工具调用端到端 live 验
 
 ## 10. 第一步
 
-确认上述方向后,从 **Phase 2a live 转换** 开始:把 `ReActControllerAgent.java` 改成 JNI 薄壳(构造调 `native_create`,invoke/stream/configure/getConfig 委托 native),保留类名 + 继承 + 构造器签名。配合 2b/2c 桥接,以 NaviAgent spike 验证全走 rust。
+**Phase 2a live 已完成**(7298070,4-gate 全过)。接手者从 **Phase 2b Rail 桥接** 开始:
+`native_register_callback` for duplex(复刻 singleagent `react_agent.rs:329-385`,改查 `DUPLEX_REACT_AGENT_REGISTRY`)+
+java `registerRail(javaRail)` → `getCallbacks()` 反射 → 逐 `(event,Consumer)` `native_registerCallback` → JniCallbackRail → rust `register_rail`。
+**新需求(plan 原未覆盖)**:rails 调 `getDuplexController()` 须返 rust controller → 需 **DuplexControllerApi 桥**(java 薄壳转发 rust controller 的 publish*/config)。
+详见 `openspec/changes/core-rust-sink/.plan-phase2a-live-thinshell.md` 与第 5 节「未做 — 2b/2c/2d」。
