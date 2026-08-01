@@ -353,3 +353,88 @@ pub extern "system" fn duplex_native_destroy(
     let agent_id = duplex_get_agent_id_from_obj(&mut env, &obj);
     remove_duplex_react_agent(&agent_id);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::registry::{
+        get_duplex_react_agent, register_duplex_react_agent, take_duplex_react_agent,
+    };
+
+    fn test_card() -> AgentCard {
+        AgentCard::new("duplex-jni-test", "DuplexJniTestAgent", "test host")
+    }
+
+    /// Offline `ReactRuntimeConfig` (mirrors `react_controller_agent.rs:590`'s
+    /// `test_runtime_config`): `configure_model_client` builds a reqwest
+    /// client that does NOT touch the network at construction — only when the
+    /// ReactLoop later invokes the model. So `ReActControllerAgent::new` + the
+    /// registry round-trip is a live, network-free exercise of the thin-shell
+    /// rust contract.
+    fn test_runtime_config() -> ReactRuntimeConfig {
+        let mut rc = ReActAgentConfig::new();
+        rc.configure_model_client("OpenAI", "key", "https://x/v1", "m", false);
+        ReactRuntimeConfig::new(rc, "system prompt")
+    }
+
+    async fn build_and_register_agent(id: &str) -> Arc<ReActControllerAgent> {
+        let agent = ReActControllerAgent::new(test_card(), test_runtime_config(), None)
+            .await
+            .expect("agent builds");
+        register_duplex_react_agent(id, Arc::clone(&agent));
+        agent
+    }
+
+    /// The registry round-trip is the rust half of the thin-shell contract:
+    /// `duplex_native_create` registers an `Arc<ReActControllerAgent>` keyed by
+    /// agent-id; `duplex_native_invoke`/`stream`/`get_config` look it up. This
+    /// verifies the lookup yields the same shared `Arc` the ctor built (the
+    /// registry stores the exact `Arc`, not a copy) and the unregister/remove
+    /// path clears it. The "single strong owner" invariant (strong_count==1)
+    /// belongs to the core layer's `react_controller_agent.rs` tests — there
+    /// the agent is never registered, so no extra strong clones exist; here
+    /// the registry itself legitimately holds one, so we don't re-assert it.
+    #[tokio::test]
+    async fn registry_roundtrip_returns_registered_arc() {
+        let agent = build_and_register_agent("duplex-jni-test").await;
+        let looked_up = get_duplex_react_agent("duplex-jni-test")
+            .expect("registered agent is lookable-up");
+        // The registry stores the exact Arc instance the ctor built (shared,
+        // not copied) — invoke/stream/get_config on the JNI hot path all see
+        // the same agent.
+        assert!(Arc::ptr_eq(&agent, &looked_up), "get returns the same Arc");
+        remove_duplex_react_agent("duplex-jni-test");
+        assert!(get_duplex_react_agent("duplex-jni-test").is_none());
+    }
+
+    /// `duplex_native_invoke`/`stream`/`configure` all branch on
+    /// `get_duplex_react_agent(id) -> None` and return a "not found" error
+    /// JSON. Verify that branch's rust contract: a missing id yields None
+    /// (never panics), so the JNI entry surfaces `Agent {id} not found` rather
+    /// than crashing the agent thread.
+    #[tokio::test]
+    async fn missing_agent_lookup_is_none() {
+        assert!(get_duplex_react_agent("nonexistent-agent-id").is_none());
+    }
+
+    /// `duplex_native_configure` takes the `Arc` out of the registry (strong
+    /// count -> 1), `Arc::get_mut`s it, runs the async `configure`, then
+    /// re-inserts (HANDOFF §6 + the `configure_agent` helper). Verify that
+    /// take+re-insert contract: after take the id is unregistered, and after
+    /// re-insert it is lookable-up again (the configure error path re-inserts
+    /// too, so the agent is never lost on a configure failure).
+    #[tokio::test]
+    async fn configure_take_and_reinsert_contract() {
+        let agent = build_and_register_agent("duplex-cfg-test").await;
+        let taken = take_duplex_react_agent("duplex-cfg-test")
+            .expect("take returns the registered Arc");
+        assert!(Arc::ptr_eq(&taken, &agent));
+        // While taken out, the id is unregistered — a concurrent invoke would
+        // surface "not found" (configure is setup-time, no invoke in flight).
+        assert!(get_duplex_react_agent("duplex-cfg-test").is_none());
+        // Re-insert restores the handle.
+        register_duplex_react_agent("duplex-cfg-test", taken);
+        assert!(get_duplex_react_agent("duplex-cfg-test").is_some());
+        remove_duplex_react_agent("duplex-cfg-test");
+    }
+}
