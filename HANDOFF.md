@@ -1,7 +1,7 @@
 # HANDOFF — core-rust-sink duplexagent 薄壳化 (thin-shell delegation)
 
 > 换机交接文档。本机本地曾领先远端 45 个 commit,全部已随本文档推送到 `origin/main`。
-> 接手者:读本文档 + `openspec/changes/core-rust-sink/.plan-duplexagent-thinshell.md`,从「剩余任务」Phase 2b 开始。
+> 接手者:读本文档 + `openspec/changes/core-rust-sink/.plan-duplexagent-thinshell.md`,从「剩余任务」Phase 2c 开始。
 
 ---
 
@@ -10,15 +10,16 @@
 ```bash
 git clone git@atomgit.com:hupii/agent-core-rust.git
 cd agent-core-rust
-git log --oneline -3   # 顶部应为 fa1ee3a (Phase 2a additive)
+git log --oneline -3   # 顶部应为 296f7f2 (Phase 2b)
 ```
 
 | 项 | 值 |
 |---|---|
 | 远端仓库 | `git@atomgit.com:hupii/agent-core-rust.git` (origin/main) |
-| 最新 commit | `7298070 feat(duplexagent): live 转换 ReActControllerAgent.java 为 JNI 薄壳 (core-rust-sink Phase 2a live)` |
+| 最新 commit | `296f7f2 feat(duplexagent): rail/callback bridge + ctx.agent passthrough for rust ReActLoop (core-rust-sink Phase 2b)` |
 | 关联 BBP 仓库(只读,禁止改) | `~/code/Jiuwen-BBP`(含 openjiuwen_demo,8 个 demo agent) |
 | 详细计划 | `openspec/changes/core-rust-sink/.plan-duplexagent-thinshell.md` |
+| 当前阶段计划 | `openspec/changes/core-rust-sink/.plan-phase2b-rail-bridge.md`(已完成) |
 | 详细进度记忆(从原机 memory 拷贝,历史参考) | `docs/handoff/duplexagent-rust-sink-memory.md` |
 | 下沉规则记忆 | `docs/handoff/feedback-sink-only-existing-java-capabilities.md` |
 | 记忆索引(原机全量) | `docs/handoff/MEMORY-index.md` |
@@ -71,11 +72,17 @@ git log --oneline -3   # 顶部应为 fa1ee3a (Phase 2a additive)
 - 4-gate 全过:core 2302 + jni 3 tests 0 fail;jni `mvn install` + BBP `mvn install` BUILD SUCCESS(demo 零修改基于含薄壳的 rust jar 编译过)。
 - **记忆**:jni registry 场景 `Arc::strong_count != 1`(core 层 ==1 断言不适用);configure 走 take→`Arc::get_mut`→re-insert,要求无额外强 Arc clone。详见 memory `duplex-jni-registry-arc-ownership`。
 
-### 未做 — 2b/2c/2d (下一步)
-- **2b Rail 桥接**:`native_register_callback` for duplex(复刻 `react_agent.rs:329`)+ java `registerRail(javaRail)` → `getCallbacks()` 反射 → `native_registerCallback`。+ DuplexControllerApi 桥(rails 调 `getDuplexController()` 须返 rust controller)。
+### 已完成 — Phase 2b rail 桥接 + ctx.agent passthrough (296f7f2, 4-gate 全过)
+- **rail 回调桥**:demo 注册的 rails 经 `JniCallbackRail` 注册到 rust `ReActControllerAgent`,rust ReactLoop fire 时回调 java。
+- **隔离 dispatch(用户钦定)**:`JniCallbackRail` 加 `dispatch_class` + `agent_ref` 字段路由 —— duplex 走 `JniReActControllerAgent.dispatchCallback`(4 参,设 ctx.agent)/ singleagent 走 `JniReActAgent.dispatchCallback`(3 参,**签名/逻辑零改动,完全隔离**)。singleagent `react_agent.rs::native_register_callback` 补两参 `(SINGLEAGENT_DISPATCH_CLASS, None)`,行为不变。
+- **ctx.agent 复用 java ReActControllerAgent(关键简化)**:不新建 JniDuplexHostAgent/JniDuplexControllerApi 薄壳 —— java 2a 薄壳 `ReActControllerAgent` 本身已 `implements DuplexHostAgent`(getConfig 返真实 java `DuplexControllerConfig`,getDuplexController 等全已实现)。注册 rail 时把 `this`(那个 java 实例)作 extra 参传给 native `registerCallback`,rust 存 GlobalRef,dispatch 时作第 4 参传回,java `.agent(agent)` 设 ctx.agent → delegation rails(`InFlightLocalToolInterruptRail` 的 `ctx.getAgent() instanceof DuplexHostAgent` → `getDuplexController().getConfig()`)直接通。
+- **duplex register_rail 取 mut**:duplex registry 存 `Arc<ReActControllerAgent>` 无 Mutex,`register_rail(&mut self)` 复刻 configure 的 take→`Arc::get_mut`→re-insert(setup 时 strong==1 成立)。
+- 4-gate 全过:core 2302 + jni 28 tests 0 fail(singleagent 隔离重跑确认无回归);jni `mvn install` + BBP `mvn install -DskipTests` BUILD SUCCESS。
+- 计划细化见 `openspec/changes/core-rust-sink/.plan-phase2b-rail-bridge.md`。
+
+### 未做 — 2c/2d (下一步)
 - **2c AbilityManager 薄壳**:java `DuplexAbilityManager` 改薄壳(add/registerAll/setters 委托 rust);`getAbilityManager()` 返该薄壳(保 `DuplexAbilityManager` 类型,SystemAgentBootstrap 强转不破)。
-- **2d NaviAgent 端到端 spike**:跑 NaviAgent 全链(SSE 流式 + 工具调用 + rails 回调 java)。**2a 末未验 invoke 真触发 ReactLoop + 序列化往返**(离线需注入 mock model,而 `ReActControllerAgent::new` 无 `with_model` 注入入口,超 2a 范围)→ 2d spike 必测,届时补 `streamCb` 增量 SSE + 验 SNAKE_CASE 序列化对 `ModelRequestConfig`(temperature/topP/maxTokens/enable_thinking)是否真被 rust serde 吃下。
-- 计划细化见 `openspec/changes/core-rust-sink/.plan-phase2a-live-thinshell.md`(2a 已完成,2b/2c/2d 按依赖排序)。
+- **2d NaviAgent 端到端 spike**:跑 NaviAgent 全链(SSE 流式 + 工具调用 + rails 回调 java)。**2a/2b 末未验 invoke 真触发 ReactLoop + 序列化往返**(离线需注入 mock model,而 `ReActControllerAgent::new` 无 `with_model` 注入入口,超 2a 范围)→ 2d spike 必测,届时补 `streamCb` 增量 SSE + 验 SNAKE_CASE 序列化对 `ModelRequestConfig`(temperature/topP/maxTokens/enable_thinking)是否真被 rust serde 吃下 + 验 ctx.agent passthrough 在真 ReactLoop fire 下 delegation rails getConfig 路径。
 
 ---
 
@@ -100,15 +107,15 @@ git log --oneline -3   # 顶部应为 fa1ee3a (Phase 2a additive)
 
 ### Phase 2 — JNI 薄壳 + 桥接(NaviAgent spike)
 
-**2a. live 转换 ReActControllerAgent.java 为薄壳**(未做;additive rust 侧已就位 fa1ee3a):
+**2a. live 转换 ReActControllerAgent.java 为薄壳**(✅ 已完成 7298070):
 - java `ReActControllerAgent.java` 改薄壳:构造调 `native_create` 存句柄;invoke/stream/configure/getConfig 改 native 委托;**保留类名 + 继承 + 构造器签名**(demo `extends` 不破)。
 - ReactRuntimeConfig 序列化:rust `ReActAgentConfig` snake_case serde,java camelCase。**解法**:java 端 Jackson `SNAKE_CASE` 策略(无需 rust 改)。
 - demo 阻抗:`getConfig()` demo 强转 `DuplexControllerConfig` mutate + `configure` 传 java 对象 → getConfig 须返 java + configure 双轨(java apply + native sync)。
 
-**2b. Rail 桥接(复刻 singleagent)**:
-- rust:`native_register_callback` for duplex(复刻 `crates/openjiuwen-jni/src/react_agent.rs:329-385`,改查 duplex agent registry)。
-- java:`registerRail(javaRail)` → `javaRail.getCallbacks()` 反射 → 逐 `(event,Consumer)` `native_registerCallback`。
-- **新需求(plan 原未覆盖)**:rails 调 `getDuplexController()` 须返 rust controller → 需 **DuplexControllerApi 桥**(java 薄壳转发 rust controller 的 publish*/config)。
+**2b. Rail 桥接(复刻 singleagent)**(✅ 已完成 296f7f2):
+- rust:`duplex_native_register_callback` for duplex(复刻 `crates/openjiuwen-jni/src/react_agent.rs:329-385`,改查 duplex agent registry,多一参 `Object agent`,take→get_mut→register_rail→re-insert)。
+- java:`ReActControllerAgent.registerRail` override → `super.registerRail`(java 存)+ `rail.getCallbacks()` 反射 → 逐 `(event,Consumer)` `jniAgent.registerCallback(event.ordinal(), consumer, this, priority)`(传 `this` 作 ctx.agent)。
+- **隔离 dispatch + 复用 java ReActControllerAgent**(plan 调研后简化):不新建 DuplexControllerApi 桥薄壳 —— java 2a 薄壳 ReActControllerAgent 本身已 implements DuplexHostAgent,作 ctx.agent 后 delegation rails 的 `getDuplexController().getConfig()` 直接走 java controller(2a 已 wire)。原 plan 的「DuplexControllerApi 桥」需求被此简化覆盖。
 
 **2c. AbilityManager 薄壳 + 桥接**:
 - java `DuplexAbilityManager` 改薄壳:add/registerAll/setters 委托 rust。`getAbilityManager()` 返该薄壳。
