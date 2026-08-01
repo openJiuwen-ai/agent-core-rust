@@ -49,6 +49,7 @@ import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackEvent;
 import com.openjiuwen.core.singleagent.rail.AgentRail;
 import com.openjiuwen.core.duplexagent.base.DuplexControllerConfigSupport;
+import com.openjiuwen.core.foundation.tool.ToolCard;
 import com.openjiuwen.jni.JniReActControllerAgent;
 
 import com.google.gson.Gson;
@@ -82,7 +83,12 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
 
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
 
-    private final DuplexAbilityManager duplexAbilityManager = new DuplexAbilityManager();
+    // 2c-β-4: bridging subclass double-writes tool-card schema — super (java
+    // registry) + jniAgent.addTool (rust shared inbox) — so the rust ReactLoop's
+    // list_tool_info sees the tool (the LLM queries the rust manager, not this
+    // java one). jniAgent is injected after construction (setJniAgentSink) since
+    // the field initializer runs before the ctor body assigns jniAgent.
+    private final BridgingDuplexAbilityManager duplexAbilityManager = new BridgingDuplexAbilityManager();
     private ControllerConfig config;
     private final DuplexController controller;
     private final ConcurrentContextEngine contextEngine;
@@ -137,6 +143,12 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
         // lib absent / config blob malformed) must never break demo boot —
         // fall back to null and the legacy java invoke path.
         this.jniAgent = buildRustAgent(card, runtimeConfig, contextEngineConfig);
+        // 2c-β-4: now that jniAgent is assigned, wire the ability manager's
+        // tool-card sink so subsequent add(toolCard) calls double-write to rust.
+        // (Tools added before this line — none in practice — only land in java.)
+        if (this.jniAgent != null) {
+            duplexAbilityManager.setJniAgentSink(this.jniAgent);
+        }
     }
 
     /**
@@ -629,6 +641,65 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
             duplexTarget.setEnableImmediateMatcherToolDispatch(
                     duplexSource.isEnableImmediateMatcherToolDispatch());
             duplexTarget.setAllowParallelSessionQueries(duplexSource.isAllowParallelSessionQueries());
+        }
+    }
+
+    /**
+     * 2c-β-4 tool schema bridge: a {@link DuplexAbilityManager} that
+     * double-writes {@link ToolCard} adds — {@code super.add} lands the card
+     * in the Java registry (java {@code listToolInfo}, java dispatch), and a
+     * copy of the card's schema is forwarded to the Rust agent via
+     * {@link JniReActControllerAgent#addTool} so the Rust ReactLoop's
+     * {@code list_tool_info} (merged with the rust shared inbox) surfaces it
+     * to the LLM. The LLM queries the Rust manager, not this Java one, so
+     * without the forward the LLM sees no tools. Workflow/Agent/Mcp adds are
+     * not bridged (schema bridge only covers tools). Tool *instances* stay on
+     * the Java {@code Runner.resourceMgr()}; dispatch bridge is a later cut.
+     */
+    static final class BridgingDuplexAbilityManager extends DuplexAbilityManager {
+
+        private volatile JniReActControllerAgent jniAgent;
+
+        void setJniAgentSink(JniReActControllerAgent jniAgent) {
+            this.jniAgent = jniAgent;
+        }
+
+        @Override
+        public AbilityManager.AddAbilityResult add(Object ability) {
+            AbilityManager.AddAbilityResult result = super.add(ability);
+            JniReActControllerAgent sink = this.jniAgent;
+            if (sink == null) {
+                return result;
+            }
+            if (ability instanceof ToolCard tc) {
+                forwardCard(sink, tc);
+            } else if (ability instanceof List<?> list) {
+                for (Object item : list) {
+                    if (item instanceof ToolCard tc) {
+                        forwardCard(sink, tc);
+                    }
+                }
+            }
+            return result;
+        }
+
+        private void forwardCard(JniReActControllerAgent sink, ToolCard tc) {
+            try {
+                String cardJson = GSON.toJson(Map.of(
+                        "id", tc.getId() != null ? tc.getId() : "",
+                        "name", tc.getName() != null ? tc.getName() : "",
+                        "description", tc.getDescription() != null ? tc.getDescription() : "",
+                        "input_params", tc.getInputParams() != null ? tc.getInputParams() : Map.of()
+                ));
+                sink.addTool(cardJson);
+            } catch (Throwable t) {
+                // A rust-side failure (agent not found, serde mismatch) must
+                // not break the java-side add — the card is already in the java
+                // registry; just log and continue (mirrors registerCallback's
+                // swallow-and-warn contract).
+                Loggers.AGENT.warning("addTool (rust schema bridge) failed for tool "
+                        + tc.getName() + ": " + t);
+            }
         }
     }
 }

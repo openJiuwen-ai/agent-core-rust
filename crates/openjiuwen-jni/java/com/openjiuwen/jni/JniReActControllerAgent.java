@@ -79,6 +79,23 @@ public class JniReActControllerAgent {
     public native String getConfig();
 
     /**
+     * Add a tool card's schema to the Rust agent's ability manager (2c-β-4
+     * tool schema bridge). The duplex ReactLoop queries the Rust
+     * {@code duplex_ability_manager.list_tool_info()} for the LLM, but the
+     * Java demo registers tools on the Java {@code DuplexAbilityManager}
+     * (a separate instance) — so the LLM saw an empty list and never
+     * tool_called. {@code BridgingDuplexAbilityManager.addSingle} double-writes
+     * (super + this) so the card schema lands on the Rust shared inbox too.
+     * Tool *instances* stay on the Java {@code Runner.resourceMgr()}; dispatch
+     * bridge is a later cut — this only forwards the schema.
+     *
+     * @param toolCardJson the tool card JSON (snake_case keys: name/id/
+     *                     description/input_params)
+     * @return JSON result string ({@code {"added": "<name>"}} on success)
+     */
+    public native String addTool(String toolCardJson);
+
+    /**
      * Register a rail/callback for a specific event, plus the Java
      * {@code ReActControllerAgent} instance to dispatch back into as
      * {@code ctx.agent}. Wraps the Java {@code callback}

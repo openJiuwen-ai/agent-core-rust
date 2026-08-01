@@ -45,6 +45,7 @@ use openjiuwen_core::single_agent::base::BaseAgent;
 use openjiuwen_core::single_agent::card::AgentCard;
 use openjiuwen_core::single_agent::rail::AgentCallbackEvent;
 use openjiuwen_core::single_agent::react_config::ReActAgentConfig;
+use openjiuwen_core::foundation::tool::base::ToolCard;
 
 use crate::helpers::*;
 use crate::jni_callback_rail::{DUPLEX_DISPATCH_CLASS, JniCallbackRail};
@@ -86,6 +87,12 @@ pub fn register_duplex_react_agent_methods(env: &mut JNIEnv) {
             name: jni::strings::JNIString::from("getConfig"),
             sig: jni::strings::JNIString::from("()Ljava/lang/String;"),
             fn_ptr: duplex_native_get_config as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("addTool"),
+            // (toolCardJson) -> ok/error json string
+            sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
+            fn_ptr: duplex_native_add_tool as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("registerCallback"),
@@ -354,6 +361,51 @@ pub extern "system" fn duplex_native_get_config(
 
     let config = agent_arc.get_config();
     jni_ok_json(&mut env, &config)
+}
+
+/// `&self` add-tool-schema: get the `Arc` from the registry (shared ref, no
+/// take) and call `add_tool_shared`. 2c-β-4: the duplex ReactLoop queries the
+/// rust `duplex_ability_manager.list_tool_info()` for the LLM, but the java
+/// demo registers tools on the java `DuplexAbilityManager` (a separate
+/// instance) — so the LLM saw an empty tool list and never tool_called. The
+/// java side now double-writes (BridgingDuplexAbilityManager.addSingle calls
+/// super + this) so the card schema lands on the rust shared inbox too.
+/// `add_tool_shared` writes under the manager's internal `Mutex` (no
+/// `Arc::get_mut`, no take — same 路 W-narrow as register_rail_shared /
+/// configure_shared). Tool *instances* stay on the java `Runner.resourceMgr()`;
+/// dispatch bridge is a later cut — this only forwards the schema.
+#[no_mangle]
+pub extern "system" fn duplex_native_add_tool(
+    mut env: JNIEnv,
+    obj: JObject,
+    tool_card_json: JString,
+) -> jstring {
+    let agent_id = duplex_get_agent_id_from_obj(&mut env, &obj);
+    let tc_str = extract_jstring(&mut env, tool_card_json);
+
+    let agent_arc = match get_duplex_react_agent(&agent_id) {
+        Some(a) => a,
+        None => return jni_error_json(&mut env, &format!("Agent {} not found", agent_id), 120100),
+    };
+
+    let tc_value: serde_json::Value = serde_json::from_str(&tc_str)
+        .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
+    let tool_name = tc_value.get("name").and_then(|n| n.as_str()).unwrap_or("");
+    let tool_id = tc_value.get("id").and_then(|i| i.as_str()).unwrap_or(tool_name);
+    let tool_desc = tc_value.get("description").and_then(|d| d.as_str()).unwrap_or("");
+    let params = tc_value
+        .get("input_params")
+        .cloned()
+        .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
+    let card = ToolCard::new(tool_id, tool_name, tool_desc).with_params(params);
+
+    let result = crate::TOKIO_RUNTIME
+        .block_on(async { agent_arc.add_tool_shared(card).await });
+
+    match result {
+        Ok(()) => jni_ok_json(&mut env, &serde_json::json!({ "added": tool_name })),
+        Err(e) => jni_result_or_error(&mut env, Err(e)),
+    }
 }
 
 #[no_mangle]

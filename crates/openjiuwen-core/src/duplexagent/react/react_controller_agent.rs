@@ -38,6 +38,7 @@ use crate::duplexagent::base::{
     DuplexControllerApi, DuplexControllerConfig, DuplexHostAgent,
 };
 use crate::duplexagent::duplex_ability_manager::DuplexAbilityManager;
+use crate::foundation::tool::base::ToolCard;
 use crate::duplexagent::duplex_controller::{DuplexController, ParallelControllerStream};
 use crate::duplexagent::react::background_completion_policy::ResultDelivery;
 use crate::duplexagent::react::react_loop::ReactLoop;
@@ -447,6 +448,20 @@ impl ReActControllerAgent {
         // Late-registered rails with tools will register the rail (so its
         // lifecycle hooks fire) but not their tools (tool dispatch misses them).
         self.callback_manager.register_rail_shared(rail).await;
+        Ok(())
+    }
+
+    /// `&self` variant of [`BaseAgent::ability_manager_mut().add`] for the
+    /// duplex JNI late-registration path. Same `Arc::get_mut` impedance as
+    /// [`Self::register_rail_shared`] — the `init()`-stashed `Weak` back-refs
+    /// block `&mut self` on the `duplex_ability_manager`, so the trait `&mut`
+    /// `add(card)` is unreachable at registration time. This entry stores the
+    /// card's schema under the ability manager's internal-`Mutex` inbox; the
+    /// ReactLoop's `list_tool_info` drains a snapshot (merged with `base`) so
+    /// the LLM sees the tool. Tool *instances* stay on the java
+    /// `Runner.resourceMgr()`; dispatch bridge is a later cut.
+    pub async fn add_tool_shared(&self, card: ToolCard) -> Result<(), BaseError> {
+        self.duplex_ability_manager.add_tool_shared(card);
         Ok(())
     }
 

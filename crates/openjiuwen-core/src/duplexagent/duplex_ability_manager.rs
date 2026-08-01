@@ -84,6 +84,14 @@ pub struct DuplexAbilityManager {
     /// Cache of duplex `AsyncMcpTool` wrappers keyed by tool card id (java
     /// `ConcurrentHashMap<String, AsyncMcpTool> duplexMcpToolCache`).
     duplex_mcp_tool_cache: Mutex<HashMap<String, Arc<AsyncMcpTool>>>,
+    /// Late-registered tool cards (schema only) added via the JNI `&self` path
+    /// (2c-β-4: `add_tool_shared`). Same `Arc::get_mut` impedance as
+    /// [`crate::duplexagent::react::react_controller_agent::ReActControllerAgent::register_rail_shared`]
+    /// — the `init()`-stashed `Weak` back-refs block `&mut self.add`, so a
+    /// shared inbox under a `Mutex` is the only reachable write path. Drained as
+    /// a snapshot by [`list_tool_info`] (merged with `base`). Tool *instances*
+    /// stay on the java `Runner.resourceMgr()`; dispatch bridge is a later cut.
+    shared_tool_cards: Mutex<HashMap<String, ToolCard>>,
 }
 
 impl DuplexAbilityManager {
@@ -97,6 +105,7 @@ impl DuplexAbilityManager {
             mcp_async_task_result_sink: None,
             mcp_async_task_prompt_config: McpAsyncTaskPromptConfig::default(),
             duplex_mcp_tool_cache: Mutex::new(HashMap::new()),
+            shared_tool_cards: Mutex::new(HashMap::new()),
         }
     }
 
@@ -141,6 +150,28 @@ impl DuplexAbilityManager {
     pub fn add(&mut self, card: ToolCard) -> AddAbilityResult {
         self.base.add(card)
     }
+
+    /// `&self` variant of [`Self::add`] for the duplex JNI late-registration
+    /// path. The duplex registry stores `Arc<ReActControllerAgent>` with no
+    /// inner `Mutex`, so the `&mut self.add` trait path is served by `take` +
+    /// `Arc::get_mut` + re-insert — but `init()` stashed a `Weak` back-ref into
+    /// the controller's executor/handler (cycle break), and `Arc::get_mut`
+    /// returns `None` while any `Weak` points at the `Arc` (regardless of
+    /// `strong_count`), so `&mut self` is unreachable at registration time.
+    /// This entry stores the card's schema under the internal-`Mutex` inbox;
+    /// [`Self::list_tool_info`] drains a snapshot (merged with `base`) so the
+    /// LLM sees the tool. Tool *instances* are not bridged here — they stay on
+    /// the java `Runner.resourceMgr()`; dispatch bridge is a later cut.
+    pub fn add_tool_shared(&self, card: ToolCard) {
+        let key = if !card.name().is_empty() {
+            card.name().to_string()
+        } else {
+            card.id().to_string()
+        };
+        let mut shared = self.shared_tool_cards.lock().expect("shared_tool_cards lock poisoned");
+        shared.insert(key, card);
+    }
+
     pub fn add_tool(&mut self, tool: Arc<dyn Tool>) -> AddAbilityResult {
         self.base.add_tool(tool)
     }
@@ -619,7 +650,21 @@ impl McpAsyncTaskResultSinkSource for DuplexAbilityManager {
 #[async_trait]
 impl AbilityManager for DuplexAbilityManager {
     fn list_tool_info(&self) -> Vec<ToolInfo> {
-        Self::dedupe_tool_infos_by_name(AbilityManager::list_tool_info(&self.base))
+        // Merge the base registry's ToolInfo with the late-registered
+        // `shared_tool_cards` (JNI `&self` path, 2c-β-4). Short lock to snapshot
+        // the cards out, then `tool_info()` each — same conversion `base`
+        // `list_tool_info` uses. Dedupe by name last (java `dedupeToolInfosByName`).
+        let mut infos: Vec<ToolInfo> = AbilityManager::list_tool_info(&self.base);
+        {
+            let shared = self
+                .shared_tool_cards
+                .lock()
+                .expect("shared_tool_cards lock poisoned");
+            for card in shared.values() {
+                infos.push(card.tool_info());
+            }
+        }
+        Self::dedupe_tool_infos_by_name(infos)
     }
 
     async fn execute(
