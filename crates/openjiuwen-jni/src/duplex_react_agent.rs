@@ -455,10 +455,17 @@ pub extern "system" fn duplex_native_register_callback(
         Some(agent_ref),
     );
 
-    // take → Arc::get_mut → register_rail → re-insert (same pattern as
-    // duplex_native_configure; the duplex registry has no Mutex so &mut is
-    // only reachable via take+get_mut).
-    let mut agent_arc = match take_duplex_react_agent(&agent_id) {
+    // 2c-β-1: get (not take) + register_rail_shared (not Arc::get_mut). The
+    // duplex registry stores `Arc<ReActControllerAgent>` with no inner Mutex,
+    // and `init()` stashed a `Weak` back-ref into the controller's
+    // executor/handler (cycle break). `Arc::get_mut` returns `None` while any
+    // `Weak` points at the `Arc` (regardless of `strong_count`), so the prior
+    // take→get_mut→re-insert path failed with "concurrent strong reference"
+    // at every registerCallback. `register_rail_shared(&self, ...)` inits +
+    // stores the rail via the callback manager's internal-`Mutex` inbox —
+    // reachable with a shared `&self`, no `Arc::get_mut`, no re-insert. The
+    // agent stays in the registry throughout (no take/re-insert churn).
+    let agent_arc = match get_duplex_react_agent(&agent_id) {
         Some(a) => a,
         None => {
             log::warn!(
@@ -470,19 +477,8 @@ pub extern "system" fn duplex_native_register_callback(
     };
 
     let rail_box: Box<dyn openjiuwen_core::single_agent::rail::AgentRail> = Box::new(rail);
-    let result = crate::TOKIO_RUNTIME.block_on(async {
-        let agent = Arc::get_mut(&mut agent_arc).ok_or_else(|| {
-            build_error(
-                StatusCode::AgentControllerRuntimeError,
-                "concurrent strong reference to duplex agent during register_rail",
-            )
-        })?;
-        agent.register_rail(rail_box).await
-    });
-
-    // Re-insert regardless of outcome so the agent is never lost (a failed
-    // register_rail still leaves the agent in the registry for invoke/stream).
-    register_duplex_react_agent(&agent_id, agent_arc);
+    let result = crate::TOKIO_RUNTIME
+        .block_on(async { agent_arc.register_rail_shared(rail_box).await });
 
     if let Err(e) = result {
         log::warn!("duplex registerCallback: register_rail failed: {}", e);

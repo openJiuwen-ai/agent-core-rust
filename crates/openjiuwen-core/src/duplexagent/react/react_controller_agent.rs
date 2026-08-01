@@ -412,6 +412,36 @@ fn apply_config_field(config: &mut DuplexControllerConfig, key: &str, value: &Va
     true
 }
 
+impl ReActControllerAgent {
+    /// `&self` variant of [`BaseAgent::register_rail`] for the duplex JNI
+    /// late-registration path. The duplex registry stores
+    /// `Arc<ReActControllerAgent>` with no inner `Mutex`, so the trait
+    /// `register_rail(&mut self, ...)` is served by `take` + `Arc::get_mut`
+    /// + re-insert — but `init()` stashed a `Weak` back-ref into the
+    /// controller's executor/handler (cycle break), and `Arc::get_mut` returns
+    /// `None` while any `Weak` points at the `Arc` (regardless of
+    /// `strong_count`), so `&mut self` is unreachable at registration time.
+    /// This entry inits the rail + stores it via the callback manager's
+    /// internal-`Mutex` inbox
+    /// ([`AgentCallbackManager::register_rail_shared`]) — reachable with
+    /// `&self`, no `Arc::get_mut`. Mirrors `register_rail`'s init + store;
+    /// the `rail.tools()` fold into `duplex_ability_manager` is deferred to a
+    /// later 2c-β cut (it needs `&mut duplex_ability_manager`, which has the
+    /// same `Arc::get_mut` impedance — see `.plan-phase2d-spike-results.md`).
+    pub async fn register_rail_shared(
+        &self,
+        mut rail: Box<dyn crate::single_agent::rail::AgentRail>,
+    ) -> Result<(), BaseError> {
+        rail.init(self as &dyn crate::single_agent::rail::AgentRef);
+        // TODO(2c-β): fold rail.tools() into duplex_ability_manager once that
+        // manager gains an internal-Mutex add path (currently &mut only).
+        // Late-registered rails with tools will register the rail (so its
+        // lifecycle hooks fire) but not their tools (tool dispatch misses them).
+        self.callback_manager.register_rail_shared(rail).await;
+        Ok(())
+    }
+}
+
 #[async_trait]
 impl BaseAgent for ReActControllerAgent {
     fn card(&self) -> &AgentCard {
