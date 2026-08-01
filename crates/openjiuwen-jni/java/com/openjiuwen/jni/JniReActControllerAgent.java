@@ -18,6 +18,16 @@ package com.openjiuwen.jni;
  * {@code nativeCreate} - faithful for agents that don't customise those
  * formatters (NaviAgent); custom-formatter agents (SystemAgent) defer the
  * java-&gt;rust formatter bridge to a later phase.
+ *
+ * <p>Rail/callback dispatch: the 4-arg {@link #dispatchCallback} is the
+ * duplex counterpart of {@link JniReActAgent#dispatchCallback}, the only
+ * difference being it sets {@code ctx.agent = agent} (the Java
+ * {@code ReActControllerAgent} instance passed at register time, which itself
+ * {@code implements DuplexHostAgent}). This lets delegation rails
+ * ({@code InFlightLocalToolInterruptRail}) reach
+ * {@code ctx.getAgent().getDuplexController().getConfig()} on the rust path.
+ * The singleagent 3-arg {@link JniReActAgent#dispatchCallback} is untouched —
+ * fully isolated.
  */
 public class JniReActControllerAgent {
 
@@ -69,6 +79,25 @@ public class JniReActControllerAgent {
     public native String getConfig();
 
     /**
+     * Register a rail/callback for a specific event, plus the Java
+     * {@code ReActControllerAgent} instance to dispatch back into as
+     * {@code ctx.agent}. Wraps the Java {@code callback}
+     * (a {@code Consumer<AgentCallbackContext>}) as a Rust {@code AgentRail}
+     * and registers it via {@code register_rail}. The Rust react_loop fires
+     * the matching event method; the rail then calls back into Java with an
+     * {@code AgentCallbackContext} whose {@code agent} field is set to the
+     * passed {@code agent} (a {@code DuplexHostAgent}).
+     *
+     * @param eventOrdinal  the {@link com.openjiuwen.core.singleagent.rail.AgentCallbackEvent#ordinal()}
+     * @param callback      Java {@code Consumer<AgentCallbackContext>} (opaque Object)
+     * @param agent         the Java {@code ReActControllerAgent} instance (its {@code this});
+     *                      set as {@code ctx.agent} so delegation rails reach it
+     * @param priority      lower runs first (currently unused)
+     */
+    public native void registerCallback(
+            int eventOrdinal, Object callback, Object agent, int priority);
+
+    /**
      * Destroy the agent - removes it from the registry.
      */
     public native void destroy();
@@ -77,6 +106,70 @@ public class JniReActControllerAgent {
         return agentId;
     }
 
+    /**
+     * Bridge helper invoked from Rust (via JNI) when a registered rail fires.
+     * Duplex counterpart of
+     * {@link JniReActAgent#dispatchCallback(Object, String, String)}: same
+     * parseInputs/GSON logic, but sets {@code ctx.agent = agent} (the Java
+     * {@code ReActControllerAgent} passed at register time, a
+     * {@code DuplexHostAgent}) so delegation rails that depend on
+     * {@code ctx.getAgent()} work on the rust path.
+     *
+     * @param callback     the Java {@code Consumer<AgentCallbackContext>} registered earlier
+     * @param inputsJson   JSON of the EventInputs (ToolCallInputs shape for tool events)
+     * @param exceptionMsg optional exception message (null unless error event)
+     * @param agent        the Java agent instance to set as {@code ctx.agent} (may be null)
+     */
+    public static void dispatchCallback(
+            Object callback, String inputsJson, String exceptionMsg, Object agent) {
+        try {
+            Object inputs = parseInputs(inputsJson);
+            com.openjiuwen.core.singleagent.rail.AgentCallbackContext ctx =
+                    com.openjiuwen.core.singleagent.rail.AgentCallbackContext.builder()
+                            .inputs(inputs instanceof com.openjiuwen.core.singleagent.rail.EventInputs
+                                    ? (com.openjiuwen.core.singleagent.rail.EventInputs) inputs
+                                    : null)
+                            .exception(exceptionMsg != null ? new RuntimeException(exceptionMsg) : null)
+                            .agent(agent)
+                            .build();
+            @SuppressWarnings("unchecked")
+            java.util.function.Consumer<com.openjiuwen.core.singleagent.rail.AgentCallbackContext> consumer =
+                    (java.util.function.Consumer<com.openjiuwen.core.singleagent.rail.AgentCallbackContext>) callback;
+            consumer.accept(ctx);
+        } catch (Exception e) {
+            // Swallow — a callback failure must never break the Rust react loop
+            System.err.println("dispatchCallback error: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Parse a JSON inputs blob into a Java EventInputs (ToolCallInputs for
+     * tool events). Returns null if the JSON is empty/unparseable. Mirrors
+     * {@link JniReActAgent#parseInputs}.
+     */
+    private static com.openjiuwen.core.singleagent.rail.EventInputs parseInputs(String inputsJson) {
+        if (inputsJson == null || inputsJson.isEmpty() || inputsJson.equals("null")) {
+            return null;
+        }
+        try {
+            return GSON.fromJson(inputsJson,
+                    com.openjiuwen.core.singleagent.rail.ToolCallInputs.class);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static final com.google.gson.Gson GSON =
+            new com.google.gson.GsonBuilder()
+                    .disableHtmlEscaping()
+                    // Rust fire_tool_event serializes ToolCallInputs with snake_case keys
+                    // (tool_call/tool_name/tool_args/tool_result/tool_msg); the Java POJO uses
+                    // camelCase fields with no @SerializedName. Lower-case-with-underscores
+                    // policy binds them correctly so rail callbacks see real values
+                    // instead of nulls. Mirrors JniReActAgent.GSON.
+                    .setFieldNamingPolicy(com.google.gson.FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES)
+                    .create();
+
     @Override
     protected void finalize() {
         if (agentId != null) {
@@ -84,3 +177,4 @@ public class JniReActControllerAgent {
         }
     }
 }
+

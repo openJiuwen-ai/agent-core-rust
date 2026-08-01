@@ -30,7 +30,7 @@
 
 use jni::JNIEnv;
 use jni::objects::{JClass, JObject, JString};
-use jni::sys::jstring;
+use jni::sys::{jint, jstring};
 
 use std::sync::Arc;
 
@@ -43,9 +43,11 @@ use openjiuwen_core::duplexagent::react::react_runtime_config::ReactRuntimeConfi
 use openjiuwen_core::session::session::create_agent_session;
 use openjiuwen_core::single_agent::base::BaseAgent;
 use openjiuwen_core::single_agent::card::AgentCard;
+use openjiuwen_core::single_agent::rail::AgentCallbackEvent;
 use openjiuwen_core::single_agent::react_config::ReActAgentConfig;
 
 use crate::helpers::*;
+use crate::jni_callback_rail::{DUPLEX_DISPATCH_CLASS, JniCallbackRail};
 use crate::registry::{
     get_duplex_react_agent, register_duplex_react_agent, remove_duplex_react_agent,
     take_duplex_react_agent,
@@ -85,6 +87,14 @@ pub fn register_duplex_react_agent_methods(env: &mut JNIEnv) {
             name: jni::strings::JNIString::from("getConfig"),
             sig: jni::strings::JNIString::from("()Ljava/lang/String;"),
             fn_ptr: duplex_native_get_config as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("registerCallback"),
+            // (int eventOrdinal, Object callback, Object agent, int priority)
+            sig: jni::strings::JNIString::from(
+                "(ILjava/lang/Object;Ljava/lang/Object;I)V",
+            ),
+            fn_ptr: duplex_native_register_callback as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("destroy"),
@@ -352,6 +362,119 @@ pub extern "system" fn duplex_native_destroy(
 ) {
     let agent_id = duplex_get_agent_id_from_obj(&mut env, &obj);
     remove_duplex_react_agent(&agent_id);
+}
+
+/// Register a Java `Consumer<AgentCallbackContext>` as a Rust `AgentRail`
+/// bound to one event, plus the Java `ReActControllerAgent` instance (`agent`)
+/// to dispatch back into as `ctx.agent` (so delegation rails reach
+/// `getDuplexController().getConfig()` via `ctx.getAgent()`).
+///
+/// `event_ordinal` is `AgentCallbackEvent.ordinal()` in **Java enum order**
+/// (0=BEFORE_INVOKE,1=AFTER_INVOKE,2=BEFORE_TASK_ITERATION,
+/// 3=AFTER_TASK_ITERATION,4=BEFORE_MODEL_CALL,5=AFTER_MODEL_CALL,
+/// 6=ON_MODEL_EXCEPTION,7=BEFORE_TOOL_CALL,8=AFTER_TOOL_CALL,
+/// 9=ON_TOOL_EXCEPTION). The Rust enum's repr order differs, so we map
+/// manually (never `as`) — mirrors `react_agent.rs::native_register_callback`.
+///
+/// The duplex registry stores `Arc<ReActControllerAgent>` (no `Mutex`), so
+/// `register_rail(&mut self, ...)` is served by the same take→`Arc::get_mut`→
+/// re-insert pattern as `duplex_native_configure` (safe at setup time, before
+/// the ReactLoop runs and holds only a `Weak` back-ref).
+#[no_mangle]
+pub extern "system" fn duplex_native_register_callback(
+    mut env: JNIEnv,
+    obj: JObject,
+    event_ordinal: jint,
+    callback: JObject,
+    agent: JObject,
+    priority: jint,
+) {
+    let agent_id = duplex_get_agent_id_from_obj(&mut env, &obj);
+    let event = match event_ordinal {
+        0 => AgentCallbackEvent::BeforeInvoke,
+        1 => AgentCallbackEvent::AfterInvoke,
+        // Java enum order (singleagent/rail/AgentCallbackEvent.java):
+        // BEFORE_TASK_ITERATION=2, AFTER_TASK_ITERATION=3, BEFORE_MODEL_CALL=4,
+        // AFTER_MODEL_CALL=5, ON_MODEL_EXCEPTION=6, BEFORE_TOOL_CALL=7,
+        // AFTER_TOOL_CALL=8, ON_TOOL_EXCEPTION=9
+        2 => AgentCallbackEvent::BeforeTaskIteration,
+        3 => AgentCallbackEvent::AfterTaskIteration,
+        4 => AgentCallbackEvent::BeforeModelCall,
+        5 => AgentCallbackEvent::AfterModelCall,
+        6 => AgentCallbackEvent::OnModelException,
+        7 => AgentCallbackEvent::BeforeToolCall,
+        8 => AgentCallbackEvent::AfterToolCall,
+        9 => AgentCallbackEvent::OnToolException,
+        _ => {
+            log::warn!(
+                "duplex registerCallback: unknown event ordinal {}",
+                event_ordinal
+            );
+            return;
+        }
+    };
+
+    let cb_ref = match env.new_global_ref(&callback) {
+        Ok(g) => g,
+        Err(e) => {
+            log::error!(
+                "duplex registerCallback: failed to create callback GlobalRef: {}",
+                e
+            );
+            return;
+        }
+    };
+    let agent_ref = match env.new_global_ref(&agent) {
+        Ok(g) => g,
+        Err(e) => {
+            log::error!(
+                "duplex registerCallback: failed to create agent GlobalRef: {}",
+                e
+            );
+            return;
+        }
+    };
+
+    let rail = JniCallbackRail::new(
+        cb_ref,
+        event,
+        priority,
+        DUPLEX_DISPATCH_CLASS,
+        Some(agent_ref),
+    );
+
+    // take → Arc::get_mut → register_rail → re-insert (same pattern as
+    // duplex_native_configure; the duplex registry has no Mutex so &mut is
+    // only reachable via take+get_mut).
+    let mut agent_arc = match take_duplex_react_agent(&agent_id) {
+        Some(a) => a,
+        None => {
+            log::warn!(
+                "duplex registerCallback: agent {} not found in registry",
+                agent_id
+            );
+            return;
+        }
+    };
+
+    let rail_box: Box<dyn openjiuwen_core::single_agent::rail::AgentRail> = Box::new(rail);
+    let result = crate::TOKIO_RUNTIME.block_on(async {
+        let agent = Arc::get_mut(&mut agent_arc).ok_or_else(|| {
+            build_error(
+                StatusCode::AgentControllerRuntimeError,
+                "concurrent strong reference to duplex agent during register_rail",
+            )
+        })?;
+        agent.register_rail(rail_box).await
+    });
+
+    // Re-insert regardless of outcome so the agent is never lost (a failed
+    // register_rail still leaves the agent in the registry for invoke/stream).
+    register_duplex_react_agent(&agent_id, agent_arc);
+
+    if let Err(e) = result {
+        log::warn!("duplex registerCallback: register_rail failed: {}", e);
+    }
 }
 
 #[cfg(test)]

@@ -45,11 +45,16 @@ import java.util.List;
 import java.util.Map;
 import com.openjiuwen.core.singleagent.AbilityManager;
 import com.openjiuwen.core.singleagent.BaseAgent;
+import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
+import com.openjiuwen.core.singleagent.rail.AgentCallbackEvent;
+import com.openjiuwen.core.singleagent.rail.AgentRail;
 import com.openjiuwen.core.duplexagent.base.DuplexControllerConfigSupport;
 import com.openjiuwen.jni.JniReActControllerAgent;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+
+import java.util.function.Consumer;
 
 /**
  * ReAct controller agent with Matcher routing and {@link ReactLoop} task execution.
@@ -241,6 +246,51 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
     @Override
     public Object getConfig() {
         return config;
+    }
+
+    /**
+     * Register a rail on BOTH the Java {@link BaseAgent} storage (so the Java
+     * ReactLoop path + 2a fallback still see it) AND the Rust
+     * {@code ReActControllerAgent} (via {@link JniReActControllerAgent#
+     * registerCallback}) so the Rust {@code react_loop_stream} fires it.
+     * Each Java {@code Consumer<AgentCallbackContext>} reflected out of the
+     * rail is wrapped as a Rust {@code AgentRail} bound to one event; the Rust
+     * rail dispatches back into the Java consumer with {@code ctx.agent = this}
+     * (this Java {@code ReActControllerAgent}, a {@link DuplexHostAgent}), so
+     * delegation rails reach {@code ctx.getAgent().getDuplexController()}.
+     *
+     * <p>Dual-track (Java store + Rust register) keeps the same rail object on
+     * both paths. When {@code jniAgent} is null (rust construction failed, 2a
+     * fallback to pure Java), this degrades to {@code super.registerRail}.
+     *
+     * @param rail the rail to register
+     * @return this agent
+     */
+    @Override
+    public BaseAgent registerRail(AgentRail rail) {
+        super.registerRail(rail);
+        if (jniAgent == null || rail == null) {
+            return this;
+        }
+        Map<AgentCallbackEvent, Consumer<AgentCallbackContext>> callbacks = rail.getCallbacks();
+        if (callbacks == null || callbacks.isEmpty()) {
+            return this;
+        }
+        int priority = rail.getPriority();
+        for (Map.Entry<AgentCallbackEvent, Consumer<AgentCallbackContext>> entry : callbacks.entrySet()) {
+            AgentCallbackEvent event = entry.getKey();
+            Consumer<AgentCallbackContext> callback = entry.getValue();
+            if (callback == null) {
+                continue;
+            }
+            try {
+                jniAgent.registerCallback(event.ordinal(), callback, this, priority);
+            } catch (UnsatisfiedLinkError | RuntimeException e) {
+                Loggers.AGENT.warning("registerCallback (rust) failed for event "
+                        + event + ": " + e.getMessage());
+            }
+        }
+        return this;
     }
 
     public DuplexController getController() {

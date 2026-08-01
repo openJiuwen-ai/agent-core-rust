@@ -6,8 +6,23 @@
 //!
 //! Pattern mirrors `jni_stream_callback.rs`: store a `GlobalRef` to the Java
 //! callback object, and on each fire (on a tokio worker thread) attach to the
-//! JVM via `JVM_RAW` + `attach_current_thread_permanently` and invoke the
-//! static `JniReActAgent.dispatchCallback(callback, inputsJson, exceptionMsg)`.
+//! JVM via `JVM_RAW` + `attach_current_thread_permanently` and invoke a static
+//! `dispatchCallback` helper that rebuilds a Java `AgentCallbackContext` from
+//! the JSON inputs + exception and calls `consumer.accept(ctx)`.
+//!
+//! # Dispatch routing (singleagent vs duplex, isolated)
+//! `dispatch_class` selects which Java helper receives the call:
+//! - singleagent (`"com/openjiuwen/jni/JniReActAgent"`) → 3-arg
+//!   `dispatchCallback(callback, inputsJson, exceptionMsg)` — does NOT set
+//!   `ctx.agent` (singleagent rails don't depend on it). Signature/logic
+//!   untouched, fully isolated.
+//! - duplex (`"com/openjiuwen/jni/JniReActControllerAgent"`) → 4-arg
+//!   `dispatchCallback(callback, inputsJson, exceptionMsg, agent)` where
+//!   `agent` is the `GlobalRef` to the Java `ReActControllerAgent` instance
+//!   passed at register time (the Java `this`); the duplex helper sets
+//!   `ctx.agent = agent`, so `ctx.getAgent() instanceof DuplexHostAgent` holds
+//!   and delegation rails (`InFlightLocalToolInterruptRail`) reach
+//!   `getDuplexController().getConfig()`.
 //!
 //! The Java `dispatchCallback` helper rebuilds a Java `AgentCallbackContext`
 //! from the JSON inputs + exception and calls `consumer.accept(ctx)`.
@@ -22,11 +37,20 @@ use jni::objects::JValue;
 use openjiuwen_core::common::exception::{BaseError, StatusCode, build_error};
 use openjiuwen_core::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail};
 
+/// Java class path of the singleagent dispatch helper.
+pub const SINGLEAGENT_DISPATCH_CLASS: &str = "com/openjiuwen/jni/JniReActAgent";
+/// Java class path of the duplex dispatch helper.
+pub const DUPLEX_DISPATCH_CLASS: &str = "com/openjiuwen/jni/JniReActControllerAgent";
+
 /// Wraps a Java `Consumer<AgentCallbackContext>` so Rust can fire it as an
 /// `AgentRail`. `event` selects which of the rail's event methods should
 /// actually call back (others are no-ops) — this matches Java's
 /// `registerCallback(event, consumer, priority)` where one consumer is bound
 /// to one event.
+///
+/// `dispatch_class` + `agent_ref` route the dispatch (see module docs):
+/// singleagent passes `(SINGLEAGENT_DISPATCH_CLASS, None)`, duplex passes
+/// `(DUPLEX_DISPATCH_CLASS, Some(java ReActControllerAgent GlobalRef))`.
 pub struct JniCallbackRail {
     /// GlobalRef to the Java Consumer<AgentCallbackContext>.
     callback_ref: Arc<jni::objects::GlobalRef>,
@@ -37,14 +61,30 @@ pub struct JniCallbackRail {
     /// unused by the Rust rail dispatcher but stored for future ordering.
     #[allow(dead_code)]
     priority: i32,
+    /// Which Java static `dispatchCallback` helper to invoke. Selects
+    /// singleagent (3-arg) vs duplex (4-arg) dispatch — isolated, neither
+    /// helper's signature is shared with the other.
+    dispatch_class: &'static str,
+    /// GlobalRef to the Java agent instance (duplex only, the Java
+    /// `ReActControllerAgent` `this` passed at register time). `None` for
+    /// singleagent (its 3-arg dispatchCallback doesn't take an agent).
+    agent_ref: Option<Arc<jni::objects::GlobalRef>>,
 }
 
 impl JniCallbackRail {
-    pub fn new(callback_ref: jni::objects::GlobalRef, event: AgentCallbackEvent, priority: i32) -> Self {
+    pub fn new(
+        callback_ref: jni::objects::GlobalRef,
+        event: AgentCallbackEvent,
+        priority: i32,
+        dispatch_class: &'static str,
+        agent_ref: Option<jni::objects::GlobalRef>,
+    ) -> Self {
         Self {
             callback_ref: Arc::new(callback_ref),
             event,
             priority,
+            dispatch_class,
+            agent_ref: agent_ref.map(Arc::new),
         }
     }
 
@@ -86,20 +126,40 @@ impl JniCallbackRail {
                 None => jni::objects::JObject::null(),
             };
 
-            // Call static JniReActAgent.dispatchCallback(callback, inputsJson, exceptionMsg)
-            // Signature: (Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)V
+            // Route by dispatch_class + agent_ref:
+            // - duplex (agent_ref present): 4-arg dispatchCallback(callback,
+            //   inputsJson, exceptionMsg, agent) — sets ctx.agent so
+            //   delegation rails reach getDuplexController().getConfig().
+            // - singleagent (agent_ref absent): 3-arg dispatchCallback(callback,
+            //   inputsJson, exceptionMsg) — agent-agnostic, isolated.
             let result: jni::errors::Result<()> = (|| {
-                let class = env.find_class("com/openjiuwen/jni/JniReActAgent")?;
-                env.call_static_method(
-                    class,
-                    "dispatchCallback",
-                    "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)V",
-                    &[
-                        JValue::Object(self.callback_ref.as_ref()),
-                        JValue::Object(&inputs_jstr),
-                        JValue::Object(&exc_jstr),
-                    ],
-                )?;
+                let class = env.find_class(self.dispatch_class)?;
+                if let Some(agent_arc) = &self.agent_ref {
+                    // Duplex: 4-arg, agent is the Java ReActControllerAgent.
+                    env.call_static_method(
+                        class,
+                        "dispatchCallback",
+                        "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;)V",
+                        &[
+                            JValue::Object(self.callback_ref.as_ref()),
+                            JValue::Object(&inputs_jstr),
+                            JValue::Object(&exc_jstr),
+                            JValue::Object(agent_arc.as_ref()),
+                        ],
+                    )?;
+                } else {
+                    // Singleagent: 3-arg, no agent (isolated, unchanged).
+                    env.call_static_method(
+                        class,
+                        "dispatchCallback",
+                        "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)V",
+                        &[
+                            JValue::Object(self.callback_ref.as_ref()),
+                            JValue::Object(&inputs_jstr),
+                            JValue::Object(&exc_jstr),
+                        ],
+                    )?;
+                }
                 Ok(())
             })();
 
