@@ -2,7 +2,10 @@
 //! importing root-assembly `ReActControllerAgent`. Mirrors Java
 //! `com.openjiuwen.core.duplexagent.base.DuplexHostAgent`.
 
+use std::sync::Arc;
+
 use crate::duplexagent::base::duplex_controller_api::DuplexControllerApi;
+use crate::duplexagent::duplex_controller::DuplexController;
 use crate::duplexagent::schema::background_completion::BackgroundCompletionQueryFormatter;
 use crate::duplexagent::schema::in_flight_placeholder::InFlightPlaceholderFormatter;
 use crate::single_agent::ability::AbilityManager;
@@ -15,6 +18,20 @@ pub trait DuplexHostAgent: Send + Sync {
     /// possibly null before init; `None` here mirrors that null). The
     /// background-completion publisher uses this to resolve the publish surface.
     fn get_duplex_controller(&self) -> Option<&dyn DuplexControllerApi>;
+
+    /// The host's duplex controller as an owned `Arc<DuplexController>`
+    /// (concrete, not the `&dyn DuplexControllerApi` borrow above). The
+    /// mcp.task direct-connection chain needs the *owned* controller because
+    /// `AsyncTaskKwargs.controller` / `McpAsyncTaskContext.controller` hold
+    /// `Arc<DuplexController>` (the async path calls concrete
+    /// `DuplexController::stream`, which is not on the `DuplexControllerApi`
+    /// trait) and the spawned background task must outlive the borrow. Java's
+    /// `getDuplexController()` returns the concrete `Controller`; this mirrors
+    /// it. Default `None` (the concrete `ReActControllerAgent` overrides it to
+    /// `Some(Arc::clone(&self.controller))`).
+    fn duplex_controller_arc(&self) -> Option<Arc<DuplexController>> {
+        None
+    }
 
     fn get_ability_manager(&self) -> &dyn AbilityManager;
 

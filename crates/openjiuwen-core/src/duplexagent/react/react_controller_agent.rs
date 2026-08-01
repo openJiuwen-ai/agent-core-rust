@@ -460,6 +460,12 @@ impl DuplexHostAgent for ReActControllerAgent {
         Some(self.controller.as_ref())
     }
 
+    /// Owned controller handle for the mcp.task direct-connection chain
+    /// (`assemble_tool_kwargs` populates `AsyncTaskKwargs.controller` from it).
+    fn duplex_controller_arc(&self) -> Option<Arc<DuplexController>> {
+        Some(Arc::clone(&self.controller))
+    }
+
     fn get_ability_manager(&self) -> &dyn AbilityManager {
         &self.duplex_ability_manager
     }

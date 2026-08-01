@@ -38,6 +38,7 @@ use serde_json::{Map, Value};
 
 use crate::common::exception::BaseError;
 use crate::context_engine::engine::ContextEngine;
+use crate::duplexagent::base::duplex_host_agent::DuplexHostAgent;
 use crate::duplexagent::async_tasks::api::mcp_async_task_prompt_config::McpAsyncTaskPromptConfig;
 use crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink;
 use crate::duplexagent::async_tasks::api::mcp_async_task_result_sink_source::McpAsyncTaskResultSinkSource;
@@ -61,7 +62,7 @@ use crate::single_agent::ability::{
 use crate::single_agent::ability_execution_error::AbilityExecutionError;
 use crate::single_agent::card::AgentCard;
 use crate::single_agent::rail::{
-    AgentCallbackContext, AgentCallbackEvent, RailError, RailExecutor, RailOutcome,
+    AgentCallbackContext, AgentCallbackEvent, AgentRef, RailError, RailExecutor, RailOutcome,
     ToolCallInputsWithMeta,
 };
 
@@ -194,7 +195,7 @@ impl DuplexAbilityManager {
         session: Option<&Session>,
         tag: Option<&str>,
     ) -> ToolExecutionEntry {
-        let invoke_kwargs = self.assemble_tool_kwargs(session, Some(&*tool_ctx));
+        let invoke_kwargs = self.assemble_tool_kwargs(session, Some(&*tool_ctx)).await;
         let response_sink = invoke_kwargs.response_meta_sink.clone();
         let effective_call = single_tool_call.clone();
 
@@ -414,8 +415,10 @@ impl DuplexAbilityManager {
     /// `AsyncTaskKwargs` for the mcp.task direct chain. `response_meta_sink` is
     /// always created (java creates an empty map regardless of ctx);
     /// `request_meta` is seeded from `ctx.inputs.tool_request_meta` when ctx is
-    /// present. Controller/session are deferred (see module docs).
-    fn assemble_tool_kwargs(
+    /// present. `controller` / `session` are resolved from `ctx` when present
+    /// (see module docs): the controller from `ctx.agent` -> `DuplexHostAgent`,
+    /// the owned session handle by id lookup on the controller's scheduler.
+    async fn assemble_tool_kwargs(
         &self,
         _session: Option<&Session>,
         ctx: Option<&AgentCallbackContext<'_>>,
@@ -430,6 +433,32 @@ impl DuplexAbilityManager {
                     if !req.is_empty() {
                         kwargs.request_meta = Some(Value::Object(req));
                     }
+                }
+            }
+
+            // mcp.task direct-connection kwargs. Java `assembleToolKwargs`
+            // resolves the controller from `ctx.getAgent() instanceof
+            // DuplexHostAgent` and threads the session object in directly. Rust
+            // diverges: the `execute` surface carries the live session as
+            // `&AgentSessionApi` via `ctx.session` (not a `&Session` the param
+            // type expects, so the param is `None` on the duplex path), so the
+            // controller is resolved from `ctx.agent` -> host and the owned
+            // `Arc<CockpitAgentSessionApi>` is looked up by id on the
+            // controller's scheduler -- the spawned async MCP task must outlive
+            // the `&AgentSessionApi` borrow. Both resolved values are owned
+            // before any `.await`, so no ctx borrow is held across the lookup.
+            let controller = ctx
+                .agent
+                .and_then(|a| a.as_duplex_host_agent())
+                .and_then(|h| h.duplex_controller_arc());
+            if let Some(controller) = controller {
+                kwargs.controller = Some(Arc::clone(&controller));
+                let session_id = ctx
+                    .session
+                    .and_then(|s| s.as_agent_session_api())
+                    .map(|s| s.session_id().to_string());
+                if let Some(session_id) = session_id {
+                    kwargs.session = controller.lookup_session(&session_id).await;
                 }
             }
         }
@@ -616,7 +645,7 @@ impl AbilityManager for DuplexAbilityManager {
         // to the 4-arg with null ctx. Without ctx there is no `request_meta`,
         // but `response_meta_sink` is still created; dispatch resolves tools by
         // name as usual.
-        let kwargs = self.assemble_tool_kwargs(session, None);
+        let kwargs = self.assemble_tool_kwargs(session, None).await;
         Ok(self.dispatch_with_kwargs(tool_call, session, tag, &kwargs).await)
     }
 }
@@ -878,5 +907,85 @@ mod tests {
         assert_eq!(s, "inner");
         let s = build_tool_message_content(&json!("plain"));
         assert_eq!(s, "\"plain\"");
+    }
+
+    // --- assemble_tool_kwargs controller/session wiring (mcp.task direct) ----
+
+    use crate::duplexagent::react::ReactRuntimeConfig;
+    use crate::duplexagent::react::react_controller_agent::ReActControllerAgent;
+    use crate::session::agent_session::AgentCard as SessionAgentCard;
+    use crate::session::agent_session::CockpitAgentSessionApi;
+    use crate::single_agent::rail::SessionRef;
+    use crate::single_agent::react_config::ReActAgentConfig;
+
+    fn sink_test_card() -> AgentCard {
+        AgentCard::new("react-ctrl-1", "ReActControllerAgent", "test host")
+    }
+
+    fn sink_test_runtime_config() -> ReactRuntimeConfig {
+        // ReactLoop::new requires a model_client_config (builds a `Model`). A
+        // known provider + dummy endpoint builds an offline reqwest client (no
+        // network at construction) - see `create_model_client` tests.
+        let mut rc = ReActAgentConfig::new();
+        rc.configure_model_client("OpenAI", "key", "https://x/v1", "m", false);
+        ReactRuntimeConfig::new(rc, "system prompt")
+    }
+
+    async fn sink_build_agent() -> Arc<ReActControllerAgent> {
+        ReActControllerAgent::new(sink_test_card(), sink_test_runtime_config(), None)
+            .await
+            .expect("agent builds")
+    }
+
+    #[tokio::test]
+    async fn assemble_tool_kwargs_resolves_controller_and_session_from_ctx() {
+        let agent = sink_build_agent().await;
+        // Register a cockpit session in the agent's controller scheduler so the
+        // id lookup in assemble_tool_kwargs finds the owned handle.
+        let cockpit = Arc::new(CockpitAgentSessionApi::new(
+            Some("sess-1"),
+            None,
+            SessionAgentCard::Base(sink_test_card().base.clone()),
+            None,
+        ));
+        agent
+            .controller()
+            .task_scheduler()
+            .register_session("sess-1", Arc::clone(&cockpit))
+            .await;
+        // ctx mirrors the live ReactLoop path: agent = host (AgentRef), session
+        // = the inner &AgentSessionApi (SessionRef) carrying the session id.
+        let mut ctx = AgentCallbackContext::new();
+        let agent_ref: &dyn AgentRef = agent.as_ref();
+        let session_ref: &dyn SessionRef = cockpit.get_inner();
+        ctx.agent = Some(agent_ref);
+        ctx.session = Some(session_ref);
+        let kwargs = agent
+            .duplex_ability_manager()
+            .assemble_tool_kwargs(None, Some(&ctx))
+            .await;
+        assert!(
+            kwargs.controller.is_some(),
+            "controller kwargs resolves from ctx.agent host"
+        );
+        assert!(
+            kwargs.session.is_some(),
+            "session kwargs resolves by id lookup on the controller scheduler"
+        );
+        assert_eq!(kwargs.session.as_ref().unwrap().session_id(), "sess-1");
+    }
+
+    #[tokio::test]
+    async fn assemble_tool_kwargs_without_ctx_has_no_controller_or_session() {
+        let agent = sink_build_agent().await;
+        let kwargs = agent
+            .duplex_ability_manager()
+            .assemble_tool_kwargs(None, None)
+            .await;
+        assert!(kwargs.controller.is_none());
+        assert!(kwargs.session.is_none());
+        // prompts are always populated; sink is None for the core ability
+        // manager (only a demo-layer subclass implements the sink source).
+        assert!(kwargs.prompts.is_some());
     }
 }

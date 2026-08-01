@@ -608,6 +608,18 @@ impl DuplexController {
         Arc::clone(&self.task_scheduler)
     }
 
+    /// Read-only session lookup by id, delegating to the scheduler's sessions
+    /// map. Used by the mcp.task direct-connection chain
+    /// (`DuplexAbilityManager::assemble_tool_kwargs`) to resolve the owned
+    /// `Arc<CockpitAgentSessionApi>` for an in-flight task from the session id
+    /// alone (the chain only has the `&AgentSessionApi` borrow via `ctx.session`,
+    /// but the spawned async MCP task must own the session handle to outlive the
+    /// borrow). Returns `None` when the session is not registered with this
+    /// controller's scheduler.
+    pub async fn lookup_session(&self, session_id: &str) -> Option<Arc<CockpitAgentSessionApi>> {
+        self.task_scheduler.get_session(session_id).await
+    }
+
     /// Mirrors Java `getMatcherRegistry()` (the same shared registry the
     /// `RoutingEventHandler` is wired with).
     pub fn matcher_registry(&self) -> Arc<MatcherRegistry> {

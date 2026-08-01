@@ -251,6 +251,16 @@ impl DuplexTaskScheduler {
         self.sessions.read().await.keys().cloned().collect()
     }
 
+    /// Read-only session lookup by id (does not remove, unlike
+    /// `remove_session`). Used by the mcp.task direct-connection chain to
+    /// resolve the owned `Arc<CockpitAgentSessionApi>` for an in-flight task:
+    /// `DuplexAbilityManager::assemble_tool_kwargs` knows only the session id
+    /// (from `ctx.session`) and looks the owned handle up here so the spawned
+    /// async MCP task can outlive the `&AgentSessionApi` borrow.
+    pub async fn get_session(&self, session_id: &str) -> Option<Arc<CockpitAgentSessionApi>> {
+        self.sessions.read().await.get(session_id).cloned()
+    }
+
     /// Mirrors Java `registerTaskSession(taskId, session)`.
     pub async fn register_task_session(
         &self,
