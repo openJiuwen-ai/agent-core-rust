@@ -17,15 +17,18 @@
 //! ## Faithful deferrals (documented)
 //! - **a2a streaming branch** (`executeSingleToolCallWithA2a` -> `A2aCapableRemoteAgent`
 //!   streaming): the remote-a2a stream bridge is not sunk; the non-streaming
-//!   dispatch is used. `OnToolException` rails therefore never fire in this port
-//!   (java only throws from the a2a branch).
+//!   dispatch is used. Exceptions from the non-streaming dispatch still surface
+//!   to `OnToolException` rails via `RailExecutor`; only a2a-branch-specific
+//!   throws (java's only a2a-side) are absent in this port.
 //! - **controller / session kwargs**: `AsyncTaskKwargs.controller`
 //!   (`Arc<DuplexController>`) and `session` (`Arc<CockpitAgentSessionApi>`)
 //!   cannot be obtained from the `&dyn AgentRef` / `&Session` the execute surface
 //!   holds. Direct-mode `tools/call` works without them; task-mode (media-agent /
 //!   `taskSupport=required`) errors until controller wiring is added.
-//! - **rail firer**: `RailExecutor` is invoked with `firer=None` (the agent firer
-//!   is not wired here), so before/after/exception rails are structural no-ops.
+//! - **rail firer (B5b)**: `RailExecutor` is invoked with the host agent's
+//!   callback manager as the firer (extracted from `tool_ctx.agent` ->
+//!   `as_base_agent()`), so `BeforeToolCall`/`AfterToolCall`/`OnToolException`
+//!   rails dispatch when rails are registered on the duplex agent.
 //! - **extra / force-finish propagation**: java merges `toolCtx.extra` /
 //!   `forceFinish` back into the parent `ctx`; the `execute` trait surface is
 //!   `&AgentCallbackContext` (immutable), so cross-ctx propagation is deferred.
@@ -62,8 +65,8 @@ use crate::single_agent::ability::{
 use crate::single_agent::ability_execution_error::AbilityExecutionError;
 use crate::single_agent::card::AgentCard;
 use crate::single_agent::rail::{
-    AgentCallbackContext, AgentCallbackEvent, AgentRef, RailError, RailExecutor, RailOutcome,
-    ToolCallInputsWithMeta,
+    AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRef, RailError,
+    RailExecutor, RailOutcome, ToolCallInputsWithMeta,
 };
 
 /// `_skip_tool` extra key (java `ctx.getExtra().get("_skip_tool")`).
@@ -205,12 +208,24 @@ impl DuplexAbilityManager {
         // body returns the entry; `tool_ctx.inputs` is re-serialized after the
         // call since the body cannot borrow `tool_ctx` while `RailExecutor`
         // holds `&mut tool_ctx`.
+        // B5b: bind the host agent's callback manager as the RailExecutor firer
+        // so BEFORE/AFTER_TOOL_CALL + ON_TOOL_EXCEPTION rails dispatch (was
+        // `None` -> rails inert). The agent ref rides on `tool_ctx.agent`
+        // (`build_tool_context` copies it from the parent ctx, which
+        // `build_callback_context` seeds from `agent_owner`); it references the
+        // agent, not `tool_ctx`, so the `&mut tool_ctx` RailExecutor borrow is
+        // unaffected (Option<&dyn AgentRef> is Copy - the borrow ends at the
+        // field access).
+        let firer: Option<&dyn AgentCallbackFirer> = tool_ctx
+            .agent
+            .and_then(|a| a.as_base_agent())
+            .map(|b| b.agent_callback_manager() as &dyn AgentCallbackFirer);
         let outcome = RailExecutor::execute(
             tool_ctx,
             Some(AgentCallbackEvent::BeforeToolCall),
             Some(AgentCallbackEvent::AfterToolCall),
             Some(AgentCallbackEvent::OnToolException),
-            None,
+            firer,
             || {
                 let call = effective_call.clone();
                 let kwargs = invoke_kwargs.clone();

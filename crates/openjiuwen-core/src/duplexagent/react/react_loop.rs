@@ -816,6 +816,41 @@ impl ReactLoop {
         Self::try_consume_force_finish(ctx)
     }
 
+    /// Mirror Java `ReactLoop.fireAfterInvoke(BaseAgent, ctx, result)`.
+    ///
+    /// Stamps the final result onto the invoke inputs (the query/payload set by
+    /// `BEFORE_INVOKE` are preserved), dispatches `AFTER_INVOKE` through the
+    /// agent's callback manager - java fires it in a `finally` block, so this
+    /// runs whether the loop succeeded or errored - then returns any
+    /// force-finish a rail requested. `None` when no rail short-circuited.
+    pub async fn fire_after_invoke<'a, 'b>(
+        agent_owner: Option<&'b dyn BaseAgent>,
+        ctx: &'b mut AgentCallbackContext<'a>,
+        result: Option<&Value>,
+    ) -> Option<Value>
+    where
+        'a: 'b,
+    {
+        let agent = match agent_owner {
+            Some(a) => a,
+            None => return None,
+        };
+        if let Some(obj) = ctx.inputs.as_object_mut() {
+            match result {
+                Some(r) => {
+                    obj.insert("result".to_string(), r.clone());
+                }
+                None => {
+                    obj.insert("result".to_string(), Value::Null);
+                }
+            }
+        }
+        agent
+            .fire_callback_event(AgentCallbackEvent::AfterInvoke, ctx)
+            .await;
+        Self::try_consume_force_finish(ctx)
+    }
+
     /// Mirror Java `ReactLoop.copyGateMetaFromInputs(ctx, inputs)`.
     ///
     /// Copies the gated-tool meta keys (`is_task` / `peer_tools` /
@@ -1793,6 +1828,7 @@ impl ReactLoop {
     /// (retry/exception-aware) takes over.
     pub async fn railed_call_model<'a>(
         &self,
+        agent: Option<&'_ dyn BaseAgent>,
         ctx: &mut AgentCallbackContext<'a>,
         model_context: &mut ModelContext,
         tools: &[ToolInfo],
@@ -1806,8 +1842,14 @@ impl ReactLoop {
     ) -> Result<Option<AssistantMessage>, String> {
         Self::prepare_model_call_inputs_query(self, ctx, model_context, tools, deferred_query);
         self.finalize_model_call_inputs(ctx, model_context, deferred_query, staging_t, ta_commit_round).await;
-        // BEFORE_MODEL_CALL (no-op without a bound firer).
-        ctx.set_event(AgentCallbackEvent::BeforeModelCall);
+        // B5b: fire BEFORE_MODEL_CALL through the host agent's callback manager
+        // (was `ctx.set_event` only -> rails inert). A rail may request
+        // force-finish, checked next (mirrors `fire_before_invoke`'s
+        // `agent.fire_callback_event` path).
+        match agent {
+            Some(a) => a.fire_callback_event(AgentCallbackEvent::BeforeModelCall, ctx).await,
+            None => ctx.set_event(AgentCallbackEvent::BeforeModelCall),
+        }
         let response = if ctx.has_force_finish_request() {
             None
         } else {
@@ -1830,8 +1872,12 @@ impl ReactLoop {
             }
             Some(response)
         };
-        // AFTER_MODEL_CALL (no-op without a bound firer).
-        ctx.set_event(AgentCallbackEvent::AfterModelCall);
+        // B5b: fire AFTER_MODEL_CALL through the host agent's callback manager
+        // (was `ctx.set_event` only -> rails inert).
+        match agent {
+            Some(a) => a.fire_callback_event(AgentCallbackEvent::AfterModelCall, ctx).await,
+            None => ctx.set_event(AgentCallbackEvent::AfterModelCall),
+        }
         Ok(response)
     }
 
@@ -2487,6 +2533,7 @@ impl ReactLoop {
                     let staging_ref: &[ToolMessage] = &staging_t;
                     let response = self
                         .railed_call_model(
+                            agent,
                             ctx,
                             model_context,
                             &tools,
@@ -2793,8 +2840,17 @@ impl ReactLoop {
                 agent_owner,
             )
             .await;
-        // finally: save contexts
+        // finally: AFTER_INVOKE (java fires in a finally block) + save contexts.
+        let after_override = Self::fire_after_invoke(
+            agent_owner.and_then(|a| a.as_base_agent()),
+            &mut ctx,
+            result.as_ref().ok(),
+        )
+        .await;
         let _ = context_engine.save_contexts_for_agent_session(session).await;
+        if let Some(ov) = after_override {
+            return Ok(ov);
+        }
         result
     }
 
@@ -2882,7 +2938,17 @@ impl ReactLoop {
                 agent_owner,
             )
             .await;
+        // finally: AFTER_INVOKE (java fires in a finally block) + save contexts.
+        let after_override = Self::fire_after_invoke(
+            agent_owner.and_then(|a| a.as_base_agent()),
+            &mut ctx,
+            result.as_ref().ok(),
+        )
+        .await;
         let _ = context_engine.save_contexts_for_agent_session(session).await;
+        if let Some(ov) = after_override {
+            return Ok(ov);
+        }
         result
     }
 }

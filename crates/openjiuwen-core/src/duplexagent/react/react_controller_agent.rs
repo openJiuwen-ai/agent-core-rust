@@ -746,4 +746,96 @@ mod tests {
             ]
         );
     }
+
+    /// B5b: the duplex tool-call path extracts the host agent's callback
+    /// manager as the `RailExecutor` firer (was `None` -> tool rails inert),
+    /// and `ReactLoop::fire_after_invoke` dispatches `AFTER_INVOKE` with the
+    /// result stamped onto `ctx.inputs`. Mirrors the production extraction in
+    /// `DuplexAbilityManager::run_single_tool_call` and the `run`/
+    /// `run_from_pending` finally block.
+    #[tokio::test]
+    async fn tool_rails_fire_via_extracted_firer_and_after_invoke_stamps_result() {
+        use crate::single_agent::rail::{
+            AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail, RailError,
+            RailExecutor,
+        };
+        use async_trait::async_trait;
+        use std::sync::{Arc, Mutex};
+
+        struct RecordingRail {
+            events: Arc<Mutex<Vec<AgentCallbackEvent>>>,
+        }
+        #[async_trait]
+        impl AgentRail for RecordingRail {
+            async fn before_tool_call(&self, _ctx: &AgentCallbackContext<'_>) {
+                self.events
+                    .lock()
+                    .unwrap()
+                    .push(AgentCallbackEvent::BeforeToolCall);
+            }
+            async fn after_tool_call(&self, _ctx: &AgentCallbackContext<'_>) {
+                self.events
+                    .lock()
+                    .unwrap()
+                    .push(AgentCallbackEvent::AfterToolCall);
+            }
+            async fn after_invoke(&self, _ctx: &AgentCallbackContext<'_>) {
+                self.events
+                    .lock()
+                    .unwrap()
+                    .push(AgentCallbackEvent::AfterInvoke);
+            }
+        }
+
+        let agent = build_agent().await;
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let mut agent =
+            Arc::try_unwrap(agent).unwrap_or_else(|_| panic!("single strong owner"));
+        agent
+            .register_rail(Box::new(RecordingRail { events: events.clone() }))
+            .await
+            .expect("register_rail ok");
+
+        // Tool-call rail dispatch: extract the firer exactly as
+        // `run_single_tool_call` does (`agent_callback_manager()` off the
+        // base-agent view), then run a tool body through `RailExecutor`.
+        let mut ctx = AgentCallbackContext::new();
+        let firer: &dyn AgentCallbackFirer = agent.agent_callback_manager();
+        let _outcome = RailExecutor::execute(
+            &mut ctx,
+            Some(AgentCallbackEvent::BeforeToolCall),
+            Some(AgentCallbackEvent::AfterToolCall),
+            Some(AgentCallbackEvent::OnToolException),
+            Some(firer),
+            || {
+                Box::pin(async {
+                    Ok::<serde_json::Value, RailError>(serde_json::json!({ "ok": true }))
+                })
+            },
+        )
+        .await
+        .expect("rail execute ok");
+
+        // AfterInvoke: `fire_after_invoke` stamps the result + dispatches.
+        // Seed `ctx.inputs` as an object (production: `fire_before_invoke`
+        // already populated it) so the result-stamp path is exercised.
+        ctx.inputs = serde_json::json!({ "query": "demo" });
+        let result = serde_json::json!({ "output": "done" });
+        let override_res =
+            ReactLoop::fire_after_invoke(agent.as_base_agent(), &mut ctx, Some(&result))
+                .await;
+        assert!(override_res.is_none(), "no force-finish requested");
+
+        let got = events.lock().unwrap().clone();
+        assert_eq!(
+            got,
+            vec![
+                AgentCallbackEvent::BeforeToolCall,
+                AgentCallbackEvent::AfterToolCall,
+                AgentCallbackEvent::AfterInvoke,
+            ]
+        );
+        // result stamped onto ctx.inputs for AFTER_INVOKE rails.
+        assert_eq!(ctx.inputs.get("result"), Some(&result));
+    }
 }
