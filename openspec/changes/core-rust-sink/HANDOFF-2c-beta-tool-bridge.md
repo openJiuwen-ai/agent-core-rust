@@ -10,7 +10,7 @@
 
 ## 0. 一句话现状
 
-duplex `ReActControllerAgent` 已是 JNI 薄壳,委托 rust-native agent。demo 的 **rail fire + model call + tool_call + tool rails fire** 端到端打通。剩 tool dispatch 闭环(消息格式 + tool 实例执行)两步。
+duplex `ReActControllerAgent` 已是 JNI 薄壳,委托 rust-native agent。demo 的 **rail fire + model call + tool_call + tool rails fire + tool result 回喂最终答案** 端到端打通(2c-β-5 已修 tool-result 消息格式 400)。只剩 **tool 实例 dispatch**(2c-β-6:rust 查 `Runner::global()` 空,demo Tool 在 java)一步。
 
 ## 1. 硬约束(用户钦定,全程不变)
 
@@ -68,6 +68,7 @@ key 来源:向用户私下索取(不要写进文档/源码/commit message)。源
 | 56982bb | docs:2c-β-3 tools fold 跳过(无 caller)+ tool bridge gap 暴露 |
 | eebb0d6 | **2c-β-4**:tool schema bridge —— `shared_tool_cards` + `add_tool_shared` + java `BridgingDuplexAbilityManager` 双写下沉 → model tool_call + tool rails fire |
 | 87dda47 | docs:2c-β-4 完成 |
+| 5e08808 | **2c-β-5**(cursor 接手):tool-result message shaping —— `assistant_persist_base` 保留 tool_calls,6 个持久化点全换 → 第二轮 model call 不再 400,tool 结果回喂最终答案 |
 
 ## 4. 核心架构(接手必读)
 
@@ -101,14 +102,9 @@ duplex ReactLoop 直接调 `agent.fire_callback_event(event, ctx)`(不经过 `Ag
 
 ## 5. 待办(下一步,按建议顺序)
 
-### 2c-β-5:tool-result message shaping(让 tool_call 闭环不报 400)
+### ~~2c-β-5~~ 已完成 (commit 5e08808, cursor 接手)
 
-spike step5 的 LLM 400 是第一个要修的。调查方向:
-- rust `ReactLoop` 第二轮 model call 时,消息序列是否包含上一轮的 `assistant` message(带 `tool_calls`)+ 紧跟的 `tool` message(结果)?
-- 看 `duplexagent/react/react_loop.rs` 的 `execute_loop`(行 ~2488 起的 iteration)如何构造 model call 的 messages。第一轮 model 返回 tool_calls → execute tool → 第二轮 model call,消息序列应有 `[user, assistant(tool_calls), tool(result), ...]`。
-- 400 说 "tool" 消息前面没有 "tool_calls" —— 可能 assistant message 的 `tool_calls` 字段没序列化进 messages,或 tool message 的 `tool_call_id` 没设/对不上。
-- 参考 singleagent `react_agent.rs` 的对应路径(singleagent tool_call 闭环已 work,可对比消息构造差异)。
-- **验证**:spike step5 不再 400,`result_type=answer` 且 `output` 非空(tool 结果反馈后 model 给出最终答案)。
+根因:rust 持久化 assistant 用 content-only 投影丢 `tool_calls`(java 直传带 toolCalls 的 `assistantToPersist`)。修法:`assistant_persist_base` 保留 tool_calls,6 个持久化点全换。spike step5 不再 400,模型消费 tool 结果产出真实最终答案(诊断实证 640 字符)。**cursor 环境 gate 跑法见 spike-results 2c-β-5 节(CARGO_TARGET_DIR 劫持 + 沙箱代理/DNS 假失败,必须 `env -u CARGO_TARGET_DIR -u http_proxy ...` 沙箱外跑)。**
 
 ### 2c-β-6:tool 实例 dispatch bridge(让 tool 真执行 demo 的 java Tool)
 
@@ -143,12 +139,12 @@ spike step5 的 LLM 400 是第一个要修的。调查方向:
 | `openspec/changes/core-rust-sink/.plan-2c-beta-tool-schema-bridge.md` | 2c-β-4 的实现计划(含路 C 方案对比) |
 | `openspec/changes/core-rust-sink/HANDOFF-2c-beta-tool-bridge.md` | 本文件 |
 
-## 7. 4-gate 现状快照(87dda47)
+## 7. 4-gate 现状快照(5e08808,cursor 环境跑法见第 8 节末条)
 
 - cargo check:0 error(core + jni)
-- core tests:2302 passed / 0 failed
+- core tests:2305 passed / 0 failed(2302 基线 + 3 个 2c-β-5 回归测试)
 - jni rust tests:28 passed / 0 failed
-- spike:BUILD SUCCESS(beforeInvoke/afterToolCall/beforeToolCall/afterToolCall 全 fire)
+- spike:BUILD SUCCESS(step4/step5 均 answer,rails 全 fire,模型消费 tool 结果产出真实答案)
 - jni `mvn clean install`:SUCCESS
 - BBP `mvn clean install -DskipTests`:SUCCESS
 
@@ -161,3 +157,4 @@ spike step5 的 LLM 400 是第一个要修的。调查方向:
 - **初始化顺序**:`duplexAbilityManager` 字段初始化早于 `jniAgent` 赋值(都在构造体里),所以 `BridgingDuplexAbilityManager` 用 `setJniAgentSink` 在构造末尾注入 sink;sink 为 null 时 add 只加 java 不下沉(防御性)。
 - **DeepSeek key 走环境变量**,绝不硬编码。曾因硬编码被 Bash 分类器无条件拦截。
 - **改 `agent-core-rust/crates/openjiuwen-jni/java/` 下的 java 是允许的**(在仓库内);改 `Jiuwen-BBP/` 下的任何东西**禁止**。
+- **cursor 环境三坑**(2c-β-5 实证):① `CARGO_TARGET_DIR` 被劫持到 /tmp 沙箱缓存,`cargo build` 的 .so 不落 `target/debug/` → mvn 加载旧 .so 报 UnsatisfiedLinkError,必须 `env -u CARGO_TARGET_DIR`;② 沙箱注入代理 env + DNS 限制致 4 个环境敏感测试假失败(url_utils/restful_api),沙箱外剥离全部代理变量后 2302/0;③ BBP 在本机 `/home/liwei/code/Jiuwen-BBP`。
