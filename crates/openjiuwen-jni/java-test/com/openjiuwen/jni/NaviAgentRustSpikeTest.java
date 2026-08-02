@@ -170,6 +170,45 @@ class NaviAgentRustSpikeTest {
         assertTrue(ECHO_INVOCATION.get() != null && ECHO_INVOCATION.get().contains("hello"),
                 "2c-β-6: the java echo tool must really execute via the dispatch bridge "
                         + "(rust get_tool_from_resource_mgr -> JniCallbackTool -> LocalFunction)");
+
+        // ── Step 7: stream path (duplex_native_stream collect-all bridge) ───
+        // Same two queries through agent.stream: chunks must flow and the java
+        // echo tool must execute on the stream path too (ECHO reset first).
+        try {
+            Map<String, Object> sInputs = new LinkedHashMap<>();
+            sInputs.put("query", "Say hi in one short sentence.");
+            sInputs.put("conversation_id", "spike-conv-3");
+            int normalChunks = 0;
+            Object lastChunk = null;
+            java.util.Iterator<Object> it = agent.stream(sInputs, session, java.util.List.of());
+            while (it.hasNext()) {
+                lastChunk = it.next();
+                normalChunks++;
+            }
+            String preview = String.valueOf(lastChunk);
+            System.out.println("[spike] step7a stream-normal chunks=" + normalChunks
+                    + " last=" + preview.substring(0, Math.min(160, preview.length())));
+
+            ECHO_INVOCATION.set(null);
+            Map<String, Object> sInputs2 = new LinkedHashMap<>();
+            sInputs2.put("query", "Use the echo_tool to echo back the word 'hello'.");
+            sInputs2.put("conversation_id", "spike-conv-4");
+            int toolChunks = 0;
+            java.util.Iterator<Object> it2 = agent.stream(sInputs2, session, java.util.List.of());
+            while (it2.hasNext()) {
+                it2.next();
+                toolChunks++;
+            }
+            System.out.println("[spike] step7b stream-tool-call chunks=" + toolChunks
+                    + " echo invoked = " + (ECHO_INVOCATION.get() != null) + " " + ECHO_INVOCATION.get());
+            assertTrue(normalChunks > 0 && toolChunks > 0,
+                    "stream path must yield chunks for both queries");
+            assertTrue(ECHO_INVOCATION.get() != null && ECHO_INVOCATION.get().contains("hello"),
+                    "stream path: the java echo tool must really execute (dispatch bridge)");
+        } catch (Throwable t) {
+            System.out.println("[spike] step7 stream FAILED: " + t);
+            throw t;
+        }
     }
 
     /** Records the java echo func's invocation (2c-β-6 dispatch-bridge proof). */
