@@ -49,7 +49,10 @@ import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackEvent;
 import com.openjiuwen.core.singleagent.rail.AgentRail;
 import com.openjiuwen.core.duplexagent.base.DuplexControllerConfigSupport;
+import com.openjiuwen.core.foundation.tool.Tool;
 import com.openjiuwen.core.foundation.tool.ToolCard;
+import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
+import com.openjiuwen.core.runner.base.TagMatchStrategy;
 import com.openjiuwen.jni.JniReActControllerAgent;
 
 import com.google.gson.Gson;
@@ -673,6 +676,8 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
             }
             if (ability instanceof ToolCard tc) {
                 forwardCard(sink, tc);
+            } else if (ability instanceof McpServerConfig mcpConfig) {
+                forwardMcpServerCards(sink, mcpConfig);
             } else if (ability instanceof List<?> list) {
                 for (Object item : list) {
                     if (item instanceof ToolCard tc) {
@@ -681,6 +686,40 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
                 }
             }
             return result;
+        }
+
+        // An McpServerConfig carries no cards itself; the java side expands it
+        // at listToolInfo time by querying the already-registered server tools
+        // from Runner.resourceMgr() (AbilityManager.appendMcpToolInfos). Mirror
+        // that here: resolve the server's tool cards and forward each through
+        // the existing ToolCard sink so the rust loop's list_tool_info sees
+        // them. Registration order in McpToolRegistry (addMcpServer before
+        // abilityManager.add) guarantees the tools are present by now.
+        private void forwardMcpServerCards(JniReActControllerAgent sink, McpServerConfig mcpConfig) {
+            try {
+                Object mcpTools = Runner.resourceMgr().getMcpTool(
+                        null,
+                        mcpConfig.getServerId(),
+                        mcpConfig.getServerName(),
+                        null,
+                        TagMatchStrategy.ALL,
+                        true
+                );
+                if (mcpTools instanceof List<?> toolList) {
+                    for (Object toolObj : toolList) {
+                        if (toolObj instanceof Tool tool && tool.getCard() != null) {
+                            forwardCard(sink, tool.getCard());
+                        }
+                    }
+                } else if (mcpTools instanceof Tool tool && tool.getCard() != null) {
+                    forwardCard(sink, tool.getCard());
+                }
+            } catch (Throwable t) {
+                // Same swallow-and-warn contract as forwardCard: the java-side
+                // add already succeeded, a rust sink failure must not break it.
+                Loggers.AGENT.warning("addTool (rust schema bridge, MCP expansion) failed for server "
+                        + mcpConfig.getServerName() + ": " + t);
+            }
         }
 
         private void forwardCard(JniReActControllerAgent sink, ToolCard tc) {

@@ -14,11 +14,13 @@
 //! `llm_output` schemas. Rust's [`OutputData`] is typed -
 //! `Chunks(Vec<ControllerOutputChunk>)` or `Map(Map)` - and the duplex
 //! [`DuplexController::invoke`](crate::duplexagent::DuplexController::invoke)
-//! always produces `Chunks`. Streamed `OutputSchema` (`llm_output`, …) are
-//! delivered to the stream consumer directly and never land in
-//! `ControllerOutput.data`, so those `OutputSchema`-list branches have no rust
-//! equivalent (they would be dead code). Only the expressible paths are ported:
-//! the `Map` branch and the `Chunks` -> `task_completion` payload extraction.
+//! always produces `Chunks`. The duplex `ParallelControllerStream` wraps
+//! non-controller `OutputSchema` frames (`llm_output`, …) into chunks whose
+//! payload keeps the schema's type and JSON payload, so the `llm_output`
+//! aggregation branch *is* expressible and ported here
+//! (`fill_output_from_llm_output_chunks`). The `__interaction__` /
+//! `workflow_final` raw-schema branches remain java-only (the duplex invoke
+//! never produces them as bare schemas).
 
 use serde_json::{Map, Value};
 
@@ -41,8 +43,63 @@ impl ControllerOutputConverter {
         };
         match &output.data {
             OutputData::Map(map) => normalize_invoke_map(map.clone()),
-            OutputData::Chunks(chunks) => extract_answer_from_chunks(chunks).unwrap_or_else(empty_answer),
+            OutputData::Chunks(chunks) => {
+                let candidate = extract_answer_from_chunks(chunks).unwrap_or_else(empty_answer);
+                fill_output_from_llm_output_chunks(chunks, candidate)
+            }
         }
+    }
+}
+
+/// Mirror java `fillOutputFromLlmOutputChunks`: when the completion answer
+/// carries no `output` (it was already streamed as `llm_output` deltas and
+/// deliberately omitted from the completion payload), rebuild the full answer
+/// by concatenating the collected `llm_output` chunk contents. Candidate
+/// untouched when it already has a non-blank output or no `llm_output`
+/// frames were collected.
+fn fill_output_from_llm_output_chunks(
+    chunks: &[ControllerOutputChunk],
+    candidate: Value,
+) -> Value {
+    let has_output = candidate
+        .get("output")
+        .and_then(Value::as_str)
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    if has_output {
+        return candidate;
+    }
+    let Some(aggregated) = aggregate_llm_output_content(chunks) else {
+        return candidate;
+    };
+    let mut result = candidate.as_object().cloned().unwrap_or_default();
+    result.insert("output".to_string(), Value::String(aggregated));
+    Value::Object(result)
+}
+
+/// Mirror java `aggregateLlmOutputContent`: concatenate the `content` of every
+/// `llm_output` chunk in stream order, skipping blank entries. `None` when
+/// nothing was aggregated (java returns `null` for an empty builder).
+fn aggregate_llm_output_content(chunks: &[ControllerOutputChunk]) -> Option<String> {
+    let mut out = String::new();
+    for chunk in chunks {
+        if chunk.payload.type_ != "llm_output" {
+            continue;
+        }
+        for frame in &chunk.payload.data {
+            if let DataFrame::Json { data } = frame {
+                if let Some(content) = data.get("content").and_then(Value::as_str) {
+                    if !content.trim().is_empty() {
+                        out.push_str(content);
+                    }
+                }
+            }
+        }
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
     }
 }
 
@@ -192,5 +249,74 @@ mod tests {
         let output = ControllerOutput::new("task_completion", vec![chunk]);
         let v = ControllerOutputConverter::to_invoke_result(Some(&output));
         assert_eq!(v, json!({"output": "", "result_type": "answer"}));
+    }
+
+    fn llm_output_chunk(content: &str) -> ControllerOutputChunk {
+        // The duplex ParallelControllerStream wraps a raw `llm_output`
+        // OutputSchema into a chunk that keeps the schema type + JSON payload.
+        ControllerOutputChunk::new(
+            0,
+            ControllerOutputPayload {
+                type_: "llm_output".to_string(),
+                data: vec![DataFrame::json(json!({
+                    "content": content,
+                    "result_type": "answer",
+                }))],
+                metadata: None,
+            },
+        )
+    }
+
+    #[test]
+    fn streamed_answer_is_rebuilt_from_llm_output_chunks() {
+        // Completion omits `output` (already streamed) -> aggregate deltas.
+        let chunks = vec![
+            llm_output_chunk("为你找到"),
+            llm_output_chunk("多个地点"),
+            llm_output_chunk("，选择第几个呢？"),
+            completion_chunk(vec![DataFrame::json(json!({"result_type": "answer"}))]),
+        ];
+        let output = ControllerOutput::new("task_completion", chunks);
+        let v = ControllerOutputConverter::to_invoke_result(Some(&output));
+        assert_eq!(
+            v,
+            json!({"output": "为你找到多个地点，选择第几个呢？", "result_type": "answer"})
+        );
+    }
+
+    #[test]
+    fn fill_keeps_explicit_output_over_streamed_deltas() {
+        let chunks = vec![
+            llm_output_chunk("streamed"),
+            completion_chunk(vec![DataFrame::json(json!({
+                "output": "explicit",
+                "result_type": "answer",
+            }))]),
+        ];
+        let output = ControllerOutput::new("task_completion", chunks);
+        let v = ControllerOutputConverter::to_invoke_result(Some(&output));
+        assert_eq!(v["output"], json!("explicit"));
+    }
+
+    #[test]
+    fn fill_noop_without_llm_output_chunks() {
+        let chunks = vec![completion_chunk(vec![DataFrame::json(
+            json!({"result_type": "answer"}),
+        )])];
+        let output = ControllerOutput::new("task_completion", chunks);
+        let v = ControllerOutputConverter::to_invoke_result(Some(&output));
+        assert_eq!(v, json!({"result_type": "answer"}));
+    }
+
+    #[test]
+    fn fill_skips_blank_delta_contents() {
+        let chunks = vec![
+            llm_output_chunk("  "),
+            llm_output_chunk("实内容"),
+            completion_chunk(vec![DataFrame::json(json!({"result_type": "answer"}))]),
+        ];
+        let output = ControllerOutput::new("task_completion", chunks);
+        let v = ControllerOutputConverter::to_invoke_result(Some(&output));
+        assert_eq!(v["output"], json!("实内容"));
     }
 }

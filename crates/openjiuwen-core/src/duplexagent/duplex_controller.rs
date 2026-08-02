@@ -1108,15 +1108,25 @@ impl ParallelControllerStream {
         loop {
             match self.rx.next().await {
                 Some(schema) => {
-                    // Convert to ControllerOutputChunk (non-controller frames
-                    // become a `processing` placeholder — mirrors base.rs:269).
+                    // Convert to ControllerOutputChunk. Non-controller frames
+                    // (e.g. `llm_output` deltas) keep their schema type on the
+                    // wrapper payload: java's duplex
+                    // `ParallelControllerStreamIterator` yields the raw
+                    // OutputSchema untouched, and
+                    // `ControllerOutputConverter.toInvokeResult` rebuilds the
+                    // answer by aggregating `llm_output` frames by type — a
+                    // flat `processing` placeholder would erase that identity.
                     let chunk = match ControllerOutputChunk::from_output_schema(&schema) {
                         Some(c) => c,
                         None => ControllerOutputChunk::new(
                             0,
-                            crate::controller::schema::controller_output::ControllerOutputPayload::processing(
-                                vec![crate::controller::schema::dataframe::DataFrame::json(schema.payload.clone())],
-                            ),
+                            crate::controller::schema::controller_output::ControllerOutputPayload {
+                                type_: schema.type_.clone(),
+                                data: vec![crate::controller::schema::dataframe::DataFrame::json(
+                                    schema.payload.clone(),
+                                )],
+                                metadata: None,
+                            },
                         ),
                     };
                     // Suppress ALL_TASKS_PROCESSED on the parallel path.
@@ -2084,6 +2094,75 @@ mod tests {
         // survives).
         let chunks = output.data_as_chunks().expect("invoke output is chunk list");
         assert!(!chunks.is_empty(), "invoke collected the echo chunk");
+        ctrl.stop().await;
+    }
+
+    #[tokio::test]
+    async fn invoke_preserves_llm_output_frame_type_and_fills_output() {
+        // 2c-β-9: an executor that streams `llm_output` deltas (raw
+        // OutputSchema, as ReactLoop.write_stream_chunk does) and finishes
+        // with a completion payload that omits `output` (streaming-omit).
+        // Java parity: the duplex stream yields the raw schema (type kept),
+        // and `to_invoke_result` rebuilds the answer from the deltas.
+        let ctrl = Arc::new(make_controller().await);
+        let session = Arc::new(CockpitAgentSessionApi::from_inner(Arc::new(
+            AgentSessionApi::with_id(Some("invoke-llm-output-sid")),
+        )));
+
+        struct StreamingExecutor;
+        #[async_trait]
+        impl crate::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor
+            for StreamingExecutor
+        {
+            async fn execute_ability(
+                &self,
+                _task_id: &str,
+                session: &AgentSessionApi,
+            ) -> Result<Vec<ControllerOutputChunk>, String> {
+                for delta in ["为你找到", "多个地点"] {
+                    let schema = crate::session::stream::OutputSchema::new(
+                        "llm_output",
+                        0,
+                        serde_json::json!({"content": delta, "result_type": "answer"}),
+                    );
+                    session
+                        .write_stream(schema)
+                        .await
+                        .map_err(|e| format!("write_stream: {e}"))?;
+                }
+                Ok(vec![ControllerOutputChunk::new(
+                    0,
+                    crate::controller::schema::controller_output::ControllerOutputPayload::task_completion(
+                        vec![crate::controller::schema::dataframe::DataFrame::json(
+                            serde_json::json!({"result_type": "answer"}),
+                        )],
+                    ),
+                )
+                .with_last_chunk()])
+            }
+        }
+        ctrl.add_task_executor("react", Arc::new(StreamingExecutor)).await;
+        let (handler, _react_loop) = make_routing_handler(&ctrl).await;
+        ctrl.set_event_handler(Arc::new(handler)).await;
+        ctrl.start().await;
+
+        let output = Arc::clone(&ctrl)
+            .invoke(InputEvent::from_text("run"), Arc::clone(&session))
+            .await
+            .expect("invoke drains the stream");
+        let chunks = output.data_as_chunks().expect("chunk list");
+        assert!(
+            chunks.iter().any(|c| c.payload.type_ == "llm_output"),
+            "llm_output frame must keep its schema type (not a processing placeholder): {chunks:?}"
+        );
+        let result =
+            crate::controller::schema::controller_output_converter::ControllerOutputConverter::to_invoke_result(
+                Some(&output),
+            );
+        assert_eq!(
+            result,
+            serde_json::json!({"output": "为你找到多个地点", "result_type": "answer"})
+        );
         ctrl.stop().await;
     }
 
