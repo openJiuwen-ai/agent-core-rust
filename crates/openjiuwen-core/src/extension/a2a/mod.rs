@@ -30,6 +30,7 @@
 //! JSON out), matching the MCP bridge.
 
 pub mod client;
+pub mod dispatch;
 pub mod server;
 pub mod transformer;
 

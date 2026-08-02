@@ -15,13 +15,18 @@
 //! - controller `task_completion`   -> `ArtifactUpdate` + `Task(Completed)`
 //! - controller `task_failed`       -> `Task(Failed)`
 //! - controller `processing` / `all_tasks_processed` -> non-terminal `ArtifactUpdate`
-//! - react `answer`                 -> `ArtifactUpdate` + `Task(Completed)`
-//! - react `llm_output`/`llm_reasoning` -> non-terminal `ArtifactUpdate`
+//! - react terminal `answer` (`type_="answer"`) -> `ArtifactUpdate` + `Task(Completed)`
+//! - react `result_type=input_required` -> `ArtifactUpdate` + `Task(InputRequired)`
+//! - react `result_type=delegation_progress` -> non-terminal `ArtifactUpdate` only
+//! - react `llm_output`/`llm_reasoning` -> non-terminal `ArtifactUpdate` (token deltas)
 //! - react `error`                  -> `Task(Failed)`
 //!
-//! Deferred handoff / background delegation settle (B-2) is not yet sunk; the
-//! Rust react path has no `background_delegation_handoff` exit, so that chunk
-//! type simply does not occur here.
+//! Deferred handoff / background delegation settle: the Rust react loop
+//! (`react_task_executor::settle_deferred_a2a_handoff`) already normalizes
+//! `background_delegation_handoff` to `answer` and resolves the deferred slot
+//! inline — so this executor never sees that chunk type, and the Java
+//! `tryCompleteFromDeferredHandoffSettle` has no Rust counterpart at this
+//! layer (the logic lives one level down, inside the react loop).
 
 use futures::stream::{self, BoxStream, StreamExt};
 use tokio::sync::mpsc;
@@ -195,34 +200,93 @@ fn map_controller_chunk(
 }
 
 /// Map a react-agent `OutputSchema` to zero or more `StreamResponse`s.
+///
+/// Settle rules mirror the Java `OpenJiuwenA2aAgentExecutor` (per A2A task):
+/// - terminal `answer` chunk (`type_="answer"`)            → `ArtifactUpdate` + `Task(Completed)`
+/// - `result_type=input_required`                          → `ArtifactUpdate` + `Task(InputRequired)`
+/// - `type_="error"`                                       → `Task(Failed)`
+/// - `result_type=delegation_progress`                     → non-terminal `ArtifactUpdate` only
+/// - `llm_output`/`llm_reasoning` (carry `result_type=answer` but are mid-flight tokens) →
+///   non-terminal `ArtifactUpdate` only (must NOT Complete on the first token)
+/// - `result_type=background_delegation_handoff` → **never seen here**: the Rust
+///   react loop (`react_task_executor::settle_deferred_a2a_handoff`) already
+///   normalizes it to `answer` before it reaches the stream, and resolves the
+///   deferred handoff inline (unlike the Java path, which deferred this to the
+///   A2A executor via `DeferredA2aHandoffSettle`). So the Java
+///   `tryCompleteFromDeferredHandoffSettle` has no Rust counterpart at this
+///   layer — the logic lives one level down, inside the react loop.
 fn map_react_schema(
     schema: &OutputSchema,
     task_id: &str,
     context_id: &str,
 ) -> Vec<StreamResponse> {
-    match schema.type_.as_str() {
-        "llm_output" | "llm_reasoning" => schema
+    let result_type = schema
+        .payload
+        .get("result_type")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_ascii_lowercase());
+    let output_text = || {
+        schema
             .payload
-            .get("content")
+            .get("output")
             .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-            .map(|t| vec![artifact_update(t, task_id, context_id, false)])
-            .unwrap_or_default(),
-        "answer" => {
-            let text = schema
+            .or_else(|| schema.payload.get("content").and_then(|v| v.as_str()))
+    };
+
+    match schema.type_.as_str() {
+        "llm_output" | "llm_reasoning" => {
+            // Mid-flight token deltas — non-terminal artifact only, even though
+            // they carry `result_type=answer`. Surfacing `content` (the delta).
+            schema
                 .payload
-                .get("output")
+                .get("content")
                 .and_then(|v| v.as_str())
-                .or_else(|| schema.payload.get("content").and_then(|v| v.as_str()));
+                .filter(|s| !s.is_empty())
+                .map(|t| vec![artifact_update(t, task_id, context_id, false)])
+                .unwrap_or_default()
+        }
+        "answer" => {
+            // Terminal answer chunk. The Java executor only Completes on the
+            // settling chunk body (force-finish answer), never on `llm_output`
+            // deltas — matched here by gating on `type_="answer"`.
             let mut v = Vec::with_capacity(2);
-            if let Some(t) = text {
+            if let Some(t) = output_text() {
                 v.push(artifact_update(t, task_id, context_id, true));
             }
             v.push(task_state(TaskState::Completed, task_id, context_id));
             v
         }
         "error" => vec![task_state(TaskState::Failed, task_id, context_id)],
-        _ => Vec::new(), // tool_call / tool_result / llm_usage - not surfaced as artifacts
+        _ => {
+            // No `type_` signal — settle purely on `result_type` (covers the
+            // `delegation_progress` and `input_required` chunks the react loop
+            // emits without a distinct `type_`, plus any custom settle types).
+            match result_type.as_deref() {
+                Some("input_required") => {
+                    let mut v = Vec::with_capacity(2);
+                    if let Some(t) = output_text() {
+                        v.push(artifact_update(t, task_id, context_id, false));
+                    }
+                    v.push(task_state(TaskState::InputRequired, task_id, context_id));
+                    v
+                }
+                Some("delegation_progress") => output_text()
+                    .map(|t| vec![artifact_update(&t, task_id, context_id, false)])
+                    .unwrap_or_default(),
+                Some("answer") => {
+                    let mut v = Vec::with_capacity(2);
+                    if let Some(t) = output_text() {
+                        v.push(artifact_update(t, task_id, context_id, true));
+                    }
+                    v.push(task_state(TaskState::Completed, task_id, context_id));
+                    v
+                }
+                Some("error") | Some("interrupted") => {
+                    vec![task_state(TaskState::Failed, task_id, context_id)]
+                }
+                _ => Vec::new(), // tool_call / tool_result / llm_usage - not surfaced as artifacts
+            }
+        }
     }
 }
 
@@ -378,5 +442,53 @@ mod tests {
             &rs[0],
             StreamResponse::Task(t) if matches!(t.status.state, TaskState::Failed)
         ));
+    }
+
+    #[test]
+    fn map_react_input_required_yields_input_required() {
+        // No `type_` settle signal — settle purely on `result_type`, mirroring
+        // the react loop's `input_required` exit (kept open for follow-up).
+        let schema = OutputSchema::new(
+            "",
+            0,
+            serde_json::json!({"output":"need more info","result_type":"input_required"}),
+        );
+        let rs = map_react_schema(&schema, "t1", "c1");
+        assert_eq!(rs.len(), 2);
+        assert!(matches!(&rs[0], StreamResponse::ArtifactUpdate(_)));
+        assert!(matches!(
+            &rs[1],
+            StreamResponse::Task(t) if matches!(t.status.state, TaskState::InputRequired)
+        ));
+    }
+
+    #[test]
+    fn map_react_delegation_progress_is_non_terminal_artifact() {
+        // `delegation_progress` keeps the A2A task open — artifact only, no
+        // terminal Task state (mirrors Java `publishDeferredProgressArtifact`).
+        let schema = OutputSchema::new(
+            "",
+            0,
+            serde_json::json!({"output":"running","result_type":"delegation_progress"}),
+        );
+        let rs = map_react_schema(&schema, "t1", "c1");
+        assert_eq!(rs.len(), 1);
+        assert!(matches!(&rs[0], StreamResponse::ArtifactUpdate(_)));
+    }
+
+    #[test]
+    fn map_react_llm_output_with_answer_result_type_does_not_complete() {
+        // CRITICAL anti-truncation test: `llm_output` chunks carry
+        // `result_type=answer` (see `OutputSchema::llm_output`) but are mid-flight
+        // token deltas — they must NOT settle/Complete the A2A task. Only the
+        // terminal `type_="answer"` chunk Completes.
+        let schema = OutputSchema::new(
+            "llm_output",
+            0,
+            serde_json::json!({"content":"partial","result_type":"answer"}),
+        );
+        let rs = map_react_schema(&schema, "t1", "c1");
+        assert_eq!(rs.len(), 1, "llm_output delta must emit one artifact, not settle");
+        assert!(matches!(&rs[0], StreamResponse::ArtifactUpdate(_)));
     }
 }

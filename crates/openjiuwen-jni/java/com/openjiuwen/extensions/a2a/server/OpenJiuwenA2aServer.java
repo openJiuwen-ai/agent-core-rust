@@ -6,12 +6,9 @@ package com.openjiuwen.extensions.a2a.server;
 
 import com.openjiuwen.extensions.a2a.server.registry.AgentRegistry;
 import com.openjiuwen.extensions.a2a.server.registry.AgentRegistryService;
-import com.openjiuwen.extensions.a2a.server.tasks.A2aTaskStore;
 import com.openjiuwen.extensions.a2a.server.transport.JsonRpcTransportWrapper;
 import com.openjiuwen.extensions.a2a.server.transport.TransportProperties;
-import org.a2aproject.sdk.server.requesthandlers.RequestHandler;
 import org.a2aproject.sdk.spec.AgentCard;
-import org.a2aproject.sdk.transport.jsonrpc.handler.JSONRPCHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -23,7 +20,26 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 
 /**
- * openJiuwen A2A server assembly entry, mirroring AgentScope's {@code AgentScopeA2aServer}.
+ * openJiuwen A2A server assembly entry — **thin shell**.
+ *
+ * <p>The SDK {@code JSONRPCHandler} + {@code OpenJiuwenA2aRequestHandler} +
+ * {@code OpenJiuwenA2aAgentExecutor} assembly (the legacy Java transport
+ * dispatch + settle path) is sunk to Rust
+ * ({@code openjiuwen_core::extension::a2a::dispatch::handle_jsonrpc_request}
+ * backed by a cached {@code DefaultRequestHandler<RustA2aExecutor,
+ * InMemoryTaskStore>}). The Rust dispatch is driven over JNI by the thin
+ * {@link JsonRpcTransportWrapper} (built here with the agent id resolved from
+ * the {@link A2aAgentHandler}), so this class now only assembles the published
+ * {@link AgentCard} + the agent registry wiring — the HTTP transport is owned
+ * by the Spring controller ({@code A2aJsonRpcController}).
+ *
+ * <p>The builder surface is unchanged so {@code OpenJiuwenA2aAutoConfiguration}
+ * keeps building the server the same way; only {@code build()} swaps the
+ * transport executor from the SDK Java path to the Rust/JNI path. The
+ * {@code executor}/{@code taskStore} builder setters are kept as no-ops so the
+ * Spring auto-config (which calls {@code taskStore(...)}) still compiles, but
+ * the Rust dispatch always uses an {@code InMemoryTaskStore} (cross-pod Redis
+ * resume is tracked as a TODO).
  */
 public class OpenJiuwenA2aServer {
 
@@ -31,7 +47,6 @@ public class OpenJiuwenA2aServer {
 
     private final A2aAgentHandler handler;
     private final AgentCard agentCard;
-    private final OpenJiuwenA2aRequestHandler requestHandlerHolder;
     private final JsonRpcTransportWrapper jsonRpcTransportWrapper;
     private final AgentRegistryService agentRegistryService;
     private final Set<TransportProperties> transportProperties;
@@ -40,7 +55,6 @@ public class OpenJiuwenA2aServer {
     private OpenJiuwenA2aServer(Builder builder) {
         this.handler = builder.handler;
         this.agentCard = builder.agentCard;
-        this.requestHandlerHolder = builder.requestHandlerHolder;
         this.jsonRpcTransportWrapper = builder.jsonRpcTransportWrapper;
         this.agentRegistryService = builder.agentRegistryService;
         this.transportProperties = builder.transportProperties;
@@ -65,9 +79,9 @@ public class OpenJiuwenA2aServer {
     }
 
     public void shutdown() {
-        if (requestHandlerHolder != null) {
-            requestHandlerHolder.shutdown();
-        }
+        // Rust dispatch handler is cached per agent id and torn down with the JNI
+        // runtime; nothing to stop here. (nativeServe/Shutdown remain available
+        // for the axum-embedded variant that does not use the Spring controller.)
     }
 
     public boolean isEndpointReady() {
@@ -97,14 +111,13 @@ public class OpenJiuwenA2aServer {
         private DeploymentProperties deploymentProperties;
         private A2aAgentCardBuilder cardBuilder = A2aAgentCardBuilder.builder();
         private AgentCard agentCard;
-        private OpenJiuwenA2aRequestHandler requestHandlerHolder;
         private JsonRpcTransportWrapper jsonRpcTransportWrapper;
         private Executor executor = Executors.newCachedThreadPool();
         private final Set<TransportProperties> supportedTransports = new HashSet<>();
         private final List<AgentRegistry> agentRegistries = new LinkedList<>();
         private AgentRegistryService agentRegistryService;
         private Set<TransportProperties> transportProperties = Set.of();
-        private A2aTaskStore taskStore;
+        private com.openjiuwen.extensions.a2a.server.tasks.A2aTaskStore taskStore;
 
         private Builder(A2aAgentHandler handler) {
             this.handler = handler;
@@ -135,8 +148,14 @@ public class OpenJiuwenA2aServer {
             return this;
         }
 
-        public Builder taskStore(A2aTaskStore taskStore) {
+        public Builder taskStore(com.openjiuwen.extensions.a2a.server.tasks.A2aTaskStore taskStore) {
             this.taskStore = taskStore;
+            // Rust dispatch always uses an InMemoryTaskStore today; the Java
+            // Redis store is recorded for a future cross-pod resume port.
+            if (taskStore != null) {
+                LOG.warn("A2aTaskStore configured but Rust dispatch uses InMemoryTaskStore; "
+                        + "cross-pod Redis resume not yet sunk (TODO)");
+            }
             return this;
         }
 
@@ -156,17 +175,13 @@ public class OpenJiuwenA2aServer {
             transportProperties = Set.copyOf(supportedTransports);
             agentRegistryService = new AgentRegistryService(agentRegistries);
             agentCard = cardBuilder.build(handler, deploymentProperties);
-            OpenJiuwenA2aAgentExecutor agentExecutor = new OpenJiuwenA2aAgentExecutor(handler);
-            OpenJiuwenA2aRequestHandler.Builder requestHandlerBuilder = OpenJiuwenA2aRequestHandler.builder()
-                    .agentExecutor(agentExecutor)
-                    .executor(executor);
-            if (taskStore != null) {
-                requestHandlerBuilder.taskStore(taskStore);
+            String agentId = handler != null ? handler.getAgentId() : null;
+            if (agentId == null || agentId.isBlank()) {
+                throw new IllegalArgumentException(
+                        "A2aAgentHandler.getAgentId() is required for Rust transport dispatch");
             }
-            requestHandlerHolder = requestHandlerBuilder.build();
-            RequestHandler requestHandler = requestHandlerHolder.getRequestHandler();
-            JSONRPCHandler jsonRpcHandler = new JSONRPCHandler(agentCard, requestHandler, executor);
-            jsonRpcTransportWrapper = new JsonRpcTransportWrapper(jsonRpcHandler);
+            jsonRpcTransportWrapper = new JsonRpcTransportWrapper(agentId);
+            LOG.info("openJiuwen A2A server assembled with Rust/JNI transport dispatch for agent '{}'", agentId);
             return new OpenJiuwenA2aServer(this);
         }
     }

@@ -40,6 +40,11 @@ public class RunnerA2aAgentHandler implements A2aAgentHandler {
     }
 
     @Override
+    public String getAgentId() {
+        return agentId;
+    }
+
+    @Override
     public String getAgentName() {
         return agentName;
     }

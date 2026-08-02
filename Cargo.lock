@@ -1346,6 +1346,7 @@ version = "0.1.0"
 dependencies = [
  "a2a-client-lf",
  "a2a-lf",
+ "a2a-pb",
  "a2a-server-lf",
  "anyhow",
  "async-stream",
@@ -1376,6 +1377,7 @@ name = "openjiuwen-jni"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "axum",
  "futures",
  "jni 0.21.1",
  "lazy_static",

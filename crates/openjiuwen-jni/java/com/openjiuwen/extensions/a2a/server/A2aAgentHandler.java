@@ -25,6 +25,17 @@ public interface A2aAgentHandler {
     /** Agent description used to build the published AgentCard. */
     String getAgentDescription();
 
+    /**
+     * Agent id used to dispatch A2A JSON-RPC requests to the Rust transport
+     * (resolved against the Rust controller/react agent registry by the thin
+     * {@link com.openjiuwen.extensions.a2a.server.transport.JsonRpcTransportWrapper}
+     * via {@code JniA2aServer.nativeHandleRequest}). {@code null} when this
+     * handler does not route to a Rust agent.
+     */
+    default String getAgentId() {
+        return null;
+    }
+
     /** Blocking invocation. */
     Map<String, Object> invoke(Map<String, Object> inputs, A2aRequestContext context) throws Exception;
 

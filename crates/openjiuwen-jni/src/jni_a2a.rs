@@ -33,7 +33,12 @@ use tokio::sync::oneshot;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
-use openjiuwen_core::extension::a2a::server::{build_card_from_json, serve_with_shutdown};
+use openjiuwen_core::extension::a2a::dispatch::{
+    handle_jsonrpc_request, DispatchResult,
+};
+use openjiuwen_core::extension::a2a::server::{
+    build_card_from_json, serve_with_shutdown, DefaultRequestHandler, InMemoryTaskStore,
+};
 use openjiuwen_core::extension::a2a::{A2aClient, A2aClientConfig, A2aEvent, A2aEventStream};
 
 use crate::a2a_server_executor::RustA2aExecutor;
@@ -45,6 +50,16 @@ const CLASS_PATH: &str = "com/openjiuwen/jni/JniA2aClient";
 /// them (dropping the receiver ends the driver task; aborting the join halts it).
 struct StreamSlot {
     rx: Mutex<Option<mpsc::Receiver<Result<A2aEvent, String>>>>,
+    join: Mutex<Option<JoinHandle<()>>>,
+}
+
+/// Per-stream slot for the **server transport** pull-mode bridge (Chunk C).
+/// Each item is one serialized `JsonRpcResponse` JSON value (the SSE `data:`
+/// payload). Same pull-mode shape as the client `StreamSlot`, but carries the
+/// wire-format `serde_json::Value`s that `dispatch::handle_jsonrpc_request`
+/// produces for `DispatchResult::Stream`.
+struct ServerStreamSlot {
+    rx: Mutex<Option<mpsc::Receiver<Result<serde_json::Value, String>>>>,
     join: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -62,6 +77,16 @@ lazy_static! {
     static ref STREAM_REGISTRY: Arc<Mutex<HashMap<u64, Arc<StreamSlot>>>> =
         Arc::new(Mutex::new(HashMap::new()));
     static ref SERVER_REGISTRY: Arc<Mutex<HashMap<u64, ServerSlot>>> =
+        Arc::new(Mutex::new(HashMap::new()));
+    /// Chunk C: cached `DefaultRequestHandler<RustA2aExecutor, InMemoryTaskStore>`
+    /// per `agent_id`, so the Java `JsonRpcTransportWrapper.handleRequest` thin
+    /// shell can dispatch each request without rebuilding the handler. Built
+    /// lazily on first `nativeHandleRequest` for an agent id.
+    static ref SERVER_HANDLER_REGISTRY: Arc<Mutex<HashMap<String, Arc<DefaultRequestHandler>>>> =
+        Arc::new(Mutex::new(HashMap::new()));
+    /// Chunk C: server-side stream slots for the pull-mode transport bridge —
+    /// one per `DispatchResult::Stream`, drained by `nativeHandleRequestPollEvent`.
+    static ref SERVER_STREAM_REGISTRY: Arc<Mutex<HashMap<u64, Arc<ServerStreamSlot>>>> =
         Arc::new(Mutex::new(HashMap::new()));
     static ref NEXT_ID: Arc<std::sync::atomic::AtomicU64> =
         Arc::new(std::sync::atomic::AtomicU64::new(1));
@@ -510,6 +535,257 @@ pub extern "system" fn a2a_native_shutdown(_env: JNIEnv, _class: JClass, handle:
     }
 }
 
+// ---------------------------------------------------------------------------
+// Chunk C: server transport dispatch over JNI (no axum).
+//
+// `nativeHandleRequest` dispatches a JSON-RPC body against a cached
+// `DefaultRequestHandler<RustA2aExecutor, InMemoryTaskStore>` for the given
+// agent id, mirroring the SDK's axum `jsonrpc_router` but returning a wire
+// envelope the Java thin shell branches on:
+//   - unary:  `{"kind":"unary","response":<JsonRpcResponse>}`
+//   - stream: `{"kind":"stream","handle":<streamHandle>}` then poll
+//             `nativeHandleRequestPollEvent(streamHandle, timeoutMs)` for each
+//             `JsonRpcResponse` JSON value (SSE `data:` payload), then
+//             `nativeHandleRequestStop(streamHandle)`.
+//
+// This is the Rust counterpart of the Java `JsonRpcTransportWrapper.handleRequest`
+// transport dispatch — the `OpenJiuwenA2aAgentExecutor` settle logic now lives
+// in `RustA2aExecutor::execute` (`a2a_server_executor.rs`), so the host thin
+// shell only handles wire (unary vs stream) + SSE framing.
+// ---------------------------------------------------------------------------
+
+/// Resolve the cached `DefaultRequestHandler` for `agent_id` (build it lazily
+/// on first use). The handler wraps a `RustA2aExecutor` that drives the Rust
+/// agent registry (controller first, then react — same lookup as
+/// `runner_native_run_agent`), backed by an `InMemoryTaskStore`.
+async fn get_or_build_handler(agent_id: &str) -> Arc<DefaultRequestHandler> {
+    let mut reg = SERVER_HANDLER_REGISTRY.lock().await;
+    if let Some(h) = reg.get(agent_id) {
+        return h.clone();
+    }
+    let executor = RustA2aExecutor::new(agent_id);
+    let handler = Arc::new(DefaultRequestHandler::new(executor, InMemoryTaskStore::default()));
+    reg.insert(agent_id.to_string(), handler.clone());
+    handler
+}
+
+/// Build an axum `HeaderMap` from a `headersJson` (a `Map<String,String>` from
+/// the Spring `@RequestHeader`). Empty / null JSON → empty headers (the demo
+/// passes no auth; this just preserves trace headers if present).
+fn build_header_map(headers_json: &str) -> axum::http::HeaderMap {
+    let mut map = axum::http::HeaderMap::new();
+    if headers_json.trim().is_empty() {
+        return map;
+    }
+    let parsed: std::collections::HashMap<String, String> =
+        match serde_json::from_str(headers_json) {
+            Ok(m) => m,
+            Err(_) => return map,
+        };
+    for (k, v) in parsed {
+        if let Ok(name) = axum::http::HeaderName::from_bytes(k.as_bytes()) {
+            if let Ok(val) = axum::http::HeaderValue::from_str(&v) {
+                map.insert(name, val);
+            }
+        }
+    }
+    map
+}
+
+/// Drive a `DispatchResult::Stream` into an mpsc channel on a background task,
+/// returning the receiver + driver join (mirrors `spawn_stream_driver` but
+/// for server-transport `JsonRpcResponse` JSON values).
+fn spawn_server_stream_driver(
+    stream: futures::stream::BoxStream<
+        'static,
+        Result<serde_json::Value, openjiuwen_core::common::exception::BaseError>,
+    >,
+) -> (
+    mpsc::Receiver<Result<serde_json::Value, String>>,
+    JoinHandle<()>,
+) {
+    let (tx, rx) = mpsc::channel::<Result<serde_json::Value, String>>(64);
+    let join = crate::TOKIO_RUNTIME.spawn(async move {
+        let mut stream = stream;
+        use futures::StreamExt;
+        while let Some(item) = stream.next().await {
+            let mapped = item.map_err(|e| e.message().to_string());
+            if tx.send(mapped).await.is_err() {
+                break; // receiver dropped (stop called) - stop driving
+            }
+        }
+    });
+    (rx, join)
+}
+
+/// JniA2aServer.nativeHandleRequest(agentId, body, headersJson) -> String
+///
+/// Returns a JSON envelope the Java thin shell branches on:
+///   - `{"kind":"unary","response":<JsonRpcResponse>}` — write `response` as
+///     the JSON-RPC response body (the shell wraps it as `A2AResponse`).
+///   - `{"kind":"stream","handle":<streamHandle>}` — poll
+///     `nativeHandleRequestPollEvent(handle, timeoutMs)` for each SSE event.
+///
+/// On internal error returns `{"kind":"error","message":"..."}`.
+#[no_mangle]
+pub extern "system" fn a2a_native_handle_request(
+    mut env: JNIEnv,
+    _class: JClass,
+    agent_id: JString,
+    body: JString,
+    headers_json: JString,
+) -> jstring {
+    let agent_id: String = match env.get_string(&agent_id) {
+        Ok(s) => s.into(),
+        Err(_) => return jni_error_envelope(&mut env, "agentId get_string failed"),
+    };
+    let body_str: String = match env.get_string(&body) {
+        Ok(s) => s.into(),
+        Err(_) => return jni_error_envelope(&mut env, "body get_string failed"),
+    };
+    let headers_str: String = match env.get_string(&headers_json) {
+        Ok(s) => s.into(),
+        Err(_) => return jni_error_envelope(&mut env, "headersJson get_string failed"),
+    };
+    let header_map = build_header_map(&headers_str);
+
+    let handler = crate::TOKIO_RUNTIME
+        .block_on(async { get_or_build_handler(&agent_id).await });
+
+    let dispatch_result = crate::TOKIO_RUNTIME.block_on(async {
+        handle_jsonrpc_request(&body_str, &header_map, handler).await
+    });
+
+    let envelope = match dispatch_result {
+        DispatchResult::Unary(value) => serde_json::json!({
+            "kind": "unary",
+            "response": value,
+        }),
+        DispatchResult::Stream(stream) => {
+            // Drive the stream into a channel, register a handle, return it.
+            let stream_mapped = stream.map(|item| {
+                // DispatchResult::Stream items are Result<Value, A2AError>;
+                // collapse to Result<Value, BaseError> for spawn_server_stream_driver.
+                item.map_err(|e| {
+                    openjiuwen_core::common::exception::build_error(
+                        openjiuwen_core::common::exception::StatusCode::SysOperationError,
+                        e.to_jsonrpc_error().message,
+                    )
+                })
+            });
+            let (rx, join) = spawn_server_stream_driver(Box::pin(stream_mapped));
+            let h = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+            crate::TOKIO_RUNTIME.block_on(async {
+                SERVER_STREAM_REGISTRY.lock().await.insert(
+                    h,
+                    Arc::new(ServerStreamSlot {
+                        rx: Mutex::new(Some(rx)),
+                        join: Mutex::new(Some(join)),
+                    }),
+                );
+            });
+            serde_json::json!({ "kind": "stream", "handle": h })
+        }
+    };
+
+    match serde_json::to_string(&envelope) {
+        Ok(s) => match env.new_string(&s) {
+            Ok(s) => s.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        },
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// JniA2aServer.nativeHandleRequestPollEvent(streamHandle, timeoutMs) -> String
+///
+/// Returns the next stream event as a serialized `JsonRpcResponse` JSON value
+/// (the SSE `data:` payload — same shape the SDK's `sse_jsonrpc_stream`
+/// produces), or null (stream ended / timeout / unknown handle).
+#[no_mangle]
+pub extern "system" fn a2a_native_handle_request_poll_event(
+    mut env: JNIEnv,
+    _class: JClass,
+    stream_handle: jlong,
+    timeout_ms: jlong,
+) -> jstring {
+    let slot = crate::TOKIO_RUNTIME.block_on(async {
+        SERVER_STREAM_REGISTRY
+            .lock()
+            .await
+            .get(&(stream_handle as u64))
+            .cloned()
+    });
+    let slot = match slot {
+        Some(s) => s,
+        None => return std::ptr::null_mut(),
+    };
+    let item = crate::TOKIO_RUNTIME.block_on(async {
+        let mut guard = slot.rx.lock().await;
+        let rx = match guard.as_mut() {
+            Some(rx) => rx,
+            None => return None,
+        };
+        let dur = if timeout_ms > 0 {
+            Duration::from_millis(timeout_ms as u64)
+        } else {
+            Duration::from_secs(30)
+        };
+        match tokio::time::timeout(dur, rx.recv()).await {
+            Ok(Some(item)) => Some(item),
+            Ok(None) => None,
+            Err(_) => None,
+        }
+    });
+    match item {
+        Some(Ok(value)) => match serde_json::to_string(&value) {
+            Ok(s) => match env.new_string(&s) {
+                Ok(s) => s.into_raw(),
+                Err(_) => std::ptr::null_mut(),
+            },
+            Err(_) => std::ptr::null_mut(),
+        },
+        Some(Err(msg)) => jni_error_string(&mut env, &msg),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// JniA2aServer.nativeHandleRequestStop(streamHandle) -> void
+///
+/// Aborts the stream driver task and drops the receiver. Safe to call with an
+/// unknown / already-stopped handle.
+#[no_mangle]
+pub extern "system" fn a2a_native_handle_request_stop(
+    mut _env: JNIEnv,
+    _class: JClass,
+    stream_handle: jlong,
+) {
+    let slot = crate::TOKIO_RUNTIME
+        .block_on(async { SERVER_STREAM_REGISTRY.lock().await.remove(&(stream_handle as u64)) });
+    if let Some(slot) = slot {
+        crate::TOKIO_RUNTIME.block_on(async {
+            if let Some(join) = slot.join.lock().await.take() {
+                join.abort();
+            }
+            slot.rx.lock().await.take();
+        });
+    }
+}
+
+/// Helper: return a `{"kind":"error","message":...}` envelope (matches the
+/// `nativeHandleRequest` contract so the Java shell handles all errors
+/// uniformly by reading `kind`).
+fn jni_error_envelope(env: &mut JNIEnv, msg: &str) -> jstring {
+    let envelope = serde_json::json!({ "kind": "error", "message": msg });
+    match serde_json::to_string(&envelope) {
+        Ok(s) => match env.new_string(&s) {
+            Ok(s) => s.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        },
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
 const SERVER_CLASS_PATH: &str = "com/openjiuwen/jni/JniA2aServer";
 
 /// Register JniA2aServer native methods - called from JNI_OnLoad.
@@ -524,6 +800,23 @@ pub fn register_a2a_server_methods(env: &mut JNIEnv) {
             name: jni::strings::JNIString::from("nativeShutdown"),
             sig: jni::strings::JNIString::from("(J)V"),
             fn_ptr: a2a_native_shutdown as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeHandleRequest"),
+            sig: jni::strings::JNIString::from(
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+            ),
+            fn_ptr: a2a_native_handle_request as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeHandleRequestPollEvent"),
+            sig: jni::strings::JNIString::from("(JJ)Ljava/lang/String;"),
+            fn_ptr: a2a_native_handle_request_poll_event as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeHandleRequestStop"),
+            sig: jni::strings::JNIString::from("(J)V"),
+            fn_ptr: a2a_native_handle_request_stop as *mut std::ffi::c_void,
         },
     ];
     env.register_native_methods(SERVER_CLASS_PATH, &methods)

@@ -24,6 +24,10 @@ rmcp = { workspace = true }
 a2a-lf = { workspace = true }
 a2a-client-lf = { workspace = true }
 a2a-server-lf = { workspace = true }
+# a2a-pb: protojson_conv (protojson ↔ serde_json::Value) used by
+# extension::a2a::dispatch to (de)serialize the A2A-spec request/response
+# payloads the SDK's own jsonrpc dispatch uses. Same version a2a-server-lf pins.
+a2a-pb = "0.1.8"
 axum = { workspace = true }
 flate2 = { workspace = true }
 serde_yaml = { workspace = true }
