@@ -50,7 +50,7 @@ use crate::duplexagent::schema::in_flight_placeholder::InFlightPlaceholderFormat
 use crate::duplexagent::schema::keys::InFlightDelegationKeys;
 use crate::runner::runner::Runner;
 use crate::session::agent_session::{
-    AgentCard as SessionAgentCard, AgentSessionApi, CockpitAgentSessionApi,
+    AgentCard as SessionAgentCard, AgentSessionApi, TaskScopedAgentSessionApi,
 };
 use crate::session::session::Session;
 use crate::session::stream::{OutputSchema, StreamMode};
@@ -248,7 +248,7 @@ impl ReActControllerAgent {
     pub async fn stream(
         self: &Arc<Self>,
         inputs: Value,
-        session: Arc<CockpitAgentSessionApi>,
+        session: Arc<TaskScopedAgentSessionApi>,
         stream_modes: Option<Vec<StreamMode>>,
     ) -> Result<ParallelControllerStream, BaseError> {
         let mut input_event = InputEvent::from_user_input(inputs)?;
@@ -320,16 +320,16 @@ impl ReActControllerAgent {
         }
     }
 
-    /// Convert a `Session` to an `Arc<CockpitAgentSessionApi>`. Mirrors java
+    /// Convert a `Session` to an `Arc<TaskScopedAgentSessionApi>`. Mirrors java
     /// `toAgentSession(session)`. Java's `instanceof TaskScopedAgentSessionApi` /
     /// `instanceof AgentSessionApi` upcasts are dynamic; rust `Session` is a
     /// concrete struct (never already-an-`AgentSessionApi`), so this always
     /// builds a fresh agent session from the session id + card - the java
     /// fallback `TaskScopedAgentSessionApi.create(sessionId, null, card)`.
-    fn to_agent_session(&self, session: &Session) -> Arc<CockpitAgentSessionApi> {
+    fn to_agent_session(&self, session: &Session) -> Arc<TaskScopedAgentSessionApi> {
         let session_card = SessionAgentCard::Base(self.card.base.clone());
         let asa = AgentSessionApi::new(Some(session.get_session_id()), None, session_card);
-        Arc::new(CockpitAgentSessionApi::from_inner(Arc::new(asa)))
+        Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(asa)))
     }
 
     /// Merge a config `Map` into a new `DuplexControllerConfig` starting from

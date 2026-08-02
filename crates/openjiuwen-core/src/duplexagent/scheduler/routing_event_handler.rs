@@ -63,7 +63,7 @@ use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProg
 use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
 use crate::duplexagent::scheduler::duplex_task_scheduler::DuplexTaskScheduler;
 use crate::duplexagent::ua::{NoOpUaCommitListener, SessionUaGate, UaCommitListener};
-use crate::session::agent_session::{AgentSessionApi, CockpitAgentSessionApi};
+use crate::session::agent_session::{AgentSessionApi, TaskScopedAgentSessionApi};
 
 /// Routes user input via Matcher + LLM parallel coordination, or to a react
 /// `Task`. Mirrors Java `RoutingEventHandler`.
@@ -200,7 +200,7 @@ impl RoutingEventHandler {
     async fn handle_input_with_parallel_coordination(
         &self,
         event: &InputEvent,
-        session: &Arc<CockpitAgentSessionApi>,
+        session: &Arc<TaskScopedAgentSessionApi>,
         user_input: &Value,
         ua_turn_seq: i32,
         config: &DuplexControllerConfig,
@@ -324,7 +324,7 @@ impl RoutingEventHandler {
     /// Mirrors Java `createReactTask`.
     async fn create_react_task(
         &self,
-        session: &Arc<CockpitAgentSessionApi>,
+        session: &Arc<TaskScopedAgentSessionApi>,
         user_input: &Value,
         pending: Option<&LlmPendingResult>,
         reason: &str,
@@ -374,7 +374,7 @@ impl RoutingEventHandler {
     async fn commit_in_flight_placeholders_if_enabled(
         &self,
         config: &DuplexControllerConfig,
-        session: &Arc<CockpitAgentSessionApi>,
+        session: &Arc<TaskScopedAgentSessionApi>,
         ua_turn_seq: i32,
     ) {
         if !config_support::is_in_flight_delegation_placeholder_enabled(Some(config)) {
@@ -699,7 +699,7 @@ mod tests {
             AgentCard::new("h1", "host", "test"),
         ));
         // Register a session so resolve_session succeeds.
-        let session = Arc::new(CockpitAgentSessionApi::from_inner(Arc::new(
+        let session = Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(
             AgentSessionApi::with_id(Some("s1")),
         )));
         scheduler.register_session("s1", session).await;

@@ -7,7 +7,7 @@
 //!   `agent_id`/`agent_name`/`agent_description` + `create_workflow_session`.
 //! - `AgentSessionApi` — user-facing façade: CAS-idempotent `pre_run`/`post_run`,
 //!   state/stream/interaction delegation, `get_inner`.
-//! - `CockpitAgentSessionApi` — extension-layer session with task-scoped stream
+//! - `TaskScopedAgentSessionApi` — extension-layer session with task-scoped stream
 //!   routing, deferred checkpoint (sibling-parallel-stream refcount), and
 //!   stream-reopen helpers. Java implements these via reflection into the
 //!   parent's private `runState`/`StreamEmitter.isClosed`/`AsyncStreamQueue`
@@ -691,10 +691,10 @@ impl std::fmt::Debug for AgentSessionApi {
 }
 
 // ---------------------------------------------------------------------------
-// CockpitAgentSessionApi — task-scoped routing + deferred checkpoint + reopen
+// TaskScopedAgentSessionApi — task-scoped routing + deferred checkpoint + reopen
 // ---------------------------------------------------------------------------
 
-/// Extension-layer session façade. Mirrors Java `CockpitAgentSessionApi`.
+/// Extension-layer session façade. Mirrors Java `TaskScopedAgentSessionApi`.
 ///
 /// Adds over `AgentSessionApi`:
 /// - Task-scoped output writers (`bind_task_writer`/`unbind_task_writer`/
@@ -710,13 +710,13 @@ impl std::fmt::Debug for AgentSessionApi {
 /// `reset_run_state`/`is_post_done`, the emitter exposes `is_closed`/`reopen`,
 /// and the queue is drained by taking a fresh receiver (the manager owns a new
 /// one each reopen cycle).
-pub struct CockpitAgentSessionApi {
+pub struct TaskScopedAgentSessionApi {
     inner: Arc<AgentSessionApi>,
     task_writers: Mutex<HashMap<String, crate::session::stream_emitter::StreamWriter>>,
     current_task_id: Mutex<Option<String>>,
 }
 
-impl CockpitAgentSessionApi {
+impl TaskScopedAgentSessionApi {
     pub fn from_inner(inner: Arc<AgentSessionApi>) -> Self {
         Self {
             inner,
@@ -946,7 +946,7 @@ impl CockpitAgentSessionApi {
         }
         // No refs — checkpoint now. (The inner post_run already saved once on
         // the first call; but Java's split is: inner post_run closes emitter +
-        // would-save, cockpit defers the save. To match Java's "deferred save"
+        // would-save, task-scoped defers the save. To match Java's "deferred save"
         // semantics precisely we re-save here only when not deferred — the
         // first-save from inner.post_run already happened, so this is a no-op
         // confirmation save for parity. In practice the snapshot is the same.)
@@ -980,9 +980,9 @@ impl CockpitAgentSessionApi {
         Ok(true)
     }
 
-    /// Ensure: if the session is already a cockpit session, return it; else
+    /// Ensure: if the session is already task-scoped, return it; else
     /// return as-is. (Java `ensure` is a no-op-ish adapter; here the type is
-    /// already cockpit so this is identity.)
+    /// already task-scoped so this is identity.)
     pub fn ensure(session: Arc<AgentSessionApi>) -> Self {
         Self::from_inner(session)
     }
@@ -1487,11 +1487,11 @@ mod tests {
         assert_eq!(interrupt.message(), Some("need reply"));
     }
 
-    // ---- cockpit: task routing + reopen + deferred checkpoint ----
+    // ---- task-scoped: task routing + reopen + deferred checkpoint ----
 
     #[tokio::test]
-    async fn cockpit_task_writer_routing() {
-        let cp = CockpitAgentSessionApi::new(
+    async fn task_scoped_task_writer_routing() {
+        let cp = TaskScopedAgentSessionApi::new(
             Some("cockpit-route"),
             None,
             AgentCard::None,
@@ -1505,8 +1505,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cockpit_bind_stream_task_writer_isolates() {
-        let cp = CockpitAgentSessionApi::new(
+    async fn task_scoped_bind_stream_task_writer_isolates() {
+        let cp = TaskScopedAgentSessionApi::new(
             Some("cockpit-bind"),
             None,
             AgentCard::None,
@@ -1528,8 +1528,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cockpit_reopen_resets_state() {
-        let cp = CockpitAgentSessionApi::new(
+    async fn task_scoped_reopen_resets_state() {
+        let cp = TaskScopedAgentSessionApi::new(
             Some("cockpit-reopen"),
             None,
             AgentCard::None,
@@ -1549,8 +1549,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cockpit_reopen_if_needed_skips_when_open() {
-        let cp = CockpitAgentSessionApi::new(
+    async fn task_scoped_reopen_if_needed_skips_when_open() {
+        let cp = TaskScopedAgentSessionApi::new(
             Some("cockpit-if-needed"),
             None,
             AgentCard::None,
@@ -1567,9 +1567,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cockpit_post_run_defers_when_refs_present() {
+    async fn task_scoped_post_run_defers_when_refs_present() {
         SessionStreamRefRegistry::clear();
-        let cp = CockpitAgentSessionApi::new(
+        let cp = TaskScopedAgentSessionApi::new(
             Some("cockpit-defer"),
             None,
             AgentCard::None,
@@ -1587,9 +1587,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cockpit_post_run_checkpoints_when_no_refs() {
+    async fn task_scoped_post_run_checkpoints_when_no_refs() {
         SessionStreamRefRegistry::clear();
-        let cp = CockpitAgentSessionApi::new(
+        let cp = TaskScopedAgentSessionApi::new(
             Some("cockpit-no-defer"),
             None,
             AgentCard::None,

@@ -38,7 +38,7 @@ use crate::duplexagent::ua::ua_commit_helper::{commit_ta_pair, commit_ua_pair, c
 use crate::duplexagent::ua::UaCommitListener;
 use crate::foundation::llm::message::ToolMessage;
 use crate::foundation::llm::{BaseMessage, ToolCall};
-use crate::session::agent_session::CockpitAgentSessionApi;
+use crate::session::agent_session::TaskScopedAgentSessionApi;
 use crate::session::stream::OutputSchema;
 use crate::single_agent::ability::AbilityManager;
 
@@ -56,7 +56,7 @@ impl MatcherResultHandler {
     pub async fn handle_for_task_scheduler_defaults(
         match_result: &MatchResult,
         event: &InputEvent,
-        session: &CockpitAgentSessionApi,
+        session: &TaskScopedAgentSessionApi,
         matcher_registry: &MatcherRegistry,
         context_engine: &mut ContextEngine,
         task_manager: &AsyncTaskManager,
@@ -82,7 +82,7 @@ impl MatcherResultHandler {
     pub async fn handle_for_task_scheduler(
         match_result: &MatchResult,
         event: &InputEvent,
-        session: &CockpitAgentSessionApi,
+        session: &TaskScopedAgentSessionApi,
         matcher_registry: &MatcherRegistry,
         context_engine: &mut ContextEngine,
         task_manager: &AsyncTaskManager,
@@ -134,7 +134,7 @@ impl MatcherResultHandler {
     async fn handle_with_ua_atomicity(
         match_result: &MatchResult,
         event: &InputEvent,
-        session: &CockpitAgentSessionApi,
+        session: &TaskScopedAgentSessionApi,
         matcher_registry: &MatcherRegistry,
         context_engine: &mut ContextEngine,
         task_manager: &AsyncTaskManager,
@@ -248,7 +248,7 @@ impl MatcherResultHandler {
     async fn handle_matcher_task(
         match_result: &MatchResult,
         event: &InputEvent,
-        session: &CockpitAgentSessionApi,
+        session: &TaskScopedAgentSessionApi,
         matcher_registry: &MatcherRegistry,
         context_engine: &mut ContextEngine,
         task_manager: &AsyncTaskManager,
@@ -327,7 +327,7 @@ impl MatcherResultHandler {
     /// Mirrors Java `sendCompletionSignal`. Emits a final
     /// `all_tasks_processed` controller-output chunk.
     pub async fn send_completion_signal(
-        session: &CockpitAgentSessionApi,
+        session: &TaskScopedAgentSessionApi,
     ) -> Result<(), String> {
         let chunk = ControllerOutputChunk::new(
             0,
@@ -344,7 +344,7 @@ impl MatcherResultHandler {
     async fn emit_preset_answer(
         match_result: &MatchResult,
         event: &InputEvent,
-        session: &CockpitAgentSessionApi,
+        session: &TaskScopedAgentSessionApi,
         config: Option<&DuplexControllerConfig>,
     ) -> Result<(), String> {
         let preset = match_result.preset_answer().unwrap_or(&Value::Null);
@@ -410,7 +410,7 @@ impl MatcherResultHandler {
         match_result: &MatchResult,
         tool_calls: Option<&[ToolCall]>,
         config: Option<&DuplexControllerConfig>,
-        session: &CockpitAgentSessionApi,
+        session: &TaskScopedAgentSessionApi,
         ability_manager: &dyn AbilityManager,
         model_context: Option<&mut ModelContext>,
         task_id: &str,
@@ -463,7 +463,7 @@ impl MatcherResultHandler {
     /// documented-ignored by the rust path, so `None` is passed.
     async fn dispatch_tool_calls(
         tool_calls: &[ToolCall],
-        _session: &CockpitAgentSessionApi,
+        _session: &TaskScopedAgentSessionApi,
         ability_manager: &dyn AbilityManager,
         model_context: Option<&mut ModelContext>,
         task_id: &str,
@@ -574,7 +574,7 @@ mod tests {
     use crate::duplexagent::matcher::matcher_registry::MatcherRegistry;
     use crate::duplexagent::matcher::task_matcher::TaskMatcher;
     use crate::foundation::llm::tool_call::ToolCall;
-    use crate::session::agent_session::{AgentCard, CockpitAgentSessionApi};
+    use crate::session::agent_session::{AgentCard, TaskScopedAgentSessionApi};
     use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
 
     /// Stub matcher that always builds a single `search` tool call.
@@ -599,8 +599,8 @@ mod tests {
         }
     }
 
-    fn session_for(sid: &str) -> CockpitAgentSessionApi {
-        CockpitAgentSessionApi::new(Some(sid), None, AgentCard::None, None)
+    fn session_for(sid: &str) -> TaskScopedAgentSessionApi {
+        TaskScopedAgentSessionApi::new(Some(sid), None, AgentCard::None, None)
     }
 
     /// An `InputEvent` whose `stream_task_id` metadata resolves to `task_id`

@@ -21,7 +21,7 @@
 //!   to `OnToolException` rails via `RailExecutor`; only a2a-branch-specific
 //!   throws (java's only a2a-side) are absent in this port.
 //! - **controller / session kwargs**: `AsyncTaskKwargs.controller`
-//!   (`Arc<DuplexController>`) and `session` (`Arc<CockpitAgentSessionApi>`)
+//!   (`Arc<DuplexController>`) and `session` (`Arc<TaskScopedAgentSessionApi>`)
 //!   cannot be obtained from the `&dyn AgentRef` / `&Session` the execute surface
 //!   holds. Direct-mode `tools/call` works without them; task-mode (media-agent /
 //!   `taskSupport=required`) errors until controller wiring is added.
@@ -547,7 +547,7 @@ impl DuplexAbilityManager {
             // `&AgentSessionApi` via `ctx.session` (not a `&Session` the param
             // type expects, so the param is `None` on the duplex path), so the
             // controller is resolved from `ctx.agent` -> host and the owned
-            // `Arc<CockpitAgentSessionApi>` is looked up by id on the
+            // `Arc<TaskScopedAgentSessionApi>` is looked up by id on the
             // controller's scheduler -- the spawned async MCP task must outlive
             // the `&AgentSessionApi` borrow. Both resolved values are owned
             // before any `.await`, so no ctx borrow is held across the lookup.
@@ -1065,7 +1065,7 @@ mod tests {
 
     use crate::duplexagent::react::ReactRuntimeConfig;
     use crate::duplexagent::react::react_controller_agent::ReActControllerAgent;
-    use crate::session::agent_session::CockpitAgentSessionApi;
+    use crate::session::agent_session::TaskScopedAgentSessionApi;
     use crate::single_agent::react_config::ReActAgentConfig;
 
     fn sink_test_card() -> AgentCard {
@@ -1090,9 +1090,9 @@ mod tests {
     #[tokio::test]
     async fn assemble_tool_kwargs_resolves_controller_and_session_from_ctx() {
         let agent = sink_build_agent().await;
-        // Register a cockpit session in the agent's controller scheduler so the
-        // id lookup in assemble_tool_kwargs finds the owned handle.
-        let cockpit = Arc::new(CockpitAgentSessionApi::new(
+        // Register a task-scoped session in the agent's controller scheduler so
+        // the id lookup in assemble_tool_kwargs finds the owned handle.
+        let task_scoped = Arc::new(TaskScopedAgentSessionApi::new(
             Some("sess-1"),
             None,
             SessionAgentCard::Base(sink_test_card().base.clone()),
@@ -1101,13 +1101,13 @@ mod tests {
         agent
             .controller()
             .task_scheduler()
-            .register_session("sess-1", Arc::clone(&cockpit))
+            .register_session("sess-1", Arc::clone(&task_scoped))
             .await;
         // ctx mirrors the live ReactLoop path: agent = host (AgentRef), session
         // = the inner &AgentSessionApi (SessionRef) carrying the session id.
         let mut ctx = AgentCallbackContext::new();
         let agent_ref: &dyn AgentRef = agent.as_ref();
-        let session_ref: &dyn SessionRef = cockpit.get_inner();
+        let session_ref: &dyn SessionRef = task_scoped.get_inner();
         ctx.agent = Some(agent_ref);
         ctx.session = Some(session_ref);
         let kwargs = agent

@@ -7,7 +7,7 @@
 //! save/recover/release. No behavioural logic lives in Java (core rule).
 //!
 //! The checkpoint *deferral* logic (skip `postAgentExecute` while sibling
-//! streams remain active) lives in the cockpit-extra `CockpitAgentSessionApi`,
+//! streams remain active) lives in the task-scoped `TaskScopedAgentSessionApi`,
 //! not here - this store is a plain save/recover/release map.
 
 use std::collections::HashMap;

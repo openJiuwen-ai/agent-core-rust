@@ -26,7 +26,7 @@ import java.util.function.Consumer;
  * <p>This is a thin delegator skeleton (Phase 3c). The public surface (constructors,
  * methods, the {@code runState} field, {@code getInner()}) mirrors the vendored
  * {@code openjiuwen_src} original exactly so consuming subclasses such as
- * {@code CockpitAgentSessionApi} compile and operate unchanged. The behavioral backing is
+ * {@code TaskScopedAgentSessionApi} compile and operate unchanged. The behavioral backing is
  * the Rust {@code AgentSessionApi} via {@code JniAgentSessionApi} (full behavior sink +
  * native registration lands in Phase 3d). Until wired, methods that would cross the JNI
  * boundary keep the original Java-side wiring against the {@link AgentSession} inner.
