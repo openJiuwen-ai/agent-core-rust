@@ -116,6 +116,16 @@ duplex ReactLoop 直接调 `agent.fire_callback_event(event, ctx)`(不经过 `Ag
 
 - stream 路径真机(spike 只跑了 invoke);NaviAgent demo 端到端(BBP 侧只跑不改);gated-tool/SA resume 真机。
 
+### A2A extension 包下沉(已核查,2026-08-02,无新 commit)
+
+用户要"参考 `Jiuwen-BBP/openjiuwen_extension/.../a2a` 把 a2a rust 化"。核查结论:**下沉早前已完成大半,本次纯验证,未发现需新写 rust 的真实 gap**。
+- client 传输已薄壳(`A2ARemoteClient` 439 行委托 `JniA2aClient`→rust `LfA2aClient`,`client/http/*` 3 文件已删)。rust `extension/a2a/{client,server,transformer}.rs` 2200 行全覆盖。
+- server agent 执行已薄壳:demo server = spring controller → `OpenJiuwenA2aServer`(SDK transport,用户钦定保留)→ `RunnerA2aAgentHandler` → 薄壳 `Runner.runAgent` → `JniRunner.nativeRunAgent` → rust `Runner::global()`。
+- 验证:`cargo test -p openjiuwen-core --lib extension::a2a` 30/0;`probe_a2a_roundtrip` example 端到端绿(echo round-trip);`a2a_server_executor.rs` 映射单测全绿。
+- 用户边界:下沉 extension 包(不含 openjiuwen_src 顶层手搓 HttpClient 版,demo client 实际走那套);server transport 保留 spring+SDK;不改 demo;勿凭空造。
+- 已知缺口(记 TODO,均勿凭空造):① demo server 整链路(spring+SDK+薄壳 Runner+真 agent)从未手动端到端跑过(需 spring boot + DeepSeek key);② per-agent auth/TLS 未透传(`JniA2aClient` 只接 endpoint,demo 不触发因 remote 全 localhost http);③ `RustA2aExecutor`+真 agent+axum 未串测(造真 agent 要 LLM,无 mock 基建);④ agent card discovery / task store / push notification 仍 java(SDK transport 段,用户保留)。
+- 详见 `.plan-phase2d-spike-results.md` 末尾"A2A extension 包下沉现状核查"段。关键文件:`extension/a2a/{mod,client,server,transformer}.rs` + `jni/src/{jni_a2a,jni_a2a_remote_client,a2a_server_executor}.rs` + `jni/java/.../extensions/a2a/`(薄壳)+ `jni/src/jni_runner.rs`(`runner_native_run_agent`)。
+
 ### 后续:
 - `register_rail_shared` 的 `rail.tools()` fold(仍无 caller,2c-β-3 已跳过;只有 demo 出现带 tools 的 rail 才需做)。
 - **Phase 3**:把 NaviAgent 成功形态扩散到其余 7 个 agent(SystemAgent/MediaAgent 等)。SystemAgent 有 `configureMatchers` bridge 需处理(它自定义 formatter,2c-α 的 rust-default 策略对象对它不够)。
