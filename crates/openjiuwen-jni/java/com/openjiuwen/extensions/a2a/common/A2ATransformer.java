@@ -146,79 +146,28 @@ public final class A2ATransformer {
         return inputs;
     }
 
-    /** Convert A2A response to openjiuwen result format. */
+    /**
+     * Convert A2A response to openjiuwen result format. Thin shell: the actual
+     * transform (task / message / status_update / artifact_update branches, plus
+     * the {@code List[0] + fallback} array shape) lives in Rust
+     * {@code transformer::from_a2a_response} and is reached via
+     * {@code JniA2aClient.fromA2aResponse} (native {@code nativeFromA2aResponse}).
+     * The Java side only serializes the raw wire-map to JSON; Rust returns the
+     * merged {@code {task_id, sessionId, status, artifacts, metadata,
+     * [output], [event_kind]}} map. On any failure an empty completed-shell is
+     * returned (matching the prior {@code buildAgentResult(null,null,"completed",..)}).
+     */
     public static Map<String, Object> fromA2aResponse(Object response) {
-        if (response instanceof Map<?, ?> map) {
-            return fromA2aResponse(A2aMapUtils.stringifyKeys(map));
-        }
-        if (response instanceof List<?> list && !list.isEmpty()) {
-            Object streamResponse = list.get(0);
-            Object fallbackPayload = list.size() > 1 ? list.get(1) : null;
-            if (streamResponse instanceof Map<?, ?> streamMap) {
-                Map<String, Object> candidate = A2aMapUtils.stringifyKeys(streamMap);
-                if (candidate.get("message") instanceof Map<?, ?> || candidate.get("task") instanceof Map<?, ?>) {
-                    return fromA2aResponse(candidate);
-                }
-            }
-            if (fallbackPayload instanceof Map<?, ?> fallbackMap) {
-                return fromA2aResponse(A2aMapUtils.stringifyKeys(fallbackMap));
-            }
-        }
-        return buildAgentResult(null, null, "completed", List.of(), Map.of());
+        return com.openjiuwen.jni.JniA2aClient.fromA2aResponse(response);
     }
 
-    /** Convert A2A response to openjiuwen result format. */
+    /**
+     * Convert A2A response to openjiuwen result format. Thin shell delegating to
+     * Rust (see {@link #fromA2aResponse(Object)}); kept for callers that pass a
+     * typed {@code Map<String,Object>} directly.
+     */
     public static Map<String, Object> fromA2aResponse(Map<String, Object> response) {
-        if (response == null) {
-            return buildAgentResult(null, null, "completed", List.of(), Map.of());
-        }
-        if (response.get("artifact_update") instanceof Map<?, ?> artifactUpdate) {
-            Map<String, Object> event = A2aMapUtils.stringifyKeys(artifactUpdate);
-            Object artifact = event.get("artifact");
-            List<Map<String, Object>> artifacts = artifact instanceof Map<?, ?> map
-                    ? List.of(normalizeArtifact(A2aMapUtils.stringifyKeys(map)))
-                    : List.of();
-            Map<String, Object> result = buildAgentResult(
-                    A2aMapUtils.stringOrNull(event.get("task_id")),
-                    A2aMapUtils.stringOrNull(event.get("context_id")),
-                    "working",
-                    artifacts,
-                    A2aMapUtils.mapOrEmpty(event.get("metadata")));
-            result.put(A2aConstants.AGENT_EVENT_KIND, A2aConstants.AGENT_EVENT_ARTIFACT_DELTA);
-            return result;
-        }
-        if (response.get("status_update") instanceof Map<?, ?> statusUpdate) {
-            Map<String, Object> event = A2aMapUtils.stringifyKeys(statusUpdate);
-            Map<String, Object> fromStatusMessage = resultFromStatusMessage(event.get("status"));
-            if (fromStatusMessage != null) {
-                if (fromStatusMessage.get("task_id") == null) {
-                    fromStatusMessage.put("task_id", A2aMapUtils.stringOrNull(event.get("task_id")));
-                }
-                if (fromStatusMessage.get("sessionId") == null) {
-                    fromStatusMessage.put("sessionId", A2aMapUtils.stringOrNull(event.get("context_id")));
-                }
-                return fromStatusMessage;
-            }
-            return buildAgentResult(
-                    A2aMapUtils.stringOrNull(event.get("task_id")),
-                    A2aMapUtils.stringOrNull(event.get("context_id")),
-                    toOjwStatus(extractState(event.get("status"))),
-                    List.of(),
-                    A2aMapUtils.mapOrEmpty(event.get("metadata")));
-        }
-        if (response.get("task") instanceof Map<?, ?> task) {
-            return taskToResult(A2aMapUtils.stringifyKeys(task));
-        }
-        if (response.get("message") instanceof Map<?, ?> message) {
-            return messageToResult(A2aMapUtils.stringifyKeys(message));
-        }
-        if (response.containsKey("artifacts") || response.containsKey("status")) {
-            return taskToResult(response);
-        }
-        if (response.containsKey("parts") || response.containsKey("task_id")) {
-            return messageToResult(response);
-        }
-        return buildAgentResult(null, null, "completed", List.of(), Map.of());
+        return com.openjiuwen.jni.JniA2aClient.fromA2aResponse(response);
     }
 
     public static boolean hasTextParts(Object rawParts) {

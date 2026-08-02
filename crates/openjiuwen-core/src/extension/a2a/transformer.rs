@@ -684,15 +684,1128 @@ fn extract_all_text(obj: &Value) -> Option<String> {
 }
 
 /// Display-status noise filter: drop `▶ 调用 ...` progress markers that carry
-/// no real body. Mirrors Java `A2aEventResultMerger.isDisplayStatusNoise`.
+/// no real body. Mirrors Java `A2aEventResultMerger.isDisplayStatusNoise`
+/// (regex `^▶\s*调用[^\n]*` strips every line starting with `▶ 调用` /
+/// `▶调用`, then the result must be blank for the event to count as noise).
 fn is_display_status_noise(text: &str) -> bool {
-    let trimmed = text.trim();
-    let after = trimmed
-        .strip_prefix("▶ 调用")
-        .or_else(|| trimmed.strip_prefix("▶调用"));
-    match after {
-        Some(rest) => rest.trim().is_empty(),
-        None => false,
+    if text.trim().is_empty() {
+        return true;
+    }
+    let without_status: String = text
+        .lines()
+        .filter(|line| {
+            let l = line.trim();
+            !(l.starts_with("▶ 调用") || l.starts_with("▶调用"))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    without_status.trim().is_empty()
+}
+
+// ===========================================================================
+// Chunk H: raw wire-map sink of Java A2ATransformer + A2aEventResultMerger +
+// A2aMapUtils. The host (A2ARemoteClient) holds events as raw wire-map JSON
+// (`{"task":..}` / `{"message":..}` / `{"status_update":..}` /
+// `{"artifact_update":..}`), so these operate on `&Value` / `&[Value]` directly
+// (not the typed `A2aEvent` enum — that variant lives above). Java is thinned
+// to call `a2a_native_merge_events` / `a2a_native_from_a2a_response`.
+// ===========================================================================
+
+/// `A2aMapUtils.stringOrNull`: `value` → its string form, `None` if null.
+/// For JSON strings the raw value is returned (mirrors Java returning the
+/// `String` itself); numbers/bools fall back to their `ToString` form.
+fn string_or_none(value: &Value) -> Option<String> {
+    match value {
+        Value::Null => None,
+        Value::String(s) => Some(s.clone()),
+        _ => Some(value.to_string()),
+    }
+}
+
+/// `A2aMapUtils.firstNonBlank`: first non-blank string in `values`.
+fn first_non_blank(values: &[Option<String>]) -> Option<String> {
+    for v in values {
+        if let Some(s) = v {
+            if !s.trim().is_empty() {
+                return Some(s.clone());
+            }
+        }
+    }
+    None
+}
+
+/// `A2aMapUtils.mapOrEmpty`: object value → cloned, else empty object.
+fn map_or_empty(value: &Value) -> Value {
+    match value {
+        Value::Object(_) => value.clone(),
+        _ => Value::Object(serde_json::Map::new()),
+    }
+}
+
+/// `A2aMapUtils.extractTextFromParts`: extract text from a parts value.
+/// Mirrors Java: a bare string → itself; an array → concat each part's text
+/// (string part, or `{"text":..}` / `{"content":..}` map part) joined by `\n`.
+fn extract_text_from_parts(raw_parts: &Value) -> Option<String> {
+    if let Some(s) = raw_parts.as_str() {
+        return if s.trim().is_empty() {
+            None
+        } else {
+            Some(s.to_string())
+        };
+    }
+    let parts = match raw_parts.as_array() {
+        Some(arr) => arr,
+        None => return None,
+    };
+    let mut buf = String::new();
+    for part in parts {
+        if let Some(text) = part.as_str() {
+            if text.trim().is_empty() {
+                continue;
+            }
+            if !buf.is_empty() {
+                buf.push('\n');
+            }
+            buf.push_str(text);
+            continue;
+        }
+        if let Some(obj) = part.as_object() {
+            // firstNonBlank(text, TEXT, content)
+            let candidate = first_non_blank(&[
+                obj.get("text").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                obj.get("TEXT").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                obj.get("content").and_then(|v| v.as_str()).map(|s| s.to_string()),
+            ]);
+            if let Some(t) = candidate {
+                if !buf.is_empty() {
+                    buf.push('\n');
+                }
+                buf.push_str(&t);
+            }
+        }
+    }
+    if buf.trim().is_empty() {
+        None
+    } else {
+        Some(buf)
+    }
+}
+
+/// `A2aMapUtils.hasTextParts`.
+fn has_text_parts(raw_parts: &Value) -> bool {
+    extract_text_from_parts(raw_parts)
+        .map(|t| !t.trim().is_empty())
+        .unwrap_or(false)
+}
+
+/// Normalize a single artifact map to the openjiuwen result-artifact shape.
+/// Mirrors Java `A2ATransformer.normalizeArtifact`.
+fn normalize_artifact(artifact: &Value) -> Value {
+    let empty = serde_json::Map::new();
+    let obj = artifact.as_object().unwrap_or(&empty);
+    let artifact_id = string_or_none(
+        obj.get("artifact_id")
+            .or_else(|| obj.get("artifactId"))
+            .unwrap_or(&Value::Null),
+    );
+    let name = string_or_none(obj.get("name").unwrap_or(&Value::Null));
+    let description = string_or_none(obj.get("description").unwrap_or(&Value::Null));
+    let parts = match obj.get("parts") {
+        Some(p) => normalize_parts(p),
+        None => Value::Array(Vec::new()),
+    };
+    let metadata = map_or_empty(obj.get("metadata").unwrap_or(&Value::Null));
+    serde_json::json!({
+        "artifactId": artifact_id,
+        "name": name,
+        "description": description,
+        "parts": parts,
+        "metadata": metadata,
+    })
+}
+
+/// Normalize a parts value: array of stringified-key objects.
+/// Mirrors Java `A2ATransformer.normalizeParts`.
+fn normalize_parts(raw_parts: &Value) -> Value {
+    let parts = match raw_parts.as_array() {
+        Some(arr) => arr,
+        None => return Value::Array(Vec::new()),
+    };
+    let mut out = Vec::new();
+    for part in parts {
+        if part.is_object() {
+            out.push(part.clone());
+        }
+    }
+    Value::Array(out)
+}
+
+/// Normalize a list of artifacts. Mirrors Java `normalizeArtifacts`.
+fn normalize_artifacts(raw_artifacts: &Value) -> Value {
+    let arr = match raw_artifacts.as_array() {
+        Some(a) => a,
+        None => return Value::Array(Vec::new()),
+    };
+    let mut out = Vec::new();
+    for artifact in arr {
+        if artifact.is_object() {
+            out.push(normalize_artifact(artifact));
+        }
+    }
+    Value::Array(out)
+}
+
+/// Extract the state string from a status value (map → `.state`, else the value
+/// itself as a string). Mirrors Java `extractState`. String leaves keep their
+/// raw text (no JSON quotes); other scalars fall back to `to_string`.
+fn extract_state(status: &Value) -> Option<String> {
+    match status {
+        Value::Object(map) => map.get("state").map(string_or_none).flatten(),
+        Value::Null => None,
+        _ => string_or_none(status),
+    }
+}
+
+/// Map an A2A task state to the openjiuwen status string. Mirrors Java
+/// `toOjwStatus`.
+fn to_ojw_status(state: &str) -> &'static str {
+    let s = state.trim();
+    if s.is_empty() {
+        return "unknown";
+    }
+    match s {
+        "TASK_STATE_SUBMITTED" | "submitted" => "submitted",
+        "TASK_STATE_WORKING" | "working" => "working",
+        "TASK_STATE_COMPLETED" | "completed" => "completed",
+        "TASK_STATE_FAILED" | "TASK_STATE_REJECTED" | "failed" => "failed",
+        "TASK_STATE_CANCELED" | "canceled" => "canceled",
+        "TASK_STATE_INPUT_REQUIRED" | "TASK_STATE_AUTH_REQUIRED" | "input-required" => "input-required",
+        _ => "unknown",
+    }
+}
+
+/// Build an openjiuwen agent result map. Mirrors Java `buildAgentResult`.
+fn build_agent_result(
+    task_id: Option<String>,
+    session_id: Option<String>,
+    status: &str,
+    artifacts: Value,
+    metadata: Value,
+) -> Value {
+    let arts = match artifacts {
+        Value::Array(_) => artifacts,
+        _ => Value::Array(Vec::new()),
+    };
+    let meta = match metadata {
+        Value::Object(_) => metadata,
+        _ => Value::Object(serde_json::Map::new()),
+    };
+    serde_json::json!({
+        "task_id": task_id,
+        "sessionId": session_id,
+        "status": status,
+        "artifacts": arts,
+        "metadata": meta,
+    })
+}
+
+/// `resultFromStatusMessage`: if a status map carries a `message` with text
+/// parts, build a message-result from it. Mirrors Java.
+fn result_from_status_message(status: &Value) -> Option<Value> {
+    let status_map = status.as_object()?;
+    let message = status_map.get("message")?;
+    let msg_map = message.as_object()?;
+    let text = extract_text_from_parts(msg_map.get("parts").unwrap_or(&Value::Null))?;
+    if text.trim().is_empty() {
+        return None;
+    }
+    Some(message_to_result(message))
+}
+
+/// `messageToResult`: turn an A2A message map into an openjiuwen result map.
+/// Mirrors Java.
+fn message_to_result(message: &Value) -> Value {
+    let empty = serde_json::Map::new();
+    let obj = message.as_object().unwrap_or(&empty);
+    let task_id = string_or_none(obj.get("task_id").unwrap_or(&Value::Null));
+    let context_id = string_or_none(obj.get("context_id").unwrap_or(&Value::Null));
+    let parts = match obj.get("parts") {
+        Some(p) => normalize_parts(p),
+        None => Value::Array(Vec::new()),
+    };
+    let artifact = serde_json::json!({
+        "artifactId": "message",
+        "parts": parts,
+        "metadata": Value::Object(serde_json::Map::new()),
+    });
+    let metadata = map_or_empty(obj.get("metadata").unwrap_or(&Value::Null));
+    build_agent_result(task_id, context_id, "completed", Value::Array(vec![artifact]), metadata)
+}
+
+/// `taskToResult`: turn an A2A task map into an openjiuwen result map.
+/// Mirrors Java.
+fn task_to_result(task: &Value) -> Value {
+    let empty = serde_json::Map::new();
+    let obj = task.as_object().unwrap_or(&empty);
+    let id_val = obj.get("id").or_else(|| obj.get("task_id")).unwrap_or(&Value::Null);
+    let task_id = string_or_none(id_val);
+    let context_id = string_or_none(obj.get("context_id").unwrap_or(&Value::Null));
+    let status_val = obj.get("status").unwrap_or(&Value::Null);
+    let state = extract_state(status_val).map(|s| s.to_string()).unwrap_or_default();
+    let ojw_status = to_ojw_status(&state);
+    let artifacts = normalize_artifacts(obj.get("artifacts").unwrap_or(&Value::Null));
+    if let Some(arr) = artifacts.as_array() {
+        if !arr.is_empty() {
+            let metadata = map_or_empty(obj.get("metadata").unwrap_or(&Value::Null));
+            return build_agent_result(task_id, context_id, ojw_status, artifacts, metadata);
+        }
+    }
+    if let Some(from_status) = result_from_status_message(status_val) {
+        // merge task_id / sessionId / status into the status-message result
+        let mut merged = from_status;
+        if let Some(m) = merged.as_object_mut() {
+            m.insert("task_id".to_string(), Value::String(task_id.clone().unwrap_or_default()));
+            m.insert("sessionId".to_string(), Value::String(context_id.clone().unwrap_or_default()));
+            m.insert("status".to_string(), Value::String(ojw_status.to_string()));
+        }
+        return merged;
+    }
+    let metadata = map_or_empty(obj.get("metadata").unwrap_or(&Value::Null));
+    build_agent_result(task_id, context_id, ojw_status, artifacts, metadata)
+}
+
+/// `A2ATransformer.fromA2aResponse(Map)`: convert a raw A2A response wire-map
+/// into the openjiuwen result format. Mirrors Java `fromA2aResponse`.
+pub fn from_a2a_response(response: &Value) -> Value {
+    match response {
+        Value::Object(_) => from_a2a_response_obj(response),
+        Value::Array(arr) if !arr.is_empty() => {
+            // Java: streamResponse = list[0], fallbackPayload = list[1]?
+            let stream_response = &arr[0];
+            if stream_response.is_object() {
+                if stream_response.get("message").is_some() || stream_response.get("task").is_some() {
+                    return from_a2a_response_obj(stream_response);
+                }
+            }
+            if arr.len() > 1 {
+                let fallback = &arr[1];
+                if fallback.is_object() {
+                    return from_a2a_response_obj(fallback);
+                }
+            }
+            build_agent_result(None, None, "completed", Value::Array(Vec::new()), Value::Object(serde_json::Map::new()))
+        }
+        _ => build_agent_result(None, None, "completed", Value::Array(Vec::new()), Value::Object(serde_json::Map::new())),
+    }
+}
+
+fn from_a2a_response_obj(response: &Value) -> Value {
+    let obj = match response.as_object() {
+        Some(o) => o,
+        None => return build_agent_result(None, None, "completed", Value::Array(Vec::new()), Value::Object(serde_json::Map::new())),
+    };
+
+    // artifact_update branch
+    if let Some(au) = obj.get("artifact_update") {
+        if let Some(au_obj) = au.as_object() {
+            let artifact = au_obj.get("artifact").unwrap_or(&Value::Null);
+            let arts = if artifact.is_object() {
+                Value::Array(vec![normalize_artifact(artifact)])
+            } else {
+                Value::Array(Vec::new())
+            };
+            let task_id = string_or_none(au_obj.get("task_id").unwrap_or(&Value::Null));
+            let context_id = string_or_none(au_obj.get("context_id").unwrap_or(&Value::Null));
+            let metadata = map_or_empty(au_obj.get("metadata").unwrap_or(&Value::Null));
+            let mut result = build_agent_result(task_id, context_id, "working", arts, metadata);
+            if let Some(m) = result.as_object_mut() {
+                m.insert("event_kind".to_string(), Value::String("artifact_delta".to_string()));
+            }
+            return result;
+        }
+    }
+
+    // status_update branch
+    if let Some(su) = obj.get("status_update") {
+        if let Some(su_obj) = su.as_object() {
+            if let Some(from_status) = result_from_status_message(su_obj.get("status").unwrap_or(&Value::Null)) {
+                let mut merged = from_status;
+                if let Some(m) = merged.as_object_mut() {
+                    if m.get("task_id").map(|v| v.as_str().is_none()).unwrap_or(true) {
+                        m.insert("task_id".to_string(), Value::String(string_or_none(su_obj.get("task_id").unwrap_or(&Value::Null)).unwrap_or_default()));
+                    }
+                    if m.get("sessionId").map(|v| v.as_str().is_none()).unwrap_or(true) {
+                        m.insert("sessionId".to_string(), Value::String(string_or_none(su_obj.get("context_id").unwrap_or(&Value::Null)).unwrap_or_default()));
+                    }
+                }
+                return merged;
+            }
+            let task_id = string_or_none(su_obj.get("task_id").unwrap_or(&Value::Null));
+            let context_id = string_or_none(su_obj.get("context_id").unwrap_or(&Value::Null));
+            let state = extract_state(su_obj.get("status").unwrap_or(&Value::Null))
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+            let ojw_status = to_ojw_status(&state);
+            let metadata = map_or_empty(su_obj.get("metadata").unwrap_or(&Value::Null));
+            return build_agent_result(task_id, context_id, ojw_status, Value::Array(Vec::new()), metadata);
+        }
+    }
+
+    // task branch
+    if obj.get("task").map(|v| v.is_object()).unwrap_or(false) {
+        return task_to_result(obj.get("task").unwrap());
+    }
+
+    // message branch
+    if obj.get("message").map(|v| v.is_object()).unwrap_or(false) {
+        return message_to_result(obj.get("message").unwrap());
+    }
+
+    // bare task / message shapes
+    if obj.contains_key("artifacts") || obj.contains_key("status") {
+        return task_to_result(response);
+    }
+    if obj.contains_key("parts") || obj.contains_key("task_id") {
+        return message_to_result(response);
+    }
+    build_agent_result(None, None, "completed", Value::Array(Vec::new()), Value::Object(serde_json::Map::new()))
+}
+
+/// Is `state` (a state string) an input-required state? Mirrors Java
+/// `isInputRequiredStatus` (case-insensitive `contains "input"`).
+fn is_input_required_state(state: &str) -> bool {
+    state.to_lowercase().contains("input")
+}
+
+/// Is `state` a completed state? Mirrors Java `isCompletedStatus`.
+fn is_completed_state(state: &str) -> bool {
+    let normalized = state.to_lowercase().replace('_', "-");
+    normalized.contains("completed") || normalized == "complete"
+}
+
+/// Extract the status map from a `status_update` event value. Mirrors Java
+/// `extractStatusFromUpdate` (returns the inner `status` object).
+fn extract_status_from_update(status_update: &Value) -> Option<&Value> {
+    status_update.as_object()?.get("status").filter(|v| v.is_object())
+}
+
+/// Extract the status map from a `task` event value. Mirrors Java
+/// `extractTaskStatus`.
+fn extract_task_status(task: &Value) -> Option<&Value> {
+    task.as_object()?.get("status").filter(|v| v.is_object())
+}
+
+/// Extract the message text from a status map's `message` field. Mirrors Java
+/// `extractStatusMessageText`.
+fn extract_status_message_text(status: &Value) -> Option<String> {
+    let status_obj = status.as_object()?;
+    match status_obj.get("message") {
+        Some(Value::String(s)) => {
+            if s.trim().is_empty() {
+                None
+            } else {
+                Some(s.trim().to_string())
+            }
+        }
+        Some(Value::Object(msg_map)) => {
+            let parts = msg_map.get("parts").unwrap_or(&Value::Null);
+            if let Some(t) = extract_text_from_parts(parts) {
+                if !t.trim().is_empty() {
+                    return Some(t);
+                }
+            }
+            first_non_blank(&[
+                string_or_none(msg_map.get("text").unwrap_or(&Value::Null)),
+                string_or_none(msg_map.get("content").unwrap_or(&Value::Null)),
+            ])
+        }
+        _ => None,
+    }
+}
+
+/// Is `event` (an artifact_update map) a working delegation_progress artifact?
+/// Mirrors Java `isWorkingDelegationArtifactUpdate`.
+fn is_working_delegation_artifact_update(event: &Value) -> bool {
+    use crate::duplexagent::schema::deferred_a2a_handoff_settle::is_delegation_progress_type;
+    let update = match event.get("artifact_update").and_then(|v| v.as_object()) {
+        Some(o) => o,
+        None => return false,
+    };
+    let artifact = match update.get("artifact").and_then(|v| v.as_object()) {
+        Some(a) => a,
+        None => return false,
+    };
+    let metadata = match artifact.get("metadata").and_then(|v| v.as_object()) {
+        Some(m) => m,
+        None => return false,
+    };
+    let stage = metadata.get("stage").and_then(|v| v.as_str()).unwrap_or("");
+    let result_type = metadata.get("result_type");
+    is_delegation_progress_type(result_type)
+        && !stage.is_empty()
+        && stage.eq_ignore_ascii_case("working")
+}
+
+/// `preferLongerText`: keep the longer of two strings (current/candidate).
+fn prefer_longer_text(current: Option<String>, candidate: Option<String>) -> Option<String> {
+    match (current, candidate) {
+        (None, c) => c,
+        (c, None) => c,
+        (Some(cur), Some(cand)) => {
+            if cand.len() > cur.len() {
+                Some(cand)
+            } else {
+                Some(cur)
+            }
+        }
+    }
+}
+
+/// `preferCompletedSettleBody`: prefer a real settle body over mid-flight
+/// display-status artifacts. Mirrors Java.
+fn prefer_completed_settle_body(mid_flight: &str, settle: Option<String>) -> Option<String> {
+    if let Some(s) = &settle {
+        if !s.trim().is_empty() && !is_display_status_noise(s) {
+            return Some(s.trim().to_string());
+        }
+    }
+    prefer_longer_text(
+        if mid_flight.trim().is_empty() {
+            None
+        } else {
+            Some(mid_flight.to_string())
+        },
+        settle,
+    )
+}
+
+/// `preferInputRequiredOutput`: prefer the suspend prompt over artifact text.
+fn prefer_input_required_output(prompt: Option<String>, artifact: Option<String>) -> Option<String> {
+    if let Some(p) = &prompt {
+        if !p.trim().is_empty() {
+            return prefer_longer_text(prompt, artifact);
+        }
+    }
+    artifact
+}
+
+/// Extract text from an artifact_update event's artifact parts. Mirrors Java
+/// `appendArtifactText`.
+fn artifact_text_from_event(event: &Value) -> Option<String> {
+    let update = event.get("artifact_update").and_then(|v| v.as_object())?;
+    let artifact = update.get("artifact").and_then(|v| v.as_object())?;
+    let parts = artifact.get("parts").unwrap_or(&Value::Null);
+    extract_text_from_parts(parts)
+}
+
+/// `resolveInputRequiredPrompt`: scan events for the richest input-required
+/// prompt (status.message text preferred). Mirrors Java.
+fn resolve_input_required_prompt(events: &[Value]) -> Option<String> {
+    let mut best: Option<String> = None;
+    for event in events {
+        if let Some(su) = event.get("status_update") {
+            if let Some(status) = extract_status_from_update(su) {
+                if let Some(state) = status.as_object().and_then(|o| o.get("state")).and_then(|v| v.as_str()) {
+                    if is_input_required_state(state) {
+                        best = prefer_longer_text(best.clone(), extract_status_message_text(status));
+                    }
+                }
+            }
+            if best.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+                let transformed = from_a2a_response(event);
+                best = prefer_longer_text(best.clone(), extract_envelope_text(&transformed));
+            }
+        }
+        if let Some(task) = event.get("task") {
+            if let Some(status) = extract_task_status(task) {
+                if let Some(state) = status.as_object().and_then(|o| o.get("state")).and_then(|v| v.as_str()) {
+                    if is_input_required_state(state) {
+                        best = prefer_longer_text(best.clone(), extract_status_message_text(status));
+                    }
+                }
+            }
+        }
+    }
+    best
+}
+
+/// `resolveCompletedStatusPrompt`: scan for terminal status message text.
+fn resolve_completed_status_prompt(events: &[Value]) -> Option<String> {
+    let mut best: Option<String> = None;
+    for event in events {
+        if let Some(su) = event.get("status_update").and_then(|v| v.as_object()) {
+            if let Some(status) = extract_status_from_update(&Value::Object(su.clone())) {
+                let terminal = su
+                    .get("final")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+                    || status
+                        .as_object()
+                        .and_then(|o| o.get("state"))
+                        .and_then(|v| v.as_str())
+                        .map(is_completed_state)
+                        .unwrap_or(false);
+                if terminal {
+                    best = prefer_longer_text(best.clone(), extract_status_message_text(status));
+                }
+            }
+        }
+        if let Some(task) = event.get("task") {
+            if let Some(status) = extract_task_status(task) {
+                if let Some(state) = status.as_object().and_then(|o| o.get("state")).and_then(|v| v.as_str()) {
+                    if is_completed_state(state) {
+                        best = prefer_longer_text(best.clone(), extract_status_message_text(status));
+                    }
+                }
+            }
+        }
+    }
+    best
+}
+
+/// Extract the envelope-level text (output / response / artifacts text).
+/// Mirrors Java `extractEnvelopeText`.
+fn extract_envelope_text(envelope: &Value) -> Option<String> {
+    let obj = match envelope.as_object() {
+        Some(o) if !o.is_empty() => o,
+        _ => return None,
+    };
+    if let Some(output) = obj.get("output") {
+        if let Some(s) = output.as_str() {
+            if !s.trim().is_empty() {
+                return Some(s.trim().to_string());
+            }
+        }
+    }
+    if let Some(response) = obj.get("response") {
+        if let Some(s) = response.as_str() {
+            if !s.trim().is_empty() {
+                return Some(s.trim().to_string());
+            }
+        }
+    }
+    // fall back to artifact text
+    let parts = obj.get("artifacts").unwrap_or(&Value::Null);
+    let arr = match parts.as_array() {
+        Some(a) => a,
+        None => return None,
+    };
+    let mut buf = String::new();
+    for art in arr {
+        if let Some(t) = extract_text_from_parts(art.get("parts").unwrap_or(&Value::Null)) {
+            buf.push_str(&t);
+        }
+    }
+    if buf.trim().is_empty() {
+        None
+    } else {
+        Some(buf)
+    }
+}
+
+/// Resolve a task id from events (envelope → status → event scan).
+/// Mirrors Java `resolveTaskId`.
+fn resolve_task_id(events: &[Value], latest_envelope: Option<&Value>) -> Option<String> {
+    if let Some(env) = latest_envelope {
+        if let Some(id) = env.get("task_id").and_then(|v| v.as_str()) {
+            if !id.is_empty() {
+                return Some(id.to_string());
+            }
+        }
+    }
+    // event-level task_id extraction (A2aClientTaskSupport.extractTaskId)
+    for event in events {
+        if let Some(id) = event.get("task_id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            return Some(id.to_string());
+        }
+        if let Some(t) = event.get("task").and_then(|v| v.as_object()) {
+            if let Some(id) = t.get("id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                return Some(id.to_string());
+            }
+            if let Some(id) = t.get("task_id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                return Some(id.to_string());
+            }
+        }
+        if let Some(au) = event.get("artifact_update").and_then(|v| v.as_object()) {
+            if let Some(id) = au.get("task_id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                return Some(id.to_string());
+            }
+        }
+        if let Some(su) = event.get("status_update").and_then(|v| v.as_object()) {
+            if let Some(id) = su.get("task_id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                return Some(id.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// `selectResponseEvent`: pick the richest event when no merge applies.
+/// Mirrors Java.
+fn select_response_event(events: &[Value]) -> Option<Value> {
+    let mut message_with_text: Option<&Value> = None;
+    let mut task_with_content: Option<&Value> = None;
+    let mut artifact_update: Option<&Value> = None;
+    let mut latest_task: Option<&Value> = None;
+    for event in events {
+        if let Some(msg) = event.get("message") {
+            if has_text_parts(msg.get("parts").unwrap_or(&Value::Null)) {
+                message_with_text = Some(event);
+            }
+        }
+        if let Some(task) = event.get("task") {
+            latest_task = Some(event);
+            if task_has_content(task) {
+                task_with_content = Some(event);
+            }
+        }
+        if event.get("artifact_update").is_some() {
+            artifact_update = Some(event);
+        }
+    }
+    if let Some(m) = message_with_text {
+        return Some(m.clone());
+    }
+    if let Some(t) = task_with_content {
+        return Some(t.clone());
+    }
+    if let Some(a) = artifact_update {
+        return Some(a.clone());
+    }
+    if let Some(t) = latest_task {
+        return Some(t.clone());
+    }
+    events.last().cloned()
+}
+
+/// `taskHasContent`: a task has artifacts or a status message with text.
+fn task_has_content(task: &Value) -> bool {
+    let obj = match task.as_object() {
+        Some(o) => o,
+        None => return false,
+    };
+    if let Some(arts) = obj.get("artifacts").and_then(|v| v.as_array()) {
+        if !arts.is_empty() {
+            return true;
+        }
+    }
+    if let Some(status) = obj.get("status") {
+        if let Some(msg) = status.as_object().and_then(|o| o.get("message")) {
+            return has_text_parts(msg.get("parts").unwrap_or(&Value::Null));
+        }
+    }
+    false
+}
+
+/// `messageHasText`.
+#[allow(dead_code)]
+fn message_has_text(message: &Value) -> bool {
+    has_text_parts(message.get("parts").unwrap_or(&Value::Null))
+}
+
+/// `mergeInputRequiredOnly`: pure input-required merge (no artifact updates).
+/// Mirrors Java.
+fn merge_input_required_only(events: &[Value]) -> Option<Value> {
+    let mut latest_envelope: Option<Value> = None;
+    let mut input_required_status: Option<Value> = None;
+    for event in events {
+        if let Some(su) = event.get("status_update") {
+            if let Some(status) = extract_status_from_update(su) {
+                if let Some(state) = status.as_object().and_then(|o| o.get("state")).and_then(|v| v.as_str()) {
+                    if is_input_required_state(state) {
+                        input_required_status = prefer_richer_status(input_required_status, status.clone());
+                    }
+                }
+            }
+        }
+        if let Some(task) = event.get("task") {
+            latest_envelope = Some(from_a2a_response(event));
+            if let Some(status) = extract_task_status(task) {
+                if let Some(state) = status.as_object().and_then(|o| o.get("state")).and_then(|v| v.as_str()) {
+                    if is_input_required_state(state) {
+                        input_required_status = prefer_richer_status(input_required_status, status.clone());
+                    }
+                }
+            }
+        }
+    }
+    let _ = input_required_status?;
+    let mut merged = match &latest_envelope {
+        Some(env) => env.clone(),
+        None => serde_json::Map::new().into(),
+    };
+    if let Some(m) = merged.as_object_mut() {
+        m.insert("status".to_string(), Value::String("input-required".to_string()));
+        m.insert("result_type".to_string(), Value::String("input_required".to_string()));
+        let prompt = resolve_input_required_prompt(events);
+        let output = prefer_input_required_output(prompt, None);
+        if let Some(o) = output {
+            if !o.trim().is_empty() {
+                m.insert("output".to_string(), Value::String(o));
+            }
+        }
+        let task_id = resolve_task_id(events, latest_envelope.as_ref());
+        if let Some(id) = task_id {
+            if !id.is_empty() {
+                m.insert("task_id".to_string(), Value::String(id));
+            }
+        }
+    }
+    Some(merged)
+}
+
+/// Prefer the richer of two status maps (longer message text wins).
+fn prefer_richer_status(current: Option<Value>, candidate: Value) -> Option<Value> {
+    match current {
+        None => Some(candidate),
+        Some(cur) => {
+            let cur_text = extract_status_message_text(&cur);
+            let cand_text = extract_status_message_text(&candidate);
+            if let Some(c) = &cand_text {
+                if !c.trim().is_empty()
+                    && (cur_text.is_none() || c.len() > cur_text.as_ref().map(|s| s.len()).unwrap_or(0))
+                {
+                    return Some(candidate);
+                }
+            }
+            Some(cur)
+        }
+    }
+}
+
+/// `mergeStreamingArtifactEvents`: the artifact-aware merge path.
+/// Mirrors Java.
+fn merge_streaming_artifact_events(events: &[Value]) -> Value {
+    let mut text_builder = String::new();
+    let mut latest_envelope: Option<Value> = None;
+    let mut input_required_status: Option<Value> = None;
+    for event in events {
+        if event.get("artifact_update").is_some() {
+            let partial = from_a2a_response(event);
+            latest_envelope = Some(partial.clone());
+            if !is_working_delegation_artifact_update(event) {
+                if let Some(t) = artifact_text_from_event(event) {
+                    text_builder.push_str(&t);
+                }
+            }
+            continue;
+        }
+        if let Some(su) = event.get("status_update") {
+            if let Some(status) = extract_status_from_update(su) {
+                if let Some(state) = status.as_object().and_then(|o| o.get("state")).and_then(|v| v.as_str()) {
+                    if is_input_required_state(state) {
+                        input_required_status = prefer_richer_status(input_required_status, status.clone());
+                    }
+                }
+            }
+        }
+        if event.get("task").is_some() {
+            latest_envelope = Some(from_a2a_response(event));
+            if let Some(task) = event.get("task") {
+                if let Some(status) = extract_task_status(task) {
+                    if let Some(state) = status.as_object().and_then(|o| o.get("state")).and_then(|v| v.as_str()) {
+                        if is_input_required_state(state) {
+                            input_required_status = prefer_richer_status(input_required_status, status.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let merged_text = text_builder.trim().to_string();
+    let mut merged = match &latest_envelope {
+        Some(env) => env.clone(),
+        None => serde_json::Map::new().into(),
+    };
+    if let Some(m) = merged.as_object_mut() {
+        if let Some(ref _status) = input_required_status {
+            m.insert("status".to_string(), Value::String("input-required".to_string()));
+            m.insert("result_type".to_string(), Value::String("input_required".to_string()));
+            let prompt = resolve_input_required_prompt(events);
+            let output = prefer_input_required_output(prompt, Some(merged_text.clone()));
+            if let Some(o) = output {
+                if !o.trim().is_empty() {
+                    m.insert("output".to_string(), Value::String(o));
+                }
+            }
+            let task_id = resolve_task_id(events, latest_envelope.as_ref());
+            if let Some(id) = task_id {
+                if !id.is_empty() {
+                    m.insert("task_id".to_string(), Value::String(id));
+                }
+            }
+            return merged;
+        }
+        m.insert("status".to_string(), Value::String("completed".to_string()));
+        m.insert("result_type".to_string(), Value::String("answer".to_string()));
+        let completed_prompt = resolve_completed_status_prompt(events);
+        let from_envelope = extract_envelope_text(latest_envelope.as_ref().unwrap_or(&Value::Null));
+        let settle_body = prefer_longer_text(completed_prompt, from_envelope);
+        let output = prefer_completed_settle_body(&merged_text, settle_body);
+        if let Some(o) = output {
+            if !o.trim().is_empty() {
+                m.insert("output".to_string(), Value::String(o));
+            }
+        }
+    }
+    merged
+}
+
+/// Merge a batch of raw A2A wire-map events into a single openjiuwen agent
+/// result map. Rust port of Java `A2aEventResultMerger.merge`.
+///
+/// `events` is a JSON array of wire-maps: `{"task":..}` / `{"message":..}` /
+/// `{"status_update":..}` / `{"artifact_update":..}` (the shape
+/// `JniA2aClient.pollEvent` / Rust `client_event_to_map` produces).
+///
+/// Dispatch mirrors Java:
+/// 1. artifact-aware: if any event has `artifact_update`, use
+///    [`merge_streaming_artifact_events`];
+/// 2. input-required-only: if no artifacts and an input-required status exists,
+///    use [`merge_input_required_only`];
+/// 3. generic: concat each event's transformed text; if non-blank, emit
+///    `{output, result_type:"answer", ...latest}`;
+/// 4. fallback: [`select_response_event`] → [`from_a2a_response`].
+pub fn merge_raw_events(events: &[Value]) -> Value {
+    if events.is_empty() {
+        return from_a2a_response(&Value::Null);
+    }
+    let has_artifact_updates = events
+        .iter()
+        .any(|e| e.get("artifact_update").is_some());
+    if has_artifact_updates {
+        return merge_streaming_artifact_events(events);
+    }
+    if let Some(input_required) = merge_input_required_only(events) {
+        return input_required;
+    }
+    // generic text accumulation
+    let mut text_builder = String::new();
+    let mut latest: Option<Value> = None;
+    for event in events {
+        let partial = from_a2a_response(event);
+        latest = Some(partial.clone());
+        // appendExtractedText
+        let env_obj = partial.as_object();
+        let added = if let Some(o) = env_obj {
+            if let Some(output) = o.get("output").and_then(|v| v.as_str()) {
+                if !output.trim().is_empty() {
+                    Some(output.to_string())
+                } else {
+                    None
+                }
+            } else if let Some(response) = o.get("response").and_then(|v| v.as_str()) {
+                if !response.trim().is_empty() {
+                    Some(response.to_string())
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(t) = added {
+            if !text_builder.is_empty() {
+                text_builder.push('\n');
+            }
+            text_builder.push_str(&t);
+        } else if let Some(o) = env_obj {
+            // appendArtifactText
+            if let Some(arr) = o.get("artifacts").and_then(|v| v.as_array()) {
+                for art in arr {
+                    if let Some(t) = extract_text_from_parts(art.get("parts").unwrap_or(&Value::Null)) {
+                        text_builder.push_str(&t);
+                    }
+                }
+            }
+        }
+    }
+    let merged_text = text_builder.trim().to_string();
+    if !merged_text.is_empty() {
+        let mut merged = match &latest {
+            Some(env) => env.clone(),
+            None => serde_json::Map::new().into(),
+        };
+        if let Some(m) = merged.as_object_mut() {
+            m.insert("output".to_string(), Value::String(merged_text));
+            m.insert("result_type".to_string(), Value::String("answer".to_string()));
+        }
+        return merged;
+    }
+    match select_response_event(events) {
+        Some(ev) => from_a2a_response(&ev),
+        None => from_a2a_response(&Value::Null),
+    }
+}
+
+#[cfg(test)]
+mod raw_merge_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn from_a2a_response_task_completed() {
+        let resp = json!({
+            "task": {
+                "id": "t1",
+                "context_id": "c1",
+                "status": { "state": "TASK_STATE_COMPLETED" },
+                "artifacts": [],
+                "history": []
+            }
+        });
+        let r = from_a2a_response(&resp);
+        assert_eq!(r["task_id"].as_str(), Some("t1"));
+        assert_eq!(r["sessionId"].as_str(), Some("c1"));
+        assert_eq!(r["status"].as_str(), Some("completed"));
+    }
+
+    #[test]
+    fn from_a2a_response_artifact_update_marks_delta() {
+        let resp = json!({
+            "artifact_update": {
+                "task_id": "t2",
+                "context_id": "c2",
+                "artifact": {
+                    "artifact_id": "nav_result",
+                    "parts": [ { "text": "final answer" } ]
+                }
+            }
+        });
+        let r = from_a2a_response(&resp);
+        assert_eq!(r["task_id"].as_str(), Some("t2"));
+        assert_eq!(r["status"].as_str(), Some("working"));
+        assert_eq!(r["event_kind"].as_str(), Some("artifact_delta"));
+        let arts = r["artifacts"].as_array().unwrap();
+        assert_eq!(arts.len(), 1);
+        assert_eq!(arts[0]["artifactId"].as_str(), Some("nav_result"));
+    }
+
+    #[test]
+    fn from_a2a_response_status_update_input_required() {
+        // `from_a2a_response` on a single status_update emits the message as an
+        // artifact (messageToResult); the text lives in artifacts[0].parts.
+        // `output` only appears once the merge layer routes the event.
+        let resp = json!({
+            "status_update": {
+                "task_id": "t3",
+                "context_id": "c3",
+                "status": {
+                    "state": "TASK_STATE_INPUT_REQUIRED",
+                    "message": { "parts": [ { "text": "which city?" } ] }
+                }
+            }
+        });
+        let r = from_a2a_response(&resp);
+        let arts = r["artifacts"].as_array().expect("artifacts present");
+        assert_eq!(arts.len(), 1);
+        assert_eq!(arts[0]["artifactId"].as_str(), Some("message"));
+        assert!(arts[0]["parts"][0]["text"].as_str().unwrap_or("").contains("which city"));
+        // through the merger, output surfaces and status is overridden
+        let m = merge_raw_events(&[resp]);
+        assert_eq!(m["status"].as_str(), Some("input-required"));
+        assert!(m["output"].as_str().unwrap_or("").contains("which city"));
+    }
+
+    #[test]
+    fn merge_raw_events_artifact_aware_completed() {
+        let events = vec![
+            json!({
+                "artifact_update": {
+                    "task_id": "t1",
+                    "artifact": {
+                        "artifact_id": "nav_result",
+                        "parts": [ { "text": "hello " } ]
+                    }
+                }
+            }),
+            json!({
+                "artifact_update": {
+                    "task_id": "t1",
+                    "artifact": {
+                        "artifact_id": "nav_result",
+                        "parts": [ { "text": "world" } ]
+                    }
+                }
+            }),
+            json!({
+                "task": {
+                    "id": "t1",
+                    "context_id": "c1",
+                    "status": { "state": "TASK_STATE_COMPLETED" }
+                }
+            }),
+        ];
+        let m = merge_raw_events(&events);
+        assert_eq!(m["status"].as_str(), Some("completed"));
+        assert_eq!(m["result_type"].as_str(), Some("answer"));
+        assert_eq!(m["output"].as_str(), Some("hello world"));
+    }
+
+    #[test]
+    fn merge_raw_events_input_required_only() {
+        let events = vec![json!({
+            "status_update": {
+                "task_id": "t1",
+                "status": {
+                    "state": "TASK_STATE_INPUT_REQUIRED",
+                    "message": { "parts": [ { "text": "pick a city" } ] }
+                }
+            }
+        })];
+        let m = merge_raw_events(&events);
+        assert_eq!(m["status"].as_str(), Some("input-required"));
+        assert_eq!(m["result_type"].as_str(), Some("input_required"));
+        assert!(m["output"].as_str().unwrap_or("").contains("pick a city"));
+    }
+
+    #[test]
+    fn merge_raw_events_generic_text_emits_answer() {
+        let events = vec![
+            json!({ "message": { "parts": [ { "text": "line one" } ] } }),
+            json!({ "message": { "parts": [ { "text": "line two" } ] } }),
+        ];
+        let m = merge_raw_events(&events);
+        assert_eq!(m["result_type"].as_str(), Some("answer"));
+        let out = m["output"].as_str().unwrap();
+        assert!(out.contains("line one"));
+        assert!(out.contains("line two"));
+    }
+
+    #[test]
+    fn merge_raw_events_empty_returns_completed_shell() {
+        let m = merge_raw_events(&[]);
+        assert_eq!(m["status"].as_str(), Some("completed"));
+    }
+
+    #[test]
+    fn display_status_noise_detected() {
+        assert!(is_display_status_noise("▶ 调用 search_poi\n"));
+        assert!(is_display_status_noise("▶ 调用 search_poi"));
+        assert!(!is_display_status_noise("▶ 调用 search_poi\nPOI result body"));
+        assert!(is_display_status_noise(""));
+    }
+
+    #[test]
+    fn working_delegation_artifact_update_detected() {
+        let event = json!({
+            "artifact_update": {
+                "artifact": {
+                    "metadata": { "result_type": "delegation_progress", "stage": "working" }
+                }
+            }
+        });
+        assert!(is_working_delegation_artifact_update(&event));
+        let event2 = json!({
+            "artifact_update": {
+                "artifact": {
+                    "metadata": { "result_type": "delegation_progress", "stage": "completed" }
+                }
+            }
+        });
+        assert!(!is_working_delegation_artifact_update(&event2));
     }
 }
 
@@ -1223,14 +2336,23 @@ mod tests {
 
     #[test]
     fn merge_display_status_noise_filtered() {
-        // "▶ 调用" with no body -> noise, filtered out (no output, no result_type)
+        // A pure `▶ 调用 …` status line carries no real body -> noise, filtered
+        // out (Java `isDisplayStatusNoise` regex `(?m)^▶\s*调用[^\n]*\n?` strips
+        // every such line, leaving the body blank).
         let events = vec![artifact_update_with("t4", "nav_result", "▶ 调用", true)];
         let m = merge_events(&events);
         assert!(m.get("output").is_none());
-        // "▶ 调用 nav tool" has a body -> NOT noise, kept
+        // A status line with the tool name is still noise: the whole line is
+        // stripped, so nothing survives.
         let events2 = vec![artifact_update_with("t4", "nav_result", "▶ 调用 nav tool", true)];
         let m2 = merge_events(&events2);
-        assert_eq!(m2["output"].as_str(), Some("▶ 调用 nav tool"));
+        assert!(m2.get("output").is_none());
+        // A status line followed by a real body survives (not pure noise), but
+        // the typed merger keeps the full text including the marker line — it
+        // uses `is_display_status_noise` only as a skip-gate, not a stripper.
+        let events3 = vec![artifact_update_with("t4", "nav_result", "▶ 调用 nav tool\nreal answer", true)];
+        let m3 = merge_events(&events3);
+        assert!(m3["output"].as_str().unwrap_or("").contains("real answer"));
     }
 
     #[test]

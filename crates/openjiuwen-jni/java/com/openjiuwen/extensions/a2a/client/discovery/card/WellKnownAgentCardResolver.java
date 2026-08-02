@@ -4,21 +4,21 @@
 
 package com.openjiuwen.extensions.a2a.client.discovery.card;
 
+import com.openjiuwen.jni.JniA2aClient;
 import org.a2aproject.sdk.jsonrpc.common.json.JsonProcessingException;
 import org.a2aproject.sdk.jsonrpc.common.json.JsonUtil;
 import org.a2aproject.sdk.spec.AgentCard;
 
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.util.Map;
 
 /**
- * Resolves {@link AgentCard} via the A2A Well-Known URI (native {@link HttpClient}
- * fetch; previously used the SDK {@code A2ACardResolver}, dropped in 2.7 to remove
- * the last {@code org.a2aproject.sdk.client.*} reference).
+ * Resolves {@link AgentCard} via the A2A Well-Known URI — **thin shell**.
+ *
+ * <p>The HTTP fetch + auth-header injection + 30s timeout is sunk to Rust
+ * ({@code openjiuwen_core::extension::a2a::discovery::fetch_well_known_agent_card},
+ * backed by {@code reqwest}); this Java class only hydrates the returned JSON
+ * into the SDK {@link AgentCard} via {@link JsonUtil}. Mirrors the transport
+ * wire boundary: Rust owns the network, Java owns SDK type hydration.
  *
  * <p>See <a href="https://a2a-protocol.org/latest/topics/agent-discovery/#1-well-known-uri">Well-Known URI</a>.
  */
@@ -37,35 +37,24 @@ public class WellKnownAgentCardResolver implements AgentCardResolver {
 
     @Override
     public AgentCard getAgentCard(String agentName) {
-        String base = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
-        String path = (agentCardPath != null && !agentCardPath.isBlank()) ? agentCardPath
-                : "/.well-known/agent-card.json";
-        String url = base + (path.startsWith("/") ? path : "/" + path);
+        String authHeadersJson = null;
+        if (authHeaders != null && !authHeaders.isEmpty()) {
+            try {
+                authHeadersJson = JsonUtil.toJson(authHeaders);
+            } catch (JsonProcessingException e) {
+                throw new IllegalStateException("Failed to serialize auth headers for " + baseUrl, e);
+            }
+        }
+        String body = JniA2aClient.fetchWellKnownAgentCard(
+                baseUrl, agentCardPath, authHeadersJson, 30L);
+        if (body == null || body.isBlank()) {
+            throw new IllegalStateException("Failed to fetch A2A agent card from " + baseUrl
+                    + ": Rust discovery returned null");
+        }
         try {
-            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder()
-                    .uri(URI.create(url))
-                    .timeout(Duration.ofSeconds(30))
-                    .GET();
-            if (authHeaders != null) {
-                authHeaders.forEach((k, v) -> {
-                    if (k != null && !k.isBlank() && v != null) {
-                        reqBuilder.header(k, v);
-                    }
-                });
-            }
-            HttpResponse<String> resp = HttpClient.newHttpClient().send(
-                    reqBuilder.build(), HttpResponse.BodyHandlers.ofString());
-            if (resp.statusCode() != 200) {
-                throw new IllegalStateException("Failed to fetch A2A agent card from " + baseUrl
-                        + ": HTTP " + resp.statusCode());
-            }
-            return JsonUtil.fromJson(resp.body(), AgentCard.class);
-        } catch (IllegalStateException e) {
-            throw e;
+            return JsonUtil.fromJson(body, AgentCard.class);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Failed to parse A2A agent card from " + baseUrl, e);
-        } catch (Exception e) {
-            throw new IllegalStateException("Failed to fetch A2A agent card from " + baseUrl, e);
         }
     }
 

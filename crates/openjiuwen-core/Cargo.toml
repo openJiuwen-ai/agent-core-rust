@@ -33,6 +33,13 @@ flate2 = { workspace = true }
 serde_yaml = { workspace = true }
 url = { workspace = true }
 urlencoding = { workspace = true }
+# redis: Rust RedisA2aTaskStore backend (cross-pod task resume). Implements
+# a2a_server::TaskStore over a minimal RedisBackend trait — real impl uses
+# the redis crate, tests use an in-memory HashMap backend (CI needs no redis).
+redis = { workspace = true }
+# chrono: DateTime for A2A Task.status.timestamp (mirrors the a2a crate's own
+# use). Used by task_store tests to exercise the sort-by-timestamp path.
+chrono = { workspace = true }
 # Request F (core-rust-sink 1.9): regex + base64 for JsonOutputParser /
 # MarkdownOutputParser (regex) and DashScope speech audio_data base64
 # encoding (base64). Both were previously transitive-only (via env_filter

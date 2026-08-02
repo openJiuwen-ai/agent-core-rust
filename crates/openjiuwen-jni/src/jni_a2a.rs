@@ -26,7 +26,7 @@ use std::time::Duration;
 use futures::StreamExt;
 use jni::objects::{JClass, JString};
 use jni::JNIEnv;
-use jni::sys::{jfloat, jlong, jstring};
+use jni::sys::{jboolean, jfloat, jlong, jstring};
 use lazy_static::lazy_static;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
@@ -569,6 +569,30 @@ async fn get_or_build_handler(agent_id: &str) -> Arc<DefaultRequestHandler> {
     handler
 }
 
+/// Replace the cached `DefaultRequestHandler` for `agent_id` with one backed by
+/// a `RedisA2aTaskStore` built from `redis_url` (cross-pod task resume).
+///
+/// Called by the Java `OpenJiuwenA2aServer` thin shell when the demo injects a
+/// `RedisA2aTaskStore` via `builder.taskStore(...)`. The `DefaultRequestHandler`
+/// holds its `task_store` as `Arc<dyn TaskStore>` (private field), so we can't
+/// mutate it in place — we rebuild the handler with the same `RustA2aExecutor`
+/// and the redis store, replacing the cached entry. Returns `Ok(())` on success
+/// or an error message string (the Java side logs + falls back to in-memory).
+async fn set_server_task_store(agent_id: &str, redis_url: &str) -> Result<(), String> {
+    let store = openjiuwen_core::extension::a2a::task_store::RedisA2aTaskStore::from_redis_url(
+        redis_url,
+    )
+    .map_err(|e| e.to_string())?;
+    let mut reg = SERVER_HANDLER_REGISTRY.lock().await;
+    let executor = RustA2aExecutor::new(agent_id);
+    let handler = Arc::new(DefaultRequestHandler::new(executor, store));
+    reg.insert(agent_id.to_string(), handler);
+    log::info!(
+        "a2a task store set to redis for agent {agent_id} (cross-pod resume enabled)"
+    );
+    Ok(())
+}
+
 /// Build an axum `HeaderMap` from a `headersJson` (a `Map<String,String>` from
 /// the Spring `@RequestHeader`). Empty / null JSON → empty headers (the demo
 /// passes no auth; this just preserves trace headers if present).
@@ -786,6 +810,44 @@ fn jni_error_envelope(env: &mut JNIEnv, msg: &str) -> jstring {
     }
 }
 
+/// JniA2aServer.nativeSetTaskStore(agentId, redisUrl) -> boolean
+///
+/// Swaps the cached `DefaultRequestHandler` for `agentId` to one backed by a
+/// `RedisA2aTaskStore` (cross-pod task resume). Returns `true` on success,
+/// `false` on error (the Java shell logs + keeps the in-memory default).
+///
+/// Called by `OpenJiuwenA2aServer` when the demo injects a `RedisA2aTaskStore`
+/// via `builder.taskStore(...)` — the shell extracts the `redisUrl` and hands
+/// it here so Rust owns the redis read/write behavior.
+#[no_mangle]
+pub extern "system" fn a2a_native_set_task_store(
+    mut env: JNIEnv,
+    _class: JClass,
+    agent_id: JString,
+    redis_url: JString,
+) -> jboolean {
+    let agent_id: String = match env.get_string(&agent_id) {
+        Ok(s) => s.into(),
+        Err(_) => return jni::sys::JNI_FALSE,
+    };
+    let redis_url: String = match env.get_string(&redis_url) {
+        Ok(s) => s.into(),
+        Err(_) => return jni::sys::JNI_FALSE,
+    };
+    let result = crate::TOKIO_RUNTIME
+        .block_on(async { set_server_task_store(&agent_id, &redis_url).await });
+    match result {
+        Ok(()) => jni::sys::JNI_TRUE,
+        Err(e) => {
+            log::error!(
+                "a2a_native_set_task_store: failed for agent {agent_id} redis={redis_url}: {e}; \
+                 keeping InMemoryTaskStore"
+            );
+            jni::sys::JNI_FALSE
+        }
+    }
+}
+
 const SERVER_CLASS_PATH: &str = "com/openjiuwen/jni/JniA2aServer";
 
 /// Register JniA2aServer native methods - called from JNI_OnLoad.
@@ -817,6 +879,11 @@ pub fn register_a2a_server_methods(env: &mut JNIEnv) {
             name: jni::strings::JNIString::from("nativeHandleRequestStop"),
             sig: jni::strings::JNIString::from("(J)V"),
             fn_ptr: a2a_native_handle_request_stop as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeSetTaskStore"),
+            sig: jni::strings::JNIString::from("(Ljava/lang/String;Ljava/lang/String;)Z"),
+            fn_ptr: a2a_native_set_task_store as *mut std::ffi::c_void,
         },
     ];
     env.register_native_methods(SERVER_CLASS_PATH, &methods)
@@ -866,10 +933,156 @@ pub fn register_a2a_methods(env: &mut JNIEnv) {
             sig: jni::strings::JNIString::from("(J)V"),
             fn_ptr: a2a_native_send_streaming_stop as *mut std::ffi::c_void,
         },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeFetchAgentCard"),
+            sig: jni::strings::JNIString::from(
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)Ljava/lang/String;",
+            ),
+            fn_ptr: a2a_native_fetch_agent_card as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeMergeEvents"),
+            sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
+            fn_ptr: a2a_native_merge_events as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeFromA2aResponse"),
+            sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
+            fn_ptr: a2a_native_from_a2a_response as *mut std::ffi::c_void,
+        },
     ];
 
     env.register_native_methods(CLASS_PATH, &methods)
         .unwrap_or_else(|e| log::error!("Failed to register JniA2aClient native methods: {}", e));
+}
+
+/// JniA2aClient.nativeFetchAgentCard(baseUrl, path, authHeadersJson, timeoutSecs)
+/// -> String
+///
+/// Returns the raw agent-card JSON body (the Java shell rehydrates into the SDK
+/// `AgentCard` via `JsonUtil.fromJson`), or a JSON-encoded error string on
+/// failure (the Java side catches + throws). Mirrors the discovery sink:
+/// Rust owns the HTTP fetch (`reqwest`), Java owns SDK type hydration.
+#[no_mangle]
+pub extern "system" fn a2a_native_fetch_agent_card(
+    mut env: JNIEnv,
+    _class: JClass,
+    base_url: JString,
+    path: JString,
+    auth_headers_json: JString,
+    timeout_secs: jlong,
+) -> jstring {
+    let base: String = match env.get_string(&base_url) {
+        Ok(s) => s.into(),
+        Err(_) => return jni_error_string(&mut env, "baseUrl get_string failed"),
+    };
+    let path: Option<String> = match env.get_string(&path) {
+        Ok(s) => {
+            let p: String = s.into();
+            if p.is_empty() { None } else { Some(p) }
+        }
+        Err(_) => None,
+    };
+    let auth_headers: Option<serde_json::Value> = match env.get_string(&auth_headers_json) {
+        Ok(s) => {
+            let raw: String = s.into();
+            if raw.trim().is_empty() {
+                None
+            } else if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                Some(v)
+            } else {
+                None
+            }
+        }
+        Err(_) => None,
+    };
+    let result = crate::TOKIO_RUNTIME.block_on(async {
+        openjiuwen_core::extension::a2a::discovery::fetch_well_known_agent_card(
+            &base,
+            path.as_deref(),
+            auth_headers.as_ref(),
+            timeout_secs as u64,
+        )
+        .await
+    });
+    match result {
+        Ok(body) => match env.new_string(&body) {
+            Ok(s) => s.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        },
+        Err(e) => jni_error_string(&mut env, &e.to_string()),
+    }
+}
+
+/// JniA2aClient.nativeMergeEvents(eventsJson) -> String
+///
+/// Sinks `A2aEventResultMerger.merge(List<Map<String,Object>>)`: the Java shell
+/// serializes the raw wire-map event list to JSON and hands it here; Rust merges
+/// them into a single openjiuwen result map (`{output, status, result_type,
+/// task_id, sessionId, artifacts, metadata}`) and returns it as a JSON object
+/// string. On failure a JSON-encoded error string is returned.
+#[no_mangle]
+pub extern "system" fn a2a_native_merge_events(
+    mut env: JNIEnv,
+    _class: JClass,
+    events_json: JString,
+) -> jstring {
+    let raw: String = match env.get_string(&events_json) {
+        Ok(s) => s.into(),
+        Err(_) => return jni_error_string(&mut env, "eventsJson get_string failed"),
+    };
+    let events: Vec<serde_json::Value> = if raw.trim().is_empty() {
+        Vec::new()
+    } else {
+        match serde_json::from_str(&raw) {
+            Ok(v) => v,
+            Err(e) => return jni_error_string(&mut env, &format!("eventsJson parse failed: {e}")),
+        }
+    };
+    let merged = openjiuwen_core::extension::a2a::transformer::merge_raw_events(&events);
+    let out = match serde_json::to_string(&merged) {
+        Ok(s) => s,
+        Err(e) => return jni_error_string(&mut env, &format!("merge serialize failed: {e}")),
+    };
+    match env.new_string(&out) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// JniA2aClient.nativeFromA2aResponse(responseJson) -> String
+///
+/// Sinks `A2ATransformer.fromA2aResponse(Object)`: the Java shell serializes a
+/// raw A2A response wire-map (task / message / status_update /
+/// artifact_update, or a `List[0] + fallback` array) to JSON; Rust converts it
+/// into the openjiuwen result format and returns it as a JSON object string.
+#[no_mangle]
+pub extern "system" fn a2a_native_from_a2a_response(
+    mut env: JNIEnv,
+    _class: JClass,
+    response_json: JString,
+) -> jstring {
+    let raw: String = match env.get_string(&response_json) {
+        Ok(s) => s.into(),
+        Err(_) => return jni_error_string(&mut env, "responseJson get_string failed"),
+    };
+    let value: serde_json::Value = if raw.trim().is_empty() {
+        serde_json::Value::Null
+    } else {
+        match serde_json::from_str(&raw) {
+            Ok(v) => v,
+            Err(e) => return jni_error_string(&mut env, &format!("responseJson parse failed: {e}")),
+        }
+    };
+    let result = openjiuwen_core::extension::a2a::transformer::from_a2a_response(&value);
+    let out = match serde_json::to_string(&result) {
+        Ok(s) => s,
+        Err(e) => return jni_error_string(&mut env, &format!("from_a2a_response serialize failed: {e}")),
+    };
+    match env.new_string(&out) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
 }
 
 fn jni_error_string(env: &mut JNIEnv, msg: &str) -> jstring {

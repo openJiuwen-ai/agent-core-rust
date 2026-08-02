@@ -1,0 +1,724 @@
+//! Redis-backed `TaskStore` for A2A — the cross-pod task-resume sink.
+//!
+//! Rust port of Java `com.openjiuwen.extensions.a2a.server.tasks.RedisA2aTaskStore`.
+//! Implements the LF SDK's [`a2a_server::TaskStore`] trait (`create` / `update` /
+//! `get` / `list`) over a minimal [`RedisBackend`] SPI so the behavior lives in
+//! Rust and Java is a thin shell (the demo injects `RedisA2aTaskStore.fromRedisUrl`
+//! into `OpenJiuwenA2aServer`, which forwards the url here via JNI).
+//!
+//! ## Why a `RedisBackend` trait (not `redis::Client` directly)
+//! The LF `TaskStore` trait is `async`; a real `redis::Client` needs a network
+//! round-trip per call. CI can't assume a live redis, so the *behavior* (version
+//! bookkeeping, `list` filter/sort/paginate/history-truncation, `create` NX
+//! semantics) is written against a tiny `RedisBackend` SPI — the real impl
+//! (`RealRedisBackend`) wraps `redis::Client`, the test impl (`InMemoryBackend`)
+//! is an in-process `HashMap`. This mirrors the `store/kv` module's
+//! `RedisClient`/`InProcessRedisClient` split (core rule: Rust owns behavior,
+//! the host binding is a thin glue layer).
+//!
+//! ## Versioning
+//! `TaskStore::create`/`update` return a `TaskVersion` (u64). We store each
+//! task as a JSON envelope `{"task":..,"version":N}` under key
+//! `openjiuwen:a2a:task:<id>`; `create` starts at 1, `update` increments.
+//! `get`/`list` unwrap the `task` field (callers see the SDK `Task`, not the
+//! version envelope). `create` rejects an existing id (matches `InMemoryTaskStore`
+//! + Java's `save(task, true)` overwrite-else-create distinction — the LF
+//! handler calls `create` on new tasks, `update` on existing).
+//!
+//! ## `list` semantics (mirrors Java `RedisA2aTaskStore.list`)
+//! Load all entries under the prefix, filter by `context_id`/`status`, sort by
+//! `status.timestamp` desc (nulls last) then `id` desc, paginate by
+//! `page_token` = previous page's last `id`, apply `history_length` truncation.
+
+use std::collections::BTreeMap;
+
+use async_trait::async_trait;
+use a2a::{A2AError, ListTasksRequest, ListTasksResponse, Task, TaskState};
+use a2a_server::TaskStore;
+use serde::{Deserialize, Serialize};
+
+use crate::common::exception::{BaseError, StatusCode, build_error};
+
+/// Key prefix — matches Java `RedisA2aTaskStore.KEY_PREFIX`.
+pub const KEY_PREFIX: &str = "openjiuwen:a2a:task:";
+
+/// The stored envelope: the SDK `Task` plus its optimistic-concurrency version.
+/// Serializes as `{"task":{...},"version":N}`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct StoredTask {
+    task: Task,
+    version: u64,
+}
+
+/// Minimal Redis SPI — the subset of `BaseKVStore` the task store needs, but
+/// tailored to `async` + `String` values (tasks are always JSON strings).
+///
+/// Real impl: [`RealRedisBackend`] (`redis::Client`). Test impl: in-process
+/// `HashMap` ([`InMemoryBackend`] below, exposed for `#[cfg(test)]`).
+#[async_trait]
+pub trait RedisBackend: Send + Sync {
+    /// `SET key value` — overwrite unconditionally (used by `update`).
+    async fn set(&self, key: &str, value: &str) -> Result<(), BackendError>;
+
+    /// `SET key value NX` — set only if absent. Returns `true` if set, `false`
+    /// if the key already existed (used by `create`).
+    async fn set_nx(&self, key: &str, value: &str) -> Result<bool, BackendError>;
+
+    /// `GET key` — `None` if absent.
+    async fn get(&self, key: &str) -> Result<Option<String>, BackendError>;
+
+    /// `DEL key`.
+    async fn del(&self, key: &str) -> Result<(), BackendError>;
+
+    /// `SCAN MATCH prefix*` → all `(key, value)` pairs whose key starts with
+    /// `prefix`. Mirrors Java `RedisStore.getByPrefix`.
+    async fn scan_prefix(&self, prefix: &str) -> Result<Vec<(String, String)>, BackendError>;
+}
+
+/// Backend errors → surfaced as `A2AError::internal` (create/update) or
+/// `BaseError` (the JNI `set_task_store` wiring).
+#[derive(Debug, thiserror::Error)]
+pub enum BackendError {
+    #[error("redis error: {0}")]
+    Redis(String),
+    #[error("serde error: {0}")]
+    Serde(String),
+}
+
+impl BackendError {
+    /// Lift a `serde_json::Error` into `BackendError::Serde` (the variant takes
+    /// a `String`, so `.map_err(BackendError::from_serde)` works in one call).
+    fn from_serde(e: serde_json::Error) -> Self {
+        BackendError::Serde(e.to_string())
+    }
+}
+
+impl From<BackendError> for A2AError {
+    fn from(e: BackendError) -> Self {
+        A2AError::internal(e.to_string())
+    }
+}
+
+impl From<BackendError> for BaseError {
+    fn from(e: BackendError) -> Self {
+        build_error(StatusCode::SysOperationError, e.to_string())
+    }
+}
+
+/// Redis-backed A2A task store. Holds a `RedisBackend` (real `redis::Client` or
+/// in-memory test double). Construct via [`RedisA2aTaskStore::from_redis_url`]
+/// (real) or [`RedisA2aTaskStore::new`] (test/custom backend).
+pub struct RedisA2aTaskStore {
+    backend: Box<dyn RedisBackend>,
+}
+
+impl RedisA2aTaskStore {
+    /// Build with a custom backend (tests, or a host adapter).
+    pub fn new(backend: Box<dyn RedisBackend>) -> Self {
+        Self { backend }
+    }
+
+    /// Build a real redis-backed store from a `redis://` URL.
+    ///
+    /// Eagerly connects (cheap: `redis::Client` open is lazy; the connection
+    /// is established on first command). Mirrors Java
+    /// `RedisA2aTaskStore.fromRedisUrl`.
+    pub fn from_redis_url(redis_url: &str) -> Result<Self, BaseError> {
+        let client = redis::Client::open(redis_url).map_err(|e| {
+            build_error(
+                StatusCode::SysOperationError,
+                format!("redis client open failed for {redis_url}: {e}"),
+            )
+        })?;
+        Ok(Self::new(Box::new(RealRedisBackend::new(client))))
+    }
+
+    fn key(task_id: &str) -> String {
+        format!("{KEY_PREFIX}{task_id}")
+    }
+}
+
+#[async_trait]
+impl TaskStore for RedisA2aTaskStore {
+    async fn create(&self, task: Task) -> Result<u64, A2AError> {
+        let id = task.id.clone();
+        let key = Self::key(&id);
+        let stored = StoredTask { task, version: 1 };
+        let value = serde_json::to_string(&stored).map_err(BackendError::from_serde)?;
+        let inserted = self.backend.set_nx(&key, &value).await?;
+        if !inserted {
+            return Err(A2AError::internal("task already exists"));
+        }
+        Ok(1)
+    }
+
+    async fn update(&self, task: Task) -> Result<u64, A2AError> {
+        let id = task.id.clone();
+        let key = Self::key(&id);
+        let prev = self.backend.get(&key).await?;
+        let prev_version = match prev {
+            Some(raw) => {
+                let stored: StoredTask =
+                    serde_json::from_str(&raw).map_err(BackendError::from_serde)?;
+                stored.version
+            }
+            None => return Err(A2AError::task_not_found(&id)),
+        };
+        let new_version = prev_version + 1;
+        let stored = StoredTask {
+            task,
+            version: new_version,
+        };
+        let value = serde_json::to_string(&stored).map_err(BackendError::from_serde)?;
+        self.backend.set(&key, &value).await?;
+        Ok(new_version)
+    }
+
+    async fn get(&self, task_id: &str) -> Result<Option<Task>, A2AError> {
+        if task_id.is_empty() {
+            return Ok(None);
+        }
+        let raw = self.backend.get(&Self::key(task_id)).await?;
+        match raw {
+            None => Ok(None),
+            Some(s) => {
+                let stored: StoredTask =
+                    serde_json::from_str(&s).map_err(BackendError::from_serde)?;
+                Ok(Some(stored.task))
+            }
+        }
+    }
+
+    async fn list(&self, req: &ListTasksRequest) -> Result<ListTasksResponse, A2AError> {
+        // Load all stored envelopes under the prefix.
+        let entries = self.backend.scan_prefix(KEY_PREFIX).await?;
+        let mut stored: Vec<StoredTask> = Vec::with_capacity(entries.len());
+        for (_key, raw) in entries {
+            match serde_json::from_str::<StoredTask>(&raw) {
+                Ok(s) => stored.push(s),
+                Err(e) => {
+                    // Skip invalid payload — mirrors Java's warn-and-skip in loadAllTasks.
+                    log::warn!("skipping invalid A2A task payload in redis: {e}");
+                }
+            }
+        }
+
+        // Filter by context_id / status (mirrors Java matchesContextId / matchesStatus).
+        let want_ctx = req.context_id.as_deref();
+        let want_status = req.status.as_ref();
+        let mut tasks: Vec<Task> = stored
+            .into_iter()
+            .filter(|s| {
+                if let Some(ctx) = want_ctx {
+                    if s.task.context_id != *ctx {
+                        return false;
+                    }
+                }
+                if let Some(st) = want_status {
+                    if s.task.status.state != *st {
+                        return false;
+                    }
+                }
+                true
+            })
+            .map(|s| s.task)
+            .collect();
+
+        // Sort by status.timestamp desc (nulls last), then id desc — mirrors
+        // Java taskComparator (Comparator.reverseOrder on both).
+        tasks.sort_by(|a, b| {
+            let ord = cmp_opt_desc_nulls_last(&a.status.timestamp, &b.status.timestamp);
+            if ord != std::cmp::Ordering::Equal {
+                return ord;
+            }
+            b.id.cmp(&a.id)
+        });
+
+        let total_size = tasks.len();
+
+        // Paginate by page_token = previous page's last task id (Java style),
+        // falling back to offset-style if the token isn't a known id.
+        let page_size = match req.page_size {
+            Some(n) if n > 0 => n as usize,
+            _ => 50, // mirrors InMemoryTaskStore + Java getEffectivePageSize default
+        };
+        let offset = match req.page_token.as_deref() {
+            None => 0,
+            Some(token) if token.is_empty() => 0,
+            Some(token) => {
+                // Find the id in the sorted list; offset = index+1.
+                let mut found = None;
+                for (i, t) in tasks.iter().enumerate() {
+                    if t.id == token {
+                        found = Some(i + 1);
+                        break;
+                    }
+                }
+                found.unwrap_or(0)
+            }
+        };
+
+        let end = (offset + page_size).min(total_size);
+        let page: Vec<Task> = if offset >= total_size {
+            Vec::new()
+        } else {
+            tasks[offset..end].to_vec()
+        };
+
+        // next_page_token = last id of this page if more remain (Java style).
+        let next_page_token = if end < total_size {
+            page.last().map(|t| t.id.clone()).unwrap_or_default()
+        } else {
+            String::new()
+        };
+
+        // Apply history_length truncation (mirrors InMemoryTaskStore + Java).
+        let page = page
+            .into_iter()
+            .map(|mut t| {
+                if let Some(hl) = req.history_length {
+                    let hl = hl.max(0) as usize;
+                    if let Some(history) = t.history.as_mut() {
+                        if hl == 0 {
+                            history.clear();
+                        } else if history.len() > hl {
+                            let start = history.len() - hl;
+                            *history = history[start..].to_vec();
+                        }
+                    }
+                }
+                t
+            })
+            .collect();
+
+        Ok(ListTasksResponse {
+            tasks: page,
+            next_page_token,
+            page_size: page_size as i32,
+            total_size: total_size as i32,
+        })
+    }
+}
+
+/// Compare two `Option<T>` references for descending sort, nulls last.
+/// `None` (null timestamp) sorts after `Some(_)` regardless of value —
+/// mirrors Java's `Comparator.nullsLast(Comparator.reverseOrder())`.
+///
+/// Generic over `T: Ord` so we don't name `chrono::DateTime` directly (chrono
+/// is a transitive dep of `a2a`; keeping the helper generic avoids pulling it
+/// into our public surface).
+fn cmp_opt_desc_nulls_last<T: Ord>(a: &Option<T>, b: &Option<T>) -> std::cmp::Ordering {
+    match (a, b) {
+        (None, None) => std::cmp::Ordering::Equal,
+        (None, Some(_)) => std::cmp::Ordering::Greater, // nulls last under reverse = greater
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (Some(x), Some(y)) => y.cmp(x), // reverse: descending
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Real redis backend
+// ---------------------------------------------------------------------------
+
+/// Real `redis::Client`-backed [`RedisBackend`]. Each command opens a
+/// connection from the pool (`get_async_connection`), matching Java's
+/// per-call Jedis usage.
+pub struct RealRedisBackend {
+    client: redis::Client,
+}
+
+impl RealRedisBackend {
+    pub fn new(client: redis::Client) -> Self {
+        Self { client }
+    }
+}
+
+#[async_trait]
+impl RedisBackend for RealRedisBackend {
+    async fn set(&self, key: &str, value: &str) -> Result<(), BackendError> {
+        use redis::AsyncCommands;
+        let mut conn = self
+            .client
+            .get_async_connection()
+            .await
+            .map_err(|e| BackendError::Redis(e.to_string()))?;
+        conn.set::<_, _, ()>(key, value)
+            .await
+            .map_err(|e| BackendError::Redis(e.to_string()))?;
+        Ok(())
+    }
+
+    async fn set_nx(&self, key: &str, value: &str) -> Result<bool, BackendError> {
+        use redis::AsyncCommands;
+        let mut conn = self
+            .client
+            .get_async_connection()
+            .await
+            .map_err(|e| BackendError::Redis(e.to_string()))?;
+        // SET key value NX → returns Some(()) if set, None if key existed.
+        let res: Option<()> = conn
+            .set_nx(key, value)
+            .await
+            .map_err(|e| BackendError::Redis(e.to_string()))?;
+        Ok(res.is_some())
+    }
+
+    async fn get(&self, key: &str) -> Result<Option<String>, BackendError> {
+        use redis::AsyncCommands;
+        let mut conn = self
+            .client
+            .get_async_connection()
+            .await
+            .map_err(|e| BackendError::Redis(e.to_string()))?;
+        let res: Option<String> = conn
+            .get(key)
+            .await
+            .map_err(|e| BackendError::Redis(e.to_string()))?;
+        Ok(res)
+    }
+
+    async fn del(&self, key: &str) -> Result<(), BackendError> {
+        use redis::AsyncCommands;
+        let mut conn = self
+            .client
+            .get_async_connection()
+            .await
+            .map_err(|e| BackendError::Redis(e.to_string()))?;
+        conn.del::<_, ()>(key)
+            .await
+            .map_err(|e| BackendError::Redis(e.to_string()))?;
+        Ok(())
+    }
+
+    async fn scan_prefix(&self, prefix: &str) -> Result<Vec<(String, String)>, BackendError> {
+        use redis::AsyncCommands;
+        let mut conn = self
+            .client
+            .get_async_connection()
+            .await
+            .map_err(|e| BackendError::Redis(e.to_string()))?;
+        // SCAN with MATCH pattern — iterate the cursor until done. redis-rs
+        // exposes `scan` iterator but it borrows the connection; use the raw
+        // SCAN command via `redis::cmd` to avoid the borrow.
+        let pattern = format!("{prefix}*");
+        let mut out: Vec<(String, String)> = Vec::new();
+        let mut cursor: u64 = 0;
+        loop {
+            let (next_cursor, keys): (u64, Vec<String>) = redis::cmd("SCAN")
+                .arg(cursor)
+                .arg("MATCH")
+                .arg(&pattern)
+                .arg("COUNT")
+                .arg(200)
+                .query_async(&mut conn)
+                .await
+                .map_err(|e| BackendError::Redis(e.to_string()))?;
+            if !keys.is_empty() {
+                let vals: Vec<Option<String>> = conn
+                    .mget(&keys)
+                    .await
+                    .map_err(|e| BackendError::Redis(e.to_string()))?;
+                for (k, v) in keys.into_iter().zip(vals.into_iter()) {
+                    if let Some(s) = v {
+                        out.push((k, s));
+                    }
+                }
+            }
+            if next_cursor == 0 {
+                break;
+            }
+            cursor = next_cursor;
+        }
+        Ok(out)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// In-memory test backend (CI-safe; no live redis)
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod in_memory {
+    use super::*;
+    use std::collections::HashMap;
+    use tokio::sync::Mutex;
+
+    /// In-process `HashMap`-backed `RedisBackend` for unit tests.
+    pub struct InMemoryBackend {
+        map: Mutex<HashMap<String, String>>,
+    }
+
+    impl InMemoryBackend {
+        pub fn new() -> Self {
+            Self {
+                map: Mutex::new(HashMap::new()),
+            }
+        }
+    }
+
+    impl Default for InMemoryBackend {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    #[async_trait]
+    impl RedisBackend for InMemoryBackend {
+        async fn set(&self, key: &str, value: &str) -> Result<(), BackendError> {
+            self.map.lock().await.insert(key.to_string(), value.to_string());
+            Ok(())
+        }
+
+        async fn set_nx(&self, key: &str, value: &str) -> Result<bool, BackendError> {
+            let mut map = self.map.lock().await;
+            if map.contains_key(key) {
+                return Ok(false);
+            }
+            map.insert(key.to_string(), value.to_string());
+            Ok(true)
+        }
+
+        async fn get(&self, key: &str) -> Result<Option<String>, BackendError> {
+            Ok(self.map.lock().await.get(key).cloned())
+        }
+
+        async fn del(&self, key: &str) -> Result<(), BackendError> {
+            self.map.lock().await.remove(key);
+            Ok(())
+        }
+
+        async fn scan_prefix(&self, prefix: &str) -> Result<Vec<(String, String)>, BackendError> {
+            let map = self.map.lock().await;
+            let mut out: Vec<(String, String)> = map
+                .iter()
+                .filter(|(k, _)| k.starts_with(prefix))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            out.sort_by(|a, b| a.0.cmp(&b.0));
+            Ok(out)
+        }
+    }
+
+    impl RedisA2aTaskStore {
+        /// Test-only constructor backed by an in-memory `HashMap` (no redis).
+        pub fn in_memory() -> Self {
+            Self::new(Box::new(InMemoryBackend::new()))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use a2a::{Message, Part, Role, Task, TaskState, TaskStatus};
+    use chrono::Utc;
+
+    fn make_task(id: &str, ctx: &str, state: TaskState) -> Task {
+        Task {
+            id: id.to_string(),
+            context_id: ctx.to_string(),
+            status: TaskStatus {
+                state,
+                message: None,
+                timestamp: None,
+            },
+            artifacts: None,
+            history: None,
+            metadata: None,
+        }
+    }
+
+    fn make_task_with_ts(id: &str, ctx: &str, state: TaskState, ts: chrono::DateTime<Utc>) -> Task {
+        let mut t = make_task(id, ctx, state);
+        t.status.timestamp = Some(ts);
+        t
+    }
+
+    #[tokio::test]
+    async fn create_and_get() {
+        let store = RedisA2aTaskStore::in_memory();
+        let task = make_task("t1", "c1", TaskState::Submitted);
+        let ver = store.create(task.clone()).await.unwrap();
+        assert_eq!(ver, 1);
+        let got = store.get("t1").await.unwrap().unwrap();
+        assert_eq!(got.id, "t1");
+        assert_eq!(got.context_id, "c1");
+    }
+
+    #[tokio::test]
+    async fn create_duplicate_rejected() {
+        let store = RedisA2aTaskStore::in_memory();
+        let task = make_task("t1", "c1", TaskState::Submitted);
+        store.create(task.clone()).await.unwrap();
+        let result = store.create(task).await;
+        assert!(result.is_err(), "duplicate create should error");
+    }
+
+    #[tokio::test]
+    async fn update_increments_version() {
+        let store = RedisA2aTaskStore::in_memory();
+        store.create(make_task("t1", "c1", TaskState::Submitted)).await.unwrap();
+        let ver = store.update(make_task("t1", "c1", TaskState::Working)).await.unwrap();
+        assert_eq!(ver, 2);
+        let got = store.get("t1").await.unwrap().unwrap();
+        assert_eq!(got.status.state, TaskState::Working);
+    }
+
+    #[tokio::test]
+    async fn update_not_found() {
+        let store = RedisA2aTaskStore::in_memory();
+        let result = store.update(make_task("t1", "c1", TaskState::Working)).await;
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn get_missing_returns_none() {
+        let store = RedisA2aTaskStore::in_memory();
+        let got = store.get("nope").await.unwrap();
+        assert!(got.is_none());
+    }
+
+    #[tokio::test]
+    async fn list_filter_by_context() {
+        let store = RedisA2aTaskStore::in_memory();
+        store.create(make_task("t1", "c1", TaskState::Submitted)).await.unwrap();
+        store.create(make_task("t2", "c2", TaskState::Working)).await.unwrap();
+        store.create(make_task("t3", "c1", TaskState::Completed)).await.unwrap();
+        let req = ListTasksRequest {
+            context_id: Some("c1".to_string()),
+            status: None,
+            page_size: None,
+            page_token: None,
+            history_length: None,
+            status_timestamp_after: None,
+            include_artifacts: None,
+            tenant: None,
+        };
+        let resp = store.list(&req).await.unwrap();
+        assert_eq!(resp.tasks.len(), 2);
+        assert_eq!(resp.total_size, 2);
+    }
+
+    #[tokio::test]
+    async fn list_filter_by_status() {
+        let store = RedisA2aTaskStore::in_memory();
+        store.create(make_task("t1", "c1", TaskState::Submitted)).await.unwrap();
+        store.create(make_task("t2", "c1", TaskState::Working)).await.unwrap();
+        let req = ListTasksRequest {
+            context_id: None,
+            status: Some(TaskState::Working),
+            page_size: None,
+            page_token: None,
+            history_length: None,
+            status_timestamp_after: None,
+            include_artifacts: None,
+            tenant: None,
+        };
+        let resp = store.list(&req).await.unwrap();
+        assert_eq!(resp.tasks.len(), 1);
+        assert_eq!(resp.tasks[0].id, "t2");
+    }
+
+    #[tokio::test]
+    async fn list_sorts_by_timestamp_desc_then_id_desc() {
+        let store = RedisA2aTaskStore::in_memory();
+        let now = Utc::now();
+        store.create(make_task_with_ts("a", "c1", TaskState::Working, now)).await.unwrap();
+        store.create(make_task_with_ts("b", "c1", TaskState::Working, now - chrono::Duration::seconds(10))).await.unwrap();
+        store.create(make_task_with_ts("c", "c1", TaskState::Working, now)).await.unwrap();
+        let req = ListTasksRequest {
+            context_id: Some("c1".to_string()),
+            status: None,
+            page_size: None,
+            page_token: None,
+            history_length: None,
+            status_timestamp_after: None,
+            include_artifacts: None,
+            tenant: None,
+        };
+        let resp = store.list(&req).await.unwrap();
+        // now-tied (a, c) sorted by id desc → c, a; then b (older ts).
+        assert_eq!(resp.tasks[0].id, "c");
+        assert_eq!(resp.tasks[1].id, "a");
+        assert_eq!(resp.tasks[2].id, "b");
+    }
+
+    #[tokio::test]
+    async fn list_pagination_by_id_token() {
+        let store = RedisA2aTaskStore::in_memory();
+        for i in 0..5u8 {
+            store.create(make_task(&format!("t{i}"), "c1", TaskState::Submitted)).await.unwrap();
+        }
+        // No timestamp → all sort by id desc: t4,t3,t2,t1,t0
+        let req = ListTasksRequest {
+            context_id: Some("c1".to_string()),
+            status: None,
+            page_size: Some(2),
+            page_token: None,
+            history_length: None,
+            status_timestamp_after: None,
+            include_artifacts: None,
+            tenant: None,
+        };
+        let resp = store.list(&req).await.unwrap();
+        assert_eq!(resp.tasks.len(), 2);
+        assert_eq!(resp.total_size, 5);
+        assert!(!resp.next_page_token.is_empty());
+        assert_eq!(resp.tasks[0].id, "t4");
+        assert_eq!(resp.tasks[1].id, "t3");
+        // next page token = "t3" → offset past t3 → t2, t1
+        let req2 = ListTasksRequest {
+            page_token: Some(resp.next_page_token),
+            ..req
+        };
+        let resp2 = store.list(&req2).await.unwrap();
+        assert_eq!(resp2.tasks.len(), 2);
+        assert_eq!(resp2.tasks[0].id, "t2");
+        assert_eq!(resp2.tasks[1].id, "t1");
+    }
+
+    #[tokio::test]
+    async fn list_history_truncation() {
+        let store = RedisA2aTaskStore::in_memory();
+        let mut task = make_task("t1", "c1", TaskState::Working);
+        task.history = Some(vec![
+            Message::new(Role::User, vec![Part::text("1")]),
+            Message::new(Role::Agent, vec![Part::text("2")]),
+            Message::new(Role::User, vec![Part::text("3")]),
+        ]);
+        store.create(task).await.unwrap();
+        let req = ListTasksRequest {
+            context_id: None,
+            status: None,
+            page_size: None,
+            page_token: None,
+            history_length: Some(1),
+            status_timestamp_after: None,
+            include_artifacts: None,
+            tenant: None,
+        };
+        let resp = store.list(&req).await.unwrap();
+        assert_eq!(resp.tasks[0].history.as_ref().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn list_zero_page_size_uses_default_50() {
+        let store = RedisA2aTaskStore::in_memory();
+        for i in 0..3u8 {
+            store.create(make_task(&format!("t{i}"), "c1", TaskState::Submitted)).await.unwrap();
+        }
+        let req = ListTasksRequest {
+            context_id: None,
+            status: None,
+            page_size: Some(0),
+            page_token: None,
+            history_length: None,
+            status_timestamp_after: None,
+            include_artifacts: None,
+            tenant: None,
+        };
+        let resp = store.list(&req).await.unwrap();
+        assert_eq!(resp.tasks.len(), 3);
+        assert_eq!(resp.page_size, 50);
+    }
+}

@@ -35,11 +35,13 @@ import java.util.concurrent.Executors;
  *
  * <p>The builder surface is unchanged so {@code OpenJiuwenA2aAutoConfiguration}
  * keeps building the server the same way; only {@code build()} swaps the
- * transport executor from the SDK Java path to the Rust/JNI path. The
- * {@code executor}/{@code taskStore} builder setters are kept as no-ops so the
- * Spring auto-config (which calls {@code taskStore(...)}) still compiles, but
- * the Rust dispatch always uses an {@code InMemoryTaskStore} (cross-pod Redis
- * resume is tracked as a TODO).
+ * transport executor from the SDK Java path to the Rust/JNI path. When the
+ * Spring auto-config injects a {@code RedisA2aTaskStore} via
+ * {@code taskStore(...)}, {@code build()} forwards its redis url to Rust
+ * ({@code JniA2aServer.setTaskStore}) so the cached
+ * {@code DefaultRequestHandler} swaps its {@code InMemoryTaskStore} for the
+ * Rust {@code RedisA2aTaskStore} (cross-pod task resume). Other
+ * {@code A2aTaskStore} impls fall back to the in-memory default.
  */
 public class OpenJiuwenA2aServer {
 
@@ -150,12 +152,6 @@ public class OpenJiuwenA2aServer {
 
         public Builder taskStore(com.openjiuwen.extensions.a2a.server.tasks.A2aTaskStore taskStore) {
             this.taskStore = taskStore;
-            // Rust dispatch always uses an InMemoryTaskStore today; the Java
-            // Redis store is recorded for a future cross-pod resume port.
-            if (taskStore != null) {
-                LOG.warn("A2aTaskStore configured but Rust dispatch uses InMemoryTaskStore; "
-                        + "cross-pod Redis resume not yet sunk (TODO)");
-            }
             return this;
         }
 
@@ -181,6 +177,26 @@ public class OpenJiuwenA2aServer {
                         "A2aAgentHandler.getAgentId() is required for Rust transport dispatch");
             }
             jsonRpcTransportWrapper = new JsonRpcTransportWrapper(agentId);
+            // Chunk F: if the demo injected a RedisA2aTaskStore, forward its
+            // redis url to Rust so the cached DefaultRequestHandler swaps its
+            // InMemoryTaskStore for the Redis-backed one (cross-pod resume).
+            // Other A2aTaskStore impls fall back to the Rust InMemoryTaskStore.
+            if (taskStore instanceof com.openjiuwen.extensions.a2a.server.tasks.RedisA2aTaskStore redisStore) {
+                String redisUrl = redisStore.getRedisUrl();
+                if (redisUrl != null && !redisUrl.isBlank()) {
+                    boolean ok = com.openjiuwen.jni.JniA2aServer.setTaskStore(agentId, redisUrl);
+                    if (ok) {
+                        LOG.info("A2A task store sunk to Rust Redis for agent '{}' (redis={})",
+                                agentId, redisUrl);
+                    } else {
+                        LOG.warn("Rust RedisA2aTaskStore setup failed for agent '{}'; "
+                                + "falling back to InMemoryTaskStore", agentId);
+                    }
+                }
+            } else if (taskStore != null) {
+                LOG.warn("A2aTaskStore {} configured but only RedisA2aTaskStore is sunk to Rust; "
+                        + "using InMemoryTaskStore", taskStore.getClass().getSimpleName());
+            }
             LOG.info("openJiuwen A2A server assembled with Rust/JNI transport dispatch for agent '{}'", agentId);
             return new OpenJiuwenA2aServer(this);
         }

@@ -82,6 +82,11 @@ public class JniA2aServer {
 
     private static native void nativeHandleRequestStop(long streamHandle);
 
+    // Chunk F: swap the cached handler's task store to a Redis-backed one for
+    // cross-pod task resume. Called by OpenJiuwenA2aServer when the demo injects
+    // a RedisA2aTaskStore via builder.taskStore(...).
+    private static native boolean nativeSetTaskStore(String agentId, String redisUrl);
+
     /**
      * Dispatch a JSON-RPC body to the Rust transport dispatch
      * ({@code openjiuwen_core::extension::a2a::dispatch::handle_jsonrpc_request})
@@ -113,6 +118,17 @@ public class JniA2aServer {
      */
     public static void handleRequestStop(long streamHandle) {
         nativeHandleRequestStop(streamHandle);
+    }
+
+    /**
+     * Swap the cached Rust {@code DefaultRequestHandler} for {@code agentId} to
+     * one backed by a {@code RedisA2aTaskStore} built from {@code redisUrl}
+     * (enables cross-pod task resume). Returns {@code true} on success,
+     * {@code false} on failure (the handler keeps the in-memory store; caller
+     * should log and continue).
+     */
+    public static boolean setTaskStore(String agentId, String redisUrl) {
+        return nativeSetTaskStore(agentId, redisUrl);
     }
 
     /** The Rust server handle (non-zero for a live server). */
