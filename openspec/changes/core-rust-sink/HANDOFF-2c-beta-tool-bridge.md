@@ -10,7 +10,7 @@
 
 ## 0. 一句话现状
 
-duplex `ReActControllerAgent` 已是 JNI 薄壳,委托 rust-native agent。demo 的 **rail fire + model call + tool_call + tool rails fire + tool result 回喂最终答案 + java Tool 实例真执行** 端到端全链路打通 —— **2c-β 阶段(tool 闭环)收官**(β-1 rail / β-2 configure / β-4 schema / β-5 消息格式 / β-6 dispatch,共 6 个 commit)。
+duplex `ReActControllerAgent` 已是 JNI 薄壳,委托 rust-native agent。demo 的 **rail fire + model call + tool_call + tool rails fire + tool result 回喂最终答案 + java Tool 实例真执行** 端到端全链路打通,**invoke + stream 两路径均真机验证通过** —— **2c-β 阶段(tool 闭环)收官**(β-1 rail / β-2 configure / β-4 schema / β-5 消息格式 / β-6 dispatch / β-7 stream 验证,共 7 个 commit)。
 
 ## 1. 硬约束(用户钦定,全程不变)
 
@@ -71,6 +71,7 @@ key 来源:向用户私下索取(不要写进文档/源码/commit message)。源
 | 5e08808 | **2c-β-5**(cursor 接手):tool-result message shaping —— `assistant_persist_base` 保留 tool_calls,6 个持久化点全换 → 第二轮 model call 不再 400,tool 结果回喂最终答案 |
 | a3e961e | docs:2c-β-5 完成 + cursor 环境三坑 |
 | dc8e08b | **2c-β-6**(cursor 接手):tool dispatch bridge —— `JniRunner.nativeAddCallbackTool` 下沉 java Tool 实例到 rust `Runner::global()`(id+name 双键带 tag)→ echo 真执行,**2c-β 收官** |
+| 676a244 | **2c-β-7**(cursor 接手):stream 路径真机验证 —— spike step7 跑 `agent.stream`(duplex_native_stream collect-all),normal chunks=3 / tool-call chunks=9 且 echo 在流式路径真执行;零生产代码变更 |
 
 ## 4. 核心架构(接手必读)
 
@@ -112,9 +113,13 @@ duplex ReactLoop 直接调 `agent.fire_callback_event(event, ctx)`(不经过 `Ag
 
 方向 A 落地(按交接里的"另想办法"路线):新增 `JniRunner.nativeAddCallbackTool`(静态,进程全局,无需 agent 句柄)→ rust `Runner::global()` 注册 `JniCallbackTool`,**id+name 双键带 tag**(tag=agent card id,对齐 dispatch 的 `get_tool_with_tag(name,[agentTag],All)` 查询);java `ResourceMgr.addTool(tool, tag)` 末尾自动下沉(吞错告警,不破 java 注册)。spike 实证 java echo LocalFunction 真执行(`inputs={text=hello}`)。CI 安全回归 `ToolDispatchBridgeTest`(2 个)+ rust 2 单测。**2c-β 阶段收官。**
 
+### ~~stream 路径真机~~ 已完成 (commit 676a244, cursor 接手)
+
+spike step7:`agent.stream` → rust `duplex_native_stream` collect-all,两查询 chunks 正常,echo 工具流式路径真执行。零生产代码变更。
+
 ### 下一步候选(2c-β 之外)
 
-- stream 路径真机(spike 只跑了 invoke);NaviAgent demo 端到端(BBP 侧只跑不改);gated-tool/SA resume 真机。
+- **NaviAgent demo 端到端**(BBP 侧只跑不改)——2026-08-01 夜首次尝试:mcp(8099)/navi(8083)/system(8082) 三服务均启动成功(navi MCP 工具注册 OK),但 case1 curl(`天气怎么样`,Matcher QA 直返,理论不需 LLM)**挂起整夜无响应**,待排查(疑似 SystemAgent rust 路径 configureMatchers 缺口或 LLM 调用无超时);gated-tool/SA resume 真机。
 
 ### A2A extension 包下沉(已核查,2026-08-02,无新 commit)
 
@@ -151,13 +156,13 @@ duplex ReactLoop 直接调 `agent.fire_callback_event(event, ctx)`(不经过 `Ag
 | `openspec/changes/core-rust-sink/.plan-2c-beta-tool-schema-bridge.md` | 2c-β-4 的实现计划(含路 C 方案对比) |
 | `openspec/changes/core-rust-sink/HANDOFF-2c-beta-tool-bridge.md` | 本文件 |
 
-## 7. 4-gate 现状快照(dc8e08b,cursor 环境跑法见第 8 节末条)
+## 7. 4-gate 现状快照(676a244,cursor 环境跑法见第 8 节末条)
 
 - cargo check:0 error(core + jni)
 - core tests:2305 passed / 0 failed
 - jni rust tests:30 passed / 0 failed(28 + 2 个 2c-β-6 注册语义测试)
 - jni java tests(默认,CI 安全):2 passed(ToolDispatchBridgeTest,2c-β-6 新增)
-- spike:BUILD SUCCESS(step4/step5 均 answer,rails 全 fire,**java echo 真执行 inputs={text=hello}**)
+- spike:BUILD SUCCESS(step1-7 全绿:invoke + stream 两路径均 answer,**java echo 两路径真执行 inputs={text=hello}**,stream normal chunks=3 / tool-call chunks=9)
 - jni `mvn clean install`:SUCCESS
 - BBP `mvn clean install -DskipTests`:SUCCESS
 
