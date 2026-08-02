@@ -117,9 +117,14 @@ duplex ReactLoop 直接调 `agent.fire_callback_event(event, ctx)`(不经过 `Ag
 
 spike step7:`agent.stream` → rust `duplex_native_stream` collect-all,两查询 chunks 正常,echo 工具流式路径真执行。零生产代码变更。
 
+### ~~NaviAgent demo 端到端~~ 已完成 (2026-08-02, cursor)
+
+三服务跑通,β-8(MCP 工具可见性桥)/β-9(invoke 空回复:保留 llm_output 帧类型 + 聚合回填)/β-10(跨轮上下文:react_loop 从不 `update_context` 回写 engine,4 个保存点全修)三个 gap 全修,**navi A2A 多轮实证**:turn1 搜咖啡店 → 选点提示,turn2 `第一个` → 导航 Manner Coffee。case1 curl 挂起整夜查明为 curl 继承 Cursor 代理 env(非服务问题,`--noproxy '*'` + 剥 env 解决)。细节见 spike-results β-8/9/10 节。
+
 ### 下一步候选(2c-β 之外)
 
-- **NaviAgent demo 端到端**(BBP 侧只跑不改)——2026-08-01 夜首次尝试:mcp(8099)/navi(8083)/system(8082) 三服务均启动成功(navi MCP 工具注册 OK),但 case1 curl(`天气怎么样`,Matcher QA 直返,理论不需 LLM)**挂起整夜无响应**,待排查(疑似 SystemAgent rust 路径 configureMatchers 缺口或 LLM 调用无超时);gated-tool/SA resume 真机。
+- **SystemAgent e2e 收尾**:LLM 出的 XML `<tool_call><function=navi-agent>` 被当纯文本直返 —— 即下面 Phase 3 的 configureMatchers bridge + XML tool_call 解析缺口,冒烟已实测暴露。gated-tool/SA resume 真机。
+- **冷启动上下文恢复**(β-10 边界):duplex `prepare_model_context` 只走 in-memory,进程重启后不 recover checkpoint;需加 `recover_context_for_agent_session`(类比既有 save 重载)。
 
 ### A2A extension 包下沉(已核查,2026-08-02,无新 commit)
 
@@ -156,13 +161,14 @@ spike step7:`agent.stream` → rust `duplex_native_stream` collect-all,两查询
 | `openspec/changes/core-rust-sink/.plan-2c-beta-tool-schema-bridge.md` | 2c-β-4 的实现计划(含路 C 方案对比) |
 | `openspec/changes/core-rust-sink/HANDOFF-2c-beta-tool-bridge.md` | 本文件 |
 
-## 7. 4-gate 现状快照(676a244,cursor 环境跑法见第 8 节末条)
+## 7. 4-gate 现状快照(2026-08-02 β-10 后,cursor 环境跑法见第 8 节末条)
 
 - cargo check:0 error(core + jni)
-- core tests:2305 passed / 0 failed
-- jni rust tests:30 passed / 0 failed(28 + 2 个 2c-β-6 注册语义测试)
-- jni java tests(默认,CI 安全):2 passed(ToolDispatchBridgeTest,2c-β-6 新增)
+- core tests:2311 passed / 0 failed(2305 基线 + β-9 的 5 个 + β-10 的 1 个)
+- jni rust tests:30 passed / 0 failed
+- jni java tests(默认,CI 安全):3 passed(ToolDispatchBridgeTest 含 β-8 McpServerConfig 用例)
 - spike:BUILD SUCCESS(step1-7 全绿:invoke + stream 两路径均 answer,**java echo 两路径真执行 inputs={text=hello}**,stream normal chunks=3 / tool-call chunks=9)
+- **demo 真机**:navi A2A 单轮(搜咖啡店→选点提示)+ 多轮(`第一个`→导航 Manner Coffee)通过
 - jni `mvn clean install`:SUCCESS
 - BBP `mvn clean install -DskipTests`:SUCCESS
 
@@ -177,3 +183,5 @@ spike step7:`agent.stream` → rust `duplex_native_stream` collect-all,两查询
 - **改 `agent-core-rust/crates/openjiuwen-jni/java/` 下的 java 是允许的**(在仓库内);改 `Jiuwen-BBP/` 下的任何东西**禁止**。
 - **cursor 环境三坑**(2c-β-5 实证):① `CARGO_TARGET_DIR` 被劫持到 /tmp 沙箱缓存,`cargo build` 的 .so 不落 `target/debug/` → mvn 加载旧 .so 报 UnsatisfiedLinkError,必须 `env -u CARGO_TARGET_DIR`;② 沙箱注入代理 env + DNS 限制致 4 个环境敏感测试假失败(url_utils/restful_api),沙箱外剥离全部代理变量后 2302/0;③ BBP 在本机 `/home/liwei/code/Jiuwen-BBP`。
 - **勿跑 `cargo fix --lib` 清 unused import**(2026-08-02 实证):本 repo 有 62 条 unused import/dead_code warning,`cargo fix --lib` 一键降到 8 条看似成功,但它**误删了 27 处 `#[cfg(test)]` 模块的 import**(典型 `serde_json::json`、还有 `Arc`/`Value`/`StatusCode`/`build_error`/`SessionState`/`AgentSessionApi`/`ControllerConfig`/`BTreeMap` 等),cascade 出 **86 个测试编译错,gate 2 直接破**。根因:`cargo check` 的 lib 构建对 `#[cfg(test)]` 代码不可见,把 test-only import 判为 unused,`cargo fix` 据此删除,但 `cargo test` 编译 test 代码时就缺了。**正确清法**(若真要清):不用 `cargo fix`,逐文件手工——对每个被报 unused 的 import,grep 同文件 `#[cfg(test)]` 区有无使用,有则 `#[cfg(test)]` gate(不删)、无则删,每改一个文件跑 `cargo test --no-run -p openjiuwen-core -p openjiuwen-jni` 验证 0 新错。结论:这批 warning 对功能零影响,4-gate 全绿即可,不值得为纯卫生冒险破 gate。已回滚保留。
+- **demo 运维两坑**(β-8/10 实证):① curl 必须剥代理 env + `--noproxy '*'`,否则沙箱外运行时继承 Cursor 代理 env 连不可达代理**挂起无超时假象**;② .so 变更后多服务**串行**重启 —— 并发解包同名新 .so 到 `~/.hupii_agent/native/<hash>/` 会映射到写了一半的文件,JVM `SIGBUS in ld-linux`(exit 134)。
+- **openjiuwen A2A 请求格式**:方法名 PascalCase `SendMessage`;role 枚举 `ROLE_USER`;part 是 protobuf oneof `{"text": ...}`(无 `kind`);`messageId` 必填;多轮带 turn1 响应里的 `contextId`。端点 `http://localhost:8083/a2a/jsonrpc`(navi)/ 8082(system)。
