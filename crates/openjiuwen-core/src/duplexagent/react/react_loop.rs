@@ -2784,8 +2784,21 @@ impl ReactLoop {
     {
         let query = Self::require_query(inputs)?;
         let config = self.runtime_config.react_config();
+        // Resolve the context key up front: `prepare_model_context` hands out a
+        // CLONE of the engine's context, so the loop's mutations must be written
+        // back via `update_context` before the finally-save — otherwise the
+        // engine keeps the stale pre-loop entry and the next turn starts with an
+        // empty window (cross-turn history loss, 2c-β-10).
+        let bg_id = if rrc::is_background_completion_round() {
+            self.resolve_background_context_id_for_round()
+        } else {
+            None
+        };
+        let context_key = match bg_id.as_deref() {
+            Some(id) if !id.is_empty() => id.to_string(),
+            _ => session.session_id().to_string(),
+        };
         let mut model_context = if rrc::is_background_completion_round() {
-            let bg_id = self.resolve_background_context_id_for_round();
             self.prepare_model_context(
                 context_engine,
                 session,
@@ -2824,7 +2837,8 @@ impl ReactLoop {
         ).await;
         if let Some(result) = before_invoke_result {
             Self::emit_terminal_outcome(&ctx, event_emitter.as_ref(), result.clone());
-            // finally: save contexts
+            // finally: write the loop's context back, then save (2c-β-10).
+            context_engine.update_context(&context_key, model_context.clone());
             let _ = context_engine.save_contexts_for_agent_session(session).await;
             return Ok(result);
         }
@@ -2851,6 +2865,7 @@ impl ReactLoop {
             result.as_ref().ok(),
         )
         .await;
+        context_engine.update_context(&context_key, model_context.clone());
         let _ = context_engine.save_contexts_for_agent_session(session).await;
         if let Some(ov) = after_override {
             return Ok(ov);
@@ -2923,6 +2938,8 @@ impl ReactLoop {
         ).await;
         if let Some(result) = before_invoke_result {
             Self::emit_terminal_outcome(&ctx, event_emitter.as_ref(), result.clone());
+            // finally: write the loop's context back, then save (2c-β-10).
+            context_engine.update_context(session.session_id(), model_context.clone());
             let _ = context_engine.save_contexts_for_agent_session(session).await;
             return Ok(result);
         }
@@ -2949,6 +2966,7 @@ impl ReactLoop {
             result.as_ref().ok(),
         )
         .await;
+        context_engine.update_context(session.session_id(), model_context.clone());
         let _ = context_engine.save_contexts_for_agent_session(session).await;
         if let Some(ov) = after_override {
             return Ok(ov);
@@ -3722,5 +3740,65 @@ mod tests {
             Ok(_) => panic!("file input must fail extract_query"),
             Err(e) => assert!(e.contains("invoke_plan_model_only failed"), "got: {e}"),
         }
+    }
+
+    #[tokio::test]
+    async fn run_writes_context_back_to_engine_across_turns() {
+        // 2c-β-10 regression: `prepare_model_context` clones the engine's
+        // context; without `update_context` write-back at the finally-save the
+        // engine kept the stale (empty) entry and the next turn lost history.
+        let loop_ = loop_with_stub_model(AssistantMessage::new("answer"));
+        let mut engine = ContextEngine::new(ContextEngineConfig::default());
+        let ability = BaseAbilityManager::new();
+
+        // Turn 1.
+        let session1 = AgentSessionApi::with_id(Some("sess-multi"));
+        loop_
+            .run(
+                &serde_json::json!({"query": "turn-1"}),
+                &session1,
+                &mut engine,
+                &ability,
+                None,
+                "test",
+            )
+            .await
+            .expect("turn 1 run");
+        let stored = engine.get_context("sess-multi").expect("context stored");
+        let roles: Vec<&str> = stored.get_messages().iter().map(|m| m.role.as_str()).collect();
+        assert!(roles.contains(&"user"), "turn-1 user message persisted, got {roles:?}");
+        assert!(
+            roles.contains(&"assistant"),
+            "turn-1 assistant message persisted, got {roles:?}"
+        );
+
+        // Turn 2: fresh AgentSessionApi, same session id — the loop must start
+        // from the turn-1 context (in-memory engine hit), not an empty one.
+        let session2 = AgentSessionApi::with_id(Some("sess-multi"));
+        loop_
+            .run(
+                &serde_json::json!({"query": "turn-2"}),
+                &session2,
+                &mut engine,
+                &ability,
+                None,
+                "test",
+            )
+            .await
+            .expect("turn 2 run");
+        let stored = engine.get_context("sess-multi").expect("context stored");
+        let contents: Vec<String> = stored
+            .get_messages()
+            .iter()
+            .map(|m| m.content.to_string())
+            .collect();
+        assert!(
+            contents.iter().any(|c| c.contains("turn-1")),
+            "turn-2 context must retain turn-1 history, got {contents:?}"
+        );
+        assert!(
+            contents.iter().any(|c| c.contains("turn-2")),
+            "turn-2 query committed, got {contents:?}"
+        );
     }
 }
