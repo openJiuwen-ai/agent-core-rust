@@ -39,19 +39,20 @@ use openjiuwen_core::controller::schema::controller_output::{
 use openjiuwen_core::controller::schema::dataframe::DataFrame;
 use openjiuwen_core::controller::schema::event::InputEvent;
 use openjiuwen_core::extension::a2a::server::{
-    A2AError, AgentExecutor, Artifact, ExecutorContext, Part, StreamResponse, Task,
-    TaskArtifactUpdateEvent, TaskState, TaskStatus,
+    A2AError, AgentExecutor, Artifact, ExecutorContext, Message, Part, Role, StreamResponse,
+    Task, TaskArtifactUpdateEvent, TaskState, TaskStatus,
 };
 use openjiuwen_core::session::session::create_agent_session;
 use openjiuwen_core::session::stream::OutputSchema;
 
-use crate::registry::{get_controller_agent, get_react_agent};
+use crate::registry::{get_controller_agent, get_duplex_react_agent, get_react_agent};
 
 /// A2A server executor backed by a Rust agent in the registry.
 ///
-/// `agent_id` resolves against the controller-agent registry first (navi-style
-/// agents that emit `task_interaction` for input-required), then the react-agent
-/// registry - same order as `runner_native_run_agent`.
+/// `agent_id` resolves against the controller-agent registry first, then the
+/// duplex ReAct registry (demo thin-shell agents, e.g. navi-agent), then the
+/// react-agent registry. The duplex arm replaces the pre-sink java path's
+/// `Runner.runAgent` -> `resolveJavaAgent` resolution.
 pub struct RustA2aExecutor {
     pub agent_id: String,
 }
@@ -135,6 +136,41 @@ async fn drive_agent(
         return Ok(());
     }
 
+    // Duplex ReAct-agent registry — where the demo thin-shell agents live
+    // (navi-agent & friends register here from `duplex_native_create`). The
+    // pre-sink java path resolved these via the JAVA Runner registry +
+    // thin-shell invoke (`Runner.runAgent` -> `resolveJavaAgent`); the rust
+    // executor must check this registry or every demo SendMessage fails with
+    // "not found in any registry". Stream yields `ControllerOutputChunk`s,
+    // same mapping as the controller branch. Session id = A2A contextId so
+    // multi-turn context (engine keyed by session id) survives across turns.
+    if let Some(arc) = get_duplex_react_agent(agent_id) {
+        let session = create_agent_session(Some(context_id), Some(agent_id));
+        let inputs = serde_json::json!({"query": query});
+        let mut stream = arc.stream_via_controller(inputs, &session, None).await?;
+        let mut answer = String::new();
+        while let Some(chunk) = stream.next().await? {
+            if chunk.payload.type_ == "llm_output" {
+                if let Some(d) = llm_delta_text(&chunk.payload) {
+                    answer.push_str(&d);
+                }
+            }
+            let mut mapped = map_controller_chunk(&chunk, task_id, context_id);
+            let terminal_text = if !answer.is_empty() {
+                Some(answer.clone())
+            } else {
+                extract_payload_text(&chunk.payload)
+            };
+            attach_terminal_message(&mut mapped, terminal_text.as_deref(), task_id, context_id);
+            for resp in mapped {
+                if tx.send(Ok(resp)).await.is_err() {
+                    return Ok(()); // receiver dropped
+                }
+            }
+        }
+        return Ok(());
+    }
+
     // React-agent registry (token streaming; no input-required).
     if let Some(arc) = get_react_agent(agent_id) {
         let mut session = create_agent_session(None, Some(agent_id));
@@ -192,11 +228,35 @@ fn map_controller_chunk(
             v
         }
         "task_failed" => vec![task_state(TaskState::Failed, task_id, context_id)],
+        // Mid-flight token deltas — non-terminal artifact only (must NOT
+        // complete). 2c-β-9 made the duplex stream preserve the `llm_output`
+        // frame type, and the streamed-answer completion intentionally omits
+        // the text — without this arm the demo's whole answer was dropped and
+        // SendMessage returned `Completed` with empty artifacts.
+        "llm_output" | "llm_reasoning" => llm_delta_text(payload)
+            .map(|t| vec![artifact_update(&t, task_id, context_id, false)])
+            .unwrap_or_default(),
         "processing" | "all_tasks_processed" => text
             .map(|t| vec![artifact_update(&t, task_id, context_id, false)])
             .unwrap_or_default(),
         _ => Vec::new(),
     }
+}
+
+/// Extract the delta text from an `llm_output`/`llm_reasoning` wrapper
+/// payload — `DataFrame::Json` wrapping the raw `OutputSchema` payload, which
+/// carries the token(s) under `content`.
+fn llm_delta_text(payload: &ControllerOutputPayload) -> Option<String> {
+    for df in &payload.data {
+        if let DataFrame::Json { data } = df {
+            if let Some(c) = data.get("content").and_then(|v| v.as_str()) {
+                if !c.is_empty() {
+                    return Some(c.to_string());
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Map a react-agent `OutputSchema` to zero or more `StreamResponse`s.
@@ -290,6 +350,37 @@ fn map_react_schema(
     }
 }
 
+/// Attach the reply text to terminal Task responses' `status.message`.
+///
+/// a2a-server-lf's blocking `send_message` returns the executor's terminal
+/// Task VERBATIM (`handler.rs:609`: `Some(StreamResponse::Task(task)) =>
+/// SendMessageResponse::Task(task)`) — reply text that only went out as
+/// `ArtifactUpdate`s would be dropped from the SendMessage response. The
+/// pre-sink java executor put the reply in `status.message`; mirror that
+/// shape. Terminal states: Completed (final answer) and InputRequired
+/// (clarification prompt). Failed tasks stay message-less.
+fn attach_terminal_message(
+    mapped: &mut [StreamResponse],
+    text: Option<&str>,
+    task_id: &str,
+    context_id: &str,
+) {
+    let Some(text) = text.filter(|t| !t.is_empty()) else { return };
+    for resp in mapped.iter_mut() {
+        let StreamResponse::Task(t) = resp else { continue };
+        if !matches!(t.status.state, TaskState::Completed | TaskState::InputRequired) {
+            continue;
+        }
+        if t.status.message.is_some() {
+            continue;
+        }
+        let mut m = Message::new(Role::Agent, vec![Part::text(text.to_string())]);
+        m.context_id = Some(context_id.to_string());
+        m.task_id = Some(task_id.to_string());
+        t.status.message = Some(m);
+    }
+}
+
 /// Extract displayable text from a controller payload's DataFrames.
 fn extract_payload_text(payload: &ControllerOutputPayload) -> Option<String> {
     for df in &payload.data {
@@ -362,6 +453,53 @@ mod tests {
         ControllerOutputChunk::new(0, payload)
     }
 
+    /// Regression for the demo regression found 2026-08-02: after the A2A
+    /// transport sink, demo agents (navi-agent) live ONLY in the duplex
+    /// registry — `drive_agent` used to check controller/react registries and
+    /// fail every SendMessage with "not found in any registry". A registered
+    /// duplex agent must be found (the drive then fails later on the offline
+    /// model call, but never with the not-found error).
+    #[tokio::test]
+    async fn drive_agent_finds_duplex_registry_agents() {
+        use crate::registry::{register_duplex_react_agent, remove_duplex_react_agent};
+        use openjiuwen_core::duplexagent::react::react_controller_agent::ReActControllerAgent;
+        use openjiuwen_core::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
+        use openjiuwen_core::single_agent::card::AgentCard;
+        use openjiuwen_core::single_agent::react_config::ReActAgentConfig;
+        use std::sync::Arc;
+
+        let mut rc = ReActAgentConfig::new();
+        rc.configure_model_client("OpenAI", "key", "https://x/v1", "m", false);
+        let card = AgentCard::new("a2a-duplex-test", "A2aDuplexTest", "test host");
+        let agent = ReActControllerAgent::new(card, ReactRuntimeConfig::new(rc, "sys"), None)
+            .await
+            .expect("offline agent builds");
+        register_duplex_react_agent("a2a-duplex-test", Arc::clone(&agent));
+
+        let (tx, mut rx) = mpsc::channel(8);
+        let result = drive_agent("a2a-duplex-test", "hi", "t1", "c1", tx).await;
+        remove_duplex_react_agent("a2a-duplex-test");
+        let mut emitted = Vec::new();
+        while let Ok(r) = rx.try_recv() {
+            emitted.push(r);
+        }
+
+        match result {
+            // The duplex controller maps the offline-model loop failure into a
+            // terminal `task_failed` chunk rather than propagating — so Ok(())
+            // here means the agent WAS resolved and driven end-to-end.
+            Ok(()) => assert!(
+                !emitted.is_empty(),
+                "duplex agent driven: the loop failure must surface as an emitted task, got nothing"
+            ),
+            Err(e) => assert!(
+                !e.message().contains("not found in any registry"),
+                "duplex-registered agent must be resolved, got: {}",
+                e.message()
+            ),
+        }
+    }
+
     #[test]
     fn map_controller_task_interaction_yields_input_required() {
         let c = chunk(ControllerOutputPayload::task_interaction(vec![DataFrame::text(
@@ -385,6 +523,69 @@ mod tests {
             &rs[1],
             StreamResponse::Task(t) if matches!(t.status.state, TaskState::Completed)
         ));
+    }
+
+    #[test]
+    fn map_controller_llm_output_yields_non_terminal_artifact() {
+        // The β-9 preserved frame: type kept, payload wrapped as Json holding
+        // the raw OutputSchema payload with the delta under `content`.
+        let c = chunk(ControllerOutputPayload {
+            type_: "llm_output".to_string(),
+            data: vec![DataFrame::json(serde_json::json!({"content": "为你找到"}))],
+            metadata: None,
+        });
+        let rs = map_controller_chunk(&c, "t1", "c1");
+        assert_eq!(rs.len(), 1);
+        assert!(matches!(&rs[0], StreamResponse::ArtifactUpdate(_)));
+        // Never terminal on a token delta.
+        assert!(!rs.iter().any(|r| matches!(r, StreamResponse::Task(_))));
+    }
+
+    #[test]
+    fn map_controller_llm_output_empty_delta_is_dropped() {
+        let c = chunk(ControllerOutputPayload {
+            type_: "llm_output".to_string(),
+            data: vec![DataFrame::json(serde_json::json!({"content": ""}))],
+            metadata: None,
+        });
+        assert!(map_controller_chunk(&c, "t1", "c1").is_empty());
+    }
+
+    #[test]
+    fn attach_terminal_message_fills_completed_status_message() {
+        let mut rs = vec![
+            artifact_update("ignored", "t1", "c1", true),
+            task_state(TaskState::Completed, "t1", "c1"),
+        ];
+        attach_terminal_message(&mut rs, Some("为你找到多家咖啡店"), "t1", "c1");
+        let StreamResponse::Task(t) = &rs[1] else { panic!("task") };
+        let m = t.status.message.as_ref().expect("message attached");
+        assert!(matches!(m.role, Role::Agent));
+        assert_eq!(m.context_id.as_deref(), Some("c1"));
+        assert_eq!(m.task_id.as_deref(), Some("t1"));
+    }
+
+    #[test]
+    fn attach_terminal_message_skips_failed_and_existing_message() {
+        let mut rs = vec![task_state(TaskState::Failed, "t1", "c1")];
+        attach_terminal_message(&mut rs, Some("nope"), "t1", "c1");
+        let StreamResponse::Task(t) = &rs[0] else { panic!("task") };
+        assert!(t.status.message.is_none(), "failed task stays message-less");
+
+        let mut rs2 = vec![task_state(TaskState::Completed, "t1", "c1")];
+        if let StreamResponse::Task(t) = &mut rs2[0] {
+            t.status.message = Some(Message::new(Role::Agent, vec![Part::text("original")]));
+        }
+        attach_terminal_message(&mut rs2, Some("overwrite?"), "t1", "c1");
+        let StreamResponse::Task(t2) = &rs2[0] else { panic!("task") };
+        let txt = t2.status.message.as_ref().and_then(|m| match m.parts.first() {
+            Some(p) => match &p.content {
+                openjiuwen_core::extension::a2a::server::PartContent::Text(t) => Some(t.as_str()),
+                _ => None,
+            },
+            None => None,
+        });
+        assert_eq!(txt, Some("original"), "existing message is never overwritten");
     }
 
     #[test]
