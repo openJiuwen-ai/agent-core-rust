@@ -59,7 +59,7 @@ use crate::foundation::tool::base::Tool;
 use crate::foundation::tool::mcp::McpClient;
 use crate::foundation::tool::mcp::normalizer;
 use crate::foundation::tool::mcp::task::{McpTaskClientCapabilities, McpTaskSupportMode, McpTaskToolCard};
-use crate::session::agent_session::CockpitAgentSessionApi;
+use crate::session::agent_session::TaskScopedAgentSessionApi;
 
 /// Typed kwargs for [`AsyncMcpTool::invoke_with_kwargs`]. Mirrors the Java
 /// `kwargs` map: object kwargs (controller / sink / session / prompts) become
@@ -76,7 +76,7 @@ pub struct AsyncTaskKwargs {
     /// `_mcp_async_task_prompts` (java `McpAsyncTaskPromptConfig`).
     pub prompts: Option<McpAsyncTaskPromptConfig>,
     /// `session` (java `AgentSessionApi`).
-    pub session: Option<Arc<CockpitAgentSessionApi>>,
+    pub session: Option<Arc<TaskScopedAgentSessionApi>>,
     /// `mcp_request_meta` (java `Map`).
     pub request_meta: Option<Value>,
     /// `mcp_response_meta_sink` (java mutable `Map` sink). Java's

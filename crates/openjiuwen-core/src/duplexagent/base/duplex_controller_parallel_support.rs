@@ -2,14 +2,14 @@
 //! Java `DuplexControllerParallelSupport`.
 //!
 //! Java guards each call with `session instanceof TaskScopedAgentSessionApi`;
-//! the rust [`CockpitAgentSessionApi`] is the concrete task-scoped session, so
+//! the rust [`TaskScopedAgentSessionApi`] is the concrete task-scoped session, so
 //! the downcast guard becomes a static type - these helpers take
-//! `&CockpitAgentSessionApi` directly.
+//! `&TaskScopedAgentSessionApi` directly.
 
 use crate::common::exception::BaseError;
 use crate::controller::schema::controller_output::{ControllerOutputChunk, ControllerOutputPayload};
 use crate::controller::schema::event::Event;
-use crate::session::agent_session::CockpitAgentSessionApi;
+use crate::session::agent_session::TaskScopedAgentSessionApi;
 use crate::session::stream::OutputSchema;
 use serde_json::Value;
 
@@ -29,13 +29,13 @@ pub fn resolve_stream_task_id(event: &Event) -> Option<String> {
 }
 
 /// Bind a task-scoped stream writer - mirrors Java `bindStreamTaskWriter`.
-pub fn bind_stream_task_writer(session: &CockpitAgentSessionApi, stream_task_id: &str) {
+pub fn bind_stream_task_writer(session: &TaskScopedAgentSessionApi, stream_task_id: &str) {
     session.bind_stream_task_writer(stream_task_id);
 }
 
 /// Unbind a task-scoped stream writer (no-op when `stream_task_id` is blank) -
 /// mirrors Java `unbindStreamTaskWriter`.
-pub fn unbind_stream_task_writer(session: &CockpitAgentSessionApi, stream_task_id: Option<&str>) {
+pub fn unbind_stream_task_writer(session: &TaskScopedAgentSessionApi, stream_task_id: Option<&str>) {
     if let Some(id) = stream_task_id.filter(|s| !s.is_empty()) {
         session.unbind_task_writer(id);
     }
@@ -44,7 +44,7 @@ pub fn unbind_stream_task_writer(session: &CockpitAgentSessionApi, stream_task_i
 /// Write a stream chunk for a task (falls back to the plain output writer when
 /// `task_id` is blank) - mirrors Java `writeStreamForTask`.
 pub fn write_stream_for_task(
-    session: &CockpitAgentSessionApi,
+    session: &TaskScopedAgentSessionApi,
     task_id: Option<&str>,
     data: OutputSchema,
 ) -> Result<(), BaseError> {
@@ -55,12 +55,12 @@ pub fn write_stream_for_task(
 }
 
 /// Set the current task for task-scoped routing - mirrors Java `setCurrentTask`.
-pub fn set_current_task(session: &CockpitAgentSessionApi, task_id: &str) {
+pub fn set_current_task(session: &TaskScopedAgentSessionApi, task_id: &str) {
     session.set_current_task(Some(task_id));
 }
 
 /// Clear the current task - mirrors Java `clearCurrentTask`.
-pub fn clear_current_task(session: &CockpitAgentSessionApi) {
+pub fn clear_current_task(session: &TaskScopedAgentSessionApi) {
     session.clear_current_task();
 }
 

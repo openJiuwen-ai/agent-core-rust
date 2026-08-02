@@ -5,11 +5,11 @@
 //!
 //! Java `DuplexTaskScheduler` rewrites the task-execution path
 //! (`executeTask`/`scheduleLoop`/`pauseTask`/`cancelTask`) with a
-//! [`CockpitAgentSessionApi`] + `taskSessions` session model that DIVERGES from
+//! [`TaskScopedAgentSessionApi`] + `taskSessions` session model that DIVERGES from
 //! base [`crate::controller::modules::task_scheduler::TaskScheduler`]'s concrete
 //! `Session` + `&mut Session`. The parallel-support calls
 //! (`set_current_task`/`clear_current_task`/`write_stream_for_task`) are typed
-//! against `&CockpitAgentSessionApi` (Phase 2 collapsed Java `instanceof
+//! against `&TaskScopedAgentSessionApi` (Phase 2 collapsed Java `instanceof
 //! TaskScoped` to static typing). Composition would reuse almost nothing; a
 //! trait-object base refactor (`Arc<dyn TaskSchedulerApi>`) would risk the sunk
 //! single-agent path. There is no polymorphic consumer that needs a shared
@@ -86,7 +86,7 @@ use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProg
 use crate::duplexagent::scheduler::duplex_task_executor::{DuplexTaskExecutor, DuplexTaskExecutorRegistry};
 use crate::duplexagent::scheduler::parallel_event_queue::ParallelEventQueue;
 use crate::duplexagent::ua::session_ua_gate::SessionUaGate;
-use crate::session::agent_session::{AgentSessionApi, CockpitAgentSessionApi};
+use crate::session::agent_session::{AgentSessionApi, TaskScopedAgentSessionApi};
 use crate::single_agent::card::AgentCard;
 
 /// A running task entry — mirrors Java inner class `RunningTaskEntry`
@@ -111,9 +111,9 @@ impl RunningTaskEntry {
 
 /// Standalone duplex task scheduler — mirrors Java `DuplexTaskScheduler`.
 ///
-/// Holds `Arc<CockpitAgentSessionApi>` sessions (NOT `Arc<AgentSessionApi>`)
+/// Holds `Arc<TaskScopedAgentSessionApi>` sessions (NOT `Arc<AgentSessionApi>`)
 /// because the parallel-support methods are typed against
-/// `&CockpitAgentSessionApi`.
+/// `&TaskScopedAgentSessionApi`.
 pub struct DuplexTaskScheduler {
     config: Arc<RwLock<DuplexControllerConfig>>,
     task_manager: Arc<AsyncTaskManager>,
@@ -121,16 +121,16 @@ pub struct DuplexTaskScheduler {
     card: AgentCard,
     executor_registry: Arc<DuplexTaskExecutorRegistry>,
     /// Session id -> primary session (mirrors Java `sessions`).
-    sessions: Arc<RwLock<HashMap<String, Arc<CockpitAgentSessionApi>>>>,
+    sessions: Arc<RwLock<HashMap<String, Arc<TaskScopedAgentSessionApi>>>>,
     /// Task id -> task-scoped session (mirrors Java `taskSessions`).
-    task_sessions: Arc<RwLock<HashMap<String, Arc<CockpitAgentSessionApi>>>>,
+    task_sessions: Arc<RwLock<HashMap<String, Arc<TaskScopedAgentSessionApi>>>>,
     /// Task id -> running entry (mirrors Java `runningTasks`).
     running_tasks: Arc<Mutex<HashMap<String, RunningTaskEntry>>>,
     session_ua_gate: Arc<RwLock<Option<Arc<SessionUaGate>>>>,
     /// Releases a background-completion pin (one UA turn) — mirrors Java
     /// `backgroundCompletionPinReleaser: Consumer<AgentSessionApi>`.
     background_completion_pin_releaser:
-        Arc<RwLock<Option<Arc<dyn Fn(&CockpitAgentSessionApi) + Send + Sync>>>>,
+        Arc<RwLock<Option<Arc<dyn Fn(&TaskScopedAgentSessionApi) + Send + Sync>>>>,
     /// Deferred pin-release counts per session — mirrors Java
     /// `deferredBackgroundPinReleases: ConcurrentHashMap<String,Integer>`.
     deferred_background_pin_releases: Arc<RwLock<HashMap<String, u32>>>,
@@ -222,7 +222,7 @@ impl DuplexTaskScheduler {
     /// clears it.
     pub async fn set_background_completion_pin_releaser(
         &self,
-        releaser: Option<Arc<dyn Fn(&CockpitAgentSessionApi) + Send + Sync>>,
+        releaser: Option<Arc<dyn Fn(&TaskScopedAgentSessionApi) + Send + Sync>>,
     ) {
         *self.background_completion_pin_releaser.write().await = releaser;
     }
@@ -233,7 +233,7 @@ impl DuplexTaskScheduler {
     pub async fn register_session(
         &self,
         session_id: &str,
-        session: Arc<CockpitAgentSessionApi>,
+        session: Arc<TaskScopedAgentSessionApi>,
     ) {
         self.sessions
             .write()
@@ -242,7 +242,7 @@ impl DuplexTaskScheduler {
     }
 
     /// Mirrors Java `sessions.remove(sessionId)`.
-    pub async fn remove_session(&self, session_id: &str) -> Option<Arc<CockpitAgentSessionApi>> {
+    pub async fn remove_session(&self, session_id: &str) -> Option<Arc<TaskScopedAgentSessionApi>> {
         self.sessions.write().await.remove(session_id)
     }
 
@@ -253,11 +253,11 @@ impl DuplexTaskScheduler {
 
     /// Read-only session lookup by id (does not remove, unlike
     /// `remove_session`). Used by the mcp.task direct-connection chain to
-    /// resolve the owned `Arc<CockpitAgentSessionApi>` for an in-flight task:
+    /// resolve the owned `Arc<TaskScopedAgentSessionApi>` for an in-flight task:
     /// `DuplexAbilityManager::assemble_tool_kwargs` knows only the session id
     /// (from `ctx.session`) and looks the owned handle up here so the spawned
     /// async MCP task can outlive the `&AgentSessionApi` borrow.
-    pub async fn get_session(&self, session_id: &str) -> Option<Arc<CockpitAgentSessionApi>> {
+    pub async fn get_session(&self, session_id: &str) -> Option<Arc<TaskScopedAgentSessionApi>> {
         self.sessions.read().await.get(session_id).cloned()
     }
 
@@ -265,7 +265,7 @@ impl DuplexTaskScheduler {
     pub async fn register_task_session(
         &self,
         task_id: &str,
-        session: Arc<CockpitAgentSessionApi>,
+        session: Arc<TaskScopedAgentSessionApi>,
     ) {
         self.task_sessions
             .write()
@@ -283,7 +283,7 @@ impl DuplexTaskScheduler {
     pub async fn resolve_session_for_task(
         &self,
         task: &Task,
-    ) -> Option<Arc<CockpitAgentSessionApi>> {
+    ) -> Option<Arc<TaskScopedAgentSessionApi>> {
         if let Some(s) = self.task_sessions.read().await.get(&task.task_id).cloned() {
             return Some(s);
         }
@@ -298,7 +298,7 @@ impl DuplexTaskScheduler {
     pub async fn resolve_session(
         &self,
         session_id: &str,
-    ) -> Option<Arc<CockpitAgentSessionApi>> {
+    ) -> Option<Arc<TaskScopedAgentSessionApi>> {
         self.sessions.read().await.get(session_id).cloned()
     }
 
@@ -469,7 +469,7 @@ impl DuplexTaskScheduler {
     pub async fn release_background_completion_pin_if_needed(
         &self,
         task_id: &str,
-        session: &CockpitAgentSessionApi,
+        session: &TaskScopedAgentSessionApi,
     ) {
         let releaser = self.background_completion_pin_releaser.read().await.clone();
         let Some(releaser) = releaser else {
@@ -508,7 +508,7 @@ impl DuplexTaskScheduler {
     /// remains, release that many pins.
     async fn flush_deferred_background_completion_pins_if_idle(
         &self,
-        session: &CockpitAgentSessionApi,
+        session: &TaskScopedAgentSessionApi,
         finishing_task_id: &str,
     ) {
         let session_id = session.session_id().to_string();
@@ -562,7 +562,7 @@ impl DuplexTaskScheduler {
     /// stream directly.
     async fn write_task_stream(
         &self,
-        session: &CockpitAgentSessionApi,
+        session: &TaskScopedAgentSessionApi,
         task_id: &str,
         chunk: &ControllerOutputChunk,
     ) -> Result<(), BaseError> {
@@ -580,7 +580,7 @@ impl DuplexTaskScheduler {
     async fn publish_task_event(
         &self,
         task_id: &str,
-        session: &CockpitAgentSessionApi,
+        session: &TaskScopedAgentSessionApi,
         chunk: &ControllerOutputChunk,
     ) {
         let payload_type = chunk.payload.type_.as_str();
@@ -660,7 +660,7 @@ impl DuplexTaskScheduler {
     async fn publish_task_event_safely(
         &self,
         task_id: &str,
-        session: &CockpitAgentSessionApi,
+        session: &TaskScopedAgentSessionApi,
         chunk: &ControllerOutputChunk,
     ) {
         self.publish_task_event(task_id, session, chunk).await;
@@ -702,7 +702,7 @@ impl DuplexTaskScheduler {
     pub async fn handle_task_execution_failure(
         &self,
         task_id: &str,
-        session: &CockpitAgentSessionApi,
+        session: &TaskScopedAgentSessionApi,
         error_message: &str,
     ) {
         self.task_manager
@@ -729,7 +729,7 @@ impl DuplexTaskScheduler {
     async fn notify_background_completion_failure(
         &self,
         task_id: &str,
-        session: &CockpitAgentSessionApi,
+        session: &TaskScopedAgentSessionApi,
         error_message: &str,
     ) {
         let tasks = self
@@ -917,7 +917,7 @@ impl DuplexTaskScheduler {
     /// failure to [`Self::handle_task_execution_failure`], then ALWAYS runs
     /// the finally cleanup (remove from `runningTasks`, release the background
     /// pin, ensure the session completion signal).
-    async fn execute_task_wrapper(&self, task_id: &str, session: Arc<CockpitAgentSessionApi>) {
+    async fn execute_task_wrapper(&self, task_id: &str, session: Arc<TaskScopedAgentSessionApi>) {
         let timeout_opt = self.config.read().await.base.task_timeout;
         let exec_result: Result<(), String> = match timeout_opt {
             Some(secs) if secs > 0.0 => {
@@ -951,7 +951,7 @@ impl DuplexTaskScheduler {
     async fn execute_task(
         &self,
         task_id: &str,
-        session: &CockpitAgentSessionApi,
+        session: &TaskScopedAgentSessionApi,
     ) -> Result<(), String> {
         parallel_support::set_current_task(session, task_id);
         let result = self.execute_task_body(task_id, session).await;
@@ -965,7 +965,7 @@ impl DuplexTaskScheduler {
     async fn execute_task_body(
         &self,
         task_id: &str,
-        session: &CockpitAgentSessionApi,
+        session: &TaskScopedAgentSessionApi,
     ) -> Result<(), String> {
         let tasks = self
             .task_manager
@@ -1000,7 +1000,7 @@ impl DuplexTaskScheduler {
     async fn execute_task_body_core(
         &self,
         task_id: &str,
-        session: &CockpitAgentSessionApi,
+        session: &TaskScopedAgentSessionApi,
         task: &Task,
     ) -> Result<(), String> {
         let executor = self
@@ -1060,7 +1060,7 @@ impl DuplexTaskScheduler {
         Ok(())
     }
 
-    /// Mirrors Java `postRunBackgroundCheckpoint(session)`. CockpitAgentSessionApi
+    /// Mirrors Java `postRunBackgroundCheckpoint(session)`. TaskScopedAgentSessionApi
     /// IS the task-scoped session (java's `instanceof TaskScopedAgentSessionApi`
     /// branch always holds - Phase 2 collapsed the instanceof to static typing),
     /// so java calls `session.postRun()` (close emitter + save snapshot). Rust
@@ -1070,7 +1070,7 @@ impl DuplexTaskScheduler {
     /// Deferred until the ReactLoop/host provides a snapshot_builder; the
     /// checkpoint round's `reset_run_state` clears the run-state bit on the
     /// next round so no stuck state results.
-    async fn post_run_background_checkpoint(&self, session: &CockpitAgentSessionApi) {
+    async fn post_run_background_checkpoint(&self, session: &TaskScopedAgentSessionApi) {
         log::warn!(
             "DuplexTaskScheduler: postRunBackgroundCheckpoint stub for session {} \
              (snapshot_builder unavailable at scheduler layer; deferred - see controller_agent)",
@@ -1262,9 +1262,9 @@ mod tests {
         DuplexTaskScheduler::new(cfg, tm, eq, make_card())
     }
 
-    fn cockpit(session_id: &str) -> Arc<CockpitAgentSessionApi> {
+    fn cockpit(session_id: &str) -> Arc<TaskScopedAgentSessionApi> {
         let api = AgentSessionApi::with_id(Some(session_id));
-        Arc::new(CockpitAgentSessionApi::from_inner(Arc::new(api)))
+        Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(api)))
     }
 
     #[tokio::test]
@@ -1584,8 +1584,8 @@ mod tests {
         let s = make_scheduler(false, 5).await;
         let releases = Arc::new(AtomicUsize::new(0));
         let count = Arc::clone(&releases);
-        let releaser: Arc<dyn Fn(&CockpitAgentSessionApi) + Send + Sync> =
-            Arc::new(move |_s: &CockpitAgentSessionApi| {
+        let releaser: Arc<dyn Fn(&TaskScopedAgentSessionApi) + Send + Sync> =
+            Arc::new(move |_s: &TaskScopedAgentSessionApi| {
                 count.fetch_add(1, Ordering::SeqCst);
             });
         s.set_background_completion_pin_releaser(Some(releaser)).await;
@@ -1605,8 +1605,8 @@ mod tests {
         let s = make_scheduler(false, 5).await;
         let releases = Arc::new(AtomicUsize::new(0));
         let count = Arc::clone(&releases);
-        let releaser: Arc<dyn Fn(&CockpitAgentSessionApi) + Send + Sync> =
-            Arc::new(move |_s: &CockpitAgentSessionApi| {
+        let releaser: Arc<dyn Fn(&TaskScopedAgentSessionApi) + Send + Sync> =
+            Arc::new(move |_s: &TaskScopedAgentSessionApi| {
                 count.fetch_add(1, Ordering::SeqCst);
             });
         s.set_background_completion_pin_releaser(Some(releaser)).await;

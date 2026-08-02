@@ -16,7 +16,7 @@ import java.util.Map;
  * reserve for stage 5 (singleagent sink), and are intentionally not connected in stage 2.
  *
  * <p><b>Why not wire in stage 2</b> (source-verified controller→session consumer chain):
- * the real consumers of {@code AgentSessionApi}/{@code CockpitAgentSessionApi} are the
+ * the real consumers of {@code AgentSessionApi}/{@code TaskScopedAgentSessionApi} are the
  * Java controller (stage 3) + Java singleagent (stage 5). Navi POI production path runs
  * fully in Java: {@code HostReActAgent} → {@code ReActControllerAgent.invokeController}
  * → Java {@code Controller.invoke} → Java {@code ReactLoop} (1615 LOC, pure Java).
@@ -31,7 +31,7 @@ import java.util.Map;
  * struct ({@code session/session.rs:19}, 178 LOC, the active production path).
  * Wiring this shell in stage 2 would create a half-sunk bridge with no upstream
  * consumer (the 1.4 lesson: sinking ahead of the consumer stage = Rust dead code),
- * and would force dual state-graph synchronization (Java {@code CockpitAgentSessionApi}
+ * and would force dual state-graph synchronization (Java {@code TaskScopedAgentSessionApi}
  * overrides {@code writeStream} for task-scoped routing and reflects into private
  * fields {@code runState}/{@code emitter.isClosed} — all JVM-bound, cannot cross to
  * Rust without breaking the overrides).
@@ -56,10 +56,10 @@ import java.util.Map;
  * {@code streamIterator}/{@code preRun}; unused methods ({@code postRun}/{@code interact}/
  * {@code writeCustomStream}/{@code writeTraceStream}/{@code streamOutput}/
  * {@code createWorkflowSession}/{@code getEnv*}/{@code getAgent*}/{@code dumpState})
- * not bridged — the Cockpit subclass overrides several and is the production entry.
+ * not bridged — the TaskScoped subclass overrides several and is the production entry.
  *
  * @see com.openjiuwen.core.session.AgentSessionApi
- * @see com.openjiuwen.core.session.CockpitAgentSessionApi
+ * @see com.openjiuwen.core.session.TaskScopedAgentSessionApi
  */
 public final class JniAgentSessionApi {
 

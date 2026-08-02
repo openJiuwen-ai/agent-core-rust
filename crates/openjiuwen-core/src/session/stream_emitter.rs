@@ -5,7 +5,7 @@
 //! Rust); the consumer side is the `mpsc::Receiver<OutputSchema>` exposed by
 //! `Session`. Both sides share one `tokio::sync::mpsc` channel — the queue and
 //! emitter are thin wrappers over it, so the "drain backing queue" / "reopen
-//! queue" tricks CockpitAgentSessionApi performs via reflection in Java are
+//! queue" tricks TaskScopedAgentSessionApi performs via reflection in Java are
 //! natural Rust field resets here (no `setAccessible(true)` needed).
 //!
 //! The `StreamWriterManager` coordinates three logical writers

@@ -64,7 +64,7 @@ use crate::duplexagent::schema::background_completion::{
 use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
 use crate::duplexagent::ua::{NoOpUaCommitListener, SessionUaGate, UaCommitListener, UaGateListener};
 use crate::session::agent_session::{
-    AgentSessionApi, CockpitAgentSessionApi, SessionStreamRefRegistry,
+    AgentSessionApi, TaskScopedAgentSessionApi, SessionStreamRefRegistry,
 };
 use crate::session::stream::OutputSchema;
 use crate::single_agent::ability::BaseAbilityManager;
@@ -127,7 +127,7 @@ impl DuplexController {
             .await;
         // Java: `taskScheduler.setBackgroundCompletionPinReleaser(
         //         this::releaseBackgroundCompletionPin)`. The releaser seam is a
-        // sync `Fn(&CockpitAgentSessionApi)` (java `Consumer`), but the rust
+        // sync `Fn(&TaskScopedAgentSessionApi)` (java `Consumer`), but the rust
         // cleanup ops are async, so `release_background_completion_pin` spawns
         // the cleanup (the scheduler does not await it - java's releaser
         // returns void after enqueuing). The closure captures `Arc` clones of
@@ -144,7 +144,7 @@ impl DuplexController {
         let releaser_task_scheduler = Arc::clone(&task_scheduler);
         let releaser_task_manager = Arc::clone(&task_manager);
         let releaser_session_ua_gate = Arc::clone(&session_ua_gate);
-        let releaser: Arc<dyn Fn(&CockpitAgentSessionApi) + Send + Sync> = Arc::new(move |session| {
+        let releaser: Arc<dyn Fn(&TaskScopedAgentSessionApi) + Send + Sync> = Arc::new(move |session| {
             Self::release_background_completion_pin(
                 session,
                 &card_id,
@@ -286,12 +286,12 @@ impl DuplexController {
     /// controller is a standalone struct (not a `Controller` subtype), and the
     /// base `Controller::stream` takes a single-agent `Session` by value (a
     /// different session model), so the non-parallel branch re-implements the
-    /// base flow against the duplex `CockpitAgentSessionApi` rather than
+    /// base flow against the duplex `TaskScopedAgentSessionApi` rather than
     /// delegating to a `super.stream`.
     pub async fn stream(
         self: Arc<Self>,
         mut inputs: InputEvent,
-        session: Arc<CockpitAgentSessionApi>,
+        session: Arc<TaskScopedAgentSessionApi>,
         _stream_modes: Option<Vec<crate::session::stream::StreamMode>>,
     ) -> Result<ParallelControllerStream, BaseError> {
         if !config_support::is_parallel_session_queries_enabled(Some(&*self.config.read().unwrap())) {
@@ -316,7 +316,7 @@ impl DuplexController {
     async fn stream_non_parallel(
         self: Arc<Self>,
         inputs: &mut InputEvent,
-        session: Arc<CockpitAgentSessionApi>,
+        session: Arc<TaskScopedAgentSessionApi>,
     ) -> Result<ParallelControllerStream, BaseError> {
         self.ensure_started().await;
 
@@ -396,7 +396,7 @@ impl DuplexController {
     async fn stream_parallel(
         self: Arc<Self>,
         inputs: &mut InputEvent,
-        session: Arc<CockpitAgentSessionApi>,
+        session: Arc<TaskScopedAgentSessionApi>,
     ) -> Result<ParallelControllerStream, BaseError> {
         self.ensure_started().await;
 
@@ -494,7 +494,7 @@ impl DuplexController {
         &self,
         agent_id: &str,
         session_id: &str,
-        session: Arc<CockpitAgentSessionApi>,
+        session: Arc<TaskScopedAgentSessionApi>,
         task_id: Option<&str>,
         stream_ref_acquired: bool,
     ) {
@@ -611,12 +611,12 @@ impl DuplexController {
     /// Read-only session lookup by id, delegating to the scheduler's sessions
     /// map. Used by the mcp.task direct-connection chain
     /// (`DuplexAbilityManager::assemble_tool_kwargs`) to resolve the owned
-    /// `Arc<CockpitAgentSessionApi>` for an in-flight task from the session id
+    /// `Arc<TaskScopedAgentSessionApi>` for an in-flight task from the session id
     /// alone (the chain only has the `&AgentSessionApi` borrow via `ctx.session`,
     /// but the spawned async MCP task must own the session handle to outlive the
     /// borrow). Returns `None` when the session is not registered with this
     /// controller's scheduler.
-    pub async fn lookup_session(&self, session_id: &str) -> Option<Arc<CockpitAgentSessionApi>> {
+    pub async fn lookup_session(&self, session_id: &str) -> Option<Arc<TaskScopedAgentSessionApi>> {
         self.task_scheduler.get_session(session_id).await
     }
 
@@ -681,7 +681,7 @@ impl DuplexController {
     ///
     /// Rust's base `Controller::invoke`/`stream` take a concrete `Session`
     /// (the single-agent model); the duplex path uses a
-    /// `CockpitAgentSessionApi`, and this controller is a standalone struct
+    /// `TaskScopedAgentSessionApi`, and this controller is a standalone struct
     /// (no inherited `invoke`), so this drains the already-sunk
     /// [`stream_parallel`] surface. [`ParallelControllerStream::next`]
     /// already suppresses the `ALL_TASKS_PROCESSED` chunk (see its doc), so
@@ -693,7 +693,7 @@ impl DuplexController {
     pub async fn invoke(
         self: Arc<Self>,
         inputs: InputEvent,
-        session: Arc<CockpitAgentSessionApi>,
+        session: Arc<TaskScopedAgentSessionApi>,
     ) -> Result<ControllerOutput, BaseError> {
         self.ensure_started().await;
         let mut inputs = inputs;
@@ -750,7 +750,7 @@ impl DuplexController {
     ///
     /// `register_session` (java `taskScheduler.getSessions().putIfAbsent`) is
     /// deferred: the publish trait methods receive `&AgentSessionApi`, but the
-    /// scheduler's session map is `Arc<CockpitAgentSessionApi>` (a wrapper
+    /// scheduler's session map is `Arc<TaskScopedAgentSessionApi>` (a wrapper
     /// type with no downcast from the inner `AgentSessionApi`). The common
     /// case works - the session is already registered from the stream path, so
     /// `RoutingEventHandler::resolve_session(session_id)` finds it; only the
@@ -792,7 +792,7 @@ impl DuplexController {
         }
         event_queue.ensure_subscribed(&agent_id, &session_id).await;
         // TODO(chunk: parallel-streaming): register_session (putIfAbsent) once
-        // the CockpitAgentSessionApi recovery from &AgentSessionApi is wired.
+        // the TaskScopedAgentSessionApi recovery from &AgentSessionApi is wired.
 
         if let Err(e) = event_queue
             .publish_event(&agent_id, &session_id, ControllerEvent::Input(event))
@@ -810,12 +810,12 @@ impl DuplexController {
 
     /// Mirrors Java `releaseBackgroundCompletionPin(AgentSessionApi)`. Called by
     /// the scheduler's background-completion pin releaser (wired in [`new`]).
-    /// The releaser seam is a sync `Fn(&CockpitAgentSessionApi)` (java
+    /// The releaser seam is a sync `Fn(&TaskScopedAgentSessionApi)` (java
     /// `Consumer`), but the rust cleanup ops are async, so the body is
     /// `tokio::spawn`ed - the scheduler does not await the cleanup (java's
     /// releaser returns void after running it).
     fn release_background_completion_pin(
-        session: &CockpitAgentSessionApi,
+        session: &TaskScopedAgentSessionApi,
         card_id: &str,
         config: &DuplexControllerConfig,
         event_queue: &Arc<ParallelEventQueue>,
@@ -864,7 +864,7 @@ impl DuplexController {
     /// session, else cleans up just the task.
     ///
     /// `unbindStreamTaskWriter(session, taskId)` needs the
-    /// `CockpitAgentSessionApi` (held by the stream path); from the releaser
+    /// `TaskScopedAgentSessionApi` (held by the stream path); from the releaser
     /// path `task_id` is always `None` (no-op), so unbind lands with the stream
     /// chunk.
     async fn release_stream_ref(
@@ -1179,7 +1179,7 @@ impl ParallelControllerStream {
         }
         self.done = true;
         // The cleanup needs the `AgentSessionApi` (for save/get_state). The
-        // cockpit session was registered in `stream_parallel` /
+        // task-scoped session was registered in `stream_parallel` /
         // `stream_non_parallel` and is resolved from the scheduler by
         // session_id; `release_stream_ref` / `cleanup_session` takes the
         // inner `AgentSessionApi`.
@@ -1198,7 +1198,7 @@ impl ParallelControllerStream {
 
     /// Shared cleanup body for `finish_stream` (awaited) and `Drop` (spawned).
     ///
-    /// Parallel path: resolve the cockpit session from the scheduler, release
+    /// Parallel path: resolve the task-scoped session from the scheduler, release
     /// the stream ref (which unbinds + unregisters + runs
     /// cleanup_session/cleanup_task). If the session is gone, fall back to a
     /// ref release + unsubscribe so counts don't leak (documented divergence
@@ -1215,8 +1215,8 @@ impl ParallelControllerStream {
         parallel: bool,
     ) {
         let scheduler = controller.task_scheduler();
-        let cockpit = scheduler.resolve_session(session_id).await;
-        let agent_session = match cockpit {
+        let task_scoped = scheduler.resolve_session(session_id).await;
+        let agent_session = match task_scoped {
             Some(cp) => cp.inner_arc(),
             None => {
                 log::warn!(
@@ -1577,8 +1577,8 @@ mod tests {
 
     /// Build a task-scoped (`Cockpit`) session wrapping a plain
     /// [`AgentSessionApi`] for cleanup tests.
-    fn cockpit_session(session_id: &str) -> Arc<CockpitAgentSessionApi> {
-        Arc::new(CockpitAgentSessionApi::from_inner(Arc::new(
+    fn task_scoped_session(session_id: &str) -> Arc<TaskScopedAgentSessionApi> {
+        Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(
             AgentSessionApi::with_id(Some(session_id)),
         )))
     }
@@ -1594,7 +1594,7 @@ mod tests {
         assert_eq!(SessionStreamRefRegistry::get_ref_count(session_id), 2);
         // Register the session so cleanup_session can remove it.
         ctrl.task_scheduler()
-            .register_session(session_id, cockpit_session(session_id))
+            .register_session(session_id, task_scoped_session(session_id))
             .await;
         let eq = ctrl.event_queue();
         let ts = ctrl.task_scheduler();
@@ -1644,9 +1644,9 @@ mod tests {
         let config = ctrl.config().clone();
         SessionStreamRefRegistry::acquire(session_id);
         assert_eq!(SessionStreamRefRegistry::get_ref_count(session_id), 1);
-        let cockpit = cockpit_session(session_id);
+        let task_scoped = task_scoped_session(session_id);
         ctrl.task_scheduler()
-            .register_session(session_id, Arc::clone(&cockpit))
+            .register_session(session_id, Arc::clone(&task_scoped))
             .await;
         let eq = ctrl.event_queue();
         let ts = ctrl.task_scheduler();
@@ -1655,7 +1655,7 @@ mod tests {
 
         // The releaser is a sync closure that spawns the async cleanup.
         DuplexController::release_background_completion_pin(
-            &*cockpit,
+            &*task_scoped,
             &agent_id,
             &config,
             &eq,
@@ -1698,7 +1698,7 @@ mod tests {
         let tm = ctrl.task_manager();
         let gate = ctrl.session_ua_gate();
         DuplexController::release_background_completion_pin(
-            &*cockpit_session(session_id),
+            &*task_scoped_session(session_id),
             "duplex-np",
             &ctrl.config(),
             &eq,
@@ -1900,7 +1900,7 @@ mod tests {
         let ctrl = Arc::new(make_controller().await);
         let agent_id = ctrl.card().id().to_string();
         let session_id = "stream-sid";
-        let session = Arc::new(CockpitAgentSessionApi::from_inner(Arc::new(
+        let session = Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(
             AgentSessionApi::with_id(Some(session_id)),
         )));
         ctrl.event_queue().subscribe(&agent_id, session_id).await.unwrap();
@@ -1961,7 +1961,7 @@ mod tests {
         .await);
         let agent_id = ctrl.card().id().to_string();
         let session_id = "np-stream";
-        let session = Arc::new(CockpitAgentSessionApi::from_inner(Arc::new(
+        let session = Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(
             AgentSessionApi::with_id(Some(session_id)),
         )));
         ctrl.set_event_handler(Arc::new(NoOpEventHandler)).await;
@@ -2043,7 +2043,7 @@ mod tests {
         let ctrl = Arc::new(make_controller().await);
         let agent_id = ctrl.card().id().to_string();
         let session_id = "invoke-sid";
-        let session = Arc::new(CockpitAgentSessionApi::from_inner(Arc::new(
+        let session = Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(
             AgentSessionApi::with_id(Some(session_id)),
         )));
 
@@ -2105,7 +2105,7 @@ mod tests {
         // Java parity: the duplex stream yields the raw schema (type kept),
         // and `to_invoke_result` rebuilds the answer from the deltas.
         let ctrl = Arc::new(make_controller().await);
-        let session = Arc::new(CockpitAgentSessionApi::from_inner(Arc::new(
+        let session = Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(
             AgentSessionApi::with_id(Some("invoke-llm-output-sid")),
         )));
 

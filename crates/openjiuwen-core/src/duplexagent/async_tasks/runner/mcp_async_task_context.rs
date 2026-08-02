@@ -61,7 +61,7 @@ use crate::duplexagent::schema::async_delegation_bridge::{
 use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
 use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
 use crate::foundation::tool::mcp::task::elicit::{requested_schema, ElicitFormRequest};
-use crate::session::agent_session::{CockpitAgentSessionApi, SessionStreamRefRegistry};
+use crate::session::agent_session::{TaskScopedAgentSessionApi, SessionStreamRefRegistry};
 
 /// Metadata key carrying the correlation id on continuation `InputEvent`s.
 pub const META_MCP_TASK_CORRELATION: &str = "mcp_task_correlation";
@@ -89,7 +89,7 @@ fn live_contexts() -> &'static RwLock<HashMap<String, Arc<McpAsyncTaskContext>>>
 /// Mirrors Java `McpAsyncTaskContext`.
 pub struct McpAsyncTaskContext {
     agent_id: String,
-    session: Arc<CockpitAgentSessionApi>,
+    session: Arc<TaskScopedAgentSessionApi>,
     controller: Arc<DuplexController>,
     sink: Option<Arc<dyn McpAsyncTaskResultSink>>,
     prompt_config: McpAsyncTaskPromptConfig,
@@ -113,7 +113,7 @@ impl McpAsyncTaskContext {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         agent_id: String,
-        session: Arc<CockpitAgentSessionApi>,
+        session: Arc<TaskScopedAgentSessionApi>,
         controller: Arc<DuplexController>,
         task_id: Option<String>,
         sink: Option<Arc<dyn McpAsyncTaskResultSink>>,
@@ -148,7 +148,7 @@ impl McpAsyncTaskContext {
     pub fn agent_id(&self) -> &str {
         &self.agent_id
     }
-    pub fn session(&self) -> &Arc<CockpitAgentSessionApi> {
+    pub fn session(&self) -> &Arc<TaskScopedAgentSessionApi> {
         &self.session
     }
     pub fn controller(&self) -> &Arc<DuplexController> {
@@ -370,7 +370,7 @@ impl McpAsyncTaskContext {
     async fn release_async_session_hold(&self) {
         let remaining = SessionStreamRefRegistry::release(self.session.session_id());
         // Java: `if remaining == 0 && session instanceof TaskScopedAgentSessionApi
-        //        -> flushCheckpointIfIdle()`. The rust CockpitAgentSessionApi is
+        //        -> flushCheckpointIfIdle()`. The rust TaskScopedAgentSessionApi is
         // always the task-scoped session, but `flush_checkpoint_if_idle`
         // requires a snapshot builder the runner layer owns — deferred (matches
         // the sunk scheduler's `postRunBackgroundCheckpoint` stub). The ref
@@ -994,7 +994,7 @@ mod tests {
     use crate::context_engine::engine::ContextEngine;
     use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
     use crate::duplexagent::duplex_controller::DuplexController;
-    use crate::session::agent_session::{AgentSessionApi, CockpitAgentSessionApi};
+    use crate::session::agent_session::{AgentSessionApi, TaskScopedAgentSessionApi};
     use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
     use crate::single_agent::card::AgentCard;
     use std::sync::Mutex as StdMutex;
@@ -1009,8 +1009,8 @@ mod tests {
         .await
     }
 
-    fn cockpit(session_id: &str) -> Arc<CockpitAgentSessionApi> {
-        Arc::new(CockpitAgentSessionApi::from_inner(Arc::new(
+    fn cockpit(session_id: &str) -> Arc<TaskScopedAgentSessionApi> {
+        Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(
             AgentSessionApi::with_id(Some(session_id)),
         )))
     }

@@ -24,8 +24,8 @@ import java.util.Map;
  * save and deserialised back into the session via {@code setState} on recover.
  *
  * <p>The checkpoint <b>deferral</b> logic (skip {@code postAgentExecute} while
- * sibling streams remain active) lives in the cockpit-extra
- * {@code CockpitAgentSessionApi.postRun}, not here - this class only provides
+ * sibling streams remain active) lives in the task-scoped
+ * {@code TaskScopedAgentSessionApi.postRun}, not here - this class only provides
  * the save/recover/release primitives. {@code preAgentExecute} recovers prior
  * state (no-op when none); {@code postAgentExecute} saves current state;
  * {@code release} drops it.
