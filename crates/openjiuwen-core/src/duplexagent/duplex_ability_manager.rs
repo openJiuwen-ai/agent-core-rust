@@ -46,6 +46,8 @@ use crate::duplexagent::async_tasks::api::mcp_async_task_prompt_config::McpAsync
 use crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink;
 use crate::duplexagent::async_tasks::api::mcp_async_task_result_sink_source::McpAsyncTaskResultSinkSource;
 use crate::duplexagent::async_tasks::tool::async_mcp_tool::{AsyncMcpTool, AsyncTaskKwargs};
+use crate::duplexagent::delegation::delegation_tool_args_util;
+use crate::duplexagent::delegation::PendingRemoteDelegation;
 use crate::duplexagent::schema::keys::InFlightDelegationKeys;
 use crate::foundation::llm::message::ToolMessage;
 use crate::foundation::llm::tool_call::ToolCall;
@@ -66,11 +68,61 @@ use crate::single_agent::ability_execution_error::AbilityExecutionError;
 use crate::single_agent::card::AgentCard;
 use crate::single_agent::rail::{
     AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRef, RailError,
-    RailExecutor, RailOutcome, ToolCallInputsWithMeta,
+    RailExecutor, RailOutcome, SessionRef, ToolCallInputsWithMeta,
 };
 
 /// `_skip_tool` extra key (java `ctx.getExtra().get("_skip_tool")`).
 const SKIP_TOOL_EXTRA_KEY: &str = "_skip_tool";
+
+/// Fill missing remote-agent tool args that Java rails normally inject before
+/// dispatch (`DemoRemoteAgentArgsRail` subtask→query, `RemoteAgentDelegationRail`
+/// sticky `conversation_id`). No-op for non-`*-agent` tools.
+fn apply_remote_agent_arg_defaults(
+    tool_call: &mut ToolCall,
+    session: Option<&dyn SessionRef>,
+) {
+    if !tool_call.name.ends_with("-agent") {
+        return;
+    }
+    let mut args = delegation_tool_args_util::parse_args(&tool_call.arguments);
+
+    let has_query = args
+        .get("query")
+        .and_then(|v| v.as_str())
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    if !has_query {
+        if let Some(subtask) = args
+            .get("subtask")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            args.insert("query".to_string(), Value::String(subtask.to_string()));
+        }
+    }
+
+    let has_conversation_id = args
+        .get("conversation_id")
+        .and_then(|v| v.as_str())
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    if !has_conversation_id {
+        if let Some(session_id) = session
+            .and_then(|s| s.as_agent_session_api())
+            .map(|s| s.session_id().to_string())
+            .filter(|s| !s.trim().is_empty())
+        {
+            let child = PendingRemoteDelegation::build_child_conversation_id(
+                &session_id,
+                &tool_call.name,
+            );
+            args.insert("conversation_id".to_string(), Value::String(child));
+        }
+    }
+
+    tool_call.arguments = delegation_tool_args_util::to_json(&args);
+}
 
 /// Duplex `AbilityManager` with optional parallel tool execution and the
 /// mcp.task direct-connection chain.
@@ -231,12 +283,18 @@ impl DuplexAbilityManager {
     ) -> ToolExecutionEntry {
         let invoke_kwargs = self.assemble_tool_kwargs(session, Some(&*tool_ctx)).await;
         let response_sink = invoke_kwargs.response_meta_sink.clone();
-        let effective_call = single_tool_call.clone();
+        // JNI BeforeToolCall rails (DemoRemoteAgentArgsRail / RemoteAgentDelegationRail)
+        // mutate a Java-side ToolCallInputs copy that is not written back into
+        // `tool_ctx.inputs`, and the body below cannot re-read mutated args.
+        // Apply the same sticky-conversation + subtask→query defaults here so
+        // multi-turn remote DA resume (e.g. navi 「第一个」) keeps working on
+        // the rust thin-shell path.
+        let mut effective_call = single_tool_call.clone();
+        apply_remote_agent_arg_defaults(&mut effective_call, tool_ctx.session);
 
         // Railed body: BEFORE/AFTER_TOOL_CALL + ON_TOOL_EXCEPTION around the
-        // dispatch. The body captures `self` + pre-built kwargs (the rail would
-        // mutate `tool_ctx.inputs`, but with `firer=None` no rails fire). The
-        // body returns the entry; `tool_ctx.inputs` is re-serialized after the
+        // dispatch. The body captures `self` + pre-built kwargs. The body
+        // returns the entry; `tool_ctx.inputs` is re-serialized after the
         // call since the body cannot borrow `tool_ctx` while `RailExecutor`
         // holds `&mut tool_ctx`.
         // B5b: bind the host agent's callback manager as the RailExecutor firer
@@ -807,8 +865,42 @@ mod tests {
     use crate::common::exception::BaseError;
     use crate::foundation::tool::function::LocalFunction;
     use crate::foundation::tool::mcp::{McpClient, McpTool, McpToolCard, McpToolResult};
+    use crate::session::agent_session::{AgentCard as SessionAgentCard, AgentSessionApi};
     use async_trait::async_trait;
     use serde_json::json;
+
+    #[test]
+    fn remote_agent_defaults_mirror_subtask_and_sticky_conversation_id() {
+        let session =
+            AgentSessionApi::create(Some("sess-host"), None, SessionAgentCard::None);
+        let mut call = ToolCall::new("c1", "navi-agent", r#"{"subtask":"第一个"}"#);
+        apply_remote_agent_arg_defaults(&mut call, Some(&session as &dyn SessionRef));
+        let args = delegation_tool_args_util::parse_args(&call.arguments);
+        assert_eq!(args.get("query").and_then(|v| v.as_str()), Some("第一个"));
+        assert_eq!(
+            args.get("conversation_id").and_then(|v| v.as_str()),
+            Some(
+                PendingRemoteDelegation::build_child_conversation_id("sess-host", "navi-agent")
+                    .as_str()
+            )
+        );
+    }
+
+    #[test]
+    fn remote_agent_defaults_preserve_existing_query_and_conversation_id() {
+        let mut call = ToolCall::new(
+            "c1",
+            "navi-agent",
+            r#"{"subtask":"第一个","query":"保留","conversation_id":"sticky"}"#,
+        );
+        apply_remote_agent_arg_defaults(&mut call, None);
+        let args = delegation_tool_args_util::parse_args(&call.arguments);
+        assert_eq!(args.get("query").and_then(|v| v.as_str()), Some("保留"));
+        assert_eq!(
+            args.get("conversation_id").and_then(|v| v.as_str()),
+            Some("sticky")
+        );
+    }
 
     #[test]
     fn duplex_ability_manager_new_defaults() {
@@ -973,9 +1065,7 @@ mod tests {
 
     use crate::duplexagent::react::ReactRuntimeConfig;
     use crate::duplexagent::react::react_controller_agent::ReActControllerAgent;
-    use crate::session::agent_session::AgentCard as SessionAgentCard;
     use crate::session::agent_session::CockpitAgentSessionApi;
-    use crate::single_agent::rail::SessionRef;
     use crate::single_agent::react_config::ReActAgentConfig;
 
     fn sink_test_card() -> AgentCard {

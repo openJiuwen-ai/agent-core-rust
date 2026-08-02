@@ -725,7 +725,15 @@ pub extern "system" fn a2a_native_handle_request(
 ///
 /// Returns the next stream event as a serialized `JsonRpcResponse` JSON value
 /// (the SSE `data:` payload — same shape the SDK's `sse_jsonrpc_stream`
-/// produces), or null (stream ended / timeout / unknown handle).
+/// produces). Contract with the Java poll loop:
+/// - non-empty string → event payload
+/// - empty string → poll idle timeout (caller must retry; stream still open)
+/// - null → stream ended / unknown handle
+///
+/// Phase-3: idle timeout must NOT be conflated with stream end. The previous
+/// `Err(_) => None` made a 30s gap before the DA's first LLM token look like
+/// end-of-stream, so SA→DA streaming (e.g. carcontrol "打开空调") aborted
+/// while the DA was still running.
 #[no_mangle]
 pub extern "system" fn a2a_native_handle_request_poll_event(
     mut env: JNIEnv,
@@ -744,33 +752,46 @@ pub extern "system" fn a2a_native_handle_request_poll_event(
         Some(s) => s,
         None => return std::ptr::null_mut(),
     };
-    let item = crate::TOKIO_RUNTIME.block_on(async {
+    /// Outcome of one poll attempt (distinct from stream-end).
+    enum PollOutcome {
+        Event(Result<serde_json::Value, String>),
+        IdleTimeout,
+        StreamEnded,
+    }
+    let outcome = crate::TOKIO_RUNTIME.block_on(async {
         let mut guard = slot.rx.lock().await;
         let rx = match guard.as_mut() {
             Some(rx) => rx,
-            None => return None,
+            None => return PollOutcome::StreamEnded,
         };
-        let dur = if timeout_ms > 0 {
-            Duration::from_millis(timeout_ms as u64)
-        } else {
-            Duration::from_secs(30)
-        };
+        // timeout_ms <= 0 → wait forever for the next event (no idle cut-off).
+        if timeout_ms <= 0 {
+            return match rx.recv().await {
+                Some(item) => PollOutcome::Event(item),
+                None => PollOutcome::StreamEnded,
+            };
+        }
+        let dur = Duration::from_millis(timeout_ms as u64);
         match tokio::time::timeout(dur, rx.recv()).await {
-            Ok(Some(item)) => Some(item),
-            Ok(None) => None,
-            Err(_) => None,
+            Ok(Some(item)) => PollOutcome::Event(item),
+            Ok(None) => PollOutcome::StreamEnded,
+            Err(_) => PollOutcome::IdleTimeout,
         }
     });
-    match item {
-        Some(Ok(value)) => match serde_json::to_string(&value) {
+    match outcome {
+        PollOutcome::Event(Ok(value)) => match serde_json::to_string(&value) {
             Ok(s) => match env.new_string(&s) {
                 Ok(s) => s.into_raw(),
                 Err(_) => std::ptr::null_mut(),
             },
             Err(_) => std::ptr::null_mut(),
         },
-        Some(Err(msg)) => jni_error_string(&mut env, &msg),
-        None => std::ptr::null_mut(),
+        PollOutcome::Event(Err(msg)) => jni_error_string(&mut env, &msg),
+        PollOutcome::IdleTimeout => match env.new_string("") {
+            Ok(s) => s.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        },
+        PollOutcome::StreamEnded => std::ptr::null_mut(),
     }
 }
 

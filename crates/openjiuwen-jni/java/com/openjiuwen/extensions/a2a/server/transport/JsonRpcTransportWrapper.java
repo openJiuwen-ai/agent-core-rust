@@ -147,18 +147,25 @@ public class JsonRpcTransportWrapper {
                 0L,
                 null,
                 A2aTimingLog.extra(Map.of("streaming", true)));
+        // Poll slice: long enough for a cold DA first-token (LLM often 30–60s),
+        // but finite so cancel/stop stays responsive. Empty string = idle
+        // timeout (retry); null = stream ended. See jni_a2a.rs Phase-3 note.
+        final long pollSliceMs = 180_000L;
         return Flux.<A2AResponse<?>>create(sink -> {
                     while (!sink.isCancelled()) {
                         String eventJson;
                         try {
-                            eventJson = JniA2aServer.handleRequestPollEvent(streamHandle, 30_000L);
+                            eventJson = JniA2aServer.handleRequestPollEvent(streamHandle, pollSliceMs);
                         } catch (Throwable t) {
                             LOG.error("nativeHandleRequestPollEvent threw", t);
                             sink.error(new RuntimeException("JNI poll failed", t));
                             break;
                         }
                         if (eventJson == null) {
-                            break;
+                            break; // stream ended
+                        }
+                        if (eventJson.isEmpty()) {
+                            continue; // idle timeout — keep waiting for next event
                         }
                         try {
                             sink.next(A2aResponseAssembler.toResponse(eventJson));

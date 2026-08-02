@@ -28,7 +28,10 @@ import com.openjiuwen.core.duplexagent.react.ReactLoop;
 import com.openjiuwen.core.duplexagent.react.ReactRuntimeConfig;
 import com.openjiuwen.core.duplexagent.schema.InFlightPlaceholderFormatter;
 import com.openjiuwen.core.controller.schema.ControllerOutput;
+import com.openjiuwen.core.controller.schema.ControllerOutputChunk;
 import com.openjiuwen.core.controller.schema.ControllerOutputConverter;
+import com.openjiuwen.core.controller.schema.ControllerOutputPayload;
+import com.openjiuwen.core.controller.schema.DataFrame;
 import com.openjiuwen.core.controller.schema.InputEvent;
 import com.openjiuwen.core.runner.Runner;
 import com.openjiuwen.core.session.AgentSessionApi;
@@ -40,7 +43,9 @@ import com.openjiuwen.core.duplexagent.schema.InFlightDelegationKeys;
 
 import java.beans.Introspector;
 import java.beans.PropertyDescriptor;
+import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import com.openjiuwen.core.singleagent.AbilityManager;
@@ -552,8 +557,12 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
 
     /**
      * Parse the rust stream result (a JSON array of ControllerOutputChunk) into
-     * an iterator of chunk Maps. Returns {@code null} if the JSON isn't an
-     * array (e.g. an error dict), so the caller falls back to the java path.
+     * typed {@link ControllerOutputChunk}s so demo SSE extractors
+     * ({@code instanceof ControllerOutputChunk} +
+     * {@code extractTextFromStreamChunk}) can surface {@code llm_output}
+     * content. Raw Gson Maps used to slip through with zero emits
+     * ("System Agent 未生成可展示内容"). Returns {@code null} if the JSON
+     * isn't an array (e.g. an error dict), so the caller falls back to java.
      */
     @SuppressWarnings("unchecked")
     private Iterator<Object> parseStreamChunks(String chunksJson) {
@@ -562,12 +571,17 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
         }
         try {
             Object parsed = GSON.fromJson(chunksJson, Object.class);
-            if (parsed instanceof java.util.List<?> list) {
-                return new java.util.ArrayList<Object>(list).iterator();
+            if (parsed instanceof List<?> list) {
+                List<Object> chunks = new ArrayList<>(list.size());
+                for (Object item : list) {
+                    ControllerOutputChunk hydrated = hydrateControllerChunk(item);
+                    chunks.add(hydrated != null ? hydrated : item);
+                }
+                return chunks.iterator();
             }
             // A single object means an error dict — surface it.
             if (parsed instanceof Map<?, ?> map) {
-                if (isRustError((java.util.Map<String, Object>) map)) {
+                if (isRustError((Map<String, Object>) map)) {
                     throw ErrorHelper.buildError(
                             StatusCode.AGENT_CONTROLLER_RUNTIME_ERROR,
                             "error_msg", String.valueOf(map.get("message")));
@@ -577,6 +591,93 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
             throw e;
         } catch (Exception ignored) {
             // Fall back to the legacy java path.
+        }
+        return null;
+    }
+
+    /**
+     * Rebuild a typed {@link ControllerOutputChunk} from the rust serde JSON
+     * map ({@code type}/{@code type_}, nested payload + DataFrame tagged
+     * union). Returns {@code null} when the shape is unrecognizable.
+     */
+    @SuppressWarnings("unchecked")
+    private static ControllerOutputChunk hydrateControllerChunk(Object item) {
+        if (!(item instanceof Map<?, ?> raw)) {
+            return null;
+        }
+        Map<String, Object> map = (Map<String, Object>) raw;
+        Object payloadObj = map.get("payload");
+        if (!(payloadObj instanceof Map<?, ?> payloadRaw)) {
+            return null;
+        }
+        Map<String, Object> payloadMap = (Map<String, Object>) payloadRaw;
+        String payloadType = firstString(payloadMap.get("type"), payloadMap.get("type_"));
+        if (payloadType == null || payloadType.isBlank()) {
+            return null;
+        }
+        List<DataFrame> frames = hydrateDataFrames(payloadMap.get("data"));
+        Map<String, Object> metadata = null;
+        Object metaObj = payloadMap.get("metadata");
+        if (metaObj instanceof Map<?, ?> metaMap) {
+            metadata = new LinkedHashMap<>((Map<String, Object>) metaMap);
+        }
+        ControllerOutputPayload payload = metadata == null
+                ? new ControllerOutputPayload(payloadType, frames)
+                : new ControllerOutputPayload(payloadType, frames, metadata);
+        int index = 0;
+        Object indexObj = map.get("index");
+        if (indexObj instanceof Number n) {
+            index = n.intValue();
+        }
+        boolean lastChunk = Boolean.TRUE.equals(map.get("last_chunk"))
+                || Boolean.TRUE.equals(map.get("lastChunk"));
+        return new ControllerOutputChunk(index, payload, lastChunk);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<DataFrame> hydrateDataFrames(Object dataObj) {
+        if (!(dataObj instanceof List<?> list)) {
+            return List.of();
+        }
+        List<DataFrame> frames = new ArrayList<>();
+        for (Object frameObj : list) {
+            if (!(frameObj instanceof Map<?, ?> frameMapRaw)) {
+                continue;
+            }
+            Map<String, Object> frameMap = (Map<String, Object>) frameMapRaw;
+            String frameType = firstString(frameMap.get("type"), frameMap.get("type_"));
+            if ("text".equalsIgnoreCase(frameType)) {
+                Object text = frameMap.get("text");
+                if (text != null) {
+                    frames.add(new DataFrame.TextDataFrame(String.valueOf(text)));
+                }
+            } else if ("json".equalsIgnoreCase(frameType)) {
+                Object data = frameMap.get("data");
+                if (data instanceof Map<?, ?> dataMap) {
+                    frames.add(new DataFrame.JsonDataFrame(new LinkedHashMap<>((Map<String, Object>) dataMap)));
+                } else if (data != null) {
+                    Map<String, Object> wrap = new LinkedHashMap<>();
+                    wrap.put("value", data);
+                    frames.add(new DataFrame.JsonDataFrame(wrap));
+                }
+            }
+            // file frames unused by the demo SSE path; skip
+        }
+        return frames;
+    }
+
+    private static String firstString(Object a, Object b) {
+        if (a != null) {
+            String s = String.valueOf(a);
+            if (!s.isBlank() && !"null".equals(s)) {
+                return s;
+            }
+        }
+        if (b != null) {
+            String s = String.valueOf(b);
+            if (!s.isBlank() && !"null".equals(s)) {
+                return s;
+            }
         }
         return null;
     }

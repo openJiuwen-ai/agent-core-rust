@@ -35,9 +35,23 @@ pub fn build_send_message_request(inputs: &Value) -> Result<SendMessageRequest, 
         )
     })?;
 
+    // Demo remote agents often emit native tool_calls with only `subtask`
+    // (cockpit XML align mirrors it to `query`; native OpenAI-style calls do
+    // not). Accept the same aliases the demo rails / host layer use.
     let query = obj
         .get("query")
         .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            obj.get("subtask")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+        })
+        .or_else(|| {
+            obj.get("question")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+        })
         .ok_or_else(|| build_error(StatusCode::ParamError, "a2a request missing 'query'"))?;
 
     let conversation_id = obj
@@ -55,7 +69,8 @@ pub fn build_send_message_request(inputs: &Value) -> Result<SendMessageRequest, 
     // Carry through any extra metadata keys (mirrors Python A2ATransformer).
     let mut metadata: HashMap<String, Value> = HashMap::new();
     for (k, v) in obj.iter() {
-        if k == "query" || k == "sessionId" || k == "conversation_id" {
+        if k == "query" || k == "sessionId" || k == "conversation_id" || k == "subtask" || k == "question"
+        {
             continue;
         }
         if !v.is_null() {
@@ -1968,6 +1983,14 @@ mod tests {
     fn build_request_missing_query_errors() {
         let inputs = json!({ "conversation_id": "ctx-1" });
         assert!(build_send_message_request(&inputs).is_err());
+    }
+
+    #[test]
+    fn build_request_falls_back_to_subtask() {
+        let inputs = json!({ "subtask": "第一个", "conversation_id": "ctx-1" });
+        let req = build_send_message_request(&inputs).unwrap();
+        assert_eq!(req.message.parts[0].as_text(), Some("第一个"));
+        assert_eq!(req.message.context_id.as_deref(), Some("ctx-1"));
     }
 
     #[test]

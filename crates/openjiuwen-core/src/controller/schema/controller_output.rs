@@ -5,7 +5,10 @@ use crate::controller::schema::dataframe::DataFrame;
 /// Controller output payload — typed output chunk from a task.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ControllerOutputPayload {
-    /// One of: task_completion, task_interaction, task_failed, processing, all_tasks_processed
+    /// One of: task_completion, task_interaction, task_failed, processing, all_tasks_processed,
+    /// or wrapped stream types like `llm_output` / `llm_reasoning`.
+    /// Wire key is `type` (java `ControllerOutputPayload.type`).
+    #[serde(rename = "type")]
     pub type_: String,
     pub data: Vec<DataFrame>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -69,6 +72,8 @@ impl ControllerOutputPayload {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ControllerOutputChunk {
     pub index: u32,
+    /// Wire key is `type` (java `OutputSchema.type` / `CONTROLLER_OUTPUT_TYPE`).
+    #[serde(rename = "type")]
     pub type_: String,
     pub payload: ControllerOutputPayload,
     #[serde(default)]
@@ -143,6 +148,7 @@ impl OutputData {
 /// either a list of chunks or a map (see [`OutputData`]).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ControllerOutput {
+    #[serde(rename = "type")]
     pub type_: String,
     pub data: OutputData,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -231,6 +237,27 @@ mod tests {
         let chunk = ControllerOutputChunk::new(0, ControllerOutputPayload::task_completion(vec![]));
         let schema = chunk.to_output_schema();
         assert_eq!(schema.type_, "controller_output");
+    }
+
+    /// Wire JSON must use `type` (java field name), not the rust `type_` ident —
+    /// otherwise the frontend SSE path sees opaque Maps and emits nothing
+    /// ("System Agent 未生成可展示内容").
+    #[test]
+    fn controller_chunk_serde_uses_type_not_type_underscore() {
+        let chunk = ControllerOutputChunk::new(
+            1,
+            ControllerOutputPayload {
+                type_: "llm_output".to_string(),
+                data: vec![DataFrame::json(serde_json::json!({"content": "你好"}))],
+                metadata: None,
+            },
+        );
+        let v = serde_json::to_value(&chunk).unwrap();
+        assert!(v.get("type").is_some(), "top-level key must be `type`, got {v}");
+        assert!(v.get("type_").is_none(), "must not emit rust field name type_");
+        assert_eq!(v["type"], "controller_output");
+        assert_eq!(v["payload"]["type"], "llm_output");
+        assert!(v["payload"].get("type_").is_none());
     }
 
     #[test]
