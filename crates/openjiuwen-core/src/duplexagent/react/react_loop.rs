@@ -1853,7 +1853,7 @@ impl ReactLoop {
         let response = if ctx.has_force_finish_request() {
             None
         } else {
-            let response = self
+            let mut response = self
                 .invoke_model_body(
                     model_context,
                     tools,
@@ -1864,6 +1864,14 @@ impl ReactLoop {
                     ctx,
                 )
                 .await;
+            // Phase-3: cockpit XML alignment inlined natively. The BBP demo's
+            // AlignCockpitXmlToolCallsRail (AFTER_MODEL, priority 5) mutates
+            // the assistant message in place on the java path; the JNI rail
+            // bridge is one-way (mutations never flow back), so align here
+            // before stashing the response into ctx.inputs — AFTER_MODEL rails
+            // then observe the aligned message, matching the java priority
+            // ordering. No-op unless the content carries cockpit XML markers.
+            super::cockpit_xml_aligner::align_assistant_message(&mut response);
             // Stash the response on the ModelCallInputs (java
             // `inputs.setResponse(response)`).
             if let Ok(mut inputs) = serde_json::from_value::<crate::single_agent::rail::ModelCallInputs>(ctx.inputs.clone()) {

@@ -30,7 +30,10 @@
 //! JSON out), matching the MCP bridge.
 
 pub mod client;
+pub mod dispatch;
+pub mod discovery;
 pub mod server;
+pub mod task_store;
 pub mod transformer;
 
 use std::pin::Pin;

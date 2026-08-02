@@ -117,11 +117,63 @@ public final class Runner {
         if (javaAgent != null) {
             return invokeJavaAgent(javaAgent, inputs, session);
         }
+        // Phase-3: A2A remote-agent proxies (the demo RemoteAgentRegistry
+        // registers StreamingRemoteAgent instances into resourceMgr) invoke
+        // directly through their JNI-backed A2A client — they are neither
+        // Java BaseAgents nor Rust-registry agents, so the dispatch below
+        // would reject them with "Unsupported agent type". Mirrors the
+        // agent-core-java RunnerImpl's remote-agent arm.
+        if (agent instanceof com.openjiuwen.core.runner.drunner.remoteclient.A2aCapableRemoteAgent remote) {
+            return invokeA2aRemoteAgent(remote, inputs);
+        }
         String agentId = resolveAgentId(agent);
         String inputsJson = toJson(inputs);
         String sessionId = resolveSessionId(session);
         String resultJson = JniRunner.nativeRunAgent(agentId, inputsJson, sessionId);
         return parseResultMap(resultJson, "runAgent");
+    }
+
+    /**
+     * Invoke an A2A remote-agent proxy with map inputs (a non-map payload is
+     * wrapped as {@code {"query": inputs}}). Errors surface as RuntimeException
+     * so the caller (e.g. the agent-ability tool wrapper) converts them into
+     * tool error results.
+     */
+    @SuppressWarnings("unchecked")
+    private static Object invokeA2aRemoteAgent(
+            com.openjiuwen.core.runner.drunner.remoteclient.A2aCapableRemoteAgent remote,
+            Object inputs) {
+        Map<String, Object> inputsMap;
+        if (inputs instanceof Map<?, ?> m) {
+            inputsMap = (Map<String, Object>) m;
+        } else {
+            inputsMap = new java.util.LinkedHashMap<>();
+            if (inputs != null) {
+                inputsMap.put("query", inputs);
+            }
+        }
+        try {
+            return remote.invoke(inputsMap, null);
+        } catch (Exception e) {
+            // BaseError / nested causes often have a null getMessage(); walk the
+            // cause chain so the tool result carries a usable reason.
+            String detail = e.getMessage();
+            if (detail == null || detail.isBlank() || "null".equals(detail)) {
+                Throwable c = e.getCause();
+                while (c != null && (detail == null || detail.isBlank() || "null".equals(detail))) {
+                    detail = c.getMessage();
+                    if (detail == null || detail.isBlank()) {
+                        detail = c.toString();
+                    }
+                    c = c.getCause();
+                }
+            }
+            if (detail == null || detail.isBlank()) {
+                detail = e.toString();
+            }
+            throw new RuntimeException(
+                    "A2A remote agent invoke failed (" + remote.getAgentId() + "): " + detail, e);
+        }
     }
 
     /**

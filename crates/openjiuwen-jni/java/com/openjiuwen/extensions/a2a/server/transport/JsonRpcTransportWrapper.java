@@ -4,247 +4,192 @@
 
 package com.openjiuwen.extensions.a2a.server.transport;
 
-import com.google.gson.JsonSyntaxException;
 import com.openjiuwen.extensions.a2a.common.A2aJsonTraceLog;
 import com.openjiuwen.extensions.a2a.common.A2aTimingLog;
-import com.openjiuwen.extensions.a2a.server.A2aServerConstants;
-import org.a2aproject.sdk.common.A2AHeaders;
-import org.a2aproject.sdk.grpc.utils.JSONRPCUtils;
-import org.a2aproject.sdk.jsonrpc.common.json.IdJsonMappingException;
-import org.a2aproject.sdk.jsonrpc.common.json.InvalidParamsJsonMappingException;
-import org.a2aproject.sdk.jsonrpc.common.json.JsonMappingException;
-import org.a2aproject.sdk.jsonrpc.common.json.JsonProcessingException;
-import org.a2aproject.sdk.jsonrpc.common.json.MethodNotFoundJsonMappingException;
+import com.openjiuwen.jni.JniA2aServer;
+import com.google.gson.Gson;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import org.a2aproject.sdk.jsonrpc.common.wrappers.A2AErrorResponse;
-import org.a2aproject.sdk.jsonrpc.common.wrappers.A2ARequest;
 import org.a2aproject.sdk.jsonrpc.common.wrappers.A2AResponse;
-import org.a2aproject.sdk.jsonrpc.common.wrappers.CancelTaskRequest;
-import org.a2aproject.sdk.jsonrpc.common.wrappers.CreateTaskPushNotificationConfigRequest;
-import org.a2aproject.sdk.jsonrpc.common.wrappers.DeleteTaskPushNotificationConfigRequest;
-import org.a2aproject.sdk.jsonrpc.common.wrappers.GetExtendedAgentCardRequest;
-import org.a2aproject.sdk.jsonrpc.common.wrappers.GetTaskPushNotificationConfigRequest;
-import org.a2aproject.sdk.jsonrpc.common.wrappers.GetTaskRequest;
-import org.a2aproject.sdk.jsonrpc.common.wrappers.ListTaskPushNotificationConfigsRequest;
-import org.a2aproject.sdk.jsonrpc.common.wrappers.ListTasksRequest;
-import org.a2aproject.sdk.jsonrpc.common.wrappers.NonStreamingJSONRPCRequest;
-import org.a2aproject.sdk.jsonrpc.common.wrappers.SendMessageRequest;
-import org.a2aproject.sdk.jsonrpc.common.wrappers.SendStreamingMessageRequest;
-import org.a2aproject.sdk.jsonrpc.common.wrappers.SubscribeToTaskRequest;
-import org.a2aproject.sdk.server.ServerCallContext;
-import org.a2aproject.sdk.server.auth.UnauthenticatedUser;
-import org.a2aproject.sdk.spec.A2AError;
-import org.a2aproject.sdk.spec.AgentInterface;
 import org.a2aproject.sdk.spec.InternalError;
-import org.a2aproject.sdk.spec.InvalidParamsError;
-import org.a2aproject.sdk.spec.InvalidRequestError;
-import org.a2aproject.sdk.spec.JSONParseError;
-import org.a2aproject.sdk.spec.MethodNotFoundError;
-import org.a2aproject.sdk.spec.UnsupportedOperationError;
-import org.a2aproject.sdk.transport.jsonrpc.context.JSONRPCContextKeys;
-import org.a2aproject.sdk.transport.jsonrpc.handler.JSONRPCHandler;
-import org.reactivestreams.FlowAdapters;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Flux;
 
-import java.time.Duration;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
-import java.util.concurrent.Flow;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * JSON-RPC transport wrapper for openJiuwen A2A server.
+ * JSON-RPC transport wrapper for the openJiuwen A2A server — **thin shell**.
+ *
+ * <p>The transport dispatch (method table → {@code RequestHandler} →
+ * {@code JsonRpcResponse} / SSE stream-assembly) is sunk to Rust
+ * ({@code openjiuwen_core::extension::a2a::dispatch::handle_jsonrpc_request}),
+ * driven over JNI via {@link JniA2aServer#handleRequest(String, String, String)}.
+ * This class keeps the host-facing contract the SDK {@code JsonRpcTransportWrapper}
+ * had — {@link #handleRequest} returns an {@link A2AResponse} for unary methods
+ * and a {@code Flux<A2AResponse>} for streaming methods — so the Spring
+ * controller ({@code A2aJsonRpcController}) keeps serializing unary responses via
+ * Jackson and streaming responses via {@code JsonUtil.toJson(response)} + SSE
+ * framing unchanged.
+ *
+ * <p>Settle logic (answer/input_required/delegation_progress/...) lives in the
+ * Rust {@code RustA2aExecutor} behind the cached {@code DefaultRequestHandler};
+ * this shell only parses the wire envelope Rust returns
+ * ({@code {"kind":"unary"|"stream"|"error", ...}}) and re-arms each
+ * {@code JsonRpcResponse} as an SDK {@link A2AResponse} via
+ * {@link A2aResponseAssembler} (the sealed-hierarchy entry point). The Rust
+ * {@code JsonRpcResponse} JSON shape matches the SDK {@code A2AResponse} wire
+ * shape, so the re-armed responses serialize back to the same per-event bytes.
  */
 public class JsonRpcTransportWrapper {
 
     private static final Logger LOG = LoggerFactory.getLogger(JsonRpcTransportWrapper.class);
 
-    private final JSONRPCHandler jsonRpcHandler;
+    private static final Gson GSON = new Gson();
 
-    public JsonRpcTransportWrapper(JSONRPCHandler jsonRpcHandler) {
-        this.jsonRpcHandler = jsonRpcHandler;
+    private final String agentId;
+
+    public JsonRpcTransportWrapper(String agentId) {
+        this.agentId = agentId;
     }
 
+    /**
+     * Dispatch a JSON-RPC request body to the Rust transport dispatch over JNI.
+     *
+     * @param body     the JSON-RPC request envelope
+     * @param headers  the Spring request headers (passed to Rust as the
+     *                 {@code ServiceParams} header multimap)
+     * @param metadata reserved (ignored — the Rust dispatch derives context from
+     *                  the body + headers, matching the SDK axum path)
+     * @return an {@link A2AResponse} (unary), a {@code Flux<A2AResponse>}
+     *         (streaming), or an {@link A2AErrorResponse} (internal error)
+     */
     public Object handleRequest(String body, Map<String, String> headers, Map<String, Object> metadata) {
         A2aJsonTraceLog.logServerRequest(body);
         long requestStartNanos = System.nanoTime();
-        ServerCallContext context = buildServerCallContext(headers, metadata);
+        String headersJson = headers == null ? "{}" : GSON.toJson(headers);
+        String envelopeJson;
         try {
-            A2ARequest<?> request = JSONRPCUtils.parseRequestBody(body, null);
-            context.getState().put(JSONRPCContextKeys.METHOD_NAME_KEY, request.getMethod());
-            boolean streaming = !(request instanceof NonStreamingJSONRPCRequest);
-            context.getState().put(A2aServerConstants.ContextKeys.IS_STREAM_KEY, streaming);
-            A2aTimingLog.logServerPhase(
-                    null,
-                    "request_received",
-                    0L,
-                    null,
-                    A2aTimingLog.extra(Map.of("method", request.getMethod(), "streaming", streaming)));
-            if (streaming) {
-                LOG.info("Handling streaming A2A request");
-                return handleStreamRequest(request, context, requestStartNanos);
-            }
-            LOG.info("Handling non-streaming A2A request");
-            A2AResponse<?> response = processNonStreamingRequest((NonStreamingJSONRPCRequest<?>) request, context);
-            A2aJsonTraceLog.logServerResponse(false, 0, response);
-            A2aTimingLog.logServerPhase(
-                    null,
-                    "request_complete",
-                    elapsedMs(requestStartNanos),
-                    elapsedMs(requestStartNanos),
-                    A2aTimingLog.extra(Map.of("method", request.getMethod(), "streaming", false)));
-            return response;
-        } catch (InvalidParamsJsonMappingException e) {
-            A2AErrorResponse errorResponse =
-                    new A2AErrorResponse(e.getId(), new InvalidParamsError(null, e.getMessage(), null));
-            A2aJsonTraceLog.logServerError(errorResponse);
-            return errorResponse;
-        } catch (MethodNotFoundJsonMappingException e) {
-            A2AErrorResponse errorResponse =
-                    new A2AErrorResponse(e.getId(), new MethodNotFoundError(null, e.getMessage(), null));
-            A2aJsonTraceLog.logServerError(errorResponse);
-            return errorResponse;
-        } catch (IdJsonMappingException e) {
-            A2AErrorResponse errorResponse =
-                    new A2AErrorResponse(e.getId(), new InvalidRequestError(null, e.getMessage(), null));
-            A2aJsonTraceLog.logServerError(errorResponse);
-            return errorResponse;
-        } catch (JsonMappingException e) {
-            A2AErrorResponse errorResponse =
-                    new A2AErrorResponse(new InvalidRequestError(null, e.getMessage(), null));
-            A2aJsonTraceLog.logServerError(errorResponse);
-            return errorResponse;
-        } catch (JsonSyntaxException | JsonProcessingException e) {
-            A2AErrorResponse errorResponse = new A2AErrorResponse(new JSONParseError(e.getMessage()));
-            A2aJsonTraceLog.logServerError(errorResponse);
-            return errorResponse;
+            envelopeJson = JniA2aServer.handleRequest(agentId, body, headersJson);
         } catch (Throwable t) {
-            LOG.error("Handle JSON-RPC request error", t);
-            A2AErrorResponse errorResponse = new A2AErrorResponse(new InternalError(t.getMessage()));
+            LOG.error("nativeHandleRequest threw", t);
+            A2AErrorResponse errorResponse =
+                    new A2AErrorResponse(new InternalError("JNI dispatch failed: " + t.getMessage()));
             A2aJsonTraceLog.logServerError(errorResponse);
             return errorResponse;
         }
-    }
-
-    private ServerCallContext buildServerCallContext(
-            Map<String, String> headers, Map<String, Object> metadata) {
-        Map<String, Object> state = new HashMap<>();
-        state.put(JSONRPCContextKeys.HEADERS_KEY, headers);
-        if (metadata != null) {
-            state.putAll(metadata);
+        if (envelopeJson == null) {
+            A2AErrorResponse errorResponse =
+                    new A2AErrorResponse(new InternalError("nativeHandleRequest returned null"));
+            A2aJsonTraceLog.logServerError(errorResponse);
+            return errorResponse;
         }
-        return new ServerCallContext(
-                UnauthenticatedUser.INSTANCE,
-                state,
-                new HashSet<>(),
-                resolveRequestedProtocolVersion(headers));
-    }
 
-    private static String resolveRequestedProtocolVersion(Map<String, String> headers) {
-        if (headers != null) {
-            for (Map.Entry<String, String> entry : headers.entrySet()) {
-                if (A2AHeaders.A2A_VERSION.equalsIgnoreCase(entry.getKey())) {
-                    String value = entry.getValue();
-                    if (value != null && !value.isBlank()) {
-                        return value;
-                    }
-                }
-            }
-        }
-        // SDK 1.0 server only; avoid spec default of 0.3 when the header is absent.
-        return AgentInterface.CURRENT_PROTOCOL_VERSION;
-    }
-
-    private Flux<? extends A2AResponse<?>> handleStreamRequest(
-            A2ARequest<?> request, ServerCallContext context, long requestStartNanos) {
+        JsonObject envelope;
         try {
-            Flow.Publisher<? extends A2AResponse<?>> publisher;
-            if (request instanceof SendStreamingMessageRequest req) {
-                publisher = jsonRpcHandler.onMessageSendStream(req, context);
-            } else if (request instanceof SubscribeToTaskRequest req) {
-                publisher = jsonRpcHandler.onSubscribeToTask(req, context);
-            } else {
-                return Flux.just(generateErrorResponse(request, new UnsupportedOperationError()));
-            }
-            AtomicInteger eventCounter = new AtomicInteger();
-            AtomicBoolean firstEventLogged = new AtomicBoolean();
-            AtomicLong firstEventNanos = new AtomicLong();
-            return Flux.from(FlowAdapters.toPublisher(publisher))
-                    .delaySubscription(Duration.ofMillis(10))
-                    .index()
-                    .doOnNext(tuple -> {
-                        int eventIndex = tuple.getT1().intValue() + 1;
-                        eventCounter.set(eventIndex);
-                        if (firstEventLogged.compareAndSet(false, true)) {
-                            firstEventNanos.set(System.nanoTime());
-                            A2aTimingLog.logServerPhase(
-                                    null,
-                                    "stream_first_event",
-                                    elapsedMs(requestStartNanos),
-                                    elapsedMs(requestStartNanos),
-                                    A2aTimingLog.extra(Map.of(
-                                            "method", request.getMethod(),
-                                            "eventIndex", eventIndex)));
+            envelope = JsonParser.parseString(envelopeJson).getAsJsonObject();
+        } catch (RuntimeException e) {
+            A2AErrorResponse errorResponse =
+                    new A2AErrorResponse(new InternalError("invalid dispatch envelope: " + e.getMessage()));
+            A2aJsonTraceLog.logServerError(errorResponse);
+            return errorResponse;
+        }
+
+        String kind = envelope.has("kind") && envelope.get("kind").isJsonPrimitive()
+                ? envelope.get("kind").getAsString() : null;
+
+        if ("error".equals(kind)) {
+            String message = envelope.has("message") && envelope.get("message").isJsonPrimitive()
+                    ? envelope.get("message").getAsString() : "dispatch error";
+            A2AErrorResponse errorResponse = new A2AErrorResponse(new InternalError(message));
+            A2aJsonTraceLog.logServerError(errorResponse);
+            return errorResponse;
+        }
+
+        if ("stream".equals(kind)) {
+            long streamHandle = envelope.has("handle") && envelope.get("handle").isJsonPrimitive()
+                    ? envelope.get("handle").getAsLong() : 0L;
+            return pollStream(streamHandle, requestStartNanos);
+        }
+
+        // Default: unary. Rust returns the full JsonRpcResponse JSON under "response".
+        A2AResponse<?> response = envelope.has("response") && envelope.get("response").isJsonObject()
+                ? A2aResponseAssembler.toResponse(envelope.get("response").toString())
+                : new A2AErrorResponse(new InternalError("missing response in unary envelope"));
+        A2aJsonTraceLog.logServerResponse(false, 0, response);
+        A2aTimingLog.logServerPhase(
+                null,
+                "request_complete",
+                elapsedMs(requestStartNanos),
+                elapsedMs(requestStartNanos),
+                A2aTimingLog.extra(Map.of("streaming", false)));
+        return response;
+    }
+
+    /**
+     * Drive a Rust server-transport stream handle into a {@code Flux<A2AResponse>}
+     * by polling {@link JniA2aServer#handleRequestPollEvent} until null
+     * (stream ended / timeout), then {@link JniA2aServer#handleRequestStop}.
+     *
+     * <p>Each polled event is a serialized {@code JsonRpcResponse} JSON value
+     * (the SSE {@code data:} payload) — re-armed as an SDK {@link A2AResponse}
+     * via {@link A2aResponseAssembler} so the controller's
+     * {@code JsonUtil.toJson(response)} produces the same wire bytes per event.
+     */
+    private Flux<A2AResponse<?>> pollStream(long streamHandle, long requestStartNanos) {
+        if (streamHandle <= 0) {
+            return Flux.just(new A2AErrorResponse(new InternalError("invalid stream handle")));
+        }
+        A2aTimingLog.logServerPhase(
+                null,
+                "request_received",
+                0L,
+                null,
+                A2aTimingLog.extra(Map.of("streaming", true)));
+        // Poll slice: long enough for a cold DA first-token (LLM often 30–60s),
+        // but finite so cancel/stop stays responsive. Empty string = idle
+        // timeout (retry); null = stream ended. See jni_a2a.rs Phase-3 note.
+        final long pollSliceMs = 180_000L;
+        return Flux.<A2AResponse<?>>create(sink -> {
+                    while (!sink.isCancelled()) {
+                        String eventJson;
+                        try {
+                            eventJson = JniA2aServer.handleRequestPollEvent(streamHandle, pollSliceMs);
+                        } catch (Throwable t) {
+                            LOG.error("nativeHandleRequestPollEvent threw", t);
+                            sink.error(new RuntimeException("JNI poll failed", t));
+                            break;
                         }
-                        A2aJsonTraceLog.logServerResponse(true, eventIndex, tuple.getT2());
-                    })
-                    .doOnComplete(() -> A2aTimingLog.logServerPhase(
+                        if (eventJson == null) {
+                            break; // stream ended
+                        }
+                        if (eventJson.isEmpty()) {
+                            continue; // idle timeout — keep waiting for next event
+                        }
+                        try {
+                            sink.next(A2aResponseAssembler.toResponse(eventJson));
+                        } catch (RuntimeException e) {
+                            LOG.warn("Failed to re-arm stream event, skipping: {}", e.getMessage());
+                        }
+                    }
+                    if (!sink.isCancelled()) {
+                        sink.complete();
+                    }
+                })
+                .doOnCancel(() -> JniA2aServer.handleRequestStop(streamHandle))
+                .doOnComplete(() -> {
+                    JniA2aServer.handleRequestStop(streamHandle);
+                    A2aTimingLog.logServerPhase(
                             null,
                             "stream_complete",
                             elapsedMs(requestStartNanos),
-                            firstEventLogged.get()
-                                    ? elapsedMs(firstEventNanos.get())
-                                    : elapsedMs(requestStartNanos),
-                            A2aTimingLog.extra(Map.of(
-                                    "method", request.getMethod(),
-                                    "eventCount", eventCounter.get()))))
-                    .map(reactor.util.function.Tuple2::getT2);
-        } catch (A2AError error) {
-            return Flux.just(generateErrorResponse(request, error));
-        }
+                            elapsedMs(requestStartNanos),
+                            A2aTimingLog.extra(Map.of("streaming", true)));
+                });
     }
 
     private static long elapsedMs(long startNanos) {
         return (System.nanoTime() - startNanos) / 1_000_000L;
-    }
-
-    private A2AResponse<?> processNonStreamingRequest(
-            NonStreamingJSONRPCRequest<?> request, ServerCallContext context) {
-        if (request instanceof GetTaskRequest req) {
-            return jsonRpcHandler.onGetTask(req, context);
-        }
-        if (request instanceof SendMessageRequest req) {
-            return jsonRpcHandler.onMessageSend(req, context);
-        }
-        if (request instanceof CancelTaskRequest req) {
-            return jsonRpcHandler.onCancelTask(req, context);
-        }
-        if (request instanceof GetTaskPushNotificationConfigRequest req) {
-            return jsonRpcHandler.getPushNotificationConfig(req, context);
-        }
-        if (request instanceof CreateTaskPushNotificationConfigRequest req) {
-            return jsonRpcHandler.setPushNotificationConfig(req, context);
-        }
-        if (request instanceof ListTaskPushNotificationConfigsRequest req) {
-            return jsonRpcHandler.listPushNotificationConfigs(req, context);
-        }
-        if (request instanceof DeleteTaskPushNotificationConfigRequest req) {
-            return jsonRpcHandler.deletePushNotificationConfig(req, context);
-        }
-        if (request instanceof ListTasksRequest req) {
-            return jsonRpcHandler.onListTasks(req, context);
-        }
-        if (request instanceof GetExtendedAgentCardRequest req) {
-            return jsonRpcHandler.onGetExtendedCardRequest(req, context);
-        }
-        return generateErrorResponse(request, new UnsupportedOperationError());
-    }
-
-    private A2AErrorResponse generateErrorResponse(A2ARequest<?> request, A2AError error) {
-        return new A2AErrorResponse(request.getId(), error);
     }
 }

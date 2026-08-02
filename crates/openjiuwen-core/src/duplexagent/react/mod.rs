@@ -7,6 +7,7 @@
 
 pub mod background_completion_async_event_emitter;
 pub mod background_completion_policy;
+pub mod cockpit_xml_aligner;
 pub mod context_commit_policy;
 pub mod context_write_phase;
 pub mod react_controller_agent;

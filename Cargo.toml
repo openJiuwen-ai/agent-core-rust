@@ -48,3 +48,9 @@ serde_yaml = "0.9"
 url = "2"
 # urlencoding: percent-encoding for auth query params in mcp AbstractHttpMcpClient.
 urlencoding = "2"
+# redis: minimal Redis client for the a2a RedisA2aTaskStore sink (cross-pod task
+# resume). default-features off + tokio-comp only — smallest footprint.
+redis = { version = "0.27", default-features = false, features = ["tokio-comp"] }
+# chrono: DateTime for A2A Task.status.timestamp (the a2a crate uses it; declared
+# directly so task_store + tests can name the type without relying on a transitive).
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

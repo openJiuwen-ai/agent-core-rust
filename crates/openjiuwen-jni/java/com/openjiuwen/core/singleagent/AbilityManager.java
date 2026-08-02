@@ -81,6 +81,7 @@ public class AbilityManager {
                     ? agentCard.getId() : agentCard.getName();
             boolean added = !agents.containsKey(key);
             agents.put(key, agentCard);
+            sinkAgentAbilityToRust(agentCard);
             return added;
         } else if (ability instanceof McpServerConfig mcpConfig) {
             String key = mcpConfig.getServerName();
@@ -91,6 +92,87 @@ public class AbilityManager {
         Loggers.AGENT.warning("Unknown ability type: "
                 + (ability != null ? ability.getClass().getName() : "null"));
         return false;
+    }
+
+    /**
+     * Phase-3 (core-rust-sink): bridge an {@link AgentCard} ability into an
+     * executable tool so the Rust loop can really invoke it. The Rust ability
+     * dispatch resolves every call as a <b>tool</b> in {@code Runner::global()}
+     * (the workflow/agent/mcp dispatch branches are deferred), so wrap this
+     * class's own agent-branch invocation ({@code executeSingleToolCall}'s
+     * {@code agents} arm: {@code getAgent} + {@code Runner.runAgent} with a
+     * per-call child session) as a {@code LocalFunction} and register it via
+     * {@code Runner.resourceMgr().addTool} — which double-writes the instance
+     * into the Rust {@code Runner::global()} through the 2c-β-6 dispatch
+     * bridge. Subclasses (e.g. the demo {@code SystemAgentAbilityManager})
+     * inherit the sink; the Java-side agent dispatch is untouched (the
+     * wrapper lives in the resource manager, not in {@code tools}). A
+     * native-side failure only warns, mirroring the {@code registerCallback}
+     * swallow contract.
+     */
+    private void sinkAgentAbilityToRust(AgentCard agentCard) {
+        String agentId = (agentCard.getId() == null || agentCard.getId().isBlank())
+                ? agentCard.getName() : agentCard.getId();
+        String name = (agentCard.getName() == null || agentCard.getName().isBlank())
+                ? agentId : agentCard.getName();
+        ToolCard card = ToolCard.builder()
+                .id("agent_ability_" + agentId)
+                .name(name)
+                .description(agentCard.getDescription() != null ? agentCard.getDescription() : "")
+                .inputParams(java.util.Map.of())
+                .build();
+        com.openjiuwen.core.foundation.tool.Tool tool =
+                new com.openjiuwen.core.foundation.tool.function.LocalFunction(card, inputs -> {
+                    Object agentInstance = Runner.resourceMgr().getAgent(agentId);
+                    if (agentInstance == null) {
+                        throw new IllegalStateException(
+                                "Agent instance not found in resource_mgr: " + agentId);
+                    }
+                    java.util.Map<String, Object> args = new java.util.LinkedHashMap<>(
+                            inputs != null ? inputs : java.util.Map.of());
+                    // DemoRemoteAgentArgsRail parity: native tool_calls often
+                    // carry only `subtask` (cockpit XML align already mirrors
+                    // it; OpenAI-style tool_calls do not).
+                    Object query = args.get("query");
+                    Object subtask = args.get("subtask");
+                    if ((query == null || String.valueOf(query).isBlank())
+                            && subtask != null && !String.valueOf(subtask).isBlank()) {
+                        args.put("query", String.valueOf(subtask).trim());
+                    }
+                    // RemoteAgentDelegationRail parity: sticky A2A context_id
+                    // per (hostSession, agent). Never mint a fresh UUID here —
+                    // that breaks multi-turn navi (「第一个」) resume.
+                    String conversationId = firstNonBlankArg(args.get("conversation_id"));
+                    if (conversationId == null) {
+                        Session host = SessionContextHolder.getCurrentSession();
+                        if (host != null && host.getSessionId() != null
+                                && !host.getSessionId().isBlank()) {
+                            conversationId = com.openjiuwen.core.duplexagent.DuplexDelegationSession
+                                    .childConversationId(host.getSessionId(), agentId);
+                            com.openjiuwen.core.duplexagent.schema.PendingRemoteView pending =
+                                    com.openjiuwen.core.duplexagent.DuplexDelegationSession
+                                            .pending(host);
+                            if (pending != null
+                                    && agentId.equalsIgnoreCase(pending.remoteAgentId())
+                                    && pending.childConversationId() != null
+                                    && !pending.childConversationId().isBlank()) {
+                                conversationId = pending.childConversationId();
+                            }
+                        }
+                    }
+                    if (conversationId == null || conversationId.isBlank()) {
+                        conversationId = agentId;
+                    }
+                    args.put("conversation_id", conversationId);
+                    AgentSessionApi childSession =
+                            AgentSessionApi.create(conversationId, null, agentCard);
+                    return Runner.runAgent(agentInstance, args, childSession, null);
+                });
+        try {
+            Runner.resourceMgr().addTool(tool, "");
+        } catch (Throwable t) {
+            Loggers.AGENT.warning("add(AgentCard) rust bridge failed for agent " + agentId + ": " + t);
+        }
     }
 
     /**
@@ -481,5 +563,13 @@ public class AbilityManager {
             }
         }
         return null;
+    }
+
+    private static String firstNonBlankArg(Object value) {
+        if (value == null) {
+            return null;
+        }
+        String text = String.valueOf(value).trim();
+        return text.isEmpty() ? null : text;
     }
 }

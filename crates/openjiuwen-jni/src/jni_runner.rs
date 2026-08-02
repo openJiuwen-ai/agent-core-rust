@@ -411,6 +411,13 @@ pub(crate) async fn register_callback_tool(
     if tool_name != tool_id {
         guard.add_tool_with_id(tool_name, tool, tag);
     }
+    log::info!(
+        "register_callback_tool: registered id={} name={} tag={} (total={})",
+        tool_id,
+        tool_name,
+        tag,
+        guard.list_tools().len()
+    );
 }
 
 #[cfg(test)]

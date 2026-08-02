@@ -56,6 +56,81 @@ public class JniA2aServer {
 
     private native void nativeShutdown(long handle);
 
+    // --- Chunk C: server transport dispatch over JNI (no axum) ---
+    //
+    // These mirror the Rust `a2a_native_handle_request` family
+    // (`crates/openjiuwen-jni/src/jni_a2a.rs`): dispatch a JSON-RPC body
+    // against a cached `DefaultRequestHandler<RustA2aExecutor, InMemoryTaskStore>`
+    // for the given agent id — the same dispatch the SDK's axum `jsonrpc_router`
+    // does, but returned to Java as a wire envelope so a thin
+    // `JsonRpcTransportWrapper.handleRequest` shell can frame it (unary JSON-RPC
+    // response or an SSE stream of JSON-RPC responses).
+    //
+    // Envelope returned by `nativeHandleRequest`:
+    //   - unary : {"kind":"unary","response":<JsonRpcResponse json>}
+    //   - stream: {"kind":"stream","handle":<streamHandle>}
+    //   - error : {"kind":"error","message":"..."}
+    //
+    // `nativeHandleRequestPollEvent(streamHandle, timeoutMs)` returns the next
+    // stream event as a `JsonRpcResponse` json string (one SSE `data:` payload),
+    // or null when the stream ended / timed out.
+    private static native String nativeHandleRequest(
+            String agentId, String body, String headersJson);
+
+    private static native String nativeHandleRequestPollEvent(
+            long streamHandle, long timeoutMs);
+
+    private static native void nativeHandleRequestStop(long streamHandle);
+
+    // Chunk F: swap the cached handler's task store to a Redis-backed one for
+    // cross-pod task resume. Called by OpenJiuwenA2aServer when the demo injects
+    // a RedisA2aTaskStore via builder.taskStore(...).
+    private static native boolean nativeSetTaskStore(String agentId, String redisUrl);
+
+    /**
+     * Dispatch a JSON-RPC body to the Rust transport dispatch
+     * ({@code openjiuwen_core::extension::a2a::dispatch::handle_jsonrpc_request})
+     * over JNI. Returns a wire envelope the thin {@code JsonRpcTransportWrapper}
+     * shell branches on:
+     * {@code {"kind":"unary","response":<JsonRpcResponse>}} /
+     * {@code {"kind":"stream","handle":<h>}} /
+     * {@code {"kind":"error","message":...}}.
+     *
+     * <p>Static — the cached Rust {@code DefaultRequestHandler} is keyed by
+     * {@code agentId}, so no instance is needed.
+     */
+    public static String handleRequest(String agentId, String body, String headersJson) {
+        return nativeHandleRequest(agentId, body, headersJson);
+    }
+
+    /**
+     * Pull the next {@code JsonRpcResponse} JSON (one SSE {@code data:} payload)
+     * from a server-transport stream handle returned by {@link #handleRequest}.
+     * Returns {@code null} when the stream ended / timed out.
+     */
+    public static String handleRequestPollEvent(long streamHandle, long timeoutMs) {
+        return nativeHandleRequestPollEvent(streamHandle, timeoutMs);
+    }
+
+    /**
+     * Abort a server-transport stream handle (drop the receiver + abort the
+     * driver task). Safe to call with an unknown / already-stopped handle.
+     */
+    public static void handleRequestStop(long streamHandle) {
+        nativeHandleRequestStop(streamHandle);
+    }
+
+    /**
+     * Swap the cached Rust {@code DefaultRequestHandler} for {@code agentId} to
+     * one backed by a {@code RedisA2aTaskStore} built from {@code redisUrl}
+     * (enables cross-pod task resume). Returns {@code true} on success,
+     * {@code false} on failure (the handler keeps the in-memory store; caller
+     * should log and continue).
+     */
+    public static boolean setTaskStore(String agentId, String redisUrl) {
+        return nativeSetTaskStore(agentId, redisUrl);
+    }
+
     /** The Rust server handle (non-zero for a live server). */
     public long getHandle() {
         return handle;

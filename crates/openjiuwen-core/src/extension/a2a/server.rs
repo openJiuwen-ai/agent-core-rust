@@ -31,8 +31,8 @@ use a2a_server::jsonrpc::jsonrpc_router;
 // going through openjiuwen-core's public surface).
 pub use a2a::{
     A2AError, AgentCapabilities, AgentCard, AgentInterface, AgentProvider, AgentSkill, Artifact,
-    Part, StreamResponse, Task, TaskArtifactUpdateEvent, TaskId, TaskState, TaskStatus,
-    TaskStatusUpdateEvent, TRANSPORT_PROTOCOL_JSONRPC,
+    Message, Part, PartContent, Role, StreamResponse, Task, TaskArtifactUpdateEvent, TaskId,
+    TaskState, TaskStatus, TaskStatusUpdateEvent, TRANSPORT_PROTOCOL_JSONRPC,
 };
 pub use a2a_server::{
     AgentExecutor, DefaultRequestHandler, ExecutorContext, InMemoryTaskStore, StaticAgentCard,

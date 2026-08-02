@@ -100,4 +100,39 @@ class ToolDispatchBridgeTest {
         assertNotNull(agent.getAbilityManager().get("ci-mcp-server"),
                 "java ability manager must store the McpServerConfig");
     }
+
+    /**
+     * Phase-3 agent-ability bridge: {@code abilityManager.add(AgentCard)}
+     * wraps the agent-branch invocation (getAgent + runAgent) as a
+     * {@code LocalFunction} and registers it via
+     * {@code Runner.resourceMgr().addTool} — which also sinks it to the Rust
+     * {@code Runner::global()} through the 2c-β-6 dispatch bridge. Here we
+     * verify the java-side registration and that invoking the wrapper
+     * without a registered agent instance surfaces the agent-branch's own
+     * miss error (no remote proxy registered in this CI JVM).
+     */
+    @Test
+    void abilityManagerAddAgentCard_sinks_executable_wrapper_to_resource_mgr() {
+        ReActAgentConfig rc = new ReActAgentConfig();
+        rc.configureModelClient("OpenAI", "ci-dummy-key", "http://127.0.0.1:1", "ci-dummy-model", false);
+        ReactRuntimeConfig runtimeConfig = new ReactRuntimeConfig(rc, "ci");
+        AgentCard owner = new AgentCard();
+        owner.setName("agent_ability_ci_owner");
+        owner.setDescription("ci");
+        ReActControllerAgent agent = new ReActControllerAgent(owner, runtimeConfig, null);
+
+        AgentCard remote = new AgentCard();
+        remote.setId("ci-remote-agent");
+        remote.setName("ci-remote-agent");
+        remote.setDescription("ci remote");
+        assertDoesNotThrow(() -> agent.getAbilityManager().add(remote));
+
+        com.openjiuwen.core.foundation.tool.Tool wrapper =
+                com.openjiuwen.core.runner.Runner.resourceMgr().getTool("ci-remote-agent");
+        assertNotNull(wrapper, "agent-ability wrapper must resolve by agent name");
+        Exception e = org.junit.jupiter.api.Assertions.assertThrows(Exception.class,
+                () -> wrapper.invoke(Map.of("query", "hi"), Map.of()));
+        assertTrue(String.valueOf(e.getMessage()).contains("Agent instance not found in resource_mgr"),
+                "expected the agent-branch miss error, got: " + e.getMessage());
+    }
 }

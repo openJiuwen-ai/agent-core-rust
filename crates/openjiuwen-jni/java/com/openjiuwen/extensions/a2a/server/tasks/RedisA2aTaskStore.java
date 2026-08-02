@@ -26,6 +26,16 @@ import java.util.Map;
 
 /**
  * Redis-backed A2A {@link A2aTaskStore} for multi-instance Navi deployments.
+ *
+ * <p><b>Sink status (Chunk F):</b> the {@code redis url} is forwarded to Rust
+ * via {@code JniA2aServer.setTaskStore} by {@code OpenJiuwenA2aServer.build()},
+ * so the Rust {@code DefaultRequestHandler} swaps its {@code InMemoryTaskStore}
+ * for the Rust {@code RedisA2aTaskStore} (which implements the LF SDK
+ * {@code TaskStore} trait over the {@code redis} crate). The legacy SDK
+ * {@code save/get/delete/list/isTaskActive/isTaskFinalized} methods below are
+ * retained for callers that still program against the SDK {@code TaskStore}
+ * SPI directly (the sunk Rust dispatch path does not call them — it goes
+ * through the LF {@code TaskStore} trait), so they remain as a fallback.
  */
 public final class RedisA2aTaskStore implements A2aTaskStore, TaskStateProvider {
 
@@ -33,14 +43,31 @@ public final class RedisA2aTaskStore implements A2aTaskStore, TaskStateProvider 
     private static final String KEY_PREFIX = "openjiuwen:a2a:task:";
 
     private final RedisStore redisStore;
+    /** The redis url this store was built from (forwarded to Rust for the sunk path). */
+    private final String redisUrl;
 
     public RedisA2aTaskStore(RedisStore redisStore) {
+        this(redisStore, null);
+    }
+
+    private RedisA2aTaskStore(RedisStore redisStore, String redisUrl) {
         this.redisStore = redisStore;
+        this.redisUrl = redisUrl;
     }
 
     public static RedisA2aTaskStore fromRedisUrl(String redisUrl) {
         Object client = RedisClientFactory.createStandaloneClient(redisUrl);
-        return new RedisA2aTaskStore(new RedisStore(client));
+        return new RedisA2aTaskStore(new RedisStore(client), redisUrl);
+    }
+
+    /**
+     * The redis url this store was built from, or {@code null} when constructed
+     * directly with a {@link RedisStore} (no url captured). Read by
+     * {@code OpenJiuwenA2aServer.build()} to forward to Rust
+     * ({@code JniA2aServer.setTaskStore}) for the sunk cross-pod resume path.
+     */
+    public String getRedisUrl() {
+        return redisUrl;
     }
 
     @Override
