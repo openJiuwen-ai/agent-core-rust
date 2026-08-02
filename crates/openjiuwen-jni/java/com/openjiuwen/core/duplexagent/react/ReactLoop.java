@@ -28,20 +28,21 @@ import com.openjiuwen.core.session.Session;
 import com.openjiuwen.core.session.stream.OutputSchema;
 import com.openjiuwen.core.session.stream.StreamMode;
 import com.openjiuwen.core.singleagent.AbilityManager;
-import com.openjiuwen.core.duplexagent.base.McpAsyncResultSinkSource;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSinkSource;
 import com.openjiuwen.core.duplexagent.base.RemoteToolStreamTracker;
 import com.openjiuwen.core.duplexagent.schema.BackgroundDelegationCompletionPayload;
 import com.openjiuwen.core.duplexagent.schema.BackgroundDelegationHandoff;
 import com.openjiuwen.core.duplexagent.schema.ReactRoundContext;
 import com.openjiuwen.core.duplexagent.delegation.BackgroundDelegationEventPublisher;
+import com.openjiuwen.core.duplexagent.delegation.InFlightCompletedToolStore;
 import com.openjiuwen.core.duplexagent.schema.DeferredA2aHandoffSettle;
 import com.openjiuwen.core.duplexagent.schema.GatedToolCall;
 import com.openjiuwen.core.duplexagent.schema.GatedToolCallKeys;
 import com.openjiuwen.core.duplexagent.schema.GatedToolCallRegistry;
 import com.openjiuwen.core.duplexagent.schema.InFlightDelegationKeys;
 import com.openjiuwen.core.duplexagent.delegation.InFlightDelegationRegistry;
-import com.openjiuwen.core.duplexagent.schema.McpAsyncTaskProgressPayload;
-import com.openjiuwen.core.duplexagent.schema.McpAsyncTaskResultSink;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskProgressPayload;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSink;
 import com.openjiuwen.core.duplexagent.schema.RemoteDelegationProgressPayload;
 import com.openjiuwen.core.duplexagent.delegation.SupersededHostTaskStore;
 import com.openjiuwen.core.singleagent.BaseAgent;
@@ -541,6 +542,9 @@ public class ReactLoop {
                 // Rails (e.g. navi input_required) may already have written T(+A) and set
                 // REACT_TOOL_RESULTS_PERSISTED —?do not stage/flush a second TA pair.
                 stagingT = toolResultsAlreadyPersisted ? null : toolMessages;
+                if (stagingT != null && session != null) {
+                    InFlightCompletedToolStore.putTools(session.getSessionId(), stagingT);
+                }
             } else if (!toolMessages.isEmpty() && !toolResultsAlreadyPersisted) {
                 addMessagesToContext(modelContext, new ArrayList<>(toolMessages), ContextWritePhase.TOOL_RESULTS);
             }
@@ -794,6 +798,15 @@ public class ReactLoop {
                 closing,
                 currentTaskId(),
                 round);
+        if (ctx != null && ctx.getSession() instanceof AgentSessionApi agentSession) {
+            String sessionId = agentSession.getSessionId();
+            for (ToolMessage toolMessage : stagingT) {
+                if (toolMessage != null && toolMessage.getToolCallId() != null) {
+                    InFlightCompletedToolStore.removeTool(sessionId, toolMessage.getToolCallId());
+                }
+            }
+            InFlightCompletedToolStore.clearHost(sessionId, currentTaskId());
+        }
     }
 
     private static AssistantMessage resolveTaClosingAssistant(
@@ -1704,6 +1717,13 @@ public class ReactLoop {
         if (delta.isBlank()) {
             return;
         }
+        if (session != null) {
+            String hostTaskId = currentTaskId();
+            if (hostTaskId != null && !hostTaskId.isBlank()) {
+                InFlightCompletedToolStore.appendPartialAssistant(
+                        session.getSessionId(), hostTaskId, delta);
+            }
+        }
         if (eventEmitter != null) {
             eventEmitter.textDelta(delta);
         }
@@ -1764,7 +1784,7 @@ public class ReactLoop {
     }
 
     private static McpAsyncTaskResultSink resolveAsyncTaskSink(AbilityManager abilityManager) {
-        return abilityManager instanceof McpAsyncResultSinkSource source
+        return abilityManager instanceof McpAsyncTaskResultSinkSource source
                 ? source.getMcpAsyncTaskResultSink()
                 : null;
     }

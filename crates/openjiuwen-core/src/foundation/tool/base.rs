@@ -71,6 +71,25 @@ pub trait Tool: Send + Sync {
     async fn invoke_as_stream(&self, inputs: serde_json::Value) -> Vec<Result<serde_json::Value, BaseError>> {
         vec![self.invoke(inputs).await]
     }
+
+    /// Checked downcast to the backing `McpTool`, mirroring Java
+    /// `tool instanceof McpTool`. Default `None`; `McpTool` overrides to
+    /// `Some(self)`. Used by the duplex ability manager's mcp.task
+    /// direct-connection chain to resolve the MCP client and build an
+    /// `AsyncMcpTool` wrapper. Non-`Any` (avoids the `'static`/TypeId downcast
+    /// traps) - same pattern as `SessionRef::as_agent_session_api` /
+    /// `AgentRef::as_duplex_host_agent`.
+    fn as_mcp_tool(&self) -> Option<&crate::foundation::tool::mcp::McpTool> {
+        None
+    }
+
+    /// Checked downcast to the backing `AsyncMcpTool`, mirroring Java
+    /// `tool instanceof AsyncMcpTool`. Default `None`; `AsyncMcpTool` overrides
+    /// to `Some(self)`. Used by the duplex ability manager to invoke an already
+    /// task-capable tool directly with MCP kwargs.
+    fn as_async_mcp_tool(&self) -> Option<&crate::duplexagent::async_tasks::tool::async_mcp_tool::AsyncMcpTool> {
+        None
+    }
 }
 
 #[cfg(test)]

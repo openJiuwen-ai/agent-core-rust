@@ -26,6 +26,8 @@ pub mod sse_client;
 pub mod playwright_client;
 pub mod openapi_client;
 pub mod provider;
+pub mod task;
+pub mod normalizer;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -365,6 +367,12 @@ pub fn create_client(config: McpServerConfig) -> Arc<dyn McpClient> {
 pub struct McpTool {
     client: Arc<dyn McpClient>,
     tool_card: ToolCard,
+    /// The original MCP tool card (carries `server_id`/`server_name`, which the
+    /// flattened `ToolCard` loses). Retained so the duplex ability manager's
+    /// mcp.task direct-connection chain can build an `AsyncMcpTool` wrapper with
+    /// the correct `server_id` (needed for `McpTaskToolCards::upgrade` +
+    /// `requires_task_mode`). Mirrors java `McpTool` holding its `McpToolCard`.
+    mcp_card: McpToolCard,
 }
 
 impl McpTool {
@@ -378,6 +386,7 @@ impl McpTool {
         Self {
             client,
             tool_card: tc,
+            mcp_card: card,
         }
     }
 
@@ -385,12 +394,22 @@ impl McpTool {
     pub fn client(&self) -> &Arc<dyn McpClient> {
         &self.client
     }
+
+    /// The original MCP tool card (with `server_id`/`server_name`). Used by the
+    /// duplex mcp.task direct-connection chain to build an `AsyncMcpTool`.
+    pub fn mcp_card(&self) -> &McpToolCard {
+        &self.mcp_card
+    }
 }
 
 #[async_trait]
 impl Tool for McpTool {
     fn card(&self) -> &ToolCard {
         &self.tool_card
+    }
+
+    fn as_mcp_tool(&self) -> Option<&McpTool> {
+        Some(self)
     }
 
     async fn invoke(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {

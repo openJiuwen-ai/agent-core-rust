@@ -103,6 +103,95 @@ public class ResourceMgr {
         }
         // Also register by name for name-based lookup
         toolRegistry.put(tool.getCard().getName(), tool);
+        sinkToolInstanceToRust(tool, tag);
+    }
+
+    // ========== 2c-β-6 tool dispatch bridge (java instance -> rust Runner::global) ==========
+
+    /**
+     * 2c-β-6 tool dispatch bridge: forward the registered tool instance to the
+     * Rust {@code Runner::global()} resource manager (wrapped as a JNI
+     * callback tool) so the Rust duplex {@code ReactLoop}'s
+     * {@code get_tool_from_resource_mgr} — which reads the Rust global
+     * registry, not this Java one — can resolve and really execute it.
+     * Mirrors singleagent {@code ReActAgent.registerTool}'s sink, but keyed
+     * process-globally (the duplex dispatch is not per-agent). A sink failure
+     * (native lib absent, agent-free JVM) must never break the Java-side add —
+     * swallow and warn, mirroring the {@code registerCallback} contract.
+     */
+    private void sinkToolInstanceToRust(Tool tool, String tag) {
+        try {
+            com.openjiuwen.jni.JniRunner.nativeAddCallbackTool(
+                    toJniCallback(tool), toolCardJson(tool), tag == null ? "" : tag);
+        } catch (Throwable t) {
+            com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
+                    "addTool (rust dispatch bridge) failed for tool "
+                            + tool.getCard().getName() + ": " + t);
+        }
+    }
+
+    /**
+     * Wrap any {@link Tool}'s {@code invoke(Map, Map)} as a JNI callback so
+     * the Rust loop can execute it when the LLM calls the tool. Mirrors
+     * singleagent {@code ReActAgent.toJniCallback}: {@code LocalFunction}
+     * keeps the fast path (call the wrapped func directly); all other
+     * subclasses go through {@code tool.invoke(inputs, Map.of())}. The result
+     * is serialized to JSON; a tool exception surfaces as
+     * {@code {"error": msg}} so the Rust side feeds it back as the tool result.
+     */
+    private static com.openjiuwen.jni.JniToolCallback toJniCallback(Tool tool) {
+        if (tool instanceof com.openjiuwen.core.foundation.tool.function.LocalFunction localFunc) {
+            return inputsJson -> {
+                try {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> inputs = SINK_GSON.fromJson(inputsJson, Map.class);
+                    Object result = localFunc.getFunc().apply(inputs);
+                    return toolResultToJson(result);
+                } catch (Exception e) {
+                    return SINK_GSON.toJson(Map.of("error",
+                            e.getMessage() != null ? e.getMessage() : e.toString()));
+                }
+            };
+        }
+        return inputsJson -> {
+            try {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> inputs = SINK_GSON.fromJson(inputsJson, Map.class);
+                Object result = tool.invoke(inputs, Map.of());
+                return toolResultToJson(result);
+            } catch (Exception e) {
+                return SINK_GSON.toJson(Map.of("error",
+                        e.getMessage() != null ? e.getMessage() : e.toString()));
+            }
+        };
+    }
+
+    /** Gson for the dispatch bridge's callback/card (de)serialization. */
+    private static final com.google.gson.Gson SINK_GSON =
+            new com.google.gson.GsonBuilder().disableHtmlEscaping().create();
+
+    /** Build the JSON card descriptor the Rust {@code nativeAddCallbackTool} expects. */
+    private static String toolCardJson(Tool tool) {
+        ToolCard card = tool.getCard();
+        return SINK_GSON.toJson(Map.of(
+                "id", card.getId() != null ? card.getId() : "",
+                "name", card.getName() != null ? card.getName() : "",
+                "description", card.getDescription() != null ? card.getDescription() : "",
+                "input_params", card.getInputParams() != null ? card.getInputParams() : Map.of()
+        ));
+    }
+
+    /**
+     * Serialize a tool result to JSON (mirrors singleagent
+     * {@code ReActAgent.resultToJson}): Maps pass through (so
+     * {@code {"output":..}} / {@code {"error":..}} shapes survive), other
+     * POJOs are serialized field-by-field.
+     */
+    private static String toolResultToJson(Object result) {
+        if (result == null) {
+            return "{}";
+        }
+        return SINK_GSON.toJson(result);
     }
 
     /**

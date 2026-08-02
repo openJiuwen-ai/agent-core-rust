@@ -35,6 +35,8 @@ import com.openjiuwen.core.duplexagent.schema.DeferredA2aHandoffSettle;
  * force-finishes the superseded host with {@code background_delegation_handoff} so A2A does
  * <em>not</em> settle from the raw tool body. The waiting A2A task is settled later when U*d
  * finishes ({@link DeferredA2aHandoffSettle}) using that A*d {@code result_type}.
+ * <p>
+ * Worker DAs should register via {@link com.openjiuwen.core.duplexagent.DuplexDelegationRails#forWorker()}.
  */
 public final class InFlightLocalToolInterruptRail extends AgentRail {
 
@@ -105,6 +107,14 @@ public final class InFlightLocalToolInterruptRail extends AgentRail {
             }
         }
         if (!hadPlaceholder) {
+            // Tool finished before any barge placeholder: stash real T for a later barge
+            // (UA-atomic staging may not have flushed it into the shared buffer yet) and drop
+            // the "still in flight" registry row so we never synthesize "仍在后台".
+            ToolMessage completed = resolveCompletedToolMessage(inputs, callId);
+            if (completed != null) {
+                InFlightCompletedToolStore.putTool(session.getSessionId(), completed);
+            }
+            InFlightDelegationRegistry.complete(session, callId);
             return;
         }
 
@@ -204,6 +214,23 @@ public final class InFlightLocalToolInterruptRail extends AgentRail {
             return inputs.getToolMsg().getToolCallId();
         }
         return null;
+    }
+
+    private static ToolMessage resolveCompletedToolMessage(ToolCallInputs inputs, String callId) {
+        if (inputs.getToolMsg() != null) {
+            return inputs.getToolMsg();
+        }
+        Object toolResult = inputs.getToolResult();
+        if (toolResult == null || callId == null) {
+            return null;
+        }
+        String content = toolResult instanceof String
+                ? (String) toolResult
+                : String.valueOf(toolResult);
+        return ToolMessage.builder()
+                .toolCallId(callId)
+                .content(content)
+                .build();
     }
 
     private static boolean hasCommittedSyntheticPlaceholder(AgentCallbackContext ctx, String callId) {

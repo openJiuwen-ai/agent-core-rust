@@ -12,6 +12,9 @@ import com.openjiuwen.core.duplexagent.schema.PendingRemoteDelegationKeys;
 
 /**
  * Persists {@link PendingRemoteDelegation} on the host agent session global state.
+ * <p>
+ * Framework-internal store. Application / demo code must use
+ * {@link com.openjiuwen.core.duplexagent.DuplexDelegationSession}.
  */
 public final class PendingRemoteDelegationStore {
 

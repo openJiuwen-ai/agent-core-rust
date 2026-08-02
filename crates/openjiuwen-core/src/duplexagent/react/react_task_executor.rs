@@ -1,0 +1,912 @@
+//! ReAct task executor - sinks Java `ReActTaskExecutor`.
+//!
+//! Executes `react` tasks by delegating to [`ReactLoop`]. Mirrors Java
+//! `com.openjiuwen.core.duplexagent.react.ReActTaskExecutor`.
+//!
+//! Port notes (faithful deferrals, "trait-before-impl"):
+//!
+//! - Java `extends TaskExecutor` (abstract `executeAbility(taskId,
+//!   AgentSessionApi)`). The rust `TaskExecutor` trait seam diverged (the base
+//!   `task_scheduler` invokes `execute_ability(&self, task_id, &mut Session)`,
+//!   not `AgentSessionApi`); unifying that seam is coupled to the
+//!   `DuplexTaskScheduler` sink. Until then this is an inherent async method
+//!   (`execute_ability`), wired when the duplex scheduler sinks.
+//!
+//! - Java `runFromPending` (resume from a concurrent `LlmPendingResult`) is
+//!   DEAD via the `TaskManager` JSON round-trip: a `LlmPendingResult` degrades
+//!   to a generic Map across the boundary (see Java `extractTaskInputs`), so
+//!   `pending` is always `null` at runtime and `run` re-invokes the model. The
+//!   rust port mirrors this: `extract_task_inputs` returns the user-input Map
+//!   only and `execute_ability` always calls `run`. `run_from_pending` is
+//!   exercised only on the (unsunk) in-memory resume path.
+//!
+//! - Java `asBaseAgent(ownerAgent)` THROWS when the host is not a `BaseAgent`.
+//!   The rust `ReactLoop::run` takes `Option<&dyn AgentRef>` and resolves the
+//!   before-invoke rail via `AgentRef::as_base_agent()` (default `None`). Until
+//!   `ReActControllerAgent` sinks (overriding `as_agent_ref`/`as_base_agent` to
+//!   `Some(self)`), the host returns `None` and the react loop runs without
+//!   before-invoke rails - faithful to the deferral.
+//!
+//! - Java `TaskScopedAgentSessionApi.reopenStreamIfNeeded(session)` (mcp async
+//!   branch) touches unsunk `StreamEmitter`/`AsyncStreamQueue` session
+//!   plumbing; deferred. The mcp branch still binds the progress payload (the
+//!   sunk part).
+//!
+//! - Java `BackgroundDelegationResultPublisher.publishCompletion(abilityManager,
+//!   ...)` resolves the sink via `abilityManager instanceof
+//!   McpAsyncTaskResultSinkSource`. Core `AbilityManager` does NOT impl that
+//!   interface (only a demo-layer subclass does), so the sink is `None` in core
+//!   and `publish_completion` is a no-op - matching Java's `if (sink == null)
+//!   return`.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Weak};
+
+use serde_json::{json, Map, Value};
+use tokio::sync::Mutex;
+
+use async_trait::async_trait;
+
+use crate::context_engine::engine::ContextEngine;
+use crate::controller::modules::task_executor::TaskExecutorDependencies;
+use crate::controller::modules::task_manager::AsyncTaskManager;
+use crate::controller::schema::controller_output::{ControllerOutputChunk, ControllerOutputPayload};
+use crate::controller::schema::dataframe::DataFrame;
+use crate::controller::task::{Task, TaskFilter};
+use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
+use crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink;
+use crate::duplexagent::async_tasks::progress::mcp_async_task_progress_holder::McpAsyncTaskProgressHolder;
+use crate::duplexagent::base::duplex_host_agent::DuplexHostAgent;
+use crate::duplexagent::base::ua_turn_seq_support;
+use crate::duplexagent::delegation::background_delegation_result_publisher::BackgroundDelegationResultPublisher;
+use crate::duplexagent::delegation::remote_delegation_mcp_task_lifecycle_registry as remote_mcp_lifecycle;
+use crate::duplexagent::react::react_loop::{ReactLoop, REACT_LLM_OUTPUT_STREAMED};
+use crate::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor;
+use crate::duplexagent::schema::async_delegation_bridge;
+use crate::duplexagent::schema::background_completion::BackgroundDelegationCompletionPayload;
+use crate::duplexagent::schema::deferred_a2a_handoff_settle as deferred_a2a_settle;
+use crate::duplexagent::schema::keys::InFlightDelegationKeys;
+use crate::duplexagent::schema::react_round_context as rrc;
+use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
+use crate::duplexagent::stream::agent_stream_event_session_support as stream_support;
+use crate::session::agent_session::AgentSessionApi;
+use crate::single_agent::ability::AbilityManager;
+
+/// Deferred A2A handoff settle result-type literal. The rust
+/// `RESULT_TYPE_DELEGATION_PROGRESS` const in `deferred_a2a_handoff_settle` is
+/// private; mirror its value here (mirrors Java
+/// `DeferredA2aHandoffSettle.RESULT_TYPE_DELEGATION_PROGRESS`).
+const RESULT_TYPE_DELEGATION_PROGRESS: &str = "delegation_progress";
+
+/// Executes `react` tasks via [`ReactLoop`]. Mirrors Java
+/// `ReActTaskExecutor extends TaskExecutor`.
+pub struct ReActTaskExecutor {
+    react_loop: Arc<ReactLoop>,
+    /// Weak back-ref to the host agent. Java holds a strong `ownerAgent` ref
+    /// (GC'd cycle: agent -> controller -> scheduler -> executor -> agent). Rust
+    /// `Arc` cycles leak, so the back-ref is `Weak`: the agent owns the executor
+    /// (via the controller/scheduler), and the executor upgrades on each
+    /// execution. If the agent is dropped mid-task the upgrade yields `None` and
+    /// the task errors out (the host is gone). Constructed from a strong
+    /// `Arc<dyn DuplexHostAgent>` (downgraded in [`new`]) so callers/tests can
+    /// pass a strong ref unchanged.
+    owner_agent: Weak<dyn DuplexHostAgent>,
+    task_manager: Arc<AsyncTaskManager>,
+    context_engine: Arc<Mutex<ContextEngine>>,
+}
+
+impl ReActTaskExecutor {
+    /// Task type handled by this executor - mirrors Java `TASK_TYPE = "react"`.
+    pub const TASK_TYPE: &'static str = "react";
+
+    /// Construct from task-executor deps + the react loop + host agent. Mirrors
+    /// Java `ReActTaskExecutor(deps, reactLoop, ownerAgent)`; only `task_manager`
+    /// and `context_engine` are read from `deps` (the ability manager comes from
+    /// the host agent, shadowing `deps.ability_manager` as in Java). The strong
+    /// `owner_agent` is downgraded to a [`Weak`] back-ref (cycle break - see
+    /// [`ReActTaskExecutor::owner_agent`]).
+    pub fn new(
+        deps: TaskExecutorDependencies,
+        react_loop: Arc<ReactLoop>,
+        owner_agent: Arc<dyn DuplexHostAgent>,
+    ) -> Self {
+        Self {
+            react_loop,
+            owner_agent: Arc::downgrade(&owner_agent),
+            task_manager: deps.task_manager,
+            context_engine: deps.context_engine,
+        }
+    }
+
+    /// Execute the `react` task. Mirrors Java
+    /// `executeAbility(taskId, AgentSessionApi) -> Iterator<ControllerOutputChunk>`.
+    pub async fn execute_ability(
+        &self,
+        task_id: &str,
+        session: &AgentSessionApi,
+    ) -> Result<Vec<ControllerOutputChunk>, String> {
+        let tasks = self
+            .task_manager
+            .get_task(&TaskFilter::by_task_id(task_id))
+            .await
+            .map_err(|e| format!("Task lookup failed for {task_id}: {e}"))?;
+        let task = tasks
+            .into_iter()
+            .next()
+            .ok_or_else(|| format!("Task not found: {task_id}"))?;
+
+        let user_input = extract_task_inputs(&task)?;
+        // ability_manager / agent_tag are resolved from the host agent inside the
+        // task scope below (the host owns the ability manager; the deps' ability
+        // manager is shadowed, as in Java).
+
+        log::info!(
+            "[EXECUTOR] start sessionId={}, executorType={}, taskId={}",
+            session.session_id(),
+            Self::TASK_TYPE,
+            task_id,
+        );
+
+        let ua_turn_seq = ua_turn_seq_support::resolve_ua_turn_seq_task(&task);
+        let background_completion =
+            BackgroundDelegationCompletionPayload::is_background_completion_task(&task);
+        let remote_progress =
+            RemoteDelegationProgressPayload::is_remote_delegation_progress_task(&task);
+        let mcp_async_progress =
+            McpAsyncTaskProgressPayload::is_mcp_async_task_progress_task(&task);
+
+        // Capture clones for the task-scoped closure (host/loop/context_engine are
+        // shared handles; task + user_input are moved in).
+        let react_loop = self.react_loop.clone();
+        let owner_agent = self.owner_agent.clone();
+        let context_engine = self.context_engine.clone();
+
+        let result: Result<Value, String> = rrc::bind_task_scope(
+            Some(task_id.to_string()),
+            async move {
+                // Upgrade the weak host back-ref once for the whole task scope.
+                // If the host agent was dropped, the task cannot execute.
+                let owner_agent = match owner_agent.upgrade() {
+                    Some(a) => a,
+                    None => {
+                        return Err("host agent dropped before task execution".to_string());
+                    }
+                };
+                let mut mcp_progress_payload: Option<McpAsyncTaskProgressPayload> = None;
+                remember_host_a2a_task_binding(session, task_id, &task);
+                if ua_turn_seq >= 0 {
+                    rrc::bind_ua_turn_seq(ua_turn_seq);
+                }
+                if background_completion || remote_progress || mcp_async_progress {
+                    rrc::bind_background_completion_round(true);
+                }
+                if remote_progress {
+                    rrc::bind_remote_delegation_progress_stage(Some(
+                        &RemoteDelegationProgressPayload::read_progress_stage(&task),
+                    ));
+                    rrc::bind_remote_delegation_progress_payload(
+                        RemoteDelegationProgressPayload::read_progress_payload(&task),
+                    );
+                } else if mcp_async_progress {
+                    rrc::bind_remote_delegation_progress_stage(Some(
+                        &McpAsyncTaskProgressPayload::read_progress_stage(&task),
+                    ));
+                    mcp_progress_payload = McpAsyncTaskProgressPayload::read_progress_payload(&task);
+                    if mcp_progress_payload.is_none() {
+                        if let Some(mcp_task_id) = McpAsyncTaskProgressPayload::read_mcp_task_id(&task)
+                        {
+                            mcp_progress_payload = McpAsyncTaskProgressHolder::peek(&mcp_task_id);
+                        }
+                    }
+                    rrc::bind_mcp_async_task_progress_payload(
+                        mcp_progress_payload
+                            .as_ref()
+                            .map(|p| Value::Object(p.to_notify_map())),
+                    );
+                    // TODO(phase-8): Java calls
+                    // `TaskScopedAgentSessionApi.reopenStreamIfNeeded(session)` here to
+                    // reopen a closed SSE emitter/queue. That touches unsunk
+                    // `StreamEmitter`/`AsyncStreamQueue` session plumbing; deferred
+                    // until that sinks. The progress payload binding above is the
+                    // sunk part.
+                }
+                bind_deferred_a2a_task_id_for_execution(&task, mcp_progress_payload.as_ref());
+
+                let mut streamed = HashMap::new();
+                streamed.insert(REACT_LLM_OUTPUT_STREAMED.to_string(), Value::Bool(false));
+                session.update_state(streamed);
+
+                let run_result = {
+                    let mut ce = context_engine.lock().await;
+                    let ability_manager: &dyn AbilityManager = owner_agent.get_ability_manager();
+                    let agent_tag: &str = owner_agent.get_card().id();
+                    let agent_owner = owner_agent.as_agent_ref();
+                    react_loop
+                        .run(
+                            &user_input,
+                            session,
+                            &mut ce,
+                            ability_manager,
+                            agent_owner,
+                            agent_tag,
+                        )
+                        .await
+                };
+
+                let final_result = match run_result {
+                    Ok(ref result) => {
+                        if background_completion {
+                            if owner_agent.publish_background_completion_as_async_summary() {
+                                // Core AbilityManager does not impl
+                                // McpAsyncTaskResultSinkSource (only a demo-layer
+                                // subclass does); the sink is None in core and
+                                // publish_completion is a no-op - matching Java's
+                                // `if (sink == null) return`.
+                                BackgroundDelegationResultPublisher::publish_completion(
+                                    None::<&dyn McpAsyncTaskResultSink>,
+                                    session,
+                                    &task,
+                                    result,
+                                );
+                            }
+                            settle_deferred_a2a_handoff(&task, result);
+                        } else if remote_progress {
+                            let stage = RemoteDelegationProgressPayload::read_progress_stage(&task);
+                            if RemoteDelegationProgressPayload::STAGE_CANCELLED
+                                .eq_ignore_ascii_case(&stage)
+                                || RemoteDelegationProgressPayload::STAGE_COMPLETED
+                                    .eq_ignore_ascii_case(&stage)
+                                || RemoteDelegationProgressPayload::STAGE_FAILED
+                                    .eq_ignore_ascii_case(&stage)
+                            {
+                                if let Some(mcp_task_id) =
+                                    RemoteDelegationProgressPayload::read_mcp_task_id(&task)
+                                {
+                                    remote_mcp_lifecycle::mark_terminal(&mcp_task_id, &stage);
+                                }
+                            }
+                        }
+                        run_result
+                    }
+                    Err(ref e) => {
+                        if background_completion {
+                            fail_deferred_a2a_handoff(&task, Some(e.as_str()));
+                        }
+                        run_result
+                    }
+                };
+
+                // finally: clear the deferred A2A task id. The task scope itself
+                // auto-clears on scope exit (mirrors Java `clearTaskScope`).
+                deferred_a2a_settle::clear_current_a2a_task_id();
+
+                final_result
+            },
+        )
+        .await;
+
+        let result = result?;
+
+        log::info!(
+            "[EXECUTOR] done sessionId={}, executorType={}, taskId={}, resultType={}",
+            session.session_id(),
+            Self::TASK_TYPE,
+            task_id,
+            result
+                .get("result_type")
+                .and_then(Value::as_str)
+                .unwrap_or(""),
+        );
+
+        let has_output_stream = stream_support::has_output_stream(session);
+        let llm_output_streamed = session
+            .get_state(REACT_LLM_OUTPUT_STREAMED)
+            .map(|v| v == Value::Bool(true))
+            .unwrap_or(false);
+        let payload = streaming_completion_payload(&result, has_output_stream, llm_output_streamed);
+        let chunk = ControllerOutputChunk::new(
+            0,
+            ControllerOutputPayload::task_completion(vec![DataFrame::json(payload)]),
+        )
+        .with_last_chunk();
+        Ok(vec![chunk])
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Helpers - mirrors of Java `ReActTaskExecutor` private statics.
+// ---------------------------------------------------------------------------
+
+/// Extract the user-input Map from a react task's inputs. Mirrors Java
+/// `extractTaskInputs`. Prefers the Map carrying a `query` (the real user
+/// input); falls back to the first Map. A `LlmPendingResult` degrades to a
+/// generic Map across the `TaskManager` JSON boundary, so (as in Java) no typed
+/// pending is recoverable here and `run_from_pending` is never triggered from
+/// this path.
+fn extract_task_inputs(task: &Task) -> Result<Value, String> {
+    if task.inputs.is_empty() {
+        return Err("react task missing inputs".to_string());
+    }
+    let mut user_input: Option<Value> = None;
+    for df in &task.inputs {
+        if let DataFrame::Json { data } = df {
+            if let Value::Object(map) = data {
+                if map.contains_key("query") {
+                    user_input = Some(data.clone());
+                } else if user_input.is_none() {
+                    user_input = Some(data.clone());
+                }
+            }
+        }
+    }
+    user_input.ok_or_else(|| "react task inputs must include user input Map".to_string())
+}
+
+/// Build the streaming task-completion payload, omitting the full `output` when
+/// it was already streamed as `llm_output` (to avoid replaying the entire
+/// answer over A2A/SSE). Mirrors Java `streamingCompletionPayload`. The two
+/// session-derived flags (`has_output_stream`, `llm_output_streamed`) are
+/// resolved by the caller so the core logic is pure and testable.
+fn streaming_completion_payload(
+    result: &Value,
+    has_output_stream: bool,
+    llm_output_streamed: bool,
+) -> Value {
+    if !has_output_stream {
+        return result.clone();
+    }
+    let mut payload = Map::new();
+    if let Some(result_type) = result.get("result_type") {
+        payload.insert("result_type".to_string(), result_type.clone());
+    }
+    let result_type_str = result.get("result_type").and_then(Value::as_str).unwrap_or("");
+    if "input_required".eq_ignore_ascii_case(result_type_str) {
+        if let Some(output) = result.get("output") {
+            if let Some(s) = value_to_string(output).filter(|s| !s.trim().is_empty()) {
+                payload.insert("output".to_string(), Value::String(s));
+            }
+        }
+        return Value::Object(payload);
+    }
+    let is_error = result.get("error").and_then(Value::as_bool).unwrap_or(false);
+    let force_finish = result
+        .get("_force_finish")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if let Some(output) = result.get("output") {
+        if let Some(s) = value_to_string(output).filter(|s| !s.trim().is_empty()) {
+            if is_error || !llm_output_streamed || force_finish {
+                payload.insert("output".to_string(), Value::String(s));
+            }
+        }
+    }
+    if is_error {
+        payload.insert("error".to_string(), Value::Bool(true));
+        if let Some(message) = result.get("message") {
+            if let Some(s) = value_to_string(message).filter(|s| !s.trim().is_empty()) {
+                payload.insert("message".to_string(), Value::String(s));
+            }
+        }
+    }
+    Value::Object(payload)
+}
+
+/// Remember the host-task-id -> a2a-task-id binding on the session state, so a
+/// later user-ack can settle the right deferred handoff. Mirrors Java
+/// `rememberHostA2aTaskBinding`.
+fn remember_host_a2a_task_binding(session: &AgentSessionApi, host_task_id: &str, task: &Task) {
+    let Some(metadata) = task.metadata.as_ref().and_then(Value::as_object) else {
+        return;
+    };
+    let Some(a2a_task_id) = metadata.get(InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID)
+    else {
+        return;
+    };
+    let Some(a2a_task_id_str) = value_to_string(a2a_task_id).filter(|s| !s.trim().is_empty()) else {
+        return;
+    };
+    let mut map = Map::new();
+    if let Some(Value::Object(existing)) =
+        session.get_state(InFlightDelegationKeys::STATE_HOST_A2A_TASK_MAP)
+    {
+        for (k, v) in existing {
+            map.insert(k.clone(), v.clone());
+        }
+    }
+    map.insert(host_task_id.to_string(), Value::String(a2a_task_id_str));
+    let mut state = HashMap::new();
+    state.insert(
+        InFlightDelegationKeys::STATE_HOST_A2A_TASK_MAP.to_string(),
+        Value::Object(map),
+    );
+    session.update_state(state);
+}
+
+/// Re-bind the inbound A2A task id on the react worker task-local (the A2A
+/// handler binds it on its own thread; tool rails and MCP handoff run here).
+/// Mirrors Java `bindDeferredA2aTaskIdForExecution`.
+fn bind_deferred_a2a_task_id_for_execution(
+    task: &Task,
+    mcp_progress_payload: Option<&McpAsyncTaskProgressPayload>,
+) {
+    let mut a2a_task_id = read_deferred_a2a_task_id(task);
+    let blank = a2a_task_id
+        .as_deref()
+        .map(|s| s.trim().is_empty())
+        .unwrap_or(true);
+    if blank {
+        if let Some(payload) = mcp_progress_payload {
+            if let Some(id) = payload.a2a_task_id() {
+                a2a_task_id = Some(id.to_string());
+            }
+        }
+    }
+    if let Some(id) = a2a_task_id.filter(|s| !s.trim().is_empty()) {
+        deferred_a2a_settle::set_current_a2a_task_id(Some(id));
+    }
+}
+
+/// Read the deferred (or remote) A2A task id from task metadata. Mirrors Java
+/// `readDeferredA2aTaskId`.
+fn read_deferred_a2a_task_id(task: &Task) -> Option<String> {
+    let metadata = task.metadata.as_ref().and_then(Value::as_object)?;
+    if let Some(v) = metadata.get(InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID) {
+        if let Some(s) = value_to_string(v).filter(|s| !s.trim().is_empty()) {
+            return Some(s);
+        }
+    }
+    if let Some(v) = metadata.get(InFlightDelegationKeys::METADATA_EVENT_A2A_TASK_ID) {
+        if let Some(s) = value_to_string(v).filter(|s| !s.trim().is_empty()) {
+            return Some(s);
+        }
+    }
+    None
+}
+
+/// Settle the deferred A2A handoff with the react result: normalize the result
+/// type/output, and - when an MCP long-hang still owns the A2A task - publish
+/// the result as delegation progress instead of a terminal answer. Mirrors Java
+/// `settleDeferredA2aHandoff`.
+fn settle_deferred_a2a_handoff(task: &Task, result: &Value) {
+    let Some(metadata) = task.metadata.as_ref().and_then(Value::as_object) else {
+        return;
+    };
+    let Some(a2a_task_id) = metadata.get(InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID)
+    else {
+        return;
+    };
+    let Some(a2a_task_id_str) = value_to_string(a2a_task_id).filter(|s| !s.trim().is_empty()) else {
+        return;
+    };
+
+    let mut settle = Map::new();
+    if let Value::Object(map) = result {
+        for (k, v) in map {
+            settle.insert(k.clone(), v.clone());
+        }
+    }
+
+    // Ensure a result_type (default "answer").
+    let rt_blank = settle
+        .get("result_type")
+        .and_then(|v| value_to_string(v).map(|s| s.trim().is_empty()))
+        .unwrap_or(true);
+    if rt_blank {
+        settle.insert("result_type".to_string(), Value::String("answer".to_string()));
+    }
+    // Background A2A is for SA async display - normalize non-settling leftovers
+    // to "answer".
+    let rt_str = settle.get("result_type").and_then(Value::as_str).unwrap_or("");
+    if "background_delegation_handoff".eq_ignore_ascii_case(rt_str) {
+        settle.insert("result_type".to_string(), Value::String("answer".to_string()));
+    }
+
+    // Prefer notify_sa_msg message already folded into output; keep the settle
+    // payload short - never invent from raw search tool JSON.
+    let output_val = settle
+        .get("output")
+        .cloned()
+        .or_else(|| settle.get("response").cloned());
+    match output_val
+        .as_ref()
+        .and_then(value_to_string)
+        .filter(|s| !s.trim().is_empty())
+    {
+        Some(s) => {
+            settle.insert("output".to_string(), Value::String(s));
+        }
+        None => {
+            settle.insert(
+                "output".to_string(),
+                Value::String("后台委派结果已同步".to_string()),
+            );
+        }
+    }
+
+    // MCP long-hang still owns this A2A task: publish startup text as progress
+    // and keep the stream open for working / input_required / cancelled /
+    // completed.
+    let rt_str = settle.get("result_type").and_then(Value::as_str).unwrap_or("");
+    if async_delegation_bridge::default_registry().has_bridge_for_a2a_task_id(&a2a_task_id_str)
+        && !is_input_required_type(rt_str)
+        && !"error".eq_ignore_ascii_case(rt_str)
+    {
+        settle.insert(
+            "result_type".to_string(),
+            Value::String(RESULT_TYPE_DELEGATION_PROGRESS.to_string()),
+        );
+        let mut meta = match settle.get("_meta") {
+            Some(Value::Object(m)) => stringify_meta(m),
+            _ => Map::new(),
+        };
+        meta.entry("stage".to_string())
+            .or_insert(Value::String("working".to_string()));
+        settle.insert("_meta".to_string(), Value::Object(meta));
+    }
+
+    deferred_a2a_settle::complete(&a2a_task_id_str, Some(Value::Object(settle)));
+}
+
+/// Whether a result-type value denotes `input_required` (case-insensitive,
+/// trimmed). Mirrors Java `isInputRequiredType`.
+fn is_input_required_type(result_type: &str) -> bool {
+    "input_required".eq_ignore_ascii_case(result_type.trim())
+}
+
+/// Stringify metadata map keys (values kept as-is). Mirrors Java
+/// `stringifyMeta` (java stringifies `Map<?,?>` keys; rust keys are already
+/// `String`, so this is a structural clone for parity).
+fn stringify_meta(raw: &Map<String, Value>) -> Map<String, Value> {
+    raw.iter()
+        .map(|(k, v)| (k.to_string(), v.clone()))
+        .collect()
+}
+
+/// Fail the deferred A2A handoff with an error. Mirrors Java
+/// `failDeferredA2aHandoff`.
+fn fail_deferred_a2a_handoff(task: &Task, error: Option<&str>) {
+    let Some(metadata) = task.metadata.as_ref().and_then(Value::as_object) else {
+        return;
+    };
+    let Some(a2a_task_id) = metadata.get(InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID)
+    else {
+        return;
+    };
+    let Some(a2a_task_id_str) = value_to_string(a2a_task_id).filter(|s| !s.trim().is_empty()) else {
+        return;
+    };
+    deferred_a2a_settle::fail(&a2a_task_id_str, error);
+}
+
+/// Mirror Java `String.valueOf(Object)` for a serde `Value`: JSON-null -> `None`
+/// (java `Map.get` returns null for absent keys AND JSON-null values), String ->
+/// the string, other -> its JSON serialization. Replicates the private
+/// `value_to_string` in `background_delegation_result_publisher`.
+fn value_to_string(v: &Value) -> Option<String> {
+    match v {
+        Value::Null => None,
+        Value::String(s) => Some(s.clone()),
+        other => Some(other.to_string()),
+    }
+}
+
+/// `ReActTaskExecutor` satisfies the duplex executor seam - its inherent
+/// `execute_ability` already takes `&AgentSessionApi` (matching the duplex
+/// session model, not base `TaskExecutor`'s `&mut Session`). The pause/cancel
+/// defaults (no-op) mirror Java's `ReActTaskExecutor` which does not override
+/// `canPause`/`canCancel`.
+#[async_trait]
+impl DuplexTaskExecutor for ReActTaskExecutor {
+    async fn execute_ability(
+        &self,
+        task_id: &str,
+        session: &AgentSessionApi,
+    ) -> Result<Vec<ControllerOutputChunk>, String> {
+        // Delegate to the inherent method (inherent methods take priority over
+        // trait methods, so this is not recursive).
+        ReActTaskExecutor::execute_ability(self, task_id, session).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn task_with_inputs(inputs: Vec<Value>) -> Task {
+        let mut task = Task::new("session-1", "task-1", "react");
+        task.inputs = inputs
+            .into_iter()
+            .map(|v| match v {
+                Value::Object(_) => DataFrame::json(v),
+                _ => DataFrame::text(v.to_string().trim_matches('"')),
+            })
+            .collect();
+        task
+    }
+
+    fn task_with_metadata(metadata: Value) -> Task {
+        let mut task = Task::new("session-1", "task-1", "react");
+        task.metadata = Some(metadata);
+        task
+    }
+
+    // ---- extract_task_inputs ----
+
+    #[test]
+    fn extract_inputs_prefers_query_bearing_map() {
+        // First Map lacks `query` (a degraded LlmPendingResult), second carries
+        // `query` - the query-bearing Map must win.
+        let task = task_with_inputs(vec![
+            json!({"response": "pending-stub"}),
+            json!({"query": "where is the cafe"}),
+        ]);
+        let got = extract_task_inputs(&task).unwrap();
+        assert_eq!(got, json!({"query": "where is the cafe"}));
+    }
+
+    #[test]
+    fn extract_inputs_falls_back_to_first_map() {
+        let task = task_with_inputs(vec![json!({"foo": "bar"})]);
+        let got = extract_task_inputs(&task).unwrap();
+        assert_eq!(got, json!({"foo": "bar"}));
+    }
+
+    #[test]
+    fn extract_inputs_errors_when_empty() {
+        let task = task_with_inputs(vec![]);
+        let err = extract_task_inputs(&task).unwrap_err();
+        assert!(err.contains("missing inputs"));
+    }
+
+    #[test]
+    fn extract_inputs_errors_when_no_map() {
+        // Only a text frame - no user-input Map.
+        let mut task = Task::new("s", "t", "react");
+        task.inputs = vec![DataFrame::text("just text")];
+        let err = extract_task_inputs(&task).unwrap_err();
+        assert!(err.contains("user input Map"));
+    }
+
+    // ---- streaming_completion_payload ----
+
+    #[test]
+    fn streaming_payload_no_output_stream_returns_result_unchanged() {
+        let result = json!({"result_type": "answer", "output": "hello"});
+        let got = streaming_completion_payload(&result, false, false);
+        assert_eq!(got, result);
+    }
+
+    #[test]
+    fn streaming_payload_input_required_keeps_output() {
+        let result = json!({"result_type": "input_required", "output": "need more info"});
+        let got = streaming_completion_payload(&result, true, true);
+        assert_eq!(got.get("output").and_then(Value::as_str), Some("need more info"));
+        assert_eq!(got.get("result_type").and_then(Value::as_str), Some("input_required"));
+    }
+
+    #[test]
+    fn streaming_payload_omits_output_when_already_streamed() {
+        let result = json!({"result_type": "answer", "output": "streamed answer"});
+        let got = streaming_completion_payload(&result, true, true);
+        // llm_output_streamed=true and not error/force_finish -> output omitted.
+        assert!(got.get("output").is_none());
+    }
+
+    #[test]
+    fn streaming_payload_keeps_output_when_not_streamed() {
+        let result = json!({"result_type": "answer", "output": "fresh answer"});
+        let got = streaming_completion_payload(&result, true, false);
+        assert_eq!(got.get("output").and_then(Value::as_str), Some("fresh answer"));
+    }
+
+    #[test]
+    fn streaming_payload_keeps_output_on_error_even_if_streamed() {
+        let result = json!({
+            "result_type": "answer",
+            "output": "boom",
+            "error": true,
+            "message": "something failed"
+        });
+        let got = streaming_completion_payload(&result, true, true);
+        assert_eq!(got.get("output").and_then(Value::as_str), Some("boom"));
+        assert_eq!(got.get("error"), Some(&Value::Bool(true)));
+        assert_eq!(got.get("message").and_then(Value::as_str), Some("something failed"));
+    }
+
+    #[test]
+    fn streaming_payload_force_finish_keeps_output() {
+        let result = json!({"result_type": "answer", "output": "forced", "_force_finish": true});
+        let got = streaming_completion_payload(&result, true, true);
+        assert_eq!(got.get("output").and_then(Value::as_str), Some("forced"));
+    }
+
+    #[test]
+    fn streaming_payload_omits_blank_output() {
+        let result = json!({"result_type": "answer", "output": "   "});
+        let got = streaming_completion_payload(&result, true, false);
+        assert!(got.get("output").is_none());
+    }
+
+    // ---- value_to_string ----
+
+    #[test]
+    fn value_to_string_maps_null_string_other() {
+        assert_eq!(value_to_string(&Value::Null), None);
+        assert_eq!(value_to_string(&json!("abc")), Some("abc".to_string()));
+        assert_eq!(value_to_string(&json!(42)), Some("42".to_string()));
+        assert_eq!(value_to_string(&json!(true)), Some("true".to_string()));
+    }
+
+    // ---- is_input_required_type ----
+
+    #[test]
+    fn is_input_required_case_insensitive_trimmed() {
+        assert!(is_input_required_type("input_required"));
+        assert!(is_input_required_type("  INPUT_REQUIRED  "));
+        assert!(!is_input_required_type("answer"));
+        assert!(!is_input_required_type(""));
+    }
+
+    // ---- read_deferred_a2a_task_id ----
+
+    #[test]
+    fn read_deferred_prefers_deferred_key() {
+        let task = task_with_metadata(json!({
+            InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID: "a2a-deferred",
+            InFlightDelegationKeys::METADATA_EVENT_A2A_TASK_ID: "a2a-remote"
+        }));
+        assert_eq!(read_deferred_a2a_task_id(&task).as_deref(), Some("a2a-deferred"));
+    }
+
+    #[test]
+    fn read_deferred_falls_back_to_remote_key() {
+        let task = task_with_metadata(json!({
+            InFlightDelegationKeys::METADATA_EVENT_A2A_TASK_ID: "a2a-remote"
+        }));
+        assert_eq!(read_deferred_a2a_task_id(&task).as_deref(), Some("a2a-remote"));
+    }
+
+    #[test]
+    fn read_deferred_skips_blank_and_returns_none() {
+        let task = task_with_metadata(json!({
+            InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID: "  ",
+            InFlightDelegationKeys::METADATA_EVENT_A2A_TASK_ID: Value::Null
+        }));
+        assert_eq!(read_deferred_a2a_task_id(&task), None);
+    }
+
+    #[test]
+    fn read_deferred_none_without_metadata() {
+        let task = Task::new("s", "t", "react");
+        assert_eq!(read_deferred_a2a_task_id(&task), None);
+    }
+
+    // ---- bind_deferred_a2a_task_id_for_execution ----
+
+    #[tokio::test]
+    async fn bind_deferred_sets_current_a2a_task_id_from_task() {
+        let task = task_with_metadata(json!({
+            InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID: "a2a-1"
+        }));
+        deferred_a2a_settle::bind_a2a_task_id(None, async {
+            bind_deferred_a2a_task_id_for_execution(&task, None);
+            assert_eq!(
+                deferred_a2a_settle::current_a2a_task_id().as_deref(),
+                Some("a2a-1")
+            );
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn bind_deferred_falls_back_to_mcp_payload_a2a_task_id() {
+        // No a2a id in task metadata, but the mcp progress payload carries one.
+        let task = Task::new("s", "t", "react");
+        let payload = McpAsyncTaskProgressPayload::builder()
+            .stage("working")
+            .a2a_task_id(Some("a2a-from-mcp".to_string()))
+            .build()
+            .expect("stage is non-blank");
+        deferred_a2a_settle::bind_a2a_task_id(None, async {
+            bind_deferred_a2a_task_id_for_execution(&task, Some(&payload));
+            assert_eq!(
+                deferred_a2a_settle::current_a2a_task_id().as_deref(),
+                Some("a2a-from-mcp")
+            );
+        })
+        .await;
+    }
+
+    // ---- settle_deferred_a2a_handoff / fail_deferred_a2a_handoff ----
+
+    #[tokio::test]
+    async fn settle_completes_slot_with_normalized_answer() {
+        // Keep the register receiver alive across the complete() call: tokio
+        // watch::Sender::send returns Err (and does NOT store the value) when no
+        // receiver is subscribed. In real usage the A2A handler holds this
+        // receiver while awaiting; the test must mirror that.
+        let _rx = deferred_a2a_settle::register("a2a-settle-1");
+        let task = task_with_metadata(json!({
+            InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID: "a2a-settle-1"
+        }));
+        // result_type missing + blank output -> normalized to "answer" with the
+        // default sync message.
+        settle_deferred_a2a_handoff(&task, &json!({}));
+        let settled = deferred_a2a_settle::await_result("a2a-settle-1", Duration::from_secs(1))
+            .await
+            .expect("slot should be fulfilled");
+        assert_eq!(settled.get("result_type").and_then(Value::as_str), Some("answer"));
+        assert_eq!(
+            settled.get("output").and_then(Value::as_str),
+            Some("后台委派结果已同步")
+        );
+    }
+
+    #[tokio::test]
+    async fn settle_keeps_result_type_and_output_when_present() {
+        let _rx = deferred_a2a_settle::register("a2a-settle-2");
+        let task = task_with_metadata(json!({
+            InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID: "a2a-settle-2"
+        }));
+        settle_deferred_a2a_handoff(
+            &task,
+            &json!({"result_type": "answer", "output": "the real answer"}),
+        );
+        let settled = deferred_a2a_settle::await_result("a2a-settle-2", Duration::from_secs(1))
+            .await
+            .unwrap();
+        assert_eq!(settled.get("result_type").and_then(Value::as_str), Some("answer"));
+        assert_eq!(settled.get("output").and_then(Value::as_str), Some("the real answer"));
+    }
+
+    #[tokio::test]
+    async fn settle_normalizes_background_delegation_handoff_to_answer() {
+        let _rx = deferred_a2a_settle::register("a2a-settle-3");
+        let task = task_with_metadata(json!({
+            InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID: "a2a-settle-3"
+        }));
+        settle_deferred_a2a_handoff(
+            &task,
+            &json!({"result_type": "background_delegation_handoff", "output": "x"}),
+        );
+        let settled = deferred_a2a_settle::await_result("a2a-settle-3", Duration::from_secs(1))
+            .await
+            .unwrap();
+        assert_eq!(settled.get("result_type").and_then(Value::as_str), Some("answer"));
+    }
+
+    #[tokio::test]
+    async fn fail_completes_slot_with_error_payload() {
+        let _rx = deferred_a2a_settle::register("a2a-fail-1");
+        let task = task_with_metadata(json!({
+            InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID: "a2a-fail-1"
+        }));
+        fail_deferred_a2a_handoff(&task, Some("kaboom"));
+        let settled = deferred_a2a_settle::await_result("a2a-fail-1", Duration::from_secs(1))
+            .await
+            .unwrap();
+        assert_eq!(settled.get("result_type").and_then(Value::as_str), Some("answer"));
+        assert_eq!(settled.get("error"), Some(&Value::Bool(true)));
+        assert!(settled
+            .get("output")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .contains("kaboom"));
+    }
+
+    #[test]
+    fn settle_noop_without_deferred_a2a_metadata() {
+        let task = Task::new("s", "t", "react");
+        // No metadata -> settle is a no-op (no slot registered, no panic).
+        settle_deferred_a2a_handoff(&task, &json!({"result_type": "answer"}));
+        assert!(!deferred_a2a_settle::has_pending("rte-noop-none"));
+    }
+
+    // ---- task_type sanity ----
+
+    #[test]
+    fn task_type_constant_is_react() {
+        assert_eq!(ReActTaskExecutor::TASK_TYPE, "react");
+    }
+}

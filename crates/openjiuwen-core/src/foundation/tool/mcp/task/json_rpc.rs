@@ -1,0 +1,317 @@
+//! MCP task wire codec - builds JSON-RPC params and parses task state.
+//!
+//! Mirrors Java `com.openjiuwen.core.foundation.tool.mcp.task.McpTaskJsonRpc`.
+//! Honors the MCP Tasks extension specification: `pollIntervalMs`/`ttlMs` field
+//! names, `inputRequests` on `input_required`, the inlined `result`/`error` on
+//! terminal states, and `tasks/update` for submitting client responses.
+//! Legacy payloads using the unsuffixed `pollInterval`/`ttl` names are still
+//! accepted. User request `_meta` is merged with the task client-capability
+//! declaration ("user intent wins").
+
+use serde_json::{Map, Value};
+
+use super::elicit::ElicitResult;
+use super::state::McpTaskState;
+use super::status::McpTaskStatus;
+
+/// Capability declaration key placed under `_meta` for the tasks extension.
+pub const CLIENT_CAPABILITIES_META_KEY: &str = "io.modelcontextprotocol/clientCapabilities";
+
+/// Build task-augmented `tools/call` params - mirrors Java
+/// `buildTaskToolCallParams`.
+pub fn build_task_tool_call_params(
+    tool_name: &str,
+    arguments: &Value,
+    ttl_ms: u64,
+    meta: Option<&Value>,
+) -> Value {
+    let args = if arguments.is_null() {
+        serde_json::json!({})
+    } else {
+        arguments.clone()
+    };
+    serde_json::json!({
+        "name": tool_name,
+        "arguments": args,
+        "task": { "ttl": ttl_ms },
+        "_meta": build_merged_meta(meta),
+    })
+}
+
+/// Merge the user request `_meta` with the task client-capability declaration.
+///
+/// The capability declaration is always present so the server treats the
+/// request as task-augmented. User keys are applied afterwards, so a caller may
+/// override the capability key ("user intent wins").
+fn build_merged_meta(user_meta: Option<&Value>) -> Value {
+    let mut merged = Map::new();
+    merged.insert(
+        CLIENT_CAPABILITIES_META_KEY.to_string(),
+        serde_json::json!({ "extensions": { "io.modelcontextprotocol/tasks": {} } }),
+    );
+    if let Some(user) = user_meta {
+        if let Some(obj) = user.as_object() {
+            for (k, v) in obj {
+                merged.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    Value::Object(merged)
+}
+
+pub fn build_get_task_params(task_id: &str) -> Value {
+    serde_json::json!({ "taskId": task_id })
+}
+
+pub fn build_task_result_params(task_id: &str) -> Value {
+    serde_json::json!({ "taskId": task_id })
+}
+
+/// Build `tasks/update` params carrying client responses to outstanding
+/// `inputRequests` - mirrors Java `buildTaskUpdateParams`.
+pub fn build_task_update_params(task_id: &str, input_responses: &Value) -> Value {
+    let responses = if input_responses.is_null() {
+        serde_json::json!({})
+    } else {
+        input_responses.clone()
+    };
+    serde_json::json!({ "taskId": task_id, "inputResponses": responses })
+}
+
+/// Whether a response is a direct `CallToolResult` (not a task state) -
+/// mirrors Java `isDirectToolResult`.
+pub fn is_direct_tool_result(response: &Value) -> bool {
+    let obj = match response.as_object() {
+        Some(o) if !o.is_empty() => o,
+        _ => return false,
+    };
+    if obj
+        .get("task")
+        .and_then(|v| v.as_object())
+        .map_or(false, |t| t.contains_key("taskId"))
+    {
+        return false;
+    }
+    // A CreateTaskResult / tasks/get response carries taskId + status at the
+    // top level (no "task" wrapper), so it is not a direct CallToolResult.
+    if obj.contains_key("taskId") && obj.contains_key("status") {
+        return false;
+    }
+    obj.contains_key("content") || obj.get("isError").and_then(|v| v.as_bool()).unwrap_or(false)
+}
+
+/// Parse a task state from a `tasks/get` / create response - mirrors Java
+/// `parseTaskState`.
+pub fn parse_task_state(response: &Value) -> Result<McpTaskState, String> {
+    let task_map = extract_task_map(response);
+    let obj = task_map
+        .as_object()
+        .ok_or_else(|| format!("Task response is not an object: {}", response))?;
+
+    let task_id = obj
+        .get("taskId")
+        .and_then(value_to_string)
+        .unwrap_or_default();
+    if task_id.trim().is_empty() {
+        return Err(format!("Task response missing taskId: {}", response));
+    }
+    let status_raw = obj.get("status").and_then(value_to_string).unwrap_or_default();
+    let status = McpTaskStatus::from_value(&status_raw)?;
+    let poll_interval = first_present(obj, &["pollIntervalMs", "pollInterval"])
+        .and_then(long_value)
+        .unwrap_or(1_000);
+    let ttl = obj.get("ttlMs").or_else(|| obj.get("ttl")).and_then(long_value);
+    let status_message = obj.get("statusMessage").and_then(value_to_string);
+    let input_requests = obj.get("inputRequests").cloned().unwrap_or(Value::Null);
+    let final_result = obj.get("result").or_else(|| obj.get("error")).cloned();
+
+    Ok(McpTaskState::new(
+        task_id,
+        status,
+        status_message,
+        poll_interval,
+        ttl,
+        input_requests,
+        final_result,
+    ))
+}
+
+/// Extract the task map: honor a `task` wrapper, else treat the whole response
+/// as the task map (spec inlines task fields at top level for tasks/get /
+/// CreateTaskResult) - mirrors Java `extractTaskMap`.
+pub fn extract_task_map(response: &Value) -> Value {
+    if let Some(task) = response.get("task") {
+        if task.is_object() {
+            return task.clone();
+        }
+    }
+    response.clone()
+}
+
+/// Convert a `tasks/result` response into a `CallToolResult`-shaped JSON -
+/// mirrors Java `toCallToolResult`. An empty response becomes an error result.
+pub fn to_call_tool_result(response: &Value) -> Value {
+    let empty = response.is_null()
+        || (response.is_object() && response.as_object().unwrap().is_empty());
+    if empty {
+        return serde_json::json!({
+            "isError": true,
+            "content": [{ "type": "text", "text": "Empty tool result" }]
+        });
+    }
+    response.clone()
+}
+
+/// Extract the first `elicitation/create` entry from `inputRequests`
+/// (key + params), or `None` - mirrors Java `firstElicitationRequest`.
+pub fn first_elicitation_request(input_requests: &Value) -> Option<InputRequestEntry> {
+    let obj = input_requests.as_object()?;
+    if obj.is_empty() {
+        return None;
+    }
+    for (key, value) in obj {
+        let req = match value.as_object() {
+            Some(r) => r,
+            None => continue,
+        };
+        let method = req.get("method").and_then(value_to_string).unwrap_or_default();
+        if method != "elicitation/create" {
+            log::debug!(
+                "[MCP-TASK] skipping non-elicitation inputRequest key={} method={}",
+                key,
+                method
+            );
+            continue;
+        }
+        let params = req.get("params").cloned().unwrap_or(Value::Null);
+        return Some(InputRequestEntry {
+            key: key.clone(),
+            params,
+        });
+    }
+    None
+}
+
+/// Build the `inputResponses` payload for a single elicitation key from an
+/// `ElicitResult` - mirrors Java `elicitResultToInputResponse`.
+pub fn elicit_result_to_input_response(result: &ElicitResult) -> Value {
+    let mut response = Map::new();
+    response.insert(
+        "action".to_string(),
+        Value::String(result.action.as_str().to_string()),
+    );
+    if let Some(content) = &result.content {
+        if !content.is_null() {
+            response.insert("content".to_string(), content.clone());
+        }
+    }
+    Value::Object(response)
+}
+
+/// A single outstanding input request: its key (for matching the response) and
+/// the deserialized `params` (carrying message/schema) - mirrors Java
+/// `record InputRequestEntry`.
+#[derive(Debug, Clone)]
+pub struct InputRequestEntry {
+    pub key: String,
+    pub params: Value,
+}
+
+fn value_to_string(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Null => None,
+        other => Some(other.to_string()),
+    }
+}
+
+fn long_value(v: &Value) -> Option<u64> {
+    v.as_u64().or_else(|| {
+        v.as_i64()
+            .filter(|i| *i >= 0)
+            .map(|i| i as u64)
+            .or_else(|| v.as_f64().map(|f| f as u64))
+            .or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok()))
+    })
+}
+
+fn first_present<'a>(obj: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a Value> {
+    for k in keys {
+        if let Some(v) = obj.get(*k) {
+            if !v.is_null() {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direct_tool_result_detected() {
+        assert!(is_direct_tool_result(&serde_json::json!({
+            "content": [{"type": "text", "text": "hi"}]
+        })));
+        assert!(is_direct_tool_result(&serde_json::json!({ "isError": true })));
+        // task-wrapped -> not direct
+        assert!(!is_direct_tool_result(&serde_json::json!({
+            "task": { "taskId": "t1" }
+        })));
+        // top-level taskId+status -> not direct
+        assert!(!is_direct_tool_result(&serde_json::json!({
+            "taskId": "t1", "status": "working"
+        })));
+    }
+
+    #[test]
+    fn parse_task_state_with_legacy_fields() {
+        let resp = serde_json::json!({
+            "taskId": "t1",
+            "status": "WORKING",
+            "pollInterval": 500,
+            "ttl": 30000,
+            "statusMessage": "running",
+            "inputRequests": {},
+            "result": { "content": [] }
+        });
+        let s = parse_task_state(&resp).unwrap();
+        assert_eq!(s.task_id, "t1");
+        assert_eq!(s.status, McpTaskStatus::Working);
+        assert_eq!(s.poll_interval_ms, 500);
+        assert_eq!(s.ttl_ms, Some(30000));
+        assert!(s.final_result.is_some());
+    }
+
+    #[test]
+    fn parse_task_state_error_fallback() {
+        let resp = serde_json::json!({
+            "taskId": "t2", "status": "failed", "error": "boom"
+        });
+        let s = parse_task_state(&resp).unwrap();
+        assert_eq!(s.status, McpTaskStatus::Failed);
+        assert_eq!(s.final_result.unwrap(), serde_json::json!("boom"));
+    }
+
+    #[test]
+    fn first_elicitation_extracts_params() {
+        let reqs = serde_json::json!({
+            "k1": { "method": "elicitation/create", "params": { "message": "hi", "requestedSchema": {"type":"object"} } },
+            "k2": { "method": "other" }
+        });
+        let e = first_elicitation_request(&reqs).unwrap();
+        assert_eq!(e.key, "k1");
+        assert_eq!(e.params["message"], "hi");
+    }
+
+    #[test]
+    fn merged_meta_user_wins() {
+        let user = serde_json::json!({ "io.modelcontextprotocol/clientCapabilities": {"x": 1} });
+        let m = build_merged_meta(Some(&user));
+        // user override wins
+        assert_eq!(m["io.modelcontextprotocol/clientCapabilities"]["x"], 1);
+        assert!(m.get("extensions").is_none());
+    }
+}

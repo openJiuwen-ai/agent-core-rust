@@ -1,0 +1,304 @@
+//! Runtime configuration for `ReactLoop` (model, prompt, iterations, context).
+//! Mirrors Java `ReactRuntimeConfig`.
+//!
+//! Java `contextProcessors` is `List<ContextEngine.ProcessorSpec>`; rust uses
+//! `Vec<ProcessorSpec>` from `context_engine::schema`. `historyMessages` is
+//! `Vec<BaseMessage>`. Implements `BackgroundCompletionQueryFormatterSource`.
+
+use crate::context_engine::schema::ProcessorSpec;
+use crate::duplexagent::react::background_completion_policy::BackgroundCompletionPolicy;
+use crate::duplexagent::schema::background_completion::{
+    BackgroundCompletionQueryFormatter, DefaultBackgroundCompletionQueryFormatter,
+};
+use crate::duplexagent::schema::in_flight_placeholder::{
+    DefaultInFlightPlaceholderFormatter, InFlightPlaceholderFormatter,
+};
+use crate::foundation::llm::BaseMessage;
+use crate::single_agent::react_config::ReActAgentConfig;
+
+use super::background_completion_policy::BackgroundCompletionPolicyBuilder;
+use super::session_history_loader::SessionHistoryLoader;
+use std::sync::Arc;
+
+#[derive(Clone)]
+pub struct ReactRuntimeConfig {
+    react_config: ReActAgentConfig,
+    system_prompt: String,
+    background_completion_system_prompt: Option<String>,
+    remote_delegation_progress_system_prompt: Option<String>,
+    background_completion_query_formatter: Arc<dyn BackgroundCompletionQueryFormatter>,
+    in_flight_placeholder_formatter: Arc<dyn InFlightPlaceholderFormatter>,
+    background_completion_policy: BackgroundCompletionPolicy,
+    context_processors: Vec<ProcessorSpec>,
+    history_messages: Vec<BaseMessage>,
+    agent_id: Option<String>,
+    session_history_loader: Option<Arc<dyn SessionHistoryLoader>>,
+    llm_streaming: bool,
+}
+
+impl ReactRuntimeConfig {
+    /// Mirror Java 2-arg ctor (no processors/history).
+    pub fn new(react_config: ReActAgentConfig, system_prompt: impl Into<String>) -> Self {
+        Self::builder()
+            .react_config(react_config)
+            .system_prompt(system_prompt)
+            .build()
+    }
+
+    /// Mirror Java 4-arg legacy ctor (processors + history).
+    pub fn with_processors_and_history(
+        react_config: ReActAgentConfig,
+        system_prompt: impl Into<String>,
+        context_processors: Vec<ProcessorSpec>,
+        history_messages: Vec<BaseMessage>,
+    ) -> Self {
+        Self::builder()
+            .react_config(react_config)
+            .system_prompt(system_prompt)
+            .context_processors(context_processors)
+            .history_messages(history_messages)
+            .build()
+    }
+
+    pub fn react_config(&self) -> &ReActAgentConfig {
+        &self.react_config
+    }
+    pub fn system_prompt(&self) -> &str {
+        &self.system_prompt
+    }
+    pub fn background_completion_system_prompt(&self) -> Option<&str> {
+        self.background_completion_system_prompt.as_deref()
+    }
+    pub fn remote_delegation_progress_system_prompt(&self) -> Option<&str> {
+        self.remote_delegation_progress_system_prompt.as_deref()
+    }
+    pub fn background_completion_query_formatter(&self) -> &dyn BackgroundCompletionQueryFormatter {
+        self.background_completion_query_formatter.as_ref()
+    }
+    pub fn in_flight_placeholder_formatter(&self) -> &dyn InFlightPlaceholderFormatter {
+        self.in_flight_placeholder_formatter.as_ref()
+    }
+    pub fn background_completion_policy(&self) -> &BackgroundCompletionPolicy {
+        &self.background_completion_policy
+    }
+    pub fn context_processors(&self) -> &[ProcessorSpec] {
+        &self.context_processors
+    }
+    /// Static history for tests only; production cross-session seed uses
+    /// `session_history_loader`. Mirrors Java `getHistoryMessages`.
+    pub fn history_messages(&self) -> &[BaseMessage] {
+        &self.history_messages
+    }
+    pub fn agent_id(&self) -> Option<&str> {
+        self.agent_id.as_deref()
+    }
+    pub fn session_history_loader(&self) -> Option<&dyn SessionHistoryLoader> {
+        self.session_history_loader.as_deref()
+    }
+    /// When true, `ReactLoop` prefers `model.stream()` and enables agent-event
+    /// streaming. Mirrors Java `isLlmStreaming`.
+    pub fn is_llm_streaming(&self) -> bool {
+        self.llm_streaming
+    }
+
+    pub fn builder() -> ReactRuntimeConfigBuilder {
+        ReactRuntimeConfigBuilder::default()
+    }
+}
+
+/// `ReactRuntimeConfig` resolves a query formatter without depending on the
+/// react runtime config - mirrors Java `BackgroundCompletionQueryFormatterSource`.
+impl crate::duplexagent::schema::background_completion::BackgroundCompletionQueryFormatterSource
+    for ReactRuntimeConfig
+{
+    fn background_completion_query_formatter(&self) -> &dyn BackgroundCompletionQueryFormatter {
+        ReactRuntimeConfig::background_completion_query_formatter(self)
+    }
+}
+
+#[derive(Default)]
+pub struct ReactRuntimeConfigBuilder {
+    react_config: Option<ReActAgentConfig>,
+    system_prompt: String,
+    background_completion_system_prompt: Option<String>,
+    remote_delegation_progress_system_prompt: Option<String>,
+    background_completion_query_formatter: Option<Arc<dyn BackgroundCompletionQueryFormatter>>,
+    in_flight_placeholder_formatter: Option<Arc<dyn InFlightPlaceholderFormatter>>,
+    background_completion_policy: Option<BackgroundCompletionPolicy>,
+    context_processors: Vec<ProcessorSpec>,
+    history_messages: Vec<BaseMessage>,
+    agent_id: Option<String>,
+    session_history_loader: Option<Arc<dyn SessionHistoryLoader>>,
+    llm_streaming: bool,
+}
+
+impl ReactRuntimeConfigBuilder {
+    pub fn react_config(mut self, react_config: ReActAgentConfig) -> Self {
+        self.react_config = Some(react_config);
+        self
+    }
+    pub fn system_prompt(mut self, system_prompt: impl Into<String>) -> Self {
+        self.system_prompt = system_prompt.into();
+        self
+    }
+    pub fn background_completion_system_prompt(
+        mut self,
+        prompt: Option<String>,
+    ) -> Self {
+        self.background_completion_system_prompt = prompt;
+        self
+    }
+    pub fn remote_delegation_progress_system_prompt(
+        mut self,
+        prompt: Option<String>,
+    ) -> Self {
+        self.remote_delegation_progress_system_prompt = prompt;
+        self
+    }
+    pub fn background_completion_query_formatter(
+        mut self,
+        formatter: Arc<dyn BackgroundCompletionQueryFormatter>,
+    ) -> Self {
+        self.background_completion_query_formatter = Some(formatter);
+        self
+    }
+    pub fn in_flight_placeholder_formatter(
+        mut self,
+        formatter: Arc<dyn InFlightPlaceholderFormatter>,
+    ) -> Self {
+        self.in_flight_placeholder_formatter = Some(formatter);
+        self
+    }
+    pub fn background_completion_policy(
+        mut self,
+        policy: BackgroundCompletionPolicy,
+    ) -> Self {
+        self.background_completion_policy = Some(policy);
+        self
+    }
+    pub fn context_processors(mut self, processors: Vec<ProcessorSpec>) -> Self {
+        self.context_processors = processors;
+        self
+    }
+    pub fn history_messages(mut self, messages: Vec<BaseMessage>) -> Self {
+        self.history_messages = messages;
+        self
+    }
+    pub fn agent_id(mut self, agent_id: impl Into<String>) -> Self {
+        self.agent_id = Some(agent_id.into());
+        self
+    }
+    pub fn session_history_loader(
+        mut self,
+        loader: Arc<dyn SessionHistoryLoader>,
+    ) -> Self {
+        self.session_history_loader = Some(loader);
+        self
+    }
+    pub fn llm_streaming(mut self, llm_streaming: bool) -> Self {
+        self.llm_streaming = llm_streaming;
+        self
+    }
+
+    /// Mirror Java `build()` (throws when `reactConfig == null`) as `Result`.
+    pub fn build(self) -> ReactRuntimeConfig {
+        let react_config = self.react_config.expect("reactConfig is required");
+        ReactRuntimeConfig {
+            react_config,
+            system_prompt: self.system_prompt,
+            background_completion_system_prompt: self.background_completion_system_prompt,
+            remote_delegation_progress_system_prompt: self.remote_delegation_progress_system_prompt,
+            background_completion_query_formatter: self
+                .background_completion_query_formatter
+                .unwrap_or_else(|| Arc::new(DefaultBackgroundCompletionQueryFormatter)),
+            in_flight_placeholder_formatter: self
+                .in_flight_placeholder_formatter
+                .unwrap_or_else(|| Arc::new(DefaultInFlightPlaceholderFormatter)),
+            background_completion_policy: self
+                .background_completion_policy
+                .unwrap_or_else(|| BackgroundCompletionPolicyBuilder::default().build()),
+            context_processors: self.context_processors,
+            history_messages: self.history_messages,
+            agent_id: self.agent_id,
+            session_history_loader: self.session_history_loader,
+            llm_streaming: self.llm_streaming,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_uses_defaults_for_formatters_and_policy() {
+        let cfg = ReactRuntimeConfig::new(ReActAgentConfig::new(), "sys prompt");
+        assert_eq!(cfg.system_prompt(), "sys prompt");
+        // default formatters
+        let _ = cfg.background_completion_query_formatter();
+        let _ = cfg.in_flight_placeholder_formatter();
+        assert_eq!(cfg.context_processors().len(), 0);
+        assert!(cfg.history_messages().is_empty());
+        assert!(!cfg.is_llm_streaming());
+        assert!(cfg.agent_id().is_none());
+    }
+
+    #[test]
+    fn with_processors_and_history_carries_them() {
+        let spec = ProcessorSpec::default();
+        let msg = BaseMessage {
+            role: "user".into(),
+            content: serde_json::Value::String("seed".into()),
+            name: None,
+            tool_call_id: None,
+            tool_calls: None,
+            reasoning_content: None,
+            metadata: None,
+        };
+        let cfg = ReactRuntimeConfig::with_processors_and_history(
+            ReActAgentConfig::new(),
+            "sys",
+            vec![spec],
+            vec![msg],
+        );
+        assert_eq!(cfg.context_processors().len(), 1);
+        assert_eq!(cfg.history_messages().len(), 1);
+    }
+
+    #[test]
+    fn builder_sets_all_fields() {
+        let cfg = ReactRuntimeConfig::builder()
+            .react_config(ReActAgentConfig::new())
+            .system_prompt("p")
+            .background_completion_system_prompt(Some("bg".to_string()))
+            .remote_delegation_progress_system_prompt(Some("rd".to_string()))
+            .agent_id("agent-1")
+            .llm_streaming(true)
+            .build();
+        assert_eq!(cfg.background_completion_system_prompt(), Some("bg"));
+        assert_eq!(cfg.remote_delegation_progress_system_prompt(), Some("rd"));
+        assert_eq!(cfg.agent_id(), Some("agent-1"));
+        assert!(cfg.is_llm_streaming());
+    }
+
+    #[test]
+    #[should_panic(expected = "reactConfig is required")]
+    fn build_without_react_config_panics() {
+        ReactRuntimeConfig::builder().system_prompt("p").build();
+    }
+
+    #[test]
+    fn implements_query_formatter_source() {
+        use crate::duplexagent::schema::background_completion::BackgroundCompletionQueryFormatterSource;
+        let cfg = ReactRuntimeConfig::new(ReActAgentConfig::new(), "sys");
+        // the trait method returns the same formatter as the direct accessor
+        let via_trait: &dyn BackgroundCompletionQueryFormatter =
+            BackgroundCompletionQueryFormatterSource::background_completion_query_formatter(&cfg);
+        let via_direct = cfg.background_completion_query_formatter();
+        // both default formatters produce the same output for a None payload
+        assert_eq!(
+            via_trait.format(None),
+            via_direct.format(None)
+        );
+    }
+}

@@ -26,8 +26,8 @@ import com.openjiuwen.core.duplexagent.schema.BackgroundDelegationCompletionPayl
 import com.openjiuwen.core.duplexagent.delegation.BackgroundDelegationResultPublisher;
 import com.openjiuwen.core.duplexagent.schema.DeferredA2aHandoffSettle;
 import com.openjiuwen.core.duplexagent.schema.InFlightDelegationKeys;
-import com.openjiuwen.core.duplexagent.mcp.tasks.McpAsyncTaskProgressHolder;
-import com.openjiuwen.core.duplexagent.schema.McpAsyncTaskProgressPayload;
+import com.openjiuwen.core.duplexagent.async.progress.McpAsyncTaskProgressHolder;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskProgressPayload;
 import com.openjiuwen.core.duplexagent.delegation.RemoteDelegationMcpTaskLifecycleRegistry;
 import com.openjiuwen.core.duplexagent.schema.RemoteDelegationProgressPayload;
 

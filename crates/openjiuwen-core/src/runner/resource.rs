@@ -991,7 +991,7 @@ mod tests {
     use super::*;
     use crate::foundation::tool::base::ToolCard;
     use crate::foundation::tool::function::LocalFunction;
-    use crate::single_agent::ability::AbilityManager;
+    use crate::single_agent::ability::BaseAbilityManager;
     use crate::single_agent::prompt_builder::SystemPromptBuilder;
     use crate::single_agent::rail::AgentRail;
     use async_trait::async_trait;
@@ -1250,7 +1250,7 @@ mod tests {
 
     struct DummyAgent {
         card: AgentCard,
-        ability: AbilityManager,
+        ability: BaseAbilityManager,
         prompt: SystemPromptBuilder,
     }
 
@@ -1258,7 +1258,7 @@ mod tests {
         fn new(id: &str) -> Self {
             Self {
                 card: AgentCard::new(id, id, "dummy"),
-                ability: AbilityManager::new(),
+                ability: BaseAbilityManager::new(),
                 prompt: SystemPromptBuilder::new(),
             }
         }
@@ -1267,8 +1267,8 @@ mod tests {
     #[async_trait]
     impl BaseAgent for DummyAgent {
         fn card(&self) -> &AgentCard { &self.card }
-        fn ability_manager(&self) -> &AbilityManager { &self.ability }
-        fn ability_manager_mut(&mut self) -> &mut AbilityManager { &mut self.ability }
+        fn ability_manager(&self) -> &BaseAbilityManager { &self.ability }
+        fn ability_manager_mut(&mut self) -> &mut BaseAbilityManager { &mut self.ability }
         fn prompt_builder(&self) -> &SystemPromptBuilder { &self.prompt }
         fn prompt_builder_mut(&mut self) -> &mut SystemPromptBuilder { &mut self.prompt }
         async fn register_rail(&mut self, _rail: Box<dyn AgentRail>) -> Result<(), crate::common::exception::BaseError> { Ok(()) }

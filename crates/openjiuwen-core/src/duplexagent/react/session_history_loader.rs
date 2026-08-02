@@ -1,0 +1,15 @@
+//! Loads conversation history to seed a new session before the first user
+//! message. Mirrors Java `SessionHistoryLoader`.
+//!
+//! Invoked only when the session has no persisted `context` state yet.
+
+use crate::foundation::llm::BaseMessage;
+
+/// Seed history loader. Returns user/assistant/tool messages only (no system),
+/// or empty if none. Java is a `@FunctionalInterface` returning
+/// `List<BaseMessage>`; Rust returns `Vec<BaseMessage>`.
+pub trait SessionHistoryLoader: Send + Sync {
+    /// `agent_id` from `ReactRuntimeConfig`, `session_id` is the current
+    /// session id. Returns seed messages or empty.
+    fn load(&self, agent_id: &str, session_id: &str) -> Vec<BaseMessage>;
+}

@@ -100,4 +100,18 @@ public final class JniRunner {
      * @return {@code workflowId + "_" + (workflowVersion ?: "")}
      */
     public static native String nativeGenerateWorkflowKey(String workflowId, String workflowVersion);
+
+    /**
+     * Sink a Java tool instance into the Rust {@code Runner::global()} resource
+     * manager as a callback tool (2c-β-6 tool dispatch bridge). Called by
+     * {@code ResourceMgr.addTool(tool, tag)} after its local registration so
+     * the Rust duplex {@code ReactLoop}'s {@code get_tool_from_resource_mgr}
+     * can resolve and really execute the instance.
+     *
+     * @param callback     the Java-side executable (invoked by Rust via JNI)
+     * @param toolCardJson JSON card descriptor ({id, name, description, input_params})
+     * @param tag          optional owner tag (e.g. agent card id); empty for untagged
+     * @return "added_callback_<name>" on success, or an error JSON string
+     */
+    public static native String nativeAddCallbackTool(JniToolCallback callback, String toolCardJson, String tag);
 }

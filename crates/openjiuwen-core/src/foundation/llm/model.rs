@@ -39,6 +39,23 @@ impl Model {
         })
     }
 
+    /// Test-only constructor that injects a pre-built client (bypasses
+    /// `create_model_client`). Used by the duplex live-layer tests
+    /// (`ReactLoop::invoke_plan_model_only`, matcher / scheduler paths) to
+    /// stub the model invoke without a live HTTP endpoint.
+    #[cfg(test)]
+    pub fn with_client(
+        client: Box<dyn BaseModelClient>,
+        model_client_config: ModelClientConfig,
+        model_config: Option<ModelRequestConfig>,
+    ) -> Self {
+        Self {
+            model_config: model_config.unwrap_or_default(),
+            model_client_config,
+            client,
+        }
+    }
+
     /// Non-streaming LLM invocation.
     pub async fn invoke(
         &self,

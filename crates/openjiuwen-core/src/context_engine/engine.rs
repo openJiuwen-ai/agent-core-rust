@@ -18,6 +18,7 @@ use crate::context_engine::processor::offloader::{
 };
 use crate::context_engine::schema::ProcessorSpec;
 use crate::session::checkpointer::SessionSnapshot;
+use crate::session::internal::BaseSession;
 
 // ---------------------------------------------------------------------------
 // Processor registry (mirrors Java ContextEngine.registerProcessor +
@@ -304,13 +305,61 @@ impl ContextEngine {
     /// Errors from the checkpointer are returned (not swallowed) so the
     /// ReAct loop can decide whether to continue. A failed save must not
     /// silently drop conversation state.
+    ///
+    /// This overload takes a concrete `&Session` (the `react_agent` runner
+    /// path). The duplexagent react loop holds an `AgentSessionApi` (not a
+    /// `Session`); use [`Self::save_contexts_for_agent_session`] for that.
     pub async fn save_contexts(&self, session: &crate::session::session::Session) -> Result<(), BaseError> {
         let session_id = session.get_session_id();
         let Some(cp) = session.checkpointer() else {
             log::debug!("save_contexts: no checkpointer on session {} (in-memory only)", session_id);
             return Ok(());
         };
+        self.save_snapshot(session_id, cp).await
+    }
 
+    /// `ContextEngine.saveContexts(AgentSessionApi)` overload for the
+    /// duplexagent react loop. Mirrors Java `ReactLoop`'s `finally` call
+    /// `contextEngine.saveContexts(session, null)` where `session` is the
+    /// `AgentSessionApi` held by the loop. Resolves the inner `AgentSession`
+    /// (which impls `BaseSession: CheckpointSession`) to recover the session
+    /// id + checkpointer, then delegates to [`Self::save_snapshot`].
+    ///
+    /// **API-gap rationale**: Rust's `save_contexts(&Session)` takes the
+    /// concrete `Session` struct (java's `Session` is an interface both
+    /// `Session` and `AgentSessionApi` implement); rust `AgentSessionApi`
+    /// holds an `Arc<AgentSession>` — a sibling `BaseSession` impl, not a
+    /// `Session`. This overload bridges the two without forcing a shared
+    /// super-trait, preserving the java single-trunk save path.
+    pub async fn save_contexts_for_agent_session(
+        &self,
+        session: &crate::session::agent_session::AgentSessionApi,
+    ) -> Result<(), BaseError> {
+        let inner = session.get_inner(); // Arc<AgentSession>
+        // Clone the session id out of the borrow so `inner` can drop before
+        // the await (AgentSession::session_id returns a &str into inner).
+        let session_id = inner.session_id().to_string();
+        let cp = match inner.checkpointer() {
+            Some(cp) => cp.clone(),
+            None => {
+                log::debug!(
+                    "save_contexts: no checkpointer on agent session {} (in-memory only)",
+                    session_id
+                );
+                return Ok(());
+            }
+        };
+        drop(inner); // release the borrow on AgentSessionApi's inner Arc
+        self.save_snapshot(&session_id, cp).await
+    }
+
+    /// Shared save core: build a `SessionSnapshot` from the `ModelContext`
+    /// for `session_id` and persist it via `cp.save`. No context → no-op.
+    async fn save_snapshot(
+        &self,
+        session_id: &str,
+        cp: crate::session::checkpointer::SharedCheckpointer,
+    ) -> Result<(), BaseError> {
         let messages = match self.contexts.get(session_id) {
             Some(ctx) => ctx.get_messages(),
             None => {

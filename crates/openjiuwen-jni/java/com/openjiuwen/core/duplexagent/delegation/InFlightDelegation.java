@@ -9,6 +9,9 @@ import java.util.Map;
 
 /**
  * Tracks a remote tool call that has been dispatched but not yet completed.
+ * <p>
+ * Framework persistence DTO. Application / demo product code should not build this type;
+ * unit tests may register rows via {@link InFlightDelegationRegistry} when needed.
  */
 public final class InFlightDelegation {
 

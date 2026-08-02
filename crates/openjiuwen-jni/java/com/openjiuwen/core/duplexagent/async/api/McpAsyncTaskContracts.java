@@ -1,0 +1,25 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
+ */
+
+package com.openjiuwen.core.duplexagent.async.api;
+
+/**
+ * Shared constants for async MCP task invocation and input-response handling.
+ */
+public final class McpAsyncTaskContracts {
+
+    public static final String REQUEST_META_KWARG = "mcp_request_meta";
+    public static final String RESPONSE_META_SINK_KWARG = "mcp_response_meta_sink";
+    public static final String MCP_ASYNC_TASK_CONTROLLER_KWARG = "_mcp_async_task_controller";
+    public static final String MCP_ASYNC_TASK_SINK_KWARG = "_mcp_async_task_sink";
+    public static final String MCP_ASYNC_TASK_PROMPTS_KWARG = "_mcp_async_task_prompts";
+    public static final String ASYNC_TASK_ID_KEY = "async_task_id";
+    public static final String SUBMIT_MCP_INPUT_RESP_TOOL = "submit_mcp_input_resp";
+    public static final String RESULT_TYPE_HANDOFF = "background_delegation_handoff";
+    public static final String MCP_RESUME_HINT_INJECTED = "_mcp_resume_hint_injected";
+    public static final String TASK_LOST_MESSAGE = "MCP 服务重启导致任务丢失，请重新发起";
+
+    private McpAsyncTaskContracts() {
+    }
+}

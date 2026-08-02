@@ -29,6 +29,15 @@
         <protobuf.version>4.33.2</protobuf.version>
         <jedis.version>5.2.0</jedis.version>
         <gson.version>2.11.0</gson.version>
+        <junit.version>5.10.2</junit.version>
+        <!-- Surefire tag filtering. Defaults: exclude `spike` tag + no group
+             inclusion → `mvn install` / default `mvn test` never run spike
+             tests (they hit real model endpoints + need the .so). To run a
+             spike: clear the exclusion AND set the group, because JUnit
+             Platform applies groups ∩ ¬excludedGroups (a tag in both is out):
+               mvn test -Dtest=Foo -Dsurefire.excludedGroups= -Dsurefire.groups=spike -->
+        <surefire.excludedGroups>spike</surefire.excludedGroups>
+        <surefire.groups></surefire.groups>
 
         <!-- ── Native library packaging ──────────────────────────────────────
              The Rust [lib] name is "jiuwenrust_jni" → libjiuwenrust_jni.so on
@@ -166,10 +175,28 @@
             <artifactId>reactor-core</artifactId>
             <version>${reactor.version}</version>
         </dependency>
+        <!-- JUnit 5 - test-scope only. The agent-core-rust jar ships no
+             test deps (provided scope stays out of the consumer fat jar).
+             Tests live in java-test/ and run only under `mvn test` with the
+             surefire plugin below; `mvn install` skips them via the
+             excludedGroups=spike default (spike tests opt-in via -Dgroups). -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>${junit.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.platform</groupId>
+            <artifactId>junit-platform-suite-engine</artifactId>
+            <version>1.10.2</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
         <sourceDirectory>java</sourceDirectory>
+        <testSourceDirectory>java-test</testSourceDirectory>
         <extensions>
             <!-- os-maven-plugin: resolves ${os.detected.name} (Linux/Mac/Windows)
                  and ${os.detected.arch} (x86_64/aarch64/...) at BUILD time, so the
@@ -229,6 +256,34 @@
             </plugin>
             <!-- No shade plugin needed - this is a library jar, not a fat runnable.
                  Consumers (jiuwen_sa_java) will shade their own fat jar. -->
+            <!-- Surefire - runs java-test/ JUnit 5 tests. Key config:
+                 - argLine -Djava.library.path=${native.target.dir}: the test
+                   JVM must find libjiuwenrust_jni.so at the cargo build output
+                   (target/debug). NativeLibLoader also extracts from the jar,
+                   but pointing java.library.path at the cargo output is the
+                   most direct path during the rust-sink spike (no jar rebuild).
+                 - excludedGroups/groups via properties: spike tests (tagged
+                   @Tag("spike")) are EXCLUDED by default (excludedGroups=spike),
+                   so `mvn install` / default `mvn test` never run them (they hit
+                   real model endpoints + need the .so). Run a spike explicitly:
+                   `mvn test -Dtest=Foo -Dsurefire.excludedGroups= -Dsurefire.groups=spike`
+                   (clears the exclusion AND sets the inclusion — JUnit Platform
+                   applies groups AND excludedGroups as a conjunction, so a tag
+                   listed in BOTH is excluded; the exclusion must be cleared).
+                 - forkCount=1/reuseForks=true: single fork reused across test
+                   classes so the native lib loads once (System.load is
+                   per-classloader; reusing the fork avoids reload churn). -->
+            <plugin>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.2.5</version>
+                <configuration>
+                    <argLine>-Djava.library.path=${native.target.dir}</argLine>
+                    <excludedGroups>${surefire.excludedGroups}</excludedGroups>
+                    <groups>${surefire.groups}</groups>
+                    <forkCount>1</forkCount>
+                    <reuseForks>true</reuseForks>
+                </configuration>
+            </plugin>
         </plugins>
     </build>
 </project>

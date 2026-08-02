@@ -5,6 +5,7 @@
 package com.openjiuwen.core.duplexagent.schema;
 
 import com.openjiuwen.core.context.ContextEngine;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskProgressPayload;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
 
 /**

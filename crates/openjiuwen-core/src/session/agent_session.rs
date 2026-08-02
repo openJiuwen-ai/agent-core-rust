@@ -357,6 +357,15 @@ pub struct AgentSessionApi {
     interaction: Mutex<Option<SimpleAgentInteraction>>,
 }
 
+impl crate::single_agent::rail::SessionRef for AgentSessionApi {
+    /// Checked downcast: an `AgentSessionApi` *is* an agent session, so return
+    /// `Some(self)`. Mirrors Java's `session instanceof AgentSessionApi` branch
+    /// in rails / parsers that reach for the agent-session state surface.
+    fn as_agent_session_api(&self) -> Option<&AgentSessionApi> {
+        Some(self)
+    }
+}
+
 impl AgentSessionApi {
     /// Full constructor (mirrors Java `AgentSessionApi(sessionId, envs, card, streamModes)`).
     pub fn with_envs_card_modes(
@@ -732,6 +741,14 @@ impl CockpitAgentSessionApi {
 
     pub fn get_inner(&self) -> &AgentSessionApi {
         &self.inner
+    }
+
+    /// Clone the inner `Arc<AgentSessionApi>`. Mirrors Java holding a shared
+    /// reference to the underlying `AgentSessionApi` (e.g. `MatchContext.fromSession`
+    /// needs an owned handle). There is no Java counterpart accessor because Java
+    /// passes the reference directly.
+    pub fn inner_arc(&self) -> Arc<AgentSessionApi> {
+        Arc::clone(&self.inner)
     }
 
     // ---- task-scoped writers ----

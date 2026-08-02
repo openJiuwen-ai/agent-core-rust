@@ -8,8 +8,8 @@ import com.openjiuwen.core.common.logging.Loggers;
 import com.openjiuwen.core.controller.schema.Task;
 import com.openjiuwen.core.session.AgentSessionApi;
 import com.openjiuwen.core.singleagent.AbilityManager;
-import com.openjiuwen.core.duplexagent.base.McpAsyncResultSinkSource;
-import com.openjiuwen.core.duplexagent.schema.McpAsyncTaskResultSink;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSinkSource;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSink;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -132,7 +132,7 @@ public final class BackgroundDelegationResultPublisher {
     }
 
     private static McpAsyncTaskResultSink resolveSink(AbilityManager abilityManager) {
-        return abilityManager instanceof McpAsyncResultSinkSource source
+        return abilityManager instanceof McpAsyncTaskResultSinkSource source
                 ? source.getMcpAsyncTaskResultSink()
                 : null;
     }

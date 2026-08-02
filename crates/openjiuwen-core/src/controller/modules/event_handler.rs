@@ -20,8 +20,17 @@ pub struct EventHandlerInput {
 /// Each controller type implements different event handlers.
 /// For example, a nav controller handles input by creating navigation tasks,
 /// while a PC controller creates desktop automation tasks.
+///
+/// The `Any` supertrait enables a typed downcast at assembly sites that need a
+/// concrete handler subtype (mirrors Java `instanceof` checks such as
+/// `eventHandler instanceof RoutingEventHandler` in
+/// `DuplexController.setEventHandler`): a `&dyn EventHandler` upcasts to a
+/// `&dyn Any` (trait upcasting, stable since Rust 1.86), then
+/// [`Any::downcast_ref`] resolves the subtype. The base trait stays free of any
+/// duplexagent reference - the downcast happens at the call site, preserving
+/// layering.
 #[async_trait]
-pub trait EventHandler: Send + Sync {
+pub trait EventHandler: Send + Sync + std::any::Any {
     async fn handle_input(&self, input: EventHandlerInput) -> Option<serde_json::Value>;
     async fn handle_task_interaction(&self, input: EventHandlerInput) -> Option<serde_json::Value>;
     async fn handle_task_completion(&self, input: EventHandlerInput) -> Option<serde_json::Value>;

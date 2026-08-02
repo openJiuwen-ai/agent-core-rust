@@ -6,6 +6,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.core.foundation.tool.mcp.McpClient;
 import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
 import com.openjiuwen.core.foundation.tool.mcp.McpToolCard;
+import com.openjiuwen.core.foundation.tool.mcp.task.McpTaskClientCapabilities;
+import com.openjiuwen.core.foundation.tool.mcp.task.McpTaskRpcSteps;
+import com.openjiuwen.core.foundation.tool.mcp.task.McpTaskState;
+import io.modelcontextprotocol.spec.McpSchema;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -33,10 +37,13 @@ import java.util.Optional;
  * <p>Lifecycle: {@link #destroy()} (or JVM shutdown hook) must drop the handle
  * so Rust kills the child subprocess.
  */
-public class JniMcpClient implements McpClient {
+public class JniMcpClient implements McpClient, McpTaskClientCapabilities {
 
     private static final Logger log = LoggerFactory.getLogger(JniMcpClient.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    /** Default no-timeout sentinel mirroring {@link McpServerConfig#NO_TIMEOUT}. */
+    private static final float NO_TIMEOUT = -1.0f;
 
     static {
         NativeLibLoader.load();
@@ -164,6 +171,80 @@ public class JniMcpClient implements McpClient {
             return null;
         }
         return MAPPER.readValue(json.trim(), Object.class);
+    }
+
+    // --- McpTaskClientCapabilities implementation (mcp.task direct connection) ---
+    //
+    // Replaces the former RustTaskMcpClient reflection wrapper. This client
+    // already exposes sendCustomRequest (routing through the Rust rmcp kernel),
+    // so it implements the task-RPC capabilities directly - no reflective shim,
+    // no ResourceMgr.MCP_TOOL_WRAPPER wrapping. Task payload construction and
+    // state parsing reuse McpTaskRpcSteps, so the wire shape is identical to
+    // SdkMcpClient and the former wrapper.
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public Object callTool(String toolName, Map<String, Object> arguments,
+                           Map<String, Object> meta, float timeout) throws Exception {
+        Map<String, Object> params = McpTaskRpcSteps.taskToolCallParams(
+                toolName, arguments, meta);
+        Map<String, Object> response = send("tools/call", params, timeout);
+        if (McpTaskRpcSteps.isDirectToolResult(response)) {
+            return response;
+        }
+        McpTaskState state = McpTaskRpcSteps.parseTaskState(response);
+        return state.finalResult();
+    }
+
+    @Override
+    public McpTaskState createTask(String toolName, Map<String, Object> arguments,
+                                   Map<String, Object> meta, float timeout) throws Exception {
+        Map<String, Object> params = McpTaskRpcSteps.taskToolCallParams(
+                toolName, arguments, meta);
+        Map<String, Object> response = send("tools/call", params, timeout);
+        if (McpTaskRpcSteps.isDirectToolResult(response)) {
+            return McpTaskRpcSteps.directToolResultAsCompletedState(response);
+        }
+        return McpTaskRpcSteps.parseTaskState(response);
+    }
+
+    @Override
+    public McpTaskState getTask(String taskId) throws Exception {
+        Map<String, Object> response = send("tasks/get",
+                McpTaskRpcSteps.getTaskParams(taskId), NO_TIMEOUT);
+        return McpTaskRpcSteps.parseTaskState(response);
+    }
+
+    @Override
+    public McpTaskState submitTaskResult(String taskId, Map<String, Object> responsePayload) throws Exception {
+        send("tasks/update",
+                McpTaskRpcSteps.taskUpdateParams(taskId, responsePayload), NO_TIMEOUT);
+        return getTask(taskId);
+    }
+
+    @Override
+    public McpSchema.CallToolResult fetchFinalResult(String taskId) throws Exception {
+        Map<String, Object> response = send("tasks/result",
+                McpTaskRpcSteps.taskResultParams(taskId), NO_TIMEOUT);
+        return McpTaskRpcSteps.toCallToolResult(response);
+    }
+
+    /**
+     * Send an mcp.task JSON-RPC request via {@link #sendCustomRequest} and
+     * normalize the response to a plain Map (mirrors the former
+     * RustTaskMcpClient reflection path, but calls the public
+     * {@code sendCustomRequest} directly - no reflection).
+     */
+    private Map<String, Object> send(String method, Map<String, Object> params, float timeout)
+            throws Exception {
+        Object result = sendCustomRequest(method, params, timeout);
+        if (result == null) {
+            return Map.of();
+        }
+        if (result instanceof Map<?, ?> map) {
+            return McpTaskRpcSteps.toPlainMap(map);
+        }
+        return McpTaskRpcSteps.toPlainMap(result);
     }
 
     /** Drop the Rust handle — kills the child subprocess. Idempotent. */

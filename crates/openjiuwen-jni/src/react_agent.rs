@@ -366,7 +366,13 @@ pub extern "system" fn native_register_callback(
         }
     };
 
-    let rail = JniCallbackRail::new(cb_ref, event, priority);
+    let rail = JniCallbackRail::new(
+        cb_ref,
+        event,
+        priority,
+        crate::jni_callback_rail::SINGLEAGENT_DISPATCH_CLASS,
+        None,
+    );
 
     let agent_arc = get_react_agent(&agent_id);
     if agent_arc.is_none() {

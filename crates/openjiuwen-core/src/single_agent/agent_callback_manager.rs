@@ -48,6 +48,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use tokio::sync::Mutex;
 
 use crate::single_agent::rail::{
     fire_rail_event, AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail,
@@ -99,6 +100,23 @@ pub struct AgentCallbackManager {
     rails: Vec<Box<dyn AgentRail>>,
     /// Registered standalone callbacks, in registration order.
     callbacks: Vec<RegisteredCallback>,
+    /// Rails registered AFTER the host agent was wrapped in its process-global
+    /// `Arc` (e.g. duplex `registerCallback` via JNI, which arrives at the
+    /// thin shell after `new()`/`init()` wired the controller handlers). The
+    /// duplex registry stores `Arc<ReActControllerAgent>` with no inner
+    /// `Mutex`, so `register_rail(&mut self, ...)` (the trait entry) is served
+    /// by `take` + `Arc::get_mut` + re-insert — but `init()` stashed a `Weak`
+    /// back-ref into the controller's executor/handler (cycle break), and
+    /// `Arc::get_mut` returns `None` while ANY `Weak` points at the `Arc`
+    /// (regardless of `strong_count`). So late-registered rails can't reach
+    /// `&mut self`. This inbox holds them under an internal `Mutex` reachable
+    /// via `&self` ([`Self::register_rail_shared`]); [`Self::execute`] drains
+    /// a snapshot (cheap `Arc` clones) before firing, so no lock is held across
+    /// the awaited fire calls. The existing `rails`/`register_rail`/
+    /// `unregister_rail` path (and its identity test) is untouched — only the
+    /// duplex JNI late-registration path uses this. See
+    /// `.plan-phase2d-spike-results.md` (core-rust-sink 2c-β-1).
+    shared_rails: Mutex<Vec<Arc<dyn AgentRail>>>,
 }
 
 impl AgentCallbackManager {
@@ -108,6 +126,7 @@ impl AgentCallbackManager {
             agent_id: agent_id.into(),
             rails: Vec::new(),
             callbacks: Vec::new(),
+            shared_rails: Mutex::new(Vec::new()),
         }
     }
 
@@ -121,6 +140,20 @@ impl AgentCallbackManager {
         // lifetime is tied to `&self` (the caller cannot outlive the manager).
         let rail_ref: &dyn AgentRail = self.rails.last().unwrap().as_ref();
         rail_ref
+    }
+
+    /// `&self` variant of [`register_rail`] for the duplex JNI late-registration
+    /// path, where `&mut self` is unreachable (`Arc::get_mut` is blocked by the
+    /// `init()`-stashed `Weak` back-ref — see [`Self::shared_rails`]). Wraps the
+    /// `Box` as an `Arc` and pushes into the internal-`Mutex` inbox; [`execute`]
+    /// drains a snapshot before firing. Does NOT return the `&dyn` reference
+    /// (no caller needs it — the duplex `register_rail_shared` path ignores the
+    /// return, unlike the trait `register_rail` identity-test path). Mirrors the
+    /// storage-only contract of [`register_rail`]; the caller is responsible
+    /// for `rail.init(agent)` + `rail.tools()` side-effects.
+    pub async fn register_rail_shared(&self, rail: Box<dyn AgentRail>) {
+        let mut shared = self.shared_rails.lock().await;
+        shared.push(Arc::from(rail));
     }
 
     /// Unregister a rail by pointer identity. Returns the removed rail (so
@@ -250,19 +283,43 @@ impl AgentCallbackManager {
     ) where
         'a: 'b,
     {
+        // Stamp the current event onto the ctx so rails that guard on
+        // `ctx.event` (e.g. the JNI callback rail, which only dispatches back
+        // into Java when `ctx.event == self.event`) match correctly. The
+        // singleagent `ctx.fire` path sets this before delegating to the firer;
+        // the duplex ReactLoop calls `fire_callback_event` directly (bypassing
+        // `fire`), so without this stamp the ctx.event would be stale/None and
+        // event-guarded rails would no-op. Idempotent for the `fire` path.
+        ctx.set_event(event);
+
         // Collect a snapshot of entries to fire, tagged by kind. Each entry
         // carries its priority for the sort. Rails fire via `fire_rail_event`;
         // callbacks fire via `AgentCallback::fire`. The snapshot decouples the
         // sort/iteration from the (mutable) `ctx` borrow so the awaited fire
         // calls can reborrow `ctx` per iteration.
+        //
+        // Rails come from two stores: `self.rails` (construction-time, borrowed
+        // `&'b`) and `self.shared_rails` (late-registered via
+        // [`register_rail_shared`], held under a `Mutex`). The shared rails are
+        // drained as owned `Arc` clones under a short lock (dropped before any
+        // fire call) so no `Mutex` guard is held across an awaited fire.
         enum Entry<'r> {
             Rail(&'r dyn AgentRail, i32),
+            RailShared(Arc<dyn AgentRail>, i32),
             Callback(&'r dyn AgentCallback, i32),
         }
 
         let mut entries: Vec<Entry<'_>> = Vec::new();
         for rail in &self.rails {
             entries.push(Entry::Rail(rail.as_ref(), rail.priority()));
+        }
+        // Drain a snapshot of the late-registered (shared) rails. Short lock:
+        // cheap `Arc` clones out, guard dropped before the fire loop below.
+        {
+            let shared = self.shared_rails.lock().await;
+            for rail in shared.iter() {
+                entries.push(Entry::RailShared(Arc::clone(rail), rail.priority()));
+            }
         }
         for r in &self.callbacks {
             if r.event == event {
@@ -274,7 +331,7 @@ impl AgentCallbackManager {
         // registration order for ties — matching Java's
         // `Integer.compare(right.priority(), left.priority())` final order.
         entries.sort_by_key(|e| match e {
-            Entry::Rail(_, p) | Entry::Callback(_, p) => *p,
+            Entry::Rail(_, p) | Entry::RailShared(_, p) | Entry::Callback(_, p) => *p,
         });
 
         for entry in entries {
@@ -285,6 +342,9 @@ impl AgentCallbackManager {
                     // mutate the context — matching Java's rail hook signature
                     // `void beforeToolCall(AgentCallbackContext ctx)`).
                     fire_rail_event(rail, event, ctx).await;
+                }
+                Entry::RailShared(rail_arc, _) => {
+                    fire_rail_event(rail_arc.as_ref(), event, ctx).await;
                 }
                 Entry::Callback(cb, _) => {
                     cb.fire(ctx).await;

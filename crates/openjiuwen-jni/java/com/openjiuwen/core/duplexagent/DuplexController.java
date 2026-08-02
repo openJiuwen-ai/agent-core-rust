@@ -39,7 +39,7 @@ import com.openjiuwen.core.session.stream.StreamMode;
 import com.openjiuwen.core.duplexagent.schema.BackgroundCompletionQueryFormatter;
 import com.openjiuwen.core.duplexagent.schema.BackgroundDelegationCompletionPayload;
 import com.openjiuwen.core.duplexagent.delegation.InFlightDelegationRegistry;
-import com.openjiuwen.core.duplexagent.schema.McpAsyncTaskProgressPayload;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskProgressPayload;
 import com.openjiuwen.core.duplexagent.schema.RemoteDelegationProgressPayload;
 
 import java.util.HashMap;

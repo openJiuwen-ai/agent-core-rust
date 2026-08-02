@@ -14,9 +14,10 @@
 //!   layer (core rule: core behavior sinks to Rust).
 
 use jni::JNIEnv;
-use jni::objects::{JClass, JString};
+use jni::objects::{JClass, JObject, JString};
 use jni::sys::jstring;
 
+use openjiuwen_core::foundation::tool::base::{Tool, ToolCard};
 use openjiuwen_core::runner::runner::Runner;
 use openjiuwen_core::runner::config::RunnerConfig as RustRunnerConfig;
 use openjiuwen_core::session::session::create_agent_session;
@@ -28,6 +29,7 @@ use openjiuwen_core::controller::schema::controller_output::{
 use openjiuwen_core::controller::schema::dataframe::DataFrame;
 
 use crate::helpers::*;
+use crate::jni_callback_tool::JniCallbackTool;
 use crate::registry::{get_controller_agent, get_react_agent};
 
 const CLASS_PATH: &str = "com/openjiuwen/jni/JniRunner";
@@ -80,6 +82,13 @@ pub fn register_runner_methods(env: &mut JNIEnv) {
                 "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
             ),
             fn_ptr: runner_native_generate_workflow_key as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeAddCallbackTool"),
+            sig: jni::strings::JNIString::from(
+                "(Lcom/openjiuwen/jni/JniToolCallback;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+            ),
+            fn_ptr: runner_native_add_callback_tool as *mut std::ffi::c_void,
         },
     ];
 
@@ -342,4 +351,134 @@ pub extern "system" fn runner_native_generate_workflow_key(
         .filter(|v| !v.is_empty());
     let key = Runner::generate_workflow_key(&id, version.as_deref());
     new_jstring(&mut env, &key)
+}
+
+/// 2c-β-6 tool dispatch bridge: sink a Java tool instance into the Rust
+/// `Runner::global()` resource manager as a [`JniCallbackTool`]. Java
+/// `ResourceMgr.addTool(tool, tag)` calls this after its local registration,
+/// so the duplex `get_tool_from_resource_mgr` (which reads the Rust global
+/// registry, not the Java one) resolves the instance and the ReactLoop can
+/// really execute it. Registration mirrors Java's `addTool` key set: the
+/// card id AND the card name, both carrying `tag` (the loop looks up by the
+/// LLM's tool-call name with the agent tag — a name-only entry without the
+/// tag would miss the `TagMatchStrategy::All` query).
+#[no_mangle]
+pub extern "system" fn runner_native_add_callback_tool(
+    mut env: JNIEnv,
+    _class: JClass,
+    callback: JObject,
+    tool_card_json: JString,
+    tag: JString,
+) -> jstring {
+    let tc_str = extract_jstring(&mut env, tool_card_json);
+    let tag_str = extract_jstring(&mut env, tag);
+
+    let tc_value: serde_json::Value = serde_json::from_str(&tc_str)
+        .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
+    let tool_name = tc_value.get("name").and_then(|n| n.as_str()).unwrap_or("");
+    let tool_id = tc_value.get("id").and_then(|i| i.as_str()).unwrap_or(tool_name);
+    let tool_desc = tc_value.get("description").and_then(|d| d.as_str()).unwrap_or("");
+    let params = tc_value.get("input_params").cloned()
+        .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
+    let card = ToolCard::new(tool_id, tool_name, tool_desc).with_params(params);
+
+    let gref = match env.new_global_ref(&callback) {
+        Ok(g) => g,
+        Err(e) => {
+            log::error!("nativeAddCallbackTool: failed to create GlobalRef: {}", e);
+            return jni_error_json(&mut env, &format!("Failed to create GlobalRef: {}", e), 182100);
+        }
+    };
+
+    let tool: std::sync::Arc<dyn Tool> = std::sync::Arc::new(JniCallbackTool::new(card, gref));
+    crate::TOKIO_RUNTIME.block_on(register_callback_tool(tool, tool_id, tool_name, &tag_str));
+    new_jstring(&mut env, &format!("added_callback_{}", tool_name))
+}
+
+/// Register a callback tool into `Runner::global()` under both its card id
+/// and card name with `tag` (mirrors Java `ResourceMgr.addTool`, which keys
+/// the instance by id, by name, and by `tag:id`). Factored out of the JNI
+/// entry so the key/tag semantics are unit-testable without a JVM.
+pub(crate) async fn register_callback_tool(
+    tool: std::sync::Arc<dyn Tool>,
+    tool_id: &str,
+    tool_name: &str,
+    tag: &str,
+) {
+    let mgr = Runner::global();
+    let mut guard = mgr.write().await;
+    guard.add_tool_with_id(tool_id, tool.clone(), tag);
+    if tool_name != tool_id {
+        guard.add_tool_with_id(tool_name, tool, tag);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openjiuwen_core::common::exception::BaseError;
+    use openjiuwen_core::runner::base::TagMatchStrategy;
+
+    struct MockTool {
+        card: ToolCard,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for MockTool {
+        fn card(&self) -> &ToolCard {
+            &self.card
+        }
+        async fn invoke(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
+            Ok(inputs)
+        }
+    }
+
+    /// 2c-β-6: the duplex loop resolves tools by the LLM's tool-call NAME with
+    /// the agent card id as tag (`get_tool_with_tag(name, [tag], All)`), and
+    /// `invoke_registered_tool` by the card ID with the same tag. The bridge
+    /// registration must satisfy both lookups, while an unrelated tag must
+    /// not match (Java `tag:id` semantics).
+    #[tokio::test]
+    async fn register_callback_tool_resolves_by_name_and_id_with_tag() {
+        let tag = "b6-test-agent-tag";
+        let card = ToolCard::new("b6-test-tool-id", "b6_test_tool", "mock").with_params(serde_json::json!({}));
+        let tool: std::sync::Arc<dyn Tool> = std::sync::Arc::new(MockTool { card });
+
+        register_callback_tool(tool, "b6-test-tool-id", "b6_test_tool", tag).await;
+
+        let mgr = Runner::global();
+        let guard = mgr.read().await;
+        assert!(guard.get_tool("b6_test_tool").is_some(), "name lookup must hit");
+        assert!(guard.get_tool("b6-test-tool-id").is_some(), "id lookup must hit");
+        assert!(
+            guard
+                .get_tool_with_tag("b6_test_tool", &[tag.to_string()], TagMatchStrategy::All)
+                .is_some(),
+            "name+tag lookup must hit (the duplex dispatch path)"
+        );
+        assert!(
+            guard
+                .get_tool_with_tag("b6-test-tool-id", &[tag.to_string()], TagMatchStrategy::All)
+                .is_some(),
+            "id+tag lookup must hit (the invoke_registered_tool path)"
+        );
+        assert!(
+            guard
+                .get_tool_with_tag("b6_test_tool", &["other-tag".to_string()], TagMatchStrategy::All)
+                .is_none(),
+            "an unrelated tag must not match (mirrors Java tag:id registry)"
+        );
+    }
+
+    #[tokio::test]
+    async fn register_callback_tool_empty_tag_still_resolves_by_name() {
+        let card = ToolCard::new("b6-test-tool-2", "b6_test_tool_2", "mock").with_params(serde_json::json!({}));
+        let tool: std::sync::Arc<dyn Tool> = std::sync::Arc::new(MockTool { card });
+
+        register_callback_tool(tool, "b6-test-tool-2", "b6_test_tool_2", "").await;
+
+        let mgr = Runner::global();
+        let guard = mgr.read().await;
+        assert!(guard.get_tool("b6_test_tool_2").is_some());
+    }
 }

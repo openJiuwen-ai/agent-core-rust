@@ -104,7 +104,7 @@ pub struct ModelCallInputs {
 impl EventInputs for ModelCallInputs {}
 
 /// Data for BEFORE/AFTER_TOOL_CALL events.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ToolCallInputs {
     pub tool_call: Option<serde_json::Value>,
     pub tool_name: String,
@@ -113,6 +113,54 @@ pub struct ToolCallInputs {
     pub tool_msg: Option<serde_json::Value>,
 }
 impl EventInputs for ToolCallInputs {}
+
+/// Extension of [`ToolCallInputs`] carrying MCP request/response `_meta`.
+///
+/// Mirrors Java `ToolCallInputsWithMeta` (and the near-identical
+/// `CockpitToolCallInputs`), which `extends ToolCallInputs` adding
+/// `toolRequestMeta` (outbound MCP `_meta`, e.g. `{"session": sessionMap}`)
+/// and `toolResponseMeta` (inbound MCP `_meta` from the server response). Rust
+/// has no inheritance, so this flattens the `ToolCallInputs` fields plus the
+/// two meta maps into one struct; it (de)serializes the same JSON shape as the
+/// java subclass, so `ctx.inputs` (a `Value`) round-trips through it.
+///
+/// The duplex ability manager (Chunk C) reads `tool_request_meta` from
+/// `ctx.inputs` (java `ctx.getInputs() instanceof ToolCallInputsWithMeta`) in
+/// `assembleToolKwargs` to seed the `mcp_request_meta` kwarg, and writes
+/// `tool_response_meta` back after the tool runs.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ToolCallInputsWithMeta {
+    #[serde(flatten)]
+    pub base: ToolCallInputs,
+    /// Outbound MCP `_meta` (java `toolRequestMeta`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_request_meta: Option<serde_json::Map<String, serde_json::Value>>,
+    /// Inbound MCP `_meta` from the server response (java `toolResponseMeta`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_response_meta: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
+impl EventInputs for ToolCallInputsWithMeta {}
+
+impl ToolCallInputsWithMeta {
+    /// Mirror Java `ToolCallInputsWithMeta.from(ToolCall)`: seed `tool_call`,
+    /// `tool_name`, and `tool_args` from the call, leaving both `_meta` maps
+    /// unset (java leaves them null). `tool_call` is serialized to a JSON value
+    /// to match the `ToolCallInputs.tool_call: Option<Value>` storage shape.
+    pub fn from_tool_call(tool_call: &crate::foundation::llm::tool_call::ToolCall) -> Self {
+        Self {
+            base: ToolCallInputs {
+                tool_call: serde_json::to_value(tool_call).ok(),
+                tool_name: tool_call.name.clone(),
+                tool_args: serde_json::Value::String(tool_call.arguments.clone()),
+                tool_result: None,
+                tool_msg: None,
+            },
+            tool_request_meta: None,
+            tool_response_meta: None,
+        }
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Retry / force-finish / steering
@@ -190,14 +238,57 @@ pub trait AgentCallbackFirer: Send + Sync {
 /// object the host agent implements; the rail subsystem never reaches into
 /// it (it only forwards `fire_callback_event` via [`AgentCallbackFirer`]),
 /// so the trait is intentionally near-empty.
-pub trait AgentRef: Send + Sync {}
+pub trait AgentRef: Send + Sync {
+    /// Downcast this agent reference to a [`DuplexHostAgent`], or `None` when
+    /// the underlying agent is not a duplex host agent. Mirrors Java's
+    /// `agent instanceof DuplexHostAgent host ? host : null`. The
+    /// background-delegation publisher uses this to resolve the host's
+    /// `DuplexControllerApi` from `ctx.agent`.
+    fn as_duplex_host_agent(
+        &self,
+    ) -> Option<&dyn crate::duplexagent::base::DuplexHostAgent> {
+        None
+    }
+
+    /// Downcast this agent reference to a [`BaseAgent`], or `None` when the
+    /// underlying agent is not a `BaseAgent`. Mirrors Java's
+    /// `agent instanceof BaseAgent`. The react loop uses this to resolve the
+    /// before-invoke rail surface (`fireBeforeInvoke`) from the `AgentRef` it
+    /// receives in `run` / `run_from_pending`.
+    fn as_base_agent(
+        &self,
+    ) -> Option<&dyn crate::single_agent::base::BaseAgent> {
+        None
+    }
+}
 
 /// Opaque session reference. Java holds `Session session`. Abstracted so
 /// the rail subsystem cargo-tests without a real `Session`.
-pub trait SessionRef: Send + Sync {}
+///
+/// Java rails downcast `ctx.getSession() instanceof AgentSessionApi` to reach
+/// the agent-session state surface (`get_state` / `update_state` / `session_id`).
+/// Rust has no runtime `instanceof`; instead the concrete [`AgentSessionApi`]
+/// implements this trait and overrides [`SessionRef::as_agent_session_api`] to
+/// return `Some(self)`. A rail that needs the session calls
+/// `ctx.session.and_then(|s| s.as_agent_session_api())`, which is a checked
+/// downcast that returns `None` for any non-agent session — preserving the
+/// Java semantics (operations are only meaningful on an agent session).
+pub trait SessionRef: Send + Sync {
+    /// Downcast this session reference to an [`AgentSessionApi`], or `None`
+    /// when the underlying session is not an agent session. Mirrors Java's
+    /// `session instanceof AgentSessionApi agentSession ? agentSession : null`.
+    fn as_agent_session_api(&self) -> Option<&crate::session::agent_session::AgentSessionApi> {
+        None
+    }
+}
 
 /// Opaque model-context reference. Java holds `ModelContext context`.
 pub trait ModelContextRef: Send + Sync {}
+
+/// `ModelContext` is a valid opaque model-context reference (empty marker;
+/// lets `AgentCallbackContext.context` hold `&ModelContext` through the
+/// `&dyn ModelContextRef` hole).
+impl crate::single_agent::rail::ModelContextRef for crate::context_engine::context::ModelContext {}
 
 // ---------------------------------------------------------------------------
 // AgentCallbackContext
@@ -927,5 +1018,72 @@ mod tests {
         // These have no hook → fire_rail_event returns without dispatching.
         fire_rail_event(&rail, AgentCallbackEvent::BeforeTaskIteration, &ctx).await;
         fire_rail_event(&rail, AgentCallbackEvent::AfterTaskIteration, &ctx).await;
+    }
+
+    /// A session that is *not* an agent session: `as_agent_session_api` returns
+    /// `None` via the default impl, mirroring Java's `instanceof ... ? ... : null`.
+    #[test]
+    fn non_agent_session_downcasts_to_none() {
+        struct ForeignSession;
+        impl SessionRef for ForeignSession {}
+        let s: &dyn SessionRef = &ForeignSession;
+        assert!(s.as_agent_session_api().is_none());
+    }
+
+    /// An [`AgentSessionApi`] is its own agent session: `as_agent_session_api`
+    /// returns `Some(self)`. This is the path rails use to reach the session
+    /// state surface from `ctx.session`.
+    #[test]
+    fn agent_session_api_downcasts_to_some() {
+        use crate::session::agent_session::AgentSessionApi;
+        let session = AgentSessionApi::with_id(Some("downcast-sid"));
+        let s: &dyn SessionRef = &session;
+        let downcast = s.as_agent_session_api();
+        assert!(downcast.is_some());
+        assert_eq!(downcast.unwrap().session_id(), "downcast-sid");
+    }
+
+    /// The rail-side idiom: read `ctx.session` and downcast in one step.
+    #[test]
+    fn ctx_session_downcast_idiom() {
+        use crate::session::agent_session::AgentSessionApi;
+        let session = AgentSessionApi::with_id(Some("ctx-sid"));
+        let mut ctx = AgentCallbackContext::new();
+        ctx.session = Some(&session);
+        let resolved = ctx.session.and_then(SessionRef::as_agent_session_api);
+        assert_eq!(resolved.map(|s| s.session_id()), Some("ctx-sid"));
+    }
+
+    /// `ToolCallInputsWithMeta::from_tool_call` seeds the base fields and leaves
+    /// both `_meta` maps unset (java `from` leaves them null).
+    #[test]
+    fn tool_call_inputs_with_meta_from_tool_call() {
+        use crate::foundation::llm::tool_call::ToolCall;
+        let tc = ToolCall::new("tc-1", "search", r#"{"q": "rust"}"#);
+        let inputs = ToolCallInputsWithMeta::from_tool_call(&tc);
+        assert_eq!(inputs.base.tool_name, "search");
+        assert_eq!(inputs.base.tool_args, serde_json::Value::String(r#"{"q": "rust"}"#.to_string()));
+        assert!(inputs.base.tool_result.is_none());
+        assert!(inputs.tool_request_meta.is_none());
+        assert!(inputs.tool_response_meta.is_none());
+    }
+
+    /// The struct round-trips through JSON with the same shape the java
+    /// subclass produces, so `ctx.inputs` (`Value`) can be deserialized back.
+    #[test]
+    fn tool_call_inputs_with_meta_json_roundtrip() {
+        use crate::foundation::llm::tool_call::ToolCall;
+        let tc = ToolCall::new("tc-2", "echo", "{}");
+        let mut inputs = ToolCallInputsWithMeta::from_tool_call(&tc);
+        let mut req = serde_json::Map::new();
+        req.insert("session".to_string(), serde_json::json!({"id": "s1"}));
+        inputs.tool_request_meta = Some(req);
+        let json = serde_json::to_value(&inputs).expect("serialize");
+        // Flattened base fields are top-level, meta maps are siblings.
+        assert_eq!(json["tool_name"], "echo");
+        assert_eq!(json["tool_request_meta"]["session"]["id"], "s1");
+        let back: ToolCallInputsWithMeta = serde_json::from_value(json).expect("deserialize");
+        assert_eq!(back.base.tool_name, "echo");
+        assert_eq!(back.tool_request_meta.unwrap()["session"]["id"], "s1");
     }
 }

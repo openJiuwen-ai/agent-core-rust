@@ -26,6 +26,9 @@ import java.util.Map;
  * Intentionally avoids a compile-time dependency on {@code react.*}: formatter resolution uses
  * {@link BackgroundCompletionQueryFormatterSource}; controller resolution uses
  * {@link DuplexHostAgent} / {@link ControllerAgent}.
+ * <p>
+ * Framework-internal publisher. Application / demo code must use
+ * {@link com.openjiuwen.core.duplexagent.DuplexDelegationSession#publishBackgroundCompletion}.
  */
 public final class BackgroundDelegationEventPublisher {
 

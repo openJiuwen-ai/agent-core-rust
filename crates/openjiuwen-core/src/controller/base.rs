@@ -14,7 +14,7 @@ use crate::controller::schema::controller_output::{ControllerOutput, ControllerO
 use crate::controller::schema::event::{EventType, InputEvent};
 use crate::session::session::{Session, create_agent_session};
 use crate::session::session_api::SessionApi;
-use crate::single_agent::ability::AbilityManager;
+use crate::single_agent::ability::BaseAbilityManager;
 use crate::single_agent::card::AgentCard;
 
 /// Controller — manages task lifecycle, event handling, and streaming output.
@@ -23,7 +23,7 @@ use crate::single_agent::card::AgentCard;
 pub struct Controller {
     card: AgentCard,
     config: ControllerConfig,
-    ability_manager: Arc<Mutex<AbilityManager>>,
+    ability_manager: Arc<Mutex<BaseAbilityManager>>,
     context_engine: Arc<Mutex<ContextEngine>>,
     task_manager: Arc<AsyncTaskManager>,
     event_queue: Arc<EventQueue>,
@@ -36,7 +36,7 @@ impl Controller {
     pub fn init(
         card: AgentCard,
         config: ControllerConfig,
-        ability_manager: AbilityManager,
+        ability_manager: BaseAbilityManager,
         context_engine: ContextEngine,
     ) -> Self {
         let task_manager = Arc::new(AsyncTaskManager::new(config.clone()));
@@ -152,7 +152,7 @@ impl Controller {
     /// Replace the controller's ability manager (mirrors java
     /// `setAbilityManager`). Shallow (see [`Controller::set_context_engine`]).
     /// Requires `&mut self` (see [`Controller::set_config`]).
-    pub fn set_ability_manager(&mut self, ability_manager: AbilityManager) {
+    pub fn set_ability_manager(&mut self, ability_manager: BaseAbilityManager) {
         self.ability_manager = Arc::new(Mutex::new(ability_manager));
     }
 
@@ -315,7 +315,7 @@ impl Controller {
 
     pub fn card(&self) -> &AgentCard { &self.card }
     pub fn config(&self) -> &ControllerConfig { &self.config }
-    pub fn ability_manager(&self) -> &Arc<Mutex<AbilityManager>> { &self.ability_manager }
+    pub fn ability_manager(&self) -> &Arc<Mutex<BaseAbilityManager>> { &self.ability_manager }
     pub fn context_engine(&self) -> &Arc<Mutex<ContextEngine>> { &self.context_engine }
     pub fn task_manager(&self) -> &Arc<AsyncTaskManager> { &self.task_manager }
     pub fn task_scheduler(&self) -> &Arc<TaskScheduler> { &self.task_scheduler }
@@ -346,7 +346,7 @@ mod tests {
     async fn controller_init() {
         let card = AgentCard::new("ctrl1", "Controller", "A test controller");
         let config = ControllerConfig::default();
-        let ability_mgr = AbilityManager::new();
+        let ability_mgr = BaseAbilityManager::new();
         let ctx_engine = ContextEngine::new(crate::context_engine::config::ContextEngineConfig::default());
 
         let controller = Controller::init(card, config, ability_mgr, ctx_engine);
@@ -357,7 +357,7 @@ mod tests {
     async fn controller_set_event_handler() {
         let card = AgentCard::new("ctrl1", "Controller", "A test controller");
         let config = ControllerConfig::default();
-        let ability_mgr = AbilityManager::new();
+        let ability_mgr = BaseAbilityManager::new();
         let ctx_engine = ContextEngine::new(crate::context_engine::config::ContextEngineConfig::default());
 
         let controller = Controller::init(card, config, ability_mgr, ctx_engine);

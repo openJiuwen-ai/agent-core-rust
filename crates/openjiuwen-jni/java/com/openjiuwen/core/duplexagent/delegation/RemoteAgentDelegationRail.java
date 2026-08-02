@@ -35,6 +35,8 @@ import com.openjiuwen.core.duplexagent.schema.PendingRemoteDelegationKeys;
  * Remote A2A delegation rail: stable delegate {@code conversation_id}, pending on
  * {@code input_required}, same-DA re-dispatch releases live in-flight tracking, and
  * placeholder / background completion for overlapped user turns.
+ * <p>
+ * Host agents should register via {@link com.openjiuwen.core.duplexagent.DuplexDelegationRails#forHost()}.
  */
 public class RemoteAgentDelegationRail extends AgentRail {
 

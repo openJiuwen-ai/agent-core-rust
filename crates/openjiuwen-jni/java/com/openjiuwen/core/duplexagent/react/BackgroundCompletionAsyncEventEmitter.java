@@ -4,7 +4,7 @@
 
 package com.openjiuwen.core.duplexagent.react;
 
-import com.openjiuwen.core.duplexagent.schema.McpAsyncTaskResultSink;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSink;
 import com.openjiuwen.core.session.AgentSessionApi;
 import com.openjiuwen.core.duplexagent.stream.AgentStreamEvent;
 import com.openjiuwen.core.duplexagent.stream.AgentStreamEventEmitter;

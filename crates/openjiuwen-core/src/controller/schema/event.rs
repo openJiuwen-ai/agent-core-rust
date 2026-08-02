@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::common::exception::{BaseError, StatusCode, build_error};
 use crate::controller::schema::dataframe::DataFrame;
 
 /// Event type enumeration.
@@ -81,6 +82,31 @@ impl InputEvent {
         Self {
             base: Event::new(EventType::Input),
             input_data: vec![DataFrame::json(data)],
+        }
+    }
+
+    /// Build an `InputEvent` from a raw user-input value. Mirrors java
+    /// `InputEvent.fromUserInput(Object)`:
+    /// - `String` -> a single `TextDataFrame` (same as [`InputEvent::from_text`]);
+    /// - `Map` / JSON object -> a single `JsonDataFrame` wrapping the object
+    ///   (same as [`InputEvent::from_json`]);
+    /// - anything else -> error (java `IllegalArgumentException`).
+    ///
+    /// Java's `userInput instanceof InputEvent` short-circuit has no rust
+    /// equivalent here (the input is already a deserialized `Value`, never a
+    /// typed `InputEvent`), so it is omitted - the `Map` branch covers a
+    /// serialized input-event object faithfully.
+    pub fn from_user_input(user_input: serde_json::Value) -> Result<Self, BaseError> {
+        match user_input {
+            serde_json::Value::String(text) => Ok(Self::from_text(&text)),
+            obj @ serde_json::Value::Object(_) => Ok(Self::from_json(obj)),
+            other => Err(build_error(
+                StatusCode::Error,
+                format!(
+                    "Unsupported user input type: {}. Must be String or Map/Object.",
+                    other
+                ),
+            )),
         }
     }
 }

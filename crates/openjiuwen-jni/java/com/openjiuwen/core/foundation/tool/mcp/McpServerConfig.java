@@ -59,6 +59,15 @@ public class McpServerConfig {
     @JsonProperty("auth_query_params")
     private Map<String, String> authQueryParams = new HashMap<>();
 
+    /** Whether to verify the remote TLS certificate chain (HTTPS only). */
+    @Builder.Default
+    @JsonProperty("verify_ssl")
+    private boolean verifySsl = true;
+
+    /** Optional CA certificate path (PEM) for custom trust when {@link #verifySsl} is true. */
+    @JsonProperty("ssl_cert")
+    private String sslCert;
+
     /** Constant for no timeout. */
     public static final float NO_TIMEOUT = -1;
 }

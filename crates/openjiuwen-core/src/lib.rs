@@ -11,6 +11,7 @@
 pub mod common;
 pub mod context_engine;
 pub mod controller;
+pub mod duplexagent;
 pub mod extension;
 pub mod foundation;
 pub mod graph;

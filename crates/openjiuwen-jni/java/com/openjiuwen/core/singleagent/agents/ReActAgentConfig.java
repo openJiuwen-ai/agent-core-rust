@@ -7,6 +7,8 @@ package com.openjiuwen.core.singleagent.agents;
 import com.openjiuwen.core.foundation.llm.schema.ModelClientConfig;
 import com.openjiuwen.core.foundation.llm.schema.ModelRequestConfig;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -17,7 +19,22 @@ import java.util.Map;
  * <p>
  * Mirrors agent-core-java's {@code ReActAgentConfig} with builder pattern
  * and chainable configuration methods.
+ *
+ * <p>{@code @JsonInclude(NON_NULL)}: when the rust thin shell serializes this
+ * config (snake_case via {@code ReActControllerAgent.SNAKE_MAPPER}) for the
+ * JNI boundary, null fields are OMITTED rather than emitted as JSON null.
+ * Rust's {@code ReActAgentConfig} has {@code #[serde(default)]} on every
+ * field, but serde's {@code default} only rescues a MISSING field — an
+ * explicit JSON {@code null} into a {@code Vec<ProcessorSpec>} /
+ * {@code ContextEngineConfig} (non-Option sequence/struct types) fails the
+ * whole {@code from_value} wholesale, which (via {@code .ok().unwrap_or_default()})
+ * discards the {@code model_client_config} too and trips
+ * {@code "model_client_config is required"} at {@code ReactLoop} init.
+ * Omitting nulls lets rust's {@code #[serde(default)]} supply
+ * {@code Vec::new()} / {@code None} instead. See
+ * {@code .plan-phase2d-spike-results.md} (core-rust-sink 2c-α).
  */
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public class ReActAgentConfig {
 
     private String memScopeId = "";
