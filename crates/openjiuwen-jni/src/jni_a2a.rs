@@ -950,6 +950,41 @@ pub fn register_a2a_methods(env: &mut JNIEnv) {
             sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
             fn_ptr: a2a_native_from_a2a_response as *mut std::ffi::c_void,
         },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeResolveServiceBaseUrl"),
+            sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
+            fn_ptr: a2a_native_resolve_service_base_url as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeNormalizeJsonRpcUrl"),
+            sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
+            fn_ptr: a2a_native_normalize_json_rpc_url as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeFromAgentCard"),
+            sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
+            fn_ptr: a2a_native_from_agent_card as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeBuildSendMessageRequest"),
+            sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
+            fn_ptr: a2a_native_build_send_message_request as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeFromA2aMessage"),
+            sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
+            fn_ptr: a2a_native_from_a2a_message as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeExtractTextFromParts"),
+            sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
+            fn_ptr: a2a_native_extract_text_from_parts as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeAppendJsonRpcPath"),
+            sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
+            fn_ptr: a2a_native_append_json_rpc_path as *mut std::ffi::c_void,
+        },
     ];
 
     env.register_native_methods(CLASS_PATH, &methods)
@@ -1079,6 +1114,234 @@ pub extern "system" fn a2a_native_from_a2a_response(
         Ok(s) => s,
         Err(e) => return jni_error_string(&mut env, &format!("from_a2a_response serialize failed: {e}")),
     };
+    match env.new_string(&out) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// JniA2aClient.nativeResolveServiceBaseUrl(cardJson) -> String
+///
+/// Sinks `A2aClientSpecMapper.resolveServiceBaseUrl`: derive the service base
+/// URL (scheme + host + port, JSON-RPC path stripped) from the resolved
+/// JSON-RPC endpoint in the card. Returns {@code null} when the card has no
+/// resolvable url (the Java shell treats null as "not resolvable").
+#[no_mangle]
+pub extern "system" fn a2a_native_resolve_service_base_url(
+    mut env: JNIEnv,
+    _class: JClass,
+    card_json: JString,
+) -> jstring {
+    let raw: String = match env.get_string(&card_json) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let card: serde_json::Value = if raw.trim().is_empty() {
+        serde_json::Value::Null
+    } else {
+        match serde_json::from_str(&raw) {
+            Ok(v) => v,
+            Err(_) => return std::ptr::null_mut(),
+        }
+    };
+    match openjiuwen_core::extension::a2a::transformer::resolve_service_base_url(&card) {
+        Ok(base) => match env.new_string(&base) {
+            Ok(s) => s.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        },
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// JniA2aClient.nativeNormalizeJsonRpcUrl(url) -> String
+///
+/// Sinks `A2aUrlUtils.normalizeJsonRpcUrl` (and `A2aClientSpecMapper
+/// .normalizeJsonRpcUrl`): normalize a raw JSON-RPC endpoint URL. Always returns
+/// a non-null string (mirrors the Rust pure function).
+#[no_mangle]
+pub extern "system" fn a2a_native_normalize_json_rpc_url(
+    mut env: JNIEnv,
+    _class: JClass,
+    url: JString,
+) -> jstring {
+    let raw: String = match env.get_string(&url) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let normalized = openjiuwen_core::extension::a2a::transformer::normalize_json_rpc_url(&raw);
+    match env.new_string(&normalized) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// JniA2aClient.nativeFromAgentCard(cardJson) -> String
+///
+/// Sinks `A2aClientSpecMapper.fromAgentCard`: convert a parsed agent card into
+/// the openjiuwen wire-map form. Returns a JSON object string, or a JSON-encoded
+/// error string on failure.
+#[no_mangle]
+pub extern "system" fn a2a_native_from_agent_card(
+    mut env: JNIEnv,
+    _class: JClass,
+    card_json: JString,
+) -> jstring {
+    let raw: String = match env.get_string(&card_json) {
+        Ok(s) => s.into(),
+        Err(_) => return jni_error_string(&mut env, "cardJson get_string failed"),
+    };
+    let card: serde_json::Value = if raw.trim().is_empty() {
+        return jni_error_string(&mut env, "agent card must not be empty");
+    } else {
+        match serde_json::from_str(&raw) {
+            Ok(v) => v,
+            Err(e) => return jni_error_string(&mut env, &format!("cardJson parse failed: {e}")),
+        }
+    };
+    // from_agent_card expects an a2a::AgentCard (typed). The host passes a
+    // wire-map, so round-trip via to_agent_card first when needed. Most callers
+    // already hold a typed card JSON (SDK serialize), which to_agent_card parses.
+    let typed = match openjiuwen_core::extension::a2a::transformer::to_agent_card(&card) {
+        Ok(c) => c,
+        Err(e) => return jni_error_string(&mut env, &e.to_string()),
+    };
+    let map = openjiuwen_core::extension::a2a::transformer::from_agent_card(&typed);
+    let out = match serde_json::to_string(&map) {
+        Ok(s) => s,
+        Err(e) => return jni_error_string(&mut env, &format!("from_agent_card serialize failed: {e}")),
+    };
+    match env.new_string(&out) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// JniA2aClient.nativeBuildSendMessageRequest(inputsJson) -> String
+///
+/// Sinks `A2ATransformer.toA2aRequest`: build the A2A `message/send` request
+/// wire-map from openjiuwen inputs (`{query, sessionId/conversation_id,
+/// task_id, metadata, ...}`). Returns the
+/// `{"message":{message_id, role:"ROLE_USER", context_id?, task_id?,
+/// parts:[{text}], metadata?}}` JSON object string.
+#[no_mangle]
+pub extern "system" fn a2a_native_build_send_message_request(
+    mut env: JNIEnv,
+    _class: JClass,
+    inputs_json: JString,
+) -> jstring {
+    let raw: String = match env.get_string(&inputs_json) {
+        Ok(s) => s.into(),
+        Err(_) => return jni_error_string(&mut env, "inputsJson get_string failed"),
+    };
+    let inputs: serde_json::Value = if raw.trim().is_empty() {
+        serde_json::Value::Object(serde_json::Map::new())
+    } else {
+        match serde_json::from_str(&raw) {
+            Ok(v) => v,
+            Err(e) => return jni_error_string(&mut env, &format!("inputsJson parse failed: {e}")),
+        }
+    };
+    let result = openjiuwen_core::extension::a2a::transformer::build_send_message_request_map(&inputs);
+    match result {
+        Ok(map) => match serde_json::to_string(&map) {
+            Ok(s) => match env.new_string(&s) {
+                Ok(js) => js.into_raw(),
+                Err(_) => std::ptr::null_mut(),
+            },
+            Err(e) => jni_error_string(&mut env, &format!("serialize failed: {e}")),
+        },
+        Err(e) => jni_error_string(&mut env, &e.to_string()),
+    }
+}
+
+/// JniA2aClient.nativeFromA2aMessage(messageJson) -> String
+///
+/// Sinks `A2ATransformer.fromA2aMessage`: convert an inbound A2A message
+/// wire-map to openjiuwen agent inputs (`{query?, sessionId?,
+/// conversation_id?, task_id?, ...metadata}`).
+#[no_mangle]
+pub extern "system" fn a2a_native_from_a2a_message(
+    mut env: JNIEnv,
+    _class: JClass,
+    message_json: JString,
+) -> jstring {
+    let raw: String = match env.get_string(&message_json) {
+        Ok(s) => s.into(),
+        Err(_) => return jni_error_string(&mut env, "messageJson get_string failed"),
+    };
+    let message: serde_json::Value = if raw.trim().is_empty() {
+        serde_json::Value::Object(serde_json::Map::new())
+    } else {
+        match serde_json::from_str(&raw) {
+            Ok(v) => v,
+            Err(e) => return jni_error_string(&mut env, &format!("messageJson parse failed: {e}")),
+        }
+    };
+    match openjiuwen_core::extension::a2a::transformer::from_a2a_message(&message) {
+        Ok(inputs) => match serde_json::to_string(&inputs) {
+            Ok(s) => match env.new_string(&s) {
+                Ok(js) => js.into_raw(),
+                Err(_) => std::ptr::null_mut(),
+            },
+            Err(e) => jni_error_string(&mut env, &format!("serialize failed: {e}")),
+        },
+        Err(e) => jni_error_string(&mut env, &e.to_string()),
+    }
+}
+
+/// JniA2aClient.nativeExtractTextFromParts(valueJson) -> String
+///
+/// Sinks `A2aMapUtils.extractTextFromParts`: extract text from a parts value
+/// (bare string → itself; array of `{text|TEXT|content}` parts joined by `\n`).
+/// Returns the extracted text (possibly empty), or {@code null} on parse
+/// failure.
+#[no_mangle]
+pub extern "system" fn a2a_native_extract_text_from_parts(
+    mut env: JNIEnv,
+    _class: JClass,
+    value_json: JString,
+) -> jstring {
+    let raw: String = match env.get_string(&value_json) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    // The host may pass a JSON-serialized value (string or array). Parse
+    // leniently: a bare JSON string or array. On parse failure, treat the raw
+    // input itself as a bare string.
+    let value: serde_json::Value = if raw.trim().is_empty() {
+        serde_json::Value::Null
+    } else if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+        v
+    } else {
+        serde_json::Value::String(raw.clone())
+    };
+    match openjiuwen_core::extension::a2a::transformer::extract_text_from_parts_pub(&value) {
+        Some(text) => match env.new_string(&text) {
+            Ok(s) => s.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        },
+        None => match env.new_string("") {
+            Ok(s) => s.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        },
+    }
+}
+
+/// JniA2aClient.nativeAppendJsonRpcPath(baseUrl) -> String
+///
+/// Sinks `A2aUrlUtils.appendJsonRpcPath`: append the `/a2a/jsonrpc` path if
+/// missing. Always returns a non-null string.
+#[no_mangle]
+pub extern "system" fn a2a_native_append_json_rpc_path(
+    mut env: JNIEnv,
+    _class: JClass,
+    base_url: JString,
+) -> jstring {
+    let raw: String = match env.get_string(&base_url) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let out = openjiuwen_core::extension::a2a::transformer::append_json_rpc_path(&raw);
     match env.new_string(&out) {
         Ok(s) => s.into_raw(),
         Err(_) => std::ptr::null_mut(),

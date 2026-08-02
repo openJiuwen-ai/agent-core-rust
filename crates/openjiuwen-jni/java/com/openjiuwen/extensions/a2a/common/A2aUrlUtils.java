@@ -4,8 +4,14 @@
 
 package com.openjiuwen.extensions.a2a.common;
 
+import com.openjiuwen.jni.JniA2aClient;
+
 /**
  * Shared URL helpers for JSON-RPC A2A endpoints.
+ *
+ * <p><b>Sink status (Chunk H-2, 2026-08-02):</b> thin shell — both methods
+ * delegate to Rust {@code transformer::normalize_json_rpc_url} /
+ * {@code append_json_rpc_path} via {@link JniA2aClient}.
  */
 public final class A2aUrlUtils {
 
@@ -13,23 +19,10 @@ public final class A2aUrlUtils {
     }
 
     public static String normalizeJsonRpcUrl(String url) {
-        String normalized = url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
-        if (normalized.endsWith(A2aConstants.JSON_RPC_PATH)) {
-            return normalized;
-        }
-        if (normalized.endsWith(A2aConstants.WELL_KNOWN_AGENT_CARD_PATH)) {
-            normalized = normalized.substring(
-                    0, normalized.length() - A2aConstants.WELL_KNOWN_AGENT_CARD_PATH.length());
-        }
-        return normalized.endsWith(A2aConstants.JSON_RPC_PATH)
-                ? normalized
-                : normalized + A2aConstants.JSON_RPC_PATH;
+        return JniA2aClient.normalizeJsonRpcUrl(url);
     }
 
     public static String appendJsonRpcPath(String baseUrl) {
-        if (baseUrl.endsWith(A2aConstants.JSON_RPC_PATH)) {
-            return baseUrl;
-        }
-        return baseUrl + A2aConstants.JSON_RPC_PATH;
+        return JniA2aClient.appendJsonRpcPath(baseUrl);
     }
 }

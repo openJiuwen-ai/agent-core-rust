@@ -212,6 +212,16 @@ pub fn strip_json_rpc_path(json_rpc_url: &str) -> String {
         .to_string()
 }
 
+/// Append the `/a2a/jsonrpc` path if missing. Mirrors Java
+/// `A2aUrlUtils.appendJsonRpcPath`.
+pub fn append_json_rpc_path(base_url: &str) -> String {
+    if base_url.ends_with(JSON_RPC_PATH) {
+        base_url.to_string()
+    } else {
+        format!("{base_url}{JSON_RPC_PATH}")
+    }
+}
+
 /// Resolve the service base URL (scheme+host+port) from a local AgentCard map.
 /// Mirrors Java `A2aClientSpecMapper.resolveServiceBaseUrl` =
 /// `stripJsonRpcPath(resolveUrl)`. The local AgentCard (D3) has no legacy
@@ -222,7 +232,19 @@ pub fn resolve_service_base_url(card: &Value) -> Result<String, BaseError> {
 }
 
 fn resolve_card_url(card: &Value) -> Result<String, BaseError> {
-    if let Some(interfaces) = card.get("supportedInterfaces").and_then(|v| v.as_array()) {
+    // Direct top-level url wins (mirrors Java resolveUrl).
+    if let Some(url) = card.get("url").and_then(|v| v.as_str()) {
+        if !url.trim().is_empty() {
+            return Ok(normalize_json_rpc_url(url));
+        }
+    }
+    // supportedInterfaces (SDK camelCase) or supported_interfaces (snake) —
+    // first non-blank interface url.
+    let interfaces = card
+        .get("supportedInterfaces")
+        .or_else(|| card.get("supported_interfaces"))
+        .and_then(|v| v.as_array());
+    if let Some(interfaces) = interfaces {
         for iface in interfaces {
             if let Some(url) = iface.get("url").and_then(|v| v.as_str()) {
                 if !url.trim().is_empty() {
@@ -740,6 +762,12 @@ fn map_or_empty(value: &Value) -> Value {
         Value::Object(_) => value.clone(),
         _ => Value::Object(serde_json::Map::new()),
     }
+}
+
+/// Public alias for [`extract_text_from_parts`] exposed to JNI (Chunk H-2):
+/// the host serializes a parts value to JSON and asks Rust to extract text.
+pub fn extract_text_from_parts_pub(raw_parts: &Value) -> Option<String> {
+    extract_text_from_parts(raw_parts)
 }
 
 /// `A2aMapUtils.extractTextFromParts`: extract text from a parts value.
@@ -1638,6 +1666,110 @@ pub fn merge_raw_events(events: &[Value]) -> Value {
         Some(ev) => from_a2a_response(&ev),
         None => from_a2a_response(&Value::Null),
     }
+}
+
+// ===========================================================================
+// Chunk H-2: input-direction sink of Java `A2ATransformer.toA2aRequest` +
+// `fromA2aMessage`. These produce/consume wire-map JSON (`{"message":...}`
+// / `{query, sessionId, conversation_id, task_id, metadata, ...}`), so they
+// operate on `&Value` directly. Reached via `a2a_native_build_send_message_
+// request` / `a2a_native_from_a2a_message`.
+// ===========================================================================
+
+/// Reserved openjiuwen input keys that must NOT be copied into A2A message
+/// metadata. Mirrors Java `isReservedInputKey`.
+fn is_reserved_input_key(key: &str) -> bool {
+    matches!(
+        key,
+        "query" | "question" | "sessionId" | "conversation_id" | "task_id" | "metadata"
+    )
+}
+
+/// Collect wire metadata for the outbound A2A `message.metadata` field.
+/// Mirrors Java `collectMessageMetadata`. Explicit `inputs.metadata` is merged
+/// first; remaining non-reserved, non-null input keys are copied so callers
+/// can pass ad-hoc fields.
+fn collect_message_metadata(inputs: &Value) -> Value {
+    let mut metadata = serde_json::Map::new();
+    if let Some(explicit) = inputs.get("metadata").and_then(|v| v.as_object()) {
+        for (k, v) in explicit {
+            if !v.is_null() {
+                metadata.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    if let Some(obj) = inputs.as_object() {
+        for (key, value) in obj {
+            if is_reserved_input_key(key) || value.is_null() {
+                continue;
+            }
+            metadata.insert(key.clone(), value.clone());
+        }
+    }
+    Value::Object(metadata)
+}
+
+/// Build the A2A `message/send` request wire-map from openjiuwen inputs.
+/// Mirrors Java `A2ATransformer.toA2aRequest`. Produces
+/// `{"message": {message_id, role:"ROLE_USER", context_id?, task_id?,
+/// parts:[{text}], metadata?}}`.
+pub fn build_send_message_request_map(inputs: &Value) -> Result<Value, BaseError> {
+    let req = build_send_message_request(inputs)?;
+    // Serialize the typed SendMessageRequest to a wire-map JSON Value (matches
+    // the LF SDK serialize shape, which is the form Java's toA2aRequest emits).
+    let value = serde_json::to_value(&req)
+        .map_err(|e| build_error(StatusCode::ParamError, &format!("serialize send request failed: {e}")))?;
+    Ok(value)
+}
+
+/// Convert an inbound A2A message wire-map to openjiuwen agent inputs.
+/// Mirrors Java `A2ATransformer.fromA2aMessage`. Produces
+/// `{query?, sessionId?, conversation_id?, task_id?, ...metadata}`.
+pub fn from_a2a_message(message_map: &Value) -> Result<Value, BaseError> {
+    let obj = match message_map.as_object() {
+        Some(o) => o,
+        None => return Err(build_error(StatusCode::ParamError, "A2A message must be a map")),
+    };
+    let mut inputs = serde_json::Map::new();
+
+    // query: parts text first, then metadata.query/question, then top-level.
+    let mut query: Option<String> = extract_text_from_parts(obj.get("parts").unwrap_or(&Value::Null));
+    if query.is_none() {
+        if let Some(meta) = obj.get("metadata").and_then(|v| v.as_object()) {
+            query = first_non_blank(&[
+                string_or_none(meta.get("query").unwrap_or(&Value::Null)),
+                string_or_none(meta.get("question").unwrap_or(&Value::Null)),
+            ]);
+        }
+    }
+    if query.is_none() {
+        query = first_non_blank(&[
+            string_or_none(obj.get("query").unwrap_or(&Value::Null)),
+            string_or_none(obj.get("question").unwrap_or(&Value::Null)),
+        ]);
+    }
+    if let Some(q) = query {
+        inputs.insert("query".to_string(), Value::String(q));
+    }
+
+    if let Some(cid) = obj.get("context_id").and_then(|v| v.as_str()) {
+        if !cid.is_empty() {
+            inputs.insert("sessionId".to_string(), Value::String(cid.to_string()));
+            inputs.insert("conversation_id".to_string(), Value::String(cid.to_string()));
+        }
+    }
+    if let Some(tid) = obj.get("task_id").and_then(|v| v.as_str()) {
+        if !tid.is_empty() {
+            inputs.insert("task_id".to_string(), Value::String(tid.to_string()));
+        }
+    }
+    // copy metadata entries (mirrors Java: every metadata key → inputs).
+    if let Some(meta) = obj.get("metadata").and_then(|v| v.as_object()) {
+        for (k, v) in meta {
+            inputs.insert(k.clone(), v.clone());
+        }
+    }
+    Ok(Value::Object(inputs))
 }
 
 #[cfg(test)]

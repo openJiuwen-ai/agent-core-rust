@@ -95,6 +95,13 @@ public class JniA2aClient {
     // JSON and rehydrates the result map back).
     private static native String nativeMergeEvents(String eventsJson);
     private static native String nativeFromA2aResponse(String responseJson);
+    private static native String nativeResolveServiceBaseUrl(String cardJson);
+    private static native String nativeNormalizeJsonRpcUrl(String url);
+    private static native String nativeFromAgentCard(String cardJson);
+    private static native String nativeBuildSendMessageRequest(String inputsJson);
+    private static native String nativeFromA2aMessage(String messageJson);
+    private static native String nativeExtractTextFromParts(String valueJson);
+    private static native String nativeAppendJsonRpcPath(String baseUrl);
 
     // --- A2A client API ---
 
@@ -334,6 +341,192 @@ public class JniA2aClient {
             log.error("JniA2aClient.fromA2aResponse parse failed: {}", e.toString());
         }
         return new LinkedHashMap<>();
+    }
+
+    /**
+     * Resolve the service base URL (scheme + host + port, JSON-RPC path
+     * stripped) from the resolved JSON-RPC endpoint in the card. Sinks
+     * {@code A2aClientSpecMapper.resolveServiceBaseUrl}.
+     *
+     * @param cardJson the agent card as a JSON object string
+     * @return the base URL, or {@code null} if the card has no resolvable url
+     */
+    public static String resolveServiceBaseUrl(String cardJson) {
+        try {
+            return nativeResolveServiceBaseUrl(cardJson);
+        } catch (Throwable t) {
+            log.error("JniA2aClient.resolveServiceBaseUrl native error: {}", t.toString(), t);
+            return null;
+        }
+    }
+
+    /**
+     * Normalize a raw JSON-RPC endpoint URL. Sinks
+     * {@code A2aUrlUtils.normalizeJsonRpcUrl}. Always returns a non-null string.
+     */
+    public static String normalizeJsonRpcUrl(String url) {
+        try {
+            String out = nativeNormalizeJsonRpcUrl(url == null ? "" : url);
+            return out == null ? url : out;
+        } catch (Throwable t) {
+            log.error("JniA2aClient.normalizeJsonRpcUrl native error: {}", t.toString(), t);
+            return url;
+        }
+    }
+
+    /**
+     * Convert a parsed agent card into the openjiuwen wire-map form. Sinks
+     * {@code A2aClientSpecMapper.fromAgentCard}.
+     *
+     * @param cardJson the agent card as a JSON object string (SDK serialize form)
+     * @return the wire-map card as a JSON object string, or {@code null} on failure
+     */
+    @SuppressWarnings("unchecked")
+    public static Map<String, Object> fromAgentCard(String cardJson) {
+        String json;
+        try {
+            json = nativeFromAgentCard(cardJson);
+        } catch (Throwable t) {
+            log.error("JniA2aClient.fromAgentCard native error: {}", t.toString(), t);
+            return new LinkedHashMap<>();
+        }
+        if (json == null || json.isEmpty()) {
+            return new LinkedHashMap<>();
+        }
+        try {
+            Object parsed = MAPPER.readValue(json.trim(), Object.class);
+            if (parsed instanceof Map) {
+                return (Map<String, Object>) parsed;
+            }
+        } catch (Exception e) {
+            log.error("JniA2aClient.fromAgentCard parse failed: {}", e.toString());
+        }
+        return new LinkedHashMap<>();
+    }
+
+    /**
+     * Build the A2A {@code message/send} request wire-map from openjiuwen
+     * inputs. Sinks {@code A2ATransformer.toA2aRequest}.
+     *
+     * @param inputsJson {@code {"query":"...","sessionId":"..."}} (serialized)
+     * @return {@code {"message":{message_id, role:"ROLE_USER", context_id?,
+     *         task_id?, parts:[{text}], metadata?}}}, or an empty map on failure
+     */
+    @SuppressWarnings("unchecked")
+    public static Map<String, Object> buildSendMessageRequest(Map<String, Object> inputs) {
+        String inputsJson;
+        try {
+            inputsJson = MAPPER.writeValueAsString(inputs == null ? Map.of() : inputs);
+        } catch (Exception e) {
+            log.error("JniA2aClient.buildSendMessageRequest: serialize inputs failed: {}", e.toString());
+            return new LinkedHashMap<>();
+        }
+        String json;
+        try {
+            json = nativeBuildSendMessageRequest(inputsJson);
+        } catch (Throwable t) {
+            log.error("JniA2aClient.buildSendMessageRequest native error: {}", t.toString(), t);
+            return new LinkedHashMap<>();
+        }
+        if (json == null || json.isEmpty()) {
+            return new LinkedHashMap<>();
+        }
+        try {
+            Object parsed = MAPPER.readValue(json.trim(), Object.class);
+            if (parsed instanceof Map) {
+                return (Map<String, Object>) parsed;
+            }
+        } catch (Exception e) {
+            log.error("JniA2aClient.buildSendMessageRequest parse failed: {}", e.toString());
+        }
+        return new LinkedHashMap<>();
+    }
+
+    /**
+     * Convert an inbound A2A message wire-map to openjiuwen agent inputs. Sinks
+     * {@code A2ATransformer.fromA2aMessage}.
+     *
+     * @param messageJson the A2A message wire-map (serialized)
+     * @return {@code {query?, sessionId?, conversation_id?, task_id?,
+     *         ...metadata}}, or an empty map on failure
+     */
+    @SuppressWarnings("unchecked")
+    public static Map<String, Object> fromA2aMessage(Map<String, Object> message) {
+        String messageJson;
+        try {
+            messageJson = MAPPER.writeValueAsString(message == null ? Map.of() : message);
+        } catch (Exception e) {
+            log.error("JniA2aClient.fromA2aMessage: serialize message failed: {}", e.toString());
+            return new LinkedHashMap<>();
+        }
+        String json;
+        try {
+            json = nativeFromA2aMessage(messageJson);
+        } catch (Throwable t) {
+            log.error("JniA2aClient.fromA2aMessage native error: {}", t.toString(), t);
+            return new LinkedHashMap<>();
+        }
+        if (json == null || json.isEmpty()) {
+            return new LinkedHashMap<>();
+        }
+        try {
+            Object parsed = MAPPER.readValue(json.trim(), Object.class);
+            if (parsed instanceof Map) {
+                return (Map<String, Object>) parsed;
+            }
+        } catch (Exception e) {
+            log.error("JniA2aClient.fromA2aMessage parse failed: {}", e.toString());
+        }
+        return new LinkedHashMap<>();
+    }
+
+    /**
+     * Extract text from a parts value (bare string → itself; array of
+     * {@code {text|TEXT|content}} parts joined by {@code \n}). Sinks
+     * {@code A2aMapUtils.extractTextFromParts}. Returns {@code null} when the
+     * parts hold no non-blank text.
+     */
+    public static String extractTextFromParts(Object rawParts) {
+        String valueJson;
+        try {
+            valueJson = MAPPER.writeValueAsString(rawParts == null ? "" : rawParts);
+        } catch (Exception e) {
+            log.error("JniA2aClient.extractTextFromParts: serialize failed: {}", e.toString());
+            return null;
+        }
+        try {
+            String out = nativeExtractTextFromParts(valueJson);
+            if (out == null) {
+                return null;
+            }
+            return out.isEmpty() ? null : out;
+        } catch (Throwable t) {
+            log.error("JniA2aClient.extractTextFromParts native error: {}", t.toString(), t);
+            return null;
+        }
+    }
+
+    /**
+     * Does the parts value carry non-blank text? Sinks
+     * {@code A2aMapUtils.hasTextParts}.
+     */
+    public static boolean hasTextParts(Object rawParts) {
+        String text = extractTextFromParts(rawParts);
+        return text != null && !text.isBlank();
+    }
+
+    /**
+     * Append the {@code /a2a/jsonrpc} path to a base URL if missing. Sinks
+     * {@code A2aUrlUtils.appendJsonRpcPath}.
+     */
+    public static String appendJsonRpcPath(String baseUrl) {
+        try {
+            String out = nativeAppendJsonRpcPath(baseUrl == null ? "" : baseUrl);
+            return out == null ? baseUrl : out;
+        } catch (Throwable t) {
+            log.error("JniA2aClient.appendJsonRpcPath native error: {}", t.toString(), t);
+            return baseUrl;
+        }
     }
 
     /** The configured endpoint URL. */
