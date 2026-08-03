@@ -5,6 +5,9 @@
 package com.openjiuwen.core.duplexagent;
 
 import com.openjiuwen.core.controller.Controller;
+import com.openjiuwen.core.controller.modules.TaskExecutor;
+import com.openjiuwen.core.controller.modules.TaskExecutorDependencies;
+import com.openjiuwen.core.duplexagent.matcher.TaskMatcher;
 
 import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -64,6 +67,8 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 
 import java.util.function.Consumer;
+import java.util.function.Function;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSink;
 
 /**
  * ReAct controller agent with Matcher routing and {@link ReactLoop} task execution.
@@ -212,7 +217,45 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
         return new ReactLoop(runtimeConfig);
     }
 
+    /**
+     * Register matchers / task executors without touching {@link DuplexController}.
+     * Prefer this over {@link #configureMatchers(DuplexController)}.
+     */
+    protected void configureMatchers() {
+    }
+
+    /**
+     * @deprecated Prefer {@link #configureMatchers()} with {@link #addMatcher} /
+     * {@link #addTaskExecutor}.
+     */
+    @Deprecated
     protected void configureMatchers(DuplexController controller) {
+    }
+
+    protected final void addMatcher(TaskMatcher matcher) {
+        controller.addMatcher(matcher);
+    }
+
+    protected final void addTaskExecutor(
+            String taskType,
+            Function<TaskExecutorDependencies, TaskExecutor> taskExecutorBuilder) {
+        controller.addTaskExecutor(taskType, taskExecutorBuilder);
+    }
+
+    public void setParallelToolExecutionEnabled(boolean enabled) {
+        duplexAbilityManager.setParallelToolExecutionEnabled(enabled);
+    }
+
+    public boolean isParallelToolExecutionEnabled() {
+        return duplexAbilityManager.isParallelToolExecutionEnabled();
+    }
+
+    public void setMcpAsyncTaskResultSink(McpAsyncTaskResultSink sink) {
+        duplexAbilityManager.setMcpAsyncTaskResultSink(sink);
+    }
+
+    public void setDelegateResumeHintTemplate(String template) {
+        duplexAbilityManager.setDelegateResumeHintTemplate(template);
     }
 
     @Override
