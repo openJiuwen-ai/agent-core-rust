@@ -26,6 +26,8 @@ import java.util.stream.Collectors;
 
 /**
  * Commits message pairs atomically to the shared session buffer: User+Assistant (UA) or Tool(s)+Assistant (TA).
+ * <p>Thin-shell: rust ReactLoop owns live UA/TA commits; this helper remains for
+ * java-legacy matcher / in-flight / A2A progress speak paths.
  */
 public final class UaCommitHelper {
 

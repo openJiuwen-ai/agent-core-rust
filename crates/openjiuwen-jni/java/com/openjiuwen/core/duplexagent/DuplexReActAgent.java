@@ -32,10 +32,7 @@ import com.openjiuwen.core.duplexagent.react.ReactLoop;
 import com.openjiuwen.core.duplexagent.react.ReactRuntimeConfig;
 import com.openjiuwen.core.duplexagent.schema.InFlightSyntheticTaFormatter;
 import com.openjiuwen.core.controller.schema.ControllerOutput;
-import com.openjiuwen.core.controller.schema.ControllerOutputChunk;
 import com.openjiuwen.core.controller.schema.ControllerOutputConverter;
-import com.openjiuwen.core.controller.schema.ControllerOutputPayload;
-import com.openjiuwen.core.controller.schema.DataFrame;
 import com.openjiuwen.core.controller.schema.InputEvent;
 import com.openjiuwen.core.runner.Runner;
 import com.openjiuwen.core.session.AgentSessionApi;
@@ -43,7 +40,6 @@ import com.openjiuwen.core.session.TaskScopedAgentSessionApi;
 import com.openjiuwen.core.session.Session;
 import com.openjiuwen.core.session.stream.StreamMode;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
-import com.openjiuwen.core.duplexagent.stream.AgentStreamEvent;
 import com.openjiuwen.core.duplexagent.schema.InFlightDelegationKeys;
 
 import java.beans.Introspector;
@@ -61,21 +57,11 @@ import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackEvent;
 import com.openjiuwen.core.singleagent.rail.AgentRail;
 import com.openjiuwen.core.duplexagent.base.DuplexControllerConfigSupport;
-import com.openjiuwen.core.foundation.tool.Tool;
-import com.openjiuwen.core.foundation.tool.ToolCard;
-import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
-import com.openjiuwen.core.runner.base.TagMatchStrategy;
-import com.openjiuwen.core.foundation.llm.schema.ToolCall;
-import com.openjiuwen.core.foundation.llm.schema.ToolMessage;
 import com.openjiuwen.jni.JniDuplexReActAgent;
 import com.openjiuwen.jni.JniStreamCallback;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -722,7 +708,7 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
      * <p>Mirrors {@code ReActAgent.streamViaCallback}. The {@code payloadJson}
      * pushed by rust is the whole serialized {@code ControllerOutputChunk}
      * ({@code {index, type, payload, last_chunk}}), so each item is hydrated
-     * via the same {@link #hydrateControllerChunk} the collect-all path uses.
+     * via the same {@link ControllerStreamHydrator#hydrateControllerChunk} the collect-all path uses.
      *
      * @return a queue-backed {@link Iterator}, or {@code null} if the callback
      *         path is unavailable (jniAgent null) — caller falls back to
@@ -748,9 +734,9 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
                 // rebuild it as the typed event so the SSE extractor's
                 // instanceof AgentStreamEvent branch fires (event:tool /
                 // event:message); otherwise hydrate as a ControllerOutputChunk.
-                Object chunk = maybeHydrateAgentStreamEvent(parsed);
+                Object chunk = ControllerStreamHydrator.maybeHydrateAgentStreamEvent(parsed);
                 if (chunk == null) {
-                    chunk = hydrateControllerChunk(parsed);
+                    chunk = ControllerStreamHydrator.hydrateControllerChunk(parsed);
                 }
                 chunkQueue.put(chunk != null ? chunk : parsed);
             } catch (Exception e) {
@@ -843,9 +829,9 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
                     // Prefer an agent_stream_event → typed AgentStreamEvent
                     // (so the SSE extractor surfaces event:tool/message);
                     // fall back to ControllerOutputChunk otherwise.
-                    Object hydrated = maybeHydrateAgentStreamEvent(item);
+                    Object hydrated = ControllerStreamHydrator.maybeHydrateAgentStreamEvent(item);
                     if (hydrated == null) {
-                        hydrated = hydrateControllerChunk(item);
+                        hydrated = ControllerStreamHydrator.hydrateControllerChunk(item);
                     }
                     chunks.add(hydrated != null ? hydrated : item);
                 }
@@ -863,150 +849,6 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
             throw e;
         } catch (Exception ignored) {
             // Fall back to the legacy java path.
-        }
-        return null;
-    }
-
-    /**
-     * Detect an {@code agent_stream_event} wrapper chunk (rust
-     * {@code ControllerOutputChunk} whose {@code payload.type} is
-     * {@code "agent_stream_event"}) and rebuild it as a typed
-     * {@link AgentStreamEvent} so the demo SSE extractor's
-     * {@code instanceof AgentStreamEvent} branch fires and surfaces
-     * {@code event:tool} / {@code event:message} from
-     * {@code AgentStreamEventSseUtil.toSseEvent}.
-     *
-     * <p>Rust folds {@link AgentStreamEvent} into an {@code OutputSchema}
-     * frame whose payload is {@code AgentStreamEvent.toMap()} ({@code type} /
-     * {@code reply_id} / {@code payload}). The duplex controller wraps that
-     * OutputSchema as a {@code ControllerOutputChunk} with
-     * {@code payload.type = "agent_stream_event"} and a single
-     * {@code DataFrame::Json} whose {@code data} is the event map. This method
-     * unwraps that nesting and calls {@link AgentStreamEvent#fromMap(Map)}.
-     * Returns {@code null} when {@code item} is not an
-     * {@code agent_stream_event} chunk (so callers fall back to
-     * {@link #hydrateControllerChunk(Object)}).
-     */
-    @SuppressWarnings("unchecked")
-    private static AgentStreamEvent maybeHydrateAgentStreamEvent(Object item) {
-        if (!(item instanceof Map<?, ?> raw)) {
-            return null;
-        }
-        Map<String, Object> map = (Map<String, Object>) raw;
-        Object payloadObj = map.get("payload");
-        if (!(payloadObj instanceof Map<?, ?> payloadRaw)) {
-            return null;
-        }
-        Map<String, Object> payloadMap = (Map<String, Object>) payloadRaw;
-        String payloadType = firstString(payloadMap.get("type"), payloadMap.get("type_"));
-        if (!"agent_stream_event".equals(payloadType)) {
-            return null;
-        }
-        Object dataObj = payloadMap.get("data");
-        if (!(dataObj instanceof List<?> data) || data.isEmpty()) {
-            return null;
-        }
-        Object frameObj = data.get(0);
-        if (!(frameObj instanceof Map<?, ?> frameRaw)) {
-            return null;
-        }
-        Map<String, Object> frameMap = (Map<String, Object>) frameRaw;
-        // DataFrame::Json serde: {"type":"json","data":{...event map...}}
-        Object eventDataObj = frameMap.get("data");
-        if (!(eventDataObj instanceof Map<?, ?> eventRaw)) {
-            return null;
-        }
-        try {
-            return AgentStreamEvent.fromMap((Map<String, Object>) eventRaw);
-        } catch (Exception e) {
-            Loggers.AGENT.warning("DuplexReActAgent agent_stream_event parse error: " + e.getMessage());
-            return null;
-        }
-    }
-
-    /**
-     * Rebuild a typed {@link ControllerOutputChunk} from the rust serde JSON
-     * map ({@code type}/{@code type_}, nested payload + DataFrame tagged
-     * union). Returns {@code null} when the shape is unrecognizable.
-     */
-    @SuppressWarnings("unchecked")
-    private static ControllerOutputChunk hydrateControllerChunk(Object item) {
-        if (!(item instanceof Map<?, ?> raw)) {
-            return null;
-        }
-        Map<String, Object> map = (Map<String, Object>) raw;
-        Object payloadObj = map.get("payload");
-        if (!(payloadObj instanceof Map<?, ?> payloadRaw)) {
-            return null;
-        }
-        Map<String, Object> payloadMap = (Map<String, Object>) payloadRaw;
-        String payloadType = firstString(payloadMap.get("type"), payloadMap.get("type_"));
-        if (payloadType == null || payloadType.isBlank()) {
-            return null;
-        }
-        List<DataFrame> frames = hydrateDataFrames(payloadMap.get("data"));
-        Map<String, Object> metadata = null;
-        Object metaObj = payloadMap.get("metadata");
-        if (metaObj instanceof Map<?, ?> metaMap) {
-            metadata = new LinkedHashMap<>((Map<String, Object>) metaMap);
-        }
-        ControllerOutputPayload payload = metadata == null
-                ? new ControllerOutputPayload(payloadType, frames)
-                : new ControllerOutputPayload(payloadType, frames, metadata);
-        int index = 0;
-        Object indexObj = map.get("index");
-        if (indexObj instanceof Number n) {
-            index = n.intValue();
-        }
-        boolean lastChunk = Boolean.TRUE.equals(map.get("last_chunk"))
-                || Boolean.TRUE.equals(map.get("lastChunk"));
-        return new ControllerOutputChunk(index, payload, lastChunk);
-    }
-
-    @SuppressWarnings("unchecked")
-    private static List<DataFrame> hydrateDataFrames(Object dataObj) {
-        if (!(dataObj instanceof List<?> list)) {
-            return List.of();
-        }
-        List<DataFrame> frames = new ArrayList<>();
-        for (Object frameObj : list) {
-            if (!(frameObj instanceof Map<?, ?> frameMapRaw)) {
-                continue;
-            }
-            Map<String, Object> frameMap = (Map<String, Object>) frameMapRaw;
-            String frameType = firstString(frameMap.get("type"), frameMap.get("type_"));
-            if ("text".equalsIgnoreCase(frameType)) {
-                Object text = frameMap.get("text");
-                if (text != null) {
-                    frames.add(new DataFrame.TextDataFrame(String.valueOf(text)));
-                }
-            } else if ("json".equalsIgnoreCase(frameType)) {
-                Object data = frameMap.get("data");
-                if (data instanceof Map<?, ?> dataMap) {
-                    frames.add(new DataFrame.JsonDataFrame(new LinkedHashMap<>((Map<String, Object>) dataMap)));
-                } else if (data != null) {
-                    Map<String, Object> wrap = new LinkedHashMap<>();
-                    wrap.put("value", data);
-                    frames.add(new DataFrame.JsonDataFrame(wrap));
-                }
-            }
-            // file frames unused by the demo SSE path; skip
-        }
-        return frames;
-    }
-
-    private static String firstString(Object a, Object b) {
-        if (a != null) {
-            String s = String.valueOf(a);
-            if (!s.isBlank() && !"null".equals(s)) {
-                return s;
-            }
-        }
-        if (b != null) {
-            String s = String.valueOf(b);
-            if (!s.isBlank() && !"null".equals(s)) {
-                return s;
-            }
         }
         return null;
     }
@@ -1076,293 +918,4 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
             duplexTarget.setAllowParallelSessionQueries(duplexSource.isAllowParallelSessionQueries());
         }
     }
-
-    /**
-     * 2c-β-4 tool schema bridge: a {@link DuplexAbilityManager} that
-     * double-writes {@link ToolCard} adds — {@code super.add} lands the card
-     * in the Java registry (java {@code listToolInfo}, java dispatch), and a
-     * copy of the card's schema is forwarded to the Rust agent via
-     * {@link JniDuplexReActAgent#addTool} so the Rust ReactLoop's
-     * {@code list_tool_info} (merged with the rust shared inbox) surfaces it
-     * to the LLM. The LLM queries the Rust manager, not this Java one, so
-     * without the forward the LLM sees no tools. Workflow/Agent/Mcp adds are
-     * not bridged (schema bridge only covers tools). Tool *instances* stay on
-     * the Java {@code Runner.resourceMgr()}; dispatch bridge is a later cut.
-     */
-    static final class BridgingDuplexAbilityManager extends DuplexAbilityManager {
-
-        private volatile JniDuplexReActAgent jniAgent;
-
-        void setJniAgentSink(JniDuplexReActAgent jniAgent) {
-            this.jniAgent = jniAgent;
-        }
-
-        /**
-         * Phase-4: when rust sink is live, forward to {@link JniDuplexReActAgent#executeTools}
-         * instead of the Java execute body (A2A RemoteA2aStreamBridge path).
-         */
-        @Override
-        public java.util.List<AbilityManager.ToolExecutionEntry> execute(
-                AgentCallbackContext ctx,
-                Object toolCall,
-                Session session,
-                String tag) {
-            JniDuplexReActAgent sink = this.jniAgent;
-            if (sink != null) {
-                List<AbilityManager.ToolExecutionEntry> viaRust =
-                        tryExecuteViaRust(sink, toolCall, session, tag);
-                if (viaRust != null) {
-                    return viaRust;
-                }
-            }
-            return super.execute(ctx, toolCall, session, tag);
-        }
-
-        @Override
-        public AbilityManager.ToolExecutionEntry executeSingleToolCall(
-                ToolCall toolCall, Session session, String tag) {
-            return executeSingleToolCall(toolCall, session, tag, null);
-        }
-
-        @Override
-        public AbilityManager.ToolExecutionEntry executeSingleToolCall(
-                ToolCall toolCall,
-                Session session,
-                String tag,
-                AgentCallbackContext ctx) {
-            JniDuplexReActAgent sink = this.jniAgent;
-            if (sink != null && toolCall != null) {
-                List<AbilityManager.ToolExecutionEntry> viaRust =
-                        tryExecuteViaRust(sink, toolCall, session, tag);
-                if (viaRust != null && !viaRust.isEmpty()) {
-                    return viaRust.get(0);
-                }
-            }
-            return super.executeSingleToolCall(toolCall, session, tag, ctx);
-        }
-
-        /**
-         * @return hydrated entries on success; empty list for empty toolCalls;
-         *         {@code null} when caller should fall back to Java (or throw).
-         */
-        private List<AbilityManager.ToolExecutionEntry> tryExecuteViaRust(
-                JniDuplexReActAgent sink,
-                Object toolCall,
-                Session session,
-                String tag) {
-            try {
-                List<AbilityManager.ToolExecutionEntry> viaRust =
-                        executeViaRust(sink, toolCall, session, tag);
-                if (viaRust != null) {
-                    return viaRust;
-                }
-                if (!isJavaLegacyFallbackEnabled(true)) {
-                    throw ErrorHelper.buildError(
-                            StatusCode.AGENT_CONTROLLER_RUNTIME_ERROR,
-                            "error_msg",
-                            "rust executeTools failed; java-legacy ability execute disabled. "
-                                    + "Set -Dopenjiuwen.duplex.java_legacy=true to allow.");
-                }
-                Loggers.AGENT.warning(
-                        "[duplex-runtime] runtime=java-legacy op=ability_execute "
-                                + "reason=executeTools_failed_or_unparseable tag={}",
-                        tag);
-                return null;
-            } catch (BaseError e) {
-                throw e;
-            } catch (RuntimeException e) {
-                if (!isJavaLegacyFallbackEnabled(true)) {
-                    throw ErrorHelper.buildError(
-                            StatusCode.AGENT_CONTROLLER_RUNTIME_ERROR,
-                            "error_msg",
-                            "rust executeTools failed: " + e.getMessage());
-                }
-                Loggers.AGENT.warning(
-                        "[duplex-runtime] runtime=java-legacy op=ability_execute "
-                                + "reason=executeTools_exception:{} tag={}",
-                        e.getMessage(), tag);
-                return null;
-            }
-        }
-
-        private static List<AbilityManager.ToolExecutionEntry> executeViaRust(
-                JniDuplexReActAgent sink,
-                Object toolCall,
-                Session session,
-                String tag) {
-            List<ToolCall> toolCalls = collectToolCalls(toolCall);
-            if (toolCalls.isEmpty()) {
-                return List.of();
-            }
-            Map<String, Object> request = new LinkedHashMap<>();
-            request.put("tool_calls", toolCalls);
-            if (session != null && session.getSessionId() != null) {
-                request.put("session_id", session.getSessionId());
-            }
-            if (tag != null) {
-                request.put("tag", tag);
-            }
-            Loggers.AGENT.info(
-                    "[duplex-runtime] runtime=rust op=ability_execute_tools tool_calls={} tag={}",
-                    toolCalls.size(), tag);
-            String resultJson = sink.executeTools(GSON.toJson(request));
-            return hydrateToolExecutionEntries(resultJson);
-        }
-
-        private static List<ToolCall> collectToolCalls(Object toolCall) {
-            List<ToolCall> result = new ArrayList<>();
-            if (toolCall instanceof List<?> list) {
-                for (Object item : list) {
-                    if (item instanceof ToolCall tc) {
-                        result.add(tc);
-                    }
-                }
-            } else if (toolCall instanceof ToolCall tc) {
-                result.add(tc);
-            }
-            return result;
-        }
-
-        /**
-         * Parse rust {@code executeTools} JSON array into Java entries.
-         * Returns {@code null} when the payload is an error envelope or unusable.
-         */
-        static List<AbilityManager.ToolExecutionEntry> hydrateToolExecutionEntries(String resultJson) {
-            if (resultJson == null || resultJson.isBlank()) {
-                return null;
-            }
-            JsonElement root;
-            try {
-                root = JsonParser.parseString(resultJson);
-            } catch (RuntimeException e) {
-                return null;
-            }
-            if (root.isJsonObject()) {
-                JsonObject obj = root.getAsJsonObject();
-                if (obj.has("result_type")
-                        && "error".equals(String.valueOf(obj.get("result_type").getAsString()))) {
-                    return null;
-                }
-                if (obj.has("code") && obj.has("message")) {
-                    return null;
-                }
-            }
-            if (!root.isJsonArray()) {
-                return null;
-            }
-            JsonArray arr = root.getAsJsonArray();
-            List<AbilityManager.ToolExecutionEntry> entries = new ArrayList<>(arr.size());
-            for (JsonElement el : arr) {
-                if (!el.isJsonObject()) {
-                    continue;
-                }
-                JsonObject entry = el.getAsJsonObject();
-                Object result = entry.has("result") && !entry.get("result").isJsonNull()
-                        ? GSON.fromJson(entry.get("result"), Object.class)
-                        : null;
-                ToolMessage toolMessage = null;
-                if (entry.has("tool_message") && entry.get("tool_message").isJsonObject()) {
-                    JsonObject tmObj = entry.getAsJsonObject("tool_message");
-                    toolMessage = new ToolMessage();
-                    if (tmObj.has("role") && !tmObj.get("role").isJsonNull()) {
-                        toolMessage.setRole(tmObj.get("role").getAsString());
-                    } else {
-                        toolMessage.setRole("tool");
-                    }
-                    if (tmObj.has("content") && !tmObj.get("content").isJsonNull()) {
-                        toolMessage.setContent(GSON.fromJson(tmObj.get("content"), Object.class));
-                    }
-                    String toolCallId = null;
-                    if (tmObj.has("tool_call_id") && !tmObj.get("tool_call_id").isJsonNull()) {
-                        toolCallId = tmObj.get("tool_call_id").getAsString();
-                    } else if (tmObj.has("toolCallId") && !tmObj.get("toolCallId").isJsonNull()) {
-                        toolCallId = tmObj.get("toolCallId").getAsString();
-                    }
-                    if (toolCallId != null) {
-                        toolMessage.setToolCallId(toolCallId);
-                    }
-                    if (tmObj.has("name") && !tmObj.get("name").isJsonNull()) {
-                        toolMessage.setName(tmObj.get("name").getAsString());
-                    }
-                }
-                entries.add(new AbilityManager.ToolExecutionEntry(result, toolMessage));
-            }
-            return entries;
-        }
-
-        @Override
-        public AbilityManager.AddAbilityResult add(Object ability) {
-            AbilityManager.AddAbilityResult result = super.add(ability);
-            JniDuplexReActAgent sink = this.jniAgent;
-            if (sink == null) {
-                return result;
-            }
-            if (ability instanceof ToolCard tc) {
-                forwardCard(sink, tc);
-            } else if (ability instanceof McpServerConfig mcpConfig) {
-                forwardMcpServerCards(sink, mcpConfig);
-            } else if (ability instanceof List<?> list) {
-                for (Object item : list) {
-                    if (item instanceof ToolCard tc) {
-                        forwardCard(sink, tc);
-                    }
-                }
-            }
-            return result;
-        }
-
-        // An McpServerConfig carries no cards itself; the java side expands it
-        // at listToolInfo time by querying the already-registered server tools
-        // from Runner.resourceMgr() (AbilityManager.appendMcpToolInfos). Mirror
-        // that here: resolve the server's tool cards and forward each through
-        // the existing ToolCard sink so the rust loop's list_tool_info sees
-        // them. Registration order in McpToolRegistry (addMcpServer before
-        // abilityManager.add) guarantees the tools are present by now.
-        private void forwardMcpServerCards(JniDuplexReActAgent sink, McpServerConfig mcpConfig) {
-            try {
-                Object mcpTools = Runner.resourceMgr().getMcpTool(
-                        null,
-                        mcpConfig.getServerId(),
-                        mcpConfig.getServerName(),
-                        null,
-                        TagMatchStrategy.ALL,
-                        true
-                );
-                if (mcpTools instanceof List<?> toolList) {
-                    for (Object toolObj : toolList) {
-                        if (toolObj instanceof Tool tool && tool.getCard() != null) {
-                            forwardCard(sink, tool.getCard());
-                        }
-                    }
-                } else if (mcpTools instanceof Tool tool && tool.getCard() != null) {
-                    forwardCard(sink, tool.getCard());
-                }
-            } catch (Throwable t) {
-                // Same swallow-and-warn contract as forwardCard: the java-side
-                // add already succeeded, a rust sink failure must not break it.
-                Loggers.AGENT.warning("addTool (rust schema bridge, MCP expansion) failed for server "
-                        + mcpConfig.getServerName() + ": " + t);
-            }
-        }
-
-        private void forwardCard(JniDuplexReActAgent sink, ToolCard tc) {
-            try {
-                String cardJson = GSON.toJson(Map.of(
-                        "id", tc.getId() != null ? tc.getId() : "",
-                        "name", tc.getName() != null ? tc.getName() : "",
-                        "description", tc.getDescription() != null ? tc.getDescription() : "",
-                        "input_params", tc.getInputParams() != null ? tc.getInputParams() : Map.of()
-                ));
-                sink.addTool(cardJson);
-            } catch (Throwable t) {
-                // A rust-side failure (agent not found, serde mismatch) must
-                // not break the java-side add — the card is already in the java
-                // registry; just log and continue (mirrors registerCallback's
-                // swallow-and-warn contract).
-                Loggers.AGENT.warning("addTool (rust schema bridge) failed for tool "
-                        + tc.getName() + ": " + t);
-            }
-        }
-    }
 }
-

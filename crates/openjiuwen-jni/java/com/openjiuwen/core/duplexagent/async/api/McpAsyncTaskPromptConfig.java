@@ -9,8 +9,7 @@ package com.openjiuwen.core.duplexagent.async.api;
  * <p>
  * Register via {@link com.openjiuwen.core.duplexagent.DuplexAbilityManager#setMcpAsyncTaskPromptConfig}
  * or pass {@link McpAsyncTaskContracts#MCP_ASYNC_TASK_PROMPTS_KWARG} in tool kwargs.
- * Prompt assembly ({@code buildXxx}) is handled by runner-internal
- * {@link com.openjiuwen.core.duplexagent.async.runner.McpAsyncTaskPromptBuilder}.
+ * Prompt assembly is owned by the rust mcp.task path (Java runner removed).
  */
 public class McpAsyncTaskPromptConfig {
 

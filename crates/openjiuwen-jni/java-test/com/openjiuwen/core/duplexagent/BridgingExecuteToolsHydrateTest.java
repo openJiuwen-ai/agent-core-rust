@@ -25,7 +25,7 @@ class BridgingExecuteToolsHydrateTest {
                 [{"result":{"ok":true},"tool_message":{"role":"tool","content":"done","tool_call_id":"c1"}}]
                 """;
         List<AbilityManager.ToolExecutionEntry> entries =
-                DuplexReActAgent.BridgingDuplexAbilityManager.hydrateToolExecutionEntries(json);
+                BridgingDuplexAbilityManager.hydrateToolExecutionEntries(json);
         assertNotNull(entries);
         assertEquals(1, entries.size());
         assertEquals(true, ((java.util.Map<?, ?>) entries.get(0).result()).get("ok"));
@@ -36,7 +36,7 @@ class BridgingExecuteToolsHydrateTest {
 
     @Test
     void rejectsErrorEnvelope() {
-        assertNull(DuplexReActAgent.BridgingDuplexAbilityManager.hydrateToolExecutionEntries(
+        assertNull(BridgingDuplexAbilityManager.hydrateToolExecutionEntries(
                 "{\"result_type\":\"error\",\"message\":\"boom\",\"code\":1}"));
     }
 }
