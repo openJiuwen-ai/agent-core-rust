@@ -166,6 +166,16 @@ public class JniDuplexReActAgent {
             int eventOrdinal, Object callback, Object agent, int priority);
 
     /**
+     * Dual-write: register a Java matcher into the rust {@code MatcherRegistry}.
+     */
+    public native void addMatcher(JniTaskMatcher matcher);
+
+    /**
+     * Dual-write: register a duplex task executor into the rust scheduler.
+     */
+    public native void addTaskExecutor(String taskType, JniDuplexTaskExecutor executor);
+
+    /**
      * Destroy the agent - removes it from the registry.
      */
     public native void destroy();

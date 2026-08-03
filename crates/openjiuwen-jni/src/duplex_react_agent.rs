@@ -53,6 +53,8 @@ use openjiuwen_core::single_agent::react_config::ReActAgentConfig;
 use openjiuwen_core::foundation::tool::base::ToolCard;
 
 use crate::helpers::*;
+use crate::jni_callback_duplex_task_executor::JniDuplexTaskExecutorBridge;
+use crate::jni_callback_matcher::{read_matcher_identity, JniCallbackMatcher};
 use crate::jni_callback_rail::{DUPLEX_DISPATCH_CLASS, JniCallbackRail};
 use crate::jni_stream_callback::JniStreamCallback;
 use crate::registry::{
@@ -136,6 +138,18 @@ pub fn register_duplex_react_agent_methods(env: &mut JNIEnv) {
                 "(ILjava/lang/Object;Ljava/lang/Object;I)V",
             ),
             fn_ptr: duplex_native_register_callback as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("addMatcher"),
+            sig: jni::strings::JNIString::from("(Lcom/openjiuwen/jni/JniTaskMatcher;)V"),
+            fn_ptr: duplex_native_add_matcher as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("addTaskExecutor"),
+            sig: jni::strings::JNIString::from(
+                "(Ljava/lang/String;Lcom/openjiuwen/jni/JniDuplexTaskExecutor;)V",
+            ),
+            fn_ptr: duplex_native_add_task_executor as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("destroy"),
@@ -632,6 +646,77 @@ pub extern "system" fn duplex_native_publish_mcp_progress(
         .controller()
         .publish_mcp_async_task_progress(&session, &payload);
     jni_ok_json(&mut env, &serde_json::json!({ "published": true, "kind": "mcp_progress" }))
+}
+
+#[no_mangle]
+pub extern "system" fn duplex_native_add_matcher(
+    mut env: JNIEnv,
+    obj: JObject,
+    matcher: JObject,
+) {
+    let agent_id = duplex_get_agent_id_from_obj(&mut env, &obj);
+    let Some(agent_arc) = get_duplex_react_agent(&agent_id) else {
+        log::error!("duplex addMatcher: agent {} not found", agent_id);
+        return;
+    };
+    if matcher.is_null() {
+        log::warn!("duplex addMatcher: null matcher");
+        return;
+    }
+    let Some((matcher_id, priority)) = read_matcher_identity(&mut env, &matcher) else {
+        log::warn!("duplex addMatcher: failed to read matcher identity");
+        return;
+    };
+    let Ok(global_ref) = env.new_global_ref(&matcher) else {
+        log::error!("duplex addMatcher: GlobalRef failed");
+        return;
+    };
+    let bridge = Arc::new(JniCallbackMatcher::new(matcher_id.clone(), priority, global_ref));
+    agent_arc
+        .controller()
+        .add_matcher_with_priority(bridge, priority);
+    log::info!(
+        "[duplex-runtime] runtime=rust op=addMatcher agentId={} matcherId={} priority={}",
+        agent_id,
+        matcher_id,
+        priority
+    );
+}
+
+#[no_mangle]
+pub extern "system" fn duplex_native_add_task_executor(
+    mut env: JNIEnv,
+    obj: JObject,
+    task_type: JString,
+    executor: JObject,
+) {
+    let agent_id = duplex_get_agent_id_from_obj(&mut env, &obj);
+    let tt_str = extract_jstring(&mut env, task_type);
+    let Some(agent_arc) = get_duplex_react_agent(&agent_id) else {
+        log::error!("duplex addTaskExecutor: agent {} not found", agent_id);
+        return;
+    };
+    if executor.is_null() || tt_str.is_empty() {
+        log::warn!("duplex addTaskExecutor: null executor or empty taskType");
+        return;
+    }
+    let Ok(global_ref) = env.new_global_ref(&executor) else {
+        log::error!("duplex addTaskExecutor: GlobalRef failed");
+        return;
+    };
+    let task_manager = agent_arc.controller().task_manager();
+    let bridge = Arc::new(JniDuplexTaskExecutorBridge::new(global_ref, task_manager));
+    crate::TOKIO_RUNTIME.block_on(async {
+        agent_arc
+            .controller()
+            .add_task_executor(&tt_str, bridge)
+            .await;
+    });
+    log::info!(
+        "[duplex-runtime] runtime=rust op=addTaskExecutor agentId={} taskType={}",
+        agent_id,
+        tt_str
+    );
 }
 
 #[no_mangle]

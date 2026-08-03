@@ -9,6 +9,8 @@ mod helpers;
 mod jni_callback_tool;
 mod jni_stream_callback;
 mod jni_callback_rail;
+mod jni_callback_matcher;
+mod jni_callback_duplex_task_executor;
 mod jni_checkpointer;
 mod jni_mcp;
 mod jni_a2a;

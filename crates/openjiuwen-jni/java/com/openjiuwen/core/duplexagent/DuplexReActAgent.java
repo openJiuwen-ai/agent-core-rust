@@ -8,6 +8,8 @@ import com.openjiuwen.core.controller.Controller;
 import com.openjiuwen.core.controller.modules.TaskExecutor;
 import com.openjiuwen.core.controller.modules.TaskExecutorDependencies;
 import com.openjiuwen.core.duplexagent.matcher.TaskMatcher;
+import com.openjiuwen.core.duplexagent.matcher.JniTaskMatcherAdapter;
+import com.openjiuwen.core.duplexagent.scheduler.JniDuplexTaskExecutorAdapter;
 
 import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -169,13 +171,9 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
         this.runtimeConfig = runtimeConfig;
         this.reactLoop = createReactLoop(runtimeConfig);
 
-        // Matcher registration only needs DuplexController.matcherRegistry (no
-        // TaskScheduler / EventQueue). Keep this before rust create so subclass
-        // configureMatchers(DuplexController) still runs during construction.
-        configureMatchers(controller);
-
         // Build the rust-native agent handle first so we can hollow the Java
-        // orchestration stack when rust is live.
+        // orchestration stack when rust is live, and so configureMatchers /
+        // addMatcher can double-write into the rust MatcherRegistry.
         this.jniAgent = buildRustAgent(card, runtimeConfig, contextEngineConfig);
         // Phase-2 thin-shell seam: getDuplexController() returns the proxy so
         // rails only depend on DuplexControllerApi. publish* prefers rust JNI
@@ -196,12 +194,21 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
                     "[duplex-runtime] runtime=java-legacy agentId={} reason=native_create_failed_or_null_config",
                     card != null ? card.getId() : "?");
         }
+
+        // SystemAgent (and peers) override the no-arg configureMatchers(); the
+        // deprecated configureMatchers(DuplexController) remains for older
+        // subclasses. Both run after jniAgent so addMatcher/addTaskExecutor can
+        // dual-write to rust.
+        configureMatchers(controller);
+        configureMatchers();
     }
 
     /**
      * Lazily wire Java {@link DuplexController} modules (TaskManager / EventQueue /
      * DuplexTaskScheduler / RoutingEventHandler / UA). No-op once ready.
-     * Called from legacy invoke/stream and {@link #getController()} (MCP async).
+     * Called from legacy invoke/stream and Java publish fallback — not from
+     * {@link #getController()} when rust is live (hollow controller is enough
+     * for matcher registry access).
      */
     private void ensureJavaOrchestrationReady() {
         if (javaOrchestrationReady) {
@@ -306,6 +313,14 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
 
     protected final void addMatcher(TaskMatcher matcher) {
         controller.addMatcher(matcher);
+        if (jniAgent != null && matcher != null) {
+            try {
+                jniAgent.addMatcher(new JniTaskMatcherAdapter(matcher));
+            } catch (UnsatisfiedLinkError | RuntimeException e) {
+                Loggers.AGENT.warning(
+                        "[duplex-runtime] addMatcher rust dual-write failed: " + e.getMessage());
+            }
+        }
     }
 
     protected final void addTaskExecutor(
@@ -315,6 +330,21 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
             controller.addTaskExecutor(taskType, taskExecutorBuilder);
         } else {
             pendingTaskExecutors.add(new PendingTaskExecutor(taskType, taskExecutorBuilder));
+        }
+        if (jniAgent != null && taskType != null && taskExecutorBuilder != null) {
+            try {
+                jniAgent.addTaskExecutor(
+                        taskType,
+                        new JniDuplexTaskExecutorAdapter(
+                                taskExecutorBuilder,
+                                this.config,
+                                getAbilityManager(),
+                                contextEngine));
+            } catch (UnsatisfiedLinkError | RuntimeException e) {
+                Loggers.AGENT.warning(
+                        "[duplex-runtime] addTaskExecutor rust dual-write failed: "
+                                + e.getMessage());
+            }
         }
     }
 
@@ -435,7 +465,15 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
     }
 
     public DuplexController getController() {
-        // MCP async / legacy paths need a fully wired Java controller.
+        // Rust-live: return the hollow DuplexController (matcherRegistry etc.)
+        // without forcing Java EQ/scheduler init. Full wiring stays on legacy
+        // invoke/stream fallback and publish* Java fallback.
+        if (jniAgent != null && !javaOrchestrationReady) {
+            Loggers.AGENT.debug(
+                    "[duplex-runtime] getController hollow agentId={} java_orchestration=deferred",
+                    getCard() != null ? getCard().getId() : "?");
+            return controller;
+        }
         ensureJavaOrchestrationReady();
         return controller;
     }

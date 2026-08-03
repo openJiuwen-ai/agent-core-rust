@@ -113,8 +113,13 @@ Demo does **not** call `getController()` directly.
    lazy Java {@code Model}; {@code run}/{@code runFromPending}/{@code invokePlanModelOnly}
    remain for java-legacy only and log {@code [duplex-runtime] runtime=java-legacy}.
    Do **not** no-op {@code run} while the legacy escape hatch exists.
-8. **Next:** delete deferred Java orchestration packages only after BBP smoke shows
-   near-zero {@code runtime=java-legacy}.
+8. **✅ Done (Phase-3d matcher bridge):**
+   - Ctor now calls no-arg {@code configureMatchers()} (SystemAgent override was previously skipped).
+   - {@code getController()} no longer forces Java EQ when rust is live (hollow controller).
+   - {@code addMatcher}/{@code addTaskExecutor} dual-write to rust via
+     {@code JniTaskMatcher} / {@code JniDuplexTaskExecutor}.
+9. **Next:** BBP smoke (weather QA / car-control keywords + near-zero
+   {@code runtime=java-legacy}); then delete deferred Java orchestration packages.
 
 ---
 
