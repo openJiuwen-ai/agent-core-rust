@@ -51,6 +51,8 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
 import com.openjiuwen.core.singleagent.AbilityManager;
 import com.openjiuwen.core.singleagent.BaseAgent;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
@@ -62,6 +64,7 @@ import com.openjiuwen.core.foundation.tool.ToolCard;
 import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
 import com.openjiuwen.core.runner.base.TagMatchStrategy;
 import com.openjiuwen.jni.JniDuplexReActAgent;
+import com.openjiuwen.jni.JniStreamCallback;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -536,11 +539,18 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
             );
         }
 
-        // Thin-shell: delegate the stream to the rust controller's collect-all
-        // path (returns a JSON array of ControllerOutputChunk). The 2a bridge
-        // is collect-all (incremental SSE via streamCb is a 2d refinement); the
-        // NaviAgent spike will exercise real streaming. A null handle or JNI
-        // failure falls back to the legacy java controller.stream.
+        // Thin-shell: delegate the stream to the rust controller. Two rust
+        // entry points, tried in order:
+        //   1) streamCb — true streaming: each ControllerOutputChunk is pushed
+        //      to a JniStreamCallback as the rust DuplexController::stream yields
+        //      it, relayed into a queue-backed Iterator so SystemAgentService
+        //      emits SSE events incrementally (not 41s-then-burst). The
+        //      payloadJson is the whole serialized ControllerOutputChunk, so the
+        //      same hydrateControllerChunk path parses it as the collect-all case.
+        //   2) stream — collect-all fallback (JSON array of chunks), kept for
+        //      resilience if the callback path fails.
+        // A null handle or JNI failure on both falls back to the legacy java
+        // controller.stream below.
         if (jniAgent != null) {
             try {
                 java.util.Map<String, Object> inputsMap = toInputsMap(inputs, session);
@@ -558,6 +568,14 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
                 String conversationId = inputsMap.get("conversation_id") != null
                         ? String.valueOf(inputsMap.get("conversation_id"))
                         : session.getSessionId();
+
+                // 1) True streaming via callback → queue-backed Iterator.
+                Iterator<Object> streamed = streamViaCallback(inputsJson, conversationId);
+                if (streamed != null) {
+                    return streamed;
+                }
+
+                // 2) Collect-all fallback.
                 String chunksJson = jniAgent.stream(inputsJson, conversationId);
                 Iterator<Object> rustChunks = parseStreamChunks(chunksJson);
                 if (rustChunks != null) {
@@ -596,6 +614,112 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
                     "error_msg", e.getMessage()
             );
         }
+    }
+
+    /**
+     * True streaming via the rust {@code streamCb} callback: relay each
+     * {@code ControllerOutputChunk} the rust {@code DuplexController::stream}
+     * yields into a {@link LinkedBlockingQueue}, then return an
+     * {@link Iterator} that pulls from the queue. This lets
+     * {@code SystemAgentService} emit SSE events incrementally as chunks
+     * arrive (token-by-token / step-by-step), instead of the collect-all
+     * {@link #parseStreamChunks} path which only returns after the whole
+     * ReactLoop completes (burst-at-end → client timeout →
+     * {@code ResponseBodyEmitter has already completed}).
+     *
+     * <p>Mirrors {@code ReActAgent.streamViaCallback}. The {@code payloadJson}
+     * pushed by rust is the whole serialized {@code ControllerOutputChunk}
+     * ({@code {index, type, payload, last_chunk}}), so each item is hydrated
+     * via the same {@link #hydrateControllerChunk} the collect-all path uses.
+     *
+     * @return a queue-backed {@link Iterator}, or {@code null} if the callback
+     *         path is unavailable (jniAgent null) — caller falls back to
+     *         {@link JniDuplexReActAgent#stream} collect-all.
+     */
+    @SuppressWarnings("unchecked")
+    private Iterator<Object> streamViaCallback(String inputsJson, String conversationId) {
+        if (jniAgent == null) {
+            return null;
+        }
+        // Relay each Rust ControllerOutputChunk verbatim (hydrated from the
+        // same {index, type, payload, last_chunk} payloadJson the collect-all
+        // path produces), so demo SSE extractors (instanceof
+        // ControllerOutputChunk + extractTextFromStreamChunk) keep working.
+        LinkedBlockingQueue<Object> chunkQueue = new LinkedBlockingQueue<>();
+        AtomicBoolean completed = new AtomicBoolean(false);
+        final Object streamEnd = new Object(); // sentinel unblocking iterator.take()
+
+        JniStreamCallback cb = (type, payloadJson) -> {
+            try {
+                Object parsed = GSON.fromJson(payloadJson, Object.class);
+                Object chunk = hydrateControllerChunk(parsed);
+                chunkQueue.put(chunk != null ? chunk : parsed);
+            } catch (Exception e) {
+                // Swallow parse errors to avoid breaking the stream.
+                Loggers.AGENT.warning("DuplexReActAgent streamCb parse error: " + e.getMessage());
+            }
+        };
+
+        // Run the streaming in a background thread so this method returns
+        // the iterator immediately; the rust block_on drains the
+        // ParallelControllerStream and fires onChunk for each chunk.
+        String agentId = getCard().getId();
+        Thread streamThread = new Thread(() -> {
+            try {
+                jniAgent.streamCb(inputsJson, conversationId, cb);
+            } catch (Exception e) {
+                Loggers.AGENT.warning("DuplexReActAgent streamCb failed: " + e.getMessage());
+            } finally {
+                completed.set(true);
+                // Push the sentinel to unblock the iterator's take().
+                try {
+                    chunkQueue.put(streamEnd);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }, "duplex-stream-" + agentId);
+        streamThread.setDaemon(true);
+        streamThread.start();
+
+        // Return an iterator that pulls from the queue (blocks on take()).
+        return new Iterator<Object>() {
+            private Object nextChunk = null;
+            private boolean done = false;
+
+            @Override
+            public boolean hasNext() {
+                if (done) {
+                    return false;
+                }
+                if (nextChunk != null) {
+                    return true;
+                }
+                try {
+                    nextChunk = chunkQueue.take();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    done = true;
+                    return false;
+                }
+                if (nextChunk == streamEnd) {
+                    nextChunk = null;
+                    done = true;
+                    return false;
+                }
+                return true;
+            }
+
+            @Override
+            public Object next() {
+                if (!hasNext()) {
+                    throw new java.util.NoSuchElementException("stream exhausted");
+                }
+                Object chunk = nextChunk;
+                nextChunk = null;
+                return chunk;
+            }
+        };
     }
 
     /**

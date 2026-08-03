@@ -65,6 +65,29 @@ public class JniDuplexReActAgent {
     public native String stream(String inputsJson, String conversationId);
 
     /**
+     * True streaming variant of {@link #stream}: pushes each
+     * {@code ControllerOutputChunk} to the {@link JniStreamCallback} as the
+     * rust {@code DuplexController::stream} yields it, instead of collecting
+     * all chunks into a JSON array. The {@code payloadJson} passed to
+     * {@link JniStreamCallback#onChunk} is the whole serialized
+     * {@code ControllerOutputChunk} ({@code {index, type, payload,
+     * last_chunk}}), so the java caller hydrates it the same way the
+     * collect-all {@link #stream} path does (see
+     * {@code DuplexReActAgent.parseStreamChunks}).
+     *
+     * <p>Mirrors {@link JniReActAgent#streamCb}. Returns a
+     * {@code {"result_type":"streamed","output":""}} marker when the stream
+     * completes (all chunks already delivered via the callback).
+     *
+     * @param inputsJson      JSON with "query" and optional "conversation_id"
+     * @param conversationId  optional conversation ID (null if none)
+     * @param callback        receives each chunk incrementally
+     * @return a streamed-completion marker JSON, or a JSON error
+     */
+    public native String streamCb(String inputsJson, String conversationId,
+                                  JniStreamCallback callback);
+
+    /**
      * Configure the agent with a JSON config string (object map merge).
      * Returns {@code {"configured": true}} on success or a JSON error.
      *
