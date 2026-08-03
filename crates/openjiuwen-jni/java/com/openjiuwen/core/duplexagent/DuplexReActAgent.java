@@ -9,7 +9,7 @@ import com.openjiuwen.core.controller.modules.TaskExecutor;
 import com.openjiuwen.core.controller.modules.TaskExecutorDependencies;
 import com.openjiuwen.core.duplexagent.matcher.TaskMatcher;
 import com.openjiuwen.core.duplexagent.matcher.JniTaskMatcherAdapter;
-import com.openjiuwen.core.duplexagent.scheduler.JniDuplexTaskExecutorAdapter;
+import com.openjiuwen.core.duplexagent.matcher.JniDuplexTaskExecutorAdapter;
 
 import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -27,9 +27,7 @@ import com.openjiuwen.core.duplexagent.base.DuplexControllerApiProxy;
 import com.openjiuwen.core.duplexagent.base.DuplexControllerConfig;
 import com.openjiuwen.core.duplexagent.base.DuplexHostAgent;
 import com.openjiuwen.core.controller.ControllerConfig;
-import com.openjiuwen.core.duplexagent.scheduler.RoutingEventHandler;
 import com.openjiuwen.core.duplexagent.react.BackgroundCompletionPolicy;
-import com.openjiuwen.core.duplexagent.react.ReActTaskExecutor;
 import com.openjiuwen.core.duplexagent.react.ReactLoop;
 import com.openjiuwen.core.duplexagent.react.ReactRuntimeConfig;
 import com.openjiuwen.core.duplexagent.schema.InFlightSyntheticTaFormatter;
@@ -67,11 +65,17 @@ import com.openjiuwen.core.foundation.tool.Tool;
 import com.openjiuwen.core.foundation.tool.ToolCard;
 import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
 import com.openjiuwen.core.runner.base.TagMatchStrategy;
+import com.openjiuwen.core.foundation.llm.schema.ToolCall;
+import com.openjiuwen.core.foundation.llm.schema.ToolMessage;
 import com.openjiuwen.jni.JniDuplexReActAgent;
 import com.openjiuwen.jni.JniStreamCallback;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -117,38 +121,13 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
     private final ReactRuntimeConfig runtimeConfig;
     /**
      * Thin-shell Phase-3c: type + TLS/subclass surface. Rust-live invoke/stream
-     * does not call {@link ReactLoop#run}; the engine body is only entered via
-     * java-legacy orchestration ({@link #ensureJavaOrchestrationReady()}).
+     * does not call {@link ReactLoop#run}; the Java engine body was removed.
      */
     private final ReactLoop reactLoop;
-    /**
-     * Phase-3 hollow ctor: when rust is live, Java TaskScheduler / EventQueue /
-     * RoutingEventHandler are not built until {@link #ensureJavaOrchestrationReady()}
-     * (legacy fallback or MCP {@code controller.stream}).
-     */
-    private final Object javaOrchestrationLock = new Object();
-    private volatile boolean javaOrchestrationReady;
-    private final List<PendingTaskExecutor> pendingTaskExecutors = new ArrayList<>();
-
-    private static final class PendingTaskExecutor {
-        final String taskType;
-        final Function<TaskExecutorDependencies, TaskExecutor> builder;
-
-        PendingTaskExecutor(
-                String taskType,
-                Function<TaskExecutorDependencies, TaskExecutor> builder) {
-            this.taskType = taskType;
-            this.builder = builder;
-        }
-    }
 
     /**
-     * Rust-native agent handle backing the thin-shell delegation. {@code null}
-     * only if {@code nativeCreate} failed at construction (the agent then runs
-     * the legacy java invoke path, so a rust-side outage never breaks demo
-     * construction). Set in the ctor after the java controller/react-loop are
-     * wired (so {@code getController()}/{@code getDuplexController()} keep
-     * working for extension rails and {@code configureMatchers}).
+     * Rust-native agent handle. {@code null} only if {@code nativeCreate} failed
+     * (invoke/stream then fail closed — no Java EQ fallback).
      */
     private final JniDuplexReActAgent jniAgent;
 
@@ -175,75 +154,29 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
         // orchestration stack when rust is live, and so configureMatchers /
         // addMatcher can double-write into the rust MatcherRegistry.
         this.jniAgent = buildRustAgent(card, runtimeConfig, contextEngineConfig);
-        // Phase-2 thin-shell seam: getDuplexController() returns the proxy so
-        // rails only depend on DuplexControllerApi. publish* prefers rust JNI
-        // when jniAgent is live; otherwise delegates to the Java DuplexController.
-        this.duplexControllerApi = new DuplexControllerApiProxy(
-                () -> this.config, this.controller, this.jniAgent, this::ensureJavaOrchestrationReady);
-        // 2c-β-4: now that jniAgent is assigned, wire the ability manager's
-        // tool-card sink so subsequent add(toolCard) calls double-write to rust.
+        this.duplexControllerApi = new DuplexControllerApiProxy(() -> this.config, this.jniAgent);
+        // Hollow controller: MatcherRegistry only (no Java EQ/scheduler).
+        this.controller.init(getCard(), config, getAbilityManager(), contextEngine);
         if (this.jniAgent != null) {
             duplexAbilityManager.setJniAgentSink(this.jniAgent);
-            // Phase-3: defer Java TaskScheduler/EQ/RoutingEH until legacy/MCP needs them.
             Loggers.AGENT.info(
-                    "[duplex-runtime] runtime=rust agentId={} java_orchestration=deferred",
+                    "[duplex-runtime] runtime=rust agentId={} java_orchestration=removed",
                     card != null ? card.getId() : "?");
         } else {
-            ensureJavaOrchestrationReady();
-            Loggers.AGENT.warning(
-                    "[duplex-runtime] runtime=java-legacy agentId={} reason=native_create_failed_or_null_config",
+            Loggers.AGENT.error(
+                    "[duplex-runtime] runtime=rust agentId={} reason=native_create_failed "
+                            + "(invoke/stream will fail; Java EQ removed)",
                     card != null ? card.getId() : "?");
         }
 
-        // SystemAgent (and peers) override the no-arg configureMatchers(); the
-        // deprecated configureMatchers(DuplexController) remains for older
-        // subclasses. Both run after jniAgent so addMatcher/addTaskExecutor can
-        // dual-write to rust.
         configureMatchers(controller);
         configureMatchers();
     }
 
     /**
-     * Lazily wire Java {@link DuplexController} modules (TaskManager / EventQueue /
-     * DuplexTaskScheduler / RoutingEventHandler / UA). No-op once ready.
-     * Called from legacy invoke/stream and Java publish fallback — not from
-     * {@link #getController()} when rust is live (hollow controller is enough
-     * for matcher registry access).
-     */
-    private void ensureJavaOrchestrationReady() {
-        if (javaOrchestrationReady) {
-            return;
-        }
-        synchronized (javaOrchestrationLock) {
-            if (javaOrchestrationReady) {
-                return;
-            }
-            controller.init(getCard(), config, getAbilityManager(), contextEngine);
-            controller.addTaskExecutor(
-                    ReActTaskExecutor.TASK_TYPE,
-                    deps -> new ReActTaskExecutor(deps, reactLoop, this));
-            for (PendingTaskExecutor pending : pendingTaskExecutors) {
-                controller.addTaskExecutor(pending.taskType, pending.builder);
-            }
-            pendingTaskExecutors.clear();
-            RoutingEventHandler routingEventHandler = new RoutingEventHandler(reactLoop, this);
-            routingEventHandler.setMatcherRegistry(controller.getMatcherRegistry());
-            controller.setEventHandler(routingEventHandler);
-            controller.wireUaAtomicity(reactLoop);
-            controller.setConfig(this.config);
-            javaOrchestrationReady = true;
-            Loggers.AGENT.info(
-                    "[duplex-runtime] java_orchestration=ready agentId={} rust_live={}",
-                    getCard() != null ? getCard().getId() : "?",
-                    jniAgent != null);
-        }
-    }
-
-    /**
      * Serialize the runtime config + context-engine config into the snake_case
      * JSON blob {@code JniDuplexReActAgent} (rust {@code duplex_native_create})
-     * consumes, and build the rust agent. Returns {@code null} on any failure so
-     * demo construction is robust to a rust-side outage.
+     * consumes, and build the rust agent. Returns {@code null} on any failure.
      */
     private JniDuplexReActAgent buildRustAgent(
             AgentCard card,
@@ -326,11 +259,7 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
     protected final void addTaskExecutor(
             String taskType,
             Function<TaskExecutorDependencies, TaskExecutor> taskExecutorBuilder) {
-        if (javaOrchestrationReady) {
-            controller.addTaskExecutor(taskType, taskExecutorBuilder);
-        } else {
-            pendingTaskExecutors.add(new PendingTaskExecutor(taskType, taskExecutorBuilder));
-        }
+        // Java scheduler removed — dual-write to rust only.
         if (jniAgent != null && taskType != null && taskExecutorBuilder != null) {
             try {
                 jniAgent.addTaskExecutor(
@@ -386,9 +315,6 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
         }
         controller.setConfig(this.config);
         applySharedBufferLockFlag();
-        if (javaOrchestrationReady) {
-            controller.wireUaAtomicity(reactLoop);
-        }
         // Thin-shell dual-track: push the same config snapshot to the rust
         // agent so the rust DuplexControllerConfig (the live orchestration
         // config once invoke/stream are delegated) stays in sync with the java
@@ -465,16 +391,6 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
     }
 
     public DuplexController getController() {
-        // Rust-live: return the hollow DuplexController (matcherRegistry etc.)
-        // without forcing Java EQ/scheduler init. Full wiring stays on legacy
-        // invoke/stream fallback and publish* Java fallback.
-        if (jniAgent != null && !javaOrchestrationReady) {
-            Loggers.AGENT.debug(
-                    "[duplex-runtime] getController hollow agentId={} java_orchestration=deferred",
-                    getCard() != null ? getCard().getId() : "?");
-            return controller;
-        }
-        ensureJavaOrchestrationReady();
         return controller;
     }
 
@@ -531,10 +447,10 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
         // Thin-shell: delegate to the rust DuplexReActAgent when the native
         // handle is live. The inputs travel as JSON ({query, conversation_id})
         // and the rust side returns the same toInvokeResult Map shape java's
-        // ControllerOutputConverter.toInvokeResult produces. A null handle (rust
-        // ctor failed) or a RuntimeException from JNI falls back to the legacy
-        // java controller.invoke path, so demo boot is never blocked by a
-        // rust-side outage. Rails/ability in 2a are still java (2b/2c cut over).
+        // ControllerOutputConverter.toInvokeResult produces.
+        // When rust is live, java-legacy fallback is OFF by default (see
+        // {@link #allowJavaLegacyFallback()}); set -Dopenjiuwen.duplex.java_legacy=true
+        // to re-enable. A null handle still uses the Java path.
         if (jniAgent != null) {
             try {
                 java.util.Map<String, Object> inputsMap = toInputsMap(inputs, session);
@@ -554,17 +470,11 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
                 if (result != null) {
                     return result;
                 }
-                // resultJson wasn't a JSON object (e.g. a bare string) — fall
-                // back to the legacy java path rather than dropping the result.
-                Loggers.AGENT.warning(
-                        "[duplex-runtime] runtime=java-legacy op=invoke agentId={} reason=unparseable_rust_result",
-                        getCard() != null ? getCard().getId() : "?");
+                refuseOrAllowJavaLegacy("invoke", "unparseable_rust_result");
             } catch (BaseError e) {
                 throw e;
             } catch (RuntimeException e) {
-                Loggers.AGENT.warning(
-                        "[duplex-runtime] runtime=java-legacy op=invoke agentId={} reason=rust_invoke_failed: {}",
-                        getCard() != null ? getCard().getId() : "?", e.getMessage());
+                refuseOrAllowJavaLegacy("invoke", "rust_invoke_failed: " + e.getMessage());
             }
         } else {
             Loggers.AGENT.warning(
@@ -608,6 +518,53 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
     }
 
     /**
+     * When the rust handle is live, java-legacy invoke/stream fallback is
+     * disabled by default so regressions surface instead of silently re-entering
+     * the Java EQ/scheduler. Re-enable with
+     * {@code -Dopenjiuwen.duplex.java_legacy=true} or env
+     * {@code OPENJIUWEN_DUPLEX_JAVA_LEGACY=true}. A null {@code jniAgent} still
+     * uses the Java path (native create never succeeded).
+     */
+    private boolean allowJavaLegacyFallback() {
+        return isJavaLegacyFallbackEnabled(jniAgent != null);
+    }
+
+    /**
+     * Shared gate for invoke/stream and Bridging ability execute.
+     *
+     * @param rustLive true when a rust agent handle is present
+     */
+    static boolean isJavaLegacyFallbackEnabled(boolean rustLive) {
+        if (!rustLive) {
+            return true;
+        }
+        String prop = System.getProperty("openjiuwen.duplex.java_legacy");
+        if (prop != null && !prop.isBlank()) {
+            return Boolean.parseBoolean(prop);
+        }
+        String env = System.getenv("OPENJIUWEN_DUPLEX_JAVA_LEGACY");
+        if (env != null && !env.isBlank()) {
+            return Boolean.parseBoolean(env);
+        }
+        return false;
+    }
+
+    /**
+     * Log a would-be java-legacy transition. Throws unless
+     * {@link #allowJavaLegacyFallback()} is true.
+     */
+    private void refuseOrAllowJavaLegacy(String op, String reason) {
+        String agentId = getCard() != null ? getCard().getId() : "?";
+        Loggers.AGENT.error(
+                "[duplex-runtime] runtime=rust op={} agentId={} reason={} java_orchestration=removed",
+                op, agentId, reason);
+        throw ErrorHelper.buildError(
+                StatusCode.AGENT_CONTROLLER_RUNTIME_ERROR,
+                "error_msg",
+                "rust duplex path failed (" + reason + "); Java EQ/scheduler removed");
+    }
+
+    /**
      * Parse the rust invoke result JSON back into the Map shape
      * {@code ControllerOutputConverter.toInvokeResult} produces (output /
      * result_type / ...). Returns {@code null} if the JSON isn't an object.
@@ -644,10 +601,9 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
     }
 
     protected ControllerOutput invokeController(Object inputs, Session session) {
-        ensureJavaOrchestrationReady();
-        InputEvent inputEvent = InputEvent.fromUserInput(inputs);
-        AgentSessionApi agentSession = toAgentSession(session);
-        return controller.invoke(inputEvent, agentSession);
+        throw ErrorHelper.buildError(
+                StatusCode.AGENT_CONTROLLER_RUNTIME_ERROR,
+                "error_msg", "Java controller.invoke removed; rust DuplexReActAgent required");
     }
 
     @Override
@@ -713,15 +669,11 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
                             getCard() != null ? getCard().getId() : "?");
                     return rustChunks;
                 }
-                Loggers.AGENT.warning(
-                        "[duplex-runtime] runtime=java-legacy op=stream agentId={} reason=unparseable_rust_chunks",
-                        getCard() != null ? getCard().getId() : "?");
+                refuseOrAllowJavaLegacy("stream", "unparseable_rust_chunks");
             } catch (BaseError e) {
                 throw e;
             } catch (RuntimeException e) {
-                Loggers.AGENT.warning(
-                        "[duplex-runtime] runtime=java-legacy op=stream agentId={} reason=rust_stream_failed: {}",
-                        getCard() != null ? getCard().getId() : "?", e.getMessage());
+                refuseOrAllowJavaLegacy("stream", "rust_stream_failed: " + e.getMessage());
             }
         } else {
             Loggers.AGENT.warning(
@@ -729,7 +681,6 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
                     getCard() != null ? getCard().getId() : "?");
         }
 
-        ensureJavaOrchestrationReady();
         InputEvent inputEvent = InputEvent.fromUserInput(inputs);
         if (inputs instanceof Map<?, ?> inputMap) {
             Object deferredA2aTaskId = inputMap.get(InFlightDelegationKeys.METADATA_EVENT_DEFERRED_A2A_TASK_ID);
@@ -1144,6 +1095,199 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
 
         void setJniAgentSink(JniDuplexReActAgent jniAgent) {
             this.jniAgent = jniAgent;
+        }
+
+        /**
+         * Phase-4: when rust sink is live, forward to {@link JniDuplexReActAgent#executeTools}
+         * instead of the Java execute body (A2A RemoteA2aStreamBridge path).
+         */
+        @Override
+        public java.util.List<AbilityManager.ToolExecutionEntry> execute(
+                AgentCallbackContext ctx,
+                Object toolCall,
+                Session session,
+                String tag) {
+            JniDuplexReActAgent sink = this.jniAgent;
+            if (sink != null) {
+                List<AbilityManager.ToolExecutionEntry> viaRust =
+                        tryExecuteViaRust(sink, toolCall, session, tag);
+                if (viaRust != null) {
+                    return viaRust;
+                }
+            }
+            return super.execute(ctx, toolCall, session, tag);
+        }
+
+        @Override
+        public AbilityManager.ToolExecutionEntry executeSingleToolCall(
+                ToolCall toolCall, Session session, String tag) {
+            return executeSingleToolCall(toolCall, session, tag, null);
+        }
+
+        @Override
+        public AbilityManager.ToolExecutionEntry executeSingleToolCall(
+                ToolCall toolCall,
+                Session session,
+                String tag,
+                AgentCallbackContext ctx) {
+            JniDuplexReActAgent sink = this.jniAgent;
+            if (sink != null && toolCall != null) {
+                List<AbilityManager.ToolExecutionEntry> viaRust =
+                        tryExecuteViaRust(sink, toolCall, session, tag);
+                if (viaRust != null && !viaRust.isEmpty()) {
+                    return viaRust.get(0);
+                }
+            }
+            return super.executeSingleToolCall(toolCall, session, tag, ctx);
+        }
+
+        /**
+         * @return hydrated entries on success; empty list for empty toolCalls;
+         *         {@code null} when caller should fall back to Java (or throw).
+         */
+        private List<AbilityManager.ToolExecutionEntry> tryExecuteViaRust(
+                JniDuplexReActAgent sink,
+                Object toolCall,
+                Session session,
+                String tag) {
+            try {
+                List<AbilityManager.ToolExecutionEntry> viaRust =
+                        executeViaRust(sink, toolCall, session, tag);
+                if (viaRust != null) {
+                    return viaRust;
+                }
+                if (!isJavaLegacyFallbackEnabled(true)) {
+                    throw ErrorHelper.buildError(
+                            StatusCode.AGENT_CONTROLLER_RUNTIME_ERROR,
+                            "error_msg",
+                            "rust executeTools failed; java-legacy ability execute disabled. "
+                                    + "Set -Dopenjiuwen.duplex.java_legacy=true to allow.");
+                }
+                Loggers.AGENT.warning(
+                        "[duplex-runtime] runtime=java-legacy op=ability_execute "
+                                + "reason=executeTools_failed_or_unparseable tag={}",
+                        tag);
+                return null;
+            } catch (BaseError e) {
+                throw e;
+            } catch (RuntimeException e) {
+                if (!isJavaLegacyFallbackEnabled(true)) {
+                    throw ErrorHelper.buildError(
+                            StatusCode.AGENT_CONTROLLER_RUNTIME_ERROR,
+                            "error_msg",
+                            "rust executeTools failed: " + e.getMessage());
+                }
+                Loggers.AGENT.warning(
+                        "[duplex-runtime] runtime=java-legacy op=ability_execute "
+                                + "reason=executeTools_exception:{} tag={}",
+                        e.getMessage(), tag);
+                return null;
+            }
+        }
+
+        private static List<AbilityManager.ToolExecutionEntry> executeViaRust(
+                JniDuplexReActAgent sink,
+                Object toolCall,
+                Session session,
+                String tag) {
+            List<ToolCall> toolCalls = collectToolCalls(toolCall);
+            if (toolCalls.isEmpty()) {
+                return List.of();
+            }
+            Map<String, Object> request = new LinkedHashMap<>();
+            request.put("tool_calls", toolCalls);
+            if (session != null && session.getSessionId() != null) {
+                request.put("session_id", session.getSessionId());
+            }
+            if (tag != null) {
+                request.put("tag", tag);
+            }
+            Loggers.AGENT.info(
+                    "[duplex-runtime] runtime=rust op=ability_execute_tools tool_calls={} tag={}",
+                    toolCalls.size(), tag);
+            String resultJson = sink.executeTools(GSON.toJson(request));
+            return hydrateToolExecutionEntries(resultJson);
+        }
+
+        private static List<ToolCall> collectToolCalls(Object toolCall) {
+            List<ToolCall> result = new ArrayList<>();
+            if (toolCall instanceof List<?> list) {
+                for (Object item : list) {
+                    if (item instanceof ToolCall tc) {
+                        result.add(tc);
+                    }
+                }
+            } else if (toolCall instanceof ToolCall tc) {
+                result.add(tc);
+            }
+            return result;
+        }
+
+        /**
+         * Parse rust {@code executeTools} JSON array into Java entries.
+         * Returns {@code null} when the payload is an error envelope or unusable.
+         */
+        static List<AbilityManager.ToolExecutionEntry> hydrateToolExecutionEntries(String resultJson) {
+            if (resultJson == null || resultJson.isBlank()) {
+                return null;
+            }
+            JsonElement root;
+            try {
+                root = JsonParser.parseString(resultJson);
+            } catch (RuntimeException e) {
+                return null;
+            }
+            if (root.isJsonObject()) {
+                JsonObject obj = root.getAsJsonObject();
+                if (obj.has("result_type")
+                        && "error".equals(String.valueOf(obj.get("result_type").getAsString()))) {
+                    return null;
+                }
+                if (obj.has("code") && obj.has("message")) {
+                    return null;
+                }
+            }
+            if (!root.isJsonArray()) {
+                return null;
+            }
+            JsonArray arr = root.getAsJsonArray();
+            List<AbilityManager.ToolExecutionEntry> entries = new ArrayList<>(arr.size());
+            for (JsonElement el : arr) {
+                if (!el.isJsonObject()) {
+                    continue;
+                }
+                JsonObject entry = el.getAsJsonObject();
+                Object result = entry.has("result") && !entry.get("result").isJsonNull()
+                        ? GSON.fromJson(entry.get("result"), Object.class)
+                        : null;
+                ToolMessage toolMessage = null;
+                if (entry.has("tool_message") && entry.get("tool_message").isJsonObject()) {
+                    JsonObject tmObj = entry.getAsJsonObject("tool_message");
+                    toolMessage = new ToolMessage();
+                    if (tmObj.has("role") && !tmObj.get("role").isJsonNull()) {
+                        toolMessage.setRole(tmObj.get("role").getAsString());
+                    } else {
+                        toolMessage.setRole("tool");
+                    }
+                    if (tmObj.has("content") && !tmObj.get("content").isJsonNull()) {
+                        toolMessage.setContent(GSON.fromJson(tmObj.get("content"), Object.class));
+                    }
+                    String toolCallId = null;
+                    if (tmObj.has("tool_call_id") && !tmObj.get("tool_call_id").isJsonNull()) {
+                        toolCallId = tmObj.get("tool_call_id").getAsString();
+                    } else if (tmObj.has("toolCallId") && !tmObj.get("toolCallId").isJsonNull()) {
+                        toolCallId = tmObj.get("toolCallId").getAsString();
+                    }
+                    if (toolCallId != null) {
+                        toolMessage.setToolCallId(toolCallId);
+                    }
+                    if (tmObj.has("name") && !tmObj.get("name").isJsonNull()) {
+                        toolMessage.setName(tmObj.get("name").getAsString());
+                    }
+                }
+                entries.add(new AbilityManager.ToolExecutionEntry(result, toolMessage));
+            }
+            return entries;
         }
 
         @Override

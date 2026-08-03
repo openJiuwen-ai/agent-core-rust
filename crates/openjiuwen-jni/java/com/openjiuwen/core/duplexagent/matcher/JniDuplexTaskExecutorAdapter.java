@@ -2,7 +2,7 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
-package com.openjiuwen.core.duplexagent.scheduler;
+package com.openjiuwen.core.duplexagent.matcher;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -12,6 +12,8 @@ import com.openjiuwen.core.controller.modules.TaskExecutor;
 import com.openjiuwen.core.controller.modules.TaskExecutorDependencies;
 import com.openjiuwen.core.controller.modules.TaskManager;
 import com.openjiuwen.core.controller.schema.ControllerOutputChunk;
+import com.openjiuwen.core.controller.schema.ControllerOutputPayload;
+import com.openjiuwen.core.controller.schema.DataFrame;
 import com.openjiuwen.core.controller.schema.Task;
 import com.openjiuwen.core.context.ContextEngine;
 import com.openjiuwen.core.foundation.llm.schema.ToolCall;
@@ -20,6 +22,7 @@ import com.openjiuwen.jni.JniDuplexTaskExecutor;
 
 import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -75,13 +78,75 @@ public final class JniDuplexTaskExecutorAdapter implements JniDuplexTaskExecutor
                 ? new AgentSessionApi(sessionId)
                 : new AgentSessionApi();
         Iterator<ControllerOutputChunk> it = executor.executeAbility(taskId, session);
-        List<ControllerOutputChunk> chunks = new ArrayList<>();
+        List<Map<String, Object>> wireChunks = new ArrayList<>();
         if (it != null) {
             while (it.hasNext()) {
-                chunks.add(it.next());
+                wireChunks.add(toWireChunk(it.next()));
             }
         }
-        return GSON.toJson(chunks);
+        // Must match rust serde for ControllerOutputChunk / DataFrame
+        // ({index, type, payload:{type,data:[{type,...}]}, last_chunk}).
+        // Raw Gson on Java beans omits DataFrame type tags and uses lastChunk.
+        return GSON.toJson(wireChunks);
+    }
+
+    private static Map<String, Object> toWireChunk(ControllerOutputChunk chunk) {
+        Map<String, Object> wire = new LinkedHashMap<>();
+        wire.put("index", chunk.getIndex());
+        String type = chunk.getType();
+        wire.put("type", type != null && !type.isBlank()
+                ? type
+                : ControllerOutputChunk.CONTROLLER_OUTPUT_TYPE);
+        wire.put("payload", toWirePayload(chunk.getControllerPayload()));
+        wire.put("last_chunk", chunk.isLastChunk());
+        return wire;
+    }
+
+    private static Map<String, Object> toWirePayload(ControllerOutputPayload payload) {
+        Map<String, Object> wire = new LinkedHashMap<>();
+        if (payload == null) {
+            wire.put("type", ControllerOutputPayload.TASK_PROCESSING);
+            wire.put("data", List.of());
+            return wire;
+        }
+        wire.put("type", payload.getType() != null ? payload.getType() : "");
+        List<Map<String, Object>> data = new ArrayList<>();
+        if (payload.getData() != null) {
+            for (DataFrame frame : payload.getData()) {
+                Map<String, Object> frameWire = toWireDataFrame(frame);
+                if (frameWire != null) {
+                    data.add(frameWire);
+                }
+            }
+        }
+        wire.put("data", data);
+        if (payload.getMetadata() != null) {
+            wire.put("metadata", payload.getMetadata());
+        }
+        return wire;
+    }
+
+    private static Map<String, Object> toWireDataFrame(DataFrame frame) {
+        if (frame == null) {
+            return null;
+        }
+        Map<String, Object> wire = new LinkedHashMap<>();
+        wire.put("type", frame.getType());
+        if (frame instanceof DataFrame.TextDataFrame text) {
+            wire.put("text", text.text() != null ? text.text() : "");
+        } else if (frame instanceof DataFrame.JsonDataFrame json) {
+            wire.put("data", json.data() != null ? json.data() : Map.of());
+        } else if (frame instanceof DataFrame.FileDataFrame file) {
+            wire.put("name", file.name() != null ? file.name() : "");
+            wire.put("mime_type", file.mimeType() != null ? file.mimeType() : "");
+            if (file.bytes() != null) {
+                wire.put("bytes", file.bytes());
+            }
+            if (file.uri() != null) {
+                wire.put("uri", file.uri());
+            }
+        }
+        return wire;
     }
 
     @SuppressWarnings("unchecked")

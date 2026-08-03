@@ -4,6 +4,7 @@
 
 package com.openjiuwen.core.duplexagent;
 
+import com.openjiuwen.core.common.logging.Loggers;
 import com.openjiuwen.core.duplexagent.schema.DeferredA2aHandoffSettle;
 import com.openjiuwen.core.duplexagent.schema.RemoteDelegationProgressPayload;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
@@ -14,10 +15,15 @@ import com.openjiuwen.extensions.a2a.common.A2aMapUtils;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import com.openjiuwen.core.duplexagent.base.RemoteToolStreamTracker;
 
 /**
  * Forwards incremental A2A artifact text into SA {@link AgentStreamEventEmitter} tool columns.
+ * <p>
+ * <b>Thin-shell:</b> java-legacy path only. Rust-live invoke/stream uses
+ * {@code JniRemoteToolColumn} / rust {@code remote_tool_column_bridge} instead of
+ * this bridge (see {@code DuplexAbilityManager#executeSingleToolCallWithA2a}).
  * <p>
  * For ui-agent long-hang MCP tasks, only {@code delegation_progress} with {@code stage=working}
  * (and {@code cancelled}) is surfaced in the remote tool column; {@code input_required} /
@@ -29,6 +35,8 @@ import com.openjiuwen.core.duplexagent.base.RemoteToolStreamTracker;
  */
 public final class RemoteA2aStreamBridge {
 
+    private static final AtomicBoolean LEGACY_WARNED = new AtomicBoolean(false);
+
     private RemoteA2aStreamBridge() {
     }
 
@@ -38,6 +46,11 @@ public final class RemoteA2aStreamBridge {
             String toolName,
             RemoteToolStreamTracker tracker,
             AgentStreamEventEmitter emitter) {
+        if (LEGACY_WARNED.compareAndSet(false, true)) {
+            Loggers.AGENT.warning(
+                    "[duplex-runtime] runtime=java-legacy op=remote_a2a_stream_bridge "
+                            + "reason=java_a2a_tool_column_path (rust-live uses JniRemoteToolColumn)");
+        }
         if (event == null || emitter == null || toolCallId == null || toolCallId.isBlank()) {
             return;
         }

@@ -50,7 +50,10 @@ use openjiuwen_core::single_agent::base::BaseAgent;
 use openjiuwen_core::single_agent::card::AgentCard;
 use openjiuwen_core::single_agent::rail::AgentCallbackEvent;
 use openjiuwen_core::single_agent::react_config::ReActAgentConfig;
+use openjiuwen_core::foundation::llm::tool_call::ToolCall;
 use openjiuwen_core::foundation::tool::base::ToolCard;
+use openjiuwen_core::single_agent::ability::AbilityManager;
+use openjiuwen_core::single_agent::rail::{AgentCallbackContext, SessionRef};
 
 use crate::helpers::*;
 use crate::jni_callback_duplex_task_executor::JniDuplexTaskExecutorBridge;
@@ -109,6 +112,12 @@ pub fn register_duplex_react_agent_methods(env: &mut JNIEnv) {
             // (toolCardJson) -> ok/error json string
             sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
             fn_ptr: duplex_native_add_tool as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("executeTools"),
+            // (requestJson) -> JSON array of ToolExecutionEntry or error envelope
+            sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
+            fn_ptr: duplex_native_execute_tools as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("publishBackgroundComplete"),
@@ -522,6 +531,101 @@ pub extern "system" fn duplex_native_add_tool(
         Ok(()) => jni_ok_json(&mut env, &serde_json::json!({ "added": tool_name })),
         Err(e) => jni_result_or_error(&mut env, Err(e)),
     }
+}
+
+/// Thin-shell Phase-4: leftover Java callers of {@code AbilityManager.execute}
+/// (legacy ReactLoop / DirectExecute) forward here so execution uses the rust
+/// {@code DuplexAbilityManager} → {@code JniCallbackTool} path. Rust-live
+/// invoke/stream already calls rust execute in-process and does not need this.
+#[no_mangle]
+pub extern "system" fn duplex_native_execute_tools(
+    mut env: JNIEnv,
+    obj: JObject,
+    request_json: JString,
+) -> jstring {
+    let agent_id = duplex_get_agent_id_from_obj(&mut env, &obj);
+    let request_str = extract_jstring(&mut env, request_json);
+
+    let agent_arc = match get_duplex_react_agent(&agent_id) {
+        Some(a) => a,
+        None => return jni_error_json(&mut env, &format!("Agent {} not found", agent_id), 120100),
+    };
+
+    let request: serde_json::Value = match serde_json::from_str(&request_str) {
+        Ok(v) => v,
+        Err(e) => {
+            return jni_error_json(
+                &mut env,
+                &format!("invalid executeTools request JSON: {}", e),
+                120102,
+            );
+        }
+    };
+
+    let tool_calls: Vec<ToolCall> = match request.get("tool_calls") {
+        Some(v) => match serde_json::from_value(v.clone()) {
+            Ok(calls) => calls,
+            Err(e) => {
+                return jni_error_json(
+                    &mut env,
+                    &format!("invalid tool_calls: {}", e),
+                    120102,
+                );
+            }
+        },
+        None => {
+            return jni_error_json(&mut env, "tool_calls is required", 120102);
+        }
+    };
+
+    let session_id = request
+        .get("session_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let tag = request.get("tag").and_then(|v| v.as_str());
+
+    let agent_session = if !session_id.is_empty() {
+        Some(duplex_session_for_publish(&agent_arc, session_id))
+    } else {
+        None
+    };
+
+    log::info!(
+        "[duplex-runtime] runtime=rust op=executeTools agentId={} tool_calls={} session_id={}",
+        agent_id,
+        tool_calls.len(),
+        session_id
+    );
+
+    let entries = crate::TOKIO_RUNTIME.block_on(async {
+        let ctx = AgentCallbackContext {
+            agent: Some(agent_arc.as_ref()),
+            session: agent_session
+                .as_ref()
+                .map(|s| s as &dyn SessionRef),
+            ..Default::default()
+        };
+        AbilityManager::execute(
+            agent_arc.duplex_ability_manager(),
+            &ctx,
+            &tool_calls,
+            None,
+            tag,
+        )
+        .await
+    });
+
+    let payload: Vec<serde_json::Value> = entries
+        .into_iter()
+        .map(|entry| {
+            serde_json::json!({
+                "result": entry.result,
+                "tool_message": entry.tool_message,
+            })
+        })
+        .collect();
+    jni_ok_json(&mut env, &serde_json::Value::Array(payload))
 }
 
 fn duplex_session_for_publish(agent: &DuplexReActAgent, session_id: &str) -> AgentSessionApi {

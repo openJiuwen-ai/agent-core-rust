@@ -119,6 +119,18 @@ public class JniDuplexReActAgent {
     public native String addTool(String toolCardJson);
 
     /**
+     * Execute tool calls via the rust {@code DuplexAbilityManager}
+     * (thin-shell Phase-4). Request JSON:
+     * {@code {tool_calls:[...], session_id?, tag?}}. Success returns a JSON
+     * array of {@code {result, tool_message}} entries; errors use the usual
+     * {@code result_type:error} envelope.
+     *
+     * <p>Rust-live invoke/stream already executes tools in-process; this is
+     * for leftover Java callers ({@code BridgingDuplexAbilityManager.execute}).
+     */
+    public native String executeTools(String requestJson);
+
+    /**
      * Enqueue a background-delegation-complete synthetic InputEvent on the rust
      * duplex controller (session looked up / created by {@code sessionId}).
      *

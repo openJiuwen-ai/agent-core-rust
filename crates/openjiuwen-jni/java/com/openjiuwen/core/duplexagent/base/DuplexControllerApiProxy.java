@@ -21,41 +21,28 @@ import java.util.Objects;
 import java.util.function.Supplier;
 
 /**
- * Thin-shell Phase-2 seam for {@link DuplexControllerApi}.
- *
- * <p>When a rust {@link JniDuplexReActAgent} handle is live, {@code publish*}
- * prefers JNI → rust {@code DuplexController} event queue (the live path for
- * invoke/stream). Otherwise falls back to the Java {@code DuplexController}
- * delegate (legacy / native-create failure).
- *
- * <p>{@link #getConfig()} still serves the Java configure snapshot (dual-track
- * with rust via {@code DuplexReActAgent.configure}).
+ * Thin-shell {@link DuplexControllerApi}: publish* is rust JNI only.
  */
 public final class DuplexControllerApiProxy implements DuplexControllerApi {
 
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
 
     private final Supplier<ControllerConfig> configSupplier;
-    private final DuplexControllerApi publishDelegate;
     private final JniDuplexReActAgent jniAgent;
-    /** Lazily wires Java EQ/scheduler before falling back to {@link #publishDelegate}. */
-    private final Runnable ensureJavaOrchestration;
 
     public DuplexControllerApiProxy(
             Supplier<ControllerConfig> configSupplier,
-            DuplexControllerApi publishDelegate,
+            DuplexControllerApi ignoredPublishDelegate,
             JniDuplexReActAgent jniAgent,
-            Runnable ensureJavaOrchestration) {
-        this.configSupplier = Objects.requireNonNull(configSupplier, "configSupplier");
-        this.publishDelegate = Objects.requireNonNull(publishDelegate, "publishDelegate");
-        this.jniAgent = jniAgent;
-        this.ensureJavaOrchestration = ensureJavaOrchestration;
+            Runnable ignoredEnsureJavaOrchestration) {
+        this(configSupplier, jniAgent);
     }
 
-    private void beforeJavaPublish() {
-        if (ensureJavaOrchestration != null) {
-            ensureJavaOrchestration.run();
-        }
+    public DuplexControllerApiProxy(
+            Supplier<ControllerConfig> configSupplier,
+            JniDuplexReActAgent jniAgent) {
+        this.configSupplier = Objects.requireNonNull(configSupplier, "configSupplier");
+        this.jniAgent = jniAgent;
     }
 
     @Override
@@ -75,36 +62,33 @@ public final class DuplexControllerApiProxy implements DuplexControllerApi {
             AgentSessionApi session,
             BackgroundDelegationCompletionPayload payload,
             BackgroundCompletionQueryFormatter queryFormatter) {
-        if (jniPublish("background_complete", session, payload != null ? payload.toMap() : null,
+        if (!jniPublish("background_complete", session, payload != null ? payload.toMap() : null,
                 (sid, json) -> jniAgent.publishBackgroundComplete(sid, json))) {
-            return;
+            Loggers.AGENT.error(
+                    "[duplex-runtime] publishBackgroundDelegationComplete failed (rust JNI required)");
         }
-        beforeJavaPublish();
-        publishDelegate.publishBackgroundDelegationComplete(session, payload, queryFormatter);
     }
 
     @Override
     public void publishRemoteDelegationProgress(
             AgentSessionApi session,
             RemoteDelegationProgressPayload payload) {
-        if (jniPublish("remote_progress", session, remoteProgressJsonMap(payload),
+        if (!jniPublish("remote_progress", session, remoteProgressJsonMap(payload),
                 (sid, json) -> jniAgent.publishRemoteProgress(sid, json))) {
-            return;
+            Loggers.AGENT.error(
+                    "[duplex-runtime] publishRemoteDelegationProgress failed (rust JNI required)");
         }
-        beforeJavaPublish();
-        publishDelegate.publishRemoteDelegationProgress(session, payload);
     }
 
     @Override
     public void publishMcpAsyncTaskProgress(
             AgentSessionApi session,
             McpAsyncTaskProgressPayload payload) {
-        if (jniPublish("mcp_progress", session, payload != null ? payload.toNotifyMap() : null,
+        if (!jniPublish("mcp_progress", session, payload != null ? payload.toNotifyMap() : null,
                 (sid, json) -> jniAgent.publishMcpProgress(sid, json))) {
-            return;
+            Loggers.AGENT.error(
+                    "[duplex-runtime] publishMcpAsyncTaskProgress failed (rust JNI required)");
         }
-        beforeJavaPublish();
-        publishDelegate.publishMcpAsyncTaskProgress(session, payload);
     }
 
     @FunctionalInterface
@@ -125,19 +109,19 @@ public final class DuplexControllerApiProxy implements DuplexControllerApi {
             return false;
         }
         try {
-            String resultJson = nativeCall.call(sessionId, GSON.toJson(payloadMap));
-            if (resultJson != null && resultJson.contains("\"published\"")) {
-                return true;
+            String result = nativeCall.call(sessionId, GSON.toJson(payloadMap));
+            if (result != null && result.contains("\"result_type\":\"error\"")) {
+                Loggers.AGENT.warning(
+                        "[duplex-runtime] runtime=rust op=publish_{} error={}", op, result);
+                return false;
             }
+            Loggers.AGENT.info("[duplex-runtime] runtime=rust op=publish_{}", op);
+            return true;
+        } catch (RuntimeException e) {
             Loggers.AGENT.warning(
-                    "[duplex-runtime] runtime=java-legacy op=publish_{} reason=jni_result={}",
-                    op, resultJson);
-        } catch (UnsatisfiedLinkError | RuntimeException e) {
-            Loggers.AGENT.warning(
-                    "[duplex-runtime] runtime=java-legacy op=publish_{} reason=jni_failed: {}",
-                    op, e.getMessage());
+                    "[duplex-runtime] runtime=rust op=publish_{} failed: {}", op, e.getMessage());
+            return false;
         }
-        return false;
     }
 
     /** Flatten Java progress map into rust serde field names. */
