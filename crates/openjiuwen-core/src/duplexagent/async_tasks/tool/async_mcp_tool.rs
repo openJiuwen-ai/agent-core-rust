@@ -18,7 +18,7 @@
 //! objects inside a `serde_json::Value`, so the faithful mapping is a typed
 //! [`AsyncTaskKwargs`] struct: object kwargs become typed `Arc<…>` fields
 //! and the `Value`-shaped kwargs become their native Rust types. This is a
-//! foundation-batch port — the live Rust consumer (ReActControllerAgent) is
+//! foundation-batch port — the live Rust consumer (DuplexReActAgent) is
 //! not yet sunk; the kwargs struct is the internal contract this tool and its
 //! future caller agree on.
 //!

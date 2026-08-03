@@ -21,7 +21,7 @@ import java.util.Map;
  * and chainable configuration methods.
  *
  * <p>{@code @JsonInclude(NON_NULL)}: when the rust thin shell serializes this
- * config (snake_case via {@code ReActControllerAgent.SNAKE_MAPPER}) for the
+ * config (snake_case via {@code DuplexReActAgent.SNAKE_MAPPER}) for the
  * JNI boundary, null fields are OMITTED rather than emitted as JSON null.
  * Rust's {@code ReActAgentConfig} has {@code #[serde(default)]} on every
  * field, but serde's {@code default} only rescues a MISSING field — an

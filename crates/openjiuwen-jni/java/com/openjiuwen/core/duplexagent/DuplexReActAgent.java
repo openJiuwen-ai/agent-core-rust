@@ -5,6 +5,9 @@
 package com.openjiuwen.core.duplexagent;
 
 import com.openjiuwen.core.controller.Controller;
+import com.openjiuwen.core.controller.modules.TaskExecutor;
+import com.openjiuwen.core.controller.modules.TaskExecutorDependencies;
+import com.openjiuwen.core.duplexagent.matcher.TaskMatcher;
 
 import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -26,7 +29,7 @@ import com.openjiuwen.core.duplexagent.react.BackgroundCompletionPolicy;
 import com.openjiuwen.core.duplexagent.react.ReActTaskExecutor;
 import com.openjiuwen.core.duplexagent.react.ReactLoop;
 import com.openjiuwen.core.duplexagent.react.ReactRuntimeConfig;
-import com.openjiuwen.core.duplexagent.schema.InFlightPlaceholderFormatter;
+import com.openjiuwen.core.duplexagent.schema.InFlightSyntheticTaFormatter;
 import com.openjiuwen.core.controller.schema.ControllerOutput;
 import com.openjiuwen.core.controller.schema.ControllerOutputChunk;
 import com.openjiuwen.core.controller.schema.ControllerOutputConverter;
@@ -48,6 +51,8 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
 import com.openjiuwen.core.singleagent.AbilityManager;
 import com.openjiuwen.core.singleagent.BaseAgent;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
@@ -58,17 +63,20 @@ import com.openjiuwen.core.foundation.tool.Tool;
 import com.openjiuwen.core.foundation.tool.ToolCard;
 import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
 import com.openjiuwen.core.runner.base.TagMatchStrategy;
-import com.openjiuwen.jni.JniReActControllerAgent;
+import com.openjiuwen.jni.JniDuplexReActAgent;
+import com.openjiuwen.jni.JniStreamCallback;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 
 import java.util.function.Consumer;
+import java.util.function.Function;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSink;
 
 /**
  * ReAct controller agent with Matcher routing and {@link ReactLoop} task execution.
  */
-public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
+public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -111,13 +119,13 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
      * wired (so {@code getController()}/{@code getDuplexController()} keep
      * working for extension rails and {@code configureMatchers}).
      */
-    private final JniReActControllerAgent jniAgent;
+    private final JniDuplexReActAgent jniAgent;
 
-    public ReActControllerAgent(AgentCard card, ReactRuntimeConfig runtimeConfig) {
+    public DuplexReActAgent(AgentCard card, ReactRuntimeConfig runtimeConfig) {
         this(card, runtimeConfig, null);
     }
 
-    public ReActControllerAgent(
+    public DuplexReActAgent(
             AgentCard card,
             ReactRuntimeConfig runtimeConfig,
             ContextEngineConfig contextEngineConfig) {
@@ -146,7 +154,7 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
         // above stay wired (getController()/getDuplexController() keep working
         // for extension rails + configureMatchers runs on the java controller
         // in 2a). The runtime config is serialized snake_case so the rust
-        // ReActControllerAgent receives camelCase POJO fields under the keys
+        // DuplexReActAgent receives camelCase POJO fields under the keys
         // its serde expects (see SNAKE_MAPPER). A construction failure (native
         // lib absent / config blob malformed) must never break demo boot —
         // fall back to null and the legacy java invoke path.
@@ -161,11 +169,11 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
 
     /**
      * Serialize the runtime config + context-engine config into the snake_case
-     * JSON blob {@code JniReActControllerAgent} (rust {@code duplex_native_create})
+     * JSON blob {@code JniDuplexReActAgent} (rust {@code duplex_native_create})
      * consumes, and build the rust agent. Returns {@code null} on any failure so
      * demo construction is robust to a rust-side outage.
      */
-    private JniReActControllerAgent buildRustAgent(
+    private JniDuplexReActAgent buildRustAgent(
             AgentCard card,
             ReactRuntimeConfig runtimeConfig,
             ContextEngineConfig contextEngineConfig) {
@@ -199,10 +207,10 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
                         contextEngineConfig, Object.class));
             }
             String configJson = SNAKE_MAPPER.writeValueAsString(blob);
-            return new JniReActControllerAgent(
+            return new JniDuplexReActAgent(
                     card.getId(), card.getName(), card.getDescription(), configJson);
         } catch (Exception e) {
-            Loggers.AGENT.warning("ReActControllerAgent rust-handle build failed, "
+            Loggers.AGENT.warning("DuplexReActAgent rust-handle build failed, "
                     + "falling back to legacy java path: " + e.getMessage());
             return null;
         }
@@ -212,7 +220,45 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
         return new ReactLoop(runtimeConfig);
     }
 
+    /**
+     * Register matchers / task executors without touching {@link DuplexController}.
+     * Prefer this over {@link #configureMatchers(DuplexController)}.
+     */
+    protected void configureMatchers() {
+    }
+
+    /**
+     * @deprecated Prefer {@link #configureMatchers()} with {@link #addMatcher} /
+     * {@link #addTaskExecutor}.
+     */
+    @Deprecated
     protected void configureMatchers(DuplexController controller) {
+    }
+
+    protected final void addMatcher(TaskMatcher matcher) {
+        controller.addMatcher(matcher);
+    }
+
+    protected final void addTaskExecutor(
+            String taskType,
+            Function<TaskExecutorDependencies, TaskExecutor> taskExecutorBuilder) {
+        controller.addTaskExecutor(taskType, taskExecutorBuilder);
+    }
+
+    public void setParallelToolExecutionEnabled(boolean enabled) {
+        duplexAbilityManager.setParallelToolExecutionEnabled(enabled);
+    }
+
+    public boolean isParallelToolExecutionEnabled() {
+        return duplexAbilityManager.isParallelToolExecutionEnabled();
+    }
+
+    public void setMcpAsyncTaskResultSink(McpAsyncTaskResultSink sink) {
+        duplexAbilityManager.setMcpAsyncTaskResultSink(sink);
+    }
+
+    public void setDelegateResumeHintTemplate(String template) {
+        duplexAbilityManager.setDelegateResumeHintTemplate(template);
     }
 
     @Override
@@ -250,7 +296,7 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
                 String configJson = SNAKE_MAPPER.writeValueAsString(snakeConfig);
                 jniAgent.configure(configJson);
             } catch (Exception e) {
-                Loggers.AGENT.warning("ReActControllerAgent rust-configure sync failed: "
+                Loggers.AGENT.warning("DuplexReActAgent rust-configure sync failed: "
                         + e.getMessage());
             }
         }
@@ -271,12 +317,12 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
     /**
      * Register a rail on BOTH the Java {@link BaseAgent} storage (so the Java
      * ReactLoop path + 2a fallback still see it) AND the Rust
-     * {@code ReActControllerAgent} (via {@link JniReActControllerAgent#
+     * {@code DuplexReActAgent} (via {@link JniDuplexReActAgent#
      * registerCallback}) so the Rust {@code react_loop_stream} fires it.
      * Each Java {@code Consumer<AgentCallbackContext>} reflected out of the
      * rail is wrapped as a Rust {@code AgentRail} bound to one event; the Rust
      * rail dispatches back into the Java consumer with {@code ctx.agent = this}
-     * (this Java {@code ReActControllerAgent}, a {@link DuplexHostAgent}), so
+     * (this Java {@code DuplexReActAgent}, a {@link DuplexHostAgent}), so
      * delegation rails reach {@code ctx.getAgent().getDuplexController()}.
      *
      * <p>Dual-track (Java store + Rust register) keeps the same rail object on
@@ -323,11 +369,11 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
     }
 
     @Override
-    public InFlightPlaceholderFormatter getInFlightPlaceholderFormatter() {
-        if (runtimeConfig != null && runtimeConfig.getInFlightPlaceholderFormatter() != null) {
-            return runtimeConfig.getInFlightPlaceholderFormatter();
+    public InFlightSyntheticTaFormatter getInFlightSyntheticTaFormatter() {
+        if (runtimeConfig != null && runtimeConfig.getInFlightSyntheticTaFormatter() != null) {
+            return runtimeConfig.getInFlightSyntheticTaFormatter();
         }
-        return InFlightPlaceholderFormatter.DEFAULT;
+        return InFlightSyntheticTaFormatter.DEFAULT;
     }
 
     @Override
@@ -367,7 +413,7 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
             );
         }
 
-        // Thin-shell: delegate to the rust ReActControllerAgent when the native
+        // Thin-shell: delegate to the rust DuplexReActAgent when the native
         // handle is live. The inputs travel as JSON ({query, conversation_id})
         // and the rust side returns the same toInvokeResult Map shape java's
         // ControllerOutputConverter.toInvokeResult produces. A null handle (rust
@@ -396,7 +442,7 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
             } catch (BaseError e) {
                 throw e;
             } catch (RuntimeException e) {
-                Loggers.AGENT.warning("ReActControllerAgent rust-invoke failed, "
+                Loggers.AGENT.warning("DuplexReActAgent rust-invoke failed, "
                         + "falling back to java controller: " + e.getMessage());
             }
         }
@@ -406,7 +452,7 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
         } catch (BaseError e) {
             throw e;
         } catch (RuntimeException e) {
-            Loggers.AGENT.error("ReActControllerAgent invoke error: " + e.getMessage());
+            Loggers.AGENT.error("DuplexReActAgent invoke error: " + e.getMessage());
             throw ErrorHelper.buildError(
                     StatusCode.AGENT_CONTROLLER_RUNTIME_ERROR,
                     "error_msg", e.getMessage()
@@ -493,11 +539,18 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
             );
         }
 
-        // Thin-shell: delegate the stream to the rust controller's collect-all
-        // path (returns a JSON array of ControllerOutputChunk). The 2a bridge
-        // is collect-all (incremental SSE via streamCb is a 2d refinement); the
-        // NaviAgent spike will exercise real streaming. A null handle or JNI
-        // failure falls back to the legacy java controller.stream.
+        // Thin-shell: delegate the stream to the rust controller. Two rust
+        // entry points, tried in order:
+        //   1) streamCb — true streaming: each ControllerOutputChunk is pushed
+        //      to a JniStreamCallback as the rust DuplexController::stream yields
+        //      it, relayed into a queue-backed Iterator so SystemAgentService
+        //      emits SSE events incrementally (not 41s-then-burst). The
+        //      payloadJson is the whole serialized ControllerOutputChunk, so the
+        //      same hydrateControllerChunk path parses it as the collect-all case.
+        //   2) stream — collect-all fallback (JSON array of chunks), kept for
+        //      resilience if the callback path fails.
+        // A null handle or JNI failure on both falls back to the legacy java
+        // controller.stream below.
         if (jniAgent != null) {
             try {
                 java.util.Map<String, Object> inputsMap = toInputsMap(inputs, session);
@@ -515,6 +568,14 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
                 String conversationId = inputsMap.get("conversation_id") != null
                         ? String.valueOf(inputsMap.get("conversation_id"))
                         : session.getSessionId();
+
+                // 1) True streaming via callback → queue-backed Iterator.
+                Iterator<Object> streamed = streamViaCallback(inputsJson, conversationId);
+                if (streamed != null) {
+                    return streamed;
+                }
+
+                // 2) Collect-all fallback.
                 String chunksJson = jniAgent.stream(inputsJson, conversationId);
                 Iterator<Object> rustChunks = parseStreamChunks(chunksJson);
                 if (rustChunks != null) {
@@ -523,7 +584,7 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
             } catch (BaseError e) {
                 throw e;
             } catch (RuntimeException e) {
-                Loggers.AGENT.warning("ReActControllerAgent rust-stream failed, "
+                Loggers.AGENT.warning("DuplexReActAgent rust-stream failed, "
                         + "falling back to java controller: " + e.getMessage());
             }
         }
@@ -547,12 +608,118 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
         } catch (BaseError e) {
             throw e;
         } catch (RuntimeException e) {
-            Loggers.AGENT.error("ReActControllerAgent stream error: " + e.getMessage());
+            Loggers.AGENT.error("DuplexReActAgent stream error: " + e.getMessage());
             throw ErrorHelper.buildError(
                     StatusCode.AGENT_CONTROLLER_RUNTIME_ERROR,
                     "error_msg", e.getMessage()
             );
         }
+    }
+
+    /**
+     * True streaming via the rust {@code streamCb} callback: relay each
+     * {@code ControllerOutputChunk} the rust {@code DuplexController::stream}
+     * yields into a {@link LinkedBlockingQueue}, then return an
+     * {@link Iterator} that pulls from the queue. This lets
+     * {@code SystemAgentService} emit SSE events incrementally as chunks
+     * arrive (token-by-token / step-by-step), instead of the collect-all
+     * {@link #parseStreamChunks} path which only returns after the whole
+     * ReactLoop completes (burst-at-end → client timeout →
+     * {@code ResponseBodyEmitter has already completed}).
+     *
+     * <p>Mirrors {@code ReActAgent.streamViaCallback}. The {@code payloadJson}
+     * pushed by rust is the whole serialized {@code ControllerOutputChunk}
+     * ({@code {index, type, payload, last_chunk}}), so each item is hydrated
+     * via the same {@link #hydrateControllerChunk} the collect-all path uses.
+     *
+     * @return a queue-backed {@link Iterator}, or {@code null} if the callback
+     *         path is unavailable (jniAgent null) — caller falls back to
+     *         {@link JniDuplexReActAgent#stream} collect-all.
+     */
+    @SuppressWarnings("unchecked")
+    private Iterator<Object> streamViaCallback(String inputsJson, String conversationId) {
+        if (jniAgent == null) {
+            return null;
+        }
+        // Relay each Rust ControllerOutputChunk verbatim (hydrated from the
+        // same {index, type, payload, last_chunk} payloadJson the collect-all
+        // path produces), so demo SSE extractors (instanceof
+        // ControllerOutputChunk + extractTextFromStreamChunk) keep working.
+        LinkedBlockingQueue<Object> chunkQueue = new LinkedBlockingQueue<>();
+        AtomicBoolean completed = new AtomicBoolean(false);
+        final Object streamEnd = new Object(); // sentinel unblocking iterator.take()
+
+        JniStreamCallback cb = (type, payloadJson) -> {
+            try {
+                Object parsed = GSON.fromJson(payloadJson, Object.class);
+                Object chunk = hydrateControllerChunk(parsed);
+                chunkQueue.put(chunk != null ? chunk : parsed);
+            } catch (Exception e) {
+                // Swallow parse errors to avoid breaking the stream.
+                Loggers.AGENT.warning("DuplexReActAgent streamCb parse error: " + e.getMessage());
+            }
+        };
+
+        // Run the streaming in a background thread so this method returns
+        // the iterator immediately; the rust block_on drains the
+        // ParallelControllerStream and fires onChunk for each chunk.
+        String agentId = getCard().getId();
+        Thread streamThread = new Thread(() -> {
+            try {
+                jniAgent.streamCb(inputsJson, conversationId, cb);
+            } catch (Exception e) {
+                Loggers.AGENT.warning("DuplexReActAgent streamCb failed: " + e.getMessage());
+            } finally {
+                completed.set(true);
+                // Push the sentinel to unblock the iterator's take().
+                try {
+                    chunkQueue.put(streamEnd);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }, "duplex-stream-" + agentId);
+        streamThread.setDaemon(true);
+        streamThread.start();
+
+        // Return an iterator that pulls from the queue (blocks on take()).
+        return new Iterator<Object>() {
+            private Object nextChunk = null;
+            private boolean done = false;
+
+            @Override
+            public boolean hasNext() {
+                if (done) {
+                    return false;
+                }
+                if (nextChunk != null) {
+                    return true;
+                }
+                try {
+                    nextChunk = chunkQueue.take();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    done = true;
+                    return false;
+                }
+                if (nextChunk == streamEnd) {
+                    nextChunk = null;
+                    done = true;
+                    return false;
+                }
+                return true;
+            }
+
+            @Override
+            public Object next() {
+                if (!hasNext()) {
+                    throw new java.util.NoSuchElementException("stream exhausted");
+                }
+                Object chunk = nextChunk;
+                nextChunk = null;
+                return chunk;
+            }
+        };
     }
 
     /**
@@ -753,7 +920,7 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
      * double-writes {@link ToolCard} adds — {@code super.add} lands the card
      * in the Java registry (java {@code listToolInfo}, java dispatch), and a
      * copy of the card's schema is forwarded to the Rust agent via
-     * {@link JniReActControllerAgent#addTool} so the Rust ReactLoop's
+     * {@link JniDuplexReActAgent#addTool} so the Rust ReactLoop's
      * {@code list_tool_info} (merged with the rust shared inbox) surfaces it
      * to the LLM. The LLM queries the Rust manager, not this Java one, so
      * without the forward the LLM sees no tools. Workflow/Agent/Mcp adds are
@@ -762,16 +929,16 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
      */
     static final class BridgingDuplexAbilityManager extends DuplexAbilityManager {
 
-        private volatile JniReActControllerAgent jniAgent;
+        private volatile JniDuplexReActAgent jniAgent;
 
-        void setJniAgentSink(JniReActControllerAgent jniAgent) {
+        void setJniAgentSink(JniDuplexReActAgent jniAgent) {
             this.jniAgent = jniAgent;
         }
 
         @Override
         public AbilityManager.AddAbilityResult add(Object ability) {
             AbilityManager.AddAbilityResult result = super.add(ability);
-            JniReActControllerAgent sink = this.jniAgent;
+            JniDuplexReActAgent sink = this.jniAgent;
             if (sink == null) {
                 return result;
             }
@@ -796,7 +963,7 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
         // the existing ToolCard sink so the rust loop's list_tool_info sees
         // them. Registration order in McpToolRegistry (addMcpServer before
         // abilityManager.add) guarantees the tools are present by now.
-        private void forwardMcpServerCards(JniReActControllerAgent sink, McpServerConfig mcpConfig) {
+        private void forwardMcpServerCards(JniDuplexReActAgent sink, McpServerConfig mcpConfig) {
             try {
                 Object mcpTools = Runner.resourceMgr().getMcpTool(
                         null,
@@ -823,7 +990,7 @@ public class ReActControllerAgent extends BaseAgent implements DuplexHostAgent {
             }
         }
 
-        private void forwardCard(JniReActControllerAgent sink, ToolCard tc) {
+        private void forwardCard(JniDuplexReActAgent sink, ToolCard tc) {
             try {
                 String cardJson = GSON.toJson(Map.of(
                         "id", tc.getId() != null ? tc.getId() : "",

@@ -1,7 +1,7 @@
 // Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
 
 //! Converts controller-level [`ControllerOutput`] / [`ControllerOutputChunk`]
-//! into the standard agent invoke/stream contract used by `ReActControllerAgent`:
+//! into the standard agent invoke/stream contract used by `DuplexReActAgent`:
 //! `{"output": "...", "result_type": "answer|error|interrupt"}`.
 //!
 //! Faithful port of java `controller/schema/ControllerOutputConverter.java`.

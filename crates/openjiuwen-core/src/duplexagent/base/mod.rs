@@ -5,7 +5,7 @@
 //! ported here; they reference root-assembly types only through trait surface
 //! (`&dyn DuplexControllerApi`, `&AbilityManager`, `&AgentCard`,
 //! `&dyn InFlightPlaceholderFormatter`) so the module compiles without the
-//! concrete `DuplexController`/`ReActControllerAgent` (sunk in later phases).
+//! concrete `DuplexController`/`DuplexReActAgent` (sunk in later phases).
 
 pub mod duplex_controller_api;
 pub mod duplex_controller_config;

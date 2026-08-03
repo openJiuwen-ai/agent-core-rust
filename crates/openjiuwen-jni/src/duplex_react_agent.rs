@@ -1,13 +1,13 @@
-//! JNI bindings for the duplex `ReActControllerAgent` (thin-shell delegation).
+//! JNI bindings for the duplex `DuplexReActAgent` (thin-shell delegation).
 //!
 //! Mirrors `controller_agent.rs` (the `ControllerAgent` precedent): a registry
 //! keyed by agent-id, JSON `JString` marshalling, and
 //! `crate::TOKIO_RUNTIME.block_on` for the async agent ops. Java class
-//! `com.openjiuwen.jni.JniReActControllerAgent` declares the native methods
+//! `com.openjiuwen.jni.JniDuplexReActAgent` declares the native methods
 //! registered here from `JNI_OnLoad`.
 //!
 //! # `&self` hot path vs `&mut` configure
-//! The duplex `ReActControllerAgent::new` returns `Arc<Self>` whose strong
+//! The duplex `DuplexReActAgent::new` returns `Arc<Self>` whose strong
 //! count stays 1 (the executor/handler hold `Weak` back-refs, downgraded in
 //! `init`). The trait `invoke`/`configure` are `&mut self`, but `invoke`'s body
 //! only calls `invoke_controller(&self, ...)` (no mutation) - so the JNI hot
@@ -38,7 +38,7 @@ use openjiuwen_core::common::exception::BaseError;
 use openjiuwen_core::context_engine::config::ContextEngineConfig;
 use openjiuwen_core::controller::schema::controller_output::ControllerOutputChunk;
 use openjiuwen_core::controller::schema::controller_output_converter::ControllerOutputConverter;
-use openjiuwen_core::duplexagent::react::react_controller_agent::ReActControllerAgent;
+use openjiuwen_core::duplexagent::react::react_controller_agent::DuplexReActAgent;
 use openjiuwen_core::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
 use openjiuwen_core::session::session::create_agent_session;
 use openjiuwen_core::single_agent::base::BaseAgent;
@@ -49,11 +49,12 @@ use openjiuwen_core::foundation::tool::base::ToolCard;
 
 use crate::helpers::*;
 use crate::jni_callback_rail::{DUPLEX_DISPATCH_CLASS, JniCallbackRail};
+use crate::jni_stream_callback::JniStreamCallback;
 use crate::registry::{
     get_duplex_react_agent, register_duplex_react_agent, remove_duplex_react_agent,
 };
 
-const CLASS_PATH: &str = "com/openjiuwen/jni/JniReActControllerAgent";
+const CLASS_PATH: &str = "com/openjiuwen/jni/JniDuplexReActAgent";
 
 pub fn register_duplex_react_agent_methods(env: &mut JNIEnv) {
     let methods = [
@@ -77,6 +78,14 @@ pub fn register_duplex_react_agent_methods(env: &mut JNIEnv) {
                 "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
             ),
             fn_ptr: duplex_native_stream as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("streamCb"),
+            // (inputsJson, conversationId, JniStreamCallback) -> result/error json
+            sig: jni::strings::JNIString::from(
+                "(Ljava/lang/String;Ljava/lang/String;Lcom/openjiuwen/jni/JniStreamCallback;)Ljava/lang/String;",
+            ),
+            fn_ptr: duplex_native_stream_cb as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("configure"),
@@ -110,14 +119,14 @@ pub fn register_duplex_react_agent_methods(env: &mut JNIEnv) {
     ];
 
     env.register_native_methods(CLASS_PATH, &methods)
-        .unwrap_or_else(|e| log::error!("Failed to register duplex ReActControllerAgent native methods: {}", e));
+        .unwrap_or_else(|e| log::error!("Failed to register duplex DuplexReActAgent native methods: {}", e));
 }
 
 fn duplex_get_agent_id_from_obj(env: &mut JNIEnv, obj: &JObject) -> String {
     get_field_string(env, obj, "agentId")
 }
 
-/// Build a duplex `ReActControllerAgent` from `(id, name, description, configJson)`.
+/// Build a duplex `DuplexReActAgent` from `(id, name, description, configJson)`.
 /// The config JSON carries the serde-able `ReactRuntimeConfig` fields (see module
 /// docs); the rust agent is constructed with rust-default strategy objects.
 #[no_mangle]
@@ -213,8 +222,8 @@ pub extern "system" fn duplex_native_create(
         .get("context_engine_config")
         .and_then(|v| serde_json::from_value(v.clone()).ok());
 
-    let agent: Result<Arc<ReActControllerAgent>, BaseError> = crate::TOKIO_RUNTIME.block_on(async {
-        ReActControllerAgent::new(card, runtime_config, context_engine_config).await
+    let agent: Result<Arc<DuplexReActAgent>, BaseError> = crate::TOKIO_RUNTIME.block_on(async {
+        DuplexReActAgent::new(card, runtime_config, context_engine_config).await
     });
 
     match agent {
@@ -298,6 +307,73 @@ pub extern "system" fn duplex_native_stream(
             .map(|c| serde_json::to_value(c).unwrap_or(serde_json::Value::Null))
             .collect();
         Ok(serde_json::Value::Array(chunks_json))
+    });
+
+    jni_result_or_error(&mut env, result)
+}
+
+/// True streaming variant of `duplex_native_stream`: invokes
+/// `JniStreamCallback.onChunk(type, payloadJson)` for each
+/// `ControllerOutputChunk` as `stream_via_controller` yields it, instead of
+/// collecting all chunks into a JSON array and returning them at once. This
+/// is the live counterpart of the react-agent `native_stream_cb`: the rust
+/// `DuplexController::stream` (`ParallelControllerStream`) is already a real
+/// async iterator (`next().await` pulls from the session's mpsc receiver), so
+/// we drain it on the calling thread and push each chunk straight to Java via
+/// the callback. `block_in_place` inside `send_controller_chunk` keeps the
+/// JNI call off the async runtime's core (same pattern as `send_chunk`).
+///
+/// The `payloadJson` is the whole `ControllerOutputChunk` serialized (same
+/// shape the java `parseStreamChunks`/`hydrateControllerChunk` path expects:
+/// `{index, type, payload, last_chunk}`), so the java callback can hydrate
+/// it identically to the collect-all path.
+#[no_mangle]
+pub extern "system" fn duplex_native_stream_cb(
+    mut env: JNIEnv,
+    obj: JObject,
+    inputs_json: JString,
+    conversation_id: JString,
+    callback: JObject,
+) -> jstring {
+    let agent_id = duplex_get_agent_id_from_obj(&mut env, &obj);
+    let inputs_str = extract_jstring(&mut env, inputs_json);
+    let conv_id_str = extract_optional_jstring(&mut env, conversation_id);
+
+    let agent_arc = match get_duplex_react_agent(&agent_id) {
+        Some(a) => a,
+        None => return jni_error_json(&mut env, &format!("Agent {} not found", agent_id), 120100),
+    };
+
+    let global_ref = env.new_global_ref(&callback);
+    let cb_ref = match global_ref {
+        Ok(g) => g,
+        Err(e) => {
+            log::error!("Failed to create GlobalRef for stream callback: {}", e);
+            return jni_error_json(&mut env, &format!("Failed to create GlobalRef: {}", e), 182100);
+        }
+    };
+    let stream_cb = JniStreamCallback::new(cb_ref);
+
+    let inputs_value: serde_json::Value = serde_json::from_str(&inputs_str)
+        .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
+
+    let result: Result<serde_json::Value, BaseError> = crate::TOKIO_RUNTIME.block_on(async {
+        let session = create_agent_session(conv_id_str.as_deref(), Some(&agent_id));
+        // `stream_via_controller` is the `&self` JNI entry (the inherent
+        // `stream` needs `&Arc<Self>`, same shape but the helper is clearer).
+        // `stream_modes` is unused by `DuplexController::stream`, so `None`
+        // is faithful.
+        let mut stream = agent_arc.stream_via_controller(inputs_value, &session, None).await?;
+        // Drain the async iterator and push each chunk straight to Java via
+        // the callback. Unlike the react-agent path (which spawns a task
+        // writing to an mpsc rx), `ParallelControllerStream::next` is
+        // self-contained — it drives production internally, so we just pull.
+        while let Some(chunk) = stream.next().await? {
+            if let Err(e) = stream_cb.send_controller_chunk(&chunk) {
+                log::warn!("Stream callback error, continuing: {}", e);
+            }
+        }
+        Ok(serde_json::json!({ "result_type": "streamed", "output": "" }))
     });
 
     jni_result_or_error(&mut env, result)
@@ -418,7 +494,7 @@ pub extern "system" fn duplex_native_destroy(
 }
 
 /// Register a Java `Consumer<AgentCallbackContext>` as a Rust `AgentRail`
-/// bound to one event, plus the Java `ReActControllerAgent` instance (`agent`)
+/// bound to one event, plus the Java `DuplexReActAgent` instance (`agent`)
 /// to dispatch back into as `ctx.agent` (so delegation rails reach
 /// `getDuplexController().getConfig()` via `ctx.getAgent()`).
 ///
@@ -429,7 +505,7 @@ pub extern "system" fn duplex_native_destroy(
 /// 9=ON_TOOL_EXCEPTION). The Rust enum's repr order differs, so we map
 /// manually (never `as`) — mirrors `react_agent.rs::native_register_callback`.
 ///
-/// The duplex registry stores `Arc<ReActControllerAgent>` (no `Mutex`), so
+/// The duplex registry stores `Arc<DuplexReActAgent>` (no `Mutex`), so
 /// `register_rail(&mut self, ...)` is served by the same take→`Arc::get_mut`→
 /// re-insert pattern as `duplex_native_configure` (safe at setup time, before
 /// the ReactLoop runs and holds only a `Weak` back-ref).
@@ -497,7 +573,7 @@ pub extern "system" fn duplex_native_register_callback(
     );
 
     // 2c-β-1: get (not take) + register_rail_shared (not Arc::get_mut). The
-    // duplex registry stores `Arc<ReActControllerAgent>` with no inner Mutex,
+    // duplex registry stores `Arc<DuplexReActAgent>` with no inner Mutex,
     // and `init()` stashed a `Weak` back-ref into the controller's
     // executor/handler (cycle break). `Arc::get_mut` returns `None` while any
     // `Weak` points at the `Arc` (regardless of `strong_count`), so the prior
@@ -538,7 +614,7 @@ mod tests {
     /// Offline `ReactRuntimeConfig` (mirrors `react_controller_agent.rs:590`'s
     /// `test_runtime_config`): `configure_model_client` builds a reqwest
     /// client that does NOT touch the network at construction — only when the
-    /// ReactLoop later invokes the model. So `ReActControllerAgent::new` + the
+    /// ReactLoop later invokes the model. So `DuplexReActAgent::new` + the
     /// registry round-trip is a live, network-free exercise of the thin-shell
     /// rust contract.
     fn test_runtime_config() -> ReactRuntimeConfig {
@@ -547,8 +623,8 @@ mod tests {
         ReactRuntimeConfig::new(rc, "system prompt")
     }
 
-    async fn build_and_register_agent(id: &str) -> Arc<ReActControllerAgent> {
-        let agent = ReActControllerAgent::new(test_card(), test_runtime_config(), None)
+    async fn build_and_register_agent(id: &str) -> Arc<DuplexReActAgent> {
+        let agent = DuplexReActAgent::new(test_card(), test_runtime_config(), None)
             .await
             .expect("agent builds");
         register_duplex_react_agent(id, Arc::clone(&agent));
@@ -556,7 +632,7 @@ mod tests {
     }
 
     /// The registry round-trip is the rust half of the thin-shell contract:
-    /// `duplex_native_create` registers an `Arc<ReActControllerAgent>` keyed by
+    /// `duplex_native_create` registers an `Arc<DuplexReActAgent>` keyed by
     /// agent-id; `duplex_native_invoke`/`stream`/`get_config` look it up. This
     /// verifies the lookup yields the same shared `Arc` the ctor built (the
     /// registry stores the exact `Arc`, not a copy) and the unregister/remove

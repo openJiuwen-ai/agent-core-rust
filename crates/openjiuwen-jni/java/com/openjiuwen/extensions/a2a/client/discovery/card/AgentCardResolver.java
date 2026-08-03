@@ -20,4 +20,9 @@ public interface AgentCardResolver {
      * @return resolved agent card
      */
     AgentCard getAgentCard(String agentName);
+
+    /** Resolve agent cards via the A2A Well-Known URI at {@code baseUrl}. */
+    static AgentCardResolver wellKnown(String baseUrl) {
+        return WellKnownAgentCardResolver.builder().baseUrl(baseUrl).build();
+    }
 }

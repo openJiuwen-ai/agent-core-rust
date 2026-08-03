@@ -18,6 +18,9 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
+
+import com.openjiuwen.extensions.a2a.server.tasks.A2aTaskStore;
 
 /**
  * openJiuwen A2A server assembly entry — **thin shell**.
@@ -96,6 +99,132 @@ public class OpenJiuwenA2aServer {
 
     public static Builder builder(String agentId) {
         return new Builder(new RunnerA2aAgentHandler(agentId));
+    }
+
+    /**
+     * Immutable card spec — a pre-assembled bundle of the agent card fields the
+     * Spring auto-config reads from {@code A2aAgentCardProperties}. Faithful
+     * port of the cockpit {@code OpenJiuwenA2aServer.CardSpec} record; the
+     * auto-config's {@code toCardSpec} builds this from properties and hands
+     * it to {@link #create}, which applies it to the card builder via
+     * {@link #applyTo(A2aAgentCardBuilder)} (each non-null field calls the
+     * matching builder setter, exactly the cockpit behaviour).
+     */
+    public static record CardSpec(
+            String name,
+            String description,
+            String version,
+            List<String> defaultInputModes,
+            List<String> defaultOutputModes,
+            org.a2aproject.sdk.spec.AgentCapabilities capabilities,
+            List<org.a2aproject.sdk.spec.AgentSkill> skills) {
+
+        void applyTo(A2aAgentCardBuilder cardBuilder) {
+            if (name != null) {
+                cardBuilder.name(name);
+            }
+            if (description != null) {
+                cardBuilder.description(description);
+            }
+            if (version != null) {
+                cardBuilder.version(version);
+            }
+            if (defaultInputModes != null) {
+                cardBuilder.defaultInputModes(defaultInputModes);
+            }
+            if (defaultOutputModes != null) {
+                cardBuilder.defaultOutputModes(defaultOutputModes);
+            }
+            if (capabilities != null) {
+                cardBuilder.capabilities(capabilities);
+            }
+            if (skills != null) {
+                cardBuilder.skills(skills);
+            }
+        }
+    }
+
+    /**
+     * Convenience factory: resolve agent id → {@link RunnerA2aAgentHandler}
+     * then delegate to {@link #create(A2aAgentHandler, int, String, String,
+     * CardSpec, A2aTaskStore, Iterable)}.
+     */
+    public static OpenJiuwenA2aServer create(
+            String agentId,
+            int port,
+            String address,
+            String contextPath,
+            CardSpec cardSpec,
+            A2aTaskStore taskStore,
+            Iterable<? extends AgentRegistry> registries) {
+        return create(new RunnerA2aAgentHandler(agentId), port, address,
+                contextPath, cardSpec, taskStore, registries);
+    }
+
+    /**
+     * Card-spec factory: applies {@code cardSpec} to a fresh
+     * {@link A2aAgentCardBuilder} (via {@link CardSpec#applyTo}) then delegates
+     * to the {@link java.util.function.Consumer}-based factory.
+     */
+    public static OpenJiuwenA2aServer create(
+            A2aAgentHandler handler,
+            int port,
+            String address,
+            String contextPath,
+            CardSpec cardSpec,
+            A2aTaskStore taskStore,
+            Iterable<? extends AgentRegistry> registries) {
+        Consumer<A2aAgentCardBuilder> cardConfigurer =
+                cardSpec == null ? null : cardSpec::applyTo;
+        return create(handler, port, address, contextPath, cardConfigurer,
+                taskStore, registries);
+    }
+
+    /**
+     * Full factory — faithful port of the cockpit {@code create(...,Consumer,
+     * ...)}: validate handler → build {@link DeploymentProperties} from
+     * port/address/contextPath → apply {@code cardConfigurer} to a fresh
+     * {@link A2aAgentCardBuilder} → assemble via {@link #builder(A2aAgentHandler)}
+     * with deploymentProperties/cardBuilder/optional taskStore/optional
+     * registries → {@link Builder#build()}.
+     */
+    public static OpenJiuwenA2aServer create(
+            A2aAgentHandler handler,
+            int port,
+            String address,
+            String contextPath,
+            Consumer<A2aAgentCardBuilder> cardConfigurer,
+            A2aTaskStore taskStore,
+            Iterable<? extends AgentRegistry> registries) {
+        if (handler == null) {
+            throw new IllegalArgumentException("handler is required");
+        }
+        DeploymentProperties.Builder dpBuilder = DeploymentProperties.builder().port(port);
+        if (address != null && !address.isBlank()) {
+            dpBuilder.host(address);
+        }
+        if (contextPath != null) {
+            dpBuilder.contextPath(contextPath);
+        }
+        DeploymentProperties deploymentProperties = dpBuilder.build();
+        A2aAgentCardBuilder cardBuilder = A2aAgentCardBuilder.builder();
+        if (cardConfigurer != null) {
+            cardConfigurer.accept(cardBuilder);
+        }
+        Builder b = builder(handler)
+                .deploymentProperties(deploymentProperties)
+                .cardBuilder(cardBuilder);
+        if (taskStore != null) {
+            b.taskStore(taskStore);
+        }
+        if (registries != null) {
+            for (AgentRegistry registry : registries) {
+                if (registry != null) {
+                    b.withAgentRegistry(registry);
+                }
+            }
+        }
+        return b.build();
     }
 
     private static String resolveEndpoint(AgentCard card) {

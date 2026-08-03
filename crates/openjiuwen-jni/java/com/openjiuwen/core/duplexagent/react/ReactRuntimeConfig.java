@@ -5,10 +5,11 @@
 package com.openjiuwen.core.duplexagent.react;
 
 import com.openjiuwen.core.context.ContextEngine;
+import com.openjiuwen.core.context.SessionHistoryLoader;
 import com.openjiuwen.core.foundation.llm.schema.BaseMessage;
 import com.openjiuwen.core.duplexagent.schema.BackgroundCompletionQueryFormatter;
 import com.openjiuwen.core.duplexagent.schema.BackgroundCompletionQueryFormatterSource;
-import com.openjiuwen.core.duplexagent.schema.InFlightPlaceholderFormatter;
+import com.openjiuwen.core.duplexagent.schema.InFlightSyntheticTaFormatter;
 import com.openjiuwen.core.singleagent.agents.ReActAgentConfig;
 
 import java.util.List;
@@ -23,7 +24,7 @@ public final class ReactRuntimeConfig implements BackgroundCompletionQueryFormat
     private final String backgroundCompletionSystemPrompt;
     private final String remoteDelegationProgressSystemPrompt;
     private final BackgroundCompletionQueryFormatter backgroundCompletionQueryFormatter;
-    private final InFlightPlaceholderFormatter inFlightPlaceholderFormatter;
+    private final InFlightSyntheticTaFormatter inFlightSyntheticTaFormatter;
     private final BackgroundCompletionPolicy backgroundCompletionPolicy;
     private final List<ContextEngine.ProcessorSpec> contextProcessors;
     private final List<BaseMessage> historyMessages;
@@ -51,9 +52,9 @@ public final class ReactRuntimeConfig implements BackgroundCompletionQueryFormat
         this.backgroundCompletionQueryFormatter = builder.backgroundCompletionQueryFormatter != null
                 ? builder.backgroundCompletionQueryFormatter
                 : BackgroundCompletionQueryFormatter.DEFAULT;
-        this.inFlightPlaceholderFormatter = builder.inFlightPlaceholderFormatter != null
-                ? builder.inFlightPlaceholderFormatter
-                : InFlightPlaceholderFormatter.DEFAULT;
+        this.inFlightSyntheticTaFormatter = builder.inFlightSyntheticTaFormatter != null
+                ? builder.inFlightSyntheticTaFormatter
+                : InFlightSyntheticTaFormatter.DEFAULT;
         this.backgroundCompletionPolicy = builder.backgroundCompletionPolicy != null
                 ? builder.backgroundCompletionPolicy
                 : BackgroundCompletionPolicy.DEFAULT;
@@ -88,8 +89,8 @@ public final class ReactRuntimeConfig implements BackgroundCompletionQueryFormat
         return backgroundCompletionQueryFormatter;
     }
 
-    public InFlightPlaceholderFormatter getInFlightPlaceholderFormatter() {
-        return inFlightPlaceholderFormatter;
+    public InFlightSyntheticTaFormatter getInFlightSyntheticTaFormatter() {
+        return inFlightSyntheticTaFormatter;
     }
 
     public BackgroundCompletionPolicy getBackgroundCompletionPolicy() {
@@ -127,7 +128,7 @@ public final class ReactRuntimeConfig implements BackgroundCompletionQueryFormat
         private String backgroundCompletionSystemPrompt;
         private String remoteDelegationProgressSystemPrompt;
         private BackgroundCompletionQueryFormatter backgroundCompletionQueryFormatter;
-        private InFlightPlaceholderFormatter inFlightPlaceholderFormatter;
+        private InFlightSyntheticTaFormatter inFlightSyntheticTaFormatter;
         private BackgroundCompletionPolicy backgroundCompletionPolicy = BackgroundCompletionPolicy.DEFAULT;
         private List<ContextEngine.ProcessorSpec> contextProcessors;
         private List<BaseMessage> historyMessages;
@@ -176,13 +177,45 @@ public final class ReactRuntimeConfig implements BackgroundCompletionQueryFormat
             return this;
         }
 
-        public Builder inFlightPlaceholderFormatter(InFlightPlaceholderFormatter inFlightPlaceholderFormatter) {
-            this.inFlightPlaceholderFormatter = inFlightPlaceholderFormatter;
+        public Builder inFlightSyntheticTaFormatter(InFlightSyntheticTaFormatter inFlightSyntheticTaFormatter) {
+            this.inFlightSyntheticTaFormatter = inFlightSyntheticTaFormatter;
             return this;
         }
 
         public Builder backgroundCompletionPolicy(BackgroundCompletionPolicy backgroundCompletionPolicy) {
             this.backgroundCompletionPolicy = backgroundCompletionPolicy;
+            return this;
+        }
+
+        /**
+         * Apply JSON / map policy (same as {@link BackgroundCompletionPolicy#fromMap}).
+         * {@code null} or unparseable maps keep the current builder default.
+         */
+        public Builder backgroundCompletion(Object policyMap) {
+            BackgroundCompletionPolicy parsed = BackgroundCompletionPolicy.fromMap(policyMap);
+            if (parsed != null) {
+                this.backgroundCompletionPolicy = parsed;
+            }
+            return this;
+        }
+
+        /** Copy fields from an existing config (for demo SPI overlays). */
+        public Builder mergeFrom(ReactRuntimeConfig other) {
+            if (other == null) {
+                return this;
+            }
+            this.reactConfig = other.reactConfig;
+            this.systemPrompt = other.systemPrompt;
+            this.backgroundCompletionSystemPrompt = other.backgroundCompletionSystemPrompt;
+            this.remoteDelegationProgressSystemPrompt = other.remoteDelegationProgressSystemPrompt;
+            this.backgroundCompletionQueryFormatter = other.backgroundCompletionQueryFormatter;
+            this.inFlightSyntheticTaFormatter = other.inFlightSyntheticTaFormatter;
+            this.backgroundCompletionPolicy = other.backgroundCompletionPolicy;
+            this.contextProcessors = other.contextProcessors;
+            this.historyMessages = other.historyMessages;
+            this.agentId = other.agentId;
+            this.sessionHistoryLoader = other.sessionHistoryLoader;
+            this.llmStreaming = other.llmStreaming;
             return this;
         }
 

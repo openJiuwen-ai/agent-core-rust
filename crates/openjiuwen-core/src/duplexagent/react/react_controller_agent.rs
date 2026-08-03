@@ -2,7 +2,7 @@
 
 //! ReAct controller agent with Matcher routing + [`ReactLoop`] task execution.
 //!
-//! Faithful port of java `duplexagent/ReActControllerAgent.java` (316 lines).
+//! Faithful port of java `duplexagent/DuplexReActAgent.java` (316 lines).
 //! Owns a [`DuplexController`] + [`ReactLoop`] + [`DuplexAbilityManager`] and
 //! is the host agent (`DuplexHostAgent`) the sunk scheduler/react/async
 //! subsystems bind to. This is the keystone consumer that makes
@@ -64,12 +64,12 @@ use crate::single_agent::rail::AgentCallbackEvent;
 
 /// ReAct controller agent - Matcher-routed, [`ReactLoop`]-executed host.
 ///
-/// Mirrors java `ReActControllerAgent extends BaseAgent implements
+/// Mirrors java `DuplexReActAgent extends BaseAgent implements
 /// DuplexHostAgent`. Rust has no inheritance: the agent OWNS a
 /// [`DuplexController`] + [`ReactLoop`] + [`DuplexAbilityManager`] and implements
 /// [`BaseAgent`] + [`DuplexHostAgent`] + [`AgentRef`] (the cross-downcasts java
 /// gets via `instanceof`).
-pub struct ReActControllerAgent {
+pub struct DuplexReActAgent {
     card: AgentCard,
     /// Rail registry + callback firer. The ReactLoop dispatches
     /// BEFORE_INVOKE / BEFORE_MODEL_CALL / AFTER_MODEL_CALL / tool-call /
@@ -95,7 +95,7 @@ pub struct ReActControllerAgent {
     react_loop: Arc<ReactLoop>,
 }
 
-impl ReActControllerAgent {
+impl DuplexReActAgent {
     /// Two-phase ctor (phase 2 - see [`new`]). Builds the agent + controller +
     /// react loop but does NOT wire the `RoutingEventHandler` / `ReActTaskExecutor`
     /// (those need `Arc<Self>` for the host back-ref). [`init`] wires them.
@@ -266,7 +266,7 @@ impl ReActControllerAgent {
 
     /// JNI-friendly `&self` stream entry. The inherent [`Self::stream`] takes
     /// `self: &Arc<Self>` (so it can be called on a shared agent), but the JNI
-    /// registry stores `Arc<tokio::sync::Mutex<ReActControllerAgent>>` and a
+    /// registry stores `Arc<tokio::sync::Mutex<DuplexReActAgent>>` and a
     /// `MutexGuard` only yields `&Self` - not `&Arc<Self>`. This helper mirrors
     /// [`Self::stream`]'s body with a `&self` receiver: it builds the agent
     /// session from a [`Session`] (via the private [`Self::to_agent_session`]),
@@ -344,7 +344,7 @@ impl ReActControllerAgent {
         let mut merged = self
             .config
             .read()
-            .expect("ReActControllerAgent config lock poisoned")
+            .expect("DuplexReActAgent config lock poisoned")
             .clone();
         for (key, value) in map {
             if !apply_config_field(&mut merged, key, value) {
@@ -422,10 +422,10 @@ fn apply_config_field(config: &mut DuplexControllerConfig, key: &str, value: &Va
     true
 }
 
-impl ReActControllerAgent {
+impl DuplexReActAgent {
     /// `&self` variant of [`BaseAgent::register_rail`] for the duplex JNI
     /// late-registration path. The duplex registry stores
-    /// `Arc<ReActControllerAgent>` with no inner `Mutex`, so the trait
+    /// `Arc<DuplexReActAgent>` with no inner `Mutex`, so the trait
     /// `register_rail(&mut self, ...)` is served by `take` + `Arc::get_mut`
     /// + re-insert — but `init()` stashed a `Weak` back-ref into the
     /// controller's executor/handler (cycle break), and `Arc::get_mut` returns
@@ -481,7 +481,7 @@ impl ReActControllerAgent {
             *self
                 .config
                 .write()
-                .expect("ReActControllerAgent config lock poisoned") = merged.clone();
+                .expect("DuplexReActAgent config lock poisoned") = merged.clone();
             self.controller.set_config(merged).await;
             self.apply_shared_buffer_lock_flag();
             self.controller
@@ -493,7 +493,7 @@ impl ReActControllerAgent {
 }
 
 #[async_trait]
-impl BaseAgent for ReActControllerAgent {
+impl BaseAgent for DuplexReActAgent {
     fn card(&self) -> &AgentCard {
         &self.card
     }
@@ -508,11 +508,11 @@ impl BaseAgent for ReActControllerAgent {
 
     fn prompt_builder(&self) -> &SystemPromptBuilder {
         // Duplex path uses no SystemPromptBuilder (the react loop owns prompting).
-        panic!("ReActControllerAgent does not use SystemPromptBuilder");
+        panic!("DuplexReActAgent does not use SystemPromptBuilder");
     }
 
     fn prompt_builder_mut(&mut self) -> &mut SystemPromptBuilder {
-        panic!("ReActControllerAgent does not use SystemPromptBuilder");
+        panic!("DuplexReActAgent does not use SystemPromptBuilder");
     }
 
     async fn register_rail(
@@ -601,7 +601,7 @@ impl BaseAgent for ReActControllerAgent {
     }
 }
 
-impl DuplexHostAgent for ReActControllerAgent {
+impl DuplexHostAgent for DuplexReActAgent {
     fn get_duplex_controller(&self) -> Option<&dyn DuplexControllerApi> {
         Some(self.controller.as_ref())
     }
@@ -641,7 +641,7 @@ impl DuplexHostAgent for ReActControllerAgent {
     }
 }
 
-impl AgentRef for ReActControllerAgent {
+impl AgentRef for DuplexReActAgent {
     fn as_duplex_host_agent(&self) -> Option<&dyn DuplexHostAgent> {
         Some(self)
     }
@@ -659,7 +659,7 @@ mod tests {
     use crate::single_agent::react_config::ReActAgentConfig;
 
     fn test_card() -> AgentCard {
-        AgentCard::new("react-ctrl-1", "ReActControllerAgent", "test host")
+        AgentCard::new("react-ctrl-1", "DuplexReActAgent", "test host")
     }
 
     fn test_runtime_config() -> ReactRuntimeConfig {
@@ -671,8 +671,8 @@ mod tests {
         ReactRuntimeConfig::new(rc, "system prompt")
     }
 
-    async fn build_agent() -> Arc<ReActControllerAgent> {
-        ReActControllerAgent::new(test_card(), test_runtime_config(), None)
+    async fn build_agent() -> Arc<DuplexReActAgent> {
+        DuplexReActAgent::new(test_card(), test_runtime_config(), None)
             .await
             .expect("agent builds")
     }
@@ -752,7 +752,7 @@ mod tests {
         let agent = build_agent().await;
         // Single strong owner (handlers hold Weak) -> try_unwrap yields the
         // owned agent for `&mut self` configure. `unwrap_or_else` (not
-        // `expect`) avoids requiring `ReActControllerAgent: Debug`.
+        // `expect`) avoids requiring `DuplexReActAgent: Debug`.
         let mut agent =
             Arc::try_unwrap(agent).unwrap_or_else(|_| panic!("single strong owner"));
         let config = serde_json::json!({ "enable_session_ua_atomicity": true });

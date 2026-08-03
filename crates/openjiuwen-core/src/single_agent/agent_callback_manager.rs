@@ -103,7 +103,7 @@ pub struct AgentCallbackManager {
     /// Rails registered AFTER the host agent was wrapped in its process-global
     /// `Arc` (e.g. duplex `registerCallback` via JNI, which arrives at the
     /// thin shell after `new()`/`init()` wired the controller handlers). The
-    /// duplex registry stores `Arc<ReActControllerAgent>` with no inner
+    /// duplex registry stores `Arc<DuplexReActAgent>` with no inner
     /// `Mutex`, so `register_rail(&mut self, ...)` (the trait entry) is served
     /// by `take` + `Arc::get_mut` + re-insert — but `init()` stashed a `Weak`
     /// back-ref into the controller's executor/handler (cycle break), and

@@ -23,7 +23,7 @@
 //! - Java `asBaseAgent(ownerAgent)` THROWS when the host is not a `BaseAgent`.
 //!   The rust `ReactLoop::run` takes `Option<&dyn AgentRef>` and resolves the
 //!   before-invoke rail via `AgentRef::as_base_agent()` (default `None`). Until
-//!   `ReActControllerAgent` sinks (overriding `as_agent_ref`/`as_base_agent` to
+//!   `DuplexReActAgent` sinks (overriding `as_agent_ref`/`as_base_agent` to
 //!   `Some(self)`), the host returns `None` and the react loop runs without
 //!   before-invoke rails - faithful to the deferral.
 //!

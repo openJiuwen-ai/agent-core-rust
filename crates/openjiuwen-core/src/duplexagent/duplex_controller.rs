@@ -29,7 +29,7 @@
 //!   *entry* path — `DuplexController::stream` returns a live
 //!   [`ParallelControllerStream`] the caller drains with `.next().await`,
 //!   replacing java's blocking `Iterator<Object>`) are sunk; their java
-//!   consumers (`McpAsyncTaskContext` + `ReActControllerAgent.stream`) are
+//!   consumers (`McpAsyncTaskContext` + `DuplexReActAgent.stream`) are
 //!   still java-only;
 //!   `wireUaAtomicity` / `setEventHandler` UA wiring +
 //!   `saveTaskManagerStateWithUaGate` cleanup persistence land with the
@@ -244,7 +244,7 @@ impl DuplexController {
     }
 
     /// Mirrors Java `DuplexController.wireUaAtomicity(ReactLoop)` (the instance
-    /// method, called by `ReActControllerAgent.init`/`configure`). Assigns the
+    /// method, called by `DuplexReActAgent.init`/`configure`). Assigns the
     /// UA commit listener from config (`UaGateListener` when UA atomicity is
     /// enabled, else `NoOp`), configures the react loop, enables checkpoint
     /// persist, and pushes the listener onto the routing handler.
@@ -570,7 +570,7 @@ impl DuplexController {
     /// Mirrors java `Controller.setConfig(ControllerConfig)`: replace the
     /// controller config and re-propagate it to the event handler (java
     /// `eventHandler.setConfig(config)`) so a late `set_config` — e.g.
-    /// `ReActControllerAgent` calling `controller.setConfig(flagTrueConfig)`
+    /// `DuplexReActAgent` calling `controller.setConfig(flagTrueConfig)`
     /// after `setEventHandler` ran with the default flag-false config —
     /// reaches the `RoutingEventHandler` (whose
     /// `ParallelCoordination::is_enabled` reads it).
@@ -2170,7 +2170,7 @@ mod tests {
     async fn set_config_propagates_to_routing_handler() {
         // Java `Controller.setConfig` re-propagates the config to the event
         // handler (`eventHandler.setConfig(config)`) so a late flag flip —
-        // e.g. ReActControllerAgent calling `controller.setConfig(flagTrueConfig)`
+        // e.g. DuplexReActAgent calling `controller.setConfig(flagTrueConfig)`
         // after `setEventHandler` ran with the default flag-false config —
         // reaches the RoutingEventHandler's `ParallelCoordination::is_enabled`.
         // Rust wires this via a shared config cell: `set_event_handler` calls

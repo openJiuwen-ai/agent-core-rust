@@ -91,6 +91,17 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncTask
         this.mcpAsyncTaskPromptConfig = promptConfig != null ? promptConfig : McpAsyncTaskPromptConfig.DEFAULT;
     }
 
+    /**
+     * Convenience for apps that only customize the DA MCP resume hint template.
+     * Prefer this over constructing {@link McpAsyncTaskPromptConfig} directly.
+     */
+    public void setDelegateResumeHintTemplate(String template) {
+        McpAsyncTaskPromptConfig base = mcpAsyncTaskPromptConfig != null
+                ? mcpAsyncTaskPromptConfig
+                : McpAsyncTaskPromptConfig.DEFAULT;
+        setMcpAsyncTaskPromptConfig(base.setDelegateResumeHintTemplate(template));
+    }
+
     public McpAsyncTaskPromptConfig getMcpAsyncTaskPromptConfig() {
         return mcpAsyncTaskPromptConfig;
     }
@@ -486,36 +497,26 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncTask
                     streamTracker,
                     streamEmitter);
             String content = result instanceof Map<?, ?> map
-                    ? String.valueOf(stringifyRemoteResult(map))
-                    : String.valueOf(result);
+                    ? formatToolResultContent(stringifyRemoteResult(map))
+                    : formatToolResultContent(result);
             ToolMessage toolMessage = ToolMessage.builder()
                     .content(content)
                     .toolCallId(toolCall.getId())
                     .build();
             return new ToolExecutionEntry(result, toolMessage);
         } catch (Exception e) {
-            String errorMsg = "Agent execution error: " + (e instanceof BaseError be ? be.toString() : e.getMessage());
-            Loggers.AGENT.error(errorMsg);
+            String detail = e instanceof BaseError be
+                    ? be.toString()
+                    : (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+            String errorMsg = "Agent execution error: " + detail;
+            Loggers.AGENT.error(errorMsg, e);
             throw buildRemoteExecutionError(toolCall, errorMsg);
         }
     }
 
     @SuppressWarnings("unchecked")
     private static Map<String, Object> parseToolArgsForRemote(String rawArgs) {
-        if (rawArgs == null || rawArgs.isBlank()) {
-            return new LinkedHashMap<>();
-        }
-        try {
-            Object parsed = MAPPER.readValue(rawArgs, Object.class);
-            if (parsed instanceof Map<?, ?> map) {
-                Map<String, Object> result = new LinkedHashMap<>();
-                map.forEach((key, value) -> result.put(String.valueOf(key), value));
-                return result;
-            }
-        } catch (Exception ignored) {
-            // fall through
-        }
-        return new LinkedHashMap<>();
+        return parseToolArgsToMutableMap(rawArgs);
     }
 
     private static Object stringifyRemoteResult(Map<?, ?> map) {
@@ -610,7 +611,7 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncTask
         if (ctx != null && ctx.getInputs() instanceof ToolCallInputsWithMeta inputs && !responseMeta.isEmpty()) {
             inputs.setToolResponseMeta(responseMeta);
         }
-        String content = buildToolMessageContent(result);
+        String content = formatToolResultContent(unwrapToolResult(result));
         ToolMessage toolMessage = ToolMessage.builder()
                 .content(content)
                 .toolCallId(toolCall.getId())
@@ -694,7 +695,7 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncTask
                 }
                 Object toolsObj = Runner.resourceMgr().getMcpTool(
                         List.of(toolName),
-                        mcpServer.getServerId(),
+                        null,
                         mcpServer.getServerName(),
                         null,
                         TagMatchStrategy.ALL,
@@ -724,38 +725,145 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncTask
 
     @SuppressWarnings("unchecked")
     private static Map<String, Object> parseToolArgs(String rawArgs) {
+        return parseToolArgsToMutableMap(rawArgs);
+    }
+
+    /**
+     * Parses tool arguments, unwrapping double-encoded JSON strings that some models emit
+     * (arguments = "\"{...}\"") so local tools receive a real key/value map.
+     */
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> parseToolArgsToMutableMap(String rawArgs) {
+        Object parsed = unwrapToolArgsJson(rawArgs);
+        if (parsed instanceof Map<?, ?> map) {
+            Map<String, Object> result = new LinkedHashMap<>();
+            map.forEach((key, value) -> result.put(String.valueOf(key), value));
+            return result;
+        }
+        return new LinkedHashMap<>();
+    }
+
+    /**
+     * Canonical JSON-object string for history / provider replay.
+     * Models sometimes emit {@code arguments} as a JSON string wrapping another JSON object
+     * ({@code "\"{...}\""}); DashScope rejects that shape with HTTP 400 on the next turn.
+     */
+    public static String normalizeToolCallArgumentsJson(String rawArgs) {
         if (rawArgs == null || rawArgs.isBlank()) {
-            return Map.of();
+            return "{}";
+        }
+        Object parsed = unwrapToolArgsJson(rawArgs);
+        if (parsed instanceof Map<?, ?> map) {
+            try {
+                Map<String, Object> result = new LinkedHashMap<>();
+                map.forEach((key, value) -> result.put(String.valueOf(key), value));
+                return MAPPER.writeValueAsString(result);
+            } catch (Exception ignored) {
+                return rawArgs;
+            }
+        }
+        return rawArgs;
+    }
+
+    /**
+     * Copy tool calls with {@link #normalizeToolCallArgumentsJson} applied to each arguments field.
+     */
+    public static List<ToolCall> normalizeToolCallsForHistory(List<ToolCall> toolCalls) {
+        if (toolCalls == null || toolCalls.isEmpty()) {
+            return toolCalls;
+        }
+        List<ToolCall> normalized = new ArrayList<>(toolCalls.size());
+        for (ToolCall toolCall : toolCalls) {
+            if (toolCall == null) {
+                continue;
+            }
+            String args = normalizeToolCallArgumentsJson(toolCall.getArguments());
+            if (args.equals(toolCall.getArguments() == null ? "" : toolCall.getArguments())) {
+                normalized.add(toolCall);
+                continue;
+            }
+            normalized.add(ToolCall.builder()
+                    .id(toolCall.getId())
+                    .type(toolCall.getType())
+                    .name(toolCall.getName())
+                    .arguments(args)
+                    .index(toolCall.getIndex())
+                    .build());
+        }
+        return normalized;
+    }
+
+    private static Object unwrapToolArgsJson(String rawArgs) {
+        if (rawArgs == null || rawArgs.isBlank()) {
+            return null;
         }
         try {
             Object parsed = MAPPER.readValue(rawArgs, Object.class);
-            if (parsed instanceof Map<?, ?> map) {
-                Map<String, Object> result = new LinkedHashMap<>();
-                map.forEach((key, value) -> result.put(String.valueOf(key), value));
-                return result;
+            int guard = 0;
+            while (parsed instanceof String text && guard++ < 3) {
+                String trimmed = text.trim();
+                if (trimmed.isEmpty()
+                        || !(trimmed.startsWith("{")
+                                || trimmed.startsWith("[")
+                                || trimmed.startsWith("\""))) {
+                    break;
+                }
+                parsed = MAPPER.readValue(trimmed, Object.class);
             }
+            return parsed;
         } catch (Exception ignored) {
-            // fall through
+            return null;
         }
-        return Map.of();
     }
 
-    static String buildToolMessageContent(Object result) {
-        if (result instanceof Map<?, ?> resultMap) {
-            Object output = resultMap.get("output");
-            if (output != null && !String.valueOf(output).isBlank()) {
-                return String.valueOf(output);
-            }
-            Object response = resultMap.get("response");
-            if (response != null && !String.valueOf(response).isBlank()) {
-                return String.valueOf(response);
-            }
-            Object inner = resultMap.get("result");
-            if (inner != null) {
-                return String.valueOf(inner);
+    /**
+     * Prefer nested output/response/result when present (remote/MCP wrappers).
+     */
+    static Object unwrapToolResult(Object result) {
+        if (!(result instanceof Map<?, ?> resultMap)) {
+            return result;
+        }
+        Object output = resultMap.get("output");
+        if (output != null && !String.valueOf(output).isBlank()) {
+            return output;
+        }
+        Object response = resultMap.get("response");
+        if (response != null && !String.valueOf(response).isBlank()) {
+            return response;
+        }
+        Object inner = resultMap.get("result");
+        if (inner != null) {
+            return inner;
+        }
+        return result;
+    }
+
+    /**
+     * Persist tool results as JSON (not {@link String#valueOf} / Map#toString).
+     * Java Map literals in history are invalid JSON and cause provider HTTP 400 on the next turn.
+     */
+    static String formatToolResultContent(Object result) {
+        if (result == null) {
+            return "null";
+        }
+        if (result instanceof String text) {
+            return text;
+        }
+        if (result instanceof Map<?, ?>
+                || result instanceof List<?>
+                || result instanceof Number
+                || result instanceof Boolean) {
+            try {
+                return MAPPER.writeValueAsString(result);
+            } catch (Exception ignored) {
+                return String.valueOf(result);
             }
         }
         return String.valueOf(result);
+    }
+
+    static String buildToolMessageContent(Object result) {
+        return formatToolResultContent(unwrapToolResult(result));
     }
 
     private static AbilityExecutionError buildRemoteExecutionError(ToolCall toolCall, String message) {

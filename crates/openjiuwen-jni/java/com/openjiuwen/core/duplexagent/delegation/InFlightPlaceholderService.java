@@ -22,8 +22,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import com.openjiuwen.core.duplexagent.schema.InFlightDelegationKeys;
-import com.openjiuwen.core.duplexagent.schema.InFlightPlaceholderFormatter;
-import com.openjiuwen.core.duplexagent.schema.InFlightPlaceholderContent;
+import com.openjiuwen.core.duplexagent.schema.InFlightSyntheticTaFormatter;
+import com.openjiuwen.core.duplexagent.schema.SyntheticTaContent;
 import com.openjiuwen.core.duplexagent.schema.GatedToolCallRegistry;
 
 /**
@@ -62,17 +62,17 @@ public final class InFlightPlaceholderService {
             AgentSessionApi session,
             int newUaTurnSeq) {
         return commitPlaceholdersForNewUserTurn(
-                contextEngine, session, newUaTurnSeq, InFlightPlaceholderFormatter.DEFAULT);
+                contextEngine, session, newUaTurnSeq, InFlightSyntheticTaFormatter.DEFAULT);
     }
 
     public static CommitResult commitPlaceholdersForNewUserTurn(
             ContextEngine contextEngine,
             AgentSessionApi session,
             int newUaTurnSeq,
-            InFlightPlaceholderFormatter formatter) {
-        InFlightPlaceholderFormatter resolvedFormatter = formatter != null
+            InFlightSyntheticTaFormatter formatter) {
+        InFlightSyntheticTaFormatter resolvedFormatter = formatter != null
                 ? formatter
-                : InFlightPlaceholderFormatter.DEFAULT;
+                : InFlightSyntheticTaFormatter.DEFAULT;
         if (contextEngine == null || session == null) {
             return CommitResult.empty();
         }
@@ -251,7 +251,7 @@ public final class InFlightPlaceholderService {
             ModelContext modelContext,
             AgentSessionApi session,
             InFlightDelegation delegation,
-            InFlightPlaceholderFormatter formatter) {
+            InFlightSyntheticTaFormatter formatter) {
         String callId = delegation.getCallId();
         String toolName = delegation.getToolName();
         String hostTaskId = delegation.getHostTaskId();
@@ -266,7 +266,7 @@ public final class InFlightPlaceholderService {
                 InFlightDelegationKeys.METADATA_DELEGATION_STATUS_EXECUTING);
         metadata.put(InFlightDelegationKeys.METADATA_TOOL_NAME, toolName);
 
-        InFlightPlaceholderContent content = formatter.format(
+        SyntheticTaContent content = formatter.format(
                 delegation.getToolName(), delegation.getUserQuery());
         ToolMessage syntheticT = ToolMessage.builder()
                 .toolCallId(callId)

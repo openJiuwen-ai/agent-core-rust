@@ -84,6 +84,35 @@ public final class ReactRoundContext {
         return CURRENT_REMOTE_DELEGATION_PROGRESS_PAYLOAD.get();
     }
 
+    /** Stage from bound payload, else thread-local stage string. */
+    public static String remoteProgressStage() {
+        RemoteDelegationProgressPayload payload = getRemoteDelegationProgressPayload();
+        if (payload != null && payload.getStage() != null && !payload.getStage().isBlank()) {
+            return payload.getStage();
+        }
+        return getRemoteDelegationProgressStage();
+    }
+
+    public static String remoteProgressMessage() {
+        RemoteDelegationProgressPayload payload = getRemoteDelegationProgressPayload();
+        return payload != null ? payload.getMessage() : null;
+    }
+
+    public static String remoteProgressMcpTaskId() {
+        RemoteDelegationProgressPayload payload = getRemoteDelegationProgressPayload();
+        return payload != null ? payload.getMcpTaskId() : null;
+    }
+
+    public static String remoteProgressA2aTaskId() {
+        RemoteDelegationProgressPayload payload = getRemoteDelegationProgressPayload();
+        return payload != null ? payload.getA2aTaskId() : null;
+    }
+
+    public static String remoteProgressToolName() {
+        RemoteDelegationProgressPayload payload = getRemoteDelegationProgressPayload();
+        return payload != null ? payload.getToolName() : null;
+    }
+
     public static void bindMcpAsyncTaskProgressPayload(McpAsyncTaskProgressPayload payload) {
         if (payload != null) {
             CURRENT_MCP_ASYNC_TASK_PROGRESS_PAYLOAD.set(payload);
@@ -95,6 +124,11 @@ public final class ReactRoundContext {
     public static McpAsyncTaskProgressPayload getMcpAsyncTaskProgressPayload() {
         return CURRENT_MCP_ASYNC_TASK_PROGRESS_PAYLOAD.get();
     }
+
+    /**
+     * Extra key: rail-supplied assistant text that closes the current TA pair without a second LLM call.
+     */
+    public static final String FORCE_FINISH_TA_ASSISTANT = "force_finish_ta_assistant";
 
     public static void clearTaskScope() {
         CURRENT_TASK_ID.remove();

@@ -462,7 +462,7 @@ mod tests {
     #[tokio::test]
     async fn drive_agent_finds_duplex_registry_agents() {
         use crate::registry::{register_duplex_react_agent, remove_duplex_react_agent};
-        use openjiuwen_core::duplexagent::react::react_controller_agent::ReActControllerAgent;
+        use openjiuwen_core::duplexagent::react::react_controller_agent::DuplexReActAgent;
         use openjiuwen_core::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
         use openjiuwen_core::single_agent::card::AgentCard;
         use openjiuwen_core::single_agent::react_config::ReActAgentConfig;
@@ -471,7 +471,7 @@ mod tests {
         let mut rc = ReActAgentConfig::new();
         rc.configure_model_client("OpenAI", "key", "https://x/v1", "m", false);
         let card = AgentCard::new("a2a-duplex-test", "A2aDuplexTest", "test host");
-        let agent = ReActControllerAgent::new(card, ReactRuntimeConfig::new(rc, "sys"), None)
+        let agent = DuplexReActAgent::new(card, ReactRuntimeConfig::new(rc, "sys"), None)
             .await
             .expect("offline agent builds");
         register_duplex_react_agent("a2a-duplex-test", Arc::clone(&agent));
