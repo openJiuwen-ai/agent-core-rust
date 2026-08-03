@@ -87,10 +87,13 @@ public class AsyncMcpTool extends McpTool {
             Object rawResult;
             if (requiresTaskMode(options)) {
                 Controller controller = kwargsValue(kwargs, McpAsyncTaskContracts.MCP_ASYNC_TASK_CONTROLLER_KWARG, Controller.class);
+                com.openjiuwen.core.singleagent.BaseAgent hostAgent = kwargsValue(
+                        kwargs, McpAsyncTaskContracts.MCP_ASYNC_TASK_HOST_AGENT_KWARG,
+                        com.openjiuwen.core.singleagent.BaseAgent.class);
                 McpAsyncTaskResultSink sink = kwargsValue(kwargs, McpAsyncTaskContracts.MCP_ASYNC_TASK_SINK_KWARG, McpAsyncTaskResultSink.class);
-                if (controller == null || sink == null) {
+                if ((controller == null && hostAgent == null) || sink == null) {
                     throw ErrorHelper.buildError(StatusCode.TOOL_MCP_EXECUTION_ERROR,
-                            "reason", "taskSupport requires async MCP task configuration (controller and sink)",
+                            "reason", "taskSupport requires async MCP task configuration (host agent or controller, and sink)",
                             "method", "invoke", "card", card.toString());
                 }
                 Object asyncResult = maybeInvokeAsyncTask(arguments, requestMeta, kwargs, timeout);
@@ -119,9 +122,15 @@ public class AsyncMcpTool extends McpTool {
             Map<String, Object> kwargs,
             float timeout) {
         Controller controller = kwargsValue(kwargs, McpAsyncTaskContracts.MCP_ASYNC_TASK_CONTROLLER_KWARG, Controller.class);
+        com.openjiuwen.core.singleagent.BaseAgent hostAgent = kwargsValue(
+                kwargs, McpAsyncTaskContracts.MCP_ASYNC_TASK_HOST_AGENT_KWARG,
+                com.openjiuwen.core.singleagent.BaseAgent.class);
+        com.openjiuwen.core.duplexagent.base.DuplexControllerApi duplexApi = kwargsValue(
+                kwargs, McpAsyncTaskContracts.MCP_ASYNC_TASK_DUPLEX_API_KWARG,
+                com.openjiuwen.core.duplexagent.base.DuplexControllerApi.class);
         McpAsyncTaskResultSink sink = kwargsValue(kwargs, McpAsyncTaskContracts.MCP_ASYNC_TASK_SINK_KWARG, McpAsyncTaskResultSink.class);
         McpAsyncTaskPromptConfig promptConfig = kwargsValue(kwargs, McpAsyncTaskContracts.MCP_ASYNC_TASK_PROMPTS_KWARG, McpAsyncTaskPromptConfig.class);
-        if (controller == null || sink == null) {
+        if ((controller == null && hostAgent == null) || sink == null) {
             return null;
         }
         AgentSessionApi session = kwargsValue(kwargs, "session", AgentSessionApi.class);
@@ -145,7 +154,8 @@ public class AsyncMcpTool extends McpTool {
 
         String placeholderTaskId = "pending-" + UUID.randomUUID();
         McpAsyncTaskContext ctx = new McpAsyncTaskContext(
-                card.getName(), session, controller, placeholderTaskId, sink, promptConfig);
+                card.getName(), session, controller, hostAgent, duplexApi,
+                placeholderTaskId, sink, promptConfig);
         bindDelegationBridgeIfNeeded(ctx, session);
         McpTaskState initialTask;
         try {

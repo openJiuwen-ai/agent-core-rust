@@ -631,12 +631,11 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncTask
                 kwargs.put(McpAsyncTaskContracts.REQUEST_META_KWARG, inputs.getToolRequestMeta());
             }
             if (ctx.getAgent() instanceof DuplexReActAgent duplexAgent) {
-                // Prefer concrete controller for MCP LLM continuation (controller.stream).
-                // DuplexControllerApiProxy is NOT a Controller — do not rely on
-                // getDuplexController() instanceof Controller after the Phase-2 seam.
+                // Prefer host agent.stream (rust JNI) for MCP LLM rounds so we do not
+                // force ensureJavaOrchestrationReady via getController().
                 kwargs.put(
-                        McpAsyncTaskContracts.MCP_ASYNC_TASK_CONTROLLER_KWARG,
-                        duplexAgent.getController());
+                        McpAsyncTaskContracts.MCP_ASYNC_TASK_HOST_AGENT_KWARG,
+                        duplexAgent);
                 kwargs.put(
                         McpAsyncTaskContracts.MCP_ASYNC_TASK_DUPLEX_API_KWARG,
                         duplexAgent.getDuplexController());
@@ -648,6 +647,8 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncTask
                 if (api instanceof Controller controller) {
                     kwargs.put(McpAsyncTaskContracts.MCP_ASYNC_TASK_CONTROLLER_KWARG, controller);
                 }
+            } else if (ctx.getAgent() instanceof com.openjiuwen.core.singleagent.BaseAgent baseAgent) {
+                kwargs.put(McpAsyncTaskContracts.MCP_ASYNC_TASK_HOST_AGENT_KWARG, baseAgent);
             }
             if (mcpAsyncTaskResultSink != null) {
                 kwargs.put(McpAsyncTaskContracts.MCP_ASYNC_TASK_SINK_KWARG, mcpAsyncTaskResultSink);

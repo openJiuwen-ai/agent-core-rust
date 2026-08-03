@@ -18,7 +18,7 @@ Related Phase 1 observability: log tag `[duplex-runtime]` (`runtime=rust` | `run
 | `InFlightLocalToolInterruptRail.resolveControllerConfig` | Same feature gate | **`getConfig()` only** |
 | `BackgroundDelegationEventPublisher.resolveDuplexController` | Publish U* / bg complete | **`publishBackgroundDelegationComplete(...)`** (+ optional formatter overload) |
 | `RemoteDelegationProgressEventPublisher.resolveDuplexController` | Publish progress | **`publishRemoteDelegationProgress(...)`** |
-| `DuplexAbilityManager.assembleToolKwargs` | Pass controller into MCP async kwargs | **`instanceof Controller`** then put as `MCP_ASYNC_TASK_CONTROLLER_KWARG` (needs concrete `Controller`, not just API) |
+| `DuplexAbilityManager.assembleToolKwargs` | MCP async kwargs | **`DuplexReActAgent`:** host agent + duplex API (no `getController()`). **Other duplex hosts:** duplex API + controller when API is concrete `Controller`. |
 
 ### `DuplexControllerApi` full surface (today)
 
@@ -47,7 +47,7 @@ From `DuplexControllerConfigSupport` usage tied to the rails above:
 2. `publishBackgroundDelegationComplete` → rust publisher.
 3. `publishRemoteDelegationProgress` → rust publisher.
 4. `publishMcpAsyncTaskProgress` → rust publisher.
-5. **Hard part:** `DuplexAbilityManager` wants a real `Controller` for MCP async — either keep a **hollow `Controller` shell** for kwargs, or change MCP async to not require Java `Controller` (prefer rust `async_tasks` + sink only).
+5. **✅ Softened:** MCP async prefers `MCP_ASYNC_TASK_HOST_AGENT_KWARG` → `agent.stream` (rust JNI) for LLM rounds; progress uses `MCP_ASYNC_TASK_DUPLEX_API_KWARG` / proxy. Legacy `Controller` kwargs remain for non-duplex hosts.
 
 ---
 
@@ -99,9 +99,9 @@ Demo does **not** call `getController()` directly.
 
 1. **✅ Done (Phase-2 seam):** `DuplexControllerApiProxy` — `getDuplexController()` returns the proxy;
    `getConfig()` from Java configure snapshot.
-2. **✅ Done (MCP soft-decouple):** `DuplexAbilityManager` puts concrete `getController()` +
-   `MCP_ASYNC_TASK_DUPLEX_API_KWARG`; progress publisher accepts `DuplexControllerApi`.
-   (`controller.stream` for MCP LLM rounds still needs a concrete Controller.)
+2. **✅ Done (MCP soft-decouple + Phase-3b):** `DuplexReActAgent` kwargs use host agent +
+   duplex API (no `getController()`). LLM rounds call `agent.stream` → rust; progress
+   publishes via duplex API / proxy. Legacy hosts may still put a concrete `Controller`.
 3. **✅ Done (JNI publish*):** proxy prefers rust JNI publish → rust DuplexController EQ;
    Java controller is fallback only.
 4. **✅ Done (TLS parity):** duplex `dispatchCallback` receives rust round-context JSON and
@@ -110,7 +110,10 @@ Demo does **not** call `getController()` directly.
 5. **✅ Done (Phase-3 hollow ctor, deferred init):** when rust is live, skip Java
    TaskScheduler/EQ/RoutingEH at construction; {@code ensureJavaOrchestrationReady()}
    runs on legacy invoke/stream, {@code getController()}, or Java publish fallback.
-6. **Next:** further hollow (optional no-op ReactLoop body); eventually delete deferred Java impl packages once MCP stream no longer needs Java Controller.
+6. **✅ Done (Phase-3b):** MCP async LLM rounds via {@code hostAgent.stream} so
+   duplex path does not force {@code getController()} / Java EQ; Path A/B Json
+   templates fold into the inputs map ({@code mcp_input_template}).
+7. **Next:** further hollow (optional no-op ReactLoop body); eventually delete deferred Java impl packages once Java-legacy MCP controller path is unused.
 
 ---
 

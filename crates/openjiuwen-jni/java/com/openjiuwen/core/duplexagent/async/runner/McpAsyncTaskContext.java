@@ -7,18 +7,21 @@ package com.openjiuwen.core.duplexagent.async.runner;
 import com.openjiuwen.core.common.logging.Loggers;
 import com.openjiuwen.core.controller.Controller;
 import com.openjiuwen.core.duplexagent.base.DuplexControllerApi;
+import com.openjiuwen.core.duplexagent.base.DuplexHostAgent;
 import com.openjiuwen.core.controller.schema.ControllerOutputChunk;
 import com.openjiuwen.core.controller.schema.ControllerOutputPayload;
 import com.openjiuwen.core.controller.schema.DataFrame;
 import com.openjiuwen.core.controller.schema.EventType;
 import com.openjiuwen.core.controller.schema.InputEvent;
 import com.openjiuwen.core.session.AgentSessionApi;
+import com.openjiuwen.core.session.Session;
 import com.openjiuwen.core.session.TaskScopedAgentSessionApi;
 import com.openjiuwen.core.session.SessionStreamRefRegistry;
 import com.openjiuwen.core.session.stream.OutputSchema;
 import com.openjiuwen.core.session.stream.StreamMode;
 import com.openjiuwen.core.duplexagent.stream.AgentStreamEvent;
 import com.openjiuwen.core.duplexagent.stream.AgentStreamEventType;
+import com.openjiuwen.core.singleagent.BaseAgent;
 
 import com.openjiuwen.core.duplexagent.schema.AsyncDelegationBridge;
 import com.openjiuwen.core.duplexagent.schema.AsyncDelegationBridgeRegistry;
@@ -71,6 +74,10 @@ public class McpAsyncTaskContext {
     private final String agentId;
     private final AgentSessionApi session;
     private final Controller controller;
+    /** Preferred thin-shell host for LLM rounds ({@code agent.stream} → rust). */
+    private final BaseAgent hostAgent;
+    /** Thin-shell publish path (proxy); may be null when only a legacy controller is set. */
+    private final DuplexControllerApi duplexApi;
     private final McpAsyncTaskResultSink sink;
     private final McpAsyncTaskPromptConfig promptConfig;
 
@@ -97,7 +104,7 @@ public class McpAsyncTaskContext {
             Controller controller,
             String taskId,
             McpAsyncTaskResultSink sink) {
-        this(agentId, session, controller, taskId, sink, McpAsyncTaskPromptConfig.DEFAULT);
+        this(agentId, session, controller, null, null, taskId, sink, McpAsyncTaskPromptConfig.DEFAULT);
     }
 
     public McpAsyncTaskContext(
@@ -107,9 +114,34 @@ public class McpAsyncTaskContext {
             String taskId,
             McpAsyncTaskResultSink sink,
             McpAsyncTaskPromptConfig promptConfig) {
+        this(agentId, session, controller, null, null, taskId, sink, promptConfig);
+    }
+
+    public McpAsyncTaskContext(
+            String agentId,
+            AgentSessionApi session,
+            Controller controller,
+            BaseAgent hostAgent,
+            String taskId,
+            McpAsyncTaskResultSink sink,
+            McpAsyncTaskPromptConfig promptConfig) {
+        this(agentId, session, controller, hostAgent, null, taskId, sink, promptConfig);
+    }
+
+    public McpAsyncTaskContext(
+            String agentId,
+            AgentSessionApi session,
+            Controller controller,
+            BaseAgent hostAgent,
+            DuplexControllerApi duplexApi,
+            String taskId,
+            McpAsyncTaskResultSink sink,
+            McpAsyncTaskPromptConfig promptConfig) {
         this.agentId = agentId;
         this.session = session;
         this.controller = controller;
+        this.hostAgent = hostAgent;
+        this.duplexApi = duplexApi;
         this.taskId = taskId;
         this.sink = sink;
         this.promptConfig = promptConfig != null ? promptConfig : McpAsyncTaskPromptConfig.DEFAULT;
@@ -375,14 +407,81 @@ public class McpAsyncTaskContext {
             String correlationId,
             List<DataFrame> extraFrames,
             String inputPath) {
-        if (controller == null) {
-            throw new IllegalStateException("McpAsyncTaskContext has no controller; "
-                    + "MCP async tasks require a ControllerAgent host");
+        if (hostAgent == null && controller == null) {
+            throw new IllegalStateException("McpAsyncTaskContext has no host agent or controller; "
+                    + "MCP async tasks require a duplex host");
         }
 
         boolean streamWasClosed = session != null && TaskScopedAgentSessionApi.streamEmitterIsClosed(session);
         TaskScopedAgentSessionApi.reopenStreamIfNeeded(session);
 
+        boolean viaAgent = hostAgent != null && session instanceof Session;
+        Loggers.AGENT.info(
+                "[MCP-ASYNC-TASK] requestLlmRound sessionId={}, taskId={}, correlationId={}, path={}, streamWasClosed={}, via={}",
+                session != null ? session.getSessionId() : "?",
+                taskId,
+                correlationId,
+                inputPath,
+                streamWasClosed,
+                viaAgent ? "agent.stream" : "controller.stream");
+
+        if (viaAgent) {
+            return requestLlmRoundViaHostAgent(prompt, correlationId, extraFrames, inputPath);
+        }
+        return requestLlmRoundViaController(prompt, correlationId, extraFrames, inputPath);
+    }
+
+    /**
+     * Thin-shell path: {@code hostAgent.stream(Map)} → rust JNI duplex stream,
+     * avoiding {@code getController()} / Java EventQueue init.
+     * <p>
+     * Text frames fold into {@code query}; Json frames are attached under
+     * {@code mcp_input_template} (Path A/B elicit template) so the prompt text
+     * remains the primary LLM signal (same as the legacy InputEvent layout).
+     */
+    private String requestLlmRoundViaHostAgent(
+            String prompt,
+            String correlationId,
+            List<DataFrame> extraFrames,
+            String inputPath) {
+        Session streamSession = (Session) session;
+        Map<String, Object> inputs = new LinkedHashMap<>();
+        StringBuilder query = new StringBuilder(prompt != null ? prompt : "");
+        List<Map<String, Object>> jsonTemplates = new ArrayList<>();
+        if (extraFrames != null) {
+            for (DataFrame frame : extraFrames) {
+                if (frame instanceof DataFrame.TextDataFrame textDf
+                        && textDf.text() != null
+                        && !textDf.text().isBlank()) {
+                    query.append('\n').append(textDf.text());
+                } else if (frame instanceof DataFrame.JsonDataFrame jsonDf
+                        && jsonDf.data() != null) {
+                    jsonTemplates.add(new LinkedHashMap<>(jsonDf.data()));
+                }
+            }
+        }
+        inputs.put("query", query.toString());
+        inputs.put(META_MCP_TASK_CORRELATION, correlationId);
+        inputs.put(META_MCP_SOURCE_TASK, taskId);
+        if (inputPath != null) {
+            inputs.put(META_MCP_INPUT_PATH, inputPath);
+        }
+        if (jsonTemplates.size() == 1) {
+            inputs.put("mcp_input_template", jsonTemplates.get(0));
+        } else if (jsonTemplates.size() > 1) {
+            inputs.put("mcp_input_templates", jsonTemplates);
+        }
+        return drainStreamForAnswer(hostAgent.stream(inputs, streamSession, List.of(StreamMode.OUTPUT)));
+    }
+
+    private String requestLlmRoundViaController(
+            String prompt,
+            String correlationId,
+            List<DataFrame> extraFrames,
+            String inputPath) {
+        if (controller == null) {
+            throw new IllegalStateException("McpAsyncTaskContext has no controller for legacy stream path");
+        }
         List<DataFrame> inputData = new ArrayList<>();
         inputData.add(new DataFrame.TextDataFrame(prompt != null ? prompt : ""));
         if (extraFrames != null) {
@@ -394,17 +493,7 @@ public class McpAsyncTaskContext {
         if (inputPath != null) {
             inputEvent.getMetadata().put(META_MCP_INPUT_PATH, inputPath);
         }
-
-        Loggers.AGENT.info(
-                "[MCP-ASYNC-TASK] requestLlmRound sessionId={}, taskId={}, correlationId={}, path={}, streamWasClosed={}",
-                session != null ? session.getSessionId() : "?",
-                taskId,
-                correlationId,
-                inputPath,
-                streamWasClosed);
-        Iterator<Object> stream = controller.stream(
-                inputEvent, session, List.of(StreamMode.OUTPUT));
-        return drainStreamForAnswer(stream);
+        return drainStreamForAnswer(controller.stream(inputEvent, session, List.of(StreamMode.OUTPUT)));
     }
 
     /**
@@ -566,6 +655,15 @@ public class McpAsyncTaskContext {
     }
 
     private DuplexControllerApi resolveDuplexApi() {
+        if (duplexApi != null) {
+            return duplexApi;
+        }
+        if (hostAgent instanceof DuplexHostAgent host) {
+            DuplexControllerApi fromHost = host.getDuplexController();
+            if (fromHost != null) {
+                return fromHost;
+            }
+        }
         if (controller instanceof DuplexControllerApi duplex) {
             return duplex;
         }
