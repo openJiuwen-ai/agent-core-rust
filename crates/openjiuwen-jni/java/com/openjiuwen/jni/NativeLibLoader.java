@@ -100,7 +100,7 @@ public final class NativeLibLoader {
      *  match the os-maven-plugin ${os.detected.name} output the pom uses. */
     private static String classifyOs(String osName) {
         if (osName.contains("linux")) return "linux";
-        if (osName.contains("mac") || osName.contains("darwin")) return "mac";
+        if (osName.contains("mac") || osName.contains("darwin")) return "osx";
         if (osName.contains("windows")) return "windows";
         // Unknown → use the raw lowercased string as a best-effort dir name.
         return osName.isEmpty() ? "unknown" : osName;
@@ -112,7 +112,7 @@ public final class NativeLibLoader {
         if (arch == null || arch.isEmpty()) return "unknown";
         String a = arch.toLowerCase();
         if (a.equals("amd64") || a.equals("x86_64") || a.equals("x64")) return "x86_64";
-        if (a.equals("aarch64") || a.equals("arm64")) return "aarch64";
+        if (a.equals("aarch64") || a.equals("arm64")) return "aarch_64";
         if (a.equals("arm") || a.equals("aarch32")) return "arm";
         if (a.equals("armv7") || a.equals("armv7l")) return "armv7";
         if (a.equals("ppc64") || a.equals("ppc64le")) return "ppc64";
@@ -123,9 +123,9 @@ public final class NativeLibLoader {
 
     private static String extensionFor(String osDir) {
         switch (osDir) {
-            case "Linux": return "so";
-            case "Mac":   return "dylib";
-            case "Windows": return "dll";
+            case "linux": return "so";
+            case "osx": return "dylib";
+            case "windows": return "dll";
             default: return "so";
         }
     }
