@@ -9,11 +9,11 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::session::agent_session::AgentSessionApi;
+use crate::session::agent_session::{AgentSession, AgentSessionApi};
 
 use super::agent_stream_event::AgentStreamEvent;
 use super::agent_stream_event_session_support::{
-    has_agent_events, write_agent_stream_event,
+    has_agent_events, write_agent_stream_event_inner,
 };
 
 /// Session-context key under which a Java emitter was stashed. Retained for
@@ -29,8 +29,17 @@ fn next_reply_id() -> String {
 }
 
 /// Stateful emitter tracking open agent/model/text/tool blocks for one reply.
+///
+/// Holds an `Arc<AgentSession>` (the shared session *inner* that owns the
+/// stream writer manager + global state) rather than an `Arc<AgentSessionApi>`,
+/// because `AgentSessionApi` is not `Clone` (it carries `AtomicU8`/`Mutex`
+/// fields). The emitter only needs the inner to (a) read the agent-events flag
+/// from global state and (b) write folded `OutputSchema` frames onto the stream
+/// — both of which `AgentSession` exposes. Mirrors Java holding the session
+/// reference; the shared `Arc<AgentSession>` is exactly the live handle the
+/// `ParallelControllerStream` reads from, so events flow through.
 pub struct AgentStreamEventEmitter {
-    session: Arc<AgentSessionApi>,
+    session: Arc<AgentSession>,
     reply_id: String,
     agent_started: AtomicBool,
     model_call_open: AtomicBool,
@@ -41,7 +50,7 @@ pub struct AgentStreamEventEmitter {
 }
 
 impl AgentStreamEventEmitter {
-    fn new(session: Arc<AgentSessionApi>, reply_id: String) -> Self {
+    fn new(session: Arc<AgentSession>, reply_id: String) -> Self {
         Self {
             session,
             reply_id,
@@ -55,12 +64,14 @@ impl AgentStreamEventEmitter {
     }
 
     /// Create an emitter iff the session has agent events enabled - mirrors
-    /// Java `maybeCreate` (returns `None` otherwise).
-    pub fn maybe_create(session: Arc<AgentSessionApi>) -> Option<Self> {
-        if !has_agent_events(&session) {
+    /// Java `maybeCreate` (returns `None` otherwise). Takes `&AgentSessionApi`
+    /// and clones the shared `Arc<AgentSession>` inner — no `AgentSessionApi`
+    /// ownership needed.
+    pub fn maybe_create(session: &AgentSessionApi) -> Option<Self> {
+        if !has_agent_events(session) {
             return None;
         }
-        Some(Self::new(session, next_reply_id()))
+        Some(Self::new(session.get_inner(), next_reply_id()))
     }
 
     pub fn reply_id(&self) -> &str {
@@ -68,7 +79,7 @@ impl AgentStreamEventEmitter {
     }
 
     fn write(&self, event: AgentStreamEvent) {
-        if let Err(e) = write_agent_stream_event(&self.session, &event) {
+        if let Err(e) = write_agent_stream_event_inner(&self.session, &event) {
             log::warn!("[AgentStreamEventEmitter] write failed: {}", e);
         }
     }
@@ -265,15 +276,15 @@ mod tests {
     #[test]
     fn maybe_create_respects_flag() {
         let off = Arc::new(AgentSessionApi::empty());
-        assert!(AgentStreamEventEmitter::maybe_create(off).is_none());
+        assert!(AgentStreamEventEmitter::maybe_create(&off).is_none());
         let on = enabled_session();
-        assert!(AgentStreamEventEmitter::maybe_create(on).is_some());
+        assert!(AgentStreamEventEmitter::maybe_create(&on).is_some());
     }
 
     #[test]
     fn emits_lifecycle_sequence() {
         let s = enabled_session();
-        let e = AgentStreamEventEmitter::maybe_create(s).unwrap();
+        let e = AgentStreamEventEmitter::maybe_create(&s).unwrap();
         e.agent_start();
         e.model_call_start();
         e.text_delta("hi");

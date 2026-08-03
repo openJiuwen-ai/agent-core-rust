@@ -19,10 +19,12 @@
 //! constant is retained for compatibility.
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
 use serde_json::Value;
 use tokio::task_local;
 
+use crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter;
 use super::remote_delegation_progress::RemoteDelegationProgressPayload;
 
 /// Extra-map key under which Java stashed the context engine.
@@ -40,6 +42,13 @@ struct ReactRoundState {
     progress_payload: Option<RemoteDelegationProgressPayload>,
     /// MCP async task progress payload (strong type pending Phase 5).
     mcp_async_payload: Option<Value>,
+    /// Agent stream event emitter for the current round. Mirrors Java
+    /// `AgentStreamEventEmitter` stashed in `ctx.extra` under
+    /// `CONTEXT_KEY`; rust `ctx.extra` is JSON-only so the emitter lives here.
+    /// Set by `register_stream_event_emitter`; read by
+    /// `resolve_stream_event_emitter`. `Option<Arc<...>>` because the emitter
+    /// is not `Clone` (AtomicBool/Mutex state) and must be shared by `Arc`.
+    stream_event_emitter: Option<Arc<AgentStreamEventEmitter>>,
 }
 
 task_local! {
@@ -160,6 +169,24 @@ pub fn bind_mcp_async_task_progress_payload(payload: Option<Value>) {
 pub fn get_mcp_async_task_progress_payload() -> Option<Value> {
     REACT_ROUND
         .try_with(|c| c.borrow().mcp_async_payload.clone())
+        .ok()
+        .flatten()
+}
+
+/// Bind the agent stream event emitter for the current round scope - mirrors
+/// Java `registerStreamEventEmitter` stashing the emitter in `ctx.extra`.
+/// Silently no-op when no scope is bound (matches Java guard). The emitter is
+/// held by `Arc` (not `Clone`).
+pub fn set_stream_event_emitter(emitter: Arc<AgentStreamEventEmitter>) {
+    let _ = with_state(|s| s.stream_event_emitter = Some(emitter));
+}
+
+/// Current round's agent stream event emitter, if registered - mirrors Java
+/// `resolveStreamEventEmitter(ctx)`. Returns a cloned `Arc` handle (the emitter
+/// is shared, not owned uniquely by the caller).
+pub fn current_stream_event_emitter() -> Option<Arc<AgentStreamEventEmitter>> {
+    REACT_ROUND
+        .try_with(|c| c.borrow().stream_event_emitter.clone())
         .ok()
         .flatten()
 }

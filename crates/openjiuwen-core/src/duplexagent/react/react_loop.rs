@@ -1034,43 +1034,70 @@ impl ReactLoop {
         }
     }
 
-    // ---- stream-event-emitter (documented divergence) -------------------
+    // ---- stream-event-emitter --------------------------------------------
     //
     // Java stashes `AgentStreamEventEmitter` / `BackgroundCompletionAsyncEventEmitter`
     // in `ctx.getExtra()` (a `Map<String,Object>`) and recovers them via
     // `resolveStreamEventEmitter(ctx)` / `resolveBackgroundAsyncEventEmitter(ctx)`.
     // Rust `AgentCallbackContext.extra` is a JSON `HashMap<String, Value>` —
-    // it cannot hold an `Arc<AgentStreamEventEmitter>` (the emitter owns an
-    // `Arc<AgentSessionApi>`). So `register_stream_event_emitter` and the
-    // resolve helpers are documented no-op stubs here: the L4 loop (Chunk 3)
-    // must pass the emitter through the call chain as a direct `Option<&AgentStreamEventEmitter>`
-    // / `Option<Arc<...>>` parameter rather than round-trip it through `extra`.
+    // it cannot hold an `Arc<AgentStreamEventEmitter>`. Instead the emitter is
+    // stored in the task-local `ReactRoundState` (see
+    // `react_round_context::set_stream_event_emitter`), whose scope matches
+    // the ReactLoop `run`/`run_from_pending` task (entered by
+    // `bind_task_scope` in `react_task_executor`). `resolve_stream_event_emitter`
+    // reads it back; callers pass `as_deref()` to the consumer methods
+    // (`emit_terminal_outcome` / `write_stream_chunk` / `invoke_model_body`),
+    // which keep their `Option<&AgentStreamEventEmitter>` signatures.
 
     /// Mirror Java `ReactLoop.registerStreamEventEmitter(ctx, session, abilityManager)`.
     ///
-    /// **Documented divergence**: java stores the emitter in `ctx.extra` under
-    /// `AgentStreamEventEmitter.CONTEXT_KEY`; rust `extra` is JSON-only and
-    /// cannot hold the `Arc<AgentStreamEventEmitter>`. The L4 loop passes the
-    /// emitter directly to `emit_terminal_outcome` / `write_stream_chunk`
-    /// instead. This stub is retained for API parity and logs nothing.
+    /// Enables agent-event streaming on the session (`prepareStreamingSession`
+    /// = ensure output mode + `enableAgentEvents`), then constructs the emitter
+    /// via `AgentStreamEventEmitter::maybeCreate` (returns `None` when the
+    /// session has agent events disabled). Stores the emitter in the task-local
+    /// round state and fires `agentStart` — matching the Java sequence
+    /// (`extra.put(CONTEXT_KEY, emitter); emitter.agentStart()`).
     pub fn register_stream_event_emitter(
         &self,
         _ctx: &mut AgentCallbackContext<'_>,
-        _session: &crate::session::agent_session::AgentSessionApi,
+        session: &crate::session::agent_session::AgentSessionApi,
         _ability_manager: &dyn crate::single_agent::ability::AbilityManager,
     ) {
-        // no-op — see method doc.
+        // Ensure the output stream mode is registered and mark the session as
+        // agent-event-enabled so `maybe_create` (which checks `has_agent_events`)
+        // proceeds. Mirrors Java `prepareStreamingSession` being called before
+        // `maybeCreate` in the duplex path.
+        stream_support::prepare_streaming_session(session);
+        let emitter = crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter::maybe_create(
+            session,
+        );
+        if let Some(emitter) = emitter {
+            // The emitter is not `Clone`; wrap in `Arc` once and store the
+            // handle so `resolve_stream_event_emitter` can hand out shared
+            // references to the fire sites (which take
+            // `Option<&AgentStreamEventEmitter>`). `agent_start` fires after
+            // stashing — matching Java
+            // (`extra.put(CONTEXT_KEY, emitter); emitter.agentStart()`).
+            let emitter = Arc::new(emitter);
+            rrc::set_stream_event_emitter(Arc::clone(&emitter));
+            emitter.agent_start();
+        }
+        // BackgroundCompletionAsyncEventEmitter: deferred — demo agents run in
+        // non-background rounds (`is_background_completion_round()` is false),
+        // and the async emitter path is not wired in rust (see
+        // `resolve_background_async_event_emitter`).
     }
 
     /// Mirror Java `ReactLoop.resolveStreamEventEmitter(ctx)`.
     ///
-    /// **Documented divergence**: always `None` in rust (see
-    /// [`Self::register_stream_event_emitter`]); callers pass the emitter
-    /// directly.
+    /// Returns the emitter registered for the current task scope (or `None`
+    /// when no scope is bound or agent events were disabled). Returns a cloned
+    /// `Arc<AgentStreamEventEmitter>` handle (the emitter is shared, not
+    /// `Clone`); callers pass `.as_deref()` to consumer methods.
     pub fn resolve_stream_event_emitter(
         _ctx: &AgentCallbackContext<'_>,
-    ) -> Option<crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter> {
-        None
+    ) -> Option<std::sync::Arc<crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter>> {
+        rrc::current_stream_event_emitter()
     }
 
     /// Mirror Java `ReactLoop.resolveBackgroundAsyncEventEmitter(ctx)`.
@@ -1859,7 +1886,7 @@ impl ReactLoop {
                     tools,
                     config,
                     session,
-                    event_emitter,
+                    event_emitter.as_deref(),
                     stream_tracker,
                     ctx,
                 )
@@ -2046,7 +2073,7 @@ impl ReactLoop {
                 session,
                 &mut chunk_index_ref,
                 &chunk,
-                event_emitter,
+                event_emitter.as_deref(),
                 async_emitter.as_ref(),
                 stream_tracker,
             );
@@ -2495,7 +2522,7 @@ impl ReactLoop {
             // Force-finish on host supersession at iteration start.
             let staging_ref: &[ToolMessage] = &staging_t;
             if let Some(superseded) = Self::force_finish_if_host_superseded(ctx, session, staging_ref, "iteration_start") {
-                Self::emit_terminal_outcome(ctx, event_emitter.as_ref(), superseded.clone());
+                Self::emit_terminal_outcome(ctx, event_emitter.as_deref(), superseded.clone());
                 return Ok(superseded);
             }
             let all_tools = ability_manager.list_tool_info();
@@ -2547,7 +2574,7 @@ impl ReactLoop {
                             &tools,
                             config,
                             session,
-                            event_emitter.as_ref(),
+                            event_emitter.as_deref(),
                             &mut stream_tracker,
                             deferred_query,
                             staging_ref,
@@ -2566,11 +2593,11 @@ impl ReactLoop {
                             ).await;
                             let staging_base: Vec<BaseMessage> = staging_t.iter().map(Self::tool_message_to_base).collect();
                             self.flush_staging_ta_pair(ctx, model_context, &staging_base, iteration, None).await;
-                            Self::emit_terminal_outcome(ctx, event_emitter.as_ref(), forced.clone());
+                            Self::emit_terminal_outcome(ctx, event_emitter.as_deref(), forced.clone());
                             return Ok(forced);
                         }
                         let error_result = Self::build_result("error", "Model call skipped without result");
-                        Self::emit_terminal_outcome(ctx, event_emitter.as_ref(), error_result.clone());
+                        Self::emit_terminal_outcome(ctx, event_emitter.as_deref(), error_result.clone());
                         return Ok(error_result);
                     }
                     forced_after_model = Self::try_consume_force_finish(ctx);
@@ -2631,7 +2658,7 @@ impl ReactLoop {
             if host_superseded && valid_tool_calls.is_empty() {
                 let staging_ref: &[ToolMessage] = &staging_t;
                 if let Some(superseded_after_model) = Self::force_finish_if_host_superseded(ctx, session, staging_ref, "after_model") {
-                    Self::emit_terminal_outcome(ctx, event_emitter.as_ref(), superseded_after_model.clone());
+                    Self::emit_terminal_outcome(ctx, event_emitter.as_deref(), superseded_after_model.clone());
                     return Ok(superseded_after_model);
                 }
             }
@@ -2642,7 +2669,7 @@ impl ReactLoop {
                 ).await;
                 let staging_base: Vec<BaseMessage> = staging_t.iter().map(Self::tool_message_to_base).collect();
                 self.flush_staging_ta_pair(ctx, model_context, &staging_base, iteration, ai_base.as_ref()).await;
-                Self::emit_terminal_outcome(ctx, event_emitter.as_ref(), forced.clone());
+                Self::emit_terminal_outcome(ctx, event_emitter.as_deref(), forced.clone());
                 return Ok(forced);
             }
 
@@ -2709,7 +2736,7 @@ impl ReactLoop {
             if valid_tool_calls.is_empty() {
                 let content = ai_message.as_ref().map(|a| a.content_str()).unwrap_or_default();
                 let result = Self::build_result("answer", &content);
-                Self::emit_terminal_outcome(ctx, event_emitter.as_ref(), result.clone());
+                Self::emit_terminal_outcome(ctx, event_emitter.as_deref(), result.clone());
                 return Ok(result);
             }
 
@@ -2734,7 +2761,7 @@ impl ReactLoop {
                     );
                 }
                 let handoff_finish = handoff_finish.unwrap_or_else(Self::background_staging_handoff_finish);
-                Self::emit_terminal_outcome(ctx, event_emitter.as_ref(), handoff_finish.clone());
+                Self::emit_terminal_outcome(ctx, event_emitter.as_deref(), handoff_finish.clone());
                 return Ok(handoff_finish);
             }
             let tool_results_already_persisted = ctx
@@ -2764,7 +2791,7 @@ impl ReactLoop {
                 ).await;
                 let staging_base: Vec<BaseMessage> = staging_t.iter().map(Self::tool_message_to_base).collect();
                 self.flush_staging_ta_pair(ctx, model_context, &staging_base, iteration, None).await;
-                Self::emit_terminal_outcome(ctx, event_emitter.as_ref(), forced_after_tools.clone());
+                Self::emit_terminal_outcome(ctx, event_emitter.as_deref(), forced_after_tools.clone());
                 return Ok(forced_after_tools);
             }
             ai_message = None;
@@ -2773,7 +2800,7 @@ impl ReactLoop {
         let staging_base: Vec<BaseMessage> = staging_t.iter().map(Self::tool_message_to_base).collect();
         self.flush_staging_ta_pair(ctx, model_context, &staging_base, iteration_limit - 1, None).await;
         let error_result = Self::build_result("error", "Max iterations reached without completion");
-        Self::emit_terminal_outcome(ctx, event_emitter.as_ref(), error_result.clone());
+        Self::emit_terminal_outcome(ctx, event_emitter.as_deref(), error_result.clone());
         Ok(error_result)
     }
 
@@ -2844,7 +2871,7 @@ impl ReactLoop {
             Some(inputs),
         ).await;
         if let Some(result) = before_invoke_result {
-            Self::emit_terminal_outcome(&ctx, event_emitter.as_ref(), result.clone());
+            Self::emit_terminal_outcome(&ctx, event_emitter.as_deref(), result.clone());
             // finally: write the loop's context back, then save (2c-β-10).
             context_engine.update_context(&context_key, model_context.clone());
             let _ = context_engine.save_contexts_for_agent_session(session).await;
@@ -2945,7 +2972,7 @@ impl ReactLoop {
             Some(&serde_json::json!({"query": query})),
         ).await;
         if let Some(result) = before_invoke_result {
-            Self::emit_terminal_outcome(&ctx, event_emitter.as_ref(), result.clone());
+            Self::emit_terminal_outcome(&ctx, event_emitter.as_deref(), result.clone());
             // finally: write the loop's context back, then save (2c-β-10).
             context_engine.update_context(session.session_id(), model_context.clone());
             let _ = context_engine.save_contexts_for_agent_session(session).await;

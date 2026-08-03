@@ -42,6 +42,7 @@ import com.openjiuwen.core.session.TaskScopedAgentSessionApi;
 import com.openjiuwen.core.session.Session;
 import com.openjiuwen.core.session.stream.StreamMode;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
+import com.openjiuwen.core.duplexagent.stream.AgentStreamEvent;
 import com.openjiuwen.core.duplexagent.schema.InFlightDelegationKeys;
 
 import java.beans.Introspector;
@@ -652,7 +653,14 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
         JniStreamCallback cb = (type, payloadJson) -> {
             try {
                 Object parsed = GSON.fromJson(payloadJson, Object.class);
-                Object chunk = hydrateControllerChunk(parsed);
+                // An agent_stream_event wrapper folds an AgentStreamEvent —
+                // rebuild it as the typed event so the SSE extractor's
+                // instanceof AgentStreamEvent branch fires (event:tool /
+                // event:message); otherwise hydrate as a ControllerOutputChunk.
+                Object chunk = maybeHydrateAgentStreamEvent(parsed);
+                if (chunk == null) {
+                    chunk = hydrateControllerChunk(parsed);
+                }
                 chunkQueue.put(chunk != null ? chunk : parsed);
             } catch (Exception e) {
                 // Swallow parse errors to avoid breaking the stream.
@@ -741,7 +749,13 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
             if (parsed instanceof List<?> list) {
                 List<Object> chunks = new ArrayList<>(list.size());
                 for (Object item : list) {
-                    ControllerOutputChunk hydrated = hydrateControllerChunk(item);
+                    // Prefer an agent_stream_event → typed AgentStreamEvent
+                    // (so the SSE extractor surfaces event:tool/message);
+                    // fall back to ControllerOutputChunk otherwise.
+                    Object hydrated = maybeHydrateAgentStreamEvent(item);
+                    if (hydrated == null) {
+                        hydrated = hydrateControllerChunk(item);
+                    }
                     chunks.add(hydrated != null ? hydrated : item);
                 }
                 return chunks.iterator();
@@ -760,6 +774,63 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
             // Fall back to the legacy java path.
         }
         return null;
+    }
+
+    /**
+     * Detect an {@code agent_stream_event} wrapper chunk (rust
+     * {@code ControllerOutputChunk} whose {@code payload.type} is
+     * {@code "agent_stream_event"}) and rebuild it as a typed
+     * {@link AgentStreamEvent} so the demo SSE extractor's
+     * {@code instanceof AgentStreamEvent} branch fires and surfaces
+     * {@code event:tool} / {@code event:message} from
+     * {@code AgentStreamEventSseUtil.toSseEvent}.
+     *
+     * <p>Rust folds {@link AgentStreamEvent} into an {@code OutputSchema}
+     * frame whose payload is {@code AgentStreamEvent.toMap()} ({@code type} /
+     * {@code reply_id} / {@code payload}). The duplex controller wraps that
+     * OutputSchema as a {@code ControllerOutputChunk} with
+     * {@code payload.type = "agent_stream_event"} and a single
+     * {@code DataFrame::Json} whose {@code data} is the event map. This method
+     * unwraps that nesting and calls {@link AgentStreamEvent#fromMap(Map)}.
+     * Returns {@code null} when {@code item} is not an
+     * {@code agent_stream_event} chunk (so callers fall back to
+     * {@link #hydrateControllerChunk(Object)}).
+     */
+    @SuppressWarnings("unchecked")
+    private static AgentStreamEvent maybeHydrateAgentStreamEvent(Object item) {
+        if (!(item instanceof Map<?, ?> raw)) {
+            return null;
+        }
+        Map<String, Object> map = (Map<String, Object>) raw;
+        Object payloadObj = map.get("payload");
+        if (!(payloadObj instanceof Map<?, ?> payloadRaw)) {
+            return null;
+        }
+        Map<String, Object> payloadMap = (Map<String, Object>) payloadRaw;
+        String payloadType = firstString(payloadMap.get("type"), payloadMap.get("type_"));
+        if (!"agent_stream_event".equals(payloadType)) {
+            return null;
+        }
+        Object dataObj = payloadMap.get("data");
+        if (!(dataObj instanceof List<?> data) || data.isEmpty()) {
+            return null;
+        }
+        Object frameObj = data.get(0);
+        if (!(frameObj instanceof Map<?, ?> frameRaw)) {
+            return null;
+        }
+        Map<String, Object> frameMap = (Map<String, Object>) frameRaw;
+        // DataFrame::Json serde: {"type":"json","data":{...event map...}}
+        Object eventDataObj = frameMap.get("data");
+        if (!(eventDataObj instanceof Map<?, ?> eventRaw)) {
+            return null;
+        }
+        try {
+            return AgentStreamEvent.fromMap((Map<String, Object>) eventRaw);
+        } catch (Exception e) {
+            Loggers.AGENT.warning("DuplexReActAgent agent_stream_event parse error: " + e.getMessage());
+            return null;
+        }
     }
 
     /**
