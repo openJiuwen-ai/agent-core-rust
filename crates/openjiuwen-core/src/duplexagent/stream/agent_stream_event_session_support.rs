@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use crate::common::exception::BaseError;
-use crate::session::agent_session::AgentSessionApi;
+use crate::session::agent_session::{AgentSession, AgentSessionApi};
 use crate::session::stream::StreamMode;
 use crate::session::stream_emitter::StreamWriter;
 
@@ -28,8 +28,17 @@ pub fn ensure_stream_modes(session: &AgentSessionApi, modes: &[StreamMode]) {
     if modes.is_empty() {
         return;
     }
-    let inner = session.get_inner();
-    let mgr = inner.stream_writer_manager();
+    ensure_stream_modes_inner(&session.get_inner(), modes);
+}
+
+/// `&AgentSession` overload — the emitter holds an `Arc<AgentSession>` (the
+/// shared inner; `AgentSessionApi` is not `Clone`), so it reaches the writer
+/// manager through this inner handle without owning the wrapping `AgentSessionApi`.
+fn ensure_stream_modes_inner(session: &AgentSession, modes: &[StreamMode]) {
+    if modes.is_empty() {
+        return;
+    }
+    let mgr = session.stream_writer_manager();
     let emitter = mgr.get_stream_emitter();
     for &mode in modes {
         if mgr.get_writer(mode).is_some() {
@@ -41,12 +50,17 @@ pub fn ensure_stream_modes(session: &AgentSessionApi, modes: &[StreamMode]) {
 
 /// Mark the session as agent-event-enabled - mirrors Java `enableAgentEvents`.
 pub fn enable_agent_events(session: &AgentSessionApi) {
+    enable_agent_events_inner(&session.get_inner());
+}
+
+/// `&AgentSession` overload — writes the flag into the session's global state.
+fn enable_agent_events_inner(session: &AgentSession) {
     let mut state = HashMap::new();
     state.insert(
         AGENT_EVENTS_ENABLED_STATE_KEY.to_string(),
         Value::Bool(true),
     );
-    session.update_state(state);
+    session.state().update_global(&state);
 }
 
 /// Ensure output mode + enable agent events - mirrors Java
@@ -59,8 +73,14 @@ pub fn prepare_streaming_session(session: &AgentSessionApi) {
 /// Whether agent-event streaming is enabled for the session - mirrors Java
 /// `hasAgentEvents`.
 pub fn has_agent_events(session: &AgentSessionApi) -> bool {
+    has_agent_events_inner(&session.get_inner())
+}
+
+/// `&AgentSession` overload — reads the flag from the session's global state.
+fn has_agent_events_inner(session: &AgentSession) -> bool {
     session
-        .get_state(AGENT_EVENTS_ENABLED_STATE_KEY)
+        .state()
+        .get_global(AGENT_EVENTS_ENABLED_STATE_KEY)
         .map(|v| v.as_bool().unwrap_or(false))
         .unwrap_or(false)
 }
@@ -81,11 +101,19 @@ pub fn write_agent_stream_event(
     session: &AgentSessionApi,
     event: &AgentStreamEvent,
 ) -> Result<(), BaseError> {
-    if !has_agent_events(session) {
+    write_agent_stream_event_inner(&session.get_inner(), event)
+}
+
+/// `&AgentSession` overload — the emitter drives this through its shared inner
+/// handle. No-op when agent events are disabled.
+pub(crate) fn write_agent_stream_event_inner(
+    session: &AgentSession,
+    event: &AgentStreamEvent,
+) -> Result<(), BaseError> {
+    if !has_agent_events_inner(session) {
         return Ok(());
     }
-    let inner = session.get_inner();
-    let mgr = inner.stream_writer_manager();
+    let mgr = session.stream_writer_manager();
     let emitter = mgr.get_stream_emitter();
     let writer = StreamWriter::new(StreamMode::Custom, emitter);
     writer.write_sync(event.to_output_schema())

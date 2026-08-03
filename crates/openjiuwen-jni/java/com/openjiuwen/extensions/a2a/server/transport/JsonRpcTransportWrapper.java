@@ -16,6 +16,7 @@ import org.a2aproject.sdk.spec.InternalError;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Flux;
+import reactor.core.scheduler.Schedulers;
 
 import java.util.Map;
 
@@ -151,6 +152,9 @@ public class JsonRpcTransportWrapper {
         // but finite so cancel/stop stays responsive. Empty string = idle
         // timeout (retry); null = stream ended. See jni_a2a.rs Phase-3 note.
         final long pollSliceMs = 180_000L;
+        // Blocking JNI poll must not run on the Netty/event-loop thread —
+        // otherwise the first SSE write is deferred until the whole stream
+        // finishes (client `sendStreamingStart` / message_sent ≈ stream_complete).
         return Flux.<A2AResponse<?>>create(sink -> {
                     while (!sink.isCancelled()) {
                         String eventJson;
@@ -177,6 +181,7 @@ public class JsonRpcTransportWrapper {
                         sink.complete();
                     }
                 })
+                .subscribeOn(Schedulers.boundedElastic())
                 .doOnCancel(() -> JniA2aServer.handleRequestStop(streamHandle))
                 .doOnComplete(() -> {
                     JniA2aServer.handleRequestStop(streamHandle);
