@@ -21,6 +21,7 @@ import com.openjiuwen.core.context.ConcurrentContextEngine;
 import com.openjiuwen.core.context.ContextEngine;
 import com.openjiuwen.core.context.schema.ContextEngineConfig;
 import com.openjiuwen.core.duplexagent.base.DuplexControllerApi;
+import com.openjiuwen.core.duplexagent.base.DuplexControllerApiProxy;
 import com.openjiuwen.core.duplexagent.base.DuplexControllerConfig;
 import com.openjiuwen.core.duplexagent.base.DuplexHostAgent;
 import com.openjiuwen.core.controller.ControllerConfig;
@@ -108,6 +109,8 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
     private final BridgingDuplexAbilityManager duplexAbilityManager = new BridgingDuplexAbilityManager();
     private ControllerConfig config;
     private final DuplexController controller;
+    /** Phase-2 seam: rails/publishers use this instead of the concrete controller. */
+    private final DuplexControllerApiProxy duplexControllerApi;
     private final ConcurrentContextEngine contextEngine;
     private final ReactRuntimeConfig runtimeConfig;
     private final ReactLoop reactLoop;
@@ -138,6 +141,10 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
         this.contextEngine = new ConcurrentContextEngine(engineConfig);
         applySharedBufferLockFlag();
         this.controller = new DuplexController();
+        // Phase-2 thin-shell seam: getDuplexController() returns the proxy so
+        // rails only depend on DuplexControllerApi. publish* still delegates to
+        // the Java DuplexController until rust JNI publish lands (Phase 3+).
+        this.duplexControllerApi = new DuplexControllerApiProxy(() -> this.config, this.controller);
         this.runtimeConfig = runtimeConfig;
         this.reactLoop = createReactLoop(runtimeConfig);
 
@@ -373,7 +380,7 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
 
     @Override
     public DuplexControllerApi getDuplexController() {
-        return controller;
+        return duplexControllerApi;
     }
 
     @Override
