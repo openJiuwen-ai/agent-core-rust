@@ -38,10 +38,16 @@ Manual:
 | E2E-0038/0039 | FAIL | body has `tool_name=carcontrol-agent` + 空调文案; fail is timing/`max_time_ms` (same as b2 handoff) |
 
 ### Known gaps observed in smoke
-- Only `qa_weather` JNI `addMatcher` logged at boot — local `car_control` matcher may not dual-write (车窗走 LLM→carcontrol-agent A2A)
+- Demo `application.properties` sets `demo.remote.carcontrol-agent-enabled=true`, so
+  `SystemAgent` passes `enableCarControlMatcher=false` (`!carControlAgentEnabled`).
+  Only `qa_weather` is registered by design; 车窗/空调走 LLM→`carcontrol-agent` A2A.
+- Latent bug fixed: `enableCarControlMatcher` is assigned **after** `super()`, so ctor-time
+  `configureMatchers()` never saw the flag. `DuplexReActAgent.configure()` now re-runs
+  matcher registration (registry replace-by-id) so local `car_control` dual-writes when
+  `carcontrol-agent-enabled=false`.
 - CarControl A2A still often >45s → E2E yaml timeouts
 
 ### Remaining optional
-- Dual-write remaining SystemAgent matchers (car_control, …)
 - Further DuplexReActAgent slim
 - Delete `RemoteA2aStreamBridge` only after zero `java_legacy` A2A hits
+- Triage MCP-004/005/007 + A2A sync smoke asserts (timing / shape)

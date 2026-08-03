@@ -317,6 +317,13 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
                         + e.getMessage());
             }
         }
+        // Re-run matcher registration after subclass ctor fields are assigned.
+        // SystemAgent sets enableCarControlMatcher only AFTER super(); the ctor
+        // configureMatchers() therefore skips car_control. Demo agents always
+        // call configure(...) in their own ctor body, so this picks up the
+        // late fields. Registry replace-by-id makes re-registration safe.
+        configureMatchers(controller);
+        configureMatchers();
         return this;
     }
 
