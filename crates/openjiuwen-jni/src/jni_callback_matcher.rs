@@ -233,3 +233,40 @@ pub fn match_context_from_session_id(session_id: &str) -> MatchContext {
     let session = Arc::new(AgentSessionApi::with_id(Some(session_id)));
     MatchContext::new(session)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_qa_matched_camel_case() {
+        let raw = r#"{"matched":true,"matcherId":"qa","priority":1,"taskType":"qa_direct","presetAnswer":"晴天"}"#;
+        let r = match_result_from_json(raw, "fallback", 9);
+        assert!(r.matched());
+        assert_eq!(r.matcher_id(), "qa");
+        assert_eq!(r.task_type(), Some("qa_direct"));
+        assert_eq!(r.preset_answer(), Some(&serde_json::json!("晴天")));
+    }
+
+    #[test]
+    fn parses_matched_with_params() {
+        let raw = r#"{"matched":true,"matcherId":"car","priority":2,"taskType":"car_control","params":{"action":"open","target":"ac"}}"#;
+        let r = match_result_from_json(raw, "fallback", 9);
+        assert!(r.matched());
+        assert_eq!(r.task_type(), Some("car_control"));
+        assert_eq!(r.params().get("action"), Some(&serde_json::json!("open")));
+    }
+
+    #[test]
+    fn parses_no_match_and_invalid() {
+        let raw = r#"{"matched":false,"matcherId":"qa","priority":1}"#;
+        let r = match_result_from_json(raw, "fallback", 9);
+        assert!(!r.matched());
+        assert_eq!(r.matcher_id(), "qa");
+
+        let bad = match_result_from_json("not-json", "fb", 4);
+        assert!(!bad.matched());
+        assert_eq!(bad.matcher_id(), "fb");
+        assert_eq!(bad.priority(), 4);
+    }
+}

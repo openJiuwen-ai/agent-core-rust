@@ -59,6 +59,8 @@ import com.openjiuwen.core.singleagent.AbilityManager.ToolExecutionEntry;
 
 import com.openjiuwen.core.singleagent.AbilityExecutionError;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSinkSource;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSink;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskPromptConfig;
 import com.openjiuwen.core.duplexagent.base.RemoteToolStreamTracker;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskContracts;
 /**

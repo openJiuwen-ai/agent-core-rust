@@ -118,8 +118,11 @@ Demo does **not** call `getController()` directly.
    - {@code getController()} no longer forces Java EQ when rust is live (hollow controller).
    - {@code addMatcher}/{@code addTaskExecutor} dual-write to rust via
      {@code JniTaskMatcher} / {@code JniDuplexTaskExecutor}.
-9. **Next:** BBP smoke (weather QA / car-control keywords + near-zero
-   {@code runtime=java-legacy}); then delete deferred Java orchestration packages.
+9. **✅ Gate check (local):** `cargo check -p openjiuwen-core -p openjiuwen-jni`;
+   core matcher tests 72 pass; `mvn -DskipTests compile`;
+   `JniTaskMatcherAdapterTest` + rust `jni_callback_matcher` unit tests pass.
+10. **Next:** BBP live smoke (weather QA / car-control + near-zero
+    {@code runtime=java-legacy}); then delete deferred Java orchestration packages.
 
 ---
 
