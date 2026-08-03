@@ -183,14 +183,25 @@ public class JniDuplexReActAgent {
      * {@code DuplexHostAgent}) so delegation rails that depend on
      * {@code ctx.getAgent()} work on the rust path.
      *
-     * @param callback     the Java {@code Consumer<AgentCallbackContext>} registered earlier
-     * @param inputsJson   JSON of the EventInputs (ToolCallInputs shape for tool events)
-     * @param exceptionMsg optional exception message (null unless error event)
-     * @param agent        the Java agent instance to set as {@code ctx.agent} (may be null)
+     * <p>Also applies {@code roundContextJson} onto
+     * {@link com.openjiuwen.core.duplexagent.schema.ReactRoundContext} so Java
+     * rails see the same background-completion / progress TLS flags the rust
+     * react loop bound (task-local → Java ThreadLocal parity).
+     *
+     * @param callback         the Java {@code Consumer<AgentCallbackContext>} registered earlier
+     * @param inputsJson       JSON of the EventInputs (ToolCallInputs shape for tool events)
+     * @param exceptionMsg     optional exception message (null unless error event)
+     * @param agent            the Java agent instance to set as {@code ctx.agent} (may be null)
+     * @param roundContextJson optional JSON snapshot of rust round TLS (may be null)
      */
     public static void dispatchCallback(
-            Object callback, String inputsJson, String exceptionMsg, Object agent) {
+            Object callback,
+            String inputsJson,
+            String exceptionMsg,
+            Object agent,
+            String roundContextJson) {
         try {
+            applyRoundContext(roundContextJson);
             Object inputs = parseInputs(inputsJson);
             com.openjiuwen.core.singleagent.rail.AgentCallbackContext ctx =
                     com.openjiuwen.core.singleagent.rail.AgentCallbackContext.builder()
@@ -207,6 +218,91 @@ public class JniDuplexReActAgent {
         } catch (Exception e) {
             // Swallow — a callback failure must never break the Rust react loop
             System.err.println("dispatchCallback error: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Backward-compatible 4-arg entry (no round-context sync).
+     */
+    public static void dispatchCallback(
+            Object callback, String inputsJson, String exceptionMsg, Object agent) {
+        dispatchCallback(callback, inputsJson, exceptionMsg, agent, null);
+    }
+
+    /**
+     * Mirror rust {@code react_round_context} onto Java {@code ReactRoundContext}.
+     * Each dispatch sets flags explicitly (including clearing when false) so a
+     * worker thread reused across rounds does not leak stale TLS.
+     */
+    @SuppressWarnings("unchecked")
+    private static void applyRoundContext(String roundContextJson) {
+        if (roundContextJson == null || roundContextJson.isBlank() || "null".equals(roundContextJson)) {
+            return;
+        }
+        try {
+            Object parsed = GSON.fromJson(roundContextJson, Object.class);
+            if (!(parsed instanceof java.util.Map<?, ?> raw)) {
+                return;
+            }
+            java.util.Map<String, Object> map = (java.util.Map<String, Object>) raw;
+
+            Object taskId = map.get("task_id");
+            com.openjiuwen.core.duplexagent.schema.ReactRoundContext.bindTaskScope(
+                    taskId != null ? String.valueOf(taskId) : null);
+
+            Object ua = map.get("ua_turn_seq");
+            if (ua instanceof Number n) {
+                com.openjiuwen.core.duplexagent.schema.ReactRoundContext.bindUaTurnSeq(n.intValue());
+            } else {
+                com.openjiuwen.core.duplexagent.schema.ReactRoundContext.bindUaTurnSeq(-1);
+            }
+
+            boolean bg = Boolean.TRUE.equals(map.get("background_completion"))
+                    || "true".equalsIgnoreCase(String.valueOf(map.get("background_completion")));
+            com.openjiuwen.core.duplexagent.schema.ReactRoundContext.bindBackgroundCompletionRound(bg);
+
+            Object stamp = map.get("stamp_round");
+            if (stamp instanceof Number n) {
+                com.openjiuwen.core.duplexagent.schema.ReactRoundContext.setStampRound(n.intValue());
+            } else {
+                com.openjiuwen.core.duplexagent.schema.ReactRoundContext.clearStampRound();
+            }
+
+            Object stage = map.get("progress_stage");
+            com.openjiuwen.core.duplexagent.schema.ReactRoundContext.bindRemoteDelegationProgressStage(
+                    stage != null ? String.valueOf(stage) : null);
+
+            Object progressPayload = map.get("progress_payload");
+            if (progressPayload instanceof java.util.Map<?, ?> pm) {
+                java.util.Map<String, Object> adapted = new java.util.LinkedHashMap<>();
+                pm.forEach((k, v) -> adapted.put(String.valueOf(k), v));
+                if (!adapted.containsKey("sessionId") && adapted.get("sa_session_id") != null) {
+                    adapted.put("sessionId", adapted.get("sa_session_id"));
+                }
+                if (!adapted.containsKey("source_agent") && adapted.get("tool_name") != null) {
+                    adapted.put("source_agent", adapted.get("tool_name"));
+                }
+                com.openjiuwen.core.duplexagent.schema.ReactRoundContext.bindRemoteDelegationProgressPayload(
+                        com.openjiuwen.core.duplexagent.schema.RemoteDelegationProgressPayload
+                                .fromProgressMap(adapted));
+            } else {
+                com.openjiuwen.core.duplexagent.schema.ReactRoundContext
+                        .bindRemoteDelegationProgressPayload(null);
+            }
+
+            Object mcpProgress = map.get("mcp_progress");
+            if (mcpProgress instanceof java.util.Map<?, ?> mm) {
+                java.util.Map<String, Object> adapted = new java.util.LinkedHashMap<>();
+                mm.forEach((k, v) -> adapted.put(String.valueOf(k), v));
+                com.openjiuwen.core.duplexagent.schema.ReactRoundContext.bindMcpAsyncTaskProgressPayload(
+                        com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskProgressPayload
+                                .fromProgressMap(adapted));
+            } else {
+                com.openjiuwen.core.duplexagent.schema.ReactRoundContext
+                        .bindMcpAsyncTaskProgressPayload(null);
+            }
+        } catch (Exception e) {
+            System.err.println("applyRoundContext error: " + e.getMessage());
         }
     }
 

@@ -104,8 +104,11 @@ Demo does **not** call `getController()` directly.
    (`controller.stream` for MCP LLM rounds still needs a concrete Controller.)
 3. **✅ Done (JNI publish*):** proxy prefers rust JNI publish → rust DuplexController EQ;
    Java controller is fallback only.
-4. **Next:** TLS parity for `ReactLoop.isBackgroundCompletionRound` on rust path; then Phase 3 hollow ctor.
-5. Then Phase 3: stop constructing scheduler / `RoutingEventHandler` / live `ReactLoop` engine; leave `ReactLoop` class as TLS + stub for `SystemReactLoop`.
+4. **✅ Done (TLS parity):** duplex `dispatchCallback` receives rust round-context JSON and
+   binds Java `ReactRoundContext` (background_completion / task_id / progress / mcp_progress)
+   before rail `accept`, so demo `ReactLoop.isBackgroundCompletionRound()` works on rust path.
+5. **Next:** Phase 3 hollow ctor — stop constructing live Java scheduler / `ReactLoop` engine;
+   leave `ReactLoop` class as TLS + stub for `SystemReactLoop`.
 
 ---
 
