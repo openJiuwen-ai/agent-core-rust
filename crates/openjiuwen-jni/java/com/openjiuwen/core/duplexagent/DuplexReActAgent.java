@@ -114,6 +114,26 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
     private final ConcurrentContextEngine contextEngine;
     private final ReactRuntimeConfig runtimeConfig;
     private final ReactLoop reactLoop;
+    /**
+     * Phase-3 hollow ctor: when rust is live, Java TaskScheduler / EventQueue /
+     * RoutingEventHandler are not built until {@link #ensureJavaOrchestrationReady()}
+     * (legacy fallback or MCP {@code controller.stream}).
+     */
+    private final Object javaOrchestrationLock = new Object();
+    private volatile boolean javaOrchestrationReady;
+    private final List<PendingTaskExecutor> pendingTaskExecutors = new ArrayList<>();
+
+    private static final class PendingTaskExecutor {
+        final String taskType;
+        final Function<TaskExecutorDependencies, TaskExecutor> builder;
+
+        PendingTaskExecutor(
+                String taskType,
+                Function<TaskExecutorDependencies, TaskExecutor> builder) {
+            this.taskType = taskType;
+            this.builder = builder;
+        }
+    }
 
     /**
      * Rust-native agent handle backing the thin-shell delegation. {@code null}
@@ -144,42 +164,66 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
         this.runtimeConfig = runtimeConfig;
         this.reactLoop = createReactLoop(runtimeConfig);
 
-        controller.init(getCard(), config, getAbilityManager(), contextEngine);
-        controller.addTaskExecutor(
-                ReActTaskExecutor.TASK_TYPE,
-                deps -> new ReActTaskExecutor(deps, reactLoop, this));
+        // Matcher registration only needs DuplexController.matcherRegistry (no
+        // TaskScheduler / EventQueue). Keep this before rust create so subclass
+        // configureMatchers(DuplexController) still runs during construction.
         configureMatchers(controller);
-        RoutingEventHandler routingEventHandler = new RoutingEventHandler(reactLoop, this);
-        routingEventHandler.setMatcherRegistry(controller.getMatcherRegistry());
-        controller.setEventHandler(routingEventHandler);
-        controller.wireUaAtomicity(reactLoop);
 
-        // Build the rust-native agent handle. The java controller/react-loop
-        // above stay wired (getController()/getDuplexController() keep working
-        // for extension rails + configureMatchers runs on the java controller
-        // in 2a). The runtime config is serialized snake_case so the rust
-        // DuplexReActAgent receives camelCase POJO fields under the keys
-        // its serde expects (see SNAKE_MAPPER). A construction failure (native
-        // lib absent / config blob malformed) must never break demo boot —
-        // fall back to null and the legacy java invoke path.
+        // Build the rust-native agent handle first so we can hollow the Java
+        // orchestration stack when rust is live.
         this.jniAgent = buildRustAgent(card, runtimeConfig, contextEngineConfig);
         // Phase-2 thin-shell seam: getDuplexController() returns the proxy so
         // rails only depend on DuplexControllerApi. publish* prefers rust JNI
         // when jniAgent is live; otherwise delegates to the Java DuplexController.
         this.duplexControllerApi = new DuplexControllerApiProxy(
-                () -> this.config, this.controller, this.jniAgent);
+                () -> this.config, this.controller, this.jniAgent, this::ensureJavaOrchestrationReady);
         // 2c-β-4: now that jniAgent is assigned, wire the ability manager's
         // tool-card sink so subsequent add(toolCard) calls double-write to rust.
-        // (Tools added before this line — none in practice — only land in java.)
         if (this.jniAgent != null) {
             duplexAbilityManager.setJniAgentSink(this.jniAgent);
+            // Phase-3: defer Java TaskScheduler/EQ/RoutingEH until legacy/MCP needs them.
             Loggers.AGENT.info(
-                    "[duplex-runtime] runtime=rust agentId={} (java DuplexController kept for rails/legacy)",
+                    "[duplex-runtime] runtime=rust agentId={} java_orchestration=deferred",
                     card != null ? card.getId() : "?");
         } else {
+            ensureJavaOrchestrationReady();
             Loggers.AGENT.warning(
                     "[duplex-runtime] runtime=java-legacy agentId={} reason=native_create_failed_or_null_config",
                     card != null ? card.getId() : "?");
+        }
+    }
+
+    /**
+     * Lazily wire Java {@link DuplexController} modules (TaskManager / EventQueue /
+     * DuplexTaskScheduler / RoutingEventHandler / UA). No-op once ready.
+     * Called from legacy invoke/stream and {@link #getController()} (MCP async).
+     */
+    private void ensureJavaOrchestrationReady() {
+        if (javaOrchestrationReady) {
+            return;
+        }
+        synchronized (javaOrchestrationLock) {
+            if (javaOrchestrationReady) {
+                return;
+            }
+            controller.init(getCard(), config, getAbilityManager(), contextEngine);
+            controller.addTaskExecutor(
+                    ReActTaskExecutor.TASK_TYPE,
+                    deps -> new ReActTaskExecutor(deps, reactLoop, this));
+            for (PendingTaskExecutor pending : pendingTaskExecutors) {
+                controller.addTaskExecutor(pending.taskType, pending.builder);
+            }
+            pendingTaskExecutors.clear();
+            RoutingEventHandler routingEventHandler = new RoutingEventHandler(reactLoop, this);
+            routingEventHandler.setMatcherRegistry(controller.getMatcherRegistry());
+            controller.setEventHandler(routingEventHandler);
+            controller.wireUaAtomicity(reactLoop);
+            controller.setConfig(this.config);
+            javaOrchestrationReady = true;
+            Loggers.AGENT.info(
+                    "[duplex-runtime] java_orchestration=ready agentId={} rust_live={}",
+                    getCard() != null ? getCard().getId() : "?",
+                    jniAgent != null);
         }
     }
 
@@ -258,7 +302,11 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
     protected final void addTaskExecutor(
             String taskType,
             Function<TaskExecutorDependencies, TaskExecutor> taskExecutorBuilder) {
-        controller.addTaskExecutor(taskType, taskExecutorBuilder);
+        if (javaOrchestrationReady) {
+            controller.addTaskExecutor(taskType, taskExecutorBuilder);
+        } else {
+            pendingTaskExecutors.add(new PendingTaskExecutor(taskType, taskExecutorBuilder));
+        }
     }
 
     public void setParallelToolExecutionEnabled(boolean enabled) {
@@ -299,7 +347,9 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
         }
         controller.setConfig(this.config);
         applySharedBufferLockFlag();
-        controller.wireUaAtomicity(reactLoop);
+        if (javaOrchestrationReady) {
+            controller.wireUaAtomicity(reactLoop);
+        }
         // Thin-shell dual-track: push the same config snapshot to the rust
         // agent so the rust DuplexControllerConfig (the live orchestration
         // config once invoke/stream are delegated) stays in sync with the java
@@ -376,6 +426,8 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
     }
 
     public DuplexController getController() {
+        // MCP async / legacy paths need a fully wired Java controller.
+        ensureJavaOrchestrationReady();
         return controller;
     }
 
@@ -545,6 +597,7 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
     }
 
     protected ControllerOutput invokeController(Object inputs, Session session) {
+        ensureJavaOrchestrationReady();
         InputEvent inputEvent = InputEvent.fromUserInput(inputs);
         AgentSessionApi agentSession = toAgentSession(session);
         return controller.invoke(inputEvent, agentSession);
@@ -629,6 +682,7 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
                     getCard() != null ? getCard().getId() : "?");
         }
 
+        ensureJavaOrchestrationReady();
         InputEvent inputEvent = InputEvent.fromUserInput(inputs);
         if (inputs instanceof Map<?, ?> inputMap) {
             Object deferredA2aTaskId = inputMap.get(InFlightDelegationKeys.METADATA_EVENT_DEFERRED_A2A_TASK_ID);

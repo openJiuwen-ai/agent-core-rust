@@ -107,8 +107,10 @@ Demo does **not** call `getController()` directly.
 4. **✅ Done (TLS parity):** duplex `dispatchCallback` receives rust round-context JSON and
    binds Java `ReactRoundContext` (background_completion / task_id / progress / mcp_progress)
    before rail `accept`, so demo `ReactLoop.isBackgroundCompletionRound()` works on rust path.
-5. **Next:** Phase 3 hollow ctor — stop constructing live Java scheduler / `ReactLoop` engine;
-   leave `ReactLoop` class as TLS + stub for `SystemReactLoop`.
+5. **✅ Done (Phase-3 hollow ctor, deferred init):** when rust is live, skip Java
+   TaskScheduler/EQ/RoutingEH at construction; {@code ensureJavaOrchestrationReady()}
+   runs on legacy invoke/stream, {@code getController()}, or Java publish fallback.
+6. **Next:** further hollow (optional no-op ReactLoop body); eventually delete deferred Java impl packages once MCP stream no longer needs Java Controller.
 
 ---
 

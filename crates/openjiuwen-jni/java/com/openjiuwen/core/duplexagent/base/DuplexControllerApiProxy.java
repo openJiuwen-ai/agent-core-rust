@@ -38,14 +38,24 @@ public final class DuplexControllerApiProxy implements DuplexControllerApi {
     private final Supplier<ControllerConfig> configSupplier;
     private final DuplexControllerApi publishDelegate;
     private final JniDuplexReActAgent jniAgent;
+    /** Lazily wires Java EQ/scheduler before falling back to {@link #publishDelegate}. */
+    private final Runnable ensureJavaOrchestration;
 
     public DuplexControllerApiProxy(
             Supplier<ControllerConfig> configSupplier,
             DuplexControllerApi publishDelegate,
-            JniDuplexReActAgent jniAgent) {
+            JniDuplexReActAgent jniAgent,
+            Runnable ensureJavaOrchestration) {
         this.configSupplier = Objects.requireNonNull(configSupplier, "configSupplier");
         this.publishDelegate = Objects.requireNonNull(publishDelegate, "publishDelegate");
         this.jniAgent = jniAgent;
+        this.ensureJavaOrchestration = ensureJavaOrchestration;
+    }
+
+    private void beforeJavaPublish() {
+        if (ensureJavaOrchestration != null) {
+            ensureJavaOrchestration.run();
+        }
     }
 
     @Override
@@ -69,6 +79,7 @@ public final class DuplexControllerApiProxy implements DuplexControllerApi {
                 (sid, json) -> jniAgent.publishBackgroundComplete(sid, json))) {
             return;
         }
+        beforeJavaPublish();
         publishDelegate.publishBackgroundDelegationComplete(session, payload, queryFormatter);
     }
 
@@ -80,6 +91,7 @@ public final class DuplexControllerApiProxy implements DuplexControllerApi {
                 (sid, json) -> jniAgent.publishRemoteProgress(sid, json))) {
             return;
         }
+        beforeJavaPublish();
         publishDelegate.publishRemoteDelegationProgress(session, payload);
     }
 
@@ -91,6 +103,7 @@ public final class DuplexControllerApiProxy implements DuplexControllerApi {
                 (sid, json) -> jniAgent.publishMcpProgress(sid, json))) {
             return;
         }
+        beforeJavaPublish();
         publishDelegate.publishMcpAsyncTaskProgress(session, payload);
     }
 
