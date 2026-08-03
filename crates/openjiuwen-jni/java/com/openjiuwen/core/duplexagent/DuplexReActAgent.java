@@ -165,6 +165,13 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
         // (Tools added before this line — none in practice — only land in java.)
         if (this.jniAgent != null) {
             duplexAbilityManager.setJniAgentSink(this.jniAgent);
+            Loggers.AGENT.info(
+                    "[duplex-runtime] runtime=rust agentId={} (java DuplexController kept for rails/legacy)",
+                    card != null ? card.getId() : "?");
+        } else {
+            Loggers.AGENT.warning(
+                    "[duplex-runtime] runtime=java-legacy agentId={} reason=native_create_failed_or_null_config",
+                    card != null ? card.getId() : "?");
         }
     }
 
@@ -428,6 +435,8 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
                 String conversationId = inputsMap.get("conversation_id") != null
                         ? String.valueOf(inputsMap.get("conversation_id"))
                         : session.getSessionId();
+                Loggers.AGENT.info("[duplex-runtime] runtime=rust op=invoke agentId={}",
+                        getCard() != null ? getCard().getId() : "?");
                 String resultJson = jniAgent.invoke(inputsJson, conversationId);
                 java.util.Map<String, Object> result = parseInvokeResult(resultJson);
                 if (result != null && isRustError(result)) {
@@ -440,12 +449,20 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
                 }
                 // resultJson wasn't a JSON object (e.g. a bare string) — fall
                 // back to the legacy java path rather than dropping the result.
+                Loggers.AGENT.warning(
+                        "[duplex-runtime] runtime=java-legacy op=invoke agentId={} reason=unparseable_rust_result",
+                        getCard() != null ? getCard().getId() : "?");
             } catch (BaseError e) {
                 throw e;
             } catch (RuntimeException e) {
-                Loggers.AGENT.warning("DuplexReActAgent rust-invoke failed, "
-                        + "falling back to java controller: " + e.getMessage());
+                Loggers.AGENT.warning(
+                        "[duplex-runtime] runtime=java-legacy op=invoke agentId={} reason=rust_invoke_failed: {}",
+                        getCard() != null ? getCard().getId() : "?", e.getMessage());
             }
+        } else {
+            Loggers.AGENT.warning(
+                    "[duplex-runtime] runtime=java-legacy op=invoke agentId={} reason=jni_agent_null",
+                    getCard() != null ? getCard().getId() : "?");
         }
 
         try {
@@ -573,6 +590,9 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
                 // 1) True streaming via callback → queue-backed Iterator.
                 Iterator<Object> streamed = streamViaCallback(inputsJson, conversationId);
                 if (streamed != null) {
+                    Loggers.AGENT.info(
+                            "[duplex-runtime] runtime=rust op=streamCb agentId={}",
+                            getCard() != null ? getCard().getId() : "?");
                     return streamed;
                 }
 
@@ -580,14 +600,25 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
                 String chunksJson = jniAgent.stream(inputsJson, conversationId);
                 Iterator<Object> rustChunks = parseStreamChunks(chunksJson);
                 if (rustChunks != null) {
+                    Loggers.AGENT.info(
+                            "[duplex-runtime] runtime=rust op=stream_collect agentId={}",
+                            getCard() != null ? getCard().getId() : "?");
                     return rustChunks;
                 }
+                Loggers.AGENT.warning(
+                        "[duplex-runtime] runtime=java-legacy op=stream agentId={} reason=unparseable_rust_chunks",
+                        getCard() != null ? getCard().getId() : "?");
             } catch (BaseError e) {
                 throw e;
             } catch (RuntimeException e) {
-                Loggers.AGENT.warning("DuplexReActAgent rust-stream failed, "
-                        + "falling back to java controller: " + e.getMessage());
+                Loggers.AGENT.warning(
+                        "[duplex-runtime] runtime=java-legacy op=stream agentId={} reason=rust_stream_failed: {}",
+                        getCard() != null ? getCard().getId() : "?", e.getMessage());
             }
+        } else {
+            Loggers.AGENT.warning(
+                    "[duplex-runtime] runtime=java-legacy op=stream agentId={} reason=jni_agent_null",
+                    getCard() != null ? getCard().getId() : "?");
         }
 
         InputEvent inputEvent = InputEvent.fromUserInput(inputs);
