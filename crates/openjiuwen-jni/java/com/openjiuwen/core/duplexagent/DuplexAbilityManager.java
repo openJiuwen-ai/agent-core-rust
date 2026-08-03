@@ -14,8 +14,8 @@ import com.openjiuwen.core.foundation.llm.schema.ToolMessage;
 import com.openjiuwen.core.runner.Runner;
 import com.openjiuwen.core.session.AgentSessionApi;
 import com.openjiuwen.core.session.Session;
-import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskPromptConfig;
-import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSink;
+import com.openjiuwen.core.duplexagent.base.DuplexControllerApi;
+import com.openjiuwen.core.duplexagent.base.DuplexHostAgent;
 import com.openjiuwen.core.runner.base.TagMatchStrategy;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
 import com.openjiuwen.core.singleagent.interrupt.ToolInterruptException;
@@ -58,7 +58,6 @@ import com.openjiuwen.core.singleagent.AbilityManager;
 import com.openjiuwen.core.singleagent.AbilityManager.ToolExecutionEntry;
 
 import com.openjiuwen.core.singleagent.AbilityExecutionError;
-import com.openjiuwen.core.duplexagent.base.DuplexHostAgent;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSinkSource;
 import com.openjiuwen.core.duplexagent.base.RemoteToolStreamTracker;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskContracts;
@@ -631,9 +630,24 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncTask
                     && !inputs.getToolRequestMeta().isEmpty()) {
                 kwargs.put(McpAsyncTaskContracts.REQUEST_META_KWARG, inputs.getToolRequestMeta());
             }
-            if (ctx.getAgent() instanceof DuplexHostAgent host
-                    && host.getDuplexController() instanceof Controller controller) {
-                kwargs.put(McpAsyncTaskContracts.MCP_ASYNC_TASK_CONTROLLER_KWARG, controller);
+            if (ctx.getAgent() instanceof DuplexReActAgent duplexAgent) {
+                // Prefer concrete controller for MCP LLM continuation (controller.stream).
+                // DuplexControllerApiProxy is NOT a Controller — do not rely on
+                // getDuplexController() instanceof Controller after the Phase-2 seam.
+                kwargs.put(
+                        McpAsyncTaskContracts.MCP_ASYNC_TASK_CONTROLLER_KWARG,
+                        duplexAgent.getController());
+                kwargs.put(
+                        McpAsyncTaskContracts.MCP_ASYNC_TASK_DUPLEX_API_KWARG,
+                        duplexAgent.getDuplexController());
+            } else if (ctx.getAgent() instanceof DuplexHostAgent host) {
+                DuplexControllerApi api = host.getDuplexController();
+                if (api != null) {
+                    kwargs.put(McpAsyncTaskContracts.MCP_ASYNC_TASK_DUPLEX_API_KWARG, api);
+                }
+                if (api instanceof Controller controller) {
+                    kwargs.put(McpAsyncTaskContracts.MCP_ASYNC_TASK_CONTROLLER_KWARG, controller);
+                }
             }
             if (mcpAsyncTaskResultSink != null) {
                 kwargs.put(McpAsyncTaskContracts.MCP_ASYNC_TASK_SINK_KWARG, mcpAsyncTaskResultSink);

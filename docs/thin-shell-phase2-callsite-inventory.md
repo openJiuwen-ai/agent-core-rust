@@ -98,11 +98,13 @@ Demo does **not** call `getController()` directly.
 ## 4. Recommended Phase 2 → Phase 3 cut order
 
 1. **✅ Done (Phase-2 seam):** `DuplexControllerApiProxy` — `getDuplexController()` returns the proxy;
-   `getConfig()` from Java configure snapshot; `publish*` still delegates to Java `DuplexController`.
-2. **Next:** swap `publish*` onto rust JNI (when Java EQ is no longer the delivery path), and/or
-   hydrate `getConfig` from `jniAgent.getConfig()` with a flatten adapter.
-3. **Decouple MCP async from `Controller` instance** (AbilityManager kwargs) — largest unlock for hollow controller.
-4. **TLS parity:** rust → JNI bind for `background_completion_round` / mcp progress before rail dispatch.
+   `getConfig()` from Java configure snapshot.
+2. **✅ Done (MCP soft-decouple):** `DuplexAbilityManager` puts concrete `getController()` +
+   `MCP_ASYNC_TASK_DUPLEX_API_KWARG`; progress publisher accepts `DuplexControllerApi`.
+   (`controller.stream` for MCP LLM rounds still needs a concrete Controller.)
+3. **✅ Done (JNI publish*):** proxy prefers rust JNI publish → rust DuplexController EQ;
+   Java controller is fallback only.
+4. **Next:** TLS parity for `ReactLoop.isBackgroundCompletionRound` on rust path; then Phase 3 hollow ctor.
 5. Then Phase 3: stop constructing scheduler / `RoutingEventHandler` / live `ReactLoop` engine; leave `ReactLoop` class as TLS + stub for `SystemReactLoop`.
 
 ---

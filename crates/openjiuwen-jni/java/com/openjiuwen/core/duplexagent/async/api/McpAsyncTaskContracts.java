@@ -12,6 +12,8 @@ public final class McpAsyncTaskContracts {
     public static final String REQUEST_META_KWARG = "mcp_request_meta";
     public static final String RESPONSE_META_SINK_KWARG = "mcp_response_meta_sink";
     public static final String MCP_ASYNC_TASK_CONTROLLER_KWARG = "_mcp_async_task_controller";
+    /** Thin-shell: {@link com.openjiuwen.core.duplexagent.base.DuplexControllerApi} for progress publish. */
+    public static final String MCP_ASYNC_TASK_DUPLEX_API_KWARG = "_mcp_async_task_duplex_api";
     public static final String MCP_ASYNC_TASK_SINK_KWARG = "_mcp_async_task_sink";
     public static final String MCP_ASYNC_TASK_PROMPTS_KWARG = "_mcp_async_task_prompts";
     public static final String ASYNC_TASK_ID_KEY = "async_task_id";

@@ -6,6 +6,7 @@ package com.openjiuwen.core.duplexagent.async.runner;
 
 import com.openjiuwen.core.common.logging.Loggers;
 import com.openjiuwen.core.controller.Controller;
+import com.openjiuwen.core.duplexagent.base.DuplexControllerApi;
 import com.openjiuwen.core.controller.schema.ControllerOutputChunk;
 import com.openjiuwen.core.controller.schema.ControllerOutputPayload;
 import com.openjiuwen.core.controller.schema.DataFrame;
@@ -530,14 +531,17 @@ public class McpAsyncTaskContext {
     }
 
     private void publishDelegatedProgress(Map<?, ?> rawMap) {
-        if (delegationBridge == null || controller == null || session == null) {
+        if (delegationBridge == null || session == null) {
+            return;
+        }
+        DuplexControllerApi duplexApi = resolveDuplexApi();
+        if (duplexApi == null && controller == null) {
             return;
         }
         Map<String, Object> enriched = new LinkedHashMap<>();
         rawMap.forEach((key, value) -> enriched.put(String.valueOf(key), value));
         enriched.putIfAbsent("sessionId", delegationBridge.getSaSessionId());
         enriched.putIfAbsent("source_agent", delegationBridge.getRemoteAgentId());
-        String stage = stringOrNull(enriched.get("stage"));
         String a2aTaskId = resolveLatestA2aTaskId();
         if (a2aTaskId != null) {
             enriched.put("a2a_task_id", a2aTaskId);
@@ -550,11 +554,22 @@ public class McpAsyncTaskContext {
             return;
         }
         try {
-            McpAsyncTaskProgressEventPublisher.publish(controller, session, payload);
+            if (duplexApi != null) {
+                McpAsyncTaskProgressEventPublisher.publish(duplexApi, session, payload);
+            } else {
+                McpAsyncTaskProgressEventPublisher.publish(controller, session, payload);
+            }
         } catch (RuntimeException e) {
             Loggers.AGENT.warn("[MCP-ASYNC-TASK] publishDelegatedProgress failed taskId={}: {}",
                     taskId, e.getMessage());
         }
+    }
+
+    private DuplexControllerApi resolveDuplexApi() {
+        if (controller instanceof DuplexControllerApi duplex) {
+            return duplex;
+        }
+        return null;
     }
 
     private String resolveLatestA2aTaskId() {

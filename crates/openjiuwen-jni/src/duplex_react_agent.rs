@@ -38,8 +38,13 @@ use openjiuwen_core::common::exception::BaseError;
 use openjiuwen_core::context_engine::config::ContextEngineConfig;
 use openjiuwen_core::controller::schema::controller_output::ControllerOutputChunk;
 use openjiuwen_core::controller::schema::controller_output_converter::ControllerOutputConverter;
+use openjiuwen_core::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
+use openjiuwen_core::duplexagent::base::{DuplexControllerApi, DuplexHostAgent};
 use openjiuwen_core::duplexagent::react::react_controller_agent::DuplexReActAgent;
 use openjiuwen_core::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
+use openjiuwen_core::duplexagent::schema::background_completion::BackgroundDelegationCompletionPayload;
+use openjiuwen_core::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
+use openjiuwen_core::session::agent_session::{AgentCard as SessionAgentCard, AgentSessionApi};
 use openjiuwen_core::session::session::create_agent_session;
 use openjiuwen_core::single_agent::base::BaseAgent;
 use openjiuwen_core::single_agent::card::AgentCard;
@@ -102,6 +107,27 @@ pub fn register_duplex_react_agent_methods(env: &mut JNIEnv) {
             // (toolCardJson) -> ok/error json string
             sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
             fn_ptr: duplex_native_add_tool as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("publishBackgroundComplete"),
+            sig: jni::strings::JNIString::from(
+                "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+            ),
+            fn_ptr: duplex_native_publish_background_complete as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("publishRemoteProgress"),
+            sig: jni::strings::JNIString::from(
+                "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+            ),
+            fn_ptr: duplex_native_publish_remote_progress as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("publishMcpProgress"),
+            sig: jni::strings::JNIString::from(
+                "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+            ),
+            fn_ptr: duplex_native_publish_mcp_progress as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("registerCallback"),
@@ -482,6 +508,130 @@ pub extern "system" fn duplex_native_add_tool(
         Ok(()) => jni_ok_json(&mut env, &serde_json::json!({ "added": tool_name })),
         Err(e) => jni_result_or_error(&mut env, Err(e)),
     }
+}
+
+fn duplex_session_for_publish(agent: &DuplexReActAgent, session_id: &str) -> AgentSessionApi {
+    let session_card = SessionAgentCard::Base(agent.get_card().base.clone());
+    AgentSessionApi::new(Some(session_id), None, session_card)
+}
+
+/// Thin-shell: Java rails/publishers enqueue synthetic events onto the rust
+/// duplex controller (live EQ for invoke/stream), not the Java controller.
+#[no_mangle]
+pub extern "system" fn duplex_native_publish_background_complete(
+    mut env: JNIEnv,
+    obj: JObject,
+    session_id: JString,
+    payload_json: JString,
+) -> jstring {
+    let agent_id = duplex_get_agent_id_from_obj(&mut env, &obj);
+    let session_id_str = extract_jstring(&mut env, session_id);
+    let payload_str = extract_jstring(&mut env, payload_json);
+
+    let agent_arc = match get_duplex_react_agent(&agent_id) {
+        Some(a) => a,
+        None => return jni_error_json(&mut env, &format!("Agent {} not found", agent_id), 120100),
+    };
+    if session_id_str.trim().is_empty() {
+        return jni_error_json(&mut env, "sessionId is required", 120101);
+    }
+
+    let payload: BackgroundDelegationCompletionPayload = match serde_json::from_str(&payload_str) {
+        Ok(p) => p,
+        Err(e) => {
+            return jni_error_json(
+                &mut env,
+                &format!("invalid BackgroundDelegationCompletionPayload: {}", e),
+                120102,
+            );
+        }
+    };
+
+    let session = duplex_session_for_publish(&agent_arc, &session_id_str);
+    agent_arc
+        .controller()
+        .publish_background_delegation_complete(&session, &payload, None);
+    jni_ok_json(&mut env, &serde_json::json!({ "published": true, "kind": "background_complete" }))
+}
+
+#[no_mangle]
+pub extern "system" fn duplex_native_publish_remote_progress(
+    mut env: JNIEnv,
+    obj: JObject,
+    session_id: JString,
+    payload_json: JString,
+) -> jstring {
+    let agent_id = duplex_get_agent_id_from_obj(&mut env, &obj);
+    let session_id_str = extract_jstring(&mut env, session_id);
+    let payload_str = extract_jstring(&mut env, payload_json);
+
+    let agent_arc = match get_duplex_react_agent(&agent_id) {
+        Some(a) => a,
+        None => return jni_error_json(&mut env, &format!("Agent {} not found", agent_id), 120100),
+    };
+    if session_id_str.trim().is_empty() {
+        return jni_error_json(&mut env, "sessionId is required", 120101);
+    }
+
+    let payload: RemoteDelegationProgressPayload = match serde_json::from_str(&payload_str) {
+        Ok(p) => p,
+        Err(e) => {
+            return jni_error_json(
+                &mut env,
+                &format!("invalid RemoteDelegationProgressPayload: {}", e),
+                120102,
+            );
+        }
+    };
+
+    let session = duplex_session_for_publish(&agent_arc, &session_id_str);
+    agent_arc
+        .controller()
+        .publish_remote_delegation_progress(&session, &payload);
+    jni_ok_json(&mut env, &serde_json::json!({ "published": true, "kind": "remote_progress" }))
+}
+
+#[no_mangle]
+pub extern "system" fn duplex_native_publish_mcp_progress(
+    mut env: JNIEnv,
+    obj: JObject,
+    session_id: JString,
+    payload_json: JString,
+) -> jstring {
+    let agent_id = duplex_get_agent_id_from_obj(&mut env, &obj);
+    let session_id_str = extract_jstring(&mut env, session_id);
+    let payload_str = extract_jstring(&mut env, payload_json);
+
+    let agent_arc = match get_duplex_react_agent(&agent_id) {
+        Some(a) => a,
+        None => return jni_error_json(&mut env, &format!("Agent {} not found", agent_id), 120100),
+    };
+    if session_id_str.trim().is_empty() {
+        return jni_error_json(&mut env, "sessionId is required", 120101);
+    }
+
+    let map: serde_json::Map<String, serde_json::Value> = match serde_json::from_str(&payload_str) {
+        Ok(serde_json::Value::Object(m)) => m,
+        Ok(_) => {
+            return jni_error_json(&mut env, "mcp progress payload must be a JSON object", 120102);
+        }
+        Err(e) => {
+            return jni_error_json(
+                &mut env,
+                &format!("invalid mcp progress JSON: {}", e),
+                120102,
+            );
+        }
+    };
+    let Some(payload) = McpAsyncTaskProgressPayload::from_progress_map(&map) else {
+        return jni_error_json(&mut env, "mcp progress payload missing stage", 120102);
+    };
+
+    let session = duplex_session_for_publish(&agent_arc, &session_id_str);
+    agent_arc
+        .controller()
+        .publish_mcp_async_task_progress(&session, &payload);
+    jni_ok_json(&mut env, &serde_json::json!({ "published": true, "kind": "mcp_progress" }))
 }
 
 #[no_mangle]

@@ -141,10 +141,6 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
         this.contextEngine = new ConcurrentContextEngine(engineConfig);
         applySharedBufferLockFlag();
         this.controller = new DuplexController();
-        // Phase-2 thin-shell seam: getDuplexController() returns the proxy so
-        // rails only depend on DuplexControllerApi. publish* still delegates to
-        // the Java DuplexController until rust JNI publish lands (Phase 3+).
-        this.duplexControllerApi = new DuplexControllerApiProxy(() -> this.config, this.controller);
         this.runtimeConfig = runtimeConfig;
         this.reactLoop = createReactLoop(runtimeConfig);
 
@@ -167,6 +163,11 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
         // lib absent / config blob malformed) must never break demo boot —
         // fall back to null and the legacy java invoke path.
         this.jniAgent = buildRustAgent(card, runtimeConfig, contextEngineConfig);
+        // Phase-2 thin-shell seam: getDuplexController() returns the proxy so
+        // rails only depend on DuplexControllerApi. publish* prefers rust JNI
+        // when jniAgent is live; otherwise delegates to the Java DuplexController.
+        this.duplexControllerApi = new DuplexControllerApiProxy(
+                () -> this.config, this.controller, this.jniAgent);
         // 2c-β-4: now that jniAgent is assigned, wire the ability manager's
         // tool-card sink so subsequent add(toolCard) calls double-write to rust.
         // (Tools added before this line — none in practice — only land in java.)

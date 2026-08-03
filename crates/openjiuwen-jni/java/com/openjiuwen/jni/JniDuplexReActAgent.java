@@ -119,6 +119,34 @@ public class JniDuplexReActAgent {
     public native String addTool(String toolCardJson);
 
     /**
+     * Enqueue a background-delegation-complete synthetic InputEvent on the rust
+     * duplex controller (session looked up / created by {@code sessionId}).
+     *
+     * @param sessionId   conversation / session id
+     * @param payloadJson {@link com.openjiuwen.core.duplexagent.schema.BackgroundDelegationCompletionPayload#toMap()} JSON
+     * @return {@code {"published":true}} or error JSON
+     */
+    public native String publishBackgroundComplete(String sessionId, String payloadJson);
+
+    /**
+     * Enqueue a remote-delegation-progress synthetic InputEvent on the rust controller.
+     *
+     * @param sessionId   conversation / session id
+     * @param payloadJson rust-shaped {@code RemoteDelegationProgressPayload} JSON
+     * @return {@code {"published":true}} or error JSON
+     */
+    public native String publishRemoteProgress(String sessionId, String payloadJson);
+
+    /**
+     * Enqueue an MCP async task progress synthetic InputEvent on the rust controller.
+     *
+     * @param sessionId   conversation / session id
+     * @param payloadJson notify-map JSON ({@code McpAsyncTaskProgressPayload#toNotifyMap()})
+     * @return {@code {"published":true}} or error JSON
+     */
+    public native String publishMcpProgress(String sessionId, String payloadJson);
+
+    /**
      * Register a rail/callback for a specific event, plus the Java
      * {@code DuplexReActAgent} instance to dispatch back into as
      * {@code ctx.agent}. Wraps the Java {@code callback}

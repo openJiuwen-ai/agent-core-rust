@@ -19,16 +19,15 @@ public final class McpAsyncTaskProgressEventPublisher {
     private McpAsyncTaskProgressEventPublisher() {
     }
 
+    /**
+     * Preferred thin-shell entry: publishes via {@link DuplexControllerApi}
+     * (proxy or concrete controller).
+     */
     public static void publish(
-            Controller controller,
+            DuplexControllerApi duplex,
             AgentSessionApi delegateSession,
             McpAsyncTaskProgressPayload payload) {
-        if (controller == null || delegateSession == null || payload == null) {
-            return;
-        }
-        if (!(controller instanceof DuplexControllerApi duplex)) {
-            Loggers.AGENT.warning(
-                    "MCP async task progress not published: controller is not DuplexControllerApi");
+        if (duplex == null || delegateSession == null || payload == null) {
             return;
         }
         McpAsyncTaskProgressHolder.capture(payload);
@@ -41,5 +40,23 @@ public final class McpAsyncTaskProgressEventPublisher {
                 payload.getStage(),
                 payload.getMcpTaskId(),
                 delegateSession.getSessionId());
+    }
+
+    /**
+     * Legacy overload for callers that still hold a concrete {@link Controller}.
+     */
+    public static void publish(
+            Controller controller,
+            AgentSessionApi delegateSession,
+            McpAsyncTaskProgressPayload payload) {
+        if (controller == null || delegateSession == null || payload == null) {
+            return;
+        }
+        if (!(controller instanceof DuplexControllerApi duplex)) {
+            Loggers.AGENT.warning(
+                    "MCP async task progress not published: controller is not DuplexControllerApi");
+            return;
+        }
+        publish(duplex, delegateSession, payload);
     }
 }
