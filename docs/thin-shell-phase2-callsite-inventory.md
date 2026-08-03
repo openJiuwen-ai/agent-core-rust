@@ -12,6 +12,8 @@ Related observability: `[duplex-runtime]` (`runtime=rust`).
 | `async/api` kept; Java async impl deleted | ✅ |
 | `ua/` retained (java-legacy callers) | ✅ |
 | Slim DuplexReActAgent (hydrator + Bridging AM extract) | ✅ ~935 |
+| Extract `DuplexStreamSupport` (streamCb + parse) | ✅ agent ~807 |
+| Gate `RemoteA2aStreamBridge` behind `java_legacy` | ✅ rust-live skips Java A2A stream bridge |
 | `McpAsyncTaskOperations.cancel/refresh` → rust JNI | ✅ |
 | `RemoteA2aStreamBridge` | ✅ keep (java-legacy A2A tool column only) |
 | BBP multi-service live smoke | ✅ ran (see below) |
@@ -48,6 +50,6 @@ Manual:
 - CarControl A2A still often >45s → E2E yaml timeouts
 
 ### Remaining optional
-- Further DuplexReActAgent slim
+- Further DuplexReActAgent slim (config merge / matcher wiring)
 - Delete `RemoteA2aStreamBridge` only after zero `java_legacy` A2A hits
 - Triage MCP-004/005/007 + A2A sync smoke asserts (timing / shape)

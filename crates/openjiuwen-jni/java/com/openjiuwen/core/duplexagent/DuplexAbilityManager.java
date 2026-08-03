@@ -462,6 +462,14 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncTask
         if (!(agentInstance instanceof A2aCapableRemoteAgent remoteAgent) || !remoteAgent.isStreamingEnabled()) {
             return executeSingleToolCall(toolCall, session, tag, ctx);
         }
+        // Thin-shell: Java RemoteA2aStreamBridge is java-legacy only. Rust-live
+        // Bridging.executeTools owns A2A; default path uses non-streaming invoke.
+        if (!DuplexReActAgent.isJavaLegacyFallbackEnabled(true)) {
+            Loggers.AGENT.debug(
+                    "[duplex-runtime] runtime=rust op=ability_a2a_skip_java_stream_bridge tool={}",
+                    toolName);
+            return executeSingleToolCall(toolCall, session, tag, ctx);
+        }
         try {
             Map<String, Object> toolArgs = parseToolArgsForRemote(toolCall.getArguments());
             if (session != null) {
