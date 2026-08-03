@@ -67,7 +67,20 @@ import java.util.stream.Collectors;
 import com.openjiuwen.core.duplexagent.schema.MessageStamper;
 
 /**
- * Explicit ReAct loop with visible {@link ModelContext#addMessages} sequence.
+ * Java ReAct surface used by the duplex thin-shell.
+ * <p>
+ * <b>Rust-live role (Phase-3c hollow):</b> this class is a <em>shell</em> —
+ * type for {@code createReactLoop} / possible subclasses, plus static TLS
+ * forwarders ({@link #isBackgroundCompletionRound()}, {@link #bindTaskScope}, …)
+ * that rails and demo code call. The real invoke/stream engine is rust
+ * ({@code DuplexReActAgent} → JNI) when the rust handle is live; Java
+ * {@link #run} / {@link #runFromPending} are not entered on that path.
+ * <p>
+ * <b>Java-legacy role:</b> when {@code ensureJavaOrchestrationReady()} wires
+ * {@code ReActTaskExecutor} / {@code RoutingEventHandler}, the instance engine
+ * below ({@link #run}, {@link #invokePlanModelOnly}, …) still runs. Keep the
+ * body intact as the fallback until BBP smoke shows zero
+ * {@code runtime=java-legacy}.
  * <p>
  * Subclasses may override {@link #prepareModelContext} and {@link #addMessagesToContext}
  * for orchestration-aware context customization.
@@ -89,7 +102,11 @@ public class ReactLoop {
     private static final int LOG_PREVIEW_MAX = 200;
 
     protected final ReactRuntimeConfig runtimeConfig;
-    private final Model model;
+    /**
+     * Lazy: constructed on first java-legacy engine entry. Rust-live thin-shell
+     * never needs a Java {@link Model}.
+     */
+    private volatile Model model;
     private volatile boolean sessionUaAtomicityEnabled;
     private volatile UaCommitListener uaCommitListener = new NoOpUaCommitListener();
 
@@ -99,7 +116,23 @@ public class ReactLoop {
         if (config.getModelClientConfig() == null) {
             throw new IllegalStateException("model_client_config is required");
         }
-        this.model = new Model(config.getModelClientConfig(), config.getModelConfigObj());
+        // Defer new Model(...) until resolveModel() — agent construction on the
+        // rust-live path only needs this type + static TLS helpers.
+    }
+
+    /** Java-legacy Model client; created once on first engine use. */
+    private Model resolveModel() {
+        Model existing = model;
+        if (existing != null) {
+            return existing;
+        }
+        synchronized (this) {
+            if (model == null) {
+                ReActAgentConfig config = runtimeConfig.getReactConfig();
+                model = new Model(config.getModelClientConfig(), config.getModelConfigObj());
+            }
+            return model;
+        }
     }
 
     /**
@@ -175,6 +208,8 @@ public class ReactLoop {
             AgentSessionApi session,
             ContextEngine contextEngine,
             AbilityManager abilityManager) {
+        Loggers.AGENT.info(
+                "[duplex-runtime] runtime=java-legacy op=react_loop.invokePlanModelOnly");
         try {
             String query = MatcherQueryUtils.extractQuery(event);
             ReActAgentConfig config = runtimeConfig.getReactConfig();
@@ -218,6 +253,7 @@ public class ReactLoop {
             AbilityManager abilityManager,
             BaseAgent agentOwner,
             String agentTag) {
+        Loggers.AGENT.info("[duplex-runtime] runtime=java-legacy op=react_loop.run");
 
         String query = requireQuery(inputs);
         ReActAgentConfig config = runtimeConfig.getReactConfig();
@@ -265,6 +301,7 @@ public class ReactLoop {
             AbilityManager abilityManager,
             BaseAgent agentOwner,
             String agentTag) {
+        Loggers.AGENT.info("[duplex-runtime] runtime=java-legacy op=react_loop.runFromPending");
         if (pending == null || pending.getResponse() == null || pending.getContext() == null) {
             throw new IllegalArgumentException("LlmPendingResult with response and context is required");
         }
@@ -1570,7 +1607,7 @@ public class ReactLoop {
             ReActAgentConfig config) throws Exception {
         List<Object> messages = buildPreviewMessages(modelContext, query);
         List<ToolInfo> toolList = tools != null && !tools.isEmpty() ? tools : null;
-        return model.invoke(
+        return resolveModel().invoke(
                 messages,
                 toolList,
                 null,
@@ -1614,7 +1651,7 @@ public class ReactLoop {
         }
 
         if (!shouldStreamModel(session)) {
-            return model.invoke(
+            return resolveModel().invoke(
                     messages,
                     toolList,
                     null,
@@ -1636,7 +1673,7 @@ public class ReactLoop {
         }
 
         int[] chunkIndexRef = {0};
-        Iterator<AssistantMessageChunk> chunks = model.stream(
+        Iterator<AssistantMessageChunk> chunks = resolveModel().stream(
                 messages,
                 toolList,
                 null,

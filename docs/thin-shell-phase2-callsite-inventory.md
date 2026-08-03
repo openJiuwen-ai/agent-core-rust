@@ -57,28 +57,24 @@ From `DuplexControllerConfigSupport` usage tied to the rails above:
 
 | Site | Kind | Phase impact |
 |------|------|----------------|
-| `SystemReactLoop extends ReactLoop` | Subclass | **Blocks deleting ReactLoop** unless stub or demo change |
-| `SystemAgent.createReactLoop` | Override | Same |
-| `SystemAgentAbilityManager` | `ReactLoop.isBackgroundCompletionRound()` | Needs **static TLS / JNI bridge** equivalent on rust path |
+| External subclass of `ReactLoop` (if any) | Subclass hook via `createReactLoop` | Keep class + protected hooks; **2026-08 audit:** demo 8 agents do **not** override `createReactLoop` (inventory’s `SystemReactLoop` line is speculative / stale) |
+| `SystemAgentAbilityManager` | `ReactLoop.isBackgroundCompletionRound()` | Static TLS; rust path binds via JNI → `ReactRoundContext` |
 | `SurfaceNotifySaMsgOutputRail` | `ReactLoop.isBackgroundCompletionRound()` | Same |
-| Tests binding `ReactLoop.bindBackgroundCompletionRound` | Test harness | Keep static API or test against rust |
+| Tests binding `ReactLoop.bindBackgroundCompletionRound` | Test harness | Keep static API |
 
 Many demo rails only **mention** ReactLoop in javadoc (force-finish / TA commit semantics) — no compile dependency.
 
-### Framework (must stay until Phase 3/6)
+### Framework (shell stays; engine = java-legacy only)
 
 | Cluster | Role |
 |---------|------|
-| `DuplexReActAgent` field + `createReactLoop` / `getReactLoop` | Ctor wiring |
-| `ReActTaskExecutor` | Binds TLS (`bindTaskScope`, bg round, mcp progress, …) then runs loop |
-| `RoutingEventHandler` | Holds `ReactLoop` |
-| `DuplexController.wireUaAtomicity(ReactLoop)` | UA wiring |
+| `DuplexReActAgent` field + `createReactLoop` / `getReactLoop` | Type + subclass hook; **Model lazy** (Phase-3c) |
+| `ReActTaskExecutor` | Binds TLS then `run`/`runFromPending` — **only after** `ensureJavaOrchestrationReady` |
+| `RoutingEventHandler` | Holds `ReactLoop`; `invokePlanModelOnly` — same |
+| `DuplexController.wireUaAtomicity(ReactLoop)` | UA wiring when orchestration ready |
 | `BackgroundHistoryRail`, `McpInputRespRail`, `McpAsyncTaskProgressSupport`, `AbandonedCallHistoryFilterRail` | Static TLS helpers on `ReactLoop` |
 
-**Important:** On the **rust happy path**, Java `ReactLoop.run` is not the invoke engine, but **Java static TLS** (`isBackgroundCompletionRound`, mcp progress payload, …) may still be set only if something on the JNI callback path binds them. Phase 3 must either:
-
-- have rust set the same TLS via a small JNI “bind round flags” helper before dispatching rails, or  
-- move those flags into `AgentCallbackContext.extra` / session state.
+**Important:** On the **rust happy path**, Java `ReactLoop.run` is not the invoke engine. TLS for rails is bound by rust rail dispatch (`JniDuplexReActAgent.applyRoundContext` → `ReactRoundContext`), so `ReactLoop.isBackgroundCompletionRound()` still works.
 
 ---
 
@@ -113,7 +109,12 @@ Demo does **not** call `getController()` directly.
 6. **✅ Done (Phase-3b):** MCP async LLM rounds via {@code hostAgent.stream} so
    duplex path does not force {@code getController()} / Java EQ; Path A/B Json
    templates fold into the inputs map ({@code mcp_input_template}).
-7. **Next:** further hollow (optional no-op ReactLoop body); eventually delete deferred Java impl packages once Java-legacy MCP controller path is unused.
+7. **✅ Done (Phase-3c hollow ReactLoop):** keep class + static TLS + subclass hooks;
+   lazy Java {@code Model}; {@code run}/{@code runFromPending}/{@code invokePlanModelOnly}
+   remain for java-legacy only and log {@code [duplex-runtime] runtime=java-legacy}.
+   Do **not** no-op {@code run} while the legacy escape hatch exists.
+8. **Next:** delete deferred Java orchestration packages only after BBP smoke shows
+   near-zero {@code runtime=java-legacy}.
 
 ---
 

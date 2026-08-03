@@ -113,6 +113,11 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
     private final DuplexControllerApiProxy duplexControllerApi;
     private final ConcurrentContextEngine contextEngine;
     private final ReactRuntimeConfig runtimeConfig;
+    /**
+     * Thin-shell Phase-3c: type + TLS/subclass surface. Rust-live invoke/stream
+     * does not call {@link ReactLoop#run}; the engine body is only entered via
+     * java-legacy orchestration ({@link #ensureJavaOrchestrationReady()}).
+     */
     private final ReactLoop reactLoop;
     /**
      * Phase-3 hollow ctor: when rust is live, Java TaskScheduler / EventQueue /
@@ -276,6 +281,10 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
         }
     }
 
+    /**
+     * Factory for the Java ReAct shell. Override in subclasses for custom
+     * context hooks; on the rust-live path the instance is not the invoke engine.
+     */
     protected ReactLoop createReactLoop(ReactRuntimeConfig runtimeConfig) {
         return new ReactLoop(runtimeConfig);
     }

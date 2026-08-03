@@ -107,6 +107,9 @@ public final class ReActTaskExecutor extends TaskExecutor {
         session.updateState(Map.of(ReactLoop.REACT_LLM_OUTPUT_STREAMED, false));
         try {
             if (inputs.pending() != null) {
+                Loggers.AGENT.info(
+                        "[duplex-runtime] runtime=java-legacy op=react_task_executor.runFromPending taskId={}",
+                        task != null ? task.getTaskId() : "?");
                 result = reactLoop.runFromPending(
                         inputs.pending(),
                         session,
@@ -115,6 +118,9 @@ public final class ReActTaskExecutor extends TaskExecutor {
                         asBaseAgent(ownerAgent),
                         agentTag);
             } else {
+                Loggers.AGENT.info(
+                        "[duplex-runtime] runtime=java-legacy op=react_task_executor.run taskId={}",
+                        task != null ? task.getTaskId() : "?");
                 result = reactLoop.run(
                         inputs.userInput(),
                         session,
