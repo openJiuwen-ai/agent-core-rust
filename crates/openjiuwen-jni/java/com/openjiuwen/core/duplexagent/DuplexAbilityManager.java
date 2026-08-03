@@ -8,7 +8,6 @@ import com.openjiuwen.core.common.exception.BaseError;
 import com.openjiuwen.core.common.exception.StatusCode;
 import com.openjiuwen.core.common.logging.Loggers;
 import com.openjiuwen.core.controller.Controller;
-import com.openjiuwen.core.runner.drunner.remoteclient.A2aCapableRemoteAgent;
 import com.openjiuwen.core.foundation.llm.schema.ToolCall;
 import com.openjiuwen.core.foundation.llm.schema.ToolMessage;
 import com.openjiuwen.core.runner.Runner;
@@ -23,10 +22,8 @@ import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackEvent;
 import com.openjiuwen.core.singleagent.rail.RailExecutor;
 import com.openjiuwen.core.duplexagent.schema.InFlightDelegationKeys;
-import com.openjiuwen.core.duplexagent.delegation.RemoteA2aProgressSpeakBridge;
 import com.openjiuwen.core.singleagent.rail.ToolCallInputsWithMeta;
 import com.openjiuwen.core.singleagent.rail.ToolCallInputs;
-import com.openjiuwen.core.duplexagent.stream.AgentStreamEventEmitter;
 import com.openjiuwen.core.foundation.tool.Tool;
 import com.openjiuwen.core.foundation.tool.ToolCard;
 import com.openjiuwen.core.foundation.tool.schema.ToolInfo;
@@ -55,7 +52,6 @@ import com.openjiuwen.core.singleagent.AbilityExecutionError;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSinkSource;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSink;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskPromptConfig;
-import com.openjiuwen.core.duplexagent.base.RemoteToolStreamTracker;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskContracts;
 /**
  * Duplex {@link AbilityManager} with optional parallel tool execution per batch.
@@ -432,7 +428,10 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncTask
                         }
                     }
 
-                    ToolExecutionEntry result = executeSingleToolCallWithA2a(ctx, toolCall, session, tag);
+                    // Thin-shell: Java RemoteA2aStreamBridge removed. A2A tool
+                    // columns live in rust (remote_tool_column_bridge / Bridging
+                    // executeTools). Java path always uses non-streaming invoke.
+                    ToolExecutionEntry result = executeSingleToolCall(toolCall, session, tag, ctx);
 
                     if (ctx.getInputs() instanceof ToolCallInputs inputs) {
                         inputs.setToolCall(toolCall);
@@ -444,92 +443,6 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncTask
                     return result;
                 }
         ).orElseGet(() -> new ToolExecutionEntry(null, null));
-    }
-
-    private ToolExecutionEntry executeSingleToolCallWithA2a(
-            AgentCallbackContext ctx,
-            ToolCall toolCall,
-            Session session,
-            String tag
-    ) {
-        String toolName = toolCall.getName();
-        Object ability = get(toolName);
-        if (!(ability instanceof AgentCard agentCard)) {
-            return executeSingleToolCall(toolCall, session, tag, ctx);
-        }
-        String agentId = agentCard.getId() != null ? agentCard.getId() : agentCard.getName();
-        Object agentInstance = Runner.resourceMgr().getAgent(agentId);
-        if (!(agentInstance instanceof A2aCapableRemoteAgent remoteAgent) || !remoteAgent.isStreamingEnabled()) {
-            return executeSingleToolCall(toolCall, session, tag, ctx);
-        }
-        // Thin-shell: Java RemoteA2aStreamBridge is java-legacy only. Rust-live
-        // Bridging.executeTools owns A2A; default path uses non-streaming invoke.
-        if (!DuplexReActAgent.isJavaLegacyFallbackEnabled(true)) {
-            Loggers.AGENT.debug(
-                    "[duplex-runtime] runtime=rust op=ability_a2a_skip_java_stream_bridge tool={}",
-                    toolName);
-            return executeSingleToolCall(toolCall, session, tag, ctx);
-        }
-        try {
-            Map<String, Object> toolArgs = parseToolArgsForRemote(toolCall.getArguments());
-            if (session != null) {
-                toolArgs.putIfAbsent(
-                        "conversation_id",
-                        session.getSessionId() + ":" + toolCall.getId());
-            }
-            AgentStreamEventEmitter streamEmitter = RemoteA2aStreamBridge.resolveEmitter(ctx);
-            RemoteToolStreamTracker streamTracker = new RemoteToolStreamTracker();
-            Object result = remoteAgent.invokeStreaming(
-                    toolArgs,
-                    event -> {
-                        RemoteA2aStreamBridge.forward(
-                                event,
-                                toolCall.getId(),
-                                toolCall.getName(),
-                                streamTracker,
-                                streamEmitter);
-                        RemoteA2aProgressSpeakBridge.forward(event, ctx, streamEmitter, toolCall.getName());
-                    });
-            // Barged navi COMPLETE may only land on the terminal merged map; ensure POI reaches SSE.
-            RemoteA2aStreamBridge.flushFinalOutput(
-                    result,
-                    toolCall.getId(),
-                    toolCall.getName(),
-                    streamTracker,
-                    streamEmitter);
-            String content = result instanceof Map<?, ?> map
-                    ? formatToolResultContent(stringifyRemoteResult(map))
-                    : formatToolResultContent(result);
-            ToolMessage toolMessage = ToolMessage.builder()
-                    .content(content)
-                    .toolCallId(toolCall.getId())
-                    .build();
-            return new ToolExecutionEntry(result, toolMessage);
-        } catch (Exception e) {
-            String detail = e instanceof BaseError be
-                    ? be.toString()
-                    : (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
-            String errorMsg = "Agent execution error: " + detail;
-            Loggers.AGENT.error(errorMsg, e);
-            throw buildRemoteExecutionError(toolCall, errorMsg);
-        }
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> parseToolArgsForRemote(String rawArgs) {
-        return parseToolArgsToMutableMap(rawArgs);
-    }
-
-    private static Object stringifyRemoteResult(Map<?, ?> map) {
-        Object output = map.get("output");
-        if (output != null && !String.valueOf(output).isBlank()) {
-            return output;
-        }
-        Object response = map.get("response");
-        if (response != null && !String.valueOf(response).isBlank()) {
-            return response;
-        }
-        return map;
     }
 
     @Override

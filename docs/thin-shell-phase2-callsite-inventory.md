@@ -13,9 +13,8 @@ Related observability: `[duplex-runtime]` (`runtime=rust`).
 | `ua/` retained (java-legacy callers) | ✅ |
 | Slim DuplexReActAgent (hydrator + Bridging AM extract) | ✅ ~935 |
 | Extract `DuplexStreamSupport` (streamCb + parse) | ✅ agent ~807 |
-| Gate `RemoteA2aStreamBridge` behind `java_legacy` | ✅ rust-live skips Java A2A stream bridge |
+| Gate then **delete** `RemoteA2aStreamBridge` | ✅ zero java_legacy A2A hits (BBP logs + default off) |
 | `McpAsyncTaskOperations.cancel/refresh` → rust JNI | ✅ |
-| `RemoteA2aStreamBridge` | ✅ keep (java-legacy A2A tool column only) |
 | BBP multi-service live smoke | ✅ ran (see below) |
 
 ### Live smoke (2026-08-03, stack restarted on new jar)
@@ -48,8 +47,13 @@ Manual:
   matcher registration (registry replace-by-id) so local `car_control` dual-writes when
   `carcontrol-agent-enabled=false`.
 - CarControl A2A still often >45s → E2E yaml timeouts
+- **`RemoteA2aStreamBridge` deleted (2026-08-03):** sole Java call-site was
+  `DuplexAbilityManager.executeSingleToolCallWithA2a`, gated behind
+  `openjiuwen.duplex.java_legacy` / `OPENJIUWEN_DUPLEX_JAVA_LEGACY` (default off when
+  rust-live). BBP logs show only `runtime=rust … java_orchestration=removed`; zero
+  `remote_a2a_stream_bridge` / java_legacy env hits. Tool-column streaming lives in
+  rust `remote_tool_column_bridge`.
 
 ### Remaining optional
 - Further DuplexReActAgent slim (config merge / matcher wiring)
-- Delete `RemoteA2aStreamBridge` only after zero `java_legacy` A2A hits
 - Triage MCP-004/005/007 + A2A sync smoke asserts (timing / shape)
