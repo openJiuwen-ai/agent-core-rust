@@ -1400,6 +1400,17 @@ impl ReactLoop {
                 tool_call.arguments
             );
         }
+        // Bind the OS-thread bridge so A2A frames polled inside nested Java→JNI
+        // re-entry can still reach the SA tool column (task_local emitter is not
+        // visible across `block_on`). Single-tool is the common remote-agent path;
+        // parallel multi-tool shares one bridge (last bind wins) — deferred.
+        if let Some(tool_call) = tool_calls.first() {
+            crate::duplexagent::stream::remote_tool_column_bridge::bind(
+                event_emitter.clone(),
+                tool_call.id.as_deref().unwrap_or(""),
+                &tool_call.name,
+            );
+        }
         // Java dispatches `abilityManager.execute(ctx, toolCalls, session, agentTag)`
         // and zips `entries` against `toolCalls` by index. Rust's `execute`
         // returns `Vec<(Value, Option<ToolMessage>)>` already aligned 1:1 with
@@ -1408,6 +1419,7 @@ impl ReactLoop {
         let entries = ability_manager
             .execute(ctx, tool_calls, None, agent_tag)
             .await;
+        crate::duplexagent::stream::remote_tool_column_bridge::clear();
         let mut tool_messages: Vec<ToolMessage> = Vec::new();
         for (i, entry) in entries.into_iter().enumerate() {
             let ToolExecutionEntry {

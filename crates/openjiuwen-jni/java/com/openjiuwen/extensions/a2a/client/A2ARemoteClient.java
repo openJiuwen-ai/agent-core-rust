@@ -6,6 +6,7 @@ package com.openjiuwen.extensions.a2a.client;
 
 import com.openjiuwen.core.runner.drunner.remoteclient.RemoteClient;
 import com.openjiuwen.core.runner.drunner.remoteclient.RemoteClientConfig;
+import com.openjiuwen.core.duplexagent.JniRemoteToolColumn;
 import com.openjiuwen.core.duplexagent.schema.DeferredA2aHandoffSettle;
 import com.openjiuwen.core.duplexagent.schema.PendingRemoteDelegationKeys;
 import com.openjiuwen.extensions.a2a.common.A2AAgentCardAdapter;
@@ -263,7 +264,8 @@ public class A2ARemoteClient implements RemoteClient {
                 if (mapped == null || mapped.isEmpty()) {
                     continue;
                 }
-                if (handleNativeEvent(mapped, rawEvents, onEvent, timing, eventCounter, firstEventLogged)) {
+                if (handleNativeEvent(
+                        mapped, rawEvents, onEvent, timing, eventCounter, firstEventLogged, agentName)) {
                     break;
                 }
             }
@@ -293,6 +295,9 @@ public class A2ARemoteClient implements RemoteClient {
         merged.put(
                 PendingRemoteDelegationKeys.REMOTE_BASE_URL,
                 A2aClientSpecMapper.resolveServiceBaseUrl(effectiveCard));
+        // Ensure terminal output reaches the SA tool column even when mid-flight
+        // deltas were skipped (non-streaming onEvent path / empty incremental).
+        JniRemoteToolColumn.flushFinalOutput(merged, agentName);
         return merged;
     }
 
@@ -302,7 +307,8 @@ public class A2ARemoteClient implements RemoteClient {
             Consumer<Map<String, Object>> onEvent,
             A2aTimingLog.Span timing,
             AtomicInteger eventCounter,
-            AtomicBoolean firstEventLogged) {
+            AtomicBoolean firstEventLogged,
+            String agentName) {
         A2aClientTaskSupport.extractTaskId(mapped).ifPresent(id -> activeTaskId = id);
         int eventIndex = eventCounter.incrementAndGet();
         if (firstEventLogged.compareAndSet(false, true)) {
@@ -312,6 +318,10 @@ public class A2ARemoteClient implements RemoteClient {
                     "eventKind", A2aClientTaskSupport.describeMappedEventKind(mapped))));
         }
         rawEvents.add(mapped);
+        // Always try the OS-thread tool-column bridge (bound by ReactLoop.invoke_tools).
+        // onEvent may be null when Runner.runAgent uses invoke() rather than
+        // DuplexAbilityManager's streaming consumer.
+        JniRemoteToolColumn.forwardWireEvent(mapped, agentName);
         if (onEvent != null) {
             onEvent.accept(A2ATransformer.fromA2aResponse(mapped));
         }

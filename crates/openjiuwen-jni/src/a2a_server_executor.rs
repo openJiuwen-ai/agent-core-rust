@@ -77,6 +77,14 @@ impl AgentExecutor for RustA2aExecutor {
         let agent_id = self.agent_id.clone();
 
         let (tx, rx) = mpsc::channel::<Result<StreamResponse, A2AError>>(64);
+        // Emit Working immediately so the SSE response commits headers before
+        // the DA LLM runs. Without this, clients block in sendStreamingStart
+        // until the first real artifact (~full DA latency).
+        let _ = tx.try_send(Ok(task_state(
+            TaskState::Working,
+            &task_id,
+            &context_id,
+        )));
         crate::TOKIO_RUNTIME.spawn(async move {
             if let Err(e) = drive_agent(&agent_id, &query, &task_id, &context_id, tx).await {
                 log::error!(
