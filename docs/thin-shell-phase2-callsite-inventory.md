@@ -2,7 +2,7 @@
 
 Related observability: `[duplex-runtime]` (`runtime=rust`).
 
-## Status (2026-08-03, post live smoke)
+## Status (2026-08-03, post-bridge-delete smoke)
 
 | Item | Status |
 |------|--------|
@@ -13,47 +13,38 @@ Related observability: `[duplex-runtime]` (`runtime=rust`).
 | `ua/` retained (java-legacy callers) | ✅ |
 | Slim DuplexReActAgent (hydrator + Bridging AM extract) | ✅ ~935 |
 | Extract `DuplexStreamSupport` (streamCb + parse) | ✅ agent ~807 |
-| Gate then **delete** `RemoteA2aStreamBridge` | ✅ zero java_legacy A2A hits (BBP logs + default off) |
+| Gate then **delete** `RemoteA2aStreamBridge` | ✅ zero java_legacy A2A hits |
 | `McpAsyncTaskOperations.cancel/refresh` → rust JNI | ✅ |
-| BBP multi-service live smoke | ✅ ran (see below) |
+| BBP live smoke (pre-delete bridge) | ✅ 14/24 (58.3%) |
+| BBP live smoke **after bridge delete** | ✅ **17/24 (70.8%)** |
 
-### Live smoke (2026-08-03, stack restarted on new jar)
+### Live smoke (2026-08-03 ~23:02, post `RemoteA2aStreamBridge` delete)
 
-Stack: `./stop.sh` → `./start.sh` (system/media/navi/carcontrol/mcp/... all health 200).
+Prep: `mvn clean install -DskipTests` (agent-core-rust; bridge class absent) →
+`./stop.sh` → `./start.sh` (all health 200). Manual: weather matcher ✅;
+async-cancel `cancelled=false` ✅. Logs: `runtime=rust … java_orchestration=removed`;
+**zero** `remote_a2a_stream_bridge` / `runtime=java-legacy`.
 
-Manual:
-- `/api/chat` weather matcher → preset reply ✅
-- `/api/chat/async-cancel/no-such-task` → JNI `mcp_async_cancel_task` logged, `cancelled=false` ✅
-- `/api/chat/stream/events` weather → status/message/done ✅
-
-`python execute.py -t smoke --timeout 120` → **14/24 PASS (58.3%)**
+`python execute.py -t smoke --timeout 120` → **17/24 PASS (70.8%)**
+(report: `/tmp/report_smoke_post_bridge.json`)
 
 | Group | Result | Notes |
 |-------|--------|-------|
-| MCP-SMK-001/002/003/006 | PASS | tools/list, sync call, async create, **tasks/cancel** |
-| MCP-SMK-004/005/007 | FAIL | poll timing / input_required / screensnap settle (mock timing) |
-| A2A-SMK-004/005 | PASS | stream send + agent card |
-| A2A-SMK-001/002/003/006/007 | FAIL | sync message/send checks (slow / assert shape) |
+| MCP-SMK-001/002/003/006 | PASS | tools/list, sync, async create, **tasks/cancel** |
+| MCP-SMK-004/005/007 | FAIL | poll timing / input_required / screensnap (same class) |
+| A2A-SMK-001/002/004/005/006 | PASS | sync send/get + stream + card + navi (**↑ vs 14/24**) |
+| A2A-SMK-003/007 | FAIL | tasks/cancel assert; carcontrol sync assert |
 | E2E-0144/0145 | PASS | cross-domain + tool events |
 | E2E-0097 | PASS | 6/6 dataset rows |
-| E2E-0038/0039 | FAIL | body has `tool_name=carcontrol-agent` + 空调文案; fail is timing/`max_time_ms` (same as b2 handoff) |
+| E2E-0038/0039 | FAIL | carcontrol timing/`max_time_ms` |
 
-### Known gaps observed in smoke
-- Demo `application.properties` sets `demo.remote.carcontrol-agent-enabled=true`, so
-  `SystemAgent` passes `enableCarControlMatcher=false` (`!carControlAgentEnabled`).
-  Only `qa_weather` is registered by design; 车窗/空调走 LLM→`carcontrol-agent` A2A.
-- Latent bug fixed: `enableCarControlMatcher` is assigned **after** `super()`, so ctor-time
-  `configureMatchers()` never saw the flag. `DuplexReActAgent.configure()` now re-runs
-  matcher registration (registry replace-by-id) so local `car_control` dual-writes when
-  `carcontrol-agent-enabled=false`.
-- CarControl A2A still often >45s → E2E yaml timeouts
-- **`RemoteA2aStreamBridge` deleted (2026-08-03):** sole Java call-site was
-  `DuplexAbilityManager.executeSingleToolCallWithA2a`, gated behind
-  `openjiuwen.duplex.java_legacy` / `OPENJIUWEN_DUPLEX_JAVA_LEGACY` (default off when
-  rust-live). BBP logs show only `runtime=rust … java_orchestration=removed`; zero
-  `remote_a2a_stream_bridge` / java_legacy env hits. Tool-column streaming lives in
-  rust `remote_tool_column_bridge`.
+### Known gaps
+- Demo `carcontrol-agent-enabled=true` → only `qa_weather` matcher by design; HVAC via A2A.
+- `configure()` re-registers matchers after subclass fields (local car_control dual-write when remote off).
+- CarControl A2A often >45s → E2E yaml timeouts (BBP; don't change without approval).
+- Bridge delete: no regression (14/24 → 17/24). Java class delete needs `mvn clean install`
+  (plain `install` left stale `.class` in jar once).
 
 ### Remaining optional
 - Further DuplexReActAgent slim (config merge / matcher wiring)
-- Triage MCP-004/005/007 + A2A sync smoke asserts (timing / shape)
+- Triage MCP-004/005/007 + A2A-003/007 smoke asserts (timing / shape)
