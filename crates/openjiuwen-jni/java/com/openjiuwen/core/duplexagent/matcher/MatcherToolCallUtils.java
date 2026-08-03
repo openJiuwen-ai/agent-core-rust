@@ -12,13 +12,13 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Helpers for building {@link ToolCall} instances from matcher output.
+ * Matcher helpers: build framework {@link ToolCall}s from match params maps.
  */
-public final class MatcherToolCalls {
+public final class MatcherToolCallUtils {
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
-    private MatcherToolCalls() {
+    private MatcherToolCallUtils() {
     }
 
     public static ToolCall fromMap(String id, String toolName, Map<String, Object> args) {

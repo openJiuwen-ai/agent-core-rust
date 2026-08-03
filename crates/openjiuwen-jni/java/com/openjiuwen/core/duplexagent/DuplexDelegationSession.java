@@ -4,6 +4,9 @@
 
 package com.openjiuwen.core.duplexagent;
 
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSink;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSinkSource;
+import com.openjiuwen.core.duplexagent.base.DuplexHostAgent;
 import com.openjiuwen.core.duplexagent.delegation.BackgroundDelegationEventPublisher;
 import com.openjiuwen.core.duplexagent.delegation.InFlightDelegation;
 import com.openjiuwen.core.duplexagent.delegation.InFlightDelegationRegistry;
@@ -11,7 +14,13 @@ import com.openjiuwen.core.duplexagent.delegation.PendingRemoteDelegation;
 import com.openjiuwen.core.duplexagent.delegation.PendingRemoteDelegationStore;
 import com.openjiuwen.core.duplexagent.schema.BackgroundDelegationCompletionPayload;
 import com.openjiuwen.core.duplexagent.schema.BackgroundDelegationHandoff;
+import com.openjiuwen.core.duplexagent.schema.GatedToolCall;
+import com.openjiuwen.core.duplexagent.schema.GatedToolCallRegistry;
+import com.openjiuwen.core.duplexagent.schema.GatedToolCallStatus;
+import com.openjiuwen.core.duplexagent.schema.MessageStamper;
+import com.openjiuwen.core.duplexagent.schema.PendingRemoteDelegationKeys;
 import com.openjiuwen.core.duplexagent.schema.PendingRemoteView;
+import com.openjiuwen.core.runner.Runner;
 import com.openjiuwen.core.session.AgentSessionApi;
 import com.openjiuwen.core.session.Session;
 
@@ -27,6 +36,9 @@ import java.util.Map;
  * DTOs / stores under {@code duplexagent.delegation}.
  */
 public final class DuplexDelegationSession {
+
+    /** Map key for sticky remote base URL on A2A / tool results. */
+    public static final String REMOTE_BASE_URL = PendingRemoteDelegationKeys.REMOTE_BASE_URL;
 
     private DuplexDelegationSession() {
     }
@@ -78,10 +90,75 @@ public final class DuplexDelegationSession {
         return PendingRemoteDelegation.buildChildConversationId(hostSessionId, agentId);
     }
 
+    /** True when {@code sessionId} is a DA child conversation ({@code …:delegate:…}). */
+    public static boolean isDelegateSessionId(String sessionId) {
+        return sessionId != null && sessionId.contains(PendingRemoteDelegationKeys.DELEGATE_SESSION_INFIX);
+    }
+
+    // --- gated tool park (DA gate rail) ---
+
+    /**
+     * Park a planned toolCall until SA approves MCP. Prefer this over
+     * {@link GatedToolCallRegistry} / {@link GatedToolCall}.
+     */
+    public static void parkGatedTool(
+            Session session,
+            String callId,
+            String toolName,
+            String argumentsJson,
+            String hostTaskId,
+            String originalUserQuery) {
+        GatedToolCallRegistry.park(session, GatedToolCall.builder()
+                .callId(callId)
+                .toolName(toolName)
+                .argumentsJson(argumentsJson != null ? argumentsJson : "{}")
+                .hostTaskId(hostTaskId)
+                .originalUserQuery(originalUserQuery != null ? originalUserQuery : "")
+                .status(GatedToolCallStatus.WAITING)
+                .build());
+    }
+
+    /** Host task id stamped on the assistant message, or null. */
+    public static String hostTaskRefFromMetadata(Map<String, Object> assistantMetadata) {
+        if (assistantMetadata == null) {
+            return null;
+        }
+        Object ref = assistantMetadata.get(MessageStamper.TASK_REF_KEY);
+        if (ref == null || String.valueOf(ref).isBlank()) {
+            return null;
+        }
+        return String.valueOf(ref);
+    }
+
     // --- live in-flight (cross-DA gate) ---
 
     public static boolean hasLiveOpen(Session session, String agentId) {
         return !InFlightDelegationRegistry.listLiveOpenForAgent(session, agentId).isEmpty();
+    }
+
+    /**
+     * Test / fixture helper: register a live open in-flight row. Product rails should only
+     * query via {@link #hasLiveOpen} / {@link #otherLiveRemoteAgentIds}.
+     */
+    public static void registerLiveOpenForTests(
+            Session session,
+            String callId,
+            String toolName,
+            String userQuery,
+            String hostTaskId,
+            int uaTurnSeq) {
+        InFlightDelegationRegistry.register(session, InFlightDelegation.builder()
+                .callId(callId)
+                .toolName(toolName)
+                .userQuery(userQuery)
+                .hostTaskId(hostTaskId)
+                .uaTurnSeq(uaTurnSeq)
+                .build());
+    }
+
+    /** Test helper: clear live in-flight rows for a session. */
+    public static void clearLiveOpenForTests(String sessionId) {
+        InFlightDelegationRegistry.clearLiveSession(sessionId);
     }
 
     /**
@@ -130,6 +207,22 @@ public final class DuplexDelegationSession {
     /** Same map as {@link BackgroundDelegationHandoff#forceFinishResult()}. */
     public static Map<String, Object> handoffForceFinishResult() {
         return BackgroundDelegationHandoff.forceFinishResult();
+    }
+
+    /**
+     * Best-effort lookup of the host SA MCP async result sink (for sticky UI publish).
+     */
+    public static McpAsyncTaskResultSink resolveMcpAsyncResultSink() {
+        try {
+            Object sa = Runner.resourceMgr().getAgent("system-agent");
+            if (sa instanceof DuplexHostAgent host
+                    && host.getAbilityManager() instanceof McpAsyncTaskResultSinkSource source) {
+                return source.getMcpAsyncTaskResultSink();
+            }
+        } catch (RuntimeException ignored) {
+            // best-effort
+        }
+        return null;
     }
 
     private static PendingRemoteView toView(PendingRemoteDelegation delegation) {

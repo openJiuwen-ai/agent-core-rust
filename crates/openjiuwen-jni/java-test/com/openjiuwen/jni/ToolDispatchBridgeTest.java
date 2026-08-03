@@ -7,7 +7,7 @@ package com.openjiuwen.jni;
 import com.openjiuwen.core.foundation.tool.ToolCard;
 import com.openjiuwen.core.foundation.tool.function.LocalFunction;
 import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
-import com.openjiuwen.core.duplexagent.ReActControllerAgent;
+import com.openjiuwen.core.duplexagent.DuplexReActAgent;
 import com.openjiuwen.core.duplexagent.react.ReactRuntimeConfig;
 import com.openjiuwen.core.singleagent.agents.ReActAgentConfig;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
@@ -89,7 +89,7 @@ class ToolDispatchBridgeTest {
         AgentCard card = new AgentCard();
         card.setName("mcp_bridge_ci");
         card.setDescription("ci");
-        ReActControllerAgent agent = new ReActControllerAgent(card, runtimeConfig, null);
+        DuplexReActAgent agent = new DuplexReActAgent(card, runtimeConfig, null);
 
         McpServerConfig config = McpServerConfig.builder()
                 .serverId("ci-mcp-server")
@@ -119,7 +119,7 @@ class ToolDispatchBridgeTest {
         AgentCard owner = new AgentCard();
         owner.setName("agent_ability_ci_owner");
         owner.setDescription("ci");
-        ReActControllerAgent agent = new ReActControllerAgent(owner, runtimeConfig, null);
+        DuplexReActAgent agent = new DuplexReActAgent(owner, runtimeConfig, null);
 
         AgentCard remote = new AgentCard();
         remote.setId("ci-remote-agent");

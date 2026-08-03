@@ -94,7 +94,7 @@ public class Controller {
     public void setConfig(ControllerConfig config) {
         this.config = config;
         // Re-propagate to the event handler so a late setConfig (e.g.
-        // ReActControllerAgent calling controller.setConfig(flagTrueConfig) AFTER
+        // DuplexReActAgent calling controller.setConfig(flagTrueConfig) AFTER
         // setEventHandler ran in the constructor with the default flag-false config)
         // reaches the handler. Without this the RoutingEventHandler keeps the default
         // config and ParallelCoordination.isEnabled returns false (no_matcher) even

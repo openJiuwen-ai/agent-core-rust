@@ -36,7 +36,7 @@ import java.util.function.Supplier;
  * Signature-mirrored thin-delegator skeleton: {@link #runAgent},
  * {@link #runAgentStreaming} and {@link #release} mirror agent-core-java's
  * static facade so cockpit consumers ({@code RunnerA2aAgentHandler},
- * {@code ReActControllerAgent}) compile unchanged.
+ * {@code DuplexReActAgent}) compile unchanged.
  *
  * <p><b>Phase 3d state:</b> {@code start}/{@code stop}/{@code release} (3d-3)
  * and {@code runAgent}/{@code runAgentStreaming} (3d-4) delegate to the Rust

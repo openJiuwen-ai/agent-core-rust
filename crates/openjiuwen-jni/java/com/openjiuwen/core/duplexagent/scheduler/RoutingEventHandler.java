@@ -33,7 +33,7 @@ import com.openjiuwen.core.singleagent.AbilityManager;
 import com.openjiuwen.core.duplexagent.base.DuplexHostAgent;
 import com.openjiuwen.core.duplexagent.schema.BackgroundDelegationCompletionPayload;
 import com.openjiuwen.core.duplexagent.schema.InFlightDelegationKeys;
-import com.openjiuwen.core.duplexagent.schema.InFlightPlaceholderFormatter;
+import com.openjiuwen.core.duplexagent.schema.InFlightSyntheticTaFormatter;
 import com.openjiuwen.core.duplexagent.delegation.InFlightPlaceholderService;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskProgressPayload;
 import com.openjiuwen.core.duplexagent.schema.RemoteDelegationProgressPayload;
@@ -251,7 +251,7 @@ public final class RoutingEventHandler extends EventHandler {
         }
         InFlightPlaceholderService.CommitResult commitResult =
                 InFlightPlaceholderService.commitPlaceholdersForNewUserTurn(
-                        contextEngine, session, uaTurnSeq, resolveInFlightPlaceholderFormatter());
+                        contextEngine, session, uaTurnSeq, resolveInFlightSyntheticTaFormatter());
         cancelSupersededHostTasks(commitResult);
     }
 
@@ -268,12 +268,12 @@ public final class RoutingEventHandler extends EventHandler {
                 commitResult.supersededHostTaskIds());
     }
 
-    private InFlightPlaceholderFormatter resolveInFlightPlaceholderFormatter() {
+    private InFlightSyntheticTaFormatter resolveInFlightSyntheticTaFormatter() {
         if (ownerAgent == null) {
-            return InFlightPlaceholderFormatter.DEFAULT;
+            return InFlightSyntheticTaFormatter.DEFAULT;
         }
-        InFlightPlaceholderFormatter formatter = ownerAgent.getInFlightPlaceholderFormatter();
-        return formatter != null ? formatter : InFlightPlaceholderFormatter.DEFAULT;
+        InFlightSyntheticTaFormatter formatter = ownerAgent.getInFlightSyntheticTaFormatter();
+        return formatter != null ? formatter : InFlightSyntheticTaFormatter.DEFAULT;
     }
 
     private static void copyDeferredA2aTaskId(InputEvent event, Task task) {

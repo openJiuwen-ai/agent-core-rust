@@ -4,13 +4,13 @@
 
 package com.openjiuwen.core.duplexagent.base;
 
-import com.openjiuwen.core.duplexagent.schema.InFlightPlaceholderFormatter;
+import com.openjiuwen.core.duplexagent.schema.InFlightSyntheticTaFormatter;
 import com.openjiuwen.core.singleagent.AbilityManager;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
 
 /**
  * Host agent surface used by orchestration/capability packages without importing root
- * {@code ReActControllerAgent}.
+ * {@code DuplexReActAgent}.
  */
 public interface DuplexHostAgent {
 
@@ -23,7 +23,7 @@ public interface DuplexHostAgent {
     /**
      * Formatter for in-flight placeholder T/A; never null (falls back to DEFAULT).
      */
-    InFlightPlaceholderFormatter getInFlightPlaceholderFormatter();
+    InFlightSyntheticTaFormatter getInFlightSyntheticTaFormatter();
 
     /**
      * When true, background-completion rounds publish via

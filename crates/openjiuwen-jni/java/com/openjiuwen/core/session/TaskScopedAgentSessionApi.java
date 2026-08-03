@@ -12,21 +12,26 @@ import com.openjiuwen.core.session.stream.StreamMode;
 import com.openjiuwen.core.session.stream.StreamWriter;
 
 import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import com.openjiuwen.core.session.AgentSessionApi;
+import java.util.function.BiConsumer;
 
-import com.openjiuwen.core.session.SessionStreamRefRegistry;
 /**
  * Extension-layer {@link AgentSessionApi} with task-scoped stream routing,
  * deferred checkpoint when sibling parallel streams remain active, and MCP async
  * stream reopen helpers ({@link #reopenStreamIfNeeded()}).
+ *
+ * <p>This type is {@code final}: apps must not subclass it. Register demo/product
+ * fields via {@link Builder#attr(String, Object)} / {@link #putAttr(String, Object)}
+ * and lifecycle via {@link Builder#onPreRun(BiConsumer)}.
  */
-public class TaskScopedAgentSessionApi extends AgentSessionApi {
+public final class TaskScopedAgentSessionApi extends AgentSessionApi {
 
     private static final int POST_DONE = 0x2;
 
@@ -36,27 +41,91 @@ public class TaskScopedAgentSessionApi extends AgentSessionApi {
     private static final Field QUEUE_BACKING_FIELD = resolveField(AsyncStreamQueue.class, "streamQueue");
 
     private final Map<String, StreamWriter<?>> taskWriters = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Object> attrs = new ConcurrentHashMap<>();
+    private final List<BiConsumer<TaskScopedAgentSessionApi, Object>> preRunHooks = new ArrayList<>();
     private volatile String currentTaskId;
 
-    public TaskScopedAgentSessionApi(String sessionId, Map<String, Object> envs, Object card) {
+    private TaskScopedAgentSessionApi(String sessionId, Map<String, Object> envs, Object card) {
         super(sessionId, envs, card);
     }
 
-    public TaskScopedAgentSessionApi(String sessionId, Map<String, Object> envs, Object card,
-                                  List<StreamMode> streamModes) {
+    private TaskScopedAgentSessionApi(String sessionId, Map<String, Object> envs, Object card,
+                                      List<StreamMode> streamModes) {
         super(sessionId, envs, card, streamModes);
     }
 
-    public TaskScopedAgentSessionApi(String sessionId, Map<String, Object> envs) {
-        super(sessionId, envs);
+    public static Builder builder() {
+        return new Builder();
     }
 
-    public TaskScopedAgentSessionApi(String sessionId) {
-        super(sessionId);
+    public static TaskScopedAgentSessionApi create(String sessionId, Map<String, Object> envs, Object card) {
+        return builder().sessionId(sessionId).envs(envs).card(card).build();
     }
 
-    public TaskScopedAgentSessionApi() {
-        super();
+    public static TaskScopedAgentSessionApi create(String sessionId, Map<String, Object> envs, Object card,
+                                                   List<StreamMode> streamModes) {
+        return builder().sessionId(sessionId).envs(envs).card(card).streamModes(streamModes).build();
+    }
+
+    public static AgentSessionApi ensure(AgentSessionApi session) {
+        if (session instanceof TaskScopedAgentSessionApi taskSession) {
+            return taskSession;
+        }
+        return session;
+    }
+
+    public Object getAttr(String key) {
+        return key == null ? null : attrs.get(key);
+    }
+
+    @SuppressWarnings("unchecked")
+    public <T> T getAttr(String key, Class<T> type) {
+        Object value = getAttr(key);
+        if (value == null || type == null || !type.isInstance(value)) {
+            return null;
+        }
+        return (T) value;
+    }
+
+    public Object getAttr(String key, Object defaultValue) {
+        Object value = getAttr(key);
+        return value != null ? value : defaultValue;
+    }
+
+    public void putAttr(String key, Object value) {
+        if (key == null || key.isBlank()) {
+            return;
+        }
+        if (value == null) {
+            attrs.remove(key);
+            return;
+        }
+        attrs.put(key, value);
+    }
+
+    public Map<String, Object> getAttrs() {
+        return Map.copyOf(attrs);
+    }
+
+    public boolean hasAttr(String key) {
+        return key != null && attrs.containsKey(key);
+    }
+
+    /**
+     * Register an additional preRun hook after construction (e.g. late wiring).
+     */
+    public void addPreRunHook(BiConsumer<TaskScopedAgentSessionApi, Object> hook) {
+        if (hook != null) {
+            preRunHooks.add(hook);
+        }
+    }
+
+    @Override
+    public void preRun(Object inputs) {
+        super.preRun(inputs);
+        for (BiConsumer<TaskScopedAgentSessionApi, Object> hook : List.copyOf(preRunHooks)) {
+            hook.accept(this, inputs);
+        }
     }
 
     public void bindTaskWriter(String taskId, StreamWriter<?> writer) {
@@ -109,22 +178,6 @@ public class TaskScopedAgentSessionApi extends AgentSessionApi {
             }
         }
         return (StreamWriter) getInner().streamWriterManager().getOutputWriter();
-    }
-
-    public static TaskScopedAgentSessionApi create(String sessionId, Map<String, Object> envs, Object card) {
-        return new TaskScopedAgentSessionApi(sessionId, envs, card);
-    }
-
-    public static TaskScopedAgentSessionApi create(String sessionId, Map<String, Object> envs, Object card,
-                                                List<StreamMode> streamModes) {
-        return new TaskScopedAgentSessionApi(sessionId, envs, card, streamModes);
-    }
-
-    public static AgentSessionApi ensure(AgentSessionApi session) {
-        if (session instanceof TaskScopedAgentSessionApi taskSession) {
-            return taskSession;
-        }
-        return session;
     }
 
     public boolean streamEmitterIsClosed() {
@@ -201,15 +254,12 @@ public class TaskScopedAgentSessionApi extends AgentSessionApi {
         AgentSession inner = getInner();
         int refs = SessionStreamRefRegistry.getRefCount(getSessionId());
         if (refs > 0) {
-            // Sibling sticky-session streams still own the shared emitter — only mark that this
-            // invoke finished. Closing here races parallel A2A/React hosts (emitter already isClosed).
             markPostDone();
             Loggers.SESSION.debug(
                     "[TASK-SESSION] postRun deferred emitter-close/checkpoint sessionId={}, refs={}",
                     getSessionId(), refs);
             return;
         }
-        // Last (or sole) stream: tear down even if a sibling already marked postDone while refs>0.
         markPostDone();
         closeEmitterIfOpen(inner);
         runCheckpoint(inner);
@@ -335,6 +385,70 @@ public class TaskScopedAgentSessionApi extends AgentSessionApi {
             return null;
         }
     }
+
+    /**
+     * Fluent construction for task-scoped sessions. Prefer this over subclassing.
+     */
+    public static final class Builder {
+        private String sessionId;
+        private Map<String, Object> envs;
+        private Object card;
+        private List<StreamMode> streamModes;
+        private final Map<String, Object> attrs = new LinkedHashMap<>();
+        private final List<BiConsumer<TaskScopedAgentSessionApi, Object>> preRunHooks = new ArrayList<>();
+
+        public Builder sessionId(String sessionId) {
+            this.sessionId = sessionId;
+            return this;
+        }
+
+        public Builder envs(Map<String, Object> envs) {
+            this.envs = envs;
+            return this;
+        }
+
+        public Builder card(Object card) {
+            this.card = card;
+            return this;
+        }
+
+        public Builder streamModes(List<StreamMode> streamModes) {
+            this.streamModes = streamModes;
+            return this;
+        }
+
+        public Builder attr(String key, Object value) {
+            if (key != null && !key.isBlank() && value != null) {
+                attrs.put(key, value);
+            }
+            return this;
+        }
+
+        public Builder attrs(Map<String, Object> values) {
+            if (values != null) {
+                for (Map.Entry<String, Object> entry : values.entrySet()) {
+                    attr(entry.getKey(), entry.getValue());
+                }
+            }
+            return this;
+        }
+
+        public Builder onPreRun(BiConsumer<TaskScopedAgentSessionApi, Object> hook) {
+            if (hook != null) {
+                preRunHooks.add(hook);
+            }
+            return this;
+        }
+
+        public TaskScopedAgentSessionApi build() {
+            TaskScopedAgentSessionApi session = streamModes != null
+                    ? new TaskScopedAgentSessionApi(sessionId, envs, card, streamModes)
+                    : new TaskScopedAgentSessionApi(sessionId, envs, card);
+            for (Map.Entry<String, Object> entry : attrs.entrySet()) {
+                session.attrs.put(entry.getKey(), entry.getValue());
+            }
+            session.preRunHooks.addAll(preRunHooks);
+            return session;
+        }
+    }
 }
-
-

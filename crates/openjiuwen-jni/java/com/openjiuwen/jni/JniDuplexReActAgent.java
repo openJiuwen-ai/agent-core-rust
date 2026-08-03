@@ -1,15 +1,15 @@
 package com.openjiuwen.jni;
 
 /**
- * JNI wrapper for the Rust duplex {@code ReActControllerAgent}.
+ * JNI wrapper for the Rust duplex {@code DuplexReActAgent}.
  *
  * <p>Thin bridge (mirrors {@link JniControllerAgent}): holds a rust agent-id
  * handle in the {@code DUPLEX_REACT_AGENT_REGISTRY} and delegates
  * invoke/stream/configure/getConfig to the rust
- * {@code ReActControllerAgent}. The duplex java
- * {@code ReActControllerAgent} (in {@code com.openjiuwen.core.duplexagent})
+ * {@code DuplexReActAgent}. The duplex java
+ * {@code DuplexReActAgent} (in {@code com.openjiuwen.core.duplexagent})
  * wraps this bridge so the demo agents (which {@code extends
- * ReActControllerAgent}) run unmodified on the rust-native agent.
+ * DuplexReActAgent}) run unmodified on the rust-native agent.
  *
  * <p>All I/O is JSON strings. {@code configJson} carries the serde-able
  * {@code ReactRuntimeConfig} fields ({@code react_config}/{@code system_prompt}
@@ -22,14 +22,14 @@ package com.openjiuwen.jni;
  * <p>Rail/callback dispatch: the 4-arg {@link #dispatchCallback} is the
  * duplex counterpart of {@link JniReActAgent#dispatchCallback}, the only
  * difference being it sets {@code ctx.agent = agent} (the Java
- * {@code ReActControllerAgent} instance passed at register time, which itself
+ * {@code DuplexReActAgent} instance passed at register time, which itself
  * {@code implements DuplexHostAgent}). This lets delegation rails
  * ({@code InFlightLocalToolInterruptRail}) reach
  * {@code ctx.getAgent().getDuplexController().getConfig()} on the rust path.
  * The singleagent 3-arg {@link JniReActAgent#dispatchCallback} is untouched —
  * fully isolated.
  */
-public class JniReActControllerAgent {
+public class JniDuplexReActAgent {
 
     private String agentId;
 
@@ -37,7 +37,7 @@ public class JniReActControllerAgent {
         NativeLibLoader.load();
     }
 
-    public JniReActControllerAgent(String id, String name, String description, String configJson) {
+    public JniDuplexReActAgent(String id, String name, String description, String configJson) {
         this.agentId = nativeCreate(id, name, description, configJson);
     }
 
@@ -97,7 +97,7 @@ public class JniReActControllerAgent {
 
     /**
      * Register a rail/callback for a specific event, plus the Java
-     * {@code ReActControllerAgent} instance to dispatch back into as
+     * {@code DuplexReActAgent} instance to dispatch back into as
      * {@code ctx.agent}. Wraps the Java {@code callback}
      * (a {@code Consumer<AgentCallbackContext>}) as a Rust {@code AgentRail}
      * and registers it via {@code register_rail}. The Rust react_loop fires
@@ -107,7 +107,7 @@ public class JniReActControllerAgent {
      *
      * @param eventOrdinal  the {@link com.openjiuwen.core.singleagent.rail.AgentCallbackEvent#ordinal()}
      * @param callback      Java {@code Consumer<AgentCallbackContext>} (opaque Object)
-     * @param agent         the Java {@code ReActControllerAgent} instance (its {@code this});
+     * @param agent         the Java {@code DuplexReActAgent} instance (its {@code this});
      *                      set as {@code ctx.agent} so delegation rails reach it
      * @param priority      lower runs first (currently unused)
      */
@@ -128,7 +128,7 @@ public class JniReActControllerAgent {
      * Duplex counterpart of
      * {@link JniReActAgent#dispatchCallback(Object, String, String)}: same
      * parseInputs/GSON logic, but sets {@code ctx.agent = agent} (the Java
-     * {@code ReActControllerAgent} passed at register time, a
+     * {@code DuplexReActAgent} passed at register time, a
      * {@code DuplexHostAgent}) so delegation rails that depend on
      * {@code ctx.getAgent()} work on the rust path.
      *

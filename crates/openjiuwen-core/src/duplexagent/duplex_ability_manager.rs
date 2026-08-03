@@ -138,7 +138,7 @@ pub struct DuplexAbilityManager {
     duplex_mcp_tool_cache: Mutex<HashMap<String, Arc<AsyncMcpTool>>>,
     /// Late-registered tool cards (schema only) added via the JNI `&self` path
     /// (2c-β-4: `add_tool_shared`). Same `Arc::get_mut` impedance as
-    /// [`crate::duplexagent::react::react_controller_agent::ReActControllerAgent::register_rail_shared`]
+    /// [`crate::duplexagent::react::react_controller_agent::DuplexReActAgent::register_rail_shared`]
     /// — the `init()`-stashed `Weak` back-refs block `&mut self.add`, so a
     /// shared inbox under a `Mutex` is the only reachable write path. Drained as
     /// a snapshot by [`list_tool_info`] (merged with `base`). Tool *instances*
@@ -204,7 +204,7 @@ impl DuplexAbilityManager {
     }
 
     /// `&self` variant of [`Self::add`] for the duplex JNI late-registration
-    /// path. The duplex registry stores `Arc<ReActControllerAgent>` with no
+    /// path. The duplex registry stores `Arc<DuplexReActAgent>` with no
     /// inner `Mutex`, so the `&mut self.add` trait path is served by `take` +
     /// `Arc::get_mut` + re-insert — but `init()` stashed a `Weak` back-ref into
     /// the controller's executor/handler (cycle break), and `Arc::get_mut`
@@ -1064,12 +1064,12 @@ mod tests {
     // --- assemble_tool_kwargs controller/session wiring (mcp.task direct) ----
 
     use crate::duplexagent::react::ReactRuntimeConfig;
-    use crate::duplexagent::react::react_controller_agent::ReActControllerAgent;
+    use crate::duplexagent::react::react_controller_agent::DuplexReActAgent;
     use crate::session::agent_session::TaskScopedAgentSessionApi;
     use crate::single_agent::react_config::ReActAgentConfig;
 
     fn sink_test_card() -> AgentCard {
-        AgentCard::new("react-ctrl-1", "ReActControllerAgent", "test host")
+        AgentCard::new("react-ctrl-1", "DuplexReActAgent", "test host")
     }
 
     fn sink_test_runtime_config() -> ReactRuntimeConfig {
@@ -1081,8 +1081,8 @@ mod tests {
         ReactRuntimeConfig::new(rc, "system prompt")
     }
 
-    async fn sink_build_agent() -> Arc<ReActControllerAgent> {
-        ReActControllerAgent::new(sink_test_card(), sink_test_runtime_config(), None)
+    async fn sink_build_agent() -> Arc<DuplexReActAgent> {
+        DuplexReActAgent::new(sink_test_card(), sink_test_runtime_config(), None)
             .await
             .expect("agent builds")
     }

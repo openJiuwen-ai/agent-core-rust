@@ -8,6 +8,7 @@ import com.openjiuwen.core.common.logging.Loggers;
 import com.openjiuwen.core.context.ContextEngine;
 import com.openjiuwen.core.context.ContextWindow;
 import com.openjiuwen.core.context.ModelContext;
+import com.openjiuwen.core.context.SessionHistoryLoader;
 import com.openjiuwen.core.duplexagent.matcher.MatcherQueryUtils;
 import com.openjiuwen.core.duplexagent.matcher.coordinator.LlmPendingResult;
 import com.openjiuwen.core.controller.schema.Event;

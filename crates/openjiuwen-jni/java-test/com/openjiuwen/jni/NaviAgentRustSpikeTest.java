@@ -4,7 +4,7 @@
 
 package com.openjiuwen.jni;
 
-import com.openjiuwen.core.duplexagent.ReActControllerAgent;
+import com.openjiuwen.core.duplexagent.DuplexReActAgent;
 import com.openjiuwen.core.duplexagent.react.ReactRuntimeConfig;
 import com.openjiuwen.core.foundation.tool.function.LocalFunction;
 import com.openjiuwen.core.session.Session;
@@ -30,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Phase 2d spike: drive the rust-native {@link ReActControllerAgent} (the
+ * Phase 2d spike: drive the rust-native {@link DuplexReActAgent} (the
  * thin-shell base that {@code NaviAgent} delegates to) end-to-end against a
  * real model endpoint, to surface the true blocker for the duplex sink.
  *
@@ -84,7 +84,7 @@ class NaviAgentRustSpikeTest {
         card.setName("navi_spike");
         card.setDescription("NaviAgent rust-spike stand-in");
 
-        ReActControllerAgent agent = new ReActControllerAgent(card, runtimeConfig, null);
+        DuplexReActAgent agent = new DuplexReActAgent(card, runtimeConfig, null);
         System.out.println("[spike] step1 agent constructed: " + agent.getClass().getName());
 
         // Reflect jniAgent to confirm the rust handle is live (construction
@@ -214,7 +214,7 @@ class NaviAgentRustSpikeTest {
     /** Records the java echo func's invocation (2c-β-6 dispatch-bridge proof). */
     private static final AtomicReference<String> ECHO_INVOCATION = new AtomicReference<>();
 
-    private void invokeAndRecord(ReActControllerAgent agent, Map<String, Object> inputs,
+    private void invokeAndRecord(DuplexReActAgent agent, Map<String, Object> inputs,
                                  Session session, String label) {
         try {
             Object result = agent.invoke(inputs, session);

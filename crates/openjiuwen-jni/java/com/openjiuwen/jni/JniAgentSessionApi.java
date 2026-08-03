@@ -18,7 +18,7 @@ import java.util.Map;
  * <p><b>Why not wire in stage 2</b> (source-verified controller→session consumer chain):
  * the real consumers of {@code AgentSessionApi}/{@code TaskScopedAgentSessionApi} are the
  * Java controller (stage 3) + Java singleagent (stage 5). Navi POI production path runs
- * fully in Java: {@code HostReActAgent} → {@code ReActControllerAgent.invokeController}
+ * fully in Java: {@code HostReActAgent} → {@code DuplexReActAgent.invokeController}
  * → Java {@code Controller.invoke} → Java {@code ReactLoop} (1615 LOC, pure Java).
  * The Rust {@code single_agent/react_agent.rs::react_loop_invoke} (592 LOC, real ReAct
  * loop) is a <b>separate</b> agent registration path ({@code JniReActAgent}) that navi

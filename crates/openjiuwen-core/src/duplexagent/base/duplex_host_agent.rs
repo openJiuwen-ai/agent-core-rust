@@ -1,5 +1,5 @@
 //! Narrow host-agent surface for orchestration/capability packages without
-//! importing root-assembly `ReActControllerAgent`. Mirrors Java
+//! importing root-assembly `DuplexReActAgent`. Mirrors Java
 //! `com.openjiuwen.core.duplexagent.base.DuplexHostAgent`.
 
 use std::sync::Arc;
@@ -27,7 +27,7 @@ pub trait DuplexHostAgent: Send + Sync {
     /// `DuplexController::stream`, which is not on the `DuplexControllerApi`
     /// trait) and the spawned background task must outlive the borrow. Java's
     /// `getDuplexController()` returns the concrete `Controller`; this mirrors
-    /// it. Default `None` (the concrete `ReActControllerAgent` overrides it to
+    /// it. Default `None` (the concrete `DuplexReActAgent` overrides it to
     /// `Some(Arc::clone(&self.controller))`).
     fn duplex_controller_arc(&self) -> Option<Arc<DuplexController>> {
         None
@@ -49,7 +49,7 @@ pub trait DuplexHostAgent: Send + Sync {
     /// to `ReactLoop::run` / `run_from_pending`), or `None` when the host is not
     /// an `AgentRef`. Mirrors Java's `ownerAgent instanceof AgentRef` (the react
     /// executor passes the owner to the react loop as the `BaseAgent` +
-    /// `AgentRef` owner). The concrete `ReActControllerAgent` overrides this to
+    /// `AgentRef` owner). The concrete `DuplexReActAgent` overrides this to
     /// `Some(self)`; until it sinks, `None` means the react loop runs without
     /// before-invoke rails - faithful to the "trait-before-impl" deferral.
     fn as_agent_ref(&self) -> Option<&dyn crate::single_agent::rail::AgentRef> {
@@ -61,7 +61,7 @@ pub trait DuplexHostAgent: Send + Sync {
     /// BackgroundCompletionQueryFormatterSource` else `agent.getRuntimeConfig()
     /// instanceof BackgroundCompletionQueryFormatterSource`. Rust has no
     /// reflection, so the host exposes its runtime-config formatter directly
-    /// through this method (the future `ReActControllerAgent` impl delegates to
+    /// through this method (the future `DuplexReActAgent` impl delegates to
     /// its `ReactRuntimeConfig`, which implements
     /// `BackgroundCompletionQueryFormatterSource`). Default `None` -> the
     /// controller/publisher falls back to

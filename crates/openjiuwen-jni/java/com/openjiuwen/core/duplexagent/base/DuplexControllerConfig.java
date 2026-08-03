@@ -11,6 +11,29 @@ import com.openjiuwen.core.controller.ControllerConfig;
  */
 public class DuplexControllerConfig extends ControllerConfig {
 
+    /**
+     * Which built-in {@link com.openjiuwen.core.duplexagent.DuplexDelegationRails} bundle
+     * {@link com.openjiuwen.core.duplexagent.DuplexReActAgent#configure} should install.
+     */
+    public enum RailRole {
+        /** Do not auto-install host/worker delegation rails. */
+        NONE,
+        /** SA / host: {@code forHost()}. */
+        HOST,
+        /** DA / worker: {@code forWorkerUaAtomicity} when session UA is enabled. */
+        WORKER
+    }
+
+    /**
+     * Background-history mode for {@link RailRole#WORKER} (mirrors
+     * {@link com.openjiuwen.core.duplexagent.DuplexDelegationRails.WorkerBgHistory}).
+     */
+    public enum WorkerBgHistoryMode {
+        ISOLATED,
+        FULL_SESSION,
+        SINCE_PLACEHOLDER
+    }
+
     private String defaultTaskType = "default_task_type";
     private boolean enableParallelCoordination;
     private boolean enableImmediateMatcherToolDispatch;
@@ -22,6 +45,11 @@ public class DuplexControllerConfig extends ControllerConfig {
     private boolean enableInFlightDelegationPlaceholder;
     /** When true, dispatch a synthetic InputEvent when a placeholder delegation completes in the background. */
     private boolean enableBackgroundCompletionEvent;
+    /** Built-in duplex rail bundle role; applied on {@code DuplexReActAgent.configure}. */
+    private RailRole railRole = RailRole.NONE;
+    private WorkerBgHistoryMode workerBgHistoryMode = WorkerBgHistoryMode.ISOLATED;
+    /** When true, install {@code DuplexDelegationRails.forMcpInputResp()}. */
+    private boolean enableMcpInputResp;
 
     public String getDefaultTaskType() {
         return defaultTaskType;
@@ -80,5 +108,31 @@ public class DuplexControllerConfig extends ControllerConfig {
 
     public void setEnableBackgroundCompletionEvent(boolean enableBackgroundCompletionEvent) {
         this.enableBackgroundCompletionEvent = enableBackgroundCompletionEvent;
+    }
+
+    public RailRole getRailRole() {
+        return railRole != null ? railRole : RailRole.NONE;
+    }
+
+    public void setRailRole(RailRole railRole) {
+        this.railRole = railRole != null ? railRole : RailRole.NONE;
+    }
+
+    public WorkerBgHistoryMode getWorkerBgHistoryMode() {
+        return workerBgHistoryMode != null ? workerBgHistoryMode : WorkerBgHistoryMode.ISOLATED;
+    }
+
+    public void setWorkerBgHistoryMode(WorkerBgHistoryMode workerBgHistoryMode) {
+        this.workerBgHistoryMode = workerBgHistoryMode != null
+                ? workerBgHistoryMode
+                : WorkerBgHistoryMode.ISOLATED;
+    }
+
+    public boolean isEnableMcpInputResp() {
+        return enableMcpInputResp;
+    }
+
+    public void setEnableMcpInputResp(boolean enableMcpInputResp) {
+        this.enableMcpInputResp = enableMcpInputResp;
     }
 }
