@@ -30,14 +30,9 @@ import com.openjiuwen.core.duplexagent.stream.AgentStreamEventEmitter;
 import com.openjiuwen.core.foundation.tool.Tool;
 import com.openjiuwen.core.foundation.tool.ToolCard;
 import com.openjiuwen.core.foundation.tool.schema.ToolInfo;
-import com.openjiuwen.core.duplexagent.async.tool.AsyncMcpTool;
-import com.openjiuwen.core.foundation.tool.mcp.task.McpTaskToolCard;
-import com.openjiuwen.core.foundation.tool.mcp.task.McpTaskToolCards;
-import com.openjiuwen.core.duplexagent.async.client.AsyncMcpClients;
 import com.openjiuwen.core.foundation.tool.mcp.client.McpTaskClientRegistrar;
 import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
 import com.openjiuwen.core.foundation.tool.mcp.McpTool;
-import com.openjiuwen.core.foundation.tool.mcp.McpToolCard;
 import com.openjiuwen.core.session.SessionContextHolder;
 import com.openjiuwen.core.workflow.WorkflowCard;
 
@@ -48,7 +43,6 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -77,8 +71,6 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncTask
     private boolean parallelToolExecutionEnabled;
     private McpAsyncTaskResultSink mcpAsyncTaskResultSink;
     private McpAsyncTaskPromptConfig mcpAsyncTaskPromptConfig = McpAsyncTaskPromptConfig.DEFAULT;
-
-    private final ConcurrentHashMap<String, AsyncMcpTool> duplexMcpToolCache = new ConcurrentHashMap<>();
 
     public void setMcpAsyncTaskResultSink(McpAsyncTaskResultSink sink) {
         this.mcpAsyncTaskResultSink = sink;
@@ -608,7 +600,7 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncTask
             throw buildRemoteExecutionError(toolCall, errorMsg);
         }
 
-        Map<String, Object> responseMeta = AsyncMcpTool.drainResponseMetaSink(invokeKwargs);
+        Map<String, Object> responseMeta = drainResponseMetaSink(invokeKwargs);
         if (ctx != null && ctx.getInputs() instanceof ToolCallInputsWithMeta inputs && !responseMeta.isEmpty()) {
             inputs.setToolResponseMeta(responseMeta);
         }
@@ -660,23 +652,26 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncTask
         return kwargs;
     }
 
+    /**
+     * Thin-shell: Java {@code AsyncMcpTool} wrap removed; rust owns mcp.task.
+     * Identity-passthrough for leftover java-legacy ability paths.
+     */
     Tool resolveDuplexMcpTool(Tool tool) {
-        if (tool instanceof AsyncMcpTool) {
-            return tool;
+        return tool;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> drainResponseMetaSink(Map<String, Object> kwargs) {
+        if (kwargs == null) {
+            return Map.of();
         }
-        if (!(tool instanceof McpTool mcpTool)) {
-            return tool;
+        Object sink = kwargs.get(McpAsyncTaskContracts.RESPONSE_META_SINK_KWARG);
+        if (!(sink instanceof Map<?, ?> sinkMap) || sinkMap.isEmpty()) {
+            return Map.of();
         }
-        ToolCard baseCard = tool.getCard();
-        String cacheKey = baseCard != null && baseCard.getId() != null
-                ? baseCard.getId()
-                : (baseCard != null ? baseCard.getName() : tool.toString());
-        return duplexMcpToolCache.computeIfAbsent(cacheKey, ignored -> {
-            McpTaskToolCard duplexCard = baseCard instanceof McpToolCard mcpCard
-                    ? McpTaskToolCards.upgrade(mcpCard)
-                    : McpTaskToolCards.upgrade(new McpToolCard());
-            return new AsyncMcpTool(AsyncMcpClients.resolveClient(mcpTool), duplexCard);
-        });
+        Map<String, Object> copy = new LinkedHashMap<>();
+        sinkMap.forEach((key, value) -> copy.put(String.valueOf(key), value));
+        return Map.copyOf(copy);
     }
 
     private static Object invokeToolDirect(

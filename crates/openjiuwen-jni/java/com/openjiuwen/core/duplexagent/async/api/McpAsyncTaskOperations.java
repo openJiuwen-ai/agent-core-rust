@@ -4,10 +4,10 @@
 
 package com.openjiuwen.core.duplexagent.async.api;
 
-import com.openjiuwen.core.duplexagent.async.runner.McpAsyncTaskContext;
+import com.openjiuwen.core.common.logging.Loggers;
 
 /**
- * Layer B lifecycle operations for async MCP tasks.
+ * Thin-shell stub: Java MCP async runner was removed; cancel/refresh need rust JNI later.
  */
 public final class McpAsyncTaskOperations {
 
@@ -15,21 +15,19 @@ public final class McpAsyncTaskOperations {
     }
 
     /**
-     * Cancels a live async MCP task by its server task id.
-     *
-     * @return {@code true} when a live context was found and cancelled
+     * @return always {@code false} until rust live-task cancel JNI lands
      */
     public static boolean cancelTask(String mcpTaskId) {
-        return McpAsyncTaskContext.cancelByTaskId(mcpTaskId);
+        Loggers.AGENT.warning(
+                "[duplex-runtime] McpAsyncTaskOperations.cancelTask stubbed (rust path); mcpTaskId={}",
+                mcpTaskId);
+        return false;
     }
 
-    /**
-     * Refreshes the delegation A2A task id on a live async MCP runner context.
-     */
     public static void refreshDelegationA2aTaskId(String mcpTaskId, String a2aTaskId) {
-        McpAsyncTaskContext liveContext = McpAsyncTaskContext.findLiveContext(mcpTaskId);
-        if (liveContext != null) {
-            liveContext.refreshDelegationA2aTaskId(a2aTaskId);
-        }
+        Loggers.AGENT.debug(
+                "[duplex-runtime] McpAsyncTaskOperations.refreshDelegationA2aTaskId stubbed; "
+                        + "mcpTaskId={} a2aTaskId={}",
+                mcpTaskId, a2aTaskId);
     }
 }

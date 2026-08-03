@@ -1,45 +1,24 @@
-# Thin-shell Phase 2 — `getDuplexController` / `ReactLoop` call-site inventory
+# Thin-shell Phase 2 — call-site inventory / status
 
-Purpose: decide the **minimum JNI proxy surface** before Phase 3 can stop constructing the Java `DuplexController` / `ReactLoop` engine.
+Related observability: `[duplex-runtime]` (`runtime=rust`).
 
-Related Phase 1 observability: log tag `[duplex-runtime]` (`runtime=rust` | `runtime=java-legacy`).
-
----
-
-## Status (2026-08-03)
-
-**Phase 0–4 + Phase 6a–6c largely done.**
+## Status (2026-08-03, post async cut)
 
 | Item | Status |
 |------|--------|
-| Observability `[duplex-runtime]` | ✅ |
-| `DuplexControllerApiProxy` (rust JNI publish only) | ✅ |
-| Hollow ctor / no Java EQ | ✅ **Java EQ/scheduler deleted** |
-| Matcher / task-executor dual-write | ✅ |
-| `executeTools` JNI + Bridging AM | ✅ |
-| `ReactLoop` stub (TLS + `SystemReactLoop` hooks) | ✅ |
-| Delete `scheduler/` orchestration + `matcher/coordinator/` + `ReActTaskExecutor` | ✅ |
-| `JniDuplexTaskExecutorAdapter` moved to `matcher/` | ✅ |
-| Delete `async/` impl + `ua/` | ❌ deferred (demo/rails still reference) |
-| BBP multi-service smoke | ❌ pending install + live services |
-| Slim `DuplexReActAgent` to ~200–400 lines | ⏳ partial (orchestration removed; file still large) |
+| Java EQ / scheduler / coordinator deleted | ✅ |
+| ReactLoop stub (TLS + SystemReactLoop hooks) | ✅ |
+| executeTools JNI + Bridging AM | ✅ |
+| `async/api` kept; `tool/runner/client/rails/progress/input` deleted | ✅ |
+| `ua/` retained (hollow controller / helpers) | ✅ keep stubs |
+| BBP multi-service live smoke | ❌ pending |
+| Slim DuplexReActAgent further | ⏳ optional |
 
-### Deleted this cut
-- `scheduler/DuplexTaskScheduler.java`, `ParallelEventQueue.java`, `RoutingEventHandler.java`
-- `react/ReActTaskExecutor.java`
-- entire `matcher/coordinator/`
+### Local / BBP gates
+- `mvn -DskipTests compile` + adapter/hydrate/spike tests
+- BBP `system_agent_service` (+ media) compile against installed jar
 
-### Remaining (do not blind-delete)
-- `async/{tool,runner,client,rails,progress,input}` — `DuplexAbilityManager` MCP wrap + demo `McpAsyncTaskResultSink`
-- `ua/` — still used by hollow `DuplexController` / rails / placeholder helpers
-- Demo-facing types listed in plan §A/B (keep)
-
-### Local gate
-- `mvn -DskipTests compile` ✅
-- Adapter/hydrate unit tests ✅
-- `SystemAgentMatcherSpikeTest` (weather / car-control / chat / executeTools) ✅
-
-### Next
-1. BBP `./build.sh --install` + multi-agent smoke; grep for accidental `java-legacy`
-2. Phase 6e/6f: stub or JNI-only MCP async ops → delete `async/` impl; shrink `ua/`
-3. Further slim `DuplexReActAgent` / optional hollow-delete of unused `DuplexController` methods
+### Remaining optional cleanup
+- No-op / shrink `UaCommitHelper` bodies; collapse `SessionUaGate` if unused at runtime
+- Delete `RemoteA2aStreamBridge` after confirming zero java-legacy ability A2A hits
+- JNI for `McpAsyncTaskOperations.cancelTask` (currently stub → false)

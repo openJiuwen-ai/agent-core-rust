@@ -4,13 +4,10 @@
 
 package com.openjiuwen.core.duplexagent.async.api;
 
-import com.openjiuwen.core.duplexagent.async.progress.McpAsyncTaskProgressDeliveryLatch;
-import com.openjiuwen.core.duplexagent.async.progress.McpAsyncTaskProgressHolder;
 import com.openjiuwen.core.duplexagent.react.ReactLoop;
-import com.openjiuwen.core.duplexagent.schema.RemoteDelegationProgressPayload;
 
 /**
- * Layer B helpers for resolving and settling MCP async task progress payloads.
+ * Thin-shell: resolve progress from rust→JNI TLS only (Java Holder/Latch removed).
  */
 public final class McpAsyncTaskProgressSupport {
 
@@ -18,30 +15,15 @@ public final class McpAsyncTaskProgressSupport {
     }
 
     /**
-     * Resolves the progress payload for a background completion round.
-     * Prefers the task-bound payload on {@link ReactLoop}; falls back to the holder cache.
+     * Prefers the task-bound payload on {@link ReactLoop} (hydrated via JNI round context).
      */
     public static McpAsyncTaskProgressPayload resolveProgressPayload(String mcpTaskId) {
-        McpAsyncTaskProgressPayload payload = ReactLoop.getMcpAsyncTaskProgressPayload();
-        if (payload == null && mcpTaskId != null) {
-            payload = McpAsyncTaskProgressHolder.poll(mcpTaskId);
-        }
-        if (payload == null && mcpTaskId != null) {
-            payload = McpAsyncTaskProgressHolder.peek(mcpTaskId);
-        }
-        return payload;
+        return ReactLoop.getMcpAsyncTaskProgressPayload();
     }
 
     /**
-     * Cleans up holder state and releases delivery latches after A2A settle.
+     * No-op: Java Holder/Latch cleanup removed; rust owns delivery latches.
      */
     public static void afterProgressSettled(String mcpTaskId, String stage) {
-        if (mcpTaskId != null) {
-            McpAsyncTaskProgressHolder.clear(mcpTaskId);
-        }
-        if (RemoteDelegationProgressPayload.STAGE_INPUT_REQUIRED.equalsIgnoreCase(stage)
-                && mcpTaskId != null) {
-            McpAsyncTaskProgressDeliveryLatch.complete(mcpTaskId, stage);
-        }
     }
 }
