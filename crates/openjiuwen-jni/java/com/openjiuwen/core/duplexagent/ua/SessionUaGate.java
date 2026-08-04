@@ -13,6 +13,8 @@ import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Per-session turn gate: later queries await prior turn U+A commit before proceeding.
+ * <p>Thin-shell: rust owns live UA ordering; this Java gate remains for hollow
+ * {@code DuplexController} / java-legacy matcher paths.
  */
 public final class SessionUaGate {
 

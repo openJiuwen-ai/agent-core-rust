@@ -9,6 +9,8 @@ mod helpers;
 mod jni_callback_tool;
 mod jni_stream_callback;
 mod jni_callback_rail;
+mod jni_callback_matcher;
+mod jni_callback_duplex_task_executor;
 mod jni_checkpointer;
 mod jni_mcp;
 mod jni_a2a;
@@ -30,6 +32,7 @@ mod jni_task_manager;
 mod jni_event_queue;
 mod jni_task_scheduler;
 mod jni_remote_tool_column;
+mod jni_mcp_async_task_ops;
 
 use std::sync::atomic::{AtomicPtr, Ordering};
 
@@ -89,6 +92,7 @@ pub extern "system" fn JNI_OnLoad(
     jni_event_queue::register_event_queue_methods(&mut env);
     jni_task_scheduler::register_task_scheduler_methods(&mut env);
     jni_remote_tool_column::register_methods(&mut env);
+    jni_mcp_async_task_ops::register_mcp_async_task_ops_methods(&mut env);
 
     log::info!("openjiuwen-jni JNI_OnLoad complete");
 

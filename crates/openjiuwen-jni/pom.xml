@@ -53,9 +53,27 @@
         -->
         <native.lib.name>libjiuwenrust_jni</native.lib.name>
         <native.workspace.dir>${project.basedir}/../..</native.workspace.dir>
+        <!-- Default: workspace target/debug. Override with -Dnative.target.dir=...
+             or activate profile cargo-target-dir when env CARGO_TARGET_DIR is set
+             (Cursor sandbox / custom cargo out dirs), otherwise Maven can ship a
+             stale .so that lacks newer JNI symbols (e.g. addMatcher). -->
         <native.target.dir>${native.workspace.dir}/target/debug</native.target.dir>
         <native.classifier.dir>native/${os.detected.name}/${os.detected.arch}</native.classifier.dir>
     </properties>
+
+    <profiles>
+        <profile>
+            <id>cargo-target-dir</id>
+            <activation>
+                <property>
+                    <name>env.CARGO_TARGET_DIR</name>
+                </property>
+            </activation>
+            <properties>
+                <native.target.dir>${env.CARGO_TARGET_DIR}/debug</native.target.dir>
+            </properties>
+        </profile>
+    </profiles>
 
     <dependencyManagement>
         <dependencies>

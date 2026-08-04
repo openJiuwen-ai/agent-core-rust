@@ -4,10 +4,11 @@
 
 package com.openjiuwen.core.duplexagent.async.api;
 
-import com.openjiuwen.core.duplexagent.async.runner.McpAsyncTaskContext;
+import com.openjiuwen.core.common.logging.Loggers;
+import com.openjiuwen.jni.JniMcpAsyncTaskOps;
 
 /**
- * Layer B lifecycle operations for async MCP tasks.
+ * Thin-shell facade over rust {@code McpAsyncTaskContext} live-registry ops via JNI.
  */
 public final class McpAsyncTaskOperations {
 
@@ -15,21 +16,38 @@ public final class McpAsyncTaskOperations {
     }
 
     /**
-     * Cancels a live async MCP task by its server task id.
-     *
-     * @return {@code true} when a live context was found and cancelled
+     * @return {@code true} when a live rust context was found and cancelled
      */
     public static boolean cancelTask(String mcpTaskId) {
-        return McpAsyncTaskContext.cancelByTaskId(mcpTaskId);
+        if (mcpTaskId == null || mcpTaskId.isBlank()) {
+            return false;
+        }
+        try {
+            boolean cancelled = JniMcpAsyncTaskOps.cancelTask(mcpTaskId);
+            Loggers.AGENT.info(
+                    "[duplex-runtime] runtime=rust op=McpAsyncTaskOperations.cancelTask "
+                            + "mcpTaskId={} cancelled={}",
+                    mcpTaskId, cancelled);
+            return cancelled;
+        } catch (UnsatisfiedLinkError | ExceptionInInitializerError e) {
+            Loggers.AGENT.warning(
+                    "[duplex-runtime] McpAsyncTaskOperations.cancelTask JNI unavailable: {}",
+                    e.toString());
+            return false;
+        }
     }
 
-    /**
-     * Refreshes the delegation A2A task id on a live async MCP runner context.
-     */
     public static void refreshDelegationA2aTaskId(String mcpTaskId, String a2aTaskId) {
-        McpAsyncTaskContext liveContext = McpAsyncTaskContext.findLiveContext(mcpTaskId);
-        if (liveContext != null) {
-            liveContext.refreshDelegationA2aTaskId(a2aTaskId);
+        if (mcpTaskId == null || mcpTaskId.isBlank()) {
+            return;
+        }
+        try {
+            JniMcpAsyncTaskOps.refreshDelegationA2aTaskId(mcpTaskId, a2aTaskId);
+        } catch (UnsatisfiedLinkError | ExceptionInInitializerError e) {
+            Loggers.AGENT.warning(
+                    "[duplex-runtime] McpAsyncTaskOperations.refreshDelegationA2aTaskId "
+                            + "JNI unavailable: {}",
+                    e.toString());
         }
     }
 }

@@ -8,14 +8,13 @@ import com.openjiuwen.core.common.exception.BaseError;
 import com.openjiuwen.core.common.exception.StatusCode;
 import com.openjiuwen.core.common.logging.Loggers;
 import com.openjiuwen.core.controller.Controller;
-import com.openjiuwen.core.runner.drunner.remoteclient.A2aCapableRemoteAgent;
 import com.openjiuwen.core.foundation.llm.schema.ToolCall;
 import com.openjiuwen.core.foundation.llm.schema.ToolMessage;
 import com.openjiuwen.core.runner.Runner;
 import com.openjiuwen.core.session.AgentSessionApi;
 import com.openjiuwen.core.session.Session;
-import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskPromptConfig;
-import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSink;
+import com.openjiuwen.core.duplexagent.base.DuplexControllerApi;
+import com.openjiuwen.core.duplexagent.base.DuplexHostAgent;
 import com.openjiuwen.core.runner.base.TagMatchStrategy;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
 import com.openjiuwen.core.singleagent.interrupt.ToolInterruptException;
@@ -23,21 +22,14 @@ import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackEvent;
 import com.openjiuwen.core.singleagent.rail.RailExecutor;
 import com.openjiuwen.core.duplexagent.schema.InFlightDelegationKeys;
-import com.openjiuwen.core.duplexagent.delegation.RemoteA2aProgressSpeakBridge;
 import com.openjiuwen.core.singleagent.rail.ToolCallInputsWithMeta;
 import com.openjiuwen.core.singleagent.rail.ToolCallInputs;
-import com.openjiuwen.core.duplexagent.stream.AgentStreamEventEmitter;
 import com.openjiuwen.core.foundation.tool.Tool;
 import com.openjiuwen.core.foundation.tool.ToolCard;
 import com.openjiuwen.core.foundation.tool.schema.ToolInfo;
-import com.openjiuwen.core.duplexagent.async.tool.AsyncMcpTool;
-import com.openjiuwen.core.foundation.tool.mcp.task.McpTaskToolCard;
-import com.openjiuwen.core.foundation.tool.mcp.task.McpTaskToolCards;
-import com.openjiuwen.core.duplexagent.async.client.AsyncMcpClients;
 import com.openjiuwen.core.foundation.tool.mcp.client.McpTaskClientRegistrar;
 import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
 import com.openjiuwen.core.foundation.tool.mcp.McpTool;
-import com.openjiuwen.core.foundation.tool.mcp.McpToolCard;
 import com.openjiuwen.core.session.SessionContextHolder;
 import com.openjiuwen.core.workflow.WorkflowCard;
 
@@ -48,7 +40,6 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -58,9 +49,9 @@ import com.openjiuwen.core.singleagent.AbilityManager;
 import com.openjiuwen.core.singleagent.AbilityManager.ToolExecutionEntry;
 
 import com.openjiuwen.core.singleagent.AbilityExecutionError;
-import com.openjiuwen.core.duplexagent.base.DuplexHostAgent;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSinkSource;
-import com.openjiuwen.core.duplexagent.base.RemoteToolStreamTracker;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSink;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskPromptConfig;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskContracts;
 /**
  * Duplex {@link AbilityManager} with optional parallel tool execution per batch.
@@ -76,8 +67,6 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncTask
     private boolean parallelToolExecutionEnabled;
     private McpAsyncTaskResultSink mcpAsyncTaskResultSink;
     private McpAsyncTaskPromptConfig mcpAsyncTaskPromptConfig = McpAsyncTaskPromptConfig.DEFAULT;
-
-    private final ConcurrentHashMap<String, AsyncMcpTool> duplexMcpToolCache = new ConcurrentHashMap<>();
 
     public void setMcpAsyncTaskResultSink(McpAsyncTaskResultSink sink) {
         this.mcpAsyncTaskResultSink = sink;
@@ -439,7 +428,10 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncTask
                         }
                     }
 
-                    ToolExecutionEntry result = executeSingleToolCallWithA2a(ctx, toolCall, session, tag);
+                    // Thin-shell: Java RemoteA2aStreamBridge removed. A2A tool
+                    // columns live in rust (remote_tool_column_bridge / Bridging
+                    // executeTools). Java path always uses non-streaming invoke.
+                    ToolExecutionEntry result = executeSingleToolCall(toolCall, session, tag, ctx);
 
                     if (ctx.getInputs() instanceof ToolCallInputs inputs) {
                         inputs.setToolCall(toolCall);
@@ -451,84 +443,6 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncTask
                     return result;
                 }
         ).orElseGet(() -> new ToolExecutionEntry(null, null));
-    }
-
-    private ToolExecutionEntry executeSingleToolCallWithA2a(
-            AgentCallbackContext ctx,
-            ToolCall toolCall,
-            Session session,
-            String tag
-    ) {
-        String toolName = toolCall.getName();
-        Object ability = get(toolName);
-        if (!(ability instanceof AgentCard agentCard)) {
-            return executeSingleToolCall(toolCall, session, tag, ctx);
-        }
-        String agentId = agentCard.getId() != null ? agentCard.getId() : agentCard.getName();
-        Object agentInstance = Runner.resourceMgr().getAgent(agentId);
-        if (!(agentInstance instanceof A2aCapableRemoteAgent remoteAgent) || !remoteAgent.isStreamingEnabled()) {
-            return executeSingleToolCall(toolCall, session, tag, ctx);
-        }
-        try {
-            Map<String, Object> toolArgs = parseToolArgsForRemote(toolCall.getArguments());
-            if (session != null) {
-                toolArgs.putIfAbsent(
-                        "conversation_id",
-                        session.getSessionId() + ":" + toolCall.getId());
-            }
-            AgentStreamEventEmitter streamEmitter = RemoteA2aStreamBridge.resolveEmitter(ctx);
-            RemoteToolStreamTracker streamTracker = new RemoteToolStreamTracker();
-            Object result = remoteAgent.invokeStreaming(
-                    toolArgs,
-                    event -> {
-                        RemoteA2aStreamBridge.forward(
-                                event,
-                                toolCall.getId(),
-                                toolCall.getName(),
-                                streamTracker,
-                                streamEmitter);
-                        RemoteA2aProgressSpeakBridge.forward(event, ctx, streamEmitter, toolCall.getName());
-                    });
-            // Barged navi COMPLETE may only land on the terminal merged map; ensure POI reaches SSE.
-            RemoteA2aStreamBridge.flushFinalOutput(
-                    result,
-                    toolCall.getId(),
-                    toolCall.getName(),
-                    streamTracker,
-                    streamEmitter);
-            String content = result instanceof Map<?, ?> map
-                    ? formatToolResultContent(stringifyRemoteResult(map))
-                    : formatToolResultContent(result);
-            ToolMessage toolMessage = ToolMessage.builder()
-                    .content(content)
-                    .toolCallId(toolCall.getId())
-                    .build();
-            return new ToolExecutionEntry(result, toolMessage);
-        } catch (Exception e) {
-            String detail = e instanceof BaseError be
-                    ? be.toString()
-                    : (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
-            String errorMsg = "Agent execution error: " + detail;
-            Loggers.AGENT.error(errorMsg, e);
-            throw buildRemoteExecutionError(toolCall, errorMsg);
-        }
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> parseToolArgsForRemote(String rawArgs) {
-        return parseToolArgsToMutableMap(rawArgs);
-    }
-
-    private static Object stringifyRemoteResult(Map<?, ?> map) {
-        Object output = map.get("output");
-        if (output != null && !String.valueOf(output).isBlank()) {
-            return output;
-        }
-        Object response = map.get("response");
-        if (response != null && !String.valueOf(response).isBlank()) {
-            return response;
-        }
-        return map;
     }
 
     @Override
@@ -607,7 +521,7 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncTask
             throw buildRemoteExecutionError(toolCall, errorMsg);
         }
 
-        Map<String, Object> responseMeta = AsyncMcpTool.drainResponseMetaSink(invokeKwargs);
+        Map<String, Object> responseMeta = drainResponseMetaSink(invokeKwargs);
         if (ctx != null && ctx.getInputs() instanceof ToolCallInputsWithMeta inputs && !responseMeta.isEmpty()) {
             inputs.setToolResponseMeta(responseMeta);
         }
@@ -631,9 +545,25 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncTask
                     && !inputs.getToolRequestMeta().isEmpty()) {
                 kwargs.put(McpAsyncTaskContracts.REQUEST_META_KWARG, inputs.getToolRequestMeta());
             }
-            if (ctx.getAgent() instanceof DuplexHostAgent host
-                    && host.getDuplexController() instanceof Controller controller) {
-                kwargs.put(McpAsyncTaskContracts.MCP_ASYNC_TASK_CONTROLLER_KWARG, controller);
+            if (ctx.getAgent() instanceof DuplexReActAgent duplexAgent) {
+                // Prefer host agent.stream (rust JNI) for MCP LLM rounds so we do not
+                // force ensureJavaOrchestrationReady via getController().
+                kwargs.put(
+                        McpAsyncTaskContracts.MCP_ASYNC_TASK_HOST_AGENT_KWARG,
+                        duplexAgent);
+                kwargs.put(
+                        McpAsyncTaskContracts.MCP_ASYNC_TASK_DUPLEX_API_KWARG,
+                        duplexAgent.getDuplexController());
+            } else if (ctx.getAgent() instanceof DuplexHostAgent host) {
+                DuplexControllerApi api = host.getDuplexController();
+                if (api != null) {
+                    kwargs.put(McpAsyncTaskContracts.MCP_ASYNC_TASK_DUPLEX_API_KWARG, api);
+                }
+                if (api instanceof Controller controller) {
+                    kwargs.put(McpAsyncTaskContracts.MCP_ASYNC_TASK_CONTROLLER_KWARG, controller);
+                }
+            } else if (ctx.getAgent() instanceof com.openjiuwen.core.singleagent.BaseAgent baseAgent) {
+                kwargs.put(McpAsyncTaskContracts.MCP_ASYNC_TASK_HOST_AGENT_KWARG, baseAgent);
             }
             if (mcpAsyncTaskResultSink != null) {
                 kwargs.put(McpAsyncTaskContracts.MCP_ASYNC_TASK_SINK_KWARG, mcpAsyncTaskResultSink);
@@ -643,23 +573,26 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncTask
         return kwargs;
     }
 
+    /**
+     * Thin-shell: Java {@code AsyncMcpTool} wrap removed; rust owns mcp.task.
+     * Identity-passthrough for leftover java-legacy ability paths.
+     */
     Tool resolveDuplexMcpTool(Tool tool) {
-        if (tool instanceof AsyncMcpTool) {
-            return tool;
+        return tool;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> drainResponseMetaSink(Map<String, Object> kwargs) {
+        if (kwargs == null) {
+            return Map.of();
         }
-        if (!(tool instanceof McpTool mcpTool)) {
-            return tool;
+        Object sink = kwargs.get(McpAsyncTaskContracts.RESPONSE_META_SINK_KWARG);
+        if (!(sink instanceof Map<?, ?> sinkMap) || sinkMap.isEmpty()) {
+            return Map.of();
         }
-        ToolCard baseCard = tool.getCard();
-        String cacheKey = baseCard != null && baseCard.getId() != null
-                ? baseCard.getId()
-                : (baseCard != null ? baseCard.getName() : tool.toString());
-        return duplexMcpToolCache.computeIfAbsent(cacheKey, ignored -> {
-            McpTaskToolCard duplexCard = baseCard instanceof McpToolCard mcpCard
-                    ? McpTaskToolCards.upgrade(mcpCard)
-                    : McpTaskToolCards.upgrade(new McpToolCard());
-            return new AsyncMcpTool(AsyncMcpClients.resolveClient(mcpTool), duplexCard);
-        });
+        Map<String, Object> copy = new LinkedHashMap<>();
+        sinkMap.forEach((key, value) -> copy.put(String.valueOf(key), value));
+        return Map.copyOf(copy);
     }
 
     private static Object invokeToolDirect(

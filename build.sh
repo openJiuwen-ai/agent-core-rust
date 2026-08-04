@@ -98,6 +98,19 @@ if [ "$DO_CLEAN" = 1 ]; then
 fi
 (cd "$WORKSPACE_DIR" && cargo build -p openjiuwen-jni) 2>&1 | tee -a "$LOG_FILE"
 
+# When CARGO_TARGET_DIR points outside the workspace (e.g. Cursor sandbox cache),
+# Maven's default copy path is still $WORKSPACE_DIR/target/debug. Sync the fresh
+# .so there so jar packaging and consumers always see the latest JNI symbols.
+if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+    SRC_SO="$CARGO_TARGET_DIR/debug/libjiuwenrust_jni.so"
+    DST_DIR="$WORKSPACE_DIR/target/debug"
+    if [ -f "$SRC_SO" ]; then
+        mkdir -p "$DST_DIR"
+        cp -f "$SRC_SO" "$DST_DIR/libjiuwenrust_jni.so"
+        echo "[$TIMESTAMP] Synced native lib from CARGO_TARGET_DIR → $DST_DIR" | tee -a "$LOG_FILE"
+    fi
+fi
+
 # ── 3. agent-core-rust wrapper jar ───────────────────────────────────────────
 # The .so above is the native lib; THIS step builds/publishes the Java wrapper
 # classes (JniReActAgent, JniMcpClient, OfficialMcpClientFactory, ...) bundled

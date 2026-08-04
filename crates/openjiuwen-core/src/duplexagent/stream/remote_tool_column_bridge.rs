@@ -46,8 +46,8 @@ pub fn has_emitter() -> bool {
 }
 
 /// Forward one host-shaped A2A event (`A2ATransformer.fromA2aResponse` map) into
-/// the tool column as `tool_result_text_delta`. Mirrors Java
-/// `RemoteA2aStreamBridge.forward`.
+/// the tool column as `tool_result_text_delta`.
+/// (Former Java `RemoteA2aStreamBridge.forward`; Java bridge deleted.)
 pub fn forward_host_event(event: &Value, fallback_tool_name: &str) {
     let emitter = match BRIDGE_EMITTER.with(|c| c.borrow().clone()) {
         Some(e) => e,
@@ -86,7 +86,7 @@ pub fn forward_host_event(event: &Value, fallback_tool_name: &str) {
 }
 
 /// After streaming ends, emit any final `output`/`response` not already pushed.
-/// Mirrors Java `RemoteA2aStreamBridge.flushFinalOutput`.
+/// (Former Java `RemoteA2aStreamBridge.flushFinalOutput`; Java bridge deleted.)
 pub fn flush_final_output(result: &Value, fallback_tool_name: &str) {
     let mut event = serde_json::Map::new();
     if let Some(output) = result.get("output") {

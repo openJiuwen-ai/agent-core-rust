@@ -38,16 +38,26 @@ use openjiuwen_core::common::exception::BaseError;
 use openjiuwen_core::context_engine::config::ContextEngineConfig;
 use openjiuwen_core::controller::schema::controller_output::ControllerOutputChunk;
 use openjiuwen_core::controller::schema::controller_output_converter::ControllerOutputConverter;
+use openjiuwen_core::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
+use openjiuwen_core::duplexagent::base::{DuplexControllerApi, DuplexHostAgent};
 use openjiuwen_core::duplexagent::react::react_controller_agent::DuplexReActAgent;
 use openjiuwen_core::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
+use openjiuwen_core::duplexagent::schema::background_completion::BackgroundDelegationCompletionPayload;
+use openjiuwen_core::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
+use openjiuwen_core::session::agent_session::{AgentCard as SessionAgentCard, AgentSessionApi};
 use openjiuwen_core::session::session::create_agent_session;
 use openjiuwen_core::single_agent::base::BaseAgent;
 use openjiuwen_core::single_agent::card::AgentCard;
 use openjiuwen_core::single_agent::rail::AgentCallbackEvent;
 use openjiuwen_core::single_agent::react_config::ReActAgentConfig;
+use openjiuwen_core::foundation::llm::tool_call::ToolCall;
 use openjiuwen_core::foundation::tool::base::ToolCard;
+use openjiuwen_core::single_agent::ability::AbilityManager;
+use openjiuwen_core::single_agent::rail::{AgentCallbackContext, SessionRef};
 
 use crate::helpers::*;
+use crate::jni_callback_duplex_task_executor::JniDuplexTaskExecutorBridge;
+use crate::jni_callback_matcher::{read_matcher_identity, JniCallbackMatcher};
 use crate::jni_callback_rail::{DUPLEX_DISPATCH_CLASS, JniCallbackRail};
 use crate::jni_stream_callback::JniStreamCallback;
 use crate::registry::{
@@ -104,12 +114,51 @@ pub fn register_duplex_react_agent_methods(env: &mut JNIEnv) {
             fn_ptr: duplex_native_add_tool as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
+            name: jni::strings::JNIString::from("executeTools"),
+            // (requestJson) -> JSON array of ToolExecutionEntry or error envelope
+            sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
+            fn_ptr: duplex_native_execute_tools as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("publishBackgroundComplete"),
+            sig: jni::strings::JNIString::from(
+                "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+            ),
+            fn_ptr: duplex_native_publish_background_complete as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("publishRemoteProgress"),
+            sig: jni::strings::JNIString::from(
+                "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+            ),
+            fn_ptr: duplex_native_publish_remote_progress as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("publishMcpProgress"),
+            sig: jni::strings::JNIString::from(
+                "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+            ),
+            fn_ptr: duplex_native_publish_mcp_progress as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
             name: jni::strings::JNIString::from("registerCallback"),
             // (int eventOrdinal, Object callback, Object agent, int priority)
             sig: jni::strings::JNIString::from(
                 "(ILjava/lang/Object;Ljava/lang/Object;I)V",
             ),
             fn_ptr: duplex_native_register_callback as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("addMatcher"),
+            sig: jni::strings::JNIString::from("(Lcom/openjiuwen/jni/JniTaskMatcher;)V"),
+            fn_ptr: duplex_native_add_matcher as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("addTaskExecutor"),
+            sig: jni::strings::JNIString::from(
+                "(Ljava/lang/String;Lcom/openjiuwen/jni/JniDuplexTaskExecutor;)V",
+            ),
+            fn_ptr: duplex_native_add_task_executor as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("destroy"),
@@ -482,6 +531,296 @@ pub extern "system" fn duplex_native_add_tool(
         Ok(()) => jni_ok_json(&mut env, &serde_json::json!({ "added": tool_name })),
         Err(e) => jni_result_or_error(&mut env, Err(e)),
     }
+}
+
+/// Thin-shell Phase-4: leftover Java callers of {@code AbilityManager.execute}
+/// (legacy ReactLoop / DirectExecute) forward here so execution uses the rust
+/// {@code DuplexAbilityManager} → {@code JniCallbackTool} path. Rust-live
+/// invoke/stream already calls rust execute in-process and does not need this.
+#[no_mangle]
+pub extern "system" fn duplex_native_execute_tools(
+    mut env: JNIEnv,
+    obj: JObject,
+    request_json: JString,
+) -> jstring {
+    let agent_id = duplex_get_agent_id_from_obj(&mut env, &obj);
+    let request_str = extract_jstring(&mut env, request_json);
+
+    let agent_arc = match get_duplex_react_agent(&agent_id) {
+        Some(a) => a,
+        None => return jni_error_json(&mut env, &format!("Agent {} not found", agent_id), 120100),
+    };
+
+    let request: serde_json::Value = match serde_json::from_str(&request_str) {
+        Ok(v) => v,
+        Err(e) => {
+            return jni_error_json(
+                &mut env,
+                &format!("invalid executeTools request JSON: {}", e),
+                120102,
+            );
+        }
+    };
+
+    let tool_calls: Vec<ToolCall> = match request.get("tool_calls") {
+        Some(v) => match serde_json::from_value(v.clone()) {
+            Ok(calls) => calls,
+            Err(e) => {
+                return jni_error_json(
+                    &mut env,
+                    &format!("invalid tool_calls: {}", e),
+                    120102,
+                );
+            }
+        },
+        None => {
+            return jni_error_json(&mut env, "tool_calls is required", 120102);
+        }
+    };
+
+    let session_id = request
+        .get("session_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let tag = request.get("tag").and_then(|v| v.as_str());
+
+    let agent_session = if !session_id.is_empty() {
+        Some(duplex_session_for_publish(&agent_arc, session_id))
+    } else {
+        None
+    };
+
+    log::info!(
+        "[duplex-runtime] runtime=rust op=executeTools agentId={} tool_calls={} session_id={}",
+        agent_id,
+        tool_calls.len(),
+        session_id
+    );
+
+    let entries = crate::TOKIO_RUNTIME.block_on(async {
+        let ctx = AgentCallbackContext {
+            agent: Some(agent_arc.as_ref()),
+            session: agent_session
+                .as_ref()
+                .map(|s| s as &dyn SessionRef),
+            ..Default::default()
+        };
+        AbilityManager::execute(
+            agent_arc.duplex_ability_manager(),
+            &ctx,
+            &tool_calls,
+            None,
+            tag,
+        )
+        .await
+    });
+
+    let payload: Vec<serde_json::Value> = entries
+        .into_iter()
+        .map(|entry| {
+            serde_json::json!({
+                "result": entry.result,
+                "tool_message": entry.tool_message,
+            })
+        })
+        .collect();
+    jni_ok_json(&mut env, &serde_json::Value::Array(payload))
+}
+
+fn duplex_session_for_publish(agent: &DuplexReActAgent, session_id: &str) -> AgentSessionApi {
+    let session_card = SessionAgentCard::Base(agent.get_card().base.clone());
+    AgentSessionApi::new(Some(session_id), None, session_card)
+}
+
+/// Thin-shell: Java rails/publishers enqueue synthetic events onto the rust
+/// duplex controller (live EQ for invoke/stream), not the Java controller.
+#[no_mangle]
+pub extern "system" fn duplex_native_publish_background_complete(
+    mut env: JNIEnv,
+    obj: JObject,
+    session_id: JString,
+    payload_json: JString,
+) -> jstring {
+    let agent_id = duplex_get_agent_id_from_obj(&mut env, &obj);
+    let session_id_str = extract_jstring(&mut env, session_id);
+    let payload_str = extract_jstring(&mut env, payload_json);
+
+    let agent_arc = match get_duplex_react_agent(&agent_id) {
+        Some(a) => a,
+        None => return jni_error_json(&mut env, &format!("Agent {} not found", agent_id), 120100),
+    };
+    if session_id_str.trim().is_empty() {
+        return jni_error_json(&mut env, "sessionId is required", 120101);
+    }
+
+    let payload: BackgroundDelegationCompletionPayload = match serde_json::from_str(&payload_str) {
+        Ok(p) => p,
+        Err(e) => {
+            return jni_error_json(
+                &mut env,
+                &format!("invalid BackgroundDelegationCompletionPayload: {}", e),
+                120102,
+            );
+        }
+    };
+
+    let session = duplex_session_for_publish(&agent_arc, &session_id_str);
+    agent_arc
+        .controller()
+        .publish_background_delegation_complete(&session, &payload, None);
+    jni_ok_json(&mut env, &serde_json::json!({ "published": true, "kind": "background_complete" }))
+}
+
+#[no_mangle]
+pub extern "system" fn duplex_native_publish_remote_progress(
+    mut env: JNIEnv,
+    obj: JObject,
+    session_id: JString,
+    payload_json: JString,
+) -> jstring {
+    let agent_id = duplex_get_agent_id_from_obj(&mut env, &obj);
+    let session_id_str = extract_jstring(&mut env, session_id);
+    let payload_str = extract_jstring(&mut env, payload_json);
+
+    let agent_arc = match get_duplex_react_agent(&agent_id) {
+        Some(a) => a,
+        None => return jni_error_json(&mut env, &format!("Agent {} not found", agent_id), 120100),
+    };
+    if session_id_str.trim().is_empty() {
+        return jni_error_json(&mut env, "sessionId is required", 120101);
+    }
+
+    let payload: RemoteDelegationProgressPayload = match serde_json::from_str(&payload_str) {
+        Ok(p) => p,
+        Err(e) => {
+            return jni_error_json(
+                &mut env,
+                &format!("invalid RemoteDelegationProgressPayload: {}", e),
+                120102,
+            );
+        }
+    };
+
+    let session = duplex_session_for_publish(&agent_arc, &session_id_str);
+    agent_arc
+        .controller()
+        .publish_remote_delegation_progress(&session, &payload);
+    jni_ok_json(&mut env, &serde_json::json!({ "published": true, "kind": "remote_progress" }))
+}
+
+#[no_mangle]
+pub extern "system" fn duplex_native_publish_mcp_progress(
+    mut env: JNIEnv,
+    obj: JObject,
+    session_id: JString,
+    payload_json: JString,
+) -> jstring {
+    let agent_id = duplex_get_agent_id_from_obj(&mut env, &obj);
+    let session_id_str = extract_jstring(&mut env, session_id);
+    let payload_str = extract_jstring(&mut env, payload_json);
+
+    let agent_arc = match get_duplex_react_agent(&agent_id) {
+        Some(a) => a,
+        None => return jni_error_json(&mut env, &format!("Agent {} not found", agent_id), 120100),
+    };
+    if session_id_str.trim().is_empty() {
+        return jni_error_json(&mut env, "sessionId is required", 120101);
+    }
+
+    let map: serde_json::Map<String, serde_json::Value> = match serde_json::from_str(&payload_str) {
+        Ok(serde_json::Value::Object(m)) => m,
+        Ok(_) => {
+            return jni_error_json(&mut env, "mcp progress payload must be a JSON object", 120102);
+        }
+        Err(e) => {
+            return jni_error_json(
+                &mut env,
+                &format!("invalid mcp progress JSON: {}", e),
+                120102,
+            );
+        }
+    };
+    let Some(payload) = McpAsyncTaskProgressPayload::from_progress_map(&map) else {
+        return jni_error_json(&mut env, "mcp progress payload missing stage", 120102);
+    };
+
+    let session = duplex_session_for_publish(&agent_arc, &session_id_str);
+    agent_arc
+        .controller()
+        .publish_mcp_async_task_progress(&session, &payload);
+    jni_ok_json(&mut env, &serde_json::json!({ "published": true, "kind": "mcp_progress" }))
+}
+
+#[no_mangle]
+pub extern "system" fn duplex_native_add_matcher(
+    mut env: JNIEnv,
+    obj: JObject,
+    matcher: JObject,
+) {
+    let agent_id = duplex_get_agent_id_from_obj(&mut env, &obj);
+    let Some(agent_arc) = get_duplex_react_agent(&agent_id) else {
+        log::error!("duplex addMatcher: agent {} not found", agent_id);
+        return;
+    };
+    if matcher.is_null() {
+        log::warn!("duplex addMatcher: null matcher");
+        return;
+    }
+    let Some((matcher_id, priority)) = read_matcher_identity(&mut env, &matcher) else {
+        log::warn!("duplex addMatcher: failed to read matcher identity");
+        return;
+    };
+    let Ok(global_ref) = env.new_global_ref(&matcher) else {
+        log::error!("duplex addMatcher: GlobalRef failed");
+        return;
+    };
+    let bridge = Arc::new(JniCallbackMatcher::new(matcher_id.clone(), priority, global_ref));
+    agent_arc
+        .controller()
+        .add_matcher_with_priority(bridge, priority);
+    log::info!(
+        "[duplex-runtime] runtime=rust op=addMatcher agentId={} matcherId={} priority={}",
+        agent_id,
+        matcher_id,
+        priority
+    );
+}
+
+#[no_mangle]
+pub extern "system" fn duplex_native_add_task_executor(
+    mut env: JNIEnv,
+    obj: JObject,
+    task_type: JString,
+    executor: JObject,
+) {
+    let agent_id = duplex_get_agent_id_from_obj(&mut env, &obj);
+    let tt_str = extract_jstring(&mut env, task_type);
+    let Some(agent_arc) = get_duplex_react_agent(&agent_id) else {
+        log::error!("duplex addTaskExecutor: agent {} not found", agent_id);
+        return;
+    };
+    if executor.is_null() || tt_str.is_empty() {
+        log::warn!("duplex addTaskExecutor: null executor or empty taskType");
+        return;
+    }
+    let Ok(global_ref) = env.new_global_ref(&executor) else {
+        log::error!("duplex addTaskExecutor: GlobalRef failed");
+        return;
+    };
+    let task_manager = agent_arc.controller().task_manager();
+    let bridge = Arc::new(JniDuplexTaskExecutorBridge::new(global_ref, task_manager));
+    crate::TOKIO_RUNTIME.block_on(async {
+        agent_arc
+            .controller()
+            .add_task_executor(&tt_str, bridge)
+            .await;
+    });
+    log::info!(
+        "[duplex-runtime] runtime=rust op=addTaskExecutor agentId={} taskType={}",
+        agent_id,
+        tt_str
+    );
 }
 
 #[no_mangle]

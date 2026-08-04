@@ -16,13 +16,14 @@
 //!   `dispatchCallback(callback, inputsJson, exceptionMsg)` — does NOT set
 //!   `ctx.agent` (singleagent rails don't depend on it). Signature/logic
 //!   untouched, fully isolated.
-//! - duplex (`"com/openjiuwen/jni/JniDuplexReActAgent"`) → 4-arg
-//!   `dispatchCallback(callback, inputsJson, exceptionMsg, agent)` where
-//!   `agent` is the `GlobalRef` to the Java `DuplexReActAgent` instance
+//! - duplex (`"com/openjiuwen/jni/JniDuplexReActAgent"`) → 5-arg
+//!   `dispatchCallback(callback, inputsJson, exceptionMsg, agent, roundContextJson)`
+//!   where `agent` is the `GlobalRef` to the Java `DuplexReActAgent` instance
 //!   passed at register time (the Java `this`); the duplex helper sets
 //!   `ctx.agent = agent`, so `ctx.getAgent() instanceof DuplexHostAgent` holds
 //!   and delegation rails (`InFlightLocalToolInterruptRail`) reach
-//!   `getDuplexController().getConfig()`.
+//!   `getDuplexController().getConfig()`. `roundContextJson` mirrors rust
+//!   task-local round flags onto Java `ReactRoundContext` ThreadLocals.
 //!
 //! The Java `dispatchCallback` helper rebuilds a Java `AgentCallbackContext`
 //! from the JSON inputs + exception and calls `consumer.accept(ctx)`.
@@ -35,7 +36,9 @@ use async_trait::async_trait;
 use jni::objects::JValue;
 
 use openjiuwen_core::common::exception::{BaseError, StatusCode, build_error};
+use openjiuwen_core::duplexagent::schema::react_round_context as rrc;
 use openjiuwen_core::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail};
+use serde_json::{json, Map, Value};
 
 /// Java class path of the singleagent dispatch helper.
 pub const SINGLEAGENT_DISPATCH_CLASS: &str = "com/openjiuwen/jni/JniReActAgent";
@@ -88,6 +91,54 @@ impl JniCallbackRail {
         }
     }
 
+    /// Snapshot rust task-local round state for Java `ReactRoundContext` bind.
+    fn snapshot_round_context_json() -> String {
+        let mut map = Map::new();
+        map.insert(
+            "background_completion".into(),
+            Value::Bool(rrc::is_background_completion_round()),
+        );
+        if let Some(task_id) = rrc::current_task_id() {
+            map.insert("task_id".into(), Value::String(task_id));
+        }
+        map.insert("ua_turn_seq".into(), json!(rrc::current_ua_turn_seq()));
+        if let Some(stamp) = rrc::stamp_round_or_null() {
+            map.insert("stamp_round".into(), json!(stamp));
+        }
+        if let Some(stage) = rrc::get_remote_delegation_progress_stage() {
+            map.insert("progress_stage".into(), Value::String(stage));
+        }
+        if let Some(payload) = rrc::get_remote_delegation_progress_payload() {
+            // Shape expected by Java RemoteDelegationProgressPayload.fromProgressMap.
+            let mut pm = Map::new();
+            pm.insert("sessionId".into(), Value::String(payload.sa_session_id.clone()));
+            pm.insert("stage".into(), Value::String(payload.stage.clone()));
+            if let Some(message) = payload.message.clone() {
+                pm.insert("message".into(), Value::String(message));
+            }
+            if let Some(tool_name) = payload.tool_name.clone() {
+                pm.insert("source_agent".into(), Value::String(tool_name));
+            }
+            if let Some(mcp_task_id) = payload.mcp_task_id.clone() {
+                pm.insert("mcp_task_id".into(), Value::String(mcp_task_id));
+            }
+            if let Some(correlation_id) = payload.correlation_id.clone() {
+                pm.insert("correlation_id".into(), Value::String(correlation_id));
+            }
+            if let Some(a2a_task_id) = payload.a2a_task_id.clone() {
+                pm.insert("a2a_task_id".into(), Value::String(a2a_task_id));
+            }
+            if let Some(call_id) = payload.call_id.clone() {
+                pm.insert("call_id".into(), Value::String(call_id));
+            }
+            map.insert("progress_payload".into(), Value::Object(pm));
+        }
+        if let Some(mcp) = rrc::get_mcp_async_task_progress_payload() {
+            map.insert("mcp_progress".into(), mcp);
+        }
+        Value::Object(map).to_string()
+    }
+
     /// Dispatch a callback invocation to Java. Called from a tokio worker
     /// thread; uses `block_in_place` so the JNI call stays off the async
     /// runtime core, mirroring `JniStreamCallback::send_chunk`.
@@ -101,6 +152,11 @@ impl JniCallbackRail {
 
         let inputs_json = ctx.inputs.to_string();
         let exception_msg = ctx.exception.clone();
+        let round_context_json = if self.agent_ref.is_some() {
+            Self::snapshot_round_context_json()
+        } else {
+            String::new()
+        };
 
         tokio::task::block_in_place(|| {
             let vm_ptr = crate::JVM_RAW.load(Ordering::SeqCst);
@@ -127,24 +183,23 @@ impl JniCallbackRail {
             };
 
             // Route by dispatch_class + agent_ref:
-            // - duplex (agent_ref present): 4-arg dispatchCallback(callback,
-            //   inputsJson, exceptionMsg, agent) — sets ctx.agent so
-            //   delegation rails reach getDuplexController().getConfig().
-            // - singleagent (agent_ref absent): 3-arg dispatchCallback(callback,
-            //   inputsJson, exceptionMsg) — agent-agnostic, isolated.
+            // - duplex (agent_ref present): 5-arg dispatchCallback(..., roundContextJson)
+            //   so Java ReactRoundContext mirrors rust task-local round flags.
+            // - singleagent (agent_ref absent): 3-arg dispatchCallback — isolated.
             let result: jni::errors::Result<()> = (|| {
                 let class = env.find_class(self.dispatch_class)?;
                 if let Some(agent_arc) = &self.agent_ref {
-                    // Duplex: 4-arg, agent is the Java DuplexReActAgent.
+                    let round_jstr = env.new_string(&round_context_json)?;
                     env.call_static_method(
                         class,
                         "dispatchCallback",
-                        "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;)V",
+                        "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/String;)V",
                         &[
                             JValue::Object(self.callback_ref.as_ref()),
                             JValue::Object(&inputs_jstr),
                             JValue::Object(&exc_jstr),
                             JValue::Object(agent_arc.as_ref()),
+                            JValue::Object(&round_jstr),
                         ],
                     )?;
                 } else {
