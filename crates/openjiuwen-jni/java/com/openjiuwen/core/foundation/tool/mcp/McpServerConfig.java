@@ -21,7 +21,7 @@ import java.util.UUID;
  * Mirrors Python's {@code McpServerConfig} model.
  */
 @Data
-@Builder
+@Builder(toBuilder = true)
 @NoArgsConstructor
 @AllArgsConstructor
 @JsonInclude(JsonInclude.Include.NON_NULL)

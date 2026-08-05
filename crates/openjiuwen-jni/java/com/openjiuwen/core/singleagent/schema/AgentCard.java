@@ -11,10 +11,6 @@ import lombok.Data;
 import lombok.EqualsAndHashCode;
 import lombok.NoArgsConstructor;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.Modifier;
-import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 
 /**
@@ -22,8 +18,8 @@ import java.util.Map;
  * Mirrors Python's {@code AgentCard} in {@code single_agent/schema/agent_card.py}.
  *
  * <p>{@code inputParams} and {@code outputParams} accept either a
- * {@code Map<String, Object>} (raw JSON-schema style) <b>or</b>
- * a {@code Class<?>} (model/schema type) to align with the Python
+ * {@code Map<String, Object>} (raw JSON-schema style) <b>or</b> a
+ * {@code Class<?>} (model/schema type) to align with the Python
  * {@code dict[str, Any] | Type[BaseModel]} union.</p>
  */
 @Data
@@ -31,11 +27,6 @@ import java.util.Map;
 @AllArgsConstructor
 @EqualsAndHashCode(callSuper = true)
 public class AgentCard extends BaseCard {
-
-    /**
-     * Optional version tag for compatibility with team tooling.
-     */
-    private String version = "";
 
     /**
      * Input parameter schema — may be a {@code Map<String, Object>} <b>or</b>
@@ -55,61 +46,21 @@ public class AgentCard extends BaseCard {
     @SuppressWarnings("unchecked")
     private static Map<String, Object> resolveParams(Object params) {
         if (params == null) {
-            return emptyObjectSchema();
+            return Map.of();
         }
         if (params instanceof Map) {
             return (Map<String, Object>) params;
         }
         if (params instanceof Class<?> cls) {
-            return classToSchema(cls);
+            // Return a minimal descriptor so callers can identify the schema type.
+            return Map.of("$javaClass", cls.getName());
         }
-        return emptyObjectSchema();
-    }
-
-    private static Map<String, Object> emptyObjectSchema() {
-        return Map.of(
-                "type", "object",
-                "properties", Map.of(),
-                "required", List.of()
-        );
-    }
-
-    private static Map<String, Object> classToSchema(Class<?> cls) {
-        Map<String, Object> properties = new LinkedHashMap<>();
-        for (Field field : cls.getDeclaredFields()) {
-            if (Modifier.isStatic(field.getModifiers())) {
-                continue;
-            }
-            properties.put(field.getName(), Map.of("type", jsonType(field.getType())));
-        }
-        return Map.of(
-                "type", "object",
-                "properties", properties,
-                "required", List.of()
-        );
-    }
-
-    private static String jsonType(Class<?> type) {
-        if (type == boolean.class || type == Boolean.class) {
-            return "boolean";
-        }
-        if (Number.class.isAssignableFrom(type)
-                || type == byte.class || type == short.class || type == int.class || type == long.class
-                || type == float.class || type == double.class) {
-            return "number";
-        }
-        if (List.class.isAssignableFrom(type)) {
-            return "array";
-        }
-        if (Map.class.isAssignableFrom(type)) {
-            return "object";
-        }
-        return "string";
+        return Map.of();
     }
 
     /**
      * Get input params as a {@code Map}. If a {@code Class<?>} was stored,
-     * it is resolved to a minimal map descriptor.
+     * it is isResolved to a minimal map descriptor.
      */
     public Map<String, Object> getInputParamsAsMap() {
         return resolveParams(inputParams);
@@ -122,6 +73,9 @@ public class AgentCard extends BaseCard {
         return resolveParams(outputParams);
     }
 
+    /**
+     * Auto-generated for codecheck compliance.
+     */
     @Override
     /**
      * Auto-generated for codecheck compliance.
@@ -132,20 +86,6 @@ public class AgentCard extends BaseCard {
                 .description(getDescription())
                 .parameters(getInputParamsAsMap())
                 .build();
-    }
-
-    /**
-     * Auto-generated for codecheck compliance.
-     */
-    public String getVersion() {
-        return version;
-    }
-
-    /**
-     * Auto-generated for codecheck compliance.
-     */
-    public void setVersion(String version) {
-        this.version = version;
     }
 
     /**
@@ -187,18 +127,8 @@ public class AgentCard extends BaseCard {
      * Auto-generated for codecheck compliance.
      */
     public static class Builder extends BaseCard.Builder {
-        /**
-         * Auto-generated for codecheck compliance.
-         */
-        protected String version = "";
-        /**
-         * Auto-generated for codecheck compliance.
-         */
-        protected Object inputParams;
-        /**
-         * Auto-generated for codecheck compliance.
-         */
-        protected Object outputParams;
+        private Object inputParams;
+        private Object outputParams;
 
         /**
          * Auto-generated for codecheck compliance.
@@ -239,14 +169,6 @@ public class AgentCard extends BaseCard {
         /**
          * Auto-generated for codecheck compliance.
          */
-        public Builder version(String version) {
-            this.version = version;
-            return this;
-        }
-
-        /**
-         * Auto-generated for codecheck compliance.
-         */
         public Builder inputParams(Object inputParams) {
             this.inputParams = inputParams;
             return this;
@@ -269,12 +191,9 @@ public class AgentCard extends BaseCard {
          */
         public AgentCard build() {
             AgentCard card = new AgentCard();
-            if (id != null) {
-                card.setId(id);
-            }
+            card.setId(id);
             card.setName(name);
             card.setDescription(description);
-            card.setVersion(version);
             card.setInputParams(inputParams);
             card.setOutputParams(outputParams);
             return card;
