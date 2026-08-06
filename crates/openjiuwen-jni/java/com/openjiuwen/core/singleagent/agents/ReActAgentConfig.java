@@ -4,10 +4,9 @@
 
 package com.openjiuwen.core.singleagent.agents;
 
+import com.openjiuwen.core.context.schema.ContextEngineConfig;
 import com.openjiuwen.core.foundation.llm.schema.ModelClientConfig;
 import com.openjiuwen.core.foundation.llm.schema.ModelRequestConfig;
-
-import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -20,21 +19,10 @@ import java.util.Map;
  * Mirrors agent-core-java's {@code ReActAgentConfig} with builder pattern
  * and chainable configuration methods.
  *
- * <p>{@code @JsonInclude(NON_NULL)}: when the rust thin shell serializes this
- * config (snake_case via {@code DuplexReActAgent.SNAKE_MAPPER}) for the
- * JNI boundary, null fields are OMITTED rather than emitted as JSON null.
- * Rust's {@code ReActAgentConfig} has {@code #[serde(default)]} on every
- * field, but serde's {@code default} only rescues a MISSING field — an
- * explicit JSON {@code null} into a {@code Vec<ProcessorSpec>} /
- * {@code ContextEngineConfig} (non-Option sequence/struct types) fails the
- * whole {@code from_value} wholesale, which (via {@code .ok().unwrap_or_default()})
- * discards the {@code model_client_config} too and trips
- * {@code "model_client_config is required"} at {@code ReactLoop} init.
- * Omitting nulls lets rust's {@code #[serde(default)]} supply
- * {@code Vec::new()} / {@code None} instead. See
- * {@code .plan-phase2d-spike-results.md} (core-rust-sink 2c-α).
+ * <p>Null-omission when serializing into the Rust JNI boundary is configured on
+ * the bridge {@code ObjectMapper} (e.g. {@code DuplexReActAgent.SNAKE_MAPPER}),
+ * not on this type — keeping the class annotation surface aligned with gold.
  */
-@JsonInclude(JsonInclude.Include.NON_NULL)
 public class ReActAgentConfig {
 
     private String memScopeId = "";
@@ -52,6 +40,14 @@ public class ReActAgentConfig {
     private Map<String, Object> customHeaders;
     /** Context processors declared as raw maps (converted to ProcessorSpec by the consumer). */
     private List<Object> contextProcessors;
+    /**
+     * Context-engine window limits. Defaults match agent-core-java
+     * ({@code maxContextMessageNum=200}, {@code defaultWindowRoundNum=10}).
+     */
+    private ContextEngineConfig contextEngineConfig = ContextEngineConfig.builder()
+            .maxContextMessageNum(200)
+            .defaultWindowRoundNum(10)
+            .build();
     /** Sys-operation id - set by jiuwen_sa_java before configure() so lazyInitSkill builds the SkillManager. */
     private String sysOperationId;
 
@@ -72,6 +68,10 @@ public class ReActAgentConfig {
         private int maxIterations = 5;
         private Map<String, Object> customHeaders;
         private List<Object> contextProcessors;
+        private ContextEngineConfig contextEngineConfig = ContextEngineConfig.builder()
+                .maxContextMessageNum(200)
+                .defaultWindowRoundNum(10)
+                .build();
 
         public Builder memScopeId(String memScopeId) { this.memScopeId = memScopeId; return this; }
         public Builder modelName(String modelName) { this.modelName = modelName; return this; }
@@ -105,6 +105,10 @@ public class ReActAgentConfig {
         public Builder maxIterations(int maxIterations) { this.maxIterations = maxIterations; return this; }
         public Builder contextProcessors(List<Object> contextProcessors) { this.contextProcessors = contextProcessors; return this; }
         public Builder customHeaders(Map<String, Object> customHeaders) { this.customHeaders = customHeaders; return this; }
+        public Builder contextEngineConfig(ContextEngineConfig contextEngineConfig) {
+            this.contextEngineConfig = contextEngineConfig;
+            return this;
+        }
         public ReActAgentConfig build() { return new ReActAgentConfig(this); }
     }
 
@@ -123,6 +127,12 @@ public class ReActAgentConfig {
         this.maxIterations = b.maxIterations;
         this.customHeaders = b.customHeaders;
         this.contextProcessors = b.contextProcessors;
+        this.contextEngineConfig = b.contextEngineConfig != null
+                ? b.contextEngineConfig
+                : ContextEngineConfig.builder()
+                        .maxContextMessageNum(200)
+                        .defaultWindowRoundNum(10)
+                        .build();
         // Sync primitives from explicitly-set config objects for getter consistency
         // (mirrors agent-core-java's configure()-time merge of modelClientConfig).
         if (this.modelClientConfig != null) {
@@ -181,6 +191,24 @@ public class ReActAgentConfig {
      */
     public ReActAgentConfig configureContextProcessors(List<Object> contextProcessors) {
         this.contextProcessors = contextProcessors;
+        return this;
+    }
+
+    /**
+     * Configure the context engine window limits.
+     * Mirrors agent-core-java {@code configureContextEngine} and rust
+     * {@code ReActAgentConfig::configure_context_engine}.
+     * {@code null} numeric args fall back to defaults (200 / 10).
+     */
+    public ReActAgentConfig configureContextEngine(
+            Integer maxContextMessageNum,
+            Integer defaultWindowRoundNum,
+            boolean enableReload) {
+        this.contextEngineConfig = ContextEngineConfig.builder()
+                .maxContextMessageNum(maxContextMessageNum != null ? maxContextMessageNum : 200)
+                .defaultWindowRoundNum(defaultWindowRoundNum != null ? defaultWindowRoundNum : 10)
+                .enableReload(enableReload)
+                .build();
         return this;
     }
 
@@ -262,6 +290,9 @@ public class ReActAgentConfig {
      */
     public List<Object> getContextProcessors() { return contextProcessors; }
 
+    /** Context-engine window limits. Mirrors agent-core-java Lombok getter. */
+    public ContextEngineConfig getContextEngineConfig() { return contextEngineConfig; }
+
     /** Sys-operation id (set by jiuwen_sa_java before configure). */
     public String getSysOperationId() { return sysOperationId; }
     public ReActAgentConfig setSysOperationId(String sysOperationId) {
@@ -311,6 +342,27 @@ public class ReActAgentConfig {
         Map<String, Object> mrocMap = new LinkedHashMap<>();
         mrocMap.put("model_name", modelConfigObj != null ? modelConfigObj.getModelName() : modelName);
         map.put("model_config_obj", mrocMap);
+
+        if (contextEngineConfig != null) {
+            Map<String, Object> cecMap = new LinkedHashMap<>();
+            cecMap.put("max_context_message_num", contextEngineConfig.getMaxContextMessageNum());
+            cecMap.put("default_window_round_num", contextEngineConfig.getDefaultWindowRoundNum());
+            cecMap.put("default_window_message_num", contextEngineConfig.getDefaultWindowMessageNum());
+            cecMap.put("enable_reload", contextEngineConfig.isEnableReload());
+            cecMap.put("enable_kv_cache_release", contextEngineConfig.isEnableKvCacheRelease());
+            cecMap.put("enable_tiktoken_counter", contextEngineConfig.isTiktokenCounterEnabled());
+            if (contextEngineConfig.getContextWindowTokens() != null) {
+                cecMap.put("context_window_tokens", contextEngineConfig.getContextWindowTokens());
+            }
+            if (contextEngineConfig.getModelName() != null) {
+                cecMap.put("model_name", contextEngineConfig.getModelName());
+            }
+            if (contextEngineConfig.getModelContextWindowTokens() != null) {
+                cecMap.put("model_context_window_tokens",
+                        contextEngineConfig.getModelContextWindowTokens());
+            }
+            map.put("context_engine_config", cecMap);
+        }
 
         return map;
     }

@@ -9,7 +9,7 @@
 pub mod status;
 pub mod support_mode;
 pub mod state;
-pub mod status_messages;
+pub mod mcp_task_status_messages;
 pub mod metadata;
 pub mod tool_card;
 pub mod elicit;
@@ -20,6 +20,7 @@ pub mod mcp_task_client;
 pub use status::McpTaskStatus;
 pub use state::McpTaskState;
 pub use support_mode::McpTaskSupportMode;
+pub use mcp_task_status_messages::McpTaskStatusMessages;
 pub use tool_card::McpTaskToolCard;
 pub use elicit::{ElicitAction, ElicitFormRequest, ElicitResult};
 pub use json_rpc::InputRequestEntry;

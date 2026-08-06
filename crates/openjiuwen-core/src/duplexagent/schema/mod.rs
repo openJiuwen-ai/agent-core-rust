@@ -12,3 +12,9 @@ pub mod background_completion;
 pub mod remote_delegation_progress;
 pub mod message_stamper;
 pub mod react_round_context;
+
+pub use in_flight_placeholder::{
+    InFlightPlaceholderContent, InFlightPlaceholderFormatter, InFlightSyntheticTaFormatter,
+    SyntheticTaContent,
+};
+pub use gated::GatedToolCallKeys;

@@ -58,7 +58,7 @@ use crate::foundation::tool::mcp::task::elicit::{
 };
 use crate::foundation::tool::mcp::task::rpc_steps;
 use crate::foundation::tool::mcp::task::status::McpTaskStatus;
-use crate::foundation::tool::mcp::task::status_messages::should_publish_working_progress;
+use crate::foundation::tool::mcp::task::McpTaskStatusMessages;
 use crate::foundation::tool::mcp::task::{McpTaskClientCapabilities, McpTaskState};
 
 /// Minimum poll interval (ms) - mirrors Java `MIN_POLL_MS`. Caps the
@@ -524,7 +524,7 @@ fn should_publish_working_transition(task: &McpTaskState, working_progress_publi
     if task.status != McpTaskStatus::Working || working_progress_published {
         return false;
     }
-    should_publish_working_progress(task.status_message.as_deref().unwrap_or(""))
+    McpTaskStatusMessages::should_publish_working_progress(task.status_message.as_deref().unwrap_or(""))
 }
 
 /// Publish the `working` progress event via the context. Mirrors Java
@@ -787,10 +787,7 @@ mod tests {
         // `should_publish_working_progress` keys off the configured queued
         // message (an exact match), so use the live `queued_message()` for the
         // suppressed case and a non-queued message for the published case.
-        use crate::foundation::tool::mcp::task::status_messages::{
-            queued_message, reset_to_defaults,
-        };
-        reset_to_defaults();
+        McpTaskStatusMessages::reset_to_defaults();
 
         let running = McpTaskState::new(
             "t1".into(),
@@ -807,7 +804,7 @@ mod tests {
         let queued = McpTaskState::new(
             "t1".into(),
             McpTaskStatus::Working,
-            Some(queued_message()),
+            Some(McpTaskStatusMessages::queued_message()),
             0,
             None,
             serde_json::Value::Null,
