@@ -17,11 +17,11 @@
 
 pub mod providers;
 pub mod result;
-pub mod tag;
+pub mod tag_match_strategy;
 
 pub use providers::{
     downcast_provider_output, AgentGroupProvider, AgentProvider, Exhaustible, ModelProvider,
     WorkflowProvider,
 };
 pub use result::{Error, Ok, Result};
-pub use tag::{tags_match, TagMatchStrategy, TagUpdateStrategy};
+pub use tag_match_strategy::{tags_match, TagMatchStrategy, TagUpdateStrategy};

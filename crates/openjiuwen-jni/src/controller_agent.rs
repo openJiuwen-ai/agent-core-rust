@@ -6,9 +6,9 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use openjiuwen_core::single_agent::card::AgentCard;
+use openjiuwen_core::single_agent::agent_card::AgentCard;
 use openjiuwen_core::single_agent::controller_agent::ControllerAgent;
-use openjiuwen_core::single_agent::react_config::ReActAgentConfig;
+use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
 use openjiuwen_core::controller::config::ControllerConfig;
 use openjiuwen_core::controller::schema::event::InputEvent;
 use openjiuwen_core::controller::modules::event_handler::{EventHandler, EventHandlerInput};

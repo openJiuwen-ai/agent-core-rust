@@ -9,19 +9,19 @@ use crate::context_engine::engine::ContextEngine;
 use crate::foundation::llm::chunk::AssistantMessageChunk;
 use crate::foundation::llm::message::{AssistantMessage, BaseMessage, SystemMessage};
 use crate::foundation::llm::model::Model;
-use crate::foundation::tool::schema::ToolInfo;
+use crate::foundation::tool::tool_info::ToolInfo;
 use crate::session::session::{Session, create_agent_session};
 use crate::session::stream::OutputSchema;
 use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
 use crate::single_agent::agent_callback_manager::{AgentCallback, AgentCallbackManager};
 use crate::single_agent::base::BaseAgent;
-use crate::single_agent::card::AgentCard;
+use crate::single_agent::agent_card::AgentCard;
 use crate::single_agent::prompt_builder::{PromptSection, SystemPromptBuilder};
 use crate::single_agent::rail::{
     AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail, InvokeInputs,
     ModelCallInputs,
 };
-use crate::single_agent::react_config::ReActAgentConfig;
+use crate::single_agent::react_agent_config::ReActAgentConfig;
 use crate::single_agent::skills::{GitHubTree, SkillUtil};
 
 /// Long-term memory scope port - a thin seam for java's `LongTermMemory`
@@ -1333,8 +1333,8 @@ impl BaseAgent for ReActAgent {
 mod tests {
     use super::*;
     use crate::foundation::llm::client::BaseModelClient;
-    use crate::foundation::llm::config::ModelClientConfig;
-    use crate::foundation::tool::base::ToolCard;
+    use crate::foundation::llm::model_request_config::ModelClientConfig;
+    use crate::foundation::tool::tool_card::ToolCard;
     use crate::single_agent::prompt_builder::PromptSection;
     use crate::single_agent::rail::SteeringQueue;
     use std::sync::{Arc, Mutex};

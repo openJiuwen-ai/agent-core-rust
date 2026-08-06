@@ -46,3 +46,6 @@ venv/
 **/openjiuwenrust/_rust.*.so
 **/openjiuwenrust/_rust.*.pyd
 **/openjiuwenrust/_rust.*.dylib
+
+# Local Cargo env overrides (e.g. PYO3_PYTHON absolute path)
+.cargo/config.toml

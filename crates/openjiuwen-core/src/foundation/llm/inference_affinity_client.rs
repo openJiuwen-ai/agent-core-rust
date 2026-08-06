@@ -26,11 +26,11 @@ use crate::foundation::llm::chunk::AssistantMessageChunk;
 use crate::foundation::llm::client::{
     BaseModelClient, ModelClientFactory, merge_request_config,
 };
-use crate::foundation::llm::config::{ModelClientConfig, ModelRequestConfig};
+use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::foundation::llm::message::{AssistantMessage, BaseMessage};
 use crate::foundation::llm::tool_call::ToolCall;
 use crate::foundation::llm::usage::UsageMetadata;
-use crate::foundation::tool::schema::ToolInfo;
+use crate::foundation::tool::tool_info::ToolInfo;
 
 /// Inference Affinity (vLLM-style) model client.
 #[derive(Debug)]
@@ -909,7 +909,7 @@ impl ModelClientFactory for InferenceAffinityFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foundation::llm::config::ModelRequestConfig;
+    use crate::foundation::llm::model_request_config::ModelRequestConfig;
 
     fn client_config() -> ModelClientConfig {
         ModelClientConfig::new("InferenceAffinity", "", "http://localhost:8000")

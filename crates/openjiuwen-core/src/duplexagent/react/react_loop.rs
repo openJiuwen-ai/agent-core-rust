@@ -81,11 +81,11 @@ use crate::foundation::llm::model::Model;
 use crate::foundation::llm::tool_call::ToolCall;
 #[cfg(test)]
 use crate::foundation::llm::usage::UsageMetadata;
-use crate::foundation::tool::schema::ToolInfo;
+use crate::foundation::tool::tool_info::ToolInfo;
 use crate::session::stream::StreamMode;
 use crate::single_agent::base::BaseAgent;
 use crate::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRef, InvokeInputs};
-use crate::single_agent::react_config::ReActAgentConfig;
+use crate::single_agent::react_agent_config::ReActAgentConfig;
 // `invoke_plan_model_only` deps - the speculative plan-model path wired by
 // `RoutingEventHandler`'s parallel-coordination branch.
 use crate::controller::schema::event::InputEvent;
@@ -3077,7 +3077,7 @@ mod tests {
     use super::*;
 
     fn minimal_runtime_config() -> ReactRuntimeConfig {
-        use crate::single_agent::react_config::ReActAgentConfig;
+        use crate::single_agent::react_agent_config::ReActAgentConfig;
         // `model_client_config` is None — ctor must reject. The L2/L3 tests
         // that need a constructed `ReactLoop` build a config WITH a client
         // (see `loop_with_stub_model`).
@@ -3530,7 +3530,7 @@ mod tests {
         let mc = ModelContext::new("sid", 10);
         let ctx = ReactLoop::build_callback_context(
             None,
-            &crate::single_agent::react_config::ReActAgentConfig::new(),
+            &crate::single_agent::react_agent_config::ReActAgentConfig::new(),
             &session,
             &mc,
         );
@@ -3670,11 +3670,11 @@ mod tests {
     use async_trait::async_trait;
     use futures::Stream;
     use crate::common::exception::BaseError;
-    use crate::context_engine::config::ContextEngineConfig;
-    use crate::controller::schema::dataframe::DataFrame;
+    use crate::context_engine::context_engine_config::ContextEngineConfig;
+    use crate::controller::schema::data_frame::DataFrame;
     use crate::controller::schema::event::{Event, EventType};
     use crate::foundation::llm::client::BaseModelClient;
-    use crate::foundation::llm::config::ModelClientConfig;
+    use crate::foundation::llm::model_request_config::ModelClientConfig;
     use crate::session::agent_session::AgentSessionApi;
     use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
 

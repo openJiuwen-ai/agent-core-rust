@@ -33,7 +33,7 @@ use crate::common::exception::{BaseError, StatusCode, build_error};
 use crate::foundation::llm::message::BaseMessage;
 use crate::foundation::llm::model::Model;
 use crate::foundation::prompt::PromptTemplate;
-use crate::foundation::tool::schema::ToolInfo;
+use crate::foundation::tool::tool_info::ToolInfo;
 use crate::operator::Operator;
 use crate::operator::OperatorStream;
 use crate::operator::tunable_spec::TunableSpec;

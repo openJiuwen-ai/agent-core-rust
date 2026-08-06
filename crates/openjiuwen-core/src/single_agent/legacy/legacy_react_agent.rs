@@ -30,19 +30,19 @@ use futures::Stream;
 use serde_json::Value;
 
 use crate::common::exception::{BaseError, StatusCode, build_error};
-use crate::context_engine::config::ContextEngineConfig;
-use crate::foundation::llm::config::{ModelClientConfig, ModelRequestConfig};
+use crate::context_engine::context_engine_config::ContextEngineConfig;
+use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::foundation::llm::message::AssistantMessage;
 use crate::foundation::llm::model::Model;
-use crate::foundation::tool::base::Tool;
+use crate::foundation::tool::tool_card::Tool;
 use crate::session::agent_session::AgentSessionApi;
 use crate::session::stream::OutputSchema;
 use crate::single_agent::base::BaseAgent;
-use crate::single_agent::card::AgentCard;
+use crate::single_agent::agent_card::AgentCard;
 use crate::single_agent::legacy::base_agent::{LegacyBaseAgent, WorkflowItem};
 use crate::single_agent::legacy::config::LegacyReActAgentConfig;
 use crate::single_agent::react_agent::ReActAgent as ModernReActAgent;
-use crate::single_agent::react_config::ReActAgentConfig;
+use crate::single_agent::react_agent_config::ReActAgentConfig;
 
 /// Build a [`LegacyReActAgentConfig`] (java static
 /// `LegacyReActAgent.createReActAgentConfig`).
@@ -431,7 +431,7 @@ mod tests {
     #[tokio::test]
     async fn add_tools_registers_on_delegate_ability_manager() {
         use async_trait::async_trait;
-        use crate::foundation::tool::base::ToolCard;
+        use crate::foundation::tool::tool_card::ToolCard;
 
         struct MockTool { card: ToolCard }
         #[async_trait]

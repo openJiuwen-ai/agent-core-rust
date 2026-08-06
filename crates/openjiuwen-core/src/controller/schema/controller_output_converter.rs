@@ -25,7 +25,7 @@
 use serde_json::{Map, Value};
 
 use crate::controller::schema::controller_output::{ControllerOutput, ControllerOutputChunk, OutputData};
-use crate::controller::schema::dataframe::DataFrame;
+use crate::controller::schema::data_frame::DataFrame;
 
 /// Stateless converter (java `final class` with a private ctor + static
 /// methods). Constructing it is pointless but allowed for API parity.
@@ -171,7 +171,7 @@ mod tests {
     use crate::controller::schema::controller_output::{
         ControllerOutput, ControllerOutputChunk, ControllerOutputPayload, OutputData,
     };
-    use crate::controller::schema::dataframe::DataFrame;
+    use crate::controller::schema::data_frame::DataFrame;
     use serde_json::json;
 
     fn completion_chunk(frames: Vec<DataFrame>) -> ControllerOutputChunk {

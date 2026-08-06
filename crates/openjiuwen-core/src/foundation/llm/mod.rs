@@ -1,7 +1,7 @@
 pub mod base_model_info;
 pub mod chunk;
 pub mod client;
-pub mod config;
+pub mod model_request_config;
 pub mod dash_scope_client;
 pub mod generation;
 pub mod inference_affinity_client;
@@ -19,7 +19,7 @@ pub mod output_parser;
 pub mod tool_call;
 pub mod usage;
 
-pub use config::{ModelClientConfig, ModelRequestConfig, ProviderType};
+pub use model_request_config::{ModelClientConfig, ModelRequestConfig, ProviderType};
 pub use message::{AssistantMessage, BaseMessage, SystemMessage, ToolMessage, UserMessage};
 pub use tool_call::ToolCall;
 pub use usage::UsageMetadata;

@@ -1,4 +1,4 @@
-use openjiuwen_core::single_agent::react_config::ReActAgentConfig;
+use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
 
 fn main() {
     let json = r#"{

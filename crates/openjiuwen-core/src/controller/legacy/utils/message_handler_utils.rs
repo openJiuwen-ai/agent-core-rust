@@ -330,7 +330,7 @@ fn value_to_string(v: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context_engine::config::ContextEngineConfig;
+    use crate::context_engine::context_engine_config::ContextEngineConfig;
     use crate::foundation::llm::tool_call::ToolCall;
 
     fn fresh_engine(session_id: &str) -> ContextEngine {

@@ -50,7 +50,7 @@ use crate::foundation::llm::chunk::AssistantMessageChunk;
 use crate::foundation::llm::message::{AssistantMessage, BaseMessage};
 use crate::foundation::llm::model::Model;
 use crate::foundation::prompt::PromptTemplate;
-use crate::foundation::tool::schema::ToolInfo;
+use crate::foundation::tool::tool_info::ToolInfo;
 use crate::operator::OperatorStream;
 use crate::operator::legacy::llm_call::LegacyOptimizerCallback;
 use crate::session::SessionApi;

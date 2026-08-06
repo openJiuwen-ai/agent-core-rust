@@ -5,14 +5,14 @@ use async_trait::async_trait;
 use crate::common::exception::{BaseError, StatusCode, build_error};
 use crate::foundation::llm::message::ToolMessage;
 use crate::foundation::llm::tool_call::ToolCall;
-use crate::foundation::tool::base::{Tool, ToolCard};
-use crate::foundation::tool::schema::ToolInfo;
+use crate::foundation::tool::tool_card::{Tool, ToolCard};
+use crate::foundation::tool::tool_info::ToolInfo;
 use crate::operator::tool_call::{ToolExecutionResult, ToolExecutor, ToolRegistry};
 use crate::runner::runner::Runner;
 use crate::session::session::Session;
 use crate::session::session_api::SessionApi;
 use crate::single_agent::ability_execution_error::AbilityExecutionError;
-use crate::single_agent::card::AgentCard;
+use crate::single_agent::agent_card::AgentCard;
 use crate::single_agent::rail::AgentCallbackContext;
 
 /// Ability type — a union of tool, workflow, agent, or mcp-server cards.
@@ -593,7 +593,7 @@ impl ToolExecutor for BaseAbilityManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foundation::tool::base::ToolCard;
+    use crate::foundation::tool::tool_card::ToolCard;
     use crate::foundation::tool::function::LocalFunction;
 
     #[test]

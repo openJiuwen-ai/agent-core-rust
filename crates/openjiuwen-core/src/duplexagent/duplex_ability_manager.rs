@@ -51,11 +51,11 @@ use crate::duplexagent::delegation::PendingRemoteDelegation;
 use crate::duplexagent::schema::keys::InFlightDelegationKeys;
 use crate::foundation::llm::message::ToolMessage;
 use crate::foundation::llm::tool_call::ToolCall;
-use crate::foundation::tool::base::{Tool, ToolCard};
+use crate::foundation::tool::tool_card::{Tool, ToolCard};
 use crate::foundation::tool::mcp::McpServerConfig;
-use crate::foundation::tool::mcp::task::tool_card::upgrade;
+use crate::foundation::tool::mcp::task::mcp_task_tool_card::upgrade;
 use crate::foundation::tool::mcp::task::{McpTaskClient, McpTaskClientCapabilities};
-use crate::foundation::tool::schema::ToolInfo;
+use crate::foundation::tool::tool_info::ToolInfo;
 use crate::runner::base::TagMatchStrategy;
 use crate::runner::resource::ResourceMgr;
 use crate::runner::runner::Runner;
@@ -65,7 +65,7 @@ use crate::single_agent::ability::{
     parse_tool_args,
 };
 use crate::single_agent::ability_execution_error::AbilityExecutionError;
-use crate::single_agent::card::AgentCard;
+use crate::single_agent::agent_card::AgentCard;
 use crate::single_agent::rail::{
     AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRef, RailError,
     RailExecutor, RailOutcome, SessionRef, ToolCallInputsWithMeta,
@@ -1066,7 +1066,7 @@ mod tests {
     use crate::duplexagent::react::ReactRuntimeConfig;
     use crate::duplexagent::react::react_controller_agent::DuplexReActAgent;
     use crate::session::agent_session::TaskScopedAgentSessionApi;
-    use crate::single_agent::react_config::ReActAgentConfig;
+    use crate::single_agent::react_agent_config::ReActAgentConfig;
 
     fn sink_test_card() -> AgentCard {
         AgentCard::new("react-ctrl-1", "DuplexReActAgent", "test host")

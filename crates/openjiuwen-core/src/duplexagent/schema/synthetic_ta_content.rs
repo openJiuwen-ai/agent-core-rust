@@ -1,17 +1,24 @@
 //! In-flight delegation placeholder content + formatter.
 //!
-//! Mirrors Java `InFlightPlaceholderContent` (record) and
-//! `InFlightPlaceholderFormatter` (`@FunctionalInterface` with a `DEFAULT`
-//! lambda). When a tool call is delegated to the background, a synthetic
-//! tool/assistant message pair is injected so the foreground ReAct round can
-//! proceed without the real result.
+//! Mirrors Java:
+//! - `SyntheticTaContent` / (legacy name) `InFlightPlaceholderContent` — the
+//!   synthetic T*A* pair record used by demo `InFlightSyntheticTaFormatter`
+//! - `InFlightPlaceholderFormatter` (`@FunctionalInterface` with a `DEFAULT`
+//!   lambda)
+//!
+//! When a tool call is delegated to the background, a synthetic tool/assistant
+//! message pair is injected so the foreground ReAct round can proceed without
+//! the real result.
 
 use serde::{Deserialize, Serialize};
 
 /// Synthetic tool/assistant message texts injected while a delegation is
-/// in flight - mirrors Java `record InFlightPlaceholderContent`.
+/// in flight.
 ///
-/// Both fields null-coerce to `""` (mirrors the Java compact constructor).
+/// Same shape as Java `record SyntheticTaContent(toolMessageContent,
+/// assistantMessageContent)` (and the older `InFlightPlaceholderContent`
+/// name). Both fields default to `""` (mirrors the Java compact constructor
+/// null-coerce).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InFlightPlaceholderContent {
     #[serde(default)]
@@ -19,6 +26,12 @@ pub struct InFlightPlaceholderContent {
     #[serde(default)]
     pub assistant_message_content: String,
 }
+
+/// Java-facing name for the synthetic T*A* pair — alias of
+/// [`InFlightPlaceholderContent`].
+///
+/// Mirrors `com.openjiuwen.core.duplexagent.schema.SyntheticTaContent`.
+pub type SyntheticTaContent = InFlightPlaceholderContent;
 
 impl InFlightPlaceholderContent {
     pub fn new(
@@ -37,6 +50,11 @@ impl InFlightPlaceholderContent {
 pub trait InFlightPlaceholderFormatter: Send + Sync {
     fn format(&self, tool_name: Option<&str>, user_query: Option<&str>) -> InFlightPlaceholderContent;
 }
+
+/// Java demo-facing name — alias of [`InFlightPlaceholderFormatter`].
+///
+/// Mirrors `com.openjiuwen.core.duplexagent.schema.InFlightSyntheticTaFormatter`.
+pub use InFlightPlaceholderFormatter as InFlightSyntheticTaFormatter;
 
 /// Default formatter - mirrors the Java `DEFAULT` lambda.
 pub struct DefaultInFlightPlaceholderFormatter;
@@ -88,5 +106,14 @@ mod tests {
         let c = DefaultInFlightPlaceholderFormatter.format(None, Some("q"));
         // name="" + query_part="（q）"
         assert!(c.tool_message_content.starts_with("[synthetic/in_flight] （q）"));
+    }
+
+    #[test]
+    fn synthetic_ta_content_alias_matches_placeholder() {
+        let ta: SyntheticTaContent = SyntheticTaContent::new("tool-line", "assistant-line");
+        let placeholder: InFlightPlaceholderContent = ta.clone();
+        assert_eq!(placeholder.tool_message_content, "tool-line");
+        assert_eq!(placeholder.assistant_message_content, "assistant-line");
+        assert_eq!(ta, InFlightPlaceholderContent::new("tool-line", "assistant-line"));
     }
 }

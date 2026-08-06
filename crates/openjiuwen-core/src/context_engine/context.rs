@@ -3,7 +3,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::context_engine::config::ContextEngineConfig;
+use crate::context_engine::context_engine_config::ContextEngineConfig;
 use crate::context_engine::context_message_buffer::ContextMessageBuffer;
 use crate::context_engine::context_utils::{
     find_all_dialogue_round, find_last_n_dialogue_round, is_compression_processor,
@@ -15,7 +15,7 @@ use crate::context_engine::schema::{
 };
 use crate::context_engine::token::TokenCounter;
 use crate::foundation::llm::message::BaseMessage;
-use crate::foundation::tool::schema::ToolInfo;
+use crate::foundation::tool::tool_info::ToolInfo;
 use crate::sys_operation::runtime::SysOperationRuntime;
 
 /// Model context — holds conversation history and manages context window.

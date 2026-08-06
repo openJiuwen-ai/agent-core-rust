@@ -34,7 +34,7 @@ use crate::context_engine::processor::{ContextEvent, ContextProcessor};
 use crate::context_engine::session_memory::{
     find_last_completed_api_round_end, group_completed_api_rounds,
 };
-use crate::foundation::llm::config::{ModelClientConfig, ModelRequestConfig};
+use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::foundation::llm::message::{AssistantMessage, BaseMessage};
 use crate::foundation::llm::model::Model;
 

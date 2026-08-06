@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::foundation::llm::message::BaseMessage;
-use crate::foundation::tool::schema::ToolInfo;
+use crate::foundation::tool::tool_info::ToolInfo;
 
 /// A processor to attach to a context, mirroring Java
 /// `ContextEngine.ProcessorSpec(String processorType, Object config)`.

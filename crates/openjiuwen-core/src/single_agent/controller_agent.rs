@@ -16,7 +16,7 @@ use crate::session::session::{Session, create_agent_session};
 use crate::session::stream::OutputSchema;
 use crate::single_agent::ability::BaseAbilityManager;
 use crate::single_agent::base::BaseAgent;
-use crate::single_agent::card::AgentCard;
+use crate::single_agent::agent_card::AgentCard;
 use crate::single_agent::prompt_builder::SystemPromptBuilder;
 
 /// ControllerAgent — wraps a Controller, implements BaseAgent.
@@ -36,7 +36,7 @@ pub struct ControllerAgent {
 impl ControllerAgent {
     pub fn new(card: AgentCard, config: ControllerConfig) -> Self {
         let ability_mgr = BaseAbilityManager::new();
-        let ctx_engine = ContextEngine::new(crate::context_engine::config::ContextEngineConfig::default());
+        let ctx_engine = ContextEngine::new(crate::context_engine::context_engine_config::ContextEngineConfig::default());
         let controller = Arc::new(Controller::init(card.clone(), config.clone(), ability_mgr, ctx_engine));
         Self { card, controller, config }
     }
@@ -101,7 +101,7 @@ impl ControllerAgent {
     /// own invoke path.
     pub fn to_agent_session(&self, session: &Session) -> Arc<AgentSessionApi> {
         let envs: Option<&HashMap<String, serde_json::Value>> = None;
-        // Bridge the agent's `single_agent::card::AgentCard` (a struct) to the
+        // Bridge the agent's `single_agent::agent_card::AgentCard` (a struct) to the
         // session layer's `session::agent_session::AgentCard` (an enum wrapping
         // `BaseCard`). The agent card flattens its `BaseCard` via `#[serde(flatten)]`,
         // so the identity (id/name/description) is the `base` field.
@@ -252,7 +252,7 @@ mod tests {
         let card = AgentCard::new("pc1", "PCAgent", "Handles PC automation");
         let config = ControllerConfig::default();
         let ability_mgr = BaseAbilityManager::new();
-        let ctx_engine = ContextEngine::new(crate::context_engine::config::ContextEngineConfig::default());
+        let ctx_engine = ContextEngine::new(crate::context_engine::context_engine_config::ContextEngineConfig::default());
         let agent = ControllerAgent::with_components(card, config, ability_mgr, ctx_engine);
         assert_eq!(agent.card().id(), "pc1");
     }

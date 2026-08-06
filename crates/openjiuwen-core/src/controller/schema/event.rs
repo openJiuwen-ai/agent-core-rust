@@ -1,47 +1,15 @@
+//! Controller event hierarchy (base + concrete variants + `ControllerEvent`).
+//!
+//! `EventType` lives in [`super::event_type`] and is re-exported here so
+//! existing `schema::event::EventType` paths keep working.
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::common::exception::{BaseError, StatusCode, build_error};
-use crate::controller::schema::dataframe::DataFrame;
+use crate::controller::schema::data_frame::DataFrame;
 
-/// Event type enumeration.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum EventType {
-    Input,
-    TaskInteraction,
-    TaskCompletion,
-    TaskFailed,
-    FollowUp,
-}
-
-impl EventType {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            EventType::Input => "input",
-            EventType::TaskInteraction => "task_interaction",
-            EventType::TaskCompletion => "task_completion",
-            EventType::TaskFailed => "task_failed",
-            EventType::FollowUp => "follow_up",
-        }
-    }
-
-    /// Mirrors java `fromValue(String)`; returns `None` for unknown values
-    /// (rust idiom - callers decide how to handle, vs java's
-    /// `IllegalArgumentException`). Note: java `EventType` has only 4
-    /// variants (no `FollowUp`); `follow_up` is a rust-only extension used
-    /// by the controller's follow-up loop and is never produced by java.
-    pub fn from_str(value: &str) -> Option<Self> {
-        match value {
-            "input" => Some(EventType::Input),
-            "task_interaction" => Some(EventType::TaskInteraction),
-            "task_completion" => Some(EventType::TaskCompletion),
-            "task_failed" => Some(EventType::TaskFailed),
-            "follow_up" => Some(EventType::FollowUp),
-            _ => None,
-        }
-    }
-}
+pub use super::event_type::EventType;
 
 /// Event base — common fields for all events.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -303,23 +271,6 @@ mod tests {
         let json = serde_json::to_string(&event).unwrap();
         let back: InputEvent = serde_json::from_str(&json).unwrap();
         assert_eq!(event, back);
-    }
-
-    #[test]
-    fn event_type_from_str() {
-        assert_eq!(EventType::from_str("input"), Some(EventType::Input));
-        assert_eq!(
-            EventType::from_str("task_interaction"),
-            Some(EventType::TaskInteraction)
-        );
-        assert_eq!(
-            EventType::from_str("task_completion"),
-            Some(EventType::TaskCompletion)
-        );
-        assert_eq!(EventType::from_str("task_failed"), Some(EventType::TaskFailed));
-        // rust-only extension
-        assert_eq!(EventType::from_str("follow_up"), Some(EventType::FollowUp));
-        assert_eq!(EventType::from_str("bogus"), None);
     }
 
     #[test]

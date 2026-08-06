@@ -51,7 +51,7 @@ use crate::context_engine::engine::ContextEngine;
 use crate::controller::modules::task_executor::TaskExecutorDependencies;
 use crate::controller::modules::task_manager::AsyncTaskManager;
 use crate::controller::schema::controller_output::{ControllerOutputChunk, ControllerOutputPayload};
-use crate::controller::schema::dataframe::DataFrame;
+use crate::controller::schema::data_frame::DataFrame;
 use crate::controller::task::{Task, TaskFilter};
 use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
 use crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink;

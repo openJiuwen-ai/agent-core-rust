@@ -7,9 +7,9 @@ use std::sync::Arc;
 use crate::duplexagent::base::duplex_controller_api::DuplexControllerApi;
 use crate::duplexagent::duplex_controller::DuplexController;
 use crate::duplexagent::schema::background_completion::BackgroundCompletionQueryFormatter;
-use crate::duplexagent::schema::in_flight_placeholder::InFlightPlaceholderFormatter;
+use crate::duplexagent::schema::synthetic_ta_content::InFlightPlaceholderFormatter;
 use crate::single_agent::ability::AbilityManager;
-use crate::single_agent::card::AgentCard;
+use crate::single_agent::agent_card::AgentCard;
 
 /// Host-agent surface for orchestration/capability packages. Mirrors Java
 /// `DuplexHostAgent`.

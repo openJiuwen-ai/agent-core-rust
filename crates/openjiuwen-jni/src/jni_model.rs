@@ -18,11 +18,11 @@ use jni::sys::{jboolean, jint, jstring};
 
 use openjiuwen_core::common::exception::BaseError;
 use openjiuwen_core::foundation::llm::chunk::AssistantMessageChunk;
-use openjiuwen_core::foundation::llm::config::{ModelClientConfig, ModelRequestConfig};
+use openjiuwen_core::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use openjiuwen_core::foundation::llm::message::BaseMessage;
 use openjiuwen_core::foundation::llm::model::Model;
 use openjiuwen_core::foundation::llm::model_call_id;
-use openjiuwen_core::foundation::tool::schema::ToolInfo;
+use openjiuwen_core::foundation::tool::tool_info::ToolInfo;
 
 use crate::helpers::*;
 

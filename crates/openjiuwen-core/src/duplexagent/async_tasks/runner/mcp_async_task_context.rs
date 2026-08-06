@@ -46,7 +46,7 @@ use crate::common::exception::{BaseError, StatusCode, build_error};
 use crate::controller::schema::controller_output::{
     ControllerOutputChunk, ControllerOutputPayload,
 };
-use crate::controller::schema::dataframe::DataFrame;
+use crate::controller::schema::data_frame::DataFrame;
 use crate::controller::schema::event::{Event, EventType, InputEvent};
 use crate::duplexagent::async_tasks::api::mcp_async_task_prompt_config::McpAsyncTaskPromptConfig;
 use crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink;
@@ -990,13 +990,13 @@ impl std::fmt::Debug for McpAsyncTaskContext {
 mod tests {
     use super::*;
     use crate::controller::config::ControllerConfig;
-    use crate::context_engine::config::ContextEngineConfig;
+    use crate::context_engine::context_engine_config::ContextEngineConfig;
     use crate::context_engine::engine::ContextEngine;
     use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
     use crate::duplexagent::duplex_controller::DuplexController;
     use crate::session::agent_session::{AgentSessionApi, TaskScopedAgentSessionApi};
     use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
-    use crate::single_agent::card::AgentCard;
+    use crate::single_agent::agent_card::AgentCard;
     use std::sync::Mutex as StdMutex;
 
     async fn make_controller() -> DuplexController {

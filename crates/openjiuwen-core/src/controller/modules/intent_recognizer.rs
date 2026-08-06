@@ -17,12 +17,12 @@ use crate::context_engine::engine::ContextEngine;
 use crate::controller::config::ControllerConfig;
 use crate::controller::modules::intent_toolkits::{IntentResult, IntentToolkits};
 use crate::controller::modules::task_manager::AsyncTaskManager;
-use crate::controller::schema::dataframe::DataFrame;
+use crate::controller::schema::data_frame::DataFrame;
 use crate::controller::schema::event::InputEvent;
 use crate::controller::schema::intent::Intent;
 use crate::foundation::llm::message::{AssistantMessage, BaseMessage, SystemMessage, UserMessage};
 use crate::foundation::llm::model::Model;
-use crate::foundation::tool::schema::ToolInfo;
+use crate::foundation::tool::tool_info::ToolInfo;
 
 /// Functional interface for obtaining a [`Model`] instance (mirrors java
 /// `IntentRecognizer.ModelProvider`). Avoids a direct dependency on the runner.
@@ -341,7 +341,7 @@ mod tests {
         let cfg = ControllerConfig::default();
         let tm = Arc::new(AsyncTaskManager::new(cfg.clone()));
         let ce = Arc::new(Mutex::new(ContextEngine::new(
-            crate::context_engine::config::ContextEngineConfig::default(),
+            crate::context_engine::context_engine_config::ContextEngineConfig::default(),
         )));
         struct NoProvider;
         #[async_trait]
@@ -369,7 +369,7 @@ mod tests {
         .await
         .unwrap();
         let ce = Arc::new(Mutex::new(ContextEngine::new(
-            crate::context_engine::config::ContextEngineConfig::default(),
+            crate::context_engine::context_engine_config::ContextEngineConfig::default(),
         )));
         struct NoProvider;
         #[async_trait]

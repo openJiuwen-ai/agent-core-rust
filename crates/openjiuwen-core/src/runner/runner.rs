@@ -9,7 +9,7 @@ use tokio::sync::RwLock;
 use crate::common::exception::{BaseError, StatusCode, build_error};
 use crate::runner::base::{Error as RError, Ok as ROk, Result as RResult};
 use crate::runner::callback::CallbackFramework;
-use crate::runner::config::{RunnerConfig, get_runner_config, set_runner_config};
+use crate::runner::runner_config::{RunnerConfig, get_runner_config, set_runner_config};
 use crate::runner::mq::LocalMessageQueue;
 use crate::runner::resource::ResourceMgr;
 use crate::session::checkpointer::{
@@ -385,10 +385,10 @@ impl Runner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runner::config::MessageQueueType;
+    use crate::runner::runner_config::MessageQueueType;
     use crate::runner::resource::AgentFactory;
     use crate::single_agent::ability::BaseAbilityManager;
-    use crate::single_agent::card::AgentCard;
+    use crate::single_agent::agent_card::AgentCard;
     use crate::single_agent::prompt_builder::SystemPromptBuilder;
     use crate::single_agent::rail::AgentRail;
     use async_trait::async_trait;
@@ -496,7 +496,7 @@ mod tests {
         let mut cfg = RunnerConfig::default_config();
         cfg.env_prefix = "runner-test".to_string();
         cfg.distributed_config.message_queue_config =
-            crate::runner::config::MessageQueueConfig::new(MessageQueueType::Fake);
+            crate::runner::runner_config::MessageQueueConfig::new(MessageQueueType::Fake);
         Runner::set_config(cfg);
         let got = Runner::get_config();
         assert_eq!(got.env_prefix, "runner-test");

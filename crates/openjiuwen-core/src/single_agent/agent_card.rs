@@ -25,7 +25,7 @@ use serde_json::Value;
 
 use crate::common::schema::BaseCard;
 use crate::controller::task::TaskStatus;
-use crate::foundation::tool::schema::ToolInfo;
+use crate::foundation::tool::tool_info::ToolInfo;
 
 /// Agent card — identity/metadata for an agent.
 ///

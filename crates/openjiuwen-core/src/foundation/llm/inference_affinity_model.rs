@@ -16,10 +16,10 @@ use std::pin::Pin;
 use crate::common::exception::{BaseError, StatusCode, build_error};
 use crate::foundation::llm::chunk::AssistantMessageChunk;
 use crate::foundation::llm::client::BaseModelClient;
-use crate::foundation::llm::config::{ModelClientConfig, ModelRequestConfig};
+use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::foundation::llm::inference_affinity_client::InferenceAffinityModelClient;
 use crate::foundation::llm::message::{AssistantMessage, BaseMessage};
-use crate::foundation::tool::schema::ToolInfo;
+use crate::foundation::tool::tool_info::ToolInfo;
 
 /// Unified entry point for InferenceAffinity (vLLM-style) invocation.
 #[derive(Debug)]

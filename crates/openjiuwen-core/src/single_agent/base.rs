@@ -8,7 +8,7 @@ use crate::session::stream::OutputSchema;
 use crate::session::session::Session;
 use crate::single_agent::ability::BaseAbilityManager;
 use crate::single_agent::agent_callback_manager::{AgentCallback, AgentCallbackManager};
-use crate::single_agent::card::AgentCard;
+use crate::single_agent::agent_card::AgentCard;
 use crate::single_agent::prompt_builder::SystemPromptBuilder;
 use crate::single_agent::rail::{
     AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail,

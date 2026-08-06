@@ -35,7 +35,7 @@ use uuid::Uuid;
 use crate::context_engine::engine::ContextEngine;
 use crate::controller::modules::event_handler::{EventHandler, EventHandlerInput};
 use crate::controller::modules::task_manager::AsyncTaskManager;
-use crate::controller::schema::dataframe::DataFrame;
+use crate::controller::schema::data_frame::DataFrame;
 use crate::controller::schema::event::{ControllerEvent, Event, InputEvent};
 use crate::controller::task::{Task, TaskStatus};
 use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
@@ -55,7 +55,7 @@ use crate::duplexagent::matcher::matcher_registry::MatcherRegistry;
 use crate::duplexagent::react::react_loop::ReactLoop;
 use crate::duplexagent::react::react_task_executor::ReActTaskExecutor;
 use crate::duplexagent::schema::background_completion::BackgroundDelegationCompletionPayload;
-use crate::duplexagent::schema::in_flight_placeholder::{
+use crate::duplexagent::schema::synthetic_ta_content::{
     DefaultInFlightPlaceholderFormatter, InFlightPlaceholderFormatter,
 };
 use crate::duplexagent::schema::keys::InFlightDelegationKeys;
@@ -594,19 +594,19 @@ fn extract_user_input(event: &InputEvent) -> Value {
 mod tests {
     use super::*;
     use crate::common::exception::BaseError;
-    use crate::context_engine::config::ContextEngineConfig;
+    use crate::context_engine::context_engine_config::ContextEngineConfig;
     use crate::controller::config::ControllerConfig;
     use crate::controller::schema::event::{EventType, TaskCompletionEvent};
     use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
     use crate::duplexagent::scheduler::parallel_event_queue::ParallelEventQueue;
-    use crate::duplexagent::schema::in_flight_placeholder::DefaultInFlightPlaceholderFormatter;
+    use crate::duplexagent::schema::synthetic_ta_content::DefaultInFlightPlaceholderFormatter;
     use crate::foundation::llm::{
         AssistantMessage, AssistantMessageChunk, BaseModelClient, Model, ModelClientConfig,
     };
-    use crate::foundation::tool::schema::ToolInfo;
+    use crate::foundation::tool::tool_info::ToolInfo;
     use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
-    use crate::single_agent::card::AgentCard;
-    use crate::single_agent::react_config::ReActAgentConfig;
+    use crate::single_agent::agent_card::AgentCard;
+    use crate::single_agent::react_agent_config::ReActAgentConfig;
     use futures::stream::Stream;
     use std::pin::Pin;
 

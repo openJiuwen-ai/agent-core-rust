@@ -6,12 +6,12 @@ use std::sync::Arc;
 use crate::controller::modules::task_executor::{CancelCheckResult, PauseCheckResult, TaskExecutor};
 use crate::controller::modules::task_manager::AsyncTaskManager;
 use crate::controller::schema::controller_output::{ControllerOutputChunk, ControllerOutputPayload};
-use crate::controller::schema::dataframe::DataFrame;
+use crate::controller::schema::data_frame::DataFrame;
 use crate::controller::task::TaskFilter;
 use crate::session::session::{Session, create_agent_session};
-use crate::single_agent::card::AgentCard;
+use crate::single_agent::agent_card::AgentCard;
 use crate::single_agent::react_agent::ReActAgent;
-use crate::single_agent::react_config::ReActAgentConfig;
+use crate::single_agent::react_agent_config::ReActAgentConfig;
 
 /// Built-in default task executor that runs a ReAct loop.
 ///

@@ -263,7 +263,7 @@ fn result_pattern() -> &'static regex::Regex {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context_engine::config::ContextEngineConfig;
+    use crate::context_engine::context_engine_config::ContextEngineConfig;
 
     fn make_detector() -> DefaultIntentDetector {
         let ce = Arc::new(Mutex::new(ContextEngine::new(ContextEngineConfig::default())));

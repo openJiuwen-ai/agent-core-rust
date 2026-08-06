@@ -331,7 +331,7 @@ impl PyToolInfo {
 #[pyclass(name = "ModelClientConfig")]
 #[derive(Clone)]
 pub struct PyModelClientConfig {
-    inner: openjiuwen_core::foundation::llm::config::ModelClientConfig,
+    inner: openjiuwen_core::foundation::llm::model_request_config::ModelClientConfig,
 }
 
 #[pymethods]
@@ -345,7 +345,7 @@ impl PyModelClientConfig {
         verify_ssl: bool,
         custom_headers: Option<&PyDict>,
     ) -> Self {
-        let mut config = openjiuwen_core::foundation::llm::config::ModelClientConfig::new(
+        let mut config = openjiuwen_core::foundation::llm::model_request_config::ModelClientConfig::new(
             client_provider, api_key, api_base,
         );
         config.verify_ssl = verify_ssl;
@@ -369,7 +369,7 @@ impl PyModelClientConfig {
 #[pyclass(name = "ModelRequestConfig")]
 #[derive(Clone)]
 pub struct PyModelRequestConfig {
-    inner: openjiuwen_core::foundation::llm::config::ModelRequestConfig,
+    inner: openjiuwen_core::foundation::llm::model_request_config::ModelRequestConfig,
 }
 
 #[pymethods]
@@ -377,7 +377,7 @@ impl PyModelRequestConfig {
     #[new]
     #[pyo3(signature = (model, temperature=0.7, top_p=0.1, max_tokens=None))]
     fn new(model: &str, temperature: f64, top_p: f64, max_tokens: Option<u32>) -> Self {
-        let mut config = openjiuwen_core::foundation::llm::config::ModelRequestConfig::new(model);
+        let mut config = openjiuwen_core::foundation::llm::model_request_config::ModelRequestConfig::new(model);
         config.temperature = temperature;
         config.top_p = top_p;
         config.max_tokens = max_tokens;
@@ -852,14 +852,14 @@ impl PyShellOperation {
 #[pyclass(name = "ReActAgentConfig")]
 #[derive(Clone)]
 pub struct PyReActAgentConfig {
-    inner: openjiuwen_core::single_agent::react_config::ReActAgentConfig,
+    inner: openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig,
 }
 
 #[pymethods]
 impl PyReActAgentConfig {
     #[new]
     fn new() -> Self {
-        Self { inner: openjiuwen_core::single_agent::react_config::ReActAgentConfig::new() }
+        Self { inner: openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig::new() }
     }
 
     fn configure_model_client(
@@ -959,7 +959,7 @@ pub struct PyReActAgent {
 impl PyReActAgent {
     #[new]
     fn new(card: &PyAgentCard) -> Self {
-        let agent_card = openjiuwen_core::single_agent::card::AgentCard::new(
+        let agent_card = openjiuwen_core::single_agent::agent_card::AgentCard::new(
             &card.id, &card.name, &card.description,
         );
         let agent = openjiuwen_core::single_agent::react_agent::ReActAgent::new(agent_card);
@@ -1202,7 +1202,7 @@ impl PyAbilityManager {
         let mut agent = agent_arc.blocking_lock();
 
         let params = card.input_params.clone();
-        let rust_card = openjiuwen_core::foundation::tool::base::ToolCard::new(
+        let rust_card = openjiuwen_core::foundation::tool::tool_card::ToolCard::new(
             card.id(), card.name(), card.description()
         ).with_params(params);
 
@@ -1220,7 +1220,7 @@ impl PyAbilityManager {
         // Build Rust ToolCard from Python ToolCard
         let py_card = py_tool.card.clone();
         let params = py_card.input_params.clone();
-        let rust_card = openjiuwen_core::foundation::tool::base::ToolCard::new(
+        let rust_card = openjiuwen_core::foundation::tool::tool_card::ToolCard::new(
             &py_card.id, &py_card.name, &py_card.description
         ).with_params(params);
 
@@ -1341,7 +1341,7 @@ impl PyResourceMgr {
         // 1. Extract the ToolCard from tool.card
         let card_obj = tool.getattr(intern!(py, "card"))?;
         let py_card: PyToolCard = card_obj.extract()?;
-        let rust_card = openjiuwen_core::foundation::tool::base::ToolCard::new(
+        let rust_card = openjiuwen_core::foundation::tool::tool_card::ToolCard::new(
             py_card.id(), py_card.name(), py_card.description(),
         ).with_params(py_card.input_params.clone());
         let tool_name = py_card.name().to_string();

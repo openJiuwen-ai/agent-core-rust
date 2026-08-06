@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 use crate::common::exception::{BaseError, StatusCode, build_error};
-use crate::controller::schema::dataframe::DataFrame;
+use crate::controller::schema::data_frame::DataFrame;
 use crate::session::stream::OutputSchema;
 
 /// Task status lifecycle. Mirrors java `TaskStatus` (9 variants) with

@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use serde_json::Value;
 
 use crate::common::exception::{BaseError, StatusCode, build_error_with_kv};
-use crate::runner::config::{MessageQueueConfig, MessageQueueType, PulsarConfig};
+use crate::runner::runner_config::{MessageQueueConfig, MessageQueueType, PulsarConfig};
 use crate::runner::drunner::dmessage_queue::fake::{DmqMessageQueue, FakeMessageQueue};
 
 /// Provider that constructs a Pulsar-backed [`DmqMessageQueue`] from a
@@ -115,7 +115,7 @@ fn create_pulsar(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runner::config::{MessageQueueConfig, MessageQueueType, PulsarConfig};
+    use crate::runner::runner_config::{MessageQueueConfig, MessageQueueType, PulsarConfig};
 
     struct StubProvider;
     impl PulsarMessageQueueProvider for StubProvider {

@@ -36,7 +36,7 @@ use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
 use openjiuwen_core::controller::schema::controller_output::{
     ControllerOutputChunk, ControllerOutputPayload,
 };
-use openjiuwen_core::controller::schema::dataframe::DataFrame;
+use openjiuwen_core::controller::schema::data_frame::DataFrame;
 use openjiuwen_core::controller::schema::event::InputEvent;
 use openjiuwen_core::extension::a2a::server::{
     A2AError, AgentExecutor, Artifact, ExecutorContext, Message, Part, Role, StreamResponse,
@@ -455,7 +455,7 @@ fn task_state(state: TaskState, task_id: &str, context_id: &str) -> StreamRespon
 mod tests {
     use super::*;
     use openjiuwen_core::controller::schema::controller_output::ControllerOutputPayload;
-    use openjiuwen_core::controller::schema::dataframe::DataFrame;
+    use openjiuwen_core::controller::schema::data_frame::DataFrame;
 
     fn chunk(payload: ControllerOutputPayload) -> ControllerOutputChunk {
         ControllerOutputChunk::new(0, payload)
@@ -472,8 +472,8 @@ mod tests {
         use crate::registry::{register_duplex_react_agent, remove_duplex_react_agent};
         use openjiuwen_core::duplexagent::react::react_controller_agent::DuplexReActAgent;
         use openjiuwen_core::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
-        use openjiuwen_core::single_agent::card::AgentCard;
-        use openjiuwen_core::single_agent::react_config::ReActAgentConfig;
+        use openjiuwen_core::single_agent::agent_card::AgentCard;
+        use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
         use std::sync::Arc;
 
         let mut rc = ReActAgentConfig::new();

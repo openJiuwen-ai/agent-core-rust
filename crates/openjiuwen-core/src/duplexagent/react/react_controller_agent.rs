@@ -28,7 +28,7 @@ use futures::Stream;
 use serde_json::{Map, Value};
 
 use crate::common::exception::{BaseError, StatusCode, build_error};
-use crate::context_engine::{config::ContextEngineConfig, engine::ContextEngine};
+use crate::context_engine::{context_engine_config::ContextEngineConfig, engine::ContextEngine};
 use crate::controller::modules::event_queue::EventQueue;
 use crate::controller::modules::task_executor::TaskExecutorDependencies;
 use crate::controller::schema::controller_output::ControllerOutput;
@@ -38,7 +38,7 @@ use crate::duplexagent::base::{
     DuplexControllerApi, DuplexControllerConfig, DuplexHostAgent,
 };
 use crate::duplexagent::duplex_ability_manager::DuplexAbilityManager;
-use crate::foundation::tool::base::ToolCard;
+use crate::foundation::tool::tool_card::ToolCard;
 use crate::duplexagent::duplex_controller::{DuplexController, ParallelControllerStream};
 use crate::duplexagent::react::background_completion_policy::ResultDelivery;
 use crate::duplexagent::react::react_loop::ReactLoop;
@@ -46,7 +46,7 @@ use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
 use crate::duplexagent::react::react_task_executor::ReActTaskExecutor;
 use crate::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor;
 use crate::duplexagent::scheduler::routing_event_handler::RoutingEventHandler;
-use crate::duplexagent::schema::in_flight_placeholder::InFlightPlaceholderFormatter;
+use crate::duplexagent::schema::synthetic_ta_content::InFlightPlaceholderFormatter;
 use crate::duplexagent::schema::keys::InFlightDelegationKeys;
 use crate::runner::runner::Runner;
 use crate::session::agent_session::{
@@ -57,7 +57,7 @@ use crate::session::stream::{OutputSchema, StreamMode};
 use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
 use crate::single_agent::agent_callback_manager::AgentCallbackManager;
 use crate::single_agent::base::BaseAgent;
-use crate::single_agent::card::AgentCard;
+use crate::single_agent::agent_card::AgentCard;
 use crate::single_agent::prompt_builder::SystemPromptBuilder;
 use crate::single_agent::rail::AgentRef;
 use crate::single_agent::rail::AgentCallbackEvent;
@@ -293,7 +293,7 @@ impl DuplexReActAgent {
     /// the input-event metadata (mirrors java `stream`'s metadata branch). The
     /// id is read from the first JSON input frame when the user input was a Map.
     fn stamp_deferred_a2a_task_id(&self, input_event: &mut InputEvent) {
-        use crate::controller::schema::dataframe::DataFrame;
+        use crate::controller::schema::data_frame::DataFrame;
         let Some(DataFrame::Json { data }) = input_event.input_data.first() else {
             return;
         };
@@ -655,8 +655,8 @@ impl AgentRef for DuplexReActAgent {
 mod tests {
     use super::*;
     use crate::duplexagent::react::background_completion_policy::ResultDelivery;
-    use crate::single_agent::card::AgentCard;
-    use crate::single_agent::react_config::ReActAgentConfig;
+    use crate::single_agent::agent_card::AgentCard;
+    use crate::single_agent::react_agent_config::ReActAgentConfig;
 
     fn test_card() -> AgentCard {
         AgentCard::new("react-ctrl-1", "DuplexReActAgent", "test host")

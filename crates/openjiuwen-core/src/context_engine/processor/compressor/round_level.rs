@@ -30,7 +30,7 @@ use crate::foundation::llm::json_output_parser::JsonOutputParser;
 use crate::foundation::llm::message::BaseMessage;
 use crate::foundation::llm::model::Model;
 use crate::foundation::llm::output_parser::BaseOutputParser;
-use crate::foundation::tool::schema::ToolInfo;
+use crate::foundation::tool::tool_info::ToolInfo;
 
 /// Metadata key under which the round-level compress level is stored.
 const COMPRESS_LEVEL: &str = "compress_level";
@@ -2495,7 +2495,7 @@ mod tests {
 
     #[test]
     fn count_tools_tokens_best_effort_sums_estimates() {
-        use crate::foundation::tool::schema::ToolInfo;
+        use crate::foundation::tool::tool_info::ToolInfo;
         let tool = ToolInfo::new(
             "grep",
             "search files",
@@ -2507,7 +2507,7 @@ mod tests {
 
     #[test]
     fn serialize_tool_returns_json_string() {
-        use crate::foundation::tool::schema::ToolInfo;
+        use crate::foundation::tool::tool_info::ToolInfo;
         let tool = ToolInfo::new("t", "d", serde_json::json!({"type":"object","properties":{}}));
         let s = serialize_tool(&tool);
         assert!(s.contains("t"));

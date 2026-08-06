@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::common::exception::{BaseError, StatusCode, build_error};
 use crate::common::schema::BaseCard;
-use crate::foundation::tool::schema::ToolInfo;
+use crate::foundation::tool::tool_info::ToolInfo;
 
 /// Tool card — metadata for a tool (extends BaseCard).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

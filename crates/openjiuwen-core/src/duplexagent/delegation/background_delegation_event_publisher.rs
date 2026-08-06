@@ -111,12 +111,12 @@ mod tests {
     use super::*;
     use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
     use crate::duplexagent::schema::background_completion::DefaultBackgroundCompletionQueryFormatter;
-    use crate::duplexagent::schema::in_flight_placeholder::{
+    use crate::duplexagent::schema::synthetic_ta_content::{
         DefaultInFlightPlaceholderFormatter, InFlightPlaceholderFormatter,
     };
     use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
     use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
-    use crate::single_agent::card::AgentCard;
+    use crate::single_agent::agent_card::AgentCard;
     use std::sync::Mutex;
 
     /// Recording mock controller. Flip `enable_background_completion_event` on

@@ -9,7 +9,7 @@
 //! jtokkit-backed counter later; the API is stable.
 
 use crate::foundation::llm::message::BaseMessage;
-use crate::foundation::tool::schema::ToolInfo;
+use crate::foundation::tool::tool_info::ToolInfo;
 
 /// Unified token-counting contract. Mirrors Java `TokenCounter`.
 pub trait TokenCounter: Send + Sync {

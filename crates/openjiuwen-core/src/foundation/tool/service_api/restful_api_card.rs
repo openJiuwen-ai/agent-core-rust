@@ -9,7 +9,7 @@
 
 use serde_json::Value;
 
-use crate::foundation::tool::base::ToolCard;
+use crate::foundation::tool::tool_card::ToolCard;
 
 /// Supported HTTP methods. Mirrors Java `RestfulApiCard.SUPPORTED_METHODS`.
 pub const SUPPORTED_METHODS: &[&str] = &[

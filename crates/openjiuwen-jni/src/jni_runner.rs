@@ -17,16 +17,16 @@ use jni::JNIEnv;
 use jni::objects::{JClass, JObject, JString};
 use jni::sys::jstring;
 
-use openjiuwen_core::foundation::tool::base::{Tool, ToolCard};
+use openjiuwen_core::foundation::tool::tool_card::{Tool, ToolCard};
 use openjiuwen_core::runner::runner::Runner;
-use openjiuwen_core::runner::config::RunnerConfig as RustRunnerConfig;
+use openjiuwen_core::runner::runner_config::RunnerConfig as RustRunnerConfig;
 use openjiuwen_core::session::session::create_agent_session;
 use openjiuwen_core::single_agent::base::BaseAgent;
 use openjiuwen_core::controller::schema::event::InputEvent;
 use openjiuwen_core::controller::schema::controller_output::{
     ControllerOutput, ControllerOutputChunk, ControllerOutputPayload,
 };
-use openjiuwen_core::controller::schema::dataframe::DataFrame;
+use openjiuwen_core::controller::schema::data_frame::DataFrame;
 
 use crate::helpers::*;
 use crate::jni_callback_tool::JniCallbackTool;
