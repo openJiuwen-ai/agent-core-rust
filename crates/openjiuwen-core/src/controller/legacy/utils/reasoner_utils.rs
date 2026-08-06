@@ -39,7 +39,7 @@ impl ReasonerUtils {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context_engine::config::ContextEngineConfig;
+    use crate::context_engine::context_engine_config::ContextEngineConfig;
     use crate::foundation::llm::message::{BaseMessage, UserMessage};
     use serde_json::Value;
 

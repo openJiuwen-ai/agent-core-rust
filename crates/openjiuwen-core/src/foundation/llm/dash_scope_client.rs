@@ -21,12 +21,12 @@ use crate::foundation::llm::chunk::AssistantMessageChunk;
 use crate::foundation::llm::client::{
     BaseModelClient, ModelClientFactory, OpenAIModelClient,
 };
-use crate::foundation::llm::config::{ModelClientConfig, ModelRequestConfig};
+use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::foundation::llm::generation::{
     AudioGenerationResponse, ImageGenerationResponse, VideoGenerationResponse,
 };
 use crate::foundation::llm::message::{AssistantMessage, BaseMessage};
-use crate::foundation::tool::schema::ToolInfo;
+use crate::foundation::tool::tool_info::ToolInfo;
 
 /// Default voice when the caller does not specify one (java: "Cherry").
 const DEFAULT_VOICE: &str = "Cherry";
@@ -800,7 +800,7 @@ impl ModelClientFactory for DashScopeMultimodalFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foundation::llm::config::ModelRequestConfig;
+    use crate::foundation::llm::model_request_config::ModelRequestConfig;
 
     fn client_config() -> ModelClientConfig {
         ModelClientConfig::new("DashScope", "sk-test", "https://dashscope.aliyuncs.com/api/v1")

@@ -7,11 +7,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::common::exception::{BaseError, StatusCode, build_error, build_error_with_cause};
 use crate::common::security::configure_http_client_ssl;
 use crate::foundation::llm::chunk::AssistantMessageChunk;
-use crate::foundation::llm::config::{ModelClientConfig, ModelRequestConfig};
+use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::foundation::llm::generation::{AudioGenerationResponse, ImageGenerationResponse, VideoGenerationResponse};
 use crate::foundation::llm::message::{AssistantMessage, BaseMessage};
 use crate::foundation::llm::tool_call::ToolCall;
-use crate::foundation::tool::schema::ToolInfo;
+use crate::foundation::tool::tool_info::ToolInfo;
 
 /// Trait for LLM model clients.
 #[async_trait]

@@ -20,7 +20,7 @@ use crate::common::exception::{BaseError, StatusCode, build_error};
 use crate::context_engine::context_utils::{estimate_message_tokens, replace_messages};
 use crate::context_engine::processor::base::{ProcessResult, ProcessorContext};
 use crate::context_engine::processor::{ContextEvent, ContextProcessor};
-use crate::foundation::llm::config::{ModelClientConfig, ModelRequestConfig};
+use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::foundation::llm::json_output_parser::JsonOutputParser;
 use crate::foundation::llm::message::{AssistantMessage, BaseMessage};
 use crate::foundation::llm::model::Model;

@@ -87,7 +87,7 @@ use crate::duplexagent::scheduler::duplex_task_executor::{DuplexTaskExecutor, Du
 use crate::duplexagent::scheduler::parallel_event_queue::ParallelEventQueue;
 use crate::duplexagent::ua::session_ua_gate::SessionUaGate;
 use crate::session::agent_session::{AgentSessionApi, TaskScopedAgentSessionApi};
-use crate::single_agent::card::AgentCard;
+use crate::single_agent::agent_card::AgentCard;
 
 /// A running task entry — mirrors Java inner class `RunningTaskEntry`
 /// `{executor, taskThread, sessionId}`. In **2a** `handle` is always `None`
@@ -1208,7 +1208,7 @@ impl DuplexTaskScheduler {
 mod tests {
     use super::*;
     use crate::controller::schema::controller_output::ControllerOutputPayload;
-    use crate::controller::schema::dataframe::DataFrame;
+    use crate::controller::schema::data_frame::DataFrame;
     use crate::controller::modules::{EventHandler, EventHandlerInput};
     use async_trait::async_trait;
     use serde_json::json;

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::controller::schema::dataframe::DataFrame;
+use crate::controller::schema::data_frame::DataFrame;
 
 /// Controller output payload — typed output chunk from a task.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

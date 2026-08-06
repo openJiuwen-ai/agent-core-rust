@@ -23,7 +23,7 @@ use crate::context_engine::context_utils::{estimate_message_tokens, replace_mess
 use crate::context_engine::processor::base::{ProcessResult, ProcessorContext};
 use crate::context_engine::processor::{ContextEvent, ContextProcessor};
 use crate::context_engine::session_memory::group_completed_api_rounds;
-use crate::foundation::llm::config::{ModelClientConfig, ModelRequestConfig};
+use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::foundation::llm::message::BaseMessage;
 use crate::foundation::llm::model::Model;
 

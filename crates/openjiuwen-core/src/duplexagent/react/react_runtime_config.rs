@@ -10,11 +10,11 @@ use crate::duplexagent::react::background_completion_policy::BackgroundCompletio
 use crate::duplexagent::schema::background_completion::{
     BackgroundCompletionQueryFormatter, DefaultBackgroundCompletionQueryFormatter,
 };
-use crate::duplexagent::schema::in_flight_placeholder::{
+use crate::duplexagent::schema::synthetic_ta_content::{
     DefaultInFlightPlaceholderFormatter, InFlightPlaceholderFormatter,
 };
 use crate::foundation::llm::BaseMessage;
-use crate::single_agent::react_config::ReActAgentConfig;
+use crate::single_agent::react_agent_config::ReActAgentConfig;
 
 use super::background_completion_policy::BackgroundCompletionPolicyBuilder;
 use super::session_history_loader::SessionHistoryLoader;

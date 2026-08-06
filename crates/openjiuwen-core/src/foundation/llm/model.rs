@@ -4,11 +4,11 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use crate::foundation::llm::chunk::AssistantMessageChunk;
-use crate::foundation::llm::config::{ModelClientConfig, ModelRequestConfig};
+use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::foundation::llm::message::{AssistantMessage, BaseMessage};
 use crate::foundation::llm::generation::{AudioGenerationResponse, ImageGenerationResponse, VideoGenerationResponse};
 use crate::foundation::llm::tool_call::ToolCall;
-use crate::foundation::tool::schema::ToolInfo;
+use crate::foundation::tool::tool_info::ToolInfo;
 use crate::common::exception::{BaseError, StatusCode, build_error};
 
 use super::client::{BaseModelClient, ModelClientFactory, create_model_client, register_factory};

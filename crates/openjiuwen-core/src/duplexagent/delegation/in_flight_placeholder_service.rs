@@ -45,7 +45,7 @@ use crate::common::logging::Loggers;
 use crate::context_engine::engine::ContextEngine;
 use crate::context_engine::context::ModelContext;
 use crate::duplexagent::schema::gated::default_registry;
-use crate::duplexagent::schema::in_flight_placeholder::{
+use crate::duplexagent::schema::synthetic_ta_content::{
     DefaultInFlightPlaceholderFormatter, InFlightPlaceholderFormatter,
 };
 use crate::duplexagent::schema::keys::{InFlightDelegationKeys, MessageMetadataKeys};
@@ -497,7 +497,7 @@ impl InFlightPlaceholderService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context_engine::config::ContextEngineConfig;
+    use crate::context_engine::context_engine_config::ContextEngineConfig;
     use crate::foundation::llm::tool_call::ToolCall;
     use crate::session::agent_session::AgentSessionApi;
     use serde_json::Value;

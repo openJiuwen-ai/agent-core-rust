@@ -38,7 +38,7 @@ use crate::controller::modules::event_handler::{EventHandler, EventHandlerInput}
 use crate::controller::modules::intent_recognizer::{IntentRecognizer, ModelProvider};
 use crate::controller::modules::task_manager::AsyncTaskManager;
 use crate::controller::modules::task_scheduler::TaskScheduler;
-use crate::controller::schema::dataframe::DataFrame;
+use crate::controller::schema::data_frame::DataFrame;
 use crate::controller::schema::event::{
     ControllerEvent, InputEvent, TaskCompletionEvent, TaskFailedEvent, TaskInteractionEvent,
 };

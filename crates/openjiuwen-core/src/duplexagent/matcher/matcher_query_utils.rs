@@ -9,7 +9,7 @@
 use serde_json::Value;
 
 use crate::common::exception::{BaseError, StatusCode, build_error};
-use crate::controller::schema::dataframe::DataFrame;
+use crate::controller::schema::data_frame::DataFrame;
 use crate::controller::schema::event::InputEvent;
 
 pub struct MatcherQueryUtils {

@@ -22,7 +22,7 @@ use crate::context_engine::context::ModelContext;
 use crate::context_engine::engine::ContextEngine;
 use crate::controller::modules::task_manager::AsyncTaskManager;
 use crate::controller::schema::controller_output::{ControllerOutputChunk, ControllerOutputPayload};
-use crate::controller::schema::dataframe::DataFrame;
+use crate::controller::schema::data_frame::DataFrame;
 use crate::controller::schema::event::{EventType, InputEvent};
 use crate::controller::task::{Task, TaskStatus};
 use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
@@ -562,7 +562,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::context_engine::config::ContextEngineConfig;
+    use crate::context_engine::context_engine_config::ContextEngineConfig;
     use crate::context_engine::engine::ContextEngine;
     use crate::controller::config::ControllerConfig;
     use crate::controller::modules::task_manager::AsyncTaskManager;

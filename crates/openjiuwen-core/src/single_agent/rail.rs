@@ -38,7 +38,7 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
-use crate::foundation::tool::base::ToolCard;
+use crate::foundation::tool::tool_card::ToolCard;
 
 // ---------------------------------------------------------------------------
 // Callback events

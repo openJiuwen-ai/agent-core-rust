@@ -32,9 +32,9 @@ use std::sync::Arc;
 
 use tokio::sync::Mutex;
 
-use crate::context_engine::config::ContextEngineConfig;
+use crate::context_engine::context_engine_config::ContextEngineConfig;
 use crate::context_engine::engine::ContextEngine;
-use crate::foundation::tool::base::Tool;
+use crate::foundation::tool::tool_card::Tool;
 use crate::runner::runner::Runner;
 use crate::single_agent::legacy::config::{AgentConfig, LegacyReActAgentConfig};
 use crate::single_agent::legacy::schema::PluginSchema;
@@ -345,7 +345,7 @@ mod tests {
     use async_trait::async_trait;
     use crate::common::constants::ControllerType;
     use crate::common::exception::BaseError;
-    use crate::foundation::tool::base::ToolCard;
+    use crate::foundation::tool::tool_card::ToolCard;
 
     /// Minimal `Tool` impl for tests.
     struct MockTool {

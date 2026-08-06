@@ -35,7 +35,7 @@ use jni::sys::{jint, jstring};
 use std::sync::Arc;
 
 use openjiuwen_core::common::exception::BaseError;
-use openjiuwen_core::context_engine::config::ContextEngineConfig;
+use openjiuwen_core::context_engine::context_engine_config::ContextEngineConfig;
 use openjiuwen_core::controller::schema::controller_output::ControllerOutputChunk;
 use openjiuwen_core::controller::schema::controller_output_converter::ControllerOutputConverter;
 use openjiuwen_core::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
@@ -47,11 +47,11 @@ use openjiuwen_core::duplexagent::schema::remote_delegation_progress::RemoteDele
 use openjiuwen_core::session::agent_session::{AgentCard as SessionAgentCard, AgentSessionApi};
 use openjiuwen_core::session::session::create_agent_session;
 use openjiuwen_core::single_agent::base::BaseAgent;
-use openjiuwen_core::single_agent::card::AgentCard;
+use openjiuwen_core::single_agent::agent_card::AgentCard;
 use openjiuwen_core::single_agent::rail::AgentCallbackEvent;
-use openjiuwen_core::single_agent::react_config::ReActAgentConfig;
+use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
 use openjiuwen_core::foundation::llm::tool_call::ToolCall;
-use openjiuwen_core::foundation::tool::base::ToolCard;
+use openjiuwen_core::foundation::tool::tool_card::ToolCard;
 use openjiuwen_core::single_agent::ability::AbilityManager;
 use openjiuwen_core::single_agent::rail::{AgentCallbackContext, SessionRef};
 

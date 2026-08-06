@@ -55,7 +55,7 @@ use crate::duplexagent::duplex_controller::DuplexController;
 use crate::duplexagent::schema::async_delegation_bridge::AsyncDelegationBridge;
 use crate::duplexagent::schema::deferred_a2a_handoff_settle;
 use crate::duplexagent::schema::keys::PendingRemoteDelegationKeys;
-use crate::foundation::tool::base::Tool;
+use crate::foundation::tool::tool_card::Tool;
 use crate::foundation::tool::mcp::McpClient;
 use crate::foundation::tool::mcp::normalizer;
 use crate::foundation::tool::mcp::task::{McpTaskClientCapabilities, McpTaskSupportMode, McpTaskToolCard};
@@ -547,7 +547,7 @@ fn new_placeholder_id() -> u64 {
 
 #[async_trait]
 impl Tool for AsyncMcpTool {
-    fn card(&self) -> &crate::foundation::tool::base::ToolCard {
+    fn card(&self) -> &crate::foundation::tool::tool_card::ToolCard {
         // AsyncMcpTool is duplex-internal and not registered via the ToolCard
         // registry; the card accessor surfaces the extension card's base for
         // trait parity. (A dedicated owned ToolCard could be stored; the live

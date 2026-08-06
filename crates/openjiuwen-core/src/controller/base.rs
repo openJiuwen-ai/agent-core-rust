@@ -15,7 +15,7 @@ use crate::controller::schema::event::{EventType, InputEvent};
 use crate::session::session::{Session, create_agent_session};
 use crate::session::session_api::SessionApi;
 use crate::single_agent::ability::BaseAbilityManager;
-use crate::single_agent::card::AgentCard;
+use crate::single_agent::agent_card::AgentCard;
 
 /// Controller — manages task lifecycle, event handling, and streaming output.
 ///
@@ -267,7 +267,7 @@ impl Controller {
                         }
                     } else {
                         chunks.push(ControllerOutputChunk::new(0, ControllerOutputPayload::processing(
-                            vec![crate::controller::schema::dataframe::DataFrame::json(schema.payload.clone())]
+                            vec![crate::controller::schema::data_frame::DataFrame::json(schema.payload.clone())]
                         )));
                     }
 
@@ -347,7 +347,7 @@ mod tests {
         let card = AgentCard::new("ctrl1", "Controller", "A test controller");
         let config = ControllerConfig::default();
         let ability_mgr = BaseAbilityManager::new();
-        let ctx_engine = ContextEngine::new(crate::context_engine::config::ContextEngineConfig::default());
+        let ctx_engine = ContextEngine::new(crate::context_engine::context_engine_config::ContextEngineConfig::default());
 
         let controller = Controller::init(card, config, ability_mgr, ctx_engine);
         assert_eq!(controller.card().id(), "ctrl1");
@@ -358,7 +358,7 @@ mod tests {
         let card = AgentCard::new("ctrl1", "Controller", "A test controller");
         let config = ControllerConfig::default();
         let ability_mgr = BaseAbilityManager::new();
-        let ctx_engine = ContextEngine::new(crate::context_engine::config::ContextEngineConfig::default());
+        let ctx_engine = ContextEngine::new(crate::context_engine::context_engine_config::ContextEngineConfig::default());
 
         let controller = Controller::init(card, config, ability_mgr, ctx_engine);
         controller.set_event_handler(Arc::new(MockEventHandler)).await;

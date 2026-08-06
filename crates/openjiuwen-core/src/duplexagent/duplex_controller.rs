@@ -68,7 +68,7 @@ use crate::session::agent_session::{
 };
 use crate::session::stream::OutputSchema;
 use crate::single_agent::ability::BaseAbilityManager;
-use crate::single_agent::card::AgentCard;
+use crate::single_agent::agent_card::AgentCard;
 
 /// Duplex controller - assembles the duplex scheduler trio and exposes the
 /// matcher registry + parallel streaming surface. Mirrors Java
@@ -1122,7 +1122,7 @@ impl ParallelControllerStream {
                             0,
                             crate::controller::schema::controller_output::ControllerOutputPayload {
                                 type_: schema.type_.clone(),
-                                data: vec![crate::controller::schema::dataframe::DataFrame::json(
+                                data: vec![crate::controller::schema::data_frame::DataFrame::json(
                                     schema.payload.clone(),
                                 )],
                                 metadata: None,
@@ -1342,7 +1342,7 @@ impl DuplexControllerApi for DuplexController {
 mod tests {
     use super::*;
     use crate::single_agent::ability::AbilityManager;
-    use crate::context_engine::config::ContextEngineConfig;
+    use crate::context_engine::context_engine_config::ContextEngineConfig;
     use crate::controller::config::ControllerConfig;
     use crate::controller::modules::event_handler::EventHandlerInput;
     use crate::duplexagent::matcher::match_context::MatchContext;
@@ -1360,14 +1360,14 @@ mod tests {
     use crate::duplexagent::react::react_loop::ReactLoop;
     use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
     use crate::duplexagent::scheduler::routing_event_handler::RoutingEventHandler;
-    use crate::duplexagent::schema::in_flight_placeholder::{
+    use crate::duplexagent::schema::synthetic_ta_content::{
         DefaultInFlightPlaceholderFormatter, InFlightPlaceholderFormatter,
     };
     use crate::foundation::llm::{
         AssistantMessage, AssistantMessageChunk, BaseModelClient, Model, ModelClientConfig,
     };
-    use crate::foundation::tool::schema::ToolInfo;
-    use crate::single_agent::react_config::ReActAgentConfig;
+    use crate::foundation::tool::tool_info::ToolInfo;
+    use crate::single_agent::react_agent_config::ReActAgentConfig;
     use futures::stream::Stream;
     use std::pin::Pin;
 
@@ -2063,7 +2063,7 @@ mod tests {
                 Ok(vec![ControllerOutputChunk::new(
                     0,
                     crate::controller::schema::controller_output::ControllerOutputPayload::task_completion(
-                        vec![crate::controller::schema::dataframe::DataFrame::text("echo-result")],
+                        vec![crate::controller::schema::data_frame::DataFrame::text("echo-result")],
                     ),
                 )
                 .with_last_chunk()])
@@ -2133,7 +2133,7 @@ mod tests {
                 Ok(vec![ControllerOutputChunk::new(
                     0,
                     crate::controller::schema::controller_output::ControllerOutputPayload::task_completion(
-                        vec![crate::controller::schema::dataframe::DataFrame::json(
+                        vec![crate::controller::schema::data_frame::DataFrame::json(
                             serde_json::json!({"result_type": "answer"}),
                         )],
                     ),

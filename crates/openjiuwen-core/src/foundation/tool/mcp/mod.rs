@@ -28,6 +28,11 @@ pub mod openapi_client;
 pub mod provider;
 pub mod task;
 pub mod normalizer;
+pub mod mcp_server_config;
+pub mod mcp_tool_card;
+
+pub use mcp_server_config::McpServerConfig;
+pub use mcp_tool_card::McpToolCard;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -37,88 +42,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::common::exception::{BaseError, StatusCode, build_error};
 use crate::common::utils::format_with_schema;
-use crate::foundation::tool::base::{Tool, ToolCard};
-use crate::foundation::tool::schema::McpToolInfo;
+use crate::foundation::tool::tool_card::{Tool, ToolCard};
 
 /// Default no-timeout sentinel (mirrors Python `NO_TIMEOUT`).
 pub const NO_TIMEOUT: f32 = -1.0;
-
-/// MCP server configuration — mirrors Python `McpServerConfig` / Java `McpServerConfig`.
-///
-/// `params` carries transport-specific fields:
-/// - stdio: `{command, args, env, cwd}`
-/// - streamable_http: `{url}`
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct McpServerConfig {
-    pub server_id: String,
-    pub server_name: String,
-    pub server_path: String,
-    /// "stdio" | "streamable_http" (dispatched by [`build_client`]).
-    #[serde(default = "default_client_type")]
-    pub client_type: String,
-    #[serde(default)]
-    pub params: HashMap<String, serde_json::Value>,
-    /// Authentication headers (mirrors Java `auth_headers: Map<String,String>`).
-    #[serde(default)]
-    pub auth_headers: HashMap<String, String>,
-    /// Authentication query parameters (mirrors Java `auth_query_params`).
-    #[serde(default)]
-    pub auth_query_params: HashMap<String, String>,
-}
-
-fn default_client_type() -> String {
-    "stdio".to_string()
-}
-
-/// MCP tool metadata — mirrors Python `McpToolCard` (name/server_name/
-/// description/input_params). `input_params` is the JSON Schema for the tool.
-///
-/// Note: `input_params` serializes as `inputParams` (camelCase) to match the
-/// Java `McpToolCard` side, where the field is inherited from `ToolCard` and
-/// has no `@JsonProperty("input_params")` override (Jackson defaults to
-/// camelCase). The other fields (name/server_name/description) are snake_case
-/// on both sides via `@JsonProperty`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct McpToolCard {
-    /// Composite tool id `serverId.serverName.toolName` (set by `ToolMgr` on
-    /// registration; empty for freshly-listed cards). Mirrors Java `ToolCard.id`.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub id: String,
-    pub name: String,
-    pub server_name: String,
-    /// Server identifier - mirrors Java `McpToolCard.serverId`
-    /// (`@JsonProperty("server_id")`). Populated from `config.server_id` by
-    /// `StdioMcpClient`/`StreamableHttpMcpClient` `list_tools` so the Java host
-    /// can route on server id (e.g. `CockpitMcpToolCards.upgrade` matches
-    /// `"ui-agent-mcp"`, `CockpitMcpTool` matches `"media-agent-mcp"`) on the
-    /// native path - matching `CockpitSdkMcpClient.listTools` which sets
-    /// `card.setServerId(config.getServerId())`. Empty for freshly-listed cards
-    /// when the config carries no server id; skipped from JSON when empty to
-    /// match the `id` field's behavior.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub server_id: String,
-    pub description: String,
-    /// JSON Schema object (parameters). Serializes as `inputParams` to match
-    /// Java's `ToolCard.inputParams` field (camelCase, no @JsonProperty override).
-    #[serde(rename = "inputParams")]
-    pub input_params: serde_json::Value,
-}
-
-impl McpToolCard {
-    /// Build the LLM-facing tool info for this MCP tool — mirrors Java
-    /// `McpToolCard.toolInfo()` returning `McpToolInfo` (extends ToolInfo
-    /// with `server_name`). Blank-fallback name -> "" (MCP cards carry no
-    /// id-fallback semantics here; the card's name is the tool name).
-    pub fn tool_info(&self) -> McpToolInfo {
-        McpToolInfo {
-            type_: "function".to_string(),
-            name: self.name.clone(),
-            description: self.description.clone(),
-            parameters: self.input_params.clone(),
-            server_name: self.server_name.clone(),
-        }
-    }
-}
 
 /// Compact representation of a tool result — mirrors Python
 /// `extract_mcp_tool_result_content`: the last content item's text, or data,
@@ -454,62 +381,5 @@ impl Tool for McpTool {
             StatusCode::ToolStreamNotSupported,
             format!("card={}", self.tool_card.name()),
         ))]
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn mcp_tool_card_server_id_round_trip() {
-        // Populated server_id serializes as snake_case "server_id" (matches
-        // Java McpToolCard @JsonProperty("server_id")) and round-trips.
-        let card = McpToolCard {
-            id: String::new(),
-            name: "search".to_string(),
-            server_name: "ui-agent-mcp".to_string(),
-            server_id: "ui-agent-mcp".to_string(),
-            description: "search tool".to_string(),
-            input_params: serde_json::json!({"type": "object"}),
-        };
-        let json = serde_json::to_string(&card).unwrap();
-        assert!(
-            json.contains("\"server_id\":\"ui-agent-mcp\""),
-            "server_id must serialize as snake_case: {}",
-            json
-        );
-        // input_params still serializes as camelCase "inputParams".
-        assert!(
-            json.contains("\"inputParams\""),
-            "inputParams must stay camelCase: {}",
-            json
-        );
-        let back: McpToolCard = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.server_id, "ui-agent-mcp");
-        assert_eq!(back.server_name, "ui-agent-mcp");
-    }
-
-    #[test]
-    fn mcp_tool_card_empty_server_id_skipped() {
-        // Empty server_id is skipped from JSON (matches the `id` field's
-        // skip_serializing_if behavior) so a freshly-listed card with no
-        // server id serializes without the key; Java deserializes to "".
-        let card = McpToolCard {
-            id: String::new(),
-            name: "calc".to_string(),
-            server_name: "mock".to_string(),
-            server_id: String::new(),
-            description: "mock".to_string(),
-            input_params: serde_json::json!({"type": "object"}),
-        };
-        let json = serde_json::to_string(&card).unwrap();
-        assert!(
-            !json.contains("server_id"),
-            "empty server_id must be skipped: {}",
-            json
-        );
-        let back: McpToolCard = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.server_id, "");
     }
 }

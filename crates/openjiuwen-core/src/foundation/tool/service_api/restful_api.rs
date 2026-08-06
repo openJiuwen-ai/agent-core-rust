@@ -20,7 +20,7 @@ use crate::common::security::{
 };
 use crate::common::url_utils::{check_url_is_valid, get_global_proxy_url};
 use crate::common::utils::format_with_schema;
-use crate::foundation::tool::base::Tool;
+use crate::foundation::tool::tool_card::Tool;
 use crate::foundation::tool::service_api::api_param::{ApiParamLocation, ApiParamMapper};
 use crate::foundation::tool::service_api::parser::ParserRegistry;
 use crate::foundation::tool::service_api::restful_api_card::{SUPPORTED_METHODS, RestfulApiCard};
@@ -314,7 +314,7 @@ impl RestfulApi {
 
 #[async_trait]
 impl Tool for RestfulApi {
-    fn card(&self) -> &crate::foundation::tool::base::ToolCard {
+    fn card(&self) -> &crate::foundation::tool::tool_card::ToolCard {
         &self.card.card
     }
 

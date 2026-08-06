@@ -5,14 +5,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::common::exception::{BaseError, StatusCode, build_error};
 use crate::foundation::llm::Model;
 use crate::foundation::prompt::PromptTemplate;
-use crate::foundation::tool::base::Tool;
+use crate::foundation::tool::tool_card::Tool;
 use crate::foundation::tool::mcp::{McpClient, McpServerConfig, McpTool, NO_TIMEOUT, create_client};
-use crate::foundation::tool::schema::ToolInfo;
+use crate::foundation::tool::tool_info::ToolInfo;
 use crate::runner::base::{
     Error as RError, Ok as ROk, Result as RResult, TagMatchStrategy, tags_match,
 };
 use crate::single_agent::base::BaseAgent;
-use crate::single_agent::card::AgentCard;
+use crate::single_agent::agent_card::AgentCard;
 use crate::sys_operation::card::SysOperationCard;
 use crate::sys_operation::runtime::SysOperationRuntime;
 
@@ -989,7 +989,7 @@ impl Default for ResourceMgr {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foundation::tool::base::ToolCard;
+    use crate::foundation::tool::tool_card::ToolCard;
     use crate::foundation::tool::function::LocalFunction;
     use crate::single_agent::ability::BaseAbilityManager;
     use crate::single_agent::prompt_builder::SystemPromptBuilder;

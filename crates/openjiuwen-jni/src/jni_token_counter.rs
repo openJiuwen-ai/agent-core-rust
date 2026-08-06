@@ -15,7 +15,7 @@ use jni::sys::jint;
 use jni::JNIEnv;
 
 use openjiuwen_core::foundation::llm::message::BaseMessage;
-use openjiuwen_core::foundation::tool::schema::ToolInfo;
+use openjiuwen_core::foundation::tool::tool_info::ToolInfo;
 
 use crate::helpers::*;
 

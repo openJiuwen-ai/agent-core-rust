@@ -78,7 +78,7 @@ pub fn remove_duplex_react_agent(id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use openjiuwen_core::single_agent::card::AgentCard;
+    use openjiuwen_core::single_agent::agent_card::AgentCard;
     use openjiuwen_core::controller::config::ControllerConfig;
 
     #[test]

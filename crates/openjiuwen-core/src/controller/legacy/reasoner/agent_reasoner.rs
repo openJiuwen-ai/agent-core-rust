@@ -74,7 +74,7 @@ mod tests {
     use crate::common::constants::TaskType;
     use crate::controller::legacy::reasoner::default_intent_detector::DefaultIntentDetector;
     use crate::controller::legacy::reasoner::default_planner::DefaultPlanner;
-    use crate::context_engine::config::ContextEngineConfig;
+    use crate::context_engine::context_engine_config::ContextEngineConfig;
     use crate::context_engine::engine::ContextEngine;
     use serde_json::{Map, Value};
     use tokio::sync::Mutex;

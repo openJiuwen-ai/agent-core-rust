@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::common::exception::{BaseError, StatusCode, build_error};
-use crate::context_engine::config::ContextEngineConfig;
+use crate::context_engine::context_engine_config::ContextEngineConfig;
 use crate::context_engine::context::{ModelContext, SharedProcessor};
 use crate::context_engine::processor::base::ContextProcessor;
 use crate::context_engine::processor::compressor::{
@@ -398,7 +398,7 @@ impl Clone for ContextEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context_engine::config::ContextEngineConfig;
+    use crate::context_engine::context_engine_config::ContextEngineConfig;
     use crate::foundation::llm::message::BaseMessage;
 
     #[test]

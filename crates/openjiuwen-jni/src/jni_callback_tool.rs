@@ -5,7 +5,7 @@ use jni::objects::JValue;
 use jni::JNIEnv;
 
 use openjiuwen_core::common::exception::{BaseError, StatusCode, build_error};
-use openjiuwen_core::foundation::tool::base::{Tool, ToolCard};
+use openjiuwen_core::foundation::tool::tool_card::{Tool, ToolCard};
 
 /// JniCallbackTool — wraps a Java JniToolCallback object as a Rust Tool.
 ///

@@ -11,14 +11,14 @@ use crate::controller::modules::event_queue::EventQueue;
 use crate::controller::modules::task_executor::{TaskExecutor, TaskExecutorDependencies, TaskExecutorRegistry};
 use crate::controller::modules::task_manager::AsyncTaskManager;
 use crate::controller::schema::controller_output::{ControllerOutputChunk, ControllerOutputPayload};
-use crate::controller::schema::dataframe::DataFrame;
+use crate::controller::schema::data_frame::DataFrame;
 use crate::controller::schema::event::{
     ControllerEvent, TaskCompletionEvent, TaskFailedEvent, TaskInteractionEvent,
 };
 use crate::controller::task::{TaskFilter, TaskStatus};
 use crate::session::session::Session;
 use crate::single_agent::ability::BaseAbilityManager;
-use crate::single_agent::card::AgentCard;
+use crate::single_agent::agent_card::AgentCard;
 
 /// TaskScheduler — background schedule loop with concurrent task execution.
 ///
@@ -785,7 +785,7 @@ async fn handle_task_execution_failure(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context_engine::config::ContextEngineConfig;
+    use crate::context_engine::context_engine_config::ContextEngineConfig;
 
     /// Build a TaskScheduler with throwaway ability/context/event-queue
     /// components (the execution path needs them, but these tests don't drive

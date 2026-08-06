@@ -21,7 +21,7 @@ use std::sync::{Arc, OnceLock};
 
 use tokio::sync::Mutex;
 
-use crate::runner::config::{DistributedConfig, MessageQueueConfig, MessageQueueType};
+use crate::runner::runner_config::{DistributedConfig, MessageQueueConfig, MessageQueueType};
 use crate::runner::drunner::dmessage_queue::dsubscription::ReplyTopicSubscription;
 use crate::runner::drunner::dmessage_queue::factory::create as create_message_queue;
 use crate::runner::drunner::dmessage_queue::fake::DmqMessageQueue;
