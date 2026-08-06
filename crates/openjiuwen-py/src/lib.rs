@@ -1011,7 +1011,12 @@ impl PyReActAgent {
     }
 
     /// Invoke the agent (non-streaming) with given inputs.
-    /// Returns a JSON string result.
+    ///
+    /// Returns a Python dict matching the pure-Python `ReActAgent.invoke`
+    /// contract (`{"output": "...", "result_type": "answer|error", ...}`) so
+    /// callers can do `result.get("output")` — same shape as openjiuwen.
+    /// (Previously returned a JSON string, which broke nav/pc/sa under the
+    /// rust backend with `AttributeError: 'str' object has no attribute 'get'`.)
     fn invoke<'p>(&mut self, py: Python<'p>, inputs: &PyDict) -> PyResult<&'p PyAny> {
         let agent_id = self.agent_id.clone();
         let inputs_json = pyo3_to_json(inputs);
@@ -1032,7 +1037,11 @@ impl PyReActAgent {
             let result = agent.react_loop_invoke(&mut session, &query).await
                 .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.message().to_string()))?;
 
-            Ok(serde_json::to_string(&result).unwrap_or_default())
+            // Re-enter the GIL to build a native dict (not a JSON string),
+            // matching OutputSchema.payload / pure-Python invoke.
+            Python::with_gil(|py| {
+                Ok::<pyo3::Py<pyo3::PyAny>, pyo3::PyErr>(json_value_to_pydict(py, &result))
+            })
         })
     }
 

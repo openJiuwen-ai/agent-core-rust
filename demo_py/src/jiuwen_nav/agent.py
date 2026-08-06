@@ -18,10 +18,13 @@ from typing import Dict, Any, Optional, AsyncIterator
 # the openjiuwen imports below.
 from src.config import ModelConfig, get_config
 
-from openjiuwen.core.single_agent import AgentCard, ReActAgentConfig, ReActAgent
-from openjiuwen.core.single_agent.agents.react_agent import ReActAgent
-from openjiuwen.core.foundation.llm import ModelRequestConfig, ModelClientConfig
-from openjiuwen.core.runner import Runner
+from src.jiuwen_nav._core import (
+    AGENT_CORE_BACKEND,
+    AgentCard,
+    ReActAgent,
+    ReActAgentConfig,
+    Runner,
+)
 
 from .rails import ToolTrackingRail, TokenTrackingRail
 from .tools import create_all_nav_tools
@@ -75,26 +78,31 @@ class JiuwenNavAgent:
             description="JiuwenNav ReActAgent with 16 map/navigation tools"
         )
 
-        # Create agent config
-        self.agent_config = ReActAgentConfig(
-            max_iterations=max_iterations,
-            model_client_config=ModelClientConfig(
-                client_provider="OpenAI",
-                api_key=self.config.api_key,
-                api_base=self.config.base_url,
-                verify_ssl=False,
-            ),
-            model_config_obj=ModelRequestConfig(
-                model=self.config.model,
-                temperature=0.7,
-            ),
-            prompt_template=[
-                {"role": "system", "content": self._build_system_prompt()}
-            ]
+        # Create agent config via the builder pattern (mirrors jiuwen_sa). The
+        # rust ``ReActAgentConfig`` pyclass exposes ``configure_model_client``
+        # / ``configure_max_iterations`` / ``configure_prompt_template`` but its
+        # ``#[new]`` takes no kwargs; the pure-python ``ReActAgentConfig`` also
+        # accepts ctor kwargs, but the builder form is the one shape that works
+        # under BOTH backends — so nav uses it for rust/python core parity.
+        self.agent_config = ReActAgentConfig()
+        self.agent_config.configure_model_client(
+            provider="OpenAI",
+            api_key=self.config.api_key,
+            api_base=self.config.base_url,
+            model_name=self.config.model,
+            verify_ssl=False,
         )
+        self.agent_config.configure_max_iterations(max_iterations)
+        self.agent_config.configure_prompt_template([
+            {"role": "system", "content": self._build_system_prompt()}
+        ])
 
-        # Create ReActAgent
-        self.agent = ReActAgent(card=self.card).configure(self.agent_config)
+        # Create ReActAgent. `configure` returns None under the rust backend
+        # (the rust pyclass mutates in place) and `self` under python; call it as
+        # a statement, not chained, so `self.agent` is the agent on both backends
+        # (mirrors jiuwen_sa). Chaining `.configure(...)` would assign None here.
+        self.agent = ReActAgent(card=self.card)
+        self.agent.configure(self.agent_config)
 
         # Register tools
         self._register_tools()
@@ -115,6 +123,8 @@ class JiuwenNavAgent:
 1. 涉及地图、导航、出行、地址、天气的问题，必须调用对应工具，不要自己猜测
 2. 地址类问题先调 maps_geo 获取坐标，路线类问题调对应路线工具
 3. 地名输入用中文即可，工具会自动处理
+4. **少轮次**：拿到足够回答用户的信息后立即总结，不要反复搜索
+5. **沿途服务区/加油站等**：驾车路线规划后，最多选路线上 2～3 个关键途经点各做一次 maps_around_search（关键词如「服务区」）；禁止对大量途经点逐个周边搜索；不要再额外多轮 text_search 重复查同一类 POI
 
 ## 可用工具（高德 MCP Server 提供）
 
@@ -142,7 +152,7 @@ class JiuwenNavAgent:
 - 路线 → 根据出行方式选 driving/transit/walking/bicycling
 - 地址/在哪 → maps_geo
 - 坐标对应什么地方 → maps_regeocode
-- 周边设施 → maps_around_search（有坐标）或 maps_text_search（关键字）
+- 周边设施 → maps_around_search（有坐标）或 maps_text_search（关键字）；沿途类需求遵守上方「少轮次」规则
 - 天气 → maps_weather
 - 路况 → maps_weather 或 maps_direction_driving（含路况信息）
 - 行政区 → maps_district
@@ -224,8 +234,7 @@ class JiuwenNavAgent:
         if not self._initialized:
             await self.initialize()
 
-        from openjiuwen.core.foundation.llm import UserMessage, AssistantMessage
-        from openjiuwen.core.session.agent import create_agent_session
+        from src.jiuwen_nav._core import UserMessage, AssistantMessage, create_agent_session
 
         session = create_agent_session(
             session_id=self.session_id, card=self.card
@@ -254,46 +263,76 @@ class JiuwenNavAgent:
         if self._initialized:
             return
 
-        # For mcp_sse mode, use openjiuwen's built-in MCP server management
+        # For mcp_sse mode, register the official amap MCP server.
+        # Backend dispatch:
+        # - rust: the rust `PyResourceMgr` has no `add_mcp_server` / `_id_to_card`
+        #   (those are python-core `ResourceMgr` only). Instead route through
+        #   `create_rust_mcp_tools` (a `PyMcpClient` per server → connect →
+        #   list_tools → `RustMcpTool`), then `Runner.resource_mgr.add_tool` +
+        #   `ability_manager.add(card)` — the same path jiuwen_sa uses under
+        #   rust. amap is reached over streamable_http (its /sse endpoint is
+        #   being phased out); the /mcp streamable_http endpoint is current.
+        # - python: use openjiuwen's built-in `ResourceMgr.add_mcp_server` +
+        #   `_id_to_card` (the original path). client_type stays "sse" here —
+        #   the python `mcp` SDK speaks SSE to amap's /sse endpoint fine.
         if self.tool_mode == "mcp_sse":
-            from openjiuwen.core.foundation.tool.mcp.client.sse_client import McpServerConfig
-
             config = get_config()
-            mcp_sse_url = config.amap_mcp_sse_url
-            if not mcp_sse_url and config.amap_api_key:
-                mcp_sse_url = f"https://mcp.amap.com/sse?key={config.amap_api_key}"
-            if not mcp_sse_url:
-                logger.error("mcp_sse mode requires amap_mcp_sse_url or amap_api_key in config")
-                raise ValueError("mcp_sse mode requires amap_mcp_sse_url or amap_api_key")
+            if AGENT_CORE_BACKEND == "rust":
+                from src.jiuwen_nav.tools.rust_mcp_tool import create_rust_mcp_tools
 
-            server_config = McpServerConfig(
-                server_name="amap",
-                server_path=mcp_sse_url,
-                client_type="sse",
-            )
+                url = config.amap_mcp_url
+                if not url:
+                    logger.error("mcp_sse mode requires amap mcp url or amap_api_key in config")
+                    raise ValueError("mcp_sse mode requires amap mcp url or amap_api_key")
 
-            result = await Runner.resource_mgr.add_mcp_server(server_config)
-            if result.is_err():
-                error = result.error()
-                logger.error(f"Failed to add amap MCP server: {error}")
-                raise error
+                amap_tools = await create_rust_mcp_tools(
+                    "amap", {"transport": "streamable_http", "url": url}
+                )
+                for tool in amap_tools:
+                    Runner.resource_mgr.add_tool(tool, refresh=True)
+                    self.agent.ability_manager.add(tool.card)
+                logger.info(
+                    f"Registered {len(amap_tools)} amap MCP tools (rust, streamable_http) "
+                    f"in ability_manager"
+                )
+            else:
+                from src.jiuwen_nav._core import McpServerConfig
 
-            self._mcp_server_id = result._value
-            logger.info(f"Added amap MCP server, server_id={self._mcp_server_id}")
+                mcp_sse_url = config.amap_mcp_sse_url
+                if not mcp_sse_url and config.amap_api_key:
+                    mcp_sse_url = f"https://mcp.amap.com/sse?key={config.amap_api_key}"
+                if not mcp_sse_url:
+                    logger.error("mcp_sse mode requires amap_mcp_sse_url or amap_api_key in config")
+                    raise ValueError("mcp_sse mode requires amap_mcp_sse_url or amap_api_key")
 
-            # Register MCP tool cards (McpToolCard) into agent's ability_manager
-            mcp_cards = [
-                card for id, card in Runner.resource_mgr._id_to_card.items()
-                if id.startswith(f"{self._mcp_server_id}.amap.")
-            ]
-            for card in mcp_cards:
-                self.agent.ability_manager.add(card)
-            logger.info(f"Registered {len(mcp_cards)} MCP tool cards in ability_manager")
+                server_config = McpServerConfig(
+                    server_name="amap",
+                    server_path=mcp_sse_url,
+                    client_type="sse",
+                )
+
+                result = await Runner.resource_mgr.add_mcp_server(server_config)
+                if result.is_err():
+                    error = result.error()
+                    logger.error(f"Failed to add amap MCP server: {error}")
+                    raise error
+
+                self._mcp_server_id = result._value
+                logger.info(f"Added amap MCP server, server_id={self._mcp_server_id}")
+
+                # Register MCP tool cards (McpToolCard) into agent's ability_manager
+                mcp_cards = [
+                    card for id, card in Runner.resource_mgr._id_to_card.items()
+                    if id.startswith(f"{self._mcp_server_id}.amap.")
+                ]
+                for card in mcp_cards:
+                    self.agent.ability_manager.add(card)
+                logger.info(f"Registered {len(mcp_cards)} MCP tool cards in ability_manager")
 
         # Register any stdio MCP servers configured for the nav category
-        # (config.yaml mcp.nav.servers — empty by default; amap runs via SSE
-        # above and is NOT a stdio server). Fault-tolerant: a failing server
-        # is skipped, not fatal.
+        # (config.yaml mcp.nav.servers — empty by default; amap runs via the
+        # official MCP server above and is NOT a stdio server). Fault-tolerant:
+        # a failing server is skipped, not fatal.
         await self._register_stdio_mcp_tools()
 
         # Register tracking rails
@@ -341,6 +380,9 @@ class JiuwenNavAgent:
         Returns:
             Response dict with output and metadata
         """
+        if not self._initialized:
+            await self.initialize()
+
         inputs = {
             "query": message,
             "conversation_id": self.session_id
@@ -348,7 +390,9 @@ class JiuwenNavAgent:
 
         try:
             result = await self.agent.invoke(inputs)
-            output = result.get("output", "")
+            # rust/python core parity: python returns dict; rust bridge should
+            # too (see PyReActAgent.invoke). Defend like stream() does for payload.
+            output = result.get("output", "") if isinstance(result, dict) else str(result)
 
             return {
                 "success": True,
