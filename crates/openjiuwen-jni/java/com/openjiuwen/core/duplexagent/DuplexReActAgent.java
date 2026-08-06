@@ -275,6 +275,20 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
         duplexAbilityManager.setDelegateResumeHintTemplate(template);
     }
 
+    /**
+     * Direct tool-batch execute (benchmark / demos). Same as
+     * {@link DuplexAbilityManager#execute}.
+     * <p>
+     * Parity with agent-core-java-cockpit {@code DuplexReActAgent#executeTools}.
+     */
+    public List<AbilityManager.ToolExecutionEntry> executeTools(
+            AgentCallbackContext ctx,
+            Object toolCalls,
+            Session session,
+            String tag) {
+        return duplexAbilityManager.execute(ctx, toolCalls, session, tag);
+    }
+
     @Override
     public AbilityManager getAbilityManager() {
         return duplexAbilityManager;
