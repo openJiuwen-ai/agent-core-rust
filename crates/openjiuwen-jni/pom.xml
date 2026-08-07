@@ -52,6 +52,10 @@
              as sqlite-jdbc (Linux/Mac/Windows × x86_64/aarch64/...).
         -->
         <native.lib.name>libjiuwenrust_jni</native.lib.name>
+        <!-- Fallback for direct mvn invocations. The normal build path is
+             build.sh: cargo build first, then mvn -Dnative.target.dir=<actual
+             cargo target debug dir> package/install. That keeps Maven from
+             depending on openjiuwen-jni's relative path to the Cargo workspace. -->
         <native.workspace.dir>${project.basedir}/../..</native.workspace.dir>
         <!-- Default: workspace target/debug. Override with -Dnative.target.dir=...
              or activate profile cargo-target-dir when env CARGO_TARGET_DIR is set
