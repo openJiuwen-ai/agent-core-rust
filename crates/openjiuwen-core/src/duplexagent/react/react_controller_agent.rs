@@ -35,7 +35,7 @@ use crate::controller::schema::controller_output::ControllerOutput;
 use crate::controller::schema::controller_output_converter::ControllerOutputConverter;
 use crate::controller::schema::event::InputEvent;
 use crate::duplexagent::base::{
-    DuplexControllerApi, DuplexControllerConfig, DuplexHostAgent,
+    DuplexControllerApi, DuplexControllerConfig, DuplexHostAgent, RailRole, WorkerBgHistoryMode,
 };
 use crate::duplexagent::duplex_ability_manager::DuplexAbilityManager;
 use crate::foundation::tool::tool_card::ToolCard;
@@ -417,6 +417,11 @@ fn apply_config_field(config: &mut DuplexControllerConfig, key: &str, value: &Va
         "enable_background_completion_event" => {
             set_field!(config.enable_background_completion_event, bool)
         }
+        // Newly-bridged fields (gold/JNI 信封无 @JsonProperty, Java 发 camelCase):
+        // railRole / workerBgHistoryMode / enableMcpInputResp
+        "railRole" => set_field!(config.rail_role, RailRole),
+        "workerBgHistoryMode" => set_field!(config.worker_bg_history_mode, WorkerBgHistoryMode),
+        "enableMcpInputResp" => set_field!(config.enable_mcp_input_resp, bool),
         _ => return false,
     }
     true

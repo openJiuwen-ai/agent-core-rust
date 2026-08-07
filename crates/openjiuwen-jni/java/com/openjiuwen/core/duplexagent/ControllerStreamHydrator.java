@@ -26,6 +26,22 @@ final class ControllerStreamHydrator {
     /**
      * Detect an {@code agent_stream_event} wrapper chunk and rebuild
      * {@link AgentStreamEvent}; returns {@code null} when not that shape.
+     *
+     * <p>Two shapes are recognized, tried in order:
+     * <ol>
+     *   <li><b>Single-layer (rust live path)</b> — rust
+     *       {@code AgentStreamEvent::to_output_schema} emits
+     *       {@code {type:"agent_stream_event", index:0, payload: <event to_map>}},
+     *       where {@code payload} IS the event map
+     *       ({@code {type:"AGENT_START", reply_id, payload}}). The event's
+     *       {@code payload.type} is the event name, NOT "agent_stream_event".</li>
+     *   <li><b>Triple-nested (legacy shape)</b> — an
+     *       {@code AgentStreamEvent} folded inside a
+     *       {@code ControllerOutputChunk → payload → DataFrame::Json → event map}
+     *       ({@code {payload:{type:"agent_stream_event", data:[{type:"json",
+     *       data: <event map>}]}}}). No current producer emits this; kept for
+     *       compatibility with an assumed older Java fold.</li>
+     * </ol>
      */
     @SuppressWarnings("unchecked")
     static AgentStreamEvent maybeHydrateAgentStreamEvent(Object item) {
@@ -33,6 +49,30 @@ final class ControllerStreamHydrator {
             return null;
         }
         Map<String, Object> map = (Map<String, Object>) raw;
+
+        // 1) Single-layer: outer frame type == "agent_stream_event", payload IS
+        //    the event map ({type:"AGENT_START", reply_id, payload}).
+        String outerType = firstString(map.get("type"), map.get("type_"));
+        if ("agent_stream_event".equals(outerType)) {
+            Object payloadObj = map.get("payload");
+            if (payloadObj instanceof Map<?, ?> payloadRaw) {
+                try {
+                    AgentStreamEvent event = AgentStreamEvent.fromMap(
+                            (Map<String, Object>) payloadRaw);
+                    if (event != null) {
+                        return event;
+                    }
+                } catch (Exception e) {
+                    Loggers.AGENT.warning(
+                            "ControllerStreamHydrator agent_stream_event (single-layer) parse error: "
+                                    + e.getMessage());
+                }
+            }
+            return null;
+        }
+
+        // 2) Legacy triple-nested: payload.type == "agent_stream_event" +
+        //    payload.data[0].data == event map (DataFrame::Json fold).
         Object payloadObj = map.get("payload");
         if (!(payloadObj instanceof Map<?, ?> payloadRaw)) {
             return null;

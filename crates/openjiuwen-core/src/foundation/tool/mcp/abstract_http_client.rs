@@ -250,6 +250,8 @@ mod tests {
             params: Default::default(),
             auth_headers: Default::default(),
             auth_query_params: Default::default(),
+            verify_ssl: true,
+            ssl_cert: None,
         };
         let c = AbstractHttpMcpClient::new(cfg);
         assert_eq!(c.with_auth_query("http://x/mcp"), "http://x/mcp");
@@ -265,6 +267,8 @@ mod tests {
             params: Default::default(),
             auth_headers: Default::default(),
             auth_query_params: Default::default(),
+            verify_ssl: true,
+            ssl_cert: None,
         };
         cfg.auth_query_params.insert("token".into(), "a b".into());
         cfg.auth_query_params.insert("k".into(), "v".into());
@@ -289,6 +293,8 @@ mod tests {
                 m.insert("k".into(), "v".into());
                 m
             },
+            verify_ssl: true,
+            ssl_cert: None,
         };
         let c = AbstractHttpMcpClient::new(cfg);
         let url = c.with_auth_query("http://x/mcp?existing=1");
@@ -305,6 +311,8 @@ mod tests {
             params: Default::default(),
             auth_headers: Default::default(),
             auth_query_params: Default::default(),
+            verify_ssl: true,
+            ssl_cert: None,
         };
         let c = AbstractHttpMcpClient::new(cfg);
         let r = c.ensure_connected();
@@ -321,6 +329,8 @@ mod tests {
             params: Default::default(),
             auth_headers: Default::default(),
             auth_query_params: Default::default(),
+            verify_ssl: true,
+            ssl_cert: None,
         };
         let c = AbstractHttpMcpClient::new(cfg);
         let item = serde_json::json!({
@@ -345,6 +355,8 @@ mod tests {
             params: Default::default(),
             auth_headers: Default::default(),
             auth_query_params: Default::default(),
+            verify_ssl: true,
+            ssl_cert: None,
         };
         let c = AbstractHttpMcpClient::new(cfg);
         // No inputSchema, but nested function.parameters — must fall back.
@@ -366,6 +378,8 @@ mod tests {
             params: Default::default(),
             auth_headers: Default::default(),
             auth_query_params: Default::default(),
+            verify_ssl: true,
+            ssl_cert: None,
         };
         let c = AbstractHttpMcpClient::new(cfg);
         let item = serde_json::json!({"name": "bare"});

@@ -82,6 +82,9 @@ impl ReActAgentConfig {
     }
 
     /// Configure model client for LLM initialization.
+    /// 5-arg overload — mirrors Java `configureModelClient(provider, apiKey,
+    /// apiBase, modelName, verifySsl)` which delegates to the 7-arg form with
+    /// `sslCert=null, headers=null` (gold ReActAgentConfig.java:175-183).
     pub fn configure_model_client(
         &mut self,
         provider: &str,
@@ -90,13 +93,67 @@ impl ReActAgentConfig {
         model_name: &str,
         verify_ssl: bool,
     ) -> &mut Self {
+        self.configure_model_client_full(provider, api_key, api_base, model_name, verify_ssl, None, None)
+    }
+
+    /// Configure model client with SSL cert + custom headers — mirrors Java
+    /// 7-arg `configureModelClient(provider, apiKey, apiBase, modelName,
+    /// verifySsl, sslCert, headers)` (gold ReActAgentConfig.java:197-225).
+    /// The effective headers = merge(existing `custom_headers`, passed
+    /// `headers`), same merge order as Java (`mergeHeaders(customHeaders,
+    /// headers)`); ssl_cert lands on `model_client_config.ssl_cert`.
+    pub fn configure_model_client_full(
+        &mut self,
+        provider: &str,
+        api_key: &str,
+        api_base: &str,
+        model_name: &str,
+        verify_ssl: bool,
+        ssl_cert: Option<&str>,
+        headers: Option<serde_json::Value>,
+    ) -> &mut Self {
         self.model_provider = provider.to_string();
         self.api_key = api_key.to_string();
         self.api_base = api_base.to_string();
         self.model_name = model_name.to_string();
 
-        self.model_client_config = Some(ModelClientConfig::new(provider, api_key, api_base)
-            .with_verify_ssl(verify_ssl));
+        // merge(existing custom_headers, passed headers) — Java
+        // `mergeHeaders(this.customHeaders, headers)`; later wins on dup keys.
+        let mut merged = match (self.custom_headers.clone(), headers) {
+            (Some(base), Some(overlay)) => {
+                let mut m = match base {
+                    serde_json::Value::Object(o) => o,
+                    _ => serde_json::Map::new(),
+                };
+                if let serde_json::Value::Object(o) = overlay {
+                    for (k, v) in o {
+                        m.insert(k, v);
+                    }
+                }
+                serde_json::Value::Object(m)
+            }
+            (Some(base), None) => base,
+            (None, Some(overlay)) => overlay,
+            (None, None) => serde_json::Value::Object(serde_json::Map::new()),
+        };
+
+        let mut client = ModelClientConfig::new(provider, api_key, api_base)
+            .with_verify_ssl(verify_ssl);
+        client.ssl_cert = ssl_cert.map(|s| s.to_string());
+        // Only set headers when non-empty; empty map → None keeps serde output
+        // free of a spurious "headers":{} (matches Java only putting headers
+        // when non-empty in toConfigMap, ReActAgentConfig.java:456-458).
+        if let serde_json::Value::Object(ref o) = merged {
+            if o.is_empty() {
+                merged = serde_json::Value::Null;
+            }
+        }
+        client.custom_headers = if merged.is_null() {
+            None
+        } else {
+            Some(merged)
+        };
+        self.model_client_config = Some(client);
 
         if self.model_config_obj.is_none() {
             self.model_config_obj = Some(ModelRequestConfig::new(model_name));
@@ -161,11 +218,42 @@ impl ReActAgentConfig {
     }
 
     /// Configure additional headers sent with each LLM request. Mirrors java
-    /// `configureCustomHeaders(Map)`. The value is an opaque JSON object (java
-    /// `Map<String,?>`, normalized to `Map<String,String>` in java; rust keeps
-    /// the `Value` and lets the model client serialize/normalize at use).
+    /// `configureCustomHeaders(Map)` (gold ReActAgentConfig.java:237-253):
+    /// java stores the headers on `customHeaders` AND, when a model client
+    /// already exists, rebuilds it merging the new headers into
+    /// `modelClientConfig.headers`. Rust mirrors both: sets `custom_headers`
+    /// and, if `model_client_config` exists, merges the headers into its
+    /// `custom_headers` (JSON key `headers`).
     pub fn configure_custom_headers(&mut self, custom_headers: serde_json::Value) -> &mut Self {
-        self.custom_headers = Some(custom_headers);
+        self.custom_headers = Some(custom_headers.clone());
+        if let Some(client) = self.model_client_config.as_mut() {
+            let merged = match (client.custom_headers.take(), custom_headers) {
+                (Some(base), overlay) => {
+                    let mut m = match base {
+                        serde_json::Value::Object(o) => o,
+                        _ => serde_json::Map::new(),
+                    };
+                    if let serde_json::Value::Object(o) = overlay {
+                        for (k, v) in o {
+                            m.insert(k, v);
+                        }
+                    }
+                    if m.is_empty() {
+                        None
+                    } else {
+                        Some(serde_json::Value::Object(m))
+                    }
+                }
+                (None, overlay) => {
+                    if overlay.is_object() && overlay.as_object().map(|o| o.is_empty()).unwrap_or(false) {
+                        None
+                    } else {
+                        Some(overlay)
+                    }
+                }
+            };
+            client.custom_headers = merged;
+        }
         self
     }
 
