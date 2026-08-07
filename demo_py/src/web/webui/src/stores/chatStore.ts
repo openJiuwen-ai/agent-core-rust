@@ -15,6 +15,11 @@ interface ChatState {
   currentStreamChunkId: string | null;
   // In-memory cache for loaded session data
   sessionDataMap: Record<string, SessionChatData>;
+  // Pending text to fill into the chat input (one-shot signal consumed by
+  // InputArea). Set by TestCasesPanel on click; InputArea reads+clears it and
+  // fills the textarea WITHOUT submitting (user edits then presses Send).
+  pendingInput: string | null;
+  setPendingInput: (v: string | null) => void;
 
   addMessage: (message: Message) => void;
   addStreamChunk: (chunk: StreamChunk) => void;
@@ -35,6 +40,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
   isThinking: false,
   currentStreamChunkId: null,
   sessionDataMap: {},
+  pendingInput: null,
+  setPendingInput: (v) => set({ pendingInput: v }),
 
   addMessage: (message) => {
     set((state) => ({

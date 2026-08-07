@@ -1,247 +1,105 @@
-# ReActControllerAgent sink + ControllerOutputConverter (core-rust-sink Phase 8, step 6)
+# webui: 左侧栏下半部分加测试用例面板（点击填入聊天框，不自动发送）
 
 ## Goal
-Port Java `duplexagent/ReActControllerAgent.java` (316 lines) + its invoke
-dependency `controller/schema/ControllerOutputConverter.java` (184 lines) to rust
-`openjiuwen-core`. This makes the sunk `DuplexAbilityManager` + `ReactLoop` +
-`DuplexController` **live** behind a real host agent (the keystone consumer of
-B-2). Deps all sunk (DuplexAbilityManager 9486768, ReactLoop, DuplexController,
-RoutingEventHandler, ReActTaskExecutor, ContextEngine, ReactRuntimeConfig,
-BackgroundCompletionPolicy, InFlightDelegationKeys, Runner::release).
+在左侧栏（SessionSidebar）下半部分加一个"测试用例"面板。测试用例按
+mcp / skill / a2a 等分组，每行一个用例。点击某用例 → 把该用例文本填入
+聊天输入框（textarea），**不自动发送**（用户可编辑后按 Send）。
 
-Per standing rule: sink ONLY java existing capabilities; faithful port; 4-gate
-(cargo 0 err → core tests 0 fail → jni `mvn clean install -DskipTests` → BBP
-`mvn clean install -DskipTests`, gate3 before gate4); commit on main; commit
-msg ends `Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>`.
+用户已确认：点击行为 = "只填入聊天框，不自动发送"。
 
-## KEY DESIGN DECISION: Weak owner back-ref (cycle break)
+## 代码现状（已读源码）
+- `SessionSidebar/index.tsx`：左侧栏 `.nav`(flex column)。当前结构 = 标题行
+  (New 按钮) + `flex-1 overflow-y-auto` 的 session 列表 + `<ResizeHandle/>`。
+- `InputArea.tsx`：受控 textarea，`value` 是组件内部 `useState`。提交走
+  `onSubmit(trimmed)`→ 父 `ChatPanel::handleSend`→ `onSendMessage`→
+  `App::handleSendMessage`→ `sendMessage`(WebSocket)。
+- `App.tsx`：`<SessionSidebar/>` 与 `<ChatPanel/>` 是兄弟，App 持有
+  `handleSendMessage`。
+- `chatStore.ts`：zustand，状态单源。已有 `isProcessing` 等字段。
+- 样式约定（AgentSwitcher/SessionSidebar）：tailwind + 自定义色板
+  `bg-secondary`/`bg-border`/`text-muted`/`text-accent`/`bg-accent` 等。
 
-Java ctor wires `this` as the host into `ReActTaskExecutor` + `RoutingEventHandler`
-(GC'd cycle). Rust `Arc` cycles leak AND a strong self-referential
-`Arc<dyn DuplexHostAgent>` makes the agent multi-owner → `Arc::get_mut` fails →
-`BaseAgent::invoke(&mut self)` / `configure(&mut self)` become **uncallable**.
+## 实现方案
 
-`DuplexHostAgent` returns `&`-refs (`get_ability_manager -> &dyn AbilityManager`,
-`get_card -> &AgentCard`, …), so the host **cannot** live behind a `Mutex`
-(lifetime). Therefore the agent is a plain `Arc<Self>` and the back-ref must be
-**`Weak<dyn DuplexHostAgent>`** — the correct rust idiom for java's GC'd `this`
-back-ref. Result: the agent's `Arc` has a single strong owner (the caller) →
-`Arc::get_mut` works in tests → invoke/configure are testable; no leak.
-
-**Minimal refactor of sunk handlers** (ctor signatures UNCHANGED so the 2 existing
-test call-sites + ReactPlanInvoker are untouched):
-- `ReActTaskExecutor`: field `owner_agent: Arc<dyn DuplexHostAgent>` → `Weak<…>`;
-  `new` param stays `Arc<…>` (store `Arc::downgrade`); line ~151 clones the Weak,
-  closure upgrades once at top with early-`return Err` if `None` → uses at 203-221
-  stay byte-identical (`owner_agent: Arc<…>`).
-- `RoutingEventHandler`: field → `Weak<…>`; `new` param stays `Arc<…>` (downgrade);
-  ~3 use-sites upgrade first (early-return `None`/default if dropped). `ReactPlanInvoker`
-  (short-lived, per-coordination) KEEPS strong `Arc` — upgraded by the builder method
-  before constructing it, so ReactPlanInvoker + its use at 547 are unchanged.
-
-This is a correctness fix to sunk placeholder code (it used strong `Arc` because no
-real agent existed yet — only `StubHost` in tests), NOT new forward infra.
-
-## Files
-
-### New
-1. `controller/schema/controller_output_converter.rs` + register in
-   `controller/schema/mod.rs` (`pub mod controller_output_converter;`).
-2. `duplexagent/react_controller_agent.rs` + register in `duplexagent/mod.rs`
-   (`pub mod react_controller_agent;` + `pub use …::ReActControllerAgent;`).
-
-### Edited (small)
-3. `controller/schema/event.rs`: add `InputEvent::from_user_input(value: Value)
-   -> InputEvent` (java `fromUserInput`: String→text frame, Map→json frame, else
-   err). Faithful port of a live java static.
-4. `duplexagent/react/react_task_executor.rs`: Weak back-ref (above).
-5. `duplexagent/scheduler/routing_event_handler.rs`: Weak back-ref (above).
-6. `duplexagent/duplex_ability_manager.rs`: add `pub fn base_mut(&mut self) ->
-   &mut BaseAbilityManager` (Chunk C only added `base()`; needed for
-   `BaseAgent::ability_manager_mut`).
-
-## Part 1 — ControllerOutputConverter (faithful port, rust OutputData model)
-
-`pub fn to_invoke_result(output: &ControllerOutput) -> Value` + private helpers.
-Java's `output.getData()` is a heterogeneous `List<Object>` (chunks OR
-`OutputSchema`); rust `OutputData` is typed `Chunks(Vec<ControllerOutputChunk>) |
-Map(Map)`, and streamed `OutputSchema` (llm_output) is consumed by the stream
-consumer separately (NOT in `ControllerOutput.data`). So the
-`OutputSchema`-list branches (extractInteractionSchemas / extractAnswerFromOutputSchemas /
-aggregateLlmOutputContent) are **java-only / inexpressible** in rust's typed model
-(streamed llm_output never lands in ControllerOutput.data) — documented divergence,
-not a capability drop. Port the expressible paths:
-- `OutputData::Map(m)` → `normalize_invoke_map(m)` (ensure `result_type`, default
-  `"answer"`) → `Value::Object`.
-- `OutputData::Chunks(chunks)` → iterate, first chunk whose `payload.type_ ==
-  "task_completion"` → `extract_answer_from_payload` (DataFrame::Json with
-  `output`/`result_type` → normalize; DataFrame::Text non-blank →
-  `{output, result_type:"answer"}`); else `empty_answer()` `{output:"",
-  result_type:"answer"}`.
-- `null` output → `empty_answer()`.
-Helpers: `normalize_invoke_map`, `extract_answer_from_payload`, `empty_answer`.
-(Drop `fill_output_from_llm_output_chunks`/`aggregateLlmOutputContent` — no
-llm_output in rust ControllerOutput; documented.)
-
-## Part 2 — ReActControllerAgent
-
-### Struct (mirrors java fields)
-```rust
-pub struct ReActControllerAgent {
-    card: AgentCard,
-    duplex_ability_manager: DuplexAbilityManager,   // real registry (owned)
-    config: DuplexControllerConfig,                 // snapshot (configure mutates)
-    controller: Arc<DuplexController>,
-    runtime_config: ReactRuntimeConfig,
-    react_loop: Arc<ReactLoop>,
+### 1. 数据源：新文件 `src/data/testCases.ts`
+```ts
+export interface TestCase {
+  label: string;      // 显示的短标签（行内）
+  content: string;    // 填入聊天框的完整文本
 }
+export interface TestCaseGroup {
+  group: string;      // 分组名：mcp / skill / a2a / …
+  cases: TestCase[];
+}
+export const TEST_CASES: TestCaseGroup[] = [
+  // 用户贴出的测试用例填这里；按分组组织
+];
 ```
-- `context_engine`: NOT a field — java owns it but rust `DuplexController::new`
-  takes `ContextEngine` by value + wraps `Arc<Mutex<>>`; agent exposes it via
-  `controller.context_engine()` (shared Arc). `getContextEngine()` →
-  `Arc::clone(self.controller.context_engine())`.
-- Controller's `ability_manager`: `DuplexController::new` takes `BaseAbilityManager`
-  by value but the controller ONLY exposes it (line 592), never uses it for
-  routing/execution (executor gets ability from the host). So pass a placeholder
-  `BaseAbilityManager::new()`; the real registry is the agent's
-  `duplex_ability_manager` (used by executor via `get_ability_manager`). Documented.
+放独立文件：用户后续可直接编辑该文件增删用例，不动组件逻辑。
 
-### Two-phase ctor (self-referential back-ref needs `Arc<Self>`)
-```rust
-async fn build(card, runtime_config, ctx_cfg: Option<ContextEngineConfig>)
-    -> Result<Self, BaseError>            // no handlers wired (no Arc yet)
-pub async fn new(card, runtime_config, ctx_cfg) -> Result<Arc<Self>, BaseError> {
-    let arc = Arc::new(Self::build(...).await?);
-    arc.init().await?;                     // wires handlers with Arc::clone back-ref
-    Ok(arc)
-}
-async fn init(self: &Arc<Self>) -> Result<(), BaseError> {
-    let owner: Arc<dyn DuplexHostAgent> = Arc::clone(self) as _;
-    // ReActTaskExecutor (deps from controller accessors; ability_manager discarded)
-    let deps = TaskExecutorDependencies { config: self.controller.config().base.clone(),
-        ability_manager: Arc::clone(self.controller.ability_manager()),
-        context_engine: Arc::clone(self.controller.context_engine()),
-        task_manager: self.controller.task_manager(),
-        event_queue: <see below> };
-    let exec = Arc::new(ReActTaskExecutor::new(deps, Arc::clone(&self.react_loop), Arc::clone(&owner)));
-    self.controller.add_task_executor(ReActTaskExecutor::TASK_TYPE, exec).await;
-    // RoutingEventHandler (set_event_handler auto-sets matcher registry + share_config)
-    let handler = RoutingEventHandler::new(Arc::clone(&self.react_loop), Arc::clone(&owner),
-        self.controller.config_arc(), Arc::clone(self.controller.context_engine()),
-        self.controller.task_manager(), self.controller.task_scheduler());
-    self.controller.set_event_handler(Arc::new(handler)).await;
-    self.controller.wire_ua_atomicity(Some(self.react_loop.as_ref())).await;
-    Ok(())
-}
+### 2. 跨组件状态：chatStore 加 `pendingInput` 字段
+```ts
+// ChatState 加：
+pendingInput: string | null;
+setPendingInput: (v: string | null) => void;
 ```
-- `TaskExecutorDependencies.event_queue: Arc<EventQueue>` — `ReActTaskExecutor::new`
-  discards it (stores only task_manager + context_engine). Construct a minimal
-  `Arc::new(EventQueue::new(config.base.clone()))` placeholder (faithful: java deps
-  carry it; rust executor ignores it). *(Verify EventQueue::new signature during impl.)*
-- `ReactLoop::new` returns `Result<Self,String>` → `?` + map err to BaseError.
-- `apply_shared_buffer_lock_flag()` → **documented no-op** (rust uses `Arc<Mutex>`,
-  no java `SessionSharedBufferLock` flag; `DuplexControllerConfigSupport.
-  isSessionSharedBufferLockEnabled` has no rust equivalent — rust concurrency model
-  doesn't need it). Called from build/configure for parity, body empty + comment.
+- 语义：一个"待填入输入框"的一次性信号。InputArea 消费后清空（设回 null）。
+- 选 chatStore 而非 prop drilling：SessionSidebar 与 InputArea 隔两层
+  （App→SessionSidebar / App→ChatPanel→InputArea），用 store 避免给 App/
+  ChatPanel 加透传 prop，符合现有 zustand 单源模式。
 
-### impl BaseAgent
-- `card()` → `&self.card`
-- `ability_manager()` → `self.duplex_ability_manager.base()` (`&BaseAbilityManager`)
-- `ability_manager_mut()` → `self.duplex_ability_manager.base_mut()`
-- `prompt_builder()` / `prompt_builder_mut()` → panic-stub (ControllerAgent precedent;
-  duplex uses no SystemPromptBuilder)
-- `register_rail(_)` → `Ok(())` no-op (ControllerAgent precedent)
-- `invoke(&mut self, inputs, session)` → if `session.is_none()` Err(AGENT_CONTROLLER_RUNTIME_ERROR,
-  "session is required"); else `Ok(to_invoke_result(&self.invoke_controller(inputs, session.unwrap())?))`
-- `stream(self: Box<Self>, ..)` → **STUB** `Box::pin(futures::stream::empty())` + comment
-  "callers use controller().stream() / inherent stream()" (ControllerAgent precedent;
-  real duplex streaming is the inherent method, signature differs from the trait)
-- `configure(&mut self, config: Value)` → if Object: `self.config = self.merge_controller_config(&config)`;
-  `self.controller.set_config(self.config.clone()).await`; (apply_shared_buffer_lock_flag no-op);
-  `self.controller.wire_ua_atomicity(Some(self.react_loop.as_ref())).await`; `Ok(())`.
-  (Java's `instanceof ControllerConfig` full-replace branch is java-only — rust
-  callers go through Value map-merge; documented.)
-- `get_config()` → `serde_json::to_value(&self.config)`
+### 3. InputArea 消费 `pendingInput`（填入，不发送）
+`InputArea` 订阅 `pendingInput`，加 effect：
+```ts
+const pendingInput = useChatStore(s => s.pendingInput);
+const setPendingInput = useChatStore(s => s.setPendingInput);
+useEffect(() => {
+  if (pendingInput != null && pendingInput !== '') {
+    setValue(pendingInput);          // 填入 textarea（不触发 submit）
+    setPendingInput(null);           // 一次性，清掉信号
+    // 聚焦 + 移光标到末尾
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+    });
+  }
+}, [pendingInput, setPendingInput]);
+```
+- 现有 `value` 的自适应高度 effect 会自动重算 textarea 高度。
+- `isProcessing` 时也允许填入（仅设值不发送，安全）。
 
-### impl DuplexHostAgent (all `&self`)
-- `get_duplex_controller()` → `Some(&self.controller as &dyn DuplexControllerApi)`
-- `get_ability_manager()` → `&self.duplex_ability_manager` (`&dyn AbilityManager`)
-- `get_card()` → `&self.card`
-- `get_in_flight_placeholder_formatter()` → runtime_config formatter or `DefaultInFlightPlaceholderFormatter`
-- `publish_background_completion_as_async_summary()` → policy logic
-  (BackgroundCompletionPolicy::default result_delivery or runtime_config override == AsyncSummary)
-- `as_agent_ref()` → `Some(self)` (override default None)
+### 4. SessionSidebar 加下半部分测试用例面板
+现有 `.nav` 是 flex column、session 列表是 `flex-1`。改成上下两区：
+- 上区：session 列表，改成 `flex-1 min-h-0 overflow-y-auto`（占满剩余，可滚动）。
+- 下区：新 `<TestCasesPanel/>`，固定高度或 max-h + 自己滚动。
 
-### impl AgentRef (cross-downcasts, override defaults)
-- `as_duplex_host_agent()` → `Some(self)`
-- `as_base_agent()` → `Some(self)`
+`TestCasesPanel`（放 SessionSidebar 同目录或 components/TestCasesPanel/）：
+- 订阅 `setPendingInput`；点击用例 → `setPendingInput(case.content)`。
+- 渲染分组：每组一个折叠/可展开标题（`mcp`/`skill`/`a2a`）+ 该组用例列表。
+  每行一个用例，按钮样式（hover 高亮、cursor-pointer），`title={case.content}`
+  悬停显示完整文本。
+- 可加一个"测试用例"标题 + 折叠整个面板的开关（默认展开）。
 
-### Inherent methods / helpers
-- `controller() -> &Arc<DuplexController>`
-- `react_loop() -> &Arc<ReactLoop>`; `runtime_config() -> &ReactRuntimeConfig`;
-  `context_engine() -> Arc<Mutex<ContextEngine>>` (delegates to controller)
-- `release_session(&self, session_id: &str)` (async) →
-  `self.controller.event_queue().unsubscribe(self.card.id(), session_id).await` +
-  `Runner::release(session_id).await`
-- `invoke_controller(&self, inputs: Value, session: Session) -> Result<ControllerOutput>` →
-  `InputEvent::from_user_input(inputs)` + `self.to_agent_session(&session)` +
-  `self.controller.clone().invoke(input_event, agent_session).await`
-- `stream(self: &Arc<Self>, inputs: Value, session: Arc<CockpitAgentSessionApi>,
-  stream_modes: Option<Vec<StreamMode>>) -> Result<ParallelControllerStream>` →
-  `InputEvent::from_user_input` + deferred-a2a-task-id metadata (if inputs Object has
-  `InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID`, stamp onto
-  input_event.metadata) + `self.controller.clone().stream(input_event, session, stream_modes)`
-  (real duplex streaming path; jni step-7 uses this)
-- `to_agent_session(&self, session: &Session) -> Arc<CockpitAgentSessionApi>` →
-  `CockpitAgentSessionApi::from_inner(Arc::new(AgentSessionApi::new(
-  Some(session.session_id()), None, self.card.clone())))` (java `toAgentSession`
-  instanceof branches don't apply — rust `Session` is the base type, never an
-  `AgentSessionApi`; this is the java fallback `TaskScopedAgentSessionApi.create(sid,null,card)`)
-- `merge_controller_config(&self, map: &Value) -> DuplexControllerConfig` → start from
-  `self.config.clone()`, for each known field present in the Object map call the
-  matching setter on a `DuplexControllerConfig` (replaces java `Introspector` reflection
-  with explicit field dispatch: base ControllerConfig fields via `self.config.base.set_*`
-  + duplex fields via `set_enable_parallel_coordination` etc.); unknown keys logged+ignored
-  (java warning). *(Field list: maxConcurrentTasks, scheduleInterval, taskTimeout,
-  defaultTaskPriority, enableTaskPersistence, eventQueueSize, eventTimeout,
-  enableIntentRecognition, intentLlmId, intentConfidenceThreshold, intentTypeList,
-  defaultTaskType, enableParallelCoordination, enableImmediateMatcherToolDispatch,
-  allowParallelSessionQueries, enableSessionUaAtomicity, enableInFlightDelegationPlaceholder,
-  enableBackgroundCompletionEvent — map to existing setters.)*
+### 5. 样式
+复用现有色板：分组标题 `text-muted text-xs uppercase`；用例行
+`bg-border hover:bg-border/80 rounded px-2 py-1 text-sm truncate`；
+与 session 卡片视觉一致。
 
-## Tests (core, gate 2)
-- `controller_output_converter`: map path, chunks→task_completion Json/text answer,
-  no-completion→empty_answer, null→empty_answer, result_type default.
-- `to_agent_session`: Session → CockpitAgentSessionApi with matching session_id.
-- `merge_controller_config`: base + duplex field merge from Value; unknown key ignored;
-  default result_type preserved.
-- `ReActControllerAgent::new` constructs without panic (controller + react_loop wired,
-  executor registered, event handler set) — build a minimal agent, assert
-  `controller().task_scheduler().get_task_executor_registry().has_executor("react")`.
-- DuplexHostAgent `&self` surface: `get_card`, `get_ability_manager` returns the
-  `DuplexAbilityManager`, `get_duplex_controller` Some, `as_agent_ref`/`as_base_agent`/
-  `as_duplex_host_agent` Some.
-- `invoke` E2E (single strong owner → `Arc::get_mut`): register an echo tool/ability,
-  build session, assert `invoke` returns `{output, result_type:"answer"}` via converter.
-  *(If full react-loop E2E is too heavy, assert invoke wires InputEvent + reaches
-  controller.invoke and the converter shapes output — cover the new glue.)*
-- Weak back-ref: after `new`, `Arc::strong_count == 1` (handlers hold Weak); dropping
-  the agent makes handler Weak upgrade return None (no leak).
-- Sunk handler/executor tests still pass (regression guard for the Weak refactor).
+## 改动文件清单
+| 文件 | 类型 | 内容 |
+|---|---|---|
+| `webui/src/data/testCases.ts` | 新 | TEST_CASES 数据（用户贴的用例）+ 类型 |
+| `webui/src/stores/chatStore.ts` | 改 | 加 `pendingInput` + `setPendingInput` |
+| `webui/src/components/ChatPanel/InputArea.tsx` | 改 | 订阅+消费 pendingInput（填入不发送） |
+| `webui/src/components/SessionSidebar/index.tsx` | 改 | session 列表改上区 + 下区挂 TestCasesPanel |
+| `webui/src/components/SessionSidebar/TestCasesPanel.tsx`（或 components/TestCasesPanel/index.tsx） | 新 | 分组渲染 + 点击 setPendingInput |
 
-## 4-gate + commit
-1. `cargo build -p openjiuwen-core` (0 errors) + `cargo test -p openjiuwen-core` (0 fail).
-2. `mvn clean install -DskipTests` at `crates/openjiuwen-jni`.
-3. `mvn clean install -DskipTests` at `~/code/Jiuwen-BBP`.
-4. Commit on `main`: `feat(duplexagent): sink ReActControllerAgent + ControllerOutputConverter (core-rust-sink)` + Co-Authored-By trailer.
+## 验证
+1. `cd demo_py/src/web/webui && npm run build`（tsc + vite build 0 error）。
+2. 手动：启动 webui，点一个 mcp 用例 → textarea 出现该文本且不发送；
+   可编辑后按 Send 正常发送；切换分组/用例互不影响。
+3. session 列表仍可滚动、ResizeHandle 仍工作。
 
-## Deferrals (documented in code comments + memory)
-- jni wiring of rust ReActControllerAgent (step 7) — container/&mut-dispatch for the
-  registry (Arc<Mutex> vs Arc<Self>+get_mut) decided there; this chunk makes the rust
-  component correct + testable via `Arc::get_mut`.
-- `applySharedBufferLockFlag` no-op (rust Arc<Mutex> concurrency model).
-- java `Introspector` reflection → explicit Value field dispatch (faithful equivalent).
-- ControllerOutputConverter OutputSchema-list branches (java-only; rust typed model).
-- END GOAL remaining (after this): controller/session kwargs wiring (task-mode),
-  a2a streaming branch (deferred-a2a settle), delete java
-  `RustTaskMcpClient`/`McpTaskClientRegistrar.MCP_TOOL_WRAPPER`, McpInputRespRail.
+## 待用户提供
+**测试用例内容**：用户选了"我现在就贴测试用例"。拿到用例文本（最好带分组标记，
+如 `[mcp] 用例文本`）后，我填进 `testCases.ts` 的 TEST_CASES。
