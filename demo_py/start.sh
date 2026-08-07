@@ -45,7 +45,13 @@ fi
 # of truth). Probe a representative subset; if anything is missing, install
 # the whole project. PaddleOCR ([ocr] extra) is heavy and lazy-loaded by
 # jiuwen_pc's screen_ocr — install on demand:  pip install .[ocr]
-python -c "import openjiuwen, fastapi, uvicorn, a2a, mcp" 2>/dev/null
+# NOTE: neither `openjiuwen` (pure-python core) nor the python `mcp` SDK is
+# probed here — under the rust backend both are unused (rust core via
+# `openjiuwenrust` + PyMcpClient). They're optional dependencies
+# (`pip install .[python-core]`), only needed for the python kernel backend.
+# Probing them here would pull them back in via the install. Probe
+# `openjiuwenrust` instead — that's what the rust backend actually needs.
+python -c "import openjiuwenrust, fastapi, uvicorn, a2a" 2>/dev/null
 if [ $? -ne 0 ]; then
     echo "[$TIMESTAMP] Installing Python dependencies (pip install .)..." | tee -a "$LOG_FILE"
     pip install . -q | tee -a "$LOG_FILE"

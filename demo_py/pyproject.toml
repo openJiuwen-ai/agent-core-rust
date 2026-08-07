@@ -8,12 +8,15 @@ version = "0.1.0"
 description = "Jiuwen Agents — multi-agent demo (nav/pc/sa) over the openjiuwen core (rust/python)."
 requires-python = ">=3.11"
 dependencies = [
-    # --- openjiuwen core (PyPI) ---
-    # rust backend is provided by the `openjiuwenrust` package, which is NOT on
-    # PyPI — it is installed editable from the agent-core-rust repo
-    # (crates/openjiuwen-py). Do not list it here; the dev environment must
-    # provide it. See README.
-    "openjiuwen>=0.1.14",
+    # --- openjiuwen core ---
+    # Neither `openjiuwen` (PyPI, pure-python core) NOR `openjiuwenrust`
+    # (rust core, installed editable from crates/openjiuwen-py) is listed
+    # here as a hard dependency. The dev environment provides whichever
+    # backend is in use: `openjiuwenrust` for the rust backend (must be
+    # built/installed separately — see README), `openjiuwen` for the python
+    # backend (install via the [python-core] extra). Listing either here
+    # would pull `openjiuwen` back in via `pip install .`, which breaks the
+    # "rust backend needs no openjiuwen" guarantee.
     # --- web / async runtime ---
     "fastapi>=0.100.0",
     "uvicorn[standard]>=0.23.0",
@@ -24,7 +27,10 @@ dependencies = [
     "pyyaml>=6.0",
     # --- agent protocols ---
     "a2a-sdk[http-server]>=1.0.0",
-    "mcp>=1.0",
+    # NOTE: the python `mcp` SDK is NOT a hard dependency — under the rust
+    # backend, nav/pc/sa MCP goes through the Rust core (PyMcpClient → rmcp),
+    # no python mcp needed. It is only required for the python kernel backend.
+    # Install it on demand:  pip install .[python-core]
     # --- jiuwen_pc GUI automation (top-level hard imports in gui_tool.py) ---
     "pyautogui>=0.9.54",
     "mss>=9.0",
@@ -32,6 +38,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# The pure-python `openjiuwen` core + the python `mcp` SDK — only needed when
+# running the python kernel backend (agent_core_backend: python). Under the
+# rust backend both are unused (rust core via `openjiuwenrust` + PyMcpClient).
+# Install on demand:  pip install .[python-core]
+python-core = [
+    "openjiuwen>=0.1.14",
+    "mcp>=1.0",
+]
 # PaddleOCR is heavy (pulls paddlepaddle, ~hundreds of MB) and only loaded
 # lazily by jiuwen_pc's screen_ocr tool on first OCR call. Install on demand:
 #   pip install .[ocr]
