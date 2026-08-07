@@ -13,10 +13,8 @@ import sys
 
 from openjiuwen.core.common.exception.codes import StatusCode
 from openjiuwen.core.common.exception.errors import build_error
-from openjiuwen.core.foundation.tool import Tool, ToolCard
-
+from src.jiuwen_pc._core import Tool, ToolCard
 logger = logging.getLogger(__name__)
-
 
 def stdio_params_from_mcp_config(params: dict[str, Any]) -> dict[str, Any]:
     command = params.get("command")
@@ -35,7 +33,6 @@ def stdio_params_from_mcp_config(params: dict[str, Any]) -> dict[str, Any]:
     if handler in ("strict", "ignore", "replace"):
         out["encoding_error_handler"] = handler
     return out
-
 
 async def list_stdio_mcp_tool_defs(params: dict[str, Any]) -> list[dict[str, Any]]:
     """单次拉起 stdio MCP，列出工具定义后退出。返回 dict: name, description, input_params。"""
@@ -70,7 +67,6 @@ async def list_stdio_mcp_tool_defs(params: dict[str, Any]) -> list[dict[str, Any
         return rows
     finally:
         await stack.aclose()
-
 
 class EphemeralStdioMcpTool(Tool):
     """每次 invoke 单独 connect → call_tool → 关闭子进程。"""

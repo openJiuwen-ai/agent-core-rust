@@ -13,14 +13,11 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-
 import pyautogui
 import mss
 import mss.tools
 from PIL import Image
-
-from openjiuwen.core.foundation.tool.base import ToolCard
-from openjiuwen.core.foundation.tool.function.function import LocalFunction
+from src.jiuwen_pc._core import ToolCard, LocalFunction
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +28,6 @@ pyautogui.FAILSAFE = True
 # PaddleOCR lazy singleton — init takes 3-5s, only on first OCR call
 _ocr_engine = None
 
-
 def _get_ocr_engine(lang: str = "ch"):
     global _ocr_engine
     if _ocr_engine is None:
@@ -39,7 +35,6 @@ def _get_ocr_engine(lang: str = "ch"):
         logger.info("Initializing PaddleOCR engine (first call, ~3-5s)")
         _ocr_engine = PaddleOCR(use_angle_cls=True, lang=lang, show_log=False)
     return _ocr_engine
-
 
 def _parse_region(region: str | None) -> dict | None:
     """Parse 'x,y,w,h' region string to mss-compatible dict."""
@@ -54,13 +49,11 @@ def _parse_region(region: str | None) -> dict | None:
     except (ValueError, TypeError):
         return None
 
-
 # ─── Mouse ────────────────────────────────────────────────────
 
 def mouse_move(x: int, y: int) -> str:
     pyautogui.moveTo(x, y)
     return f"Mouse moved to ({x}, {y})"
-
 
 def mouse_click(x: int = None, y: int = None, button: str = "left", clicks: int = 1) -> str:
     if x is not None and y is not None:
@@ -73,7 +66,6 @@ def mouse_click(x: int = None, y: int = None, button: str = "left", clicks: int 
         click_type = "Double-clicked" if clicks == 2 else "Clicked"
         return f"{click_type} {button} at current position ({pos.x}, {pos.y})"
 
-
 def mouse_drag(start_x: int, start_y: int, end_x: int, end_y: int, duration: float = 0.5) -> str:
     pyautogui.moveTo(start_x, start_y)
     pyautogui.drag(
@@ -82,7 +74,6 @@ def mouse_drag(start_x: int, start_y: int, end_x: int, end_y: int, duration: flo
     )
     return f"Dragged from ({start_x}, {start_y}) to ({end_x}, {end_y})"
 
-
 def mouse_scroll(dx: int = 0, dy: int = 0) -> str:
     if dy != 0:
         pyautogui.scroll(dy)
@@ -90,13 +81,11 @@ def mouse_scroll(dx: int = 0, dy: int = 0) -> str:
         pyautogui.hscroll(dx)
     return f"Scrolled dx={dx}, dy={dy}"
 
-
 # ─── Keyboard ─────────────────────────────────────────────────
 
 def key_type(text: str, interval: float = 0.02) -> str:
     pyautogui.typewrite(text, interval=interval)
     return f"Typed: '{text}'"
-
 
 def key_press(keys: str) -> str:
     """Press hotkey combo like 'ctrl+c', 'alt+tab'."""
@@ -104,11 +93,9 @@ def key_press(keys: str) -> str:
     pyautogui.hotkey(*key_list)
     return f"Pressed hotkey: {keys}"
 
-
 def key_tap(key: str) -> str:
     pyautogui.press(key)
     return f"Tapped key: {key}"
-
 
 # ─── Screen ───────────────────────────────────────────────────
 
@@ -149,7 +136,6 @@ def screen_capture(region: str = None) -> str:
             "image_base64": b64,
         }
         return json.dumps(result, ensure_ascii=False)
-
 
 def screen_ocr(region: str = None, language: str = "ch") -> str:
     """OCR on screenshot region, return text + block positions."""
@@ -200,7 +186,6 @@ def screen_ocr(region: str = None, language: str = "ch") -> str:
     }
     return json.dumps(result, ensure_ascii=False)
 
-
 def screen_info() -> str:
     """Return screen resolution and current mouse position."""
     with mss.mss() as sct:
@@ -214,7 +199,6 @@ def screen_info() -> str:
         "mouse_position": {"x": pos.x, "y": pos.y},
     }
     return json.dumps(result, ensure_ascii=False)
-
 
 # ─── Factory ──────────────────────────────────────────────────
 

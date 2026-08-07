@@ -9,14 +9,11 @@ but this wrapper remains for existing A2A/sa integrations that call amap_navigat
 """
 
 import logging
-
-from openjiuwen.core.foundation.tool.base import ToolCard
-from openjiuwen.core.foundation.tool.function.function import LocalFunction
+from src.jiuwen_nav._core import ToolCard, LocalFunction
 
 from .route_tool import driving_route
 
 logger = logging.getLogger(__name__)
-
 
 def create_amap_nav_tool(amap_key: str = "") -> LocalFunction:
     """创建高德驾车路径规划工具（兼容旧接口）。

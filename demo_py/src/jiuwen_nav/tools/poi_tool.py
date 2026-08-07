@@ -8,15 +8,11 @@ Detail: full POI information by ID.
 
 import json
 import logging
-
-
-from openjiuwen.core.foundation.tool.base import ToolCard
-from openjiuwen.core.foundation.tool.function.function import LocalFunction
+from src.jiuwen_nav._core import ToolCard, LocalFunction
 
 from .amap_client import amap_get, amap_error_result, geocode_address
 
 logger = logging.getLogger(__name__)
-
 
 # ─── poi_around ────────────────────────────────────────────────
 
@@ -51,7 +47,6 @@ def poi_around(location: str, radius: int = 3000, types: str = "") -> str:
     except Exception as e:
         return amap_error_result("poi_around", e)
 
-
 # ─── poi_text ────────────────────────────────────────────────
 
 def poi_text(keywords: str, city: str = "", citylimit: bool = False) -> str:
@@ -84,7 +79,6 @@ def poi_text(keywords: str, city: str = "", citylimit: bool = False) -> str:
     except Exception as e:
         return amap_error_result("poi_text", e)
 
-
 # ─── poi_detail ────────────────────────────────────────────────
 
 def poi_detail(id: str) -> str:
@@ -112,7 +106,6 @@ def poi_detail(id: str) -> str:
         return json.dumps(result, ensure_ascii=False)
     except Exception as e:
         return amap_error_result("poi_detail", e)
-
 
 # ─── Factory ──────────────────────────────────────────────────────
 

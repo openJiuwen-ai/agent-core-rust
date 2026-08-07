@@ -12,10 +12,7 @@ import os
 import shutil
 from pathlib import Path
 from typing import Any
-
-
-from openjiuwen.core.foundation.tool.base import ToolCard
-from openjiuwen.core.foundation.tool.function.function import LocalFunction
+from src.jiuwen_pc._core import ToolCard, LocalFunction
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +51,6 @@ def fs_list_dir(path: str = ".", recursive: bool = False, max_depth: int = 3) ->
 
     return json.dumps({"path": str(p), "entries": entries, "count": len(entries)}, ensure_ascii=False)
 
-
 def fs_create_dir(path: str) -> str:
     """Create a directory (and parent directories if needed)."""
     p = Path(path).expanduser().resolve()
@@ -63,7 +59,6 @@ def fs_create_dir(path: str) -> str:
         return f"Directory created: {p}"
     except Exception as e:
         return f"Error creating directory: {e}"
-
 
 def fs_change_dir(path: str) -> str:
     """Change current working directory."""
@@ -74,7 +69,6 @@ def fs_change_dir(path: str) -> str:
         return f"Error: Path is not a directory: {p}"
     os.chdir(p)
     return f"Working directory changed to: {p}"
-
 
 # ─── File read/write ───────────────────────────────────────────
 
@@ -119,7 +113,6 @@ def fs_read_file(path: str, encoding: str = "utf-8", max_lines: int = 200) -> st
     except Exception as e:
         return json.dumps({"error": f"Failed to read file: {e}"}, ensure_ascii=False)
 
-
 def fs_write_file(path: str, content: str, encoding: str = "utf-8") -> str:
     """Write content to a file. Creates the file (and parent dirs) if needed."""
     p = Path(path).expanduser().resolve()
@@ -140,7 +133,6 @@ def fs_write_file(path: str, content: str, encoding: str = "utf-8") -> str:
         return f"File written: {p} ({len(content)} chars)"
     except Exception as e:
         return f"Error writing file: {e}"
-
 
 def fs_delete(path: str, recursive: bool = False) -> str:
     """Delete a file or directory."""
@@ -165,7 +157,6 @@ def fs_delete(path: str, recursive: bool = False) -> str:
     except Exception as e:
         return f"Error deleting: {e}"
 
-
 def fs_rename(src: str, dst: str) -> str:
     """Rename or move a file/directory."""
     s = Path(src).expanduser().resolve()
@@ -179,7 +170,6 @@ def fs_rename(src: str, dst: str) -> str:
         return f"Renamed: {s} -> {d}"
     except Exception as e:
         return f"Error renaming: {e}"
-
 
 def fs_copy(src: str, dst: str) -> str:
     """Copy a file or directory."""
@@ -199,7 +189,6 @@ def fs_copy(src: str, dst: str) -> str:
         return f"Error: Unknown source type"
     except Exception as e:
         return f"Error copying: {e}"
-
 
 # ─── File metadata ─────────────────────────────────────────────
 
@@ -227,7 +216,6 @@ def fs_file_info(path: str) -> str:
     except Exception as e:
         return json.dumps({"error": f"Failed to get file info: {e}"}, ensure_ascii=False)
 
-
 # ─── Helpers ───────────────────────────────────────────────────
 
 def _file_entry(fp: Path, rel: str) -> dict:
@@ -244,7 +232,6 @@ def _file_entry(fp: Path, rel: str) -> dict:
     except OSError:
         return {"name": rel, "type": "file", "suffix": fp.suffix}
 
-
 def _human_size(size: int) -> str:
     """Format file size in human-readable form."""
     for unit in ("B", "KB", "MB", "GB", "TB"):
@@ -253,12 +240,10 @@ def _human_size(size: int) -> str:
         size /= 1024
     return f"{size:.1f} PB"
 
-
 def _format_time(timestamp: float) -> str:
     """Format a Unix timestamp to readable string."""
     from datetime import datetime
     return datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d %H:%M:%S")
-
 
 # ─── Factory ───────────────────────────────────────────────────
 

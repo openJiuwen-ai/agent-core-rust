@@ -1,24 +1,29 @@
 import { useChatStore, useSessionStore } from '../../stores';
-import { AGENT_INFO } from '../../types';
+import { AGENT_INFO, AgentType } from '../../types';
 
 export function StatusBar() {
   const { isProcessing, isThinking } = useChatStore();
-  const { currentAgentType, saCoreBackend } = useSessionStore();
+  const { currentAgentType, saCoreBackend, navCoreBackend, pcCoreBackend } = useSessionStore();
 
-  // Show which core the jiuwen_sa service runs on (python/rust), fetched via
-  // /api/sa_info. Only meaningful for the SA agent.
+  // Show which core the current agent runs on (python/rust). sa/nav/pc are all
+  // config-driven (JIUWEN_AGENT_CORE_BACKEND) — each is fetched via its
+  // /api/{sa,nav,pc}_info probe (the rust A2A server mounts GET /health).
+  const coreBackendFor = (type: AgentType): string | null => {
+    if (type === 'jiuwen_sa') return saCoreBackend;
+    if (type === 'jiuwen_nav') return navCoreBackend;
+    if (type === 'jiuwen_pc') return pcCoreBackend;
+    return null;
+  };
   let coreBadge: React.ReactNode = null;
-  if (currentAgentType === 'jiuwen_sa') {
-    // jiuwen_sa's kernel is config-driven (JIUWEN_AGENT_CORE_BACKEND); the
-    // backend reads it via /api/sa_info. Show python/rust so the operator
-    // knows which kernel the current tab is driving.
+  {
+    const cb = coreBackendFor(currentAgentType);
     const label =
-      saCoreBackend === 'rust' ? 'Core: Rust' :
-      saCoreBackend === 'python' ? 'Core: Python' :
+      cb === 'rust' ? 'Core: Rust' :
+      cb === 'python' ? 'Core: Python' :
       'Core: …';
     const tone =
-      saCoreBackend === 'rust' ? 'text-orange-400' :
-      saCoreBackend === 'python' ? 'text-emerald-400' :
+      cb === 'rust' ? 'text-orange-400' :
+      cb === 'python' ? 'text-emerald-400' :
       'text-muted';
     coreBadge = (
       <span className={`text-sm font-medium ${tone}`}>

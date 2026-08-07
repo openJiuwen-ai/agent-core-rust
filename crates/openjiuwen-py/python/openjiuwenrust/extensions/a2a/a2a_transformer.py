@@ -57,13 +57,13 @@ __all__ = ["A2ATransformer"]
 # ---------------------------------------------------------------------------
 # TaskStatus bridge (lazy + defensive)
 # ---------------------------------------------------------------------------
-# The Rust backend exposes TaskStatus via openjiuwenrust._rust (PyTaskStatus),
-# re-exported at openjiuwenrust.core.controller.schema.task. PyTaskStatus is a
-# plain class (NOT an iterable enum) with CamelCase members Submitted / Working /
-# InputRequired / Completed / Canceled / Failed, each exposing a ``.value``
-# string. LF/A2A TaskState strings are lowercase-hyphenated and match those
-# ``.value``s exactly ("submitted", "working", "input-required", "completed",
-# "canceled", "failed"), so we build a normalized lookup map lazily (only on
+# ``openjiuwenrust.core.controller.schema.task.TaskStatus`` is the pure-Python
+# ``str, Enum`` (uppercase members WORKING / INPUT_REQUIRED / COMPLETED / ...,
+# lowercase values "working"/"input-required"/...). It is a shared schema DTO
+# identical on both backends (see that module's docstring for why the rust
+# backend re-exports the pure-Python enum rather than the PyO3 ``PyTaskStatus``
+# pyclass). LF/A2A TaskState wire strings are lowercase-hyphenated and match
+# those values exactly, so we build a normalized lookup map lazily (only on
 # first from_a2a_response call) and fall back to the raw state string if the
 # Rust class is unavailable. This keeps the module import-light: zero openjiuwen
 # deps at import time, real member-equality at call time.
@@ -77,9 +77,16 @@ def _build_status_map():
     mapping = {}
     try:
         from openjiuwenrust.core.controller.schema.task import TaskStatus  # type: ignore
+        # Accept both naming conventions: the pure-Python ``str, Enum`` exposes
+        # uppercase SNAKE_CASE members (WORKING / INPUT_REQUIRED / ...); the
+        # legacy rust ``PyTaskStatus`` exposed CamelCase (Working / ...). Scan
+        # both so this map is populated regardless of which backend re-exports
+        # TaskStatus today.
         for name in (
             "Submitted", "Working", "InputRequired",
             "Completed", "Canceled", "Failed",
+            "SUBMITTED", "WORKING", "INPUT_REQUIRED",
+            "COMPLETED", "CANCELED", "CANCELLED", "FAILED",
         ):
             member = getattr(TaskStatus, name, None)
             if member is None:

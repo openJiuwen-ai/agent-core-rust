@@ -16,8 +16,7 @@ import logging
 from typing import Dict, Any
 
 # Import openjiuwen tool classes (python - never the rust-switched _core)
-from openjiuwen.core.foundation.tool.base import ToolCard
-from openjiuwen.core.foundation.tool.function.function import LocalFunction
+from src.jiuwen_pc._core import ToolCard, LocalFunction
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +29,6 @@ BLOCKED_COMMANDS = {
     "chmod -R 777 /",
     ":(){ :|:& };:",
 }
-
 
 def bash_execute(command: str, timeout: int = 30) -> str:
     """
@@ -73,7 +71,6 @@ def bash_execute(command: str, timeout: int = 30) -> str:
         return f"Error: Command timed out after {timeout} seconds"
     except Exception as e:
         return f"Error: {str(e)}"
-
 
 def create_bash_tool() -> LocalFunction:
     """

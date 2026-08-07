@@ -6,15 +6,11 @@ Query province/city/district boundaries, sub-districts, and city center coordina
 
 import json
 import logging
-
-
-from openjiuwen.core.foundation.tool.base import ToolCard
-from openjiuwen.core.foundation.tool.function.function import LocalFunction
+from src.jiuwen_nav._core import ToolCard, LocalFunction
 
 from .amap_client import amap_get, amap_error_result
 
 logger = logging.getLogger(__name__)
-
 
 def district(keywords: str = "", subdistrict: int = 1, level: str = "") -> str:
     """行政区查询 — 全国省市区县边界、下级子区域、城市编码和中心坐标。"""
@@ -45,7 +41,6 @@ def district(keywords: str = "", subdistrict: int = 1, level: str = "") -> str:
         return json.dumps({"districts": results}, ensure_ascii=False)
     except Exception as e:
         return amap_error_result("district", e)
-
 
 def create_district_tools() -> list[LocalFunction]:
     """Create 1 district LocalFunction tool."""

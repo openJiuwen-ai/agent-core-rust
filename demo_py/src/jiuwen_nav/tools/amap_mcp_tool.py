@@ -17,13 +17,10 @@ from typing import Any, Optional
 
 from mcp import ClientSession
 from mcp.client.sse import sse_client
-
-from openjiuwen.core.foundation.tool.base import Tool, ToolCard
-
+from src.jiuwen_nav._core import Tool, ToolCard
 logger = logging.getLogger(__name__)
 
 DEFAULT_MCP_SSE_URL = "https://mcp.amap.com/sse"
-
 
 class AmapSSEMcPTool(Tool):
     """高德 MCP SSE 工具 — 每次 invoke 连接 SSE server 调用 call_tool。
@@ -70,7 +67,6 @@ class AmapSSEMcPTool(Tool):
         """Invoke and yield the full result (SSE MCP doesn't support intermediate chunks)."""
         result = await self.invoke(inputs, **kwargs)
         yield result
-
 
 async def create_amap_mcp_tools(amap_api_key: str = "", mcp_sse_url: str = "") -> list:
     """Connect to 高德 MCP SSE server, list tools, and create AmapSSEMcPTool instances.

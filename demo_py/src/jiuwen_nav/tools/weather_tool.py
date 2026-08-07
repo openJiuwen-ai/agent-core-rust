@@ -7,15 +7,11 @@ Traffic: road congestion status.
 
 import json
 import logging
-
-
-from openjiuwen.core.foundation.tool.base import ToolCard
-from openjiuwen.core.foundation.tool.function.function import LocalFunction
+from src.jiuwen_nav._core import ToolCard, LocalFunction
 
 from .amap_client import amap_get, amap_error_result
 
 logger = logging.getLogger(__name__)
-
 
 # ─── weather ────────────────────────────────────────────────
 
@@ -67,7 +63,6 @@ def weather(city: str) -> str:
     except Exception as e:
         return amap_error_result("weather", e)
 
-
 # ─── traffic_status ────────────────────────────────────────
 
 def traffic_status(city: str, road_name: str = "") -> str:
@@ -106,7 +101,6 @@ def traffic_status(city: str, road_name: str = "") -> str:
         return json.dumps(result, ensure_ascii=False)
     except Exception as e:
         return amap_error_result("traffic_status", e)
-
 
 # ─── Factory ──────────────────────────────────────────────────────
 

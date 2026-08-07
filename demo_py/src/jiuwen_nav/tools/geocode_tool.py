@@ -6,15 +6,11 @@ All tools use amap_client for unified API access.
 
 import json
 import logging
-
-
-from openjiuwen.core.foundation.tool.base import ToolCard
-from openjiuwen.core.foundation.tool.function.function import LocalFunction
+from src.jiuwen_nav._core import ToolCard, LocalFunction
 
 from .amap_client import amap_get, amap_error_result
 
 logger = logging.getLogger(__name__)
-
 
 # ─── geocode ────────────────────────────────────────────────────
 
@@ -44,7 +40,6 @@ def geocode(address: str, city: str = "") -> str:
         return json.dumps(result, ensure_ascii=False)
     except Exception as e:
         return amap_error_result("geocode", e)
-
 
 # ─── regeocode ────────────────────────────────────────────────────
 
@@ -82,7 +77,6 @@ def regeocode(location: str, radius: int = 1000) -> str:
         return json.dumps(result, ensure_ascii=False)
     except Exception as e:
         return amap_error_result("regeocode", e)
-
 
 # ─── batch_geo ────────────────────────────────────────────────────
 
@@ -132,7 +126,6 @@ def batch_geo(addresses: str, city: str = "") -> str:
             except Exception:
                 results.append({"address": addr, "error": "解析失败"})
         return json.dumps({"results": results, "count": len(results)}, ensure_ascii=False)
-
 
 # ─── Factory ──────────────────────────────────────────────────────
 

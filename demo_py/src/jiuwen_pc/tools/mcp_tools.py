@@ -17,9 +17,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any
-
-from openjiuwen.core.foundation.tool.base import Tool, ToolCard
-
+from src.jiuwen_pc._core import Tool, ToolCard
 from src.jiuwen_pc.tools.ephemeral_stdio_mcp_tool import (
     EphemeralStdioMcpTool,
     list_stdio_mcp_tool_defs,
@@ -30,7 +28,6 @@ from src.jiuwen_pc.tools.ephemeral_http_mcp_tool import (
 )
 
 logger = logging.getLogger(__name__)
-
 
 async def create_mcp_tools(mcp_servers: dict[str, dict[str, Any]]) -> list[Tool]:
     """For each configured MCP server, list its tool defs and build one

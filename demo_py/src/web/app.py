@@ -287,6 +287,57 @@ async def sa_info():
         return {"reachable": False, "core_backend": "unknown", "detail": str(e)}
 
 
+def _a2a_service_base_url(a2a_url: str) -> str:
+    """Strip the ``/a2a/jsonrpc/`` path from a nav/pc A2A endpoint URL so we
+    can hit its root ``/health`` route.
+
+    nav_url/pc_url are configured as ``http://host:port/a2a/jsonrpc/``; the
+    rust A2A server (and jiuwen_sa) mount ``GET /health`` at the root. Fall
+    back to the raw URL if it doesn't look like a jsonrpc path.
+    """
+    idx = a2a_url.find("/a2a/jsonrpc")
+    return a2a_url[:idx] if idx >= 0 else a2a_url.rstrip("/")
+
+
+async def _probe_a2a_core(service: str, base_url: str) -> dict:
+    """Probe a nav/pc A2A service's ``/health`` for which core it runs on.
+
+    Mirrors ``sa_info``: the rust A2A server mounts ``GET /health`` returning
+    ``{"core_backend": "python"|"rust"}`` (see server.rs). The WebUI badges
+    the nav/pc tab from this so the operator sees which kernel each A2A server
+    drives. Returns ``reachable: False`` + ``core_backend: "unknown"`` on any
+    failure (service down, non-200, timeout).
+    """
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            resp = await client.get(f"{base_url}/health")
+            if resp.status_code != 200:
+                return {"reachable": False, "core_backend": "unknown",
+                        "detail": f"{service} service status {resp.status_code}"}
+            data = resp.json()
+            return {
+                "reachable": True,
+                "core_backend": data.get("core_backend", "unknown"),
+            }
+    except Exception as e:
+        logger.debug("%s_info probe failed: %s", service, e)
+        return {"reachable": False, "core_backend": "unknown", "detail": str(e)}
+
+
+@app.get("/api/nav_info")
+async def nav_info():
+    """Probe the standalone jiuwen_nav A2A service for which core it runs on."""
+    base = _a2a_service_base_url(get_config().nav_url)
+    return await _probe_a2a_core("nav", base)
+
+
+@app.get("/api/pc_info")
+async def pc_info():
+    """Probe the standalone jiuwen_pc A2A service for which core it runs on."""
+    base = _a2a_service_base_url(get_config().pc_url)
+    return await _probe_a2a_core("pc", base)
+
+
 # Static file serving
 
 @app.get("/", response_class=HTMLResponse)

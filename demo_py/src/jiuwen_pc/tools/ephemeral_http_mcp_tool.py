@@ -24,11 +24,8 @@ from typing import Any
 
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
-
-from openjiuwen.core.foundation.tool.base import Tool, ToolCard
-
+from src.jiuwen_pc._core import Tool, ToolCard
 logger = logging.getLogger(__name__)
-
 
 class EphemeralHttpMcpTool(Tool):
     """Streamable-HTTP MCP tool — connect → call_tool → close per invoke.
@@ -81,7 +78,6 @@ class EphemeralHttpMcpTool(Tool):
         result = await self.invoke(inputs, **kwargs)
         yield result
 
-
 async def list_streamable_http_mcp_tool_defs(url: str) -> list[dict[str, Any]]:
     """One-shot connect to list tool defs, then disconnect.
 
@@ -109,7 +105,6 @@ async def list_streamable_http_mcp_tool_defs(url: str) -> list[dict[str, Any]]:
         return rows
     finally:
         await stack.aclose()
-
 
 async def create_streamable_http_mcp_tools(
     url: str, server_name: str

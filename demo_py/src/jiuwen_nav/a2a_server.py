@@ -10,6 +10,7 @@ Launch: python -m src.jiuwen_nav.a2a_server
 
 import asyncio
 import logging
+import signal
 from collections.abc import AsyncIterator
 
 # Import src.config BEFORE any openjiuwen import — see note in
@@ -18,10 +19,14 @@ from collections.abc import AsyncIterator
 # log_path pin must run first to keep traces under ~/.jiuwen_agents/logs/.
 from src.config import get_config
 
-from openjiuwen.core.controller.schema.task import TaskStatus
-from openjiuwen.core.single_agent.schema.agent_card import AgentCard
-from openjiuwen.core.single_agent.schema.agent_result import AgentResult, Artifact, Part
-from openjiuwen.extensions.a2a.a2a_server import A2AServer
+from src.jiuwen_nav._core import (
+    TaskStatus,
+    AgentCard,
+    AgentResult,
+    Artifact,
+    Part,
+    A2AServer,
+)
 
 from src.jiuwen_nav.agent import JiuwenNavAgent
 
@@ -124,10 +129,32 @@ def create_nav_a2a_server() -> A2AServer:
 
 
 async def run_server():
-    """Run the jiuwen_nav A2A server."""
+    """Run the jiuwen_nav A2A server.
+
+    Under the python backend, ``A2AServer.start`` is blocking (uvicorn serve),
+    so ``await start`` never returns until shutdown. Under the rust backend,
+    ``start`` is non-blocking (spawns the axum serve on a tokio task and returns
+    immediately) — so we must hold the event loop open afterwards, else
+    ``asyncio.run`` finishes and the process exits before the server can serve.
+    We block on a never-set ``Event`` and gracefully ``server.stop()`` on
+    SIGINT/SIGTERM (stop.sh sends SIGTERM).
+    """
     config = get_config()
     server = create_nav_a2a_server()
     await server.start(host="0.0.0.0", port=config.nav_port)
+
+    stop_event = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, stop_event.set)
+        except (NotImplementedError, RuntimeError):
+            # add_signal_handler isn't available on all platforms/loops; fall
+            # back to default signal handling (Ctrl+C / kill still terminate).
+            pass
+    await stop_event.wait()
+    logger.info("jiuwen_nav A2A server received shutdown signal, stopping...")
+    await server.stop()
 
 
 def main():
