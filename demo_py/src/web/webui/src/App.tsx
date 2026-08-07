@@ -19,7 +19,7 @@ const AGENT_WELCOME: Record<AgentType, string> = {
 function App() {
   const [settingsVisible, setSettingsVisible] = useState(false);
   const { clearMessages, setProcessing, setThinking, saveCurrentSession, loadSession } = useChatStore();
-  const { currentAgentType, setCurrentAgentType, addSession, currentSessionId, loadSessions, loadSaInfo } = useSessionStore();
+  const { currentAgentType, setCurrentAgentType, addSession, currentSessionId, loadSessions, loadSaInfo, loadNavInfo, loadPcInfo } = useSessionStore();
 
   const {
     isConnected,
@@ -90,11 +90,14 @@ function App() {
     })();
   }, [isConnected, request]);
 
-  // Fetch jiuwen_sa's core backend (python/rust) on mount. Re-fetched on
-  // agent switch to keep the badge correct after a backend restart.
+  // Fetch each agent's core backend (python/rust) on mount. Re-fetched on
+  // agent switch to keep the badge correct after a backend restart. nav/pc are
+  // standalone A2A services probed at /health (the rust A2A server mounts it).
   useEffect(() => {
     loadSaInfo();
-  }, [loadSaInfo]);
+    loadNavInfo();
+    loadPcInfo();
+  }, [loadSaInfo, loadNavInfo, loadPcInfo]);
 
   const handleNewSession = useCallback(async () => {
     // Save current session before switching
@@ -129,9 +132,15 @@ function App() {
     }
     setCurrentAgentType(agentType);
 
-    // Refresh jiuwen_sa's core badge (python/rust); re-fetch keeps the badge
-    // correct after a backend restart.
-    loadSaInfo();
+    // Refresh the switched-to agent's core badge (python/rust); re-fetch keeps
+    // the badge correct after a backend restart.
+    if (agentType === 'jiuwen_nav') {
+      loadNavInfo();
+    } else if (agentType === 'jiuwen_pc') {
+      loadPcInfo();
+    } else {
+      loadSaInfo();
+    }
 
     // Load sessions from backend for the new agent (async, wait for result)
     const agentSessions = await loadSessions(agentType);

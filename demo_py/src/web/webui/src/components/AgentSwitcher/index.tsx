@@ -7,29 +7,38 @@ interface AgentSwitcherProps {
 }
 
 export function AgentSwitcher({ currentAgent, onSwitch }: AgentSwitcherProps) {
-  const { saCoreBackend } = useSessionStore();
+  const { saCoreBackend, navCoreBackend, pcCoreBackend } = useSessionStore();
+
+  // The runtime core (python/rust) for each agent — fetched by App.tsx on
+  // mount and on agent switch (see loadSaInfo/loadNavInfo/loadPcInfo). Falls
+  // back to the static AGENT_INFO badge until fetched.
+  const coreBackendFor = (type: AgentType): string | null => {
+    if (type === 'jiuwen_sa') return saCoreBackend;
+    if (type === 'jiuwen_nav') return navCoreBackend;
+    if (type === 'jiuwen_pc') return pcCoreBackend;
+    return null;
+  };
 
   return (
     <div className="flex gap-1">
       {(Object.keys(AGENT_INFO) as AgentType[]).map((type) => {
         const info = AGENT_INFO[type];
         const isActive = type === currentAgent;
-        // jiuwen_sa's kernel is config-driven (JIUWEN_AGENT_CORE_BACKEND);
-        // show the runtime core (python/rust) so the operator knows which
-        // kernel the tab is driving. Falls back to "ReAct" until fetched.
+        // sa/nav/pc kernels are config-driven (JIUWEN_AGENT_CORE_BACKEND); show
+        // the runtime core (python/rust) so the operator knows which kernel the
+        // tab is driving. Falls back to "ReAct"/"Nav"/"PC" until fetched.
         let badge = info.badge;
         let badgeTone: 'default' | 'rust' | 'python' = 'default';
-        if (type === 'jiuwen_sa') {
-          if (saCoreBackend === 'rust') {
-            badge = 'Rust core';
-            badgeTone = 'rust';
-          } else if (saCoreBackend === 'python') {
-            badge = 'Python core';
-            badgeTone = 'python';
-          } else {
-            badge = info.badge;
-            badgeTone = 'default';
-          }
+        const cb = coreBackendFor(type);
+        if (cb === 'rust') {
+          badge = 'Rust core';
+          badgeTone = 'rust';
+        } else if (cb === 'python') {
+          badge = 'Python core';
+          badgeTone = 'python';
+        } else {
+          badge = info.badge;
+          badgeTone = 'default';
         }
         const toneClass = {
           default: isActive ? 'bg-white text-accent' : 'bg-secondary text-muted',

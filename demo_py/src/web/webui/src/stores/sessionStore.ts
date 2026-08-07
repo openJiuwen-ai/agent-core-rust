@@ -14,6 +14,10 @@ interface SessionState {
   sidebarWidth: number;
   /** Which core the jiuwen_sa agent runs on ("python"/"rust"), or null if not fetched. */
   saCoreBackend: string | null;
+  /** Which core the jiuwen_nav A2A server runs on ("python"/"rust"), or null. */
+  navCoreBackend: string | null;
+  /** Which core the jiuwen_pc A2A server runs on ("python"/"rust"), or null. */
+  pcCoreBackend: string | null;
 
   setCurrentAgentType: (agentType: AgentType) => void;
   setCurrentSessionId: (sessionId: string | null) => void;
@@ -25,6 +29,8 @@ interface SessionState {
   setSidebarWidth: (width: number) => void;
   loadSessions: (agentType?: AgentType) => Promise<Session[]>;
   loadSaInfo: () => Promise<void>;
+  loadNavInfo: () => Promise<void>;
+  loadPcInfo: () => Promise<void>;
 }
 
 export const useSessionStore = create<SessionState>((set, get) => ({
@@ -36,6 +42,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   config: null,
   sidebarWidth: 260,
   saCoreBackend: null,
+  navCoreBackend: null,
+  pcCoreBackend: null,
 
   setCurrentAgentType: (agentType) => {
     set({ currentAgentType: agentType });
@@ -96,6 +104,32 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     } catch (err) {
       console.warn('Failed to fetch sa info:', err);
       set({ saCoreBackend: 'unknown' });
+    }
+  },
+
+  loadNavInfo: async () => {
+    // jiuwen_nav runs as a standalone A2A service; /api/nav_info probes its
+    // /health (the rust A2A server mounts GET /health returning core_backend).
+    try {
+      const resp = await fetch('/api/nav_info');
+      const data = await resp.json();
+      set({ navCoreBackend: data.core_backend ?? 'unknown' });
+    } catch (err) {
+      console.warn('Failed to fetch nav info:', err);
+      set({ navCoreBackend: 'unknown' });
+    }
+  },
+
+  loadPcInfo: async () => {
+    // jiuwen_pc runs as a standalone A2A service; /api/pc_info probes its
+    // /health (the rust A2A server mounts GET /health returning core_backend).
+    try {
+      const resp = await fetch('/api/pc_info');
+      const data = await resp.json();
+      set({ pcCoreBackend: data.core_backend ?? 'unknown' });
+    } catch (err) {
+      console.warn('Failed to fetch pc info:', err);
+      set({ pcCoreBackend: 'unknown' });
     }
   },
 }));

@@ -500,7 +500,8 @@ pub extern "system" fn a2a_native_serve(
         let shutdown = async move {
             let _ = shutdown_rx.await;
         };
-        if let Err(e) = serve_with_shutdown(card, executor, addr, shutdown).await {
+        // JNI path does not expose a WebUI /health badge; pass None.
+        if let Err(e) = serve_with_shutdown(card, executor, addr, shutdown, None).await {
             log::error!("JniA2aServer native serve exited: {}", e.message());
         }
     });

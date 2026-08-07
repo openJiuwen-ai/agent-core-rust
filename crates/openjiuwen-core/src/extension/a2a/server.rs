@@ -62,19 +62,24 @@ pub async fn serve<E: AgentExecutor>(
 ) -> Result<(), BaseError> {
     // No graceful shutdown - runs until the process exits or the listener
     // errors. Callers that need a shutdown handle (e.g. JNI `nativeShutdown`)
-    // use [`serve_with_shutdown`] instead.
-    serve_with_shutdown(card, executor, addr, std::future::pending()).await
+    // use [`serve_with_shutdown`] instead. No /health route (use
+    // `serve_with_shutdown` directly to mount one).
+    serve_with_shutdown(card, executor, addr, std::future::pending(), None).await
 }
 
 /// Like [`serve`], but stops accepting new connections and drains when
 /// `shutdown` completes (axum `with_graceful_shutdown`). Used by the JNI
 /// server surface: `nativeServe` spawns this on the tokio runtime with a
 /// oneshot receiver as `shutdown`; `nativeShutdown` sends on it.
+///
+/// `health_json`: when `Some`, additionally mounts `GET /health` returning that
+/// JSON (see [`serve_with_listener`]); `None` mounts no health route.
 pub async fn serve_with_shutdown<E, F>(
     card: AgentCard,
     executor: E,
     addr: SocketAddr,
     shutdown: F,
+    health_json: Option<serde_json::Value>,
 ) -> Result<(), BaseError>
 where
     E: AgentExecutor,
@@ -83,7 +88,7 @@ where
     let listener = TcpListener::bind(addr)
         .await
         .map_err(|e| build_error(StatusCode::SysOperationError, format!("bind {addr}: {e}")))?;
-    serve_with_listener(card, executor, listener, shutdown).await
+    serve_with_listener(card, executor, listener, shutdown, health_json).await
 }
 
 /// Like [`serve_with_shutdown`] but accepts a pre-bound [`TcpListener`].
@@ -91,11 +96,17 @@ where
 /// callers that already hold a listener (e.g. sharing a port with a Java
 /// sidecar) can also use this directly. The handler/router wiring is identical
 /// to [`serve_with_shutdown`].
+///
+/// `health_json`: when `Some(body)`, additionally mounts
+/// `GET /health` returning `body` as JSON (used by the PyO3 nav/pc A2A server
+/// so the WebUI can probe which core — python/rust — the server runs on, mirroring
+/// the jiuwen_sa `/health` probe). `None` mounts no health route.
 pub async fn serve_with_listener<E, F>(
     card: AgentCard,
     executor: E,
     listener: TcpListener,
     shutdown: F,
+    health_json: Option<serde_json::Value>,
 ) -> Result<(), BaseError>
 where
     E: AgentExecutor,
@@ -108,7 +119,15 @@ where
     // /a2a/jsonrpc and /a2a/jsonrpc/ when the inner router has route "/".
     let jsonrpc = axum::Router::new().nest("/a2a/jsonrpc/", jsonrpc_router(handler));
     let card_router = agent_card_router(Arc::new(StaticAgentCard::new(card)));
-    let app = jsonrpc.merge(card_router);
+    let mut app = jsonrpc.merge(card_router);
+    if let Some(body) = health_json {
+        // GET /health — mirrors jiuwen_sa's /health (returns core_backend + model).
+        // Wrapped in `axum::Json` so the response Content-Type is application/json.
+        app = app.route(
+            "/health",
+            axum::routing::get(move || async move { axum::Json(body) }),
+        );
+    }
 
     let addr = listener
         .local_addr()
@@ -470,7 +489,7 @@ mod tests {
         let server = tokio::spawn(async move {
             serve_with_listener(card, EchoExecutor, listener, async move {
                 let _ = shutdown_rx.await;
-            })
+            }, None)
             .await
         });
 

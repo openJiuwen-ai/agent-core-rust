@@ -38,6 +38,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+import shutil
 from typing import Any
 
 from openjiuwenrust.core.foundation.tool import Tool, ToolCard
@@ -46,6 +48,13 @@ from openjiuwenrust.core.foundation.tool import Tool, ToolCard
 from openjiuwenrust._rust import McpClient as PyMcpClient
 
 logger = logging.getLogger(__name__)
+
+# Cap cold-connect per server. Broken npx packages (e.g. pdf on Node 18) used
+# to hold asyncio.gather for ~80s+ with connect(1, 180). First-request latency
+# is dominated by the slowest server in the fan-out.
+_CONNECT_TIMEOUT_S = float(os.getenv("JIUWEN_MCP_CONNECT_TIMEOUT", "45"))
+# retry_times=0 → one attempt only (ENOENT / hung init must not double-pay).
+_CONNECT_RETRY_TIMES = int(os.getenv("JIUWEN_MCP_CONNECT_RETRIES", "0"))
 
 
 # ── Process-wide client pool ──────────────────────────────────────────────
@@ -174,11 +183,33 @@ class RustMcpTool(Tool):
         return {"result": text}
 
 
+def _stdio_command_missing(server_cfg: dict[str, Any]) -> str | None:
+    """If this is a stdio server whose command is not on PATH, return the
+    command name; else None. Skips a useless Rust spawn+retry for missing
+    binaries (mcp-server-git / fetch / sqlite / time, etc.)."""
+    if server_cfg.get("transport") or server_cfg.get("url"):
+        return None
+    command = server_cfg.get("command")
+    if not command or not isinstance(command, str):
+        return None
+    cmd = command.strip()
+    if not cmd:
+        return None
+    # Absolute / relative path: existence check; bare name: PATH lookup.
+    if "/" in cmd:
+        if os.path.isfile(cmd) and os.access(cmd, os.X_OK):
+            return None
+        return cmd
+    if shutil.which(cmd) is None:
+        return cmd
+    return None
+
+
 def _connect_and_list_sync(client: PyMcpClient, server_name: str) -> list[dict[str, Any]]:
     """Sync helper: connect + list_tools. Runs in a worker thread (via
     asyncio.to_thread) so the main asyncio loop isn't blocked — PyMcpClient's
     methods do get_runtime().block_on(...) which is a sync blocking call."""
-    if not client.connect(1, 180.0):
+    if not client.connect(_CONNECT_RETRY_TIMES, float(_CONNECT_TIMEOUT_S)):
         raise RuntimeError(f"MCP server '{server_name}': connect failed")
     tools_json = client.list_tools(-1.0)
     cards = json.loads(tools_json) if tools_json else []
@@ -206,11 +237,28 @@ async def create_rust_mcp_tools(server_name: str, server_cfg: dict[str, Any]) ->
         client, cards = cached
         logger.debug("[RustMcp] server='%s' reusing pooled client", server_name)
     else:
+        missing = _stdio_command_missing(server_cfg)
+        if missing is not None:
+            raise RuntimeError(
+                f"MCP server '{server_name}': command '{missing}' not found on PATH "
+                f"(skipping without spawn)"
+            )
         # Cold path: build + connect + list_tools. Run the sync PyMcpClient
         # calls in a worker thread so the asyncio loop stays responsive.
+        # asyncio.wait_for caps wall time so a hung npx init cannot dominate
+        # the parallel fan-out (timeout is ignored inside Rust stdio today).
         config_json = _build_mcp_server_config(server_name, server_cfg)
         client = PyMcpClient(config_json)
-        cards = await asyncio.to_thread(_connect_and_list_sync, client, server_name)
+        try:
+            cards = await asyncio.wait_for(
+                asyncio.to_thread(_connect_and_list_sync, client, server_name),
+                timeout=_CONNECT_TIMEOUT_S,
+            )
+        except asyncio.TimeoutError as e:
+            raise RuntimeError(
+                f"MCP server '{server_name}': connect timed out after "
+                f"{_CONNECT_TIMEOUT_S:.0f}s"
+            ) from e
         async with _POOL_LOCK:
             _CLIENT_POOL[server_name] = (client, cards)
 

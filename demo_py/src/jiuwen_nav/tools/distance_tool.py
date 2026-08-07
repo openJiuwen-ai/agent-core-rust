@@ -7,10 +7,7 @@ distance_driving uses geocode + simplified driving API for quick estimates.
 
 import json
 import logging
-
-
-from openjiuwen.core.foundation.tool.base import ToolCard
-from openjiuwen.core.foundation.tool.function.function import LocalFunction
+from src.jiuwen_nav._core import ToolCard, LocalFunction
 
 from .amap_client import (
     amap_get, amap_error_result, geocode_address,
@@ -18,7 +15,6 @@ from .amap_client import (
 )
 
 logger = logging.getLogger(__name__)
-
 
 # ─── distance_straight ────────────────────────────────────────────
 
@@ -40,7 +36,6 @@ def distance_straight(origin: str, destination: str) -> str:
         "distance_km": round(dist_km, 2),
     }
     return json.dumps(result, ensure_ascii=False)
-
 
 # ─── distance_driving ──────────────────────────────────────────────
 
@@ -90,7 +85,6 @@ def distance_driving(origin: str, destination: str, city: str = "") -> str:
         return json.dumps(result, ensure_ascii=False)
     except Exception as e:
         return amap_error_result("distance_driving", e)
-
 
 # ─── Factory ──────────────────────────────────────────────────────
 

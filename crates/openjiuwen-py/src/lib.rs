@@ -17,11 +17,13 @@ use openjiuwen_core::session::stream::OutputSchema;
 mod callback_tool;
 mod mcp;
 mod a2a;
+mod a2a_server;
 mod registry;
 
 use callback_tool::CallbackTool;
 use mcp::PyMcpClient;
 use a2a::{PyA2aClient, PyA2aEventIterator};
+use a2a_server::PyA2aServer;
 use registry::{register_agent, get_agent};
 
 // ============================================================
@@ -1011,7 +1013,7 @@ impl PyReActAgent {
     }
 
     /// Invoke the agent (non-streaming) with given inputs.
-    /// Returns a JSON string result.
+    /// Returns a Python dict matching pure-Python ReActAgent.invoke.
     fn invoke<'p>(&mut self, py: Python<'p>, inputs: &PyDict) -> PyResult<&'p PyAny> {
         let agent_id = self.agent_id.clone();
         let inputs_json = pyo3_to_json(inputs);
@@ -1032,7 +1034,10 @@ impl PyReActAgent {
             let result = agent.react_loop_invoke(&mut session, &query).await
                 .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.message().to_string()))?;
 
-            Ok(serde_json::to_string(&result).unwrap_or_default())
+            // Return a native dict (not a JSON string) for openjiuwen parity.
+            Python::with_gil(|py| {
+                Ok::<pyo3::Py<pyo3::PyAny>, pyo3::PyErr>(json_value_to_pydict(py, &result))
+            })
         })
     }
 
@@ -1550,6 +1555,7 @@ fn _rust(_py: Python<'_>, m: &PyModule) -> PyResult<()> {
     m.add_class::<PyMcpClient>()?;
     m.add_class::<PyA2aClient>()?;
     m.add_class::<PyA2aEventIterator>()?;
+    m.add_class::<PyA2aServer>()?;
     m.add_class::<PyRunner>()?;
     m.add_class::<PyResourceMgr>()?;
     m.add_class::<PyStreamIterator>()?;

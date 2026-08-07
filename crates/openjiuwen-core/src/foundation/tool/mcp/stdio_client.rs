@@ -113,7 +113,9 @@ impl StdioMcpClient {
 #[async_trait]
 impl McpClient for StdioMcpClient {
     async fn connect(&self, retry_times: u32, _timeout: f32) -> Result<bool, BaseError> {
-        // Spawn + serve. Retries: re-attempt on spawn/serve failure.
+        // Spawn + serve. Retries: re-attempt on spawn/serve failure, except
+        // permanent errors (ENOENT / missing command) which never succeed on
+        // retry and only inflate cold-start fan-out latency.
         let mut last_err: Option<String> = None;
         for attempt in 0..=retry_times {
             if attempt > 0 {
@@ -127,13 +129,21 @@ impl McpClient for StdioMcpClient {
             match self.try_connect_once().await {
                 Ok(()) => return Ok(true),
                 Err(e) => {
-                    last_err = Some(e.message().to_string());
+                    let msg = e.message().to_string();
                     log::warn!(
                         "MCP stdio connect attempt {} failed for server '{}': {}",
                         attempt + 1,
                         self.config.server_name,
-                        e.message()
+                        msg
                     );
+                    let permanent = msg.contains("No such file or directory")
+                        || msg.contains("os error 2")
+                        || msg.contains("program not found")
+                        || msg.contains("The system cannot find the file");
+                    last_err = Some(msg);
+                    if permanent {
+                        break;
+                    }
                 }
             }
         }

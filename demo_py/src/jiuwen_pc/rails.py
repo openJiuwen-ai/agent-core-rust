@@ -17,8 +17,7 @@ TokenTrackingRail: accumulates token usage from LLM responses.
 import json
 from typing import Any, Dict
 
-from openjiuwen.core.session.stream.base import OutputSchema
-from openjiuwen.core.single_agent.rail.base import AgentRail
+from src.jiuwen_pc._core import OutputSchema, AgentRail
 
 
 class ToolTrackingRail(AgentRail):

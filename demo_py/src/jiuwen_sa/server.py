@@ -57,35 +57,60 @@ async def _init_context_restore():
     SA agent reuses the python openjiuwen Runner singleton (the same one the
     backend initializes when sa runs in-process), so this init is required for
     persistence mode to restore cross-restart history.
+
+    Also prewarms MCP clients into the process-wide pool so the first /stream
+    does not pay cold connect latency (npx + remote MCP was ~80s+).
     """
     config = get_config()
     _configure_logging(config.log_level)
     mode = config.context_restore_mode
     if mode not in ("persistence", "session_store", "none"):
         logger.warning("Invalid context_restore_mode '%s', falling back to 'none'", mode)
-        return
-    if mode != "persistence":
-        logger.info("context_restore_mode=%s, no checkpointer init needed", mode)
-        return
-    try:
-        from openjiuwen.core.runner import Runner
-        from openjiuwen.core.runner.runner_config import RunnerConfig
-        from openjiuwen.core.session.checkpointer.checkpointer import CheckpointerConfig
+        mode = "none"
+    if mode == "persistence":
+        try:
+            from openjiuwen.core.runner import Runner
+            from openjiuwen.core.runner.runner_config import RunnerConfig
+            from openjiuwen.core.session.checkpointer.checkpointer import CheckpointerConfig
 
-        # Dedicated db - two processes writing the same SQLite race.
-        sa_db = str(Path.home() / ".jiuwen_agents" / "sa_checkpointer.db")
-        runner_config = RunnerConfig(
-            distributed_mode=False,
-            checkpointer_config=CheckpointerConfig(
-                type="persistence",
-                conf={"db_type": "sqlite", "db_path": sa_db},
-            ),
-        )
-        Runner.set_config(runner_config)
-        await Runner.start()
-        logger.info("Initialized PersistenceCheckpointer with SQLite at %s", sa_db)
+            # Dedicated db - two processes writing the same SQLite race.
+            sa_db = str(Path.home() / ".jiuwen_agents" / "sa_checkpointer.db")
+            runner_config = RunnerConfig(
+                distributed_mode=False,
+                checkpointer_config=CheckpointerConfig(
+                    type="persistence",
+                    conf={"db_type": "sqlite", "db_path": sa_db},
+                ),
+            )
+            Runner.set_config(runner_config)
+            await Runner.start()
+            logger.info("Initialized PersistenceCheckpointer with SQLite at %s", sa_db)
+        except Exception as e:
+            logger.error("Failed to initialize PersistenceCheckpointer: %s", e, exc_info=True)
+    else:
+        logger.info("context_restore_mode=%s, no checkpointer init needed", mode)
+
+    # Prewarm MCP (fills rust_mcp_tool._CLIENT_POOL). Failures are skipped
+    # inside create_mcp_tools — never block service start fatally.
+    try:
+        from src.jiuwen_sa.tools.mcp_tools import create_mcp_tools
+
+        servers = config.mcp_servers("sa")
+        if servers:
+            import time as _time
+
+            t0 = _time.monotonic()
+            tools = await create_mcp_tools(servers)
+            logger.info(
+                "MCP prewarm done: %d tools from %d servers in %.1fs",
+                len(tools),
+                len(servers),
+                _time.monotonic() - t0,
+            )
+        else:
+            logger.info("MCP prewarm skipped: no mcp.sa.servers configured")
     except Exception as e:
-        logger.error("Failed to initialize PersistenceCheckpointer: %s", e, exc_info=True)
+        logger.warning("MCP prewarm failed (non-fatal): %s", e, exc_info=True)
 
 
 @app.get("/health")

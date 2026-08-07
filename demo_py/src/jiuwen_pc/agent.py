@@ -15,10 +15,12 @@ from typing import Dict, Any, Optional, AsyncIterator
 # log_path pin must run first to keep traces under ~/.jiuwen_agents/logs/.
 from src.config import ModelConfig, get_config
 
-from openjiuwen.core.single_agent import AgentCard, ReActAgentConfig, ReActAgent
-from openjiuwen.core.single_agent.agents.react_agent import ReActAgent
-from openjiuwen.core.foundation.llm import ModelRequestConfig, ModelClientConfig
-from openjiuwen.core.runner import Runner
+from src.jiuwen_pc._core import (
+    AgentCard,
+    ReActAgent,
+    ReActAgentConfig,
+    Runner,
+)
 
 from .rails import ToolTrackingRail, TokenTrackingRail
 from .tools import create_bash_tool, create_gui_tools, create_fs_tools, create_mcp_tools
@@ -65,26 +67,31 @@ class JiuwenPCAgent:
             description="JiuwenPC ReActAgent specialized for PC control and GUI automation"
         )
 
-        # Create agent config
-        self.agent_config = ReActAgentConfig(
-            max_iterations=max_iterations,
-            model_client_config=ModelClientConfig(
-                client_provider="OpenAI",
-                api_key=self.config.api_key,
-                api_base=self.config.base_url,
-                verify_ssl=False,
-            ),
-            model_config_obj=ModelRequestConfig(
-                model=self.config.model,
-                temperature=0.7,
-            ),
-            prompt_template=[
-                {"role": "system", "content": self._build_system_prompt()}
-            ]
+        # Create agent config via the builder pattern (mirrors jiuwen_sa). The
+        # rust ``ReActAgentConfig`` pyclass exposes ``configure_model_client``
+        # / ``configure_max_iterations`` / ``configure_prompt_template`` but its
+        # ``#[new]`` takes no kwargs; the pure-python ``ReActAgentConfig`` also
+        # accepts ctor kwargs, but the builder form is the one shape that works
+        # under BOTH backends — so pc uses it for rust/python core parity.
+        self.agent_config = ReActAgentConfig()
+        self.agent_config.configure_model_client(
+            provider="OpenAI",
+            api_key=self.config.api_key,
+            api_base=self.config.base_url,
+            model_name=self.config.model,
+            verify_ssl=False,
         )
+        self.agent_config.configure_max_iterations(max_iterations)
+        self.agent_config.configure_prompt_template([
+            {"role": "system", "content": self._build_system_prompt()}
+        ])
 
-        # Create ReActAgent
-        self.agent = ReActAgent(card=self.card).configure(self.agent_config)
+        # Create ReActAgent. `configure` returns None under the rust backend
+        # (the rust pyclass mutates in place) and `self` under python; call it as
+        # a statement, not chained, so `self.agent` is the agent on both backends
+        # (mirrors jiuwen_sa). Chaining `.configure(...)` would assign None here.
+        self.agent = ReActAgent(card=self.card)
+        self.agent.configure(self.agent_config)
 
         # Register tools
         self._register_tools()
@@ -170,8 +177,7 @@ Guidelines:
         if not self._initialized:
             await self.initialize()
 
-        from openjiuwen.core.foundation.llm import UserMessage, AssistantMessage
-        from openjiuwen.core.session.agent import create_agent_session
+        from src.jiuwen_pc._core import UserMessage, AssistantMessage, create_agent_session
 
         session = create_agent_session(
             session_id=self.session_id, card=self.card
@@ -249,6 +255,9 @@ Guidelines:
         Returns:
             Response dict with output and metadata
         """
+        if not self._initialized:
+            await self.initialize()
+
         inputs = {
             "query": message,
             "conversation_id": self.session_id
@@ -256,7 +265,9 @@ Guidelines:
 
         try:
             result = await self.agent.invoke(inputs)
-            output = result.get("output", "")
+            # rust/python core parity: python returns dict; rust bridge should
+            # too (see PyReActAgent.invoke). Defend like stream() does for payload.
+            output = result.get("output", "") if isinstance(result, dict) else str(result)
 
             return {
                 "success": True,

@@ -65,11 +65,14 @@ a2a:
   sa_url: http://127.0.0.1:8768
 
 # Amap (高德) — used by jiuwen_nav for geocoding/routing/weather.
-# tool_mode: "mcp_sse" (official amap MCP over SSE) | "local" (direct REST).
+# tool_mode: "mcp_sse" (official amap MCP server) | "local" (direct REST).
+#   "mcp_sse" = use the official amap MCP server over streamable_http
+#   (the /sse endpoint is being phased out; /mcp is the current one).
 amap:
   api_key: YOUR_AMAP_API_KEY          # ← get one at https://lbs.amap.com
   tool_mode: mcp_sse
-  mcp_sse_url: ''                     # leave '' to use the default amap SSE endpoint
+  mcp_url: ''                         # leave '' to use the default amap streamable_http endpoint (https://mcp.amap.com/mcp?key=<api_key>)
+  mcp_sse_url: ''                     # legacy alias (kept for backward-compat; prefer mcp_url)
 
 session:
   # SQLite checkpointer path (only used when context_restore_mode = persistence)
@@ -376,12 +379,25 @@ class ModelConfig:
             or "local"
         )
 
-        # Amap MCP SSE URL (optional, auto-built from api_key if not provided)
+        # Amap MCP URL — the official amap MCP server endpoint, reached over
+        # streamable_http (amap's SSE endpoint at /sse is being phased out; the
+        # /mcp streamable_http endpoint is the current one). Optional — if left
+        # empty, auto-built from api_key as `https://mcp.amap.com/mcp?key=<key>`.
+        # The legacy `mcp_sse_url` config key / AMAP_MCP_SSE_URL env var are read
+        # as backward-compat aliases; `amap_mcp_sse_url` itself is kept for the
+        # same reason (no broad rename). amap_tool_mode="mcp_sse" still means
+        # "use the official amap MCP server" — only the wire transport changed.
         self.amap_mcp_sse_url = (
             amap_mcp_sse_url
             or amap_config.get("mcp_sse_url")
             or _env("AMAP_MCP_SSE_URL")
             or ""
+        )
+        self.amap_mcp_url = (
+            amap_config.get("mcp_url")
+            or _env("AMAP_MCP_URL")
+            or self.amap_mcp_sse_url
+            or (f"https://mcp.amap.com/mcp?key={self.amap_api_key}" if self.amap_api_key else "")
         )
 
         # Context restore mode: how to restore conversation history after service restart
