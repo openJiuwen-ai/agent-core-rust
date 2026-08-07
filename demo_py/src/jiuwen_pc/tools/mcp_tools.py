@@ -18,14 +18,6 @@ from __future__ import annotations
 import logging
 from typing import Any
 from src.jiuwen_pc._core import Tool, ToolCard
-from src.jiuwen_pc.tools.ephemeral_stdio_mcp_tool import (
-    EphemeralStdioMcpTool,
-    list_stdio_mcp_tool_defs,
-    stdio_params_from_mcp_config,
-)
-from src.jiuwen_pc.tools.ephemeral_http_mcp_tool import (
-    create_streamable_http_mcp_tools,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +36,20 @@ async def create_mcp_tools(mcp_servers: dict[str, dict[str, Any]]) -> list[Tool]
 
     A failing server is skipped with a warning - never fatal to the agent.
     """
+    # Lazy import: the ephemeral_* modules import the python `mcp` SDK (at
+    # function scope inside them). Keeping these imports here (not at module
+    # top) means `pip uninstall mcp` doesn't break the rust backend's module
+    # load — this module is imported unconditionally, but only its body needs
+    # mcp, and only under the python backend.
+    from src.jiuwen_pc.tools.ephemeral_stdio_mcp_tool import (
+        EphemeralStdioMcpTool,
+        list_stdio_mcp_tool_defs,
+        stdio_params_from_mcp_config,
+    )
+    from src.jiuwen_pc.tools.ephemeral_http_mcp_tool import (
+        create_streamable_http_mcp_tools,
+    )
+
     if not mcp_servers:
         return []
 
