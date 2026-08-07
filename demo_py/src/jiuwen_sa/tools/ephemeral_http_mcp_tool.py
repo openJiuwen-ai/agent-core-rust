@@ -25,7 +25,7 @@ from typing import Any
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
-from openjiuwen.core.foundation.tool.base import Tool, ToolCard
+from src.jiuwen_sa._core import Tool, ToolCard
 
 logger = logging.getLogger(__name__)
 

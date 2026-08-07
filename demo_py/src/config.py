@@ -211,6 +211,13 @@ def _configure_openjiuwen_logs() -> None:
     per-service ``*.log`` files by start.sh's redirection.
     """
     log_path = str(WORK_DIR / "logs") + "/"
+    backend = (_env("AGENT_CORE_BACKEND") or "python").strip().lower()
+    if backend == "rust":
+        # Rust core logs via `tracing` to stdout/stderr, captured into the
+        # per-service *.log files by start.sh's redirection. The python-only
+        # configure_log_config below has no rust-side effect (and openjiuwen
+        # may be uninstalled under the rust backend), so skip it entirely.
+        return
     try:
         from openjiuwen.core.common.logging.log_config import configure_log_config
 

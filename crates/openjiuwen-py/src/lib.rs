@@ -49,6 +49,12 @@ pub enum PyStatusCode {
     MODEL_CALL_FAILED = 181002,
     TOOL_CARD_INVALID = 182000,
     TOOL_EXECUTION_ERROR = 182100,
+    /// Tool does not support streaming output (mirrors python
+    /// `StatusCode.TOOL_STREAM_NOT_SUPPORTED = 182010`).
+    TOOL_STREAM_NOT_SUPPORTED = 182010,
+    /// MCP tool invocation failed (mirrors python
+    /// `StatusCode.TOOL_MCP_EXECUTION_ERROR = 182301`).
+    TOOL_MCP_EXECUTION_ERROR = 182301,
     CONFIG_ERROR = 188000,
     PARAM_ERROR = 188001,
     SESSION_ERROR = 190000,
@@ -1286,6 +1292,158 @@ impl PyCallbackTool {
     }
 }
 
+// ============================================================
+// Runner config (PyRunnerConfig + PyCheckpointerConfig)
+// ============================================================
+//
+// Python-facing mirrors of `openjiuwen.core.runner.runner_config.RunnerConfig`
+// and `openjiuwen.core.session.checkpointer.checkpointer.CheckpointerConfig`.
+// The demo builds these to drive persistence mode:
+//
+//     runner_config = RunnerConfig(
+//         distributed_mode=False,
+//         checkpointer_config=CheckpointerConfig(
+//             type="persistence",
+//             conf={"db_type": "sqlite", "db_path": sa_db},
+//         ),
+//     )
+//     Runner.set_config(runner_config)
+//     await Runner.start()
+//
+// `Runner.set_config` flattens the PyRunnerConfig into the Rust
+// `RunnerConfig` (whose `checkpointer_config` is `Option<HashMap<String,
+// serde_json::Value>>` — a flat `{type, conf}` map, not a nested struct). So
+// `PyCheckpointerConfig` carries `type_` + `conf` (a python dict) and knows
+// how to serialize itself into the flat map the Rust core expects.
+
+/// Python-facing `CheckpointerConfig` — mirrors
+/// `openjiuwen.core.session.checkpointer.checkpointer.CheckpointerConfig`.
+///
+/// `type` (default `"in_memory"`) selects the provider; `conf` is the
+/// provider-specific map (e.g. `{"db_type": "sqlite", "db_path": "..."}` for
+/// the persistence provider's sqlite tier). The Rust core's
+/// `RunnerConfig.checkpointer_config` is a flat `HashMap<String, Value>` with
+/// `type`/`conf` keys, so `to_flat_map` serializes this struct into that shape
+/// for `PyRunner.set_config`.
+#[pyclass(name = "CheckpointerConfig", module = "openjiuwenrust._rust")]
+#[derive(Clone)]
+pub struct PyCheckpointerConfig {
+    type_: String,
+    conf: PyObject,
+}
+
+#[pymethods]
+impl PyCheckpointerConfig {
+    /// `CheckpointerConfig(type="in_memory", conf={...})` — keyword-only,
+    /// matching the python openjiuwen constructor.
+    #[new]
+    #[pyo3(signature = (type_="in_memory".to_string(), conf=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(py: Python<'_>, type_: String, conf: Option<PyObject>) -> Self {
+        let conf = conf.unwrap_or_else(|| PyDict::new(py).into());
+        Self { type_, conf }
+    }
+
+    #[getter]
+    #[allow(clippy::wrong_self_convention)]
+    fn type_(&self) -> &str {
+        &self.type_
+    }
+
+    #[setter]
+    fn set_type(&mut self, value: String) {
+        self.type_ = value;
+    }
+
+    /// `conf` — the provider-specific config map (a plain dict).
+    #[getter]
+    fn conf(&self, py: Python<'_>) -> PyResult<PyObject> {
+        Ok(self.conf.clone_ref(py))
+    }
+
+    #[setter]
+    fn set_conf(&mut self, py: Python<'_>, value: PyObject) -> PyResult<()> {
+        self.conf = value;
+        Ok(())
+    }
+}
+
+impl PyCheckpointerConfig {
+    /// Serialize to the flat `{type, conf}` map the Rust core's
+    /// `RunnerConfig.checkpointer_config` expects. `conf` is converted via
+    /// `pyvalue_to_json` (python dict → serde_json::Value::Object).
+    fn to_flat_map(&self, py: Python<'_>) -> PyResult<std::collections::HashMap<String, serde_json::Value>> {
+        let conf_value = crate::pyvalue_result_to_json(py, self.conf.as_ref(py));
+        let mut map = std::collections::HashMap::new();
+        map.insert("type".to_string(), serde_json::Value::String(self.type_.clone()));
+        map.insert("conf".to_string(), conf_value);
+        Ok(map)
+    }
+}
+
+/// Python-facing `RunnerConfig` — mirrors
+/// `openjiuwen.core.runner.runner_config.RunnerConfig`. Only the fields the demo
+/// sets are exposed (`distributed_mode`, `checkpointer_config`); the other Rust
+/// `RunnerConfig` fields default to their `default_config()` values when
+/// `to_rust_config` builds the underlying struct.
+#[pyclass(name = "RunnerConfig", module = "openjiuwenrust._rust")]
+#[derive(Clone)]
+pub struct PyRunnerConfig {
+    distributed_mode: bool,
+    checkpointer_config: Option<Py<PyCheckpointerConfig>>,
+}
+
+#[pymethods]
+impl PyRunnerConfig {
+    /// `RunnerConfig(distributed_mode=False, checkpointer_config=...)` —
+    /// keyword-only, matching the python openjiuwen constructor.
+    #[new]
+    #[pyo3(signature = (distributed_mode=true, checkpointer_config=None))]
+    fn new(distributed_mode: bool, checkpointer_config: Option<Py<PyCheckpointerConfig>>) -> Self {
+        Self {
+            distributed_mode,
+            checkpointer_config,
+        }
+    }
+
+    #[getter]
+    fn distributed_mode(&self) -> bool {
+        self.distributed_mode
+    }
+
+    #[setter]
+    fn set_distributed_mode(&mut self, value: bool) {
+        self.distributed_mode = value;
+    }
+
+    #[getter]
+    fn checkpointer_config(&self) -> Option<Py<PyCheckpointerConfig>> {
+        self.checkpointer_config.clone()
+    }
+
+    #[setter]
+    fn set_checkpointer_config(&mut self, value: Option<Py<PyCheckpointerConfig>>) {
+        self.checkpointer_config = value;
+    }
+}
+
+impl PyRunnerConfig {
+    /// Build the underlying Rust `RunnerConfig`, flattening the
+    /// `checkpointer_config` PyCheckpointerConfig into the flat `{type, conf}`
+    /// map the Rust core reads in `Runner::start`. Other fields default to
+    /// `RunnerConfig::default_config()` (non-distributed, fake MQ, uuid4
+    /// instance id).
+    fn to_rust_config(&self, py: Python<'_>) -> PyResult<openjiuwen_core::runner::runner_config::RunnerConfig> {
+        let mut cfg = openjiuwen_core::runner::runner_config::RunnerConfig::default_config();
+        cfg.distributed_mode = self.distributed_mode;
+        if let Some(cc) = &self.checkpointer_config {
+            let cc_borrow = cc.borrow(py);
+            cfg.checkpointer_config = Some(cc_borrow.to_flat_map(py)?);
+        }
+        Ok(cfg)
+    }
+}
+
 /// Python-facing Runner.
 #[pyclass(name = "Runner")]
 pub struct PyRunner;
@@ -1310,6 +1468,41 @@ impl PyRunner {
     #[staticmethod]
     fn add_sys_operation(card: &PySysOperationCard) -> PyResult<String> {
         Ok(format!("registered_sysop_{}", card.id))
+    }
+
+    /// `Runner.set_config(runner_config)` — set the process-global runner config
+    /// (mirrors `openjiuwen.core.runner.Runner.setConfig`). The
+    /// `PyRunnerConfig` is flattened into the Rust `RunnerConfig` (whose
+    /// `checkpointer_config` becomes the flat `{type, conf}` map `Runner::start`
+    /// reads). Idempotent-ish: the last call wins (the process-global slot is
+    /// overwritten).
+    ///
+    /// Sync because the rust `Runner::set_config` just swaps a `Mutex<RunnerConfig>`
+    /// — no I/O, no runtime context needed. The python wrapper
+    /// (`openjiuwenrust/core/runner.py`) makes this callable as a plain method.
+    #[staticmethod]
+    fn set_config(py: Python<'_>, config: &PyRunnerConfig) -> PyResult<()> {
+        let rust_config = config.to_rust_config(py)?;
+        openjiuwen_core::runner::runner::Runner::set_config(rust_config);
+        Ok(())
+    }
+
+    /// `Runner.start()` — mark the Runner started + initialize the process-default
+    /// checkpointer from the configured `checkpointer_config`
+    /// (mirrors `openjiuwen.core.runner.Runner.start`). Sync because the rust
+    /// `Runner::start` is infallible + non-async (it sets a flag and, if a
+    /// checkpointer config is present, calls `CheckpointerFactory::create` +
+    /// `set_default_checkpointer`). The python wrapper makes it awaitable so
+    /// `await Runner.start()` works on both backends.
+    ///
+    /// Under `context_restore_mode=persistence`, the checkpointer config is the
+    /// `{db_type: sqlite, db_path: ...}` tier wired in
+    /// `PersistenceCheckpointerProvider::create`; `start` builds the sqlite KV
+    /// store and installs it as the process-default checkpointer.
+    #[staticmethod]
+    fn start() -> PyResult<()> {
+        openjiuwen_core::runner::runner::Runner::start();
+        Ok(())
     }
 }
 
@@ -1558,6 +1751,8 @@ fn _rust(_py: Python<'_>, m: &PyModule) -> PyResult<()> {
     m.add_class::<PyA2aServer>()?;
     m.add_class::<PyRunner>()?;
     m.add_class::<PyResourceMgr>()?;
+    m.add_class::<PyCheckpointerConfig>()?;
+    m.add_class::<PyRunnerConfig>()?;
     m.add_class::<PyStreamIterator>()?;
     m.add_class::<PyUserMessage>()?;
     m.add_class::<PyAssistantMessage>()?;

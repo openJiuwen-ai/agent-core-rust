@@ -144,6 +144,15 @@ impl Runner {
     pub fn start() {
         Self::started_flag().store(true, Ordering::SeqCst);
 
+        // Register the built-in checkpointer providers once per process, so
+        // `CheckpointerFactory::create("in_memory" | "persistence", &conf)`
+        // resolves without requiring every host (JNI, PyO3) to register them
+        // first. Idempotent — a `OnceLock` flag means the registry insert runs
+        // exactly once even if `start()` is called repeatedly. Hosts that
+        // register their own provider for the same type before `start()` win
+        // (first registration sets the slot; `register` doesn't overwrite).
+        Self::ensure_default_checkpointer_providers_registered();
+
         // Initialize checkpointer if configured (mirrors java start()).
         let config = Self::get_config();
         if let Some(cc) = config.checkpointer_config.as_ref() {
@@ -175,6 +184,44 @@ impl Runner {
         }
         // Distributed message-queue branch (java start() under
         // isDistributedMode()) is deferred to Step 2 (drunner/).
+    }
+
+    /// Register the built-in checkpointer providers (`in_memory` +
+    /// `persistence`) into the global `CheckpointerFactory` registry once per
+    /// process. Idempotent — guarded by a `OnceLock` flag. Hosts may register
+    /// their own providers (or a `with_kv_store`-injected persistence
+    /// provider) before `start()`; those win because `CheckpointerFactory::
+    /// register` does not overwrite an existing slot. This default
+    /// registration makes the declarative config path (the demo's
+    /// `checkpointer_config = {type: persistence, conf: {db_type: sqlite,
+    /// db_path}}`) resolve without host-side glue.
+    fn ensure_default_checkpointer_providers_registered() {
+        static REGISTERED: OnceLock<()> = OnceLock::new();
+        if REGISTERED.get().is_some() {
+            return;
+        }
+        use crate::session::checkpointer::{TYPE_IN_MEMORY, TYPE_PERSISTENCE};
+        use crate::session::checkpointer::inmemory::InMemoryCheckpointerProvider;
+        use crate::session::checkpointer::persistence::PersistenceCheckpointerProvider;
+        // `register` is "first wins" — only insert if the slot is empty so a
+        // host-registered provider (e.g. an injected persistence provider with
+        // a real KV store) isn't clobbered.
+        let reg = CheckpointerFactory::registry();
+        if let Ok(mut reg) = reg.lock() {
+            if !reg.contains_key(TYPE_IN_MEMORY) {
+                reg.insert(
+                    TYPE_IN_MEMORY.to_string(),
+                    Arc::new(InMemoryCheckpointerProvider::new()),
+                );
+            }
+            if !reg.contains_key(TYPE_PERSISTENCE) {
+                reg.insert(
+                    TYPE_PERSISTENCE.to_string(),
+                    Arc::new(PersistenceCheckpointerProvider::new()),
+                );
+            }
+        }
+        let _ = REGISTERED.set(());
     }
 
     /// Mark the Runner as stopped (mirrors `Runner.stop()`). Idempotent.

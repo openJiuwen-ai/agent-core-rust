@@ -35,7 +35,7 @@ use super::{
 };
 use crate::common::constants::INTERACTIVE_INPUT;
 use crate::common::exception::{BaseError, StatusCode, build_error, build_error_with_kv};
-use crate::extension::store::kv::{BaseKVStore, RedisValue, StoreError};
+use crate::extension::store::kv::{BaseKVStore, RedisValue, SqliteKVStore, StoreError};
 use crate::session::constants::FORCE_DEL_WORKFLOW_STATE_KEY;
 use crate::graph::{GraphStore, GraphStoreState, TASK_STATUS_INTERRUPT};
 use crate::session::interaction::InteractiveInput;
@@ -690,11 +690,29 @@ impl Checkpointer for PersistenceCheckpointer {
 
 /// Provider for the persistence checkpointer (Java `PersistenceCheckpointerProvider`).
 ///
-/// Java reads `conf.get("kv_store")` and checks `instanceof BaseKVStore`. Rust's
-/// `Value` cannot carry a `BaseKVStore` trait object, so the KV store is supplied
-/// via [`with_kv_store`](Self::with_kv_store) at construction; `create` then
-/// ignores `conf`. With no KV store set, `create` falls back to an
-/// `InMemoryCheckpointer` - matching Java's fallback when `kv_store` is absent.
+/// # Build order
+/// `create` resolves a backing KV store in three tiers, highest priority first:
+/// 1. **Injection** — a store bound via [`with_kv_store`](Self::with_kv_store) at
+///    construction. This is the path the JNI bridge uses
+///    (`JniKvStoreCheckpointer` → `set_default_checkpointer` bypasses `create`
+///    entirely; but when the provider *is* asked to `create`, the injected store
+///    wins). Existing tests + the JNI `with_kv_store` callers keep working.
+/// 2. **Declarative config** — when no store is injected, `create` reads the
+///    `conf` map the caller passed in (the `Runner::start` path: a
+///    `CheckpointerConfig { type: "persistence", conf: { db_type, db_path } }`
+///    flows from `RunnerConfig` into here). Recognized keys:
+///    - `db_type: "sqlite"` (or the alias `kv_store_type: "sqlite"`) → builds a
+///      [`SqliteKVStore`] from `db_path` (`:memory:` for an in-process db).
+///    This is the path demo_py/jiuwen_sa/web use today; before this dispatch
+///    existed, `create` *ignored* `conf` and silently fell back to
+///    `InMemoryCheckpointer`, so persistence mode was a no-op there. Now the
+///    sqlite path actually persists.
+/// 3. **Fallback** — no injected store and no recognized conf →
+///    `InMemoryCheckpointer` (Java's fallback when `kv_store` is absent).
+///
+/// Tiers 1 and 3 preserve every existing behavior; tier 2 is the additive
+/// dispatch that makes declarative config work for both the jni and py paths
+/// without touching either caller.
 pub struct PersistenceCheckpointerProvider {
     kv_store: Option<Arc<dyn BaseKVStore>>,
 }
@@ -723,14 +741,60 @@ impl CheckpointerProvider for PersistenceCheckpointerProvider {
 
     fn create(
         &self,
-        _conf: &std::collections::HashMap<String, Value>,
+        conf: &std::collections::HashMap<String, Value>,
     ) -> Result<SharedCheckpointer, BaseError> {
+        // Tier 1: injected store (JNI `with_kv_store` callers + existing tests).
         if let Some(kv) = &self.kv_store {
-            Ok(Arc::new(PersistenceCheckpointer::new(kv.clone())))
-        } else {
-            // Java fallback: no kv_store -> InMemoryCheckpointer.
-            Ok(Arc::new(super::inmemory::InMemoryCheckpointer::new()))
+            return Ok(Arc::new(PersistenceCheckpointer::new(kv.clone())));
         }
+        // Tier 2: declarative config (Runner::start path — demo_py + jni both
+        // reach here with a {db_type, db_path} conf). Only "sqlite" is wired
+        // today; an unrecognized type falls through to the in-memory fallback
+        // rather than erroring, matching the lenient spirit of Java's provider
+        // (which returns an InMemoryCheckpointer when `kv_store` is absent).
+        if let Some(kv) = build_kv_store_from_conf(conf)? {
+            return Ok(Arc::new(PersistenceCheckpointer::new(kv)));
+        }
+        // Tier 3: Java fallback — no kv_store -> InMemoryCheckpointer.
+        Ok(Arc::new(super::inmemory::InMemoryCheckpointer::new()))
+    }
+}
+
+/// Resolve a declarative KV store from the `conf` map, returning `None` (not
+/// an error) when no known backend is specified — the caller falls back to
+/// `InMemoryCheckpointer`. An explicit-but-malformed config (e.g. `db_type:
+/// "sqlite"` without `db_path`) is a hard error so misconfiguration surfaces
+/// instead of silently degrading to in-memory.
+fn build_kv_store_from_conf(
+    conf: &std::collections::HashMap<String, Value>,
+) -> Result<Option<Arc<dyn BaseKVStore>>, BaseError> {
+    let db_type = conf.get("db_type").and_then(|v| v.as_str());
+    let kv_store_type = conf.get("kv_store_type").and_then(|v| v.as_str());
+    let store_type = db_type.or(kv_store_type);
+    match store_type {
+        Some(t) if t.eq_ignore_ascii_case("sqlite") => {
+            let path = conf
+                .get("db_path")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| {
+                    build_error(
+                        StatusCode::SessionError,
+                        "sqlite persistence conf requires 'db_path'",
+                    )
+                })?;
+            let store = SqliteKVStore::new(path).map_err(map_store_err)?;
+            Ok(Some(Arc::new(store)))
+        }
+        // An explicit non-sqlite type is left for a future backend; fall back
+        // to in-memory so the process still boots (logged for visibility).
+        Some(t) => {
+            log::warn!(
+                "PersistenceCheckpointerProvider: unrecognized db_type '{t}', \
+                 falling back to in-memory checkpointer"
+            );
+            Ok(None)
+        }
+        None => Ok(None),
     }
 }
 
@@ -1046,6 +1110,119 @@ mod tests {
         let snap = SessionSnapshot::from_messages(&sample_messages());
         rt.block_on(async { cp.save("fv1", &snap).await }).unwrap();
         let got = rt.block_on(async { cp.recover("fv1").await }).unwrap();
+        assert!(got.is_some());
+    }
+
+    // ---- declarative conf dispatch (tier 2: db_type/db_path → SqliteKVStore) ----
+
+    fn sqlite_conf(path: &str) -> HashMap<String, Value> {
+        let mut conf = HashMap::new();
+        conf.insert("db_type".to_string(), Value::String("sqlite".to_string()));
+        conf.insert("db_path".to_string(), Value::String(path.to_string()));
+        conf
+    }
+
+    #[test]
+    fn provider_conf_sqlite_persists_across_instances() {
+        // Two separate checkpointer instances built from the same db_path must
+        // share data — that's the whole point of persistence mode (the demo's
+        // jiuwen_sa relies on a session surviving a runner restart).
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("jiuwen_persist_test_{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let conf = sqlite_conf(path.to_str().unwrap());
+        let p = PersistenceCheckpointerProvider::new();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        {
+            let cp = p.create(&conf).unwrap();
+            let snap = SessionSnapshot::from_messages(&sample_messages());
+            rt.block_on(async { cp.save("persist:1", &snap).await }).unwrap();
+            // Recover within the same instance to confirm it's a real KV store,
+            // not the in-memory fallback (which would lose the data on drop).
+            let got = rt.block_on(async { cp.recover("persist:1").await }).unwrap();
+            assert!(got.is_some(), "in-instance recover should find the snapshot");
+        }
+        // Drop the first checkpointer, build a fresh one from the same conf —
+        // the snapshot must survive across instances (true persistence).
+        {
+            let cp = p.create(&conf).unwrap();
+            let got = rt.block_on(async { cp.recover("persist:1").await }).unwrap();
+            assert!(
+                got.is_some(),
+                "snapshot must survive across checkpointer instances (sqlite persisted)"
+            );
+            let snap = got.unwrap();
+            assert_eq!(snap.messages.len(), 1);
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn provider_conf_injection_takes_priority_over_sqlite_conf() {
+        // Tier 1 (with_kv_store) must win over tier 2 (conf). Build a provider
+        // with an in-process store AND a sqlite conf — the injected store is
+        // what the checkpointer should use, not a fresh sqlite db.
+        let p = PersistenceCheckpointerProvider::with_kv_store(Arc::new(
+            InProcessRedisClient::new(),
+        ));
+        // A sqlite conf that points at a *different* (nonexistent dir) path —
+        // if tier 2 were used, create would error trying to open it. If tier 1
+        // wins, the conf is never consulted and create succeeds.
+        let mut conf = HashMap::new();
+        conf.insert(
+            "db_type".to_string(),
+            Value::String("sqlite".to_string()),
+        );
+        conf.insert(
+            "db_path".to_string(),
+            Value::String("/nonexistent-dir/no-such-file.db".to_string()),
+        );
+        let cp = p.create(&conf).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let snap = SessionSnapshot::from_messages(&sample_messages());
+        rt.block_on(async { cp.save("inj:1", &snap).await }).unwrap();
+        let got = rt.block_on(async { cp.recover("inj:1").await }).unwrap();
+        assert!(got.is_some());
+    }
+
+    #[test]
+    fn provider_conf_sqlite_missing_db_path_is_error() {
+        // An explicit db_type=sqlite with no db_path must error — surfacing the
+        // misconfiguration instead of silently falling back to in-memory.
+        let p = PersistenceCheckpointerProvider::new();
+        let mut conf = HashMap::new();
+        conf.insert(
+            "db_type".to_string(),
+            Value::String("sqlite".to_string()),
+        );
+        // Match on Err directly — the Ok variant holds a `SharedCheckpointer`
+        // (`Arc<dyn Checkpointer>`) which isn't Debug, so `unwrap_err` cannot
+        // format it if the assertion regresses.
+        match p.create(&conf) {
+            Err(e) => assert!(
+                e.to_string().contains("db_path"),
+                "expected db_path in error, got: {e}"
+            ),
+            Ok(_) => panic!("expected error for sqlite conf without db_path, got Ok"),
+        }
+    }
+
+    #[test]
+    fn provider_conf_unrecognized_type_falls_back_to_inmemory() {
+        // An explicit-but-unknown db_type must not error — it falls back to the
+        // in-memory checkpointer (lenient, matches Java's spirit of "absent
+        // kv_store → InMemory").
+        let p = PersistenceCheckpointerProvider::new();
+        let mut conf = HashMap::new();
+        conf.insert(
+            "db_type".to_string(),
+            Value::String("future-backend".to_string()),
+        );
+        let cp = p.create(&conf).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let snap = SessionSnapshot::from_messages(&sample_messages());
+        rt.block_on(async { cp.save("unk:1", &snap).await }).unwrap();
+        let got = rt.block_on(async { cp.recover("unk:1").await }).unwrap();
         assert!(got.is_some());
     }
 }

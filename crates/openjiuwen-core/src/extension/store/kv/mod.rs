@@ -18,6 +18,9 @@
 //!   (Java's `InMemoryKVStore`).
 //! - [`redis_store`] — `RedisStore`: the 871-line dispatch/coercion/scan/
 //!   binary/batch/pipeline/TTL store, expressed purely against `RedisClient`.
+//! - [`sqlite`] — `SqliteKVStore`: file-backed `BaseKVStore` over a single
+//!   sqlite database; the rust-native persistence backend for the persistence
+//!   checkpointer (no host adapter needed — the core owns the connection).
 //!
 //! ## Design: where the behavior lives
 //! ALL of the Java 871-line reflection dispatch — alias fallback, type
@@ -34,6 +37,7 @@ pub mod client;
 pub mod in_process;
 pub mod pipeline;
 pub mod redis_store;
+pub mod sqlite;
 pub mod value;
 
 pub use base::{BaseKVStore, KVStoreProvider, StoreError};
@@ -41,4 +45,5 @@ pub use client::{RedisClient, RedisPipeline, RedisStoreError};
 pub use in_process::{Clock, InProcessRedisClient, ManualClock, SystemClock};
 pub use pipeline::{KvOp, KvPipelineExecutor, KvStorePipeline};
 pub use redis_store::RedisStore;
+pub use sqlite::{SqliteKVStore, SqliteKVStoreProvider};
 pub use value::RedisValue;

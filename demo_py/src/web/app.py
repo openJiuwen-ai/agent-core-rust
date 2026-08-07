@@ -110,9 +110,7 @@ async def _init_context_restore():
 
     if mode == "persistence":
         try:
-            from openjiuwen.core.runner import Runner
-            from openjiuwen.core.runner.runner_config import RunnerConfig
-            from openjiuwen.core.session.checkpointer.checkpointer import CheckpointerConfig
+            from openjiuwenrust.core.runner import Runner, RunnerConfig, CheckpointerConfig
 
             db_path = config.checkpointer_db_path
             runner_config = RunnerConfig(

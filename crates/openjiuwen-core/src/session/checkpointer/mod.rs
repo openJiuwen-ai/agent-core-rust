@@ -469,7 +469,7 @@ pub struct CheckpointerFactory;
 
 impl CheckpointerFactory {
     /// Provider registry: type-name -> provider.
-    fn registry() -> &'static std::sync::Mutex<HashMap<String, Arc<dyn CheckpointerProvider>>> {
+    pub(crate) fn registry() -> &'static std::sync::Mutex<HashMap<String, Arc<dyn CheckpointerProvider>>> {
         static REGISTRY: std::sync::OnceLock<std::sync::Mutex<HashMap<String, Arc<dyn CheckpointerProvider>>>> =
             std::sync::OnceLock::new();
         REGISTRY.get_or_init(|| std::sync::Mutex::new(HashMap::new()))

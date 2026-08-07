@@ -55,6 +55,8 @@ __all__ = [
     "Tool", "ToolCard", "LocalFunction",
     # core.foundation.tool.mcp.client.sse_client
     "McpServerConfig",
+    # core.common.exception.codes / core.common.exception.errors
+    "StatusCode", "build_error",
     # extensions.a2a.a2a_server
     "A2AServer",
     # the resolved backend itself (handy for diagnostics + backend dispatch in
@@ -145,6 +147,16 @@ LocalFunction = _func_mod.LocalFunction
 
 _mcp_sse_mod = _import("core.foundation.tool.mcp.client.sse_client")
 McpServerConfig = _mcp_sse_mod.McpServerConfig
+
+# StatusCode + build_error (core.common.exception.{codes,errors}). Under the
+# rust backend these resolve to openjiuwenrust's self-contained mirror (no
+# openjiuwen import); exposed so ephemeral_stdio_mcp_tool can import them from
+# here instead of from openjiuwen directly (keeps the openjiuwen package
+# removable).
+_codes_mod = _import("core.common.exception.codes")
+StatusCode = _codes_mod.StatusCode
+_errors_mod = _import("core.common.exception.errors")
+build_error = _errors_mod.build_error
 
 # A2A server: under the rust backend this resolves to the Rust-backed
 # PyO3 A2aServer shim (openjiuwenrust/extensions/a2a/a2a_server.py) that

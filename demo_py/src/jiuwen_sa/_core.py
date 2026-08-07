@@ -34,8 +34,11 @@ import os
 import sys
 
 __all__ = [
-    # core.runner
-    "Runner",
+    # core.runner (RunnerConfig + CheckpointerConfig live in the same
+    # openjiuwenrust.core.runner facade module; the python openjiuwen layout
+    # splits them across core.runner.runner_config / core.session.checkpointer,
+    # but both resolve to the same facade under the rust backend)
+    "Runner", "RunnerConfig", "CheckpointerConfig",
     # core.single_agent.schema.agent_card
     "AgentCard",
     # core.single_agent.agents.react_agent
@@ -58,6 +61,8 @@ __all__ = [
     "LocalFunction",
     # core.common.exception.codes
     "StatusCode",
+    # core.common.exception.errors
+    "build_error",
     # core.sys_operation.cwd
     "get_cwd",
     # extensions.a2a.a2a_transformer
@@ -117,6 +122,8 @@ def _import(subpath: str):
 # Each line: import the submodule, bind its names into this module's namespace.
 _runner = _import("core.runner")
 Runner = _runner.Runner
+RunnerConfig = _runner.RunnerConfig
+CheckpointerConfig = _runner.CheckpointerConfig
 
 _agent_card_mod = _import("core.single_agent.schema.agent_card")
 AgentCard = _agent_card_mod.AgentCard
@@ -163,6 +170,15 @@ LocalFunction = _func_mod.LocalFunction
 
 _codes_mod = _import("core.common.exception.codes")
 StatusCode = _codes_mod.StatusCode
+
+# build_error lives in core.common.exception.errors. Under the rust backend
+# this resolves to openjiuwenrust.core.common.exception.errors.build_error
+# (pure-Python mirror); under python to openjiuwen's. Exposed so the
+# ephemeral_stdio_mcp_tool can `from src.jiuwen_sa._core import build_error`
+# instead of importing openjiuwen directly (keeps the openjiuwen package
+# removable).
+_errors_mod = _import("core.common.exception.errors")
+build_error = _errors_mod.build_error
 
 _cwd_mod = _import("core.sys_operation.cwd")
 get_cwd = _cwd_mod.get_cwd

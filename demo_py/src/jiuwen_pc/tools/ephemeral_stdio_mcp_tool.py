@@ -11,9 +11,7 @@ from typing import Any, Callable
 
 import sys
 
-from openjiuwen.core.common.exception.codes import StatusCode
-from openjiuwen.core.common.exception.errors import build_error
-from src.jiuwen_pc._core import Tool, ToolCard
+from src.jiuwen_pc._core import Tool, ToolCard, StatusCode, build_error
 logger = logging.getLogger(__name__)
 
 def stdio_params_from_mcp_config(params: dict[str, Any]) -> dict[str, Any]:

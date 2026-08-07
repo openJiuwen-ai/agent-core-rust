@@ -54,3 +54,7 @@ redis = { version = "0.27", default-features = false, features = ["tokio-comp"] 
 # chrono: DateTime for A2A Task.status.timestamp (the a2a crate uses it; declared
 # directly so task_store + tests can name the type without relying on a transitive).
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# rusqlite: SQLite KV store backend for the persistence checkpointer
+# (core/session/checkpointer). `bundled` ships a bundled libsqlite3-sys so the
+# host needs no system libsqlite3 — the C source is compiled in.
+rusqlite = { version = "0.32", features = ["bundled"] }
