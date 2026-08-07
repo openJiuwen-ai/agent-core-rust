@@ -537,6 +537,8 @@ mod tests {
             params,
             auth_headers: Default::default(),
             auth_query_params: Default::default(),
+            verify_ssl: true,
+            ssl_cert: None,
         }
     }
 

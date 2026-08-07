@@ -12,6 +12,42 @@ use crate::controller::config::ControllerConfig;
 
 const DEFAULT_TASK_TYPE: &str = "default_task_type";
 
+/// Rail role for the built-in duplex delegation rail bundle. Mirrors Java
+/// `DuplexControllerConfig.RailRole` (gold: `NONE`/`HOST`/`WORKER`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RailRole {
+    /// Do not auto-install host/worker delegation rails.
+    None,
+    /// SA / host: `forHost()`.
+    Host,
+    /// DA / worker: `forWorkerUaAtomicity` when session UA is enabled.
+    Worker,
+}
+
+impl Default for RailRole {
+    fn default() -> Self {
+        RailRole::None
+    }
+}
+
+/// Worker background history mode. Mirrors Java
+/// `DuplexControllerConfig.WorkerBgHistoryMode` (gold:
+/// `ISOLATED`/`FULL_SESSION`/`SINCE_PLACEHOLDER`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum WorkerBgHistoryMode {
+    Isolated,
+    FullSession,
+    SincePlaceholder,
+}
+
+impl Default for WorkerBgHistoryMode {
+    fn default() -> Self {
+        WorkerBgHistoryMode::Isolated
+    }
+}
+
 /// Duplex controller config (composition over `ControllerConfig`).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DuplexControllerConfig {
@@ -28,6 +64,15 @@ pub struct DuplexControllerConfig {
     /// When true, dispatch a synthetic InputEvent when a placeholder delegation
     /// completes in the background.
     pub enable_background_completion_event: bool,
+    /// Built-in duplex rail bundle role; applied on `DuplexReActAgent.configure`.
+    #[serde(default)]
+    pub rail_role: RailRole,
+    /// Worker background history mode.
+    #[serde(default)]
+    pub worker_bg_history_mode: WorkerBgHistoryMode,
+    /// When true, install `DuplexDelegationRails.forMcpInputResp()`.
+    #[serde(default)]
+    pub enable_mcp_input_resp: bool,
 }
 
 impl Default for DuplexControllerConfig {
@@ -40,6 +85,9 @@ impl Default for DuplexControllerConfig {
             enable_session_ua_atomicity: false,
             enable_in_flight_delegation_placeholder: false,
             enable_background_completion_event: false,
+            rail_role: RailRole::None,
+            worker_bg_history_mode: WorkerBgHistoryMode::Isolated,
+            enable_mcp_input_resp: false,
         }
     }
 }
@@ -111,6 +159,27 @@ impl DuplexControllerConfig {
     }
     pub fn set_enable_background_completion_event(&mut self, v: bool) {
         self.enable_background_completion_event = v;
+    }
+
+    pub fn rail_role(&self) -> RailRole {
+        self.rail_role
+    }
+    pub fn set_rail_role(&mut self, v: RailRole) {
+        self.rail_role = v;
+    }
+
+    pub fn worker_bg_history_mode(&self) -> WorkerBgHistoryMode {
+        self.worker_bg_history_mode
+    }
+    pub fn set_worker_bg_history_mode(&mut self, v: WorkerBgHistoryMode) {
+        self.worker_bg_history_mode = v;
+    }
+
+    pub fn enable_mcp_input_resp(&self) -> bool {
+        self.enable_mcp_input_resp
+    }
+    pub fn set_enable_mcp_input_resp(&mut self, v: bool) {
+        self.enable_mcp_input_resp = v;
     }
 
     /// The default-task-type fallback used when the field is blank.

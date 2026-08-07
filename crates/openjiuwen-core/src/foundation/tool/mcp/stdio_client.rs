@@ -415,6 +415,8 @@ mod tests {
             params,
             auth_headers: HashMap::new(),
             auth_query_params: HashMap::new(),
+            verify_ssl: true,
+            ssl_cert: None,
         }
     }
 
@@ -441,6 +443,8 @@ mod tests {
             params,
             auth_headers: HashMap::new(),
             auth_query_params: HashMap::new(),
+            verify_ssl: true,
+            ssl_cert: None,
         };
         let client = StdioMcpClient::new(cfg);
         assert!(client.build_command().is_err());

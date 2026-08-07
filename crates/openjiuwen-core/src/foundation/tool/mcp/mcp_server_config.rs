@@ -27,8 +27,24 @@ pub struct McpServerConfig {
     /// Authentication query parameters (mirrors Java `auth_query_params`).
     #[serde(default)]
     pub auth_query_params: HashMap<String, String>,
+    /// Whether to verify the TLS certificate when connecting to the MCP server
+    /// (mirrors Java `McpServerConfig.verifySsl`, `@JsonProperty("verify_ssl")`,
+    /// default true). Java serializes `verify_ssl`; without this field the key
+    /// would be silently dropped on the bridge. NOTE: the value is retained for
+    /// config parity but NOT yet applied to the transport — a future cut should
+    /// wire it into the HTTP client's TLS verification.
+    #[serde(default = "default_verify_ssl")]
+    pub verify_ssl: bool,
+    /// Optional CA certificate path (PEM) for custom trust when `verify_ssl` is
+    /// true (mirrors Java `McpServerConfig.sslCert`, `@JsonProperty("ssl_cert")`).
+    #[serde(default)]
+    pub ssl_cert: Option<String>,
 }
 
 fn default_client_type() -> String {
     "stdio".to_string()
+}
+
+fn default_verify_ssl() -> bool {
+    true
 }
