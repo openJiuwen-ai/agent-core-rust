@@ -98,18 +98,22 @@ if [ "$DO_CLEAN" = 1 ]; then
 fi
 (cd "$WORKSPACE_DIR" && cargo build -p openjiuwen-jni) 2>&1 | tee -a "$LOG_FILE"
 
-# When CARGO_TARGET_DIR points outside the workspace (e.g. Cursor sandbox cache),
-# Maven's default copy path is still $WORKSPACE_DIR/target/debug. Sync the fresh
-# .so there so jar packaging and consumers always see the latest JNI symbols.
+# Tell Maven exactly where Cargo wrote the JNI native library. This keeps jar
+# packaging independent from the openjiuwen-jni crate's relative path to the
+# Cargo workspace.
 if [ -n "${CARGO_TARGET_DIR:-}" ]; then
-    SRC_SO="$CARGO_TARGET_DIR/debug/libjiuwenrust_jni.so"
-    DST_DIR="$WORKSPACE_DIR/target/debug"
-    if [ -f "$SRC_SO" ]; then
-        mkdir -p "$DST_DIR"
-        cp -f "$SRC_SO" "$DST_DIR/libjiuwenrust_jni.so"
-        echo "[$TIMESTAMP] Synced native lib from CARGO_TARGET_DIR → $DST_DIR" | tee -a "$LOG_FILE"
-    fi
+    case "$CARGO_TARGET_DIR" in
+        /*) NATIVE_TARGET_DIR="$CARGO_TARGET_DIR/debug" ;;
+        *)  NATIVE_TARGET_DIR="$WORKSPACE_DIR/$CARGO_TARGET_DIR/debug" ;;
+    esac
+else
+    NATIVE_TARGET_DIR="$WORKSPACE_DIR/target/debug"
 fi
+if [ ! -d "$NATIVE_TARGET_DIR" ]; then
+    echo "ERROR: native target dir not found after cargo build: $NATIVE_TARGET_DIR" >&2
+    exit 1
+fi
+echo "[$TIMESTAMP] Native target dir for Maven packaging: $NATIVE_TARGET_DIR" | tee -a "$LOG_FILE"
 
 # ── 3. agent-core-rust wrapper jar ───────────────────────────────────────────
 # The .so above is the native lib; THIS step builds/publishes the Java wrapper
@@ -130,10 +134,10 @@ if [ "$DO_INSTALL" = 1 ]; then
 fi
 if [ "$DO_CLEAN" = 1 ]; then
     echo "[$TIMESTAMP] [3/3] Clean $MVN_GOAL of agent-core-rust wrapper jar..." | tee -a "$LOG_FILE"
-    (cd "$JNI_DIR" && rm -rf target && "$ACR_MVN" -q -DskipTests "$MVN_GOAL") 2>&1 | tee -a "$LOG_FILE"
+    (cd "$JNI_DIR" && rm -rf target && "$ACR_MVN" -q -DskipTests -Dnative.target.dir="$NATIVE_TARGET_DIR" "$MVN_GOAL") 2>&1 | tee -a "$LOG_FILE"
 else
     echo "[$TIMESTAMP] [3/3] Incremental $MVN_GOAL of agent-core-rust wrapper jar..." | tee -a "$LOG_FILE"
-    (cd "$JNI_DIR" && "$ACR_MVN" -q -DskipTests "$MVN_GOAL") 2>&1 | tee -a "$LOG_FILE"
+    (cd "$JNI_DIR" && "$ACR_MVN" -q -DskipTests -Dnative.target.dir="$NATIVE_TARGET_DIR" "$MVN_GOAL") 2>&1 | tee -a "$LOG_FILE"
 fi
 
 # Verify the native .so landed where start.sh expects it. The .so name comes
@@ -141,11 +145,11 @@ fi
 # "jiuwenrust_jni" → libjiuwenrust_jni.so), NOT the crate package name. Java
 # loads it via System.loadLibrary("jiuwenrust_jni") with -Djava.library.path
 # pointing at this target/debug dir.
-JNI_SO="$WORKSPACE_DIR/target/debug/libjiuwenrust_jni.so"
+JNI_SO="$NATIVE_TARGET_DIR/libjiuwenrust_jni.so"
 if [ ! -f "$JNI_SO" ]; then
     # On mac it'd be .dylib; list whatever native libs we actually got.
-    echo "[$TIMESTAMP] WARNING: expected $JNI_SO not found — native libs in target/debug:" | tee -a "$LOG_FILE"
-    ls -la "$WORKSPACE_DIR/target/debug/" 2>/dev/null | grep -iE '\.(so|dylib)$' | tee -a "$LOG_FILE" || true
+    echo "[$TIMESTAMP] WARNING: expected $JNI_SO not found; native libs in $NATIVE_TARGET_DIR:" | tee -a "$LOG_FILE"
+    ls -la "$NATIVE_TARGET_DIR/" 2>/dev/null | grep -iE '\.(so|dylib)$' | tee -a "$LOG_FILE" || true
 else
     echo "[$TIMESTAMP] JNI .so: $JNI_SO" | tee -a "$LOG_FILE"
 fi
@@ -164,7 +168,7 @@ JAR_DEST="target/ (package only)"
 if [ "$DO_INSTALL" = 1 ]; then
     JAR_DEST="~/.m2 (installed)"
 fi
-echo "[$TIMESTAMP] Done. (PyO3 → active env; .so → $WORKSPACE_DIR/target/debug; jar → $JAR_DEST)" | tee -a "$LOG_FILE"
+echo "[$TIMESTAMP] Done. (PyO3 -> active env; .so -> $NATIVE_TARGET_DIR; jar -> $JAR_DEST)" | tee -a "$LOG_FILE"
 if [ "$DO_INSTALL" = 0 ]; then
     echo "[$TIMESTAMP] NOTE: ran without --install — ~/.m2 jar NOT refreshed. Run ./build.sh --install for changes to reach jiuwen_sa_java." | tee -a "$LOG_FILE"
 fi

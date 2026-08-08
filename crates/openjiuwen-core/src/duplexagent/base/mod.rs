@@ -16,6 +16,6 @@ pub mod remote_tool_stream_tracker;
 pub mod ua_turn_seq_support;
 
 pub use duplex_controller_api::DuplexControllerApi;
-pub use duplex_controller_config::DuplexControllerConfig;
+pub use duplex_controller_config::{DuplexControllerConfig, RailRole, WorkerBgHistoryMode};
 pub use duplex_host_agent::DuplexHostAgent;
 pub use remote_tool_stream_tracker::RemoteToolStreamTracker;

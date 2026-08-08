@@ -1404,6 +1404,8 @@ mod tests {
             params: HashMap::new(),
             auth_headers: HashMap::new(),
             auth_query_params: HashMap::new(),
+            verify_ssl: true,
+            ssl_cert: None,
         }
     }
 
