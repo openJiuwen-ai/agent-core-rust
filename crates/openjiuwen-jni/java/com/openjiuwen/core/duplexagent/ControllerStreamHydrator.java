@@ -5,13 +5,13 @@
 package com.openjiuwen.core.duplexagent;
 
 import com.openjiuwen.core.common.logging.Loggers;
+import com.openjiuwen.core.common.schema.BridgeMappers;
 import com.openjiuwen.core.controller.schema.ControllerOutputChunk;
 import com.openjiuwen.core.controller.schema.ControllerOutputPayload;
 import com.openjiuwen.core.controller.schema.DataFrame;
 import com.openjiuwen.core.duplexagent.stream.AgentStreamEvent;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -28,25 +28,20 @@ final class ControllerStreamHydrator {
      * {@link AgentStreamEvent}; returns {@code null} when not that shape.
      *
      * <p>Wire contract is rust snake_case (rust defines it, java adapts): the type
- * key is always {@code "type"} and the final-chunk flag is always
- * {@code "last_chunk"} — the former {@code type_} / {@code lastChunk}
- * camelCase fallbacks were removed once the rust contract was fixed.</p>
- *
- * <p>Two shapes are recognized, tried in order:
-     * <ol>
-     *   <li><b>Single-layer (rust live path)</b> — rust
-     *       {@code AgentStreamEvent::to_output_schema} emits
-     *       {@code {type:"agent_stream_event", index:0, payload: <event to_map>}},
-     *       where {@code payload} IS the event map
-     *       ({@code {type:"AGENT_START", reply_id, payload}}). The event's
-     *       {@code payload.type} is the event name, NOT "agent_stream_event".</li>
-     *   <li><b>Triple-nested (legacy shape)</b> — an
-     *       {@code AgentStreamEvent} folded inside a
-     *       {@code ControllerOutputChunk → payload → DataFrame::Json → event map}
-     *       ({@code {payload:{type:"agent_stream_event", data:[{type:"json",
-     *       data: <event map>}]}}}). No current producer emits this; kept for
-     *       compatibility with an assumed older Java fold.</li>
-     * </ol>
+     * key is always {@code "type"} and the final-chunk flag is always
+     * {@code "last_chunk"} — the former {@code type_} / {@code lastChunk}
+     * camelCase fallbacks were removed once the rust contract was fixed.</p>
+     *
+     * <p>Single-layer shape (rust live path): rust
+     * {@code AgentStreamEvent::to_output_schema} emits
+     * {@code {type:"agent_stream_event", index:0, payload: <event to_map>}},
+     * where {@code payload} IS the event map
+     * ({@code {type:"AGENT_START", reply_id, payload}}). The event's
+     * {@code payload.type} is the event name, NOT "agent_stream_event".
+     * The former triple-nested legacy shape (a {@code ControllerOutputChunk →
+     * payload → DataFrame::Json → event map} fold) had no current producer and
+     * was removed; the event map itself is rebuilt by Jackson
+     * ({@code AgentStreamEvent.fromWire}, {@code BridgeMappers.SNAKE}).
      */
     @SuppressWarnings("unchecked")
     static AgentStreamEvent maybeHydrateAgentStreamEvent(Object item) {
@@ -55,93 +50,54 @@ final class ControllerStreamHydrator {
         }
         Map<String, Object> map = (Map<String, Object>) raw;
 
-        // 1) Single-layer: outer frame type == "agent_stream_event", payload IS
-        //    the event map ({type:"AGENT_START", reply_id, payload}).
+        // Single-layer: outer frame type == "agent_stream_event", payload IS
+        // the event map ({type:"AGENT_START", reply_id, payload}).
         String outerType = stringValue(map.get("type"));
-        if ("agent_stream_event".equals(outerType)) {
-            Object payloadObj = map.get("payload");
-            if (payloadObj instanceof Map<?, ?> payloadRaw) {
-                try {
-                    AgentStreamEvent event = AgentStreamEvent.fromMap(
-                            (Map<String, Object>) payloadRaw);
-                    if (event != null) {
-                        return event;
-                    }
-                } catch (Exception e) {
-                    Loggers.AGENT.warning(
-                            "ControllerStreamHydrator agent_stream_event (single-layer) parse error: "
-                                    + e.getMessage());
-                }
-            }
+        if (!"agent_stream_event".equals(outerType)) {
             return null;
         }
-
-        // 2) Legacy triple-nested: payload.type == "agent_stream_event" +
-        //    payload.data[0].data == event map (DataFrame::Json fold).
         Object payloadObj = map.get("payload");
         if (!(payloadObj instanceof Map<?, ?> payloadRaw)) {
             return null;
         }
-        Map<String, Object> payloadMap = (Map<String, Object>) payloadRaw;
-        String payloadType = stringValue(payloadMap.get("type"));
-        if (!"agent_stream_event".equals(payloadType)) {
-            return null;
-        }
-        Object dataObj = payloadMap.get("data");
-        if (!(dataObj instanceof List<?> data) || data.isEmpty()) {
-            return null;
-        }
-        Object frameObj = data.get(0);
-        if (!(frameObj instanceof Map<?, ?> frameRaw)) {
-            return null;
-        }
-        Map<String, Object> frameMap = (Map<String, Object>) frameRaw;
-        Object eventDataObj = frameMap.get("data");
-        if (!(eventDataObj instanceof Map<?, ?> eventRaw)) {
-            return null;
-        }
         try {
-            return AgentStreamEvent.fromMap((Map<String, Object>) eventRaw);
+            return BridgeMappers.SNAKE.convertValue(payloadRaw, AgentStreamEvent.class);
         } catch (Exception e) {
-            Loggers.AGENT.warning("ControllerStreamHydrator agent_stream_event parse error: " + e.getMessage());
+            Loggers.AGENT.warning(
+                    "ControllerStreamHydrator agent_stream_event (single-layer) parse error: "
+                            + e.getMessage());
             return null;
         }
     }
 
     /**
      * Rebuild a typed {@link ControllerOutputChunk} from the rust serde JSON map.
+     *
+     * <p>Jackson (SNAKE_CASE + {@code DataFrame} {@code @JsonTypeInfo}) rebuilds
+     * the chunk; the hand-written {@code map.get} version was replaced once the
+     * polymorphic deserialization was verified equivalent (class-3 unification).
+     * Semantics preserved: a missing/blank payload type yields {@code null}
+     * (same as the original guard).
      */
     @SuppressWarnings("unchecked")
     static ControllerOutputChunk hydrateControllerChunk(Object item) {
-        if (!(item instanceof Map<?, ?> raw)) {
+        if (item == null) {
             return null;
         }
-        Map<String, Object> map = (Map<String, Object>) raw;
-        Object payloadObj = map.get("controller_payload");
-        if (!(payloadObj instanceof Map<?, ?> payloadRaw)) {
+        try {
+            ControllerOutputChunk chunk = BridgeMappers.SNAKE.convertValue(item, ControllerOutputChunk.class);
+            if (chunk == null || chunk.getControllerPayload() == null) {
+                return null;
+            }
+            String payloadType = chunk.getControllerPayload().getType();
+            if (payloadType == null || payloadType.isBlank()) {
+                return null;
+            }
+            return chunk;
+        } catch (Exception e) {
+            Loggers.AGENT.warning("ControllerStreamHydrator hydrateControllerChunk parse error: " + e.getMessage());
             return null;
         }
-        Map<String, Object> payloadMap = (Map<String, Object>) payloadRaw;
-        String payloadType = stringValue(payloadMap.get("type"));
-        if (payloadType == null || payloadType.isBlank()) {
-            return null;
-        }
-        List<DataFrame> frames = hydrateDataFrames(payloadMap.get("data"));
-        Map<String, Object> metadata = null;
-        Object metaObj = payloadMap.get("metadata");
-        if (metaObj instanceof Map<?, ?> metaMap) {
-            metadata = new LinkedHashMap<>((Map<String, Object>) metaMap);
-        }
-        ControllerOutputPayload payload = metadata == null
-                ? new ControllerOutputPayload(payloadType, frames)
-                : new ControllerOutputPayload(payloadType, frames, metadata);
-        int index = 0;
-        Object indexObj = map.get("index");
-        if (indexObj instanceof Number n) {
-            index = n.intValue();
-        }
-        boolean lastChunk = Boolean.TRUE.equals(map.get("last_chunk"));
-        return new ControllerOutputChunk(index, payload, lastChunk);
     }
 
     @SuppressWarnings("unchecked")
@@ -151,24 +107,22 @@ final class ControllerStreamHydrator {
         }
         List<DataFrame> frames = new ArrayList<>();
         for (Object frameObj : list) {
-            if (!(frameObj instanceof Map<?, ?> frameMapRaw)) {
-                continue;
-            }
-            Map<String, Object> frameMap = (Map<String, Object>) frameMapRaw;
-            String frameType = stringValue(frameMap.get("type"));
-            if ("text".equalsIgnoreCase(frameType)) {
-                Object text = frameMap.get("text");
-                if (text != null) {
-                    frames.add(new DataFrame.TextDataFrame(String.valueOf(text)));
+            try {
+                DataFrame frame = BridgeMappers.SNAKE.convertValue(frameObj, DataFrame.class);
+                if (frame != null) {
+                    frames.add(frame);
                 }
-            } else if ("json".equalsIgnoreCase(frameType)) {
-                Object data = frameMap.get("data");
-                if (data instanceof Map<?, ?> dataMap) {
-                    frames.add(new DataFrame.JsonDataFrame(new LinkedHashMap<>((Map<String, Object>) dataMap)));
-                } else if (data != null) {
-                    Map<String, Object> wrap = new LinkedHashMap<>();
-                    wrap.put("value", data);
-                    frames.add(new DataFrame.JsonDataFrame(wrap));
+            } catch (Exception e) {
+                // JsonDataFrame with a non-object `data` (rust Json{data: Value}
+                // can carry a scalar/array): Jackson cannot bind it to the
+                // record's Map field — preserve the original wrap compatibility.
+                if (frameObj instanceof Map<?, ?> frameMap) {
+                    Object data = frameMap.get("data");
+                    if (data != null && !(data instanceof Map<?, ?>)) {
+                        Map<String, Object> wrap = new java.util.LinkedHashMap<>();
+                        wrap.put("value", data);
+                        frames.add(new DataFrame.JsonDataFrame(wrap));
+                    }
                 }
             }
         }
