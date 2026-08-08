@@ -84,7 +84,7 @@ impl McpAsyncTaskProgressPayload {
             Value::String(self.message.clone().unwrap_or_default()),
         );
         map.insert(
-            "sessionId".to_string(),
+            "sa_session_id".to_string(),
             Value::String(self.sa_session_id.clone().unwrap_or_default()),
         );
         if let Some(v) = &self.mcp_task_id {
@@ -127,7 +127,7 @@ impl McpAsyncTaskProgressPayload {
                 message: string_or_none(raw.get("message")),
                 mcp_task_id: string_or_none(raw.get("mcp_task_id")),
                 correlation_id: string_or_none(raw.get("correlation_id")),
-                sa_session_id: string_or_none(raw.get("sessionId")),
+                sa_session_id: string_or_none(raw.get("sa_session_id")),
                 tool_name: string_or_none(raw.get("tool_name")),
                 a2a_task_id: string_or_none(raw.get("a2a_task_id")),
                 source_agent: string_or_none(raw.get("source_agent")),

@@ -298,9 +298,8 @@ public class JniDuplexReActAgent {
             if (progressPayload instanceof java.util.Map<?, ?> pm) {
                 java.util.Map<String, Object> adapted = new java.util.LinkedHashMap<>();
                 pm.forEach((k, v) -> adapted.put(String.valueOf(k), v));
-                if (!adapted.containsKey("sessionId") && adapted.get("sa_session_id") != null) {
-                    adapted.put("sessionId", adapted.get("sa_session_id"));
-                }
+                // fromProgressMap reads `sa_session_id` directly (snake wire
+                // contract); no sessionId alias needed.
                 if (!adapted.containsKey("source_agent") && adapted.get("tool_name") != null) {
                     adapted.put("source_agent", adapted.get("tool_name"));
                 }

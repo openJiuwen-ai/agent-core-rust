@@ -4,7 +4,6 @@
 
 package com.openjiuwen.core.foundation.tool.mcp;
 
-import com.fasterxml.jackson.annotation.JsonProperty;
 import com.openjiuwen.core.foundation.tool.ToolCard;
 import com.openjiuwen.core.foundation.tool.schema.McpToolInfo;
 import lombok.AllArgsConstructor;
@@ -26,11 +25,9 @@ import java.util.Map;
 public class McpToolCard extends ToolCard {
 
     /** Server name this tool belongs to. */
-    @JsonProperty("server_name")
     private String serverName;
 
     /** Server identifier. */
-    @JsonProperty("server_id")
     private String serverId = "";
 
     /**

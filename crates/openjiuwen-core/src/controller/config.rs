@@ -28,15 +28,6 @@ pub struct ControllerConfig {
     #[serde(default = "default_task_priority")]
     pub default_task_priority: i32,
 
-    /// Default task type used when no matcher routes an input event. The Rust
-    /// controller has no matchers yet (3e gap), so every input is submitted as
-    /// a task of this type. Mirrors Java CockpitController's default task type.
-    /// An executor for this type must be registered (e.g. the built-in ReAct
-    /// task executor wired by JniControllerAgent.create) for invoke to produce
-    /// output. Defaults to "react".
-    #[serde(default = "default_task_type")]
-    pub default_task_type: String,
-
     /// Whether to persist TaskManager state across sessions.
     #[serde(default)]
     pub enable_task_persistence: bool,
@@ -82,7 +73,6 @@ pub struct ControllerConfig {
 fn default_max_concurrent_tasks() -> u32 { 5 }
 fn default_schedule_interval() -> f64 { 1.0 }
 fn default_task_priority() -> i32 { 1 }
-fn default_task_type() -> String { "react".to_string() }
 fn default_event_queue_size() -> u32 { 10000 }
 fn default_event_timeout() -> f64 { 300.0 }
 fn default_stream_first_frame_timeout() -> f64 { 30.0 }
@@ -104,7 +94,6 @@ impl Default for ControllerConfig {
             schedule_interval: default_schedule_interval(),
             task_timeout: None,
             default_task_priority: default_task_priority(),
-            default_task_type: default_task_type(),
             enable_task_persistence: false,
             event_queue_size: default_event_queue_size(),
             event_timeout: default_event_timeout(),
@@ -232,7 +221,6 @@ mod tests {
         assert_eq!(config.schedule_interval, 1.0);
         assert!(config.task_timeout.is_none());
         assert_eq!(config.default_task_priority, 1);
-        assert_eq!(config.default_task_type, "react");
         assert!(!config.enable_task_persistence);
         assert_eq!(config.event_queue_size, 10000);
         assert_eq!(config.event_timeout, 300.0);

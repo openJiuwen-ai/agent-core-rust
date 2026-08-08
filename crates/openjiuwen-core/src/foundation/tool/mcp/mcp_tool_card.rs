@@ -34,9 +34,9 @@ pub struct McpToolCard {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub server_id: String,
     pub description: String,
-    /// JSON Schema object (parameters). Serializes as `inputParams` to match
-    /// Java's `ToolCard.inputParams` field (camelCase, no @JsonProperty override).
-    #[serde(rename = "inputParams")]
+    /// JSON Schema object (parameters). Wire key is `input_params` (snake,
+    /// rust field name); the Java side's SNAKE_CASE mapper turns the inherited
+    /// `ToolCard.inputParams` into `input_params` too — empirically verified.
     pub input_params: serde_json::Value,
 }
 
@@ -78,10 +78,11 @@ mod tests {
             "server_id must serialize as snake_case: {}",
             json
         );
-        // input_params still serializes as camelCase "inputParams".
+        // input_params serializes as snake_case (rust field name; the java
+        // SNAKE_CASE mapper reads it back the same way).
         assert!(
-            json.contains("\"inputParams\""),
-            "inputParams must stay camelCase: {}",
+            json.contains("\"input_params\""),
+            "input_params must serialize as snake_case: {}",
             json
         );
         let back: McpToolCard = serde_json::from_str(&json).unwrap();

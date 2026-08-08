@@ -52,22 +52,18 @@ pub struct ModelClientConfig {
     #[serde(default)]
     pub ssl_cert: Option<String>,
     /// Custom HTTP headers forwarded on every provider request (auth tokens,
-    /// proxy headers, provider-specific overrides). Mirrors java
-    /// `ModelClientConfig.headers` (`@JsonProperty("headers")`).
-    ///
-    /// Renamed on the serde boundary: the rust field is `custom_headers`
-    /// (avoiding the bare `headers` which reads as a generic noun), but the
-    /// JSON key is `headers` to match the java POJO. Without this rename the
-    /// java host's `headers` map deserializes into `None` here, silently
-    /// dropping every custom header - `OpenAIModelClient::build_request`
-    /// reads this field to set request headers, so the loss is observable
-    /// (auth/proxy headers never reach the provider).
-    #[serde(default, rename = "headers")]
-    pub custom_headers: Option<serde_json::Value>,
+    /// proxy headers, provider-specific overrides). Mirrors java gold
+    /// `ModelClientConfig.headers` (`@JsonProperty("headers")`). Field name is
+    /// snake_case of the gold field (`headers` → `headers`); wire key = rust
+    /// field name, no rename. Note: `ReActAgentConfig` has a distinct
+    /// `custom_headers` field (gold `customHeaders`) — different field, keep
+    /// names distinct.
+    #[serde(default)]
+    pub headers: Option<serde_json::Value>,
     /// Extra connection-level config keys flattened from java
     /// `ModelClientConfig.extraFields` (`@JsonAnyGetter`/`@JsonAnySetter`).
     /// Captures every JSON key not claimed by a named field above (`headers`
-    /// is already claimed by `custom_headers`). Mirrors
+    /// is already claimed by the `headers` field). Mirrors
     /// `ModelRequestConfig.extra_fields` so provider-specific connection
     /// overrides survive the java->rust JSON crossing instead of being
     /// silently dropped by serde (no `deny_unknown_fields`).
@@ -89,7 +85,7 @@ impl ModelClientConfig {
             max_retries: default_max_retries(),
             verify_ssl: false,
             ssl_cert: None,
-            custom_headers: None,
+            headers: None,
             extra_fields: None,
         }
     }
@@ -99,8 +95,8 @@ impl ModelClientConfig {
         self
     }
 
-    pub fn with_custom_headers(mut self, headers: serde_json::Value) -> Self {
-        self.custom_headers = Some(headers);
+    pub fn with_headers(mut self, headers: serde_json::Value) -> Self {
+        self.headers = Some(headers);
         self
     }
 
@@ -244,19 +240,19 @@ mod tests {
     }
 
     #[test]
-    fn model_client_config_headers_json_key_deserializes_to_custom_headers() {
-        // java ModelClientConfig serializes its `headers` map under the
-        // `headers` key (@JsonProperty("headers")); the rust field is
-        // `custom_headers` with #[serde(rename = "headers")] so the data
-        // arrives intact. Without the rename this would be None and the
-        // custom headers would silently never reach the provider.
+    fn model_client_config_headers_json_key_deserializes() {
+        // Wire contract is `headers` (rust field name = snake of gold
+        // `ModelClientConfig.headers`, no rename). The JNI bridge adapter
+        // (ReActAgentConfig.toConfigMap) puts the gold `headers` value under
+        // the same `headers` key when serializing the `model_client_config`
+        // sub-map that crosses to rust.
         let json = r#"{
             "client_id": "c1", "client_provider": "OpenAI",
             "api_key": "k", "api_base": "https://x/v1",
             "headers": {"X-Custom": "v", "Authorization": "Bearer t"}
         }"#;
         let cfg: ModelClientConfig = serde_json::from_str(json).unwrap();
-        let headers = cfg.custom_headers.expect("headers should deserialize");
+        let headers = cfg.headers.expect("headers should deserialize");
         let map = headers.as_object().expect("headers is an object");
         assert_eq!(map.get("X-Custom").and_then(|v| v.as_str()), Some("v"));
         assert_eq!(map.get("Authorization").and_then(|v| v.as_str()), Some("Bearer t"));
@@ -265,10 +261,9 @@ mod tests {
     #[test]
     fn model_client_config_headers_roundtrip_uses_headers_key() {
         let cfg = ModelClientConfig::new("OpenAI", "k", "https://x/v1")
-            .with_custom_headers(serde_json::json!({"X-Trace": "abc"}));
+            .with_headers(serde_json::json!({"X-Trace": "abc"}));
         let json = serde_json::to_string(&cfg).unwrap();
         assert!(json.contains("\"headers\""), "serialized JSON must use the `headers` key: {}", json);
-        assert!(!json.contains("custom_headers"), "rust field name must not leak: {}", json);
     }
 
     #[test]
@@ -318,8 +313,8 @@ mod tests {
     fn model_client_config_extra_fields_captures_unknown_keys() {
         // java ModelClientConfig flattens extraFields (@JsonAnyGetter) to
         // top-level keys; rust #[serde(flatten)] extra_fields captures them.
-        // `headers` is still claimed by custom_headers (rename), so only the
-        // genuinely unknown keys land in extra_fields.
+        // `headers` is claimed by the rust field (wire key = field name,
+        // no rename), so only genuinely unknown keys land in extra_fields.
         let json = r#"{
             "client_id": "c1", "client_provider": "OpenAI",
             "api_key": "k", "api_base": "https://x/v1",
@@ -328,14 +323,14 @@ mod tests {
         }"#;
         let cfg: ModelClientConfig = serde_json::from_str(json).unwrap();
         assert_eq!(cfg.client_provider, "OpenAI");
-        // headers still routes to custom_headers, not extra_fields
-        assert!(cfg.custom_headers.is_some());
+        // headers is claimed by the field, not extra_fields
+        assert!(cfg.headers.is_some());
         let extra = cfg.extra_fields.as_ref().expect("extra_fields captured");
         let map = extra.as_object().expect("extra_fields is object");
         assert_eq!(map.get("proxy_url").and_then(|v| v.as_str()), Some("http://proxy:8080"));
         assert_eq!(map.get("region").and_then(|v| v.as_str()), Some("cn-east-1"));
         // headers must NOT leak into extra_fields
-        assert!(!map.contains_key("headers"), "headers must route to custom_headers, not extra_fields: {:?}", map);
+        assert!(!map.contains_key("headers"), "headers must route to the field, not extra_fields: {:?}", map);
     }
 
     #[test]

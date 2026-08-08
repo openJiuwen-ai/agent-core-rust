@@ -12,7 +12,14 @@ pub struct ToolCall {
     // produces tool_calls (e.g. car_control).
     #[serde(rename = "type", default = "default_function_type")]
     pub type_: String,
+    // `default` for the same reason as `type_` above: a missing key must not
+    // fail the whole Vec<BaseMessage> batch. Java tags ToolCall
+    // @JsonInclude(NON_NULL), so a null name/arguments arrives as an absent key
+    // rather than a null; without `default` that is a missing-field error and
+    // addMessages rejects every message in the batch, not just this call.
+    #[serde(default)]
     pub name: String,
+    #[serde(default)]
     pub arguments: String,
     #[serde(default)]
     pub index: Option<u32>,

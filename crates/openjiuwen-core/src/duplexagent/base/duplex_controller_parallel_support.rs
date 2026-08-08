@@ -68,7 +68,7 @@ pub fn clear_current_task(session: &TaskScopedAgentSessionApi) {
 /// `stampTaskId`.
 pub fn stamp_task_id(chunk: &mut ControllerOutputChunk, task_id: &str) {
     let mut meta = chunk
-        .payload
+        .controller_payload
         .metadata
         .as_ref()
         .and_then(|m| m.as_object())
@@ -78,14 +78,14 @@ pub fn stamp_task_id(chunk: &mut ControllerOutputChunk, task_id: &str) {
         TASK_ID_METADATA_KEY.to_string(),
         Value::String(task_id.to_string()),
     );
-    chunk.payload.metadata = Some(Value::Object(meta));
+    chunk.controller_payload.metadata = Some(Value::Object(meta));
 }
 
 /// Whether a chunk should be suppressed under parallel streaming (the
 /// all-tasks-processed marker is per-stream, not per-task) - mirrors Java
 /// `shouldSuppressStreamChunk`.
 pub fn should_suppress_stream_chunk(chunk: &ControllerOutputChunk, parallel: bool) -> bool {
-    parallel && chunk.payload.type_ == ControllerOutputPayload::ALL_TASKS_PROCESSED
+    parallel && chunk.controller_payload.type_ == ControllerOutputPayload::ALL_TASKS_PROCESSED
 }
 
 /// Whether a chunk signals the end of the controller stream for `stream_task_id`
@@ -95,7 +95,7 @@ pub fn should_end_controller_stream(
     stream_task_id: Option<&str>,
     parallel: bool,
 ) -> bool {
-    let type_ = &chunk.payload.type_;
+    let type_ = &chunk.controller_payload.type_;
     if type_.is_empty() {
         return false;
     }
@@ -118,7 +118,7 @@ pub fn should_end_controller_stream(
 /// Extract the `task_id` stamped on a chunk - mirrors Java `extractChunkTaskId`.
 pub fn extract_chunk_task_id(chunk: &ControllerOutputChunk) -> Option<String> {
     chunk
-        .payload
+        .controller_payload
         .metadata
         .as_ref()
         .and_then(|m| m.as_object())

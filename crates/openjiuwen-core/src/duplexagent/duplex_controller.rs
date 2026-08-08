@@ -1445,8 +1445,9 @@ mod tests {
         // same Arcs the controller holds.
         assert!(ctrl.task_scheduler().is_running() == false);
         assert!(!ctrl.event_queue().is_running());
-        // Config is the duplex config (base reachable via .base).
-        assert_eq!(ctrl.config().base.default_task_type, ControllerConfig::default().default_task_type);
+        // Config is the duplex config (base reachable via .base); the duplex
+        // default task type defaults to gold's "default_task_type".
+        assert_eq!(ctrl.config().default_task_type(), "default_task_type");
         // Matcher registry + session UA gate are constructed (non-empty identity).
         assert_eq!(ctrl.matcher_registry().size(), 0);
         assert_eq!(ctrl.matcher_registry().get_matchers().len(), 0);
@@ -1540,8 +1541,8 @@ mod tests {
     async fn config_returns_duplex_config() {
         let ctrl = make_controller().await;
         // The DuplexControllerApi config() returns the duplex config (base
-        // reachable via .base).
-        assert_eq!(ctrl.config().base.default_task_type, ControllerConfig::default().default_task_type);
+        // reachable via .base); default task type defaults to gold's value.
+        assert_eq!(ctrl.config().default_task_type(), "default_task_type");
     }
 
     #[tokio::test]
@@ -1981,7 +1982,7 @@ mod tests {
             .expect("next succeeds")
             .expect("completion chunk emitted");
         assert_eq!(
-            chunk.payload.type_,
+            chunk.controller_payload.type_,
             crate::controller::schema::controller_output::ControllerOutputPayload::ALL_TASKS_PROCESSED
         );
         // Stream ends after the terminal chunk.
@@ -2152,7 +2153,7 @@ mod tests {
             .expect("invoke drains the stream");
         let chunks = output.data_as_chunks().expect("chunk list");
         assert!(
-            chunks.iter().any(|c| c.payload.type_ == "llm_output"),
+            chunks.iter().any(|c| c.controller_payload.type_ == "llm_output"),
             "llm_output frame must keep its schema type (not a processing placeholder): {chunks:?}"
         );
         let result =

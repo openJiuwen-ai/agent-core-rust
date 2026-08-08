@@ -83,10 +83,10 @@ fn fill_output_from_llm_output_chunks(
 fn aggregate_llm_output_content(chunks: &[ControllerOutputChunk]) -> Option<String> {
     let mut out = String::new();
     for chunk in chunks {
-        if chunk.payload.type_ != "llm_output" {
+        if chunk.controller_payload.type_ != "llm_output" {
             continue;
         }
-        for frame in &chunk.payload.data {
+        for frame in &chunk.controller_payload.data {
             if let DataFrame::Json { data } = frame {
                 if let Some(content) = data.get("content").and_then(Value::as_str) {
                     if !content.trim().is_empty() {
@@ -107,10 +107,10 @@ fn aggregate_llm_output_content(chunks: &[ControllerOutputChunk]) -> Option<Stri
 /// (mirrors java `extractAnswerFromChunks` -> `extractAnswerFromChunk`).
 fn extract_answer_from_chunks(chunks: &[ControllerOutputChunk]) -> Option<Value> {
     for chunk in chunks {
-        if chunk.payload.type_ != TASK_COMPLETION {
+        if chunk.controller_payload.type_ != TASK_COMPLETION {
             continue;
         }
-        if let Some(answer) = extract_answer_from_payload(&chunk.payload) {
+        if let Some(answer) = extract_answer_from_payload(&chunk.controller_payload) {
             return Some(answer);
         }
     }

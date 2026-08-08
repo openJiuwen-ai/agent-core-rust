@@ -240,7 +240,7 @@ impl Controller {
         let task = crate::controller::task::Task::new(
             &session_id,
             &format!("task_{}", inputs.base.event_id),
-            &self.config.default_task_type,
+            "react",
         )
         .with_inputs(inputs.input_data.clone());
         self.task_manager.add_task(task).await?;
@@ -262,7 +262,7 @@ impl Controller {
             match first_result {
                 Ok(Some(schema)) => {
                     if let Some(chunk) = ControllerOutputChunk::from_output_schema(&schema) {
-                        if !chunk.payload.is_completion_signal() {
+                        if !chunk.controller_payload.is_completion_signal() {
                             chunks.push(chunk);
                         }
                     } else {
@@ -273,7 +273,7 @@ impl Controller {
 
                     while let Some(schema) = stream.next().await {
                         if let Some(chunk) = ControllerOutputChunk::from_output_schema(&schema) {
-                            if chunk.payload.is_completion_signal() {
+                            if chunk.controller_payload.is_completion_signal() {
                                 break;
                             }
                             chunks.push(chunk);

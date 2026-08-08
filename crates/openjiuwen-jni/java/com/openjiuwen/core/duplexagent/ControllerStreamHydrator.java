@@ -27,7 +27,12 @@ final class ControllerStreamHydrator {
      * Detect an {@code agent_stream_event} wrapper chunk and rebuild
      * {@link AgentStreamEvent}; returns {@code null} when not that shape.
      *
-     * <p>Two shapes are recognized, tried in order:
+     * <p>Wire contract is rust snake_case (rust defines it, java adapts): the type
+ * key is always {@code "type"} and the final-chunk flag is always
+ * {@code "last_chunk"} — the former {@code type_} / {@code lastChunk}
+ * camelCase fallbacks were removed once the rust contract was fixed.</p>
+ *
+ * <p>Two shapes are recognized, tried in order:
      * <ol>
      *   <li><b>Single-layer (rust live path)</b> — rust
      *       {@code AgentStreamEvent::to_output_schema} emits
@@ -52,7 +57,7 @@ final class ControllerStreamHydrator {
 
         // 1) Single-layer: outer frame type == "agent_stream_event", payload IS
         //    the event map ({type:"AGENT_START", reply_id, payload}).
-        String outerType = firstString(map.get("type"), map.get("type_"));
+        String outerType = stringValue(map.get("type"));
         if ("agent_stream_event".equals(outerType)) {
             Object payloadObj = map.get("payload");
             if (payloadObj instanceof Map<?, ?> payloadRaw) {
@@ -78,7 +83,7 @@ final class ControllerStreamHydrator {
             return null;
         }
         Map<String, Object> payloadMap = (Map<String, Object>) payloadRaw;
-        String payloadType = firstString(payloadMap.get("type"), payloadMap.get("type_"));
+        String payloadType = stringValue(payloadMap.get("type"));
         if (!"agent_stream_event".equals(payloadType)) {
             return null;
         }
@@ -112,12 +117,12 @@ final class ControllerStreamHydrator {
             return null;
         }
         Map<String, Object> map = (Map<String, Object>) raw;
-        Object payloadObj = map.get("payload");
+        Object payloadObj = map.get("controller_payload");
         if (!(payloadObj instanceof Map<?, ?> payloadRaw)) {
             return null;
         }
         Map<String, Object> payloadMap = (Map<String, Object>) payloadRaw;
-        String payloadType = firstString(payloadMap.get("type"), payloadMap.get("type_"));
+        String payloadType = stringValue(payloadMap.get("type"));
         if (payloadType == null || payloadType.isBlank()) {
             return null;
         }
@@ -135,8 +140,7 @@ final class ControllerStreamHydrator {
         if (indexObj instanceof Number n) {
             index = n.intValue();
         }
-        boolean lastChunk = Boolean.TRUE.equals(map.get("last_chunk"))
-                || Boolean.TRUE.equals(map.get("lastChunk"));
+        boolean lastChunk = Boolean.TRUE.equals(map.get("last_chunk"));
         return new ControllerOutputChunk(index, payload, lastChunk);
     }
 
@@ -151,7 +155,7 @@ final class ControllerStreamHydrator {
                 continue;
             }
             Map<String, Object> frameMap = (Map<String, Object>) frameMapRaw;
-            String frameType = firstString(frameMap.get("type"), frameMap.get("type_"));
+            String frameType = stringValue(frameMap.get("type"));
             if ("text".equalsIgnoreCase(frameType)) {
                 Object text = frameMap.get("text");
                 if (text != null) {
@@ -171,19 +175,14 @@ final class ControllerStreamHydrator {
         return frames;
     }
 
-    private static String firstString(Object a, Object b) {
-        if (a != null) {
-            String s = String.valueOf(a);
-            if (!s.isBlank() && !"null".equals(s)) {
-                return s;
-            }
+    private static String stringValue(Object v) {
+        if (v == null) {
+            return null;
         }
-        if (b != null) {
-            String s = String.valueOf(b);
-            if (!s.isBlank() && !"null".equals(s)) {
-                return s;
-            }
+        String s = String.valueOf(v);
+        if (s.isBlank() || "null".equals(s)) {
+            return null;
         }
-        return null;
+        return s;
     }
 }

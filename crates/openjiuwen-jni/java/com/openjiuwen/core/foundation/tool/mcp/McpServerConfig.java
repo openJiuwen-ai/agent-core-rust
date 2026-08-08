@@ -5,7 +5,6 @@
 package com.openjiuwen.core.foundation.tool.mcp;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
-import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -29,20 +28,16 @@ public class McpServerConfig {
 
     /** Unique server identifier. */
     @Builder.Default
-    @JsonProperty("server_id")
     private String serverId = UUID.randomUUID().toString().replace("-", "");
 
     /** Server display name. */
-    @JsonProperty("server_name")
     private String serverName;
 
     /** Server path or URL. */
-    @JsonProperty("server_path")
     private String serverPath;
 
     /** Client type (e.g., "sse", "stdio"). */
     @Builder.Default
-    @JsonProperty("client_type")
     private String clientType = "sse";
 
     /** Additional parameters. */
@@ -51,21 +46,17 @@ public class McpServerConfig {
 
     /** Authentication headers. */
     @Builder.Default
-    @JsonProperty("auth_headers")
     private Map<String, String> authHeaders = new HashMap<>();
 
     /** Authentication query parameters. */
     @Builder.Default
-    @JsonProperty("auth_query_params")
     private Map<String, String> authQueryParams = new HashMap<>();
 
     /** Whether to verify the remote TLS certificate chain (HTTPS only). */
     @Builder.Default
-    @JsonProperty("verify_ssl")
     private boolean verifySsl = true;
 
     /** Optional CA certificate path (PEM) for custom trust when {@link #verifySsl} is true. */
-    @JsonProperty("ssl_cert")
     private String sslCert;
 
     /** Constant for no timeout. */

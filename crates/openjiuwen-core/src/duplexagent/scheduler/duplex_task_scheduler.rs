@@ -583,7 +583,7 @@ impl DuplexTaskScheduler {
         session: &TaskScopedAgentSessionApi,
         chunk: &ControllerOutputChunk,
     ) {
-        let payload_type = chunk.payload.type_.as_str();
+        let payload_type = chunk.controller_payload.type_.as_str();
         if payload_type.is_empty() {
             log::error!(
                 "DuplexTaskScheduler: cannot publish task event with empty type for task {}",
@@ -604,8 +604,8 @@ impl DuplexTaskScheduler {
             );
             return;
         };
-        let payload_data = chunk.payload.data.clone();
-        let payload_metadata = chunk.payload.metadata.clone();
+        let payload_data = chunk.controller_payload.data.clone();
+        let payload_metadata = chunk.controller_payload.metadata.clone();
         let event: ControllerEvent = match payload_type {
             "task_completion" => {
                 let mut ev = TaskCompletionEvent::new(payload_data).with_task(task);
@@ -1022,7 +1022,7 @@ impl DuplexTaskScheduler {
             .await?;
         for mut chunk in chunks {
             parallel_support::stamp_task_id(&mut chunk, task_id);
-            let ptype = chunk.payload.type_.as_str();
+            let ptype = chunk.controller_payload.type_.as_str();
             match ptype {
                 "task_completion" => {
                     log::info!("Task {} completed", task_id);

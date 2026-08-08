@@ -1,8 +1,9 @@
 package com.openjiuwen.jni;
 
-import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.PropertyNamingStrategies;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.openjiuwen.core.foundation.tool.mcp.McpClient;
 import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
 import com.openjiuwen.core.foundation.tool.mcp.McpToolCard;
@@ -40,7 +41,14 @@ import java.util.Optional;
 public class JniMcpClient implements McpClient, McpTaskClientCapabilities {
 
     private static final Logger log = LoggerFactory.getLogger(JniMcpClient.class);
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    /**
+     * SNAKE_CASE strategy: java fields (serverId/inputParams) serialize to the
+     * rust snake_case wire contract (server_id/input_params) and back — one
+     * uniform config for the whole MCP bridge, no per-field @JsonProperty.
+     */
+    private static final ObjectMapper MAPPER = JsonMapper.builder()
+            .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
+            .build();
 
     /** Default no-timeout sentinel mirroring {@link McpServerConfig#NO_TIMEOUT}. */
     private static final float NO_TIMEOUT = -1.0f;
