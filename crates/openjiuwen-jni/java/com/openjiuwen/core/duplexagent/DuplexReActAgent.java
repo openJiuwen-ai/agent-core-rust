@@ -10,11 +10,9 @@ import com.openjiuwen.core.controller.modules.TaskExecutorDependencies;
 import com.openjiuwen.core.duplexagent.matcher.TaskMatcher;
 import com.openjiuwen.core.duplexagent.matcher.JniTaskMatcherAdapter;
 import com.openjiuwen.core.duplexagent.matcher.JniDuplexTaskExecutorAdapter;
+import com.openjiuwen.core.common.schema.BridgeMappers;
 
-import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.PropertyNamingStrategies;
-import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.openjiuwen.core.common.exception.BaseError;
 import com.openjiuwen.core.common.exception.ErrorHelper;
 import com.openjiuwen.core.common.exception.StatusCode;
@@ -69,23 +67,6 @@ import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSink;
 public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
-
-    /**
-     * Snake_case mapper for the JNI boundary. Rust {@code ReactRuntimeConfig} /
-     * {@code DuplexControllerConfig} serde use snake_case keys; the Java POJOs
-     * are camelCase Jackson beans, so a default {@code ObjectMapper} would emit
-     * {@code topP}/{@code maxTokens}/{@code enableParallelCoordination}, which
-     * rust serde silently drops (no {@code deny_unknown_fields}). The
-     * {@code SNAKE_CASE} strategy converts every nested camelCase name to
-     * snake_case in one pass, so the rust side receives the keys it expects
-     * without any rust-side {@code alias} plumbing. {@code enable_thinking} and
-     * the other {@code @JsonAnyGetter}/{@code @JsonAnySetter} extra fields are
-     * already snake_case, so the strategy leaves them unchanged.
-     */
-    private static final ObjectMapper SNAKE_MAPPER = JsonMapper.builder()
-            .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
-            .configure(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY, false)
-            .build();
 
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
 
@@ -172,7 +153,7 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
             // configJson carries the serde-able ReactRuntimeConfig fields under
             // their snake_case keys + an optional context_engine_config.
             java.util.Map<String, Object> blob = new java.util.LinkedHashMap<>();
-            blob.put("react_config", SNAKE_MAPPER.convertValue(
+            blob.put("react_config", BridgeMappers.SNAKE.convertValue(
                     runtimeConfig.getReactConfig(), java.util.Map.class));
             blob.put("system_prompt", runtimeConfig.getSystemPrompt());
             blob.put("background_completion_system_prompt",
@@ -182,18 +163,18 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
             blob.put("agent_id", runtimeConfig.getAgentId());
             blob.put("llm_streaming", runtimeConfig.isLlmStreaming());
             if (runtimeConfig.getContextProcessors() != null) {
-                blob.put("context_processors", SNAKE_MAPPER.convertValue(
+                blob.put("context_processors", BridgeMappers.SNAKE.convertValue(
                         runtimeConfig.getContextProcessors(), Object.class));
             }
             if (runtimeConfig.getBackgroundCompletionPolicy() != null) {
-                blob.put("background_completion_policy", SNAKE_MAPPER.convertValue(
+                blob.put("background_completion_policy", BridgeMappers.SNAKE.convertValue(
                         runtimeConfig.getBackgroundCompletionPolicy(), Object.class));
             }
             if (contextEngineConfig != null) {
-                blob.put("context_engine_config", SNAKE_MAPPER.convertValue(
+                blob.put("context_engine_config", BridgeMappers.SNAKE.convertValue(
                         contextEngineConfig, Object.class));
             }
-            String configJson = SNAKE_MAPPER.writeValueAsString(blob);
+            String configJson = BridgeMappers.SNAKE.writeValueAsString(blob);
             return new JniDuplexReActAgent(
                     card.getId(), card.getName(), card.getDescription(), configJson);
         } catch (Exception e) {
@@ -319,8 +300,8 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
         // already has the config (the 2a live path), so just log + carry on.
         if (jniAgent != null) {
             try {
-                Object snakeConfig = SNAKE_MAPPER.convertValue(this.config, Object.class);
-                String configJson = SNAKE_MAPPER.writeValueAsString(snakeConfig);
+                Object snakeConfig = BridgeMappers.SNAKE.convertValue(this.config, Object.class);
+                String configJson = BridgeMappers.SNAKE.writeValueAsString(snakeConfig);
                 jniAgent.configure(configJson);
             } catch (Exception e) {
                 Loggers.AGENT.warning("DuplexReActAgent rust-configure sync failed: "
