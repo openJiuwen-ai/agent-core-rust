@@ -352,7 +352,7 @@ impl PyModelClientConfig {
         );
         config.verify_ssl = verify_ssl;
         if let Some(headers) = custom_headers {
-            config.custom_headers = Some(pyo3_to_json(headers));
+            config.headers = Some(pyo3_to_json(headers));
         }
         Self { inner: config }
     }
