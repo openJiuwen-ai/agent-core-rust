@@ -97,7 +97,7 @@ public final class RemoteDelegationProgressPayload {
 
     public Map<String, Object> toProgressMap() {
         Map<String, Object> map = new LinkedHashMap<>();
-        map.put("sessionId", saSessionId);
+        map.put("sa_session_id", saSessionId);
         map.put("stage", stage);
         map.put("message", message != null ? message : "");
         if (toolName != null) {
@@ -122,7 +122,7 @@ public final class RemoteDelegationProgressPayload {
         if (raw == null || raw.isEmpty()) {
             return null;
         }
-        String sessionId = stringOrNull(raw.get("sessionId"));
+        String sessionId = stringOrNull(raw.get("sa_session_id"));
         String stage = stringOrNull(raw.get("stage"));
         if (sessionId == null || stage == null) {
             return null;

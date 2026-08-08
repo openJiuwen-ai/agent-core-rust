@@ -104,7 +104,9 @@ pub extern "system" fn ctrl_native_create(
         .get("react_config")
         .and_then(|v| serde_json::from_value(v.clone()).ok());
 
-    let default_task_type = config.default_task_type.clone();
+    // 3e gap: gold ControllerConfig has no default_task_type (duplex owns it);
+    // the single-agent controller hard-codes the built-in ReAct executor type.
+    let default_task_type = "react".to_string();
     let agent = ControllerAgent::new(card.clone(), config);
 
     // Wire the built-in ReAct task executor for the default task type so

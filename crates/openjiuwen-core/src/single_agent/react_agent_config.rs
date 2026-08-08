@@ -148,7 +148,7 @@ impl ReActAgentConfig {
                 merged = serde_json::Value::Null;
             }
         }
-        client.custom_headers = if merged.is_null() {
+        client.headers = if merged.is_null() {
             None
         } else {
             Some(merged)
@@ -223,11 +223,11 @@ impl ReActAgentConfig {
     /// already exists, rebuilds it merging the new headers into
     /// `modelClientConfig.headers`. Rust mirrors both: sets `custom_headers`
     /// and, if `model_client_config` exists, merges the headers into its
-    /// `custom_headers` (JSON key `headers`).
+    /// `headers` field (wire key `headers`).
     pub fn configure_custom_headers(&mut self, custom_headers: serde_json::Value) -> &mut Self {
         self.custom_headers = Some(custom_headers.clone());
         if let Some(client) = self.model_client_config.as_mut() {
-            let merged = match (client.custom_headers.take(), custom_headers) {
+            let merged = match (client.headers.take(), custom_headers) {
                 (Some(base), overlay) => {
                     let mut m = match base {
                         serde_json::Value::Object(o) => o,
@@ -252,7 +252,7 @@ impl ReActAgentConfig {
                     }
                 }
             };
-            client.custom_headers = merged;
+            client.headers = merged;
         }
         self
     }

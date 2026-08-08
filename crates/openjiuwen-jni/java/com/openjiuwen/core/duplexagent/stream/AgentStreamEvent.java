@@ -20,9 +20,27 @@ public final class AgentStreamEvent implements StreamSchema {
     private final Map<String, Object> payload;
 
     public AgentStreamEvent(AgentStreamEventType type, String replyId, Map<String, Object> payload) {
-        this.type = Objects.requireNonNull(type, "type");
+        this.type = type;
         this.replyId = replyId;
-        this.payload = payload != null ? Map.copyOf(payload) : Map.of();
+        this.payload = payload;
+    }
+
+    /**
+     * Jackson creator for the rust bridge: wire event map is
+     * {@code {type: <enum name>, reply_id, payload}} — SNAKE_CASE maps
+     * {@code reply_id} to {@code replyId}, the enum binds by name, and a
+     * missing {@code reply_id} (rust {@code Option}) becomes {@code null}.
+     * Replaces the hand-written {@code fromMap} dispatch (class-3 unification).
+     */
+    @com.fasterxml.jackson.annotation.JsonCreator
+    static AgentStreamEvent fromWire(
+            @com.fasterxml.jackson.annotation.JsonProperty("type") AgentStreamEventType type,
+            @com.fasterxml.jackson.annotation.JsonProperty("reply_id") String replyId,
+            @com.fasterxml.jackson.annotation.JsonProperty("payload") Map<String, Object> payload) {
+        if (type == null) {
+            throw new IllegalArgumentException("type is required");
+        }
+        return new AgentStreamEvent(type, replyId, payload != null ? payload : Map.of());
     }
 
     public AgentStreamEventType getType() {
@@ -37,6 +55,12 @@ public final class AgentStreamEvent implements StreamSchema {
         return payload;
     }
 
+    /**
+     * Payload-derived accessor (text block deltas). Not a wire property —
+     * {@code @JsonIgnore} so Jackson does not emit a top-level {@code "text"}
+     * key alongside {@code payload.text} (same as {@code DataFrame.getType()}).
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
     public String getText() {
         Object text = payload.get("text");
         return text == null ? null : String.valueOf(text);

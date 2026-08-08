@@ -158,8 +158,8 @@ async fn drive_agent(
         let mut stream = arc.stream_via_controller(inputs, &session, None).await?;
         let mut answer = String::new();
         while let Some(chunk) = stream.next().await? {
-            if chunk.payload.type_ == "llm_output" {
-                if let Some(d) = llm_delta_text(&chunk.payload) {
+            if chunk.controller_payload.type_ == "llm_output" {
+                if let Some(d) = llm_delta_text(&chunk.controller_payload) {
                     answer.push_str(&d);
                 }
             }
@@ -167,7 +167,7 @@ async fn drive_agent(
             let terminal_text = if !answer.is_empty() {
                 Some(answer.clone())
             } else {
-                extract_payload_text(&chunk.payload)
+                extract_payload_text(&chunk.controller_payload)
             };
             attach_terminal_message(&mut mapped, terminal_text.as_deref(), task_id, context_id);
             for resp in mapped {
@@ -216,7 +216,7 @@ fn map_controller_chunk(
     task_id: &str,
     context_id: &str,
 ) -> Vec<StreamResponse> {
-    let payload = &chunk.payload;
+    let payload = &chunk.controller_payload;
     let text = extract_payload_text(payload);
     match payload.type_.as_str() {
         "task_interaction" => {

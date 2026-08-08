@@ -96,7 +96,7 @@ public final class McpAsyncTaskProgressPayload {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("stage", stage);
         map.put("message", message != null ? message : "");
-        map.put("sessionId", saSessionId);
+        map.put("sa_session_id", saSessionId);
         if (mcpTaskId != null) {
             map.put("mcp_task_id", mcpTaskId);
         }
@@ -140,7 +140,7 @@ public final class McpAsyncTaskProgressPayload {
                 .message(stringOrNull(raw.get("message")))
                 .mcpTaskId(stringOrNull(raw.get("mcp_task_id")))
                 .correlationId(stringOrNull(raw.get("correlation_id")))
-                .saSessionId(stringOrNull(raw.get("sessionId")))
+                .saSessionId(stringOrNull(raw.get("sa_session_id")))
                 .toolName(stringOrNull(raw.get("tool_name")))
                 .a2aTaskId(stringOrNull(raw.get("a2a_task_id")))
                 .sourceAgent(stringOrNull(raw.get("source_agent")))

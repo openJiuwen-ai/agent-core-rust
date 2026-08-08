@@ -417,11 +417,12 @@ fn apply_config_field(config: &mut DuplexControllerConfig, key: &str, value: &Va
         "enable_background_completion_event" => {
             set_field!(config.enable_background_completion_event, bool)
         }
-        // Newly-bridged fields (gold/JNI 信封无 @JsonProperty, Java 发 camelCase):
-        // railRole / workerBgHistoryMode / enableMcpInputResp
-        "railRole" => set_field!(config.rail_role, RailRole),
-        "workerBgHistoryMode" => set_field!(config.worker_bg_history_mode, WorkerBgHistoryMode),
-        "enableMcpInputResp" => set_field!(config.enable_mcp_input_resp, bool),
+        // Newly-bridged fields: snake_case wire keys (rust contract; the Java
+        // side serializes via SNAKE_MAPPER, which turns the camelCase fields
+        // into snake_case keys — empirically verified).
+        "rail_role" => set_field!(config.rail_role, RailRole),
+        "worker_bg_history_mode" => set_field!(config.worker_bg_history_mode, WorkerBgHistoryMode),
+        "enable_mcp_input_resp" => set_field!(config.enable_mcp_input_resp, bool),
         _ => return false,
     }
     true

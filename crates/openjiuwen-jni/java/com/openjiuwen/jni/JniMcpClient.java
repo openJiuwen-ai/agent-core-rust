@@ -1,8 +1,7 @@
 package com.openjiuwen.jni;
 
-import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.openjiuwen.core.common.schema.BridgeMappers;
 import com.openjiuwen.core.foundation.tool.mcp.McpClient;
 import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
 import com.openjiuwen.core.foundation.tool.mcp.McpToolCard;
@@ -40,7 +39,6 @@ import java.util.Optional;
 public class JniMcpClient implements McpClient, McpTaskClientCapabilities {
 
     private static final Logger log = LoggerFactory.getLogger(JniMcpClient.class);
-    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     /** Default no-timeout sentinel mirroring {@link McpServerConfig#NO_TIMEOUT}. */
     private static final float NO_TIMEOUT = -1.0f;
@@ -56,7 +54,7 @@ public class JniMcpClient implements McpClient, McpTaskClientCapabilities {
     public JniMcpClient(McpServerConfig config) {
         String cfgJson;
         try {
-            cfgJson = MAPPER.writeValueAsString(config);
+            cfgJson = BridgeMappers.SNAKE.writeValueAsString(config);
         } catch (Exception e) {
             throw new IllegalArgumentException("Failed to serialize McpServerConfig", e);
         }
@@ -104,19 +102,19 @@ public class JniMcpClient implements McpClient, McpTaskClientCapabilities {
         // error message. Detect array vs string.
         String trimmed = json.trim();
         if (trimmed.startsWith("[")) {
-            List<McpToolCard> cards = MAPPER.readValue(trimmed, new TypeReference<List<McpToolCard>>() {});
+            List<McpToolCard> cards = BridgeMappers.SNAKE.readValue(trimmed, new TypeReference<List<McpToolCard>>() {});
             // Return as List<Object> per the interface contract (callers cast).
             return List.copyOf(cards);
         }
         // Error string from Rust — surface as exception.
-        String errMsg = MAPPER.readValue(trimmed, String.class);
+        String errMsg = BridgeMappers.SNAKE.readValue(trimmed, String.class);
         throw new RuntimeException("MCP listTools failed for server '" + serverName + "': " + errMsg);
     }
 
     @Override
     @SuppressWarnings("unchecked")
     public Object callTool(String toolName, Map<String, Object> arguments, float timeout) throws Exception {
-        String argsJson = arguments != null ? MAPPER.writeValueAsString(arguments) : "{}";
+        String argsJson = arguments != null ? BridgeMappers.SNAKE.writeValueAsString(arguments) : "{}";
         String json = nativeCallTool(handle, toolName, argsJson, timeout);
         if (json == null) {
             return null;
@@ -124,7 +122,7 @@ public class JniMcpClient implements McpClient, McpTaskClientCapabilities {
         String trimmed = json.trim();
         // Rust returns either a JSON-encoded McpToolResult (string value) or
         // a JSON string error. Parse: a JSON string scalar → extract the text.
-        Object parsed = MAPPER.readValue(trimmed, Object.class);
+        Object parsed = BridgeMappers.SNAKE.readValue(trimmed, Object.class);
         if (parsed instanceof String s) {
             return s;
         }
@@ -165,12 +163,12 @@ public class JniMcpClient implements McpClient, McpTaskClientCapabilities {
      * @throws Exception on serialization or Rust-side transport error
      */
     public Object sendCustomRequest(String method, Map<String, Object> params, float timeout) throws Exception {
-        String paramsJson = params != null ? MAPPER.writeValueAsString(params) : "{}";
+        String paramsJson = params != null ? BridgeMappers.SNAKE.writeValueAsString(params) : "{}";
         String json = nativeSendCustomRequest(handle, method, paramsJson, timeout);
         if (json == null) {
             return null;
         }
-        return MAPPER.readValue(json.trim(), Object.class);
+        return BridgeMappers.SNAKE.readValue(json.trim(), Object.class);
     }
 
     // --- McpTaskClientCapabilities implementation (mcp.task direct connection) ---

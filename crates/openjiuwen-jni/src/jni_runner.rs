@@ -162,7 +162,7 @@ fn extract_controller_answer(output_json: &serde_json::Value) -> serde_json::Val
     // answer payloads; a map-variant output falls through to the default.
     if let Some(chunks) = output.data_as_chunks() {
         for chunk in chunks {
-            if let Some(v) = extract_answer_from_payload(&chunk.payload) {
+            if let Some(v) = extract_answer_from_payload(&chunk.controller_payload) {
                 return v;
             }
         }
@@ -173,7 +173,7 @@ fn extract_controller_answer(output_json: &serde_json::Value) -> serde_json::Val
 /// Per-chunk variant of `extract_controller_answer`; returns `Null` when the
 /// chunk carries no answer so the streaming path can filter it out.
 fn extract_controller_chunk_answer(chunk: &ControllerOutputChunk) -> serde_json::Value {
-    extract_answer_from_payload(&chunk.payload).unwrap_or(serde_json::Value::Null)
+    extract_answer_from_payload(&chunk.controller_payload).unwrap_or(serde_json::Value::Null)
 }
 
 /// Extract a `{output, result_type}` answer from a controller payload. Only

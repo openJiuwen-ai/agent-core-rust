@@ -140,7 +140,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(chunks.len(), 1);
-        assert_eq!(chunks[0].payload.type_, "task_completion");
+        assert_eq!(chunks[0].controller_payload.type_, "task_completion");
 
         reg.remove_executor("react").await;
         assert!(!reg.has_executor("react").await);

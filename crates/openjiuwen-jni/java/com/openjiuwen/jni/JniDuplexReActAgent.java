@@ -1,5 +1,7 @@
 package com.openjiuwen.jni;
 
+import com.openjiuwen.core.common.schema.BridgeMappers;
+
 /**
  * JNI wrapper for the Rust duplex {@code DuplexReActAgent}.
  *
@@ -262,7 +264,7 @@ public class JniDuplexReActAgent {
             return;
         }
         try {
-            Object parsed = GSON.fromJson(roundContextJson, Object.class);
+            Object parsed = BridgeMappers.SNAKE.readValue(roundContextJson, Object.class);
             if (!(parsed instanceof java.util.Map<?, ?> raw)) {
                 return;
             }
@@ -298,9 +300,8 @@ public class JniDuplexReActAgent {
             if (progressPayload instanceof java.util.Map<?, ?> pm) {
                 java.util.Map<String, Object> adapted = new java.util.LinkedHashMap<>();
                 pm.forEach((k, v) -> adapted.put(String.valueOf(k), v));
-                if (!adapted.containsKey("sessionId") && adapted.get("sa_session_id") != null) {
-                    adapted.put("sessionId", adapted.get("sa_session_id"));
-                }
+                // fromProgressMap reads `sa_session_id` directly (snake wire
+                // contract); no sessionId alias needed.
                 if (!adapted.containsKey("source_agent") && adapted.get("tool_name") != null) {
                     adapted.put("source_agent", adapted.get("tool_name"));
                 }
@@ -338,23 +339,12 @@ public class JniDuplexReActAgent {
             return null;
         }
         try {
-            return GSON.fromJson(inputsJson,
+            return BridgeMappers.SNAKE.readValue(inputsJson,
                     com.openjiuwen.core.singleagent.rail.ToolCallInputs.class);
         } catch (Exception e) {
             return null;
         }
     }
-
-    private static final com.google.gson.Gson GSON =
-            new com.google.gson.GsonBuilder()
-                    .disableHtmlEscaping()
-                    // Rust fire_tool_event serializes ToolCallInputs with snake_case keys
-                    // (tool_call/tool_name/tool_args/tool_result/tool_msg); the Java POJO uses
-                    // camelCase fields with no @SerializedName. Lower-case-with-underscores
-                    // policy binds them correctly so rail callbacks see real values
-                    // instead of nulls. Mirrors JniReActAgent.GSON.
-                    .setFieldNamingPolicy(com.google.gson.FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES)
-                    .create();
 
     @Override
     protected void finalize() {

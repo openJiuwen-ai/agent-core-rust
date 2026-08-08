@@ -97,7 +97,7 @@ public final class JniDuplexTaskExecutorAdapter implements JniDuplexTaskExecutor
         wire.put("type", type != null && !type.isBlank()
                 ? type
                 : ControllerOutputChunk.CONTROLLER_OUTPUT_TYPE);
-        wire.put("payload", toWirePayload(chunk.getControllerPayload()));
+        wire.put("controller_payload", toWirePayload(chunk.getControllerPayload()));
         wire.put("last_chunk", chunk.isLastChunk());
         return wire;
     }
@@ -193,9 +193,6 @@ public final class JniDuplexTaskExecutorAdapter implements JniDuplexTaskExecutor
         }
         Map<String, Object> map = (Map<String, Object>) frameMap;
         Object type = map.get("type");
-        if (type == null) {
-            type = map.get("type_");
-        }
         if ("json".equalsIgnoreCase(String.valueOf(type)) && map.get("data") instanceof Map<?, ?> data) {
             Map<String, Object> dataMap = (Map<String, Object>) data;
             if (dataMap.containsKey("name") || dataMap.containsKey("arguments")) {
