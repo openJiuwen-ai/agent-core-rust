@@ -25,8 +25,11 @@ dependencies = [
     # --- config / env ---
     "python-dotenv>=1.0.0",
     "pyyaml>=6.0",
-    # --- agent protocols ---
-    "a2a-sdk[http-server]>=1.0.0",
+    # NOTE: the python `a2a-sdk` is NOT a hard dependency — under the rust
+    # backend, nav/pc A2A servers speak the wire protocol via the Rust core
+    # (A2aServer), and jiuwen_sa's A2A client tools route through the Rust
+    # LfA2aClient (RustA2aCallTool). a2a-sdk is only required under the
+    # python kernel backend. Install it on demand:  pip install .[python-core]
     # NOTE: the python `mcp` SDK is NOT a hard dependency — under the rust
     # backend, nav/pc/sa MCP goes through the Rust core (PyMcpClient → rmcp),
     # no python mcp needed. It is only required for the python kernel backend.
@@ -38,13 +41,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The pure-python `openjiuwen` core + the python `mcp` SDK — only needed when
-# running the python kernel backend (agent_core_backend: python). Under the
-# rust backend both are unused (rust core via `openjiuwenrust` + PyMcpClient).
-# Install on demand:  pip install .[python-core]
+# The pure-python `openjiuwen` core + the python `mcp` / `a2a` SDKs — only
+# needed when running the python kernel backend (agent_core_backend: python).
+# Under the rust backend all three are unused (rust core via `openjiuwenrust`
+# + PyMcpClient + LfA2aClient/A2aServer). Install on demand:
+#   pip install .[python-core]
 python-core = [
     "openjiuwen>=0.1.14",
     "mcp>=1.0",
+    "a2a-sdk[http-server]>=1.0.0",
 ]
 # PaddleOCR is heavy (pulls paddlepaddle, ~hundreds of MB) and only loaded
 # lazily by jiuwen_pc's screen_ocr tool on first OCR call. Install on demand:

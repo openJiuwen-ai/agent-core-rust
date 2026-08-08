@@ -3,17 +3,20 @@ A2A client tools for jiuwen_sa — allows LLM to call remote nav/pc agents.
 
 Uses a2a-sdk's A2AClient for standard A2A protocol compliance:
 - A2ASSECallTool: SSE streaming mode (for nav and pc agents)
+
+NOTE: the python `a2a-sdk` is imported lazily (inside the functions/classes
+that actually use it), so merely loading this module — or taking the rust
+backend dispatch path through `create_a2a_nav_tool`/`create_a2a_pc_tool` →
+`rust_a2a_tool` — does NOT pull a2a-sdk. a2a-sdk is only required under the
+python core backend; install it on demand:  pip install .[python-core]
 """
+
+from __future__ import annotations
 
 import asyncio
 import logging
 from collections.abc import AsyncIterator
 from typing import Any, Optional
-
-
-from a2a.types import AgentCard as A2AAgentCard, AgentCapabilities, AgentInterface
-from a2a.client import ClientConfig, ClientFactory
-from a2a.client.client import ClientCallContext
 
 from src.jiuwen_sa._core import AGENT_CORE_BACKEND, TaskStatus, Tool, ToolCard
 
@@ -29,6 +32,12 @@ TRANSPORT_PROTOCOL_JSONRPC = "JSONRPC"
 
 def _make_a2a_card(name: str, description: str, url: str) -> A2AAgentCard:
     """Build a protobuf AgentCard with a single JSONRPC interface."""
+    from a2a.types import (
+        AgentCard as A2AAgentCard,
+        AgentCapabilities,
+        AgentInterface,
+    )
+
     return A2AAgentCard(
         name=name,
         description=description,
@@ -64,6 +73,8 @@ class A2ASSECallTool(Tool):
 
     async def _get_client(self):
         if self._client is None:
+            from a2a.client import ClientConfig, ClientFactory
+
             config = ClientConfig(streaming=True, polling=False)
             factory = ClientFactory(config)
             self._client = factory.create(self._a2a_card)
@@ -194,6 +205,8 @@ class A2APollingCallTool(Tool):
 
     async def _get_client(self):
         if self._client is None:
+            from a2a.client import ClientConfig, ClientFactory
+
             config = ClientConfig(streaming=False, polling=True)
             factory = ClientFactory(config)
             self._client = factory.create(self._a2a_card)
