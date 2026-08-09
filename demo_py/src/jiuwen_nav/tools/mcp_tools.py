@@ -28,7 +28,7 @@ import asyncio
 import logging
 from typing import Any
 
-from src.jiuwen_nav._core import AGENT_CORE_BACKEND, Tool, ToolCard
+from src._core import AGENT_CORE_BACKEND, Tool, ToolCard
 
 logger = logging.getLogger(__name__)
 

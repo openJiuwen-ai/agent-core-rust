@@ -15,7 +15,7 @@ from typing import Dict, Any, Optional, AsyncIterator
 # log_path pin must run first to keep traces under ~/.jiuwen_agents/logs/.
 from src.config import ModelConfig, get_config
 
-from src.jiuwen_pc._core import (
+from src._core import (
     AgentCard,
     ReActAgent,
     ReActAgentConfig,
@@ -177,7 +177,7 @@ Guidelines:
         if not self._initialized:
             await self.initialize()
 
-        from src.jiuwen_pc._core import UserMessage, AssistantMessage, create_agent_session
+        from src._core import UserMessage, AssistantMessage, create_agent_session
 
         session = create_agent_session(
             session_id=self.session_id, card=self.card

@@ -11,7 +11,7 @@ from typing import Any, Callable
 
 import sys
 
-from src.jiuwen_sa._core import Tool, ToolCard, StatusCode, build_error
+from src._core import Tool, ToolCard, StatusCode, build_error
 
 logger = logging.getLogger(__name__)
 

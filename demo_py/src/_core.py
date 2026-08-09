@@ -1,36 +1,41 @@
-"""Unified core import facade for jiuwen_nav — picks `openjiuwen` or `openjiuwenrust`.
+"""Shared core import facade for all agents — picks `openjiuwen` or `openjiuwenrust`.
 
-This is the single switch-point for the jiuwen_nav kernel backend, mirroring
-jiuwen_sa/_core.py:
+This is the single shared switch-point for the kernel backend across
+jiuwen_sa / jiuwen_nav / jiuwen_pc. Each agent's `src/jiuwen_X/_core.py`
+is now a thin re-export shell over this module (it keeps only its own
+`__all__` subset + per-agent diagnostic print), so the ~44 existing
+`from src.jiuwen_X._core import ...` call sites need no change.
 
     JIUWEN_AGENT_CORE_BACKEND=python  (default) → import openjiuwen.*       (pure-Python core)
     JIUWEN_AGENT_CORE_BACKEND=rust                → import openjiuwenrust.*  (Rust core via PyO3)
 
 (HUPII_AGENT_CORE_BACKEND is accepted as a backward-compat alias.)
 
-Every jiuwen_nav module that previously did `from openjiuwen.X.Y import Z`
-instead does `from .._core import Z`. The symbol names are identical in both
-namespaces — that parity is enforced by the openjiuwenrust pure-Python shell
-tree (the mirrored `.py` forwarders) + the PyO3 `A2aServer` bridge
-(`crates/openjiuwen-py/src/a2a_server.rs`). So jiuwen_nav's business logic is
-untouched; only the import source switches.
+The symbol names are identical in both namespaces — that parity is enforced
+by the openjiuwenrust pure-Python shell tree (the mirrored `.py` forwarders)
++ the PyO3 bridges (`A2aServer`, `A2aClient`, `McpClient`, ...). So agent
+business logic is untouched; only the import source switches.
 
-Backend resolution order (identical to jiuwen_sa):
+Backend resolution order:
   1. ModelConfig.agent_core_backend (set from env/config.yaml by src.config)
   2. env var JIUWEN_AGENT_CORE_BACKEND directly (HUPII_ alias as fallback)
   3. "python" (zero-regression default)
 
-The symbols re-exported below are exactly those jiuwen_nav imports
-(top-level + in-function lazy imports). Adding a new openjiuwen import in
-jiuwen_nav means adding it here too.
+This module exports the UNION of all symbols any agent uses (31 symbols).
+Under the rust backend that means each agent's _core ends up importing some
+submodules it doesn't strictly need (e.g. sa pulls A2AServer/McpServerConfig,
+nav/pc pull SysOperation) — accepted trade-off for a single facade. The
+a2a-sdk / mcp lazy-decoupling (function-scope imports in a2a_tool.py /
+mcp_tools.py) is independent of this and unaffected.
 """
 import importlib
 import os
 import sys
 
 __all__ = [
-    # core.runner
-    "Runner",
+    # core.runner (Runner always; RunnerConfig/CheckpointerConfig resolved
+    # per-backend below — see the conditional block)
+    "Runner", "RunnerConfig", "CheckpointerConfig",
     # core.single_agent.schema.agent_card
     "AgentCard",
     # core.single_agent.agents.react_agent
@@ -45,20 +50,26 @@ __all__ = [
     "AgentRail",
     # core.controller.schema.task
     "TaskStatus",
-    # core.single_agent.schema.agent_result
+    # core.single_agent.schema.agent_result (nav/pc)
     "AgentResult", "Artifact", "Part",
-    # core.foundation.tool (Tool/ToolCard/LocalFunction) — tool builders MUST
+    # core.foundation.tool(.base / .function.function) — tool builders MUST
     # import these from here, not `openjiuwen.core.foundation.tool.base`, so the
     # card/local-function resolve to the rust pyclasses under the rust backend
     # (else `ability_manager.add(tool.card)` rejects the pure-python card with
     # `TypeError: 'ToolCard' object cannot be converted to 'ToolCard'`).
     "Tool", "ToolCard", "LocalFunction",
-    # core.foundation.tool.mcp.client.sse_client
+    # core.foundation.tool.mcp.client.sse_client (nav/pc)
     "McpServerConfig",
     # core.common.exception.codes / core.common.exception.errors
     "StatusCode", "build_error",
-    # extensions.a2a.a2a_server
+    # core.sys_operation (sa)
+    "SysOperation", "SysOperationCard", "OperationMode", "LocalWorkConfig",
+    # core.sys_operation.cwd (sa)
+    "get_cwd",
+    # extensions.a2a.a2a_server (nav/pc)
     "A2AServer",
+    # extensions.a2a.a2a_transformer (sa)
+    "A2ATransformer",
     # the resolved backend itself (handy for diagnostics + backend dispatch in
     # tools/mcp_tools.py and agent.initialize() amap registration).
     "AGENT_CORE_BACKEND",
@@ -100,9 +111,24 @@ def _import(subpath: str):
     return importlib.import_module(f"{_NS}.{subpath}")
 
 
-# ── Re-export every symbol jiuwen_nav uses ──
+# ── Re-export the union of symbols any agent uses ──
 _runner = _import("core.runner")
 Runner = _runner.Runner
+
+# RunnerConfig + CheckpointerConfig: under the rust backend
+# `openjiuwenrust.core.runner` is a facade that re-exports both alongside Runner;
+# under the python backend `openjiuwen.core.runner` is just a package with no
+# re-exports — RunnerConfig lives in core.runner.runner_config and
+# CheckpointerConfig in core.session.checkpointer.checkpointer. Resolve
+# per-backend so both backends work.
+if AGENT_CORE_BACKEND == "rust":
+    RunnerConfig = _runner.RunnerConfig
+    CheckpointerConfig = _runner.CheckpointerConfig
+else:
+    _runner_cfg_mod = _import("core.runner.runner_config")
+    RunnerConfig = _runner_cfg_mod.RunnerConfig
+    _checkpointer_mod = _import("core.session.checkpointer.checkpointer")
+    CheckpointerConfig = _checkpointer_mod.CheckpointerConfig
 
 _agent_card_mod = _import("core.single_agent.schema.agent_card")
 AgentCard = _agent_card_mod.AgentCard
@@ -138,7 +164,7 @@ Part = _agent_result_mod.Part
 # bridge (ToolCard = rust pyclass; Tool/LocalFunction = python ABC shell whose
 # `invoke` is called back via the _rust_invoke sync entrypoint). Both
 # `foundation.tool` (package __init__) and `foundation.tool.base` expose the
-# same names; bind from .base for identity stability, matching jiuwen_sa.
+# same names; bind from .base for identity stability.
 _tool_base = _import("core.foundation.tool.base")
 Tool = _tool_base.Tool
 ToolCard = _tool_base.ToolCard
@@ -158,16 +184,31 @@ StatusCode = _codes_mod.StatusCode
 _errors_mod = _import("core.common.exception.errors")
 build_error = _errors_mod.build_error
 
-# A2A server: under the rust backend this resolves to the Rust-backed
-# PyO3 A2aServer shim (openjiuwenrust/extensions/a2a/a2a_server.py) that
-# drives the axum server + calls back into the python invoke/stream handlers;
-# under python it is the pure-python uvicorn A2AServer. Same ctor signature.
+# sa-only: SysOperation family + get_cwd (core.sys_operation.*). Under rust
+# these resolve to the openjiuwenrust mirror; under python to openjiuwen's.
+_sysop_mod = _import("core.sys_operation")
+SysOperation = _sysop_mod.SysOperation
+SysOperationCard = _sysop_mod.SysOperationCard
+OperationMode = _sysop_mod.OperationMode
+LocalWorkConfig = _sysop_mod.LocalWorkConfig
+
+_cwd_mod = _import("core.sys_operation.cwd")
+get_cwd = _cwd_mod.get_cwd
+
+# A2A server (nav/pc): under the rust backend this resolves to the Rust-backed
+# PyO3 A2aServer shim (openjiuwenrust/extensions/a2a/a2a_server.py) that drives
+# the axum server + calls back into the python invoke/stream handlers; under
+# python it is the pure-python uvicorn A2AServer. Same ctor signature.
 _a2a_server_mod = _import("extensions.a2a.a2a_server")
 A2AServer = _a2a_server_mod.A2AServer
 
-
-# Diagnostics: print once on import which backend is active (debug logs stay in
-# code; toggled by log level, never deleted — see dev-debug-logging-principle).
-if os.getenv("JIUWEN_LOG_LEVEL") or os.getenv("HUPII_LOG_LEVEL", "INFO").upper() == "DEBUG" or \
-   os.getenv("JIUWEN_NAV_DEBUG_BACKEND") or os.getenv("HUPII_NAV_DEBUG_BACKEND"):
-    print(f"[jiuwen_nav._core] backend={AGENT_CORE_BACKEND} ns={_NS}", file=sys.stderr)
+# A2A transformer (sa): under the rust backend this resolves to the
+# self-contained Rust-core-backed A2ATransformer
+# (openjiuwenrust/extensions/a2a/a2a_transformer.py) — no forward to the
+# pure-Python openjiuwen A2A stack (a2a-sdk/protobuf) anymore; the Rust core's
+# built-in A2A client (openjiuwenrust._rust.A2aClient) backs it. Under python it
+# still resolves to openjiuwen's A2ATransformer. On rust the hot path
+# (rust_a2a_tool) builds request JSON / consumes events directly; this symbol is
+# imported for parity.
+_a2a_mod = _import("extensions.a2a.a2a_transformer")
+A2ATransformer = _a2a_mod.A2ATransformer

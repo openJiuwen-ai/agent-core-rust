@@ -7,7 +7,7 @@ distance_driving uses geocode + simplified driving API for quick estimates.
 
 import json
 import logging
-from src.jiuwen_nav._core import ToolCard, LocalFunction
+from src._core import ToolCard, LocalFunction
 
 from .amap_client import (
     amap_get, amap_error_result, geocode_address,

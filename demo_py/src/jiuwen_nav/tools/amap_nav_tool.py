@@ -9,7 +9,7 @@ but this wrapper remains for existing A2A/sa integrations that call amap_navigat
 """
 
 import logging
-from src.jiuwen_nav._core import ToolCard, LocalFunction
+from src._core import ToolCard, LocalFunction
 
 from .route_tool import driving_route
 

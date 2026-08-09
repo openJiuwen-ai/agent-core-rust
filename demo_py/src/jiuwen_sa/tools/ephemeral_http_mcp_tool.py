@@ -22,7 +22,7 @@ from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack
 from typing import Any
 
-from src.jiuwen_sa._core import Tool, ToolCard
+from src._core import Tool, ToolCard
 
 logger = logging.getLogger(__name__)
 

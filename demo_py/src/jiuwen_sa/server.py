@@ -69,7 +69,7 @@ async def _init_context_restore():
         mode = "none"
     if mode == "persistence":
         try:
-            from src.jiuwen_sa._core import Runner, RunnerConfig, CheckpointerConfig
+            from src._core import Runner, RunnerConfig, CheckpointerConfig
 
             # Dedicated db - two processes writing the same SQLite race.
             sa_db = str(Path.home() / ".jiuwen_agents" / "sa_checkpointer.db")

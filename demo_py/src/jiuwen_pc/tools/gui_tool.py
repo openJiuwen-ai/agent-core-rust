@@ -17,7 +17,7 @@ import pyautogui
 import mss
 import mss.tools
 from PIL import Image
-from src.jiuwen_pc._core import ToolCard, LocalFunction
+from src._core import ToolCard, LocalFunction
 
 logger = logging.getLogger(__name__)
 

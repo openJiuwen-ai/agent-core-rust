@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Dict, Any, Optional, AsyncIterator, List
 
 
-from src.jiuwen_sa._core import (
+from src._core import (
     Runner,
     AgentCard,
     ReActAgent,
@@ -247,7 +247,7 @@ class JiuwenSAAgent:
         if not self._initialized:
             await self.initialize()
 
-        from src.jiuwen_sa._core import UserMessage, AssistantMessage, create_agent_session
+        from src._core import UserMessage, AssistantMessage, create_agent_session
 
         session = create_agent_session(
             session_id=self.session_id, card=self._agent.card

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any
-from src.jiuwen_pc._core import Tool, ToolCard
+from src._core import Tool, ToolCard
 
 logger = logging.getLogger(__name__)
 

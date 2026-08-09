@@ -39,7 +39,7 @@ import json
 import logging
 from typing import Any
 
-from src.jiuwen_nav._core import Tool, ToolCard
+from src._core import Tool, ToolCard
 # The pyclass is `#[pyclass(name = "McpClient")]` (struct `PyMcpClient`), so the
 # Python-visible name is `McpClient`, not `PyMcpClient`.
 from openjiuwenrust._rust import McpClient as PyMcpClient

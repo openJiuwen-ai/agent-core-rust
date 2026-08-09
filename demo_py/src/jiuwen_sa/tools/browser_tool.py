@@ -13,7 +13,7 @@ from typing import Dict, Any
 
 # Import openjiuwen tool classes
 
-from src.jiuwen_sa._core import ToolCard, LocalFunction
+from src._core import ToolCard, LocalFunction
 
 logger = logging.getLogger(__name__)
 

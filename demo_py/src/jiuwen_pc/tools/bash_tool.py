@@ -16,7 +16,7 @@ import logging
 from typing import Dict, Any
 
 # Import openjiuwen tool classes (python - never the rust-switched _core)
-from src.jiuwen_pc._core import ToolCard, LocalFunction
+from src._core import ToolCard, LocalFunction
 
 logger = logging.getLogger(__name__)
 

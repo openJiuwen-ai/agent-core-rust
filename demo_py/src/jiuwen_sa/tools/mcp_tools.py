@@ -22,7 +22,7 @@ import asyncio
 import logging
 from typing import Any, Callable
 
-from src.jiuwen_sa._core import AGENT_CORE_BACKEND, Tool, ToolCard
+from src._core import AGENT_CORE_BACKEND, Tool, ToolCard
 
 logger = logging.getLogger(__name__)
 

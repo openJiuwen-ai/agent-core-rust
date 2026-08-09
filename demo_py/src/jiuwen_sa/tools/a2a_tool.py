@@ -18,7 +18,7 @@ import logging
 from collections.abc import AsyncIterator
 from typing import Any, Optional
 
-from src.jiuwen_sa._core import AGENT_CORE_BACKEND, TaskStatus, Tool, ToolCard
+from src._core import AGENT_CORE_BACKEND, TaskStatus, Tool, ToolCard
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +93,7 @@ class A2ASSECallTool(Tool):
 
         conversation_id = inputs.get("conversation_id", "a2a_call")
 
-        from src.jiuwen_sa._core import A2ATransformer
+        from src._core import A2ATransformer
         request_payload = {
             "query": query,
             "conversation_id": conversation_id,
@@ -157,7 +157,7 @@ class A2ASSECallTool(Tool):
 
         conversation_id = inputs.get("conversation_id", "a2a_call")
 
-        from src.jiuwen_sa._core import A2ATransformer
+        from src._core import A2ATransformer
         request_payload = {
             "query": query,
             "conversation_id": conversation_id,
@@ -225,7 +225,7 @@ class A2APollingCallTool(Tool):
 
         conversation_id = inputs.get("conversation_id", "a2a_call")
 
-        from src.jiuwen_sa._core import A2ATransformer
+        from src._core import A2ATransformer
         request_payload = {
             "query": query,
             "conversation_id": conversation_id,
