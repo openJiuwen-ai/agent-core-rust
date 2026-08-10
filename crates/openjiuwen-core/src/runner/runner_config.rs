@@ -66,7 +66,10 @@ pub struct PulsarConfig {
 /// Mirrors Java `MessageQueueConfig` (`type` + `pulsarConfig`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MessageQueueConfig {
-    #[serde(default = "default_mq_type")]
+    /// Wire key is `type` (java `MessageQueueConfig.type`) — the rust `type_`
+    /// ident must not leak into the JSON, same convention as
+    /// [`crate::session::stream::OutputSchema`].
+    #[serde(rename = "type", default = "default_mq_type")]
     pub type_: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pulsar_config: Option<PulsarConfig>,
@@ -331,6 +334,34 @@ mod tests {
         let back: RunnerConfig = serde_json::from_str(&json).unwrap();
         assert_eq!(back.distributed_mode, cfg.distributed_mode);
         assert_eq!(back.distributed_config.request_timeout, cfg.distributed_config.request_timeout);
+        // NB: this rust->rust roundtrip cannot guard the `type` wire key — serde
+        // writes and reads the same ident either way, so it stayed green while
+        // the key was `type_` and java could not bind it. The literal-key
+        // assertion lives in `message_queue_config_serde_uses_type_not_type_underscore`.
+        assert_eq!(
+            back.distributed_config.message_queue_config.mq_type(),
+            cfg.distributed_config.message_queue_config.mq_type()
+        );
+    }
+
+    /// Wire JSON must use `type`, not the rust `type_` ident — java
+    /// `MessageQueueConfig.type` is the counterpart field. Jackson runs in
+    /// strict-field mode, so a `type_` key throws
+    /// `UnrecognizedPropertyException` instead of binding.
+    #[test]
+    fn message_queue_config_serde_uses_type_not_type_underscore() {
+        let cfg = MessageQueueConfig::new(MessageQueueType::Fake);
+        let v = serde_json::to_value(&cfg).unwrap();
+        assert!(v.get("type").is_some(), "top-level key must be `type`, got {v}");
+        assert!(v.get("type_").is_none(), "must not emit rust field name type_");
+        assert_eq!(v["type"], "fake");
+        // Inbound `type` must bind (java writes `type`).
+        let back: MessageQueueConfig =
+            serde_json::from_value(serde_json::json!({"type": "pulsar"})).unwrap();
+        assert_eq!(back.mq_type(), MessageQueueType::Pulsar);
+        // Absent key still falls back to the serde default.
+        let dflt: MessageQueueConfig = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(dflt.mq_type(), MessageQueueType::Pulsar);
     }
 
     #[test]

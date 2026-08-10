@@ -189,6 +189,7 @@ impl InFlightDelegationRegistry {
         InFlightDelegationLiveStore::clear(session_id);
         SupersededHostTaskStore::clear_session(session_id);
         InFlightCompletedToolStore::clear_session(session_id);
+        crate::duplexagent::ua::session_shared_context_buffer::clear_session(session_id);
     }
 
     // ---------------------------------------------------------------------

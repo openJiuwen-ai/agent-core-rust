@@ -321,7 +321,7 @@ impl AbilityManager for BaseAbilityManager {
         for tc in tool_calls {
             let tool_name = &tc.name;
 
-            let args: serde_json::Value = if tc.arguments.is_empty() {
+            let mut args: serde_json::Value = if tc.arguments.is_empty() {
                 serde_json::Value::Object(serde_json::Map::new())
             } else {
                 match serde_json::from_str(&tc.arguments) {
@@ -329,6 +329,16 @@ impl AbilityManager for BaseAbilityManager {
                     Err(_) => serde_json::Value::Object(serde_json::Map::new()),
                 }
             };
+            // Host tool_call id for A2A mid-flight tool-column routing (Java
+            // AbilityManager LocalFunction → JniRemoteToolColumn.forCall).
+            if let Some(id) = tc.id.as_deref().filter(|s| !s.trim().is_empty()) {
+                if let Some(obj) = args.as_object_mut() {
+                    obj.insert(
+                        "_ojw_host_tool_call_id".to_string(),
+                        serde_json::Value::String(id.to_string()),
+                    );
+                }
+            }
 
             // Resolve the tool instance: try per-agent tool_instances first,
             // then fall back to the process-global Runner::global() registry.
@@ -409,7 +419,15 @@ impl AbilityManager for BaseAbilityManager {
         tag: Option<&str>,
     ) -> Result<ToolExecutionEntry, AbilityExecutionError> {
         let tool_name = &tool_call.name;
-        let args = parse_tool_args(&tool_call.arguments);
+        let mut args = parse_tool_args(&tool_call.arguments);
+        if let Some(id) = tool_call.id.as_deref().filter(|s| !s.trim().is_empty()) {
+            if let Some(obj) = args.as_object_mut() {
+                obj.insert(
+                    "_ojw_host_tool_call_id".to_string(),
+                    serde_json::Value::String(id.to_string()),
+                );
+            }
+        }
 
         // Resolve the tool instance: per-agent first, then global registry.
         let tool: Option<Arc<dyn Tool>> = if let Some(t) = self.tool_instances.get(tool_name) {

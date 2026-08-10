@@ -239,16 +239,42 @@ final class BridgingDuplexAbilityManager extends DuplexAbilityManager {
         }
         if (ability instanceof ToolCard tc) {
             forwardCard(sink, tc);
+        } else if (ability instanceof com.openjiuwen.core.singleagent.schema.AgentCard agentCard) {
+            // Schema for rust LLM tool list (execute still uses resourceMgr LocalFunction).
+            forwardAgentCard(sink, agentCard);
         } else if (ability instanceof McpServerConfig mcpConfig) {
             forwardMcpServerCards(sink, mcpConfig);
         } else if (ability instanceof List<?> list) {
             for (Object item : list) {
                 if (item instanceof ToolCard tc) {
                     forwardCard(sink, tc);
+                } else if (item instanceof com.openjiuwen.core.singleagent.schema.AgentCard agentCard) {
+                    forwardAgentCard(sink, agentCard);
                 }
             }
         }
         return result;
+    }
+
+    private void forwardAgentCard(
+            JniDuplexReActAgent sink,
+            com.openjiuwen.core.singleagent.schema.AgentCard agentCard) {
+        String agentId = agentCard.getId() != null && !agentCard.getId().isBlank()
+                ? agentCard.getId()
+                : agentCard.getName();
+        String name = agentCard.getName() != null && !agentCard.getName().isBlank()
+                ? agentCard.getName()
+                : agentId;
+        // Match AbilityManager.sinkAgentAbilityToRust card id so rust
+        // Ability::Tool dispatch resolves the LocalFunction in resourceMgr.
+        forwardCard(
+                sink,
+                ToolCard.builder()
+                        .id("agent_ability_" + agentId)
+                        .name(name)
+                        .description(agentCard.getDescription() != null ? agentCard.getDescription() : "")
+                        .inputParams(agentCard.getInputParamsAsMap())
+                        .build());
     }
 
     private void forwardMcpServerCards(JniDuplexReActAgent sink, McpServerConfig mcpConfig) {

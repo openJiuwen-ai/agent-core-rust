@@ -42,6 +42,7 @@ import com.openjiuwen.core.duplexagent.schema.InFlightDelegationKeys;
 
 import java.beans.Introspector;
 import java.beans.PropertyDescriptor;
+import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -93,6 +94,12 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
      * (invoke/stream then fail closed — no Java EQ fallback).
      */
     private final JniDuplexReActAgent jniAgent;
+
+    /**
+     * Built-in rails installed from {@link DuplexControllerConfig} ({@code railRole},
+     * parallel-session, …). Cleared and reinstalled on each {@link #configure}.
+     */
+    private final List<AgentRail> autoDelegationRails = new ArrayList<>();
 
     public DuplexReActAgent(AgentCard card, ReactRuntimeConfig runtimeConfig) {
         this(card, runtimeConfig, null);
@@ -167,21 +174,59 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
                         runtimeConfig.getContextProcessors(), Object.class));
             }
             if (runtimeConfig.getBackgroundCompletionPolicy() != null) {
-                blob.put("background_completion_policy", BridgeMappers.SNAKE.convertValue(
-                        runtimeConfig.getBackgroundCompletionPolicy(), Object.class));
+                // Nested shape matching BackgroundCompletionPolicy.fromMap /
+                // system-agent.json (not flat Jackson POJO field names).
+                blob.put("background_completion_policy",
+                        toBackgroundCompletionPolicyMap(
+                                runtimeConfig.getBackgroundCompletionPolicy()));
             }
             if (contextEngineConfig != null) {
                 blob.put("context_engine_config", BridgeMappers.SNAKE.convertValue(
                         contextEngineConfig, Object.class));
             }
             String configJson = BridgeMappers.SNAKE.writeValueAsString(blob);
-            return new JniDuplexReActAgent(
+            JniDuplexReActAgent rust = new JniDuplexReActAgent(
                     card.getId(), card.getName(), card.getDescription(), configJson);
+            // Bind this Java host so Rust U* publish uses Java
+            // BackgroundCompletionQueryFormatter (SystemAgent 【后台委派完成】).
+            try {
+                rust.bindJavaHost(this);
+            } catch (Exception bindEx) {
+                Loggers.AGENT.warning("DuplexReActAgent bindJavaHost failed: "
+                        + bindEx.getMessage());
+            }
+            return rust;
         } catch (Exception e) {
             Loggers.AGENT.warning("DuplexReActAgent rust-handle build failed, "
                     + "falling back to legacy java path: " + e.getMessage());
             return null;
         }
+    }
+
+    /**
+     * Nested map for rust {@code BackgroundCompletionPolicy::from_map}
+     * (same keys as agent JSON {@code background_completion}).
+     */
+    private static Map<String, Object> toBackgroundCompletionPolicyMap(
+            BackgroundCompletionPolicy policy) {
+        Map<String, Object> exposure = new LinkedHashMap<>();
+        BackgroundCompletionPolicy.ToolExposureMode mode = policy.getToolExposureMode();
+        exposure.put("mode", mode == null
+                ? "none"
+                : mode.name().toLowerCase(java.util.Locale.ROOT));
+        if (mode == BackgroundCompletionPolicy.ToolExposureMode.ALLOW_LIST) {
+            exposure.put("tools", new ArrayList<>(policy.getToolAllowList()));
+        } else if (mode == BackgroundCompletionPolicy.ToolExposureMode.DENY_LIST) {
+            exposure.put("tools", new ArrayList<>(policy.getToolDenyList()));
+        }
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("tool_exposure", exposure);
+        map.put("max_iterations", policy.getMaxIterations());
+        BackgroundCompletionPolicy.ResultDelivery delivery = policy.getResultDelivery();
+        map.put("result_delivery", delivery == null
+                ? "async_summary"
+                : delivery.name().toLowerCase(java.util.Locale.ROOT));
+        return map;
     }
 
     /**
@@ -250,6 +295,17 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
 
     public void setMcpAsyncTaskResultSink(McpAsyncTaskResultSink sink) {
         duplexAbilityManager.setMcpAsyncTaskResultSink(sink);
+        // Dual-write: rust react_task_executor publish_completion reads the
+        // rust DuplexAbilityManager sink (JNI GlobalRef bridge).
+        if (jniAgent != null) {
+            try {
+                jniAgent.setMcpAsyncTaskResultSink(sink);
+            } catch (UnsatisfiedLinkError | RuntimeException e) {
+                Loggers.AGENT.warning(
+                        "[BARGE-ATTR] setMcpAsyncTaskResultSink rust dual-write failed: "
+                                + e.getMessage());
+            }
+        }
     }
 
     public void setDelegateResumeHintTemplate(String template) {
@@ -308,6 +364,7 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
                         + e.getMessage());
             }
         }
+        applyStandardDelegationRails();
         // Re-run matcher registration after subclass ctor fields are assigned.
         // SystemAgent sets enableCarControlMatcher only AFTER super(); the ctor
         // configureMatchers() therefore skips car_control. Demo agents always
@@ -322,6 +379,65 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
     private void applySharedBufferLockFlag() {
         contextEngine.setSharedBufferLockEnabled(
                 DuplexControllerConfigSupport.isSessionSharedBufferLockEnabled(this.config));
+    }
+
+    /**
+     * Install built-in {@link DuplexDelegationRails} from {@link DuplexControllerConfig}
+     * (host/worker role, parallel session queries). Idempotent on reconfigure.
+     * <p>
+     * Without {@link DuplexDelegationRails#forHost()}, barge afterTool never reaches
+     * {@code dispatchBackgroundU*} / handoff and in-flight navi calls are not registered — B1
+     * then keeps looping the old host with full FG {@code <say>}.
+     */
+    private void applyStandardDelegationRails() {
+        for (AgentRail rail : autoDelegationRails) {
+            unregisterRail(rail);
+        }
+        autoDelegationRails.clear();
+        if (!(this.config instanceof DuplexControllerConfig duplex)) {
+            return;
+        }
+        List<AgentRail> next = new ArrayList<>();
+        switch (duplex.getRailRole()) {
+            case HOST -> next.add(DuplexDelegationRails.forHost());
+            case WORKER -> {
+                if (duplex.isEnableSessionUaAtomicity()) {
+                    next.addAll(DuplexDelegationRails.forWorkerUaAtomicity(
+                            toWorkerBgHistory(duplex.getWorkerBgHistoryMode())));
+                }
+            }
+            case NONE -> {
+            }
+        }
+        if (duplex.isEnableMcpInputResp()) {
+            // McpInputRespRail is not yet ported into the JNI thin-shell tree;
+            // log so bootstrap enableMcpInputResp=true is not silently ignored.
+            Loggers.AGENT.warning(
+                    "DuplexReActAgent enableMcpInputResp=true but McpInputRespRail is not "
+                            + "available on the rust/JNI path; MCP input_resp resume may be limited");
+        }
+        if (duplex.isAllowParallelSessionQueries()) {
+            next.add(DuplexDelegationRails.forParallelSessionQueries());
+        }
+        for (AgentRail rail : next) {
+            registerRail(rail);
+            autoDelegationRails.add(rail);
+        }
+        if (!next.isEmpty()) {
+            Loggers.AGENT.info(
+                    "DuplexReActAgent installed {} built-in delegation rail(s) railRole={}",
+                    next.size(),
+                    duplex.getRailRole());
+        }
+    }
+
+    private static DuplexDelegationRails.WorkerBgHistory toWorkerBgHistory(
+            DuplexControllerConfig.WorkerBgHistoryMode mode) {
+        return switch (mode) {
+            case FULL_SESSION -> DuplexDelegationRails.WorkerBgHistory.FULL_SESSION;
+            case SINCE_PLACEHOLDER -> DuplexDelegationRails.WorkerBgHistory.SINCE_PLACEHOLDER;
+            case ISOLATED -> DuplexDelegationRails.WorkerBgHistory.ISOLATED;
+        };
     }
 
     @Override
@@ -497,6 +613,20 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
         if (!inputsMap.containsKey("conversation_id") && session != null
                 && session.getSessionId() != null) {
             inputsMap.put("conversation_id", session.getSessionId());
+        }
+        // Carry session-scoped deviceId into the rust stream/invoke JSON so
+        // stream_via_controller can seed AgentSessionApi env (DemoRemoteAgentArgsRail
+        // / A2A metadata). Pure-Java EQ keeps the Java session; JNI creates a
+        // fresh Rust session that otherwise loses SystemAgentSession envs.
+        if (session instanceof AgentSessionApi agentSession) {
+            Object existing = inputsMap.get("deviceId");
+            boolean blank = existing == null || String.valueOf(existing).isBlank();
+            if (blank) {
+                Object deviceId = agentSession.getEnv("deviceId", "");
+                if (deviceId != null && !String.valueOf(deviceId).isBlank()) {
+                    inputsMap.put("deviceId", String.valueOf(deviceId));
+                }
+            }
         }
         return inputsMap;
     }

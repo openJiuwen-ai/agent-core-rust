@@ -266,7 +266,15 @@ impl DuplexController {
         // `this.uaCommitListener = listener`.
         self.set_ua_commit_listener(Arc::clone(&listener)).await;
         if let Some(rl) = react_loop {
-            rl.configure_ua_atomicity(enabled, Some(Arc::clone(&listener)));
+            rl.configure_ua_atomicity(
+                enabled,
+                Some(Arc::clone(&listener)),
+                if enabled {
+                    Some(Arc::clone(&self.session_ua_gate))
+                } else {
+                    None
+                },
+            );
         }
         ua_support::wire_checkpoint_persist(Some(&config));
         ua_support::wire_ua_atomicity_to_routing_handler(self, &self.session_ua_gate, &listener)
@@ -292,8 +300,16 @@ impl DuplexController {
         self: Arc<Self>,
         mut inputs: InputEvent,
         session: Arc<TaskScopedAgentSessionApi>,
-        _stream_modes: Option<Vec<crate::session::stream::StreamMode>>,
+        stream_modes: Option<Vec<crate::session::stream::StreamMode>>,
     ) -> Result<ParallelControllerStream, BaseError> {
+        if let Some(ref modes) = stream_modes {
+            if !modes.is_empty() {
+                crate::duplexagent::stream::agent_stream_event_session_support::ensure_stream_modes(
+                    session.get_inner(),
+                    modes,
+                );
+            }
+        }
         if !config_support::is_parallel_session_queries_enabled(Some(&*self.config.read().unwrap())) {
             // java: `return super.stream(inputs, session, streamModes);`
             return self.stream_non_parallel(&mut inputs, session).await;
@@ -442,6 +458,12 @@ impl DuplexController {
                 serde_json::Value::String(stream_task_id.clone()),
             );
             inputs.base.metadata = Some(serde_json::Value::Object(meta));
+
+            // Bind stream_task_id → JNI streamCb while ACTIVE_STREAM_CB_ID is
+            // still scoped (React worker later uses this for reply_id bind).
+            crate::duplexagent::stream::agent_stream_event_session_support::notify_stream_task_bound(
+                &stream_task_id,
+            );
 
             // bindStreamTaskWriter(session, streamTaskId) + registerTaskSession.
             parallel_support::bind_stream_task_writer(&session, &stream_task_id);
@@ -711,12 +733,9 @@ impl DuplexController {
 
     // ---- synthetic-event publish (DuplexControllerApi backing) ----
 
-    /// Fire-and-forget enqueue of a synthetic `InputEvent`. The
-    /// [`DuplexControllerApi`] trait methods are synchronous (the sync
-    /// `BackgroundDelegationEventPublisher::publish` + `ReactLoop` call them),
-    /// but the actual enqueue ([`ParallelEventQueue::publish_event`]) is async,
-    /// so the work is `tokio::spawn`ed - mirroring java's "handler runs later"
-    /// contract. The spawn captures `Arc` clones of the controller's fields
+    /// Fire-and-forget enqueue of a synthetic `InputEvent`. Used by progress
+    /// publishers that do not need the enqueue to complete before the caller
+    /// continues. The spawn captures `Arc` clones of the controller's fields
     /// (not `self`, which is only `&Self` here), all `Send + 'static`.
     fn spawn_publish(&self, session: &AgentSessionApi, event: InputEvent) {
         let agent_id = self.card.id().to_string();
@@ -739,6 +758,61 @@ impl DuplexController {
             )
             .await;
         });
+    }
+
+    /// Synchronously await enqueue of a synthetic `InputEvent`, mirroring Java
+    /// `publishBackgroundDelegationComplete` (enqueue completes before return
+    /// to Interrupt rail so host `handoff_close` cannot race past routing).
+    ///
+    /// When already on a multi-thread tokio runtime, uses `block_in_place` +
+    /// `Handle::block_on`. On a current-thread runtime (cannot
+    /// `block_in_place`), falls back to spawn. Without any runtime handle,
+    /// runs on a short-lived current-thread runtime.
+    fn sync_publish(&self, session: &AgentSessionApi, event: InputEvent) {
+        let agent_id = self.card.id().to_string();
+        let session_id = session.session_id().to_string();
+        let event_queue = Arc::clone(&self.event_queue);
+        let task_scheduler = Arc::clone(&self.task_scheduler);
+        let event_handler = Arc::clone(&self.event_handler);
+        let started = Arc::clone(&self.started);
+        let config = self.config.read().unwrap().clone();
+        let fut = Self::publish_synthetic_event(
+            event_queue,
+            task_scheduler,
+            event_handler,
+            started,
+            config,
+            agent_id,
+            session_id,
+            event,
+        );
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) => {
+                if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::CurrentThread {
+                    // block_in_place panics on current-thread; spawn instead
+                    // (production duplex uses the multi-thread JNI runtime).
+                    handle.spawn(fut);
+                } else {
+                    tokio::task::block_in_place(|| {
+                        handle.block_on(fut);
+                    });
+                }
+            }
+            Err(_) => match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(rt) => {
+                    rt.block_on(fut);
+                }
+                Err(e) => {
+                    log::warn!(
+                        "sync_publish: no runtime handle and failed to build \
+                         current-thread runtime ({e}); dropping publish"
+                    );
+                }
+            },
+        }
     }
 
     /// Shared body of the three publish paths: `ensure_started` ->
@@ -1012,6 +1086,43 @@ impl DuplexController {
 /// `should_suppress_stream_chunk`) and ref-release (`release_stream_ref`) are
 /// preserved from java. `Drop` runs `finish_stream` (java `close()`), spawning
 /// the async cleanup since `Drop` cannot await.
+/// One item yielded by [`ParallelControllerStream::next_frame`], preserving the
+/// java `Iterator<Object>` element identity.
+///
+/// Java's `ParallelControllerStreamIterator` yields `Object`: a
+/// `ControllerOutputChunk` for controller frames and the raw `OutputSchema` for
+/// everything else. Downstream consumers branch on the runtime type
+/// (`instanceof`), so collapsing both into one rust type loses information the
+/// demo depends on.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StreamFrame {
+    /// A real `controller_output` frame, parsed into its typed chunk.
+    Chunk(ControllerOutputChunk),
+    /// Any other frame (`llm_output`, `agent_stream_event`, …) kept verbatim.
+    Raw(OutputSchema),
+}
+
+impl StreamFrame {
+    /// Flatten into a `ControllerOutputChunk`, wrapping a raw frame the way
+    /// [`ParallelControllerStream::next`] historically did. Callers that must
+    /// distinguish the two shapes should match on the enum instead.
+    pub fn into_chunk(self) -> ControllerOutputChunk {
+        match self {
+            StreamFrame::Chunk(c) => c,
+            StreamFrame::Raw(schema) => ControllerOutputChunk::new(
+                0,
+                crate::controller::schema::controller_output::ControllerOutputPayload {
+                    type_: schema.type_.clone(),
+                    data: vec![crate::controller::schema::data_frame::DataFrame::json(
+                        schema.payload,
+                    )],
+                    metadata: None,
+                },
+            ),
+        }
+    }
+}
+
 pub struct ParallelControllerStream {
     /// The session stream receiver (taken out of the writer manager — single
     /// consumer). Wrapped in `ReceiverStream` for `StreamExt`.
@@ -1090,44 +1201,54 @@ impl ParallelControllerStream {
     /// `should_end_controller_stream` chunk is yielded once then ends the
     /// stream; the terminal `ALL_TASKS_PROCESSED` is never yielded (it ends the
     /// stream without a final chunk on the parallel path — suppressed).
+    ///
+    /// Convenience wrapper over [`Self::next_frame`] that flattens a raw
+    /// (non-controller) frame into the synthetic wrapper chunk. Consumers that
+    /// need java's frame-identity contract must use `next_frame` instead — see
+    /// its doc comment.
     pub async fn next(&mut self) -> Result<Option<ControllerOutputChunk>, BaseError> {
+        Ok(self.next_frame().await?.map(StreamFrame::into_chunk))
+    }
+
+    /// Frame-preserving pull: mirrors java `ParallelControllerStreamIterator`,
+    /// which only rebuilds items that already *are* `ControllerOutputChunk`
+    /// (`if (item instanceof ControllerOutputChunk chunk)`) and passes every
+    /// other item through untouched (`nextItem = item`).
+    ///
+    /// The distinction is load-bearing at the demo boundary:
+    /// `SystemAgentService.extractClientStreamEvent` drops raw `llm_output`
+    /// frames with `rawChunk instanceof OutputSchema && "llm_output".equals(...)`
+    /// so a round's token deltas never become an SSE `message` bubble on their
+    /// own — the visible bubble comes from `AgentStreamEvent` only. Flattening
+    /// every frame into a `ControllerOutputChunk` (as [`Self::next`] does)
+    /// defeats that `instanceof` and surfaces the background-completion round
+    /// as a spurious `System Agent` bubble.
+    pub async fn next_frame(&mut self) -> Result<Option<StreamFrame>, BaseError> {
         if self.done {
             return Ok(None);
         }
-        // Yield a buffered item from a prior `next()` call that detected the
-        // terminal chunk (java `nextItem != null`).
+        // Yield a buffered item from a prior `next_frame()` call that detected
+        // the terminal chunk (java `nextItem != null`). Only controller chunks
+        // are ever buffered (the terminal-chunk check requires one).
         if let Some(item) = self.next_item.take() {
             if self.finish_after_next {
                 self.finish_after_next = false;
                 self.finish_stream().await;
             }
-            return Ok(Some(item));
+            return Ok(Some(StreamFrame::Chunk(item)));
         }
 
         use futures::StreamExt;
         loop {
             match self.rx.next().await {
                 Some(schema) => {
-                    // Convert to ControllerOutputChunk. Non-controller frames
-                    // (e.g. `llm_output` deltas) keep their schema type on the
-                    // wrapper payload: java's duplex
-                    // `ParallelControllerStreamIterator` yields the raw
-                    // OutputSchema untouched, and
-                    // `ControllerOutputConverter.toInvokeResult` rebuilds the
-                    // answer by aggregating `llm_output` frames by type — a
-                    // flat `processing` placeholder would erase that identity.
+                    // Non-controller frames (e.g. `llm_output` deltas) stay raw
+                    // — java yields the `OutputSchema` untouched, and the
+                    // suppress / terminal checks below only ever match
+                    // controller chunks.
                     let chunk = match ControllerOutputChunk::from_output_schema(&schema) {
                         Some(c) => c,
-                        None => ControllerOutputChunk::new(
-                            0,
-                            crate::controller::schema::controller_output::ControllerOutputPayload {
-                                type_: schema.type_.clone(),
-                                data: vec![crate::controller::schema::data_frame::DataFrame::json(
-                                    schema.payload.clone(),
-                                )],
-                                metadata: None,
-                            },
-                        ),
+                        None => return Ok(Some(StreamFrame::Raw(schema))),
                     };
                     // Suppress ALL_TASKS_PROCESSED on the parallel path.
                     if parallel_support::should_suppress_stream_chunk(&chunk, self.parallel) {
@@ -1146,18 +1267,15 @@ impl ParallelControllerStream {
                             self.session_id,
                             self.stream_task_id
                         );
-                        self.next_item = Some(chunk);
-                        self.finish_after_next = true;
                         // java returns true here; the caller's next `next()`
                         // call yields the buffered terminal chunk and finishes.
                         // To match the "yield the terminal chunk then end"
                         // contract in a single combined pull, yield it now.
-                        let item = self.next_item.take().unwrap();
                         self.finish_after_next = false;
                         self.finish_stream().await;
-                        return Ok(Some(item));
+                        return Ok(Some(StreamFrame::Chunk(chunk)));
                     }
-                    return Ok(Some(chunk));
+                    return Ok(Some(StreamFrame::Chunk(chunk)));
                 }
                 None => {
                     // END_FRAME / channel close.
@@ -1316,7 +1434,9 @@ impl DuplexControllerApi for DuplexController {
             payload,
             query_formatter,
         );
-        self.spawn_publish(session, event);
+        // Java enqueues synchronously before returning to Interrupt rail;
+        // await enqueue here so host handoff_close cannot race past U*d routing.
+        self.sync_publish(session, event);
     }
 
     fn publish_remote_delegation_progress(
@@ -1545,7 +1665,7 @@ mod tests {
         assert_eq!(ctrl.config().default_task_type(), "default_task_type");
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn publish_background_delegation_complete_dispatches_synthetic_event() {
         let ctrl = make_controller().await;
         let session = AgentSessionApi::with_id(Some("pub-sid"));
@@ -1564,7 +1684,7 @@ mod tests {
             .with_tool_result(json!({"output": "done"}));
         ctrl.publish_background_delegation_complete(&session, &payload, None);
 
-        // publish is fire-and-forget (spawned); await the dispatch signal.
+        // publish awaits enqueue (Java parity); the handler still runs async.
         tokio::time::timeout(std::time::Duration::from_secs(2), rx)
             .await
             .expect("publish should dispatch the synthetic event within 2s")
@@ -2019,7 +2139,7 @@ mod tests {
             async fn execute_ability(
                 &self,
                 _task_id: &str,
-                _session: &AgentSessionApi,
+                _session: Arc<TaskScopedAgentSessionApi>,
             ) -> Result<Vec<ControllerOutputChunk>, String> {
                 Ok(vec![ControllerOutputChunk::new(
                     0,
@@ -2059,7 +2179,7 @@ mod tests {
             async fn execute_ability(
                 &self,
                 _task_id: &str,
-                _session: &AgentSessionApi,
+                _session: Arc<TaskScopedAgentSessionApi>,
             ) -> Result<Vec<ControllerOutputChunk>, String> {
                 Ok(vec![ControllerOutputChunk::new(
                     0,
@@ -2118,7 +2238,7 @@ mod tests {
             async fn execute_ability(
                 &self,
                 _task_id: &str,
-                session: &AgentSessionApi,
+                session: Arc<TaskScopedAgentSessionApi>,
             ) -> Result<Vec<ControllerOutputChunk>, String> {
                 for delta in ["为你找到", "多个地点"] {
                     let schema = crate::session::stream::OutputSchema::new(
@@ -2205,5 +2325,43 @@ mod tests {
             "handler sees the late set_config via the shared cell"
         );
         ctrl.stop().await;
+    }
+
+    /// A non-controller frame must survive as [`StreamFrame::Raw`], not be
+    /// flattened into a `ControllerOutputChunk`.
+    ///
+    /// Java's `ParallelControllerStreamIterator` passes such items through
+    /// untouched (`nextItem = item`), and the demo relies on the runtime type:
+    /// `SystemAgentService.extractClientStreamEvent` drops a round's token
+    /// deltas with `rawChunk instanceof OutputSchema && "llm_output".equals(...)`.
+    /// Flattening them defeated that check and surfaced the
+    /// background-completion round as a spurious `System Agent` bubble.
+    #[test]
+    fn llm_output_stays_raw_and_controller_output_parses_to_chunk() {
+        let raw = OutputSchema::llm_output("后台委派已完成");
+        assert!(
+            ControllerOutputChunk::from_output_schema(&raw).is_none(),
+            "llm_output is not a controller frame"
+        );
+
+        let chunk = ControllerOutputChunk::new(
+            0,
+            crate::controller::schema::controller_output::ControllerOutputPayload {
+                type_: "answer".to_string(),
+                data: vec![crate::controller::schema::data_frame::DataFrame::text("hi")],
+                metadata: None,
+            },
+        );
+        let controller_schema = chunk.to_output_schema();
+        assert!(
+            ControllerOutputChunk::from_output_schema(&controller_schema).is_some(),
+            "controller_output must still round-trip to a typed chunk"
+        );
+
+        // `into_chunk` keeps the historical `next()` behaviour for callers that
+        // do not care about the distinction: the frame type moves into the
+        // wrapper's payload (the chunk's own `type_` is the wire envelope).
+        let flattened = StreamFrame::Raw(raw.clone()).into_chunk();
+        assert_eq!(flattened.controller_payload.type_, raw.type_);
     }
 }

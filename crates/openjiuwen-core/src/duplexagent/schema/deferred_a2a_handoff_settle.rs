@@ -38,6 +38,42 @@ fn pending(
     PENDING.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
+/// Host React `task_id` → inbound A2A task id. Needed because the A2A poll
+/// loop binds [`CURRENT_A2A_TASK_ID`] on its tokio task while tool rails /
+/// JNI callbacks run on the React worker (different task_local); Java keeps
+/// one ThreadLocal on the shared worker thread instead.
+fn host_bound_a2a() -> &'static RwLock<HashMap<String, String>> {
+    static CELL: OnceLock<RwLock<HashMap<String, String>>> = OnceLock::new();
+    CELL.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// Record / clear the A2A id for a host React task (cross tokio-task + JNI).
+pub fn bind_for_host_task(host_task_id: &str, a2a_task_id: Option<&str>) {
+    if host_task_id.trim().is_empty() {
+        return;
+    }
+    let mut map = host_bound_a2a().write().unwrap();
+    match a2a_task_id.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(id) => {
+            map.insert(host_task_id.to_string(), id.to_string());
+        }
+        None => {
+            map.remove(host_task_id);
+        }
+    }
+}
+
+fn a2a_for_host_task(host_task_id: &str) -> Option<String> {
+    if host_task_id.trim().is_empty() {
+        return None;
+    }
+    host_bound_a2a()
+        .read()
+        .unwrap()
+        .get(host_task_id)
+        .cloned()
+}
+
 /// Bind `a2a_task_id` as the current task id for the duration of `future` -
 /// mirrors Java `bindA2aTaskId` (set) wrapping a handler scope.
 pub async fn bind_a2a_task_id<R, F>(a2a_task_id: Option<String>, future: F) -> R
@@ -49,10 +85,16 @@ where
         .await
 }
 
-/// Set/replace the current A2A task id from within a [`bind_a2a_task_id`]
-/// scope - mirrors Java `bindA2aTaskId` (set).
+/// Set/replace the current A2A task id - mirrors Java `bindA2aTaskId` (set).
+///
+/// Also records the id under the current React host task id so JNI tool rails
+/// (running outside the A2A poll task_local) still resolve
+/// [`current_a2a_task_id`].
 pub fn set_current_a2a_task_id(a2a_task_id: Option<String>) {
-    let _ = CURRENT_A2A_TASK_ID.try_with(|cell| *cell.borrow_mut() = a2a_task_id);
+    let _ = CURRENT_A2A_TASK_ID.try_with(|cell| *cell.borrow_mut() = a2a_task_id.clone());
+    if let Some(host) = super::react_round_context::current_task_id() {
+        bind_for_host_task(&host, a2a_task_id.as_deref());
+    }
 }
 
 /// Clear the current A2A task id - mirrors Java `clearA2aTaskId`.
@@ -60,13 +102,17 @@ pub fn clear_current_a2a_task_id() {
     set_current_a2a_task_id(None);
 }
 
-/// Current A2A task id, or `None` outside a bound scope - mirrors Java
-/// `currentA2aTaskId`.
+/// Current A2A task id - mirrors Java `currentA2aTaskId`.
+///
+/// Prefers the A2A-handler task_local, then the host-React-task map (React
+/// worker / JNI callback path after barge).
 pub fn current_a2a_task_id() -> Option<String> {
-    CURRENT_A2A_TASK_ID
-        .try_with(|cell| cell.borrow().clone())
-        .ok()
-        .flatten()
+    if let Ok(Some(id)) = CURRENT_A2A_TASK_ID.try_with(|cell| cell.borrow().clone()) {
+        if !id.trim().is_empty() {
+            return Some(id);
+        }
+    }
+    super::react_round_context::current_task_id().and_then(|h| a2a_for_host_task(&h))
 }
 
 /// Register a pending slot for `a2a_task_id` (idempotent) and return a
@@ -100,6 +146,22 @@ pub fn complete(a2a_task_id: &str, result: Option<Value>) -> bool {
     let map = pending().read().unwrap();
     if let Some(tx) = map.get(a2a_task_id) {
         let payload = result.unwrap_or_else(|| serde_json::json!({}));
+        let result_type = payload
+            .get("result_type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let output_len = payload
+            .get("output")
+            .and_then(|v| v.as_str())
+            .or_else(|| payload.get("response").and_then(|v| v.as_str()))
+            .map(|s| s.len())
+            .unwrap_or(0);
+        log::info!(
+            "[DEFERRED-SETTLE] complete slot taskId={} resultType={} outputLen={}",
+            a2a_task_id,
+            result_type,
+            output_len
+        );
         let _ = tx.send(Some(payload));
         true
     } else {
@@ -169,6 +231,7 @@ pub async fn await_result(a2a_task_id: &str, timeout: Duration) -> Option<Value>
 /// by exiting the [`bind_a2a_task_id`] scope).
 pub fn clear_all() {
     pending().write().unwrap().clear();
+    host_bound_a2a().write().unwrap().clear();
 }
 
 /// Whether a result-type value denotes delegation progress - mirrors Java
@@ -256,5 +319,21 @@ mod tests {
         assert!(is_delegation_progress_type(Some(&serde_json::json!("  Delegation_Progress  "))));
         assert!(!is_delegation_progress_type(Some(&serde_json::json!("answer"))));
         assert!(!is_delegation_progress_type(None));
+    }
+
+    #[tokio::test]
+    async fn host_task_bind_resolves_outside_task_local() {
+        // Do not call clear_all() — it wipes the process-wide pending map and
+        // races sibling deferred-settle tests under cargo's parallel runner.
+        bind_for_host_task("host-bind-test-1", Some("a2a-99"));
+        assert!(current_a2a_task_id().is_none());
+        crate::duplexagent::schema::react_round_context::bind_task_scope(
+            Some("host-bind-test-1".into()),
+            async {
+                assert_eq!(current_a2a_task_id().as_deref(), Some("a2a-99"));
+            },
+        )
+        .await;
+        bind_for_host_task("host-bind-test-1", None);
     }
 }

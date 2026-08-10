@@ -62,6 +62,12 @@ pub fn get_duplex_react_agent(id: &str) -> Option<Arc<DuplexReActAgent>> {
     registry.get(id).cloned()
 }
 
+/// Snapshot of all registered duplex agents (for session_id → live session lookup).
+pub fn list_duplex_react_agents() -> Vec<Arc<DuplexReActAgent>> {
+    let registry = DUPLEX_REACT_AGENT_REGISTRY.lock().unwrap();
+    registry.values().cloned().collect()
+}
+
 /// Remove and return the agent `Arc` (for `configure`: take it out so the
 /// strong count drops to 1, `Arc::get_mut` yields `&mut`, run the async
 /// `configure`, then re-`register`).

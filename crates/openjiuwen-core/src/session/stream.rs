@@ -69,8 +69,15 @@ impl std::fmt::Display for StreamMode {
 }
 
 /// Output schema — standard stream chunk format.
+///
+/// Wire key is `type` (java `OutputSchema.type`), same convention as
+/// [`crate::controller::schema::ControllerOutputChunk`]. Without the rename the
+/// JNI `StreamFrame::Raw` path shipped `{"type_":...}`, and java's Jackson
+/// `hydrateControllerChunk` rejected the frame as an unrecognized field before
+/// the `maybeHydrateOutputSchema` fallback could read it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct OutputSchema {
+    #[serde(rename = "type")]
     pub type_: String,
     pub index: u32,
     pub payload: serde_json::Value,
@@ -318,6 +325,21 @@ mod tests {
         let json = serde_json::to_string(&schema).unwrap();
         let back: OutputSchema = serde_json::from_str(&json).unwrap();
         assert_eq!(schema, back);
+    }
+
+    /// Wire JSON must use `type`, not the rust `type_` ident. The JNI
+    /// `StreamFrame::Raw` path serializes this struct whole and java's
+    /// `hydrateControllerChunk` runs first with Jackson strict-field mode —
+    /// a `type_` key made it throw `Unrecognized field "type_"` on every
+    /// `TextBlockDelta` frame instead of falling through to
+    /// `maybeHydrateOutputSchema`.
+    #[test]
+    fn output_schema_serde_uses_type_not_type_underscore() {
+        let schema = OutputSchema::llm_output("你好");
+        let v = serde_json::to_value(&schema).unwrap();
+        assert!(v.get("type").is_some(), "top-level key must be `type`, got {v}");
+        assert!(v.get("type_").is_none(), "must not emit rust field name type_");
+        assert_eq!(v["type"], "llm_output");
     }
 
     #[test]

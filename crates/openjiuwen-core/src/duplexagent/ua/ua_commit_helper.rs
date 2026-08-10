@@ -12,15 +12,11 @@
 //!
 //! `maybePersistCheckpoint` (Java: flush buffer into `session.state("context")`
 //! via `SessionLockedModelContext.unwrapFully` → `SessionModelContext.sessionRef()`
-//! → `Session.getState/updateState`) is a guarded **no-op** here. Rust's
-//! `ModelContext` owns no `Session` reference (the rust concurrency model
-//! shares processor state through `Arc<tokio::Mutex<...>>`, not Java's
-//! per-session exclusive lock), and persistence already flows through the
-//! session checkpointer (`ContextEngine::save_contexts`/`recover_context`),
-//! which is why `ModelContext`'s own `StatefulContext` impl is a documented
-//! no-op (see `context_engine/context.rs`). The `checkpoint_persist_enabled`
-//! flag is kept as a process-wide `AtomicBool` for API parity so a future
-//! native checkpoint path can gate on it without re-adding the surface.
+//! → `Session.getState/updateState`) writes into
+//! [`super::session_shared_context_buffer`] so a concurrent barge turn's
+//! `create_context` / `commitPlaceholders` can see mid-loop UA/TA commits.
+//! Gated by the process-wide `checkpoint_persist_enabled` flag (set when
+//! parallel session queries are enabled — see `wire_checkpoint_persist`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -47,7 +43,7 @@ fn progress_stage_re() -> &'static Regex {
 }
 
 /// Enable/disable checkpoint persist (API parity with Java
-/// `setCheckpointPersistEnabled`). See module docs for the no-op rationale.
+/// `setCheckpointPersistEnabled`).
 pub fn set_checkpoint_persist_enabled(enabled: bool) {
     CHECKPOINT_PERSIST_ENABLED.store(enabled, Ordering::Relaxed);
 }
@@ -86,6 +82,17 @@ pub async fn commit_ua_pair(
     let stamped_assistant = stamp_assistant(assistant, task_id, ua_turn_seq);
     let pair = vec![user, stamped_assistant.clone()];
     let checkpoint_size = add_messages_pair(context, pair).await;
+    let tc_ids: Vec<String> = assistant
+        .tool_calls
+        .as_ref()
+        .map(|tcs| {
+            tcs.iter()
+                .filter_map(|tc| tc.id.as_ref())
+                .filter(|id| !id.trim().is_empty())
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
     log_checkpoint_commit(
         "UA",
         session_id,
@@ -94,10 +101,10 @@ pub async fn commit_ua_pair(
         None,
         query,
         assistant.content_str().as_str(),
-        &[],
+        &tc_ids,
         checkpoint_size,
     );
-    maybe_persist_checkpoint(context).await;
+    maybe_persist_checkpoint(context);
     if let Some(listener) = listener {
         listener.on_ua_pair_committed(session_id, ua_turn_seq);
     }
@@ -144,7 +151,7 @@ pub async fn commit_background_completion_ua_pair(
         &[],
         checkpoint_size,
     );
-    maybe_persist_checkpoint(context).await;
+    maybe_persist_checkpoint(context);
 }
 
 /// Commit Tool(s)+Assistant for a background delegation completion round.
@@ -176,7 +183,7 @@ pub async fn commit_background_completion_ta_pair(
         &tool_call_ids,
         checkpoint_size,
     );
-    maybe_persist_checkpoint(context).await;
+    maybe_persist_checkpoint(context);
 }
 
 /// Commit Tool message(s) and the following Assistant reply atomically (TA
@@ -208,7 +215,7 @@ pub async fn commit_ta_pair(
         &tool_call_ids,
         checkpoint_size,
     );
-    maybe_persist_checkpoint(context).await;
+    maybe_persist_checkpoint(context);
 }
 
 /// Append a pair and return the resulting buffer size (`-1` if the buffer is
@@ -222,16 +229,18 @@ async fn add_messages_pair(context: &mut ModelContext, pair: Vec<BaseMessage>) -
     }
 }
 
-/// Flush the committed buffer into the session checkpoint so concurrent
-/// `createContext` reloads cannot wipe unsaved UA/TA. See module docs: this is
-/// a guarded **no-op** in rust because `ModelContext` owns no `Session` and
-/// persistence flows through the session checkpointer.
-async fn maybe_persist_checkpoint(_context: &mut ModelContext) {
+/// Flush the committed buffer into the shared session context store so
+/// concurrent `createContext` / placeholder commits see unsaved UA/TA.
+/// Mirrors Java `UaCommitHelper.maybePersistCheckpoint`.
+fn maybe_persist_checkpoint(context: &ModelContext) {
     if !is_checkpoint_persist_enabled() {
         return;
     }
-    // No-op: rust ModelContext holds no Session ref; checkpoint persistence is
-    // owned by the session checkpointer (`ContextEngine::save_contexts`).
+    super::session_shared_context_buffer::persist_messages(
+        context.session_id(),
+        context.context_id(),
+        context.get_messages().to_vec(),
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -491,6 +500,54 @@ mod tests {
         let was = is_checkpoint_persist_enabled();
         set_checkpoint_persist_enabled(true);
         assert!(is_checkpoint_persist_enabled());
+        set_checkpoint_persist_enabled(was);
+    }
+
+    #[tokio::test]
+    async fn commit_ua_pair_persists_to_shared_buffer_when_enabled() {
+        use crate::duplexagent::ua::session_shared_context_buffer;
+        use crate::foundation::llm::tool_call::ToolCall;
+
+        let was = is_checkpoint_persist_enabled();
+        set_checkpoint_persist_enabled(true);
+        session_shared_context_buffer::clear_session("sess-ckpt");
+
+        let mut ctx = ModelContext::new("sess-ckpt", 200);
+        let assistant = BaseMessage {
+            role: "assistant".to_string(),
+            content: serde_json::Value::String(String::new()),
+            name: None,
+            tool_call_id: None,
+            tool_calls: Some(vec![ToolCall::new(
+                "call_navi",
+                "navi-agent",
+                r#"{"subtask":"导航去陆家嘴"}"#,
+            )]),
+            reasoning_content: None,
+            metadata: None,
+        };
+        commit_ua_pair(
+            &mut ctx,
+            "导航去陆家嘴",
+            &assistant,
+            "task-1",
+            0,
+            "sess-ckpt",
+            None,
+        )
+        .await;
+
+        let loaded = session_shared_context_buffer::load_messages("sess-ckpt", "default_context_id")
+            .expect("shared checkpoint");
+        assert!(loaded.iter().any(|m| {
+            m.role == "assistant"
+                && m.tool_calls.as_ref().is_some_and(|tc| {
+                    tc.iter()
+                        .any(|c| c.id.as_deref() == Some("call_navi"))
+                })
+        }));
+
+        session_shared_context_buffer::clear_session("sess-ckpt");
         set_checkpoint_persist_enabled(was);
     }
 }

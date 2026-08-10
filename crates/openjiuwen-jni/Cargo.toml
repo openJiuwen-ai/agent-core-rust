@@ -18,6 +18,7 @@ lazy_static = { workspace = true }
 futures = { workspace = true }
 async-trait = { workspace = true }
 log = { workspace = true }
+env_logger = { workspace = true }
 # axum: Chunk C server-transport dispatch (`extension::a2a::dispatch`) takes
 # `axum::http::HeaderMap` (the same header type the SDK's axum dispatch uses),
 # so the JNI bridge needs axum in scope to build a `HeaderMap` from the Spring

@@ -33,6 +33,11 @@ mod jni_event_queue;
 mod jni_task_scheduler;
 mod jni_remote_tool_column;
 mod jni_mcp_async_task_ops;
+mod jni_mcp_async_sink;
+mod jni_agent_session;
+mod jni_barge_mirror;
+mod jni_bg_completion_formatter;
+mod jni_jul_log;
 
 use std::sync::atomic::{AtomicPtr, Ordering};
 
@@ -57,13 +62,13 @@ pub extern "system" fn JNI_OnLoad(
     vm_ptr: *mut jni::sys::JavaVM,
     _reserved: *mut std::ffi::c_void,
 ) -> jint {
-    // Install the env_logger backend once per process so log::debug!/info!/.../
-    // error! from the Rust core actually emit to stderr (→ sa_java_core.log).
-    // Compile-time ceiling via max_level_* features; runtime level via RUST_LOG
-    // (default debug). Idempotent — safe to call again from PyO3 in another host.
-    openjiuwen_core::logging::init();
-
+    // Store JVM before installing the dual logger — JUL forward needs attach.
     JVM_RAW.store(vm_ptr, Ordering::SeqCst);
+
+    // Dual logger: stderr (sa_java_core.log) + JUL (demo run*.log) for
+    // first-class tags ([LLM-*]/[CHECKPOINT-*]/…). Replaces bare
+    // openjiuwen_core::logging::init() so the first logger wins with JUL.
+    jni_jul_log::install();
 
     let vm = unsafe { JavaVM::from_raw(vm_ptr) }
         .expect("Failed to create JavaVM from raw pointer in JNI_OnLoad");
@@ -93,6 +98,9 @@ pub extern "system" fn JNI_OnLoad(
     jni_task_scheduler::register_task_scheduler_methods(&mut env);
     jni_remote_tool_column::register_methods(&mut env);
     jni_mcp_async_task_ops::register_mcp_async_task_ops_methods(&mut env);
+    jni_mcp_async_sink::register_mcp_async_sink_methods(&mut env);
+    jni_agent_session::register_agent_session_methods(&mut env);
+    jni_barge_mirror::register_barge_mirror(&mut env);
 
     log::info!("openjiuwen-jni JNI_OnLoad complete");
 

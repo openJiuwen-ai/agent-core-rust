@@ -12,6 +12,7 @@ import com.openjiuwen.core.duplexagent.schema.PendingRemoteDelegationKeys;
 import com.openjiuwen.extensions.a2a.common.A2AAgentCardAdapter;
 import com.openjiuwen.extensions.a2a.client.discovery.card.AgentCardResolver;
 import com.openjiuwen.extensions.a2a.common.A2ATransformer;
+import com.openjiuwen.extensions.a2a.common.A2aJsonTraceLog;
 import com.openjiuwen.extensions.a2a.common.A2aTimingLog;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.jni.JniA2aClient;
@@ -237,6 +238,12 @@ public class A2ARemoteClient implements RemoteClient {
         List<Map<String, Object>> rawEvents = new ArrayList<>();
         activeTaskId = null;
         String agentName = resolveAgentName(effectiveCard);
+        String outboundContextId = stringOrEmpty(a2aRequest.get("conversation_id"));
+        if (outboundContextId.isBlank()) {
+            outboundContextId = stringOrEmpty(a2aRequest.get("context_id"));
+        }
+        String outboundMessageId = stringOrEmpty(a2aRequest.get("message_id"));
+        String outboundTaskId = stringOrEmpty(a2aRequest.get("task_id"));
         A2aTimingLog.Span timing = A2aTimingLog.clientSpan(agentName);
         timing.mark("invoke_start", A2aTimingLog.extra("resumeTaskId", a2aRequest.get("task_id")));
         AtomicInteger eventCounter = new AtomicInteger();
@@ -250,11 +257,14 @@ public class A2ARemoteClient implements RemoteClient {
         long streamHandle = 0L;
         try {
             timing.mark("client_connected");
+            A2aJsonTraceLog.logClientRequest(agentName, a2aRequest);
             streamHandle = jniClient.sendStreamingStart(requestJson, timeoutSec);
             if (streamHandle == 0L) {
                 throw new RuntimeException("A2A native stream failed to start (endpoint=" + jsonRpcUrl + ")");
             }
             timing.mark("message_sent");
+            A2aJsonTraceLog.logAssembledSaToDaOutbound(
+                    agentName, outboundTaskId, outboundContextId, outboundMessageId, a2aRequest);
             while (true) {
                 String eventJson = jniClient.pollEvent(streamHandle, pollTimeoutMs);
                 if (eventJson == null || eventJson.isEmpty()) {
@@ -295,9 +305,19 @@ public class A2ARemoteClient implements RemoteClient {
         merged.put(
                 PendingRemoteDelegationKeys.REMOTE_BASE_URL,
                 A2aClientSpecMapper.resolveServiceBaseUrl(effectiveCard));
+        String mergedTaskId = activeTaskId;
+        Object tid = merged.get("task_id");
+        if (tid != null && !String.valueOf(tid).isBlank()) {
+            mergedTaskId = String.valueOf(tid);
+        }
+        A2aJsonTraceLog.logAssembledDaToSa(agentName, mergedTaskId, merged);
         // Ensure terminal output reaches the SA tool column even when mid-flight
         // deltas were skipped (non-streaming onEvent path / empty incremental).
-        JniRemoteToolColumn.flushFinalOutput(merged, agentName);
+        // When onEvent was used, RemoteA2aStreamBridge.flushFinalOutput already
+        // owns the correct call_id; skip the ambiguous process-wide bridge flush.
+        if (onEvent == null) {
+            JniRemoteToolColumn.flushFinalOutput(merged, agentName);
+        }
         return merged;
     }
 
@@ -318,12 +338,16 @@ public class A2ARemoteClient implements RemoteClient {
                     "eventKind", A2aClientTaskSupport.describeMappedEventKind(mapped))));
         }
         rawEvents.add(mapped);
-        // Always try the OS-thread tool-column bridge (bound by ReactLoop.invoke_tools).
-        // onEvent may be null when Runner.runAgent uses invoke() rather than
-        // DuplexAbilityManager's streaming consumer.
-        JniRemoteToolColumn.forwardWireEvent(mapped, agentName);
+        Map<String, Object> transformed = A2ATransformer.fromA2aResponse(mapped);
+        maybeLogSaReceivedDelta(agentName, activeTaskId, transformed);
+        // When duplex onEvent is set (RemoteA2aStreamBridge / ability streaming),
+        // mid-flight frames already reach the correct emitter+reply_id. Skip the
+        // process-wide JniRemoteToolColumn forward so a late turn-1 frame cannot
+        // land in turn-2's bridge slot under barge.
         if (onEvent != null) {
-            onEvent.accept(A2ATransformer.fromA2aResponse(mapped));
+            onEvent.accept(transformed);
+        } else {
+            JniRemoteToolColumn.forwardWireEvent(mapped, agentName);
         }
         if (A2aClientTaskSupport.isTerminalClientEvent(mapped)) {
             timing.mark("terminal_event", A2aTimingLog.extra(Map.of(
@@ -380,6 +404,50 @@ public class A2ARemoteClient implements RemoteClient {
         }
         Object state = ((Map<String, Object>) statusMap).get("state");
         return state != null && String.valueOf(state).toLowerCase().contains("input");
+    }
+
+    private static String stringOrEmpty(Object value) {
+        return value == null ? "" : String.valueOf(value);
+    }
+
+    /** Log user-visible mid-stream DA→SA chunks at SA receive time (Java-parity). */
+    private static void maybeLogSaReceivedDelta(
+            String agentName, String taskId, Map<String, Object> transformed) {
+        if (transformed == null || transformed.isEmpty()) {
+            return;
+        }
+        String text = extractDeltaText(transformed);
+        if (text == null || text.isBlank()) {
+            return;
+        }
+        A2aJsonTraceLog.logAssembledDaToSaDelta(agentName, taskId, transformed);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static String extractDeltaText(Map<String, Object> transformed) {
+        Object output = transformed.get("output");
+        if (output instanceof String s && !s.isBlank()) {
+            return s.trim();
+        }
+        Object artifacts = transformed.get("artifacts");
+        if (!(artifacts instanceof List<?> list) || list.isEmpty()) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> raw)) {
+                continue;
+            }
+            Map<String, Object> art = (Map<String, Object>) raw;
+            String fromParts = A2ATransformer.extractTextFromParts(art.get("parts"));
+            if (fromParts != null && !fromParts.isBlank()) {
+                if (sb.length() > 0) {
+                    sb.append('\n');
+                }
+                sb.append(fromParts.trim());
+            }
+        }
+        return sb.length() == 0 ? null : sb.toString();
     }
 
     static long resolveStreamingWaitTimeoutSeconds() {

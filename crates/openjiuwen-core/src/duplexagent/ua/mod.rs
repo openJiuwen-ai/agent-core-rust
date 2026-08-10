@@ -2,6 +2,7 @@
 //! `com.openjiuwen.core.duplexagent.ua`.
 
 pub mod no_op_ua_commit_listener;
+pub mod session_shared_context_buffer;
 pub mod session_ua_gate;
 pub mod ua_commit_helper;
 pub mod ua_commit_listener;

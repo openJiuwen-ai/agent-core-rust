@@ -35,6 +35,28 @@ public final class SupersededHostTaskStore {
         if (sessionId == null) {
             return;
         }
+        markMemoryOnly(sessionId, hostTaskId, abandonedCallIds);
+        AgentSessionApi agentSession = session instanceof AgentSessionApi api ? api : null;
+        if (agentSession != null) {
+            SessionSupersedeState state = BY_SESSION.get(sessionId);
+            if (state != null) {
+                persist(agentSession, state);
+            }
+        }
+    }
+
+    /**
+     * Update the process-wide supersede index without persisting to the Rust
+     * session. Used by {@link JniBargeMirrorBridge} so placeholder mirror never
+     * re-enters {@code nativeUpdateStateBySessionId} on the streamCb worker.
+     */
+    public static void markMemoryOnly(
+            String sessionId,
+            String hostTaskId,
+            Set<String> abandonedCallIds) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return;
+        }
         SessionSupersedeState state = BY_SESSION.computeIfAbsent(sessionId, ignored -> new SessionSupersedeState());
         if (hostTaskId != null && !hostTaskId.isBlank()
                 && !"in-flight-placeholder".equals(hostTaskId)) {
@@ -46,10 +68,6 @@ public final class SupersededHostTaskStore {
                     state.abandonedCallIds.add(callId);
                 }
             }
-        }
-        AgentSessionApi agentSession = session instanceof AgentSessionApi api ? api : null;
-        if (agentSession != null) {
-            persist(agentSession, state);
         }
     }
 

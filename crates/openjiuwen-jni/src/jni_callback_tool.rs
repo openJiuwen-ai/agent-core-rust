@@ -71,7 +71,14 @@ impl Tool for JniCallbackTool {
     }
 
     async fn invoke(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> {
-        tokio::task::block_in_place(|| {
+        // Use spawn_blocking (not block_in_place): A2A / remote tools can hold
+        // the Java callback for many seconds. block_in_place pins the current
+        // tokio worker, so duplex_native_stream_cb's drain task cannot pull
+        // session AgentStreamEvent frames mid-flight. spawn_blocking yields the
+        // worker and runs the JNI call on the blocking pool instead.
+        let callback_ref = Arc::clone(&self.callback_ref);
+        let inputs_json = serde_json::to_string(&inputs).unwrap_or_default();
+        tokio::task::spawn_blocking(move || {
             let vm_ptr = crate::JVM_RAW.load(std::sync::atomic::Ordering::SeqCst);
             if vm_ptr.is_null() {
                 return Err(build_error(StatusCode::ToolExecutionError, "JVM not initialized"));
@@ -83,8 +90,14 @@ impl Tool for JniCallbackTool {
             let mut env = vm.attach_current_thread_permanently()
                 .map_err(|e| build_error(StatusCode::ToolExecutionError, format!("Failed to attach to JVM: {}", e)))?;
 
-            let inputs_json = serde_json::to_string(&inputs).unwrap_or_default();
-            call_java_callback(&mut env, self.callback_ref.as_ref(), &inputs_json)
+            call_java_callback(&mut env, callback_ref.as_ref(), &inputs_json)
         })
+        .await
+        .map_err(|e| {
+            build_error(
+                StatusCode::ToolExecutionError,
+                format!("JniCallbackTool spawn_blocking join failed: {}", e),
+            )
+        })?
     }
 }

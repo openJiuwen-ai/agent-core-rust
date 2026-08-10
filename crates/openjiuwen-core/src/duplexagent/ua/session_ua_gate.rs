@@ -109,6 +109,21 @@ impl SessionUaGate {
         let _ = state.notify.send(());
     }
 
+    /// True when a later UA turn has already `register_turn`ed (barge waiting
+    /// on `await_prior_first_a`). Used so the current host can commit
+    /// placeholders from its live buffer (with `tool_calls`) before
+    /// `mark_first_a` — rust ContextEngine clones are not live like Java.
+    ///
+    /// Example: U1 is turn 0 (`next_turn` was 1 after U1 registered); U2
+    /// barge registered → `next_turn == 2` → returns true for `current_turn=0`.
+    pub fn has_later_turn_registered(&self, session_id: &str, current_turn: i32) -> bool {
+        let Some(state) = self.get(session_id) else {
+            return false;
+        };
+        let inner = state.inner.lock().expect("session state mutex poisoned");
+        inner.next_turn > current_turn + 1
+    }
+
     /// Mark a turn as skipped so waiters on it proceed - mirrors Java
     /// `markSkipped`.
     pub fn mark_skipped(&self, session_id: &str, turn_seq: i32, _reason: &str) {
@@ -214,6 +229,16 @@ mod tests {
         assert_eq!(gate.register_turn("s1"), 0);
         assert_eq!(gate.register_turn("s1"), 1);
         assert_eq!(gate.register_turn("s2"), 0);
+    }
+
+    #[test]
+    fn has_later_turn_registered_detects_barge() {
+        let gate = SessionUaGate::new();
+        let u1 = gate.register_turn("s1"); // 0, next=1
+        assert!(!gate.has_later_turn_registered("s1", u1));
+        let _u2 = gate.register_turn("s1"); // 1, next=2
+        assert!(gate.has_later_turn_registered("s1", u1));
+        assert!(!gate.has_later_turn_registered("missing", 0));
     }
 
     #[tokio::test]

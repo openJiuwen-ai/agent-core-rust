@@ -12,9 +12,6 @@ import com.openjiuwen.core.common.exception.StatusCode;
 import com.openjiuwen.core.runner.drunner.DistributedRunner;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -22,26 +19,22 @@ import java.util.function.Consumer;
 /**
  * SDK-backed A2A remote agent with streaming and task cancellation.
  *
- * <p>This is a thin native-delegation shell. The constructor still builds a
- * Java {@link A2ARemoteClient} (which owns the {@code agentCardResolver}-based
- * dynamic url discovery + the {@code JniA2aClient} native streaming poll loop -
- * runtime Java state Rust cannot reach), then hands it to Rust via
- * {@link #nativeCreate}. All orchestration (start -> invoke/stream -> error
- * translation) lives in the Rust
- * {@code openjiuwen_core::runner::remoteclient::StreamingRemoteAgent}, which
- * holds the {@code A2ARemoteClient} wrapped as a Rust {@code RemoteClient}
- * ({@code JniA2aRemoteClient}). {@code invoke}/{@code invokeStreaming}/
- * {@code cancelRemoteTask}/{@code stop} delegate here.</p>
+ * <p>Holds a Java {@link A2ARemoteClient} (agentCardResolver discovery +
+ * {@code JniA2aClient} native poll loop). Hot-path {@code invoke}/
+ * {@code invokeStreaming} call that client <b>directly</b> so mid-flight
+ * {@code onEvent} / {@code JniRemoteToolColumn} forwarding is not deferred
+ * behind a collect-all native {@code stream()} + nested {@code block_on}.
+ * Native handle remains for cancel/stop/destroy parity with the sunk Rust
+ * facade.</p>
  *
  * <p>Use this instead of {@link RemoteAgent} when A2A streaming or
  * {@code input_required} resume is required.</p>
  */
 public final class StreamingRemoteAgent implements A2aCapableRemoteAgent {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-
     private final String agentId;
     private final boolean streamingEnabled;
+    private final A2ARemoteClient a2aClient;
     private final long handle;
 
     public StreamingRemoteAgent(String agentId, String version, String description, String topic,
@@ -62,17 +55,20 @@ public final class StreamingRemoteAgent implements A2aCapableRemoteAgent {
                 .kwargs(kwargs)
                 .build();
         Object card = kwargs.get("card");
-        // The Java A2ARemoteClient owns url discovery + the native streaming
-        // poll loop; Rust wraps it (GlobalRef) as a RemoteClient. createA2a
-        // returns RemoteClient (the object is an A2ARemoteClient instance at
-        // runtime); we hand it to nativeCreate as Object.
         RemoteClient client = JiuwenA2aRemoteClientFactory.createA2a(
                 clientConfig,
                 card instanceof AgentCard agentCard
                         ? agentCard
                         : AgentCard.builder().id(agentId).name(agentId).description(description).build());
+        if (!(client instanceof A2ARemoteClient a2a)) {
+            throw new IllegalStateException(
+                    "JiuwenA2aRemoteClientFactory.createA2a must return A2ARemoteClient, got "
+                            + (client != null ? client.getClass().getName() : "null"));
+        }
+        this.a2aClient = a2a;
         Object streaming = kwargs.get("streaming");
         this.streamingEnabled = streaming == null || Boolean.parseBoolean(String.valueOf(streaming));
+        // Keep native facade for cancel/stop/destroy; invoke hot-path uses a2aClient.
         this.handle = nativeCreate(client, agentId, this.streamingEnabled);
     }
 
@@ -88,28 +84,49 @@ public final class StreamingRemoteAgent implements A2aCapableRemoteAgent {
 
     @Override
     public Object invoke(Map<String, Object> inputs, Double timeoutSeconds) throws Exception {
-        String inputsJson = MAPPER.writeValueAsString(inputs != null ? inputs : Map.of());
-        double timeout = timeoutSeconds != null ? timeoutSeconds : 0.0;
-        String resultJson = nativeInvoke(handle, inputsJson, timeout);
-        return unwrapResult(resultJson);
+        try {
+            a2aClient.start();
+            // Always use the Java streaming poll loop (even for invoke) so
+            // JniRemoteToolColumn.forwardWireEvent runs mid-flight. Avoids
+            // StreamingRemoteAgent.nativeInvoke → nested TOKIO_RUNTIME.block_on.
+            return a2aClient.invoke(inputs, timeoutSeconds);
+        } catch (Exception e) {
+            throw translateRuntime(e);
+        }
     }
 
     @Override
     public Map<String, Object> invokeStreaming(
             Map<String, Object> inputs, Consumer<Map<String, Object>> onEvent) throws Exception {
-        String inputsJson = MAPPER.writeValueAsString(inputs != null ? inputs : Map.of());
-        String resultJson = nativeInvokeStreaming(handle, inputsJson, onEvent);
-        Object obj = unwrapResult(resultJson);
-        return obj instanceof Map<?, ?> map ? stringifyKeys(map) : Map.of("output", String.valueOf(obj));
+        try {
+            a2aClient.start();
+            return a2aClient.invokeStreaming(inputs, onEvent);
+        } catch (Exception e) {
+            throw translateRuntime(e);
+        }
     }
 
     @Override
     public boolean cancelRemoteTask(String taskId) {
-        return nativeCancel(handle, taskId != null ? taskId : "");
+        if (taskId == null || taskId.isBlank()) {
+            return false;
+        }
+        try {
+            a2aClient.start();
+            return a2aClient.cancelTask(taskId);
+        } catch (Exception e) {
+            // Fall back to native cancel if Java path fails.
+            return nativeCancel(handle, taskId);
+        }
     }
 
     @Override
     public void stop() {
+        try {
+            a2aClient.stop();
+        } catch (Throwable ignored) {
+            // best-effort
+        }
         nativeStop(handle);
     }
 
@@ -129,31 +146,30 @@ public final class StreamingRemoteAgent implements A2aCapableRemoteAgent {
         }
     }
 
-    /**
-     * Parse the Rust envelope
-     * {@code {"result_type":"ok|error","data":{...},"code":N,"message":"..."}}
-     * and either return the {@code data} payload (as a {@code Map}/{@code List}
-     * /scalar) or throw a {@link BaseError} carrying the Rust error code +
-     * message.
-     */
-    private Object unwrapResult(String resultJson) throws Exception {
-        JsonNode node = MAPPER.readTree(resultJson);
-        String type = node.has("result_type") ? node.get("result_type").asText() : "ok";
-        if ("error".equals(type)) {
-            int code = node.has("code") ? node.get("code").asInt() : StatusCode.REMOTE_AGENT_EXECUTION_ERROR.getCode();
-            String message = node.has("message") ? node.get("message").asText() : "remote agent error";
-            throw ErrorHelper.buildError(
-                    StatusCode.REMOTE_AGENT_EXECUTION_ERROR,
-                    message,
-                    null,
-                    null,
-                    Map.of("agent_id", agentId, "rust_code", String.valueOf(code)));
+    private Exception translateRuntime(Exception e) {
+        if (e instanceof BaseError) {
+            return e;
         }
-        JsonNode data = node.get("data");
-        if (data == null || data.isNull()) {
-            return Map.of();
+        String detail = e.getMessage();
+        if (detail == null || detail.isBlank() || "null".equals(detail)) {
+            Throwable c = e.getCause();
+            while (c != null && (detail == null || detail.isBlank() || "null".equals(detail))) {
+                detail = c.getMessage();
+                if (detail == null || detail.isBlank()) {
+                    detail = c.toString();
+                }
+                c = c.getCause();
+            }
         }
-        return MAPPER.treeToValue(data, Object.class);
+        if (detail == null || detail.isBlank()) {
+            detail = e.toString();
+        }
+        return ErrorHelper.buildError(
+                StatusCode.REMOTE_AGENT_EXECUTION_ERROR,
+                null,
+                null,
+                e,
+                Map.of("agent_id", agentId, "reason", detail));
     }
 
     private static Map<String, Object> stringifyKeys(Map<?, ?> map) {
@@ -162,13 +178,9 @@ public final class StreamingRemoteAgent implements A2aCapableRemoteAgent {
         return result;
     }
 
-    // --- native methods (implemented in openjiuwen-jni) ---
+    // --- native methods (cancel/stop/destroy + create for handle lifecycle) ---
 
     private native long nativeCreate(Object client, String agentId, boolean streamingEnabled);
-
-    private native String nativeInvoke(long handle, String inputsJson, double timeout);
-
-    private native String nativeInvokeStreaming(long handle, String inputsJson, Consumer<Map<String, Object>> onEvent);
 
     private native boolean nativeCancel(long handle, String taskId);
 

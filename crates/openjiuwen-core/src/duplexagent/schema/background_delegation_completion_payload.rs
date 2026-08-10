@@ -15,7 +15,7 @@ use super::keys::InFlightDelegationKeys;
 /// Immutable payload describing a completed background delegation - mirrors
 /// Java `BackgroundDelegationCompletionPayload`. `call_id` and `tool_name` are
 /// required (java builder validates non-blank).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackgroundDelegationCompletionPayload {
     pub call_id: String,
     pub tool_name: String,

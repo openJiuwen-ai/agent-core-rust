@@ -40,6 +40,8 @@ use openjiuwen_core::controller::schema::controller_output::ControllerOutputChun
 use openjiuwen_core::controller::schema::controller_output_converter::ControllerOutputConverter;
 use openjiuwen_core::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
 use openjiuwen_core::duplexagent::base::{DuplexControllerApi, DuplexHostAgent};
+use openjiuwen_core::duplexagent::duplex_controller::StreamFrame;
+use openjiuwen_core::duplexagent::react::background_completion_policy::BackgroundCompletionPolicy;
 use openjiuwen_core::duplexagent::react::react_controller_agent::DuplexReActAgent;
 use openjiuwen_core::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
 use openjiuwen_core::duplexagent::schema::background_completion::BackgroundDelegationCompletionPayload;
@@ -67,6 +69,7 @@ use crate::registry::{
 const CLASS_PATH: &str = "com/openjiuwen/jni/JniDuplexReActAgent";
 
 pub fn register_duplex_react_agent_methods(env: &mut JNIEnv) {
+    crate::jni_stream_callback::install_agent_stream_live_drain();
     let methods = [
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeCreate"),
@@ -161,6 +164,12 @@ pub fn register_duplex_react_agent_methods(env: &mut JNIEnv) {
             fn_ptr: duplex_native_add_task_executor as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
+            name: jni::strings::JNIString::from("bindJavaHost"),
+            sig: jni::strings::JNIString::from("(Ljava/lang/Object;)V"),
+            fn_ptr: crate::jni_bg_completion_formatter::duplex_native_bind_java_host
+                as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
             name: jni::strings::JNIString::from("destroy"),
             sig: jni::strings::JNIString::from("()V"),
             fn_ptr: duplex_native_destroy as *mut std::ffi::c_void,
@@ -171,7 +180,7 @@ pub fn register_duplex_react_agent_methods(env: &mut JNIEnv) {
         .unwrap_or_else(|e| log::error!("Failed to register duplex DuplexReActAgent native methods: {}", e));
 }
 
-fn duplex_get_agent_id_from_obj(env: &mut JNIEnv, obj: &JObject) -> String {
+pub(crate) fn duplex_get_agent_id_from_obj(env: &mut JNIEnv, obj: &JObject) -> String {
     get_field_string(env, obj, "agentId")
 }
 
@@ -236,7 +245,23 @@ pub extern "system" fn duplex_native_create(
     let llm_streaming = config_value
         .get("llm_streaming")
         .and_then(|v| v.as_bool())
+        .or_else(|| {
+            config_value
+                .pointer("/react/streaming")
+                .and_then(|v| v.as_bool())
+        })
+        .or_else(|| {
+            config_value
+                .get("react_config")
+                .and_then(|r| r.get("streaming"))
+                .and_then(|v| v.as_bool())
+        })
         .unwrap_or(false);
+    log::info!(
+        "duplex_native_create: agent_id={} llm_streaming={}",
+        id_str,
+        llm_streaming
+    );
     let bg_prompt = config_value
         .get("background_completion_system_prompt")
         .and_then(|v| v.as_str())
@@ -254,6 +279,28 @@ pub extern "system" fn duplex_native_create(
     // config JSON, rust-default strategy objects (formatters/loader). The
     // builder's `agent_id` setter takes `impl Into<String>` (not Option), so
     // only set it when present.
+    let bg_policy = config_value
+        .get("background_completion_policy")
+        .and_then(BackgroundCompletionPolicy::from_map);
+    if let Some(ref policy) = bg_policy {
+        log::info!(
+            "duplex_native_create: background_completion_policy mode={:?} allows_tools={} max_iter={}",
+            policy.tool_exposure_mode(),
+            policy.allows_tool_execution(),
+            policy.max_iterations()
+        );
+    } else if config_value.get("background_completion_policy").is_some() {
+        log::warn!(
+            "duplex_native_create: background_completion_policy present but failed to parse; using DEFAULT (NONE)"
+        );
+    }
+
+    // Java BackgroundCompletionQueryFormatter (SystemAgent 【后台委派完成】)
+    // is bound after create via bindJavaHost; format() looks up the GlobalRef.
+    let formatter_agent_id = agent_id_opt
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| id_str.clone());
     let mut builder = ReactRuntimeConfig::builder()
         .react_config(react_config)
         .system_prompt(system_prompt)
@@ -261,7 +308,15 @@ pub extern "system" fn duplex_native_create(
         .history_messages(history_messages)
         .llm_streaming(llm_streaming)
         .background_completion_system_prompt(bg_prompt)
-        .remote_delegation_progress_system_prompt(remote_prompt);
+        .remote_delegation_progress_system_prompt(remote_prompt)
+        .background_completion_query_formatter(
+            crate::jni_bg_completion_formatter::JniHostBackgroundCompletionQueryFormatter::arc(
+                formatter_agent_id,
+            ),
+        );
+    if let Some(policy) = bg_policy {
+        builder = builder.background_completion_policy(policy);
+    }
     if let Some(aid) = agent_id_opt {
         builder = builder.agent_id(aid);
     }
@@ -342,6 +397,8 @@ pub extern "system" fn duplex_native_stream(
 
     let result: Result<serde_json::Value, BaseError> = crate::TOKIO_RUNTIME.block_on(async {
         let session = create_agent_session(conv_id_str.as_deref(), Some(&agent_id));
+        // prepare_streaming_session runs inside stream_via_controller on the
+        // AgentSessionApi (Session ≠ AgentSessionApi).
         // `stream_via_controller` is the `&self` JNI entry (the inherent
         // `stream` needs `&Arc<Self>`, same shape but the helper is clearer).
         // `stream_modes` is unused by `DuplexController::stream` (the param is
@@ -364,13 +421,14 @@ pub extern "system" fn duplex_native_stream(
 /// True streaming variant of `duplex_native_stream`: invokes
 /// `JniStreamCallback.onChunk(type, payloadJson)` for each
 /// `ControllerOutputChunk` as `stream_via_controller` yields it, instead of
-/// collecting all chunks into a JSON array and returning them at once. This
-/// is the live counterpart of the react-agent `native_stream_cb`: the rust
-/// `DuplexController::stream` (`ParallelControllerStream`) is already a real
-/// async iterator (`next().await` pulls from the session's mpsc receiver), so
-/// we drain it on the calling thread and push each chunk straight to Java via
-/// the callback. `block_in_place` inside `send_controller_chunk` keeps the
-/// JNI call off the async runtime's core (same pattern as `send_chunk`).
+/// collecting all chunks into a JSON array and returning them at once.
+///
+/// Drain runs on a **spawned** tokio task; the JNI caller only `recv`s the
+/// completion. Avoid `block_on` on the calling thread: when the Java side is a
+/// Loom VT (or shares carriers with SSE writers), driving the whole duplex
+/// stream via `block_on` can pin/starve Tomcat's async SSE flush after
+/// `SseEmitter.send(status)` (~0.5–1s TTFB). `send_controller_chunk` still uses
+/// `block_in_place` for JNI attach (same as `send_chunk`).
 ///
 /// The `payloadJson` is the whole `ControllerOutputChunk` serialized (same
 /// shape the java `parseStreamChunks`/`hydrateControllerChunk` path expects:
@@ -402,28 +460,76 @@ pub extern "system" fn duplex_native_stream_cb(
         }
     };
     let stream_cb = JniStreamCallback::new(cb_ref);
+    // Stack-push for agent-stream live drain (barge-safe: older streamCb Drop
+    // must not clear a newer active callback).
+    let active_stream_cb =
+        crate::jni_stream_callback::ActiveStreamCbGuard::new(stream_cb.clone());
+    // Pin this id into the spawned future so emitter reply_id bind does not
+    // race with a newer barge Guard (stack.last() would steal turn-1).
+    let stream_cb_id = active_stream_cb.id();
 
     let inputs_value: serde_json::Value = serde_json::from_str(&inputs_str)
         .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
 
-    let result: Result<serde_json::Value, BaseError> = crate::TOKIO_RUNTIME.block_on(async {
-        let session = create_agent_session(conv_id_str.as_deref(), Some(&agent_id));
-        // `stream_via_controller` is the `&self` JNI entry (the inherent
-        // `stream` needs `&Arc<Self>`, same shape but the helper is clearer).
-        // `stream_modes` is unused by `DuplexController::stream`, so `None`
-        // is faithful.
-        let mut stream = agent_arc.stream_via_controller(inputs_value, &session, None).await?;
-        // Drain the async iterator and push each chunk straight to Java via
-        // the callback. Unlike the react-agent path (which spawns a task
-        // writing to an mpsc rx), `ParallelControllerStream::next` is
-        // self-contained — it drives production internally, so we just pull.
-        while let Some(chunk) = stream.next().await? {
-            if let Err(e) = stream_cb.send_controller_chunk(&chunk) {
-                log::warn!("Stream callback error, continuing: {}", e);
-            }
-        }
-        Ok(serde_json::json!({ "result_type": "streamed", "output": "" }))
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<Result<serde_json::Value, BaseError>>();
+    let agent_id_for_task = agent_id.clone();
+    crate::TOKIO_RUNTIME.spawn(async move {
+        crate::jni_stream_callback::ACTIVE_STREAM_CB_ID
+            .scope(stream_cb_id, async move {
+                let outcome: Result<serde_json::Value, BaseError> = async {
+                    let session =
+                        create_agent_session(conv_id_str.as_deref(), Some(&agent_id_for_task));
+                    // Agent-events are enabled inside stream_via_controller on the
+                    // AgentSessionApi (see prepare_streaming_session there).
+                    // `stream_via_controller` is the `&self` JNI entry (the inherent
+                    // `stream` needs `&Arc<Self>`, same shape but the helper is clearer).
+                    // `stream_modes` is unused by `DuplexController::stream`, so `None`
+                    // is faithful.
+                    let mut stream = agent_arc
+                        .stream_via_controller(inputs_value, &session, None)
+                        .await?;
+                    // Drain the async iterator and push each frame straight to Java via
+                    // the callback. Unlike the react-agent path (which spawns a task
+                    // writing to an mpsc rx), `ParallelControllerStream::next_frame` is
+                    // self-contained — it drives production internally, so we just pull.
+                    // AgentStreamEvents may also arrive via live drain (active streamCb)
+                    // while this loop is parked waiting on the next controller chunk.
+                    //
+                    // `next_frame` (not `next`) so a non-controller frame stays an
+                    // `OutputSchema` across the boundary: java's iterator yields those
+                    // untouched, and the demo drops raw `llm_output` frames by
+                    // `instanceof OutputSchema`. Flattening them into
+                    // `ControllerOutputChunk` made the background-completion round
+                    // surface as a spurious `System Agent` SSE bubble.
+                    while let Some(frame) = stream.next_frame().await? {
+                        let sent = match &frame {
+                            StreamFrame::Chunk(chunk) => stream_cb.send_controller_chunk(chunk),
+                            StreamFrame::Raw(schema) => stream_cb.send_output_schema(schema),
+                        };
+                        if let Err(e) = sent {
+                            log::warn!("Stream callback error, continuing: {}", e);
+                        }
+                    }
+                    Ok(serde_json::json!({ "result_type": "streamed", "output": "" }))
+                }
+                .await;
+                if done_tx.send(outcome).is_err() {
+                    log::warn!("duplex streamCb: caller dropped completion channel");
+                }
+            })
+            .await;
     });
+
+    let result = match done_rx.recv() {
+        Ok(r) => r,
+        Err(_) => Err(openjiuwen_core::common::exception::build_error(
+            openjiuwen_core::common::exception::StatusCode::AgentControllerRuntimeError,
+            "duplex streamCb task exited without result",
+        )),
+    };
+
+    // Keep Guard alive until the stream future finishes (recv above).
+    drop(active_stream_cb);
 
     jni_result_or_error(&mut env, result)
 }
@@ -829,6 +935,7 @@ pub extern "system" fn duplex_native_destroy(
     obj: JObject,
 ) {
     let agent_id = duplex_get_agent_id_from_obj(&mut env, &obj);
+    crate::jni_bg_completion_formatter::unbind_java_host(&agent_id);
     remove_duplex_react_agent(&agent_id);
 }
 

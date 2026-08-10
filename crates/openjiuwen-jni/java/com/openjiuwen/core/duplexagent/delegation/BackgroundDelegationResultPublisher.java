@@ -34,12 +34,16 @@ public final class BackgroundDelegationResultPublisher {
             Map<String, Object> result) {
         McpAsyncTaskResultSink sink = resolveSink(abilityManager);
         if (sink == null || session == null) {
+            Loggers.AGENT.info(
+                    "[BARGE-ATTR] async_publish miss reason=sink_null sessionId={} stage={}",
+                    session != null ? session.getSessionId() : null,
+                    STAGE_BACKGROUND_DELEGATION_COMPLETE);
             return;
         }
         String message = extractLlmMessage(result);
         if (message.isBlank()) {
             Loggers.AGENT.warning(
-                    "Background delegation completion produced empty client message, sessionId={}",
+                    "[BARGE-ATTR] async_publish miss reason=empty_message sessionId={}",
                     session.getSessionId());
             return;
         }
@@ -50,9 +54,12 @@ public final class BackgroundDelegationResultPublisher {
         copyToolName(task, payload);
         sink.publish(session.getSessionId(), payload);
         Loggers.AGENT.info(
-                "Published background delegation completion to client sessionId={}, messageLen={}",
+                "[BARGE-ATTR] async_publish hit sessionId={} stage={} messageLen={} callId={} toolName={}",
                 session.getSessionId(),
-                message.length());
+                STAGE_BACKGROUND_DELEGATION_COMPLETE,
+                message.length(),
+                payload.get("call_id"),
+                payload.get("tool_name"));
     }
 
     /**
