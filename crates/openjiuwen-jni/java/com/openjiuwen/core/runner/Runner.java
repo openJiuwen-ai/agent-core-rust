@@ -153,6 +153,10 @@ public final class Runner {
             }
         }
         try {
+            // Streaming path: mid-flight onEvent / JniRemoteToolColumn while poll runs.
+            if (remote.isStreamingEnabled()) {
+                return remote.invokeStreaming(inputsMap, null);
+            }
             return remote.invoke(inputsMap, null);
         } catch (Exception e) {
             // BaseError / nested causes often have a null getMessage(); walk the

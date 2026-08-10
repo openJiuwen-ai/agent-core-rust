@@ -8,6 +8,8 @@ import com.openjiuwen.extensions.a2a.common.A2aJsonTraceLog;
 import com.openjiuwen.extensions.a2a.common.A2aTimingLog;
 import com.openjiuwen.jni.JniA2aServer;
 import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.a2aproject.sdk.jsonrpc.common.wrappers.A2AErrorResponse;
@@ -18,6 +20,9 @@ import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Flux;
 import reactor.core.scheduler.Schedulers;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -68,6 +73,9 @@ public class JsonRpcTransportWrapper {
      */
     public Object handleRequest(String body, Map<String, String> headers, Map<String, Object> metadata) {
         A2aJsonTraceLog.logServerRequest(body);
+        // Rust path replaces OpenJiuwenA2aAgentExecutor — emit DA-assembled here so
+        // first-class Navi-A2A (view=DA-assembled) is not empty.
+        maybeLogAssembledSaToDa(body);
         long requestStartNanos = System.nanoTime();
         String headersJson = headers == null ? "{}" : GSON.toJson(headers);
         String envelopeJson;
@@ -196,5 +204,118 @@ public class JsonRpcTransportWrapper {
 
     private static long elapsedMs(long startNanos) {
         return (System.nanoTime() - startNanos) / 1_000_000L;
+    }
+
+    /**
+     * Mirror Java {@code OpenJiuwenA2aAgentExecutor} inbound assembled trace for
+     * SendMessage / SendStreamingMessage. Best-effort: wire parse failures are
+     * ignored (A2A-JSON already captured the raw body).
+     */
+    private static void maybeLogAssembledSaToDa(String body) {
+        if (body == null || body.isBlank()) {
+            return;
+        }
+        try {
+            JsonObject req = JsonParser.parseString(body).getAsJsonObject();
+            if (!req.has("method") || !req.get("method").isJsonPrimitive()) {
+                return;
+            }
+            String method = req.get("method").getAsString();
+            if (!"SendStreamingMessage".equals(method) && !"SendMessage".equals(method)) {
+                return;
+            }
+            if (!req.has("params") || !req.get("params").isJsonObject()) {
+                return;
+            }
+            JsonObject params = req.getAsJsonObject("params");
+            if (!params.has("message") || !params.get("message").isJsonObject()) {
+                return;
+            }
+            JsonObject message = params.getAsJsonObject("message");
+            Map<String, Object> a2aMessage = wireMessageMap(message);
+            // Mirror ServerMessageConvertUtil / fromA2aMessage for the trace view:
+            // metadata keys (deviceId) must appear on inputs so DA-assembled is not
+            // misleading when diagnosing Context Hub scope.
+            Map<String, Object> inputs = new LinkedHashMap<>();
+            String query = extractQueryText(message);
+            if (query != null && !query.isBlank()) {
+                inputs.put("query", query);
+                inputs.put("subtask", query);
+            }
+            Object contextId = a2aMessage.get("context_id");
+            Object taskId = a2aMessage.get("task_id");
+            if (contextId != null && !inputs.containsKey("conversation_id")) {
+                inputs.put("conversation_id", String.valueOf(contextId));
+            }
+            Object metadata = a2aMessage.get("metadata");
+            if (metadata instanceof Map<?, ?> metaMap) {
+                for (Map.Entry<?, ?> e : metaMap.entrySet()) {
+                    if (e.getKey() != null && e.getValue() != null) {
+                        inputs.putIfAbsent(String.valueOf(e.getKey()), e.getValue());
+                    }
+                }
+            }
+            A2aJsonTraceLog.logAssembledSaToDa(
+                    taskId == null ? "" : String.valueOf(taskId),
+                    contextId == null ? "" : String.valueOf(contextId),
+                    a2aMessage,
+                    inputs);
+        } catch (RuntimeException ignored) {
+            // best-effort first-class marker only
+        }
+    }
+
+    private static Map<String, Object> wireMessageMap(JsonObject message) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        putIfPresent(out, "role", message, "role");
+        putIfPresent(out, "message_id", message, "messageId", "message_id");
+        putIfPresent(out, "context_id", message, "contextId", "context_id");
+        putIfPresent(out, "task_id", message, "taskId", "task_id");
+        if (message.has("metadata") && message.get("metadata").isJsonObject()) {
+            out.put("metadata", GSON.fromJson(message.get("metadata"), Map.class));
+        }
+        if (message.has("parts") && message.get("parts").isJsonArray()) {
+            List<Map<String, Object>> parts = new ArrayList<>();
+            for (JsonElement el : message.getAsJsonArray("parts")) {
+                if (el != null && el.isJsonObject()) {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> part = GSON.fromJson(el, Map.class);
+                    parts.add(part);
+                }
+            }
+            out.put("parts", parts);
+        }
+        return out;
+    }
+
+    private static void putIfPresent(
+            Map<String, Object> out, String key, JsonObject obj, String... fieldNames) {
+        for (String field : fieldNames) {
+            if (obj.has(field) && obj.get(field).isJsonPrimitive()) {
+                out.put(key, obj.get(field).getAsString());
+                return;
+            }
+        }
+    }
+
+    private static String extractQueryText(JsonObject message) {
+        if (!message.has("parts") || !message.get("parts").isJsonArray()) {
+            return null;
+        }
+        JsonArray parts = message.getAsJsonArray("parts");
+        StringBuilder sb = new StringBuilder();
+        for (JsonElement el : parts) {
+            if (el == null || !el.isJsonObject()) {
+                continue;
+            }
+            JsonObject part = el.getAsJsonObject();
+            if (part.has("text") && part.get("text").isJsonPrimitive()) {
+                if (sb.length() > 0) {
+                    sb.append('\n');
+                }
+                sb.append(part.get("text").getAsString());
+            }
+        }
+        return sb.length() == 0 ? null : sb.toString();
     }
 }

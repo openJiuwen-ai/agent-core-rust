@@ -10,7 +10,7 @@ use openjiuwen_core::controller::modules::task_manager::AsyncTaskManager;
 use openjiuwen_core::controller::schema::controller_output::ControllerOutputChunk;
 use openjiuwen_core::controller::task::TaskFilter;
 use openjiuwen_core::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor;
-use openjiuwen_core::session::agent_session::AgentSessionApi;
+use openjiuwen_core::session::agent_session::TaskScopedAgentSessionApi;
 
 pub struct JniDuplexTaskExecutorBridge {
     executor_ref: Arc<GlobalRef>,
@@ -200,7 +200,7 @@ impl DuplexTaskExecutor for JniDuplexTaskExecutorBridge {
     async fn execute_ability(
         &self,
         task_id: &str,
-        session: &AgentSessionApi,
+        session: Arc<TaskScopedAgentSessionApi>,
     ) -> Result<Vec<ControllerOutputChunk>, String> {
         let session_id = session.session_id().to_string();
         let task_json = match self

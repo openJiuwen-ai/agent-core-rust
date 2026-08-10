@@ -16,14 +16,14 @@
 //!   `dispatchCallback(callback, inputsJson, exceptionMsg)` — does NOT set
 //!   `ctx.agent` (singleagent rails don't depend on it). Signature/logic
 //!   untouched, fully isolated.
-//! - duplex (`"com/openjiuwen/jni/JniDuplexReActAgent"`) → 5-arg
-//!   `dispatchCallback(callback, inputsJson, exceptionMsg, agent, roundContextJson)`
+//! - duplex (`"com/openjiuwen/jni/JniDuplexReActAgent"`) → 6-arg
+//!   `dispatchCallback(callback, inputsJson, exceptionMsg, agent, roundContextJson, sessionId)`
 //!   where `agent` is the `GlobalRef` to the Java `DuplexReActAgent` instance
 //!   passed at register time (the Java `this`); the duplex helper sets
-//!   `ctx.agent = agent`, so `ctx.getAgent() instanceof DuplexHostAgent` holds
-//!   and delegation rails (`InFlightLocalToolInterruptRail`) reach
-//!   `getDuplexController().getConfig()`. `roundContextJson` mirrors rust
-//!   task-local round flags onto Java `ReactRoundContext` ThreadLocals.
+//!   `ctx.agent = agent` and, when `sessionId` is non-blank, a forwarding
+//!   session so rails can `writeStream` back into the live Rust OUTPUT stream.
+//!   `roundContextJson` mirrors rust task-local round flags onto Java
+//!   `ReactRoundContext` ThreadLocals.
 //!
 //! The Java `dispatchCallback` helper rebuilds a Java `AgentCallbackContext`
 //! from the JSON inputs + exception and calls `consumer.accept(ctx)`.
@@ -36,8 +36,9 @@ use async_trait::async_trait;
 use jni::objects::JValue;
 
 use openjiuwen_core::common::exception::{BaseError, StatusCode, build_error};
+use openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle;
 use openjiuwen_core::duplexagent::schema::react_round_context as rrc;
-use openjiuwen_core::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail};
+use openjiuwen_core::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail, SessionRef};
 use serde_json::{json, Map, Value};
 
 /// Java class path of the singleagent dispatch helper.
@@ -60,12 +61,11 @@ pub struct JniCallbackRail {
     /// The event this rail is bound to. Only the matching event method calls
     /// back into Java; the others are no-ops.
     event: AgentCallbackEvent,
-    /// Priority (lower runs first) — passed through from Java, currently
-    /// unused by the Rust rail dispatcher but stored for future ordering.
-    #[allow(dead_code)]
+    /// Priority (higher runs first on execute) — passed through from Java and
+    /// used by [`AgentCallbackManager`] ordering.
     priority: i32,
     /// Which Java static `dispatchCallback` helper to invoke. Selects
-    /// singleagent (3-arg) vs duplex (4-arg) dispatch — isolated, neither
+    /// singleagent (3-arg) vs duplex (6-arg) dispatch — isolated, neither
     /// helper's signature is shared with the other.
     dispatch_class: &'static str,
     /// GlobalRef to the Java agent instance (duplex only, the Java
@@ -151,12 +151,24 @@ impl JniCallbackRail {
         }
 
         let inputs_json = ctx.inputs.to_string();
+        let extra_json = serde_json::to_string(&ctx.extra).unwrap_or_else(|_| "{}".to_string());
         let exception_msg = ctx.exception.clone();
+        let session_id = ctx
+            .session
+            .and_then(SessionRef::as_agent_session_api)
+            .map(|s| s.session_id().to_string())
+            .unwrap_or_default();
         let round_context_json = if self.agent_ref.is_some() {
             Self::snapshot_round_context_json()
         } else {
             String::new()
         };
+        // Live transcript published by the react loop right before this fire.
+        // `ctx.context` is only a pre-loop clone, so it must not be used here.
+        // Needed on BOTH paths: the singleagent navi rails
+        // (NaviPoiSelectionRail.afterModelCall) are guarded by
+        // `ctx.getContext() == null` just like the duplex ones.
+        let context_messages_json = rrc::current_rail_context_messages().unwrap_or_default();
 
         tokio::task::block_in_place(|| {
             let vm_ptr = crate::JVM_RAW.load(Ordering::SeqCst);
@@ -173,8 +185,16 @@ impl JniCallbackRail {
             let mut env = vm.attach_current_thread_permanently()
                 .map_err(|e| build_error(StatusCode::AgentControllerRuntimeError, format!("Failed to attach to JVM: {}", e)))?;
 
+            // Mirror Java RunnerA2aAgentHandler / ReActTaskExecutor:
+            // bind DeferredA2aHandoffSettle ThreadLocal from rust task-local so
+            // Interrupt rail resolveA2aTaskId sees currentA2aTaskId().
+            let a2a_for_tls = deferred_a2a_handoff_settle::current_a2a_task_id();
+            bind_java_deferred_a2a_task_id(&mut env, a2a_for_tls.as_deref());
+
             let inputs_jstr = env.new_string(&inputs_json)
                 .map_err(|e| build_error(StatusCode::AgentControllerRuntimeError, format!("Failed to create inputs jstring: {}", e)))?;
+            let extra_jstr = env.new_string(&extra_json)
+                .map_err(|e| build_error(StatusCode::AgentControllerRuntimeError, format!("Failed to create extra jstring: {}", e)))?;
             let exc_jstr = match &exception_msg {
                 Some(m) => env.new_string(m)
                     .map_err(|e| build_error(StatusCode::AgentControllerRuntimeError, format!("Failed to create exception jstring: {}", e)))?
@@ -183,43 +203,86 @@ impl JniCallbackRail {
             };
 
             // Route by dispatch_class + agent_ref:
-            // - duplex (agent_ref present): 5-arg dispatchCallback(..., roundContextJson)
-            //   so Java ReactRoundContext mirrors rust task-local round flags.
-            // - singleagent (agent_ref absent): 3-arg dispatchCallback — isolated.
-            let result: jni::errors::Result<()> = (|| {
+            // - duplex (agent_ref present): 7-arg dispatchCallback → String writeback JSON
+            // - singleagent (agent_ref absent): 4-arg dispatchCallback with extraJson.
+            let result: jni::errors::Result<Option<String>> = (|| {
                 let class = env.find_class(self.dispatch_class)?;
                 if let Some(agent_arc) = &self.agent_ref {
                     let round_jstr = env.new_string(&round_context_json)?;
-                    env.call_static_method(
+                    let session_jstr = env.new_string(&session_id)?;
+                    // Live transcript snapshot -> Java `RailModelContext`, so
+                    // `ctx.getContext()` is non-null. Without it every rail
+                    // branch guarded by `getContext() == null` silently returns
+                    // (e.g. NaviPoiSelectionRail.afterModelCall, which is what
+                    // raises the navi input_required checkpoint).
+                    let context_jstr = env.new_string(&context_messages_json)?;
+                    let ret = env.call_static_method(
                         class,
                         "dispatchCallback",
-                        "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/String;)V",
+                        "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
                         &[
                             JValue::Object(self.callback_ref.as_ref()),
                             JValue::Object(&inputs_jstr),
                             JValue::Object(&exc_jstr),
                             JValue::Object(agent_arc.as_ref()),
                             JValue::Object(&round_jstr),
+                            JValue::Object(&session_jstr),
+                            JValue::Object(&extra_jstr),
+                            JValue::Object(&context_jstr),
                         ],
                     )?;
+                    let obj = ret.l()?;
+                    if obj.is_null() {
+                        return Ok(None);
+                    }
+                    let jstr = jni::objects::JString::from(obj);
+                    let s: String = env.get_string(&jstr)?.into();
+                    Ok(Some(s))
                 } else {
-                    // Singleagent: 3-arg, no agent (isolated, unchanged).
-                    env.call_static_method(
+                    // Singleagent with writeback: sessionId + rail context so
+                    // rails see non-null ctx.getContext() (NaviPoiSelectionRail)
+                    // and mutations (CmsPoiCaptureRail's metadata on the
+                    // ToolMessage, the input_required assistant appended by
+                    // DemoNaviInputRequiredUtil) flow back to Rust.
+                    // dispatchCallbackWithWriteback mirrors the duplex 8-arg
+                    // dispatch — same writeback shape, parsed by the same
+                    // stash_java_rail_writeback.
+                    let session_jstr = env.new_string(&session_id)?;
+                    let context_jstr = env.new_string(&context_messages_json)?;
+                    let ret = env.call_static_method(
                         class,
-                        "dispatchCallback",
-                        "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)V",
+                        "dispatchCallbackWithWriteback",
+                        "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
                         &[
                             JValue::Object(self.callback_ref.as_ref()),
                             JValue::Object(&inputs_jstr),
                             JValue::Object(&exc_jstr),
+                            JValue::Object(&extra_jstr),
+                            JValue::Object(&session_jstr),
+                            JValue::Object(&context_jstr),
                         ],
                     )?;
+                    let obj = ret.l()?;
+                    if obj.is_null() {
+                        return Ok(None);
+                    }
+                    let jstr = jni::objects::JString::from(obj);
+                    let s: String = env.get_string(&jstr)?.into();
+                    Ok(Some(s))
                 }
-                Ok(())
             })();
 
+            // Clear TLS after accept so reused worker threads do not leak the
+            // prior A2A task id (re-bound on every subsequent dispatch).
+            bind_java_deferred_a2a_task_id(&mut env, None);
+
             match result {
-                Ok(_) => Ok(()),
+                Ok(writeback_json) => {
+                    if let Some(json) = writeback_json {
+                        stash_java_rail_writeback(&json, &inputs_json);
+                    }
+                    Ok(())
+                }
                 Err(e) => Err(build_error(
                     StatusCode::AgentControllerRuntimeError,
                     format!("Java dispatchCallback failed: {}", e),
@@ -227,6 +290,109 @@ impl JniCallbackRail {
             }
         })
     }
+}
+
+/// Bind (or clear) Java `DeferredA2aHandoffSettle` ThreadLocal from the rust
+/// task-local A2A task id. `None` / blank clears, matching
+/// `DeferredA2aHandoffSettle.bindA2aTaskId`.
+fn bind_java_deferred_a2a_task_id(env: &mut jni::JNIEnv, a2a_task_id: Option<&str>) {
+    let ok = (|| -> jni::errors::Result<()> {
+        let class = env.find_class(
+            "com/openjiuwen/core/duplexagent/schema/DeferredA2aHandoffSettle",
+        )?;
+        let arg = match a2a_task_id {
+            Some(id) if !id.trim().is_empty() => {
+                let jstr = env.new_string(id)?;
+                jni::objects::JObject::from(jstr)
+            }
+            _ => jni::objects::JObject::null(),
+        };
+        env.call_static_method(
+            class,
+            "bindA2aTaskId",
+            "(Ljava/lang/String;)V",
+            &[JValue::Object(&arg)],
+        )?;
+        Ok(())
+    })();
+    if let Err(e) = ok {
+        eprintln!("DeferredA2aHandoffSettle.bindA2aTaskId failed: {e}");
+    }
+}
+
+/// Parse Java {@code serializeRailWriteback} JSON into the core writeback channel.
+fn stash_java_rail_writeback(json: &str, inputs_json: &str) {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+        return;
+    };
+    let suppress = value
+        .get("suppress_tool_result")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let force_finish = match value.get("force_finish") {
+        Some(serde_json::Value::Null) | None => None,
+        Some(v) => Some(v.clone()),
+    };
+    let tool_result = match value.get("tool_result") {
+        Some(serde_json::Value::Null) | None => None,
+        Some(v) => Some(v.clone()),
+    };
+    let tool_msg = match value.get("tool_msg") {
+        Some(serde_json::Value::Null) | None => None,
+        Some(v) => Some(v.clone()),
+    };
+    // Full EventInputs after the Java rail mutated the ephemeral ctx
+    // (ModelCallInputs.response / messages, ToolCallInputs, …).
+    let inputs = match value.get("inputs") {
+        Some(serde_json::Value::Null) | None => None,
+        Some(v) => Some(v.clone()),
+    };
+    // `ctx.extra` as the Java rail left it. Java rails use it as per-invoke
+    // scratch state that must outlive one dispatch — e.g.
+    // DaCrossDaFirstRoundPlanRail's `_da_first_round_plan_emitted` seal, which
+    // without this re-fires each round and emits a spurious
+    // `【da_planned_tools】-`.
+    let extra: std::collections::HashMap<String, serde_json::Value> = value
+        .get("extra")
+        .and_then(|v| v.as_object())
+        .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        .unwrap_or_default();
+    // Transcript the rail mutated through `ctx.getContext()`; only present when
+    // it actually wrote. ReactLoop drains this onto the live ModelContext right
+    // after the fire returns.
+    if let Some(messages) = value.get("context_messages").filter(|v| v.is_array()) {
+        openjiuwen_core::single_agent::rail_writeback::stash_context_messages(messages.clone());
+    }
+    if !suppress
+        && force_finish.is_none()
+        && tool_result.is_none()
+        && tool_msg.is_none()
+        && inputs.is_none()
+        && extra.is_empty()
+    {
+        return;
+    }
+    let mut call_id = value
+        .get("call_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if call_id.trim().is_empty() {
+        if let Ok(inputs_v) = serde_json::from_str::<serde_json::Value>(inputs_json) {
+            call_id = openjiuwen_core::single_agent::rail_writeback::call_id_from_inputs(&inputs_v);
+        }
+    }
+    openjiuwen_core::single_agent::rail_writeback::stash_for_call(
+        call_id,
+        openjiuwen_core::single_agent::rail_writeback::RailWriteback {
+            force_finish,
+            suppress_tool_result: suppress,
+            extra,
+            tool_result,
+            tool_msg,
+            inputs,
+        },
+    );
 }
 
 #[async_trait]
