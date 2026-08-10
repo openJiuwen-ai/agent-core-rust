@@ -9,6 +9,7 @@
 //! writer semantics.
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::Value;
 
@@ -18,6 +19,92 @@ use crate::session::stream::StreamMode;
 use crate::session::stream_emitter::StreamWriter;
 
 use super::agent_stream_event::AgentStreamEvent;
+
+/// Optional process-wide live drain: push `AgentStreamEvent` straight into the
+/// owning JNI `streamCb` (matched by `reply_id`) while A2A / tool invoke blocks
+/// the React worker. When the handler returns `true`, the session mpsc write is
+/// skipped to avoid double delivery when `ParallelControllerStream` later drains.
+pub type AgentStreamLiveDrainHandler =
+    Arc<dyn Fn(&AgentStreamEvent) -> bool + Send + Sync + 'static>;
+
+/// Called when an [`AgentStreamEventEmitter`] is created so the host can bind
+/// `reply_id` → the currently active `streamCb` (JNI barge routing).
+/// Second arg is the React/`stream_task_id` when available (task-local scope).
+pub type ReplyIdBindHandler = Arc<dyn Fn(&str, Option<&str>) + Send + Sync + 'static>;
+
+/// Called when parallel stream stamps `stream_task_id` under the JNI streamCb
+/// scope so reply_id bind can resolve ownership without `stack.last()`.
+pub type StreamTaskBindHandler = Arc<dyn Fn(&str) + Send + Sync + 'static>;
+
+fn live_drain_slot() -> &'static Mutex<Option<AgentStreamLiveDrainHandler>> {
+    static CELL: OnceLock<Mutex<Option<AgentStreamLiveDrainHandler>>> = OnceLock::new();
+    CELL.get_or_init(|| Mutex::new(None))
+}
+
+fn reply_id_bind_slot() -> &'static Mutex<Option<ReplyIdBindHandler>> {
+    static CELL: OnceLock<Mutex<Option<ReplyIdBindHandler>>> = OnceLock::new();
+    CELL.get_or_init(|| Mutex::new(None))
+}
+
+fn stream_task_bind_slot() -> &'static Mutex<Option<StreamTaskBindHandler>> {
+    static CELL: OnceLock<Mutex<Option<StreamTaskBindHandler>>> = OnceLock::new();
+    CELL.get_or_init(|| Mutex::new(None))
+}
+
+/// Install a process-wide live drain handler (called from JNI OnLoad).
+pub fn set_agent_stream_live_drain_handler(handler: Option<AgentStreamLiveDrainHandler>) {
+    *live_drain_slot().lock().unwrap_or_else(|e| e.into_inner()) = handler;
+}
+
+/// Install a process-wide reply_id→streamCb bind hook (called from JNI OnLoad).
+pub fn set_reply_id_bind_handler(handler: Option<ReplyIdBindHandler>) {
+    *reply_id_bind_slot().lock().unwrap_or_else(|e| e.into_inner()) = handler;
+}
+
+/// Install stream_task_id→streamCb ownership hook (JNI OnLoad).
+pub fn set_stream_task_bind_handler(handler: Option<StreamTaskBindHandler>) {
+    *stream_task_bind_slot().lock().unwrap_or_else(|e| e.into_inner()) = handler;
+}
+
+/// Notify the host that a new emitter `reply_id` belongs to the active streamCb.
+pub fn notify_reply_id_bound(reply_id: &str) {
+    if reply_id.is_empty() {
+        return;
+    }
+    let handler = reply_id_bind_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if let Some(h) = handler {
+        let task_id = crate::duplexagent::schema::react_round_context::current_task_id();
+        h(reply_id, task_id.as_deref());
+    }
+}
+
+/// Notify the host that `stream_task_id` was stamped for the active streamCb.
+pub fn notify_stream_task_bound(stream_task_id: &str) {
+    if stream_task_id.is_empty() {
+        return;
+    }
+    let handler = stream_task_bind_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if let Some(h) = handler {
+        h(stream_task_id);
+    }
+}
+
+fn invoke_agent_stream_live_drain(event: &AgentStreamEvent) -> bool {
+    let handler = live_drain_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let Some(h) = handler else {
+        return false;
+    };
+    h(event)
+}
 
 /// State key marking that agent-event streaming is enabled for a session.
 pub const AGENT_EVENTS_ENABLED_STATE_KEY: &str = "_agent_events_stream_enabled";
@@ -113,8 +200,64 @@ pub(crate) fn write_agent_stream_event_inner(
     if !has_agent_events_inner(session) {
         return Ok(());
     }
+    // Prefer live drain into the owning JNI streamCb (matched by reply_id)
+    // when registered. That path reaches Java mid-flight while A2A blocks a
+    // worker; writing only to the session mpsc would wait for
+    // ParallelControllerStream::next to drain. Never fall back to the newest
+    // streamCb — that mis-attributes barge POI to the interrupting query.
+    if invoke_agent_stream_live_drain(event) {
+        return Ok(());
+    }
+    // Background U*d has no streamCb (live_drain miss). Falling through to the
+    // shared session mpsc lets the still-open FG ParallelControllerStream drain
+    // those frames into CHAT-STREAM as event=message (「后台 navi-agent…」).
+    // Java has no live_drain; gold keeps U*d text on ASYNC_SUMMARY. With
+    // live_drain, an unowned reply_id must not pollute the FG queue.
+    if crate::duplexagent::schema::react_round_context::is_background_completion_round() {
+        return Ok(());
+    }
     let mgr = session.stream_writer_manager();
     let emitter = mgr.get_stream_emitter();
     let writer = StreamWriter::new(StreamMode::Custom, emitter);
     writer.write_sync(event.to_output_schema())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::duplexagent::stream::agent_stream_event::AgentStreamEvent;
+    use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
+    #[test]
+    fn live_drain_handler_receives_reply_id() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits2 = Arc::clone(&hits);
+        set_agent_stream_live_drain_handler(Some(Arc::new(move |event| {
+            if event.reply_id() == Some("reply-barge-1") {
+                hits2.fetch_add(1, AtomicOrdering::SeqCst);
+                return true;
+            }
+            false
+        })));
+        let event = AgentStreamEvent::agent_start("reply-barge-1");
+        assert!(invoke_agent_stream_live_drain(&event));
+        assert_eq!(hits.load(AtomicOrdering::SeqCst), 1);
+        let other = AgentStreamEvent::agent_start("reply-other");
+        assert!(!invoke_agent_stream_live_drain(&other));
+        set_agent_stream_live_drain_handler(None);
+    }
+
+    #[test]
+    fn notify_reply_id_bound_invokes_handler() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits2 = Arc::clone(&hits);
+        set_reply_id_bind_handler(Some(Arc::new(move |rid, _task| {
+            if rid == "reply-x" {
+                hits2.fetch_add(1, AtomicOrdering::SeqCst);
+            }
+        })));
+        notify_reply_id_bound("reply-x");
+        assert_eq!(hits.load(AtomicOrdering::SeqCst), 1);
+        set_reply_id_bind_handler(None);
+    }
 }

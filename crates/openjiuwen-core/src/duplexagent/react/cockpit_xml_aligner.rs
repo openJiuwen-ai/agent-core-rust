@@ -3,17 +3,15 @@
 //! Port of the BBP demo `CockpitXmlOutputAligner` +
 //! `AlignCockpitXmlToolCallsRail` semantics. Cockpit SA prompts ask the model
 //! to emit `<say>` / `<tool_call>` / `<function=...>` / `<parameter=...>` in
-//! assistant content; the ReAct loop only executes native `tool_calls`. In
-//! the java demo an AFTER_MODEL rail lifts the XML into native tool calls by
-//! mutating the assistant message in place; on the rust path that rail
-//! bridge is one-way (mutations never flow back), so the alignment is
-//! inlined natively in the loop — same precedent as the deferred-A2A-handoff
-//! inlining in `react_task_executor`.
+//! assistant content; the ReAct loop only executes native `tool_calls`.
 //!
-//! Applied unconditionally but gated on [`contains_cockpit_xml`]: for
-//! non-cockpit content every entry point is a no-op, so non-cockpit agents
-//! (navi/media/... whose java counterparts register no such rail) are
-//! unaffected in practice — their models never emit these tags.
+//! Preferred path: demo `AlignCockpitXmlToolCallsRail` mutates Java
+//! `ModelCallInputs.response`, JNI writeback syncs it onto Rust `ctx.inputs`,
+//! and `railed_call_model` returns `read_model_call_response(ctx)`.
+//!
+//! This module remains as a **fallback** when the demo rail is absent or
+//! writeback misses — gated on [`contains_cockpit_xml`] so non-cockpit agents
+//! are unaffected.
 
 use regex::Regex;
 use serde_json::{Map, Value};
@@ -173,11 +171,8 @@ fn visible_equals(original: &str, visible: &str) -> bool {
     original.trim() == visible.trim()
 }
 
-/// The rail-equivalent in-place mutation on the loop's assistant message.
-/// No-op for non-cockpit content. Mirrors
-/// `AlignCockpitXmlToolCallsRail.afterModelCall` (priority ordering is moot —
-/// this runs before any AFTER_MODEL rails fire, so rails observe the aligned
-/// message, same as the java priority=5-first ordering).
+/// Fallback in-place align when demo AFTER_MODEL writeback did not strip
+/// cockpit XML. No-op for non-cockpit content.
 pub fn align_assistant_message(msg: &mut AssistantMessage) {
     let Some(content) = msg.content.as_str() else { return };
     if !contains_cockpit_xml(content) {

@@ -25,6 +25,7 @@ use serde_json::Value;
 use tokio::task_local;
 
 use crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter;
+use crate::session::agent_session::TaskScopedAgentSessionApi;
 use super::remote_delegation_progress::RemoteDelegationProgressPayload;
 
 /// Extra-map key under which Java stashed the context engine.
@@ -49,6 +50,22 @@ struct ReactRoundState {
     /// `resolve_stream_event_emitter`. `Option<Arc<...>>` because the emitter
     /// is not `Clone` (AtomicBool/Mutex state) and must be shared by `Arc`.
     stream_event_emitter: Option<Arc<AgentStreamEventEmitter>>,
+    /// Task-scoped session for OUTPUT `writeStream` routing (Java polymorphic
+    /// `TaskScopedAgentSessionApi.writeStream`). Bound by `ReActTaskExecutor`
+    /// when `DuplexTaskScheduler` passes the TaskScoped session into
+    /// `execute_ability`.
+    task_scoped_session: Option<Arc<TaskScopedAgentSessionApi>>,
+    /// Id of the in-flight chat-model invocation, so the framework
+    /// `Before request chat model` log can carry the same `model_call_id` as
+    /// `[LLM-INPUT]` / `[LLM-OUTPUT]`. Java keeps this in a separate
+    /// `ModelCallIdContext` ThreadLocal; it lives here because the rust LLM
+    /// call crosses `.await` points onto other worker threads.
+    model_call_id: Option<String>,
+    /// Serialized live transcript for the in-flight rail dispatch, so JNI rails
+    /// get a non-null `ctx.getContext()`. Java passes the live `ModelContext`
+    /// object into a per-invoke ctx; rust owns it behind `&mut` and cannot lend
+    /// it over JNI, so the loop republishes a snapshot before each rail fire.
+    rail_context_messages: Option<String>,
 }
 
 task_local! {
@@ -61,16 +78,26 @@ fn with_state<R>(f: impl FnOnce(&mut ReactRoundState) -> R) -> Option<R> {
 
 /// Bind a task scope for the duration of `future`. `task_id` is cleared when
 /// blank; `stamp_round` is always reset - mirrors Java `bindTaskScope`.
+///
+/// On exit, drops any rail-writeback slots this round left behind. Those
+/// channels are keyed by this task id (see
+/// `single_agent::rail_writeback::scope_key`); a round that force-finishes
+/// before draining them would otherwise leak an entry per task.
 pub async fn bind_task_scope<R, F>(task_id: Option<String>, future: F) -> R
 where
     F: std::future::Future<Output = R>,
 {
     let task_id = task_id.filter(|s| !s.trim().is_empty());
+    let reap = task_id.clone();
     let state = ReactRoundState {
         task_id,
         ..Default::default()
     };
-    REACT_ROUND.scope(RefCell::new(state), future).await
+    let out = REACT_ROUND.scope(RefCell::new(state), future).await;
+    if let Some(id) = reap {
+        crate::single_agent::rail_writeback::clear_scope(&id);
+    }
+    out
 }
 
 pub fn current_task_id() -> Option<String> {
@@ -151,6 +178,62 @@ pub fn get_remote_delegation_progress_stage() -> Option<String> {
         .flatten()
 }
 
+/// Bind the current chat-model invocation id; blank clears the slot - mirrors
+/// Java `ModelCallIdContext.set`.
+pub fn set_model_call_id(model_call_id: &str) {
+    let trimmed = model_call_id.trim();
+    let _ = with_state(|s| {
+        s.model_call_id = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    });
+}
+
+/// Current chat-model invocation id, or `None` outside a bound scope - mirrors
+/// Java `ModelCallIdContext.get` (which returns `""` for unset).
+pub fn current_model_call_id() -> Option<String> {
+    REACT_ROUND
+        .try_with(|c| c.borrow().model_call_id.clone())
+        .ok()
+        .flatten()
+}
+
+/// Bind the live transcript snapshot for the in-flight rail dispatch; blank
+/// clears the slot.
+///
+/// Java keeps one `AgentCallbackContext` per invoke with `setContext(context)`
+/// called once, so rails always see the live `ModelContext`. Rust holds the
+/// context behind `&mut` (the `ctx.context` field is a stale pre-loop clone),
+/// and the JNI bridge cannot lend a `&mut` across the boundary - so the loop
+/// publishes a fresh snapshot here right before firing rails, and the bridge
+/// reads it to build the Java-side `RailModelContext`.
+pub fn set_rail_context_messages(messages_json: &str) {
+    let trimmed = messages_json.trim();
+    let _ = with_state(|s| {
+        s.rail_context_messages = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    });
+}
+
+/// Live transcript snapshot for the in-flight rail dispatch, if published.
+pub fn current_rail_context_messages() -> Option<String> {
+    REACT_ROUND
+        .try_with(|c| c.borrow().rail_context_messages.clone())
+        .ok()
+        .flatten()
+}
+
+/// Clear the current chat-model invocation id - mirrors Java
+/// `ModelCallIdContext.clear`.
+pub fn clear_model_call_id() {
+    let _ = with_state(|s| s.model_call_id = None);
+}
+
 pub fn bind_remote_delegation_progress_payload(payload: Option<RemoteDelegationProgressPayload>) {
     let _ = with_state(|s| s.progress_payload = payload);
 }
@@ -187,6 +270,21 @@ pub fn set_stream_event_emitter(emitter: Arc<AgentStreamEventEmitter>) {
 pub fn current_stream_event_emitter() -> Option<Arc<AgentStreamEventEmitter>> {
     REACT_ROUND
         .try_with(|c| c.borrow().stream_event_emitter.clone())
+        .ok()
+        .flatten()
+}
+
+/// Bind the TaskScoped session used for OUTPUT `writeStream` routing within the
+/// current task scope. Mirrors Java passing `TaskScopedAgentSessionApi` into
+/// `executeAbility` so `session.writeStream` routes by `currentTaskId`.
+pub fn set_task_scoped_session(session: Arc<TaskScopedAgentSessionApi>) {
+    let _ = with_state(|s| s.task_scoped_session = Some(session));
+}
+
+/// Current TaskScoped session for OUTPUT writes, if bound.
+pub fn current_task_scoped_session() -> Option<Arc<TaskScopedAgentSessionApi>> {
+    REACT_ROUND
+        .try_with(|c| c.borrow().task_scoped_session.clone())
         .ok()
         .flatten()
 }

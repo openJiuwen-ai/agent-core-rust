@@ -49,8 +49,12 @@ pub const UA_GATE_STATE_KEY: &str = "ua_gate_state";
 /// [`ua_commit_helper`] module docs), but the flag is kept for API parity so a
 /// future native checkpoint path can gate on it.
 pub fn wire_checkpoint_persist(config: Option<&DuplexControllerConfig>) {
+    // UA atomicity alone also needs the shared buffer: rust ContextEngine
+    // hands out clones, so barge placeholder can only see mid-loop UA with
+    // tool_calls via persist/hydrate (Java getContext sees the live object).
     let enabled = config_support::is_parallel_session_queries_enabled(config)
-        || config_support::is_parallel_coordination_enabled(config);
+        || config_support::is_parallel_coordination_enabled(config)
+        || config_support::is_session_ua_atomicity_enabled(config);
     set_checkpoint_persist_enabled(enabled);
 }
 

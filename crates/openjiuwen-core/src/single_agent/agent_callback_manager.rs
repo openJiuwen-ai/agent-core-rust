@@ -11,7 +11,7 @@
 //! registry. Rust has no equivalent global callback registry in the sunk core,
 //! so this manager dispatches **in-process**: rails and callbacks live in
 //! `self` and `execute` fires them directly. The dispatch semantics (priority
-//! ordering, lower-runs-first, registration-order ties) match Java; only the
+//! ordering, higher-runs-first, registration-order ties) match Java; only the
 //! storage/retrieval mechanism differs.
 //!
 //! ## Reflection → trait dispatch
@@ -72,7 +72,7 @@ pub trait AgentCallback: Send + Sync {
 }
 
 /// A registered standalone callback: the callback object, the event it is
-/// bound to, and its priority (lower runs first; ties broken by registration
+/// bound to, and its priority (higher runs first; ties broken by registration
 /// order — Rust's stable sort preserves insertion order for equal keys).
 struct RegisteredCallback {
     callback: Arc<dyn AgentCallback>,
@@ -187,7 +187,7 @@ impl AgentCallbackManager {
         Some(self.rails.remove(pos))
     }
 
-    /// Register a standalone callback for an event with a priority (lower runs
+    /// Register a standalone callback for an event with a priority (higher runs
     /// first). Mirrors Java's `registerCallback(event, callback, priority)`.
     /// The `Arc<dyn AgentCallback>` allows the caller to retain a clone for
     /// later [`Self::unregister_callback`] (identity match via `Arc::ptr_eq`).
@@ -266,7 +266,7 @@ impl AgentCallbackManager {
         !self.rails.is_empty() || self.callbacks.iter().any(|r| r.event == event)
     }
 
-    /// Execute all hooks for an event in priority order (lower runs first;
+    /// Execute all hooks for an event in priority order (higher runs first;
     /// registration order breaks ties via Rust's stable sort). Mirrors Java's
     /// `execute(event, ctx)`.
     ///
@@ -327,27 +327,37 @@ impl AgentCallbackManager {
             }
         }
 
-        // Sort by priority ascending (lower runs first). Stable sort keeps
+        // Sort by priority descending (higher runs first). Stable sort keeps
         // registration order for ties — matching Java's
-        // `Integer.compare(right.priority(), left.priority())` final order.
+        // `Integer.compare(right.priority(), left.priority())`.
         entries.sort_by_key(|e| match e {
-            Entry::Rail(_, p) | Entry::RailShared(_, p) | Entry::Callback(_, p) => *p,
+            Entry::Rail(_, p) | Entry::RailShared(_, p) | Entry::Callback(_, p) => {
+                std::cmp::Reverse(*p)
+            }
         });
 
         for entry in entries {
             match entry {
                 Entry::Rail(rail, _) => {
                     // fire_rail_event takes `&AgentCallbackContext`; `ctx` is
-                    // `&mut`, reborrowed immutably here (the rail may not
-                    // mutate the context — matching Java's rail hook signature
-                    // `void beforeToolCall(AgentCallbackContext ctx)`).
+                    // `&mut`, reborrowed immutably here. JNI rails mutate a
+                    // Java-side copy and stash writeback (force-finish /
+                    // EventInputs); apply that onto the live Rust ctx before
+                    // the next rail so priority order matches in-process Java
+                    // (shared mutable ctx).
                     fire_rail_event(rail, event, ctx).await;
+                    crate::single_agent::rail_writeback::apply_pending_inputs(ctx);
+                    crate::single_agent::rail_writeback::apply_pending_extra(ctx);
                 }
                 Entry::RailShared(rail_arc, _) => {
                     fire_rail_event(rail_arc.as_ref(), event, ctx).await;
+                    crate::single_agent::rail_writeback::apply_pending_inputs(ctx);
+                    crate::single_agent::rail_writeback::apply_pending_extra(ctx);
                 }
                 Entry::Callback(cb, _) => {
                     cb.fire(ctx).await;
+                    crate::single_agent::rail_writeback::apply_pending_inputs(ctx);
+                    crate::single_agent::rail_writeback::apply_pending_extra(ctx);
                 }
             }
         }
@@ -376,13 +386,48 @@ mod tests {
     use std::sync::Arc;
     use std::sync::Mutex;
 
-    /// A rail that records every event it receives via its overridden hooks.
+    /// A rail that records every event it receives via its overridden hooks,
+    /// and optionally appends its priority to `order` (for priority-sort tests).
     /// Overridden: before_tool_call, after_tool_call, on_tool_exception — the
     /// three tool-lifecycle hooks `fire_tool_event` fires. Other hooks stay
     /// no-op (the trait default), exercising the "overridden-only" semantics.
     struct RecordingRail {
         events: Arc<Mutex<Vec<AgentCallbackEvent>>>,
+        order: Option<Arc<Mutex<Vec<&'static str>>>>,
+        label: &'static str,
         priority: i32,
+    }
+
+    impl RecordingRail {
+        fn new(events: Arc<Mutex<Vec<AgentCallbackEvent>>>, priority: i32) -> Self {
+            Self {
+                events,
+                order: None,
+                label: "",
+                priority,
+            }
+        }
+
+        fn with_order(
+            events: Arc<Mutex<Vec<AgentCallbackEvent>>>,
+            order: Arc<Mutex<Vec<&'static str>>>,
+            label: &'static str,
+            priority: i32,
+        ) -> Self {
+            Self {
+                events,
+                order: Some(order),
+                label,
+                priority,
+            }
+        }
+
+        fn record(&self, event: AgentCallbackEvent) {
+            self.events.lock().unwrap().push(event);
+            if let Some(order) = &self.order {
+                order.lock().unwrap().push(self.label);
+            }
+        }
     }
 
     #[async_trait]
@@ -391,22 +436,13 @@ mod tests {
             self.priority
         }
         async fn before_tool_call(&self, _ctx: &AgentCallbackContext<'_>) {
-            self.events
-                .lock()
-                .unwrap()
-                .push(AgentCallbackEvent::BeforeToolCall);
+            self.record(AgentCallbackEvent::BeforeToolCall);
         }
         async fn after_tool_call(&self, _ctx: &AgentCallbackContext<'_>) {
-            self.events
-                .lock()
-                .unwrap()
-                .push(AgentCallbackEvent::AfterToolCall);
+            self.record(AgentCallbackEvent::AfterToolCall);
         }
         async fn on_tool_exception(&self, _ctx: &AgentCallbackContext<'_>) {
-            self.events
-                .lock()
-                .unwrap()
-                .push(AgentCallbackEvent::OnToolException);
+            self.record(AgentCallbackEvent::OnToolException);
         }
     }
 
@@ -414,13 +450,51 @@ mod tests {
     struct RecordingCallback {
         event: AgentCallbackEvent,
         events: Arc<Mutex<Vec<AgentCallbackEvent>>>,
+        order: Option<Arc<Mutex<Vec<&'static str>>>>,
+        label: &'static str,
+        #[allow(dead_code)]
         priority: i32,
+    }
+
+    impl RecordingCallback {
+        fn new(
+            event: AgentCallbackEvent,
+            events: Arc<Mutex<Vec<AgentCallbackEvent>>>,
+            priority: i32,
+        ) -> Self {
+            Self {
+                event,
+                events,
+                order: None,
+                label: "",
+                priority,
+            }
+        }
+
+        fn with_order(
+            event: AgentCallbackEvent,
+            events: Arc<Mutex<Vec<AgentCallbackEvent>>>,
+            order: Arc<Mutex<Vec<&'static str>>>,
+            label: &'static str,
+            priority: i32,
+        ) -> Self {
+            Self {
+                event,
+                events,
+                order: Some(order),
+                label,
+                priority,
+            }
+        }
     }
 
     #[async_trait]
     impl AgentCallback for RecordingCallback {
         async fn fire(&self, _ctx: &AgentCallbackContext<'_>) {
             self.events.lock().unwrap().push(self.event);
+            if let Some(order) = &self.order {
+                order.lock().unwrap().push(self.label);
+            }
         }
     }
 
@@ -433,10 +507,7 @@ mod tests {
     #[tokio::test]
     async fn execute_fires_rail_overridden_hook_only() {
         let events = Arc::new(Mutex::new(Vec::new()));
-        let rail = RecordingRail {
-            events: events.clone(),
-            priority: 50,
-        };
+        let rail = RecordingRail::new(events.clone(), 50);
         let mut mgr = AgentCallbackManager::new("agent-1");
         mgr.register_rail(Box::new(rail));
 
@@ -458,11 +529,11 @@ mod tests {
     #[tokio::test]
     async fn execute_fires_standalone_callback() {
         let events = Arc::new(Mutex::new(Vec::new()));
-        let cb = Arc::new(RecordingCallback {
-            event: AgentCallbackEvent::AfterModelCall,
-            events: events.clone(),
-            priority: 100,
-        });
+        let cb = Arc::new(RecordingCallback::new(
+            AgentCallbackEvent::AfterModelCall,
+            events.clone(),
+            100,
+        ));
         let mut mgr = AgentCallbackManager::new("agent-1");
         mgr.register_callback(AgentCallbackEvent::AfterModelCall, cb, 100);
 
@@ -476,26 +547,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn execute_orders_by_priority_lower_first() {
-        // Two rails: priority 100 and priority 10. Lower (10) must run first.
+    async fn execute_orders_by_priority_higher_first() {
+        // Two rails: priority 100 and priority 10. Higher (100) must run first
+        // (Java: Integer.compare(right.priority(), left.priority())).
         let events = Arc::new(Mutex::new(Vec::new()));
-        let rail_low = RecordingRail {
-            events: events.clone(),
-            priority: 10,
-        };
-        let rail_high = RecordingRail {
-            events: events.clone(),
-            priority: 100,
-        };
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let rail_low = RecordingRail::with_order(events.clone(), order.clone(), "p10", 10);
+        let rail_high = RecordingRail::with_order(events.clone(), order.clone(), "p100", 100);
         let mut mgr = AgentCallbackManager::new("agent-1");
-        // Register high first to verify the sort (not registration order) wins.
-        mgr.register_rail(Box::new(rail_high));
+        // Register low first to verify the sort (not registration order) wins.
         mgr.register_rail(Box::new(rail_low));
+        mgr.register_rail(Box::new(rail_high));
 
         let mut ctx = make_ctx(AgentCallbackEvent::BeforeToolCall);
         mgr.execute(AgentCallbackEvent::BeforeToolCall, &mut ctx)
             .await;
-        // Both fired exactly once, in priority order.
         assert_eq!(
             events.lock().unwrap().as_slice(),
             &[
@@ -503,40 +569,39 @@ mod tests {
                 AgentCallbackEvent::BeforeToolCall,
             ]
         );
+        assert_eq!(order.lock().unwrap().as_slice(), &["p100", "p10"]);
     }
 
     #[tokio::test]
     async fn execute_mixes_rails_and_callbacks_in_priority_order() {
-        // Rail priority 50, callback priority 10 → callback fires first.
+        // Rail priority 50, callback priority 10 → rail fires first (higher first).
         let rail_events = Arc::new(Mutex::new(Vec::new()));
         let cb_events = Arc::new(Mutex::new(Vec::new()));
-        let rail = RecordingRail {
-            events: rail_events.clone(),
-            priority: 50,
-        };
-        let cb = Arc::new(RecordingCallback {
-            event: AgentCallbackEvent::BeforeToolCall,
-            events: cb_events.clone(),
-            priority: 10,
-        });
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let rail = RecordingRail::with_order(rail_events.clone(), order.clone(), "rail", 50);
+        let cb = Arc::new(RecordingCallback::with_order(
+            AgentCallbackEvent::BeforeToolCall,
+            cb_events.clone(),
+            order.clone(),
+            "callback",
+            10,
+        ));
         let mut mgr = AgentCallbackManager::new("agent-1");
-        mgr.register_rail(Box::new(rail));
         mgr.register_callback(AgentCallbackEvent::BeforeToolCall, cb, 10);
+        mgr.register_rail(Box::new(rail));
 
         let mut ctx = make_ctx(AgentCallbackEvent::BeforeToolCall);
         mgr.execute(AgentCallbackEvent::BeforeToolCall, &mut ctx)
             .await;
         assert_eq!(cb_events.lock().unwrap().len(), 1);
         assert_eq!(rail_events.lock().unwrap().len(), 1);
+        assert_eq!(order.lock().unwrap().as_slice(), &["rail", "callback"]);
     }
 
     #[tokio::test]
     async fn unregister_rail_by_identity_removes_it() {
         let events = Arc::new(Mutex::new(Vec::new()));
-        let rail = RecordingRail {
-            events: events.clone(),
-            priority: 50,
-        };
+        let rail = RecordingRail::new(events.clone(), 50);
         let mut mgr = AgentCallbackManager::new("agent-1");
         // register_rail returns a `&dyn AgentRail` pointing at the stored Box's
         // allocation — the same data pointer unregister_rail compares against.
@@ -560,11 +625,11 @@ mod tests {
         let events = Arc::new(Mutex::new(Vec::new()));
         // Declare as the trait-object type so Arc::clone yields
         // `Arc<dyn AgentCallback>` (matches register/unregister signatures).
-        let cb: Arc<dyn AgentCallback> = Arc::new(RecordingCallback {
-            event: AgentCallbackEvent::AfterModelCall,
-            events: events.clone(),
-            priority: 100,
-        });
+        let cb: Arc<dyn AgentCallback> = Arc::new(RecordingCallback::new(
+            AgentCallbackEvent::AfterModelCall,
+            events.clone(),
+            100,
+        ));
         let mut mgr = AgentCallbackManager::new("agent-1");
         // Register with a clone of the Arc; keep `cb` for unregistration.
         mgr.register_callback(AgentCallbackEvent::AfterModelCall, Arc::clone(&cb), 100);
@@ -585,11 +650,11 @@ mod tests {
 
     #[tokio::test]
     async fn clear_event_drops_standalone_callbacks_only() {
-        let cb1 = Arc::new(RecordingCallback {
-            event: AgentCallbackEvent::BeforeToolCall,
-            events: Arc::new(Mutex::new(Vec::new())),
-            priority: 100,
-        });
+        let cb1 = Arc::new(RecordingCallback::new(
+            AgentCallbackEvent::BeforeToolCall,
+            Arc::new(Mutex::new(Vec::new())),
+            100,
+        ));
         let mut mgr = AgentCallbackManager::new("agent-1");
         mgr.register_callback(AgentCallbackEvent::BeforeToolCall, cb1, 100);
         assert!(mgr.has_hooks(AgentCallbackEvent::BeforeToolCall));
@@ -600,19 +665,16 @@ mod tests {
     #[tokio::test]
     async fn clear_all_removes_rails_and_callbacks() {
         let events = Arc::new(Mutex::new(Vec::new()));
-        let rail = RecordingRail {
-            events: events.clone(),
-            priority: 50,
-        };
+        let rail = RecordingRail::new(events.clone(), 50);
         let mut mgr = AgentCallbackManager::new("agent-1");
         mgr.register_rail(Box::new(rail));
         mgr.register_callback(
             AgentCallbackEvent::BeforeToolCall,
-            Arc::new(RecordingCallback {
-                event: AgentCallbackEvent::BeforeToolCall,
-                events: Arc::new(Mutex::new(Vec::new())),
-                priority: 100,
-            }),
+            Arc::new(RecordingCallback::new(
+                AgentCallbackEvent::BeforeToolCall,
+                Arc::new(Mutex::new(Vec::new())),
+                100,
+            )),
             100,
         );
         assert!(mgr.has_hooks(AgentCallbackEvent::BeforeToolCall));
@@ -629,10 +691,7 @@ mod tests {
         // The AgentCallbackFirer impl wires AgentCallbackContext::fire →
         // manager.execute. Verify the dispatch path end-to-end.
         let events = Arc::new(Mutex::new(Vec::new()));
-        let rail = RecordingRail {
-            events: events.clone(),
-            priority: 50,
-        };
+        let rail = RecordingRail::new(events.clone(), 50);
         let mut mgr = AgentCallbackManager::new("agent-1");
         mgr.register_rail(Box::new(rail));
 

@@ -923,7 +923,7 @@ impl DuplexTaskScheduler {
             Some(secs) if secs > 0.0 => {
                 match tokio::time::timeout(
                     Duration::from_secs_f64(secs),
-                    self.execute_task(task_id, &session),
+                    self.execute_task(task_id, Arc::clone(&session)),
                 )
                 .await
                 {
@@ -931,7 +931,7 @@ impl DuplexTaskScheduler {
                     Err(_elapsed) => Err(format!("Task timeout after {} seconds", secs)),
                 }
             }
-            _ => self.execute_task(task_id, &session).await,
+            _ => self.execute_task(task_id, Arc::clone(&session)).await,
         };
         if let Err(msg) = &exec_result {
             log::error!("Task {} execution failed: {}", task_id, msg);
@@ -951,11 +951,11 @@ impl DuplexTaskScheduler {
     async fn execute_task(
         &self,
         task_id: &str,
-        session: &TaskScopedAgentSessionApi,
+        session: Arc<TaskScopedAgentSessionApi>,
     ) -> Result<(), String> {
-        parallel_support::set_current_task(session, task_id);
-        let result = self.execute_task_body(task_id, session).await;
-        parallel_support::clear_current_task(session);
+        parallel_support::set_current_task(session.as_ref(), task_id);
+        let result = self.execute_task_body(task_id, Arc::clone(&session)).await;
+        parallel_support::clear_current_task(session.as_ref());
         result
     }
 
@@ -965,7 +965,7 @@ impl DuplexTaskScheduler {
     async fn execute_task_body(
         &self,
         task_id: &str,
-        session: &TaskScopedAgentSessionApi,
+        session: Arc<TaskScopedAgentSessionApi>,
     ) -> Result<(), String> {
         let tasks = self
             .task_manager
@@ -983,9 +983,11 @@ impl DuplexTaskScheduler {
             let empty = serde_json::Value::Object(serde_json::Map::new());
             let _ = session.get_inner().pre_run(Some(&empty)).await;
         }
-        let result = self.execute_task_body_core(task_id, session, &task).await;
+        let result = self
+            .execute_task_body_core(task_id, Arc::clone(&session), &task)
+            .await;
         if checkpoint_round {
-            self.post_run_background_checkpoint(session).await;
+            self.post_run_background_checkpoint(session.as_ref()).await;
         }
         result
     }
@@ -1000,7 +1002,7 @@ impl DuplexTaskScheduler {
     async fn execute_task_body_core(
         &self,
         task_id: &str,
-        session: &TaskScopedAgentSessionApi,
+        session: Arc<TaskScopedAgentSessionApi>,
         task: &Task,
     ) -> Result<(), String> {
         let executor = self
@@ -1017,8 +1019,10 @@ impl DuplexTaskScheduler {
         self.task_manager
             .update_task_status(task_id, TaskStatus::Working, None)
             .await;
+        // Pass the same TaskScoped session (Java `executeAbility(taskId, session)`);
+        // do NOT strip to get_inner() — OUTPUT writes must route by current_task_id.
         let chunks = executor
-            .execute_ability(task_id, session.get_inner())
+            .execute_ability(task_id, Arc::clone(&session))
             .await?;
         for mut chunk in chunks {
             parallel_support::stamp_task_id(&mut chunk, task_id);
@@ -1029,8 +1033,11 @@ impl DuplexTaskScheduler {
                     self.task_manager
                         .update_task_status(task_id, TaskStatus::Completed, None)
                         .await;
-                    self.publish_task_event_safely(task_id, session, &chunk).await;
-                    let _ = self.write_task_stream(session, task_id, &chunk).await;
+                    self.publish_task_event_safely(task_id, session.as_ref(), &chunk)
+                        .await;
+                    let _ = self
+                        .write_task_stream(session.as_ref(), task_id, &chunk)
+                        .await;
                     break;
                 }
                 "task_interaction" => {
@@ -1038,8 +1045,11 @@ impl DuplexTaskScheduler {
                     self.task_manager
                         .update_task_status(task_id, TaskStatus::InputRequired, None)
                         .await;
-                    self.publish_task_event_safely(task_id, session, &chunk).await;
-                    let _ = self.write_task_stream(session, task_id, &chunk).await;
+                    self.publish_task_event_safely(task_id, session.as_ref(), &chunk)
+                        .await;
+                    let _ = self
+                        .write_task_stream(session.as_ref(), task_id, &chunk)
+                        .await;
                     break;
                 }
                 "task_failed" => {
@@ -1047,13 +1057,18 @@ impl DuplexTaskScheduler {
                     self.task_manager
                         .update_task_status(task_id, TaskStatus::Failed, None)
                         .await;
-                    self.publish_task_event_safely(task_id, session, &chunk).await;
-                    let _ = self.write_task_stream(session, task_id, &chunk).await;
+                    self.publish_task_event_safely(task_id, session.as_ref(), &chunk)
+                        .await;
+                    let _ = self
+                        .write_task_stream(session.as_ref(), task_id, &chunk)
+                        .await;
                     break;
                 }
                 _ => {
                     // "processing" -> stream + continue.
-                    let _ = self.write_task_stream(session, task_id, &chunk).await;
+                    let _ = self
+                        .write_task_stream(session.as_ref(), task_id, &chunk)
+                        .await;
                 }
             }
         }
@@ -1323,7 +1338,7 @@ mod tests {
             async fn execute_ability(
                 &self,
                 _task_id: &str,
-                _session: &AgentSessionApi,
+                _session: Arc<TaskScopedAgentSessionApi>,
             ) -> Result<Vec<ControllerOutputChunk>, String> {
                 Ok(vec![])
             }
@@ -1688,7 +1703,7 @@ mod tests {
         async fn execute_ability(
             &self,
             _task_id: &str,
-            _session: &AgentSessionApi,
+            _session: Arc<TaskScopedAgentSessionApi>,
         ) -> Result<Vec<ControllerOutputChunk>, String> {
             match &self.error {
                 Some(e) => Err(e.clone()),
@@ -1705,7 +1720,7 @@ mod tests {
         async fn execute_ability(
             &self,
             _task_id: &str,
-            _session: &AgentSessionApi,
+            _session: Arc<TaskScopedAgentSessionApi>,
         ) -> Result<Vec<ControllerOutputChunk>, String> {
             Ok(vec![])
         }

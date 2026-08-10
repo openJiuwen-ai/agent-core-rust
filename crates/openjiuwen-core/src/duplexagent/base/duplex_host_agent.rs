@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink;
 use crate::duplexagent::base::duplex_controller_api::DuplexControllerApi;
 use crate::duplexagent::duplex_controller::DuplexController;
 use crate::duplexagent::schema::background_completion::BackgroundCompletionQueryFormatter;
@@ -44,6 +45,12 @@ pub trait DuplexHostAgent: Send + Sync {
     /// When true, background-completion rounds publish via the async-summary
     /// path. Mirrors java `publishBackgroundCompletionAsAsyncSummary`.
     fn publish_background_completion_as_async_summary(&self) -> bool;
+
+    /// Demo async SSE sink (`McpAsyncTaskResultSink`) when installed on the
+    /// duplex ability manager. Default `None` (core hosts without a sink).
+    fn get_mcp_async_task_result_sink(&self) -> Option<Arc<dyn McpAsyncTaskResultSink>> {
+        None
+    }
 
     /// Downcast this host agent to an [`AgentRef`] (an agent that can be passed
     /// to `ReactLoop::run` / `run_from_pending`), or `None` when the host is not

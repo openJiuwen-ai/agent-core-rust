@@ -1,7 +1,7 @@
 //! Duplex task-executor trait + registry.
 //!
-//! The duplex scheduler executes tasks via `AgentSessionApi` sessions (vs the
-//! base single-agent [`TaskExecutor`](crate::controller::modules::task_executor::TaskExecutor)
+//! The duplex scheduler executes tasks via `TaskScopedAgentSessionApi` sessions
+//! (vs the base single-agent [`TaskExecutor`](crate::controller::modules::task_executor::TaskExecutor)
 //! whose seam uses `&mut Session`). Rust has no way for one type to impl both
 //! seams, so the duplex path gets its own executor trait. This is the seam
 //! unification deferred from the `ReActTaskExecutor` sink block: the scheduler
@@ -24,10 +24,12 @@ use tokio::sync::RwLock;
 
 use crate::controller::modules::task_executor::{CancelCheckResult, PauseCheckResult};
 use crate::controller::schema::controller_output::ControllerOutputChunk;
-use crate::session::agent_session::AgentSessionApi;
+use crate::session::agent_session::TaskScopedAgentSessionApi;
 
 /// Executor for a duplex task. Mirrors the `AgentSessionApi`-typed slice of
-/// java `TaskExecutor` used by `DuplexTaskScheduler`.
+/// java `TaskExecutor` used by `DuplexTaskScheduler` — at runtime Java always
+/// passes a `TaskScopedAgentSessionApi` so OUTPUT `writeStream` routes by
+/// `currentTaskId`.
 ///
 /// `execute_ability` is the real seam; `can_pause`/`pause`/`can_cancel`/`cancel`
 /// default to no-ops (java base `TaskExecutor` defaults), so a concrete executor
@@ -39,10 +41,13 @@ pub trait DuplexTaskExecutor: Send + Sync {
     /// Execute the task, returning the terminal + intermediate chunks. Mirrors
     /// java `executeAbility(taskId, AgentSessionApi) -> Iterator<ControllerOutputChunk>`;
     /// rust collects into a `Vec` (the react executor already does so).
+    ///
+    /// Receives the same `TaskScopedAgentSessionApi` the scheduler already
+    /// `set_current_task`'d — do not strip to `get_inner()` for OUTPUT writes.
     async fn execute_ability(
         &self,
         task_id: &str,
-        session: &AgentSessionApi,
+        session: Arc<TaskScopedAgentSessionApi>,
     ) -> Result<Vec<ControllerOutputChunk>, String>;
 
     async fn can_pause(&self, _task_id: &str, _session_id: &str) -> PauseCheckResult {
@@ -106,6 +111,7 @@ impl Default for DuplexTaskExecutorRegistry {
 mod tests {
     use super::*;
     use crate::controller::schema::controller_output::ControllerOutputPayload;
+    use crate::session::agent_session::AgentSessionApi;
 
     struct EchoExecutor;
 
@@ -113,8 +119,8 @@ mod tests {
     impl DuplexTaskExecutor for EchoExecutor {
         async fn execute_ability(
             &self,
-            task_id: &str,
-            _session: &AgentSessionApi,
+            _task_id: &str,
+            _session: Arc<TaskScopedAgentSessionApi>,
         ) -> Result<Vec<ControllerOutputChunk>, String> {
             Ok(vec![ControllerOutputChunk::new(
                 0,
@@ -133,10 +139,12 @@ mod tests {
         let exec = reg.get_executor("react").await;
         assert!(exec.is_some());
 
-        let session = AgentSessionApi::with_id(Some("s1"));
+        let session = Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(
+            AgentSessionApi::with_id(Some("s1")),
+        )));
         let chunks = exec
             .unwrap()
-            .execute_ability("t1", &session)
+            .execute_ability("t1", session)
             .await
             .unwrap();
         assert_eq!(chunks.len(), 1);

@@ -397,10 +397,23 @@ impl MatcherResultHandler {
         context_engine: &mut ContextEngine,
         session_id: &str,
     ) -> ModelContext {
-        if let Some(existing) = context_engine.get_context(session_id) {
-            return existing.clone();
+        let mut ctx = if let Some(existing) = context_engine.get_context(session_id) {
+            existing.clone()
+        } else {
+            context_engine.create_context(session_id)
+        };
+        if crate::duplexagent::ua::is_checkpoint_persist_enabled() {
+            if let Some(messages) =
+                crate::duplexagent::ua::session_shared_context_buffer::load_messages(
+                    ctx.session_id(),
+                    ctx.context_id(),
+                )
+            {
+                ctx.set_messages(messages);
+                context_engine.update_context(session_id, ctx.clone());
+            }
         }
-        context_engine.create_context(session_id)
+        ctx
     }
 
     /// Mirrors Java 9-arg `setTaskInputs` (the 8-arg overload delegates with

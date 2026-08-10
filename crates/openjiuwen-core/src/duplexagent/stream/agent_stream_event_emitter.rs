@@ -13,7 +13,7 @@ use crate::session::agent_session::{AgentSession, AgentSessionApi};
 
 use super::agent_stream_event::AgentStreamEvent;
 use super::agent_stream_event_session_support::{
-    has_agent_events, write_agent_stream_event_inner,
+    has_agent_events, notify_reply_id_bound, write_agent_stream_event_inner,
 };
 
 /// Session-context key under which a Java emitter was stashed. Retained for
@@ -51,6 +51,9 @@ pub struct AgentStreamEventEmitter {
 
 impl AgentStreamEventEmitter {
     fn new(session: Arc<AgentSession>, reply_id: String) -> Self {
+        // Bind reply_id → active JNI streamCb so live drain never falls back to
+        // the newest barge callback (see jni_stream_callback reply routing).
+        notify_reply_id_bound(&reply_id);
         Self {
             session,
             reply_id,

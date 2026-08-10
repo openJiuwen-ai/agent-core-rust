@@ -288,35 +288,10 @@ impl InferenceAffinityModelClient {
         let mut request_config = request_config;
         request_config.extra_fields = cleaned_extra;
 
-        let msg_array: Vec<serde_json::Value> = messages.iter().map(|m| {
-            let mut msg = serde_json::json!({
-                "role": m.role,
-                "content": m.content,
-            });
-            if let Some(tool_call_id) = &m.tool_call_id {
-                msg["tool_call_id"] = serde_json::Value::String(tool_call_id.clone());
-            }
-            if let Some(name) = &m.name {
-                msg["name"] = serde_json::Value::String(name.clone());
-            }
-            if let Some(tool_calls) = &m.tool_calls {
-                let calls: Vec<serde_json::Value> = tool_calls.iter().map(|c| {
-                    serde_json::json!({
-                        "id": c.id,
-                        "type": c.type_,
-                        "function": {
-                            "name": c.name,
-                            "arguments": c.arguments
-                        }
-                    })
-                }).collect();
-                msg["tool_calls"] = serde_json::Value::Array(calls);
-            }
-            if let Some(rc) = &m.reasoning_content {
-                msg["reasoning_content"] = serde_json::Value::String(rc.clone());
-            }
-            msg
-        }).collect();
+        // Same OpenAI-nested `tool_calls` reshape as the plain OpenAI client;
+        // java `InferenceAffinityModelClient.normalizeToolCalls` does the
+        // equivalent cleanup. See `client::convert_messages_to_dict`.
+        let msg_array = crate::foundation::llm::client::convert_messages_to_dict(messages);
 
         let mut params = serde_json::json!({
             "model": model,
@@ -374,11 +349,17 @@ impl InferenceAffinityModelClient {
             }
         }
 
+        let model_call_id = crate::foundation::llm::model_call_id::ensure_bound();
+        let task_id = crate::duplexagent::schema::react_round_context::current_task_id()
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| "-".to_string());
         log::info!(
             target: "openjiuwen.llm",
-            "Before request chat model (InferenceAffinity), LLM request params ready. model_name={}, messages={}, tools={}, temperature={}, top_p={}, max_tokens={}, is_stream={}",
+            "Before request chat model (InferenceAffinity), LLM request params ready. model_name={}, model_call_id={}, taskId={}, messages={}, tools={}, temperature={}, top_p={}, max_tokens={}, is_stream={}",
             model,
-            params.get("messages").map(|v| v.to_string()).unwrap_or_default(),
+            if model_call_id.trim().is_empty() { "-".to_string() } else { model_call_id },
+            task_id,
+            super::client::messages_to_log_json(messages),
             params.get("tools").map(|v| v.to_string()).unwrap_or_default(),
             request_config.temperature,
             request_config.top_p,

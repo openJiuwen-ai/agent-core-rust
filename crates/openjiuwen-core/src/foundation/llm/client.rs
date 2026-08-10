@@ -13,6 +13,118 @@ use crate::foundation::llm::message::{AssistantMessage, BaseMessage};
 use crate::foundation::llm::tool_call::ToolCall;
 use crate::foundation::tool::tool_info::ToolInfo;
 
+/// Serialize `BaseMessage`s into the OpenAI request shape with Java's field
+/// order (`role` → `content` → `tool_calls` → `tool_call_id` → `name` →
+/// `reasoning_content`), as a JSON **string**.
+///
+/// The ordering matters beyond cosmetics: `serde_json`'s default `Map` is a
+/// `BTreeMap`, so `Value` / `json!` output sorts keys alphabetically
+/// (`content` before `role`), while Java's
+/// `BaseModelClient.convertMessagesToDict` uses a `LinkedHashMap` and emits
+/// `role` first. The demo-eval-log-parser extracts the user message from
+/// `Before request chat model` logs with the regex `"role":"user","content":...`
+/// — it matches only when `role` precedes `content`, so alphabetical output
+/// yields `(no user message)`. Deriving `Serialize` on these structs and
+/// writing straight to a string (bypassing `serde_json::Value`) preserves
+/// declaration order.
+/// Convert messages to the OpenAI-compatible request `messages` array —
+/// mirrors java `BaseModelClient.convertMessagesToDict`.
+///
+/// Emits `role` + `content` always, `tool_calls` only when non-empty, and
+/// `tool_call_id` only when present. Critically, `tool_calls` is reshaped from
+/// the flat internal [`ToolCall`] (`{id,type,name,arguments}` — same shape as
+/// java's `ToolCall` POJO) into OpenAI's **nested** wire format
+/// `{id,type,function:{name,arguments}}`, exactly as java does. Serializing the
+/// flat struct straight onto the wire makes DashScope reject the whole request
+/// with `<400> InvalidParameter: Field required: input.messages.N.tool_calls.0.function`,
+/// so every iteration after the first tool call returns nothing and the react
+/// loop merges an empty chunk into `content = null`.
+pub fn convert_messages_to_dict(messages: &[BaseMessage]) -> Vec<serde_json::Value> {
+    messages
+        .iter()
+        .map(|m| {
+            let mut dict = serde_json::Map::new();
+            dict.insert("role".into(), serde_json::json!(m.role));
+            dict.insert("content".into(), m.content.clone());
+            if let Some(tool_calls) = m.tool_calls.as_ref().filter(|tc| !tc.is_empty()) {
+                let nested: Vec<serde_json::Value> = tool_calls
+                    .iter()
+                    .map(|tc| {
+                        serde_json::json!({
+                            "id": tc.id,
+                            "type": tc.type_,
+                            "function": {
+                                "name": tc.name,
+                                "arguments": tc.arguments,
+                            }
+                        })
+                    })
+                    .collect();
+                dict.insert("tool_calls".into(), serde_json::Value::Array(nested));
+            }
+            if let Some(tool_call_id) = &m.tool_call_id {
+                dict.insert("tool_call_id".into(), serde_json::json!(tool_call_id));
+            }
+            serde_json::Value::Object(dict)
+        })
+        .collect()
+}
+
+pub fn messages_to_log_json(messages: &[BaseMessage]) -> String {
+    #[derive(serde::Serialize)]
+    struct ToolCallJson<'a> {
+        id: Option<&'a str>,
+        #[serde(rename = "type")]
+        type_: &'a str,
+        function: FunctionJson<'a>,
+    }
+    #[derive(serde::Serialize)]
+    struct FunctionJson<'a> {
+        name: &'a str,
+        arguments: &'a str,
+    }
+    #[derive(serde::Serialize)]
+    struct MessageJson<'a> {
+        role: &'a str,
+        content: &'a serde_json::Value,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tool_calls: Option<Vec<ToolCallJson<'a>>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tool_call_id: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reasoning_content: Option<&'a str>,
+    }
+    let items: Vec<MessageJson<'_>> = messages
+        .iter()
+        .map(|m| {
+            let tool_calls = m.tool_calls.as_ref().map(|calls| {
+                calls
+                    .iter()
+                    .map(|c| ToolCallJson {
+                        id: c.id.as_deref(),
+                        type_: &c.type_,
+                        function: FunctionJson {
+                            name: &c.name,
+                            arguments: &c.arguments,
+                        },
+                    })
+                    .collect()
+            });
+            MessageJson {
+                role: &m.role,
+                content: &m.content,
+                tool_calls,
+                tool_call_id: m.tool_call_id.as_deref(),
+                name: m.name.as_deref(),
+                reasoning_content: m.reasoning_content.as_deref(),
+            }
+        })
+        .collect();
+    serde_json::to_string(&items).expect("messages serialize to json")
+}
+
 /// Trait for LLM model clients.
 #[async_trait]
 pub trait BaseModelClient: Send + Sync {
@@ -396,35 +508,10 @@ impl OpenAIModelClient {
         stream: bool,
         request_config: &ModelRequestConfig,
     ) -> serde_json::Value {
-        let msg_array: Vec<serde_json::Value> = messages.iter().map(|m| {
-            let mut msg = serde_json::json!({
-                "role": m.role,
-                "content": m.content,
-            });
-            if let Some(tool_call_id) = &m.tool_call_id {
-                msg["tool_call_id"] = serde_json::Value::String(tool_call_id.clone());
-            }
-            if let Some(name) = &m.name {
-                msg["name"] = serde_json::Value::String(name.clone());
-            }
-            if let Some(tool_calls) = &m.tool_calls {
-                let calls: Vec<serde_json::Value> = tool_calls.iter().map(|c| {
-                    serde_json::json!({
-                        "id": c.id,
-                        "type": c.type_,
-                        "function": {
-                            "name": c.name,
-                            "arguments": c.arguments
-                        }
-                    })
-                }).collect();
-                msg["tool_calls"] = serde_json::Value::Array(calls);
-            }
-            if let Some(rc) = &m.reasoning_content {
-                msg["reasoning_content"] = serde_json::Value::String(rc.clone());
-            }
-            msg
-        }).collect();
+        // Mirrors java `BaseModelClient.convertMessagesToDict` (see
+        // `convert_messages_to_dict` for why the nested tool_calls shape is
+        // load-bearing).
+        let msg_array = convert_messages_to_dict(messages);
 
         let mut body = serde_json::json!({
             "model": model,
@@ -488,12 +575,18 @@ impl OpenAIModelClient {
 
         // Log LLM request params (mirrors java `BaseModelClient.buildRequestParams`
         // "Before request chat model, LLM request params ready..." info log).
+        let model_call_id = crate::foundation::llm::model_call_id::ensure_bound();
+        let task_id = crate::duplexagent::schema::react_round_context::current_task_id()
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| "-".to_string());
         log::info!(
             target: "openjiuwen.llm",
-            "Before request chat model, LLM request params ready. model_name={}, model_provider={}, messages={}, tools={}, temperature={}, top_p={}, max_tokens={}, is_stream={}",
+            "Before request chat model, LLM request params ready. model_name={}, model_provider={}, model_call_id={}, taskId={}, messages={}, tools={}, temperature={}, top_p={}, max_tokens={}, is_stream={}",
             model,
             self.model_client_config.client_provider,
-            body.get("messages").map(|v| v.to_string()).unwrap_or_default(),
+            if model_call_id.trim().is_empty() { "-".to_string() } else { model_call_id },
+            task_id,
+            messages_to_log_json(messages),
             body.get("tools").map(|v| v.to_string()).unwrap_or_default(),
             request_config.temperature,
             request_config.top_p,
@@ -843,6 +936,46 @@ mod tests {
         ] {
             assert!(has_factory(name), "missing default factory for {}", name);
         }
+    }
+
+    #[test]
+    fn messages_to_log_json_keeps_java_field_order() {
+        // Java `BaseModelClient.convertMessagesToDict` emits `role` before
+        // `content` (LinkedHashMap insertion order). serde_json's default
+        // BTreeMap would sort `content` first; the demo log parser's
+        // `"role":"user","content":...` regex depends on this order.
+        let msg = BaseMessage {
+            role: "user".to_string(),
+            content: serde_json::Value::String("导航去陆家嘴".to_string()),
+            name: None,
+            tool_call_id: None,
+            tool_calls: None,
+            reasoning_content: None,
+            metadata: None,
+        };
+        let text = messages_to_log_json(&[msg]);
+        assert!(
+            text.contains(r#""role":"user","content":"#),
+            "role must precede content, got: {text}"
+        );
+    }
+
+    #[test]
+    fn messages_to_log_json_tool_message_keeps_role_first() {
+        let msg = BaseMessage {
+            role: "tool".to_string(),
+            content: serde_json::Value::String("done".to_string()),
+            name: None,
+            tool_call_id: Some("call-1".to_string()),
+            tool_calls: None,
+            reasoning_content: None,
+            metadata: None,
+        };
+        let text = messages_to_log_json(&[msg]);
+        assert!(
+            text.contains(r#""role":"tool","content":"done","tool_call_id":"call-1""#),
+            "role/content/tool_call_id order must match Java, got: {text}"
+        );
     }
 
     #[test]

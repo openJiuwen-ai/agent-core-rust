@@ -69,7 +69,7 @@ use crate::duplexagent::schema::keys::InFlightDelegationKeys;
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
 use crate::duplexagent::stream::agent_stream_event_session_support as stream_support;
-use crate::session::agent_session::AgentSessionApi;
+use crate::session::agent_session::{AgentSessionApi, TaskScopedAgentSessionApi};
 use crate::single_agent::ability::AbilityManager;
 
 /// Deferred A2A handoff settle result-type literal. The rust
@@ -120,10 +120,11 @@ impl ReActTaskExecutor {
 
     /// Execute the `react` task. Mirrors Java
     /// `executeAbility(taskId, AgentSessionApi) -> Iterator<ControllerOutputChunk>`.
+    /// Receives TaskScoped so OUTPUT `writeStream` routes by `current_task_id`.
     pub async fn execute_ability(
         &self,
         task_id: &str,
-        session: &AgentSessionApi,
+        session: Arc<TaskScopedAgentSessionApi>,
     ) -> Result<Vec<ControllerOutputChunk>, String> {
         let tasks = self
             .task_manager
@@ -160,10 +161,16 @@ impl ReActTaskExecutor {
         let react_loop = self.react_loop.clone();
         let owner_agent = self.owner_agent.clone();
         let context_engine = self.context_engine.clone();
+        let session_for_scope = Arc::clone(&session);
 
         let result: Result<Value, String> = rrc::bind_task_scope(
             Some(task_id.to_string()),
             async move {
+                // Bind TaskScoped for ReactLoop OUTPUT writes (Java polymorphic
+                // writeStream on the same TaskScoped instance the scheduler set
+                // current_task on).
+                rrc::set_task_scoped_session(Arc::clone(&session_for_scope));
+                let session = session_for_scope.get_inner();
                 // Upgrade the weak host back-ref once for the whole task scope.
                 // If the host agent was dropped, the task cannot execute.
                 let owner_agent = match owner_agent.upgrade() {
@@ -216,34 +223,37 @@ impl ReActTaskExecutor {
                 streamed.insert(REACT_LLM_OUTPUT_STREAMED.to_string(), Value::Bool(false));
                 session.update_state(streamed);
 
-                let run_result = {
-                    let mut ce = context_engine.lock().await;
-                    let ability_manager: &dyn AbilityManager = owner_agent.get_ability_manager();
-                    let agent_tag: &str = owner_agent.get_card().id();
-                    let agent_owner = owner_agent.as_agent_ref();
-                    react_loop
-                        .run(
-                            &user_input,
-                            session,
-                            &mut ce,
-                            ability_manager,
-                            agent_owner,
-                            agent_tag,
-                        )
-                        .await
-                };
+                // Do NOT hold context_engine across run(): barge placeholder
+                // (RoutingEventHandler) must lock the same engine after U1's
+                // first A while U1 is still awaiting navi A2A. run() only
+                // briefly locks for prepare / mid-loop UA writeback / finally.
+                let ability_manager: &dyn AbilityManager = owner_agent.get_ability_manager();
+                let agent_tag: &str = owner_agent.get_card().id();
+                let agent_owner = owner_agent.as_agent_ref();
+                let run_result = react_loop
+                    .run(
+                        &user_input,
+                        session,
+                        Arc::clone(&context_engine),
+                        ability_manager,
+                        agent_owner,
+                        agent_tag,
+                    )
+                    .await;
 
                 let final_result = match run_result {
                     Ok(ref result) => {
                         if background_completion {
                             if owner_agent.publish_background_completion_as_async_summary() {
-                                // Core AbilityManager does not impl
-                                // McpAsyncTaskResultSinkSource (only a demo-layer
-                                // subclass does); the sink is None in core and
-                                // publish_completion is a no-op - matching Java's
-                                // `if (sink == null) return`.
+                                let sink = owner_agent.get_mcp_async_task_result_sink();
+                                log::info!(
+                                    "[BARGE-ATTR] bg_completion publish sessionId={} sinkPresent={} taskId={}",
+                                    session.session_id(),
+                                    sink.is_some(),
+                                    task.task_id
+                                );
                                 BackgroundDelegationResultPublisher::publish_completion(
-                                    None::<&dyn McpAsyncTaskResultSink>,
+                                    sink.as_deref(),
                                     session,
                                     &task,
                                     result,
@@ -298,8 +308,9 @@ impl ReActTaskExecutor {
                 .unwrap_or(""),
         );
 
-        let has_output_stream = stream_support::has_output_stream(session);
-        let llm_output_streamed = session
+        let inner = session.get_inner();
+        let has_output_stream = stream_support::has_output_stream(inner);
+        let llm_output_streamed = inner
             .get_state(REACT_LLM_OUTPUT_STREAMED)
             .map(|v| v == Value::Bool(true))
             .unwrap_or(false);
@@ -413,13 +424,16 @@ fn remember_host_a2a_task_binding(session: &AgentSessionApi, host_task_id: &str,
             map.insert(k.clone(), v.clone());
         }
     }
-    map.insert(host_task_id.to_string(), Value::String(a2a_task_id_str));
+    map.insert(host_task_id.to_string(), Value::String(a2a_task_id_str.clone()));
     let mut state = HashMap::new();
     state.insert(
         InFlightDelegationKeys::STATE_HOST_A2A_TASK_MAP.to_string(),
         Value::Object(map),
     );
     session.update_state(state);
+    // Cross-task mirror so JNI Interrupt rail / current_a2a_task_id resolve
+    // before/without task_local bind on the A2A poll loop.
+    deferred_a2a_settle::bind_for_host_task(host_task_id, Some(&a2a_task_id_str));
 }
 
 /// Re-bind the inbound A2A task id on the react worker task-local (the A2A
@@ -442,7 +456,17 @@ fn bind_deferred_a2a_task_id_for_execution(
         }
     }
     if let Some(id) = a2a_task_id.filter(|s| !s.trim().is_empty()) {
-        deferred_a2a_settle::set_current_a2a_task_id(Some(id));
+        // Host React task map + task_local: JNI Interrupt rail resolves via
+        // DeferredA2aHandoffSettle.currentA2aTaskId after rust→Java bind.
+        deferred_a2a_settle::set_current_a2a_task_id(Some(id.clone()));
+        if let Some(host) = rrc::current_task_id() {
+            deferred_a2a_settle::bind_for_host_task(&host, Some(&id));
+        }
+        log::info!(
+            "[DEFERRED-SETTLE] bind host React a2aTaskId={} hostTaskId={:?}",
+            id,
+            rrc::current_task_id()
+        );
     }
 }
 
@@ -591,16 +615,16 @@ fn value_to_string(v: &Value) -> Option<String> {
 }
 
 /// `ReActTaskExecutor` satisfies the duplex executor seam - its inherent
-/// `execute_ability` already takes `&AgentSessionApi` (matching the duplex
-/// session model, not base `TaskExecutor`'s `&mut Session`). The pause/cancel
-/// defaults (no-op) mirror Java's `ReActTaskExecutor` which does not override
+/// `execute_ability` takes `Arc<TaskScopedAgentSessionApi>` (matching Java's
+/// TaskScoped session for OUTPUT write routing). The pause/cancel defaults
+/// (no-op) mirror Java's `ReActTaskExecutor` which does not override
 /// `canPause`/`canCancel`.
 #[async_trait]
 impl DuplexTaskExecutor for ReActTaskExecutor {
     async fn execute_ability(
         &self,
         task_id: &str,
-        session: &AgentSessionApi,
+        session: Arc<TaskScopedAgentSessionApi>,
     ) -> Result<Vec<ControllerOutputChunk>, String> {
         // Delegate to the inherent method (inherent methods take priority over
         // trait methods, so this is not recursive).
