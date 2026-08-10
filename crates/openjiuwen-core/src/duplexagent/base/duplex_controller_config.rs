@@ -3,14 +3,19 @@
 //!
 //! Rust has no class inheritance, so the Java subclass is ported as
 //! **composition**: [`DuplexControllerConfig`] owns a `base: ControllerConfig`
-//! plus the duplex-specific fields. `default_task_type` is unified onto the
-//! base field (Java re-declared it in the subclass, shadowing the parent -
-//! the rust port avoids that anti-pattern).
+//! plus the duplex-specific fields. `default_task_type` lives on the duplex
+//! config itself (gold declares `defaultTaskType` on the subclass; gold
+//! `ControllerConfig` has no such field), keeping `base` identical to gold
+//! `ControllerConfig`.
 
 use crate::common::exception::{BaseError, StatusCode, build_error};
 use crate::controller::config::ControllerConfig;
 
 const DEFAULT_TASK_TYPE: &str = "default_task_type";
+
+fn default_default_task_type() -> String {
+    DEFAULT_TASK_TYPE.to_string()
+}
 
 /// Rail role for the built-in duplex delegation rail bundle. Mirrors Java
 /// `DuplexControllerConfig.RailRole` (gold: `NONE`/`HOST`/`WORKER`).
@@ -52,6 +57,12 @@ impl Default for WorkerBgHistoryMode {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DuplexControllerConfig {
     pub base: ControllerConfig,
+    /// Default task type (gold `DuplexControllerConfig.defaultTaskType`,
+    /// default `"default_task_type"`). Owned by the duplex config, not the
+    /// base — gold declares it on the subclass, and gold `ControllerConfig`
+    /// has no such field.
+    #[serde(default = "default_default_task_type")]
+    pub default_task_type: String,
     pub enable_parallel_coordination: bool,
     pub enable_immediate_matcher_tool_dispatch: bool,
     /// When true, multiple queries may run concurrently within the same session.
@@ -79,6 +90,7 @@ impl Default for DuplexControllerConfig {
     fn default() -> Self {
         Self {
             base: ControllerConfig::default_config(),
+            default_task_type: default_default_task_type(),
             enable_parallel_coordination: false,
             enable_immediate_matcher_tool_dispatch: false,
             allow_parallel_session_queries: true,
@@ -101,9 +113,9 @@ impl DuplexControllerConfig {
         }
     }
 
-    /// Default task type (unified onto `base.default_task_type`).
+    /// Default task type (gold `DuplexControllerConfig.defaultTaskType`).
     pub fn default_task_type(&self) -> &str {
-        &self.base.default_task_type
+        &self.default_task_type
     }
 
     /// Set the default task type; rejects blank values - mirrors Java
@@ -115,7 +127,7 @@ impl DuplexControllerConfig {
                 "defaultTaskType must not be blank",
             ));
         }
-        self.base.default_task_type = default_task_type.trim().to_string();
+        self.default_task_type = default_task_type.trim().to_string();
         Ok(())
     }
 

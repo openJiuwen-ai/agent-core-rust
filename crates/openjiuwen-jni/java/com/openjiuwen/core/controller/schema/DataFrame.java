@@ -4,6 +4,10 @@
 
 package com.openjiuwen.core.controller.schema;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonSubTypes;
+import com.fasterxml.jackson.annotation.JsonTypeInfo;
+
 import java.util.Map;
 
 /**
@@ -17,7 +21,18 @@ import java.util.Map;
  * </ul>
  * <p>
  * Mirrors Python's {@code DataFrame = Union[TextDataFrame, FileDataFrame, JsonDataFrame]}.
+ *
+ * <p>Jackson polymorphism for the rust bridge: the wire carries a {@code "type"}
+ * tag ({@code {"type":"text",...}}), which {@code @JsonTypeInfo} dispatches to
+ * the right record — this lets {@code BridgeMappers.SNAKE} deserialize frames
+ * instead of hand-written {@code map.get} dispatch (upstream, class-3).
  */
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+@JsonSubTypes({
+        @JsonSubTypes.Type(value = DataFrame.TextDataFrame.class, name = "text"),
+        @JsonSubTypes.Type(value = DataFrame.FileDataFrame.class, name = "file"),
+        @JsonSubTypes.Type(value = DataFrame.JsonDataFrame.class, name = "json"),
+})
 public sealed interface DataFrame permits DataFrame.TextDataFrame, DataFrame.FileDataFrame, DataFrame.JsonDataFrame {
 
     /**
@@ -25,6 +40,7 @@ public sealed interface DataFrame permits DataFrame.TextDataFrame, DataFrame.Fil
      *
      * @return one of "text", "file", "json"
      */
+    @JsonIgnore
     String getType();
 
     /**
@@ -70,6 +86,24 @@ public sealed interface DataFrame permits DataFrame.TextDataFrame, DataFrame.Fil
          */
         public String getType() {
             return "json";
+        }
+
+        /**
+         * Jackson creator: rust {@code Json { data: Value }} can carry a
+         * non-object payload (scalar/array), which the record's Map field
+         * cannot bind — wrap it as {@code {"value": <data>}} to preserve the
+         * original hand-written hydrator behavior.
+         */
+        @com.fasterxml.jackson.annotation.JsonCreator
+        static JsonDataFrame fromWire(@com.fasterxml.jackson.annotation.JsonProperty("data") Object rawData) {
+            if (rawData instanceof Map<?, ?> m) {
+                java.util.LinkedHashMap<String, Object> copy = new java.util.LinkedHashMap<>();
+                m.forEach((k, v) -> copy.put(String.valueOf(k), v));
+                return new JsonDataFrame(copy);
+            }
+            java.util.LinkedHashMap<String, Object> wrap = new java.util.LinkedHashMap<>();
+            wrap.put("value", rawData);
+            return new JsonDataFrame(wrap);
         }
     }
 }

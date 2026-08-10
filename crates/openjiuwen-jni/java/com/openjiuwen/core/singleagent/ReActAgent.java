@@ -75,8 +75,17 @@ public class ReActAgent extends com.openjiuwen.core.singleagent.agents.ReActAgen
                     + (configObj != null ? configObj.getClass().getName() : "null"));
         }
         this.config = newConfig;
-        // Translate to JNI JSON and configure the Rust agent
-        String configJson = GSON.toJson(newConfig.toConfigMap());
+        // Translate to JNI JSON and configure the Rust agent. Serialized via the
+        // shared SNAKE_CASE mapper (class-2 → class-1 unification): the POJO's
+        // lazy model-client getter materializes the config, and the nested POJOs
+        // serialize with rust-default-equivalent values (verified key-by-key vs
+        // the former hand-written toConfigMap).
+        String configJson;
+        try {
+            configJson = com.openjiuwen.core.common.schema.BridgeMappers.SNAKE.writeValueAsString(newConfig);
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to serialize ReActAgentConfig", e);
+        }
         jniAgent.configure(configJson);
         // Build the SkillUtil from the config's sysOperationId so the
         // SkillManager exists before SkillRegistrar.attach scans the skills dir.

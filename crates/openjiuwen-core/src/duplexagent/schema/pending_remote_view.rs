@@ -3,13 +3,16 @@
 //! Mirrors Java `record PendingRemoteView` - a read-only application view of a
 //! pending remote delegation. All string components are nullable (Java record
 //! permits nulls); `async_mcp_in_flight` is a primitive boolean.
+//!
+//! Wire contract: snake_case (rust field names). Java's record accessor names
+//! are `remoteAgentId` etc. (camelCase), so a future bridge must adapt on the
+//! Java side (`@JsonProperty`), not rename here — rust defines the contract.
 
 use serde::{Deserialize, Serialize};
 
 /// Read-only view of a pending remote delegation - mirrors Java
 /// `PendingRemoteView`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct PendingRemoteView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_agent_id: Option<String>,
@@ -32,7 +35,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn camel_case_round_trip() {
+    fn snake_case_round_trip() {
         let v = PendingRemoteView {
             remote_agent_id: Some("agent-1".into()),
             child_conversation_id: Some("child".into()),
@@ -40,10 +43,10 @@ mod tests {
             ..Default::default()
         };
         let json = serde_json::to_string(&v).unwrap();
-        assert!(json.contains("\"remoteAgentId\":\"agent-1\""));
-        assert!(json.contains("\"asyncMcpInFlight\":true"));
+        assert!(json.contains("\"remote_agent_id\":\"agent-1\""));
+        assert!(json.contains("\"async_mcp_in_flight\":true"));
         // absent optional fields are skipped
-        assert!(!json.contains("remoteBaseUrl"));
+        assert!(!json.contains("remote_base_url"));
         let back: PendingRemoteView = serde_json::from_str(&json).unwrap();
         assert_eq!(back, v);
     }

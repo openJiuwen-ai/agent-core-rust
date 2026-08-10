@@ -91,14 +91,7 @@ public class OutputSchema implements WorkflowChunk {
         if (data == null) {
             throw new IllegalArgumentException("data is null");
         }
-        OutputSchema schema = new OutputSchema();
-        schema.setType((String) data.get("type"));
-        Object idx = data.get("index");
-        if (idx instanceof Number) {
-            schema.setIndex(((Number) idx).intValue());
-        }
-        schema.setPayload(data.get("payload"));
-        return schema;
+        return com.openjiuwen.core.common.schema.BridgeMappers.SNAKE.convertValue(data, OutputSchema.class);
     }
 
     @Override

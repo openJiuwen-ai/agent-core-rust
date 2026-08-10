@@ -672,10 +672,11 @@ impl McpAsyncTaskContext {
         for (k, v) in raw_map.iter() {
             enriched.insert(k.clone(), v.clone());
         }
-        // putIfAbsent sessionId / source_agent from the bridge.
-        if !enriched.contains_key("sessionId") {
+        // putIfAbsent sa_session_id / source_agent from the bridge (snake
+        // wire keys; java fromProgressMap reads the same keys).
+        if !enriched.contains_key("sa_session_id") {
             enriched.insert(
-                "sessionId".into(),
+                "sa_session_id".into(),
                 bridge
                     .sa_session_id
                     .clone()
@@ -798,7 +799,7 @@ impl McpAsyncTaskContext {
                 break;
             };
             chunk_count += 1;
-            let payload_type = &chunk.payload.type_;
+            let payload_type = &chunk.controller_payload.type_;
             // Non-controller frames are wrapped as a `processing` placeholder
             // chunk carrying the frame payload as a single `DataFrame::Json`.
             // ALL_TASKS_PROCESSED is suppressed on the parallel path (never
@@ -826,7 +827,7 @@ impl McpAsyncTaskContext {
             }
             // `processing` placeholder: inspect the JSON payload for a
             // streamed delta or an agent-stream-event text block.
-            for frame in &chunk.payload.data {
+            for frame in &chunk.controller_payload.data {
                 if let Some(json) = frame_json_value(frame) {
                     // Agent-stream-event? (`type` field = SCREAMING_SNAKE)
                     if let Some(event_type) = json.get("type").and_then(Value::as_str) {
@@ -888,7 +889,7 @@ impl McpAsyncTaskContext {
     /// `extractAnswerText`). Looks at `Json` frames' `output`/`content` and
     /// `Text` frames.
     fn extract_answer_text(chunk: &ControllerOutputChunk) -> Option<String> {
-        let payload = &chunk.payload;
+        let payload = &chunk.controller_payload;
         if payload.type_ != EventType::TaskCompletion.as_str() {
             return None;
         }

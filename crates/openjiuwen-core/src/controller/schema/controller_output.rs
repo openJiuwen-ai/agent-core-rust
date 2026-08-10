@@ -75,7 +75,10 @@ pub struct ControllerOutputChunk {
     /// Wire key is `type` (java `OutputSchema.type` / `CONTROLLER_OUTPUT_TYPE`).
     #[serde(rename = "type")]
     pub type_: String,
-    pub payload: ControllerOutputPayload,
+    /// Strongly-typed payload (gold `ControllerOutputChunk.controllerPayload`;
+    /// field name is snake_case of the gold field, not the inherited
+    /// `OutputSchema.payload`).
+    pub controller_payload: ControllerOutputPayload,
     #[serde(default)]
     pub last_chunk: bool,
 }
@@ -89,7 +92,7 @@ impl ControllerOutputChunk {
         Self {
             index,
             type_: Self::CONTROLLER_OUTPUT_TYPE.to_string(),
-            payload,
+            controller_payload: payload,
             last_chunk: false,
         }
     }
@@ -256,8 +259,8 @@ mod tests {
         assert!(v.get("type").is_some(), "top-level key must be `type`, got {v}");
         assert!(v.get("type_").is_none(), "must not emit rust field name type_");
         assert_eq!(v["type"], "controller_output");
-        assert_eq!(v["payload"]["type"], "llm_output");
-        assert!(v["payload"].get("type_").is_none());
+        assert_eq!(v["controller_payload"]["type"], "llm_output");
+        assert!(v["controller_payload"].get("type_").is_none());
     }
 
     #[test]

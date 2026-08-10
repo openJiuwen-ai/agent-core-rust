@@ -264,7 +264,7 @@ impl TaskScheduler {
                             let mut terminal = false;
                             while let Some(chunk) = chunk_stream.next().await {
                                 let _ = session.write_stream(chunk.to_output_schema()).await;
-                                let payload_type = chunk.payload.type_.as_str();
+                                let payload_type = chunk.controller_payload.type_.as_str();
                                 match payload_type {
                                     "task_completion" => {
                                         log::info!("Task {} completed", task_id);
@@ -706,7 +706,7 @@ async fn publish_task_event(
     session_id: &str,
     chunk: &ControllerOutputChunk,
 ) {
-    let payload_type = chunk.payload.type_.as_str();
+    let payload_type = chunk.controller_payload.type_.as_str();
     if payload_type.is_empty() {
         log::error!("publish_task_event: invalid chunk for task {}: missing payload type", task_id);
         return;
@@ -726,8 +726,8 @@ async fn publish_task_event(
         }
     };
 
-    let payload_data: Vec<DataFrame> = chunk.payload.data.clone();
-    let payload_metadata = chunk.payload.metadata.clone();
+    let payload_data: Vec<DataFrame> = chunk.controller_payload.data.clone();
+    let payload_metadata = chunk.controller_payload.metadata.clone();
 
     let event: ControllerEvent = match payload_type {
         "task_completion" => {

@@ -93,7 +93,7 @@ impl RemoteDelegationProgressPayload {
     /// optional fields included only when non-null - mirrors Java `toProgressMap`.
     pub fn to_progress_map(&self) -> Map<String, Value> {
         let mut m = Map::new();
-        m.insert("sessionId".into(), Value::String(self.sa_session_id.clone()));
+        m.insert("sa_session_id".into(), Value::String(self.sa_session_id.clone()));
         m.insert("stage".into(), Value::String(self.stage.clone()));
         m.insert(
             "message".into(),
@@ -121,7 +121,7 @@ impl RemoteDelegationProgressPayload {
     /// are both present - mirrors Java `fromProgressMap`.
     pub fn from_progress_map(raw: &Value) -> Option<Self> {
         let map = raw.as_object()?;
-        let sa_session_id = string_or_none(map.get("sessionId"))?;
+        let sa_session_id = string_or_none(map.get("sa_session_id"))?;
         let stage = string_or_none(map.get("stage"))?;
         Some(Self {
             sa_session_id,

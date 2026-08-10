@@ -2,7 +2,7 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  *
  * JNI twin of gold ReActAgentConfig: gold fields/configure* semantics, plus
- * toConfigMap() / lazy ModelClientConfig materialization for the Rust bridge.
+ * Lazy ModelClientConfig materialization for the Rust bridge (serialized via BridgeMappers.SNAKE).
  */
 
 package com.openjiuwen.core.singleagent.agents;
@@ -24,12 +24,12 @@ import java.util.UUID;
  * <p>
  * Field set and {@code configure*} methods mirror gold
  * {@code openjiuwen_src} {@code ReActAgentConfig}. Hand-written (no class-level
- * Lombok) so JNI can keep {@link #toConfigMap()} and lazy client materialization
+ * Lombok) so JNI can keep lazy client materialization
  * for the Rust boundary.
  *
  * <p>{@code @JsonInclude(NON_NULL)} is a <b>JNI bridge requirement</b> (not in
  * gold): when this config is serialized (snake_case via
- * {@code DuplexReActAgent.SNAKE_MAPPER}) into Rust, null fields must be
+ * {@code BridgeMappers.SNAKE}) into Rust, null fields must be
  * <em>omitted</em>. Rust {@code ReActAgentConfig} uses {@code #[serde(default)]}
  * on every field, but serde {@code default} only applies to <em>missing</em>
  * keys — an explicit JSON {@code null} into a non-Option
@@ -387,7 +387,7 @@ public class ReActAgentConfig {
     /**
      * When set via builder, returned as-is; otherwise materialized from
      * primitives so thin-delegator Model construction works. {@code client_id}
-     * is synthesized (as in {@link #toConfigMap()}) because Rust requires it.
+     * is synthesized because Rust requires it.
      */
     public ModelClientConfig getModelClientConfig() {
         if (modelClientConfig != null) {
@@ -428,68 +428,4 @@ public class ReActAgentConfig {
         return contextProcessors;
     }
 
-    /**
-     * Convert to JSON map for JNI config serialization (Rust serde).
-     * JNI-only bridge helper — not present on gold.
-     */
-    public Map<String, Object> toConfigMap() {
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("model_provider", modelProvider);
-        map.put("api_key", apiKey);
-        map.put("api_base", apiBase);
-        map.put("model_name", modelName);
-        map.put("max_iterations", maxIterations);
-        map.put("prompt_template", promptTemplate);
-        map.put("prompt_mode", promptMode);
-        map.put("mem_scope_id", memScopeId);
-        if (customHeaders != null) {
-            map.put("custom_headers", customHeaders);
-        }
-
-        Map<String, Object> mccMap = new LinkedHashMap<>();
-        if (modelClientConfig != null) {
-            mccMap.put("client_id", modelClientConfig.getClientId());
-            mccMap.put("client_provider", modelClientConfig.getClientProvider());
-            mccMap.put("api_key", modelClientConfig.getApiKey());
-            mccMap.put("api_base", modelClientConfig.getApiBase());
-            mccMap.put("verify_ssl", modelClientConfig.isVerifySsl());
-            if (modelClientConfig.getHeaders() != null && !modelClientConfig.getHeaders().isEmpty()) {
-                mccMap.put("headers", modelClientConfig.getHeaders());
-            }
-        } else {
-            mccMap.put("client_id", "sa_java_" + UUID.randomUUID());
-            mccMap.put("client_provider", modelProvider);
-            mccMap.put("api_key", apiKey);
-            mccMap.put("api_base", apiBase);
-            mccMap.put("verify_ssl", false);
-        }
-        map.put("model_client_config", mccMap);
-
-        Map<String, Object> mrocMap = new LinkedHashMap<>();
-        mrocMap.put("model_name", modelConfigObj != null ? modelConfigObj.getModelName() : modelName);
-        map.put("model_config_obj", mrocMap);
-
-        if (contextEngineConfig != null) {
-            Map<String, Object> cecMap = new LinkedHashMap<>();
-            cecMap.put("max_context_message_num", contextEngineConfig.getMaxContextMessageNum());
-            cecMap.put("default_window_round_num", contextEngineConfig.getDefaultWindowRoundNum());
-            cecMap.put("default_window_message_num", contextEngineConfig.getDefaultWindowMessageNum());
-            cecMap.put("enable_reload", contextEngineConfig.isEnableReload());
-            cecMap.put("enable_kv_cache_release", contextEngineConfig.isEnableKvCacheRelease());
-            cecMap.put("enable_tiktoken_counter", contextEngineConfig.isTiktokenCounterEnabled());
-            if (contextEngineConfig.getContextWindowTokens() != null) {
-                cecMap.put("context_window_tokens", contextEngineConfig.getContextWindowTokens());
-            }
-            if (contextEngineConfig.getModelName() != null) {
-                cecMap.put("model_name", contextEngineConfig.getModelName());
-            }
-            if (contextEngineConfig.getModelContextWindowTokens() != null) {
-                cecMap.put("model_context_window_tokens",
-                        contextEngineConfig.getModelContextWindowTokens());
-            }
-            map.put("context_engine_config", cecMap);
-        }
-
-        return map;
-    }
 }

@@ -401,7 +401,7 @@ impl InferenceAffinityModelClient {
                 format!("Bearer {}", self.model_client_config.api_key),
             );
         }
-        if let Some(headers) = &self.model_client_config.custom_headers {
+        if let Some(headers) = &self.model_client_config.headers {
             if let serde_json::Value::Object(map) = headers {
                 for (key, value) in map {
                     if let serde_json::Value::String(v) = value {
