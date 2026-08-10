@@ -1,4 +1,5 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
+import { useChatStore } from '../../stores';
 
 interface InputAreaProps {
   onSubmit: (content: string) => void;
@@ -9,6 +10,25 @@ interface InputAreaProps {
 export function InputArea({ onSubmit, onStop, isProcessing }: InputAreaProps) {
   const [value, setValue] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // One-shot fill signal from TestCasesPanel (or any caller): fill the textarea
+  // WITHOUT submitting, so the user can edit then press Send. Consumed then
+  // cleared so re-clicking the same case refills it.
+  const pendingInput = useChatStore((s) => s.pendingInput);
+  const setPendingInput = useChatStore((s) => s.setPendingInput);
+  useEffect(() => {
+    if (pendingInput == null || pendingInput === '') return;
+    setValue(pendingInput);
+    setPendingInput(null);
+    // Focus + caret to end so the user can immediately type/append.
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        const len = el.value.length;
+        el.setSelectionRange(len, len);
+      }
+    });
+  }, [pendingInput, setPendingInput]);
 
   // Auto-resize textarea
   useEffect(() => {

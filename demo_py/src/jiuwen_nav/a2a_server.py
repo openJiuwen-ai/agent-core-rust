@@ -19,7 +19,7 @@ from collections.abc import AsyncIterator
 # log_path pin must run first to keep traces under ~/.jiuwen_agents/logs/.
 from src.config import get_config
 
-from src.jiuwen_nav._core import (
+from src._core import (
     TaskStatus,
     AgentCard,
     AgentResult,

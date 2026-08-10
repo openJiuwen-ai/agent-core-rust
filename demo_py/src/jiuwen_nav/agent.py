@@ -18,7 +18,7 @@ from typing import Dict, Any, Optional, AsyncIterator
 # the openjiuwen imports below.
 from src.config import ModelConfig, get_config
 
-from src.jiuwen_nav._core import (
+from src._core import (
     AGENT_CORE_BACKEND,
     AgentCard,
     ReActAgent,
@@ -234,7 +234,7 @@ class JiuwenNavAgent:
         if not self._initialized:
             await self.initialize()
 
-        from src.jiuwen_nav._core import UserMessage, AssistantMessage, create_agent_session
+        from src._core import UserMessage, AssistantMessage, create_agent_session
 
         session = create_agent_session(
             session_id=self.session_id, card=self.card
@@ -296,7 +296,7 @@ class JiuwenNavAgent:
                     f"in ability_manager"
                 )
             else:
-                from src.jiuwen_nav._core import McpServerConfig
+                from src._core import McpServerConfig
 
                 mcp_sse_url = config.amap_mcp_sse_url
                 if not mcp_sse_url and config.amap_api_key:

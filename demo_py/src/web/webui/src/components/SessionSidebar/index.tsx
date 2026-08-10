@@ -1,6 +1,7 @@
 import { useCallback, useState, useRef } from 'react';
 import { useSessionStore, useChatStore } from '../../stores';
 import { AGENT_INFO } from '../../types';
+import { TestCasesPanel } from './TestCasesPanel';
 
 interface SessionSidebarProps {
   onNewSession: () => Promise<void>;
@@ -77,7 +78,7 @@ export function SessionSidebar({ onNewSession, onSelectSession }: SessionSidebar
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto space-y-2">
+      <div className="flex-1 min-h-0 overflow-y-auto space-y-2">
         {!sessions || sessions.length === 0 ? (
           <div className="text-muted text-sm text-center py-4">
             No sessions yet
@@ -140,6 +141,9 @@ export function SessionSidebar({ onNewSession, onSelectSession }: SessionSidebar
           })
         )}
       </div>
+
+      {/* 测试用例 —— 左侧栏下半部分；点击填入聊天框，不自动发送 */}
+      <TestCasesPanel />
 
       {/* Resize handle - drag right edge to change width */}
       <ResizeHandle />

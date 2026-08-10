@@ -1,10 +1,13 @@
-"""openjiuwenrust.core.controller.schema.task — TaskStatus (pure-Python).
+"""openjiuwenrust.core.controller.schema.task — TaskStatus (pure-Python, self-contained).
 
-`TaskStatus` is a plain ``str, Enum`` DTO (uppercase members ``WORKING`` /
-``COMPLETED`` / ``FAILED`` / ``INPUT_REQUIRED`` / ``CANCELED`` ... with lowercase
-values like ``"working"``). It is a shared schema type — identical on both
-backends — so the rust backend re-exports the *pure-Python* enum rather than a
-PyO3-bridged pyclass.
+Self-contained ``TaskStatus`` enum. This module previously forwarded
+``from openjiuwen.core.controller.schema.task import TaskStatus``; the forward
+broke the goal of removing the ``openjiuwen`` package from the conda env
+(removing ``openjiuwen`` made this import fail under the rust backend). The
+enum is a plain ``str, Enum`` DTO with no cross-package dependencies, so it is
+re-implemented here verbatim from the openjiuwen source — the members and their
+lowercase wire values are the A2A protocol's status vocabulary and must not
+drift.
 
 Why pure-Python here (not the rust ``PyTaskStatus``):
 
@@ -30,6 +33,28 @@ TaskStatus.FAILED, TaskStatus.CANCELED)`` — with a ``str, Enum`` these are pla
 string equality checks, which hold against the str values returned by
 ``A2ATransformer.from_a2a_response`` (a member or the raw lowercase string).
 """
-from openjiuwen.core.controller.schema.task import TaskStatus
+from enum import Enum
 
 __all__ = ["TaskStatus"]
+
+
+class TaskStatus(str, Enum):
+    """Task status enumeration — the A2A protocol's status vocabulary.
+
+    Values are lowercase wire strings (``"submitted"`` / ``"working"`` / ...)
+    so a member compares equal to the raw string a peer sends on the wire.
+    Mirrors ``openjiuwen.core.controller.schema.task.TaskStatus`` member-for-
+    member; the ``Task`` model itself is NOT re-implemented here because the
+    rust backend reads task payloads as JSON and never instantiates the
+    pydantic ``Task`` class on the python side.
+    """
+
+    SUBMITTED = "submitted"
+    WORKING = "working"
+    PAUSED = "paused"
+    INPUT_REQUIRED = "input-required"
+    COMPLETED = "completed"
+    CANCELED = "canceled"
+    FAILED = "failed"
+    WAITING = "waiting"
+    UNKNOWN = "unknown"

@@ -47,6 +47,10 @@ chrono = { workspace = true }
 # DashScope multimodal client have a stable, non-transitive dependency.
 regex = "1"
 base64 = "0.22"
+# rusqlite: SQLite KV store backend for the persistence checkpointer
+# (session/checkpointer). `bundled` libsqlite3-sys is compiled in via the
+# workspace dep so the host needs no system libsqlite3.
+rusqlite = { workspace = true }
 
 [dev-dependencies]
 # serial_test: tests that mutate global singletons (RemoteClientFactory /

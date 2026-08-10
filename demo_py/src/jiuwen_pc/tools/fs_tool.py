@@ -12,7 +12,7 @@ import os
 import shutil
 from pathlib import Path
 from typing import Any
-from src.jiuwen_pc._core import ToolCard, LocalFunction
+from src._core import ToolCard, LocalFunction
 
 logger = logging.getLogger(__name__)
 

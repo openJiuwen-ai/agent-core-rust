@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from collections.abc import AsyncIterator as AbcAsyncIterator
 
-from src.jiuwen_sa._core import (
+from src._core import (
     Tool,
     ToolCard,
     SysOperation,
@@ -303,13 +303,13 @@ class CodeTool(Tool):
 def create_skill_tools(sys_operation_id: Optional[str] = None) -> List[Tool]:
     """Create skill-related tools (SkillTool, ReadFileTool, CodeTool)."""
     # Get sys_operation from Runner.resource_mgr
-    from src.jiuwen_sa._core import Runner
+    from src._core import Runner
 
     if sys_operation_id:
         operation = Runner.resource_mgr.get_sys_operation(sys_operation_id)
     else:
         # Create default local sys_operation
-        from src.jiuwen_sa._core import SysOperationCard, LocalWorkConfig
+        from src._core import SysOperationCard, LocalWorkConfig
         sysop_card = SysOperationCard(
             mode=OperationMode.LOCAL,
             work_config=LocalWorkConfig(work_dir=None),
@@ -318,7 +318,7 @@ def create_skill_tools(sys_operation_id: Optional[str] = None) -> List[Tool]:
         operation = Runner.resource_mgr.get_sys_operation(sysop_card.id)
 
     if operation is None:
-        from src.jiuwen_sa._core import SysOperationCard, LocalWorkConfig
+        from src._core import SysOperationCard, LocalWorkConfig
         sysop_card = SysOperationCard(
             mode=OperationMode.LOCAL,
             work_config=LocalWorkConfig(work_dir=None),

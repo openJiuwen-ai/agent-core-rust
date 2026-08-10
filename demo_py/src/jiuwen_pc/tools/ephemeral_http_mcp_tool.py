@@ -1,7 +1,7 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
 """Streamable-HTTP MCP tool — one connection per invoke.
 
-Mirrors `amap_mcp_tool.py`'s ephemeral SSE pattern but uses the official `mcp`
+Uses the official `mcp`
 Python SDK's `streamablehttp_client` (Streamable HTTP transport, single
 endpoint: POST JSON-RPC + GET SSE stream). Used for modelscope-hosted MCP
 servers (fetch / 12306 / stock / flight), all of which expose
@@ -22,9 +22,7 @@ from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack
 from typing import Any
 
-from mcp import ClientSession
-from mcp.client.streamable_http import streamablehttp_client
-from src.jiuwen_pc._core import Tool, ToolCard
+from src._core import Tool, ToolCard
 logger = logging.getLogger(__name__)
 
 class EphemeralHttpMcpTool(Tool):
@@ -41,6 +39,13 @@ class EphemeralHttpMcpTool(Tool):
 
     async def invoke(self, inputs: Any, **kwargs) -> str:
         """Connect to the MCP streamable-http server, call tool, return text."""
+        # Lazy import: the python `mcp` SDK is only needed for this
+        # python-backend ephemeral path. Under the rust backend this module is
+        # imported (via mcp_tools) but never invoked — keeping the import here
+        # means `pip uninstall mcp` doesn't break the rust backend's module load.
+        from mcp import ClientSession
+        from mcp.client.streamable_http import streamablehttp_client
+
         arguments = inputs if isinstance(inputs, dict) else {}
         stack = AsyncExitStack()
         try:
@@ -83,6 +88,9 @@ async def list_streamable_http_mcp_tool_defs(url: str) -> list[dict[str, Any]]:
 
     Returns list of {name, description, input_params} for building tool cards.
     """
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamablehttp_client
+
     stack = AsyncExitStack()
     try:
         read, write, _get_session_id = await stack.enter_async_context(

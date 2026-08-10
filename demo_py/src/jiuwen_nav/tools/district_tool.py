@@ -6,7 +6,7 @@ Query province/city/district boundaries, sub-districts, and city center coordina
 
 import json
 import logging
-from src.jiuwen_nav._core import ToolCard, LocalFunction
+from src._core import ToolCard, LocalFunction
 
 from .amap_client import amap_get, amap_error_result
 
