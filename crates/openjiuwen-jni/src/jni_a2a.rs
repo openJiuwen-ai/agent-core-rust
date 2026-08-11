@@ -45,6 +45,26 @@ use crate::a2a_server_executor::RustA2aExecutor;
 
 const CLASS_PATH: &str = "com/openjiuwen/jni/JniA2aClient";
 
+/// Run an async future on `TOKIO_RUNTIME` without `Runtime::block_on` on the
+/// caller thread.
+///
+/// A2A `pollEvent` runs on a `spawn_blocking` / Java OS thread while duplex
+/// `streamCb` drain also needs the runtime. Nested `block_on` from that path
+/// can starve session drain so tool deltas only flush after invoke returns.
+/// Spawn + std mpsc keeps the caller parked off-runtime.
+fn runtime_spawn_join<T: Send + 'static>(
+    fut: impl std::future::Future<Output = T> + Send + 'static,
+) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    crate::TOKIO_RUNTIME.spawn(async move {
+        let _ = tx.send(fut.await);
+    });
+    match rx.recv() {
+        Ok(v) => v,
+        Err(_) => panic!("TOKIO_RUNTIME task exited without result (runtime_spawn_join)"),
+    }
+}
+
 /// SPIKE (D4): per-stream slot for the pull-mode streaming bridge.
 /// `rx`/`join` are wrapped in `Option` so `nativeSendStreamingStop` can take
 /// them (dropping the receiver ends the driver task; aborting the join halts it).
@@ -357,13 +377,15 @@ pub extern "system" fn a2a_native_poll_event(
     stream_handle: jlong,
     timeout_ms: jlong,
 ) -> jstring {
-    let slot = crate::TOKIO_RUNTIME
-        .block_on(async { STREAM_REGISTRY.lock().await.get(&(stream_handle as u64)).cloned() });
+    let handle = stream_handle as u64;
+    let slot = runtime_spawn_join(async move {
+        STREAM_REGISTRY.lock().await.get(&handle).cloned()
+    });
     let slot = match slot {
         Some(s) => s,
         None => return std::ptr::null_mut(),
     };
-    let item = crate::TOKIO_RUNTIME.block_on(async {
+    let item = runtime_spawn_join(async move {
         let mut guard = slot.rx.lock().await;
         let rx = match guard.as_mut() {
             Some(rx) => rx,

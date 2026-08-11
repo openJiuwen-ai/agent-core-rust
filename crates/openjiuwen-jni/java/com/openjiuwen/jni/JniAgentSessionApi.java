@@ -85,6 +85,54 @@ public final class JniAgentSessionApi {
 
     public static native void nativeWriteStream(String handle, String dataJson);
 
+    /**
+     * Write an {@code OutputSchema} JSON frame into the live Rust duplex
+     * session registered under {@code sessionId} (scheduler lookup). Used by
+     * {@link ForwardingAgentSessionApi} so Java rails mid-flight
+     * {@code writeStream} reaches the A2A poll path.
+     */
+    public static native void nativeWriteStreamBySessionId(String sessionId, String dataJson);
+
+    /**
+     * Read an env value from the live Rust duplex session (scheduler lookup).
+     * Used by {@link ForwardingAgentSessionApi} so Context Hub rails see
+     * {@code deviceId} seeded in {@code stream_via_controller}.
+     *
+     * @return raw string for string envs, JSON text for other types, or {@code null}
+     */
+    public static native String nativeGetEnvBySessionId(String sessionId, String key);
+
+    /**
+     * Read global state from the live Rust duplex session (e.g. {@code cms.deviceId}).
+     */
+    public static native String nativeGetStateBySessionId(String sessionId, String key);
+
+    /**
+     * Merge global state into the live Rust duplex session (DemoA2aScopeRail writeback).
+     */
+    public static native void nativeUpdateStateBySessionId(String sessionId, String stateJson);
+
+    /**
+     * Dual-write barge supersede into the Rust process-wide
+     * {@code SupersededHostTaskStore} so the rust React loop cooperative-finish
+     * path sees abandoned/superseded marks made by Java rails (JNI sessions do
+     * not share Java store state with rust).
+     */
+    public static native void nativeMarkSuperseded(
+            String sessionId, String hostTaskId, String abandonedCallId);
+
+    /**
+     * Whether Rust {@code InFlightDelegationRegistry} marked a barge T*A*
+     * placeholder for {@code callId} (JVM registry is a separate map).
+     */
+    public static native boolean nativeHadPlaceholder(String sessionId, String callId);
+
+    /** Whether Rust {@code SupersededHostTaskStore} abandoned {@code callId}. */
+    public static native boolean nativeIsAbandonedCall(String sessionId, String callId);
+
+    /** Whether Rust {@code SupersededHostTaskStore} superseded {@code hostTaskId}. */
+    public static native boolean nativeIsHostSuperseded(String sessionId, String hostTaskId);
+
     public static native String nativeGetInner(String handle);
 
     public static native void nativeResetRunState(String handle);

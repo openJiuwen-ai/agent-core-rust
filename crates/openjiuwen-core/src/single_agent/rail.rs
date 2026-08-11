@@ -283,12 +283,27 @@ pub trait SessionRef: Send + Sync {
 }
 
 /// Opaque model-context reference. Java holds `ModelContext context`.
-pub trait ModelContextRef: Send + Sync {}
+pub trait ModelContextRef: Send + Sync {
+    /// Downcast to the concrete [`ModelContext`], or `None` for a foreign
+    /// implementation. Same checked-downcast pattern as
+    /// [`SessionRef::as_agent_session_api`]: rust has no `instanceof`, so the
+    /// concrete type overrides this to return `Some(self)`.
+    ///
+    /// The JNI bridge needs it to snapshot the transcript into a Java
+    /// `ModelContext` for rails that branch on `ctx.getContext()`.
+    fn as_model_context(&self) -> Option<&crate::context_engine::context::ModelContext> {
+        None
+    }
+}
 
-/// `ModelContext` is a valid opaque model-context reference (empty marker;
+/// `ModelContext` is a valid model-context reference; the downcast override
 /// lets `AgentCallbackContext.context` hold `&ModelContext` through the
-/// `&dyn ModelContextRef` hole).
-impl crate::single_agent::rail::ModelContextRef for crate::context_engine::context::ModelContext {}
+/// `&dyn ModelContextRef` hole and still be read back.
+impl crate::single_agent::rail::ModelContextRef for crate::context_engine::context::ModelContext {
+    fn as_model_context(&self) -> Option<&crate::context_engine::context::ModelContext> {
+        Some(self)
+    }
+}
 
 // ---------------------------------------------------------------------------
 // AgentCallbackContext
@@ -472,7 +487,7 @@ impl<'a> AgentCallbackContext<'a> {
 /// steering). The [`RailExecutor`] awaits each.
 #[async_trait]
 pub trait AgentRail: Send + Sync {
-    /// Priority — lower runs first. Mirrors Java `priority` (default 50).
+    /// Priority — higher runs first on execute. Mirrors Java `priority` (default 50).
     fn priority(&self) -> i32 {
         50
     }

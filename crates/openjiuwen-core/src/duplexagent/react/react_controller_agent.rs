@@ -235,8 +235,11 @@ impl DuplexReActAgent {
         inputs: Value,
         session: &Session,
     ) -> Result<ControllerOutput, BaseError> {
-        let input_event = InputEvent::from_user_input(inputs)?;
+        let input_event = InputEvent::from_user_input(inputs.clone())?;
         let agent_session = self.to_agent_session(session);
+        // Seed deviceId (and cms.deviceId) from inputs so DA Context Hub /
+        // DemoA2aScopeRail work when Java NaviAgent.captureFromInputs is skipped.
+        seed_session_scope_from_inputs(agent_session.get_inner(), &inputs);
         self.controller.clone().invoke(input_event, agent_session).await
     }
 
@@ -280,9 +283,65 @@ impl DuplexReActAgent {
         session: &Session,
         stream_modes: Option<Vec<StreamMode>>,
     ) -> Result<ParallelControllerStream, BaseError> {
-        let mut input_event = InputEvent::from_user_input(inputs)?;
+        let mut input_event = InputEvent::from_user_input(inputs.clone())?;
         self.stamp_deferred_a2a_task_id(&mut input_event);
         let agent_session = self.to_agent_session(session);
+        // JNI stream / streamCb create a fresh Session; to_agent_session builds a
+        // separate AgentSessionApi. This API is what ReactLoop actually sees, so
+        // it needs the OUTPUT writer for `model.stream()`.
+        //
+        // Two callers with OPPOSITE requirements share this entry, and
+        // `stream_modes` is what tells them apart:
+        //
+        // * `Some(modes)` — the A2A server executor (`a2a_server_executor.rs`
+        //   passes `Some(vec![Output])`). This is a remote (DA) agent, and Java
+        //   `ReactLoop.prepareLlmStreamingSession` forbids agent-events here
+        //   verbatim: "enabling agent-events on remote agents leaks
+        //   AgentStreamEvent strings into A2A artifacts and can race stream
+        //   teardown before input_required is emitted". With the flag on,
+        //   `write_stream_chunk` fans every token out twice — an `llm_output`
+        //   OutputSchema frame AND an `agent_stream_event` TEXT_BLOCK_DELTA —
+        //   and `map_controller_chunk` maps BOTH to `artifact_delta`, so SA
+        //   received every delta twice (「为你为你找到多个找到多个」) plus a
+        //   spurious `▶ 调用 <tool>` from TOOL_CALL_START.
+        //
+        // * `None` — the SA-side JNI entries (`duplex_native_stream` /
+        //   `duplex_native_stream_cb`). This is the frontend SSE path, Java's
+        //   only `prepareStreamingSession` caller (`SystemAgentService`), and it
+        //   REQUIRES agent-events: `remote_tool_column_bridge::bind` takes its
+        //   emitter from this session, so with the flag off `nativeHasEmitter`
+        //   returns false and every DA→SA delta is dropped with
+        //   `forwardHostEvent skip reason=no_emitter` — the navi-agent tool
+        //   column never renders at all.
+        //
+        // Do NOT collapse these two into one mode; the earlier OUTPUT-only fix
+        // killed the tool column on the SA path.
+        //
+        // Also seed deviceId from inputs onto env/state (pure-Java path gets this
+        // via SystemAgentSession + DemoA2aScopeBridge; Rust A2A skips NaviAgent).
+        seed_session_scope_from_inputs(agent_session.get_inner(), &inputs);
+        match stream_modes.as_deref() {
+            Some(modes) if !modes.is_empty() => {
+                crate::duplexagent::stream::agent_stream_event_session_support::ensure_stream_modes(
+                    agent_session.get_inner(),
+                    modes,
+                );
+                log::info!(
+                    "[BARGE-ATTR] ensure_stream_modes({:?}) sessionId={} (stream_via_controller; agent-events off — remote DA)",
+                    modes,
+                    agent_session.session_id()
+                );
+            }
+            _ => {
+                crate::duplexagent::stream::agent_stream_event_session_support::prepare_streaming_session(
+                    agent_session.get_inner(),
+                );
+                log::info!(
+                    "[BARGE-ATTR] prepare_streaming_session sessionId={} (stream_via_controller; agent-events ON — SA frontend SSE / tool column)",
+                    agent_session.session_id()
+                );
+            }
+        }
         self.controller
             .clone()
             .stream(input_event, agent_session, stream_modes)
@@ -361,6 +420,29 @@ impl DuplexReActAgent {
     /// concurrency model does not need the flag). Retained for ctor/configure
     /// parity + as a hook if a lock flag is ever introduced.
     fn apply_shared_buffer_lock_flag(&self) {}
+}
+
+/// Bind inbound `deviceId` onto the agent session env + `cms.deviceId` state.
+/// Mirrors what demo `DemoA2aScopeRail` / `NaviAgent.captureFromInputs` do on the
+/// pure-Java path so Context Hub rails can resolve a device without the bridge.
+fn seed_session_scope_from_inputs(session: &AgentSessionApi, inputs: &Value) {
+    let Some(device_id) = inputs
+        .get("deviceId")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+    else {
+        return;
+    };
+    session
+        .get_inner()
+        .config()
+        .set_env("deviceId", Value::String(device_id.clone()));
+    let mut state = std::collections::HashMap::new();
+    // Must match demo `CmsFactScope.DEVICE_ID_STATE_KEY`.
+    state.insert("cms.deviceId".to_string(), Value::String(device_id));
+    session.update_state(state);
 }
 
 /// Apply one config entry to `config`. Returns `true` if the key is recognized
@@ -642,8 +724,38 @@ impl DuplexHostAgent for DuplexReActAgent {
             == ResultDelivery::AsyncSummary
     }
 
+    fn get_mcp_async_task_result_sink(
+        &self,
+    ) -> Option<Arc<dyn crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink>>
+    {
+        self.duplex_ability_manager.get_mcp_async_task_result_sink()
+    }
+
     fn as_agent_ref(&self) -> Option<&dyn AgentRef> {
         Some(self)
+    }
+
+    fn background_completion_query_formatter(
+        &self,
+    ) -> Option<&dyn crate::duplexagent::schema::background_completion::BackgroundCompletionQueryFormatter>
+    {
+        // Java resolves via RuntimeConfig / BackgroundCompletionQueryFormatterSource.
+        // Without this override the trait default returns None and publish always
+        // uses DefaultBackgroundCompletionQueryFormatter ("后台委派已完成：…").
+        Some(self.runtime_config.background_completion_query_formatter())
+    }
+}
+
+impl DuplexReActAgent {
+    /// Install the demo async SSE sink (JNI `&self` path after Arc register).
+    pub fn set_mcp_async_task_result_sink_shared(
+        &self,
+        sink: Option<
+            Arc<dyn crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink>,
+        >,
+    ) {
+        self.duplex_ability_manager
+            .set_mcp_async_task_result_sink_shared(sink);
     }
 }
 
@@ -727,6 +839,94 @@ mod tests {
         let session = Session::new(Some("sid-123"));
         let agent_session = agent.to_agent_session(&session);
         assert_eq!(agent_session.session_id(), "sid-123");
+    }
+
+    /// `stream_via_controller` keys the session prep off `stream_modes`, because
+    /// its two callers need opposite things.
+    ///
+    /// Explicit modes (the A2A executor passes `Some([Output])`) = remote DA:
+    /// OUTPUT writer ONLY. Enabling agent-events there (what
+    /// `prepare_streaming_session` does) makes `write_stream_chunk` fan every
+    /// token out twice — once as `llm_output`, once as an `agent_stream_event`
+    /// TEXT_BLOCK_DELTA — and the A2A stream mapper turns BOTH into
+    /// `artifact_delta`, so SA sees every delta doubled. Java
+    /// `ReactLoop.prepareLlmStreamingSession` forbids it explicitly for remote
+    /// agents.
+    #[tokio::test]
+    async fn remote_da_session_gets_output_writer_but_not_agent_events() {
+        use crate::duplexagent::stream::agent_stream_event_session_support::{
+            ensure_stream_modes, has_agent_events, has_output_stream,
+        };
+        let agent = build_agent().await;
+        let session = Session::new(Some("sid-a2a"));
+        let agent_session = agent.to_agent_session(&session);
+        let inner = agent_session.get_inner();
+
+        // Exactly what `stream_via_controller` does for `Some([Output])`.
+        ensure_stream_modes(inner, &[StreamMode::Output]);
+
+        assert!(
+            has_output_stream(inner),
+            "OUTPUT writer required for model.stream()"
+        );
+        assert!(
+            !has_agent_events(inner),
+            "agent-events must stay off on the remote DA path — they leak \
+             AgentStreamEvent frames into A2A artifacts and double every delta"
+        );
+    }
+
+    /// The mirror case: `stream_modes == None` is the SA-side JNI entry
+    /// (`duplex_native_stream` / `_cb`), i.e. the frontend SSE path — Java's only
+    /// `prepareStreamingSession` caller. Agent-events MUST be on here, because
+    /// `remote_tool_column_bridge::bind` takes its emitter from this session.
+    /// With the flag off, `nativeHasEmitter` returns false and every DA→SA delta
+    /// is dropped as `forwardHostEvent skip reason=no_emitter`, so the
+    /// navi-agent tool column never renders.
+    #[tokio::test]
+    async fn sa_frontend_session_gets_agent_events_for_the_tool_column() {
+        use crate::duplexagent::stream::agent_stream_event_session_support::{
+            has_agent_events, has_output_stream, prepare_streaming_session,
+        };
+        let agent = build_agent().await;
+        let session = Session::new(Some("sid-sa"));
+        let agent_session = agent.to_agent_session(&session);
+        let inner = agent_session.get_inner();
+
+        // Exactly what `stream_via_controller` does for `None`.
+        prepare_streaming_session(inner);
+
+        assert!(
+            has_output_stream(inner),
+            "OUTPUT writer required for model.stream()"
+        );
+        assert!(
+            has_agent_events(inner),
+            "agent-events must stay ON for the SA frontend path — the remote \
+             tool column binds its emitter from this session, and without it \
+             every DA delta is dropped with reason=no_emitter"
+        );
+    }
+
+    #[test]
+    fn seed_session_scope_from_inputs_sets_env_and_cms_state() {
+        let session = AgentSessionApi::create(Some("sid"), None, SessionAgentCard::None);
+        seed_session_scope_from_inputs(
+            &session,
+            &serde_json::json!({"query": "x", "deviceId": "demo-device-001"}),
+        );
+        assert_eq!(
+            session
+                .get_env("deviceId")
+                .and_then(|v| v.as_str().map(|s| s.to_string())),
+            Some("demo-device-001".to_string())
+        );
+        assert_eq!(
+            session
+                .get_state("cms.deviceId")
+                .and_then(|v| v.as_str().map(|s| s.to_string())),
+            Some("demo-device-001".to_string())
+        );
     }
 
     #[tokio::test]

@@ -144,6 +144,13 @@ public final class InFlightLocalToolInterruptRail extends AgentRail {
         String a2aTaskId = resolveA2aTaskId(session);
         if (a2aTaskId != null && !a2aTaskId.isBlank()) {
             DeferredA2aHandoffSettle.register(a2aTaskId);
+        } else {
+            Loggers.AGENT.error(
+                    "Dispatched local U*d after placeholder but resolveA2aTaskId returned null; "
+                            + "deferred settle cannot bind callId={}, toolName={}, hostTaskId={}",
+                    delegation.getCallId(),
+                    delegation.getToolName(),
+                    delegation.getHostTaskId());
         }
         BackgroundDelegationCompletionPayload payload = BackgroundDelegationCompletionPayload.builder()
                 .callId(delegation.getCallId())

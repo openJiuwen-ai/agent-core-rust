@@ -76,9 +76,21 @@ public class RemoteAgentDelegationRail extends AgentRail {
                 : null;
         boolean continuingAfterPlaceholder =
                 continuing != null && continuing.isPlaceholderCommitted();
-        // Release other same-agent live rows, but keep this call's placeholder entry so
-        // afterToolCall can still open U* when the barge-interrupted host finishes handoff.
-        abandonOtherLiveForAgent(session, toolName, continuingAfterPlaceholder ? callId : null);
+        // Rust placeholder may have marked the call before Java beforeTool; do not
+        // clobber placeholderCommitted=true with a fresh JVM register(false).
+        if (!continuingAfterPlaceholder && callId != null) {
+            try {
+                continuingAfterPlaceholder = com.openjiuwen.jni.JniAgentSessionApi
+                        .nativeHadPlaceholder(session.getSessionId(), callId);
+            } catch (Throwable ignored) {
+                // Native bridge unavailable — fall back to JVM registry only.
+            }
+        }
+        // Release *other* same-agent live rows. Always keep this callId: Rust
+        // preregisterInFlight (first-A) already persisted the current call into
+        // session state, so keepCallId=null would nativeMarkSuperseded the call
+        // about to run (gold Java has no preregister, so listLiveOpen is empty).
+        abandonOtherLiveForAgent(session, toolName, callId);
 
         // From mcp_tasks main: preserve / clear cross-agent pending. PR22: do not inject
         // task_id for same-agent navi resume — reuse sticky conversation_id only.
@@ -109,6 +121,31 @@ public class RemoteAgentDelegationRail extends AgentRail {
             if (keepCallId != null && keepCallId.equals(delegation.getCallId())) {
                 continue;
             }
+            // Mark superseded BEFORE complete(): U1 afterTool often sees
+            // delegation=null (this wipe) and must still treat the call as
+            // hadPlaceholder (dispatchBackgroundU*) via abandoned_call_ids.
+            // Dual-write Rust store so cooperative finish in the rust React
+            // loop also sees the barge.
+            java.util.Set<String> abandoned = java.util.Set.of(delegation.getCallId());
+            SupersededHostTaskStore.mark(session, delegation.getHostTaskId(), abandoned);
+            try {
+                com.openjiuwen.jni.JniAgentSessionApi.nativeMarkSuperseded(
+                        session.getSessionId(),
+                        delegation.getHostTaskId(),
+                        delegation.getCallId());
+            } catch (Throwable t) {
+                Loggers.AGENT.warning(
+                        "nativeMarkSuperseded failed callId={}: {}",
+                        delegation.getCallId(),
+                        t.getMessage());
+            }
+            Loggers.AGENT.info(
+                    "[BARGE-ATTR] abandonOtherLive markSuperseded callId={} toolName={} "
+                            + "hostTaskId={} sessionId={}",
+                    delegation.getCallId(),
+                    toolName,
+                    delegation.getHostTaskId(),
+                    session.getSessionId());
             InFlightDelegationRegistry.complete(session, delegation.getCallId());
         }
     }
@@ -138,6 +175,9 @@ public class RemoteAgentDelegationRail extends AgentRail {
         }
         AgentSessionApi session = asAgentSession(ctx);
         if (session == null) {
+            Loggers.AGENT.info(
+                    "[BARGE-ATTR] afterTool miss reason=session_null toolName={}",
+                    toolName);
             return;
         }
         boolean resumeCall = ctx.getExtra() != null
@@ -156,9 +196,58 @@ public class RemoteAgentDelegationRail extends AgentRail {
                 delegation = InFlightDelegationRegistry.get(session, callId);
             }
         }
+        // Dual-store: Rust placeholder / supersede is authoritative for JNI.
+        // Query natives so afterTool still opens U* → 后台委派·汇总.
+        if (!hadPlaceholder && callId != null) {
+            boolean rustHad = false;
+            boolean abandoned = SupersededHostTaskStore.isAbandonedCall(session, callId)
+                    || (delegation != null
+                            && SupersededHostTaskStore.isHostSuperseded(
+                                    session, delegation.getHostTaskId()));
+            try {
+                rustHad = com.openjiuwen.jni.JniAgentSessionApi
+                        .nativeHadPlaceholder(session.getSessionId(), callId);
+                abandoned = abandoned
+                        || com.openjiuwen.jni.JniAgentSessionApi
+                                .nativeIsAbandonedCall(session.getSessionId(), callId);
+                if (!abandoned && delegation != null && delegation.getHostTaskId() != null) {
+                    abandoned = com.openjiuwen.jni.JniAgentSessionApi.nativeIsHostSuperseded(
+                            session.getSessionId(), delegation.getHostTaskId());
+                }
+            } catch (Throwable ignored) {
+                // Native bridge unavailable — JVM stores only.
+            }
+            if (rustHad || abandoned) {
+                hadPlaceholder = true;
+                if (delegation != null) {
+                    InFlightDelegationRegistry.markPlaceholderCommitted(session, callId);
+                }
+                Loggers.AGENT.info(
+                        "[BARGE-ATTR] afterTool hadPlaceholder=true reason={} "
+                                + "callId={} toolName={}",
+                        rustHad ? "rust_placeholder" : "abandoned_or_superseded",
+                        callId,
+                        toolName);
+            }
+        }
+        if (!hadPlaceholder) {
+            Loggers.AGENT.info(
+                    "[BARGE-ATTR] afterTool hadPlaceholder=false callId={} toolName={} "
+                            + "sessionId={} delegation={}",
+                    callId,
+                    toolName,
+                    session.getSessionId(),
+                    delegation == null ? "null" : "present");
+        }
 
         Object result = inputs.getToolResult();
         if (!(result instanceof Map<?, ?> resultMap)) {
+            Loggers.AGENT.info(
+                    "[BARGE-ATTR] afterTool miss reason=no_map_result callId={} toolName={} "
+                            + "resultClass={}",
+                    callId,
+                    toolName,
+                    result == null ? "null" : result.getClass().getName());
             completeInFlightDelegation(session, callId);
             return;
         }
@@ -176,27 +265,29 @@ public class RemoteAgentDelegationRail extends AgentRail {
             if ("background_delegation_handoff".equalsIgnoreCase(resultType)) {
                 handoffWithoutBackgroundEvent(ctx, session, effectiveDelegation);
                 Loggers.AGENT.info(
-                        "[DEFERRED-SETTLE] sa afterTool handoffWithoutU* callId={} toolName={} "
-                                + "a2aTaskId={} hadPlaceholder=true",
+                        "[BARGE-ATTR] afterTool decision=handoffWithoutU* callId={} toolName={} "
+                                + "hostTaskId={} a2aTaskId={} hadPlaceholder=true",
                         effectiveDelegation.getCallId(),
                         toolName,
+                        effectiveDelegation.getHostTaskId(),
                         a2aTaskId);
                 return;
             }
             if (BackgroundDelegationEventPublisher.isEnabled(resolveControllerConfig(ctx))) {
                 Loggers.AGENT.info(
-                        "[DEFERRED-SETTLE] sa afterTool dispatchBackgroundU* callId={} toolName={} "
-                                + "resultType={} a2aTaskId={}",
+                        "[BARGE-ATTR] afterTool decision=dispatchBackgroundU* callId={} toolName={} "
+                                + "hostTaskId={} resultType={} a2aTaskId={}",
                         effectiveDelegation.getCallId(),
                         toolName,
+                        effectiveDelegation.getHostTaskId(),
                         resultType,
                         a2aTaskId);
                 dispatchBackgroundCompletion(ctx, session, effectiveDelegation, normalized, resultType);
             } else {
                 handoffWithoutBackgroundEvent(ctx, session, effectiveDelegation);
                 Loggers.AGENT.info(
-                        "[DEFERRED-SETTLE] sa afterTool handoffWithoutU* (publisher off) callId={} "
-                                + "toolName={} resultType={}",
+                        "[BARGE-ATTR] afterTool decision=handoffWithoutU* reason=publisher_off "
+                                + "callId={} toolName={} resultType={}",
                         effectiveDelegation.getCallId(),
                         toolName,
                         resultType);
@@ -330,6 +421,10 @@ public class RemoteAgentDelegationRail extends AgentRail {
             InFlightDelegation delegation,
             Map<String, Object> toolResult,
             String resultType) {
+        // Abandoned / superseded remote results still open U* so the demo UI shows
+        // "后台委派·汇总" for the interrupted task (B1 same-DA switch). Matches
+        // openjiuwen_extension RemoteAgentDelegationRail#dispatchBackgroundCompletion
+        // (no shouldSkipBackgroundSpeakForSuperseded / skipU*).
         if (BackgroundDelegationResultPublisher.isMcpCancelledToolResult(toolResult)) {
             RemoteA2aProgressSpeakBridge.handleTerminalMcpCancelledFromToolResult(
                     ctx,
@@ -340,7 +435,7 @@ public class RemoteAgentDelegationRail extends AgentRail {
             InFlightDelegationRegistry.complete(session, delegation.getCallId());
             suppressToolResultAndForceFinish(ctx);
             Loggers.AGENT.info(
-                    "Dispatched MCP cancelled progress commit (skip background LLM) callId={}, toolName={}",
+                    "[BARGE-ATTR] afterTool decision=mcpCancelled callId={} toolName={}",
                     delegation.getCallId(),
                     delegation.getToolName());
             return;
@@ -358,9 +453,10 @@ public class RemoteAgentDelegationRail extends AgentRail {
         InFlightDelegationRegistry.complete(session, delegation.getCallId());
         suppressToolResultAndForceFinish(ctx);
         Loggers.AGENT.info(
-                "Dispatched background delegation completion callId={}, toolName={}",
+                "[BARGE-ATTR] afterTool decision=publishedU* callId={} toolName={} hostTaskId={}",
                 delegation.getCallId(),
-                delegation.getToolName());
+                delegation.getToolName(),
+                delegation.getHostTaskId());
     }
 
     private static void suppressToolResultAndForceFinish(AgentCallbackContext ctx) {

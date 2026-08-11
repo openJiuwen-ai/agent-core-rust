@@ -10,6 +10,7 @@ import com.openjiuwen.core.controller.schema.ControllerOutputChunk;
 import com.openjiuwen.core.controller.schema.ControllerOutputPayload;
 import com.openjiuwen.core.controller.schema.DataFrame;
 import com.openjiuwen.core.duplexagent.stream.AgentStreamEvent;
+import com.openjiuwen.core.session.stream.OutputSchema;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -68,6 +69,56 @@ final class ControllerStreamHydrator {
                             + e.getMessage());
             return null;
         }
+    }
+
+    /**
+     * Rebuild a raw {@link OutputSchema} frame; returns {@code null} when the map
+     * is not that shape.
+     *
+     * <p>Java's {@code ParallelControllerStreamIterator} yields
+     * {@code Iterator<Object>}: a {@link ControllerOutputChunk} for
+     * {@code controller_output} frames and the <b>raw {@code OutputSchema}</b> for
+     * everything else ({@code nextItem = item} with no rebuild). Downstream
+     * consumers branch on that runtime type — {@code
+     * SystemAgentService.extractClientStreamEvent} drops a round's token deltas
+     * with {@code rawChunk instanceof OutputSchema && "llm_output".equals(
+     * schema.getType())}, so the visible SSE bubble comes from
+     * {@link AgentStreamEvent} only.
+     *
+     * <p>Rust's {@code ParallelControllerStream::next_frame} preserves the same
+     * distinction ({@code StreamFrame::Raw}) and the JNI bridge ships the whole
+     * {@code {type_, index, payload}} envelope. Without this branch the frame
+     * would arrive as a bare {@code LinkedTreeMap}, fail the {@code instanceof},
+     * and surface the background-completion round as a spurious
+     * {@code System Agent} bubble.
+     *
+     * <p>Rust serializes the field as {@code type_} (no serde rename), so both
+     * spellings are accepted via {@link #firstString}.
+     */
+    @SuppressWarnings("unchecked")
+    static OutputSchema maybeHydrateOutputSchema(Object item) {
+        if (!(item instanceof Map<?, ?> raw)) {
+            return null;
+        }
+        Map<String, Object> map = (Map<String, Object>) raw;
+        String type = firstString(map.get("type"), map.get("type_"));
+        if (type == null || type.isBlank()) {
+            return null;
+        }
+        // `controller_output` belongs to hydrateControllerChunk;
+        // `agent_stream_event` to maybeHydrateAgentStreamEvent.
+        if ("controller_output".equals(type) || "agent_stream_event".equals(type)) {
+            return null;
+        }
+        if (!map.containsKey("payload")) {
+            return null;
+        }
+        int index = 0;
+        Object indexObj = map.get("index");
+        if (indexObj instanceof Number n) {
+            index = n.intValue();
+        }
+        return new OutputSchema(type, index, map.get("payload"));
     }
 
     /**
@@ -138,5 +189,14 @@ final class ControllerStreamHydrator {
             return null;
         }
         return s;
+    }
+
+    /**
+     * Pick the first non-blank string from two candidates — Rust serde fields
+     * serialize as {@code type_} while Java consumers may carry {@code type}.
+     */
+    private static String firstString(Object a, Object b) {
+        String s = stringValue(a);
+        return s != null ? s : stringValue(b);
     }
 }

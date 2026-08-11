@@ -2,92 +2,280 @@
 //! while the remote invoke runs on a nested `block_on` / Java callback path
 //! where the React `task_local` emitter is not visible.
 //!
-//! Bind from the React tool-invoke site (same OS thread that later re-enters
-//! via JNI). Forward from the A2A client poll loop.
+//! Bind from the React tool-invoke site. Forward from the A2A client poll loop
+//! (often a different OS thread after `TOKIO_RUNTIME.block_on` / work-stealing).
+//! Uses a process-scoped mutex — **not** `thread_local!` — so nested JNI→tokio
+//! hops still see the bound emitter (see `react_round_context` notes on TLS).
+//!
+//! Slots are keyed by `tool_call_id` so overlapping barge turns do not overwrite
+//! each other's emitters. `clear(call_id)` only removes that slot.
+//!
+//! After writing to the session emitter, an optional [`LivePushHandler`] can
+//! also push the same delta to a demo SSE sink (e.g. `LiveChatToolColumnHub`)
+//! so the client sees mid-flight tool text while the React worker is blocked
+//! inside A2A invoke.
 
-use std::cell::RefCell;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::Value;
 
 use crate::duplexagent::base::remote_tool_stream_tracker::RemoteToolStreamTracker;
 use crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter;
 
-thread_local! {
-    static BRIDGE_EMITTER: RefCell<Option<Arc<AgentStreamEventEmitter>>> = const { RefCell::new(None) };
-    static BRIDGE_TOOL_CALL_ID: RefCell<String> = const { RefCell::new(String::new()) };
-    static BRIDGE_TOOL_NAME: RefCell<String> = const { RefCell::new(String::new()) };
-    static BRIDGE_TRACKER: RefCell<RemoteToolStreamTracker> = RefCell::new(RemoteToolStreamTracker::new());
+/// `(session_id, tool_call_id, tool_name, delta, display_style) -> accepted`
+pub type LivePushHandler =
+    Arc<dyn Fn(&str, &str, &str, &str, Option<&str>) -> bool + Send + Sync + 'static>;
+
+struct BridgeState {
+    emitter: Option<Arc<AgentStreamEventEmitter>>,
+    session_id: String,
+    tool_call_id: String,
+    tool_name: String,
+    tracker: RemoteToolStreamTracker,
 }
 
-/// Bind the current tool call + emitter for A2A frame forwarding on this OS thread.
+impl BridgeState {
+    fn new(
+        emitter: Option<Arc<AgentStreamEventEmitter>>,
+        session_id: &str,
+        tool_call_id: &str,
+        tool_name: &str,
+    ) -> Self {
+        Self {
+            emitter,
+            session_id: session_id.to_string(),
+            tool_call_id: tool_call_id.to_string(),
+            tool_name: tool_name.to_string(),
+            tracker: RemoteToolStreamTracker::new(),
+        }
+    }
+}
+
+fn bridges() -> &'static Mutex<HashMap<String, BridgeState>> {
+    static CELL: OnceLock<Mutex<HashMap<String, BridgeState>>> = OnceLock::new();
+    CELL.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn live_push_slot() -> &'static Mutex<Option<LivePushHandler>> {
+    static CELL: OnceLock<Mutex<Option<LivePushHandler>>> = OnceLock::new();
+    CELL.get_or_init(|| Mutex::new(None))
+}
+
+/// Install a process-wide live SSE push handler (called from JNI OnLoad).
+pub fn set_live_push_handler(handler: Option<LivePushHandler>) {
+    *live_push_slot().lock().unwrap_or_else(|e| e.into_inner()) = handler;
+}
+
+/// Bind one tool call + emitter for A2A frame forwarding (any OS thread).
+/// Overlapping barge turns each keep their own slot keyed by `tool_call_id`.
 pub fn bind(
     emitter: Option<Arc<AgentStreamEventEmitter>>,
+    session_id: &str,
     tool_call_id: &str,
     tool_name: &str,
 ) {
-    BRIDGE_EMITTER.with(|c| *c.borrow_mut() = emitter);
-    BRIDGE_TOOL_CALL_ID.with(|c| *c.borrow_mut() = tool_call_id.to_string());
-    BRIDGE_TOOL_NAME.with(|c| *c.borrow_mut() = tool_name.to_string());
-    BRIDGE_TRACKER.with(|c| *c.borrow_mut() = RemoteToolStreamTracker::new());
+    let key = slot_key(tool_call_id);
+    let mut guard = bridges().lock().unwrap_or_else(|e| e.into_inner());
+    guard.insert(
+        key,
+        BridgeState::new(emitter, session_id, tool_call_id, tool_name),
+    );
+    let slots = guard.len();
+    log::info!(
+        "[BARGE-ATTR] bridge_bind sessionId={} toolCallId={} toolName={} slotCount={}",
+        session_id,
+        tool_call_id,
+        tool_name,
+        slots
+    );
 }
 
-/// Clear bridge state (always call in a `finally` / RAII drop).
-pub fn clear() {
-    BRIDGE_EMITTER.with(|c| *c.borrow_mut() = None);
-    BRIDGE_TOOL_CALL_ID.with(|c| c.borrow_mut().clear());
-    BRIDGE_TOOL_NAME.with(|c| c.borrow_mut().clear());
-    BRIDGE_TRACKER.with(|c| *c.borrow_mut() = RemoteToolStreamTracker::new());
+/// Clear one tool-call slot (always call in a `finally` / RAII drop for that call).
+pub fn clear(tool_call_id: &str) {
+    let key = slot_key(tool_call_id);
+    let mut guard = bridges().lock().unwrap_or_else(|e| e.into_inner());
+    let removed = guard.remove(&key).is_some();
+    let slots = guard.len();
+    log::info!(
+        "[BARGE-ATTR] bridge_clear toolCallId={} removed={} slotCount={}",
+        tool_call_id,
+        removed,
+        slots
+    );
 }
 
-/// Whether an emitter is currently bound on this thread.
+/// Clear all slots (tests / process teardown). Prefer [`clear`] per call_id.
+pub fn clear_all() {
+    bridges()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+}
+
+/// Whether any slot currently has an emitter.
 pub fn has_emitter() -> bool {
-    BRIDGE_EMITTER.with(|c| c.borrow().is_some())
+    bridges()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .values()
+        .any(|s| s.emitter.is_some())
+}
+
+fn slot_key(tool_call_id: &str) -> String {
+    // Empty call ids collapse to one anonymous slot (legacy single-tool path).
+    if tool_call_id.is_empty() {
+        "_anon".to_string()
+    } else {
+        tool_call_id.to_string()
+    }
+}
+
+/// Pick a slot when the forward path has no explicit call_id (JNI host event).
+/// Prefer a unique match; never guess across overlapping barge slots.
+fn resolve_slot_key(
+    map: &HashMap<String, BridgeState>,
+    preferred_call_id: Option<&str>,
+    fallback_tool_name: &str,
+) -> Option<String> {
+    if let Some(cid) = preferred_call_id.filter(|s| !s.is_empty()) {
+        let key = slot_key(cid);
+        if map.contains_key(&key) {
+            return Some(key);
+        }
+    }
+    if map.len() == 1 {
+        return map.keys().next().cloned();
+    }
+    if !fallback_tool_name.trim().is_empty() {
+        let matches: Vec<String> = map
+            .iter()
+            .filter(|(_, s)| s.tool_name.eq_ignore_ascii_case(fallback_tool_name))
+            .map(|(k, _)| k.clone())
+            .collect();
+        if matches.len() == 1 {
+            return Some(matches[0].clone());
+        }
+    }
+    None
 }
 
 /// Forward one host-shaped A2A event (`A2ATransformer.fromA2aResponse` map) into
 /// the tool column as `tool_result_text_delta`.
 /// (Former Java `RemoteA2aStreamBridge.forward`; Java bridge deleted.)
 pub fn forward_host_event(event: &Value, fallback_tool_name: &str) {
-    let emitter = match BRIDGE_EMITTER.with(|c| c.borrow().clone()) {
+    forward_host_event_for_call(event, fallback_tool_name, None);
+}
+
+/// Like [`forward_host_event`] but routes to an explicit `tool_call_id` slot.
+pub fn forward_host_event_for_call(
+    event: &Value,
+    fallback_tool_name: &str,
+    tool_call_id: Option<&str>,
+) {
+    let mut guard = bridges().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(key) = resolve_slot_key(&guard, tool_call_id, fallback_tool_name) else {
+        log::info!(
+            "[BARGE-ATTR] bridge_forward miss reason=no_slot preferredCallId={:?} toolName={} slotCount={}",
+            tool_call_id,
+            fallback_tool_name,
+            guard.len()
+        );
+        return;
+    };
+    let Some(state) = guard.get_mut(&key) else {
+        return;
+    };
+    let emitter = match state.emitter.clone() {
         Some(e) => e,
-        None => return,
+        None => {
+            log::info!(
+                "[BARGE-ATTR] bridge_forward miss reason=no_emitter toolCallId={} toolName={}",
+                key,
+                fallback_tool_name
+            );
+            return;
+        }
     };
     if !should_forward_to_tool_column(event) {
+        log::info!(
+            "[BARGE-ATTR] bridge_forward skip reason=filter toolCallId={} toolName={}",
+            key,
+            fallback_tool_name
+        );
         return;
     }
     let text = match extract_artifact_text(event) {
         Some(t) if !t.trim().is_empty() => t,
-        _ => return,
+        _ => {
+            log::info!(
+                "[BARGE-ATTR] bridge_forward skip reason=empty_text toolCallId={} toolName={}",
+                key,
+                fallback_tool_name
+            );
+            return;
+        }
     };
-    let tool_call_id = BRIDGE_TOOL_CALL_ID.with(|c| c.borrow().clone());
-    let mut tool_name = BRIDGE_TOOL_NAME.with(|c| c.borrow().clone());
+    let session_id = state.session_id.clone();
+    let call_id = state.tool_call_id.clone();
+    let mut tool_name = state.tool_name.clone();
     if tool_name.trim().is_empty() {
         tool_name = fallback_tool_name.to_string();
     }
     if tool_name.trim().is_empty() {
         return;
     }
-    let delta = BRIDGE_TRACKER.with(|c| {
-        c.borrow_mut()
-            .to_incremental_delta(&tool_call_id, &text)
-    });
+    let delta = state.tracker.to_incremental_delta(&call_id, &text);
     if delta.trim().is_empty() {
         return;
     }
-    let display_style = resolve_display_style(event);
-    emitter.tool_result_text_delta(
-        &tool_call_id,
+    let display_style = resolve_display_style(event).or_else(|| infer_display_style_from_text(&delta));
+    let status = resolve_artifact_status(event);
+    // Drop the lock before writing / JNI live push (may re-enter / block).
+    drop(guard);
+    // Prefer live SSE push when a host handler is registered (demo
+    // LiveChatToolColumnHub). That path reaches the client while the React
+    // worker is blocked in A2A; writing the same delta to the session emitter
+    // would be drained later by streamAgentToClient and double-send.
+    let live = invoke_live_push(
+        &session_id,
+        &call_id,
         &tool_name,
         &delta,
         display_style.as_deref(),
-        None,
     );
+    log::info!(
+        "[BARGE-ATTR] bridge_forward hit sessionId={} toolCallId={} toolName={} displayStyle={:?} path={} deltaLen={}",
+        session_id,
+        call_id,
+        tool_name,
+        display_style,
+        if live { "live_push" } else { "emitter" },
+        delta.len()
+    );
+    if !live {
+        emitter.tool_result_text_delta(
+            &call_id,
+            &tool_name,
+            &delta,
+            display_style.as_deref(),
+            status,
+        );
+    }
 }
 
 /// After streaming ends, emit any final `output`/`response` not already pushed.
 /// (Former Java `RemoteA2aStreamBridge.flushFinalOutput`; Java bridge deleted.)
 pub fn flush_final_output(result: &Value, fallback_tool_name: &str) {
+    flush_final_output_for_call(result, fallback_tool_name, None);
+}
+
+/// Like [`flush_final_output`] but routes to an explicit `tool_call_id` slot.
+pub fn flush_final_output_for_call(
+    result: &Value,
+    fallback_tool_name: &str,
+    tool_call_id: Option<&str>,
+) {
     let mut event = serde_json::Map::new();
     if let Some(output) = result.get("output") {
         event.insert("output".to_string(), output.clone());
@@ -100,11 +288,42 @@ pub fn flush_final_output(result: &Value, fallback_tool_name: &str) {
         "metadata".to_string(),
         serde_json::json!({"display_style": "result"}),
     );
-    forward_host_event(&Value::Object(event), fallback_tool_name);
+    forward_host_event_for_call(&Value::Object(event), fallback_tool_name, tool_call_id);
+}
+
+fn invoke_live_push(
+    session_id: &str,
+    tool_call_id: &str,
+    tool_name: &str,
+    delta: &str,
+    display_style: Option<&str>,
+) -> bool {
+    if session_id.trim().is_empty() || delta.trim().is_empty() {
+        return false;
+    }
+    let handler = live_push_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let Some(h) = handler else {
+        return false;
+    };
+    h(session_id, tool_call_id, tool_name, delta, display_style)
 }
 
 fn should_forward_to_tool_column(event: &Value) -> bool {
     let metadata = collect_metadata(event);
+    // DA UI segments (gray status / bold result) must reach the SA tool column
+    // even when A2A also stamps a non-answer result_type on the envelope.
+    if let Some(style) = metadata
+        .get("display_style")
+        .map(|s| s.as_str())
+        .filter(|s| !s.trim().is_empty())
+    {
+        if style.eq_ignore_ascii_case("status") || style.eq_ignore_ascii_case("result") {
+            return true;
+        }
+    }
     let result_type = metadata
         .get("result_type")
         .cloned()
@@ -125,10 +344,7 @@ fn should_forward_to_tool_column(event: &Value) -> bool {
     {
         return true;
     }
-    metadata
-        .get("display_style")
-        .map(|s| s.eq_ignore_ascii_case("result"))
-        .unwrap_or(false)
+    false
 }
 
 fn collect_metadata(event: &Value) -> std::collections::HashMap<String, String> {
@@ -172,6 +388,17 @@ fn extract_artifact_text(event: &Value) -> Option<String> {
     if let Some(response) = event.get("response").and_then(|v| v.as_str()) {
         if !response.trim().is_empty() {
             return Some(response.to_string());
+        }
+    }
+    if let Some(output) = event.get("output") {
+        if !output.is_null() {
+            let s = match output {
+                Value::String(t) => t.clone(),
+                other => other.to_string(),
+            };
+            if !s.trim().is_empty() && s != "null" {
+                return Some(s);
+            }
         }
     }
     let arts = event.get("artifacts")?.as_array()?;
@@ -231,19 +458,145 @@ fn resolve_display_style(event: &Value) -> Option<String> {
     None
 }
 
+/// Infer UI style when A2A metadata lost `display_style` (Rust path regression).
+/// Mirrors demo `DemoToolStreamEmitter.inferStatus` text heuristics.
+fn infer_display_style_from_text(text: &str) -> Option<String> {
+    let t = text.trim();
+    if t.is_empty() {
+        return None;
+    }
+    if t.contains("【da_planned_tools】")
+        || t.contains("{da_planned_tools}")
+        || t.contains("【da_tool_done】")
+        || t.contains("[da_tool_done]")
+        || t.contains("【tool_call_gated】")
+        || t.starts_with('▶')
+        || t.contains("▶ 调用")
+    {
+        return Some("status".to_string());
+    }
+    if t.contains("【导航已发起】")
+        || t.contains("【POI")
+        || t.contains("预计驾车")
+        || t.lines().any(|l| {
+            let s = l.trim();
+            s.starts_with(|c: char| c.is_ascii_digit()) && s.contains('.')
+        })
+    {
+        return Some("result".to_string());
+    }
+    None
+}
+
+fn resolve_artifact_status(event: &Value) -> Option<i64> {
+    let metadata = collect_metadata(event);
+    if let Some(raw) = metadata.get("status") {
+        if let Ok(n) = raw.parse::<i64>() {
+            return Some(n);
+        }
+    }
+    // Top-level "status" on host events is often the A2A task state string
+    // ("working"); only accept numeric DA lifecycle codes from metadata.
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn forward_without_emitter_is_noop() {
-        clear();
+        clear_all();
         forward_host_event(&serde_json::json!({"output": "hi"}), "navi-agent");
+        clear_all();
     }
 
     #[test]
     fn extract_output_text() {
         let t = extract_artifact_text(&serde_json::json!({"output": "陆家嘴"}));
         assert_eq!(t.as_deref(), Some("陆家嘴"));
+    }
+
+    #[test]
+    fn bind_visible_across_logical_threads() {
+        clear_all();
+        assert!(!has_emitter());
+        bind(None, "sess-1", "call-1", "navi-agent");
+        assert!(!has_emitter());
+        clear("call-1");
+        clear_all();
+    }
+
+    #[test]
+    fn overlapping_binds_do_not_overwrite() {
+        clear_all();
+        bind(None, "sess-1", "call-1", "navi-agent");
+        bind(None, "sess-1", "call-2", "navi-agent");
+        let map = bridges().lock().unwrap();
+        assert!(map.contains_key("call-1"));
+        assert!(map.contains_key("call-2"));
+        drop(map);
+        clear("call-1");
+        let map = bridges().lock().unwrap();
+        assert!(!map.contains_key("call-1"));
+        assert!(map.contains_key("call-2"));
+        drop(map);
+        clear_all();
+    }
+
+    #[test]
+    fn resolve_refuses_ambiguous_tool_name() {
+        clear_all();
+        bind(None, "sess-1", "call-1", "navi-agent");
+        bind(None, "sess-1", "call-2", "navi-agent");
+        let map = bridges().lock().unwrap();
+        assert!(resolve_slot_key(&map, None, "navi-agent").is_none());
+        assert_eq!(
+            resolve_slot_key(&map, Some("call-1"), "navi-agent").as_deref(),
+            Some("call-1")
+        );
+        drop(map);
+        clear_all();
+    }
+
+    #[test]
+    fn resolve_single_slot_without_call_id() {
+        clear_all();
+        bind(None, "sess-1", "call-1", "navi-agent");
+        let map = bridges().lock().unwrap();
+        assert_eq!(
+            resolve_slot_key(&map, None, "other").as_deref(),
+            Some("call-1")
+        );
+        drop(map);
+        clear_all();
+    }
+
+    #[test]
+    fn should_forward_status_display_style() {
+        assert!(should_forward_to_tool_column(&serde_json::json!({
+            "metadata": {"display_style": "status", "result_type": "noise"},
+            "output": "▶ 调用 poi_search\n\n"
+        })));
+        assert!(should_forward_to_tool_column(&serde_json::json!({
+            "metadata": {"display_style": "result"},
+            "output": "【导航已发起】\n"
+        })));
+    }
+
+    #[test]
+    fn infer_status_and_result_styles() {
+        assert_eq!(
+            infer_display_style_from_text("▶ 调用 navigation_start\n\n").as_deref(),
+            Some("status")
+        );
+        assert_eq!(
+            infer_display_style_from_text("【da_tool_done】poi_search\n\n").as_deref(),
+            Some("status")
+        );
+        assert_eq!(
+            infer_display_style_from_text("【导航已发起】\n目的地: poi@2\n").as_deref(),
+            Some("result")
+        );
     }
 }

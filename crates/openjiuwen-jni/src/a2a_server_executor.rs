@@ -21,31 +21,44 @@
 //! - react `llm_output`/`llm_reasoning` -> non-terminal `ArtifactUpdate` (token deltas)
 //! - react `error`                  -> `Task(Failed)`
 //!
-//! Deferred handoff / background delegation settle: the Rust react loop
-//! (`react_task_executor::settle_deferred_a2a_handoff`) already normalizes
-//! `background_delegation_handoff` to `answer` and resolves the deferred slot
-//! inline — so this executor never sees that chunk type, and the Java
-//! `tryCompleteFromDeferredHandoffSettle` has no Rust counterpart at this
-//! layer (the logic lives one level down, inside the react loop).
+//! Deferred handoff settle: after a non-settling `background_delegation_handoff`
+//! stream end, [`settle_duplex_stream_end`] mirrors Java
+//! `tryCompleteFromDeferredHandoffSettle` — await the U*d slot (with
+//! `delegation_progress` → rearm loop), then Complete only on
+//! answer/error/interrupted (or InputRequired).
+
+use std::collections::HashMap;
+use std::time::Duration;
 
 use futures::stream::{self, BoxStream, StreamExt};
 use tokio::sync::mpsc;
+use tokio::time::{sleep_until, Instant};
 use tokio_stream::wrappers::ReceiverStream;
+use serde_json::{json, Map, Value};
 
 use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
-use openjiuwen_core::controller::schema::controller_output::{
-    ControllerOutputChunk, ControllerOutputPayload,
-};
-use openjiuwen_core::controller::schema::data_frame::DataFrame;
 use openjiuwen_core::controller::schema::event::InputEvent;
+use openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle as deferred_a2a_settle;
 use openjiuwen_core::extension::a2a::server::{
-    A2AError, AgentExecutor, Artifact, ExecutorContext, Message, Part, Role, StreamResponse,
-    Task, TaskArtifactUpdateEvent, TaskState, TaskStatus,
+    A2AError, AgentExecutor, ExecutorContext, Message, Part, Role, StreamResponse, Task,
+    TaskState, TaskStatus,
 };
+use openjiuwen_core::extension::a2a::stream_mapper::{
+    attach_terminal_message, artifact_update, chunk_is_agent_end, complete_responses,
+    extract_payload_text, is_terminal_task_response, llm_delta_text, map_controller_chunk,
+    map_react_schema, settle_text_from_accumulated, status_update, task_state,
+    with_deferred_a2a_task_id, SUPERSEDED_HANDOFF_FALLBACK_OUTPUT,
+};
+use openjiuwen_core::extension::a2a::transformer::from_a2a_message;
 use openjiuwen_core::session::session::create_agent_session;
-use openjiuwen_core::session::stream::OutputSchema;
+use openjiuwen_core::session::stream::StreamMode;
 
 use crate::registry::{get_controller_agent, get_duplex_react_agent, get_react_agent};
+
+/// After DA emits AGENT_END (e.g. barge handoff_close) without a following
+/// `task_completion`, wait this long for a terminal controller chunk before
+/// synthesizing A2A COMPLETE — otherwise SA invoke waiters hang forever.
+const AGENT_END_SETTLE_GRACE: Duration = Duration::from_secs(2);
 
 /// A2A server executor backed by a Rust agent in the registry.
 ///
@@ -69,24 +82,25 @@ impl AgentExecutor for RustA2aExecutor {
     fn execute(&self, ctx: ExecutorContext) -> BoxStream<'static, Result<StreamResponse, A2AError>> {
         let task_id: String = ctx.task_id.clone();
         let context_id: String = ctx.context_id.clone();
-        let query: String = ctx
+        // Mirror Java OpenJiuwenA2aAgentExecutor → ServerMessageConvertUtil.messageToInputs:
+        // full metadata (incl. deviceId) must reach the DA session / CmsFactScope.
+        let inputs = ctx
             .message
             .as_ref()
-            .and_then(|m| m.parts.iter().find_map(|p| p.as_text().map(|s| s.to_string())))
-            .unwrap_or_default();
+            .map(|m| message_to_agent_inputs(m, &task_id, &context_id))
+            .unwrap_or_else(|| Value::Object(Map::new()));
         let agent_id = self.agent_id.clone();
 
         let (tx, rx) = mpsc::channel::<Result<StreamResponse, A2AError>>(64);
-        // Emit Working immediately so the SSE response commits headers before
-        // the DA LLM runs. Without this, clients block in sendStreamingStart
-        // until the first real artifact (~full DA latency).
-        let _ = tx.try_send(Ok(task_state(
+        // Emit Working as StatusUpdate so SA first_event matches the Java
+        // emitter.startWork() shape (eventKind=status_update), not bare Task.
+        let _ = tx.try_send(Ok(status_update(
             TaskState::Working,
             &task_id,
             &context_id,
         )));
         crate::TOKIO_RUNTIME.spawn(async move {
-            if let Err(e) = drive_agent(&agent_id, &query, &task_id, &context_id, tx).await {
+            if let Err(e) = drive_agent(&agent_id, inputs, &task_id, &context_id, tx).await {
                 log::error!(
                     "RustA2aExecutor: agent {} drive failed: {}",
                     agent_id,
@@ -114,16 +128,76 @@ impl AgentExecutor for RustA2aExecutor {
     }
 }
 
+/// Wire-map an inbound LF [`Message`] and convert via [`from_a2a_message`],
+/// mirroring Java `ServerMessageConvertUtil.messageToInputs`.
+fn message_to_agent_inputs(message: &Message, task_id: &str, context_id: &str) -> Value {
+    let mut wire = Map::new();
+    if !message.message_id.is_empty() {
+        wire.insert(
+            "message_id".to_string(),
+            Value::String(message.message_id.clone()),
+        );
+    }
+    let cid = message
+        .context_id
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(context_id);
+    if !cid.is_empty() {
+        wire.insert("context_id".to_string(), Value::String(cid.to_string()));
+    }
+    let tid = message
+        .task_id
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(task_id);
+    if !tid.is_empty() {
+        wire.insert("task_id".to_string(), Value::String(tid.to_string()));
+    }
+    if let Some(meta) = &message.metadata {
+        let meta_obj: Map<String, Value> = meta.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        wire.insert("metadata".to_string(), Value::Object(meta_obj));
+    }
+    let parts: Vec<Value> = message
+        .parts
+        .iter()
+        .filter_map(|p| p.as_text().map(|t| json!({ "text": t })))
+        .collect();
+    wire.insert("parts".to_string(), Value::Array(parts));
+
+    match from_a2a_message(&Value::Object(wire)) {
+        Ok(inputs) => inputs,
+        Err(e) => {
+            log::warn!(
+                "RustA2aExecutor: from_a2a_message failed ({}); falling back to parts text",
+                e.message()
+            );
+            let query = message
+                .parts
+                .iter()
+                .find_map(|p| p.as_text().map(|s| s.to_string()))
+                .unwrap_or_default();
+            json!({ "query": query })
+        }
+    }
+}
+
 /// Resolve `agent_id` against the registries and feed mapped `StreamResponse`s
 /// into `tx`. Mirrors `runner_native_run_agent_streaming`'s lookup + collection
 /// logic, but streams mapped responses instead of collecting a JSON array.
 async fn drive_agent(
     agent_id: &str,
-    query: &str,
+    inputs: Value,
     task_id: &str,
     context_id: &str,
     tx: mpsc::Sender<Result<StreamResponse, A2AError>>,
 ) -> Result<(), BaseError> {
+    let query = inputs
+        .get("query")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
     // Controller-agent registry first (navi-style; task_interaction -> input-required).
     if let Some(arc) = get_controller_agent(agent_id) {
         let agent = arc.lock().await;
@@ -131,7 +205,7 @@ async fn drive_agent(
         let input_event = if query.is_empty() {
             InputEvent::from_json(serde_json::Value::Object(serde_json::Map::new()))
         } else {
-            InputEvent::from_text(query)
+            InputEvent::from_text(&query)
         };
         let (chunks, _session) = agent.controller().stream(input_event, session).await?;
         for chunk in chunks {
@@ -152,31 +226,9 @@ async fn drive_agent(
     // "not found in any registry". Stream yields `ControllerOutputChunk`s,
     // same mapping as the controller branch. Session id = A2A contextId so
     // multi-turn context (engine keyed by session id) survives across turns.
+    // Full `inputs` (query + metadata.deviceId + conversation_id) — not query-only.
     if let Some(arc) = get_duplex_react_agent(agent_id) {
-        let session = create_agent_session(Some(context_id), Some(agent_id));
-        let inputs = serde_json::json!({"query": query});
-        let mut stream = arc.stream_via_controller(inputs, &session, None).await?;
-        let mut answer = String::new();
-        while let Some(chunk) = stream.next().await? {
-            if chunk.controller_payload.type_ == "llm_output" {
-                if let Some(d) = llm_delta_text(&chunk.controller_payload) {
-                    answer.push_str(&d);
-                }
-            }
-            let mut mapped = map_controller_chunk(&chunk, task_id, context_id);
-            let terminal_text = if !answer.is_empty() {
-                Some(answer.clone())
-            } else {
-                extract_payload_text(&chunk.controller_payload)
-            };
-            attach_terminal_message(&mut mapped, terminal_text.as_deref(), task_id, context_id);
-            for resp in mapped {
-                if tx.send(Ok(resp)).await.is_err() {
-                    return Ok(()); // receiver dropped
-                }
-            }
-        }
-        return Ok(());
+        return drive_duplex_react_agent(arc, inputs, agent_id, task_id, context_id, tx).await;
     }
 
     // React-agent registry (token streaming; no input-required).
@@ -186,7 +238,7 @@ async fn drive_agent(
             let (_, rx) = tokio::sync::mpsc::channel(1);
             rx
         });
-        let q = query.to_string();
+        let q = query;
         let arc_clone = arc.clone();
         let agent_task = tokio::spawn(async move {
             let mut agent = arc_clone.lock().await;
@@ -210,256 +262,325 @@ async fn drive_agent(
     ))
 }
 
-/// Map a controller output chunk to zero or more `StreamResponse`s.
-fn map_controller_chunk(
-    chunk: &ControllerOutputChunk,
-    task_id: &str,
-    context_id: &str,
-) -> Vec<StreamResponse> {
-    let payload = &chunk.controller_payload;
-    let text = extract_payload_text(payload);
-    match payload.type_.as_str() {
-        "task_interaction" => {
-            let mut v = Vec::with_capacity(2);
-            if let Some(t) = &text {
-                v.push(artifact_update(t, task_id, context_id, false));
-            }
-            v.push(task_state(TaskState::InputRequired, task_id, context_id));
-            v
-        }
-        "task_completion" => {
-            let mut v = Vec::with_capacity(2);
-            if let Some(t) = &text {
-                v.push(artifact_update(t, task_id, context_id, true));
-            }
-            v.push(task_state(TaskState::Completed, task_id, context_id));
-            v
-        }
-        "task_failed" => vec![task_state(TaskState::Failed, task_id, context_id)],
-        // Mid-flight token deltas — non-terminal artifact only (must NOT
-        // complete). 2c-β-9 made the duplex stream preserve the `llm_output`
-        // frame type, and the streamed-answer completion intentionally omits
-        // the text — without this arm the demo's whole answer was dropped and
-        // SendMessage returned `Completed` with empty artifacts.
-        "llm_output" | "llm_reasoning" => llm_delta_text(payload)
-            .map(|t| vec![artifact_update(&t, task_id, context_id, false)])
-            .unwrap_or_default(),
-        "processing" | "all_tasks_processed" => text
-            .map(|t| vec![artifact_update(&t, task_id, context_id, false)])
-            .unwrap_or_default(),
-        _ => Vec::new(),
-    }
-}
-
-/// Extract the delta text from an `llm_output`/`llm_reasoning` wrapper
-/// payload — `DataFrame::Json` wrapping the raw `OutputSchema` payload, which
-/// carries the token(s) under `content`.
-fn llm_delta_text(payload: &ControllerOutputPayload) -> Option<String> {
-    for df in &payload.data {
-        if let DataFrame::Json { data } = df {
-            if let Some(c) = data.get("content").and_then(|v| v.as_str()) {
-                if !c.is_empty() {
-                    return Some(c.to_string());
-                }
-            }
-        }
-    }
-    None
-}
-
-/// Map a react-agent `OutputSchema` to zero or more `StreamResponse`s.
+/// Drive a duplex ReAct DA (navi/…) for one A2A task.
 ///
-/// Settle rules mirror the Java `OpenJiuwenA2aAgentExecutor` (per A2A task):
-/// - terminal `answer` chunk (`type_="answer"`)            → `ArtifactUpdate` + `Task(Completed)`
-/// - `result_type=input_required`                          → `ArtifactUpdate` + `Task(InputRequired)`
-/// - `type_="error"`                                       → `Task(Failed)`
-/// - `result_type=delegation_progress`                     → non-terminal `ArtifactUpdate` only
-/// - `llm_output`/`llm_reasoning` (carry `result_type=answer` but are mid-flight tokens) →
-///   non-terminal `ArtifactUpdate` only (must NOT Complete on the first token)
-/// - `result_type=background_delegation_handoff` → **never seen here**: the Rust
-///   react loop (`react_task_executor::settle_deferred_a2a_handoff`) already
-///   normalizes it to `answer` before it reaches the stream, and resolves the
-///   deferred handoff inline (unlike the Java path, which deferred this to the
-///   A2A executor via `DeferredA2aHandoffSettle`). So the Java
-///   `tryCompleteFromDeferredHandoffSettle` has no Rust counterpart at this
-///   layer — the logic lives one level down, inside the react loop.
-fn map_react_schema(
-    schema: &OutputSchema,
+/// Mirrors Java `RunnerA2aAgentHandler.stream` + `OpenJiuwenA2aAgentExecutor.processStreaming`:
+/// - inject/register `background_delegation_a2a_task_id` so barge handoff can settle
+/// - map mid-flight `agent_stream_event` frames to ArtifactUpdates (SA-A2A tab)
+/// - after AGENT_END without task_completion, grace-settle so SA does not hang
+async fn drive_duplex_react_agent(
+    arc: std::sync::Arc<
+        openjiuwen_core::duplexagent::react::react_controller_agent::DuplexReActAgent,
+    >,
+    inputs: Value,
+    agent_id: &str,
     task_id: &str,
     context_id: &str,
-) -> Vec<StreamResponse> {
-    let result_type = schema
-        .payload
-        .get("result_type")
+    tx: mpsc::Sender<Result<StreamResponse, A2AError>>,
+) -> Result<(), BaseError> {
+    if arc.runtime_config().is_llm_streaming() {
+        log::info!(
+            "RustA2aExecutor: duplex agent {} llm_streaming=true (mid-flight llm_output → artifacts)",
+            agent_id
+        );
+    } else {
+        log::warn!(
+            "RustA2aExecutor: duplex agent {} llm_streaming=false — answer/POI artifacts will bunch at end",
+            agent_id
+        );
+    }
+    let inputs = with_deferred_a2a_task_id(inputs, task_id);
+    if inputs
+        .get("deviceId")
         .and_then(|v| v.as_str())
-        .map(|s| s.trim().to_ascii_lowercase());
-    let output_text = || {
-        schema
-            .payload
-            .get("output")
-            .and_then(|v| v.as_str())
-            .or_else(|| schema.payload.get("content").and_then(|v| v.as_str()))
-    };
-
-    match schema.type_.as_str() {
-        "llm_output" | "llm_reasoning" => {
-            // Mid-flight token deltas — non-terminal artifact only, even though
-            // they carry `result_type=answer`. Surfacing `content` (the delta).
-            schema
-                .payload
-                .get("content")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty())
-                .map(|t| vec![artifact_update(t, task_id, context_id, false)])
-                .unwrap_or_default()
-        }
-        "answer" => {
-            // Terminal answer chunk. The Java executor only Completes on the
-            // settling chunk body (force-finish answer), never on `llm_output`
-            // deltas — matched here by gating on `type_="answer"`.
-            let mut v = Vec::with_capacity(2);
-            if let Some(t) = output_text() {
-                v.push(artifact_update(t, task_id, context_id, true));
-            }
-            v.push(task_state(TaskState::Completed, task_id, context_id));
-            v
-        }
-        "error" => vec![task_state(TaskState::Failed, task_id, context_id)],
-        _ => {
-            // No `type_` signal — settle purely on `result_type` (covers the
-            // `delegation_progress` and `input_required` chunks the react loop
-            // emits without a distinct `type_`, plus any custom settle types).
-            match result_type.as_deref() {
-                Some("input_required") => {
-                    let mut v = Vec::with_capacity(2);
-                    if let Some(t) = output_text() {
-                        v.push(artifact_update(t, task_id, context_id, false));
-                    }
-                    v.push(task_state(TaskState::InputRequired, task_id, context_id));
-                    v
-                }
-                Some("delegation_progress") => output_text()
-                    .map(|t| vec![artifact_update(&t, task_id, context_id, false)])
-                    .unwrap_or_default(),
-                Some("answer") => {
-                    let mut v = Vec::with_capacity(2);
-                    if let Some(t) = output_text() {
-                        v.push(artifact_update(t, task_id, context_id, true));
-                    }
-                    v.push(task_state(TaskState::Completed, task_id, context_id));
-                    v
-                }
-                Some("error") | Some("interrupted") => {
-                    vec![task_state(TaskState::Failed, task_id, context_id)]
-                }
-                _ => Vec::new(), // tool_call / tool_result / llm_usage - not surfaced as artifacts
-            }
-        }
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false)
+    {
+        log::info!(
+            "RustA2aExecutor: duplex agent {} inputs carry deviceId (Context Hub scope)",
+            agent_id
+        );
+    } else {
+        log::warn!(
+            "RustA2aExecutor: duplex agent {} inputs missing deviceId — Context Hub may fail-closed",
+            agent_id
+        );
     }
+    log::info!(
+        "RustA2aExecutor: duplex agent {} bind deferred a2aTaskId={}",
+        agent_id,
+        task_id
+    );
+    // Deliberately NO `register` here. Gold `RunnerA2aAgentHandler.handleStream`
+    // only does `bindA2aTaskId` + `withDeferredA2aTaskId`; it never opens a settle
+    // slot. A pending slot is a *promise* that something will later `complete()`
+    // it, and java only makes that promise from the three paths that keep it:
+    // `ReactLoop.publishStagingAsBackgroundCompletion` (a U*d really went out),
+    // `InFlightLocalToolInterruptRail` (hadPlaceholder == true), and the MCP
+    // async-task rails.
+    //
+    // Registering unconditionally broke `settle_duplex_stream_end`'s
+    // `has_pending` guard: when a local tool finished *before* the barge scan
+    // (hadPlaceholder == false → `[BARGE-REAL-T]` branch, which by design
+    // publishes nothing), java takes `da skip await (no pending slot)` and
+    // settles the A2A task immediately, so the POI list reaches SA at once.
+    // Rust instead found the phantom slot, entered `da await begin`, and hung
+    // the whole 600s timeout before falling back — the interrupted result never
+    // made it back to the navi column, never arrived as a background delegation,
+    // and its stale SA placeholder kept re-appearing in later
+    // `needingPlaceholder` scans as a duplicate navi-agent box.
+    let session = create_agent_session(Some(context_id), Some(agent_id));
+    let mut stream = arc
+        .stream_via_controller(inputs, &session, Some(vec![StreamMode::Output]))
+        .await?;
+
+    deferred_a2a_settle::bind_a2a_task_id(Some(task_id.to_string()), async {
+        let mut answer = String::new();
+        let mut sent_terminal = false;
+        let mut agent_end_deadline: Option<Instant> = None;
+
+        loop {
+            let next = if let Some(deadline) = agent_end_deadline {
+                tokio::select! {
+                    biased;
+                    chunk = stream.next() => chunk,
+                    _ = sleep_until(deadline) => {
+                        log::warn!(
+                            "RustA2aExecutor: agent {} AGENT_END grace expired without task_completion; settling A2A taskId={}",
+                            agent_id,
+                            task_id
+                        );
+                        break;
+                    }
+                }
+            } else {
+                stream.next().await
+            };
+
+            let chunk = match next {
+                Ok(Some(c)) => c,
+                Ok(None) => break,
+                Err(e) => return Err(e),
+            };
+
+            if chunk.controller_payload.type_ == "llm_output" {
+                if let Some(d) = llm_delta_text(&chunk.controller_payload) {
+                    answer.push_str(&d);
+                }
+            }
+            if chunk_is_agent_end(&chunk) {
+                agent_end_deadline = Some(Instant::now() + AGENT_END_SETTLE_GRACE);
+            }
+
+            let mut mapped = map_controller_chunk(&chunk, task_id, context_id);
+            // Gold `OpenJiuwenA2aAgentExecutor.processStreaming`: the settling
+            // chunk's own `output`/`response` wins, and `accumulatedText` is the
+            // fallback. Preferring the accumulator instead let a superseded
+            // round's token stream overwrite the real settle body — the SA then
+            // merged 「为您找到多个地点，选择第几个呢？…」 spliced with
+            // 【da_planned_tools】/【da_tool_done】 noise into one artifact.
+            let terminal_text = extract_payload_text(&chunk.controller_payload).or_else(|| {
+                if answer.is_empty() {
+                    None
+                } else {
+                    Some(answer.clone())
+                }
+            });
+            attach_terminal_message(&mut mapped, terminal_text.as_deref(), task_id, context_id);
+            if mapped.iter().any(is_terminal_task_response) {
+                sent_terminal = true;
+            }
+            for resp in mapped {
+                if tx.send(Ok(resp)).await.is_err() {
+                    return Ok(()); // receiver dropped
+                }
+            }
+            if sent_terminal {
+                break;
+            }
+        }
+
+        if !sent_terminal {
+            settle_duplex_stream_end(&tx, task_id, context_id, &answer).await;
+        }
+        Ok(())
+    })
+    .await
 }
 
-/// Attach the reply text to terminal Task responses' `status.message`.
+/// Java `withDeferredA2aTaskId` — stamp A2A task id onto duplex inputs.
+/// After duplex stream ends without a terminal Task: await deferred U*d settle
+/// (Java `tryCompleteFromDeferredHandoffSettle`), else synthesize COMPLETE
+/// (`completeFromNonSettlingStreamEnd`).
 ///
-/// a2a-server-lf's blocking `send_message` returns the executor's terminal
-/// Task VERBATIM (`handler.rs:609`: `Some(StreamResponse::Task(task)) =>
-/// SendMessageResponse::Task(task)`) — reply text that only went out as
-/// `ArtifactUpdate`s would be dropped from the SendMessage response. The
-/// pre-sink java executor put the reply in `status.message`; mirror that
-/// shape. Terminal states: Completed (final answer) and InputRequired
-/// (clarification prompt). Failed tasks stay message-less.
-fn attach_terminal_message(
-    mapped: &mut [StreamResponse],
-    text: Option<&str>,
+/// Progress results rearm the pending slot and continue awaiting; only
+/// answer/error/interrupted Complete, and input_required opens InputRequired.
+async fn settle_duplex_stream_end(
+    tx: &mpsc::Sender<Result<StreamResponse, A2AError>>,
     task_id: &str,
     context_id: &str,
+    accumulated: &str,
 ) {
-    let Some(text) = text.filter(|t| !t.is_empty()) else { return };
-    for resp in mapped.iter_mut() {
-        let StreamResponse::Task(t) = resp else { continue };
-        if !matches!(t.status.state, TaskState::Completed | TaskState::InputRequired) {
-            continue;
-        }
-        if t.status.message.is_some() {
-            continue;
-        }
-        let mut m = Message::new(Role::Agent, vec![Part::text(text.to_string())]);
-        m.context_id = Some(context_id.to_string());
-        m.task_id = Some(task_id.to_string());
-        t.status.message = Some(m);
-    }
-}
-
-/// Extract displayable text from a controller payload's DataFrames.
-fn extract_payload_text(payload: &ControllerOutputPayload) -> Option<String> {
-    for df in &payload.data {
-        match df {
-            DataFrame::Json { data } => {
-                if let Some(obj) = data.as_object() {
-                    if let Some(out) = obj.get("output").and_then(|v| v.as_str()) {
-                        if !out.is_empty() {
-                            return Some(out.to_string());
-                        }
-                    }
-                    if let Some(resp) = obj.get("response").and_then(|v| v.as_str()) {
-                        if !resp.is_empty() {
-                            return Some(resp.to_string());
-                        }
-                    }
-                }
-            }
-            DataFrame::Text { text } => {
+    if !deferred_a2a_settle::has_pending(task_id) {
+        log::info!(
+            "[DEFERRED-SETTLE] da skip await (no pending slot) taskId={} contextId={}",
+            task_id,
+            context_id
+        );
+    } else {
+        let timeout = Duration::from_secs(
+            deferred_a2a_settle::resolve_deferred_handoff_timeout_seconds(),
+        );
+        log::info!(
+            "[DEFERRED-SETTLE] da await begin taskId={} contextId={} timeoutSec={}",
+            task_id,
+            context_id,
+            timeout.as_secs()
+        );
+        while deferred_a2a_settle::has_pending(task_id) {
+            log::info!(
+                "[{}] Waiting up to {}s for deferred handoff settle",
+                task_id,
+                timeout.as_secs()
+            );
+            let Some(settled) = deferred_a2a_settle::await_result(task_id, timeout).await else {
+                log::warn!(
+                    "[DEFERRED-SETTLE] da await empty/timeout taskId={} contextId={}",
+                    task_id,
+                    context_id
+                );
+                break;
+            };
+            let result_type = settled
+                .get("result_type")
+                .cloned()
+                .unwrap_or(Value::Null);
+            let text = settled
+                .get("output")
+                .and_then(|v| v.as_str())
+                .or_else(|| settled.get("response").and_then(|v| v.as_str()))
+                .unwrap_or("");
+            log::info!(
+                "[DEFERRED-SETTLE] da await got taskId={} resultType={} outputLen={}",
+                task_id,
+                result_type,
+                text.len()
+            );
+            if deferred_a2a_settle::is_delegation_progress_type(Some(&result_type)) {
                 if !text.trim().is_empty() {
-                    return Some(text.clone());
+                    if tx
+                        .send(Ok(artifact_update(text, task_id, context_id, false)))
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+                // Java `rearmDeferredHandoff` → register again and keep awaiting.
+                deferred_a2a_settle::register(task_id);
+                continue;
+            }
+            if is_deferred_input_required_type(&result_type) {
+                let prompt = if text.trim().is_empty() {
+                    "请补充所需信息后继续"
+                } else {
+                    text
+                };
+                log::info!(
+                    "[DEFERRED-SETTLE] da emit requiresInput taskId={} resultType={} promptLen={}",
+                    task_id,
+                    result_type,
+                    prompt.len()
+                );
+                if !prompt.is_empty() {
+                    if tx
+                        .send(Ok(artifact_update(prompt, task_id, context_id, false)))
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+                let _ = tx
+                    .send(Ok(task_state(
+                        TaskState::InputRequired,
+                        task_id,
+                        context_id,
+                    )))
+                    .await;
+                return;
+            }
+            if !is_settling_complete_type(&result_type) {
+                log::info!(
+                    "[{}] Deferred handoff settle ignored non-terminal resultType={}",
+                    task_id,
+                    result_type
+                );
+                break;
+            }
+            let settle_body = if text.trim().is_empty() {
+                SUPERSEDED_HANDOFF_FALLBACK_OUTPUT
+            } else {
+                text
+            };
+            log::info!(
+                "[DEFERRED-SETTLE] da emit complete OK taskId={} contextId={} resultType={} outputLen={}",
+                task_id,
+                context_id,
+                result_type,
+                settle_body.len()
+            );
+            for resp in complete_responses(settle_body, task_id, context_id) {
+                if tx.send(Ok(resp)).await.is_err() {
+                    return;
                 }
             }
-            _ => {}
+            return;
         }
     }
-    None
+
+    let settle_text = settle_text_from_accumulated(accumulated);
+    log::warn!(
+        "[DEFERRED-SETTLE] da handoff-complete-fallback taskId={} contextId={} bodyLen={}",
+        task_id,
+        context_id,
+        settle_text.len()
+    );
+    for resp in complete_responses(settle_text, task_id, context_id) {
+        if tx.send(Ok(resp)).await.is_err() {
+            return;
+        }
+    }
 }
 
-fn artifact_update(text: &str, task_id: &str, context_id: &str, last_chunk: bool) -> StreamResponse {
-    StreamResponse::ArtifactUpdate(TaskArtifactUpdateEvent {
-        task_id: task_id.to_string(),
-        context_id: context_id.to_string(),
-        artifact: Artifact {
-            artifact_id: "agent-response".to_string(),
-            name: None,
-            description: None,
-            parts: vec![Part::text(text.to_string())],
-            metadata: None,
-            extensions: None,
-        },
-        append: Some(true),
-        last_chunk: Some(last_chunk),
-        metadata: None,
-    })
+/// Mirrors Java `OpenJiuwenA2aAgentExecutor.isSettlingCompleteType`.
+fn is_settling_complete_type(result_type: &Value) -> bool {
+    result_type
+        .as_str()
+        .map(|s| {
+            let n = s.trim();
+            n.eq_ignore_ascii_case("answer")
+                || n.eq_ignore_ascii_case("error")
+                || n.eq_ignore_ascii_case("interrupted")
+        })
+        .unwrap_or(false)
 }
 
-fn task_state(state: TaskState, task_id: &str, context_id: &str) -> StreamResponse {
-    StreamResponse::Task(Task {
-        id: task_id.to_string(),
-        context_id: context_id.to_string(),
-        status: TaskStatus {
-            state,
-            message: None,
-            timestamp: None,
-        },
-        artifacts: None,
-        history: None,
-        metadata: None,
-    })
+/// Mirrors Java `OpenJiuwenA2aAgentExecutor.isInputRequiredType` (gated tools
+/// included).
+fn is_deferred_input_required_type(result_type: &Value) -> bool {
+    result_type
+        .as_str()
+        .map(|s| {
+            let n = s.trim();
+            n.eq_ignore_ascii_case("input_required") || n.eq_ignore_ascii_case("tool_call_gated")
+        })
+        .unwrap_or(false)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use openjiuwen_core::controller::schema::controller_output::ControllerOutputPayload;
-    use openjiuwen_core::controller::schema::data_frame::DataFrame;
-
-    fn chunk(payload: ControllerOutputPayload) -> ControllerOutputChunk {
-        ControllerOutputChunk::new(0, payload)
-    }
 
     /// Regression for the demo regression found 2026-08-02: after the A2A
     /// transport sink, demo agents (navi-agent) live ONLY in the duplex
@@ -485,7 +606,14 @@ mod tests {
         register_duplex_react_agent("a2a-duplex-test", Arc::clone(&agent));
 
         let (tx, mut rx) = mpsc::channel(8);
-        let result = drive_agent("a2a-duplex-test", "hi", "t1", "c1", tx).await;
+        let result = drive_agent(
+            "a2a-duplex-test",
+            serde_json::json!({"query": "hi"}),
+            "t1",
+            "c1",
+            tx,
+        )
+        .await;
         remove_duplex_react_agent("a2a-duplex-test");
         let mut emitted = Vec::new();
         while let Ok(r) = rx.try_recv() {
@@ -509,195 +637,28 @@ mod tests {
     }
 
     #[test]
-    fn map_controller_task_interaction_yields_input_required() {
-        let c = chunk(ControllerOutputPayload::task_interaction(vec![DataFrame::text(
-            "您要去第几个？",
-        )]));
-        let rs = map_controller_chunk(&c, "t1", "c1");
-        assert_eq!(rs.len(), 2);
-        assert!(matches!(&rs[0], StreamResponse::ArtifactUpdate(_)));
-        assert!(matches!(
-            &rs[1],
-            StreamResponse::Task(t) if matches!(t.status.state, TaskState::InputRequired)
-        ));
-    }
+    fn message_to_agent_inputs_copies_metadata_device_id() {
+        let mut meta = HashMap::new();
+        meta.insert("deviceId".to_string(), serde_json::json!("demo-device-001"));
+        meta.insert("query".to_string(), serde_json::json!("导航去陆家嘴"));
+        let mut message = Message::new(Role::User, vec![Part::text("导航去陆家嘴")]);
+        message.context_id = Some("ctx-1".to_string());
+        message.task_id = Some("task-1".to_string());
+        message.metadata = Some(meta);
 
-    #[test]
-    fn map_controller_task_completion_yields_completed() {
-        let c = chunk(ControllerOutputPayload::task_completion(vec![DataFrame::text("done")]));
-        let rs = map_controller_chunk(&c, "t1", "c1");
-        assert_eq!(rs.len(), 2);
-        assert!(matches!(
-            &rs[1],
-            StreamResponse::Task(t) if matches!(t.status.state, TaskState::Completed)
-        ));
-    }
-
-    #[test]
-    fn map_controller_llm_output_yields_non_terminal_artifact() {
-        // The β-9 preserved frame: type kept, payload wrapped as Json holding
-        // the raw OutputSchema payload with the delta under `content`.
-        let c = chunk(ControllerOutputPayload {
-            type_: "llm_output".to_string(),
-            data: vec![DataFrame::json(serde_json::json!({"content": "为你找到"}))],
-            metadata: None,
-        });
-        let rs = map_controller_chunk(&c, "t1", "c1");
-        assert_eq!(rs.len(), 1);
-        assert!(matches!(&rs[0], StreamResponse::ArtifactUpdate(_)));
-        // Never terminal on a token delta.
-        assert!(!rs.iter().any(|r| matches!(r, StreamResponse::Task(_))));
-    }
-
-    #[test]
-    fn map_controller_llm_output_empty_delta_is_dropped() {
-        let c = chunk(ControllerOutputPayload {
-            type_: "llm_output".to_string(),
-            data: vec![DataFrame::json(serde_json::json!({"content": ""}))],
-            metadata: None,
-        });
-        assert!(map_controller_chunk(&c, "t1", "c1").is_empty());
-    }
-
-    #[test]
-    fn attach_terminal_message_fills_completed_status_message() {
-        let mut rs = vec![
-            artifact_update("ignored", "t1", "c1", true),
-            task_state(TaskState::Completed, "t1", "c1"),
-        ];
-        attach_terminal_message(&mut rs, Some("为你找到多家咖啡店"), "t1", "c1");
-        let StreamResponse::Task(t) = &rs[1] else { panic!("task") };
-        let m = t.status.message.as_ref().expect("message attached");
-        assert!(matches!(m.role, Role::Agent));
-        assert_eq!(m.context_id.as_deref(), Some("c1"));
-        assert_eq!(m.task_id.as_deref(), Some("t1"));
-    }
-
-    #[test]
-    fn attach_terminal_message_skips_failed_and_existing_message() {
-        let mut rs = vec![task_state(TaskState::Failed, "t1", "c1")];
-        attach_terminal_message(&mut rs, Some("nope"), "t1", "c1");
-        let StreamResponse::Task(t) = &rs[0] else { panic!("task") };
-        assert!(t.status.message.is_none(), "failed task stays message-less");
-
-        let mut rs2 = vec![task_state(TaskState::Completed, "t1", "c1")];
-        if let StreamResponse::Task(t) = &mut rs2[0] {
-            t.status.message = Some(Message::new(Role::Agent, vec![Part::text("original")]));
-        }
-        attach_terminal_message(&mut rs2, Some("overwrite?"), "t1", "c1");
-        let StreamResponse::Task(t2) = &rs2[0] else { panic!("task") };
-        let txt = t2.status.message.as_ref().and_then(|m| match m.parts.first() {
-            Some(p) => match &p.content {
-                openjiuwen_core::extension::a2a::server::PartContent::Text(t) => Some(t.as_str()),
-                _ => None,
-            },
-            None => None,
-        });
-        assert_eq!(txt, Some("original"), "existing message is never overwritten");
-    }
-
-    #[test]
-    fn map_controller_task_failed_yields_failed() {
-        let c = chunk(ControllerOutputPayload::task_failed("boom"));
-        let rs = map_controller_chunk(&c, "t1", "c1");
-        assert_eq!(rs.len(), 1);
-        assert!(matches!(
-            &rs[0],
-            StreamResponse::Task(t) if matches!(t.status.state, TaskState::Failed)
-        ));
-    }
-
-    #[test]
-    fn map_controller_processing_is_non_terminal_artifact() {
-        let c = chunk(ControllerOutputPayload::processing(vec![DataFrame::text("...")]));
-        let rs = map_controller_chunk(&c, "t1", "c1");
-        assert_eq!(rs.len(), 1);
-        assert!(matches!(&rs[0], StreamResponse::ArtifactUpdate(_)));
-    }
-
-    #[test]
-    fn map_react_answer_yields_completed() {
-        let schema = OutputSchema::new(
-            "answer",
-            0,
-            serde_json::json!({"output":"hi","result_type":"answer"}),
+        let inputs = message_to_agent_inputs(&message, "task-fallback", "ctx-fallback");
+        assert_eq!(
+            inputs.get("deviceId").and_then(|v| v.as_str()),
+            Some("demo-device-001")
         );
-        let rs = map_react_schema(&schema, "t1", "c1");
-        assert_eq!(rs.len(), 2);
-        assert!(matches!(
-            &rs[1],
-            StreamResponse::Task(t) if matches!(t.status.state, TaskState::Completed)
-        ));
-    }
-
-    #[test]
-    fn map_react_llm_output_yields_artifact() {
-        let schema = OutputSchema::new("llm_output", 0, serde_json::json!({"content":"delta"}));
-        let rs = map_react_schema(&schema, "t1", "c1");
-        assert_eq!(rs.len(), 1);
-        assert!(matches!(&rs[0], StreamResponse::ArtifactUpdate(_)));
-    }
-
-    #[test]
-    fn map_react_error_yields_failed() {
-        let schema = OutputSchema::new(
-            "error",
-            0,
-            serde_json::json!({"output":"boom","result_type":"error"}),
+        assert_eq!(
+            inputs.get("query").and_then(|v| v.as_str()),
+            Some("导航去陆家嘴")
         );
-        let rs = map_react_schema(&schema, "t1", "c1");
-        assert_eq!(rs.len(), 1);
-        assert!(matches!(
-            &rs[0],
-            StreamResponse::Task(t) if matches!(t.status.state, TaskState::Failed)
-        ));
-    }
-
-    #[test]
-    fn map_react_input_required_yields_input_required() {
-        // No `type_` settle signal — settle purely on `result_type`, mirroring
-        // the react loop's `input_required` exit (kept open for follow-up).
-        let schema = OutputSchema::new(
-            "",
-            0,
-            serde_json::json!({"output":"need more info","result_type":"input_required"}),
+        assert_eq!(
+            inputs.get("conversation_id").and_then(|v| v.as_str()),
+            Some("ctx-1")
         );
-        let rs = map_react_schema(&schema, "t1", "c1");
-        assert_eq!(rs.len(), 2);
-        assert!(matches!(&rs[0], StreamResponse::ArtifactUpdate(_)));
-        assert!(matches!(
-            &rs[1],
-            StreamResponse::Task(t) if matches!(t.status.state, TaskState::InputRequired)
-        ));
-    }
-
-    #[test]
-    fn map_react_delegation_progress_is_non_terminal_artifact() {
-        // `delegation_progress` keeps the A2A task open — artifact only, no
-        // terminal Task state (mirrors Java `publishDeferredProgressArtifact`).
-        let schema = OutputSchema::new(
-            "",
-            0,
-            serde_json::json!({"output":"running","result_type":"delegation_progress"}),
-        );
-        let rs = map_react_schema(&schema, "t1", "c1");
-        assert_eq!(rs.len(), 1);
-        assert!(matches!(&rs[0], StreamResponse::ArtifactUpdate(_)));
-    }
-
-    #[test]
-    fn map_react_llm_output_with_answer_result_type_does_not_complete() {
-        // CRITICAL anti-truncation test: `llm_output` chunks carry
-        // `result_type=answer` (see `OutputSchema::llm_output`) but are mid-flight
-        // token deltas — they must NOT settle/Complete the A2A task. Only the
-        // terminal `type_="answer"` chunk Completes.
-        let schema = OutputSchema::new(
-            "llm_output",
-            0,
-            serde_json::json!({"content":"partial","result_type":"answer"}),
-        );
-        let rs = map_react_schema(&schema, "t1", "c1");
-        assert_eq!(rs.len(), 1, "llm_output delta must emit one artifact, not settle");
-        assert!(matches!(&rs[0], StreamResponse::ArtifactUpdate(_)));
     }
 }
+

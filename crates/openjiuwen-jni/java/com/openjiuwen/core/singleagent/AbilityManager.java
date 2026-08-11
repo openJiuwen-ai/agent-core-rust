@@ -166,6 +166,44 @@ public class AbilityManager {
                     args.put("conversation_id", conversationId);
                     AgentSessionApi childSession =
                             AgentSessionApi.create(conversationId, null, agentCard);
+                    // Prefer A2A streaming so mid-flight frames (display_style
+                    // status/result — gray italic DA plan + bold tool body) hit
+                    // JniRemoteToolColumn while the rust React bridge is bound.
+                    // Pass host tool_call_id so barge multi-slot resolve is exact;
+                    // onEvent owns forwarding (A2ARemoteClient skips dual forward).
+                    if (agentInstance instanceof com.openjiuwen.core.runner.drunner.remoteclient
+                            .A2aCapableRemoteAgent remote
+                            && remote.isStreamingEnabled()) {
+                        try {
+                            String hostCallId = firstNonBlankArg(args.remove("_ojw_host_tool_call_id"));
+                            String agentName = name;
+                            Loggers.AGENT.info(
+                                    "[BARGE-ATTR] invokeStreaming start agent={} hostCallId={}",
+                                    agentName,
+                                    hostCallId);
+                            Object result = remote.invokeStreaming(
+                                    args,
+                                    hostEvent -> com.openjiuwen.core.duplexagent.JniRemoteToolColumn
+                                            .forwardHostEvent(hostEvent, agentName, hostCallId));
+                            if (result instanceof java.util.Map<?, ?> map) {
+                                @SuppressWarnings("unchecked")
+                                java.util.Map<String, Object> resultMap =
+                                        (java.util.Map<String, Object>) map;
+                                com.openjiuwen.core.duplexagent.JniRemoteToolColumn.flushFinalOutput(
+                                        resultMap, agentName, hostCallId);
+                            }
+                            Loggers.AGENT.info(
+                                    "[BARGE-ATTR] invokeStreaming done agent={} hostCallId={}",
+                                    agentName,
+                                    hostCallId);
+                            return result;
+                        } catch (Exception e) {
+                            throw new IllegalStateException(
+                                    "A2A remote agent invokeStreaming failed (" + agentId + "): "
+                                            + e.getMessage(),
+                                    e);
+                        }
+                    }
                     return Runner.runAgent(agentInstance, args, childSession, null);
                 });
         try {

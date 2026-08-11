@@ -76,7 +76,8 @@ pub struct RemoteClientConfig {
     #[serde(default)]
     pub protocol: ProtocolEnum,
     /// MQ backend type string (e.g. "pulsar" / "fake") when protocol == Mq.
-    #[serde(default)]
+    /// Wire key is `type` (java `RemoteClientConfig.type`).
+    #[serde(rename = "type", default)]
     pub type_: String,
     #[serde(default)]
     pub topic: String,
@@ -525,7 +526,10 @@ pub struct RemoteAgentDescriptor {
     pub topic: String,
     #[serde(default)]
     pub protocol: ProtocolEnum,
-    #[serde(default)]
+    /// Wire key is `type`, matching [`RemoteClientConfig::type_`] — this
+    /// descriptor is deserialized from the same remote-agent config block and
+    /// feeds it via [`RemoteAgentDescriptor::to_client_config`].
+    #[serde(rename = "type", default)]
     pub type_: String,
     #[serde(default)]
     pub url: String,
@@ -866,6 +870,37 @@ mod tests {
         let client = RemoteClientFactory::create(cfg).expect("A2A provider builds a client");
         assert_eq!(client.protocol(), ProtocolEnum::A2a);
         assert!(client.is_stopped());
+    }
+
+    /// Wire JSON must use `type`, not the rust `type_` ident — java
+    /// `RemoteClientConfig.type` is the counterpart field, and `type_` would
+    /// silently deserialize to the empty string (mq backend lost) because the
+    /// field carries `#[serde(default)]`.
+    #[test]
+    fn remote_client_config_serde_uses_type_not_type_underscore() {
+        let mut cfg = RemoteClientConfig::default();
+        cfg.type_ = "pulsar".into();
+        let v = serde_json::to_value(&cfg).unwrap();
+        assert!(v.get("type").is_some(), "top-level key must be `type`, got {v}");
+        assert!(v.get("type_").is_none(), "must not emit rust field name type_");
+        assert_eq!(v["type"], "pulsar");
+        let back: RemoteClientConfig = serde_json::from_value(v).unwrap();
+        assert_eq!(back.type_, "pulsar");
+    }
+
+    /// Same contract as [`RemoteClientConfig`] — the descriptor is read from
+    /// the same remote-agent config block and forwards `type_` into the client
+    /// config, so a mismatched wire key would drop the mq backend there too.
+    #[test]
+    fn remote_agent_descriptor_serde_uses_type_not_type_underscore() {
+        let mut d = RemoteAgentDescriptor::default();
+        d.type_ = "pulsar".into();
+        let v = serde_json::to_value(&d).unwrap();
+        assert!(v.get("type").is_some(), "top-level key must be `type`, got {v}");
+        assert!(v.get("type_").is_none(), "must not emit rust field name type_");
+        let back: RemoteAgentDescriptor = serde_json::from_value(v).unwrap();
+        assert_eq!(back.type_, "pulsar");
+        assert_eq!(back.to_client_config("nm").type_, "pulsar");
     }
 
     #[test]

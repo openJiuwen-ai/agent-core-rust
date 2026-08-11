@@ -107,11 +107,20 @@ impl BackgroundCompletionPolicy {
 
     /// Deserialize from a config map. Mirrors Java `fromMap`. Returns `None`
     /// when `raw` is not a JSON object.
+    ///
+    /// Accepts both shapes:
+    /// - nested agent-JSON / `fromMap`: `{ "tool_exposure": { "mode", "tools" }, ... }`
+    /// - flat Jackson POJO (legacy JNI blob): `{ "tool_exposure_mode", "tool_allow_list", ... }`
     pub fn from_map(raw: &Value) -> Option<Self> {
         let map = raw.as_object()?;
         let mut builder = Self::builder();
         if let Some(exposure) = map.get("tool_exposure").and_then(|v| v.as_object()) {
             builder = parse_tool_exposure(builder, exposure);
+        } else if map.contains_key("tool_exposure_mode")
+            || map.contains_key("tool_allow_list")
+            || map.contains_key("tool_deny_list")
+        {
+            builder = parse_flat_tool_exposure(builder, map);
         }
         if let Some(max_iter) = map.get("max_iterations") {
             if let Some(n) = max_iter.as_i64() {
@@ -141,13 +150,7 @@ fn parse_tool_exposure(
     let mode = parse_tool_exposure_mode(mode_raw);
     builder = builder.tool_exposure_mode(mode);
     if let Some(tools) = exposure.get("tools").and_then(|v| v.as_array()) {
-        let names: Vec<String> = tools
-            .iter()
-            .filter_map(|v| v.as_str())
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect();
+        let names = string_list_from_value_array(tools);
         match mode {
             ToolExposureMode::AllowList => builder = builder.tool_allow_list(names),
             ToolExposureMode::DenyList => builder = builder.tool_deny_list(names),
@@ -155,6 +158,42 @@ fn parse_tool_exposure(
         }
     }
     builder
+}
+
+/// Flat POJO shape produced by Jackson `SNAKE_MAPPER.convertValue(BackgroundCompletionPolicy)`.
+fn parse_flat_tool_exposure(
+    mut builder: BackgroundCompletionPolicyBuilder,
+    map: &serde_json::Map<String, Value>,
+) -> BackgroundCompletionPolicyBuilder {
+    let Some(mode_raw) = map.get("tool_exposure_mode").and_then(|v| v.as_str()) else {
+        return builder;
+    };
+    let mode = parse_tool_exposure_mode(mode_raw);
+    builder = builder.tool_exposure_mode(mode);
+    match mode {
+        ToolExposureMode::AllowList => {
+            if let Some(tools) = map.get("tool_allow_list").and_then(|v| v.as_array()) {
+                builder = builder.tool_allow_list(string_list_from_value_array(tools));
+            }
+        }
+        ToolExposureMode::DenyList => {
+            if let Some(tools) = map.get("tool_deny_list").and_then(|v| v.as_array()) {
+                builder = builder.tool_deny_list(string_list_from_value_array(tools));
+            }
+        }
+        _ => {}
+    }
+    builder
+}
+
+fn string_list_from_value_array(tools: &[Value]) -> Vec<String> {
+    tools
+        .iter()
+        .filter_map(|v| v.as_str())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 fn parse_tool_exposure_mode(raw: &str) -> ToolExposureMode {
@@ -333,5 +372,23 @@ mod tests {
     fn from_map_non_object_returns_none() {
         assert!(BackgroundCompletionPolicy::from_map(&json!("x")).is_none());
         assert!(BackgroundCompletionPolicy::from_map(&json!(null)).is_none());
+    }
+
+    #[test]
+    fn from_map_accepts_flat_pojo_shape() {
+        let raw = json!({
+            "tool_exposure_mode": "ALLOW_LIST",
+            "tool_allow_list": ["record_delegation_result"],
+            "tool_deny_list": [],
+            "max_iterations": 3,
+            "result_delivery": "ASYNC_SUMMARY"
+        });
+        let p = BackgroundCompletionPolicy::from_map(&raw).unwrap();
+        assert_eq!(p.tool_exposure_mode(), ToolExposureMode::AllowList);
+        assert_eq!(p.max_iterations(), 3);
+        assert_eq!(p.result_delivery(), ResultDelivery::AsyncSummary);
+        assert!(p.allows_tool_execution());
+        let tools = vec![tool("record_delegation_result"), tool("navi-agent")];
+        assert_eq!(p.resolve_tools(&tools).len(), 1);
     }
 }

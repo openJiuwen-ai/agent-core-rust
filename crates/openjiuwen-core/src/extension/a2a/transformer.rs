@@ -19,6 +19,7 @@ use a2a::{Message, Part, Role, SendMessageRequest};
 use serde_json::Value;
 
 use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
 use crate::extension::a2a::A2aEvent;
 
 /// Build an A2A [`SendMessageRequest`] from host-side inputs.
@@ -1539,11 +1540,22 @@ fn merge_streaming_artifact_events(events: &[Value]) -> Value {
                     if is_input_required_state(state) {
                         input_required_status = prefer_richer_status(input_required_status, status.clone());
                     }
+                    // COMPLETE settle body lives on status.message; keep it as the
+                    // envelope so mid-flight "▶ 调用 …" artifacts cannot win when the
+                    // SDK task map is empty.
+                    if is_completed_state(state) {
+                        latest_envelope = Some(from_a2a_response(event));
+                    }
                 }
             }
         }
         if event.get("task").is_some() {
-            latest_envelope = Some(from_a2a_response(event));
+            let from_task = from_a2a_response(event);
+            // Prefer the status_update COMPLETE envelope when the task map has no
+            // settle text of its own.
+            if latest_envelope.is_none() || extract_envelope_text(&from_task).is_some() {
+                latest_envelope = Some(from_task);
+            }
             if let Some(task) = event.get("task") {
                 if let Some(status) = extract_task_status(task) {
                     if let Some(state) = status.as_object().and_then(|o| o.get("state")).and_then(|v| v.as_str()) {
@@ -1591,7 +1603,103 @@ fn merge_streaming_artifact_events(events: &[Value]) -> Value {
             }
         }
     }
+    apply_terminal_failure_semantics(&mut merged, events);
     merged
+}
+
+/// Propagate terminal artifact metadata (`stage=failed/cancelled`, `error=true`)
+/// onto the merged tool result so SA rails can route failed vs superseded MCP
+/// cancel vs success. Mirrors Java
+/// `A2aEventResultMerger.applyTerminalFailureSemantics`.
+///
+/// Scans events newest-first and stops at the first non-`display_style=status`
+/// artifact metadata that is terminal — mid-flight "▶ 调用 …" status artifacts
+/// are skipped so they cannot mask a later success or an earlier real failure.
+fn apply_terminal_failure_semantics(merged: &mut Value, events: &[Value]) {
+    for event in events.iter().rev() {
+        let Some(metadata) = read_result_artifact_metadata(event) else {
+            continue;
+        };
+        if metadata
+            .get("display_style")
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case("status"))
+        {
+            continue;
+        }
+        let stage = metadata.get("stage").and_then(|v| v.as_str()).map(str::trim);
+        let failed = metadata.get("error").and_then(|v| v.as_bool()) == Some(true)
+            || stage.is_some_and(|s| {
+                s.eq_ignore_ascii_case(RemoteDelegationProgressPayload::STAGE_FAILED)
+            });
+        let cancelled = stage.is_some_and(|s| {
+            s.eq_ignore_ascii_case(RemoteDelegationProgressPayload::STAGE_CANCELLED)
+        });
+        if !failed && !cancelled {
+            continue;
+        }
+        let default_stage = if failed {
+            RemoteDelegationProgressPayload::STAGE_FAILED
+        } else {
+            stage.unwrap_or(RemoteDelegationProgressPayload::STAGE_CANCELLED)
+        };
+        let meta = merge_terminal_meta(merged.get("_meta"), &metadata, default_stage);
+        if let Some(m) = merged.as_object_mut() {
+            if failed {
+                m.insert("error".to_string(), Value::Bool(true));
+            }
+            m.insert("_meta".to_string(), meta);
+        }
+        return;
+    }
+}
+
+/// Overlay `artifact_metadata` onto any existing `_meta` without clobbering
+/// keys already present, then guarantee a `stage`. Mirrors Java
+/// `mergeTerminalMeta` (`putIfAbsent` semantics, blank values skipped).
+fn merge_terminal_meta(
+    existing_meta: Option<&Value>,
+    artifact_metadata: &serde_json::Map<String, Value>,
+    default_stage: &str,
+) -> Value {
+    let mut meta = existing_meta
+        .and_then(|v| v.as_object())
+        .cloned()
+        .unwrap_or_default();
+    for (key, value) in artifact_metadata {
+        if value.is_null() {
+            continue;
+        }
+        let blank = value.as_str().is_some_and(|s| s.trim().is_empty());
+        if blank || meta.contains_key(key) {
+            continue;
+        }
+        meta.insert(key.clone(), value.clone());
+    }
+    let stage_missing = meta
+        .get("stage")
+        .and_then(|v| v.as_str())
+        .is_none_or(|s| s.trim().is_empty());
+    if stage_missing {
+        meta.insert("stage".to_string(), Value::String(default_stage.to_string()));
+    }
+    Value::Object(meta)
+}
+
+/// Read `artifact_update.artifact.metadata` as an object, or `None` when the
+/// event is not an artifact update or carries no metadata. Mirrors Java
+/// `readResultArtifactMetadata`.
+fn read_result_artifact_metadata(event: &Value) -> Option<serde_json::Map<String, Value>> {
+    let metadata = event
+        .get("artifact_update")?
+        .get("artifact")?
+        .get("metadata")?
+        .as_object()?;
+    if metadata.is_empty() {
+        None
+    } else {
+        Some(metadata.clone())
+    }
 }
 
 /// Merge a batch of raw A2A wire-map events into a single openjiuwen agent
@@ -1856,6 +1964,10 @@ mod raw_merge_tests {
         assert!(m["output"].as_str().unwrap_or("").contains("which city"));
     }
 
+    /// Token-chunk artifacts accumulate into the answer. The terminal `task`
+    /// snapshot carries no settle text, so gold keeps the last artifact partial as
+    /// the envelope — `extractEnvelopeText` then yields that final chunk, and
+    /// `preferCompletedSettleBody` takes it over the accumulator.
     #[test]
     fn merge_raw_events_artifact_aware_completed() {
         let events = vec![
@@ -1888,12 +2000,96 @@ mod raw_merge_tests {
         let m = merge_raw_events(&events);
         assert_eq!(m["status"].as_str(), Some("completed"));
         assert_eq!(m["result_type"].as_str(), Some("answer"));
-        assert_eq!(m["output"].as_str(), Some("hello world"));
+        assert_eq!(m["output"].as_str(), Some("world"));
+    }
+
+    /// Gold `mergeStreamingArtifactEvents`: the COMPLETE settle body lives on
+    /// `status.message`, and an empty terminal `task` snapshot must not evict it.
+    #[test]
+    fn merge_raw_events_completed_status_envelope_survives_empty_task() {
+        let events = vec![
+            json!({
+                "artifact_update": {
+                    "task_id": "t1",
+                    "artifact": {
+                        "artifact_id": "nav_chunk",
+                        "parts": [ { "text": "▶ 调用 poi_search" } ],
+                        "metadata": { "display_style": "status" }
+                    }
+                }
+            }),
+            json!({
+                "status_update": {
+                    "task_id": "t1",
+                    "final": true,
+                    "status": {
+                        "state": "TASK_STATE_COMPLETED",
+                        "message": { "parts": [ { "text": "已为您导航至北京大学。" } ] }
+                    }
+                }
+            }),
+            json!({ "task": { "id": "t1", "context_id": "c1", "status": { "state": "TASK_STATE_COMPLETED" } } }),
+        ];
+        let m = merge_raw_events(&events);
+        assert_eq!(m["status"].as_str(), Some("completed"));
+        assert_eq!(m["output"].as_str(), Some("已为您导航至北京大学。"));
+    }
+
+    /// Gold `applyTerminalFailureSemantics`: a terminal `stage=failed` artifact
+    /// surfaces `error=true` + `_meta.stage`, and mid-flight `display_style=status`
+    /// artifacts newer than it are skipped rather than masking it.
+    #[test]
+    fn merge_raw_events_propagates_terminal_failure_metadata() {
+        let events = vec![
+            json!({
+                "artifact_update": {
+                    "task_id": "t1",
+                    "artifact": {
+                        "artifact_id": "nav_result",
+                        "parts": [ { "text": "远程委派失败" } ],
+                        "metadata": { "stage": "failed", "error": true, "call_id": "call_1" }
+                    }
+                }
+            }),
+            json!({
+                "artifact_update": {
+                    "task_id": "t1",
+                    "artifact": {
+                        "artifact_id": "nav_chunk",
+                        "parts": [ { "text": "▶ 调用 poi_search" } ],
+                        "metadata": { "display_style": "status" }
+                    }
+                }
+            }),
+            json!({ "task": { "id": "t1", "context_id": "c1", "status": { "state": "TASK_STATE_COMPLETED" } } }),
+        ];
+        let m = merge_raw_events(&events);
+        assert_eq!(m["error"].as_bool(), Some(true));
+        assert_eq!(m["_meta"]["stage"].as_str(), Some("failed"));
+        assert_eq!(m["_meta"]["call_id"].as_str(), Some("call_1"));
+    }
+
+    /// A `stage=cancelled` terminal artifact carries `_meta.stage` but no `error`
+    /// flag — SA rails route superseded MCP cancel differently from a failure.
+    #[test]
+    fn merge_raw_events_cancelled_stage_does_not_set_error() {
+        let events = vec![json!({
+            "artifact_update": {
+                "task_id": "t1",
+                "artifact": {
+                    "artifact_id": "nav_result",
+                    "parts": [ { "text": "已取消" } ],
+                    "metadata": { "stage": "cancelled" }
+                }
+            }
+        })];
+        let m = merge_raw_events(&events);
+        assert!(m.get("error").is_none(), "cancelled is not a failure");
+        assert_eq!(m["_meta"]["stage"].as_str(), Some("cancelled"));
     }
 
     #[test]
-    fn merge_raw_events_input_required_only() {
-        let events = vec![json!({
+    fn merge_raw_events_input_required_only() {        let events = vec![json!({
             "status_update": {
                 "task_id": "t1",
                 "status": {

@@ -49,9 +49,40 @@ use crate::duplexagent::schema::synthetic_ta_content::{
     DefaultInFlightPlaceholderFormatter, InFlightPlaceholderFormatter,
 };
 use crate::duplexagent::schema::keys::{InFlightDelegationKeys, MessageMetadataKeys};
+use crate::duplexagent::ua::session_shared_context_buffer;
 use crate::duplexagent::ua::ua_commit_helper::commit_ta_pair;
 use crate::foundation::llm::message::BaseMessage;
 use crate::session::agent_session::AgentSessionApi;
+
+/// Overlay mid-loop UA/TA commits from the shared checkpoint buffer (Java
+/// `loadStateFromSession` / `session.state("context")` parity).
+///
+/// Never clobber an engine buffer that already has dangling assistant
+/// `tool_calls` with a stale/shorter checkpoint that has none — that race
+/// emptied B1 barge scans when U2 arrived before U1 `beforeTool`.
+fn hydrate_from_shared_checkpoint(model_context: &mut ModelContext) {
+    let engine_msgs = model_context.get_messages().to_vec();
+    let engine_dangling =
+        InFlightPlaceholderService::find_dangling_tool_calls(&engine_msgs).len();
+
+    let loaded = session_shared_context_buffer::load_messages(
+        model_context.session_id(),
+        model_context.context_id(),
+    )
+    .or_else(|| session_shared_context_buffer::load_any_messages(model_context.session_id()));
+    let Some(loaded) = loaded else {
+        return;
+    };
+    let loaded_dangling =
+        InFlightPlaceholderService::find_dangling_tool_calls(&loaded).len();
+
+    if engine_dangling > loaded_dangling {
+        return;
+    }
+    if loaded_dangling > engine_dangling || loaded.len() > engine_msgs.len() {
+        model_context.set_messages(loaded);
+    }
+}
 
 use super::in_flight_completed_tool_store::InFlightCompletedToolStore;
 use super::in_flight_delegation::InFlightDelegation;
@@ -67,11 +98,35 @@ use super::superseded_host_task_store::SupersededHostTaskStore;
 pub struct CommitResult {
     pub superseded_host_task_ids: HashSet<String>,
     pub abandoned_call_ids: HashSet<String>,
+    /// Placeholders to mirror into the JVM registry *after* the caller releases
+    /// `context_engine` (JNI mirror must not run while that lock is held).
+    pub jvm_mirrors: Vec<JvmPlaceholderMirror>,
+}
+
+/// One T*A* placeholder commit that the JNI host should dual-write into the
+/// JVM `InFlightDelegationRegistry` / `SupersededHostTaskStore`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JvmPlaceholderMirror {
+    pub call_id: String,
+    pub tool_name: String,
+    pub host_task_id: String,
 }
 
 impl CommitResult {
     pub fn empty() -> Self {
         Self::default()
+    }
+
+    /// Fire deferred JVM mirrors (no-op when the JNI hook is unset).
+    pub fn flush_jvm_mirrors(&self, session_id: &str) {
+        for m in &self.jvm_mirrors {
+            super::barge_jvm_mirror::mirror_placeholder_committed(
+                session_id,
+                &m.call_id,
+                &m.tool_name,
+                &m.host_task_id,
+            );
+        }
     }
 }
 
@@ -128,17 +183,59 @@ impl InFlightPlaceholderService {
 
         let session_id = session.session_id().to_string();
         // Clone the engine-backed context so we can mutate it (rust's get_context
-        // returns an immutable reference). Writes are flushed once via
-        // update_context after all commits land.
+        // returns an immutable reference). Prefer the shared checkpoint buffer
+        // (Java session.state("context")) so mid-loop UA commits from a peer
+        // React clone are visible before that peer's finally update_context.
+        // When the engine has no context yet, still create + hydrate (Java
+        // `loadStateFromSession` can recover mid-loop UA before engine insert).
         let mut model_context = match context_engine.get_context(&session_id).cloned() {
             Some(mc) => mc,
-            None => return CommitResult::empty(),
+            None => context_engine.create_context(&session_id),
         };
+        let pre_hydrate_len = model_context.get_messages().len();
+        hydrate_from_shared_checkpoint(&mut model_context);
 
         let messages: Vec<BaseMessage> = model_context.get_messages().to_vec();
         let dangling_by_call_id = Self::find_dangling_tool_calls(&messages);
+        let needing = InFlightDelegationRegistry::list_needing_placeholder(session);
+        let scan_msg = format!(
+            "[BARGE-PLACEHOLDER-SCAN] sessionId={}, uaTurnSeq={}, msgsPre={}, msgsPost={}, \
+             dangling={}, needingPlaceholder={}, hosts={}",
+            session_id,
+            new_ua_turn_seq,
+            pre_hydrate_len,
+            messages.len(),
+            dangling_by_call_id
+                .values()
+                .map(|d| format!(
+                    "{}:{}@{}",
+                    d.call_id,
+                    d.tool_name,
+                    d.host_task_id.as_deref().unwrap_or("-")
+                ))
+                .collect::<Vec<_>>()
+                .join(","),
+            needing
+                .iter()
+                .map(|d| d.call_id().to_string())
+                .collect::<Vec<_>>()
+                .join(","),
+            dangling_by_call_id
+                .values()
+                .filter_map(|d| d.host_task_id.as_deref())
+                .filter(|h| !h.is_empty() && *h != "in-flight-placeholder")
+                .collect::<HashSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+        Loggers::agent().info(&scan_msg);
+        // Also emit via log so RUST_LOG / JNI stderr captures early-barge scans
+        // when JUL bridging is incomplete.
+        log::info!("{scan_msg}");
         let mut superseded_hosts: HashSet<String> = HashSet::new();
         let mut abandoned_calls: HashSet<String> = HashSet::new();
+        let mut jvm_mirrors: Vec<JvmPlaceholderMirror> = Vec::new();
 
         for delegation in InFlightDelegationRegistry::list_needing_placeholder(session) {
             if default_registry().is_gated(&session_id, delegation.call_id()) {
@@ -148,9 +245,18 @@ impl InFlightPlaceholderService {
                 InFlightDelegationRegistry::mark_placeholder_committed(session, delegation.call_id());
                 continue;
             }
-            let Some(dangling) = dangling_by_call_id.get(delegation.call_id()).cloned() else {
-                continue;
-            };
+            // Registry-only path: UA pre-register / dual-register may list a call
+            // before hydrate finds the assistant tool_calls row. Synthesize a
+            // dangling descriptor so T*A* + supersede still run (B1 barge).
+            let dangling = dangling_by_call_id
+                .get(delegation.call_id())
+                .cloned()
+                .unwrap_or_else(|| DanglingCall {
+                    call_id: delegation.call_id().to_string(),
+                    tool_name: delegation.tool_name().to_string(),
+                    user_query: delegation.user_query().map(|s| s.to_string()),
+                    host_task_id: delegation.host_task_id().map(|s| s.to_string()),
+                });
             let with_host = Self::ensure_host_task_id(delegation, &dangling);
             if Self::try_commit_real_tool_result_closing(
                 &mut model_context,
@@ -164,7 +270,14 @@ impl InFlightPlaceholderService {
                 Self::remember_supersede(session, &mut superseded_hosts, &mut abandoned_calls, &with_host, false);
                 continue;
             }
-            Self::commit_placeholder(&mut model_context, session, &with_host, resolved_formatter).await;
+            Self::commit_placeholder(
+                &mut model_context,
+                session,
+                &with_host,
+                resolved_formatter,
+                &mut jvm_mirrors,
+            )
+            .await;
             Self::remember_supersede(session, &mut superseded_hosts, &mut abandoned_calls, &with_host, true);
         }
         for dangling in dangling_by_call_id.values() {
@@ -211,7 +324,14 @@ impl InFlightPlaceholderService {
                 }
                 _ => {}
             }
-            Self::commit_placeholder(&mut model_context, session, &delegation, resolved_formatter).await;
+            Self::commit_placeholder(
+                &mut model_context,
+                session,
+                &delegation,
+                resolved_formatter,
+                &mut jvm_mirrors,
+            )
+            .await;
             Self::remember_supersede(session, &mut superseded_hosts, &mut abandoned_calls, &delegation, true);
         }
 
@@ -233,6 +353,7 @@ impl InFlightPlaceholderService {
         CommitResult {
             superseded_host_task_ids: superseded_hosts,
             abandoned_call_ids: abandoned_calls,
+            jvm_mirrors,
         }
     }
 
@@ -268,6 +389,18 @@ impl InFlightPlaceholderService {
     /// real T + partial A. Returns `true` when a real closing was written
     /// (caller must not synthesize in-flight T*A*). Mirrors Java
     /// `tryCommitRealToolResultClosing`.
+    ///
+    /// Deliberately does NOT publish a background completion. Gold
+    /// `InFlightLocalToolInterruptRail.afterToolCall` only reaches
+    /// `dispatchBackgroundCompletion` when `hadPlaceholder` is true; when the
+    /// tool finished *before* any barge placeholder it stashes the real T into
+    /// `InFlightCompletedToolStore`, calls `complete()`, and returns silently.
+    /// This branch is exactly that case (a placeholder was never committed for
+    /// this callId — otherwise we would be in `commit_placeholder`), so the
+    /// real T lands in the shared buffer as history and nothing is published.
+    /// Publishing here produced an A2A artifact owned by a host that the same
+    /// scan had just superseded, which the SA then attributed to the *next*
+    /// turn's call — one turn's POI list bleeding into another's stream.
     async fn try_commit_real_tool_result_closing(
         model_context: &mut ModelContext,
         _session: &AgentSessionApi,
@@ -319,6 +452,35 @@ impl InFlightPlaceholderService {
         true
     }
 
+    /// Resolve the deferred A2A task id for a *specific* host task id from the
+    /// session state's `host_a2a_task_map` (gold `InFlightLocalToolInterruptRail.resolveA2aTaskId`
+    /// reads the same map keyed by `ReactRoundContext.currentHostTaskId()`).
+    /// No thread-local fallback: barge scans run on the *new* task's thread, so
+    /// `rrc::current_a2a_task_id()` would resolve the wrong (new) A2A task.
+    fn resolve_a2a_task_id_for_host(
+        session: &AgentSessionApi,
+        host_task_id: &str,
+    ) -> Option<String> {
+        if host_task_id.trim().is_empty() {
+            return None;
+        }
+        let Some(Value::Object(map)) =
+            session.get_state(InFlightDelegationKeys::STATE_HOST_A2A_TASK_MAP)
+        else {
+            return None;
+        };
+        let value = map.get(host_task_id)?;
+        let s = match value {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+        if s.trim().is_empty() {
+            None
+        } else {
+            Some(s)
+        }
+    }
+
     fn ensure_host_task_id(delegation: InFlightDelegation, dangling: &DanglingCall) -> InFlightDelegation {
         if delegation
             .host_task_id()
@@ -346,6 +508,7 @@ impl InFlightPlaceholderService {
         session: &AgentSessionApi,
         delegation: &InFlightDelegation,
         formatter: &dyn InFlightPlaceholderFormatter,
+        jvm_mirrors: &mut Vec<JvmPlaceholderMirror>,
     ) {
         let call_id = delegation.call_id().to_string();
         let tool_name = delegation.tool_name().to_string();
@@ -415,6 +578,14 @@ impl InFlightPlaceholderService {
              A:{},rail=in_flight_a",
             call_id, tool_name, host_task_id, call_id, t_content, a_content
         ));
+        // Defer JVM dual-write until the caller drops `context_engine` — mirroring
+        // inline used ForwardingAgentSessionApi→nativeUpdateState and hung the
+        // streamCb worker before ParallelCoordinator.
+        jvm_mirrors.push(JvmPlaceholderMirror {
+            call_id,
+            tool_name,
+            host_task_id,
+        });
     }
 
     fn one_line(text: &str) -> String {
@@ -601,13 +772,139 @@ mod tests {
         assert_eq!(InFlightPlaceholderService::one_line("  hi  "), "hi");
     }
 
+    #[test]
+    fn hydrate_does_not_clobber_engine_dangling_with_stale_checkpoint() {
+        use crate::duplexagent::ua::session_shared_context_buffer;
+
+        let sid = unique("hydrate-sid");
+        session_shared_context_buffer::clear_session(&sid);
+
+        let call_id = unique("call");
+        let mut engine = ContextEngine::new(ContextEngineConfig::default());
+        let mut engine_ctx = engine.create_context(&sid);
+        engine_ctx.set_messages(vec![
+            BaseMessage {
+                role: "user".to_string(),
+                content: Value::String("导航去陆家嘴".to_string()),
+                name: None,
+                tool_call_id: None,
+                tool_calls: None,
+                reasoning_content: None,
+                metadata: None,
+            },
+            assistant_with_call(
+                &call_id,
+                "navi-agent",
+                r#"{"subtask":"导航去陆家嘴"}"#,
+                Some("host-u1"),
+            ),
+        ]);
+
+        // Stale checkpoint: user-only, no dangling tool_calls.
+        session_shared_context_buffer::persist_messages(
+            &sid,
+            "default_context_id",
+            vec![BaseMessage {
+                role: "user".to_string(),
+                content: Value::String("导航去陆家嘴".to_string()),
+                name: None,
+                tool_call_id: None,
+                tool_calls: None,
+                reasoning_content: None,
+                metadata: None,
+            }],
+        );
+
+        hydrate_from_shared_checkpoint(&mut engine_ctx);
+        let dangling =
+            InFlightPlaceholderService::find_dangling_tool_calls(engine_ctx.get_messages());
+        assert!(
+            dangling.contains_key(&call_id),
+            "engine dangling must survive stale checkpoint hydrate"
+        );
+
+        session_shared_context_buffer::clear_session(&sid);
+    }
+
     #[tokio::test]
-    async fn commit_placeholders_no_context_returns_empty() {
+    async fn commit_placeholders_missing_engine_context_creates_and_scans() {
+        // Engine miss used to early-return empty; Java-parity create+hydrate so a
+        // concurrent shared-buffer UA can still arm supersede.
         let session = fresh_session();
+        // This module's `unique()` counter is independent of the one in
+        // `in_flight_delegation_registry`'s tests, so both mint `sid-N` and
+        // collide in the process-wide live store. Clear it so a peer module's
+        // `call-1`/`host-1` registration can't be scanned as ours.
+        InFlightDelegationRegistry::clear_live_session(session.session_id());
         let mut engine = ContextEngine::new(ContextEngineConfig::default());
         let result =
             InFlightPlaceholderService::commit_placeholders_for_new_user_turn(&mut engine, &session, 1).await;
         assert_eq!(result, CommitResult::empty());
+        assert!(engine.get_context(session.session_id()).is_some());
+    }
+
+    #[tokio::test]
+    async fn commit_placeholders_hydrates_shared_checkpoint_when_engine_stale() {
+        use crate::duplexagent::ua::session_shared_context_buffer;
+        use crate::duplexagent::ua::{is_checkpoint_persist_enabled, set_checkpoint_persist_enabled};
+
+        let was = is_checkpoint_persist_enabled();
+        set_checkpoint_persist_enabled(true);
+        let session = fresh_session();
+        let sid = session.session_id().to_string();
+        session_shared_context_buffer::clear_session(&sid);
+
+        let mut engine = ContextEngine::new(ContextEngineConfig::default());
+        // Stale engine context: user only (no assistant tool_calls).
+        let mut stale = engine.create_context(&sid);
+        stale
+            .add_messages(vec![BaseMessage {
+                role: "user".to_string(),
+                content: Value::String("导航去陆家嘴".to_string()),
+                name: None,
+                tool_call_id: None,
+                tool_calls: None,
+                reasoning_content: None,
+                metadata: None,
+            }])
+            .await;
+        engine.update_context(&sid, stale);
+
+        let call_id = unique("call");
+        session_shared_context_buffer::persist_messages(
+            &sid,
+            "default_context_id",
+            vec![
+                BaseMessage {
+                    role: "user".to_string(),
+                    content: Value::String("导航去陆家嘴".to_string()),
+                    name: None,
+                    tool_call_id: None,
+                    tool_calls: None,
+                    reasoning_content: None,
+                    metadata: None,
+                },
+                assistant_with_call(
+                    &call_id,
+                    "navi-agent",
+                    r#"{"subtask":"导航去陆家嘴"}"#,
+                    Some("host-u1"),
+                ),
+            ],
+        );
+
+        let result =
+            InFlightPlaceholderService::commit_placeholders_for_new_user_turn(&mut engine, &session, 1)
+                .await;
+        assert!(
+            result.superseded_host_task_ids.contains("host-u1"),
+            "expected host-u1 superseded after hydrate, got {:?}",
+            result.superseded_host_task_ids
+        );
+        assert!(result.abandoned_call_ids.contains(&call_id));
+
+        session_shared_context_buffer::clear_session(&sid);
+        set_checkpoint_persist_enabled(was);
     }
 
     #[tokio::test]
@@ -632,6 +929,10 @@ mod tests {
     #[tokio::test]
     async fn commit_placeholders_skips_when_tool_response_exists() {
         let session = fresh_session();
+        // Same session-id collision with `in_flight_delegation_registry` tests
+        // as in `commit_placeholders_missing_engine_context_creates_and_scans`;
+        // a stale peer registration must not extend `needingPlaceholder`.
+        InFlightDelegationRegistry::clear_live_session(session.session_id());
         let mut engine = ContextEngine::new(ContextEngineConfig::default());
         let mut mc = engine.create_context(session.session_id());
         let call_id = unique("call");
@@ -663,5 +964,152 @@ mod tests {
             .map(|c| c.get_messages().len())
             .unwrap_or(0);
         assert_eq!(after, 2);
+    }
+
+    /// Barge scan closing a call with an already-finished real T must NOT
+    /// publish a background completion.
+    ///
+    /// Gold `InFlightLocalToolInterruptRail.afterToolCall` gates
+    /// `dispatchBackgroundCompletion` behind `hadPlaceholder`; when the tool
+    /// finished before any placeholder was committed it stashes the real T and
+    /// returns silently. This branch is that case, so the real T becomes shared
+    /// history (T/A pair) and nothing is emitted to the SA.
+    ///
+    /// Publishing here made the payload carry a `host_task_id` that this very
+    /// scan had just superseded, so the SA attributed the artifact to the *next*
+    /// turn's tool call — turn-1's POI list bled into turn-2's A2A stream and
+    /// turn-1's delegation never reached a terminal state.
+    #[tokio::test]
+    async fn barge_real_t_close_does_not_publish_background_completion() {
+        use crate::duplexagent::delegation::in_flight_completed_tool_store::InFlightCompletedToolStore;
+
+        let session = fresh_session();
+        let sid = session.session_id().to_string();
+        InFlightDelegationRegistry::clear_live_session(&sid);
+        InFlightCompletedToolStore::clear_session(&sid);
+
+        let mut engine = ContextEngine::new(ContextEngineConfig::default());
+        let mut mc = engine.create_context(&sid);
+        let call_id = unique("call");
+        // Dangling assistant tool_call owned by host-1, no tool response yet.
+        mc.add_messages(vec![assistant_with_call(
+            &call_id,
+            "poi_search",
+            r#"{"query":"陆家嘴"}"#,
+            Some("host-1"),
+        )])
+        .await;
+        engine.update_context(&sid, mc);
+
+        // The tool finished before the barge landed: its real T is staged but
+        // was never flushed into the shared buffer, and no placeholder exists.
+        InFlightCompletedToolStore::put_tool(&sid, tool_response(&call_id, "陆家嘴 POI 列表"));
+        assert!(!InFlightDelegationRegistry::had_placeholder(&session, &call_id));
+
+        let result =
+            InFlightPlaceholderService::commit_placeholders_for_new_user_turn(&mut engine, &session, 1).await;
+
+        // Real-T branch ran: the staged T was consumed and committed as history.
+        assert!(
+            InFlightCompletedToolStore::get_tool(&sid, &call_id).is_none(),
+            "real T should have been consumed by the real-T closing branch"
+        );
+        let messages = engine
+            .get_context(&sid)
+            .map(|c| c.get_messages().to_vec())
+            .unwrap_or_default();
+        assert!(
+            messages.iter().any(|m| m.role == "tool"
+                && m.tool_call_id.as_deref() == Some(call_id.as_str())),
+            "real T must land in the shared buffer as history, got roles {:?}",
+            messages.iter().map(|m| m.role.as_str()).collect::<Vec<_>>()
+        );
+
+        // Java `rememberSupersede(..., false)`: the host is superseded but the
+        // callId is NOT abandoned, so `publishStagingAsBackgroundCompletion`
+        // later skips it too (its gate is abandoned || hadPlaceholder).
+        assert!(
+            result.superseded_host_task_ids.contains("host-1"),
+            "host-1 must be superseded, got {:?}",
+            result.superseded_host_task_ids
+        );
+        assert!(
+            !result.abandoned_call_ids.contains(&call_id),
+            "real-T close must not mark the call abandoned (would trigger a U* republish)"
+        );
+        assert!(
+            !InFlightDelegationRegistry::had_placeholder(&session, &call_id),
+            "no synthetic placeholder may be committed on the real-T branch"
+        );
+
+        InFlightCompletedToolStore::clear_session(&sid);
+    }
+
+    /// The *registered-delegation* loop also has a real-T branch. Java parity
+    /// note: after that branch calls `complete()` the registry row is gone, so
+    /// the second (dangling) loop sees `existing == null` and commits a
+    /// placeholder for the same callId — Java's
+    /// `InFlightPlaceholderService` does exactly the same (its loop-2 skip is
+    /// `existing != null && existing.isPlaceholderCommitted()`). This test pins
+    /// that two-loop interaction so a future refactor cannot silently turn it
+    /// into a background publish.
+    #[tokio::test]
+    async fn barge_real_t_close_registered_delegation_matches_java_two_loop_flow() {
+        use crate::duplexagent::delegation::in_flight_completed_tool_store::InFlightCompletedToolStore;
+
+        let session = fresh_session();
+        let sid = session.session_id().to_string();
+        InFlightDelegationRegistry::clear_live_session(&sid);
+        InFlightCompletedToolStore::clear_session(&sid);
+
+        let mut engine = ContextEngine::new(ContextEngineConfig::default());
+        let mut mc = engine.create_context(&sid);
+        let call_id = unique("call");
+        mc.add_messages(vec![assistant_with_call(
+            &call_id,
+            "poi_search",
+            r#"{"query":"陆家嘴"}"#,
+            Some("host-1"),
+        )])
+        .await;
+        engine.update_context(&sid, mc);
+
+        // Pre-registered (not yet placeholder-committed) delegation → the first
+        // loop handles this callId.
+        InFlightDelegationRegistry::register(
+            &session,
+            InFlightDelegation::builder()
+                .call_id(call_id.clone())
+                .tool_name("poi_search".to_string())
+                .host_task_id(Some("host-1".to_string()))
+                .build()
+                .expect("valid"),
+        );
+        InFlightCompletedToolStore::put_tool(&sid, tool_response(&call_id, "陆家嘴 POI 列表"));
+
+        let result =
+            InFlightPlaceholderService::commit_placeholders_for_new_user_turn(&mut engine, &session, 1).await;
+
+        // Loop 1's real-T branch ran: the staged T was consumed and committed.
+        assert!(
+            InFlightCompletedToolStore::get_tool(&sid, &call_id).is_none(),
+            "real T should have been consumed by the real-T closing branch"
+        );
+        let messages = engine
+            .get_context(&sid)
+            .map(|c| c.get_messages().to_vec())
+            .unwrap_or_default();
+        assert!(
+            messages.iter().any(|m| m.role == "tool"
+                && m.tool_call_id.as_deref() == Some(call_id.as_str())),
+            "real T must land in the shared buffer as history"
+        );
+        assert!(
+            result.superseded_host_task_ids.contains("host-1"),
+            "host-1 must be superseded, got {:?}",
+            result.superseded_host_task_ids
+        );
+
+        InFlightCompletedToolStore::clear_session(&sid);
     }
 }

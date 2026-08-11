@@ -7,7 +7,7 @@ use crate::common::exception::{BaseError, StatusCode, build_error};
 use crate::context_engine::context::ModelContext;
 use crate::context_engine::engine::ContextEngine;
 use crate::foundation::llm::chunk::AssistantMessageChunk;
-use crate::foundation::llm::message::{AssistantMessage, BaseMessage, SystemMessage};
+use crate::foundation::llm::message::{AssistantMessage, BaseMessage, SystemMessage, ToolMessage};
 use crate::foundation::llm::model::Model;
 use crate::foundation::tool::tool_info::ToolInfo;
 use crate::session::session::{Session, create_agent_session};
@@ -775,19 +775,22 @@ impl ReActAgent {
                         tool_name,
                         &args,
                         Some(result),
-                        tool_msg.as_ref().map(|m| serde_json::json!({
-                            "content": m.content,
-                            "name": m.name,
-                            "tool_call_id": m.tool_call_id,
-                        })),
+                        tool_msg.as_ref().map(tool_msg_to_rail_json),
                         exception_msg.as_deref(),
                     )
                     .await;
 
-                    if let Some(msg) = tool_msg.as_ref() {
-                        let tc_id = tool_calls.get(i)
-                            .and_then(|tc| tc.id.as_deref())
-                            .unwrap_or("");
+                    // A rail may have replaced the ToolMessage (content and/or
+                    // metadata). Java rails mutate the same in-process object;
+                    // across the JNI rail boundary it has to be read back
+                    // explicitly, or the Context Hub ref keys written by
+                    // CmsPoiCaptureRail never reach the transcript.
+                    let tc_id = tool_calls
+                        .get(i)
+                        .and_then(|tc| tc.id.as_deref())
+                        .unwrap_or("");
+                    let effective_msg = tool_msg_after_rails(&ctx, tool_msg.as_ref(), tc_id);
+                    if let Some(msg) = effective_msg.as_ref() {
                         context.add_message(BaseMessage {
                             role: "tool".to_string(),
                             content: msg.content.clone(),
@@ -1037,19 +1040,22 @@ impl ReActAgent {
                         tool_name,
                         &args,
                         Some(result),
-                        tool_msg.as_ref().map(|m| serde_json::json!({
-                            "content": m.content,
-                            "name": m.name,
-                            "tool_call_id": m.tool_call_id,
-                        })),
+                        tool_msg.as_ref().map(tool_msg_to_rail_json),
                         exception_msg.as_deref(),
                     )
                     .await;
 
-                    if let Some(msg) = tool_msg.as_ref() {
-                        let tc_id = tool_calls.get(i)
-                            .and_then(|tc| tc.id.as_deref())
-                            .unwrap_or("");
+                    // A rail may have replaced the ToolMessage (content and/or
+                    // metadata). Java rails mutate the same in-process object;
+                    // across the JNI rail boundary it has to be read back
+                    // explicitly, or the Context Hub ref keys written by
+                    // CmsPoiCaptureRail never reach the transcript.
+                    let tc_id = tool_calls
+                        .get(i)
+                        .and_then(|tc| tc.id.as_deref())
+                        .unwrap_or("");
+                    let effective_msg = tool_msg_after_rails(&ctx, tool_msg.as_ref(), tc_id);
+                    if let Some(msg) = effective_msg.as_ref() {
                         context.add_message(BaseMessage {
                             role: "tool".to_string(),
                             content: msg.content.clone(),
@@ -1145,6 +1151,67 @@ impl ReActAgent {
         ctx.exception = exception.map(|s| s.to_string());
         self.callback_manager.execute(event, ctx).await;
     }
+}
+
+/// Serialize a `ToolMessage` for the rail boundary — mirrors java handing the
+/// rail the live `ToolMessage` object.
+///
+/// `metadata` MUST be included: demo rails carry the Context Hub ref on it
+/// (`CmsPoiCaptureRail` writes `contextHubLocalRef` / `contextHubInfoPayload`,
+/// and `DemoNaviPoiPromptUtil.latestCmsContextRef` reads it back off the
+/// transcript). Dropping it makes `latestCmsContextRef` return null, so the
+/// navi `input_required` envelope loses `info[].ref_name` and SA's
+/// `CmsRemoteRefBindingRail` bails on its `hasTPrimeInfo` guard — no alias is
+/// ever bound.
+pub(crate) fn tool_msg_to_rail_json(msg: &ToolMessage) -> serde_json::Value {
+    serde_json::json!({
+        "content": msg.content,
+        "name": msg.name,
+        "tool_call_id": msg.tool_call_id,
+        "metadata": msg.metadata,
+    })
+}
+
+/// Rebuild a `ToolMessage` from the rail-boundary JSON a foreign rail wrote
+/// back, preserving `metadata`. `fallback_call_id` is used when the rail's
+/// message omits `tool_call_id`.
+pub(crate) fn tool_msg_from_rail_json(
+    value: &serde_json::Value,
+    fallback_call_id: &str,
+) -> Option<ToolMessage> {
+    let map = value.as_object()?;
+    let call_id = map
+        .get("tool_call_id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(fallback_call_id);
+    let mut msg = ToolMessage::new(call_id, "");
+    if let Some(content) = map.get("content") {
+        msg.content = content.clone();
+    }
+    if let Some(name) = map.get("name").and_then(|v| v.as_str()) {
+        msg.name = Some(name.to_string());
+    }
+    if let Some(metadata) = map.get("metadata").filter(|v| !v.is_null()) {
+        msg.metadata = Some(metadata.clone());
+    }
+    Some(msg)
+}
+
+/// Pull the rail-mutated `tool_msg` back off `ctx.inputs` onto the entry's
+/// `ToolMessage`, so the transcript records what the rail wrote (java rails
+/// mutate the same in-process object; over JNI it must round-trip explicitly).
+pub(crate) fn tool_msg_after_rails(
+    ctx: &AgentCallbackContext<'_>,
+    original: Option<&ToolMessage>,
+    fallback_call_id: &str,
+) -> Option<ToolMessage> {
+    let written = ctx
+        .inputs
+        .get("tool_msg")
+        .filter(|v| !v.is_null())
+        .and_then(|v| tool_msg_from_rail_json(v, fallback_call_id));
+    written.or_else(|| original.cloned())
 }
 
 #[async_trait]
@@ -1533,6 +1600,72 @@ mod tests {
                 None,
             )
             .await;
+    }
+
+    // --- ToolMessage metadata round-trip across the rail boundary -----------
+    //
+    // Demo `CmsPoiCaptureRail.afterToolCall` stamps the Context Hub ref on the
+    // ToolMessage metadata; `DemoNaviPoiPromptUtil.latestCmsContextRef` reads it
+    // back off the transcript. Java rails mutate one in-process object, so
+    // nothing is lost there; over JNI both directions are JSON, and dropping
+    // metadata silently breaks the alias chain all the way to SA's
+    // `CmsRemoteRefBindingRail`.
+
+    fn cms_ref_metadata() -> serde_json::Value {
+        serde_json::json!({
+            "contextHubAgentName": "navi-agent",
+            "contextHubLocalRef": "poi_search@1",
+        })
+    }
+
+    #[test]
+    fn tool_msg_to_rail_json_carries_metadata() {
+        let mut msg = ToolMessage::new("call-1", "结果");
+        msg.name = Some("poi_search".to_string());
+        msg.metadata = Some(cms_ref_metadata());
+        let wire = tool_msg_to_rail_json(&msg);
+        assert_eq!(wire.get("tool_call_id"), Some(&serde_json::json!("call-1")));
+        assert_eq!(wire.get("metadata"), Some(&cms_ref_metadata()));
+    }
+
+    #[test]
+    fn tool_msg_from_rail_json_preserves_metadata_and_falls_back_on_id() {
+        let wire = serde_json::json!({
+            "content": "结果",
+            "name": "poi_search",
+            "metadata": cms_ref_metadata(),
+        });
+        let msg = tool_msg_from_rail_json(&wire, "call-1").expect("rebuild");
+        assert_eq!(msg.tool_call_id, "call-1");
+        assert_eq!(msg.name.as_deref(), Some("poi_search"));
+        assert_eq!(msg.metadata, Some(cms_ref_metadata()));
+    }
+
+    #[test]
+    fn tool_msg_after_rails_prefers_rail_written_message() {
+        let mut ctx = AgentCallbackContext::new();
+        ctx.inputs = serde_json::json!({
+            "tool_msg": {
+                "tool_call_id": "call-1",
+                "content": "友好文案",
+                "metadata": cms_ref_metadata(),
+            }
+        });
+        let original = ToolMessage::new("call-1", "raw");
+        let resolved = tool_msg_after_rails(&ctx, Some(&original), "call-1").expect("resolved");
+        assert_eq!(resolved.content, serde_json::json!("友好文案"));
+        assert_eq!(resolved.metadata, Some(cms_ref_metadata()));
+    }
+
+    #[test]
+    fn tool_msg_after_rails_falls_back_when_no_rail_wrote() {
+        let ctx = AgentCallbackContext::new();
+        let mut original = ToolMessage::new("call-1", "raw");
+        original.metadata = Some(cms_ref_metadata());
+        let resolved = tool_msg_after_rails(&ctx, Some(&original), "call-1").expect("resolved");
+        assert_eq!(resolved.content, serde_json::json!("raw"));
+        assert_eq!(resolved.metadata, Some(cms_ref_metadata()));
+        assert!(tool_msg_after_rails(&ctx, None, "call-1").is_none());
     }
 
     // --- singleagent 2b: railed model-call + invoke lifecycle tests ---

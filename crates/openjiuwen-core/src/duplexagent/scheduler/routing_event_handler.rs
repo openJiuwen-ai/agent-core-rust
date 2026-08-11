@@ -400,6 +400,9 @@ impl RoutingEventHandler {
             )
             .await
         };
+        // JNI mirror must run *after* context_engine is released (see
+        // JniBargeMirrorBridge / CommitResult::flush_jvm_mirrors).
+        commit_result.flush_jvm_mirrors(session.session_id());
         Self::cancel_superseded_host_tasks(&commit_result);
     }
 
@@ -409,12 +412,20 @@ impl RoutingEventHandler {
     /// navi A2A while T*A* claimed "仍在后台" was the old buggy behavior.
     fn cancel_superseded_host_tasks(commit_result: &CommitResult) {
         if commit_result.superseded_host_task_ids.is_empty() {
+            if !commit_result.abandoned_call_ids.is_empty() {
+                crate::common::logging::Loggers::controller().info(&format!(
+                    "Abandoned in-flight tool calls (no host task id) callIds={:?}",
+                    commit_result.abandoned_call_ids
+                ));
+            }
             return;
         }
-        log::info!(
+        // Prefer Loggers::controller so the line matches Java JUL `controller`
+        // naming (openjiuwen.controller) used in good barge logs.
+        crate::common::logging::Loggers::controller().info(&format!(
             "Superseded host React tasks marked for cooperative handoff/finish (no interrupt) taskIds={:?}",
             commit_result.superseded_host_task_ids
-        );
+        ));
     }
 
     /// Mirrors Java static `copyDeferredA2aTaskId(Event, Task)`: copies the
@@ -506,6 +517,13 @@ impl EventHandler for RoutingEventHandler {
         }
 
         let ua_turn_seq = self.register_ua_turn_and_await(&config, session.session_id()).await;
+        crate::common::logging::Loggers::controller().info(&format!(
+            "[UA-GATE] registerUaTurnAndAwait sessionId={}, uaTurnSeq={}, uaAtomicity={}, placeholder={}",
+            session.session_id(),
+            ua_turn_seq,
+            config_support::is_session_ua_atomicity_enabled(Some(&config)),
+            config_support::is_in_flight_delegation_placeholder_enabled(Some(&config)),
+        ));
         stamp_ua_turn_seq_event(&mut event.base, ua_turn_seq);
         self.commit_in_flight_placeholders_if_enabled(&config, &session, ua_turn_seq)
             .await;

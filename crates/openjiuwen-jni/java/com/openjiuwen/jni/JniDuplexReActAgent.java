@@ -99,6 +99,47 @@ public class JniDuplexReActAgent {
     public native String configure(String configJson);
 
     /**
+     * Bind the Java {@code DuplexReActAgent} host so Rust background-completion
+     * publish can call {@link #formatBackgroundCompletionQuery} (demo
+     * {@code 【后台委派完成】} formatter lives only on Java {@code ReactRuntimeConfig}).
+     */
+    public native void bindJavaHost(Object hostAgent);
+
+    /**
+     * Format synthetic U* via the bound host's
+     * {@code ReactRuntimeConfig.getBackgroundCompletionQueryFormatter()}.
+     * Called from Rust; returns {@code null} on failure (Rust falls back to DEFAULT).
+     */
+    public static String formatBackgroundCompletionQuery(Object hostAgent, String payloadJson) {
+        if (hostAgent == null || payloadJson == null || payloadJson.isBlank()) {
+            return null;
+        }
+        try {
+            if (!(hostAgent instanceof com.openjiuwen.core.duplexagent.DuplexReActAgent duplex)) {
+                return null;
+            }
+            com.openjiuwen.core.duplexagent.react.ReactRuntimeConfig rc = duplex.getRuntimeConfig();
+            if (rc == null || rc.getBackgroundCompletionQueryFormatter() == null) {
+                return null;
+            }
+            @SuppressWarnings("unchecked")
+            java.util.Map<String, Object> map = GSON.fromJson(
+                    payloadJson, java.util.Map.class);
+            com.openjiuwen.core.duplexagent.schema.BackgroundDelegationCompletionPayload payload =
+                    com.openjiuwen.core.duplexagent.schema.BackgroundDelegationCompletionPayload
+                            .fromMap(map);
+            if (payload == null) {
+                return null;
+            }
+            String formatted = rc.getBackgroundCompletionQueryFormatter().format(payload);
+            return formatted == null || formatted.isBlank() ? null : formatted;
+        } catch (Exception e) {
+            System.err.println("formatBackgroundCompletionQuery: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
      * Get the agent config as JSON (the merged {@code ControllerConfig}).
      */
     public native String getConfig();
@@ -140,6 +181,15 @@ public class JniDuplexReActAgent {
      * @param payloadJson {@link com.openjiuwen.core.duplexagent.schema.BackgroundDelegationCompletionPayload#toMap()} JSON
      * @return {@code {"published":true}} or error JSON
      */
+    /**
+     * Install the demo {@code McpAsyncTaskResultSink} on the rust duplex ability
+     * manager so background-completion {@code publish_completion} can emit
+     * {@code background_delegation_complete} to async-events.
+     *
+     * @param sink demo sink (e.g. AsyncResultRegistry), or {@code null} to clear
+     */
+    public native void setMcpAsyncTaskResultSink(Object sink);
+
     public native String publishBackgroundComplete(String sessionId, String payloadJson);
 
     /**
@@ -212,21 +262,83 @@ public class JniDuplexReActAgent {
      * rails see the same background-completion / progress TLS flags the rust
      * react loop bound (task-local → Java ThreadLocal parity).
      *
+     * <p>When {@code sessionId} is non-blank, installs a
+     * {@link ForwardingAgentSessionApi} so rail {@code writeStream} reaches the
+     * live Rust OUTPUT session polled by A2A.
+     *
      * @param callback         the Java {@code Consumer<AgentCallbackContext>} registered earlier
      * @param inputsJson       JSON of the EventInputs (ToolCallInputs shape for tool events)
      * @param exceptionMsg     optional exception message (null unless error event)
      * @param agent            the Java agent instance to set as {@code ctx.agent} (may be null)
      * @param roundContextJson optional JSON snapshot of rust round TLS (may be null)
+     * @param sessionId        optional rust agent-session id for mid-flight writeStream
      */
-    public static void dispatchCallback(
+    public static String dispatchCallback(
             Object callback,
             String inputsJson,
             String exceptionMsg,
             Object agent,
-            String roundContextJson) {
+            String roundContextJson,
+            String sessionId) {
+        return dispatchCallback(
+                callback, inputsJson, exceptionMsg, agent, roundContextJson, sessionId, null);
+    }
+
+    /**
+     * Full duplex dispatch including rust {@code ctx.extra} (model_call_id /
+     * llm_iteration) so {@code ModelCallLoggingRail} can emit {@code [LLM-INPUT]}
+     * with the same correlation keys as pure Java.
+     *
+     * <p>Returns a JSON side-effect blob so Rust can apply
+     * {@code requestForceFinish} / {@code SUPPRESS_TOOL_RESULT} onto the live
+     * tool ctx (Java AbilityManager mutates the same object in-process;
+     * JNI builds an ephemeral Java ctx that would otherwise be discarded).
+     */
+    public static String dispatchCallback(
+            Object callback,
+            String inputsJson,
+            String exceptionMsg,
+            Object agent,
+            String roundContextJson,
+            String sessionId,
+            String extraJson) {
+        return dispatchCallback(
+                callback, inputsJson, exceptionMsg, agent, roundContextJson, sessionId, extraJson, null);
+    }
+
+    /**
+     * Full duplex dispatch including the rust transcript snapshot, so
+     * {@code ctx.getContext()} is non-null for rails that branch on it.
+     *
+     * <p>Pure Java sets {@code ctx.setContext(context)} once per invoke
+     * (agent-core-java {@code ReActAgent}) and every model/tool rail sees the
+     * live {@code ModelContext}. The JNI ctx is rebuilt per dispatch and used to
+     * leave {@code context} null, which silently disabled every
+     * {@code ctx.getContext() == null} guard — e.g.
+     * {@code NaviPoiSelectionRail.afterModelCall}, the producer of the navi
+     * {@code input_required} checkpoint. Rust owns the context behind
+     * {@code &mut} and cannot lend it over JNI, so it travels as a snapshot in
+     * {@code contextMessagesJson} and any rail mutation returns under
+     * {@code context_messages} for Rust to apply — same shape as {@code inputs}.
+     */
+    public static String dispatchCallback(
+            Object callback,
+            String inputsJson,
+            String exceptionMsg,
+            Object agent,
+            String roundContextJson,
+            String sessionId,
+            String extraJson,
+            String contextMessagesJson) {
         try {
             applyRoundContext(roundContextJson);
             Object inputs = parseInputs(inputsJson);
+            com.openjiuwen.core.session.Session session = null;
+            if (sessionId != null && !sessionId.isBlank()) {
+                session = new ForwardingAgentSessionApi(sessionId);
+            }
+            com.openjiuwen.core.context.RailModelContext railContext =
+                    buildRailContext(contextMessagesJson, sessionId);
             com.openjiuwen.core.singleagent.rail.AgentCallbackContext ctx =
                     com.openjiuwen.core.singleagent.rail.AgentCallbackContext.builder()
                             .inputs(inputs instanceof com.openjiuwen.core.singleagent.rail.EventInputs
@@ -234,23 +346,62 @@ public class JniDuplexReActAgent {
                                     : null)
                             .exception(exceptionMsg != null ? new RuntimeException(exceptionMsg) : null)
                             .agent(agent)
+                            .session(session)
+                            .context(railContext)
+                            .extra(parseExtra(extraJson))
                             .build();
             @SuppressWarnings("unchecked")
             java.util.function.Consumer<com.openjiuwen.core.singleagent.rail.AgentCallbackContext> consumer =
                     (java.util.function.Consumer<com.openjiuwen.core.singleagent.rail.AgentCallbackContext>) callback;
             consumer.accept(ctx);
+            return serializeRailWriteback(ctx, railContext);
         } catch (Exception e) {
             // Swallow — a callback failure must never break the Rust react loop
             System.err.println("dispatchCallback error: " + e.getMessage());
+            return "{}";
         }
     }
 
     /**
-     * Backward-compatible 4-arg entry (no round-context sync).
+     * Rehydrate the rust transcript snapshot into a rail-visible context.
+     * Returns null when rust sent no snapshot, keeping {@code ctx.getContext()}
+     * null exactly as before for callers on the older signatures.
      */
-    public static void dispatchCallback(
+    private static com.openjiuwen.core.context.RailModelContext buildRailContext(
+            String contextMessagesJson, String sessionId) {
+        if (contextMessagesJson == null
+                || contextMessagesJson.isBlank()
+                || "null".equals(contextMessagesJson)) {
+            return null;
+        }
+        try {
+            java.util.List<com.openjiuwen.core.foundation.llm.schema.BaseMessage> messages =
+                    ModelCallInputsHydrator.hydrateMessages(contextMessagesJson, GSON);
+            return new com.openjiuwen.core.context.RailModelContext(messages, sessionId, "");
+        } catch (Exception e) {
+            System.err.println("JniDuplexReActAgent.buildRailContext failed: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Backward-compatible 5-arg entry (no sessionId).
+     */
+    public static String dispatchCallback(
+            Object callback,
+            String inputsJson,
+            String exceptionMsg,
+            Object agent,
+            String roundContextJson) {
+        return dispatchCallback(callback, inputsJson, exceptionMsg, agent, roundContextJson, null, null);
+    }
+
+    /**
+     * Backward-compatible 4-arg entry (no round-context / session sync).
+     */
+    public static String dispatchCallback(
             Object callback, String inputsJson, String exceptionMsg, Object agent) {
-        dispatchCallback(callback, inputsJson, exceptionMsg, agent, null);
+        return dispatchCallback(callback, inputsJson, exceptionMsg, agent, null, null, null);
     }
 
     /**
@@ -330,21 +481,164 @@ public class JniDuplexReActAgent {
     }
 
     /**
-     * Parse a JSON inputs blob into a Java EventInputs (ToolCallInputs for
-     * tool events). Returns null if the JSON is empty/unparseable. Mirrors
-     * {@link JniReActAgent#parseInputs}.
+     * Parse a JSON inputs blob into a typed Java {@code EventInputs}.
+     * Model events carry {@code messages}; tool events carry {@code tool_name}/
+     * {@code tool_call}. Always deserializing as {@code ToolCallInputs} made
+     * {@code ModelCallLoggingRail} skip {@code [LLM-INPUT]} ({@code instanceof
+     * ModelCallInputs} failed).
      */
     private static com.openjiuwen.core.singleagent.rail.EventInputs parseInputs(String inputsJson) {
         if (inputsJson == null || inputsJson.isEmpty() || inputsJson.equals("null")) {
             return null;
         }
         try {
-            return BridgeMappers.SNAKE.readValue(inputsJson,
-                    com.openjiuwen.core.singleagent.rail.ToolCallInputs.class);
+            com.google.gson.JsonElement el = com.google.gson.JsonParser.parseString(inputsJson);
+            if (el != null && el.isJsonObject()) {
+                com.google.gson.JsonObject obj = el.getAsJsonObject();
+                if (obj.has("messages")) {
+                    com.openjiuwen.core.singleagent.rail.ModelCallInputs mci =
+                            GSON.fromJson(inputsJson,
+                                    com.openjiuwen.core.singleagent.rail.ModelCallInputs.class);
+                    return ModelCallInputsHydrator.hydrate(mci, GSON);
+                }
+            }
+            com.openjiuwen.core.singleagent.rail.ToolCallInputs tci =
+                    GSON.fromJson(inputsJson,
+                            com.openjiuwen.core.singleagent.rail.ToolCallInputs.class);
+            return ToolCallInputsNormalizer.normalize(tci, GSON);
         } catch (Exception e) {
+            // Swallowing used to hide AfterToolCall writeback shape bugs (e.g.
+            // tool_msg as a bare string instead of a ToolMessage object).
+            System.err.println("JniDuplexReActAgent.parseInputs failed: " + e.getMessage()
+                    + " jsonPreview="
+                    + (inputsJson.length() > 240 ? inputsJson.substring(0, 240) + "..." : inputsJson));
             return null;
         }
     }
+
+    @SuppressWarnings("unchecked")
+    private static java.util.Map<String, Object> parseExtra(String extraJson) {
+        java.util.Map<String, Object> extra = new java.util.HashMap<>();
+        if (extraJson == null || extraJson.isBlank() || "null".equals(extraJson)) {
+            return extra;
+        }
+        try {
+            Object parsed = GSON.fromJson(extraJson, Object.class);
+            if (parsed instanceof java.util.Map<?, ?> raw) {
+                raw.forEach((k, v) -> extra.put(String.valueOf(k), v));
+            }
+        } catch (Exception e) {
+            System.err.println("JniDuplexReActAgent.parseExtra failed: " + e.getMessage());
+        }
+        return extra;
+    }
+
+    /**
+     * Capture Java-rail mutations that must land on the live Rust tool /
+     * ReactLoop ctx (force-finish + suppress + full EventInputs), matching
+     * in-process Java shared-mutable {@code AgentCallbackContext}.
+     *
+     * <p>{@code inputs} carries ModelCallInputs / ToolCallInputs after the
+     * rail ran so mutations like demo {@code AlignCockpitXmlToolCallsRail}
+     * rewriting {@code response.toolCalls} sync back into Rust memory.
+     */
+    private static String serializeRailWriteback(
+            com.openjiuwen.core.singleagent.rail.AgentCallbackContext ctx) {
+        return serializeRailWriteback(ctx, null);
+    }
+
+    private static String serializeRailWriteback(
+            com.openjiuwen.core.singleagent.rail.AgentCallbackContext ctx,
+            com.openjiuwen.core.context.RailModelContext railContext) {
+        java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
+        if (ctx == null) {
+            return "{}";
+        }
+        // Transcript mutations from rails that write through ctx.getContext()
+        // (e.g. DemoNaviInputRequiredUtil appending the input_required close
+        // assistant, or replacing an enriched ToolMessage in place). Only sent
+        // when a rail actually wrote, so an untouched snapshot never overwrites
+        // the live rust context.
+        if (railContext != null && railContext.isMutated()) {
+            out.put("context_messages", railContext.snapshot());
+        }
+        boolean suppress = ctx.getExtra() != null
+                && Boolean.TRUE.equals(ctx.getExtra().get(
+                        com.openjiuwen.core.duplexagent.schema.InFlightDelegationKeys.SUPPRESS_TOOL_RESULT));
+        out.put("suppress_tool_result", suppress);
+        java.util.Map<String, Object> extraOut = wireSafeExtra(ctx.getExtra());
+        if (!extraOut.isEmpty()) {
+            out.put("extra", extraOut);
+        }
+        if (ctx.hasForceFinishRequest()) {
+            com.openjiuwen.core.singleagent.rail.ForceFinishRequest req = ctx.consumeForceFinish();
+            out.put("force_finish", req != null ? req.getResult() : null);
+        } else {
+            out.put("force_finish", null);
+        }
+        String callId = "";
+        if (ctx.getInputs() instanceof com.openjiuwen.core.singleagent.rail.ToolCallInputs tci) {
+            if (tci.getToolCall() != null && tci.getToolCall().getId() != null) {
+                callId = tci.getToolCall().getId();
+            }
+            // Mirror Java AbilityManager: rails may replace toolResult / toolMsg
+            // (e.g. CmsPoiCaptureRail display + metadata). Push back to Rust.
+            out.put("tool_result", tci.getToolResult());
+            out.put("tool_msg", tci.getToolMsg());
+        }
+        out.put("call_id", callId);
+        // Full inputs blob (messages/response/tool fields) — always when present.
+        out.put("inputs", ctx.getInputs());
+        try {
+            return GSON.toJson(out);
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+
+    /**
+     * Project {@code ctx.getExtra()} down to the JSON-safe scalars worth sending
+     * back to Rust.
+     *
+     * <p>In-process Java keeps one {@code AgentCallbackContext} alive for the
+     * whole invoke, so rails can stash scratch state in {@code extra} and see it
+     * again on the next callback. The JNI bridge rebuilds the Java ctx per
+     * dispatch and throws it away, so without a writeback those keys are lost —
+     * e.g. {@code DaCrossDaFirstRoundPlanRail}'s
+     * {@code _da_first_round_plan_emitted} seal, which then re-fires on the
+     * settle round and emits a spurious {@code 【da_planned_tools】-} artifact
+     * that the Java gold never produces.
+     *
+     * <p>Only strings/numbers/booleans cross. Live Java objects in {@code extra}
+     * ({@code AtomicInteger} stream indexes, emitters, the context engine) are
+     * owned by this dispatch and meaningless — or harmful — on the Rust side, so
+     * they are dropped rather than serialized into an opaque blob. Rust merges
+     * what does cross onto its own ctx, so dropped keys keep their Rust value.
+     */
+    private static java.util.Map<String, Object> wireSafeExtra(java.util.Map<String, Object> extra) {
+        java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
+        if (extra == null || extra.isEmpty()) {
+            return out;
+        }
+        for (java.util.Map.Entry<String, Object> e : extra.entrySet()) {
+            Object v = e.getValue();
+            if (v instanceof String || v instanceof Boolean || v instanceof Number) {
+                out.put(e.getKey(), v);
+            }
+        }
+        return out;
+    }
+
+    private static final com.google.gson.Gson GSON =
+            new com.google.gson.GsonBuilder()
+                    .disableHtmlEscaping()
+                    // Rust fire_tool_event serializes ToolCallInputs with snake_case keys
+                    // (tool_call/tool_name/tool_args/tool_result/tool_msg); the Java POJO uses
+                    // camelCase fields with no @SerializedName. Lower-case-with-underscores
+                    // policy binds them correctly so rail callbacks see real values
+                    // instead of nulls. Mirrors JniReActAgent.GSON.
+                    .setFieldNamingPolicy(com.google.gson.FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES)
+                    .create();
 
     @Override
     protected void finalize() {

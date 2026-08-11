@@ -55,6 +55,7 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
+use crate::common::exception::BaseError;
 use crate::context_engine::context::ModelContext;
 use crate::context_engine::engine::ContextEngine;
 use crate::duplexagent::delegation::in_flight_completed_tool_store as completed_tool_store;
@@ -135,6 +136,10 @@ pub struct ReactLoop {
     session_ua_atomicity_enabled: std::sync::atomic::AtomicBool,
     /// `private volatile UaCommitListener uaCommitListener = new NoOpUaCommitListener();`
     ua_commit_listener: std::sync::Mutex<Arc<dyn UaCommitListener>>,
+    /// Session UA gate (wired with atomicity). Used to detect a barge turn
+    /// already waiting before `mark_first_a`, so placeholders can be committed
+    /// from this host's live buffer (rust ContextEngine is clone-based).
+    session_ua_gate: std::sync::Mutex<Option<Arc<crate::duplexagent::ua::SessionUaGate>>>,
 }
 
 impl ReactLoop {
@@ -158,6 +163,7 @@ impl ReactLoop {
             model,
             session_ua_atomicity_enabled: std::sync::atomic::AtomicBool::new(false),
             ua_commit_listener: std::sync::Mutex::new(Arc::new(NoOpUaCommitListener)),
+            session_ua_gate: std::sync::Mutex::new(None),
         })
     }
 
@@ -172,6 +178,7 @@ impl ReactLoop {
             model,
             session_ua_atomicity_enabled: std::sync::atomic::AtomicBool::new(false),
             ua_commit_listener: std::sync::Mutex::new(Arc::new(NoOpUaCommitListener)),
+            session_ua_gate: std::sync::Mutex::new(None),
         }
     }
 
@@ -187,11 +194,17 @@ impl ReactLoop {
 
     /// Wires session UA atomicity; full deferred commit behavior is applied
     /// in later migration steps. Mirrors Java `configureUaAtomicity`.
-    pub fn configure_ua_atomicity(&self, enabled: bool, listener: Option<Arc<dyn UaCommitListener>>) {
+    pub fn configure_ua_atomicity(
+        &self,
+        enabled: bool,
+        listener: Option<Arc<dyn UaCommitListener>>,
+        gate: Option<Arc<crate::duplexagent::ua::SessionUaGate>>,
+    ) {
         self.session_ua_atomicity_enabled
             .store(enabled, std::sync::atomic::Ordering::Relaxed);
         let listener = listener.unwrap_or_else(|| Arc::new(NoOpUaCommitListener));
         *self.ua_commit_listener.lock().unwrap() = listener;
+        *self.session_ua_gate.lock().unwrap() = if enabled { gate } else { None };
     }
 
     /// `public boolean isSessionUaAtomicityEnabled()`.
@@ -305,6 +318,23 @@ impl ReactLoop {
             .filter(|tc| !tc.name.trim().is_empty())
             .cloned()
             .collect()
+    }
+
+    /// Fill missing/blank `ToolCall.id` with `call_{uuid}` so history, barge
+    /// dangling scan, preregister, and ToolMessage share the same id. Must run
+    /// **before** assistant persist / placeholder commit (not only in
+    /// [`Self::invoke_tools`]) — LLM often omits id.
+    pub fn ensure_tool_call_ids(tool_calls: &mut [ToolCall]) {
+        for tc in tool_calls.iter_mut() {
+            if tc
+                .id
+                .as_deref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+            {
+                tc.id = Some(format!("call_{}", uuid::Uuid::new_v4().simple()));
+            }
+        }
     }
 
     /// Mirror Java `ReactLoop.hasPersistedContext(ModelContext)`.
@@ -775,6 +805,34 @@ impl ReactLoop {
         SupersededHostTaskStore::is_host_superseded(session, &host_task_id)
     }
 
+    /// Same-agent barge cooperative stop after tools: host superseded, or any
+    /// just-finished call was abandoned / closed with T*A* by a newer turn.
+    /// Covers the case where placeholder marked `abandoned_call_ids` but left
+    /// `host_task_id` blank (no `task_ref` on the assistant) — Java skipU*
+    /// keys off abandoned/superseded; without this Rust kept looping navi+FG.
+    pub fn should_cooperative_finish_after_tools(
+        session: &crate::session::agent_session::AgentSessionApi,
+        tool_messages: &[ToolMessage],
+    ) -> bool {
+        use crate::duplexagent::delegation::in_flight_delegation_registry::InFlightDelegationRegistry;
+        if Self::is_current_host_superseded(session) {
+            return true;
+        }
+        for tm in tool_messages {
+            let call_id = tm.tool_call_id.trim();
+            if call_id.is_empty() {
+                continue;
+            }
+            if SupersededHostTaskStore::is_abandoned_call(session, call_id) {
+                return true;
+            }
+            if InFlightDelegationRegistry::had_placeholder(session, call_id) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Mirror Java `ReactLoop.fireBeforeInvoke(BaseAgent, ctx, query, inputs)`.
     ///
     /// Sets `ctx.inputs` to an `InvokeInputs` carrying the query (+ payload),
@@ -924,8 +982,10 @@ impl ReactLoop {
                 v => v.to_string(),
             })
             .unwrap_or_default();
-        log::info!(
-            "[LLM-OUTPUT] session_id={}, iteration={}, model_call_id={}, from_pending={}, replay={}, content={}, toolCalls={}",
+        // Field names match Java ReactLoop.logLlmOutput (sessionId=) so the
+        // demo-eval-log-parser / SA-LLM tab can classify the line.
+        crate::common::logging::Loggers::llm().info(&format!(
+            "[LLM-OUTPUT] sessionId={}, iteration={}, model_call_id={}, from_pending={}, replay={}, content={}, toolCalls={}",
             session.map(|s| s.session_id()).unwrap_or(""),
             iteration_one_based,
             model_call_id,
@@ -933,7 +993,7 @@ impl ReactLoop {
             from_pending_replay,
             Self::preview(&ai_message.content_str()),
             Self::format_tool_calls(valid_tool_calls),
-        );
+        ));
     }
 
     /// Mirror Java `ReactLoop.prepareLlmStreamingSession(session)`.
@@ -1061,13 +1121,16 @@ impl ReactLoop {
         &self,
         _ctx: &mut AgentCallbackContext<'_>,
         session: &crate::session::agent_session::AgentSessionApi,
-        _ability_manager: &dyn crate::single_agent::ability::AbilityManager,
+        ability_manager: &dyn crate::single_agent::ability::AbilityManager,
     ) {
-        // Ensure the output stream mode is registered and mark the session as
-        // agent-event-enabled so `maybe_create` (which checks `has_agent_events`)
-        // proceeds. Mirrors Java `prepareStreamingSession` being called before
-        // `maybeCreate` in the duplex path.
-        stream_support::prepare_streaming_session(session);
+        // Mirror Java `ReactLoop.registerStreamEventEmitter`: always
+        // `AgentStreamEventEmitter.maybeCreate(session)`; only open
+        // `BackgroundCompletionAsyncEventEmitter` for ASYNC_AGENT_EVENTS.
+        // FG isolation for ASYNC_SUMMARY OUTPUT frames is TaskScoped write
+        // routing (scheduler passes TaskScoped into execute_ability), not a
+        // register-time skip.
+        // Do NOT call prepareStreamingSession here — Java register path does
+        // not; OUTPUT is ensured by prepareLlmStreamingSession / ensureStreamModes.
         let emitter = crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter::maybe_create(
             session,
         );
@@ -1081,11 +1144,16 @@ impl ReactLoop {
             let emitter = Arc::new(emitter);
             rrc::set_stream_event_emitter(Arc::clone(&emitter));
             emitter.agent_start();
+            log::info!(
+                "[BARGE-ATTR] register_emitter fg replyId={} sessionId={} bg={}",
+                emitter.reply_id(),
+                session.session_id(),
+                rrc::is_background_completion_round()
+            );
         }
-        // BackgroundCompletionAsyncEventEmitter: deferred — demo agents run in
-        // non-background rounds (`is_background_completion_round()` is false),
-        // and the async emitter path is not wired in rust (see
-        // `resolve_background_async_event_emitter`).
+        // BackgroundCompletionAsyncEventEmitter (ASYNC_AGENT_EVENTS) remains
+        // deferred; demo default is ASYNC_SUMMARY via publish_completion.
+        let _ = ability_manager;
     }
 
     /// Mirror Java `ReactLoop.resolveStreamEventEmitter(ctx)`.
@@ -1122,17 +1190,34 @@ impl ReactLoop {
         event_emitter: Option<&crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter>,
         result: Value,
     ) {
+        let is_handoff = result
+            .get("result_type")
+            .and_then(|v| v.as_str())
+            .map(|s| {
+                crate::duplexagent::schema::background_completion::BackgroundDelegationHandoff::RESULT_TYPE
+                    .eq_ignore_ascii_case(s)
+            })
+            .unwrap_or(false);
         if let Some(emitter) = event_emitter {
-            if let Some(obj) = result.as_object() {
+            if is_handoff {
+                // Cooperative supersede: close the FG stream without dumping a
+                // second full say card (handoff has no client-facing answer).
+                log::info!(
+                    "[BARGE-ATTR] emit_terminal handoff_close replyId={}",
+                    emitter.reply_id()
+                );
+                emitter.agent_end();
+            } else if let Some(obj) = result.as_object() {
                 emitter.agent_result(obj.clone());
+                emitter.agent_end();
             } else {
                 // Non-object result: wrap so `agent_result` (which takes a Map)
                 // still emits something faithful.
                 let mut map = Map::new();
                 map.insert("output".to_string(), result.clone());
                 emitter.agent_result(map);
+                emitter.agent_end();
             }
-            emitter.agent_end();
         }
         // Background async emitter path — resolved via the (stubbed) helper
         // until the L4 loop wires a direct emitter parameter.
@@ -1375,9 +1460,16 @@ impl ReactLoop {
         ctx: &mut AgentCallbackContext<'_>,
         ability_manager: &dyn crate::single_agent::ability::AbilityManager,
         tool_calls: &[ToolCall],
-        _session: Option<&crate::session::agent_session::AgentSessionApi>,
+        session: Option<&crate::session::agent_session::AgentSessionApi>,
         agent_tag: Option<&str>,
     ) -> Vec<ToolMessage> {
+        // Ids should already be filled before persist; keep idempotent fill here
+        // for direct invoke_tools callers / handoff paths.
+        let mut owned_calls: Vec<ToolCall> = tool_calls.to_vec();
+        Self::ensure_tool_call_ids(&mut owned_calls);
+        let tool_calls = owned_calls.as_slice();
+        let session_id = session.map(|s| s.session_id().to_string()).unwrap_or_default();
+
         let event_emitter = Self::resolve_stream_event_emitter(ctx);
         let async_emitter = Self::resolve_background_async_event_emitter(ctx);
         if event_emitter.is_some() || async_emitter.is_some() {
@@ -1402,11 +1494,12 @@ impl ReactLoop {
         }
         // Bind the OS-thread bridge so A2A frames polled inside nested Java→JNI
         // re-entry can still reach the SA tool column (task_local emitter is not
-        // visible across `block_on`). Single-tool is the common remote-agent path;
-        // parallel multi-tool shares one bridge (last bind wins) — deferred.
-        if let Some(tool_call) = tool_calls.first() {
+        // visible across `block_on`). Multi-slot by tool_call_id so barge turn-2
+        // bind does not wipe turn-1's still-in-flight A2A slot.
+        for tool_call in tool_calls {
             crate::duplexagent::stream::remote_tool_column_bridge::bind(
                 event_emitter.clone(),
+                &session_id,
                 tool_call.id.as_deref().unwrap_or(""),
                 &tool_call.name,
             );
@@ -1419,7 +1512,17 @@ impl ReactLoop {
         let entries = ability_manager
             .execute(ctx, tool_calls, None, agent_tag)
             .await;
-        crate::duplexagent::stream::remote_tool_column_bridge::clear();
+        // Java AbilityManager.propagateForceFinish(toolCtx → parentCtx). JNI
+        // rails stash force-finish via rail_writeback; apply onto the ReactLoop
+        // ctx so after_tool_handoff sees try_consume_force_finish (skip staging U*).
+        if let Some(ff) = crate::single_agent::rail_writeback::take_parent_force_finish() {
+            ctx.request_force_finish(ff);
+        }
+        for tool_call in tool_calls {
+            crate::duplexagent::stream::remote_tool_column_bridge::clear(
+                tool_call.id.as_deref().unwrap_or(""),
+            );
+        }
         let mut tool_messages: Vec<ToolMessage> = Vec::new();
         for (i, entry) in entries.into_iter().enumerate() {
             let ToolExecutionEntry {
@@ -1501,9 +1604,10 @@ impl ReactLoop {
             finish = Some(Self::background_staging_handoff_finish());
         }
         log::info!(
-            "Host React superseded by newer UA turn, force-finish phase={}, taskId={}",
+            "[BARGE-ATTR] host_superseded force_finish phase={} hostTaskId={} sessionId={}",
             phase,
-            host_task_id
+            host_task_id,
+            session.session_id()
         );
         finish
     }
@@ -1572,6 +1676,11 @@ impl ReactLoop {
                     return name.to_string();
                 }
             }
+            // History fallback: match assistant tool_calls by call_id (registry
+            // miss after barge when preregister used empty id before Fix1).
+            if let Some(name) = Self::tool_name_from_session_history(session, call_id) {
+                return name;
+            }
         }
         if let Some(Value::Object(meta)) = &tool_message.metadata {
             if let Some(name) = meta.get(InFlightDelegationKeys::METADATA_TOOL_NAME) {
@@ -1579,12 +1688,37 @@ impl ReactLoop {
                     Value::String(s) => s.clone(),
                     other => other.to_string(),
                 };
-                if !s.trim().is_empty() {
+                if !s.trim().is_empty() && s != "tool" {
                     return s;
                 }
             }
         }
-        "tool".to_string()
+        // Prefer "unknown-agent" over literal "tool" so ASYNC U* never claims
+        // source agent：tool (first-class / notebook ownership).
+        "unknown-agent".to_string()
+    }
+
+    /// Scan shared-context buffer for an assistant tool_call matching `call_id`.
+    fn tool_name_from_session_history(
+        session: &crate::session::agent_session::AgentSessionApi,
+        call_id: &str,
+    ) -> Option<String> {
+        use crate::duplexagent::ua::session_shared_context_buffer;
+        let msgs = session_shared_context_buffer::load_any_messages(session.session_id())?;
+        for message in &msgs {
+            if message.role != "assistant" {
+                continue;
+            }
+            let Some(tool_calls) = message.tool_calls.as_ref() else {
+                continue;
+            };
+            for tc in tool_calls {
+                if tc.id.as_deref() == Some(call_id) && !tc.name.trim().is_empty() {
+                    return Some(tc.name.clone());
+                }
+            }
+        }
+        None
     }
 
     /// Mirror Java `publishStagingAsBackgroundCompletion(ctx, session, stagingT)`.
@@ -1881,18 +2015,26 @@ impl ReactLoop {
     ) -> Result<Option<AssistantMessage>, String> {
         Self::prepare_model_call_inputs_query(self, ctx, model_context, tools, deferred_query);
         self.finalize_model_call_inputs(ctx, model_context, deferred_query, staging_t, ta_commit_round).await;
+        // Mirror Java `bindModelCallId(ctx)` (ReactLoop:979): stamp
+        // `model_call_id` on ctx.extra and bind the task-scoped slot *before*
+        // rails / LLM, so `[LLM-INPUT]`, `[LLM-OUTPUT]` and the framework
+        // `Before request chat model` log all carry the same id.
+        Self::bind_model_call_id(ctx);
         // B5b: fire BEFORE_MODEL_CALL through the host agent's callback manager
         // (was `ctx.set_event` only -> rails inert). A rail may request
         // force-finish, checked next (mirrors `fire_before_invoke`'s
         // `agent.fire_callback_event` path).
+        Self::publish_rail_context(model_context);
         match agent {
             Some(a) => a.fire_callback_event(AgentCallbackEvent::BeforeModelCall, ctx).await,
             None => ctx.set_event(AgentCallbackEvent::BeforeModelCall),
         }
+        Self::apply_rail_context(model_context);
+        crate::single_agent::rail_writeback::apply_model_call_force_finish(ctx);
         let response = if ctx.has_force_finish_request() {
             None
         } else {
-            let mut response = self
+            let response = match self
                 .invoke_model_body(
                     model_context,
                     tools,
@@ -1902,17 +2044,32 @@ impl ReactLoop {
                     stream_tracker,
                     ctx,
                 )
-                .await;
-            // Phase-3: cockpit XML alignment inlined natively. The BBP demo's
-            // AlignCockpitXmlToolCallsRail (AFTER_MODEL, priority 5) mutates
-            // the assistant message in place on the java path; the JNI rail
-            // bridge is one-way (mutations never flow back), so align here
-            // before stashing the response into ctx.inputs — AFTER_MODEL rails
-            // then observe the aligned message, matching the java priority
-            // ordering. No-op unless the content carries cockpit XML markers.
-            super::cockpit_xml_aligner::align_assistant_message(&mut response);
-            // Stash the response on the ModelCallInputs (java
-            // `inputs.setResponse(response)`).
+                .await
+            {
+                Ok(response) => response,
+                Err(e) => {
+                    // Java `RailExecutor.execute` catches the body's exception,
+                    // fires ON_MODEL_EXCEPTION, then rethrows. Mirror both so
+                    // model failures are visible instead of degrading into an
+                    // empty assistant message.
+                    let message = e.to_string();
+                    ctx.exception = Some(message.clone());
+                    Self::publish_rail_context(model_context);
+                    match agent {
+                        Some(a) => {
+                            a.fire_callback_event(AgentCallbackEvent::OnModelException, ctx).await
+                        }
+                        None => ctx.set_event(AgentCallbackEvent::OnModelException),
+                    }
+                    Self::apply_rail_context(model_context);
+                    ctx.exception = None;
+                    return Err(message);
+                }
+            };
+            // Stash raw response (java `inputs.setResponse(response)` inside
+            // the RailExecutor body). Demo AlignCockpitXmlToolCallsRail runs
+            // on AFTER_MODEL and mutates the Java copy; JNI writeback syncs
+            // the mutated ModelCallInputs onto this ctx before we return.
             if let Ok(mut inputs) = serde_json::from_value::<crate::single_agent::rail::ModelCallInputs>(ctx.inputs.clone()) {
                 inputs.response = serde_json::to_value(&response).ok();
                 ctx.inputs = serde_json::to_value(&inputs).unwrap_or(Value::Null);
@@ -1921,11 +2078,74 @@ impl ReactLoop {
         };
         // B5b: fire AFTER_MODEL_CALL through the host agent's callback manager
         // (was `ctx.set_event` only -> rails inert).
+        Self::publish_rail_context(model_context);
         match agent {
             Some(a) => a.fire_callback_event(AgentCallbackEvent::AfterModelCall, ctx).await,
             None => ctx.set_event(AgentCallbackEvent::AfterModelCall),
         }
+        Self::apply_rail_context(model_context);
+        // A JNI model-call rail (demo `NaviPoiSelectionRail.afterModelCall` →
+        // `forceFinishInputRequired`) requested force-finish on its throwaway
+        // Java ctx. Pull it onto the live ctx so `forced_after_model` sees it;
+        // without this the round settled `answer` instead of `input_required`.
+        crate::single_agent::rail_writeback::apply_model_call_force_finish(ctx);
+        // Mirror Java `return readModelCallResponse(ctx)` — prefer the
+        // post-rail (writeback-synced) response over the pre-rail local.
+        let mut response = Self::read_model_call_response(ctx).or(response);
+        if let Some(ref mut msg) = response {
+            // Fallback when demo Align rail is absent / writeback missed:
+            // same CockpitXmlOutputAligner semantics, no-op if already aligned.
+            super::cockpit_xml_aligner::align_assistant_message(msg);
+            if let Ok(mut inputs) =
+                serde_json::from_value::<crate::single_agent::rail::ModelCallInputs>(ctx.inputs.clone())
+            {
+                inputs.response = serde_json::to_value(&*msg).ok();
+                ctx.inputs = serde_json::to_value(&inputs).unwrap_or(Value::Null);
+            }
+        }
+        // Mirror Java `finally { ModelCallIdContext.clear(); }` (ReactLoop:999)
+        // so the id never leaks into the next round's logs.
+        crate::foundation::llm::model_call_id::clear();
         Ok(response)
+    }
+
+    /// Mirror Java `bindModelCallId` (ReactLoop:1004): reuse
+    /// `ctx.extra["model_call_id"]` when present, else allocate and stamp it
+    /// back, then bind the task-scoped slot the LLM client reads.
+    fn bind_model_call_id(ctx: &mut AgentCallbackContext<'_>) {
+        crate::foundation::llm::model_call_id::bind(&mut ctx.extra);
+    }
+
+    /// Publish the live transcript so a JNI rail sees a non-null
+    /// `ctx.getContext()`.
+    ///
+    /// Java hands rails the live `ModelContext` (one ctx per invoke,
+    /// `setContext` called once). Rust cannot lend `&mut ModelContext` across
+    /// JNI, and `ctx.context` is only a pre-loop clone, so the snapshot is
+    /// republished immediately before each rail fire.
+    fn publish_rail_context(model_context: &ModelContext) {
+        let json = serde_json::to_string(model_context.get_messages()).unwrap_or_default();
+        rrc::set_rail_context_messages(&json);
+    }
+
+    /// Apply a JNI rail's transcript mutation (Java `ModelContext.addMessages` /
+    /// `setMessages` through `ctx.getContext()`) onto the live context, then
+    /// clear the published snapshot.
+    fn apply_rail_context(model_context: &mut ModelContext) {
+        if let Some(messages) = crate::single_agent::rail_writeback::take_context_messages() {
+            match serde_json::from_value::<Vec<BaseMessage>>(messages) {
+                Ok(updated) => {
+                    log::info!(
+                        "[RAIL-CONTEXT] transcript writeback applied: {} -> {} messages",
+                        model_context.get_messages().len(),
+                        updated.len(),
+                    );
+                    model_context.set_messages(updated);
+                }
+                Err(e) => log::warn!("[RAIL-CONTEXT] transcript writeback parse failed: {}", e),
+            }
+        }
+        rrc::set_rail_context_messages("");
     }
 
     /// Mirror Java `callModelSpeculative`. Invoke without rails/inputs
@@ -1966,9 +2186,22 @@ impl ReactLoop {
     ) -> ModelContext {
         let session_id = session.session_id().to_string();
         if let Some(existing) = context_engine.get_context(&session_id) {
-            return existing.clone();
+            if BackgroundCompletionPolicy::is_background_context_id(existing.session_id()) {
+                context_engine.clear_context(&session_id);
+            }
         }
-        context_engine.create_context(&session_id)
+        let mut ctx = if let Some(existing) = context_engine.get_context(&session_id) {
+            existing.clone()
+        } else {
+            context_engine.create_context(&session_id)
+        };
+        Self::hydrate_model_context_from_shared_checkpoint(
+            &mut ctx,
+            &session_id,
+            None,
+        );
+        context_engine.update_context(&session_id, ctx.clone());
+        ctx
     }
 
     /// Mirror Java `invokePlanModelOnly`. Speculative, unrailed plan-model
@@ -2028,7 +2261,7 @@ impl ReactLoop {
         event_emitter: Option<&crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter>,
         stream_tracker: &mut crate::duplexagent::base::remote_tool_stream_tracker::RemoteToolStreamTracker,
         ctx: &AgentCallbackContext<'_>,
-    ) -> AssistantMessage {
+    ) -> Result<AssistantMessage, BaseError> {
         use futures::StreamExt;
         // Resolve messages + tools from ctx.inputs when present (the railed
         // path stashes finalized ModelCallInputs); else build ad hoc.
@@ -2054,13 +2287,23 @@ impl ReactLoop {
                 (msgs, tools.to_vec())
             };
         let tool_list: Option<&[ToolInfo]> = if tool_list_owned.is_empty() { None } else { Some(&tool_list_owned) };
-        let should_stream = session.map(|s| Self::should_stream_model(s)).unwrap_or(false);
+        // Prefer runtime `llm_streaming` (navi `react.streaming=true`) even when
+        // the session writers were not yet bound — A2A `RustA2aExecutor` creates
+        // a fresh session and must still emit mid-flight `llm_output` artifacts.
+        if self.runtime_config.is_llm_streaming() {
+            if let Some(s) = session {
+                stream_support::ensure_stream_modes(s, &[StreamMode::Output]);
+            }
+        }
+        let should_stream = self.runtime_config.is_llm_streaming()
+            || session.map(|s| Self::should_stream_model(s)).unwrap_or(false);
         if !should_stream {
+            // Propagate rather than masking the failure as an empty message —
+            // java lets the model exception escape the RailExecutor body.
             return self
                 .model
                 .invoke(&config.model_name, &messages, tool_list)
-                .await
-                .unwrap_or_else(|_| AssistantMessage::new(""));
+                .await;
         }
         let async_emitter = Self::resolve_background_async_event_emitter(ctx);
         if let Some(emitter) = event_emitter {
@@ -2072,10 +2315,27 @@ impl ReactLoop {
         let mut chunk_index_ref: u32 = 0;
         let mut stream = self.model.stream(&config.model_name, &messages, tool_list);
         let mut merged_chunk: Option<AssistantMessageChunk> = None;
+        // Java `ReActAgent.callModel` lets a stream failure propagate out of the
+        // RailExecutor body (firing ON_MODEL_EXCEPTION). Swallowing it here
+        // turned hard transport/4xx failures into an empty merge -> `content:
+        // null` -> the literal string "null" reaching the front end, with no
+        // trace in the logs. Surface the first error instead.
+        let mut stream_error: Option<BaseError> = None;
         while let Some(chunk_result) = stream.next().await {
             let chunk = match chunk_result {
                 Ok(c) => c,
-                Err(_) => continue,
+                Err(e) => {
+                    log::error!(
+                        target: "openjiuwen.llm",
+                        "LLM stream chunk error, model_name={}, error={}",
+                        config.model_name,
+                        e
+                    );
+                    if stream_error.is_none() {
+                        stream_error = Some(e);
+                    }
+                    continue;
+                }
             };
             match merged_chunk.as_mut() {
                 Some(merged) => merged.add(&chunk),
@@ -2089,6 +2349,13 @@ impl ReactLoop {
                 async_emitter.as_ref(),
                 stream_tracker,
             );
+        }
+        // Only fail when nothing usable arrived; a mid-stream hiccup after real
+        // content still yields the partial message, matching java's merge.
+        if merged_chunk.is_none() {
+            if let Some(e) = stream_error {
+                return Err(e);
+            }
         }
         let final_chunk = merged_chunk.unwrap_or_else(AssistantMessageChunk::empty);
         let usage_value = Self::build_usage_payload(Some(&final_chunk));
@@ -2106,7 +2373,7 @@ impl ReactLoop {
         if let Some(emitter) = &async_emitter {
             emitter.model_call_end(usage_map.clone());
         }
-        AssistantMessage {
+        Ok(AssistantMessage {
             content: match &final_chunk.content {
                 Some(s) => Value::String(s.clone()),
                 None => Value::Null,
@@ -2116,16 +2383,13 @@ impl ReactLoop {
             finish_reason: final_chunk.finish_reason.clone(),
             reasoning_content: final_chunk.reasoning_content.clone(),
             ..AssistantMessage::new("")
-        }
+        })
     }
 
     /// Mirror Java `writeStreamChunk(session, chunkIndexRef, chunk, eventEmitter, asyncEmitter, streamTracker)`.
     ///
-    /// Writes a non-empty chunk delta to the session output stream + event
+    /// Writes a non-empty content delta to the session output stream + event
     /// emitters, tracking incremental deltas via `RemoteToolStreamTracker`.
-    /// Java uses `session.updateState(Map.of(REACT_LLM_OUTPUT_STREAMED, true))`
-    /// + `session.writeStream(new OutputSchema(...))`; rust uses
-    /// `update_state` + `write_stream_sync`.
     pub fn write_stream_chunk(
         session: Option<&crate::session::agent_session::AgentSessionApi>,
         chunk_index_ref: &mut u32,
@@ -2137,6 +2401,24 @@ impl ReactLoop {
         let chunk_text = Self::normalize_chunk_text(chunk.content.as_deref());
         if chunk_text.is_empty() {
             return;
+        }
+        // A newer UA turn may supersede this host while the old task's LLM is
+        // still streaming (barge lands between model start and model return —
+        // rust timing lets a second LLM round already be in flight). Once the
+        // host is superseded, its deltas must NOT reach the session stream /
+        // emitters: they would leak into the new task's A2A artifacts (SA then
+        // re-issues the same subtask -> duplicate `Navi Agent` boxes). Gold
+        // never faces this because its barge arrives before the tool completes
+        // and force-finishes at after_tool_handoff, but the guard is needed
+        // for the rust timing where iteration=2 is already streaming.
+        if let Some(session) = session {
+            if Self::is_current_host_superseded(session) {
+                log::info!(
+                    "[BARGE-ATTR] write_stream_chunk skip host_superseded sessionId={}",
+                    session.session_id()
+                );
+                return;
+            }
         }
         let delta = stream_tracker.to_incremental_delta("llm-output", &chunk_text);
         if delta.trim().is_empty() {
@@ -2153,10 +2435,14 @@ impl ReactLoop {
                 }
             }
         }
-        if let Some(emitter) = event_emitter {
+        // Mirror Java `writeStreamChunk`: emitter deltas + session llm_output
+        // when OUTPUT is enabled. OUTPUT writes go through TaskScoped when the
+        // duplex executor bound one (Java polymorphic `writeStream`); otherwise
+        // fall back to the plain AgentSessionApi writer.
+        if let Some(emitter) = async_emitter {
             emitter.text_delta(&delta);
         }
-        if let Some(emitter) = async_emitter {
+        if let Some(emitter) = event_emitter {
             emitter.text_delta(&delta);
         }
         if let Some(session) = session {
@@ -2168,11 +2454,16 @@ impl ReactLoop {
                     "content": delta,
                     "result_type": "answer",
                 });
-                let _ = session.write_stream_sync(crate::session::stream::OutputSchema::new(
+                let schema = crate::session::stream::OutputSchema::new(
                     "llm_output",
                     *chunk_index_ref,
                     payload,
-                ));
+                );
+                if let Some(task_scoped) = rrc::current_task_scoped_session() {
+                    let _ = task_scoped.write_stream_sync(schema);
+                } else {
+                    let _ = session.write_stream_sync(schema);
+                }
                 *chunk_index_ref += 1;
             }
         }
@@ -2378,6 +2669,9 @@ impl ReactLoop {
             inputs.response = serde_json::to_value(response).ok();
             ctx.inputs = serde_json::to_value(&inputs).unwrap_or(Value::Null);
         }
+        // Mirror Java `bindModelCallId(ctx)` (ReactLoop:1129) — same id for the
+        // rails on this no-LLM force-finish path.
+        Self::bind_model_call_id(ctx);
         // B5b: fire through the host agent's callback manager so registered
         // BEFORE/AFTER_MODEL_CALL rails dispatch (mirrors `fire_before_invoke`'s
         // `agent.fire_callback_event`); fall back to the no-firer `ctx.fire`
@@ -2392,7 +2686,12 @@ impl ReactLoop {
                 ctx.fire(AgentCallbackEvent::AfterModelCall, None).await;
             }
         }
-        Self::try_consume_force_finish(ctx)
+        // Same JNI model-call force-finish writeback as `railed_call_model`.
+        crate::single_agent::rail_writeback::apply_model_call_force_finish(ctx);
+        let forced = Self::try_consume_force_finish(ctx);
+        // Mirror Java `finally { ModelCallIdContext.clear(); }` (ReactLoop:1135).
+        crate::foundation::llm::model_call_id::clear();
+        forced
     }
 
     /// Mirror Java `commitTaPair` (the non-background version). Delegates to
@@ -2450,9 +2749,65 @@ impl ReactLoop {
             _ => session.session_id().to_string(),
         };
         let _ = self.resolve_processor_specs(); // rust create_context attaches its own processors
+        // FG: drop a ModelContext that was wrongly written under the real session
+        // key with session_id=`background-*` (execute_loop used to sync U*d into
+        // the FG slot). Java never shares that pool entry with default_context_id.
+        if context_id_override.is_none() {
+            if let Some(existing) = context_engine.get_context(&context_key) {
+                if BackgroundCompletionPolicy::is_background_context_id(existing.session_id()) {
+                    context_engine.clear_context(&context_key);
+                }
+            }
+        }
         let mut model_context = context_engine.create_context(&context_key);
+        // Java SessionModelContext(contextId, sessionId, …): stamp contextId when
+        // isolated (engine still keys by context_key until a 2-arg overload exists).
+        if let Some(id) = context_id_override.filter(|s| !s.is_empty()) {
+            model_context.set_context_id(id);
+        }
+        Self::hydrate_model_context_from_shared_checkpoint(
+            &mut model_context,
+            session.session_id(),
+            context_id_override,
+        );
+        context_engine.update_context(&context_key, model_context.clone());
         self.commit_loop_context_with(session, &mut model_context, query, commit_policy).await;
         model_context
+    }
+
+    /// Java `loadStateFromSession` parity: overlay mid-loop UA/TA from the
+    /// shared checkpoint buffer so barge / parallel turns see peer commits.
+    ///
+    /// FG rounds hydrate from the real session's `default_context_id` (never
+    /// from a `background-*` engine key). Bg rounds hydrate the isolated
+    /// `(background-{taskId}, …)` checkpoint only.
+    fn hydrate_model_context_from_shared_checkpoint(
+        model_context: &mut ModelContext,
+        real_session_id: &str,
+        context_id_override: Option<&str>,
+    ) {
+        use crate::duplexagent::ua::session_shared_context_buffer;
+        let (load_session, load_ctx) = match context_id_override.filter(|s| !s.is_empty()) {
+            Some(bg_ctx) => (model_context.session_id().to_string(), bg_ctx.to_string()),
+            None => (
+                real_session_id.to_string(),
+                "default_context_id".to_string(),
+            ),
+        };
+        if let Some(messages) =
+            session_shared_context_buffer::load_messages(&load_session, &load_ctx)
+        {
+            model_context.set_messages(messages);
+            return;
+        }
+        // FG only: peer barge may have persisted under a mismatched context id.
+        if context_id_override.is_none() {
+            if let Some(messages) =
+                session_shared_context_buffer::load_any_messages(real_session_id)
+            {
+                model_context.set_messages(messages);
+            }
+        }
     }
 
     /// Mirror Java `prepareModelContext(contextEngine, session, query)` overload.
@@ -2493,6 +2848,15 @@ impl ReactLoop {
     /// Mirror Java `executeLoop(ctx, modelContext, query, abilityManager,
     /// session, agentTag, config, startIteration, firstAiMessage,
     /// uaPairPreCommitted)`. Returns the terminal result map.
+    ///
+    /// `context_engine` is rust-only: Java `getContext` returns the live
+    /// shared object, so peers see mid-loop UA with tool_calls immediately.
+    /// Rust `create_context` returns a clone; write back after each UA/TA
+    /// commit so barge placeholder can find dangling calls before tools finish.
+    ///
+    /// Must be an `Arc<Mutex<_>>` (not a long-held `&mut`): the task executor
+    /// must not pin the engine mutex across tool/A2A awaits, or barge
+    /// `commit_placeholders` starves until the old host finishes.
     #[allow(clippy::too_many_arguments)]
     pub async fn execute_loop<'a>(
         &self,
@@ -2507,6 +2871,7 @@ impl ReactLoop {
         first_ai_message: Option<AssistantMessage>,
         ua_pair_pre_committed: bool,
         agent_owner: Option<&'a dyn crate::single_agent::rail::AgentRef>,
+        context_engine: Option<Arc<tokio::sync::Mutex<ContextEngine>>>,
     ) -> Result<Value, String> {
         // B5b: derive the host agent (as a `BaseAgent` firer) so rail events
         // fired inside the loop dispatch through the agent's callback manager.
@@ -2529,6 +2894,21 @@ impl ReactLoop {
         let mut gated_resume_call_ids: HashSet<String> = HashSet::new();
         let ua_atomicity = self.is_session_ua_atomicity_enabled();
 
+        // Engine key must match `prepare_model_context` / `run`:
+        // Java `createContext(contextIdOverride, session, …)` keeps sessionId
+        // real and isolates via contextId=`background-{taskId}`. Rust's engine
+        // is single-key, so bg rounds store under that override id — syncing
+        // with only `session.session_id()` would overwrite the FG buffer with
+        // the U*d ModelContext (seen as 「第一个」LLM-INPUT = 陆家嘴 U*d only).
+        let engine_context_key = if rrc::is_background_completion_round() {
+            self.resolve_background_context_id_for_round()
+                .filter(|id| !id.is_empty())
+                .unwrap_or_else(|| model_context.session_id().to_string())
+        } else {
+            session
+                .map(|s| s.session_id().to_string())
+                .unwrap_or_else(|| model_context.session_id().to_string())
+        };
         let mut iteration = start_iteration;
         while iteration < iteration_limit {
             // Force-finish on host supersession at iteration start.
@@ -2635,11 +3015,20 @@ impl ReactLoop {
                         staging_ref,
                     )
                     .await;
+                // AFTER_MODEL may have rewritten response via JNI writeback
+                // (demo AlignCockpitXmlToolCallsRail); prefer ctx over pending.
+                if let Some(mut updated) = Self::read_model_call_response(ctx) {
+                    super::cockpit_xml_aligner::align_assistant_message(&mut updated);
+                    ai_message = Some(updated);
+                }
             }
 
             let raw_calls: Vec<ToolCall> = ai_message.as_ref().and_then(|a| a.tool_calls.clone()).unwrap_or_default();
             let mut valid_tool_calls = Self::filter_valid_tool_calls(&raw_calls);
             valid_tool_calls = Self::refine_tool_calls_before_execution(valid_tool_calls, ctx, &query);
+            // Before log / UA persist / preregister / early-barge T*A*: empty ids
+            // are invisible to find_dangling_tool_calls and barge mirror.
+            Self::ensure_tool_call_ids(&mut valid_tool_calls);
             if rrc::is_background_completion_round()
                 && !self.background_completion_policy().allows_tool_execution()
                 && !valid_tool_calls.is_empty()
@@ -2715,21 +3104,63 @@ impl ReactLoop {
             } else if ua_atomicity && !ua_pair_committed {
                 if rrc::is_background_completion_round() {
                     self.commit_background_ua_pair_if_enabled(model_context, &query, &assistant_persist_base).await;
+                    Self::sync_engine_after_commit(
+                        context_engine.as_ref(),
+                        &engine_context_key,
+                        model_context,
+                    )
+                    .await;
                 } else {
                     use crate::duplexagent::ua::ua_commit_helper::commit_ua_pair;
                     let listener = self.ua_commit_listener();
                     let session_id = session.map(|s| s.session_id().to_string()).unwrap_or_else(|| model_context.session_id().to_string());
+                    let ua_turn_seq = rrc::current_ua_turn_seq();
+                    // Persist UA without notifying the gate yet: rust ContextEngine
+                    // is clone-based, so write the buffer back before unblocking
+                    // barge waiters (Java getContext already sees the live object).
                     commit_ua_pair(
                         model_context,
                         &query,
                         &assistant_persist_base,
                         rrc::current_task_id().as_deref().unwrap_or(""),
-                        rrc::current_ua_turn_seq(),
+                        ua_turn_seq,
                         &session_id,
-                        Some(&*listener),
+                        None,
                     ).await;
-                    ua_pair_committed = true;
+                    Self::sync_engine_after_commit(
+                        context_engine.as_ref(),
+                        &engine_context_key,
+                        model_context,
+                    )
+                    .await;
+                    // Pre-register planned remote toolCalls so barge placeholder
+                    // can list_needing_placeholder before beforeTool runs
+                    // (U2 awaits first A, then scans while U1 still pre-tool).
+                    if let Some(session) = session {
+                        Self::preregister_planned_remote_delegations(
+                            session,
+                            &valid_tool_calls,
+                            &query,
+                            ua_turn_seq,
+                        );
+                        // Early barge: U2 may already be waiting. Commit T*A*
+                        // from this host's buffer (has tool_calls) before
+                        // mark_first_a — peer engine clones may still be empty.
+                        self.commit_placeholders_if_barge_waiting(
+                            session,
+                            context_engine.as_ref(),
+                            model_context,
+                            &engine_context_key,
+                            &session_id,
+                            ua_turn_seq,
+                        )
+                        .await;
+                    }
+                    listener.on_ua_pair_committed(&session_id, ua_turn_seq);
                 }
+                // Java: uaPairCommitted = true after either background or FG UA commit,
+                // so later iters do not re-inject deferred U (would become SUATUA).
+                ua_pair_committed = true;
             } else if ua_atomicity && !staging_t.is_empty() {
                 if rrc::is_background_completion_round() {
                     self.commit_background_ta_pair_if_enabled(model_context, &staging_t, &assistant_persist_base, iteration).await;
@@ -2737,12 +3168,24 @@ impl ReactLoop {
                     self.commit_ta_pair(model_context, &staging_t, &assistant_persist_base, iteration).await;
                 }
                 staging_t = Vec::new();
+                Self::sync_engine_after_commit(
+                    context_engine.as_ref(),
+                    &engine_context_key,
+                    model_context,
+                )
+                .await;
             } else {
                 self.add_messages_to_context(
                     model_context,
                     vec![assistant_persist_base.clone()],
                     ContextWritePhase::Assistant,
                 ).await;
+                Self::sync_engine_after_commit(
+                    context_engine.as_ref(),
+                    &engine_context_key,
+                    model_context,
+                )
+                .await;
             }
 
             if valid_tool_calls.is_empty() {
@@ -2761,18 +3204,67 @@ impl ReactLoop {
                 merged.extend(released_gated);
                 tool_messages = merged;
             }
-            if host_superseded || session.map(|s| Self::is_current_host_superseded(s)).unwrap_or(false) {
+            let barge_finish = host_superseded
+                || session
+                    .map(|s| Self::should_cooperative_finish_after_tools(s, &tool_messages))
+                    .unwrap_or(false);
+            if barge_finish {
+                // Ensure host is marked so later force_finish_if_host_superseded
+                // paths that key on host id also see the barge.
+                if let Some(session) = session {
+                    if let Some(host) = rrc::current_task_id() {
+                        if !host.trim().is_empty()
+                            && !SupersededHostTaskStore::is_host_superseded(session, &host)
+                        {
+                            let abandoned: Vec<String> = tool_messages
+                                .iter()
+                                .map(|tm| tm.tool_call_id.clone())
+                                .filter(|id| !id.trim().is_empty())
+                                .collect();
+                            SupersededHostTaskStore::mark(
+                                session,
+                                Some(&host),
+                                if abandoned.is_empty() {
+                                    None
+                                } else {
+                                    Some(&abandoned)
+                                },
+                            );
+                        }
+                    }
+                }
+                // Prefer force-finish requested by the Java/tool rail after it
+                // already published U* (dispatchBackgroundU*). Only fall back to
+                // publish_staging when the rail did not hand off.
+                let mut from_tool_rail = false;
                 let mut handoff_finish = Self::try_consume_force_finish(ctx);
-                if handoff_finish.is_none() {
-                    let tm_ref: &[ToolMessage] = &tool_messages;
-                    handoff_finish = Self::force_finish_if_host_superseded(ctx, session, tm_ref, "after_tool_handoff");
-                } else {
+                if handoff_finish.is_some() {
+                    from_tool_rail = true;
                     log::info!(
                         "Host React superseded by newer UA turn, force-finish phase=after_tool_handoff, taskId={} (from tool rail)",
                         rrc::current_task_id().as_deref().unwrap_or("")
                     );
+                } else {
+                    let tm_ref: &[ToolMessage] = &tool_messages;
+                    handoff_finish = Self::force_finish_if_host_superseded(ctx, session, tm_ref, "after_tool_handoff");
                 }
                 let handoff_finish = handoff_finish.unwrap_or_else(Self::background_staging_handoff_finish);
+                crate::common::logging::Loggers::agent().info(&format!(
+                    "[BARGE-ATTR] afterTool decision=force_finish_handoff reason={} callIds={} hostTaskId={} sessionId={}",
+                    if from_tool_rail {
+                        "tool_rail_after_dispatchU*"
+                    } else {
+                        "cooperative_finish"
+                    },
+                    tool_messages
+                        .iter()
+                        .map(|tm| tm.tool_call_id.as_str())
+                        .filter(|id| !id.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(","),
+                    rrc::current_task_id().as_deref().unwrap_or("-"),
+                    session.map(|s| s.session_id()).unwrap_or("-"),
+                ));
                 Self::emit_terminal_outcome(ctx, event_emitter.as_deref(), handoff_finish.clone());
                 return Ok(handoff_finish);
             }
@@ -2816,14 +3308,165 @@ impl ReactLoop {
         Ok(error_result)
     }
 
+    /// Brief write-back of the loop's cloned buffer so barge placeholder /
+    /// peer prepares see mid-loop UA with tool_calls without holding the
+    /// engine mutex across tool awaits.
+    async fn sync_engine_after_commit(
+        context_engine: Option<&Arc<tokio::sync::Mutex<ContextEngine>>>,
+        context_key: &str,
+        model_context: &ModelContext,
+    ) {
+        let Some(engine) = context_engine else {
+            return;
+        };
+        let mut ce = engine.lock().await;
+        ce.update_context(context_key, model_context.clone());
+    }
+
+    /// When a later UA turn is already registered (barge waiting on the gate),
+    /// commit T*A* placeholders from this host before `mark_first_a`.
+    ///
+    /// Java U2 `commitPlaceholders` sees the live shared `ModelContext` with
+    /// dangling `tool_calls`. Rust peers only see clones — if U2's one-shot
+    /// commit races empty, afterTool stays `hadPlaceholder=false` and ASYNC
+    /// summary never opens. Committing here uses the host buffer that just
+    /// persisted UA with tool_calls (+ preregister).
+    async fn commit_placeholders_if_barge_waiting(
+        &self,
+        session: &crate::session::agent_session::AgentSessionApi,
+        context_engine: Option<&Arc<tokio::sync::Mutex<ContextEngine>>>,
+        model_context: &mut ModelContext,
+        engine_context_key: &str,
+        session_id: &str,
+        ua_turn_seq: i32,
+    ) {
+        let gate = self.session_ua_gate.lock().unwrap().clone();
+        let Some(gate) = gate else {
+            return;
+        };
+        if !gate.has_later_turn_registered(session_id, ua_turn_seq) {
+            return;
+        }
+        let Some(engine) = context_engine else {
+            return;
+        };
+        let barge_turn = ua_turn_seq + 1;
+        let commit_result = {
+            let mut ce = engine.lock().await;
+            crate::duplexagent::delegation::in_flight_placeholder_service::InFlightPlaceholderService::commit_placeholders_for_new_user_turn(
+                &mut ce,
+                session,
+                barge_turn,
+            )
+            .await
+        };
+        commit_result.flush_jvm_mirrors(session_id);
+        {
+            let ce = engine.lock().await;
+            if let Some(mc) = ce.get_context(engine_context_key) {
+                *model_context = mc.clone();
+            }
+        }
+        crate::common::logging::Loggers::agent().info(&format!(
+            "[BARGE-ATTR] firstA commitPlaceholders (barge waiting) sessionId={} hostTurn={} \
+             bargeTurn={} supersededHosts={} abandonedCalls={}",
+            session_id,
+            ua_turn_seq,
+            barge_turn,
+            commit_result
+                .superseded_host_task_ids
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(","),
+            commit_result
+                .abandoned_call_ids
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(","),
+        ));
+    }
+
+    /// Register `{*}-agent` toolCalls into the in-flight registry at first-A
+    /// commit time (before `mark_first_a`). Barge placeholder runs after the
+    /// gate unblocks and historically depended on hydrate finding dangling
+    /// rows; pre-register makes `list_needing_placeholder` non-empty even when
+    /// the peer engine clone is still stale.
+    fn preregister_planned_remote_delegations(
+        session: &crate::session::agent_session::AgentSessionApi,
+        tool_calls: &[ToolCall],
+        user_query: &str,
+        ua_turn_seq: i32,
+    ) {
+        use crate::duplexagent::delegation::in_flight_delegation::InFlightDelegation;
+        use crate::duplexagent::delegation::in_flight_delegation_registry::InFlightDelegationRegistry;
+        use crate::duplexagent::delegation::in_flight_delegation_tool_call_filter::InFlightDelegationToolCallFilter;
+        let host = rrc::current_task_id();
+        for tc in tool_calls {
+            let Some(call_id) = tc.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            if !tc.name.ends_with("-agent") {
+                continue;
+            }
+            if InFlightDelegationRegistry::get(session, call_id).is_some() {
+                continue;
+            }
+            let query = InFlightDelegationToolCallFilter::extract_query_from_tool_args(&tc.arguments)
+                .or_else(|| {
+                    // navi-agent uses `subtask` rather than `query`.
+                    let args = crate::duplexagent::delegation::delegation_tool_args_util::parse_args(
+                        &tc.arguments,
+                    );
+                    args.get("subtask")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|s| s.to_string())
+                })
+                .or_else(|| {
+                    let q = user_query.trim();
+                    if q.is_empty() {
+                        None
+                    } else {
+                        Some(q.to_string())
+                    }
+                });
+            let Ok(delegation) = InFlightDelegation::builder()
+                .call_id(call_id.to_string())
+                .tool_name(tc.name.clone())
+                .user_query(query)
+                .host_task_id(host.clone())
+                .ua_turn_seq(ua_turn_seq)
+                .placeholder_committed(false)
+                .build()
+            else {
+                continue;
+            };
+            InFlightDelegationRegistry::register(session, delegation);
+            crate::common::logging::Loggers::agent().info(&format!(
+                "[BARGE-ATTR] preregisterInFlight callId={} toolName={} hostTaskId={} sessionId={}",
+                call_id,
+                tc.name,
+                host.as_deref().unwrap_or("-"),
+                session.session_id(),
+            ));
+        }
+    }
+
     /// Mirror Java `run(inputs, session, contextEngine, abilityManager,
     /// agentOwner, agentTag)`.
+    ///
+    /// Takes `Arc<Mutex<ContextEngine>>` so the task executor can avoid
+    /// pinning the engine lock across the whole ReAct/tool await (barge
+    /// placeholder must interleave).
     #[allow(clippy::too_many_arguments)]
     pub async fn run<'a>(
         &self,
         inputs: &Value,
         session: &crate::session::agent_session::AgentSessionApi,
-        context_engine: &mut ContextEngine,
+        context_engine: Arc<tokio::sync::Mutex<ContextEngine>>,
         ability_manager: &dyn crate::single_agent::ability::AbilityManager,
         agent_owner: Option<&'a dyn crate::single_agent::rail::AgentRef>,
         agent_tag: &str,
@@ -2845,16 +3488,20 @@ impl ReactLoop {
             Some(id) if !id.is_empty() => id.to_string(),
             _ => session.session_id().to_string(),
         };
-        let mut model_context = if rrc::is_background_completion_round() {
-            self.prepare_model_context(
-                context_engine,
-                session,
-                Some(&query),
-                ContextCommitPolicy::Loop,
-                bg_id.as_deref(),
-            ).await
-        } else {
-            self.prepare_model_context_query(context_engine, session, &query).await
+        let mut model_context = {
+            let mut ce = context_engine.lock().await;
+            if rrc::is_background_completion_round() {
+                self.prepare_model_context(
+                    &mut ce,
+                    session,
+                    Some(&query),
+                    ContextCommitPolicy::Loop,
+                    bg_id.as_deref(),
+                )
+                .await
+            } else {
+                self.prepare_model_context_query(&mut ce, session, &query).await
+            }
         };
         // build_callback_context borrows `&'a ModelContext` into the ctx for the
         // loop's lifetime; execute_loop needs `&mut model_context`. Clone a
@@ -2885,8 +3532,11 @@ impl ReactLoop {
         if let Some(result) = before_invoke_result {
             Self::emit_terminal_outcome(&ctx, event_emitter.as_deref(), result.clone());
             // finally: write the loop's context back, then save (2c-β-10).
-            context_engine.update_context(&context_key, model_context.clone());
-            let _ = context_engine.save_contexts_for_agent_session(session).await;
+            {
+                let mut ce = context_engine.lock().await;
+                ce.update_context(&context_key, model_context.clone());
+                let _ = ce.save_contexts_for_agent_session(session).await;
+            }
             return Ok(result);
         }
 
@@ -2903,6 +3553,7 @@ impl ReactLoop {
                 None,
                 false,
                 agent_owner,
+                Some(Arc::clone(&context_engine)),
             )
             .await;
         // finally: AFTER_INVOKE (java fires in a finally block) + save contexts.
@@ -2912,8 +3563,11 @@ impl ReactLoop {
             result.as_ref().ok(),
         )
         .await;
-        context_engine.update_context(&context_key, model_context.clone());
-        let _ = context_engine.save_contexts_for_agent_session(session).await;
+        {
+            let mut ce = context_engine.lock().await;
+            ce.update_context(&context_key, model_context.clone());
+            let _ = ce.save_contexts_for_agent_session(session).await;
+        }
         if let Some(ov) = after_override {
             return Ok(ov);
         }
@@ -2935,7 +3589,7 @@ impl ReactLoop {
         mut model_context: ModelContext,
         query: String,
         session: &crate::session::agent_session::AgentSessionApi,
-        context_engine: &mut ContextEngine,
+        context_engine: Arc<tokio::sync::Mutex<ContextEngine>>,
         ability_manager: &dyn crate::single_agent::ability::AbilityManager,
         agent_owner: Option<&'a dyn crate::single_agent::rail::AgentRef>,
         agent_tag: &str,
@@ -2949,15 +3603,40 @@ impl ReactLoop {
             use crate::duplexagent::ua::ua_commit_helper::commit_ua_pair;
             let listener = self.ua_commit_listener();
             let session_id = session.session_id().to_string();
+            let ua_turn_seq = rrc::current_ua_turn_seq();
             commit_ua_pair(
                 &mut model_context,
                 &query,
                 &assistant_persist_base(&response),
                 rrc::current_task_id().as_deref().unwrap_or(""),
-                rrc::current_ua_turn_seq(),
+                ua_turn_seq,
                 &session_id,
-                Some(&*listener),
+                None,
             ).await;
+            {
+                let mut ce = context_engine.lock().await;
+                ce.update_context(session.session_id(), model_context.clone());
+            }
+            // Same package as execute_loop: preregister before mark_first_a so
+            // barge-before-beforeTool can list_needing_placeholder.
+            if let Some(tool_calls) = response.tool_calls.as_ref() {
+                Self::preregister_planned_remote_delegations(
+                    session,
+                    tool_calls,
+                    &query,
+                    ua_turn_seq,
+                );
+            }
+            self.commit_placeholders_if_barge_waiting(
+                session,
+                Some(&context_engine),
+                &mut model_context,
+                session.session_id(),
+                &session_id,
+                ua_turn_seq,
+            )
+            .await;
+            listener.on_ua_pair_committed(&session_id, ua_turn_seq);
             ua_pair_pre_committed = true;
         } else {
             self.commit_loop_context_with(session, &mut model_context, Some(&query), ContextCommitPolicy::Loop).await;
@@ -2986,8 +3665,11 @@ impl ReactLoop {
         if let Some(result) = before_invoke_result {
             Self::emit_terminal_outcome(&ctx, event_emitter.as_deref(), result.clone());
             // finally: write the loop's context back, then save (2c-β-10).
-            context_engine.update_context(session.session_id(), model_context.clone());
-            let _ = context_engine.save_contexts_for_agent_session(session).await;
+            {
+                let mut ce = context_engine.lock().await;
+                ce.update_context(session.session_id(), model_context.clone());
+                let _ = ce.save_contexts_for_agent_session(session).await;
+            }
             return Ok(result);
         }
 
@@ -3004,6 +3686,7 @@ impl ReactLoop {
                 Some(response),
                 ua_pair_pre_committed,
                 agent_owner,
+                Some(Arc::clone(&context_engine)),
             )
             .await;
         // finally: AFTER_INVOKE (java fires in a finally block) + save contexts.
@@ -3013,8 +3696,11 @@ impl ReactLoop {
             result.as_ref().ok(),
         )
         .await;
-        context_engine.update_context(session.session_id(), model_context.clone());
-        let _ = context_engine.save_contexts_for_agent_session(session).await;
+        {
+            let mut ce = context_engine.lock().await;
+            ce.update_context(session.session_id(), model_context.clone());
+            let _ = ce.save_contexts_for_agent_session(session).await;
+        }
         if let Some(ov) = after_override {
             return Ok(ov);
         }
@@ -3194,6 +3880,63 @@ mod tests {
     }
 
     #[test]
+    fn ensure_tool_call_ids_fills_missing_and_blank_idempotent() {
+        let mut calls = vec![
+            ToolCall {
+                id: None,
+                type_: "function".to_string(),
+                name: "navi-agent".to_string(),
+                arguments: r#"{"subtask":"导航去陆家嘴"}"#.to_string(),
+                index: None,
+            },
+            ToolCall::new("call_existing", "search", "{}"),
+            ToolCall {
+                id: Some("   ".to_string()),
+                type_: "function".to_string(),
+                name: "media-agent".to_string(),
+                arguments: "{}".to_string(),
+                index: None,
+            },
+        ];
+        ReactLoop::ensure_tool_call_ids(&mut calls);
+        let id0 = calls[0].id.as_deref().unwrap_or("");
+        assert!(id0.starts_with("call_"), "missing id filled: {id0}");
+        assert_eq!(calls[1].id.as_deref(), Some("call_existing"));
+        let id2 = calls[2].id.as_deref().unwrap_or("");
+        assert!(id2.starts_with("call_"), "blank id filled: {id2}");
+        assert_ne!(id2, "   ");
+        // Idempotent: second pass keeps same ids.
+        let before = calls[0].id.clone();
+        ReactLoop::ensure_tool_call_ids(&mut calls);
+        assert_eq!(calls[0].id, before);
+    }
+
+    #[test]
+    fn ensure_tool_call_ids_makes_assistant_dangling_visible() {
+        use crate::duplexagent::delegation::in_flight_placeholder_service::InFlightPlaceholderService;
+        let mut calls = vec![ToolCall {
+            id: None,
+            type_: "function".to_string(),
+            name: "navi-agent".to_string(),
+            arguments: r#"{"query":"导航去陆家嘴"}"#.to_string(),
+            index: None,
+        }];
+        ReactLoop::ensure_tool_call_ids(&mut calls);
+        let mut assistant = msg("assistant", "");
+        assistant.tool_calls = Some(calls.clone());
+        let dangling = InFlightPlaceholderService::find_dangling_tool_calls(&[assistant]);
+        assert_eq!(dangling.len(), 1);
+        assert_eq!(
+            dangling.values().next().map(|d| d.tool_name.as_str()),
+            Some("navi-agent")
+        );
+        assert_eq!(
+            dangling.keys().next().map(|s| s.as_str()),
+            calls[0].id.as_deref()
+        );
+    }
+
+    #[test]
     fn has_persisted_context_none_is_false() {
         assert!(!ReactLoop::has_persisted_context(None));
     }
@@ -3202,6 +3945,68 @@ mod tests {
     fn has_persisted_context_empty_is_false() {
         let ctx = ModelContext::new("sid", 10);
         assert!(!ReactLoop::has_persisted_context(Some(&ctx)));
+    }
+
+    /// A JNI rail reads the transcript through Java `ctx.getContext()`; the
+    /// snapshot must carry the LIVE messages, not the stale `ctx.context`
+    /// clone bound before the loop started.
+    #[tokio::test]
+    async fn publish_rail_context_exposes_live_transcript() {
+        rrc::bind_task_scope(Some("task-1".to_string()), async {
+            let mut model_context = ModelContext::new("sid", 10);
+            model_context.set_messages(vec![msg("user", "导航去陆家嘴")]);
+            ReactLoop::publish_rail_context(&model_context);
+
+            let published = rrc::current_rail_context_messages().expect("snapshot published");
+            let parsed: Vec<BaseMessage> = serde_json::from_str(&published).expect("valid json");
+            assert_eq!(parsed.len(), 1);
+            assert_eq!(parsed[0].role, "user");
+        })
+        .await;
+    }
+
+    /// `DemoNaviInputRequiredUtil.persistInputRequiredTranscript` appends the
+    /// close-assistant through `ctx.getContext().addMessages(...)`. That write
+    /// lands on the Java-side snapshot, so it only survives if the writeback is
+    /// applied back onto the live rust context.
+    #[tokio::test]
+    async fn apply_rail_context_writes_rail_mutation_back() {
+        rrc::bind_task_scope(Some("task-1".to_string()), async {
+            let mut model_context = ModelContext::new("sid", 10);
+            model_context.set_messages(vec![msg("user", "导航去陆家嘴")]);
+            ReactLoop::publish_rail_context(&model_context);
+
+            // Java rail appended an assistant message to its RailModelContext.
+            let mutated = serde_json::to_value(vec![
+                msg("user", "导航去陆家嘴"),
+                msg("assistant", "（已向 SA 询问 POI 序号，等待用户选择。）"),
+            ])
+            .unwrap();
+            crate::single_agent::rail_writeback::stash_context_messages(mutated);
+
+            ReactLoop::apply_rail_context(&mut model_context);
+
+            assert_eq!(model_context.get_messages().len(), 2);
+            assert_eq!(model_context.get_messages()[1].role, "assistant");
+            // Snapshot cleared so the next fire cannot reuse a stale transcript.
+            assert!(rrc::current_rail_context_messages().is_none());
+        })
+        .await;
+    }
+
+    /// No rail wrote -> nothing comes back -> the live context is untouched.
+    #[tokio::test]
+    async fn apply_rail_context_without_writeback_is_noop() {
+        rrc::bind_task_scope(Some("task-1".to_string()), async {
+            let mut model_context = ModelContext::new("sid", 10);
+            model_context.set_messages(vec![msg("user", "导航去陆家嘴")]);
+            ReactLoop::publish_rail_context(&model_context);
+
+            ReactLoop::apply_rail_context(&mut model_context);
+
+            assert_eq!(model_context.get_messages().len(), 1);
+        })
+        .await;
     }
 
     #[test]
@@ -3638,10 +4443,13 @@ mod tests {
     }
 
     #[test]
-    fn resolve_tool_name_for_call_falls_back_to_tool() {
+    fn resolve_tool_name_for_call_falls_back_to_unknown_agent() {
         use crate::foundation::llm::message::ToolMessage;
         let tm = ToolMessage::new("call_1", "some result");
-        assert_eq!(ReactLoop::resolve_tool_name_for_call(None, "call_1", &tm), "tool");
+        assert_eq!(
+            ReactLoop::resolve_tool_name_for_call(None, "call_1", &tm),
+            "unknown-agent"
+        );
     }
 
     #[test]
@@ -3795,7 +4603,9 @@ mod tests {
         // context; without `update_context` write-back at the finally-save the
         // engine kept the stale (empty) entry and the next turn lost history.
         let loop_ = loop_with_stub_model(AssistantMessage::new("answer"));
-        let mut engine = ContextEngine::new(ContextEngineConfig::default());
+        let engine = Arc::new(tokio::sync::Mutex::new(ContextEngine::new(
+            ContextEngineConfig::default(),
+        )));
         let ability = BaseAbilityManager::new();
 
         // Turn 1.
@@ -3804,14 +4614,17 @@ mod tests {
             .run(
                 &serde_json::json!({"query": "turn-1"}),
                 &session1,
-                &mut engine,
+                Arc::clone(&engine),
                 &ability,
                 None,
                 "test",
             )
             .await
             .expect("turn 1 run");
-        let stored = engine.get_context("sess-multi").expect("context stored");
+        let stored = {
+            let eng = engine.lock().await;
+            eng.get_context("sess-multi").expect("context stored").clone()
+        };
         let roles: Vec<&str> = stored.get_messages().iter().map(|m| m.role.as_str()).collect();
         assert!(roles.contains(&"user"), "turn-1 user message persisted, got {roles:?}");
         assert!(
@@ -3826,14 +4639,17 @@ mod tests {
             .run(
                 &serde_json::json!({"query": "turn-2"}),
                 &session2,
-                &mut engine,
+                Arc::clone(&engine),
                 &ability,
                 None,
                 "test",
             )
             .await
             .expect("turn 2 run");
-        let stored = engine.get_context("sess-multi").expect("context stored");
+        let stored = {
+            let eng = engine.lock().await;
+            eng.get_context("sess-multi").expect("context stored").clone()
+        };
         let contents: Vec<String> = stored
             .get_messages()
             .iter()

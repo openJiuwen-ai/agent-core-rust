@@ -428,10 +428,7 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncTask
                         }
                     }
 
-                    // Thin-shell: Java RemoteA2aStreamBridge removed. A2A tool
-                    // columns live in rust (remote_tool_column_bridge / Bridging
-                    // executeTools). Java path always uses non-streaming invoke.
-                    ToolExecutionEntry result = executeSingleToolCall(toolCall, session, tag, ctx);
+                    ToolExecutionEntry result = executeSingleToolCallWithA2a(ctx, toolCall, session, tag);
 
                     if (ctx.getInputs() instanceof ToolCallInputs inputs) {
                         inputs.setToolCall(toolCall);
@@ -443,6 +440,79 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncTask
                     return result;
                 }
         ).orElseGet(() -> new ToolExecutionEntry(null, null));
+    }
+
+    /**
+     * A2A streaming branch: when the ability is a remote {@link AgentCard} with
+     * streaming enabled, drive {@code invokeStreaming} so mid-flight frames reach
+     * the SA tool column ({@link RemoteA2aStreamBridge} / {@link JniRemoteToolColumn})
+     * and progress speak, instead of waiting on a blocking non-streaming invoke.
+     */
+    private ToolExecutionEntry executeSingleToolCallWithA2a(
+            AgentCallbackContext ctx,
+            ToolCall toolCall,
+            Session session,
+            String tag
+    ) {
+        String toolName = toolCall.getName();
+        Object ability = get(toolName);
+        if (!(ability instanceof AgentCard agentCard)) {
+            return executeSingleToolCall(toolCall, session, tag, ctx);
+        }
+        String agentId = agentCard.getId() != null ? agentCard.getId() : agentCard.getName();
+        Object agentInstance = Runner.resourceMgr().getAgent(agentId);
+        if (!(agentInstance instanceof com.openjiuwen.core.runner.drunner.remoteclient.A2aCapableRemoteAgent remoteAgent)
+                || !remoteAgent.isStreamingEnabled()) {
+            return executeSingleToolCall(toolCall, session, tag, ctx);
+        }
+        try {
+            Map<String, Object> toolArgs = parseToolArgs(toolCall.getArguments());
+            if (session != null) {
+                toolArgs.putIfAbsent(
+                        "conversation_id",
+                        session.getSessionId() + ":" + toolCall.getId());
+            }
+            com.openjiuwen.core.duplexagent.stream.AgentStreamEventEmitter streamEmitter =
+                    RemoteA2aStreamBridge.resolveEmitter(ctx);
+            com.openjiuwen.core.duplexagent.base.RemoteToolStreamTracker streamTracker =
+                    new com.openjiuwen.core.duplexagent.base.RemoteToolStreamTracker();
+            Object result = remoteAgent.invokeStreaming(
+                    toolArgs,
+                    event -> {
+                        RemoteA2aStreamBridge.forward(
+                                event,
+                                toolCall.getId(),
+                                toolCall.getName(),
+                                streamTracker,
+                                streamEmitter);
+                        com.openjiuwen.core.duplexagent.delegation.RemoteA2aProgressSpeakBridge.forward(
+                                event, ctx, streamEmitter, toolCall.getName());
+                    });
+            RemoteA2aStreamBridge.flushFinalOutput(
+                    result,
+                    toolCall.getId(),
+                    toolCall.getName(),
+                    streamTracker,
+                    streamEmitter);
+            if (result instanceof Map<?, ?> map) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> resultMap = (Map<String, Object>) map;
+                JniRemoteToolColumn.flushFinalOutput(resultMap, toolCall.getName());
+            }
+            String content = formatToolResultContent(result);
+            ToolMessage toolMessage = ToolMessage.builder()
+                    .content(content)
+                    .toolCallId(toolCall.getId())
+                    .build();
+            return new ToolExecutionEntry(result, toolMessage);
+        } catch (Exception e) {
+            String detail = e instanceof BaseError be
+                    ? be.toString()
+                    : (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+            String errorMsg = "Agent execution error: " + detail;
+            Loggers.AGENT.error(errorMsg, e);
+            throw buildRemoteExecutionError(toolCall, errorMsg);
+        }
     }
 
     @Override

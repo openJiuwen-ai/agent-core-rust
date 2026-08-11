@@ -1,19 +1,11 @@
 //! JNI bridge for the Rust `StreamingRemoteAgent`.
 //!
 //! Java `com.openjiuwen.core.runner.drunner.remoteclient.StreamingRemoteAgent`
-//! is a thin native-delegation shell: its constructor builds a Java
-//! `A2ARemoteClient` (which owns the `agentCardResolver`-based url discovery
-//! + the `JniA2aClient` native streaming path) and hands it to Rust via
-//! `nativeCreate`; `invoke`/`invokeStreaming`/`cancelRemoteTask`/`stop`
-//! delegate here. The actual orchestration (start → invoke/stream → translate
-//! errors) lives in
-//! [`openjiuwen_core::runner::remoteclient::StreamingRemoteAgent`]; the Java
-//! `A2ARemoteClient` is wrapped as a Rust `RemoteClient` via
-//! [`crate::jni_a2a_remote_client::JniA2aRemoteClient`].
-//!
-//! Pattern mirrors `jni_runner.rs`: `register_*_methods` binds native methods
-//! to the Java class in `JNI_OnLoad`; each `*_native_*` fn `block_on`s the
-//! async Rust method on `TOKIO_RUNTIME`.
+//! builds a Java `A2ARemoteClient` and calls it directly for hot-path
+//! `invoke`/`invokeStreaming` (mid-flight tool-column forwarding). Native
+//! methods remain for create + cancel/stop/destroy lifecycle. The Rust
+//! `StreamingRemoteAgent` facade is still constructed at create time for
+//! cancel/stop parity.
 
 use std::sync::Arc;
 
@@ -36,18 +28,6 @@ pub fn register_streaming_remote_agent_methods(env: &mut JNIEnv) {
             name: jni::strings::JNIString::from("nativeCreate"),
             sig: jni::strings::JNIString::from("(Ljava/lang/Object;Ljava/lang/String;Z)J"),
             fn_ptr: streaming_remote_agent_native_create as *mut std::ffi::c_void,
-        },
-        jni::NativeMethod {
-            name: jni::strings::JNIString::from("nativeInvoke"),
-            sig: jni::strings::JNIString::from("(JLjava/lang/String;D)Ljava/lang/String;"),
-            fn_ptr: streaming_remote_agent_native_invoke as *mut std::ffi::c_void,
-        },
-        jni::NativeMethod {
-            name: jni::strings::JNIString::from("nativeInvokeStreaming"),
-            sig: jni::strings::JNIString::from(
-                "(JLjava/lang/String;Ljava/util/function/Consumer;)Ljava/lang/String;",
-            ),
-            fn_ptr: streaming_remote_agent_native_invoke_streaming as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeCancel"),

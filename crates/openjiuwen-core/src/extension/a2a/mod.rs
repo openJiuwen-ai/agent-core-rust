@@ -21,6 +21,8 @@
 //!   `*_chunk` artifact-id filtering convention nav/pc rely on).
 //! - [`server`]: axum-backed A2A server (for future agents that expose
 //!   themselves as A2A endpoints, like jiuwen_nav/pc).
+//! - [`stream_mapper`]: pure controller/react chunk → [`server::StreamResponse`]
+//!   mapping used by host A2A executors (JNI `RustA2aExecutor`).
 //!
 //! ## Host bindings (same pattern as `foundation::tool::mcp`)
 //! - PyO3: `openjiuwen-py/src/a2a.rs` (`PyA2aClient` pyclass).
@@ -33,6 +35,7 @@ pub mod client;
 pub mod dispatch;
 pub mod discovery;
 pub mod server;
+pub mod stream_mapper;
 pub mod task_store;
 pub mod transformer;
 

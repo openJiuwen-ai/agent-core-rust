@@ -16,10 +16,13 @@
 //!
 //! ## Faithful deferrals (documented)
 //! - **a2a streaming branch** (`executeSingleToolCallWithA2a` -> `A2aCapableRemoteAgent`
-//!   streaming): the remote-a2a stream bridge is not sunk; the non-streaming
-//!   dispatch is used. Exceptions from the non-streaming dispatch still surface
-//!   to `OnToolException` rails via `RailExecutor`; only a2a-branch-specific
-//!   throws (java's only a2a-side) are absent in this port.
+//!   streaming): remote AgentCard abilities are sunk as `JniCallbackTool` /
+//!   `LocalFunction` wrappers that call `invokeStreaming` on the Java
+//!   `StreamingRemoteAgent` (direct `A2ARemoteClient` poll). Mid-flight frames
+//!   reach the SA tool column via `remote_tool_column_bridge` (process-scoped
+//!   mutex bound in `ReactLoop.invoke_tools`) + `JniRemoteToolColumn`. The
+//!   Java thin-shell `DuplexAbilityManager.executeSingleToolCallWithA2a` covers
+//!   the java-legacy execute path.
 //! - **controller / session kwargs**: `AsyncTaskKwargs.controller`
 //!   (`Arc<DuplexController>`) and `session` (`Arc<TaskScopedAgentSessionApi>`)
 //!   cannot be obtained from the `&dyn AgentRef` / `&Session` the execute surface
@@ -75,8 +78,10 @@ use crate::single_agent::rail::{
 const SKIP_TOOL_EXTRA_KEY: &str = "_skip_tool";
 
 /// Fill missing remote-agent tool args that Java rails normally inject before
-/// dispatch (`DemoRemoteAgentArgsRail` subtask→query, `RemoteAgentDelegationRail`
-/// sticky `conversation_id`). No-op for non-`*-agent` tools.
+/// dispatch (`DemoRemoteAgentArgsRail` subtask→query / `deviceId`,
+/// `RemoteAgentDelegationRail` sticky `conversation_id`). No-op for non-`*-agent`
+/// tools. JNI BeforeToolCall rails mutate a Java-side copy that is not written
+/// back into Rust tool args — these defaults keep the A2A wire path aligned.
 fn apply_remote_agent_arg_defaults(
     tool_call: &mut ToolCall,
     session: Option<&dyn SessionRef>,
@@ -121,6 +126,44 @@ fn apply_remote_agent_arg_defaults(
         }
     }
 
+    // Mirror DemoRemoteAgentArgsRail: fill deviceId from session env when the
+    // LLM omitted it (required for DA Context Hub / metadata on A2A outbound).
+    let has_device_id = args
+        .get("deviceId")
+        .and_then(|v| v.as_str())
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    if !has_device_id {
+        if let Some(device_id) = session
+            .and_then(|s| s.as_agent_session_api())
+            .and_then(|s| s.get_env("deviceId"))
+            .and_then(|v| match v {
+                Value::String(s) => {
+                    let t = s.trim().to_string();
+                    if t.is_empty() {
+                        None
+                    } else {
+                        Some(t)
+                    }
+                }
+                other => {
+                    let t = other
+                        .as_str()
+                        .map(|s| s.trim().to_string())
+                        .unwrap_or_else(|| other.to_string());
+                    let t = t.trim().trim_matches('"').to_string();
+                    if t.is_empty() {
+                        None
+                    } else {
+                        Some(t)
+                    }
+                }
+            })
+        {
+            args.insert("deviceId".to_string(), Value::String(device_id));
+        }
+    }
+
     tool_call.arguments = delegation_tool_args_util::to_json(&args);
 }
 
@@ -131,7 +174,9 @@ pub struct DuplexAbilityManager {
     /// per the Chunk A seam (`add`/`add_tool`/`get_ability`/`list_all`/...).
     base: BaseAbilityManager,
     parallel_tool_execution_enabled: bool,
-    mcp_async_task_result_sink: Option<Arc<dyn McpAsyncTaskResultSink>>,
+    /// Interior-mutable so JNI can install the demo async SSE sink via `&self`
+    /// (Arc shared DuplexReActAgent cannot `Arc::get_mut` after init).
+    mcp_async_task_result_sink: Mutex<Option<Arc<dyn McpAsyncTaskResultSink>>>,
     mcp_async_task_prompt_config: McpAsyncTaskPromptConfig,
     /// Cache of duplex `AsyncMcpTool` wrappers keyed by tool card id (java
     /// `ConcurrentHashMap<String, AsyncMcpTool> duplexMcpToolCache`).
@@ -154,7 +199,7 @@ impl DuplexAbilityManager {
         Self {
             base: BaseAbilityManager::new(),
             parallel_tool_execution_enabled: false,
-            mcp_async_task_result_sink: None,
+            mcp_async_task_result_sink: Mutex::new(None),
             mcp_async_task_prompt_config: McpAsyncTaskPromptConfig::default(),
             duplex_mcp_tool_cache: Mutex::new(HashMap::new()),
             shared_tool_cards: Mutex::new(HashMap::new()),
@@ -162,11 +207,28 @@ impl DuplexAbilityManager {
     }
 
     pub fn set_mcp_async_task_result_sink(&mut self, sink: Option<Arc<dyn McpAsyncTaskResultSink>>) {
-        self.mcp_async_task_result_sink = sink;
+        *self
+            .mcp_async_task_result_sink
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = sink;
+    }
+
+    /// Shared (`&self`) install path for JNI after the agent Arc is registered.
+    pub fn set_mcp_async_task_result_sink_shared(
+        &self,
+        sink: Option<Arc<dyn McpAsyncTaskResultSink>>,
+    ) {
+        *self
+            .mcp_async_task_result_sink
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = sink;
     }
 
     pub fn get_mcp_async_task_result_sink(&self) -> Option<Arc<dyn McpAsyncTaskResultSink>> {
-        self.mcp_async_task_result_sink.clone()
+        self.mcp_async_task_result_sink
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn set_mcp_async_task_prompt_config(&mut self, prompt_config: McpAsyncTaskPromptConfig) {
@@ -292,19 +354,12 @@ impl DuplexAbilityManager {
         let mut effective_call = single_tool_call.clone();
         apply_remote_agent_arg_defaults(&mut effective_call, tool_ctx.session);
 
-        // Railed body: BEFORE/AFTER_TOOL_CALL + ON_TOOL_EXCEPTION around the
-        // dispatch. The body captures `self` + pre-built kwargs. The body
-        // returns the entry; `tool_ctx.inputs` is re-serialized after the
-        // call since the body cannot borrow `tool_ctx` while `RailExecutor`
-        // holds `&mut tool_ctx`.
-        // B5b: bind the host agent's callback manager as the RailExecutor firer
-        // so BEFORE/AFTER_TOOL_CALL + ON_TOOL_EXCEPTION rails dispatch (was
-        // `None` -> rails inert). The agent ref rides on `tool_ctx.agent`
-        // (`build_tool_context` copies it from the parent ctx, which
-        // `build_callback_context` seeds from `agent_owner`); it references the
-        // agent, not `tool_ctx`, so the `&mut tool_ctx` RailExecutor borrow is
-        // unaffected (Option<&dyn AgentRef> is Copy - the borrow ends at the
-        // field access).
+        // Railed body: BEFORE_TOOL_CALL + ON_TOOL_EXCEPTION around dispatch.
+        // AFTER_TOOL_CALL is fired *after* writeback so Java rails
+        // (`RemoteAgentDelegationRail`) see `inputs.toolResult` (Map) — matching
+        // Java `railedExecuteSingleToolCall` which sets toolResult before after.
+        // The body cannot borrow `tool_ctx` while `RailExecutor` holds `&mut`.
+        // B5b: bind the host agent's callback manager as the RailExecutor firer.
         let firer: Option<&dyn AgentCallbackFirer> = tool_ctx
             .agent
             .and_then(|a| a.as_base_agent())
@@ -312,7 +367,7 @@ impl DuplexAbilityManager {
         let outcome = RailExecutor::execute(
             tool_ctx,
             Some(AgentCallbackEvent::BeforeToolCall),
-            Some(AgentCallbackEvent::AfterToolCall),
+            None, // AfterToolCall deferred until tool_result is on inputs
             Some(AgentCallbackEvent::OnToolException),
             firer,
             || {
@@ -332,8 +387,11 @@ impl DuplexAbilityManager {
         let entry = match outcome {
             Ok(RailOutcome::Ok(e)) => e,
             Ok(RailOutcome::Skipped) => {
-                // Force-finish requested before the body (java `.orElseGet(()
-                // -> new ToolExecutionEntry(null, null))`).
+                // Force-finish requested before the body — still fire after so
+                // rails see the skip (tool_result remains null).
+                tool_ctx
+                    .fire(AgentCallbackEvent::AfterToolCall, firer)
+                    .await;
                 return ToolExecutionEntry {
                     result: Value::Null,
                     tool_message: None,
@@ -346,17 +404,34 @@ impl DuplexAbilityManager {
                     single_tool_call.name,
                     msg
                 );
+                // Mirror RailExecutor finally: after on exception path.
+                tool_ctx
+                    .fire(AgentCallbackEvent::AfterToolCall, firer)
+                    .await;
                 return error_entry(single_tool_call, &msg);
             }
         };
 
-        // Write result/msg + response_meta back into `tool_ctx.inputs`.
+        // Write result/msg + response_meta back into `tool_ctx.inputs` BEFORE
+        // AfterToolCall (Java RemoteAgentDelegationRail needs the Map).
+        // `tool_msg` MUST be a ToolMessage-shaped object (not a bare string):
+        // JNI `JniDuplexReActAgent.parseInputs` deserializes into Java
+        // `ToolCallInputs.toolMsg: ToolMessage`. A JSON string there makes
+        // GSON fail → inputs=null → every after* rail silently no-ops
+        // (no `[RAIL] after tool call`, no skipU*).
         if let Ok(mut inputs) =
             serde_json::from_value::<ToolCallInputsWithMeta>(tool_ctx.inputs.clone())
         {
             inputs.base.tool_result = Some(entry.result.clone());
             if let Some(tm) = &entry.tool_message {
-                inputs.base.tool_msg = Some(tm.content.clone());
+                inputs.base.tool_msg = serde_json::to_value(tm).ok().or_else(|| {
+                    Some(serde_json::json!({
+                        "role": "tool",
+                        "content": tm.content.clone(),
+                        "tool_call_id": tm.tool_call_id,
+                        "name": tm.name,
+                    }))
+                });
             }
             if let Some(sink) = &response_sink {
                 let meta = sink.lock().unwrap().clone();
@@ -366,6 +441,20 @@ impl DuplexAbilityManager {
             }
             tool_ctx.inputs = serde_json::to_value(&inputs).unwrap_or(Value::Null);
         }
+
+        tool_ctx
+            .fire(AgentCallbackEvent::AfterToolCall, firer)
+            .await;
+
+        // JNI rails mutate a Java-side ctx copy; pull force-finish / suppress
+        // back onto this tool_ctx (Java AbilityManager sees the same object).
+        let call_id = crate::single_agent::rail_writeback::call_id_from_inputs(&tool_ctx.inputs);
+        let call_id = if call_id.is_empty() {
+            single_tool_call.id.clone().unwrap_or_default()
+        } else {
+            call_id
+        };
+        crate::single_agent::rail_writeback::apply_to_tool_ctx(&call_id, tool_ctx);
 
         // Read back preferring `inputs` (mirrors java
         // `inputs.getToolResult() != null ? ... : result.getResult()`).
@@ -379,17 +468,11 @@ impl DuplexAbilityManager {
                 })
                 .unwrap_or_else(|_| (entry.result.clone(), None));
 
-        let mut tool_message = match tool_msg_value {
-            Some(Value::String(s)) => Some(ToolMessage::new(
-                single_tool_call.id.as_deref().unwrap_or(""),
-                &s,
-            )),
-            Some(v) => Some(ToolMessage::new(
-                single_tool_call.id.as_deref().unwrap_or(""),
-                &v.to_string(),
-            )),
-            None => entry.tool_message.clone(),
-        };
+        let mut tool_message = rebuild_tool_message_after_rails(
+            tool_msg_value.as_ref(),
+            single_tool_call.id.as_deref().unwrap_or(""),
+            entry.tool_message.as_ref(),
+        );
 
         // SUPPRESS_TOOL_RESULT -> null tool message (java
         // `if (toolCtx.getExtra().containsKey(SUPPRESS_TOOL_RESULT)) toolMessage = null`).
@@ -566,7 +649,7 @@ impl DuplexAbilityManager {
                 }
             }
         }
-        kwargs.sink = self.mcp_async_task_result_sink.clone();
+        kwargs.sink = self.get_mcp_async_task_result_sink();
         kwargs.prompts = Some(self.mcp_async_task_prompt_config.clone());
         kwargs
     }
@@ -701,7 +784,7 @@ impl Default for DuplexAbilityManager {
 
 impl McpAsyncTaskResultSinkSource for DuplexAbilityManager {
     fn get_mcp_async_task_result_sink(&self) -> Option<Arc<dyn McpAsyncTaskResultSink>> {
-        self.mcp_async_task_result_sink.clone()
+        DuplexAbilityManager::get_mcp_async_task_result_sink(self)
     }
 }
 
@@ -770,33 +853,107 @@ impl AbilityManager for DuplexAbilityManager {
 
 // --- free-function helpers (java static methods) ---------------------------
 
-/// Mirror Java `buildToolMessageContent(result)`: for a Map result, prefer
-/// `output`/`response`/`result` fields; else stringify.
-fn build_tool_message_content(result: &Value) -> String {
-    if let Some(map) = result.as_object() {
-        if let Some(output) = map.get("output") {
-            let s = value_to_str(output);
-            if !s.is_empty() && s != "null" {
-                return s;
+/// Mirror Java `unwrapToolResult(result)`: prefer nested `output`/`response`/
+/// `result` when present (remote A2A / MCP wrappers), else the value itself.
+///
+/// Blank check matches java `String.valueOf(x).isBlank()` — a whitespace-only
+/// `output` falls through to `response`/`result` rather than winning.
+fn unwrap_tool_result(result: &Value) -> &Value {
+    let Some(map) = result.as_object() else {
+        return result;
+    };
+    for key in ["output", "response"] {
+        if let Some(v) = map.get(key) {
+            if !v.is_null() && !value_to_str(v).trim().is_empty() {
+                return v;
             }
-        }
-        if let Some(response) = map.get("response") {
-            let s = value_to_str(response);
-            if !s.is_empty() && s != "null" {
-                return s;
-            }
-        }
-        if let Some(inner) = map.get("result") {
-            return value_to_str(inner);
         }
     }
-    result.to_string()
+    if let Some(inner) = map.get("result") {
+        return inner;
+    }
+    result
+}
+
+/// Mirror Java `formatToolResultContent(result)`: strings pass through as-is,
+/// everything else is serialized as JSON (never a debug/`toString` rendering,
+/// which would be invalid JSON in the transcript and make the provider reject
+/// the next turn).
+fn format_tool_result_content(result: &Value) -> String {
+    match result {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// Mirror Java `buildToolMessageContent(result)` =
+/// `formatToolResultContent(unwrapToolResult(result))`.
+///
+/// Without the unwrap the raw A2A envelope (`{"artifacts":[…],"output":…,
+/// "remote_base_url":…,"task_id":…}`) lands verbatim in the tool message, so
+/// the SA sees transport metadata instead of the delegate's answer and cannot
+/// act on the result.
+fn build_tool_message_content(result: &Value) -> String {
+    format_tool_result_content(unwrap_tool_result(result))
 }
 
 fn value_to_str(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
         _ => v.to_string(),
+    }
+}
+
+/// Rebuild the post-rail `ToolMessage` from whatever a rail left on
+/// `ToolCallInputs.tool_msg` (java `inputs.getToolMsg()`), falling back to the
+/// pre-rail message when the rail wrote nothing.
+///
+/// `metadata` MUST survive: demo `CmsPoiCaptureRail.afterToolCall` registers the
+/// POI payload with the Context Hub and stores the resulting ref on the
+/// `ToolMessage` metadata (`contextHubAgentName` / `contextHubLocalRef` /
+/// `contextHubInfoPayload`). `DemoNaviPoiPromptUtil.latestCmsContextRef` reads it
+/// back off the transcript on the next round, and only then does
+/// `DemoNaviInputRequiredUtil` emit the `input_required` envelope carrying
+/// `info[].ref_name`. Java rails mutate one in-process `ToolMessage`, so nothing
+/// is lost there; over JNI every field has to round-trip explicitly, and dropping
+/// `metadata` here silently breaks the whole alias chain — SA's
+/// `CmsRemoteRefBindingRail` fails its `hasTPrimeInfo` guard and never binds
+/// `navi_search@1 <- poi_search@1`.
+fn rebuild_tool_message_after_rails(
+    tool_msg_value: Option<&Value>,
+    fallback_call_id: &str,
+    pre_rail: Option<&ToolMessage>,
+) -> Option<ToolMessage> {
+    match tool_msg_value {
+        Some(Value::String(s)) => Some(ToolMessage::new(fallback_call_id, s)),
+        Some(Value::Object(map)) => {
+            let call_id = map
+                .get("tool_call_id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(fallback_call_id);
+            let content = map
+                .get("content")
+                .map(build_tool_message_content)
+                .unwrap_or_default();
+            let mut tm = ToolMessage::new(call_id, &content);
+            if let Some(name) = map.get("name").and_then(|v| v.as_str()) {
+                tm.name = Some(name.to_string());
+            }
+            tm.metadata = map
+                .get("metadata")
+                .filter(|v| !v.is_null())
+                .cloned()
+                // A rail that replaced content but not metadata must not lose
+                // the ref keys an earlier rail already stamped.
+                .or_else(|| pre_rail.and_then(|m| m.metadata.clone()));
+            Some(tm)
+        }
+        Some(v) => Some(ToolMessage::new(
+            fallback_call_id,
+            &build_tool_message_content(v),
+        )),
+        None => pre_rail.cloned(),
     }
 }
 
@@ -899,6 +1056,43 @@ mod tests {
         assert_eq!(
             args.get("conversation_id").and_then(|v| v.as_str()),
             Some("sticky")
+        );
+    }
+
+    #[test]
+    fn remote_agent_defaults_inject_device_id_from_session_env() {
+        let mut envs = std::collections::HashMap::new();
+        envs.insert(
+            "deviceId".to_string(),
+            json!("demo-device-001"),
+        );
+        let session =
+            AgentSessionApi::create(Some("sess-host"), Some(&envs), SessionAgentCard::None);
+        let mut call = ToolCall::new("c1", "navi-agent", r#"{"query":"导航去陆家嘴"}"#);
+        apply_remote_agent_arg_defaults(&mut call, Some(&session as &dyn SessionRef));
+        let args = delegation_tool_args_util::parse_args(&call.arguments);
+        assert_eq!(
+            args.get("deviceId").and_then(|v| v.as_str()),
+            Some("demo-device-001")
+        );
+    }
+
+    #[test]
+    fn remote_agent_defaults_preserve_explicit_device_id() {
+        let mut envs = std::collections::HashMap::new();
+        envs.insert("deviceId".to_string(), json!("session-device"));
+        let session =
+            AgentSessionApi::create(Some("sess-host"), Some(&envs), SessionAgentCard::None);
+        let mut call = ToolCall::new(
+            "c1",
+            "navi-agent",
+            r#"{"query":"导航去陆家嘴","deviceId":"explicit-device"}"#,
+        );
+        apply_remote_agent_arg_defaults(&mut call, Some(&session as &dyn SessionRef));
+        let args = delegation_tool_args_util::parse_args(&call.arguments);
+        assert_eq!(
+            args.get("deviceId").and_then(|v| v.as_str()),
+            Some("explicit-device")
         );
     }
 
@@ -1057,8 +1251,139 @@ mod tests {
         assert_eq!(s, "world");
         let s = build_tool_message_content(&json!({"result": "inner"}));
         assert_eq!(s, "inner");
+        // java `formatToolResultContent` returns a String unchanged (no
+        // re-quoting) — the transcript must not gain literal quote characters.
         let s = build_tool_message_content(&json!("plain"));
-        assert_eq!(s, "\"plain\"");
+        assert_eq!(s, "plain");
+    }
+
+    #[test]
+    fn build_tool_message_content_unwraps_a2a_envelope() {
+        // Shape actually returned by a remote A2A delegate (navi-agent). Only
+        // `output` may reach the transcript; the transport metadata
+        // (artifacts / remote_base_url / task_id / status) must be dropped,
+        // otherwise the SA reasons over the envelope instead of the answer.
+        let envelope = json!({
+            "artifacts": [{"artifactId": "message", "parts": [{"text": "找到多个陆家嘴"}]}],
+            "metadata": {},
+            "output": r#"[{"name":"navi-agent","result":{"msg":"找到多个陆家嘴，你要去第几个呢？","status":"waiting"}}]"#,
+            "remote_base_url": "http://0.0.0.0:8083",
+            "result_type": "answer",
+            "sessionId": "",
+            "status": "completed",
+            "task_id": "019fdf84-0315-7ec0-9044-d0f4a326f9fe"
+        });
+        let s = build_tool_message_content(&envelope);
+        assert_eq!(
+            s,
+            r#"[{"name":"navi-agent","result":{"msg":"找到多个陆家嘴，你要去第几个呢？","status":"waiting"}}]"#
+        );
+        assert!(!s.contains("remote_base_url"), "envelope leaked: {s}");
+        assert!(!s.contains("artifacts"), "envelope leaked: {s}");
+    }
+
+    #[test]
+    fn build_tool_message_content_skips_blank_output() {
+        // java uses `String.valueOf(x).isBlank()`, so a whitespace-only
+        // `output` must fall through to `response`/`result`.
+        let s = build_tool_message_content(&json!({"output": "   ", "response": "real"}));
+        assert_eq!(s, "real");
+        let s = build_tool_message_content(&json!({"output": null, "result": "inner"}));
+        assert_eq!(s, "inner");
+    }
+
+    #[test]
+    fn build_tool_message_content_serializes_structured_result_as_json() {
+        // Never a Debug/`toString` rendering — that would be invalid JSON in
+        // the transcript and the provider rejects the next turn.
+        let s = build_tool_message_content(&json!({"output": {"msg": "hi", "n": 1}}));
+        assert_eq!(s, r#"{"msg":"hi","n":1}"#);
+        let s = build_tool_message_content(&json!({"no_wrapper": true}));
+        assert_eq!(s, r#"{"no_wrapper":true}"#);
+    }
+
+    // --- rebuild_tool_message_after_rails: Context Hub ref round-trip --------
+
+    /// The metadata keys demo `CmsPoiCaptureRail.afterToolCall` stamps on the
+    /// `ToolMessage` after registering the POI payload with the Context Hub.
+    fn cms_ref_metadata() -> Value {
+        json!({
+            "contextHubAgentName": "navi-agent",
+            "contextHubLocalRef": "poi_search@1",
+            "contextHubInfoPayload": [{"label": "陆家嘴", "detail": "上海市浦东新区"}],
+        })
+    }
+
+    #[test]
+    fn rebuild_tool_message_preserves_rail_written_metadata() {
+        // The whole LOCAL_ALIAS_BIND chain hangs off this: without metadata
+        // `latestCmsContextRef` is null, navi finishes `result_type=answer`
+        // instead of `input_required`, and SA never binds
+        // `navi_search@1 <- poi_search@1`.
+        let written = json!({
+            "role": "tool",
+            "tool_call_id": "call-1",
+            "content": "找到多个陆家嘴",
+            "name": "poi_search",
+            "metadata": cms_ref_metadata(),
+        });
+        let tm = rebuild_tool_message_after_rails(Some(&written), "fallback", None)
+            .expect("rail-written tool_msg rebuilds");
+        assert_eq!(tm.tool_call_id, "call-1");
+        assert_eq!(tm.name.as_deref(), Some("poi_search"));
+        assert_eq!(
+            tm.metadata.as_ref().and_then(|m| m.get("contextHubLocalRef")),
+            Some(&json!("poi_search@1")),
+        );
+    }
+
+    #[test]
+    fn rebuild_tool_message_keeps_prior_metadata_when_rail_omits_it() {
+        // A later rail may rewrite only the display content. It must not erase
+        // the ref an earlier rail (CmsPoiCaptureRail) already stamped.
+        let mut pre_rail = ToolMessage::new("call-1", "raw");
+        pre_rail.metadata = Some(cms_ref_metadata());
+        let written = json!({"tool_call_id": "call-1", "content": "友好文案"});
+        let tm = rebuild_tool_message_after_rails(Some(&written), "call-1", Some(&pre_rail))
+            .expect("rebuild");
+        assert_eq!(tm.content, json!("友好文案"));
+        assert_eq!(
+            tm.metadata.as_ref().and_then(|m| m.get("contextHubLocalRef")),
+            Some(&json!("poi_search@1")),
+        );
+    }
+
+    #[test]
+    fn rebuild_tool_message_falls_back_to_pre_rail_message() {
+        let mut pre_rail = ToolMessage::new("call-1", "raw");
+        pre_rail.metadata = Some(cms_ref_metadata());
+        let tm = rebuild_tool_message_after_rails(None, "call-1", Some(&pre_rail))
+            .expect("falls back when no rail wrote");
+        assert_eq!(tm.content, json!("raw"));
+        assert_eq!(tm.metadata, Some(cms_ref_metadata()));
+        assert!(rebuild_tool_message_after_rails(None, "call-1", None).is_none());
+    }
+
+    #[test]
+    fn rebuild_tool_message_blank_call_id_uses_fallback() {
+        // Java rails routinely hand back a ToolMessage with no id; the entry
+        // must still key to the live tool call or the transcript loses the pair.
+        let written = json!({"tool_call_id": "  ", "content": "x"});
+        let tm = rebuild_tool_message_after_rails(Some(&written), "call-1", None).expect("rebuild");
+        assert_eq!(tm.tool_call_id, "call-1");
+    }
+
+    #[test]
+    fn tool_message_metadata_survives_json_round_trip() {
+        // The rail boundary is JSON in both directions: rust serializes with
+        // `serde_json::to_value(tm)` (duplex_ability_manager) and Gson maps
+        // `metadata` straight onto the Java `BaseMessage.metadata` field.
+        let mut tm = ToolMessage::new("call-1", "content");
+        tm.metadata = Some(cms_ref_metadata());
+        let wire = serde_json::to_value(&tm).expect("serialize");
+        assert_eq!(wire.get("metadata"), Some(&cms_ref_metadata()));
+        let back = rebuild_tool_message_after_rails(Some(&wire), "call-1", None).expect("rebuild");
+        assert_eq!(back.metadata, tm.metadata);
     }
 
     // --- assemble_tool_kwargs controller/session wiring (mcp.task direct) ----
