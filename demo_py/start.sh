@@ -34,8 +34,8 @@ if [ "$CONFIG_INIT" = "1" ]; then
 ║    • agent_core_backend: rust | python           — SA kernel         ║
 ║    • mcp.sa/pc/nav.servers                        — MCP tool set      ║
 ║                                                                      ║
-║  Env vars (JIUWEN_API_KEY, JIUWEN_AMAP_API_KEY, ...) override the    ║
-║  file values, so you can also just export those instead of editing.  ║
+║  All config is read from this file — edit it directly (env-var        ║
+║  overrides were removed).                                             ║
 ╚════════════════════════════════════════════════════════════════════════╝
 
 EOF
@@ -100,11 +100,11 @@ fi
 if [ -f "$PID_DIR/backend.pid" ] && kill -0 "$(cat $PID_DIR/backend.pid)" 2>/dev/null; then
     echo "[$TIMESTAMP] Backend already running (PID $(cat $PID_DIR/backend.pid))" | tee -a "$LOG_FILE"
 else
-    # Start FastAPI backend on internal port 18765
+    # Start FastAPI backend on internal port 18765 (hardcoded in src/web/app.py;
+    # must match vite.config.ts BACKEND_PORT — not user-tunable).
     echo "[$TIMESTAMP] Starting backend on port 18765..." | tee -a "$LOG_FILE"
     cd "$SCRIPT_DIR"
-    JIUWEN_PORT=18765 \
-        python -m src.web.app >> "$LOG_DIR/backend.log" 2>&1 &
+    python -m src.web.app >> "$LOG_DIR/backend.log" 2>&1 &
     BACKEND_PID=$!
     echo "$BACKEND_PID" > "$PID_DIR/backend.pid"
     echo "[$TIMESTAMP] Backend PID: $BACKEND_PID" | tee -a "$LOG_FILE"

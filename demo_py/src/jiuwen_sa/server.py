@@ -9,13 +9,11 @@ event stream with the contract:
 
 so the backend's WS event mapping is a straight passthrough.
 
-Launch: ``python -m src.jiuwen_sa.server`` (port from config.sa_port, env
-``HUPII_SA_PORT`` overrides).
+Launch: ``python -m src.jiuwen_sa.server`` (port from config.sa_port).
 """
 
 import json
 import logging
-import os
 from datetime import datetime
 from pathlib import Path
 from typing import AsyncIterator, Dict, List
@@ -216,9 +214,9 @@ def main():
     import uvicorn
 
     config = get_config()
-    # JIUWEN_SA_PORT/HOST preferred; HUPII_SA_PORT/HOST kept as backward-compat fallback.
-    port = int(os.getenv("JIUWEN_SA_PORT") or os.getenv("HUPII_SA_PORT", str(config.sa_port)))
-    host = os.getenv("JIUWEN_SA_HOST") or os.getenv("HUPII_SA_HOST", "0.0.0.0")
+    # Port/host from config.yaml (a2a.sa_port); bind all interfaces.
+    port = config.sa_port
+    host = "0.0.0.0"
 
     print(f"Starting jiuwen_sa service at http://{host}:{port}")
     print(f"core backend: {config.agent_core_backend} | model: {config.model}")

@@ -52,9 +52,11 @@ logger = logging.getLogger(__name__)
 # Cap cold-connect per server. Broken npx packages (e.g. pdf on Node 18) used
 # to hold asyncio.gather for ~80s+ with connect(1, 180). First-request latency
 # is dominated by the slowest server in the fan-out.
-_CONNECT_TIMEOUT_S = float(os.getenv("JIUWEN_MCP_CONNECT_TIMEOUT", "45"))
+# Hardcoded — sa-only rust-path tuning; not user-facing via config.yaml (nav/pc
+# have no equivalent and these are one-shot cold-start knobs, not runtime).
+_CONNECT_TIMEOUT_S = 45.0
 # retry_times=0 → one attempt only (ENOENT / hung init must not double-pay).
-_CONNECT_RETRY_TIMES = int(os.getenv("JIUWEN_MCP_CONNECT_RETRIES", "0"))
+_CONNECT_RETRY_TIMES = 0
 
 
 # ── Process-wide client pool ──────────────────────────────────────────────
