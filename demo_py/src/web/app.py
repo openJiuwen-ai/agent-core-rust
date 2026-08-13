@@ -8,7 +8,6 @@ Supports multiple agent types (jiuwen_sa, jiuwen_nav, jiuwen_pc).
 import asyncio
 import json
 import logging
-import os
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, Optional
@@ -33,7 +32,7 @@ app = FastAPI(title="Hupii Agent", version="0.2.0")
 
 
 def _configure_logging(level_name: str) -> None:
-    """Configure app-level logging from config (JIUWEN_LOG_LEVEL / config.yaml log_level).
+    """Configure app-level logging from config (config.yaml log_level).
 
     Dev=DEBUG surfaces step-level traces (tool calls, chunk parsing, event
     forwarding, branching). Prod=INFO/WARNING quiets them. Debug log calls
@@ -1011,9 +1010,10 @@ def _fallback_html() -> str:
 
 def main():
     import uvicorn
-    # JIUWEN_PORT/HOST preferred; HUPII_PORT/HOST kept as backward-compat fallback.
-    port = int(os.getenv("JIUWEN_PORT") or os.getenv("HUPII_PORT", "8765"))
-    host = os.getenv("JIUWEN_HOST") or os.getenv("HUPII_HOST", "0.0.0.0")
+    # Internal wiring port — must match vite.config.ts BACKEND_PORT (the
+    # frontend dev server proxies to it). Not user-tunable via config.yaml.
+    port = 18765
+    host = "0.0.0.0"
 
     print(f"Starting Jiuwen Agents Web UI at http://{host}:{port}")
     print(f"Configuration loaded from ~/.jiuwen_agents/config.yaml")

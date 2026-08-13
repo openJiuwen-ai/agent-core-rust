@@ -6,20 +6,18 @@ is now a thin re-export shell over this module (it keeps only its own
 `__all__` subset + per-agent diagnostic print), so the ~44 existing
 `from src.jiuwen_X._core import ...` call sites need no change.
 
-    JIUWEN_AGENT_CORE_BACKEND=python  (default) → import openjiuwen.*       (pure-Python core)
-    JIUWEN_AGENT_CORE_BACKEND=rust                → import openjiuwenrust.*  (Rust core via PyO3)
+    agent_core_backend: python  (default) → import openjiuwen.*       (pure-Python core)
+    agent_core_backend: rust                → import openjiuwenrust.*  (Rust core via PyO3)
 
-(HUPII_AGENT_CORE_BACKEND is accepted as a backward-compat alias.)
-
-The symbol names are identical in both namespaces — that parity is enforced
-by the openjiuwenrust pure-Python shell tree (the mirrored `.py` forwarders)
-+ the PyO3 bridges (`A2aServer`, `A2aClient`, `McpClient`, ...). So agent
-business logic is untouched; only the import source switches.
+Set in ~/.jiuwen_agents/config.yaml (the single config source). The symbol
+names are identical in both namespaces — that parity is enforced by the
+openjiuwenrust pure-Python shell tree (the mirrored `.py` forwarders) + the
+PyO3 bridges (`A2aServer`, `A2aClient`, `McpClient`, ...). So agent business
+logic is untouched; only the import source switches.
 
 Backend resolution order:
-  1. ModelConfig.agent_core_backend (set from env/config.yaml by src.config)
-  2. env var JIUWEN_AGENT_CORE_BACKEND directly (HUPII_ alias as fallback)
-  3. "python" (zero-regression default)
+  1. ModelConfig.agent_core_backend (read from config.yaml by src.config)
+  2. "python" (zero-regression default)
 
 This module exports the UNION of all symbols any agent uses (31 symbols).
 Under the rust backend that means each agent's _core ends up importing some
@@ -29,8 +27,6 @@ a2a-sdk / mcp lazy-decoupling (function-scope imports in a2a_tool.py /
 mcp_tools.py) is independent of this and unaffected.
 """
 import importlib
-import os
-import sys
 
 __all__ = [
     # core.runner (Runner always; RunnerConfig/CheckpointerConfig resolved
@@ -79,8 +75,9 @@ __all__ = [
 def _resolve_backend() -> str:
     """Determine the kernel backend: 'python' or 'rust'.
 
-    Prefer ModelConfig's resolved value (honors config.yaml + env + validation);
-    fall back to the raw env var; finally 'python'.
+    Read from ModelConfig (which honors config.yaml + validation). If config
+    can't be loaded or the value is invalid, fall back to 'python' — config.yaml
+    is the single source, so there is no env fallback anymore.
     """
     try:
         cfg = None
@@ -95,10 +92,6 @@ def _resolve_backend() -> str:
             return cfg.agent_core_backend
     except Exception:
         pass
-    raw = (os.getenv("JIUWEN_AGENT_CORE_BACKEND")
-           or os.getenv("HUPII_AGENT_CORE_BACKEND", "python")).strip().lower()
-    if raw in ("python", "rust"):
-        return raw
     return "python"
 
 

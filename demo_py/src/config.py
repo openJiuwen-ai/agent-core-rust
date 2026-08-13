@@ -3,11 +3,9 @@ Model configuration for Jiuwen Agents.
 Supports Anthropic API protocol.
 """
 
-import os
 from pathlib import Path
 from typing import Optional
 import yaml
-from dotenv import load_dotenv
 
 
 # Default config path. Working dir is ~/.jiuwen_agents/ (config/skills/sessions/
@@ -33,8 +31,8 @@ EXAMPLE_CONFIG_YAML = """\
 # Edit this file (it lives at ~/.jiuwen_agents/config.yaml) and fill in the
 # placeholders marked YOUR_..., then restart the services.
 #
-# Env vars override values here: set JIUWEN_API_KEY / JIUWEN_AMAP_API_KEY /
-# JIUWEN_MODEL / ... (legacy HUPII_* names also accepted as fallback).
+# This file is the single source of configuration — env-var overrides were
+# removed, so set everything you need right here.
 # ──────────────────────────────────────────────────────────────────────────
 
 # LLM provider. Default uses deepseek (OpenAI-compatible base_url + key).
@@ -211,7 +209,8 @@ def _configure_openjiuwen_logs() -> None:
     per-service ``*.log`` files by start.sh's redirection.
     """
     log_path = str(WORK_DIR / "logs") + "/"
-    backend = (_env("AGENT_CORE_BACKEND") or "python").strip().lower()
+    cfg = load_config_file()
+    backend = (cfg.get("agent_core_backend") or "python").strip().lower()
     if backend == "rust":
         # Rust core logs via `tracing` to stdout/stderr, captured into the
         # per-service *.log files by start.sh's redirection. The python-only
@@ -224,7 +223,7 @@ def _configure_openjiuwen_logs() -> None:
         configure_log_config(
             {
                 "backend": "default",
-                "level": _env("LOG_LEVEL") or "INFO",
+                "level": cfg.get("log_level") or "INFO",
                 "log_path": log_path,
                 "output": ["console", "file"],
             }
@@ -233,17 +232,6 @@ def _configure_openjiuwen_logs() -> None:
         # If the SDK isn't importable or rejects the config, fall back to the
         # SDK default (./logs/) rather than crashing the agent on import.
         pass
-
-
-def _env(name: str, default: Optional[str] = None) -> Optional[str]:
-    """Read an env var, preferring ``JIUWEN_<name>`` over ``HUPII_<name>``.
-
-    The project was renamed from hupii_agent to jiuwen_agents. New env vars
-    use the ``JIUWEN_`` prefix; the legacy ``HUPII_`` prefix is kept as a
-    fallback so existing shells/docs that export ``HUPII_*`` keep working.
-    Pass the bare suffix (e.g. ``"API_KEY"``) — this checks both prefixes.
-    """
-    return os.getenv(f"JIUWEN_{name}") or os.getenv(f"HUPII_{name}", default)
 
 
 def load_config_file() -> dict:
@@ -278,32 +266,26 @@ class ModelConfig:
         mcp_servers: Optional[dict] = None,
         agent_core_backend: Optional[str] = None,
     ):
-        # Load .env file
-        load_dotenv()
-
-        # Load config file as primary source
+        # Load config file as the single source of configuration (ctor args
+        # still override; env-var fallbacks were removed).
         config_data = load_config_file()
 
-        # Initialize with provided values first, then config file, then env fallbacks
+        # Initialize with provided values first, then config file, then defaults.
         self.base_url = (
             base_url
             or config_data.get("base_url")
-            or _env("BASE_URL")
             or "https://api.anthropic.com"
         )
 
         self.api_key = (
             api_key
             or config_data.get("api_key")
-            or _env("API_KEY")
-            or os.getenv("ANTHROPIC_API_KEY")
             or ""
         )
 
         self.model = (
             model
             or config_data.get("model")
-            or _env("MODEL")
             or "claude-sonnet-4-20250514"
         )
 
@@ -316,14 +298,13 @@ class ModelConfig:
         self.max_iterations = (
             max_iterations
             or config_data.get("max_iterations")
-            or int(_env("MAX_ITERATIONS", "10") or "10")
+            or 10
         )
 
         # Logging: dev=DEBUG (full step-level trace), prod=INFO/WARNING.
         # Toggled here so debug logs stay in code; never edited out.
         self.log_level = (
-            _env("LOG_LEVEL")
-            or config_data.get("log_level")
+            config_data.get("log_level")
             or "INFO"
         )
 
@@ -332,41 +313,36 @@ class ModelConfig:
         self.nav_url = (
             nav_url
             or a2a_config.get("nav_url")
-            or _env("NAV_URL")
             or "http://127.0.0.1:8001/a2a/jsonrpc/"
         )
         self.pc_url = (
             pc_url
             or a2a_config.get("pc_url")
             or a2a_config.get("ctrl_url")  # backward compat
-            or _env("PC_URL")
-            or _env("CTRL_URL")  # backward compat
             or "http://127.0.0.1:8002/a2a/jsonrpc/"
         )
         self.nav_port = (
             nav_port
             or a2a_config.get("nav_port")
-            or int(_env("NAV_PORT", "8001") or "8001")
+            or 8001
         )
         self.pc_port = (
             pc_port
             or a2a_config.get("pc_port")
             or a2a_config.get("ctrl_port")  # backward compat
-            or int(_env("PC_PORT", "") or "")  # backward compat
-            or int(_env("CTRL_PORT", "8002") or "8002")  # backward compat
+            or 8002  # backward compat
         )
         # jiuwen_sa standalone HTTP service (SSE /stream). The backend calls
         # {sa_url}/stream + {sa_url}/health.
         self.sa_url = (
             sa_url
             or a2a_config.get("sa_url")
-            or _env("SA_URL")
             or "http://127.0.0.1:8768"
         )
         self.sa_port = (
             sa_port
             or a2a_config.get("sa_port")
-            or int(_env("SA_PORT", "8768") or "8768")
+            or 8768
         )
 
         # Amap (高德地图) API Key
@@ -374,7 +350,6 @@ class ModelConfig:
         self.amap_api_key = (
             amap_api_key
             or amap_config.get("api_key")
-            or _env("AMAP_KEY")
             or ""
         )
 
@@ -382,7 +357,6 @@ class ModelConfig:
         self.amap_tool_mode = (
             amap_tool_mode
             or amap_config.get("tool_mode")
-            or _env("AMAP_TOOL_MODE")
             or "local"
         )
 
@@ -390,19 +364,17 @@ class ModelConfig:
         # streamable_http (amap's SSE endpoint at /sse is being phased out; the
         # /mcp streamable_http endpoint is the current one). Optional — if left
         # empty, auto-built from api_key as `https://mcp.amap.com/mcp?key=<key>`.
-        # The legacy `mcp_sse_url` config key / AMAP_MCP_SSE_URL env var are read
-        # as backward-compat aliases; `amap_mcp_sse_url` itself is kept for the
-        # same reason (no broad rename). amap_tool_mode="mcp_sse" still means
-        # "use the official amap MCP server" — only the wire transport changed.
+        # The legacy `mcp_sse_url` config key is read as a backward-compat alias;
+        # `amap_mcp_sse_url` itself is kept for the same reason (no broad
+        # rename). amap_tool_mode="mcp_sse" still means "use the official amap
+        # MCP server" — only the wire transport changed.
         self.amap_mcp_sse_url = (
             amap_mcp_sse_url
             or amap_config.get("mcp_sse_url")
-            or _env("AMAP_MCP_SSE_URL")
             or ""
         )
         self.amap_mcp_url = (
             amap_config.get("mcp_url")
-            or _env("AMAP_MCP_URL")
             or self.amap_mcp_sse_url
             or (f"https://mcp.amap.com/mcp?key={self.amap_api_key}" if self.amap_api_key else "")
         )
@@ -413,7 +385,6 @@ class ModelConfig:
         self.context_restore_mode = (
             context_restore_mode
             or session_config.get("context_restore_mode")
-            or _env("CONTEXT_RESTORE_MODE")
             or "none"
         )
 
@@ -421,7 +392,6 @@ class ModelConfig:
         self.checkpointer_db_path = (
             checkpointer_db_path
             or session_config.get("checkpointer_db_path")
-            or _env("CHECKPOINTER_DB_PATH")
             or str(WORK_DIR / "checkpointer.db")
         )
 
@@ -491,14 +461,12 @@ class ModelConfig:
 
         # ── Agent core backend switch ──
         # Which kernel jiuwen_sa uses: "python" (openjiuwen) or "rust"
-        # (openjiuwenrust). Env var takes precedence; then config.yaml; else
-        # "python" (zero-regression default). jiuwen_sa._core reads this to pick
-        # the import namespace. Invalid values warn and fall back to "python".
-        # Env: JIUWEN_AGENT_CORE_BACKEND preferred, HUPII_AGENT_CORE_BACKEND
-        # kept as backward-compat fallback.
+        # (openjiuwenrust). Set in config.yaml (agent_core_backend); the ctor
+        # arg overrides. Default "python" (zero-regression). jiuwen_sa._core
+        # reads this to pick the import namespace. Invalid values warn and
+        # fall back to "python".
         backend_raw = (
             agent_core_backend
-            or _env("AGENT_CORE_BACKEND")
             or config_data.get("agent_core_backend")
             or "python"
         ).strip().lower()
