@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="500" viewBox="0 0 1400 500" role="img" aria-labelledby="title desc">
+  <title id="title">openJiuwen Core Rust 多端兼容架构</title>
+  <desc id="desc">Linux、Windows 和 macOS 通过 Rust API、PyO3 或 JNI 接入统一 Rust 核心，Android 规划复用 JNI 和 Java 接口，HarmonyOS 规划通过 N-API 和 ArkTS 接口接入相同核心能力。</desc>
+  <defs>
+    <style>
+      .group { fill: #f8fafc; stroke: #a7b0bf; stroke-width: 2; }
+      .node { fill: #ffffff; stroke: #8b95a5; stroke-width: 2; }
+      .core { fill: #eef1f4; stroke: #667085; stroke-width: 2; }
+      .line { fill: none; stroke: #667085; stroke-width: 2; marker-end: url(#arrow); }
+      .title { font: 700 22px "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; fill: #273142; }
+      .label { font: 600 20px "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; fill: #273142; }
+      .note { font: 500 17px "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; fill: #475467; }
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#667085"/>
+    </marker>
+  </defs>
+
+  <rect width="1400" height="560" fill="#ffffff"/>
+
+  <rect x="60" y="35" width="760" height="255" rx="8" class="group"/>
+  <text x="440" y="75" text-anchor="middle" class="title">桌面、服务端与边缘设备</text>
+
+  <rect x="90" y="105" width="200" height="72" rx="6" class="node"/>
+  <rect x="340" y="105" width="200" height="72" rx="6" class="node"/>
+  <rect x="590" y="105" width="200" height="72" rx="6" class="node"/>
+  <text x="190" y="149" text-anchor="middle" class="label">Linux</text>
+  <text x="440" y="149" text-anchor="middle" class="label">Windows</text>
+  <text x="690" y="149" text-anchor="middle" class="label">macOS</text>
+
+  <rect x="185" y="210" width="510" height="54" rx="6" class="node"/>
+  <text x="440" y="244" text-anchor="middle" class="label">Rust API / PyO3 / JNI</text>
+
+  <rect x="860" y="35" width="480" height="255" rx="8" class="group"/>
+  <text x="1100" y="75" text-anchor="middle" class="title">移动与智能终端</text>
+
+  <rect x="885" y="105" width="205" height="72" rx="6" class="node"/>
+  <rect x="1115" y="105" width="205" height="72" rx="6" class="node"/>
+  <text x="987.5" y="136" text-anchor="middle" class="label">Android</text>
+  <text x="987.5" y="162" text-anchor="middle" class="note">手机 / 平板（适配中）</text>
+  <text x="1217.5" y="136" text-anchor="middle" class="label">HarmonyOS</text>
+  <text x="1217.5" y="162" text-anchor="middle" class="note">智能设备（建设中）</text>
+
+  <rect x="885" y="210" width="205" height="54" rx="6" class="node"/>
+  <rect x="1115" y="210" width="205" height="54" rx="6" class="node"/>
+  <text x="987.5" y="244" text-anchor="middle" class="label">JNI / Java</text>
+  <text x="1217.5" y="244" text-anchor="middle" class="label">N-API / ArkTS</text>
+
+  <path d="M 190 177 L 190 194 L 440 194 L 440 210" class="line"/>
+  <path d="M 440 177 L 440 210" class="line"/>
+  <path d="M 690 177 L 690 194 L 440 194 L 440 210" class="line"/>
+  <path d="M 987.5 177 L 987.5 210" class="line"/>
+  <path d="M 1217.5 177 L 1217.5 210" class="line"/>
+
+  <rect x="60" y="355" width="1280" height="110" rx="8" class="core"/>
+  <text x="700" y="418" text-anchor="middle" class="title">统一的 openJiuwen Core（Rust）</text>
+
+  <path d="M 440 264 L 440 325 L 440 355" class="line"/>
+  <path d="M 987.5 264 L 987.5 325 L 987.5 355" class="line"/>
+  <path d="M 1217.5 264 L 1217.5 325 L 1217.5 355" class="line"/>
+</svg>
