@@ -1506,6 +1506,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "openjiuwen-tests"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "flate2",
+ "futures",
+ "openjiuwen-core",
+ "reqwest 0.12.28",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "openssl-probe"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

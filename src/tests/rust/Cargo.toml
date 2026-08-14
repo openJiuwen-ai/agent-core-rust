@@ -1,0 +1,20 @@
+[package]
+name = "openjiuwen-tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "openjiuwen-core 迁移测试（自 openjiuwen_src Java 测试迁移）— 独立测试 crate，位于根目录 src/tests/rust"
+
+# 本 crate 仅承载测试代码，无运行时产物：lib 目标为空，用例位于 tests/ 集成测试目录
+# （tests/migrate.rs + tests/migrate/）。与根目录 src/tests/ 下的 Python QA-SDD
+# 测试框架（pytest）共存。通过 `cargo test -p openjiuwen-tests` 执行。
+[dev-dependencies]
+openjiuwen-core = { path = "../../../crates/openjiuwen-core" }
+futures = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+async-trait = { workspace = true }
+flate2 = { workspace = true }
+reqwest = { workspace = true }
+uuid = { workspace = true }

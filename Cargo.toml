@@ -4,6 +4,7 @@ members = [
     "crates/openjiuwen-core",
     "crates/openjiuwen-py",
     "crates/openjiuwen-jni",
+    "src/tests/rust",
 ]
 
 [workspace.package]
