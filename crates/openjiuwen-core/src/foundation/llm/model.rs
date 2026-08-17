@@ -39,11 +39,11 @@ impl Model {
         })
     }
 
-    /// Test-only constructor that injects a pre-built client (bypasses
-    /// `create_model_client`). Used by the duplex live-layer tests
-    /// (`ReactLoop::invoke_plan_model_only`, matcher / scheduler paths) to
-    /// stub the model invoke without a live HTTP endpoint.
-    #[cfg(test)]
+    /// Inject a pre-built client (bypasses `create_model_client`). Used by
+    /// tests inside this crate and by the external test crate
+    /// (`src/tests/rust/tests/migrate`) to stub the model invoke without a
+    /// live HTTP endpoint (duplex live-layer: `ReactLoop::invoke_plan_model_only`
+    /// and matcher / scheduler paths).
     pub fn with_client(
         client: Box<dyn BaseModelClient>,
         model_client_config: ModelClientConfig,
