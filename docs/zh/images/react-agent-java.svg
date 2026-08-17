@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="520" viewBox="0 0 1500 520" role="img" aria-labelledby="title desc">
+  <title id="title">Java ReActAgent JNI 执行流程</title>
+  <desc id="desc">Java ReActAgent 配置消息和工具，经 JNI 交给 Rust ReAct 循环，Rust 调用大模型并执行 Java 回调工具，最后将答案或流式事件返回 Java。</desc>
+  <defs>
+    <style>
+      .node { fill: #ffffff; stroke: #8b95a5; stroke-width: 2; }
+      .terminal { fill: #eef1f4; stroke: #667085; stroke-width: 2; }
+      .group { fill: #f8fafc; stroke: #a7b0bf; stroke-width: 2; }
+      .line { fill: none; stroke: #667085; stroke-width: 2; marker-end: url(#arrow); }
+      .label { font: 600 20px "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; fill: #273142; }
+      .note { font: 500 17px "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; fill: #475467; }
+      .group-title { font: 700 21px "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; fill: #273142; }
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#667085"/>
+    </marker>
+  </defs>
+  <rect width="1500" height="520" fill="#ffffff"/>
+
+  <rect x="35" y="220" width="150" height="64" rx="32" class="terminal"/>
+  <text x="110" y="247" text-anchor="middle" class="label">Java 应用</text>
+  <text x="110" y="272" text-anchor="middle" class="note">invoke / stream</text>
+
+  <rect x="230" y="207" width="205" height="90" rx="6" class="node"/>
+  <text x="332" y="243" text-anchor="middle" class="label">ReActAgent</text>
+  <text x="332" y="272" text-anchor="middle" class="note">AgentCard + Tool</text>
+
+  <rect x="480" y="207" width="195" height="90" rx="6" class="node"/>
+  <text x="577" y="243" text-anchor="middle" class="label">JNI Bridge</text>
+  <text x="577" y="272" text-anchor="middle" class="note">JSON / native handle</text>
+
+  <rect x="720" y="65" width="350" height="360" rx="8" class="group"/>
+  <text x="895" y="105" text-anchor="middle" class="group-title">Rust Core</text>
+  <rect x="760" y="145" width="270" height="72" rx="6" class="node"/>
+  <text x="895" y="176" text-anchor="middle" class="label">ReAct Loop</text>
+  <text x="895" y="203" text-anchor="middle" class="note">上下文与迭代控制</text>
+  <rect x="760" y="270" width="270" height="72" rx="6" class="node"/>
+  <text x="895" y="301" text-anchor="middle" class="label">LLM / Tool Router</text>
+  <text x="895" y="328" text-anchor="middle" class="note">模型选择与工具调用</text>
+
+  <rect x="1120" y="207" width="205" height="90" rx="6" class="node"/>
+  <text x="1222" y="243" text-anchor="middle" class="label">Java Tool</text>
+  <text x="1222" y="272" text-anchor="middle" class="note">LocalFunction / MCP</text>
+  <rect x="1370" y="220" width="95" height="64" rx="32" class="terminal"/>
+  <text x="1417" y="247" text-anchor="middle" class="label">输出</text>
+  <text x="1417" y="272" text-anchor="middle" class="note">结果</text>
+
+  <path d="M 185 252 L 230 252" class="line"/>
+  <path d="M 435 252 L 480 252" class="line"/>
+  <path d="M 675 252 L 720 252" class="line"/>
+  <path d="M 895 217 L 895 270" class="line"/>
+  <path d="M 1070 252 L 1120 252" class="line"/>
+  <path d="M 1325 252 L 1370 252" class="line"/>
+  <path d="M 1222 207 L 1222 45 L 895 45 L 895 145" class="line"/>
+  <text x="555" y="190" text-anchor="middle" class="note">配置与输入序列化</text>
+  <text x="1090" y="35" text-anchor="middle" class="note">工具结果回写上下文，继续下一轮推理</text>
+</svg>
