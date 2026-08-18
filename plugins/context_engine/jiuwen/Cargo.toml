@@ -1,0 +1,12 @@
+[package]
+name = "jiuwen_ctx"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Builtin context-engine plugin (rlib, Java-style demo)"
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+openjiuwen-core = { path = "../../../crates/openjiuwen-core", default-features = false }
