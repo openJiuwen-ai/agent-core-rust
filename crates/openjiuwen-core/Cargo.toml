@@ -51,12 +51,15 @@ base64 = "0.22"
 # (session/checkpointer). `bundled` libsqlite3-sys is compiled in via the
 # workspace dep so the host needs no system libsqlite3.
 rusqlite = { workspace = true }
+# libloading: dynamic plugin loading (plugin external cdylib path).
+libloading = "0.8"
 
 [dev-dependencies]
 # serial_test: tests that mutate global singletons (RemoteClientFactory /
 # MessageQueueFactory Pulsar registry / DistributedRunner static holder) must
 # not run concurrently with each other. `#[serial]` gates them.
 serial_test = "3"
+jiuwen_ctx = { path = "../../plugins/context_engine/jiuwen" }
 
 [features]
 # Compile-time log-level ceiling. The `log` crate strips any macro above the

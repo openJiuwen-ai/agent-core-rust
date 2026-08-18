@@ -1,0 +1,26 @@
+{
+  "plugins": {
+    "installs": {
+      "context_engine": {
+        "other": {
+          "installPath": "target/release/other_ctx.dll",
+          "version": "0.1.0",
+          "description": "External context-engine plugin (Java-style demo)"
+        },
+        "jiuwen": {
+          "version": "0.1.0",
+          "description": "Builtin context-engine plugin (Java-style demo)",
+          "builtin": true
+        }
+      },
+      "tool_search": {
+        "jiuwen": {
+          "installPath": "target/release/jiuwen_search.dll",
+          "version": "0.1.0",
+          "description": "External tool-search plugin (Java-style demo)"
+        }
+      }
+    }
+  }
+}
+

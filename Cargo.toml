@@ -5,6 +5,9 @@ members = [
     "crates/openjiuwen-py",
     "crates/openjiuwen-jni",
     "src/tests/rust",
+    "plugins/context_engine/other",
+    "plugins/context_engine/jiuwen",
+    "plugins/tool_search/jiuwen",
 ]
 
 [workspace.package]

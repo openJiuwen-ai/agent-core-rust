@@ -1,0 +1,7 @@
+{
+  "plugins": {
+    "context_engine": "jiuwen",
+    "tool_search": "jiuwen"
+  }
+}
+
