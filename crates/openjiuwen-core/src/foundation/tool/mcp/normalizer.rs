@@ -19,6 +19,7 @@ use serde_json::{Map, Value};
 pub struct Normalized {
     pub content: Value,
     pub response_meta: Value,
+    pub error: bool,
 }
 
 /// Normalize a raw client result into content + response `_meta` - mirrors
@@ -28,12 +29,24 @@ pub fn normalize(raw_from_client: &Value) -> Normalized {
         return Normalized {
             content: extract_tool_result_content(raw_from_client),
             response_meta: extract_response_meta_from_normalized(raw_from_client),
+            error: is_tool_result_error(raw_from_client),
         };
     }
     Normalized {
         content: raw_from_client.clone(),
         response_meta: serde_json::json!({}),
+        error: false,
     }
+}
+
+/// Read both MCP result error spellings (`is_error` and `isError`).
+/// Mirrors Java `McpInvokeResultNormalizer.isToolResultError`.
+pub fn is_tool_result_error(normalized: &Value) -> bool {
+    let Some(obj) = normalized.as_object() else {
+        return false;
+    };
+    obj.get("is_error").and_then(Value::as_bool) == Some(true)
+        || obj.get("isError").and_then(Value::as_bool) == Some(true)
 }
 
 /// Extract the response `_meta` from a normalized result - mirrors Java
@@ -52,8 +65,10 @@ pub fn extract_response_meta_from_normalized(normalized: &Value) -> Value {
 /// Extract the compact content from a `CallToolResult` - mirrors Java
 /// `extractToolResultContent`.
 ///
-/// Resolves the last `content` array item:
-/// - `text` -> the text value;
+/// Resolves the content array using Java's aggregate/list/single-item rules:
+/// - non-blank top-level `text` -> the aggregate text;
+/// - multiple content items -> a copied list;
+/// - one content item: `text` -> the text value;
 /// - `data` with an image `mimeType` -> a `[image content: <type>, <n>
 ///   base64 chars]` placeholder (mirrors Java, which does not inline binaries
 ///   into LLM text);
@@ -77,10 +92,29 @@ pub fn extract_tool_result_content(tool_result: &Value) -> Value {
             return tool_result.clone();
         }
     };
-    let item = &content_arr[content_arr.len() - 1];
+    // Java prefers an aggregate top-level text value, then preserves all
+    // content items when there is more than one block.
+    if obj
+        .get("text")
+        .and_then(Value::as_str)
+        .is_some_and(|text| !text.trim().is_empty())
+    {
+        return obj.get("text").cloned().unwrap_or(Value::Null);
+    }
+    if content_arr.len() > 1 {
+        return Value::Array(content_arr.to_vec());
+    }
+
+    let item = &content_arr[0];
     let item_map = match item.as_object() {
         Some(m) => m,
-        None => return Value::String(item.to_string()),
+        None => {
+            return if item.is_null() {
+                Value::Null
+            } else {
+                Value::String(item.to_string())
+            };
+        }
     };
     if item_map.is_empty() {
         return Value::String(item.to_string());
@@ -97,7 +131,7 @@ pub fn extract_tool_result_content(tool_result: &Value) -> Value {
                 return Value::String(format!(
                     "[image content: {}, {} base64 chars]",
                     mt,
-                    data.to_string().len()
+                    value_display_len(data)
                 ));
             }
         }
@@ -108,12 +142,18 @@ pub fn extract_tool_result_content(tool_result: &Value) -> Value {
     Value::Object(dumped)
 }
 
+fn value_display_len(value: &Value) -> usize {
+    value
+        .as_str()
+        .map_or_else(|| value.to_string().len(), str::len)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn extracts_last_text_content() {
+    fn preserves_multiple_content_items_without_aggregate_text() {
         let raw = serde_json::json!({
             "content": [
                 { "type": "text", "text": "first" },
@@ -122,7 +162,7 @@ mod tests {
             "_meta": { "trace": "x" }
         });
         let n = normalize(&raw);
-        assert_eq!(n.content, Value::String("last".to_string()));
+        assert_eq!(n.content, raw["content"]);
         assert_eq!(n.response_meta["trace"], "x");
     }
 
@@ -160,5 +200,36 @@ mod tests {
         let n = normalize(&raw);
         assert_eq!(n.content, Value::String("oops".to_string()));
         assert!(n.response_meta.as_object().unwrap().is_empty());
+        assert!(!n.error);
+    }
+
+    #[test]
+    fn preserves_aggregate_text_and_multiple_content_blocks() {
+        let aggregate = serde_json::json!({
+            "text": "aggregate",
+            "content": [{"text": "first"}, {"text": "second"}]
+        });
+        assert_eq!(
+            normalize(&aggregate).content,
+            serde_json::json!("aggregate")
+        );
+
+        let blocks = serde_json::json!({
+            "content": [{"text": "first"}, {"text": "second"}]
+        });
+        assert_eq!(normalize(&blocks).content, blocks["content"]);
+    }
+
+    #[test]
+    fn recognizes_snake_and_camel_error_flags() {
+        assert!(normalize(&serde_json::json!({"is_error": true})).error);
+        assert!(normalize(&serde_json::json!({"isError": true})).error);
+        assert!(!normalize(&serde_json::json!({"is_error": false})).error);
+    }
+
+    #[test]
+    fn preserves_null_content_item_as_null() {
+        let raw = serde_json::json!({"content": [null]});
+        assert_eq!(normalize(&raw).content, Value::Null);
     }
 }

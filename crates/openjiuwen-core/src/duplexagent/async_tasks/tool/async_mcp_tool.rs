@@ -256,8 +256,7 @@ impl AsyncMcpTool {
         };
 
         let normalized = normalizer::normalize(&raw_result);
-        self.drain_into_sink(&kwargs, &normalized.response_meta);
-        Ok(normalized.content)
+        self.resolve_normalized_invoke_result(normalized, &kwargs)
     }
 
     /// Launch (or short-circuit) an async MCP task. Mirrors java
@@ -280,7 +279,7 @@ impl AsyncMcpTool {
         // input_resp in the tool args; complete the pending entry directly.
         if let Some(input_resp) = input_resp_util::parse_input_resp_from_tool_args(&arguments) {
             if let Some(sid) = &session_id {
-                if let Some(content) = input_resp_util::try_complete_pending(&input_resp, sid) {
+                if input_resp_util::try_complete_pending(&input_resp, sid).is_some() {
                     let mcp_task_id = input_resp_util::string_field(&input_resp, "mcp_task_id")
                         .unwrap_or_default();
                     log::info!(
@@ -350,8 +349,10 @@ impl AsyncMcpTool {
         // Fast path: task already terminal with a final result.
         if initial_task.status.is_terminal() && initial_task.final_result.is_some() {
             ctx.unregister().await;
-            let direct_content =
-                normalizer::normalize(initial_task.final_result.as_ref().unwrap()).content;
+            let direct_content = self.resolve_normalized_invoke_result(
+                normalizer::normalize(initial_task.final_result.as_ref().unwrap()),
+                &kwargs,
+            )?;
             return Ok(if direct_content.is_null() {
                 serde_json::json!({"output": "", "result_type": "answer"})
             } else {
@@ -505,6 +506,40 @@ impl AsyncMcpTool {
                 );
             }
         }
+    }
+
+    /// Apply the Java normalizer contract at the invoke boundary: response
+    /// metadata is drained first, then an MCP `is_error`/`isError` result is
+    /// surfaced as `TOOL_MCP_EXECUTION_ERROR` instead of being returned as
+    /// ordinary tool content.
+    fn resolve_normalized_invoke_result(
+        &self,
+        normalized: normalizer::Normalized,
+        kwargs: &AsyncTaskKwargs,
+    ) -> Result<Value, BaseError> {
+        self.drain_into_sink(kwargs, &normalized.response_meta);
+        if normalized.error {
+            let detail = match &normalized.content {
+                Value::String(text) if !text.trim().is_empty() => text.clone(),
+                Value::Null => "MCP tool execution failed".to_string(),
+                value => {
+                    let text = value.to_string();
+                    if text.trim().is_empty() {
+                        "MCP tool execution failed".to_string()
+                    } else {
+                        text
+                    }
+                }
+            };
+            return Err(build_error(
+                StatusCode::ToolMcpExecutionError,
+                format!(
+                    "reason={}, method=invoke, card={}",
+                    detail, self.card.base.name
+                ),
+            ));
+        }
+        Ok(normalized.content)
     }
 }
 
