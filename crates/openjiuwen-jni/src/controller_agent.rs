@@ -24,7 +24,7 @@ use openjiuwen_core::single_agent::controller_agent::ControllerAgent;
 use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
 
 use crate::helpers::*;
-use crate::registry::{get_controller_agent, register_controller_agent, remove_controller_agent};
+use openjiuwen_core::extension::a2a::agent_registry::{get_controller_agent, register_controller_agent, remove_controller_agent};
 
 const CLASS_PATH: &str = "com/openjiuwen/jni/JniControllerAgent";
 

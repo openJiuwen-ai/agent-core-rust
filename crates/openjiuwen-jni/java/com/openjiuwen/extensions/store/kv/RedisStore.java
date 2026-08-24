@@ -44,6 +44,21 @@ public class RedisStore extends BaseKVStore {
         this.handle = JniRedisStore.create();
     }
 
+    /**
+     * Build a store with no Java-side client object.
+     *
+     * <p>Preferred on the Rust backend: the behavioral core lives in the Rust
+     * registry entry created by {@link JniRedisStore#create()}, and the
+     * {@code redisClient} arg of {@link #RedisStore(Object)} is never invoked
+     * (it exists only for API compatibility with the Java gold kernel, whose
+     * {@code RedisStore} reflectively drives a real Jedis/Lettuce client).
+     */
+    public RedisStore() {
+        this.redisClient = null;
+        this.isCluster = false;
+        this.handle = JniRedisStore.create();
+    }
+
     @Override
     public void set(String key, Object value) {
         JniRedisStore.set(handle, key, value);

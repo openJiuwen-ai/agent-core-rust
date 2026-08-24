@@ -30,10 +30,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("[probe] endpoint={endpoint} query={query:?}");
 
-    let config = A2aClientConfig {
-        endpoint: endpoint.clone(),
-        streaming: true,
-    };
+    let config = A2aClientConfig::new(endpoint.clone());
     let client: Arc<dyn A2aClient> = build_client(config);
 
     // 1) Streaming: collect all events, print each, then the final text.

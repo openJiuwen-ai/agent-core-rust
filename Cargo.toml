@@ -21,6 +21,14 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "system-proxy"] }
+# reqwest 0.13 under an alias, ONLY for handing a pre-configured client to the
+# a2a-client-lf / a2a-server-lf SDKs (and rmcp), which depend on 0.13 — its
+# `reqwest::Client` is a distinct type from 0.12's, so the client we build for
+# the A2A JSON-RPC transport must come from the same version the SDK expects.
+# Everything else in core stays on 0.12 (10 files: llm clients, mcp http
+# clients, restful_api, skills, common::security); bumping those is a separate,
+# larger change.
+reqwest-sdk = { package = "reqwest", version = "0.13", default-features = false, features = ["json", "stream", "rustls"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 thiserror = "2"
 anyhow = "1"

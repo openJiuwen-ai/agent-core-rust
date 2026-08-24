@@ -1,0 +1,408 @@
+//! A2A client stream lifecycle coordination.
+//!
+//! The wire client only exposes SSE items. This layer owns the framework
+//! lifecycle shared by every host binding: exact releasable-state detection,
+//! periodic `tasks/get` fallback, timeout/error recovery, and enrichment of a
+//! thin `input_required` event from the remote TaskStore.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_stream::stream;
+use futures::{future, StreamExt};
+use tokio::time::{self, Instant, MissedTickBehavior};
+
+use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::duplexagent::schema::gated::GatedToolCallKeys;
+
+use super::transformer::{
+    client_event_to_map, extract_task_id, is_input_required_client_event,
+    is_releasable_client_event, is_releasable_task, merge_raw_events,
+};
+use super::{A2aClient, A2aEvent, A2aEventStream};
+
+/// Java's A2A client checks TaskStore every 500 ms while waiting for SSE.
+pub const DEFAULT_GET_TASK_POLL_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Wrap a wire stream with the framework-level A2A client lifecycle.
+///
+/// The returned stream preserves the existing event shape. A releasable
+/// `tasks/get` snapshot is surfaced as `A2aEvent::Task`, so JNI/Python hosts do
+/// not need a second recovery protocol or a new public API.
+pub async fn send_streaming(
+    client: Arc<dyn A2aClient>,
+    request: &serde_json::Value,
+    timeout_seconds: f32,
+) -> Result<A2aEventStream, BaseError> {
+    send_streaming_with_poll_interval(
+        client,
+        request,
+        timeout_seconds,
+        DEFAULT_GET_TASK_POLL_INTERVAL,
+    )
+    .await
+}
+
+async fn send_streaming_with_poll_interval(
+    client: Arc<dyn A2aClient>,
+    request: &serde_json::Value,
+    timeout_seconds: f32,
+    poll_interval: Duration,
+) -> Result<A2aEventStream, BaseError> {
+    let source = client.send_streaming(request, timeout_seconds).await?;
+    let deadline = timeout_duration(timeout_seconds).map(|duration| Instant::now() + duration);
+    let get_task_timeout = timeout_seconds;
+
+    let coordinated = stream! {
+        let mut source = source;
+        let mut task_id: Option<String> = None;
+        let mut observed_events = Vec::new();
+        let mut source_ended = false;
+        let mut poll = time::interval_at(Instant::now() + poll_interval, poll_interval);
+        poll.set_missed_tick_behavior(MissedTickBehavior::Skip);
+
+        loop {
+            tokio::select! {
+                item = source.next(), if !source_ended => {
+                    match item {
+                        Some(Ok(event)) => {
+                            if let Some(id) = extract_task_id(&event) {
+                                task_id = Some(id);
+                            }
+                            let input_required = is_input_required_client_event(&event);
+                            let releasable = is_releasable_client_event(&event);
+                            observed_events.push(client_event_to_map(&event));
+                            yield Ok(event);
+                            if releasable {
+                                if input_required && needs_input_required_enrichment(&observed_events) {
+                                    if let Some(task) = fetch_releasable_task(
+                                        client.as_ref(),
+                                        task_id.as_deref(),
+                                        get_task_timeout,
+                                    ).await {
+                                        yield Ok(A2aEvent::Task { task });
+                                    }
+                                }
+                                break;
+                            }
+                        }
+                        Some(Err(error)) => {
+                            if let Some(task) = fetch_releasable_task(
+                                client.as_ref(),
+                                task_id.as_deref(),
+                                get_task_timeout,
+                            ).await {
+                                yield Ok(A2aEvent::Task { task });
+                                break;
+                            }
+                            yield Err(error);
+                            break;
+                        }
+                        None => source_ended = true,
+                    }
+                }
+                _ = poll.tick(), if task_id.is_some() => {
+                    if let Some(task) = fetch_releasable_task(
+                        client.as_ref(),
+                        task_id.as_deref(),
+                        get_task_timeout,
+                    ).await {
+                        yield Ok(A2aEvent::Task { task });
+                        break;
+                    }
+                }
+                _ = wait_for_deadline(deadline) => {
+                    if let Some(task) = fetch_releasable_task(
+                        client.as_ref(),
+                        task_id.as_deref(),
+                        get_task_timeout,
+                    ).await {
+                        yield Ok(A2aEvent::Task { task });
+                        break;
+                    }
+                    yield Err(build_error(
+                        StatusCode::RemoteAgentExecutionTimeout,
+                        format!("A2A stream timed out after {timeout_seconds}s"),
+                    ));
+                    break;
+                }
+            }
+        }
+    };
+
+    Ok(Box::pin(coordinated))
+}
+
+fn needs_input_required_enrichment(events: &[serde_json::Value]) -> bool {
+    let merged = merge_raw_events(events);
+    let Some(result) = merged.as_object() else {
+        return false;
+    };
+    result
+        .get("result_type")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|kind| kind.eq_ignore_ascii_case("input_required"))
+        && !GatedToolCallKeys::is_gated_result(result)
+}
+
+async fn fetch_releasable_task(
+    client: &dyn A2aClient,
+    task_id: Option<&str>,
+    timeout_seconds: f32,
+) -> Option<serde_json::Value> {
+    let task_id = task_id?.trim();
+    if task_id.is_empty() {
+        return None;
+    }
+    match client.get_task(task_id, timeout_seconds).await {
+        Ok(task) if is_releasable_task(&task) => Some(task),
+        Ok(_) => None,
+        Err(error) => {
+            log::debug!(
+                "A2A tasks/get fallback missed for task {task_id}: {}",
+                error.message()
+            );
+            None
+        }
+    }
+}
+
+fn timeout_duration(timeout_seconds: f32) -> Option<Duration> {
+    (timeout_seconds > 0.0).then(|| Duration::from_secs_f32(timeout_seconds))
+}
+
+async fn wait_for_deadline(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => time::sleep_until(deadline).await,
+        None => future::pending().await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use async_trait::async_trait;
+    use futures::{stream, StreamExt};
+    use serde_json::{json, Value};
+    use tokio::sync::Mutex;
+
+    use super::*;
+
+    struct MockClient {
+        stream: Mutex<Option<A2aEventStream>>,
+        tasks: Mutex<VecDeque<Value>>,
+        get_task_calls: AtomicUsize,
+    }
+
+    impl MockClient {
+        fn new(stream: A2aEventStream, tasks: Vec<Value>) -> Self {
+            Self {
+                stream: Mutex::new(Some(stream)),
+                tasks: Mutex::new(tasks.into()),
+                get_task_calls: AtomicUsize::new(0),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl A2aClient for MockClient {
+        async fn send_streaming(
+            &self,
+            _request: &Value,
+            _timeout: f32,
+        ) -> Result<A2aEventStream, BaseError> {
+            Ok(self
+                .stream
+                .lock()
+                .await
+                .take()
+                .expect("stream already taken"))
+        }
+
+        async fn send_message(&self, _request: &Value, _timeout: f32) -> Result<String, BaseError> {
+            unreachable!()
+        }
+
+        async fn get_task(&self, _task_id: &str, _timeout: f32) -> Result<Value, BaseError> {
+            self.get_task_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(self
+                .tasks
+                .lock()
+                .await
+                .pop_front()
+                .unwrap_or_else(|| task("TASK_STATE_WORKING")))
+        }
+
+        async fn cancel_task(&self, _task_id: &str, _timeout: f32) -> Result<Value, BaseError> {
+            unreachable!()
+        }
+
+        async fn destroy(&self) -> Result<(), BaseError> {
+            Ok(())
+        }
+
+        fn endpoint(&self) -> &str {
+            "mock://a2a"
+        }
+    }
+
+    fn event_stream(events: Vec<Result<A2aEvent, BaseError>>) -> A2aEventStream {
+        Box::pin(stream::iter(events))
+    }
+
+    fn pending_stream() -> A2aEventStream {
+        Box::pin(stream::pending())
+    }
+
+    fn status_event(state: &str) -> A2aEvent {
+        A2aEvent::StatusUpdate {
+            event: json!({
+                "taskId": "task-1",
+                "status": {"state": state}
+            }),
+        }
+    }
+
+    fn task(state: &str) -> Value {
+        json!({"id": "task-1", "status": {"state": state}})
+    }
+
+    #[tokio::test]
+    async fn input_required_releases_and_enriches_from_task_store() {
+        let client = Arc::new(MockClient::new(
+            event_stream(vec![Ok(status_event("TASK_STATE_INPUT_REQUIRED"))]),
+            vec![json!({
+                "id": "task-1",
+                "status": {"state": "TASK_STATE_INPUT_REQUIRED"},
+                "metadata": {"gate_kind": "tool_call_gated"}
+            })],
+        ));
+
+        let mut stream = send_streaming_with_poll_interval(
+            client.clone(),
+            &json!({}),
+            1.0,
+            Duration::from_millis(10),
+        )
+        .await
+        .unwrap();
+
+        assert!(matches!(
+            stream.next().await,
+            Some(Ok(A2aEvent::StatusUpdate { .. }))
+        ));
+        let enriched = stream.next().await.unwrap().unwrap();
+        assert!(matches!(enriched, A2aEvent::Task { .. }));
+        assert!(stream.next().await.is_none());
+        assert_eq!(client.get_task_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn gated_input_required_does_not_issue_redundant_get_task() {
+        let client = Arc::new(MockClient::new(
+            event_stream(vec![Ok(A2aEvent::StatusUpdate {
+                event: json!({
+                    "taskId": "task-1",
+                    "status": {
+                        "state": "TASK_STATE_INPUT_REQUIRED",
+                        "message": {
+                            "parts": [{"text": "【tool_call_gated】waiting"}],
+                            "metadata": {"gate_kind": "tool_call_gated"}
+                        }
+                    }
+                }),
+            })]),
+            vec![],
+        ));
+
+        let stream = send_streaming_with_poll_interval(
+            client.clone(),
+            &json!({}),
+            1.0,
+            Duration::from_millis(10),
+        )
+        .await
+        .unwrap();
+        let events: Vec<_> = stream.collect::<Vec<_>>().await;
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(client.get_task_calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn similarly_named_state_does_not_release_heuristically() {
+        let client = Arc::new(MockClient::new(
+            event_stream(vec![
+                Ok(status_event("TASK_STATE_INPUT_PROCESSING")),
+                Ok(status_event("TASK_STATE_COMPLETED")),
+            ]),
+            vec![],
+        ));
+
+        let stream =
+            send_streaming_with_poll_interval(client, &json!({}), 1.0, Duration::from_secs(1))
+                .await
+                .unwrap();
+        let events: Vec<_> = stream.collect::<Vec<_>>().await;
+
+        assert_eq!(events.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn periodic_get_task_releases_when_sse_loses_terminal_event() {
+        let source = stream! {
+            yield Ok(status_event("TASK_STATE_WORKING"));
+            future::pending::<()>().await;
+        };
+        let client = Arc::new(MockClient::new(
+            Box::pin(source),
+            vec![task("TASK_STATE_COMPLETED")],
+        ));
+
+        let stream = send_streaming_with_poll_interval(
+            client.clone(),
+            &json!({}),
+            1.0,
+            Duration::from_millis(10),
+        )
+        .await
+        .unwrap();
+        let events: Vec<_> = stream.collect::<Vec<_>>().await;
+
+        assert_eq!(events.len(), 2);
+        assert!(matches!(&events[1], Ok(A2aEvent::Task { task }) if is_releasable_task(task)));
+        assert_eq!(client.get_task_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn stream_error_recovers_from_releasable_task() {
+        let error = build_error(StatusCode::ToolExecutionError, "stream failed");
+        let client = Arc::new(MockClient::new(
+            event_stream(vec![Ok(status_event("TASK_STATE_WORKING")), Err(error)]),
+            vec![task("TASK_STATE_COMPLETED")],
+        ));
+
+        let stream =
+            send_streaming_with_poll_interval(client, &json!({}), 1.0, Duration::from_secs(1))
+                .await
+                .unwrap();
+        let events: Vec<_> = stream.collect::<Vec<_>>().await;
+
+        assert_eq!(events.len(), 2);
+        assert!(matches!(&events[1], Ok(A2aEvent::Task { .. })));
+    }
+
+    #[tokio::test]
+    async fn overall_timeout_is_reported_when_task_is_not_releasable() {
+        let client = Arc::new(MockClient::new(pending_stream(), vec![]));
+        let mut stream =
+            send_streaming_with_poll_interval(client, &json!({}), 0.01, Duration::from_secs(1))
+                .await
+                .unwrap();
+
+        let error = stream.next().await.unwrap().unwrap_err();
+        assert_eq!(error.status(), StatusCode::RemoteAgentExecutionTimeout);
+    }
+}

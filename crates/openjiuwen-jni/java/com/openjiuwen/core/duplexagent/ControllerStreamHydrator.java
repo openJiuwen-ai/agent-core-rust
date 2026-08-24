@@ -87,13 +87,12 @@ final class ControllerStreamHydrator {
      *
      * <p>Rust's {@code ParallelControllerStream::next_frame} preserves the same
      * distinction ({@code StreamFrame::Raw}) and the JNI bridge ships the whole
-     * {@code {type_, index, payload}} envelope. Without this branch the frame
-     * would arrive as a bare {@code LinkedTreeMap}, fail the {@code instanceof},
-     * and surface the background-completion round as a spurious
-     * {@code System Agent} bubble.
+     * {@code {type, index, payload}} envelope (rust {@code OutputSchema} carries
+     * {@code #[serde(rename = "type")]}, so the wire key is {@code type} — the
+     * same convention as {@code ControllerOutputChunk}).
      *
-     * <p>Rust serializes the field as {@code type_} (no serde rename), so both
-     * spellings are accepted via {@link #firstString}.
+     * <p>Rebuilt via the shared {@code BridgeMappers.SNAKE} (class-1 pattern),
+     * not hand-written {@code map.get}.
      */
     @SuppressWarnings("unchecked")
     static OutputSchema maybeHydrateOutputSchema(Object item) {
@@ -101,7 +100,7 @@ final class ControllerStreamHydrator {
             return null;
         }
         Map<String, Object> map = (Map<String, Object>) raw;
-        String type = firstString(map.get("type"), map.get("type_"));
+        String type = stringValue(map.get("type"));
         if (type == null || type.isBlank()) {
             return null;
         }
@@ -113,12 +112,12 @@ final class ControllerStreamHydrator {
         if (!map.containsKey("payload")) {
             return null;
         }
-        int index = 0;
-        Object indexObj = map.get("index");
-        if (indexObj instanceof Number n) {
-            index = n.intValue();
+        try {
+            return BridgeMappers.SNAKE.convertValue(item, OutputSchema.class);
+        } catch (Exception e) {
+            Loggers.AGENT.warning("ControllerStreamHydrator maybeHydrateOutputSchema parse error: " + e.getMessage());
+            return null;
         }
-        return new OutputSchema(type, index, map.get("payload"));
     }
 
     /**
@@ -191,12 +190,4 @@ final class ControllerStreamHydrator {
         return s;
     }
 
-    /**
-     * Pick the first non-blank string from two candidates — Rust serde fields
-     * serialize as {@code type_} while Java consumers may carry {@code type}.
-     */
-    private static String firstString(Object a, Object b) {
-        String s = stringValue(a);
-        return s != null ? s : stringValue(b);
-    }
 }

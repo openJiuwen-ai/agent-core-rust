@@ -42,6 +42,15 @@ pub const A2A_ARTIFACT_STATUS_TOOL_CALL_GATED: i64 = 5;
 /// confirm, …).
 pub const A2A_ARTIFACT_STATUS_INPUT_REQUIRED: i64 = 6;
 
+/// Java `A2aArtifactStatus.DELEGATION_PROGRESS` — mid-flight progress.
+pub const A2A_ARTIFACT_STATUS_DELEGATION_PROGRESS: i64 = 7;
+
+/// Java `A2aArtifactStatus.ANSWER_COMPLETE` — terminal answer / complete.
+pub const A2A_ARTIFACT_STATUS_ANSWER_COMPLETE: i64 = 8;
+
+/// Java `A2aArtifactStatus.ERROR_OR_CANCELLED` — error / cancelled.
+pub const A2A_ARTIFACT_STATUS_ERROR_OR_CANCELLED: i64 = 9;
+
 /// Java `withDeferredA2aTaskId` — stamp A2A task id onto duplex inputs.
 pub fn with_deferred_a2a_task_id(mut inputs: Value, a2a_task_id: &str) -> Value {
     if a2a_task_id.trim().is_empty() {
@@ -78,17 +87,40 @@ pub fn is_terminal_task_response(resp: &StreamResponse) -> bool {
 
 /// Build settle responses used by duplex stream-end: artifact(last) + Completed
 /// + [`attach_terminal_message`].
-pub fn complete_responses(text: &str, task_id: &str, context_id: &str) -> Vec<StreamResponse> {
+/// Emit the terminal `Completed` responses for a settle body.
+///
+/// Mirrors Java `OpenJiuwenA2aAgentExecutor.settleCompleteMetadata`: the
+/// artifact carries `display_style=result` plus a DA→SA lifecycle code in
+/// `metadata.status` — [`A2A_ARTIFACT_STATUS_ANSWER_COMPLETE`] (8) on a normal
+/// completion, [`A2A_ARTIFACT_STATUS_ERROR_OR_CANCELLED`] (9) when `is_error`.
+/// (Java splits these at `settled.get("error")`; callers pass that here.)
+pub fn complete_responses(
+    text: &str,
+    task_id: &str,
+    context_id: &str,
+    is_error: bool,
+) -> Vec<StreamResponse> {
+    let status = if is_error {
+        A2A_ARTIFACT_STATUS_ERROR_OR_CANCELLED
+    } else {
+        A2A_ARTIFACT_STATUS_ANSWER_COMPLETE
+    };
     let mut mapped = vec![
         artifact_update_with_meta(
             text,
             task_id,
             context_id,
             true,
-            Some(HashMap::from([(
-                "display_style".to_string(),
-                Value::String("result".to_string()),
-            )])),
+            Some(HashMap::from([
+                (
+                    "display_style".to_string(),
+                    Value::String("result".to_string()),
+                ),
+                (
+                    A2A_ARTIFACT_STATUS_KEY.to_string(),
+                    Value::from(status),
+                ),
+            ])),
         ),
         task_state(TaskState::Completed, task_id, context_id),
     ];
@@ -1261,7 +1293,7 @@ mod tests {
 
     #[test]
     fn complete_responses_yields_artifact_completed_with_message() {
-        let rs = complete_responses("done", "t1", "c1");
+        let rs = complete_responses("done", "t1", "c1", false);
         assert_eq!(rs.len(), 2);
         assert!(matches!(&rs[0], StreamResponse::ArtifactUpdate(a) if a.last_chunk == Some(true)));
         let StreamResponse::Task(t) = &rs[1] else {
@@ -1269,5 +1301,30 @@ mod tests {
         };
         assert!(matches!(t.status.state, TaskState::Completed));
         assert!(t.status.message.is_some());
+    }
+
+    #[test]
+    fn complete_responses_status_code_mirrors_error_flag() {
+        // Java `settleCompleteMetadata`: `error==false` → ANSWER_COMPLETE (8).
+        let ok = complete_responses("done", "t1", "c1", false);
+        let StreamResponse::ArtifactUpdate(ok_a) = &ok[0] else {
+            panic!("ok artifact");
+        };
+        let ok_meta = ok_a.artifact.metadata.as_ref().expect("ok metadata");
+        assert_eq!(
+            ok_meta.get(A2A_ARTIFACT_STATUS_KEY),
+            Some(&Value::from(A2A_ARTIFACT_STATUS_ANSWER_COMPLETE))
+        );
+
+        // `error==true` → ERROR_OR_CANCELLED (9).
+        let err = complete_responses("boom", "t1", "c1", true);
+        let StreamResponse::ArtifactUpdate(err_a) = &err[0] else {
+            panic!("err artifact");
+        };
+        let err_meta = err_a.artifact.metadata.as_ref().expect("err metadata");
+        assert_eq!(
+            err_meta.get(A2A_ARTIFACT_STATUS_KEY),
+            Some(&Value::from(A2A_ARTIFACT_STATUS_ERROR_OR_CANCELLED))
+        );
     }
 }

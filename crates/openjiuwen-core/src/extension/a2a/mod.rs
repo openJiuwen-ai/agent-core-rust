@@ -31,9 +31,13 @@
 //! JSON is the boundary format at both edges (config JSON in, event/result
 //! JSON out), matching the MCP bridge.
 
+pub mod agent_registry;
 pub mod client;
+pub mod client_stream;
 pub mod discovery;
 pub mod dispatch;
+pub mod executor;
+pub mod http;
 pub mod server;
 pub mod stream_mapper;
 pub mod task_store;
@@ -58,24 +62,93 @@ pub const DEFAULT_TIMEOUT: f32 = 180.0;
 /// No-timeout sentinel (mirrors Python `NO_TIMEOUT` / MCP `NO_TIMEOUT`).
 pub const NO_TIMEOUT: f32 = -1.0;
 
+/// Default agent-card input modes. Mirrors Java
+/// `com.openjiuwen.extensions.a2a.common.A2aConstants.DEFAULT_INPUT_MODES`
+/// (`text/plain` + `application/json`) — not bare `"text"`. The SDK uses these
+/// verbatim as the AgentCard's claimed media types.
+pub const DEFAULT_INPUT_MODES: [&str; 2] = ["text/plain", "application/json"];
+/// Default agent-card output modes (see [`DEFAULT_INPUT_MODES`]).
+pub const DEFAULT_OUTPUT_MODES: [&str; 2] = ["text/plain", "application/json"];
+
 /// A2A client configuration — passed across the PyO3/JNI boundary as JSON.
 ///
 /// ```json
-/// { "endpoint": "http://127.0.0.1:8001/a2a/jsonrpc/", "streaming": true }
+/// {
+///   "endpoint": "https://127.0.0.1:8001/a2a/jsonrpc/",
+///   "streaming": true,
+///   "verify_ssl": true,
+///   "ssl_cert": "/opt/certs/ca.pem",
+///   "auth_headers": { "Authorization": "Bearer …" }
+/// }
 /// ```
 ///
 /// `endpoint` is the JSON-RPC URL of the remote agent. `streaming` defaults to
 /// true (SSE); when false, `send_streaming` still works — the LF SDK yields a
 /// single synthetic event for non-streaming `message/send`.
+///
+/// The TLS / auth fields mirror Java `RemoteClientConfig` (`verifySsl` /
+/// `sslCert` / `authHeaders`), which the Java A2A client threads through
+/// `A2aTransportHttpClientSupport.buildClientBuilder` (TLS, via
+/// `SslUtils.configureHttpClientSsl`) and `A2aDynamicAuthHttpClient` (headers,
+/// re-read per request). Applied here by [`http::build_http_client`] and
+/// [`http::AuthHeaderInterceptor`].
 #[derive(Debug, Clone, Deserialize)]
 pub struct A2aClientConfig {
     pub endpoint: String,
     #[serde(default = "default_streaming")]
     pub streaming: bool,
+    /// Verify the remote certificate chain. Mirrors Java `RemoteClientConfig.verifySsl`
+    /// (default `true`); `false` selects the trust-all path for explicit opt-out.
+    #[serde(default = "default_verify_ssl")]
+    pub verify_ssl: bool,
+    /// Filesystem path to a PEM CA bundle. Mirrors Java `RemoteClientConfig.sslCert`
+    /// — a *path*, not the certificate body; it is resolved and sandbox-checked
+    /// against `SAFE_CERT_DIR` by [`crate::common::security::validate_cert_path`].
+    #[serde(default)]
+    pub ssl_cert: Option<String>,
+    /// Headers injected on every outbound request. Mirrors Java
+    /// `RemoteClientConfig.authHeaders`; re-read per request so a rotating token
+    /// takes effect without rebuilding the client.
+    #[serde(default)]
+    pub auth_headers: std::collections::HashMap<String, String>,
+    /// The local openjiuwen `AgentCard` JSON (from `config.kwargs.card`), used to
+    /// build the A2A client card instead of a hard-coded placeholder. Mirrors Java
+    /// `A2ARemoteClient.kwargs["card"]` → `A2AAgentCardAdapter.toA2aAgentCard`.
+    /// `None` ≤ no card (server-side agent, or caller supplies none) — the client
+    /// falls back to a placeholder card.
+    #[serde(default)]
+    pub card: Option<serde_json::Value>,
 }
 
 fn default_streaming() -> bool {
     true
+}
+
+fn default_verify_ssl() -> bool {
+    true
+}
+
+impl A2aClientConfig {
+    /// Config for `endpoint` with every other field at its documented default
+    /// (streaming on, TLS verified, no extra CA, no auth headers).
+    pub fn new(endpoint: impl Into<String>) -> Self {
+        Self {
+            endpoint: endpoint.into(),
+            streaming: default_streaming(),
+            verify_ssl: default_verify_ssl(),
+            ssl_cert: None,
+            auth_headers: std::collections::HashMap::new(),
+            card: None,
+        }
+    }
+
+    /// Same as [`Self::new`] with an explicit `streaming` flag.
+    pub fn with_streaming(endpoint: impl Into<String>, streaming: bool) -> Self {
+        Self {
+            streaming,
+            ..Self::new(endpoint)
+        }
+    }
 }
 
 /// A single streamed A2A event — mirrors the Python `StreamResponse` oneof
@@ -147,4 +220,55 @@ pub trait A2aClient: Send + Sync {
 /// transport dispatch.
 pub fn build_client(config: A2aClientConfig) -> Arc<dyn A2aClient> {
     Arc::new(client::LfA2aClient::new(config))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Wire defaults must match Java `RemoteClientConfig`: TLS verified unless
+    /// explicitly disabled, no CA override, no auth headers.
+    #[test]
+    fn config_defaults_match_java_remote_client_config() {
+        let c: A2aClientConfig =
+            serde_json::from_value(serde_json::json!({"endpoint": "http://h:1/a2a/jsonrpc/"}))
+                .expect("minimal config deserializes");
+        assert_eq!(c.endpoint, "http://h:1/a2a/jsonrpc/");
+        assert!(c.streaming, "streaming defaults to true");
+        assert!(c.verify_ssl, "verifySsl defaults to true (java parity)");
+        assert!(c.ssl_cert.is_none());
+        assert!(c.auth_headers.is_empty());
+    }
+
+    /// Field names are snake_case on the wire (rule 4: rust core field =
+    /// snake_case of the java gold field).
+    #[test]
+    fn config_reads_snake_case_tls_and_auth_fields() {
+        let c: A2aClientConfig = serde_json::from_value(serde_json::json!({
+            "endpoint": "https://h:1/a2a/jsonrpc/",
+            "streaming": false,
+            "verify_ssl": false,
+            "ssl_cert": "/opt/certs/ca.pem",
+            "auth_headers": {"Authorization": "Bearer t0"}
+        }))
+        .expect("full config deserializes");
+        assert!(!c.streaming);
+        assert!(!c.verify_ssl);
+        assert_eq!(c.ssl_cert.as_deref(), Some("/opt/certs/ca.pem"));
+        assert_eq!(
+            c.auth_headers.get("Authorization").map(String::as_str),
+            Some("Bearer t0")
+        );
+    }
+
+    #[test]
+    fn config_constructors_use_documented_defaults() {
+        let c = A2aClientConfig::new("http://h:1/");
+        assert!(c.streaming);
+        assert!(c.verify_ssl);
+
+        let c = A2aClientConfig::with_streaming("http://h:1/", false);
+        assert!(!c.streaming);
+        assert!(c.verify_ssl, "with_streaming must not weaken TLS");
+    }
 }

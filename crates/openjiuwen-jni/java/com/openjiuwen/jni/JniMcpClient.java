@@ -177,8 +177,9 @@ public class JniMcpClient implements McpClient, McpTaskClientCapabilities {
     // already exposes sendCustomRequest (routing through the Rust rmcp kernel),
     // so it implements the task-RPC capabilities directly - no reflective shim,
     // no ResourceMgr.MCP_TOOL_WRAPPER wrapping. Task payload construction and
-    // state parsing reuse McpTaskRpcSteps, so the wire shape is identical to
-    // SdkMcpClient and the former wrapper.
+    // state parsing reuse McpTaskRpcSteps, so the wire shape stays identical to
+    // the Java gold kernel's SdkMcpClient (whose shell copy is now removed -
+    // this is the only task-capable MCP client on the Rust backend).
 
     @Override
     @SuppressWarnings("unchecked")

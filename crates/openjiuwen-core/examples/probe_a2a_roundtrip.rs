@@ -42,10 +42,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("[roundtrip] echo server spawned at {endpoint}");
 
     // 2) Build the client + drive it.
-    let config = A2aClientConfig {
-        endpoint: endpoint.clone(),
-        streaming: true,
-    };
+    let config = A2aClientConfig::new(endpoint.clone());
     let client: Arc<dyn A2aClient> = build_client(config);
 
     let req = serde_json::json!({ "query": query.clone(), "conversation_id": "rt-1" });

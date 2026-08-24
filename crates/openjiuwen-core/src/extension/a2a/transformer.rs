@@ -15,16 +15,22 @@
 
 use std::collections::HashMap;
 
-use a2a::{Message, Part, Role, SendMessageRequest};
-use serde_json::Value;
+use a2a::{AgentCard, AgentCapabilities, AgentInterface, AgentSkill, Message, Part, Role, SendMessageRequest, TRANSPORT_PROTOCOL_JSONRPC};
+use serde_json::{Map, Value};
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::duplexagent::schema::gated::GatedToolCallKeys;
+use crate::duplexagent::schema::keys::PendingRemoteDelegationKeys;
 use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
-use crate::extension::a2a::A2aEvent;
+use crate::extension::a2a::stream_mapper::{
+    A2A_ARTIFACT_STATUS_KEY, A2A_ARTIFACT_STATUS_TOOL_CALL_GATED,
+};
+use crate::extension::a2a::{A2aEvent, DEFAULT_INPUT_MODES, DEFAULT_OUTPUT_MODES};
 
 /// Build an A2A [`SendMessageRequest`] from host-side inputs.
 ///
-/// Reads `query` (required) and `conversation_id` (falls back to `sessionId`),
+/// Reads `query` (required) and resolves `context_id` from `sessionId` /
+/// `conversation_id`,
 /// produces a `Message(role=User, parts=[Part::text(query)], context_id=...)`
 /// wrapped in a `SendMessageRequest`. Extra keys are carried as message
 /// metadata (mirrors Python `A2ATransformer.to_a2a_request`).
@@ -55,35 +61,24 @@ pub fn build_send_message_request(inputs: &Value) -> Result<SendMessageRequest, 
         })
         .ok_or_else(|| build_error(StatusCode::ParamError, "a2a request missing 'query'"))?;
 
-    let conversation_id = obj
-        .get("conversation_id")
-        .or_else(|| obj.get("sessionId"))
-        .and_then(|v| v.as_str());
+    let context_id = resolve_outbound_context_id(obj);
 
     // Message::new generates a fresh message_id (uuid) — matches Python's
     // uuid4().hex.
     let mut message = Message::new(Role::User, vec![Part::text(query)]);
-    if let Some(cid) = conversation_id {
+    if let Some(cid) = context_id {
         message.context_id = Some(cid.to_string());
     }
-
-    // Carry through any extra metadata keys (mirrors Python A2ATransformer).
-    let mut metadata: HashMap<String, Value> = HashMap::new();
-    for (k, v) in obj.iter() {
-        if k == "query"
-            || k == "sessionId"
-            || k == "conversation_id"
-            || k == "subtask"
-            || k == "question"
-        {
-            continue;
-        }
-        if !v.is_null() {
-            metadata.insert(k.clone(), v.clone());
-        }
+    if let Some(task_id) = non_blank_value(obj.get("task_id")) {
+        message.task_id = Some(task_id);
     }
-    if !metadata.is_empty() {
-        message.metadata = Some(metadata);
+
+    // Java flattens explicit `inputs.metadata` into the wire metadata object;
+    // it does not preserve a nested `metadata.metadata` entry.
+    if let Value::Object(metadata) = collect_message_metadata(inputs) {
+        if !metadata.is_empty() {
+            message.metadata = Some(metadata.into_iter().collect::<HashMap<String, Value>>());
+        }
     }
 
     Ok(SendMessageRequest {
@@ -92,6 +87,43 @@ pub fn build_send_message_request(inputs: &Value) -> Result<SendMessageRequest, 
         metadata: None,
         tenant: None,
     })
+}
+
+/// Resolve the outbound A2A context id using the same delegate-child rule as
+/// Java `A2ATransformer.resolveOutboundContextId`.
+///
+/// A delegated child session (`<parent>:delegate:<agent>`) must win over a
+/// plain cloud/session id. If both ids are delegated, `sessionId` is the
+/// runtime child session and therefore wins.
+fn resolve_outbound_context_id(obj: &serde_json::Map<String, Value>) -> Option<String> {
+    let conversation_id = non_blank_value(obj.get("conversation_id"));
+    let session_id = non_blank_value(obj.get("sessionId"));
+    let session_delegate = contains_delegate_infix(session_id.as_deref());
+    let conversation_delegate = contains_delegate_infix(conversation_id.as_deref());
+
+    match (session_delegate, conversation_delegate) {
+        (true, true) | (true, false) => session_id,
+        (false, true) => conversation_id,
+        (false, false) => session_id.or(conversation_id),
+    }
+}
+
+fn contains_delegate_infix(value: Option<&str>) -> bool {
+    value.is_some_and(|text| text.contains(PendingRemoteDelegationKeys::DELEGATE_SESSION_INFIX))
+}
+
+/// Convert a JSON scalar to the string form Java's `String.valueOf` exposes
+/// at this protocol boundary, while treating null/blank values as absent.
+fn non_blank_value(value: Option<&Value>) -> Option<String> {
+    let value = value?;
+    if value.is_null() {
+        return None;
+    }
+    let text = value
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| value.to_string());
+    (!text.trim().is_empty()).then_some(text)
 }
 
 /// Collect the final answer text from a batch of streamed events, filtering
@@ -189,6 +221,18 @@ fn is_terminal_state(state: &str) -> bool {
             | "TASK_STATE_CANCELED"
             | "TASK_STATE_REJECTED"
     )
+}
+
+const TASK_STATE_INPUT_REQUIRED: &str = "TASK_STATE_INPUT_REQUIRED";
+
+/// Is this task state waiting for host input?
+///
+/// The LF SDK serializes `TaskState::InputRequired` as the exact
+/// `TASK_STATE_INPUT_REQUIRED` token. Keep this check explicit so client
+/// lifecycle decisions do not release on unrelated states containing the
+/// word "input".
+fn is_input_required_state(state: &str) -> bool {
+    state == TASK_STATE_INPUT_REQUIRED
 }
 
 // ---------------------------------------------------------------------------
@@ -292,10 +336,50 @@ pub fn is_terminal_task(task: &Value) -> bool {
         .unwrap_or(false)
 }
 
+/// Is this task in a state that releases the client wait?
+///
+/// `input_required` is intentionally releasable for the host even though it
+/// is not an A2A terminal state: the remote task remains resumable in its
+/// TaskStore while the caller prompts the user.
+pub fn is_releasable_task(task: &Value) -> bool {
+    task_state(task).is_some_and(|state| is_terminal_state(state) || is_input_required_state(state))
+}
+
+/// Is this event an explicit `TASK_STATE_INPUT_REQUIRED` client event?
+pub fn is_input_required_client_event(event: &A2aEvent) -> bool {
+    match event {
+        A2aEvent::Task { task } => is_input_required_task(task),
+        A2aEvent::StatusUpdate { event } => is_input_required_status(event),
+        A2aEvent::ArtifactUpdate { .. } | A2aEvent::Message { .. } => false,
+    }
+}
+
+/// Is this event terminal or input-required from the caller's perspective?
+pub fn is_releasable_client_event(event: &A2aEvent) -> bool {
+    is_terminal_client_event(event) || is_input_required_client_event(event)
+}
+
+fn task_state(task: &Value) -> Option<&str> {
+    task.get("status")?.get("state")?.as_str()
+}
+
+fn is_input_required_task(task: &Value) -> bool {
+    task_state(task).is_some_and(is_input_required_state)
+}
+
+fn is_input_required_status(status_update: &Value) -> bool {
+    status_update
+        .get("status")
+        .and_then(|status| status.get("state"))
+        .and_then(Value::as_str)
+        .is_some_and(is_input_required_state)
+}
+
 /// Is this A2A client event terminal? Mirrors Java
 /// `A2aClientTaskSupport.isTerminalClientEvent`. LF SDK has no `isFinal`, so
-/// `StatusUpdate` is synthesized from `status.state` and `ArtifactUpdate` from
-/// `lastChunk`. `Message` is never terminal.
+/// `StatusUpdate` is synthesized from `status.state`. An artifact's
+/// `lastChunk` only closes that artifact; it does not settle the task, so
+/// `ArtifactUpdate` and `Message` are never terminal.
 pub fn is_terminal_client_event(event: &A2aEvent) -> bool {
     match event {
         A2aEvent::Task { task } => is_terminal_task(task),
@@ -305,11 +389,7 @@ pub fn is_terminal_client_event(event: &A2aEvent) -> bool {
             .and_then(|v| v.as_str())
             .map(is_terminal_state)
             .unwrap_or(false),
-        A2aEvent::ArtifactUpdate { event: ev } => ev
-            .get("lastChunk")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false),
-        A2aEvent::Message { .. } => false,
+        A2aEvent::ArtifactUpdate { .. } | A2aEvent::Message { .. } => false,
     }
 }
 
@@ -384,9 +464,6 @@ pub fn describe_mapped_event_kind(mapped: &Value) -> String {
     if !mapped.is_object() || mapped.as_object().map(|o| o.is_empty()).unwrap_or(true) {
         return "empty".to_string();
     }
-    if mapped.get("task").is_some() {
-        return "task".to_string();
-    }
     if mapped.get("status_update").is_some() {
         return "status_update".to_string();
     }
@@ -395,6 +472,9 @@ pub fn describe_mapped_event_kind(mapped: &Value) -> String {
     }
     if mapped.get("artifact").is_some() {
         return "artifact".to_string();
+    }
+    if mapped.get("task").is_some() {
+        return "task".to_string();
     }
     if mapped.get("message").is_some() {
         return "message".to_string();
@@ -424,6 +504,108 @@ pub fn to_agent_card(card: &Value) -> Result<a2a::AgentCard, BaseError> {
 /// `A2aClientSpecMapper.fromAgentCard`.
 pub fn from_agent_card(card: &a2a::AgentCard) -> Value {
     serde_json::to_value(card).unwrap_or(Value::Null)
+}
+
+/// Build a client `a2a::AgentCard` from an openjiuwen `AgentCard` JSON map.
+///
+/// Mirrors Java `A2AAgentCardAdapter.toA2aAgentCard` + `buildDescription` +
+/// `serializeParamPayload`: the local agent's name/description/input_params/
+/// output_params fold into the advertised A2A card, and a JSON-RPC interface
+/// pointing at `endpoint` is added. Without this the client would advertise a
+/// hard-coded placeholder card ("openjiuwen-a2a-client") and drop the actual
+/// description / input-output param schema the remote agent expects.
+///
+/// `card` is the openjiuwen `AgentCard` JSON (`{id,name,description,
+/// input_params,output_params,...}` from `config.kwargs.card`). Returns `None`
+/// when the card is absent — the caller falls back to the placeholder.
+pub fn openjiuwen_agent_card_to_a2a(card: &Value, endpoint: &str) -> Option<a2a::AgentCard> {
+    if card.is_null() {
+        return None;
+    }
+    let obj = card.as_object()?;
+    let name = obj
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let base_desc = obj
+        .get("description")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let description = build_description(
+        &base_desc,
+        obj.get("input_params"),
+        obj.get("output_params"),
+    );
+    let interface_url = if endpoint.trim().is_empty() {
+        None
+    } else {
+        Some(endpoint.to_string())
+    };
+    let supported_interfaces = interface_url
+        .as_ref()
+        .map(|url| vec![AgentInterface::new(url.clone(), TRANSPORT_PROTOCOL_JSONRPC)])
+        .unwrap_or_default();
+
+    Some(a2a::AgentCard {
+        name,
+        description,
+        version: a2a::VERSION.to_string(),
+        supported_interfaces,
+        capabilities: AgentCapabilities {
+            streaming: Some(true),
+            push_notifications: Some(false),
+            extensions: None,
+            extended_agent_card: None,
+        },
+        default_input_modes: DEFAULT_INPUT_MODES.iter().map(|s| s.to_string()).collect(),
+        default_output_modes: DEFAULT_OUTPUT_MODES.iter().map(|s| s.to_string()).collect(),
+        skills: vec![],
+        provider: None,
+        documentation_url: None,
+        icon_url: None,
+        security_schemes: None,
+        security_requirements: None,
+        signatures: None,
+    })
+}
+
+/// Java `A2AAgentCardAdapter.buildDescription`: `base` + `[input_params] <json>`
+/// + `[output_params] <json>` joined by newlines (blank sections omitted).
+fn build_description(base: &str, input_params: Option<&Value>, output_params: Option<&Value>) -> String {
+    let mut sections: Vec<String> = Vec::new();
+    if !base.is_empty() {
+        sections.push(base.to_string());
+    }
+    let input_text = serialize_param_payload(input_params);
+    let output_text = serialize_param_payload(output_params);
+    if !input_text.is_empty() {
+        sections.push(format!("[input_params] {input_text}"));
+    }
+    if !output_text.is_empty() {
+        sections.push(format!("[output_params] {output_text}"));
+    }
+    sections.join("\n").trim().to_string()
+}
+
+/// Java `A2AAgentCardAdapter.serializeParamPayload`: null → ""; a Map → pretty
+/// JSON; any other non-null scalar → `{"value": <str>}` pretty JSON.
+fn serialize_param_payload(value: Option<&Value>) -> String {
+    let Some(value) = value else {
+        return String::new();
+    };
+    if value.is_null() {
+        return String::new();
+    }
+    let payload = if value.is_object() {
+        value.clone()
+    } else {
+        serde_json::json!({ "value": value })
+    };
+    serde_json::to_string_pretty(&payload)
+        .map(|s| s.replace("\r\n", "\n"))
+        .unwrap_or_default()
 }
 
 /// Build an LF SDK [`Message`] from a host-side message map. Mirrors Java
@@ -572,6 +754,13 @@ fn insert_non_empty_meta(map: &mut serde_json::Map<String, Value>, metadata: Opt
 /// (`TASK_STATE_COMPLETED` -> `completed`); `result_type` is the terminal
 /// artifact id (`nav_result` / `pc_result` / `error` / ...).
 pub fn merge_events(events: &[A2aEvent]) -> Value {
+    let raw_events: Vec<Value> = events.iter().map(client_event_to_map).collect();
+    let mut merged = merge_events_inner(events);
+    apply_gated_tool_call_metadata(&mut merged, &raw_events);
+    merged
+}
+
+fn merge_events_inner(events: &[A2aEvent]) -> Value {
     let mut task_id: Option<String> = None;
     let mut final_state: Option<String> = None;
     let mut output = String::new();
@@ -799,6 +988,59 @@ fn first_non_blank(values: &[Option<String>]) -> Option<String> {
     None
 }
 
+/// Extract text from a single part node the way Java `A2aMapUtils` does.
+///
+/// Outer keys (`text`/`TEXT`/`content`) resolve to a string directly — Java
+/// `stringOrNull(text/TEXT/content)` — except when a `text` value is itself a
+/// `Map` (the `{text:{text:"..."}}` shape from an SDK TextPart after a JSON
+/// round-trip): Java `:96` unwraps exactly one level, then `firstNonBlank`
+/// over the nested `text`/`content`/`value` (each via `stringOrNull`, no
+/// further recursion).
+fn text_of(node: &Option<&Value>) -> Option<String> {
+    let value = (*node)?;
+    if let Some(s) = value.as_str() {
+        return if s.trim().is_empty() {
+            None
+        } else {
+            Some(s.to_string())
+        };
+    }
+    // Java only unwraps a nested map for the `text` key. The outer caller probes
+    // `text`/`TEXT`/`content`; a `{text:{...}}` nests under `text`, so handling
+    // the nested object here (for any key that reaches it) mirrors that while
+    // staying exact: one level, then direct scalars only.
+    if let Some(obj) = value.as_object() {
+        return first_non_blank(&[
+            scalar_text(obj.get("text")),
+            scalar_text(obj.get("content")),
+            scalar_text(obj.get("value")),
+        ]);
+    }
+    None
+}
+
+/// Java `stringOrNull`: scalar → `String.valueOf`, blank → `None`. A string
+/// value keeps its literal text (no JSON quotes); a non-string scalar becomes
+/// its JSON rendering; a map/array is a non-scalar and yields `None` (Java
+/// `String.valueOf` on a map would print `{...}`, but the nested layer only
+/// ever receives scalars after the `text` unwrap).
+fn scalar_text(node: Option<&Value>) -> Option<String> {
+    let v = node?;
+    if v.is_object() || v.is_array() {
+        return None;
+    }
+    let s = if let Some(s) = v.as_str() {
+        s.to_string()
+    } else {
+        v.to_string()
+    };
+    if s.trim().is_empty() {
+        None
+    } else {
+        Some(s)
+    }
+}
+
 /// `A2aMapUtils.mapOrEmpty`: object value → cloned, else empty object.
 fn map_or_empty(value: &Value) -> Value {
     match value {
@@ -843,15 +1085,9 @@ fn extract_text_from_parts(raw_parts: &Value) -> Option<String> {
         if let Some(obj) = part.as_object() {
             // firstNonBlank(text, TEXT, content)
             let candidate = first_non_blank(&[
-                obj.get("text")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string()),
-                obj.get("TEXT")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string()),
-                obj.get("content")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string()),
+                text_of(&obj.get("text")),
+                text_of(&obj.get("TEXT")),
+                text_of(&obj.get("content")),
             ]);
             if let Some(t) = candidate {
                 if !buf.is_empty() {
@@ -994,11 +1230,50 @@ fn result_from_status_message(status: &Value) -> Option<Value> {
     let status_map = status.as_object()?;
     let message = status_map.get("message")?;
     let msg_map = message.as_object()?;
-    let text = extract_text_from_parts(msg_map.get("parts").unwrap_or(&Value::Null))?;
-    if text.trim().is_empty() {
+    let text = extract_text_from_parts(msg_map.get("parts").unwrap_or(&Value::Null));
+    let has_gate_metadata = msg_map
+        .get("metadata")
+        .and_then(Value::as_object)
+        .is_some_and(has_gated_metadata);
+    // A gated message may intentionally have no display text: its metadata is
+    // the park signal and must survive the merge for the host rail to arm.
+    if text.as_deref().is_none_or(|value| value.trim().is_empty()) && !has_gate_metadata {
         return None;
     }
     Some(message_to_result(message))
+}
+
+/// Whether metadata explicitly marks a tool-call gate. Do not infer a gate
+/// from output text; Java only accepts these protocol fields (or status code 5).
+fn has_gated_metadata(metadata: &serde_json::Map<String, Value>) -> bool {
+    let result_type = metadata.get("result_type").and_then(Value::as_str);
+    if result_type.is_some_and(|value| {
+        value
+            .trim()
+            .eq_ignore_ascii_case(GatedToolCallKeys::RESULT_TYPE_TOOL_CALL_GATED)
+    }) {
+        return true;
+    }
+    let gate_kind = metadata
+        .get(GatedToolCallKeys::META_GATE_KIND)
+        .and_then(Value::as_str);
+    if gate_kind.is_some_and(|value| {
+        value
+            .trim()
+            .eq_ignore_ascii_case(GatedToolCallKeys::GATE_KIND_TOOL_CALL)
+    }) {
+        return true;
+    }
+    metadata
+        .get(A2A_ARTIFACT_STATUS_KEY)
+        .and_then(parse_i64)
+        .is_some_and(|status| status == A2A_ARTIFACT_STATUS_TOOL_CALL_GATED)
+}
+
+fn parse_i64(value: &Value) -> Option<i64> {
+    value
+        .as_i64()
+        .or_else(|| value.as_str()?.trim().parse::<i64>().ok())
 }
 
 /// `messageToResult`: turn an A2A message map into an openjiuwen result map.
@@ -1054,14 +1329,18 @@ fn task_to_result(task: &Value) -> Value {
         // merge task_id / sessionId / status into the status-message result
         let mut merged = from_status;
         if let Some(m) = merged.as_object_mut() {
-            m.insert(
-                "task_id".to_string(),
-                Value::String(task_id.clone().unwrap_or_default()),
-            );
-            m.insert(
-                "sessionId".to_string(),
-                Value::String(context_id.clone().unwrap_or_default()),
-            );
+            if m.get("task_id").is_none_or(Value::is_null) {
+                m.insert(
+                    "task_id".to_string(),
+                    task_id.clone().map_or(Value::Null, Value::String),
+                );
+            }
+            if m.get("sessionId").is_none_or(Value::is_null) {
+                m.insert(
+                    "sessionId".to_string(),
+                    context_id.clone().map_or(Value::Null, Value::String),
+                );
+            }
             m.insert("status".to_string(), Value::String(ojw_status.to_string()));
         }
         return merged;
@@ -1153,28 +1432,18 @@ fn from_a2a_response_obj(response: &Value) -> Value {
             {
                 let mut merged = from_status;
                 if let Some(m) = merged.as_object_mut() {
-                    if m.get("task_id")
-                        .map(|v| v.as_str().is_none())
-                        .unwrap_or(true)
-                    {
+                    if m.get("task_id").is_none_or(Value::is_null) {
                         m.insert(
                             "task_id".to_string(),
-                            Value::String(
-                                string_or_none(su_obj.get("task_id").unwrap_or(&Value::Null))
-                                    .unwrap_or_default(),
-                            ),
+                            string_or_none(su_obj.get("task_id").unwrap_or(&Value::Null))
+                                .map_or(Value::Null, Value::String),
                         );
                     }
-                    if m.get("sessionId")
-                        .map(|v| v.as_str().is_none())
-                        .unwrap_or(true)
-                    {
+                    if m.get("sessionId").is_none_or(Value::is_null) {
                         m.insert(
                             "sessionId".to_string(),
-                            Value::String(
-                                string_or_none(su_obj.get("context_id").unwrap_or(&Value::Null))
-                                    .unwrap_or_default(),
-                            ),
+                            string_or_none(su_obj.get("context_id").unwrap_or(&Value::Null))
+                                .map_or(Value::Null, Value::String),
                         );
                     }
                 }
@@ -1221,12 +1490,6 @@ fn from_a2a_response_obj(response: &Value) -> Value {
         Value::Array(Vec::new()),
         Value::Object(serde_json::Map::new()),
     )
-}
-
-/// Is `state` (a state string) an input-required state? Mirrors Java
-/// `isInputRequiredStatus` (case-insensitive `contains "input"`).
-fn is_input_required_state(state: &str) -> bool {
-    state.to_lowercase().contains("input")
 }
 
 /// Is `state` a completed state? Mirrors Java `isCompletedStatus`.
@@ -1906,6 +2169,12 @@ fn read_result_artifact_metadata(event: &Value) -> Option<serde_json::Map<String
 ///    `{output, result_type:"answer", ...latest}`;
 /// 4. fallback: [`select_response_event`] → [`from_a2a_response`].
 pub fn merge_raw_events(events: &[Value]) -> Value {
+    let mut merged = merge_raw_events_inner(events);
+    apply_gated_tool_call_metadata(&mut merged, events);
+    merged
+}
+
+fn merge_raw_events_inner(events: &[Value]) -> Value {
     if events.is_empty() {
         return from_a2a_response(&Value::Null);
     }
@@ -1980,6 +2249,166 @@ pub fn merge_raw_events(events: &[Value]) -> Value {
         Some(ev) => from_a2a_response(&ev),
         None => from_a2a_response(&Value::Null),
     }
+}
+
+/// Lift explicit tool-call gate metadata from status messages/artifacts into
+/// the merged result. This is the Rust equivalent of Java's
+/// `A2aMergeToolGate.apply`; it intentionally does not inspect output text.
+fn apply_gated_tool_call_metadata(merged: &mut Value, events: &[Value]) {
+    let mut gate = Map::new();
+    for event in events {
+        collect_gate_from_status_message(&mut gate, event);
+        collect_gate_from_artifact(
+            &mut gate,
+            event.get("artifact_update").and_then(|v| v.get("artifact")),
+        );
+        if let Some(task) = event.get("task") {
+            if let Some(status) = task.get("status") {
+                collect_gate_from_message(&mut gate, status.get("message"));
+            }
+            if let Some(artifacts) = task.get("artifacts").and_then(Value::as_array) {
+                for artifact in artifacts {
+                    collect_gate_from_metadata(&mut gate, artifact.get("metadata"));
+                }
+            }
+        }
+    }
+    if gate.is_empty() {
+        return;
+    }
+
+    let output_is_blank = merged
+        .get("output")
+        .and_then(Value::as_str)
+        .is_none_or(|text| text.trim().is_empty());
+    let gated_output = output_is_blank
+        .then(|| find_gated_artifact_text(merged, events))
+        .flatten();
+
+    let Some(result) = merged.as_object_mut() else {
+        return;
+    };
+    let mut meta = result
+        .get("_meta")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    for (key, value) in &gate {
+        meta.insert(key.clone(), value.clone());
+    }
+    result.insert("_meta".to_string(), Value::Object(meta));
+    result.insert(
+        "result_type".to_string(),
+        Value::String(GatedToolCallKeys::RESULT_TYPE_TOOL_CALL_GATED.to_string()),
+    );
+    if let Some(planned) = gate.get(GatedToolCallKeys::META_PLANNED_TOOL_CALLS) {
+        result.insert(
+            GatedToolCallKeys::META_PLANNED_TOOL_CALLS.to_string(),
+            planned.clone(),
+        );
+    }
+    if let Some(text) = gated_output {
+        result.insert("output".to_string(), Value::String(text));
+    }
+}
+
+fn collect_gate_from_status_message(gate: &mut Map<String, Value>, event: &Value) {
+    let Some(update) = event.get("status_update") else {
+        return;
+    };
+    collect_gate_from_message(gate, update.get("status").and_then(|s| s.get("message")));
+}
+
+fn collect_gate_from_message(gate: &mut Map<String, Value>, message: Option<&Value>) {
+    if let Some(metadata) = message.and_then(|m| m.get("metadata")) {
+        collect_gate_from_metadata(gate, Some(metadata));
+    }
+}
+
+fn collect_gate_from_artifact(gate: &mut Map<String, Value>, artifact: Option<&Value>) {
+    collect_gate_from_metadata(gate, artifact.and_then(|a| a.get("metadata")));
+}
+
+fn collect_gate_from_metadata(gate: &mut Map<String, Value>, metadata: Option<&Value>) {
+    let Some(metadata) = metadata.and_then(Value::as_object) else {
+        return;
+    };
+    if !has_gated_metadata(metadata) {
+        return;
+    }
+    for key in [
+        GatedToolCallKeys::META_GATE_KIND,
+        GatedToolCallKeys::META_PLANNED_TOOL_CALLS,
+    ] {
+        if let Some(value) = metadata.get(key).filter(|value| !value.is_null()) {
+            gate.insert(key.to_string(), value.clone());
+        }
+    }
+    if metadata
+        .get("result_type")
+        .and_then(Value::as_str)
+        .is_some_and(|value| {
+            value
+                .trim()
+                .eq_ignore_ascii_case(GatedToolCallKeys::RESULT_TYPE_TOOL_CALL_GATED)
+        })
+    {
+        gate.insert(
+            "result_type".to_string(),
+            Value::String(GatedToolCallKeys::RESULT_TYPE_TOOL_CALL_GATED.to_string()),
+        );
+    }
+    if metadata
+        .get(A2A_ARTIFACT_STATUS_KEY)
+        .and_then(parse_i64)
+        .is_some_and(|status| status == A2A_ARTIFACT_STATUS_TOOL_CALL_GATED)
+    {
+        gate.entry(GatedToolCallKeys::META_GATE_KIND.to_string())
+            .or_insert_with(|| Value::String(GatedToolCallKeys::GATE_KIND_TOOL_CALL.to_string()));
+        gate.entry("result_type".to_string()).or_insert_with(|| {
+            Value::String(GatedToolCallKeys::RESULT_TYPE_TOOL_CALL_GATED.to_string())
+        });
+    }
+}
+
+fn find_gated_artifact_text(merged: &Value, events: &[Value]) -> Option<String> {
+    let mut last = None;
+    if let Some(artifacts) = merged.get("artifacts").and_then(Value::as_array) {
+        for artifact in artifacts {
+            if is_gated_artifact(artifact) {
+                last = extract_text_from_parts(artifact.get("parts").unwrap_or(&Value::Null));
+            }
+        }
+    }
+    if last.is_some() {
+        return last;
+    }
+    for event in events {
+        if let Some(artifact) = event.get("artifact_update").and_then(|v| v.get("artifact")) {
+            if is_gated_artifact(artifact) {
+                last = extract_text_from_parts(artifact.get("parts").unwrap_or(&Value::Null));
+            }
+        }
+        if let Some(artifacts) = event
+            .get("task")
+            .and_then(|task| task.get("artifacts"))
+            .and_then(Value::as_array)
+        {
+            for artifact in artifacts {
+                if is_gated_artifact(artifact) {
+                    last = extract_text_from_parts(artifact.get("parts").unwrap_or(&Value::Null));
+                }
+            }
+        }
+    }
+    last.filter(|text| !text.trim().is_empty())
+}
+
+fn is_gated_artifact(artifact: &Value) -> bool {
+    artifact
+        .get("metadata")
+        .and_then(Value::as_object)
+        .is_some_and(has_gated_metadata)
 }
 
 // ===========================================================================
@@ -2386,6 +2815,43 @@ mod tests {
     }
 
     #[test]
+    fn build_request_matches_java_context_and_metadata_rules() {
+        let inputs = json!({
+            "query": "hi",
+            "sessionId": "cloud-session",
+            "conversation_id": "parent:delegate:agent",
+            "task_id": "a2a-task",
+            "metadata": {"trace": "t", "nullable": null},
+            "tenant": "demo"
+        });
+        let req = build_send_message_request(&inputs).unwrap();
+        assert_eq!(
+            req.message.context_id.as_deref(),
+            Some("parent:delegate:agent")
+        );
+        assert_eq!(req.message.task_id.as_deref(), Some("a2a-task"));
+        let metadata = req.message.metadata.as_ref().unwrap();
+        assert_eq!(metadata.get("trace"), Some(&json!("t")));
+        assert_eq!(metadata.get("tenant"), Some(&json!("demo")));
+        assert!(!metadata.contains_key("metadata"));
+        assert!(!metadata.contains_key("task_id"));
+    }
+
+    #[test]
+    fn delegated_session_wins_when_both_ids_are_delegated() {
+        let inputs = json!({
+            "query": "hi",
+            "sessionId": "runtime:delegate:agent",
+            "conversation_id": "parent:delegate:agent"
+        });
+        let req = build_send_message_request(&inputs).unwrap();
+        assert_eq!(
+            req.message.context_id.as_deref(),
+            Some("runtime:delegate:agent")
+        );
+    }
+
+    #[test]
     fn build_request_missing_query_errors() {
         let inputs = json!({ "conversation_id": "ctx-1" });
         assert!(build_send_message_request(&inputs).is_err());
@@ -2397,6 +2863,50 @@ mod tests {
         let req = build_send_message_request(&inputs).unwrap();
         assert_eq!(req.message.parts[0].as_text(), Some("第一个"));
         assert_eq!(req.message.context_id.as_deref(), Some("ctx-1"));
+    }
+
+    #[test]
+    fn gated_status_message_without_text_is_preserved() {
+        let response = json!({
+            "status_update": {
+                "task_id": "t1",
+                "status": {
+                    "state": "TASK_STATE_INPUT_REQUIRED",
+                    "message": {
+                        "parts": [],
+                        "metadata": {
+                            "gate_kind": "tool_call_gated",
+                            "planned_tool_calls": [{"name": "search"}]
+                        }
+                    }
+                }
+            }
+        });
+        let result = from_a2a_response(&response);
+        assert_eq!(result["task_id"], json!("t1"));
+        assert_eq!(result["metadata"]["gate_kind"], json!("tool_call_gated"));
+    }
+
+    #[test]
+    fn merge_raw_events_lifts_gate_metadata_and_body() {
+        let events = vec![json!({
+            "artifact_update": {
+                "task_id": "t1",
+                "artifact": {
+                    "artifact_id": "park",
+                    "parts": [{"text": "等待批准"}],
+                    "metadata": {
+                        "status": 5,
+                        "planned_tool_calls": [{"name": "search"}]
+                    }
+                }
+            }
+        })];
+        let result = merge_raw_events(&events);
+        assert_eq!(result["result_type"], json!("tool_call_gated"));
+        assert_eq!(result["_meta"]["gate_kind"], json!("tool_call_gated"));
+        assert_eq!(result["planned_tool_calls"][0]["name"], json!("search"));
+        assert_eq!(result["output"], json!("等待批准"));
     }
 
     #[test]
@@ -2670,13 +3180,38 @@ mod tests {
         assert!(!is_terminal_client_event(&status_update_event(
             "TASK_STATE_INPUT_REQUIRED"
         )));
-        assert!(is_terminal_client_event(&artifact_update_event("t1", true)));
+        assert!(!is_terminal_client_event(&artifact_update_event(
+            "t1", true
+        )));
         assert!(!is_terminal_client_event(&artifact_update_event(
             "t1", false
         )));
         assert!(!is_terminal_client_event(&A2aEvent::Message {
             message: json!({})
         }));
+    }
+
+    #[test]
+    fn input_required_and_releasable_checks_are_exact() {
+        assert!(is_releasable_task(
+            &json!({"status": {"state": "TASK_STATE_COMPLETED"}})
+        ));
+        assert!(is_releasable_task(
+            &json!({"status": {"state": "TASK_STATE_INPUT_REQUIRED"}})
+        ));
+        assert!(!is_releasable_task(
+            &json!({"status": {"state": "TASK_STATE_INPUT_PROCESSING"}})
+        ));
+
+        assert!(is_input_required_client_event(&status_update_event(
+            "TASK_STATE_INPUT_REQUIRED"
+        )));
+        assert!(!is_input_required_client_event(&status_update_event(
+            "TASK_STATE_INPUT_PROCESSING"
+        )));
+        assert!(!is_releasable_client_event(&artifact_update_event(
+            "t1", true
+        )));
     }
 
     #[test]
@@ -2743,6 +3278,10 @@ mod tests {
             "message"
         );
         assert_eq!(describe_mapped_event_kind(&json!({"task": {}})), "task");
+        assert_eq!(
+            describe_mapped_event_kind(&json!({"task": {}, "status_update": {}})),
+            "status_update"
+        );
         assert_eq!(
             describe_mapped_event_kind(&json!({"status_update": {}})),
             "status_update"
@@ -3017,5 +3556,95 @@ mod tests {
                 }
             }),
         }
+    }
+
+    #[test]
+    fn extract_text_flat_text_part() {
+        // `{"text": "hi"}` — the common flat case must keep working.
+        let parts = json!([{ "text": "hi" }]);
+        assert_eq!(extract_text_from_parts(&parts).as_deref(), Some("hi"));
+        assert!(has_text_parts(&parts));
+    }
+
+    #[test]
+    fn extract_text_nested_text_part_is_unwrapped() {
+        // Java `A2aMapUtils:96-101`: a `{value: {text: {text: "..."}}}` — the
+        // SDK TextPart after a JSON round-trip — nests a map under `text`.
+        // Rust must unwrap one level and pick the inner `text`/`content`/`value`.
+        let parts = json!([{ "text": { "text": "hello" } }]);
+        assert_eq!(extract_text_from_parts(&parts).as_deref(), Some("hello"));
+    }
+
+    #[test]
+    fn extract_text_nested_content_used_when_no_text() {
+        let parts = json!([{ "text": { "content": "from-content" } }]);
+        assert_eq!(
+            extract_text_from_parts(&parts).as_deref(),
+            Some("from-content")
+        );
+    }
+
+    #[test]
+    fn extract_text_blank_nested_gives_none() {
+        // Blank nested value → nothing, matching Java `firstNonBlank`.
+        let parts = json!([{ "text": { "text": "", "content": "  " } }]);
+        assert_eq!(extract_text_from_parts(&parts), None);
+    }
+
+    #[test]
+    fn extract_text_joins_parts_with_newline() {
+        let parts = json!([{ "text": "a" }, { "text": "b" }]);
+        assert_eq!(extract_text_from_parts(&parts).as_deref(), Some("a\nb"));
+    }
+
+    #[test]
+    fn openjiuwen_agent_card_to_a2a_builds_real_card() {
+        let card = json!({
+            "id": "navi",
+            "name": "Navi",
+            "description": "点餐助手",
+            "input_params": {"type": "object"},
+            "output_params": {"type": "string"}
+        });
+        let a2a = openjiuwen_agent_card_to_a2a(&card, "http://h:1/a2a/jsonrpc/").expect("card");
+        assert_eq!(a2a.name, "Navi");
+        // description folds base + [input_params] + [output_params] (java buildDescription).
+        assert!(a2a.description.contains("点餐助手"));
+        assert!(a2a.description.contains("[input_params]"));
+        assert!(a2a.description.contains("[output_params]"));
+        // interface points at the endpoint, JSONRPC binding.
+        assert_eq!(a2a.supported_interfaces.len(), 1);
+        assert_eq!(a2a.supported_interfaces[0].url, "http://h:1/a2a/jsonrpc/");
+        assert_eq!(a2a.supported_interfaces[0].protocol_binding, "JSONRPC");
+        // modes default to the shared Java-aligned constants.
+        assert_eq!(a2a.default_input_modes, vec!["text/plain", "application/json"]);
+    }
+
+    #[test]
+    fn openjiuwen_agent_card_to_a2a_description_omits_blank_sections() {
+        // No input/output params → description stays just the base (strip'd).
+        let card = json!({"id": "x", "name": "X", "description": "  hi  "});
+        let a2a = openjiuwen_agent_card_to_a2a(&card, "http://h:1/").expect("card");
+        assert_eq!(a2a.description, "hi");
+        assert!(!a2a.description.contains("[input_params]"));
+        assert!(!a2a.description.contains("[output_params]"));
+    }
+
+    #[test]
+    fn openjiuwen_agent_card_to_a2a_null_returns_none() {
+        assert!(openjiuwen_agent_card_to_a2a(&Value::Null, "http://h:1/").is_none());
+        // A non-object (e.g. string) also yields None → caller falls back to placeholder.
+        assert!(openjiuwen_agent_card_to_a2a(&Value::String("x".into()), "http://h:1/").is_none());
+    }
+
+    #[test]
+    fn serialize_param_payload_wraps_scalar_in_value() {
+        // java serializeParamPayload: a non-Map scalar → {"value": <scalar>} pretty JSON.
+        let raw = json!({"description": "d"});
+        let text = super::serialize_param_payload(raw.get("description"));
+        assert!(text.contains("\"value\""), "scalar must wrap: {text}");
+        // null → empty.
+        assert_eq!(super::serialize_param_payload(None), "");
+        assert_eq!(super::serialize_param_payload(Some(&Value::Null)), "");
     }
 }

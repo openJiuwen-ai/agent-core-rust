@@ -39,7 +39,7 @@ use openjiuwen_core::extension::a2a::server::{
 };
 use openjiuwen_core::extension::a2a::{A2aClient, A2aClientConfig, A2aEvent, A2aEventStream};
 
-use crate::a2a_server_executor::RustA2aExecutor;
+use openjiuwen_core::extension::a2a::executor::RustA2aExecutor;
 
 const CLASS_PATH: &str = "com/openjiuwen/jni/JniA2aClient";
 
@@ -332,9 +332,10 @@ pub extern "system" fn a2a_native_send_streaming_start(
             Err(_) => return 0,
         }
     };
-    let stream = match crate::TOKIO_RUNTIME
-        .block_on(async { client.send_streaming(&req, timeout as f32).await })
-    {
+    let stream = match crate::TOKIO_RUNTIME.block_on(async {
+        openjiuwen_core::extension::a2a::client_stream::send_streaming(client, &req, timeout as f32)
+            .await
+    }) {
         Ok(s) => s,
         Err(e) => {
             log::error!(

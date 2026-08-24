@@ -134,9 +134,6 @@ public final class ForwardingAgentSessionApi extends AgentSessionApi {
         if (data instanceof Map<?, ?> raw) {
             Map<String, Object> map = new LinkedHashMap<>();
             raw.forEach((k, v) -> map.put(String.valueOf(k), v));
-            if (!map.containsKey("type") && map.containsKey("type_")) {
-                map.put("type", map.get("type_"));
-            }
             return MAPPER.writeValueAsString(map);
         }
         return MAPPER.writeValueAsString(data);

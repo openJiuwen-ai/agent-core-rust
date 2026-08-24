@@ -62,7 +62,7 @@ use crate::jni_callback_duplex_task_executor::JniDuplexTaskExecutorBridge;
 use crate::jni_callback_matcher::{read_matcher_identity, JniCallbackMatcher};
 use crate::jni_callback_rail::{JniCallbackRail, DUPLEX_DISPATCH_CLASS};
 use crate::jni_stream_callback::JniStreamCallback;
-use crate::registry::{
+use openjiuwen_core::extension::a2a::agent_registry::{
     get_duplex_react_agent, register_duplex_react_agent, remove_duplex_react_agent,
 };
 
@@ -1068,7 +1068,7 @@ pub extern "system" fn duplex_native_register_callback(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::registry::{get_duplex_react_agent, register_duplex_react_agent};
+    use openjiuwen_core::extension::a2a::agent_registry::{get_duplex_react_agent, register_duplex_react_agent};
 
     fn test_card() -> AgentCard {
         AgentCard::new("duplex-jni-test", "DuplexJniTestAgent", "test host")
