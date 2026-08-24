@@ -1,0 +1,6 @@
+{
+  "name": "libjiuwenrust_napi.so",
+  "types": "./index.d.ts",
+  "version": "1.0.0",
+  "description": "Type surface for the openjiuwen-napi M1 Rust native module (add)."
+}

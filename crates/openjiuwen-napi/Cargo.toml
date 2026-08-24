@@ -1,0 +1,36 @@
+[package]
+name = "openjiuwen-napi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "NAPI bindings for openjiuwen-core — HarmonyOS/ArkTS native module"
+
+# NOTE (M1 — toolchain spike):
+# This milestone proves the OHOS cross-compile toolchain end-to-end with the
+# SMALLEST possible .so: a single `add(i32, i32) -> i32` exposed to ArkTS via
+# NAPI. We deliberately do NOT depend on openjiuwen-core yet, and we do NOT
+# depend on napi-rs/napi-sys (napi-rs does not officially support
+# *-linux-ohos targets — see napi-rs issue #1779; hand-written FFI mirrors the
+# openjiuwen-jni crate's "low-level binding + hand-written register" approach,
+# see crates/openjiuwen-jni/src/lib.rs:60). Once M1 is green, M2 adds the
+# openjiuwen-core dep + registry + tokio runtime + JSON helpers.
+#
+# (M2+) openjiuwen-core = { path = "../openjiuwen-core", default-features = false }
+[dependencies]
+
+[lib]
+name = "jiuwenrust_napi"
+crate-type = ["cdylib"]
+
+[features]
+# Compile-time log-level ceiling — passthrough to openjiuwen-core (added in M2,
+# mirroring crates/openjiuwen-jni/Cargo.toml:32-44). Kept here as a stub so the
+# feature matrix is identical to the sibling binding crates from day one.
+default = ["max_level_debug"]
+max_level_off = []
+max_level_error = []
+max_level_warn = []
+max_level_info = []
+max_level_debug = []
+max_level_trace = []

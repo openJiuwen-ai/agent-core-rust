@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "openjiuwen-napi M1 toolchain-spike entry module"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "openjiuwen-napi M1 ability"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "JiuwenNapiAdd"
+    }
+  ]
+}

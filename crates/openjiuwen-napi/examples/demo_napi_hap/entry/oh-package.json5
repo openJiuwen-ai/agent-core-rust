@@ -1,0 +1,9 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "openjiuwen-napi M1 toolchain-spike entry module.",
+  "main": "",
+  "author": "openjiuwen",
+  "license": "MIT",
+  "dependencies": {}
+}

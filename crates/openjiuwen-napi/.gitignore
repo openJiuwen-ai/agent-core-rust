@@ -1,0 +1,37 @@
+# Build artifacts
+target/
+**/build/
+**/.cxx/
+**/.test/
+
+# hvigor (DevEco build cache) — keep .gitignore/ts/json5 sources, ignore generated state
+**/.hvigor/cache/
+**/.hvigor/outputs/
+**/.hvigor/report/
+**/.hvigor/dependencyMap/
+
+# DevEco IDE state
+**/.idea/workspace.xml
+**/.idea/.deveco/cxx/
+**/.idea/.deveco/*.cache.json
+**/.idea/modules/
+**/.idea/modules.xml
+**/.idea/vcs.xml
+
+# ohpm node_modules equivalent — never commit
+**/oh_modules/
+**/oh-package-lock.json5
+
+# Compiled native libs / hap packages — produced, not source
+*.so
+*.hap
+*.abc
+
+# Signing materials live in user home, but if ever dropped here, ignore
+*.p12
+*.cer
+*.jks
+
+# Screenshots / ad-hoc run evidence (kept locally, not in repo)
+*.jpeg
+*.jpg

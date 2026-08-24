@@ -1,0 +1,42 @@
+{
+  "app": {
+    // signingConfigs is intentionally empty — signing materials (cert/key/
+    // profile/storePassword) are the developer's responsibility and live on
+    // the dev machine (DevEco UI: Project Structure → Signing → "Automatically
+    // generate"). They contain private keys, so they are NEVER committed.
+    // To build a runnable signed HAP: open this project in DevEco, generate
+    // signing, and hvigor will fill `signingConfigs[0]` + set
+    // `products[0].signingConfig = "default"` for you. The committed state
+    // builds an UNSIGNED hap (SignHap is skipped) — enough for compile checks.
+    "signingConfigs": [],
+    "products": [
+      {
+        "name": "default",
+        "compatibleSdkVersion": "5.0.0(12)",
+        "runtimeOS": "HarmonyOS"
+      }
+    ],
+    "buildModeSet": [
+      {
+        "name": "debug"
+      },
+      {
+        "name": "release"
+      }
+    ]
+  },
+  "modules": [
+    {
+      "name": "entry",
+      "srcPath": "./entry",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
+    }
+  ]
+}

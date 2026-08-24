@@ -1,0 +1,9 @@
+/node_modules
+/oh_modules
+**/oh_modules
+/.hvigor
+.cxx
+/.test
+/build
+/entry/build
+/oh-package-lock.json5
