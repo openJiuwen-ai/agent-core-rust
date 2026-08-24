@@ -19,7 +19,7 @@
 
 use std::sync::Arc;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::foundation::tool::mcp::task::McpTaskClientCapabilities;
 
 /// Require that the supplied task client is present, else build the java-style
@@ -112,10 +112,7 @@ mod tests {
                 None,
             ))
         }
-        async fn fetch_final_result(
-            &self,
-            _task_id: &str,
-        ) -> Result<serde_json::Value, BaseError> {
+        async fn fetch_final_result(&self, _task_id: &str) -> Result<serde_json::Value, BaseError> {
             Ok(serde_json::json!({}))
         }
     }

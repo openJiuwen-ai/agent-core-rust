@@ -24,9 +24,9 @@ use std::sync::Arc;
 use serde_json::Value;
 use tokio::task_local;
 
+use super::remote_delegation_progress::RemoteDelegationProgressPayload;
 use crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter;
 use crate::session::agent_session::TaskScopedAgentSessionApi;
-use super::remote_delegation_progress::RemoteDelegationProgressPayload;
 
 /// Extra-map key under which Java stashed the context engine.
 pub const CONTEXT_ENGINE_EXTRA_KEY: &str = "_react_context_engine";
@@ -321,7 +321,10 @@ mod tests {
             let p = RemoteDelegationProgressPayload::new("sa", "working").with_mcp_task_id("m1");
             bind_remote_delegation_progress_payload(Some(p.clone()));
             assert_eq!(
-                get_remote_delegation_progress_payload().as_ref().unwrap().mcp_task_id,
+                get_remote_delegation_progress_payload()
+                    .as_ref()
+                    .unwrap()
+                    .mcp_task_id,
                 p.mcp_task_id
             );
 

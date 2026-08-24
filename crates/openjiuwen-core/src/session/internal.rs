@@ -28,11 +28,11 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::graph::ActorManager;
 use crate::session::callback::CallbackManager;
 use crate::session::checkpointer::{
-    CheckpointSession, SharedCheckpointer, get_default_checkpointer,
+    get_default_checkpointer, CheckpointSession, SharedCheckpointer,
 };
-use crate::graph::ActorManager;
 use crate::session::config::Config;
 use crate::session::state_traits::{InMemoryState, State, WorkflowCommitState};
 use crate::session::stream_emitter::StreamWriterManager;
@@ -92,11 +92,7 @@ pub trait BaseSession: CheckpointSession {
     /// Create a node-scoped child state if this session's state is
     /// workflow-scoped (`WorkflowCommitState`), else `None` (caller reuses the
     /// parent's state). Replaces Java's `state instanceof WorkflowStateCollection`.
-    fn create_node_state(
-        &self,
-        _node_id: &str,
-        _parent_id: &str,
-    ) -> Option<Arc<dyn State>> {
+    fn create_node_state(&self, _node_id: &str, _parent_id: &str) -> Option<Arc<dyn State>> {
         None
     }
     /// Parent session (NodeSession/WorkflowSession hold one).
@@ -475,10 +471,7 @@ impl BaseSession for SubWorkflowSession {
         self
     }
     fn actor_manager(&self) -> Option<Arc<dyn ActorManager>> {
-        self.actor_manager
-            .lock()
-            .ok()
-            .and_then(|m| m.clone())
+        self.actor_manager.lock().ok().and_then(|m| m.clone())
     }
     fn close(&self) {
         self.close_shutdown();
@@ -588,10 +581,7 @@ impl WorkflowSession {
     }
 
     /// `WorkflowSession(workflowId, parent)` -> `new(workflowId, parent, None, None, None)`.
-    pub fn with_parent(
-        workflow_id: Option<&str>,
-        parent: Option<Arc<dyn BaseSession>>,
-    ) -> Self {
+    pub fn with_parent(workflow_id: Option<&str>, parent: Option<Arc<dyn BaseSession>>) -> Self {
         Self::new(workflow_id, parent, None, None, None)
     }
 
@@ -685,9 +675,7 @@ impl BaseSession for WorkflowSession {
         &self.workflow_id
     }
     fn create_node_state(&self, node_id: &str, parent_id: &str) -> Option<Arc<dyn State>> {
-        Some(Arc::new(
-            self.state.create_node_state(node_id, parent_id),
-        ))
+        Some(Arc::new(self.state.create_node_state(node_id, parent_id)))
     }
     fn parent(&self) -> Option<Arc<dyn BaseSession>> {
         self.parent.clone()

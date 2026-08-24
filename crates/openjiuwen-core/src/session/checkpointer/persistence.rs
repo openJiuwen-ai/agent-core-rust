@@ -29,15 +29,15 @@ use async_trait::async_trait;
 use serde_json::{Map, Value};
 
 use super::{
-    CheckpointSession, Checkpointer, CheckpointerProvider, SessionSnapshot, SharedCheckpointer,
-    Storage, WorkflowSnapshot, SESSION_NAMESPACE_AGENT, SESSION_NAMESPACE_WORKFLOW,
-    TYPE_PERSISTENCE, WORKFLOW_NAMESPACE_GRAPH, build_key, build_key_with_namespace,
+    build_key, build_key_with_namespace, CheckpointSession, Checkpointer, CheckpointerProvider,
+    SessionSnapshot, SharedCheckpointer, Storage, WorkflowSnapshot, SESSION_NAMESPACE_AGENT,
+    SESSION_NAMESPACE_WORKFLOW, TYPE_PERSISTENCE, WORKFLOW_NAMESPACE_GRAPH,
 };
 use crate::common::constants::INTERACTIVE_INPUT;
-use crate::common::exception::{BaseError, StatusCode, build_error, build_error_with_kv};
+use crate::common::exception::{build_error, build_error_with_kv, BaseError, StatusCode};
 use crate::extension::store::kv::{BaseKVStore, RedisValue, SqliteKVStore, StoreError};
-use crate::session::constants::FORCE_DEL_WORKFLOW_STATE_KEY;
 use crate::graph::{GraphStore, GraphStoreState, TASK_STATUS_INTERRUPT};
+use crate::session::constants::FORCE_DEL_WORKFLOW_STATE_KEY;
 use crate::session::interaction::InteractiveInput;
 
 // ---- dump-type marker + blob-name constants (Java parity) ----
@@ -381,7 +381,12 @@ impl PersistenceGraphStore {
         build_key_with_namespace(session_id, WORKFLOW_NAMESPACE_GRAPH, ns, &[GRAPH_DATA_TYPE])
     }
     fn value_key(session_id: &str, ns: &str) -> String {
-        build_key_with_namespace(session_id, WORKFLOW_NAMESPACE_GRAPH, ns, &[GRAPH_DATA_VALUE])
+        build_key_with_namespace(
+            session_id,
+            WORKFLOW_NAMESPACE_GRAPH,
+            ns,
+            &[GRAPH_DATA_VALUE],
+        )
     }
 }
 
@@ -465,12 +470,7 @@ impl PersistenceCheckpointer {
     }
 
     fn workflow_snapshot_key(session_id: &str, workflow_id: &str) -> String {
-        build_key_with_namespace(
-            session_id,
-            WORKFLOW_SNAPSHOT_NAMESPACE,
-            workflow_id,
-            &[],
-        )
+        build_key_with_namespace(session_id, WORKFLOW_SNAPSHOT_NAMESPACE, workflow_id, &[])
     }
 
     /// Synchronous existence check (prefix scan over `session_id:`). Used by
@@ -528,8 +528,9 @@ impl Checkpointer for PersistenceCheckpointer {
         snapshot: &WorkflowSnapshot,
     ) -> Result<(), BaseError> {
         let key = Self::workflow_snapshot_key(session_id, workflow_id);
-        let json = serde_json::to_string(snapshot)
-            .map_err(|e| build_error(StatusCode::SessionError, format!("wf snapshot encode: {e}")))?;
+        let json = serde_json::to_string(snapshot).map_err(|e| {
+            build_error(StatusCode::SessionError, format!("wf snapshot encode: {e}"))
+        })?;
         self.kv
             .set(&key, &RedisValue::from_string(json))
             .map_err(map_store_err)
@@ -557,11 +558,7 @@ impl Checkpointer for PersistenceCheckpointer {
         Ok(Some(snap))
     }
 
-    async fn clear_workflow(
-        &self,
-        session_id: &str,
-        workflow_id: &str,
-    ) -> Result<(), BaseError> {
+    async fn clear_workflow(&self, session_id: &str, workflow_id: &str) -> Result<(), BaseError> {
         self.kv
             .delete(&Self::workflow_snapshot_key(session_id, workflow_id))
             .map_err(map_store_err)
@@ -967,7 +964,10 @@ mod tests {
 
         // A second pre with no inputs and no force-delete should error (state lingers).
         let err = cp.pre_workflow_execute(&sess, None).unwrap_err();
-        assert_eq!(err.status(), StatusCode::CheckpointerPreWorkflowExecutionError);
+        assert_eq!(
+            err.status(),
+            StatusCode::CheckpointerPreWorkflowExecutionError
+        );
     }
 
     #[test]
@@ -975,7 +975,8 @@ mod tests {
         let cp = cp();
         let sess = TestSession::new_workflow("w2", "wf-1");
         cp.pre_workflow_execute(&sess, None).unwrap();
-        cp.post_workflow_execute(&sess, Some(&Value::Null), None).unwrap();
+        cp.post_workflow_execute(&sess, Some(&Value::Null), None)
+            .unwrap();
         assert!(!cp.session_exists_sync("w2"));
     }
 
@@ -1058,10 +1059,7 @@ mod tests {
         // Agent state gone too.
         let sess2 = TestSession::new_agent("r1", "agent-x");
         cp.pre_agent_execute(&sess2, None).unwrap();
-        assert!(sess2
-            .state()
-            .get(&Value::String("k".to_string()))
-            .is_none());
+        assert!(sess2.state().get(&Value::String("k".to_string())).is_none());
     }
 
     // ---- provider ----
@@ -1136,17 +1134,25 @@ mod tests {
         {
             let cp = p.create(&conf).unwrap();
             let snap = SessionSnapshot::from_messages(&sample_messages());
-            rt.block_on(async { cp.save("persist:1", &snap).await }).unwrap();
+            rt.block_on(async { cp.save("persist:1", &snap).await })
+                .unwrap();
             // Recover within the same instance to confirm it's a real KV store,
             // not the in-memory fallback (which would lose the data on drop).
-            let got = rt.block_on(async { cp.recover("persist:1").await }).unwrap();
-            assert!(got.is_some(), "in-instance recover should find the snapshot");
+            let got = rt
+                .block_on(async { cp.recover("persist:1").await })
+                .unwrap();
+            assert!(
+                got.is_some(),
+                "in-instance recover should find the snapshot"
+            );
         }
         // Drop the first checkpointer, build a fresh one from the same conf —
         // the snapshot must survive across instances (true persistence).
         {
             let cp = p.create(&conf).unwrap();
-            let got = rt.block_on(async { cp.recover("persist:1").await }).unwrap();
+            let got = rt
+                .block_on(async { cp.recover("persist:1").await })
+                .unwrap();
             assert!(
                 got.is_some(),
                 "snapshot must survive across checkpointer instances (sqlite persisted)"
@@ -1162,17 +1168,13 @@ mod tests {
         // Tier 1 (with_kv_store) must win over tier 2 (conf). Build a provider
         // with an in-process store AND a sqlite conf — the injected store is
         // what the checkpointer should use, not a fresh sqlite db.
-        let p = PersistenceCheckpointerProvider::with_kv_store(Arc::new(
-            InProcessRedisClient::new(),
-        ));
+        let p =
+            PersistenceCheckpointerProvider::with_kv_store(Arc::new(InProcessRedisClient::new()));
         // A sqlite conf that points at a *different* (nonexistent dir) path —
         // if tier 2 were used, create would error trying to open it. If tier 1
         // wins, the conf is never consulted and create succeeds.
         let mut conf = HashMap::new();
-        conf.insert(
-            "db_type".to_string(),
-            Value::String("sqlite".to_string()),
-        );
+        conf.insert("db_type".to_string(), Value::String("sqlite".to_string()));
         conf.insert(
             "db_path".to_string(),
             Value::String("/nonexistent-dir/no-such-file.db".to_string()),
@@ -1180,7 +1182,8 @@ mod tests {
         let cp = p.create(&conf).unwrap();
         let rt = tokio::runtime::Runtime::new().unwrap();
         let snap = SessionSnapshot::from_messages(&sample_messages());
-        rt.block_on(async { cp.save("inj:1", &snap).await }).unwrap();
+        rt.block_on(async { cp.save("inj:1", &snap).await })
+            .unwrap();
         let got = rt.block_on(async { cp.recover("inj:1").await }).unwrap();
         assert!(got.is_some());
     }
@@ -1191,10 +1194,7 @@ mod tests {
         // misconfiguration instead of silently falling back to in-memory.
         let p = PersistenceCheckpointerProvider::new();
         let mut conf = HashMap::new();
-        conf.insert(
-            "db_type".to_string(),
-            Value::String("sqlite".to_string()),
-        );
+        conf.insert("db_type".to_string(), Value::String("sqlite".to_string()));
         // Match on Err directly — the Ok variant holds a `SharedCheckpointer`
         // (`Arc<dyn Checkpointer>`) which isn't Debug, so `unwrap_err` cannot
         // format it if the assertion regresses.
@@ -1221,7 +1221,8 @@ mod tests {
         let cp = p.create(&conf).unwrap();
         let rt = tokio::runtime::Runtime::new().unwrap();
         let snap = SessionSnapshot::from_messages(&sample_messages());
-        rt.block_on(async { cp.save("unk:1", &snap).await }).unwrap();
+        rt.block_on(async { cp.save("unk:1", &snap).await })
+            .unwrap();
         let got = rt.block_on(async { cp.recover("unk:1").await }).unwrap();
         assert!(got.is_some());
     }

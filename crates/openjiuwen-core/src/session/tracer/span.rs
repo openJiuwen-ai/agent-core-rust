@@ -465,7 +465,10 @@ mod tests {
         span.append_stream_output(json!(1));
         span.append_stream_output(json!(2));
         assert_eq!(span.stream_inputs.as_ref().unwrap().len(), 1);
-        assert_eq!(span.stream_outputs.as_ref().unwrap(), &vec![json!(1), json!(2)]);
+        assert_eq!(
+            span.stream_outputs.as_ref().unwrap(),
+            &vec![json!(1), json!(2)]
+        );
     }
 
     #[test]
@@ -474,7 +477,10 @@ mod tests {
         let mut w = SpanKind::Workflow(TraceWorkflowSpan::new("t", "w1", Some("a1"), "n"));
         a.append_child_invoke_id("w1");
         match &a {
-            SpanKind::Agent(s) => assert_eq!(s.base.child_invokes_id.as_deref(), Some(&["w1".to_string()][..])),
+            SpanKind::Agent(s) => assert_eq!(
+                s.base.child_invokes_id.as_deref(),
+                Some(&["w1".to_string()][..])
+            ),
             _ => unreachable!(),
         }
         assert_eq!(a.invoke_id(), "a1");

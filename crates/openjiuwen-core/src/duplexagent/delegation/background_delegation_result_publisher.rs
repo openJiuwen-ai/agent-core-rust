@@ -224,7 +224,8 @@ impl BackgroundDelegationResultPublisher {
     /// Copy `task.metadata[tool_name]` into the payload if non-blank. Mirrors
     /// java `copyToolName`.
     fn copy_tool_name(task: &Task, payload: &mut Map<String, Value>) {
-        let tool_name = Self::read_task_metadata(task, InFlightDelegationKeys::METADATA_EVENT_TOOL_NAME);
+        let tool_name =
+            Self::read_task_metadata(task, InFlightDelegationKeys::METADATA_EVENT_TOOL_NAME);
         if !tool_name.is_empty() {
             payload.insert("tool_name".into(), Value::String(tool_name));
         }
@@ -257,12 +258,17 @@ mod tests {
     }
     impl RecordingSink {
         fn new() -> Self {
-            Self { published: Mutex::new(Vec::new()) }
+            Self {
+                published: Mutex::new(Vec::new()),
+            }
         }
     }
     impl McpAsyncTaskResultSink for RecordingSink {
         fn publish(&self, session_id: &str, data: Value) {
-            self.published.lock().unwrap().push((session_id.to_string(), data));
+            self.published
+                .lock()
+                .unwrap()
+                .push((session_id.to_string(), data));
         }
         fn publish_error(&self, _session_id: &str, _error: &BaseError) {}
         fn close(&self, _session_id: &str) {}
@@ -365,22 +371,32 @@ mod tests {
 
     #[test]
     fn is_mcp_cancelled_tool_result_detects_cancelled_stage() {
-        assert!(BackgroundDelegationResultPublisher::is_mcp_cancelled_tool_result(
-            &json!({"_meta": {"stage": "cancelled"}})
-        ));
+        assert!(
+            BackgroundDelegationResultPublisher::is_mcp_cancelled_tool_result(
+                &json!({"_meta": {"stage": "cancelled"}})
+            )
+        );
         // case-insensitive
-        assert!(BackgroundDelegationResultPublisher::is_mcp_cancelled_tool_result(
-            &json!({"_meta": {"stage": "CANCELLED"}})
-        ));
-        assert!(!BackgroundDelegationResultPublisher::is_mcp_cancelled_tool_result(
-            &json!({"_meta": {"stage": "working"}})
-        ));
-        assert!(!BackgroundDelegationResultPublisher::is_mcp_cancelled_tool_result(
-            &json!({"output": "no meta"})
-        ));
-        assert!(!BackgroundDelegationResultPublisher::is_mcp_cancelled_tool_result(
-            &json!({"_meta": {"stage": null}})
-        ));
+        assert!(
+            BackgroundDelegationResultPublisher::is_mcp_cancelled_tool_result(
+                &json!({"_meta": {"stage": "CANCELLED"}})
+            )
+        );
+        assert!(
+            !BackgroundDelegationResultPublisher::is_mcp_cancelled_tool_result(
+                &json!({"_meta": {"stage": "working"}})
+            )
+        );
+        assert!(
+            !BackgroundDelegationResultPublisher::is_mcp_cancelled_tool_result(
+                &json!({"output": "no meta"})
+            )
+        );
+        assert!(
+            !BackgroundDelegationResultPublisher::is_mcp_cancelled_tool_result(
+                &json!({"_meta": {"stage": null}})
+            )
+        );
     }
 
     #[test]

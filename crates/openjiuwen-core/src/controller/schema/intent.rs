@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::controller::schema::event::Event;
 
 /// Intent type enumeration. Mirrors java `IntentType` (9 variants) with
@@ -177,10 +177,10 @@ impl Intent {
             ));
         }
 
-        let blank = |s: &Option<String>| -> bool { s.as_ref().map_or(true, |v| v.trim().is_empty()) };
-        let empty_list = |l: &Option<Vec<String>>| -> bool {
-            l.as_ref().map_or(true, |v| v.is_empty())
-        };
+        let blank =
+            |s: &Option<String>| -> bool { s.as_ref().map_or(true, |v| v.trim().is_empty()) };
+        let empty_list =
+            |l: &Option<Vec<String>>| -> bool { l.as_ref().map_or(true, |v| v.is_empty()) };
 
         match self.intent_type {
             IntentType::CreateTask => {

@@ -21,8 +21,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
-use crate::context_engine::context_utils::{estimate_message_tokens, estimate_tokens, replace_messages};
+use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::context_engine::context_utils::{
+    estimate_message_tokens, estimate_tokens, replace_messages,
+};
 use crate::context_engine::processor::base::{ProcessResult, ProcessorContext};
 use crate::context_engine::processor::{ContextEvent, ContextProcessor};
 use crate::context_engine::schema::ContextWindow;
@@ -124,7 +126,10 @@ impl std::fmt::Debug for RoundLevelCompressorConfig {
             .field("trigger_total_tokens", &self.trigger_total_tokens)
             .field("target_total_tokens", &self.target_total_tokens)
             .field("keep_recent_messages", &self.keep_recent_messages)
-            .field("compression_call_max_tokens", &self.compression_call_max_tokens)
+            .field(
+                "compression_call_max_tokens",
+                &self.compression_call_max_tokens,
+            )
             .field("first_pass_target_tokens", &self.first_pass_target_tokens)
             .field("second_pass_target_tokens", &self.second_pass_target_tokens)
             .field("third_pass_target_tokens", &self.third_pass_target_tokens)
@@ -306,9 +311,9 @@ impl RoundLevelCompressor {
             return Ok(working);
         }
 
-        if let Some(recursive_updated) =
-            self.run_recursive_compression(&working, ctx, system, tools, keep_recent)
-                .await?
+        if let Some(recursive_updated) = self
+            .run_recursive_compression(&working, ctx, system, tools, keep_recent)
+            .await?
         {
             working = recursive_updated;
         }
@@ -471,7 +476,11 @@ impl RoundLevelCompressor {
     // ---------------------- target builders ----------------------
 
     /// Mirrors Java `buildRawTargets`.
-    fn build_raw_targets(&self, messages: &[BaseMessage], compress_end: i64) -> Vec<CompressTarget> {
+    fn build_raw_targets(
+        &self,
+        messages: &[BaseMessage],
+        compress_end: i64,
+    ) -> Vec<CompressTarget> {
         let mut targets = Vec::new();
         let mut block_no = 1;
         let mut cursor: i64 = 0;
@@ -977,7 +986,8 @@ impl RoundLevelCompressor {
         let mut reference_lines: Vec<String> = Vec::new();
         for index in 0..context_messages.len() as i64 {
             if !target_indices.contains(&index) && index < protected_recent_start {
-                reference_lines.push(self.serialize_message(index, &context_messages[index as usize]));
+                reference_lines
+                    .push(self.serialize_message(index, &context_messages[index as usize]));
             }
         }
 
@@ -991,12 +1001,17 @@ impl RoundLevelCompressor {
             ));
             target_lines.push(format!("- current_level: l{}", target.current_level));
             target_lines.push(format!("- next_level: l{}", target.next_level));
-            target_lines.push(format!("- source_block_count: {}", target.source_block_count));
+            target_lines.push(format!(
+                "- source_block_count: {}",
+                target.source_block_count
+            ));
             for offset in 0..target.messages.len() {
-                target_lines.push(self.serialize_message(
-                    target.start_idx + offset as i64,
-                    &target.messages[offset],
-                ));
+                target_lines.push(
+                    self.serialize_message(
+                        target.start_idx + offset as i64,
+                        &target.messages[offset],
+                    ),
+                );
             }
             target_lines.push(String::new());
         }
@@ -1143,7 +1158,8 @@ impl RoundLevelCompressor {
                 continue;
             }
             let replacement_message = self.build_memory_message(&summary, target);
-            if !self.has_compression_benefit(ctx, &target.messages, &[replacement_message.clone()]) {
+            if !self.has_compression_benefit(ctx, &target.messages, &[replacement_message.clone()])
+            {
                 continue;
             }
             replacements.push(Replacement {
@@ -1333,7 +1349,9 @@ impl RoundLevelCompressor {
             //   fn count_tools_tokens(&self, tools: &[ToolInfo]) -> Option<u32>;
             // to the ProcessorContext trait. Best-effort here: sum estimate_tokens over each
             // tool's JSON serialization (matches Java's fallback path exactly).
-            let tools_tokens = tools.map(|t| count_tools_tokens_best_effort(t)).unwrap_or(0);
+            let tools_tokens = tools
+                .map(|t| count_tools_tokens_best_effort(t))
+                .unwrap_or(0);
             return n + tools_tokens;
         }
         let mut total: u32 = all.iter().map(|m| estimate_message_tokens(m)).sum();
@@ -1402,11 +1420,7 @@ impl RoundLevelCompressor {
     }
 
     /// Mirrors Java `countMessageTokens`.
-    fn count_message_tokens(
-        &self,
-        messages: &[BaseMessage],
-        ctx: &dyn ProcessorContext,
-    ) -> u32 {
+    fn count_message_tokens(&self, messages: &[BaseMessage], ctx: &dyn ProcessorContext) -> u32 {
         if let Some(n) = ctx.count_messages_tokens(messages) {
             return n;
         }
@@ -1456,10 +1470,7 @@ impl RoundLevelCompressor {
         let mut end_idx = start;
         while end_idx + 1 <= compress_end {
             let next = &messages[(end_idx + 1) as usize];
-            if next.role == "assistant"
-                && !has_tool_calls(next)
-                && looks_like_ack(next)
-            {
+            if next.role == "assistant" && !has_tool_calls(next) && looks_like_ack(next) {
                 end_idx += 1;
             } else {
                 break;
@@ -1953,16 +1964,24 @@ mod tests {
             "Understood. I have recorded this compressed context."
         )));
         assert!(!looks_like_ack(&assistant_final("ok")));
-        assert!(!looks_like_ack(&user_msg("Understood. I have recorded this compressed context.")));
+        assert!(!looks_like_ack(&user_msg(
+            "Understood. I have recorded this compressed context."
+        )));
     }
 
     #[test]
     fn is_valid_blocks_payload_checks_shape() {
         assert!(is_valid_blocks_payload(&serde_json::json!({"blocks":[]})));
-        assert!(is_valid_blocks_payload(&serde_json::json!({"blocks":[{"block_id":"b1","summary":"s"}]})));
+        assert!(is_valid_blocks_payload(
+            &serde_json::json!({"blocks":[{"block_id":"b1","summary":"s"}]})
+        ));
         assert!(!is_valid_blocks_payload(&serde_json::Value::Null));
-        assert!(!is_valid_blocks_payload(&serde_json::json!({"not_blocks":1})));
-        assert!(!is_valid_blocks_payload(&serde_json::json!({"blocks":"notarray"})));
+        assert!(!is_valid_blocks_payload(
+            &serde_json::json!({"not_blocks":1})
+        ));
+        assert!(!is_valid_blocks_payload(
+            &serde_json::json!({"blocks":"notarray"})
+        ));
     }
 
     #[test]
@@ -2007,17 +2026,17 @@ mod tests {
     fn build_head_tail_truncated_text_basic() {
         let p = RoundLevelCompressor::new(small_config()).unwrap();
         // kept_chars <= 0 -> marker only
-        assert_eq!(p.build_head_tail_truncated_text("abc", 0), "...[TRUNCATED]...");
+        assert_eq!(
+            p.build_head_tail_truncated_text("abc", 0),
+            "...[TRUNCATED]..."
+        );
         // Java: kept=5, ratio=0.2 -> head_chars=(int)(5*0.2)=1, tail_chars=4.
         // head="a", tail="ghij" -> "a\n...[TRUNCATED]...\nghij"
         let out = p.build_head_tail_truncated_text("abcdefghij", 5);
         assert!(out.contains("a\n"));
         assert!(out.contains("...[TRUNCATED]..."));
         assert!(out.contains("ghij"));
-        assert_eq!(
-            out,
-            "a\n...[TRUNCATED]...\nghij".to_string()
-        );
+        assert_eq!(out, "a\n...[TRUNCATED]...\nghij".to_string());
         // kept=1, ratio=0.2 -> head_chars=(int)(1*0.2)=0, tail_chars=1 -> tail only
         let head_only = p.build_head_tail_truncated_text("abc", 1);
         assert_eq!(head_only, "c");
@@ -2116,7 +2135,11 @@ mod tests {
     #[test]
     fn find_l0_block_end_stops_at_round_level_block() {
         let p = RoundLevelCompressor::new(small_config()).unwrap();
-        let messages = vec![user_msg("q"), memory_block("mem", None), assistant_final("a")];
+        let messages = vec![
+            user_msg("q"),
+            memory_block("mem", None),
+            assistant_final("a"),
+        ];
         // start_idx=0; index 0 is user (non-fallback) -> lastNonRound=0; index 1 is fallback -> break
         let l0 = p.find_l0_block_end(&messages, 0, 2);
         assert_eq!(l0.end_idx, 0);
@@ -2127,7 +2150,11 @@ mod tests {
     fn find_round_level_block_end_includes_ack_assistants() {
         let p = RoundLevelCompressor::new(small_config()).unwrap();
         let ack = assistant_final("Understood. I have recorded this compressed context.");
-        let messages = vec![memory_block("mem", None), ack, assistant_final("real answer")];
+        let messages = vec![
+            memory_block("mem", None),
+            ack,
+            assistant_final("real answer"),
+        ];
         // start=0; end+1=1 is ack assistant without tool_calls -> extend; end+1=2 is non-ack -> stop
         let end = p.find_round_level_block_end(&messages, 0, 2);
         assert_eq!(end, 1);
@@ -2172,10 +2199,7 @@ mod tests {
     #[test]
     fn collect_round_level_memory_targets_groups_blocks() {
         let p = RoundLevelCompressor::new(small_config()).unwrap();
-        let messages = vec![
-            memory_block("m1", Some(1)),
-            memory_block("m2", Some(1)),
-        ];
+        let messages = vec![memory_block("m1", Some(1)), memory_block("m2", Some(1))];
         let targets = p.collect_round_level_memory_targets(&messages, 1);
         assert_eq!(targets.len(), 2);
         assert_eq!(targets[0].block_id, "memory_1");
@@ -2257,10 +2281,7 @@ mod tests {
     #[test]
     fn build_recursive_merge_targets_merges_adjacent() {
         let p = RoundLevelCompressor::new(small_config()).unwrap();
-        let messages = vec![
-            memory_block("m1", Some(1)),
-            memory_block("m2", Some(1)),
-        ];
+        let messages = vec![memory_block("m1", Some(1)), memory_block("m2", Some(1))];
         let merged = p.build_recursive_merge_targets(&messages, 1);
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].start_idx, 0);
@@ -2356,7 +2377,9 @@ mod tests {
             next_level: 1,
             source_block_count: 1,
         }];
-        assert!(p.build_json_replacements(&ctx, &targets, &Value::Null).is_empty());
+        assert!(p
+            .build_json_replacements(&ctx, &targets, &Value::Null)
+            .is_empty());
         assert!(p
             .build_json_replacements(&ctx, &targets, &serde_json::json!({"blocks": "nope"}))
             .is_empty());
@@ -2430,9 +2453,11 @@ mod tests {
         let ev = result.event.unwrap();
         assert_eq!(ev.event_type.as_deref(), Some("RoundLevelCompressor"));
         assert_eq!(ev.messages_to_modify.len(), 2); // range(0, 1) = [0,1]
-        // context mutated to a single truncated message
+                                                    // context mutated to a single truncated message
         assert_eq!(ctx.messages.len(), 1);
-        assert!(ctx.messages[0].content_str().starts_with(ROUND_LEVEL_FALLBACK_MARKER));
+        assert!(ctx.messages[0]
+            .content_str()
+            .starts_with(ROUND_LEVEL_FALLBACK_MARKER));
         // returned messages is empty (Java List.of())
         assert!(result.messages.unwrap().is_empty());
     }
@@ -2508,7 +2533,11 @@ mod tests {
     #[test]
     fn serialize_tool_returns_json_string() {
         use crate::foundation::tool::tool_info::ToolInfo;
-        let tool = ToolInfo::new("t", "d", serde_json::json!({"type":"object","properties":{}}));
+        let tool = ToolInfo::new(
+            "t",
+            "d",
+            serde_json::json!({"type":"object","properties":{}}),
+        );
         let s = serialize_tool(&tool);
         assert!(s.contains("t"));
     }

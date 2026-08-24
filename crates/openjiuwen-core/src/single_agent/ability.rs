@@ -1,8 +1,8 @@
+use async_trait::async_trait;
 use std::collections::HashMap;
 use std::sync::Arc;
-use async_trait::async_trait;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::foundation::llm::message::ToolMessage;
 use crate::foundation::llm::tool_call::ToolCall;
 use crate::foundation::tool::tool_card::{Tool, ToolCard};
@@ -164,10 +164,18 @@ impl BaseAbilityManager {
     pub fn add(&mut self, card: ToolCard) -> AddAbilityResult {
         let name = card.name().to_string();
         if self.tools.contains_key(&name) {
-            AddAbilityResult { name, added: false, reason: "already exists".to_string() }
+            AddAbilityResult {
+                name,
+                added: false,
+                reason: "already exists".to_string(),
+            }
         } else {
             self.tools.insert(name.clone(), card);
-            AddAbilityResult { name, added: true, reason: String::new() }
+            AddAbilityResult {
+                name,
+                added: true,
+                reason: String::new(),
+            }
         }
     }
 
@@ -177,7 +185,11 @@ impl BaseAbilityManager {
         let name = card.name().to_string();
         self.tools.insert(name.clone(), card);
         self.tool_instances.insert(name.clone(), tool);
-        AddAbilityResult { name, added: true, reason: String::new() }
+        AddAbilityResult {
+            name,
+            added: true,
+            reason: String::new(),
+        }
     }
 
     /// Add an ability of any kind. Mirrors java `add(Object ability)` — the
@@ -207,7 +219,11 @@ impl BaseAbilityManager {
                 self.mcp_servers.insert(key.clone(), v);
             }
         }
-        AddAbilityResult { name: key, added: true, reason: String::new() }
+        AddAbilityResult {
+            name: key,
+            added: true,
+            reason: String::new(),
+        }
     }
 
     /// Add a workflow descriptor (java `WorkflowCard`).
@@ -298,7 +314,11 @@ impl BaseAbilityManager {
     pub fn set_tool_description(&self, _tool_name: &str, _description: &str) {}
 
     /// Set context engine reference (for reloader tool).
-    pub fn set_context_engine(&mut self, _engine: Option<crate::context_engine::engine::ContextEngine>) {}
+    pub fn set_context_engine(
+        &mut self,
+        _engine: Option<crate::context_engine::engine::ContextEngine>,
+    ) {
+    }
 }
 
 #[async_trait]
@@ -369,24 +389,28 @@ impl AbilityManager for BaseAbilityManager {
                             tc.id.as_deref().unwrap_or(""),
                             &serde_json::to_string(&result).unwrap_or_default(),
                         );
-                        results.push(ToolExecutionEntry { result, tool_message: Some(tool_msg) });
+                        results.push(ToolExecutionEntry {
+                            result,
+                            tool_message: Some(tool_msg),
+                        });
                     }
                     Err(e) => {
-                        let error_msg = format!("Tool '{}' execution error: {}", tool_name, e.message());
-                        let tool_msg = ToolMessage::new(
-                            tc.id.as_deref().unwrap_or(""),
-                            &error_msg,
-                        );
-                        results.push(ToolExecutionEntry { result: serde_json::json!({"error": error_msg}), tool_message: Some(tool_msg) });
+                        let error_msg =
+                            format!("Tool '{}' execution error: {}", tool_name, e.message());
+                        let tool_msg = ToolMessage::new(tc.id.as_deref().unwrap_or(""), &error_msg);
+                        results.push(ToolExecutionEntry {
+                            result: serde_json::json!({"error": error_msg}),
+                            tool_message: Some(tool_msg),
+                        });
                     }
                 }
             } else {
                 let error_msg = format!("Tool '{}' not found", tool_name);
-                let tool_msg = ToolMessage::new(
-                    tc.id.as_deref().unwrap_or(""),
-                    &error_msg,
-                );
-                results.push(ToolExecutionEntry { result: serde_json::json!({"error": error_msg}), tool_message: Some(tool_msg) });
+                let tool_msg = ToolMessage::new(tc.id.as_deref().unwrap_or(""), &error_msg);
+                results.push(ToolExecutionEntry {
+                    result: serde_json::json!({"error": error_msg}),
+                    tool_message: Some(tool_msg),
+                });
             }
         }
 
@@ -459,10 +483,7 @@ impl AbilityManager for BaseAbilityManager {
         };
 
         let content = serde_json::to_string(&result).unwrap_or_default();
-        let tool_message = ToolMessage::new(
-            tool_call.id.as_deref().unwrap_or(""),
-            &content,
-        );
+        let tool_message = ToolMessage::new(tool_call.id.as_deref().unwrap_or(""), &content);
         // session is currently unused on the rust invoke path (the global
         // registry's `Tool::invoke` takes only args); the java path threads
         // it via `SessionContextHolder`. Documented-unused.
@@ -513,11 +534,7 @@ pub fn normalize_python_like_json(raw: &str) -> String {
 /// java `buildExecutionError(toolCall, message)`.
 fn build_execution_error(tool_call: &ToolCall, message: &str) -> AbilityExecutionError {
     let tool_message = ToolMessage::new(tool_call.id.as_deref().unwrap_or(""), message);
-    AbilityExecutionError::new(
-        StatusCode::AgentToolExecutionError,
-        message,
-        tool_message,
-    )
+    AbilityExecutionError::new(StatusCode::AgentToolExecutionError, message, tool_message)
 }
 
 /// Result of adding an ability.
@@ -604,15 +621,20 @@ impl ToolExecutor for BaseAbilityManager {
                 let msg = e.inner().message().to_string();
                 build_error(e.inner().status(), msg)
             })?;
-        Ok(ToolExecutionResult::new(entry.result, entry.tool_message.unwrap_or_else(|| ToolMessage::new("", ""))))
+        Ok(ToolExecutionResult::new(
+            entry.result,
+            entry
+                .tool_message
+                .unwrap_or_else(|| ToolMessage::new("", "")),
+        ))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foundation::tool::tool_card::ToolCard;
     use crate::foundation::tool::function::LocalFunction;
+    use crate::foundation::tool::tool_card::ToolCard;
 
     #[test]
     fn ability_manager_add() {
@@ -714,7 +736,10 @@ mod tests {
         let results = AbilityManager::execute(&agent_mgr, &ctx, &[tc], None, None).await;
         assert_eq!(results.len(), 1);
         // Fallback hit: result is the echoed inputs, NOT a "not found" error
-        assert_eq!(results[0].result["msg"], "from_global", "fallback should invoke the tool");
+        assert_eq!(
+            results[0].result["msg"], "from_global",
+            "fallback should invoke the tool"
+        );
     }
 
     // -----------------------------------------------------------------------
@@ -733,7 +758,10 @@ mod tests {
         assert!(r2.added);
         assert_eq!(r2.name, "github");
         // get_ability round-trips the opaque values.
-        assert!(matches!(mgr.get_ability("my_workflow"), Some(Ability::Workflow(_))));
+        assert!(matches!(
+            mgr.get_ability("my_workflow"),
+            Some(Ability::Workflow(_))
+        ));
         assert!(matches!(mgr.get_ability("github"), Some(Ability::Mcp(_))));
     }
 
@@ -744,7 +772,10 @@ mod tests {
         let r = mgr.add_agent(card);
         assert!(r.added);
         assert_eq!(r.name, "sub_agent");
-        assert!(matches!(mgr.get_ability("sub_agent"), Some(Ability::Agent(_))));
+        assert!(matches!(
+            mgr.get_ability("sub_agent"),
+            Some(Ability::Agent(_))
+        ));
     }
 
     #[test]
@@ -825,7 +856,10 @@ mod tests {
     async fn execute_single_tool_call_not_found_yields_ability_error() {
         let mgr = BaseAbilityManager::new();
         let tc = ToolCall::new("tc1", "nope", "{}");
-        let err = mgr.execute_single_tool_call(&tc, None, None).await.unwrap_err();
+        let err = mgr
+            .execute_single_tool_call(&tc, None, None)
+            .await
+            .unwrap_err();
         assert!(err.inner().message().contains("not found"));
         // The error carries a ToolMessage with the matching tool_call_id.
         assert_eq!(err.tool_message().tool_call_id, "tc1");
@@ -853,9 +887,18 @@ mod tests {
         // A minimal session-api stub (the execute path ignores the session).
         struct NopSession;
         impl SessionApi for NopSession {
-            fn get_session_id(&self) -> &str { "nop" }
-            fn get_state(&self, _key: &str) -> Option<serde_json::Value> { None }
-            fn update_state(&self, _state: &std::collections::HashMap<String, serde_json::Value>) -> Result<(), BaseError> { Ok(()) }
+            fn get_session_id(&self) -> &str {
+                "nop"
+            }
+            fn get_state(&self, _key: &str) -> Option<serde_json::Value> {
+                None
+            }
+            fn update_state(
+                &self,
+                _state: &std::collections::HashMap<String, serde_json::Value>,
+            ) -> Result<(), BaseError> {
+                Ok(())
+            }
         }
         let tc = serde_json::json!({"id": "tc1", "name": "echo", "arguments": r#"{"msg": "v"}"#});
         let result = ToolExecutor::execute(&mgr, tc, &NopSession).await.unwrap();

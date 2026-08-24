@@ -115,9 +115,7 @@ mod tests {
 
     #[tokio::test]
     async fn call_model_only_returns_handle_that_resolves_to_pending() {
-        let runner = ReactLlmRunner::new(Arc::new(ImmediateInvoker {
-            result: pending(),
-        }));
+        let runner = ReactLlmRunner::new(Arc::new(ImmediateInvoker { result: pending() }));
         let session = Arc::new(AgentSessionApi::with_id(Some("s1")));
         let handle = runner.call_model_only(&Event::new(EventType::Input), session);
         let result = handle

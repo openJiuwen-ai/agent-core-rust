@@ -73,7 +73,11 @@ impl PyA2aClient {
                 PyRuntimeError::new_err(format!("send_message: parse request: {}", e))
             })?
         };
-        let t = if timeout < 0.0 { DEFAULT_TIMEOUT } else { timeout };
+        let t = if timeout < 0.0 {
+            DEFAULT_TIMEOUT
+        } else {
+            timeout
+        };
         py.allow_threads(|| {
             let rt = pyo3_asyncio::tokio::get_runtime();
             match rt.block_on(async move { client.send_message(&req, t).await }) {
@@ -105,7 +109,11 @@ impl PyA2aClient {
                 PyRuntimeError::new_err(format!("send_streaming: parse request: {}", e))
             })?
         };
-        let t = if timeout < 0.0 { DEFAULT_TIMEOUT } else { timeout };
+        let t = if timeout < 0.0 {
+            DEFAULT_TIMEOUT
+        } else {
+            timeout
+        };
 
         // Resolve the stream NOW (synchronously, while we hold the GIL) so
         // errors surface immediately as Python exceptions. This block_on runs
@@ -160,7 +168,11 @@ impl PyA2aClient {
     fn get_task(&self, py: Python<'_>, task_id: &str, timeout: f32) -> PyResult<String> {
         let client = self.client.clone();
         let tid = task_id.to_string();
-        let t = if timeout < 0.0 { DEFAULT_TIMEOUT } else { timeout };
+        let t = if timeout < 0.0 {
+            DEFAULT_TIMEOUT
+        } else {
+            timeout
+        };
         py.allow_threads(|| {
             let rt = pyo3_asyncio::tokio::get_runtime();
             match rt.block_on(async move { client.get_task(&tid, t).await }) {
@@ -232,16 +244,20 @@ impl PyA2aEventIterator {
             match ev {
                 Some(event) => {
                     // Re-enter the GIL to build the Python-visible dict.
-                    Python::with_gil(|py| Ok::<pyo3::Py<pyo3::PyAny>, pyo3::PyErr>(
-                        a2a_event_to_py(py, &event).into_py(py),
-                    ))
+                    Python::with_gil(|py| {
+                        Ok::<pyo3::Py<pyo3::PyAny>, pyo3::PyErr>(
+                            a2a_event_to_py(py, &event).into_py(py),
+                        )
+                    })
                 }
                 None => {
                     let mut guard = rx.lock().await;
                     *guard = None;
-                    Err(pyo3::PyErr::new::<pyo3::exceptions::PyStopAsyncIteration, _>(
-                        "a2a stream exhausted",
-                    ))
+                    Err(
+                        pyo3::PyErr::new::<pyo3::exceptions::PyStopAsyncIteration, _>(
+                            "a2a stream exhausted",
+                        ),
+                    )
                 }
             }
         })

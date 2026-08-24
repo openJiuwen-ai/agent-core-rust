@@ -69,7 +69,9 @@ pub struct AssistantMessage {
     pub parser_content: Option<serde_json::Value>,
 }
 
-fn default_assistant_role() -> String { "assistant".to_string() }
+fn default_assistant_role() -> String {
+    "assistant".to_string()
+}
 
 impl AssistantMessage {
     pub fn new(content: &str) -> Self {
@@ -128,16 +130,19 @@ impl AssistantMessage {
             result["name"] = serde_json::Value::String(name.clone());
         }
         if let Some(tc) = &self.tool_calls {
-            let calls: Vec<serde_json::Value> = tc.iter().map(|c| {
-                serde_json::json!({
-                    "id": c.id,
-                    "type": c.type_,
-                    "function": {
-                        "name": c.name,
-                        "arguments": c.arguments
-                    }
+            let calls: Vec<serde_json::Value> = tc
+                .iter()
+                .map(|c| {
+                    serde_json::json!({
+                        "id": c.id,
+                        "type": c.type_,
+                        "function": {
+                            "name": c.name,
+                            "arguments": c.arguments
+                        }
+                    })
                 })
-            }).collect();
+                .collect();
             result["tool_calls"] = serde_json::Value::Array(calls);
         }
         if let Some(usage) = &self.usage_metadata {
@@ -169,7 +174,9 @@ pub struct UserMessage {
     pub metadata: Option<serde_json::Value>,
 }
 
-fn default_user_role() -> String { "user".to_string() }
+fn default_user_role() -> String {
+    "user".to_string()
+}
 
 impl UserMessage {
     pub fn new(content: &str) -> Self {
@@ -205,7 +212,9 @@ pub struct SystemMessage {
     pub metadata: Option<serde_json::Value>,
 }
 
-fn default_system_role() -> String { "system".to_string() }
+fn default_system_role() -> String {
+    "system".to_string()
+}
 
 impl SystemMessage {
     pub fn new(content: &str) -> Self {
@@ -232,7 +241,9 @@ pub struct ToolMessage {
     pub metadata: Option<serde_json::Value>,
 }
 
-fn default_tool_role() -> String { "tool".to_string() }
+fn default_tool_role() -> String {
+    "tool".to_string()
+}
 
 impl ToolMessage {
     pub fn new(tool_call_id: &str, content: &str) -> Self {
@@ -317,7 +328,10 @@ mod tests {
     fn user_message_new() {
         let msg = UserMessage::new("What is Rust?");
         assert_eq!(msg.role, "user");
-        assert_eq!(msg.content, serde_json::Value::String("What is Rust?".into()));
+        assert_eq!(
+            msg.content,
+            serde_json::Value::String("What is Rust?".into())
+        );
     }
 
     #[test]

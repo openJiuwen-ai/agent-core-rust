@@ -68,7 +68,10 @@ pub trait BaseKVStore: Send + Sync {
 /// from a config map.
 pub trait KVStoreProvider: Send + Sync {
     fn type_name(&self) -> &'static str;
-    fn create(&self, conf: &BTreeMap<String, RedisValue>) -> Result<Box<dyn BaseKVStore>, StoreError>;
+    fn create(
+        &self,
+        conf: &BTreeMap<String, RedisValue>,
+    ) -> Result<Box<dyn BaseKVStore>, StoreError>;
 }
 
 /// Error surface for KV stores — the Rust analogue of Java's
@@ -138,9 +141,6 @@ mod tests {
             StoreError::unsupported("del"),
             StoreError::Unsupported { op: "del" }
         ));
-        assert!(matches!(
-            StoreError::config("bad"),
-            StoreError::Config(_)
-        ));
+        assert!(matches!(StoreError::config("bad"), StoreError::Config(_)));
     }
 }

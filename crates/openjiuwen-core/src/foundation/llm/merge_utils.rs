@@ -19,7 +19,10 @@
 ///
 /// Mirrors java `MergeUtils.mergeParserContent(Object, Object)`. See the
 /// [module docs](self) for the merge contract.
-pub fn merge_parser_content(left: &serde_json::Value, right: &serde_json::Value) -> serde_json::Value {
+pub fn merge_parser_content(
+    left: &serde_json::Value,
+    right: &serde_json::Value,
+) -> serde_json::Value {
     // right is Null → keep left
     if right.is_null() {
         return left.clone();
@@ -105,7 +108,10 @@ mod tests {
         let left = json!({"a": "x", "b": {"n": "1"}});
         let right = json!({"b": {"n": "2"}, "c": "y"});
         // nested "b" -> merge_maps -> "n" string concat "1" + "2" = "12"
-        assert_eq!(merge_parser_content(&left, &right), json!({"a": "x", "b": {"n": "12"}, "c": "y"}));
+        assert_eq!(
+            merge_parser_content(&left, &right),
+            json!({"a": "x", "b": {"n": "12"}, "c": "y"})
+        );
     }
 
     #[test]
@@ -154,10 +160,7 @@ mod tests {
         let right: serde_json::Map<String, serde_json::Value> =
             serde_json::from_str(r#"{"b":{"n":"2","new":"R"}}"#).unwrap();
         let merged = merge_maps(&left, &right);
-        assert_eq!(
-            merged,
-            json!({"a":"x","b":{"n":"12","keep":"L","new":"R"}})
-        );
+        assert_eq!(merged, json!({"a":"x","b":{"n":"12","keep":"L","new":"R"}}));
     }
 
     #[test]
@@ -176,6 +179,9 @@ mod tests {
         // nested arrays concat (not right-wins) inside object merge.
         let left = json!({"items": [1]});
         let right = json!({"items": [2, 3]});
-        assert_eq!(merge_parser_content(&left, &right), json!({"items": [1, 2, 3]}));
+        assert_eq!(
+            merge_parser_content(&left, &right),
+            json!({"items": [1, 2, 3]})
+        );
     }
 }

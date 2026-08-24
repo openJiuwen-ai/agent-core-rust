@@ -23,9 +23,9 @@ use crate::context_engine::context_utils::{estimate_message_tokens, replace_mess
 use crate::context_engine::processor::base::{ProcessResult, ProcessorContext};
 use crate::context_engine::processor::{ContextEvent, ContextProcessor};
 use crate::context_engine::session_memory::group_completed_api_rounds;
-use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::foundation::llm::message::BaseMessage;
 use crate::foundation::llm::model::Model;
+use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 
 /// Marker prepended to every wrapped memory block (mirrors java
 /// `CurrentRoundCompressor.SUMMARY_MARKER`).
@@ -526,7 +526,8 @@ impl CurrentRoundCompressor {
             Some(s) => s.clone(),
             None => DEFAULT_COMPRESSION_PROMPT.to_string(),
         };
-        let (model, model_name) = match (&config.model_client_config, &config.model_request_config) {
+        let (model, model_name) = match (&config.model_client_config, &config.model_request_config)
+        {
             (Some(client_cfg), Some(req_cfg)) => {
                 let name = req_cfg.model_name.clone();
                 match Model::new(client_cfg.clone(), Some(req_cfg.clone())) {
@@ -636,7 +637,11 @@ impl CurrentRoundCompressor {
 
     /// Format the boundary context: messages after `end_idx`, excluding summary
     /// messages. Mirrors java `formatRecentContext`. Returns "" when empty.
-    fn format_recent_context(&self, all_context_messages: &[BaseMessage], end_idx: usize) -> String {
+    fn format_recent_context(
+        &self,
+        all_context_messages: &[BaseMessage],
+        end_idx: usize,
+    ) -> String {
         let mut recent: Vec<&BaseMessage> = Vec::new();
         for index in (end_idx + 1)..all_context_messages.len() {
             let message = &all_context_messages[index];
@@ -774,11 +779,14 @@ impl CurrentRoundCompressor {
             }
         }
 
-        for range in
-            Self::iter_summary_merge_ranges(&working_messages, self.summary_merge_min_blocks as usize)
-        {
+        for range in Self::iter_summary_merge_ranges(
+            &working_messages,
+            self.summary_merge_min_blocks as usize,
+        ) {
             let old_compress: Vec<BaseMessage> = working_messages[range[0]..=range[1]].to_vec();
-            let compressed = self.merge_summary_blocks(&mut *context, &old_compress).await;
+            let compressed = self
+                .merge_summary_blocks(&mut *context, &old_compress)
+                .await;
             if let Some(compressed_message) = compressed {
                 working_messages = replace_messages(
                     &working_messages,
@@ -794,7 +802,11 @@ impl CurrentRoundCompressor {
             }
         }
         CompressResult {
-            messages: if is_updated { Some(working_messages) } else { None },
+            messages: if is_updated {
+                Some(working_messages)
+            } else {
+                None
+            },
             modified_indices,
         }
     }
@@ -1104,8 +1116,7 @@ impl ContextProcessor for CurrentRoundCompressor {
         if last_user_idx == -1 {
             return ProcessResult::of_messages(None, messages_to_add);
         }
-        let keep_start_idx =
-            (context_messages.len() as i64 - self.messages_to_keep as i64).max(0);
+        let keep_start_idx = (context_messages.len() as i64 - self.messages_to_keep as i64).max(0);
         let end_idx = keep_start_idx - 1;
 
         // Java wraps multiCompress in try/catch and rethrows as
@@ -1116,7 +1127,12 @@ impl ContextProcessor for CurrentRoundCompressor {
         // swallows LLM errors, and token counting uses the estimate fallback, so
         // multi_compress is infallible here.
         let compress_result = self
-            .multi_compress(&context_messages, last_user_idx as usize, end_idx, &mut *context)
+            .multi_compress(
+                &context_messages,
+                last_user_idx as usize,
+                end_idx,
+                &mut *context,
+            )
             .await;
         if let Some(new_messages) = compress_result.messages {
             let event = ContextEvent {
@@ -1246,7 +1262,7 @@ mod tests {
     #[test]
     fn get_compress_idx_returns_minus_one_when_within_keep_window() {
         let p = new_processor(); // messages_to_keep = 3
-        // 4 msgs, last user at index 1; keep_index = 4-3 = 1; 1 >= 1 -> -1
+                                 // 4 msgs, last user at index 1; keep_index = 4-3 = 1; 1 >= 1 -> -1
         let msgs = vec![
             user_msg("q"),
             user_msg("q2"),
@@ -1259,8 +1275,8 @@ mod tests {
     #[test]
     fn get_compress_idx_returns_index_when_compressible() {
         let p = new_processor(); // messages_to_keep = 3
-        // 6 msgs, last user at index 2 (no users after it); keep_index = 6-3 = 3;
-        // 2 < 3 -> returns 2.
+                                 // 6 msgs, last user at index 2 (no users after it); keep_index = 6-3 = 3;
+                                 // 2 < 3 -> returns 2.
         let msgs = vec![
             user_msg("q0"),
             assistant_msg("a0"),
@@ -1274,9 +1290,15 @@ mod tests {
 
     #[test]
     fn is_summary_message_detection() {
-        assert!(CurrentRoundCompressor::is_summary_message(&summary_msg(" hello")));
-        assert!(!CurrentRoundCompressor::is_summary_message(&user_msg("hello")));
-        assert!(!CurrentRoundCompressor::is_summary_message(&assistant_msg(SUMMARY_MARKER)));
+        assert!(CurrentRoundCompressor::is_summary_message(&summary_msg(
+            " hello"
+        )));
+        assert!(!CurrentRoundCompressor::is_summary_message(&user_msg(
+            "hello"
+        )));
+        assert!(!CurrentRoundCompressor::is_summary_message(&assistant_msg(
+            SUMMARY_MARKER
+        )));
     }
 
     #[test]
@@ -1295,13 +1317,13 @@ mod tests {
     fn iter_summary_merge_ranges_filters_short_runs() {
         // min_blocks = 3
         let msgs = vec![
-            summary_msg(" a"),  // 0
-            summary_msg(" b"),  // 1  (run of 2 -> too short)
-            user_msg("break"),  // 2
-            summary_msg(" c"),  // 3
-            summary_msg(" d"),  // 4
-            summary_msg(" e"),  // 5  (run of 3 -> kept)
-            user_msg("break"),  // 6
+            summary_msg(" a"), // 0
+            summary_msg(" b"), // 1  (run of 2 -> too short)
+            user_msg("break"), // 2
+            summary_msg(" c"), // 3
+            summary_msg(" d"), // 4
+            summary_msg(" e"), // 5  (run of 3 -> kept)
+            user_msg("break"), // 6
         ];
         let ranges = CurrentRoundCompressor::iter_summary_merge_ranges(&msgs, 3);
         assert_eq!(ranges, vec![[3, 5]]);
@@ -1381,10 +1403,10 @@ mod tests {
     fn format_recent_context_skips_summary_messages() {
         let p = new_processor();
         let msgs = vec![
-            user_msg("q"),       // 0
-            assistant_msg("a"),  // 1  (end_idx)
-            summary_msg(" s"),   // 2  (skipped)
-            user_msg("recent"),  // 3
+            user_msg("q"),      // 0
+            assistant_msg("a"), // 1  (end_idx)
+            summary_msg(" s"),  // 2  (skipped)
+            user_msg("recent"), // 3
         ];
         let s = p.format_recent_context(&msgs, 1);
         assert!(s.contains("role:user, content:recent"));
@@ -1424,10 +1446,10 @@ mod tests {
     fn format_prior_context_and_query_skips_summary_and_tool_assistants() {
         let p = new_processor();
         let msgs = vec![
-            summary_msg(" block"),       // 0 (skipped as prior: is_summary_message)
+            summary_msg(" block"),             // 0 (skipped as prior: is_summary_message)
             assistant_with_call("c1", "grep"), // 1 (skipped as prior: has tool calls)
-            assistant_msg("plain a"),    // 2 (kept as prior)
-            user_msg("query"),           // 3 (current query)
+            assistant_msg("plain a"),          // 2 (kept as prior)
+            user_msg("query"),                 // 3 (current query)
         ];
         let s = p.format_prior_context_and_query(&msgs, 3);
         assert!(s.contains("plain a"));
@@ -1470,9 +1492,7 @@ mod tests {
         // last message is user -> get_compress_idx returns -1 -> pass-through
         let mut p = new_processor();
         let ctx_msgs = vec![user_msg("q"), assistant_msg("a")];
-        let mut ctx = MockCtx {
-            messages: ctx_msgs,
-        };
+        let mut ctx = MockCtx { messages: ctx_msgs };
         let to_add = vec![user_msg("q2")];
         let result = p.on_add_messages(&mut ctx, to_add.clone()).await;
         assert!(result.event.is_none());
@@ -1513,7 +1533,9 @@ mod tests {
         let mut ctx = MockCtx { messages: vec![] };
         let to_compress = vec![user_msg("short")]; // tokens ~2 < 20000
         let all = vec![user_msg("q"), assistant_msg("a")];
-        let result = p.compress(&to_compress, &mut ctx, &all, Some(1), Some(0)).await;
+        let result = p
+            .compress(&to_compress, &mut ctx, &all, Some(1), Some(0))
+            .await;
         assert!(result.is_none());
     }
 
@@ -1529,7 +1551,9 @@ mod tests {
         let mut ctx = MockCtx { messages: vec![] };
         let to_compress = vec![user_msg(&"x".repeat(100))];
         let all = vec![user_msg("q"), assistant_msg("a")];
-        let result = p.compress(&to_compress, &mut ctx, &all, Some(1), Some(0)).await;
+        let result = p
+            .compress(&to_compress, &mut ctx, &all, Some(1), Some(0))
+            .await;
         assert!(result.is_none());
     }
 
@@ -1543,11 +1567,7 @@ mod tests {
         })
         .unwrap();
         let mut ctx = MockCtx { messages: vec![] };
-        let old = vec![
-            summary_msg(" b1"),
-            summary_msg(" b2"),
-            summary_msg(" b3"),
-        ];
+        let old = vec![summary_msg(" b1"), summary_msg(" b2"), summary_msg(" b3")];
         let result = p.merge_summary_blocks(&mut ctx, &old).await;
         assert!(result.is_none());
     }

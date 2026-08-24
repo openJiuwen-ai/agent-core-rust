@@ -18,7 +18,7 @@ use async_stream::stream;
 use futures::{Stream, StreamExt};
 use std::pin::Pin;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::foundation::llm::markdown::{MarkdownContent, MarkdownElement, MarkdownElementType};
 use crate::foundation::llm::output_parser::BaseOutputParser;
 
@@ -75,9 +75,7 @@ impl MarkdownOutputParser {
             {
                 // title = rest after the whitespace run, trimmed.
                 let title = after.trim_start();
-                let title_end = title
-                    .find(|c: char| c == '\n')
-                    .unwrap_or(title.len());
+                let title_end = title.find(|c: char| c == '\n').unwrap_or(title.len());
                 let title = title[..title_end].trim_end();
                 elements.push(MarkdownElement {
                     type_: MarkdownElementType::HEADER.to_string(),
@@ -115,9 +113,9 @@ impl MarkdownOutputParser {
             }
             let language = &text[after_open..lang_end];
             let content_start = lang_end + 1; // skip '\n'
-            // Non-greedy: find the closing "\n```" starting from content_start.
-            // The regex is `(.*?)\n```` so content ends at the first "\n```"
-            // after content_start.
+                                              // Non-greedy: find the closing "\n```" starting from content_start.
+                                              // The regex is `(.*?)\n```` so content ends at the first "\n```"
+                                              // after content_start.
             let close_marker = "\n```";
             let close = match text[content_start..].find(close_marker) {
                 Some(r) => content_start + r,
@@ -452,9 +450,7 @@ impl BaseOutputParser for MarkdownOutputParser {
                 Some(serde_json::Value::String(s)) => text = s.clone(),
                 Some(other) => text = other.to_string(),
                 None => {
-                    log::warn!(
-                        "MarkdownOutputParser.parse: object has no 'content' field"
-                    );
+                    log::warn!("MarkdownOutputParser.parse: object has no 'content' field");
                     return Ok(serde_json::Value::Null);
                 }
             },
@@ -565,7 +561,11 @@ impl<'a> Iterator for LineIter<'a> {
             .unwrap_or(self.text.len());
         let line = &self.text[start..end];
         // Advance past the '\n' (or past end-of-string).
-        self.pos = if end < self.text.len() { end + 1 } else { end + 1 };
+        self.pos = if end < self.text.len() {
+            end + 1
+        } else {
+            end + 1
+        };
         // Yield the line even if it's empty (matches split('\n') semantics).
         // But don't yield the synthetic empty after the final '\n' twice.
         if start > self.text.len() {
@@ -592,7 +592,11 @@ fn is_unordered_list(line: &str) -> bool {
     }
     // `\s+` — at least one whitespace after the bullet.
     let after = &trimmed[1..];
-    after.chars().next().map(|c| c.is_whitespace()).unwrap_or(false)
+    after
+        .chars()
+        .next()
+        .map(|c| c.is_whitespace())
+        .unwrap_or(false)
 }
 
 /// Match `^\s*\d+\.\s+.*$` (java ORDERED_LIST_PATTERN).
@@ -726,7 +730,12 @@ mod tests {
         let text = "![alt](https://img.png) and [a link](https://example.com)";
         let out = parser().parse(&serde_json::json!(text)).unwrap();
         let links = out["links"].as_array().unwrap();
-        assert_eq!(links.len(), 1, "image must not appear in links: {:?}", links);
+        assert_eq!(
+            links.len(),
+            1,
+            "image must not appear in links: {:?}",
+            links
+        );
         assert_eq!(links[0]["text"], "a link");
         assert_eq!(links[0]["url"], "https://example.com");
         let images = out["images"].as_array().unwrap();
@@ -825,6 +834,10 @@ mod tests {
         let starts: Vec<usize> = mc.elements.iter().map(|e| e.start_pos).collect();
         let mut sorted = starts.clone();
         sorted.sort();
-        assert_eq!(starts, sorted, "elements must be sorted by start_pos: {:?}", starts);
+        assert_eq!(
+            starts, sorted,
+            "elements must be sorted by start_pos: {:?}",
+            starts
+        );
     }
 }

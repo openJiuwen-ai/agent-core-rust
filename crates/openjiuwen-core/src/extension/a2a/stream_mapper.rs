@@ -360,8 +360,7 @@ pub fn map_react_schema(
             .map(str::trim)
             .filter(|t| !t.is_empty())
             .unwrap_or(INPUT_REQUIRED_FALLBACK_PROMPT);
-        let gated = result_type.as_deref()
-            == Some(GatedToolCallKeys::RESULT_TYPE_TOOL_CALL_GATED)
+        let gated = result_type.as_deref() == Some(GatedToolCallKeys::RESULT_TYPE_TOOL_CALL_GATED)
             || GatedToolCallKeys::looks_like_gated_output(&Value::String(prompt.to_string()));
         let mut v = vec![
             artifact_update_with_meta(
@@ -461,7 +460,9 @@ pub fn attach_terminal_message(
         return;
     };
     for resp in mapped.iter_mut() {
-        let StreamResponse::Task(t) = resp else { continue };
+        let StreamResponse::Task(t) = resp else {
+            continue;
+        };
         if !matches!(
             t.status.state,
             TaskState::Completed | TaskState::InputRequired
@@ -571,7 +572,12 @@ pub fn extract_payload_text(payload: &ControllerOutputPayload) -> Option<String>
     None
 }
 
-pub fn artifact_update(text: &str, task_id: &str, context_id: &str, last_chunk: bool) -> StreamResponse {
+pub fn artifact_update(
+    text: &str,
+    task_id: &str,
+    context_id: &str,
+    last_chunk: bool,
+) -> StreamResponse {
     artifact_update_with_meta(text, task_id, context_id, last_chunk, None)
 }
 
@@ -661,9 +667,9 @@ mod tests {
 
     #[test]
     fn map_controller_task_interaction_yields_input_required() {
-        let c = chunk(ControllerOutputPayload::task_interaction(vec![DataFrame::text(
-            "您要去第几个？",
-        )]));
+        let c = chunk(ControllerOutputPayload::task_interaction(vec![
+            DataFrame::text("您要去第几个？"),
+        ]));
         let rs = map_controller_chunk(&c, "t1", "c1");
         assert_eq!(rs.len(), 2);
         assert!(matches!(&rs[0], StreamResponse::ArtifactUpdate(_)));
@@ -675,9 +681,9 @@ mod tests {
 
     #[test]
     fn map_controller_task_completion_yields_completed() {
-        let c = chunk(ControllerOutputPayload::task_completion(vec![DataFrame::text(
-            "done",
-        )]));
+        let c = chunk(ControllerOutputPayload::task_completion(vec![
+            DataFrame::text("done"),
+        ]));
         let rs = map_controller_chunk(&c, "t1", "c1");
         assert_eq!(rs.len(), 2);
         assert!(matches!(
@@ -688,12 +694,12 @@ mod tests {
 
     #[test]
     fn map_controller_background_handoff_does_not_complete() {
-        let c = chunk(ControllerOutputPayload::task_completion(vec![DataFrame::json(
-            json!({
+        let c = chunk(ControllerOutputPayload::task_completion(vec![
+            DataFrame::json(json!({
                 "result_type": "background_delegation_handoff",
                 "output": "handoff"
-            }),
-        )]));
+            })),
+        ]));
         let rs = map_controller_chunk(&c, "t1", "c1");
         assert!(rs.is_empty(), "handoff must not settle A2A mid-stream");
     }
@@ -819,7 +825,11 @@ mod tests {
 
     #[test]
     fn input_required_artifact_carries_human_status_code() {
-        let rs = map_controller_chunk(&input_required_chunk("input_required", "选第几个？"), "t1", "c1");
+        let rs = map_controller_chunk(
+            &input_required_chunk("input_required", "选第几个？"),
+            "t1",
+            "c1",
+        );
         let artifact = rs
             .iter()
             .find_map(|r| match r {
@@ -937,7 +947,11 @@ mod tests {
 
     #[test]
     fn input_required_is_terminal_so_drive_loop_stops() {
-        let rs = map_controller_chunk(&input_required_chunk("input_required", "选第几个？"), "t1", "c1");
+        let rs = map_controller_chunk(
+            &input_required_chunk("input_required", "选第几个？"),
+            "t1",
+            "c1",
+        );
         // Java returns from processStreaming right after requiresInput; the rust
         // drive loop relies on is_terminal_task_response to break instead of
         // falling through to the stream-end Completed settle.
@@ -1043,7 +1057,12 @@ mod tests {
     }
 
     #[test]
-    fn plain_answer_task_completion_still_completes() {        let rs = map_controller_chunk(&input_required_chunk("answer", "这就为您导航去陆家嘴"), "t1", "c1");
+    fn plain_answer_task_completion_still_completes() {
+        let rs = map_controller_chunk(
+            &input_required_chunk("answer", "这就为您导航去陆家嘴"),
+            "t1",
+            "c1",
+        );
         assert!(rs.iter().any(|r| matches!(
             r,
             StreamResponse::Task(t) if t.status.state == TaskState::Completed
@@ -1110,14 +1129,22 @@ mod tests {
         let StreamResponse::Task(t2) = &rs2[0] else {
             panic!("task")
         };
-        let txt = t2.status.message.as_ref().and_then(|m| match m.parts.first() {
-            Some(p) => match &p.content {
-                PartContent::Text(t) => Some(t.as_str()),
-                _ => None,
-            },
-            None => None,
-        });
-        assert_eq!(txt, Some("original"), "existing message is never overwritten");
+        let txt = t2
+            .status
+            .message
+            .as_ref()
+            .and_then(|m| match m.parts.first() {
+                Some(p) => match &p.content {
+                    PartContent::Text(t) => Some(t.as_str()),
+                    _ => None,
+                },
+                None => None,
+            });
+        assert_eq!(
+            txt,
+            Some("original"),
+            "existing message is never overwritten"
+        );
     }
 
     #[test]
@@ -1133,7 +1160,9 @@ mod tests {
 
     #[test]
     fn map_controller_processing_is_non_terminal_artifact() {
-        let c = chunk(ControllerOutputPayload::processing(vec![DataFrame::text("...")]));
+        let c = chunk(ControllerOutputPayload::processing(vec![DataFrame::text(
+            "...",
+        )]));
         let rs = map_controller_chunk(&c, "t1", "c1");
         assert_eq!(rs.len(), 1);
         assert!(matches!(&rs[0], StreamResponse::ArtifactUpdate(_)));
@@ -1141,11 +1170,7 @@ mod tests {
 
     #[test]
     fn map_react_answer_yields_completed() {
-        let schema = OutputSchema::new(
-            "answer",
-            0,
-            json!({"output":"hi","result_type":"answer"}),
-        );
+        let schema = OutputSchema::new("answer", 0, json!({"output":"hi","result_type":"answer"}));
         let rs = map_react_schema(&schema, "t1", "c1");
         assert_eq!(rs.len(), 2);
         assert!(matches!(
@@ -1164,11 +1189,7 @@ mod tests {
 
     #[test]
     fn map_react_error_yields_failed() {
-        let schema = OutputSchema::new(
-            "error",
-            0,
-            json!({"output":"boom","result_type":"error"}),
-        );
+        let schema = OutputSchema::new("error", 0, json!({"output":"boom","result_type":"error"}));
         let rs = map_react_schema(&schema, "t1", "c1");
         assert_eq!(rs.len(), 1);
         assert!(matches!(
@@ -1221,7 +1242,11 @@ mod tests {
             json!({"content":"partial","result_type":"answer"}),
         );
         let rs = map_react_schema(&schema, "t1", "c1");
-        assert_eq!(rs.len(), 1, "llm_output delta must emit one artifact, not settle");
+        assert_eq!(
+            rs.len(),
+            1,
+            "llm_output delta must emit one artifact, not settle"
+        );
         assert!(matches!(&rs[0], StreamResponse::ArtifactUpdate(_)));
     }
 

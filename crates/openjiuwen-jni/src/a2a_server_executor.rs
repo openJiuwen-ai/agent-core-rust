@@ -31,20 +31,20 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use futures::stream::{self, BoxStream, StreamExt};
+use serde_json::{json, Map, Value};
 use tokio::sync::mpsc;
 use tokio::time::{sleep_until, Instant};
 use tokio_stream::wrappers::ReceiverStream;
-use serde_json::{json, Map, Value};
 
 use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
 use openjiuwen_core::controller::schema::event::InputEvent;
 use openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle as deferred_a2a_settle;
 use openjiuwen_core::extension::a2a::server::{
-    A2AError, AgentExecutor, ExecutorContext, Message, Part, Role, StreamResponse, Task,
-    TaskState, TaskStatus,
+    A2AError, AgentExecutor, ExecutorContext, Message, Part, Role, StreamResponse, Task, TaskState,
+    TaskStatus,
 };
 use openjiuwen_core::extension::a2a::stream_mapper::{
-    attach_terminal_message, artifact_update, chunk_is_agent_end, complete_responses,
+    artifact_update, attach_terminal_message, chunk_is_agent_end, complete_responses,
     extract_payload_text, is_terminal_task_response, llm_delta_text, map_controller_chunk,
     map_react_schema, settle_text_from_accumulated, status_update, task_state,
     with_deferred_a2a_task_id, SUPERSEDED_HANDOFF_FALLBACK_OUTPUT,
@@ -79,7 +79,10 @@ impl RustA2aExecutor {
 }
 
 impl AgentExecutor for RustA2aExecutor {
-    fn execute(&self, ctx: ExecutorContext) -> BoxStream<'static, Result<StreamResponse, A2AError>> {
+    fn execute(
+        &self,
+        ctx: ExecutorContext,
+    ) -> BoxStream<'static, Result<StreamResponse, A2AError>> {
         let task_id: String = ctx.task_id.clone();
         let context_id: String = ctx.context_id.clone();
         // Mirror Java OpenJiuwenA2aAgentExecutor → ServerMessageConvertUtil.messageToInputs:
@@ -94,11 +97,7 @@ impl AgentExecutor for RustA2aExecutor {
         let (tx, rx) = mpsc::channel::<Result<StreamResponse, A2AError>>(64);
         // Emit Working as StatusUpdate so SA first_event matches the Java
         // emitter.startWork() shape (eventKind=status_update), not bare Task.
-        let _ = tx.try_send(Ok(status_update(
-            TaskState::Working,
-            &task_id,
-            &context_id,
-        )));
+        let _ = tx.try_send(Ok(status_update(TaskState::Working, &task_id, &context_id)));
         crate::TOKIO_RUNTIME.spawn(async move {
             if let Err(e) = drive_agent(&agent_id, inputs, &task_id, &context_id, tx).await {
                 log::error!(
@@ -155,7 +154,8 @@ fn message_to_agent_inputs(message: &Message, task_id: &str, context_id: &str) -
         wire.insert("task_id".to_string(), Value::String(tid.to_string()));
     }
     if let Some(meta) = &message.metadata {
-        let meta_obj: Map<String, Value> = meta.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let meta_obj: Map<String, Value> =
+            meta.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         wire.insert("metadata".to_string(), Value::Object(meta_obj));
     }
     let parts: Vec<Value> = message
@@ -428,9 +428,8 @@ async fn settle_duplex_stream_end(
             context_id
         );
     } else {
-        let timeout = Duration::from_secs(
-            deferred_a2a_settle::resolve_deferred_handoff_timeout_seconds(),
-        );
+        let timeout =
+            Duration::from_secs(deferred_a2a_settle::resolve_deferred_handoff_timeout_seconds());
         log::info!(
             "[DEFERRED-SETTLE] da await begin taskId={} contextId={} timeoutSec={}",
             task_id,
@@ -451,10 +450,7 @@ async fn settle_duplex_stream_end(
                 );
                 break;
             };
-            let result_type = settled
-                .get("result_type")
-                .cloned()
-                .unwrap_or(Value::Null);
+            let result_type = settled.get("result_type").cloned().unwrap_or(Value::Null);
             let text = settled
                 .get("output")
                 .and_then(|v| v.as_str())
@@ -661,4 +657,3 @@ mod tests {
         );
     }
 }
-

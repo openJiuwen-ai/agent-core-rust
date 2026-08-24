@@ -12,9 +12,8 @@ use serde_json::Value;
 use crate::foundation::tool::tool_card::ToolCard;
 
 /// Supported HTTP methods. Mirrors Java `RestfulApiCard.SUPPORTED_METHODS`.
-pub const SUPPORTED_METHODS: &[&str] = &[
-    "POST", "GET", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS",
-];
+pub const SUPPORTED_METHODS: &[&str] =
+    &["POST", "GET", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"];
 
 /// RESTful API tool card. Mirrors Java `RestfulApiCard`.
 #[derive(Debug, Clone)]
@@ -150,9 +149,15 @@ impl RestfulApiCardBuilder {
             card,
             url,
             method,
-            headers: self.headers.unwrap_or_else(|| Value::Object(serde_json::Map::new())),
-            queries: self.queries.unwrap_or_else(|| Value::Object(serde_json::Map::new())),
-            paths: self.paths.unwrap_or_else(|| Value::Object(serde_json::Map::new())),
+            headers: self
+                .headers
+                .unwrap_or_else(|| Value::Object(serde_json::Map::new())),
+            queries: self
+                .queries
+                .unwrap_or_else(|| Value::Object(serde_json::Map::new())),
+            paths: self
+                .paths
+                .unwrap_or_else(|| Value::Object(serde_json::Map::new())),
             timeout: self.timeout.unwrap_or(60.0),
             max_response_byte_size: self.max_response_byte_size.unwrap_or(10 * 1024 * 1024),
         }

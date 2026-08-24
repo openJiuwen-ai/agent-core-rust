@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::sync::{broadcast, Mutex as TokioMutex, RwLock};
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::controller::config::ControllerConfig;
 use crate::controller::modules::event_handler::{EventHandler, EventHandlerInput};
 use crate::controller::schema::event::{ControllerEvent, Event, EventType, InputEvent};
@@ -187,7 +187,10 @@ impl EventQueue {
         let channels = self.channels.read().await;
         if let Some(tx) = channels.get(&topic) {
             tx.send(msg).map_err(|_| {
-                build_error(StatusCode::AgentControllerEventQueueError, "event publish failed")
+                build_error(
+                    StatusCode::AgentControllerEventQueueError,
+                    "event publish failed",
+                )
             })?;
         } else {
             log::warn!("No subscriber for topic {}", topic);
@@ -216,7 +219,10 @@ impl EventQueue {
         let channels = self.channels.read().await;
         if let Some(tx) = channels.get(&topic) {
             tx.send(msg).map_err(|_| {
-                build_error(StatusCode::AgentControllerEventQueueError, "event publish failed")
+                build_error(
+                    StatusCode::AgentControllerEventQueueError,
+                    "event publish failed",
+                )
             })?;
         }
 
@@ -236,10 +242,24 @@ mod tests {
         async fn handle_input(&self, _input: EventHandlerInput) -> Option<serde_json::Value> {
             Some(serde_json::json!({"status": "handled"}))
         }
-        async fn handle_task_interaction(&self, _input: EventHandlerInput) -> Option<serde_json::Value> { None }
-        async fn handle_task_completion(&self, _input: EventHandlerInput) -> Option<serde_json::Value> { None }
-        async fn handle_task_failed(&self, _input: EventHandlerInput) -> Option<serde_json::Value> { None }
-        async fn handle_follow_up(&self, _input: EventHandlerInput) -> Option<serde_json::Value> { None }
+        async fn handle_task_interaction(
+            &self,
+            _input: EventHandlerInput,
+        ) -> Option<serde_json::Value> {
+            None
+        }
+        async fn handle_task_completion(
+            &self,
+            _input: EventHandlerInput,
+        ) -> Option<serde_json::Value> {
+            None
+        }
+        async fn handle_task_failed(&self, _input: EventHandlerInput) -> Option<serde_json::Value> {
+            None
+        }
+        async fn handle_follow_up(&self, _input: EventHandlerInput) -> Option<serde_json::Value> {
+            None
+        }
     }
 
     #[tokio::test]

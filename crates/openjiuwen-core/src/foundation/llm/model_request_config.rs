@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 
 /// Model provider type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,8 +71,12 @@ pub struct ModelClientConfig {
     pub extra_fields: Option<serde_json::Value>,
 }
 
-fn default_timeout() -> f64 { 60.0 }
-fn default_max_retries() -> u32 { 3 }
+fn default_timeout() -> f64 {
+    60.0
+}
+fn default_max_retries() -> u32 {
+    3
+}
 
 impl ModelClientConfig {
     pub fn new(provider: &str, api_key: &str, api_base: &str) -> Self {
@@ -112,13 +116,17 @@ impl ModelClientConfig {
             ProviderType::InferenceAffinity,
             ProviderType::IntelliRouter,
         ] {
-            if self.client_provider == pt.as_str() || self.client_provider.to_lowercase() == pt.as_str().to_lowercase() {
+            if self.client_provider == pt.as_str()
+                || self.client_provider.to_lowercase() == pt.as_str().to_lowercase()
+            {
                 return Ok(pt);
             }
         }
         // Accept any string as a custom provider (for extensibility)
-        Err(build_error(StatusCode::ModelProviderInvalid,
-            format!("unavailable model provider: {}", self.client_provider)))
+        Err(build_error(
+            StatusCode::ModelProviderInvalid,
+            format!("unavailable model provider: {}", self.client_provider),
+        ))
     }
 }
 
@@ -160,8 +168,12 @@ pub struct ModelRequestConfig {
     pub extra_fields: Option<serde_json::Value>,
 }
 
-fn default_temperature() -> f64 { 0.95 }
-fn default_top_p() -> f64 { 0.1 }
+fn default_temperature() -> f64 {
+    0.95
+}
+fn default_top_p() -> f64 {
+    0.1
+}
 
 impl ModelRequestConfig {
     pub fn new(model_name: &str) -> Self {
@@ -255,7 +267,10 @@ mod tests {
         let headers = cfg.headers.expect("headers should deserialize");
         let map = headers.as_object().expect("headers is an object");
         assert_eq!(map.get("X-Custom").and_then(|v| v.as_str()), Some("v"));
-        assert_eq!(map.get("Authorization").and_then(|v| v.as_str()), Some("Bearer t"));
+        assert_eq!(
+            map.get("Authorization").and_then(|v| v.as_str()),
+            Some("Bearer t")
+        );
     }
 
     #[test]
@@ -263,7 +278,11 @@ mod tests {
         let cfg = ModelClientConfig::new("OpenAI", "k", "https://x/v1")
             .with_headers(serde_json::json!({"X-Trace": "abc"}));
         let json = serde_json::to_string(&cfg).unwrap();
-        assert!(json.contains("\"headers\""), "serialized JSON must use the `headers` key: {}", json);
+        assert!(
+            json.contains("\"headers\""),
+            "serialized JSON must use the `headers` key: {}",
+            json
+        );
     }
 
     #[test]
@@ -281,8 +300,14 @@ mod tests {
         assert_eq!(cfg.seed, Some(42));
         let extra = cfg.extra_fields.as_ref().expect("extra_fields captured");
         let map = extra.as_object().expect("extra_fields is object");
-        assert_eq!(map.get("frequency_penalty").and_then(|v| v.as_f64()), Some(0.1));
-        assert_eq!(map.get("presence_penalty").and_then(|v| v.as_f64()), Some(0.2));
+        assert_eq!(
+            map.get("frequency_penalty").and_then(|v| v.as_f64()),
+            Some(0.1)
+        );
+        assert_eq!(
+            map.get("presence_penalty").and_then(|v| v.as_f64()),
+            Some(0.2)
+        );
     }
 
     #[test]
@@ -295,7 +320,11 @@ mod tests {
         let cfg: ModelRequestConfig = serde_json::from_str(json).unwrap();
         let extra = cfg.extra_fields.as_ref().expect("flatten yields Some");
         let map = extra.as_object().expect("flatten yields Object");
-        assert!(map.is_empty(), "no unknown keys -> empty Object, got {:?}", map);
+        assert!(
+            map.is_empty(),
+            "no unknown keys -> empty Object, got {:?}",
+            map
+        );
     }
 
     #[test]
@@ -303,10 +332,16 @@ mod tests {
         let mut cfg = ModelRequestConfig::new("gpt-4");
         cfg.extra_fields = Some(serde_json::json!({"frequency_penalty": 0.3}));
         let json = serde_json::to_string(&cfg).unwrap();
-        assert!(json.contains("frequency_penalty"),
-            "extra_fields should flatten to top-level: {}", json);
-        assert!(!json.contains("extra_fields"),
-            "should not nest under extra_fields key: {}", json);
+        assert!(
+            json.contains("frequency_penalty"),
+            "extra_fields should flatten to top-level: {}",
+            json
+        );
+        assert!(
+            !json.contains("extra_fields"),
+            "should not nest under extra_fields key: {}",
+            json
+        );
     }
 
     #[test]
@@ -327,10 +362,20 @@ mod tests {
         assert!(cfg.headers.is_some());
         let extra = cfg.extra_fields.as_ref().expect("extra_fields captured");
         let map = extra.as_object().expect("extra_fields is object");
-        assert_eq!(map.get("proxy_url").and_then(|v| v.as_str()), Some("http://proxy:8080"));
-        assert_eq!(map.get("region").and_then(|v| v.as_str()), Some("cn-east-1"));
+        assert_eq!(
+            map.get("proxy_url").and_then(|v| v.as_str()),
+            Some("http://proxy:8080")
+        );
+        assert_eq!(
+            map.get("region").and_then(|v| v.as_str()),
+            Some("cn-east-1")
+        );
         // headers must NOT leak into extra_fields
-        assert!(!map.contains_key("headers"), "headers must route to the field, not extra_fields: {:?}", map);
+        assert!(
+            !map.contains_key("headers"),
+            "headers must route to the field, not extra_fields: {:?}",
+            map
+        );
     }
 
     #[test]
@@ -338,9 +383,15 @@ mod tests {
         let mut cfg = ModelClientConfig::new("OpenAI", "k", "https://x/v1");
         cfg.extra_fields = Some(serde_json::json!({"region": "cn-east-1"}));
         let json = serde_json::to_string(&cfg).unwrap();
-        assert!(json.contains("\"region\":\"cn-east-1\""),
-            "extra_fields should flatten to top-level: {}", json);
-        assert!(!json.contains("extra_fields"),
-            "should not nest under extra_fields key: {}", json);
+        assert!(
+            json.contains("\"region\":\"cn-east-1\""),
+            "extra_fields should flatten to top-level: {}",
+            json
+        );
+        assert!(
+            !json.contains("extra_fields"),
+            "should not nest under extra_fields key: {}",
+            json
+        );
     }
 }

@@ -140,7 +140,10 @@ impl TokenCounter for SimpleTokenCounter {
                 "parameters": tool.parameters,
             });
             let json_str = serde_json::to_string(&function_obj).unwrap_or_default();
-            let piece = format!("<|start|>functions.{}:{}\n{}<|end|>", tool.name, idx, json_str);
+            let piece = format!(
+                "<|start|>functions.{}:{}\n{}<|end|>",
+                tool.name, idx, json_str
+            );
             total += self.count(&piece, model);
         }
         total + REPLY_OVERHEAD
@@ -201,7 +204,11 @@ mod tests {
     #[test]
     fn count_tools_includes_reply_overhead() {
         let c = SimpleTokenCounter::default();
-        let tools = vec![ToolInfo::new("search", "search tool", serde_json::json!({"type": "object"}))];
+        let tools = vec![ToolInfo::new(
+            "search",
+            "search tool",
+            serde_json::json!({"type": "object"}),
+        )];
         let n = c.count_tools(&tools, "");
         assert!(n >= REPLY_OVERHEAD);
     }

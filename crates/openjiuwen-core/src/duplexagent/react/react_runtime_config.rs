@@ -141,17 +141,11 @@ impl ReactRuntimeConfigBuilder {
         self.system_prompt = system_prompt.into();
         self
     }
-    pub fn background_completion_system_prompt(
-        mut self,
-        prompt: Option<String>,
-    ) -> Self {
+    pub fn background_completion_system_prompt(mut self, prompt: Option<String>) -> Self {
         self.background_completion_system_prompt = prompt;
         self
     }
-    pub fn remote_delegation_progress_system_prompt(
-        mut self,
-        prompt: Option<String>,
-    ) -> Self {
+    pub fn remote_delegation_progress_system_prompt(mut self, prompt: Option<String>) -> Self {
         self.remote_delegation_progress_system_prompt = prompt;
         self
     }
@@ -169,10 +163,7 @@ impl ReactRuntimeConfigBuilder {
         self.in_flight_placeholder_formatter = Some(formatter);
         self
     }
-    pub fn background_completion_policy(
-        mut self,
-        policy: BackgroundCompletionPolicy,
-    ) -> Self {
+    pub fn background_completion_policy(mut self, policy: BackgroundCompletionPolicy) -> Self {
         self.background_completion_policy = Some(policy);
         self
     }
@@ -188,10 +179,7 @@ impl ReactRuntimeConfigBuilder {
         self.agent_id = Some(agent_id.into());
         self
     }
-    pub fn session_history_loader(
-        mut self,
-        loader: Arc<dyn SessionHistoryLoader>,
-    ) -> Self {
+    pub fn session_history_loader(mut self, loader: Arc<dyn SessionHistoryLoader>) -> Self {
         self.session_history_loader = Some(loader);
         self
     }
@@ -296,9 +284,6 @@ mod tests {
             BackgroundCompletionQueryFormatterSource::background_completion_query_formatter(&cfg);
         let via_direct = cfg.background_completion_query_formatter();
         // both default formatters produce the same output for a None payload
-        assert_eq!(
-            via_trait.format(None),
-            via_direct.format(None)
-        );
+        assert_eq!(via_trait.format(None), via_direct.format(None));
     }
 }

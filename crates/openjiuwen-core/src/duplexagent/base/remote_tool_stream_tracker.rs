@@ -72,24 +72,25 @@ impl RemoteToolStreamTracker {
         if incoming.trim().is_empty() {
             return false;
         }
-        let trimmed = incoming.trim();
+        let trimmed = trim_ascii_low(incoming);
         let normalized_incoming = normalize_visible_text(trimmed);
         for (key, buffer) in &self.buffers {
             if stream_key.map(|k| k == key.as_str()).unwrap_or(false) {
                 continue;
             }
-            let accumulated = buffer.trim();
+            let accumulated = trim_ascii_low(buffer);
             if accumulated.is_empty() {
                 continue;
             }
             if accumulated == trimmed || same_visible_text(accumulated, trimmed) {
                 return true;
             }
-            if trimmed.len() > 8 && accumulated.ends_with(trimmed) {
+            if trimmed.chars().count() > 8 && accumulated.ends_with(trimmed) {
                 return true;
             }
             let normalized_accumulated = normalize_visible_text(accumulated);
-            if trimmed.len() > 8 && normalized_accumulated.ends_with(&normalized_incoming) {
+            if trimmed.chars().count() > 8 && normalized_accumulated.ends_with(&normalized_incoming)
+            {
                 return true;
             }
         }
@@ -110,8 +111,29 @@ fn same_visible_text(left: &str, right: &str) -> bool {
 
 /// Collapse whitespace so token-boundary spacing differences do not defeat
 /// dedup - mirrors Java `normalizeVisibleText` (`trim().replaceAll("\\s+","")`).
+///
+/// Java `\s` matches only ASCII whitespace `[ \t\n\x0B\f\r]` and `String.trim`
+/// strips only `<= U+0020`, so this deliberately avoids Rust's wider
+/// Unicode-whitespace classification (NBSP, full-width space, etc.).
 fn normalize_visible_text(text: &str) -> String {
-    text.trim().chars().filter(|c| !c.is_whitespace()).collect()
+    trim_ascii_low(text)
+        .chars()
+        .filter(|c| !is_ascii_whitespace(*c))
+        .collect()
+}
+
+/// Java `String.trim()` strips characters `<= U+0020` only, unlike Rust's
+/// `trim()` which removes the full Unicode whitespace set. Mirrored here so
+/// NBSP (U+00A0) / full-width space (U+3000) at the edges are preserved, as
+/// the Java reference keeps them.
+fn trim_ascii_low(text: &str) -> &str {
+    text.trim_matches(|c: char| c <= '\u{0020}')
+}
+
+/// Java `\s` in `replaceAll("\\s+", "")` matches exactly the six ASCII
+/// whitespace characters, not the Unicode set.
+fn is_ascii_whitespace(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\x0B' | '\x0C' | '\r')
 }
 
 #[cfg(test)]
@@ -157,5 +179,79 @@ mod tests {
         t.to_incremental_delta("tc1", "a long preamble text here");
         // incoming is a suffix of accumulated, length > 8
         assert!(t.matches_text_on_other_track(Some("tc2"), "preamble text here"));
+    }
+
+    // --- Boundary cases mirrored from Java `RemoteToolStreamTrackerTest` ---
+
+    #[test]
+    fn passes_through_incremental_chinese_parts() {
+        let mut t = RemoteToolStreamTracker::new();
+        assert_eq!(t.to_incremental_delta("call-1", "您"), "您");
+        assert_eq!(t.to_incremental_delta("call-1", "需要"), "需要");
+        assert_eq!(t.to_incremental_delta("call-1", "导航"), "导航");
+    }
+
+    #[test]
+    fn extracts_suffix_from_cumulative_chinese_replay() {
+        let mut t = RemoteToolStreamTracker::new();
+        assert_eq!(t.to_incremental_delta("call-1", "您"), "您");
+        assert_eq!(t.to_incremental_delta("call-1", "您需要"), "需要");
+        assert_eq!(t.to_incremental_delta("call-1", "您需要导航"), "导航");
+    }
+
+    #[test]
+    fn drops_duplicate_full_body_chinese_replay() {
+        let mut t = RemoteToolStreamTracker::new();
+        let full = "您需要导航至陆家嘴，但未提供出发地。";
+        assert_eq!(t.to_incremental_delta("call-1", "您"), "您");
+        assert_eq!(t.to_incremental_delta("call-1", "需要"), "需要");
+        assert_eq!(t.to_incremental_delta("call-1", "导航"), "导航");
+        assert_eq!(
+            t.to_incremental_delta("call-1", full),
+            "至陆家嘴，但未提供出发地。"
+        );
+        assert_eq!(t.to_incremental_delta("call-1", full), "");
+    }
+
+    #[test]
+    fn length_threshold_counts_chars_not_bytes() {
+        // "座位号啊" is 4 chars <= 8 in Java (UTF-16 code units) and in
+        // `chars().count()`, but 12 bytes in UTF-8. Byte-length counting would
+        // wrongly treat it as > 8 and trigger the ends_with cross-track dedup.
+        let mut t = RemoteToolStreamTracker::new();
+        t.to_incremental_delta("tc1", "您的座位号啊在这里");
+        assert!(!t.matches_text_on_other_track(Some("tc2"), "座位号啊"));
+
+        // A suffix longer than 8 chars of a differently-prefixed track must
+        // still match through the `ends_with` path.
+        t.to_incremental_delta("tc2", "前导文本您的座位号啊在这里");
+        assert!(t.matches_text_on_other_track(Some("tc3"), "您的座位号啊在这里"));
+    }
+
+    #[test]
+    fn whitespace_only_duplicate_across_tracks() {
+        let mut t = RemoteToolStreamTracker::new();
+        // Streamed deltas often glue tokens without the space in the final
+        // completion message.
+        t.to_incremental_delta(
+            "bec9a6c3",
+            "已为您规划前往北京大学（北京市海淀区颐和园路 5号西门）的路线",
+        );
+        let completion = "已为您规划前往北京大学（北京市海淀区颐和园路 5 号西门）的路线";
+        assert!(t.matches_text_on_other_track(Some("default"), completion));
+        assert!(t.has_any_accumulated());
+        assert_eq!(t.to_incremental_delta("bec9a6c3", completion), "");
+    }
+
+    #[test]
+    fn nbsp_and_fullwidth_space_are_not_stripped() {
+        // Java `\s` keeps NBSP (U+00A0) and full-width space (U+3000); the
+        // Unicode-whitespace `is_whitespace()` predicate would strip them and
+        // wrongly report a cross-track match.
+        let mut t = RemoteToolStreamTracker::new();
+        t.to_incremental_delta("tc1", "5\u{00A0}号");
+        assert!(!t.matches_text_on_other_track(Some("tc2"), "5号"));
+        t.to_incremental_delta("tc2", "5\u{3000}号");
+        assert!(!t.matches_text_on_other_track(Some("tc3"), "5号"));
     }
 }

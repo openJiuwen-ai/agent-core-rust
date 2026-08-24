@@ -48,7 +48,11 @@ impl InFlightPlaceholderContent {
 /// Formats a synthetic in-flight placeholder pair - mirrors Java
 /// `InFlightPlaceholderFormatter`.
 pub trait InFlightPlaceholderFormatter: Send + Sync {
-    fn format(&self, tool_name: Option<&str>, user_query: Option<&str>) -> InFlightPlaceholderContent;
+    fn format(
+        &self,
+        tool_name: Option<&str>,
+        user_query: Option<&str>,
+    ) -> InFlightPlaceholderContent;
 }
 
 /// Java demo-facing name — alias of [`InFlightPlaceholderFormatter`].
@@ -60,7 +64,11 @@ pub use InFlightPlaceholderFormatter as InFlightSyntheticTaFormatter;
 pub struct DefaultInFlightPlaceholderFormatter;
 
 impl InFlightPlaceholderFormatter for DefaultInFlightPlaceholderFormatter {
-    fn format(&self, tool_name: Option<&str>, user_query: Option<&str>) -> InFlightPlaceholderContent {
+    fn format(
+        &self,
+        tool_name: Option<&str>,
+        user_query: Option<&str>,
+    ) -> InFlightPlaceholderContent {
         let user_blank = user_query.map_or(true, |q| q.trim().is_empty());
         // toolName == null AND (userQuery == null || blank) -> ("", "")
         if tool_name.map_or(true, |n| n.is_empty()) && user_blank {
@@ -97,7 +105,9 @@ mod tests {
     #[test]
     fn builds_synthetic_pair_with_query() {
         let c = DefaultInFlightPlaceholderFormatter.format(Some("search"), Some("  find x  "));
-        assert!(c.tool_message_content.starts_with("[synthetic/in_flight] search（find x）"));
+        assert!(c
+            .tool_message_content
+            .starts_with("[synthetic/in_flight] search（find x）"));
         assert!(c.assistant_message_content.contains("search"));
     }
 
@@ -105,7 +115,9 @@ mod tests {
     fn query_only_with_no_tool_name() {
         let c = DefaultInFlightPlaceholderFormatter.format(None, Some("q"));
         // name="" + query_part="（q）"
-        assert!(c.tool_message_content.starts_with("[synthetic/in_flight] （q）"));
+        assert!(c
+            .tool_message_content
+            .starts_with("[synthetic/in_flight] （q）"));
     }
 
     #[test]
@@ -114,6 +126,9 @@ mod tests {
         let placeholder: InFlightPlaceholderContent = ta.clone();
         assert_eq!(placeholder.tool_message_content, "tool-line");
         assert_eq!(placeholder.assistant_message_content, "assistant-line");
-        assert_eq!(ta, InFlightPlaceholderContent::new("tool-line", "assistant-line"));
+        assert_eq!(
+            ta,
+            InFlightPlaceholderContent::new("tool-line", "assistant-line")
+        );
     }
 }

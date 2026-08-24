@@ -1,19 +1,19 @@
-use jni::JNIEnv;
 use jni::objects::{JClass, JObject, JString};
 use jni::sys::{jint, jstring};
+use jni::JNIEnv;
 
-use openjiuwen_core::single_agent::agent_card::AgentCard;
-use openjiuwen_core::single_agent::react_agent::ReActAgent;
-use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
 use openjiuwen_core::foundation::tool::tool_card::ToolCard;
 use openjiuwen_core::session::session::create_agent_session;
+use openjiuwen_core::single_agent::agent_card::AgentCard;
 use openjiuwen_core::single_agent::base::BaseAgent;
+use openjiuwen_core::single_agent::react_agent::ReActAgent;
+use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
 
 use crate::helpers::*;
-use crate::registry::{get_react_agent, register_react_agent, remove_react_agent};
+use crate::jni_callback_rail::JniCallbackRail;
 use crate::jni_callback_tool::JniCallbackTool;
 use crate::jni_stream_callback::JniStreamCallback;
-use crate::jni_callback_rail::JniCallbackRail;
+use crate::registry::{get_react_agent, register_react_agent, remove_react_agent};
 
 const CLASS_PATH: &str = "com/openjiuwen/jni/JniReActAgent";
 
@@ -100,11 +100,7 @@ pub extern "system" fn native_create(
 }
 
 #[no_mangle]
-pub extern "system" fn native_configure(
-    mut env: JNIEnv,
-    obj: JObject,
-    config_json: JString,
-) {
+pub extern "system" fn native_configure(mut env: JNIEnv, obj: JObject, config_json: JString) {
     let agent_id = get_agent_id_from_obj(&mut env, &obj);
     let config_str = extract_jstring(&mut env, config_json);
 
@@ -145,7 +141,11 @@ pub extern "system" fn native_invoke(
 
     let inputs_value: serde_json::Value = serde_json::from_str(&inputs_str)
         .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
-    let query = inputs_value.get("query").and_then(|q| q.as_str()).unwrap_or("").to_string();
+    let query = inputs_value
+        .get("query")
+        .and_then(|q| q.as_str())
+        .unwrap_or("")
+        .to_string();
 
     let result = crate::TOKIO_RUNTIME.block_on(async {
         let agent_arc = agent_arc.unwrap();
@@ -176,7 +176,11 @@ pub extern "system" fn native_stream(
 
     let inputs_value: serde_json::Value = serde_json::from_str(&inputs_str)
         .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
-    let query = inputs_value.get("query").and_then(|q| q.as_str()).unwrap_or("").to_string();
+    let query = inputs_value
+        .get("query")
+        .and_then(|q| q.as_str())
+        .unwrap_or("")
+        .to_string();
 
     let result = crate::TOKIO_RUNTIME.block_on(async {
         let agent_arc = agent_arc.unwrap();
@@ -197,17 +201,21 @@ pub extern "system" fn native_stream(
 
         use futures::StreamExt;
         let chunks: Vec<serde_json::Value> = tokio_stream::wrappers::ReceiverStream::new(rx)
-            .map(|schema| serde_json::json!({
-                "type": schema.type_,
-                "payload": schema.payload,
-            }))
+            .map(|schema| {
+                serde_json::json!({
+                    "type": schema.type_,
+                    "payload": schema.payload,
+                })
+            })
             .collect()
             .await;
 
-        agent_task.await.map_err(|e| openjiuwen_core::common::exception::build_error(
-            openjiuwen_core::common::exception::StatusCode::AgentControllerRuntimeError,
-            e.to_string(),
-        ))?;
+        agent_task.await.map_err(|e| {
+            openjiuwen_core::common::exception::build_error(
+                openjiuwen_core::common::exception::StatusCode::AgentControllerRuntimeError,
+                e.to_string(),
+            )
+        })?;
 
         Ok(serde_json::Value::Array(chunks))
     });
@@ -241,14 +249,22 @@ pub extern "system" fn native_stream_cb(
         Ok(g) => g,
         Err(e) => {
             log::error!("Failed to create GlobalRef for stream callback: {}", e);
-            return jni_error_json(&mut env, &format!("Failed to create GlobalRef: {}", e), 182100);
+            return jni_error_json(
+                &mut env,
+                &format!("Failed to create GlobalRef: {}", e),
+                182100,
+            );
         }
     };
     let stream_cb = JniStreamCallback::new(cb_ref);
 
     let inputs_value: serde_json::Value = serde_json::from_str(&inputs_str)
         .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
-    let query = inputs_value.get("query").and_then(|q| q.as_str()).unwrap_or("").to_string();
+    let query = inputs_value
+        .get("query")
+        .and_then(|q| q.as_str())
+        .unwrap_or("")
+        .to_string();
 
     let result = crate::TOKIO_RUNTIME.block_on(async {
         let agent_arc = agent_arc.unwrap();
@@ -282,10 +298,12 @@ pub extern "system" fn native_stream_cb(
             }
         }
 
-        agent_task.await.map_err(|e| openjiuwen_core::common::exception::build_error(
-            openjiuwen_core::common::exception::StatusCode::AgentControllerRuntimeError,
-            e.to_string(),
-        ))?;
+        agent_task.await.map_err(|e| {
+            openjiuwen_core::common::exception::build_error(
+                openjiuwen_core::common::exception::StatusCode::AgentControllerRuntimeError,
+                e.to_string(),
+            )
+        })?;
 
         Ok(serde_json::json!({ "result_type": "streamed", "output": "" }))
     });
@@ -294,10 +312,7 @@ pub extern "system" fn native_stream_cb(
 }
 
 #[no_mangle]
-pub extern "system" fn native_get_card(
-    mut env: JNIEnv,
-    obj: JObject,
-) -> jstring {
+pub extern "system" fn native_get_card(mut env: JNIEnv, obj: JObject) -> jstring {
     let agent_id = get_agent_id_from_obj(&mut env, &obj);
     let agent_arc = get_react_agent(&agent_id);
 
@@ -391,10 +406,7 @@ pub extern "system" fn native_register_callback(
 }
 
 #[no_mangle]
-pub extern "system" fn native_destroy(
-    mut env: JNIEnv,
-    obj: JObject,
-) {
+pub extern "system" fn native_destroy(mut env: JNIEnv, obj: JObject) {
     let agent_id = get_agent_id_from_obj(&mut env, &obj);
     remove_react_agent(&agent_id);
 }
@@ -413,13 +425,21 @@ pub extern "system" fn native_add_tool(
         return jni_error_json(&mut env, &format!("Agent {} not found", agent_id), 120100);
     }
 
-    let tc_value: serde_json::Value = serde_json::from_str(&tc_str)
-        .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
+    let tc_value: serde_json::Value =
+        serde_json::from_str(&tc_str).unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
 
     let tool_name = tc_value.get("name").and_then(|n| n.as_str()).unwrap_or("");
-    let tool_id = tc_value.get("id").and_then(|i| i.as_str()).unwrap_or(tool_name);
-    let tool_desc = tc_value.get("description").and_then(|d| d.as_str()).unwrap_or("");
-    let params = tc_value.get("input_params").cloned()
+    let tool_id = tc_value
+        .get("id")
+        .and_then(|i| i.as_str())
+        .unwrap_or(tool_name);
+    let tool_desc = tc_value
+        .get("description")
+        .and_then(|d| d.as_str())
+        .unwrap_or("");
+    let params = tc_value
+        .get("input_params")
+        .cloned()
         .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
 
     let card = ToolCard::new(tool_id, tool_name, tool_desc).with_params(params);
@@ -446,13 +466,21 @@ pub extern "system" fn native_add_callback_tool(
         return jni_error_json(&mut env, &format!("Agent {} not found", agent_id), 120100);
     }
 
-    let tc_value: serde_json::Value = serde_json::from_str(&tc_str)
-        .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
+    let tc_value: serde_json::Value =
+        serde_json::from_str(&tc_str).unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
 
     let tool_name = tc_value.get("name").and_then(|n| n.as_str()).unwrap_or("");
-    let tool_id = tc_value.get("id").and_then(|i| i.as_str()).unwrap_or(tool_name);
-    let tool_desc = tc_value.get("description").and_then(|d| d.as_str()).unwrap_or("");
-    let params = tc_value.get("input_params").cloned()
+    let tool_id = tc_value
+        .get("id")
+        .and_then(|i| i.as_str())
+        .unwrap_or(tool_name);
+    let tool_desc = tc_value
+        .get("description")
+        .and_then(|d| d.as_str())
+        .unwrap_or("");
+    let params = tc_value
+        .get("input_params")
+        .cloned()
         .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
 
     let card = ToolCard::new(tool_id, tool_name, tool_desc).with_params(params);
@@ -464,13 +492,19 @@ pub extern "system" fn native_add_callback_tool(
 
             let agent_arc = agent_arc.unwrap();
             let mut agent = agent_arc.blocking_lock();
-            agent.ability_manager_mut().add_tool(std::sync::Arc::new(cb_tool));
+            agent
+                .ability_manager_mut()
+                .add_tool(std::sync::Arc::new(cb_tool));
 
             new_jstring(&mut env, &format!("added_callback_{}", tool_name))
         }
         Err(e) => {
             log::error!("Failed to create GlobalRef for callback: {}", e);
-            jni_error_json(&mut env, &format!("Failed to create GlobalRef: {}", e), 182100)
+            jni_error_json(
+                &mut env,
+                &format!("Failed to create GlobalRef: {}", e),
+                182100,
+            )
         }
     }
 }

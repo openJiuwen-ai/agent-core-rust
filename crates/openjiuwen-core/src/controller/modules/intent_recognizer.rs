@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use serde_json::{Map, Value};
 use tokio::sync::Mutex;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::context_engine::engine::ContextEngine;
 use crate::controller::config::ControllerConfig;
 use crate::controller::modules::intent_toolkits::{IntentResult, IntentToolkits};
@@ -189,17 +189,16 @@ impl IntentRecognizer {
         let user_message = self.prepare_user_message(&query).await;
         ctx.add_messages(vec![user_to_base(&user_message)]).await;
 
-        let toolkits = IntentToolkits::new(
-            event.base.clone(),
-            self.config.intent_confidence_threshold,
-        );
+        let toolkits =
+            IntentToolkits::new(event.base.clone(), self.config.intent_confidence_threshold);
 
         let system_base = system_to_base(&self.system_message);
 
         // First invoke uses the configured intent-type-list filter.
         let mut messages = build_messages(&system_base, &ctx);
-        let tools = schemas_to_tool_info(&toolkits
-            .get_openai_tool_schemas(Some(self.config.intent_type_list.as_slice())));
+        let tools = schemas_to_tool_info(
+            &toolkits.get_openai_tool_schemas(Some(self.config.intent_type_list.as_slice())),
+        );
         let mut response = model
             .invoke_default(&messages, Some(&tools))
             .await
@@ -304,7 +303,10 @@ fn tool_to_base(tool_call_id: &str, content: &str) -> BaseMessage {
     }
 }
 
-fn build_messages(system_base: &BaseMessage, ctx: &crate::context_engine::context::ModelContext) -> Vec<BaseMessage> {
+fn build_messages(
+    system_base: &BaseMessage,
+    ctx: &crate::context_engine::context::ModelContext,
+) -> Vec<BaseMessage> {
     let mut messages = vec![system_base.clone()];
     messages.extend(ctx.get_messages_with(Some(MAX_MESSAGE_LEN), true));
     messages
@@ -346,8 +348,15 @@ mod tests {
         struct NoProvider;
         #[async_trait]
         impl ModelProvider for NoProvider {
-            async fn get_model(&self, _id: Option<&str>, _sid: &str) -> Result<Arc<Model>, BaseError> {
-                Err(build_error(StatusCode::AgentControllerRuntimeError, "no model"))
+            async fn get_model(
+                &self,
+                _id: Option<&str>,
+                _sid: &str,
+            ) -> Result<Arc<Model>, BaseError> {
+                Err(build_error(
+                    StatusCode::AgentControllerRuntimeError,
+                    "no model",
+                ))
             }
         }
         let r = IntentRecognizer::new(cfg, tm, ce, Arc::new(NoProvider));
@@ -374,8 +383,15 @@ mod tests {
         struct NoProvider;
         #[async_trait]
         impl ModelProvider for NoProvider {
-            async fn get_model(&self, _id: Option<&str>, _sid: &str) -> Result<Arc<Model>, BaseError> {
-                Err(build_error(StatusCode::AgentControllerRuntimeError, "no model"))
+            async fn get_model(
+                &self,
+                _id: Option<&str>,
+                _sid: &str,
+            ) -> Result<Arc<Model>, BaseError> {
+                Err(build_error(
+                    StatusCode::AgentControllerRuntimeError,
+                    "no model",
+                ))
             }
         }
         let r = IntentRecognizer::new(cfg, tm, ce, Arc::new(NoProvider));

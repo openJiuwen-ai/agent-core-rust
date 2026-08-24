@@ -40,7 +40,7 @@ pub use a2a_server::{
 use futures::stream::{BoxStream, StreamExt};
 use tokio::net::TcpListener;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 
 /// Serve an A2A agent on `addr`. Generic over the executor so the concrete
 /// `impl AgentExecutor` is threaded all the way to `DefaultRequestHandler::new`
@@ -112,7 +112,10 @@ where
     E: AgentExecutor,
     F: std::future::Future<Output = ()> + Send + 'static,
 {
-    let handler = Arc::new(DefaultRequestHandler::new(executor, InMemoryTaskStore::default()));
+    let handler = Arc::new(DefaultRequestHandler::new(
+        executor,
+        InMemoryTaskStore::default(),
+    ));
     // jsonrpc_router mounts its route at "/"; nest it under /a2a/jsonrpc so the
     // POST endpoint is /a2a/jsonrpc/ (trailing slash, matching the nav/pc
     // convention and the client's endpoint URL). axum's nest matches both
@@ -172,33 +175,32 @@ pub fn build_card_from_json(json: &serde_json::Value) -> Result<AgentCard, BaseE
     // single `endpoint` string (echo/demo convenience) so existing callers keep
     // working. Stage B-1 ignores protocolVersion/tenant (AgentInterface::new
     // leaves them at defaults).
-    let supported_interfaces = if let Some(arr) =
-        json.get("supportedInterfaces").and_then(|v| v.as_array())
-    {
-        arr.iter()
-            .filter_map(|iface| {
-                let url = iface.get("url")?.as_str()?.to_string();
-                let protocol = iface
-                    .get("protocolBinding")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(TRANSPORT_PROTOCOL_JSONRPC)
-                    .to_string();
-                Some(AgentInterface::new(url, protocol))
-            })
-            .collect::<Vec<_>>()
-    } else {
-        let endpoint = json
-            .get("endpoint")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| {
-                build_error(
-                    StatusCode::ParamError,
-                    "agent card json missing 'endpoint' or 'supportedInterfaces'",
-                )
-            })?
-            .to_string();
-        vec![AgentInterface::new(endpoint, TRANSPORT_PROTOCOL_JSONRPC)]
-    };
+    let supported_interfaces =
+        if let Some(arr) = json.get("supportedInterfaces").and_then(|v| v.as_array()) {
+            arr.iter()
+                .filter_map(|iface| {
+                    let url = iface.get("url")?.as_str()?.to_string();
+                    let protocol = iface
+                        .get("protocolBinding")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(TRANSPORT_PROTOCOL_JSONRPC)
+                        .to_string();
+                    Some(AgentInterface::new(url, protocol))
+                })
+                .collect::<Vec<_>>()
+        } else {
+            let endpoint = json
+                .get("endpoint")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| {
+                    build_error(
+                        StatusCode::ParamError,
+                        "agent card json missing 'endpoint' or 'supportedInterfaces'",
+                    )
+                })?
+                .to_string();
+            vec![AgentInterface::new(endpoint, TRANSPORT_PROTOCOL_JSONRPC)]
+        };
 
     // capabilities: streaming / pushNotifications / extendedAgentCard. Stage B-1
     // ignores extensions (no AgentExtension wire parsing yet).
@@ -267,18 +269,21 @@ pub fn build_card_from_json(json: &serde_json::Value) -> Result<AgentCard, BaseE
                                     .collect()
                             })
                             .unwrap_or_default(),
-                        examples: s
-                            .get("examples")
-                            .and_then(|v| v.as_array())
-                            .map(|a| a.iter().filter_map(|t| t.as_str().map(String::from)).collect()),
-                        input_modes: s
-                            .get("inputModes")
-                            .and_then(|v| v.as_array())
-                            .map(|a| a.iter().filter_map(|t| t.as_str().map(String::from)).collect()),
-                        output_modes: s
-                            .get("outputModes")
-                            .and_then(|v| v.as_array())
-                            .map(|a| a.iter().filter_map(|t| t.as_str().map(String::from)).collect()),
+                        examples: s.get("examples").and_then(|v| v.as_array()).map(|a| {
+                            a.iter()
+                                .filter_map(|t| t.as_str().map(String::from))
+                                .collect()
+                        }),
+                        input_modes: s.get("inputModes").and_then(|v| v.as_array()).map(|a| {
+                            a.iter()
+                                .filter_map(|t| t.as_str().map(String::from))
+                                .collect()
+                        }),
+                        output_modes: s.get("outputModes").and_then(|v| v.as_array()).map(|a| {
+                            a.iter()
+                                .filter_map(|t| t.as_str().map(String::from))
+                                .collect()
+                        }),
                         security_requirements: None,
                     })
                 })
@@ -292,7 +297,11 @@ pub fn build_card_from_json(json: &serde_json::Value) -> Result<AgentCard, BaseE
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
-        let url = p.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let url = p
+            .get("url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
         if organization.is_empty() && url.is_empty() {
             None
         } else {
@@ -303,7 +312,10 @@ pub fn build_card_from_json(json: &serde_json::Value) -> Result<AgentCard, BaseE
         .get("documentationUrl")
         .and_then(|v| v.as_str())
         .map(String::from);
-    let icon_url = json.get("iconUrl").and_then(|v| v.as_str()).map(String::from);
+    let icon_url = json
+        .get("iconUrl")
+        .and_then(|v| v.as_str())
+        .map(String::from);
 
     // securitySchemes / securityRequirements / signatures: Stage B-1 leaves them
     // unset (Rust server doesn't enforce auth on the JSON-RPC path yet).
@@ -335,11 +347,13 @@ pub async fn serve_echo(endpoint_url: &str, addr: SocketAddr) -> Result<(), Base
 fn echo_agent_card(endpoint_url: &str) -> AgentCard {
     AgentCard {
         name: "rust-echo".to_string(),
-        description: "Rust A2A echo server (demo) — echoes the query back as "
-            .to_string()
+        description: "Rust A2A echo server (demo) — echoes the query back as ".to_string()
             + "echo_chunk artifacts + a terminal echo_result",
         version: a2a::VERSION.to_string(),
-        supported_interfaces: vec![AgentInterface::new(endpoint_url, TRANSPORT_PROTOCOL_JSONRPC)],
+        supported_interfaces: vec![AgentInterface::new(
+            endpoint_url,
+            TRANSPORT_PROTOCOL_JSONRPC,
+        )],
         capabilities: AgentCapabilities {
             streaming: Some(true),
             push_notifications: Some(false),
@@ -376,7 +390,11 @@ impl AgentExecutor for EchoExecutor {
         let query: String = ctx
             .message
             .as_ref()
-            .and_then(|m| m.parts.iter().find_map(|p| p.as_text().map(|s| s.to_string())))
+            .and_then(|m| {
+                m.parts
+                    .iter()
+                    .find_map(|p| p.as_text().map(|s| s.to_string()))
+            })
             .unwrap_or_else(|| "<empty>".to_string());
 
         let reply = format!("echo: {query}");
@@ -388,38 +406,42 @@ impl AgentExecutor for EchoExecutor {
         // — real agents stream from an async source.
         let mut events: Vec<Result<StreamResponse, A2AError>> = Vec::with_capacity(total + 2);
         for (i, ch) in reply.chars().enumerate() {
-            events.push(Ok(StreamResponse::ArtifactUpdate(TaskArtifactUpdateEvent {
+            events.push(Ok(StreamResponse::ArtifactUpdate(
+                TaskArtifactUpdateEvent {
+                    task_id: task_id.clone(),
+                    context_id: context_id.clone(),
+                    artifact: Artifact {
+                        artifact_id: "echo_chunk".into(),
+                        name: None,
+                        description: None,
+                        parts: vec![Part::text(ch.to_string())],
+                        metadata: None,
+                        extensions: None,
+                    },
+                    append: Some(true),
+                    last_chunk: Some(i + 1 == total),
+                    metadata: None,
+                },
+            )));
+        }
+        // Terminal echo_result artifact (full text) — what collect_final_text keeps.
+        events.push(Ok(StreamResponse::ArtifactUpdate(
+            TaskArtifactUpdateEvent {
                 task_id: task_id.clone(),
                 context_id: context_id.clone(),
                 artifact: Artifact {
-                    artifact_id: "echo_chunk".into(),
+                    artifact_id: "echo_result".into(),
                     name: None,
                     description: None,
-                    parts: vec![Part::text(ch.to_string())],
+                    parts: vec![Part::text(reply)],
                     metadata: None,
                     extensions: None,
                 },
-                append: Some(true),
-                last_chunk: Some(i + 1 == total),
+                append: Some(false),
+                last_chunk: Some(true),
                 metadata: None,
-            })));
-        }
-        // Terminal echo_result artifact (full text) — what collect_final_text keeps.
-        events.push(Ok(StreamResponse::ArtifactUpdate(TaskArtifactUpdateEvent {
-            task_id: task_id.clone(),
-            context_id: context_id.clone(),
-            artifact: Artifact {
-                artifact_id: "echo_result".into(),
-                name: None,
-                description: None,
-                parts: vec![Part::text(reply)],
-                metadata: None,
-                extensions: None,
             },
-            append: Some(false),
-            last_chunk: Some(true),
-            metadata: None,
-        })));
+        )));
         // Terminal Task(Completed) — collect_final_text re-scans its artifacts.
         events.push(Ok(StreamResponse::Task(Task {
             id: task_id,
@@ -437,10 +459,7 @@ impl AgentExecutor for EchoExecutor {
         Box::pin(futures::stream::iter(events))
     }
 
-    fn cancel(
-        &self,
-        ctx: ExecutorContext,
-    ) -> BoxStream<'static, Result<StreamResponse, A2AError>> {
+    fn cancel(&self, ctx: ExecutorContext) -> BoxStream<'static, Result<StreamResponse, A2AError>> {
         let task = Task {
             id: ctx.task_id,
             context_id: ctx.context_id,
@@ -453,7 +472,9 @@ impl AgentExecutor for EchoExecutor {
             history: None,
             metadata: None,
         };
-        Box::pin(futures::stream::once(async move { Ok(StreamResponse::Task(task)) }))
+        Box::pin(futures::stream::once(async move {
+            Ok(StreamResponse::Task(task))
+        }))
     }
 }
 
@@ -487,9 +508,15 @@ mod tests {
 
         let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
         let server = tokio::spawn(async move {
-            serve_with_listener(card, EchoExecutor, listener, async move {
-                let _ = shutdown_rx.await;
-            }, None)
+            serve_with_listener(
+                card,
+                EchoExecutor,
+                listener,
+                async move {
+                    let _ = shutdown_rx.await;
+                },
+                None,
+            )
             .await
         });
 

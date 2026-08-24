@@ -135,7 +135,11 @@ pub struct EventSource {
 }
 
 impl EventSource {
-    pub fn new(conversation_id: impl Into<String>, source_type: SourceType, user_id: Option<String>) -> Self {
+    pub fn new(
+        conversation_id: impl Into<String>,
+        source_type: SourceType,
+        user_id: Option<String>,
+    ) -> Self {
         Self {
             conversation_id: conversation_id.into(),
             source_type,
@@ -359,7 +363,11 @@ impl Event {
     }
 
     /// Create an error event. Mirrors Java `Event.createErrorEvent`.
-    pub fn create_error_event(conversation_id: &str, error_info: &str, source_type: SourceType) -> Self {
+    pub fn create_error_event(
+        conversation_id: &str,
+        error_info: &str,
+        source_type: SourceType,
+    ) -> Self {
         let mut event_content = EventContent::new();
         event_content.query = Some(error_info.to_string());
         Event {
@@ -372,7 +380,11 @@ impl Event {
     }
 
     /// Create an info event. Mirrors Java `Event.createInfoEvent`.
-    pub fn create_info_event(conversation_id: &str, info_text: &str, source_type: SourceType) -> Self {
+    pub fn create_info_event(
+        conversation_id: &str,
+        info_text: &str,
+        source_type: SourceType,
+    ) -> Self {
         let mut event_content = EventContent::new();
         event_content.query = Some(info_text.to_string());
         Event {
@@ -384,7 +396,11 @@ impl Event {
     }
 
     /// Create an agent response event. Mirrors Java `Event.createAgentResponse`.
-    pub fn create_agent_response(content: &str, conversation_id: &str, reply_to_event_id: &str) -> Self {
+    pub fn create_agent_response(
+        content: &str,
+        conversation_id: &str,
+        reply_to_event_id: &str,
+    ) -> Self {
         let mut event_content = EventContent::new();
         event_content.query = Some(content.to_string());
         Event {
@@ -402,11 +418,18 @@ impl Event {
     }
 
     /// Create an agent handoff event. Mirrors Java `Event.createAgentHandoff`.
-    pub fn create_agent_handoff(conversation_id: &str, to_agent_id: &str, handoff_reason: &str) -> Self {
+    pub fn create_agent_handoff(
+        conversation_id: &str,
+        to_agent_id: &str,
+        handoff_reason: &str,
+    ) -> Self {
         let mut event_content = EventContent::new();
         event_content.query = Some(handoff_reason.to_string());
         let mut ext = Map::new();
-        ext.insert("to_agent_id".to_string(), Value::String(to_agent_id.to_string()));
+        ext.insert(
+            "to_agent_id".to_string(),
+            Value::String(to_agent_id.to_string()),
+        );
         event_content.extensions = ext;
         Event {
             event_type: EventType::AgentHandoff,
@@ -490,9 +513,16 @@ impl Event {
         let mut cnt_map = Map::new();
         cnt_map.insert(
             "query".into(),
-            self.content.query.clone().map(Value::String).unwrap_or(Value::Null),
+            self.content
+                .query
+                .clone()
+                .map(Value::String)
+                .unwrap_or(Value::Null),
         );
-        cnt_map.insert("extensions".into(), Value::Object(self.content.extensions.clone()));
+        cnt_map.insert(
+            "extensions".into(),
+            Value::Object(self.content.extensions.clone()),
+        );
         result.insert("content".into(), Value::Object(cnt_map));
 
         let mut ctx_map = Map::new();
@@ -535,11 +565,17 @@ impl Event {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
-        result.insert("created_at".into(), Value::String(created_millis.to_string()));
+        result.insert(
+            "created_at".into(),
+            Value::String(created_millis.to_string()),
+        );
         result.insert("metadata".into(), Value::Object(self.metadata.clone()));
         result.insert(
             "receiver_id".into(),
-            self.receiver_id.clone().map(Value::String).unwrap_or(Value::Null),
+            self.receiver_id
+                .clone()
+                .map(Value::String)
+                .unwrap_or(Value::Null),
         );
         result.insert(
             "custom_event_type".into(),
@@ -593,7 +629,10 @@ mod tests {
         let mut ext = Map::new();
         ext.insert("k".into(), Value::String("v".into()));
         let e = Event::create_user_event(Some(Value::String("q".into())), "c", None, ext);
-        assert_eq!(e.content.extensions.get("k"), Some(&Value::String("v".into())));
+        assert_eq!(
+            e.content.extensions.get("k"),
+            Some(&Value::String("v".into()))
+        );
     }
 
     #[test]
@@ -616,9 +655,8 @@ mod tests {
 
     #[test]
     fn create_task_interrupted_is_high_priority() {
-        let e = Event::create_task_interrupted(
-            "conv", "t1", "stopped", Value::Null, None, Vec::new(),
-        );
+        let e =
+            Event::create_task_interrupted("conv", "t1", "stopped", Value::Null, None, Vec::new());
         assert_eq!(e.event_type, EventType::TaskInterrupted);
         assert_eq!(e.priority, EventPriority::High);
         assert_eq!(e.content.query.as_deref(), Some("stopped"));
@@ -656,12 +694,18 @@ mod tests {
     fn to_dict_shape_matches_java() {
         let e = Event::create_user_event(Some(Value::String("q".into())), "conv", None, Map::new());
         let d = e.to_dict();
-        assert_eq!(d.get("event_type"), Some(&Value::String("USER_INPUT".into())));
+        assert_eq!(
+            d.get("event_type"),
+            Some(&Value::String("USER_INPUT".into()))
+        );
         assert_eq!(d.get("priority"), Some(&Value::String("NORMAL".into())));
         let src = d.get("source").unwrap().as_object().unwrap();
         assert_eq!(src.get("source_type"), Some(&Value::String("USER".into())));
         let ctx = d.get("context").unwrap().as_object().unwrap();
-        assert_eq!(ctx.get("conversation_id"), Some(&Value::String("conv".into())));
+        assert_eq!(
+            ctx.get("conversation_id"),
+            Some(&Value::String("conv".into()))
+        );
         assert!(d.get("created_at").unwrap().is_string());
         assert!(d.get("receiver_id").unwrap().is_null());
         assert!(d.get("custom_event_type").unwrap().is_null());
@@ -680,7 +724,8 @@ mod tests {
     fn display_content_falls_back_to_interactive_input() {
         let mut e = Event::new();
         let mut ii = InteractiveInput::new();
-        ii.update("node-1", Value::String("input-val".into())).unwrap();
+        ii.update("node-1", Value::String("input-val".into()))
+            .unwrap();
         e.content.interactive_input = Some(ii);
         assert_eq!(e.display_content(), "input-val");
     }

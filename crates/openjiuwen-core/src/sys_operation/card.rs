@@ -34,7 +34,10 @@ mod tests {
 
     #[test]
     fn sys_operation_card_new_local() {
-        let card = SysOperationCard::new(OperationMode::Local, serde_json::json!({"work_dir": "/tmp"}));
+        let card = SysOperationCard::new(
+            OperationMode::Local,
+            serde_json::json!({"work_dir": "/tmp"}),
+        );
         assert_eq!(card.mode, OperationMode::Local);
         assert!(!card.id.is_empty());
         assert_eq!(card.work_config["work_dir"], "/tmp");
@@ -54,7 +57,10 @@ mod tests {
 
     #[test]
     fn sys_operation_card_serde_roundtrip() {
-        let card = SysOperationCard::new(OperationMode::Local, serde_json::json!({"work_dir": "/tmp"}));
+        let card = SysOperationCard::new(
+            OperationMode::Local,
+            serde_json::json!({"work_dir": "/tmp"}),
+        );
         let json = serde_json::to_string(&card).unwrap();
         let back: SysOperationCard = serde_json::from_str(&json).unwrap();
         assert_eq!(card.id, back.id);

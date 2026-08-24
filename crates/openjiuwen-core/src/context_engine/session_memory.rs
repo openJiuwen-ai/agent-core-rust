@@ -105,12 +105,24 @@ pub fn build_session_memory_runtime(
 ) -> SessionMemoryRuntime {
     let mut runtime = HashMap::new();
     runtime.insert("memory_path".into(), Value::String(memory_path.to_string()));
-    runtime.insert("pending_memory_path".into(), Value::String(pending_memory_path.to_string()));
+    runtime.insert(
+        "pending_memory_path".into(),
+        Value::String(pending_memory_path.to_string()),
+    );
     runtime.insert("initialized".into(), Value::Bool(is_runtime_initialized));
     runtime.insert("is_extracting".into(), Value::Bool(is_extracting));
-    runtime.insert("tokens_at_last_update".into(), Value::from(tokens_at_last_update));
-    runtime.insert("tool_calls_at_last_update".into(), Value::from(tool_calls_at_last_update));
-    runtime.insert("last_summarized_message_count".into(), Value::from(last_summarized_message_count));
+    runtime.insert(
+        "tokens_at_last_update".into(),
+        Value::from(tokens_at_last_update),
+    );
+    runtime.insert(
+        "tool_calls_at_last_update".into(),
+        Value::from(tool_calls_at_last_update),
+    );
+    runtime.insert(
+        "last_summarized_message_count".into(),
+        Value::from(last_summarized_message_count),
+    );
     runtime.insert(
         "notes_upto_message_id".into(),
         notes_upto_message_id
@@ -122,7 +134,9 @@ pub fn build_session_memory_runtime(
 
 /// Read the session memory runtime from a session's state, or a fresh default
 /// runtime when absent / malformed.
-pub fn get_session_memory_runtime<S: SessionState + ?Sized>(session: Option<&S>) -> SessionMemoryRuntime {
+pub fn get_session_memory_runtime<S: SessionState + ?Sized>(
+    session: Option<&S>,
+) -> SessionMemoryRuntime {
     let Some(session) = session else {
         return build_session_memory_runtime("", "", false, 0, 0, 0, None, false);
     };
@@ -142,7 +156,10 @@ pub fn update_session_memory_runtime<S: SessionState + ?Sized>(
         merged.insert(k, v);
     }
     let mut state_update = HashMap::new();
-    state_update.insert(SESSION_MEMORY_STATE_KEY.to_string(), Value::Object(merged.into_iter().collect()));
+    state_update.insert(
+        SESSION_MEMORY_STATE_KEY.to_string(),
+        Value::Object(merged.into_iter().collect()),
+    );
     session.update_state(state_update);
 }
 
@@ -304,17 +321,14 @@ pub fn truncate_context_window_to_completed_api_round(window: &ContextWindow) ->
 
 /// Count tokens for a window, preferring the session's token counter, else
 /// falling back to per-message `estimate_message_tokens`.
-pub fn count_tokens<S: SessionState + ?Sized>(
-    session: Option<&S>,
-    window: &ContextWindow,
-) -> u32 {
+pub fn count_tokens<S: SessionState + ?Sized>(session: Option<&S>, window: &ContextWindow) -> u32 {
     let mut messages: Vec<&BaseMessage> = Vec::new();
     messages.extend(window.system_messages.iter());
     messages.extend(window.context_messages.iter());
     if let Some(session) = session {
-        if let Some(n) = session.count_messages_tokens(
-            &messages.iter().map(|m| (*m).clone()).collect::<Vec<_>>(),
-        ) {
+        if let Some(n) = session
+            .count_messages_tokens(&messages.iter().map(|m| (*m).clone()).collect::<Vec<_>>())
+        {
             return n;
         }
     }
@@ -391,10 +405,7 @@ mod tests {
     }
 
     fn assistant_with_calls(ids: &[&str]) -> BaseMessage {
-        let tcs: Vec<ToolCall> = ids
-            .iter()
-            .map(|id| ToolCall::new(id, "t", "{}"))
-            .collect();
+        let tcs: Vec<ToolCall> = ids.iter().map(|id| ToolCall::new(id, "t", "{}")).collect();
         BaseMessage {
             role: "assistant".into(),
             content: Value::String(String::new()),
@@ -515,7 +526,8 @@ mod tests {
 
     #[test]
     fn runtime_build_and_read_roundtrip() {
-        let rt = build_session_memory_runtime("/mem", "/pending", true, 100, 5, 3, Some("m1"), false);
+        let rt =
+            build_session_memory_runtime("/mem", "/pending", true, 100, 5, 3, Some("m1"), false);
         assert_eq!(rt.get("memory_path").and_then(|v| v.as_str()), Some("/mem"));
         assert_eq!(rt.get("initialized").and_then(|v| v.as_bool()), Some(true));
         assert_eq!(int_value(rt.get("tokens_at_last_update")), 100);

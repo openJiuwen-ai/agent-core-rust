@@ -92,8 +92,7 @@ pub fn validate_with_schema(data: &Value, schema: &Value) -> Result<(), BaseErro
         // Default to false when additionalProperties is not specified and there
         // are property constraints (matches Python/Java behavior).
         let has_constraint = properties.map(|p| !p.is_empty()).unwrap_or(false);
-        let allow_additional =
-            !has_constraint || matches!(additional, Some(Value::Bool(true)));
+        let allow_additional = !has_constraint || matches!(additional, Some(Value::Bool(true)));
 
         if !allow_additional {
             if let Some(props) = properties {
@@ -255,7 +254,11 @@ fn validate_field(field: &str, value: &Value, field_schema: &Value) -> Result<()
     Ok(())
 }
 
-fn validate_string_constraints(field: &str, value: &str, field_schema: &Value) -> Result<(), String> {
+fn validate_string_constraints(
+    field: &str,
+    value: &str,
+    field_schema: &Value,
+) -> Result<(), String> {
     let len = value.chars().count() as i64;
     if let Some(min) = get_int_or_null(field_schema, "minLength") {
         if len < min {
@@ -276,7 +279,11 @@ fn validate_string_constraints(field: &str, value: &str, field_schema: &Value) -
     Ok(())
 }
 
-fn validate_numeric_constraints(field: &str, value: f64, field_schema: &Value) -> Result<(), String> {
+fn validate_numeric_constraints(
+    field: &str,
+    value: f64,
+    field_schema: &Value,
+) -> Result<(), String> {
     if let Some(min) = field_schema.get("minimum").and_then(|v| v.as_f64()) {
         if value < min {
             return Err(format!(
@@ -296,7 +303,11 @@ fn validate_numeric_constraints(field: &str, value: f64, field_schema: &Value) -
     Ok(())
 }
 
-fn validate_array_constraints(field: &str, value: &[Value], field_schema: &Value) -> Result<(), String> {
+fn validate_array_constraints(
+    field: &str,
+    value: &[Value],
+    field_schema: &Value,
+) -> Result<(), String> {
     let len = value.len() as i64;
     if let Some(min) = get_int_or_null(field_schema, "minItems") {
         if len < min {
@@ -342,11 +353,13 @@ fn validate_default_value_type(
             "boolean" => "bool_type",
             "array" => "list_type",
             "object" => "dict_type",
-            other => return Err(schema_error(
-                StatusCode::SchemaValidateInvalid,
-                &format!("unknown type: {}", other),
-                data,
-            )),
+            other => {
+                return Err(schema_error(
+                    StatusCode::SchemaValidateInvalid,
+                    &format!("unknown type: {}", other),
+                    data,
+                ))
+            }
         };
         let reason = format!(
             "1 validation error for DynamicModel\n{}\n  Input should be a valid {} [type={}, input_value={}, input_type={}]",
@@ -356,7 +369,11 @@ fn validate_default_value_type(
             value,
             pydantic_input_type(value)
         );
-        return Err(schema_error(StatusCode::SchemaValidateInvalid, &reason, data));
+        return Err(schema_error(
+            StatusCode::SchemaValidateInvalid,
+            &reason,
+            data,
+        ));
     }
     Ok(())
 }
@@ -519,7 +536,8 @@ mod tests {
     #[test]
     fn format_with_schema_skip_none_then_apply() {
         let data = json!({"name":"hi","ghost":null});
-        let schema = json!({"properties":{"name":{"type":"string"},"count":{"type":"integer","default":1}}});
+        let schema =
+            json!({"properties":{"name":{"type":"string"},"count":{"type":"integer","default":1}}});
         let result = format_with_schema_full(&data, &schema, true, false).unwrap();
         assert_eq!(result["count"], 1);
         assert!(result.get("ghost").is_none());

@@ -4,12 +4,12 @@ use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::context_engine::engine::ContextEngine;
 use crate::controller::config::ControllerConfig;
 use crate::controller::modules::event_queue::EventQueue;
 use crate::controller::modules::task_manager::AsyncTaskManager;
 use crate::controller::schema::controller_output::ControllerOutputChunk;
-use crate::context_engine::engine::ContextEngine;
 use crate::session::session::Session;
 use crate::single_agent::ability::BaseAbilityManager;
 
@@ -38,7 +38,10 @@ pub struct PauseCheckResult {
 
 impl PauseCheckResult {
     pub fn new(can_pause: bool, reason: impl Into<String>) -> Self {
-        Self { can_pause, reason: reason.into() }
+        Self {
+            can_pause,
+            reason: reason.into(),
+        }
     }
 }
 
@@ -52,7 +55,10 @@ pub struct CancelCheckResult {
 
 impl CancelCheckResult {
     pub fn new(can_cancel: bool, reason: impl Into<String>) -> Self {
-        Self { can_cancel, reason: reason.into() }
+        Self {
+            can_cancel,
+            reason: reason.into(),
+        }
     }
 }
 
@@ -72,12 +78,17 @@ pub trait TaskExecutor: Send + Sync {
 
 /// Registry mapping task_type → builder function.
 pub struct TaskExecutorRegistry {
-    builders: HashMap<String, Box<dyn Fn(TaskExecutorDependencies) -> Box<dyn TaskExecutor> + Send + Sync>>,
+    builders: HashMap<
+        String,
+        Box<dyn Fn(TaskExecutorDependencies) -> Box<dyn TaskExecutor> + Send + Sync>,
+    >,
 }
 
 impl TaskExecutorRegistry {
     pub fn new() -> Self {
-        Self { builders: HashMap::new() }
+        Self {
+            builders: HashMap::new(),
+        }
     }
 
     pub fn add_task_executor(
@@ -99,7 +110,10 @@ impl TaskExecutorRegistry {
     ) -> Result<Box<dyn TaskExecutor>, BaseError> {
         match self.builders.get(task_type) {
             Some(builder) => Ok(builder(deps)),
-            None => Err(build_error(StatusCode::AgentControllerRuntimeError, format!("task executor not found for type {}", task_type))),
+            None => Err(build_error(
+                StatusCode::AgentControllerRuntimeError,
+                format!("task executor not found for type {}", task_type),
+            )),
         }
     }
 

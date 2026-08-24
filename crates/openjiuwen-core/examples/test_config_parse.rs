@@ -29,7 +29,10 @@ fn main() {
         Ok(cfg) => {
             println!("✅ Parsed OK");
             println!("  model_provider: {}", cfg.model_provider);
-            println!("  model_client_config is_some: {}", cfg.model_client_config.is_some());
+            println!(
+                "  model_client_config is_some: {}",
+                cfg.model_client_config.is_some()
+            );
             if let Some(mc) = &cfg.model_client_config {
                 println!("  client_provider: {}", mc.client_provider);
                 println!("  client_id: {}", mc.client_id);

@@ -3,7 +3,7 @@
 
 use serde_json::{Map, Value};
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::foundation::llm::tool_call::ToolCall;
 
 pub struct MatcherToolCalls {
@@ -21,10 +21,7 @@ impl MatcherToolCalls {
         let empty = Map::new();
         let args_map = args.unwrap_or(&empty);
         let arguments_json = serde_json::to_string(args_map).map_err(|_| {
-            build_error(
-                StatusCode::Error,
-                "Failed to serialize tool call arguments",
-            )
+            build_error(StatusCode::Error, "Failed to serialize tool call arguments")
         })?;
         Ok(ToolCall::new(id, tool_name, &arguments_json))
     }

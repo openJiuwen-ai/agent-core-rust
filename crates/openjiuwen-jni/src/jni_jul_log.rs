@@ -114,10 +114,9 @@ fn forward_to_jul(target: &str, level: Level, message: &str) {
 /// [`crate::JVM_RAW`] is set, and **instead of**
 /// [`openjiuwen_core::logging::init`] (first logger wins).
 pub fn install() {
-    let inner = env_logger::Builder::from_env(
-        env_logger::Env::default().filter_or("RUST_LOG", "debug"),
-    )
-    .build();
+    let inner =
+        env_logger::Builder::from_env(env_logger::Env::default().filter_or("RUST_LOG", "debug"))
+            .build();
     let max_level = inner.filter();
     if log::set_boxed_logger(Box::new(DualLogger { inner })).is_ok() {
         log::set_max_level(max_level);

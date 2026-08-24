@@ -25,7 +25,8 @@ pub struct InFlightDelegationLiveStore {
 }
 
 fn by_session() -> &'static Mutex<HashMap<String, HashMap<String, InFlightDelegation>>> {
-    static S: OnceLock<Mutex<HashMap<String, HashMap<String, InFlightDelegation>>>> = OnceLock::new();
+    static S: OnceLock<Mutex<HashMap<String, HashMap<String, InFlightDelegation>>>> =
+        OnceLock::new();
     S.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -75,7 +76,10 @@ impl InFlightDelegationLiveStore {
         let mut merged = HashMap::new();
         for (call_id, live_deleg) in live {
             let from_persisted = persisted.get(call_id);
-            merged.insert(call_id.clone(), merge_delegations(from_persisted, live_deleg));
+            merged.insert(
+                call_id.clone(),
+                merge_delegations(from_persisted, live_deleg),
+            );
         }
         merged
     }
@@ -236,7 +240,9 @@ mod tests {
         InFlightDelegationLiveStore::upsert(&sid, deleg("c1", "tool", false, 100));
         assert!(InFlightDelegationLiveStore::is_tracked(&sid));
         assert_eq!(
-            InFlightDelegationLiveStore::get(&sid, "c1").unwrap().tool_name(),
+            InFlightDelegationLiveStore::get(&sid, "c1")
+                .unwrap()
+                .tool_name(),
             "tool"
         );
         let snap = InFlightDelegationLiveStore::snapshot(&sid);
@@ -287,7 +293,9 @@ mod tests {
         let sid = unique("sid");
         InFlightDelegationLiveStore::upsert(&sid, deleg("c1", "tool", false, 100));
         InFlightDelegationLiveStore::mark_placeholder_committed(&sid, "c1");
-        assert!(InFlightDelegationLiveStore::get(&sid, "c1").unwrap().is_placeholder_committed());
+        assert!(InFlightDelegationLiveStore::get(&sid, "c1")
+            .unwrap()
+            .is_placeholder_committed());
         InFlightDelegationLiveStore::clear(&sid);
     }
 

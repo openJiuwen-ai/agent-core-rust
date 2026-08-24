@@ -81,12 +81,16 @@ pub fn register_sysop_methods(env: &mut JNIEnv) {
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeReadFile"),
-            sig: jni::strings::JNIString::from("(JLjava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
+            sig: jni::strings::JNIString::from(
+                "(JLjava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+            ),
             fn_ptr: sysop_native_read_file as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeWriteFile"),
-            sig: jni::strings::JNIString::from("(JLjava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
+            sig: jni::strings::JNIString::from(
+                "(JLjava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+            ),
             fn_ptr: sysop_native_write_file as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
@@ -96,22 +100,30 @@ pub fn register_sysop_methods(env: &mut JNIEnv) {
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeSearchFiles"),
-            sig: jni::strings::JNIString::from("(JLjava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
+            sig: jni::strings::JNIString::from(
+                "(JLjava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+            ),
             fn_ptr: sysop_native_search_files as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeExecuteCode"),
-            sig: jni::strings::JNIString::from("(JLjava/lang/String;Ljava/lang/String;I)Ljava/lang/String;"),
+            sig: jni::strings::JNIString::from(
+                "(JLjava/lang/String;Ljava/lang/String;I)Ljava/lang/String;",
+            ),
             fn_ptr: sysop_native_execute_code as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeExecuteCmd"),
-            sig: jni::strings::JNIString::from("(JLjava/lang/String;Ljava/lang/String;I)Ljava/lang/String;"),
+            sig: jni::strings::JNIString::from(
+                "(JLjava/lang/String;Ljava/lang/String;I)Ljava/lang/String;",
+            ),
             fn_ptr: sysop_native_execute_cmd as *mut std::ffi::c_void,
         },
     ];
     env.register_native_methods(CLASS_PATH, &methods)
-        .unwrap_or_else(|e| log::error!("Failed to register JniSysOperation native methods: {}", e));
+        .unwrap_or_else(|e| {
+            log::error!("Failed to register JniSysOperation native methods: {}", e)
+        });
 }
 
 #[no_mangle]
@@ -146,17 +158,17 @@ pub extern "system" fn sysop_native_create(
         .get("work_config")
         .cloned()
         .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
-    let card = SysOperationCard { id, mode, work_config };
+    let card = SysOperationCard {
+        id,
+        mode,
+        work_config,
+    };
     let runtime = SysOperationRuntime::new(card);
     store(runtime) as jlong
 }
 
 #[no_mangle]
-pub extern "system" fn sysop_native_destroy(
-    _env: JNIEnv,
-    _class: JClass,
-    handle: jlong,
-) {
+pub extern "system" fn sysop_native_destroy(_env: JNIEnv, _class: JClass, handle: jlong) {
     let _ = remove(handle);
 }
 
@@ -174,9 +186,7 @@ pub extern "system" fn sysop_native_read_file(
         Some(r) => r,
         None => return new_jstring(&mut env, &err_json("sysop handle not found")),
     };
-    let result = crate::TOKIO_RUNTIME.block_on(async {
-        runtime.read_file(&path, &encoding).await
-    });
+    let result = crate::TOKIO_RUNTIME.block_on(async { runtime.read_file(&path, &encoding).await });
     match result {
         Ok(outcome) => {
             let data = serde_json::to_value(&outcome).unwrap_or(serde_json::Value::Null);
@@ -200,9 +210,7 @@ pub extern "system" fn sysop_native_write_file(
         Some(r) => r,
         None => return new_jstring(&mut env, &err_json("sysop handle not found")),
     };
-    let result = crate::TOKIO_RUNTIME.block_on(async {
-        runtime.write_file(&path, content).await
-    });
+    let result = crate::TOKIO_RUNTIME.block_on(async { runtime.write_file(&path, content).await });
     match result {
         Ok(outcome) => {
             let data = serde_json::to_value(&outcome).unwrap_or(serde_json::Value::Null);
@@ -223,14 +231,17 @@ pub extern "system" fn sysop_native_list_files(
 ) -> jstring {
     let path = extract_jstring(&mut env, path);
     let recursive = recursive != 0;
-    let max_depth = if max_depth <= 0 { 1 } else { max_depth as usize };
+    let max_depth = if max_depth <= 0 {
+        1
+    } else {
+        max_depth as usize
+    };
     let runtime = match get(handle) {
         Some(r) => r,
         None => return new_jstring(&mut env, &err_json("sysop handle not found")),
     };
-    let result = crate::TOKIO_RUNTIME.block_on(async {
-        runtime.list_files(&path, recursive, max_depth).await
-    });
+    let result = crate::TOKIO_RUNTIME
+        .block_on(async { runtime.list_files(&path, recursive, max_depth).await });
     match result {
         Ok(entries) => {
             let data = serde_json::to_value(&entries).unwrap_or(serde_json::Value::Array(vec![]));
@@ -254,9 +265,8 @@ pub extern "system" fn sysop_native_search_files(
         Some(r) => r,
         None => return new_jstring(&mut env, &err_json("sysop handle not found")),
     };
-    let result = crate::TOKIO_RUNTIME.block_on(async {
-        runtime.search_files(&path, &pattern).await
-    });
+    let result =
+        crate::TOKIO_RUNTIME.block_on(async { runtime.search_files(&path, &pattern).await });
     match result {
         Ok(entries) => {
             let data = serde_json::to_value(&entries).unwrap_or(serde_json::Value::Array(vec![]));
@@ -282,9 +292,8 @@ pub extern "system" fn sysop_native_execute_code(
         Some(r) => r,
         None => return new_jstring(&mut env, &err_json("sysop handle not found")),
     };
-    let result = crate::TOKIO_RUNTIME.block_on(async {
-        runtime.execute_code(&code, &language, timeout).await
-    });
+    let result = crate::TOKIO_RUNTIME
+        .block_on(async { runtime.execute_code(&code, &language, timeout).await });
     match result {
         Ok(outcome) => {
             let data = serde_json::to_value(&outcome).unwrap_or(serde_json::Value::Null);
@@ -305,15 +314,18 @@ pub extern "system" fn sysop_native_execute_cmd(
 ) -> jstring {
     let command = extract_jstring(&mut env, command);
     let cwd_str = extract_jstring(&mut env, cwd);
-    let cwd = if cwd_str.is_empty() { None } else { Some(cwd_str.as_str()) };
+    let cwd = if cwd_str.is_empty() {
+        None
+    } else {
+        Some(cwd_str.as_str())
+    };
     let timeout = if timeout <= 0 { 300 } else { timeout as u64 };
     let runtime = match get(handle) {
         Some(r) => r,
         None => return new_jstring(&mut env, &err_json("sysop handle not found")),
     };
-    let result = crate::TOKIO_RUNTIME.block_on(async {
-        runtime.execute_cmd(&command, cwd, timeout).await
-    });
+    let result =
+        crate::TOKIO_RUNTIME.block_on(async { runtime.execute_cmd(&command, cwd, timeout).await });
     match result {
         Ok(outcome) => {
             let data = serde_json::to_value(&outcome).unwrap_or(serde_json::Value::Null);
@@ -322,4 +334,3 @@ pub extern "system" fn sysop_native_execute_cmd(
         Err(e) => new_jstring(&mut env, &err_json(e.message())),
     }
 }
-

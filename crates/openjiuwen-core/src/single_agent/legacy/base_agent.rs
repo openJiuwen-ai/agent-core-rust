@@ -267,8 +267,7 @@ impl<C: LegacyConfig> LegacyBaseAgent<C> {
         }
         match self.agent_config.plugins_mut() {
             Some(existing) => {
-                let mut names: HashSet<String> =
-                    existing.iter().map(|p| p.name.clone()).collect();
+                let mut names: HashSet<String> = existing.iter().map(|p| p.name.clone()).collect();
                 for plugin in plugins {
                     if !names.contains(&plugin.name) {
                         names.insert(plugin.name.clone());
@@ -342,10 +341,10 @@ impl<C: LegacyConfig> LegacyBaseAgent<C> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use async_trait::async_trait;
     use crate::common::constants::ControllerType;
     use crate::common::exception::BaseError;
     use crate::foundation::tool::tool_card::ToolCard;
+    use async_trait::async_trait;
 
     /// Minimal `Tool` impl for tests.
     struct MockTool {
@@ -377,7 +376,10 @@ mod tests {
         // reserved_max_chat_rounds defaults to 10 -> max_context_message_num 20.
         // ContextEngine.config is private; assert construction succeeded +
         // get_agent_config returns the typed config.
-        assert_eq!(agent.get_agent_config().base.controller_type, ControllerType::ReactController);
+        assert_eq!(
+            agent.get_agent_config().base.controller_type,
+            ControllerType::ReactController
+        );
         assert_eq!(agent.get_agent_config().reserved_max_chat_rounds(), 10);
         assert!(agent.tools.is_empty());
         assert!(agent.workflows.is_empty());
@@ -399,7 +401,11 @@ mod tests {
         agent.add_tools(vec![tool]).await;
         assert_eq!(agent.tools.len(), 1);
         // config.tools records the name (deduplicated).
-        assert!(agent.get_agent_config().base.tools.contains(&"legacy-mock-tool-1".to_string()));
+        assert!(agent
+            .get_agent_config()
+            .base
+            .tools
+            .contains(&"legacy-mock-tool-1".to_string()));
         // Adding the same name again does not duplicate the config entry.
         let dup: Arc<dyn Tool> = Arc::new(MockTool::new("t-1b", "legacy-mock-tool-1"));
         agent.add_tools(vec![dup]).await;

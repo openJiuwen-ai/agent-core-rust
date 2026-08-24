@@ -14,14 +14,14 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use rmcp::model::{CallToolRequestParams, Tool};
-use rmcp::service::{RunningService, RoleClient};
-use rmcp::transport::TokioChildProcess;
 use rmcp::serve_client;
+use rmcp::service::{RoleClient, RunningService};
+use rmcp::transport::TokioChildProcess;
 use rmcp::Peer;
 use tokio::process::Command;
 
 use super::{McpClient, McpServerConfig, McpToolCard, McpToolResult};
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 
 /// Stdio-transport MCP client.
 ///
@@ -202,8 +202,7 @@ impl McpClient for StdioMcpClient {
                 StatusCode::ToolExecutionError,
                 format!(
                     "MCP list_tools failed for server '{}': {}",
-                    self.config.server_name,
-                    e
+                    self.config.server_name, e
                 ),
             )
         })?;
@@ -215,7 +214,8 @@ impl McpClient for StdioMcpClient {
                 server_name: self.config.server_name.clone(),
                 server_id: self.config.server_id.clone(),
                 description: t.description.unwrap_or_default().to_string(),
-                input_params: serde_json::to_value(&*t.input_schema).unwrap_or(serde_json::Value::Null),
+                input_params: serde_json::to_value(&*t.input_schema)
+                    .unwrap_or(serde_json::Value::Null),
             })
             .collect();
         Ok(cards)
@@ -251,9 +251,7 @@ impl McpClient for StdioMcpClient {
                 StatusCode::ToolExecutionError,
                 format!(
                     "MCP call_tool '{}' failed on server '{}': {}",
-                    tool_name,
-                    self.config.server_name,
-                    e
+                    tool_name, self.config.server_name, e
                 ),
             )
         })?;
@@ -324,8 +322,7 @@ impl StdioMcpClient {
                 StatusCode::ToolExecutionError,
                 format!(
                     "MCP serve failed for server '{}': {}",
-                    self.config.server_name,
-                    e
+                    self.config.server_name, e
                 ),
             )
         })?;
@@ -348,17 +345,12 @@ impl StdioMcpClient {
         let session = self.session.lock().map_err(|e| {
             build_error(StatusCode::ToolExecutionError, format!("session lock: {e}"))
         })?;
-        let sess = session
-            .as_ref()
-            .ok_or_else(|| {
-                build_error(
-                    StatusCode::ToolExecutionError,
-                    format!(
-                        "MCP not connected to server '{}'",
-                        self.config.server_name
-                    ),
-                )
-            })?;
+        let sess = session.as_ref().ok_or_else(|| {
+            build_error(
+                StatusCode::ToolExecutionError,
+                format!("MCP not connected to server '{}'", self.config.server_name),
+            )
+        })?;
         Ok(sess.service.peer().clone())
     }
 }
@@ -376,18 +368,18 @@ pub fn extract_result_content(result: rmcp::model::CallToolResult) -> McpToolRes
     let item = &content[content.len() - 1];
     match &item.raw {
         RawContent::Text(t) => McpToolResult::Text(t.text.clone()),
-        RawContent::Image(img) => {
-            McpToolResult::Other(format!(
-                "[image content: {}, {} base64 chars]",
-                img.mime_type,
-                img.data.len()
-            ))
-        }
-        RawContent::Resource(r) => {
-            McpToolResult::Other(format!("{:?}", r))
-        }
+        RawContent::Image(img) => McpToolResult::Other(format!(
+            "[image content: {}, {} base64 chars]",
+            img.mime_type,
+            img.data.len()
+        )),
+        RawContent::Resource(r) => McpToolResult::Other(format!("{:?}", r)),
         // rmcp 1.7 added Audio + ResourceLink content variants — stringify.
-        RawContent::Audio(a) => McpToolResult::Other(format!("[audio content: {}, {} base64 chars]", a.mime_type, a.data.len())),
+        RawContent::Audio(a) => McpToolResult::Other(format!(
+            "[audio content: {}, {} base64 chars]",
+            a.mime_type,
+            a.data.len()
+        )),
         RawContent::ResourceLink(r) => McpToolResult::Other(format!("{:?}", r)),
     }
 }
@@ -395,16 +387,21 @@ pub fn extract_result_content(result: rmcp::model::CallToolResult) -> McpToolRes
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
     use crate::foundation::tool::mcp::NO_TIMEOUT;
+    use std::collections::HashMap;
 
     fn make_config(command: &str, args: &[&str]) -> McpServerConfig {
         let mut params = HashMap::new();
-        params.insert("command".to_string(), serde_json::Value::String(command.to_string()));
+        params.insert(
+            "command".to_string(),
+            serde_json::Value::String(command.to_string()),
+        );
         params.insert(
             "args".to_string(),
             serde_json::Value::Array(
-                args.iter().map(|a| serde_json::Value::String(a.to_string())).collect(),
+                args.iter()
+                    .map(|a| serde_json::Value::String(a.to_string()))
+                    .collect(),
             ),
         );
         McpServerConfig {

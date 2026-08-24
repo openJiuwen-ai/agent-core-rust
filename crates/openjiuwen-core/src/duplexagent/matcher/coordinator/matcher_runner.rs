@@ -243,7 +243,10 @@ mod tests {
     }
 
     fn reg(matchers: Vec<StubMatcher>) -> Vec<Arc<dyn TaskMatcher>> {
-        matchers.into_iter().map(|m| Arc::new(m) as Arc<dyn TaskMatcher>).collect()
+        matchers
+            .into_iter()
+            .map(|m| Arc::new(m) as Arc<dyn TaskMatcher>)
+            .collect()
     }
 
     #[tokio::test]
@@ -318,11 +321,9 @@ mod tests {
                 Vec::new()
             }
         }
-        let runner = MatcherRunner::new(vec![
-            Arc::new(PanicMatcher {
-                id: "p".to_string(),
-            }) as Arc<dyn TaskMatcher>,
-        ]);
+        let runner = MatcherRunner::new(vec![Arc::new(PanicMatcher {
+            id: "p".to_string(),
+        }) as Arc<dyn TaskMatcher>]);
         let result = runner.run_with_priority_wait("q", &ctx(), None).await;
         assert!(!result.has_match());
         // The panicked matcher is recorded as a no-match completed result.

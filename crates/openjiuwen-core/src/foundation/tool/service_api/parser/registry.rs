@@ -15,7 +15,9 @@ use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::foundation::tool::service_api::parser::decompressor::{
     DeflateDecompressor, GzipDecompressor,
 };
-use crate::foundation::tool::service_api::parser::json_text::{JsonResponseParser, TextResponseParser};
+use crate::foundation::tool::service_api::parser::json_text::{
+    JsonResponseParser, TextResponseParser,
+};
 use crate::foundation::tool::service_api::parser::traits::{
     BaseResponseDecompressor, BaseResponseParser,
 };
@@ -45,10 +47,8 @@ impl RegistryInner {
         self.parsers.push(Box::new(TextResponseParser::new()));
         self.decompressors
             .insert("gzip".to_string(), Box::new(GzipDecompressor::new()));
-        self.decompressors.insert(
-            "deflate".to_string(),
-            Box::new(DeflateDecompressor::new()),
-        );
+        self.decompressors
+            .insert("deflate".to_string(), Box::new(DeflateDecompressor::new()));
     }
 }
 
@@ -267,7 +267,10 @@ mod tests {
     fn parse_unknown_content_type_errors() {
         let reg = ParserRegistry::instance();
         let mut headers = HashMap::new();
-        headers.insert("Content-Type".to_string(), "application/octet-stream".to_string());
+        headers.insert(
+            "Content-Type".to_string(),
+            "application/octet-stream".to_string(),
+        );
         let res = reg.parse(&headers, b"binary", 200);
         assert!(res.is_err());
         let err = res.unwrap_err();

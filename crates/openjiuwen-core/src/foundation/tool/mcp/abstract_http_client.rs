@@ -13,13 +13,13 @@
 //! concrete subclass only needs to construct `Self` with a config and (rarely)
 //! override a method.
 
-use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::time::Duration;
 
 use async_trait::async_trait;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::foundation::tool::mcp::{McpClient, McpServerConfig, McpToolCard, NO_TIMEOUT};
 
 /// HTTP-based MCP client base — mirrors Java `AbstractHttpMcpClient`.
@@ -79,27 +79,28 @@ impl AbstractHttpMcpClient {
         for (k, v) in &self.config.auth_headers {
             req = req.header(k, v);
         }
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| build_error(
+        let resp = req.send().await.map_err(|e| {
+            build_error(
                 StatusCode::ToolMcpExecutionError,
                 format!("call_rpc {} send failed: {}", method, e),
-            ))?;
-        let payload: serde_json::Value = resp
-            .json()
-            .await
-            .map_err(|e| build_error(
+            )
+        })?;
+        let payload: serde_json::Value = resp.json().await.map_err(|e| {
+            build_error(
                 StatusCode::ToolMcpExecutionError,
                 format!("call_rpc {} decode failed: {}", method, e),
-            ))?;
+            )
+        })?;
         if let Some(err) = payload.get("error") {
             return Err(build_error(
                 StatusCode::ToolMcpExecutionError,
                 format!("call_rpc {} server error: {}", method, err),
             ));
         }
-        let result = payload.get("result").cloned().unwrap_or(serde_json::Value::Null);
+        let result = payload
+            .get("result")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
         Ok(result)
     }
 
@@ -112,16 +113,15 @@ impl AbstractHttpMcpClient {
             .config
             .auth_query_params
             .iter()
-            .map(|(k, v)| {
-                format!(
-                    "{}={}",
-                    urlencoding::encode(k),
-                    urlencoding::encode(v)
-                )
-            })
+            .map(|(k, v)| format!("{}={}", urlencoding::encode(k), urlencoding::encode(v)))
             .collect();
         let joiner = pairs.join("&");
-        format!("{}{}{}", url, if url.contains('?') { "&" } else { "?" }, joiner)
+        format!(
+            "{}{}{}",
+            url,
+            if url.contains('?') { "&" } else { "?" },
+            joiner
+        )
     }
 
     fn ensure_connected(&self) -> Result<(), BaseError> {
@@ -138,13 +138,20 @@ impl AbstractHttpMcpClient {
     /// `McpToolCard`. Mirrors Java `toToolCard`: accepts OpenAPI-style
     /// `inputSchema` or the nested `function.parameters` fallback.
     pub(crate) fn to_tool_card(&self, item: &serde_json::Value) -> McpToolCard {
-        let input_schema = item.get("inputSchema").cloned().or_else(|| {
-            item.get("function")
-                .and_then(|f| f.get("parameters"))
-                .cloned()
-        })
-        .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()));
-        let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let input_schema = item
+            .get("inputSchema")
+            .cloned()
+            .or_else(|| {
+                item.get("function")
+                    .and_then(|f| f.get("parameters"))
+                    .cloned()
+            })
+            .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()));
+        let name = item
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
         let description = item
             .get("description")
             .and_then(|v| v.as_str())
@@ -182,8 +189,13 @@ impl McpClient for AbstractHttpMcpClient {
     }
 
     async fn list_tools(&self, timeout: f32) -> Result<Vec<McpToolCard>, BaseError> {
-        let result = self.call_rpc("tools/list", &serde_json::Value::Null, timeout).await?;
-        let tools = result.get("tools").cloned().unwrap_or(serde_json::Value::Array(vec![]));
+        let result = self
+            .call_rpc("tools/list", &serde_json::Value::Null, timeout)
+            .await?;
+        let tools = result
+            .get("tools")
+            .cloned()
+            .unwrap_or(serde_json::Value::Array(vec![]));
         let arr = tools.as_array().cloned().unwrap_or_default();
         Ok(arr.iter().map(|item| self.to_tool_card(item)).collect())
     }
@@ -207,16 +219,25 @@ impl McpClient for AbstractHttpMcpClient {
         if let Some(arr) = result.get("content").and_then(|c| c.as_array()) {
             if let Some(last) = arr.last() {
                 if let Some(text) = last.get("text").and_then(|t| t.as_str()) {
-                    return Ok(crate::foundation::tool::mcp::McpToolResult::Text(text.to_string()));
+                    return Ok(crate::foundation::tool::mcp::McpToolResult::Text(
+                        text.to_string(),
+                    ));
                 }
             }
         }
-        Ok(crate::foundation::tool::mcp::McpToolResult::Other(result.to_string()))
+        Ok(crate::foundation::tool::mcp::McpToolResult::Other(
+            result.to_string(),
+        ))
     }
 
     async fn list_resources(&self, timeout: f32) -> Result<Vec<serde_json::Value>, BaseError> {
-        let result = self.call_rpc("resources/list", &serde_json::Value::Null, timeout).await?;
-        let resources = result.get("resources").cloned().unwrap_or(serde_json::Value::Array(vec![]));
+        let result = self
+            .call_rpc("resources/list", &serde_json::Value::Null, timeout)
+            .await?;
+        let resources = result
+            .get("resources")
+            .cloned()
+            .unwrap_or(serde_json::Value::Array(vec![]));
         Ok(resources.as_array().cloned().unwrap_or_default())
     }
 
@@ -227,7 +248,10 @@ impl McpClient for AbstractHttpMcpClient {
     ) -> Result<Vec<serde_json::Value>, BaseError> {
         let params = serde_json::json!({ "uri": uri });
         let result = self.call_rpc("resources/read", &params, timeout).await?;
-        let contents = result.get("contents").cloned().unwrap_or(serde_json::Value::Array(vec![]));
+        let contents = result
+            .get("contents")
+            .cloned()
+            .unwrap_or(serde_json::Value::Array(vec![]));
         Ok(contents.as_array().cloned().unwrap_or_default())
     }
 
@@ -298,7 +322,11 @@ mod tests {
         };
         let c = AbstractHttpMcpClient::new(cfg);
         let url = c.with_auth_query("http://x/mcp?existing=1");
-        assert!(url.contains("&k=v"), "must use & for existing query: {}", url);
+        assert!(
+            url.contains("&k=v"),
+            "must use & for existing query: {}",
+            url
+        );
     }
 
     #[test]

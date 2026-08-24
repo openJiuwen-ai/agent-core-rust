@@ -21,7 +21,7 @@ use async_trait::async_trait;
 use jni::objects::{JString, JValue};
 use jni::JNIEnv;
 
-use openjiuwen_core::common::exception::{BaseError, StatusCode, build_error};
+use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
 use openjiuwen_core::session::checkpointer::{Checkpointer, SessionSnapshot};
 
 /// Checkpointer backed by a Java `BaseKVStore` held via a `GlobalRef`.
@@ -58,8 +58,9 @@ fn with_jni_env<R>(
                 "JVM not initialized (JniKvStoreCheckpointer)",
             ));
         }
-        let vm = unsafe { jni::JavaVM::from_raw(vm_ptr) }
-            .map_err(|e| build_error(StatusCode::SessionError, format!("reconstruct JavaVM: {e}")))?;
+        let vm = unsafe { jni::JavaVM::from_raw(vm_ptr) }.map_err(|e| {
+            build_error(StatusCode::SessionError, format!("reconstruct JavaVM: {e}"))
+        })?;
         let mut env = vm
             .attach_current_thread_permanently()
             .map_err(|e| build_error(StatusCode::SessionError, format!("attach JVM: {e}")))?;
@@ -79,12 +80,12 @@ impl Checkpointer for JniKvStoreCheckpointer {
 
         let kv_ref = self.kvstore_ref.clone();
         with_jni_env(kv_ref.as_ref(), |env, kv| {
-            let j_key = env
-                .new_string(&key)
-                .map_err(|e| build_error(StatusCode::SessionError, format!("new_string key: {e}")))?;
-            let j_val = env
-                .new_string(&value_json)
-                .map_err(|e| build_error(StatusCode::SessionError, format!("new_string val: {e}")))?;
+            let j_key = env.new_string(&key).map_err(|e| {
+                build_error(StatusCode::SessionError, format!("new_string key: {e}"))
+            })?;
+            let j_val = env.new_string(&value_json).map_err(|e| {
+                build_error(StatusCode::SessionError, format!("new_string val: {e}"))
+            })?;
             // BaseKVStore.set(String key, Object value) — pass the JSON string
             // as the Object arg (String is an Object).
             env.call_method(
@@ -108,9 +109,9 @@ impl Checkpointer for JniKvStoreCheckpointer {
         let kv_ref = self.kvstore_ref.clone();
 
         let value_json_opt: Option<String> = with_jni_env(kv_ref.as_ref(), |env, kv| {
-            let j_key = env
-                .new_string(&key)
-                .map_err(|e| build_error(StatusCode::SessionError, format!("new_string key: {e}")))?;
+            let j_key = env.new_string(&key).map_err(|e| {
+                build_error(StatusCode::SessionError, format!("new_string key: {e}"))
+            })?;
             // BaseKVStore.get(String key) → Object (the stored String, or null)
             let result = env
                 .call_method(
@@ -140,7 +141,10 @@ impl Checkpointer for JniKvStoreCheckpointer {
 
         match value_json_opt {
             None => {
-                log::debug!("JniKvStoreCheckpointer.recover: session={} (no prior snapshot)", key);
+                log::debug!(
+                    "JniKvStoreCheckpointer.recover: session={} (no prior snapshot)",
+                    key
+                );
                 Ok(None)
             }
             Some(json) => {
@@ -164,9 +168,9 @@ impl Checkpointer for JniKvStoreCheckpointer {
         let key = session_id.to_string();
         let kv_ref = self.kvstore_ref.clone();
         with_jni_env(kv_ref.as_ref(), |env, kv| {
-            let j_key = env
-                .new_string(&key)
-                .map_err(|e| build_error(StatusCode::SessionError, format!("new_string key: {e}")))?;
+            let j_key = env.new_string(&key).map_err(|e| {
+                build_error(StatusCode::SessionError, format!("new_string key: {e}"))
+            })?;
             // BaseKVStore.delete(String key)
             env.call_method(
                 kv,
@@ -226,5 +230,7 @@ pub fn register_checkpointer_methods(env: &mut JNIEnv) {
     }];
 
     env.register_native_methods(CLASS_PATH, &methods)
-        .unwrap_or_else(|e| log::error!("Failed to register JniCheckpointer native methods: {}", e));
+        .unwrap_or_else(|e| {
+            log::error!("Failed to register JniCheckpointer native methods: {}", e)
+        });
 }

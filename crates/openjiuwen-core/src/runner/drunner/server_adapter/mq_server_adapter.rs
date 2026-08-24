@@ -25,18 +25,20 @@
 //!   thread becomes a tokio task).
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use futures::Stream;
 use serde_json::Value;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
-use crate::runner::drunner::dmessage_queue::fake::{DmqMessageQueue, DmqSubscription};
-use crate::runner::drunner::dmessage_queue::message::{DmqMessage, DmqRequestMessage, DMessageType};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::runner::drunner::distributed_runner;
+use crate::runner::drunner::dmessage_queue::fake::{DmqMessageQueue, DmqSubscription};
+use crate::runner::drunner::dmessage_queue::message::{
+    DMessageType, DmqMessage, DmqRequestMessage,
+};
 use crate::runner::drunner::server_adapter::message_task::MessageTask;
 use crate::runner::drunner::server_adapter::mq_message_utils;
 
@@ -108,17 +110,15 @@ impl MqServerAdapter {
             return Ok(());
         }
         distributed_runner::ensure_started().await;
-        let mq = distributed_runner::message_queue()
-            .await
-            .ok_or_else(|| {
-                build_error(
-                    StatusCode::MessageQueueInitiationError,
-                    format!(
-                        "agent_id={}, reason=DistributedRunner not started",
-                        self.adapter_id
-                    ),
-                )
-            })?;
+        let mq = distributed_runner::message_queue().await.ok_or_else(|| {
+            build_error(
+                StatusCode::MessageQueueInitiationError,
+                format!(
+                    "agent_id={}, reason=DistributedRunner not started",
+                    self.adapter_id
+                ),
+            )
+        })?;
         let sub = mq.subscribe(&self.topic).await;
         let this = self.clone();
         sub.set_handler(Arc::new(move |message: DmqMessage| {
@@ -153,13 +153,16 @@ impl MqServerAdapter {
         }
         // Cancel all running tasks with inner-cancel writeback (java:
         // `cancelTask(id, true)` for each).
-        let entries: Vec<(String, Arc<MessageTask>)> =
-            self.running.lock().await.drain().collect();
+        let entries: Vec<(String, Arc<MessageTask>)> = self.running.lock().await.drain().collect();
         for (id, task) in &entries {
             task.abort();
             self.send_cancel_error_response(task, CancelCause::AdapterStop)
                 .await;
-            log::info!("[{}] Sent cancellation error response for task {}", self.adapter_id, id);
+            log::info!(
+                "[{}] Sent cancellation error response for task {}",
+                self.adapter_id,
+                id
+            );
         }
         // Abort outstanding timeout tasks.
         let timeout_tasks = std::mem::take(&mut *self.timeout_tasks.lock().await);
@@ -217,7 +220,10 @@ impl MqServerAdapter {
             this.process_message(message_for_task).await;
         });
         let task = Arc::new(MessageTask::new(message.clone(), handle));
-        self.running.lock().await.insert(msg_id.clone(), task.clone());
+        self.running
+            .lock()
+            .await
+            .insert(msg_id.clone(), task.clone());
 
         // Schedule timeout cancellation (java: `scheduler.schedule(timeoutCancel, delay)`).
         if let Some(expire_at) = message.expire_at {
@@ -274,11 +280,10 @@ impl MqServerAdapter {
         payload: Value,
     ) -> Result<(), BaseError> {
         let result = self.handlers.invoke(payload).await?;
-        self.produce_response(message, mq_message_utils::build_batch_response(
+        self.produce_response(
             message,
-            &self.adapter_id,
-            result,
-        ))
+            mq_message_utils::build_batch_response(message, &self.adapter_id, result),
+        )
         .await
     }
 
@@ -420,9 +425,9 @@ impl CancelCause {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runner::drunner::dmessage_queue::message::DmqRequestMessage;
-    use crate::runner::drunner::dmessage_queue::fake::FakeMessageQueue;
     use crate::runner::drunner::distributed_runner;
+    use crate::runner::drunner::dmessage_queue::fake::FakeMessageQueue;
+    use crate::runner::drunner::dmessage_queue::message::DmqRequestMessage;
     use serde_json::json;
     use std::time::Duration;
     use tokio::sync::Mutex as TokioMutex;
@@ -442,7 +447,8 @@ mod tests {
         async fn stream(
             &self,
             inputs: Value,
-        ) -> Result<Box<dyn Stream<Item = Result<Value, BaseError>> + Send + Unpin>, BaseError> {
+        ) -> Result<Box<dyn Stream<Item = Result<Value, BaseError>> + Send + Unpin>, BaseError>
+        {
             // Two chunks then end.
             let a = inputs.clone();
             let b = inputs.clone();
@@ -483,7 +489,8 @@ mod tests {
         req.set_body(json!({"q": "hi"}));
         req.enable_stream = false;
         req.expire_at = Some(10.0);
-        mq.produce_message("agent-x", DmqMessage::Request(req)).await;
+        mq.produce_message("agent-x", DmqMessage::Request(req))
+            .await;
 
         let body = tokio::time::timeout(Duration::from_secs(5), collector.result(Some(5.0)))
             .await
@@ -525,7 +532,8 @@ mod tests {
         req.set_body(json!({"q": "stream"}));
         req.enable_stream = true;
         req.expire_at = Some(10.0);
-        mq.produce_message("agent-s", DmqMessage::Request(req)).await;
+        mq.produce_message("agent-s", DmqMessage::Request(req))
+            .await;
 
         // Drain the stream and collect bodies (last_chunk ends it).
         let stream = collector.stream(Some(5.0)).await;

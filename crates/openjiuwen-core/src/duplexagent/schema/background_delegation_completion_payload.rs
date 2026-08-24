@@ -73,7 +73,10 @@ impl BackgroundDelegationCompletionPayload {
             .map(|s| !s.trim().is_empty())
             .unwrap_or(false)
         {
-            m.insert("a2a_task_id".into(), Value::String(self.a2a_task_id.clone().unwrap()));
+            m.insert(
+                "a2a_task_id".into(),
+                Value::String(self.a2a_task_id.clone().unwrap()),
+            );
         }
         m.insert("tool_result".into(), self.tool_result.clone());
         m.insert("result_type".into(), opt_str(&self.result_type));

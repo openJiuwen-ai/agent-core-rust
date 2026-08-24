@@ -301,10 +301,8 @@ mod tests {
     async fn stream_message_completes_stream() {
         let (m, rx) = StreamQueueMessage::with_payload("id", Value::Null);
         let typed = TypedMessage::Stream(Box::new(m));
-        let stream = Box::pin(futures::stream::iter(vec![
-            Value::from(1),
-            Value::from(2),
-        ])) as StreamResponse;
+        let stream =
+            Box::pin(futures::stream::iter(vec![Value::from(1), Value::from(2)])) as StreamResponse;
         typed.complete(HandlerResponse::Stream(stream));
         let s = rx.await.unwrap();
         let collected: Vec<Value> = s.collect().await;

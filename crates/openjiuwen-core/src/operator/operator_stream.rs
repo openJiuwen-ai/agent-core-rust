@@ -71,7 +71,9 @@ impl<T: Send + 'static> OperatorStream<T> {
     /// Wrap without an `on_close` hook (no-op cleanup). Useful for operators
     /// whose delegate stream already owns its cleanup (e.g. a `Model::stream`
     /// that needs no operator-context clear).
-    pub fn without_close<S: Stream<Item = Result<T, BaseError>> + Send + 'static>(delegate: S) -> Self {
+    pub fn without_close<S: Stream<Item = Result<T, BaseError>> + Send + 'static>(
+        delegate: S,
+    ) -> Self {
         Self {
             inner: Box::pin(delegate),
             on_close: Arc::new(Mutex::new(None)),
@@ -156,7 +158,7 @@ pub type ValueStream = OperatorStream<Value>;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::common::exception::{StatusCode, system_error};
+    use crate::common::exception::{system_error, StatusCode};
     use futures::stream;
     use futures::StreamExt;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -170,9 +172,12 @@ mod tests {
     async fn wrap_runs_on_close_when_stream_ends() {
         let closed = Arc::new(AtomicBool::new(false));
         let cb = closed.clone();
-        let mut s = OperatorStream::wrap(stream::iter(vec![Ok::<i32, BaseError>(1), Ok(2), Ok(3)]), move || {
-            cb.store(true, Ordering::SeqCst);
-        });
+        let mut s = OperatorStream::wrap(
+            stream::iter(vec![Ok::<i32, BaseError>(1), Ok(2), Ok(3)]),
+            move || {
+                cb.store(true, Ordering::SeqCst);
+            },
+        );
         let collected: Vec<Result<i32, BaseError>> = s.by_ref().collect().await;
         assert_eq!(collected.len(), 3);
         // Stream ended → on_close ran (no Drop needed yet).
@@ -201,14 +206,12 @@ mod tests {
         let count = Arc::new(std::sync::atomic::AtomicU32::new(0));
         let cb = count.clone();
         {
-            let mut s = OperatorStream::wrap(
-                stream::iter(vec![Ok::<i32, BaseError>(1)]),
-                move || {
+            let mut s =
+                OperatorStream::wrap(stream::iter(vec![Ok::<i32, BaseError>(1)]), move || {
                     cb.fetch_add(1, Ordering::SeqCst);
-                },
-            );
+                });
             let _ = s.by_ref().collect::<Vec<_>>().await; // ends stream → +1
-            // explicit drop runs on_close again path — but it's already taken.
+                                                          // explicit drop runs on_close again path — but it's already taken.
         }
         assert_eq!(count.load(Ordering::SeqCst), 1);
     }
@@ -236,10 +239,8 @@ mod tests {
     #[tokio::test]
     async fn without_close_is_noop() {
         // No on_close hook → Drop/poll-end are no-ops (no panic, no close).
-        let mut s = OperatorStream::without_close(stream::iter(vec![
-            Ok::<i32, BaseError>(1),
-            Ok(2),
-        ]));
+        let mut s =
+            OperatorStream::without_close(stream::iter(vec![Ok::<i32, BaseError>(1), Ok(2)]));
         let collected: Vec<_> = s.by_ref().collect().await;
         assert_eq!(collected.len(), 2);
         // Drop hereafter should not panic.

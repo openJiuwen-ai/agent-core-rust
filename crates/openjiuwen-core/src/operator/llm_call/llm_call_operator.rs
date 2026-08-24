@@ -29,14 +29,14 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use serde_json::Value;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::foundation::llm::message::BaseMessage;
 use crate::foundation::llm::model::Model;
 use crate::foundation::prompt::PromptTemplate;
 use crate::foundation::tool::tool_info::ToolInfo;
+use crate::operator::tunable_spec::TunableSpec;
 use crate::operator::Operator;
 use crate::operator::OperatorStream;
-use crate::operator::tunable_spec::TunableSpec;
 use crate::session::SessionApi;
 
 /// Default user-prompt placeholder when none is supplied (Java `"{{query}}"`).
@@ -302,7 +302,9 @@ impl Operator for LLMCallOperator {
         let messages = self.format_messages(inputs, history.as_deref())?;
         let tools = Self::extract_tools(kwargs);
         self.set_operator_context(session, Some(&self.llm_call_id));
-        let result = llm.invoke(&self.model_name, &messages, tools.as_deref()).await;
+        let result = llm
+            .invoke(&self.model_name, &messages, tools.as_deref())
+            .await;
         self.set_operator_context(session, None);
         let assistant = result?;
         // AssistantMessage → Value (Operator trait returns Value).
@@ -444,9 +446,15 @@ mod tests {
 
     struct StubSession;
     impl SessionApi for StubSession {
-        fn get_session_id(&self) -> &str { "stub" }
-        fn get_state(&self, _key: &str) -> Option<Value> { None }
-        fn update_state(&self, _state: &HashMap<String, Value>) -> Result<(), BaseError> { Ok(()) }
+        fn get_session_id(&self) -> &str {
+            "stub"
+        }
+        fn get_state(&self, _key: &str) -> Option<Value> {
+            None
+        }
+        fn update_state(&self, _state: &HashMap<String, Value>) -> Result<(), BaseError> {
+            Ok(())
+        }
     }
 
     /// Construct an `LLMCallOperator` whose `Model` slot is a placeholder.
@@ -548,7 +556,10 @@ mod tests {
         let mut op = make_operator_no_model("sys", "{query}", false, true, None);
         op.set_parameter("system_prompt", Value::String("state-sys".into()));
         let state = op.get_state();
-        assert_eq!(state.get("system_prompt"), Some(&Value::String("state-sys".into())));
+        assert_eq!(
+            state.get("system_prompt"),
+            Some(&Value::String("state-sys".into()))
+        );
 
         let mut op2 = make_operator_no_model("orig-sys", "{query}", false, true, None);
         op2.load_state(&state);
@@ -563,8 +574,12 @@ mod tests {
         inputs.insert("query".to_string(), Value::String("hi".into()));
         // Build via the private method (accessible from within the module).
         let msgs = op.format_messages(&inputs, Some(&[])).unwrap();
-        assert!(msgs.iter().any(|m| m.role == "system" && m.content_str().contains("helper")));
-        assert!(msgs.iter().any(|m| m.role == "user" && m.content_str() == "hi"));
+        assert!(msgs
+            .iter()
+            .any(|m| m.role == "system" && m.content_str().contains("helper")));
+        assert!(msgs
+            .iter()
+            .any(|m| m.role == "user" && m.content_str() == "hi"));
     }
 
     #[test]

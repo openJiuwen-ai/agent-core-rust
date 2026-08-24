@@ -752,7 +752,7 @@ impl StreamIterator {
 
 /// Build the default writer for a mode, wiring the Java `fromMap` validator
 /// (Java `StreamWriterManager.addDefaultWriters`).
-fn default_writer(mode: StreamMode, emitter: Arc<StreamEmitter>) -> StreamWriter {
+pub(crate) fn default_writer(mode: StreamMode, emitter: Arc<StreamEmitter>) -> StreamWriter {
     match mode {
         StreamMode::Output => StreamWriter::with_validator(
             mode,

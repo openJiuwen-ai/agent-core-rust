@@ -20,7 +20,7 @@ use crate::foundation::tool::mcp::sse_client::SseClient;
 use crate::foundation::tool::mcp::stdio_client::StdioMcpClient;
 use crate::foundation::tool::mcp::streamable_http_client::StreamableHttpMcpClient;
 use crate::foundation::tool::mcp::{
-    McpClient, McpClientProvider, McpServerConfig, register_provider,
+    register_provider, McpClient, McpClientProvider, McpServerConfig,
 };
 
 /// Built-in provider for stdio transport. Mirrors Java
@@ -156,10 +156,17 @@ impl McpExampleSupport {
     /// `stdioConfig(serverName, cwd, args)`.
     pub fn stdio_config(server_name: &str, cwd: &str, args: &[String]) -> McpServerConfig {
         let mut params = std::collections::HashMap::new();
-        params.insert("cwd".to_string(), serde_json::Value::String(cwd.to_string()));
+        params.insert(
+            "cwd".to_string(),
+            serde_json::Value::String(cwd.to_string()),
+        );
         params.insert(
             "args".to_string(),
-            serde_json::Value::Array(args.iter().map(|a| serde_json::Value::String(a.clone())).collect()),
+            serde_json::Value::Array(
+                args.iter()
+                    .map(|a| serde_json::Value::String(a.clone()))
+                    .collect(),
+            ),
         );
         McpServerConfig {
             server_id: String::new(),
@@ -254,10 +261,7 @@ mod tests {
         let cfg = McpExampleSupport::stdio_config("m", "/tmp", &args);
         assert_eq!(cfg.server_path, "stdio://m");
         assert_eq!(cfg.client_type, "stdio");
-        assert_eq!(
-            cfg.params.get("cwd").and_then(|v| v.as_str()),
-            Some("/tmp")
-        );
+        assert_eq!(cfg.params.get("cwd").and_then(|v| v.as_str()), Some("/tmp"));
         let got: Vec<String> = cfg
             .params
             .get("args")
@@ -295,7 +299,10 @@ mod tests {
     #[test]
     fn providers_report_correct_type_names() {
         assert_eq!(StdioMcpClientProvider.type_name(), "stdio");
-        assert_eq!(StreamableHttpMcpClientProvider.type_name(), "streamable_http");
+        assert_eq!(
+            StreamableHttpMcpClientProvider.type_name(),
+            "streamable_http"
+        );
         assert_eq!(SseMcpClientProvider.type_name(), "sse");
         assert_eq!(OpenApiMcpClientProvider.type_name(), "openapi");
         assert_eq!(PlaywrightMcpClientProvider.type_name(), "playwright");

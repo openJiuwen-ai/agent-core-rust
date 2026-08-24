@@ -75,11 +75,8 @@ mod tests {
 
     #[test]
     fn matched_combines_results() {
-        let r = MatcherRunResult::matched(
-            mr("m1", true),
-            vec![mr("m2", true)],
-            vec![mr("m3", false)],
-        );
+        let r =
+            MatcherRunResult::matched(mr("m1", true), vec![mr("m2", true)], vec![mr("m3", false)]);
         assert!(r.has_match());
         assert_eq!(r.matched_result().unwrap().matcher_id(), "m1");
         assert_eq!(r.completed_results().len(), 2);

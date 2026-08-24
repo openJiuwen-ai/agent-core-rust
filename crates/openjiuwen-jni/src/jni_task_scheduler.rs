@@ -74,32 +74,18 @@ pub extern "system" fn ts_native_create(
 
 /// `nativeDispose(String handle)`
 #[no_mangle]
-pub extern "system" fn ts_native_dispose(
-    mut env: JNIEnv,
-    _class: JClass,
-    handle: JString,
-) {
+pub extern "system" fn ts_native_dispose(mut env: JNIEnv, _class: JClass, handle: JString) {
     let h = extract_jstring(&mut env, handle);
     TS_REGISTRY.lock().unwrap().remove(&h);
 }
 
 /// `nativeStart(String handle)` - inert on the Cockpit path (subclass overrides start).
 #[no_mangle]
-pub extern "system" fn ts_native_start(
-    _env: JNIEnv,
-    _class: JClass,
-    _handle: JString,
-) {
-}
+pub extern "system" fn ts_native_start(_env: JNIEnv, _class: JClass, _handle: JString) {}
 
 /// `nativeStop(String handle)` - inert on the Cockpit path (subclass overrides stop).
 #[no_mangle]
-pub extern "system" fn ts_native_stop(
-    _env: JNIEnv,
-    _class: JClass,
-    _handle: JString,
-) {
-}
+pub extern "system" fn ts_native_stop(_env: JNIEnv, _class: JClass, _handle: JString) {}
 
 /// `nativePauseTask(String handle, String taskId) -> boolean` - inert on the
 /// Cockpit path (subclass overrides pauseTask).
@@ -160,7 +146,8 @@ pub fn register_task_scheduler_methods(env: &mut JNIEnv) {
         },
     ];
 
-    env.register_native_methods(CLASS_PATH, &methods).unwrap_or_else(|e| {
-        log::error!("Failed to register JniTaskScheduler native methods: {}", e)
-    });
+    env.register_native_methods(CLASS_PATH, &methods)
+        .unwrap_or_else(|e| {
+            log::error!("Failed to register JniTaskScheduler native methods: {}", e)
+        });
 }

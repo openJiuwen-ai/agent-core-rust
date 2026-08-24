@@ -13,5 +13,5 @@ pub mod base;
 pub mod compressor;
 pub mod offloader;
 
-pub use base::{ContextProcessor, ProcessResult, ProcessorContext};
 pub use crate::context_engine::schema::ContextEvent;
+pub use base::{ContextProcessor, ProcessResult, ProcessorContext};

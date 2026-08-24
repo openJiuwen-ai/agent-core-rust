@@ -80,7 +80,10 @@ impl InFlightDelegationRegistry {
 
     /// Live dispatches still running for the given remote agent tool (excludes
     /// placeholder-only entries). Mirrors Java `listLiveOpenForAgent`.
-    pub fn list_live_open_for_agent(session: &AgentSessionApi, tool_name: &str) -> Vec<InFlightDelegation> {
+    pub fn list_live_open_for_agent(
+        session: &AgentSessionApi,
+        tool_name: &str,
+    ) -> Vec<InFlightDelegation> {
         if tool_name.trim().is_empty() {
             return Vec::new();
         }
@@ -141,7 +144,11 @@ impl InFlightDelegationRegistry {
     /// Whether the same tool+query is already in-flight from a live dispatch,
     /// not merely a dangling LLM tool call that received a synthetic
     /// placeholder on a later user turn. Mirrors Java `hasOpenDuplicate`.
-    pub fn has_open_duplicate(session: &AgentSessionApi, tool_name: &str, user_query: &str) -> bool {
+    pub fn has_open_duplicate(
+        session: &AgentSessionApi,
+        tool_name: &str,
+        user_query: &str,
+    ) -> bool {
         if tool_name.trim().is_empty() {
             return false;
         }
@@ -249,9 +256,15 @@ impl InFlightDelegationRegistry {
         } else {
             let mut serialized = Map::new();
             for delegation in map.values() {
-                serialized.insert(delegation.call_id().to_string(), Value::Object(delegation.to_map()));
+                serialized.insert(
+                    delegation.call_id().to_string(),
+                    Value::Object(delegation.to_map()),
+                );
             }
-            update.insert(InFlightDelegationKeys::STATE_KEY.to_string(), Value::Object(serialized));
+            update.insert(
+                InFlightDelegationKeys::STATE_KEY.to_string(),
+                Value::Object(serialized),
+            );
         }
         session.update_state(update);
     }
@@ -352,9 +365,13 @@ mod tests {
             &session,
             delegation("call-1", "navi_search", Some("host-1")),
         );
-        assert!(!InFlightDelegationRegistry::had_placeholder(&session, "call-1"));
+        assert!(!InFlightDelegationRegistry::had_placeholder(
+            &session, "call-1"
+        ));
         InFlightDelegationRegistry::mark_placeholder_committed(&session, "call-1");
-        assert!(InFlightDelegationRegistry::had_placeholder(&session, "call-1"));
+        assert!(InFlightDelegationRegistry::had_placeholder(
+            &session, "call-1"
+        ));
     }
 
     #[test]
@@ -426,7 +443,9 @@ mod tests {
             delegation("c1", "navi_search", Some("host-1")),
         );
         assert!(InFlightDelegationRegistry::has_open_duplicate(
-            &session, "navi_search", ""
+            &session,
+            "navi_search",
+            ""
         ));
     }
 
@@ -438,7 +457,9 @@ mod tests {
             delegation("c1", "navi_search", Some("in-flight-placeholder")),
         );
         assert!(!InFlightDelegationRegistry::has_open_duplicate(
-            &session, "navi_search", ""
+            &session,
+            "navi_search",
+            ""
         ));
     }
 
@@ -449,7 +470,9 @@ mod tests {
             &session,
             delegation("c1", "navi_search", Some("host-1")),
         );
-        assert!(!InFlightDelegationRegistry::has_open_duplicate(&session, "  ", "q"));
+        assert!(!InFlightDelegationRegistry::has_open_duplicate(
+            &session, "  ", "q"
+        ));
     }
 
     #[test]

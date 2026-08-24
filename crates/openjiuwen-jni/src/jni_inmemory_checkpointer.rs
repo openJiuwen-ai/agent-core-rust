@@ -156,10 +156,11 @@ pub fn register_inmemory_checkpointer_methods(env: &mut JNIEnv) {
         },
     ];
 
-    env.register_native_methods(CLASS_PATH, &methods).unwrap_or_else(|e| {
-        log::error!(
-            "Failed to register JniInMemoryCheckpointer native methods: {}",
-            e
-        )
-    });
+    env.register_native_methods(CLASS_PATH, &methods)
+        .unwrap_or_else(|e| {
+            log::error!(
+                "Failed to register JniInMemoryCheckpointer native methods: {}",
+                e
+            )
+        });
 }

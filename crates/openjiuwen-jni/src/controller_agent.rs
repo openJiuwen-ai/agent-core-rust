@@ -1,25 +1,27 @@
-use jni::JNIEnv;
 use jni::objects::{JClass, JObject, JString, JValue};
 use jni::sys::jstring;
+use jni::JNIEnv;
 use jni::JavaVM;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 
-use openjiuwen_core::single_agent::agent_card::AgentCard;
-use openjiuwen_core::single_agent::controller_agent::ControllerAgent;
-use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
-use openjiuwen_core::controller::config::ControllerConfig;
-use openjiuwen_core::controller::schema::event::InputEvent;
-use openjiuwen_core::controller::modules::event_handler::{EventHandler, EventHandlerInput};
-use openjiuwen_core::controller::modules::task_executor::{TaskExecutor, TaskExecutorDependencies, PauseCheckResult, CancelCheckResult};
-use openjiuwen_core::controller::modules::react_task_executor::ReactTaskExecutor;
-use openjiuwen_core::controller::schema::controller_output::ControllerOutputChunk;
-use openjiuwen_core::session::session::{Session, create_agent_session};
-use openjiuwen_core::single_agent::base::BaseAgent;
-use openjiuwen_core::common::exception::BaseError;
 use async_trait::async_trait;
 use futures::Stream;
+use openjiuwen_core::common::exception::BaseError;
+use openjiuwen_core::controller::config::ControllerConfig;
+use openjiuwen_core::controller::modules::event_handler::{EventHandler, EventHandlerInput};
+use openjiuwen_core::controller::modules::react_task_executor::ReactTaskExecutor;
+use openjiuwen_core::controller::modules::task_executor::{
+    CancelCheckResult, PauseCheckResult, TaskExecutor, TaskExecutorDependencies,
+};
+use openjiuwen_core::controller::schema::controller_output::ControllerOutputChunk;
+use openjiuwen_core::controller::schema::event::InputEvent;
+use openjiuwen_core::session::session::{create_agent_session, Session};
+use openjiuwen_core::single_agent::agent_card::AgentCard;
+use openjiuwen_core::single_agent::base::BaseAgent;
+use openjiuwen_core::single_agent::controller_agent::ControllerAgent;
+use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
 
 use crate::helpers::*;
 use crate::registry::{get_controller_agent, register_controller_agent, remove_controller_agent};
@@ -66,7 +68,9 @@ pub fn register_controller_agent_methods(env: &mut JNIEnv) {
     ];
 
     env.register_native_methods(CLASS_PATH, &methods)
-        .unwrap_or_else(|e| log::error!("Failed to register ControllerAgent native methods: {}", e));
+        .unwrap_or_else(|e| {
+            log::error!("Failed to register ControllerAgent native methods: {}", e)
+        });
 }
 
 fn ctrl_get_agent_id_from_obj(env: &mut JNIEnv, obj: &JObject) -> String {
@@ -98,8 +102,7 @@ pub extern "system" fn ctrl_native_create(
     } else {
         serde_json::from_str(&config_str).unwrap_or(serde_json::Value::Null)
     };
-    let config: ControllerConfig =
-        serde_json::from_value(config_value.clone()).unwrap_or_default();
+    let config: ControllerConfig = serde_json::from_value(config_value.clone()).unwrap_or_default();
     let react_config: Option<ReActAgentConfig> = config_value
         .get("react_config")
         .and_then(|v| serde_json::from_value(v.clone()).ok());
@@ -114,15 +117,14 @@ pub extern "system" fn ctrl_native_create(
     // path. Without this, invoke finds no executor and returns empty.
     if let Some(rc) = react_config {
         let exec_card = card.clone();
-        let builder: Box<
-            dyn Fn(TaskExecutorDependencies) -> Box<dyn TaskExecutor> + Send + Sync,
-        > = Box::new(move |deps| {
-            Box::new(ReactTaskExecutor::new(
-                exec_card.clone(),
-                rc.clone(),
-                deps.task_manager.clone(),
-            )) as Box<dyn TaskExecutor>
-        });
+        let builder: Box<dyn Fn(TaskExecutorDependencies) -> Box<dyn TaskExecutor> + Send + Sync> =
+            Box::new(move |deps| {
+                Box::new(ReactTaskExecutor::new(
+                    exec_card.clone(),
+                    rc.clone(),
+                    deps.task_manager.clone(),
+                )) as Box<dyn TaskExecutor>
+            });
         crate::TOKIO_RUNTIME.block_on(async {
             agent.add_task_executor(&default_task_type, builder).await;
         });
@@ -197,7 +199,8 @@ pub extern "system" fn ctrl_native_stream(
 
         let (chunks, _session) = agent.controller().stream(input_event, session).await?;
 
-        let chunks_json: Vec<serde_json::Value> = chunks.iter()
+        let chunks_json: Vec<serde_json::Value> = chunks
+            .iter()
             .map(|chunk| serde_json::to_value(chunk).unwrap_or(serde_json::Value::Null))
             .collect();
 
@@ -208,10 +211,7 @@ pub extern "system" fn ctrl_native_stream(
 }
 
 #[no_mangle]
-pub extern "system" fn ctrl_native_get_card(
-    mut env: JNIEnv,
-    obj: JObject,
-) -> jstring {
+pub extern "system" fn ctrl_native_get_card(mut env: JNIEnv, obj: JObject) -> jstring {
     let agent_id = ctrl_get_agent_id_from_obj(&mut env, &obj);
     let agent_arc = get_controller_agent(&agent_id);
 
@@ -233,10 +233,7 @@ pub extern "system" fn ctrl_native_get_card(
 }
 
 #[no_mangle]
-pub extern "system" fn ctrl_native_destroy(
-    mut env: JNIEnv,
-    obj: JObject,
-) {
+pub extern "system" fn ctrl_native_destroy(mut env: JNIEnv, obj: JObject) {
     let agent_id = ctrl_get_agent_id_from_obj(&mut env, &obj);
     remove_controller_agent(&agent_id);
 }
@@ -268,11 +265,16 @@ impl JniEventHandler {
         // Reconstruct JavaVM and attach — vm is consumed within this block
         let vm = unsafe { JavaVM::from_raw(vm_ptr) }
             .expect("Failed to reconstruct JavaVM for EventHandler");
-        let mut env = vm.attach_current_thread_permanently()
+        let mut env = vm
+            .attach_current_thread_permanently()
             .expect("Failed to attach thread for EventHandler");
 
-        let j_event = env.new_string(event_json).unwrap_or_else(|_| env.new_string("").unwrap());
-        let j_session = env.new_string(session_id).unwrap_or_else(|_| env.new_string("").unwrap());
+        let j_event = env
+            .new_string(event_json)
+            .unwrap_or_else(|_| env.new_string("").unwrap());
+        let j_session = env
+            .new_string(session_id)
+            .unwrap_or_else(|_| env.new_string("").unwrap());
 
         let sig = "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;";
         let result = env.call_method(
@@ -348,11 +350,7 @@ impl EventHandler for JniEventHandler {
 }
 
 #[no_mangle]
-pub extern "system" fn native_set_event_handler(
-    mut env: JNIEnv,
-    obj: JObject,
-    handler: JObject,
-) {
+pub extern "system" fn native_set_event_handler(mut env: JNIEnv, obj: JObject, handler: JObject) {
     let agent_id = ctrl_get_agent_id_from_obj(&mut env, &obj);
 
     let agent_arc = get_controller_agent(&agent_id);
@@ -361,7 +359,8 @@ pub extern "system" fn native_set_event_handler(
         return;
     }
 
-    let global_ref = env.new_global_ref(&handler)
+    let global_ref = env
+        .new_global_ref(&handler)
         .expect("Failed to create GlobalRef for EventHandler");
 
     let jni_handler = Arc::new(JniEventHandler::new(global_ref));
@@ -398,11 +397,16 @@ impl JniTaskExecutor {
 
         let vm = unsafe { JavaVM::from_raw(vm_ptr) }
             .expect("Failed to reconstruct JavaVM for TaskExecutor");
-        let mut env = vm.attach_current_thread_permanently()
+        let mut env = vm
+            .attach_current_thread_permanently()
             .expect("Failed to attach thread for TaskExecutor");
 
-        let j_task = env.new_string(task_id).unwrap_or_else(|_| env.new_string("").unwrap());
-        let j_session = env.new_string(session_id).unwrap_or_else(|_| env.new_string("").unwrap());
+        let j_task = env
+            .new_string(task_id)
+            .unwrap_or_else(|_| env.new_string("").unwrap());
+        let j_session = env
+            .new_string(session_id)
+            .unwrap_or_else(|_| env.new_string("").unwrap());
 
         let sig = "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;";
         let result = env.call_method(
@@ -416,15 +420,13 @@ impl JniTaskExecutor {
         );
 
         match result {
-            Ok(jvalue) => {
-                match jvalue.l() {
-                    Ok(obj) => {
-                        let js = jni::objects::JString::from(obj);
-                        env.get_string(&js).map(|s| s.into()).unwrap_or_default()
-                    }
-                    Err(_) => String::new(),
+            Ok(jvalue) => match jvalue.l() {
+                Ok(obj) => {
+                    let js = jni::objects::JString::from(obj);
+                    env.get_string(&js).map(|s| s.into()).unwrap_or_default()
                 }
-            }
+                Err(_) => String::new(),
+            },
             Err(e) => {
                 log::error!("Java TaskExecutor {} call failed: {}", method_name, e);
                 String::new()
@@ -432,12 +434,7 @@ impl JniTaskExecutor {
         }
     }
 
-    fn call_java_boolean_method(
-        &self,
-        method_name: &str,
-        task_id: &str,
-        session_id: &str,
-    ) -> bool {
+    fn call_java_boolean_method(&self, method_name: &str, task_id: &str, session_id: &str) -> bool {
         let vm_ptr = crate::JVM_RAW.load(Ordering::SeqCst);
         if vm_ptr.is_null() {
             return false;
@@ -445,11 +442,16 @@ impl JniTaskExecutor {
 
         let vm = unsafe { JavaVM::from_raw(vm_ptr) }
             .expect("Failed to reconstruct JavaVM for TaskExecutor");
-        let mut env = vm.attach_current_thread_permanently()
+        let mut env = vm
+            .attach_current_thread_permanently()
             .expect("Failed to attach thread for TaskExecutor");
 
-        let j_task = env.new_string(task_id).unwrap_or_else(|_| env.new_string("").unwrap());
-        let j_session = env.new_string(session_id).unwrap_or_else(|_| env.new_string("").unwrap());
+        let j_task = env
+            .new_string(task_id)
+            .unwrap_or_else(|_| env.new_string("").unwrap());
+        let j_session = env
+            .new_string(session_id)
+            .unwrap_or_else(|_| env.new_string("").unwrap());
 
         let sig = "(Ljava/lang/String;Ljava/lang/String;)Z";
         let result = env.call_method(
@@ -494,32 +496,38 @@ impl TaskExecutor for JniTaskExecutor {
         let result_str = tokio::task::block_in_place(|| {
             self.call_java_string_method("canPause", task_id, session_id)
         });
-        let result: serde_json::Value = serde_json::from_str(&result_str).unwrap_or(serde_json::Value::Null);
+        let result: serde_json::Value =
+            serde_json::from_str(&result_str).unwrap_or(serde_json::Value::Null);
         let can = result.get("can").and_then(|c| c.as_bool()).unwrap_or(false);
-        let reason = result.get("reason").and_then(|r| r.as_str()).unwrap_or("").to_string();
+        let reason = result
+            .get("reason")
+            .and_then(|r| r.as_str())
+            .unwrap_or("")
+            .to_string();
         PauseCheckResult::new(can, reason)
     }
 
     async fn pause(&self, task_id: &str, session_id: &str) -> bool {
-        tokio::task::block_in_place(|| {
-            self.call_java_boolean_method("pause", task_id, session_id)
-        })
+        tokio::task::block_in_place(|| self.call_java_boolean_method("pause", task_id, session_id))
     }
 
     async fn can_cancel(&self, task_id: &str, session_id: &str) -> CancelCheckResult {
         let result_str = tokio::task::block_in_place(|| {
             self.call_java_string_method("canCancel", task_id, session_id)
         });
-        let result: serde_json::Value = serde_json::from_str(&result_str).unwrap_or(serde_json::Value::Null);
+        let result: serde_json::Value =
+            serde_json::from_str(&result_str).unwrap_or(serde_json::Value::Null);
         let can = result.get("can").and_then(|c| c.as_bool()).unwrap_or(false);
-        let reason = result.get("reason").and_then(|r| r.as_str()).unwrap_or("").to_string();
+        let reason = result
+            .get("reason")
+            .and_then(|r| r.as_str())
+            .unwrap_or("")
+            .to_string();
         CancelCheckResult::new(can, reason)
     }
 
     async fn cancel(&self, task_id: &str, session_id: &str) -> bool {
-        tokio::task::block_in_place(|| {
-            self.call_java_boolean_method("cancel", task_id, session_id)
-        })
+        tokio::task::block_in_place(|| self.call_java_boolean_method("cancel", task_id, session_id))
     }
 }
 
@@ -539,14 +547,19 @@ pub extern "system" fn native_add_task_executor(
         return;
     }
 
-    let global_ref = env.new_global_ref(&executor)
+    let global_ref = env
+        .new_global_ref(&executor)
         .expect("Failed to create GlobalRef for TaskExecutor");
 
     let jni_executor = Arc::new(JniTaskExecutor::new(global_ref));
 
     let executor_arc = jni_executor.clone();
     let builder: Box<dyn Fn(TaskExecutorDependencies) -> Box<dyn TaskExecutor> + Send + Sync> =
-        Box::new(move |_deps| Box::new(JniTaskExecutorWrapper { inner: executor_arc.clone() }));
+        Box::new(move |_deps| {
+            Box::new(JniTaskExecutorWrapper {
+                inner: executor_arc.clone(),
+            })
+        });
 
     let agent_arc = agent_arc.unwrap();
     crate::TOKIO_RUNTIME.block_on(async {

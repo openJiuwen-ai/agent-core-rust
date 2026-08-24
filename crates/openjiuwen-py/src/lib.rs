@@ -5,26 +5,26 @@
 //! `module-name = "openjiuwenrust._rust"`). The pure-Python `openjiuwenrust/`
 //! directory tree re-exports these classes at the deep paths jiuwen_sa expects.
 
-use pyo3::prelude::*;
 use pyo3::intern;
+use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 
 use openjiuwen_core::foundation::llm::message::{AssistantMessage, UserMessage};
-use openjiuwen_core::single_agent::base::BaseAgent;
-use openjiuwen_core::session::session::{Session, create_agent_session};
+use openjiuwen_core::session::session::{create_agent_session, Session};
 use openjiuwen_core::session::stream::OutputSchema;
+use openjiuwen_core::single_agent::base::BaseAgent;
 
-mod callback_tool;
-mod mcp;
 mod a2a;
 mod a2a_server;
+mod callback_tool;
+mod mcp;
 mod registry;
 
-use callback_tool::CallbackTool;
-use mcp::PyMcpClient;
 use a2a::{PyA2aClient, PyA2aEventIterator};
 use a2a_server::PyA2aServer;
-use registry::{register_agent, get_agent};
+use callback_tool::CallbackTool;
+use mcp::PyMcpClient;
+use registry::{get_agent, register_agent};
 
 // ============================================================
 // PyO3 wrapper types
@@ -93,7 +93,9 @@ impl PyUserMessage {
     #[new]
     #[pyo3(signature = (content="".to_string()))]
     fn new(content: String) -> Self {
-        Self { inner: UserMessage::new(&content) }
+        Self {
+            inner: UserMessage::new(&content),
+        }
     }
 
     /// `UserMessage.content` — string form of the inner `serde_json::Value`.
@@ -129,7 +131,9 @@ impl PyAssistantMessage {
     #[new]
     #[pyo3(signature = (content="".to_string()))]
     fn new(content: String) -> Self {
-        Self { inner: AssistantMessage::new(&content) }
+        Self {
+            inner: AssistantMessage::new(&content),
+        }
     }
 
     #[getter]
@@ -214,16 +218,26 @@ impl PyBaseCard {
     }
 
     #[getter]
-    fn id(&self) -> &str { &self.id }
+    fn id(&self) -> &str {
+        &self.id
+    }
     #[getter]
-    fn name(&self) -> &str { &self.name }
+    fn name(&self) -> &str {
+        &self.name
+    }
     #[getter]
-    fn description(&self) -> &str { &self.description }
+    fn description(&self) -> &str {
+        &self.description
+    }
 
     #[setter]
-    fn set_name(&mut self, value: &str) { self.name = value.to_string(); }
+    fn set_name(&mut self, value: &str) {
+        self.name = value.to_string();
+    }
     #[setter]
-    fn set_description(&mut self, value: &str) { self.description = value.to_string(); }
+    fn set_description(&mut self, value: &str) {
+        self.description = value.to_string();
+    }
 
     fn to_str(&self) -> String {
         format!("id={},name={}", self.id, self.name)
@@ -252,11 +266,17 @@ impl PyAgentCard {
     }
 
     #[getter]
-    fn id(&self) -> &str { &self.id }
+    fn id(&self) -> &str {
+        &self.id
+    }
     #[getter]
-    fn name(&self) -> &str { &self.name }
+    fn name(&self) -> &str {
+        &self.name
+    }
     #[getter]
-    fn description(&self) -> &str { &self.description }
+    fn description(&self) -> &str {
+        &self.description
+    }
 }
 
 /// Python-facing ToolCard.
@@ -287,13 +307,21 @@ impl PyToolCard {
     }
 
     #[getter]
-    fn id(&self) -> &str { &self.id }
+    fn id(&self) -> &str {
+        &self.id
+    }
     #[getter]
-    fn name(&self) -> &str { &self.name }
+    fn name(&self) -> &str {
+        &self.name
+    }
     #[getter]
-    fn description(&self) -> &str { &self.description }
+    fn description(&self) -> &str {
+        &self.description
+    }
     #[getter]
-    fn input_params(&self) -> String { serde_json::to_string(&self.input_params).unwrap_or_default() }
+    fn input_params(&self) -> String {
+        serde_json::to_string(&self.input_params).unwrap_or_default()
+    }
 
     fn tool_info(&self) -> PyToolInfo {
         PyToolInfo {
@@ -316,11 +344,17 @@ pub struct PyToolInfo {
 #[pymethods]
 impl PyToolInfo {
     #[getter]
-    fn name(&self) -> &str { &self.name }
+    fn name(&self) -> &str {
+        &self.name
+    }
     #[getter]
-    fn description(&self) -> &str { &self.description }
+    fn description(&self) -> &str {
+        &self.description
+    }
     #[getter]
-    fn parameters(&self) -> String { serde_json::to_string(&self.parameters).unwrap_or_default() }
+    fn parameters(&self) -> String {
+        serde_json::to_string(&self.parameters).unwrap_or_default()
+    }
 
     fn to_openai_tool(&self) -> String {
         let json = serde_json::json!({
@@ -353,9 +387,12 @@ impl PyModelClientConfig {
         verify_ssl: bool,
         custom_headers: Option<&PyDict>,
     ) -> Self {
-        let mut config = openjiuwen_core::foundation::llm::model_request_config::ModelClientConfig::new(
-            client_provider, api_key, api_base,
-        );
+        let mut config =
+            openjiuwen_core::foundation::llm::model_request_config::ModelClientConfig::new(
+                client_provider,
+                api_key,
+                api_base,
+            );
         config.verify_ssl = verify_ssl;
         if let Some(headers) = custom_headers {
             config.headers = Some(pyo3_to_json(headers));
@@ -364,13 +401,21 @@ impl PyModelClientConfig {
     }
 
     #[getter]
-    fn client_provider(&self) -> &str { &self.inner.client_provider }
+    fn client_provider(&self) -> &str {
+        &self.inner.client_provider
+    }
     #[getter]
-    fn api_key(&self) -> &str { &self.inner.api_key }
+    fn api_key(&self) -> &str {
+        &self.inner.api_key
+    }
     #[getter]
-    fn api_base(&self) -> &str { &self.inner.api_base }
+    fn api_base(&self) -> &str {
+        &self.inner.api_base
+    }
     #[getter]
-    fn verify_ssl(&self) -> bool { self.inner.verify_ssl }
+    fn verify_ssl(&self) -> bool {
+        self.inner.verify_ssl
+    }
 }
 
 /// Python-facing ModelRequestConfig.
@@ -385,7 +430,8 @@ impl PyModelRequestConfig {
     #[new]
     #[pyo3(signature = (model, temperature=0.7, top_p=0.1, max_tokens=None))]
     fn new(model: &str, temperature: f64, top_p: f64, max_tokens: Option<u32>) -> Self {
-        let mut config = openjiuwen_core::foundation::llm::model_request_config::ModelRequestConfig::new(model);
+        let mut config =
+            openjiuwen_core::foundation::llm::model_request_config::ModelRequestConfig::new(model);
         config.temperature = temperature;
         config.top_p = top_p;
         config.max_tokens = max_tokens;
@@ -393,11 +439,17 @@ impl PyModelRequestConfig {
     }
 
     #[getter]
-    fn model(&self) -> &str { &self.inner.model_name }
+    fn model(&self) -> &str {
+        &self.inner.model_name
+    }
     #[getter]
-    fn temperature(&self) -> f64 { self.inner.temperature }
+    fn temperature(&self) -> f64 {
+        self.inner.temperature
+    }
     #[getter]
-    fn top_p(&self) -> f64 { self.inner.top_p }
+    fn top_p(&self) -> f64 {
+        self.inner.top_p
+    }
 }
 
 /// Python-facing OutputSchema.
@@ -432,9 +484,13 @@ impl PyOutputSchema {
     /// raw-identifier form `r#type` so it can bear the reserved name `type`;
     /// PyO3 derives the Python attribute name from the method name → `type`.
     #[getter]
-    fn r#type(&self) -> &str { &self.type_ }
+    fn r#type(&self) -> &str {
+        &self.type_
+    }
     #[getter]
-    fn index(&self) -> u32 { self.index }
+    fn index(&self) -> u32 {
+        self.index
+    }
     /// Returns a Python dict (or list/scalar for non-object payloads), NOT a
     /// JSON string. `jiuwen_sa` does `chunk.payload.get("content")`.
     #[getter]
@@ -543,9 +599,13 @@ impl PySysOperationCard {
     }
 
     #[getter]
-    fn id(&self) -> &str { &self.id }
+    fn id(&self) -> &str {
+        &self.id
+    }
     #[getter]
-    fn mode(&self) -> PyOperationMode { self.mode }
+    fn mode(&self) -> PyOperationMode {
+        self.mode
+    }
 }
 
 /// Python-facing LocalWorkConfig.
@@ -565,11 +625,15 @@ impl PyLocalWorkConfig {
     #[new]
     #[pyo3(signature = (work_dir=None))]
     fn new(work_dir: Option<&str>) -> Self {
-        Self { work_dir: work_dir.map(|s| s.to_string()) }
+        Self {
+            work_dir: work_dir.map(|s| s.to_string()),
+        }
     }
 
     #[getter]
-    fn work_dir(&self) -> Option<&str> { self.work_dir.as_deref() }
+    fn work_dir(&self) -> Option<&str> {
+        self.work_dir.as_deref()
+    }
 }
 
 impl PyLocalWorkConfig {
@@ -624,16 +688,34 @@ pub struct PyReadFileData {
 
 #[pymethods]
 impl PyReadFileResult {
-    #[getter] fn code(&self) -> i64 { self.code }
-    #[getter] fn message(&self) -> &str { &self.message }
-    #[getter] fn data(&self) -> Option<PyReadFileData> { self.data.clone() }
+    #[getter]
+    fn code(&self) -> i64 {
+        self.code
+    }
+    #[getter]
+    fn message(&self) -> &str {
+        &self.message
+    }
+    #[getter]
+    fn data(&self) -> Option<PyReadFileData> {
+        self.data.clone()
+    }
 }
 
 #[pymethods]
 impl PyReadFileData {
-    #[getter] fn path(&self) -> &str { &self.path }
-    #[getter] fn content(&self) -> &str { &self.content }
-    #[getter] fn mode(&self) -> &str { &self.mode }
+    #[getter]
+    fn path(&self) -> &str {
+        &self.path
+    }
+    #[getter]
+    fn content(&self) -> &str {
+        &self.content
+    }
+    #[getter]
+    fn mode(&self) -> &str {
+        &self.mode
+    }
 }
 
 /// Python-facing ExecuteCodeResult — `{code, message, data}` where `data` is a
@@ -657,16 +739,34 @@ pub struct PyExecuteCodeData {
 
 #[pymethods]
 impl PyExecuteCodeResult {
-    #[getter] fn code(&self) -> i64 { self.code }
-    #[getter] fn message(&self) -> &str { &self.message }
-    #[getter] fn data(&self) -> Option<PyExecuteCodeData> { self.data.clone() }
+    #[getter]
+    fn code(&self) -> i64 {
+        self.code
+    }
+    #[getter]
+    fn message(&self) -> &str {
+        &self.message
+    }
+    #[getter]
+    fn data(&self) -> Option<PyExecuteCodeData> {
+        self.data.clone()
+    }
 }
 
 #[pymethods]
 impl PyExecuteCodeData {
-    #[getter] fn exit_code(&self) -> i64 { self.exit_code }
-    #[getter] fn stdout(&self) -> &str { &self.stdout }
-    #[getter] fn stderr(&self) -> &str { &self.stderr }
+    #[getter]
+    fn exit_code(&self) -> i64 {
+        self.exit_code
+    }
+    #[getter]
+    fn stdout(&self) -> &str {
+        &self.stdout
+    }
+    #[getter]
+    fn stderr(&self) -> &str {
+        &self.stderr
+    }
 }
 
 /// Python-facing SysOperation — holds a live `Arc<SysOperationRuntime>`.
@@ -686,23 +786,31 @@ impl PySysOperation {
     /// `operation.mode` → `OperationMode.LOCAL` (jiuwen_sa does
     /// `if self.operation.mode == OperationMode.LOCAL`).
     #[getter]
-    fn mode(&self) -> PyOperationMode { self.mode }
+    fn mode(&self) -> PyOperationMode {
+        self.mode
+    }
 
     /// `operation.fs()` → fs operation handle with `await fs.read_file(path)`.
     fn fs(&self) -> PyFsOperation {
-        PyFsOperation { runtime: self.runtime.clone() }
+        PyFsOperation {
+            runtime: self.runtime.clone(),
+        }
     }
 
     /// `operation.code()` → code operation handle with
     /// `await code.execute_code(code, language=, timeout=, cwd=)`.
     fn code(&self) -> PyCodeOperation {
-        PyCodeOperation { runtime: self.runtime.clone() }
+        PyCodeOperation {
+            runtime: self.runtime.clone(),
+        }
     }
 
     /// `operation.shell()` — present for API completeness; jiuwen_sa doesn't
     /// call it. Returns a handle whose `execute_cmd` is async.
     fn shell(&self) -> PyShellOperation {
-        PyShellOperation { runtime: self.runtime.clone() }
+        PyShellOperation {
+            runtime: self.runtime.clone(),
+        }
     }
 }
 
@@ -867,7 +975,9 @@ pub struct PyReActAgentConfig {
 impl PyReActAgentConfig {
     #[new]
     fn new() -> Self {
-        Self { inner: openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig::new() }
+        Self {
+            inner: openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig::new(),
+        }
     }
 
     fn configure_model_client(
@@ -878,31 +988,49 @@ impl PyReActAgentConfig {
         model_name: &str,
         verify_ssl: bool,
     ) -> Self {
-        self.inner.configure_model_client(provider, api_key, api_base, model_name, verify_ssl);
-        PyReActAgentConfig { inner: self.inner.clone() }
+        self.inner
+            .configure_model_client(provider, api_key, api_base, model_name, verify_ssl);
+        PyReActAgentConfig {
+            inner: self.inner.clone(),
+        }
     }
 
     fn configure_max_iterations(&mut self, max_iterations: u32) -> Self {
         self.inner.configure_max_iterations(max_iterations);
-        PyReActAgentConfig { inner: self.inner.clone() }
+        PyReActAgentConfig {
+            inner: self.inner.clone(),
+        }
     }
 
     fn configure_prompt_template(&mut self, template: Vec<&PyDict>) -> Self {
-        let template_json: Vec<serde_json::Value> = template.iter().map(|d| pyo3_to_json(d)).collect();
+        let template_json: Vec<serde_json::Value> =
+            template.iter().map(|d| pyo3_to_json(d)).collect();
         self.inner.configure_prompt_template(template_json);
-        PyReActAgentConfig { inner: self.inner.clone() }
+        PyReActAgentConfig {
+            inner: self.inner.clone(),
+        }
     }
 
     #[getter]
-    fn max_iterations(&self) -> u32 { self.inner.max_iterations }
+    fn max_iterations(&self) -> u32 {
+        self.inner.max_iterations
+    }
     #[getter]
-    fn model_name(&self) -> &str { &self.inner.model_name }
+    fn model_name(&self) -> &str {
+        &self.inner.model_name
+    }
     #[getter]
-    fn api_key(&self) -> &str { &self.inner.api_key }
+    fn api_key(&self) -> &str {
+        &self.inner.api_key
+    }
     #[getter]
-    fn api_base(&self) -> &str { &self.inner.api_base }
+    fn api_base(&self) -> &str {
+        &self.inner.api_base
+    }
     #[getter]
-    fn sys_operation_id(&self) -> Option<&str> { self.inner.sys_operation_id.as_deref() }
+    fn sys_operation_id(&self) -> Option<&str> {
+        self.inner.sys_operation_id.as_deref()
+    }
 
     #[setter]
     fn set_sys_operation_id(&mut self, value: Option<&str>) {
@@ -968,7 +1096,9 @@ impl PyReActAgent {
     #[new]
     fn new(card: &PyAgentCard) -> Self {
         let agent_card = openjiuwen_core::single_agent::agent_card::AgentCard::new(
-            &card.id, &card.name, &card.description,
+            &card.id,
+            &card.name,
+            &card.description,
         );
         let agent = openjiuwen_core::single_agent::react_agent::ReActAgent::new(agent_card);
         let id = agent.card().id().to_string();
@@ -984,7 +1114,9 @@ impl PyReActAgent {
 
     #[getter]
     fn ability_manager(&self) -> PyAbilityManager {
-        PyAbilityManager { agent_id: self.agent_id.clone() }
+        PyAbilityManager {
+            agent_id: self.agent_id.clone(),
+        }
     }
 
     #[getter]
@@ -1023,21 +1155,30 @@ impl PyReActAgent {
     fn invoke<'p>(&mut self, py: Python<'p>, inputs: &PyDict) -> PyResult<&'p PyAny> {
         let agent_id = self.agent_id.clone();
         let inputs_json = pyo3_to_json(inputs);
-        let query = inputs_json.get("query").and_then(|q| q.as_str()).unwrap_or("").to_string();
-        let conversation_id = inputs_json.get("conversation_id").and_then(|c| c.as_str()).map(|s| s.to_string());
+        let query = inputs_json
+            .get("query")
+            .and_then(|q| q.as_str())
+            .unwrap_or("")
+            .to_string();
+        let conversation_id = inputs_json
+            .get("conversation_id")
+            .and_then(|c| c.as_str())
+            .map(|s| s.to_string());
 
         pyo3_asyncio::tokio::future_into_py(py, async move {
-            let agent_arc = get_agent(&agent_id)
-                .ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err(
-                    format!("Agent {} not found in registry", agent_id)
-                ))?;
+            let agent_arc = get_agent(&agent_id).ok_or_else(|| {
+                pyo3::exceptions::PyRuntimeError::new_err(format!(
+                    "Agent {} not found in registry",
+                    agent_id
+                ))
+            })?;
 
-            let mut session = create_agent_session(
-                conversation_id.as_deref(), Some(&agent_id)
-            );
+            let mut session = create_agent_session(conversation_id.as_deref(), Some(&agent_id));
 
             let mut agent = agent_arc.lock().await;
-            let result = agent.react_loop_invoke(&mut session, &query).await
+            let result = agent
+                .react_loop_invoke(&mut session, &query)
+                .await
                 .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.message().to_string()))?;
 
             // Return a native dict (not a JSON string) for openjiuwen parity.
@@ -1061,11 +1202,7 @@ impl PyReActAgent {
     ///
     /// Mirrors the Java side's `streamEvents` (JNI callback + queue iterator),
     /// which is also true streaming. See docs/python_java_sa_semantics_108.md.
-    fn stream<'p>(
-        &mut self,
-        py: Python<'p>,
-        inputs: &PyDict,
-    ) -> PyResult<Py<PyStreamIterator>> {
+    fn stream<'p>(&mut self, py: Python<'p>, inputs: &PyDict) -> PyResult<Py<PyStreamIterator>> {
         let agent_id = self.agent_id.clone();
         let inputs_json = pyo3_to_json(inputs);
         let query = inputs_json
@@ -1082,18 +1219,18 @@ impl PyReActAgent {
         // (synchronously, while we hold the GIL) so the iterator returned to
         // Python is already producing. Errors here (agent not found) surface
         // immediately as Python exceptions.
-        let agent_arc = get_agent(&agent_id)
-            .ok_or_else(|| {
-                pyo3::exceptions::PyRuntimeError::new_err(format!(
-                    "Agent {} not found in registry",
-                    agent_id
-                ))
-            })?;
+        let agent_arc = get_agent(&agent_id).ok_or_else(|| {
+            pyo3::exceptions::PyRuntimeError::new_err(format!(
+                "Agent {} not found in registry",
+                agent_id
+            ))
+        })?;
 
         let mut session = create_agent_session(conversation_id.as_deref(), Some(&agent_id));
-        let rx = session
-            .take_stream_rx()
-            .unwrap_or_else(|| { let (_, rx) = tokio::sync::mpsc::channel(1); rx });
+        let rx = session.take_stream_rx().unwrap_or_else(|| {
+            let (_, rx) = tokio::sync::mpsc::channel(1);
+            rx
+        });
 
         let query_clone = query.clone();
         let agent_arc_clone = agent_arc.clone();
@@ -1185,9 +1322,11 @@ impl PyStreamIterator {
                     // without even creating a future).
                     let mut guard = rx.lock().await;
                     *guard = None;
-                    Err(pyo3::PyErr::new::<pyo3::exceptions::PyStopAsyncIteration, _>(
-                        "stream exhausted",
-                    ))
+                    Err(
+                        pyo3::PyErr::new::<pyo3::exceptions::PyStopAsyncIteration, _>(
+                            "stream exhausted",
+                        ),
+                    )
                 }
             }
         })
@@ -1214,8 +1353,11 @@ impl PyAbilityManager {
 
         let params = card.input_params.clone();
         let rust_card = openjiuwen_core::foundation::tool::tool_card::ToolCard::new(
-            card.id(), card.name(), card.description()
-        ).with_params(params);
+            card.id(),
+            card.name(),
+            card.description(),
+        )
+        .with_params(params);
 
         let result = agent.ability_manager_mut().add(rust_card);
         Ok(format!("added_{}", result.name))
@@ -1232,8 +1374,11 @@ impl PyAbilityManager {
         let py_card = py_tool.card.clone();
         let params = py_card.input_params.clone();
         let rust_card = openjiuwen_core::foundation::tool::tool_card::ToolCard::new(
-            &py_card.id, &py_card.name, &py_card.description
-        ).with_params(params);
+            &py_card.id,
+            &py_card.name,
+            &py_card.description,
+        )
+        .with_params(params);
 
         // Clone the Python callback reference (we're already in a #[pymethods] call, GIL is held)
         let callback = py_tool.callback.clone();
@@ -1243,7 +1388,9 @@ impl PyAbilityManager {
 
         // Register in agent's AbilityManager (both card + instance)
         let mut agent = agent_arc.blocking_lock();
-        agent.ability_manager_mut().add_tool(std::sync::Arc::new(cb_tool));
+        agent
+            .ability_manager_mut()
+            .add_tool(std::sync::Arc::new(cb_tool));
 
         Ok(format!("added_callback_{}", &py_tool.card.name))
     }
@@ -1270,7 +1417,9 @@ impl PyCallbackTool {
     }
 
     #[getter]
-    fn card(&self) -> PyToolCard { self.card.clone() }
+    fn card(&self) -> PyToolCard {
+        self.card.clone()
+    }
 
     /// Invoke the Python callback with the given inputs dict.
     fn invoke(&self, py: Python<'_>, inputs: &PyDict) -> PyResult<PyObject> {
@@ -1372,10 +1521,16 @@ impl PyCheckpointerConfig {
     /// Serialize to the flat `{type, conf}` map the Rust core's
     /// `RunnerConfig.checkpointer_config` expects. `conf` is converted via
     /// `pyvalue_to_json` (python dict → serde_json::Value::Object).
-    fn to_flat_map(&self, py: Python<'_>) -> PyResult<std::collections::HashMap<String, serde_json::Value>> {
+    fn to_flat_map(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<std::collections::HashMap<String, serde_json::Value>> {
         let conf_value = crate::pyvalue_result_to_json(py, self.conf.as_ref(py));
         let mut map = std::collections::HashMap::new();
-        map.insert("type".to_string(), serde_json::Value::String(self.type_.clone()));
+        map.insert(
+            "type".to_string(),
+            serde_json::Value::String(self.type_.clone()),
+        );
         map.insert("conf".to_string(), conf_value);
         Ok(map)
     }
@@ -1433,7 +1588,10 @@ impl PyRunnerConfig {
     /// map the Rust core reads in `Runner::start`. Other fields default to
     /// `RunnerConfig::default_config()` (non-distributed, fake MQ, uuid4
     /// instance id).
-    fn to_rust_config(&self, py: Python<'_>) -> PyResult<openjiuwen_core::runner::runner_config::RunnerConfig> {
+    fn to_rust_config(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<openjiuwen_core::runner::runner_config::RunnerConfig> {
         let mut cfg = openjiuwen_core::runner::runner_config::RunnerConfig::default_config();
         cfg.distributed_mode = self.distributed_mode;
         if let Some(cc) = &self.checkpointer_config {
@@ -1540,8 +1698,11 @@ impl PyResourceMgr {
         let card_obj = tool.getattr(intern!(py, "card"))?;
         let py_card: PyToolCard = card_obj.extract()?;
         let rust_card = openjiuwen_core::foundation::tool::tool_card::ToolCard::new(
-            py_card.id(), py_card.name(), py_card.description(),
-        ).with_params(py_card.input_params.clone());
+            py_card.id(),
+            py_card.name(),
+            py_card.description(),
+        )
+        .with_params(py_card.input_params.clone());
         let tool_name = py_card.name().to_string();
 
         // 2. callback = tool._rust_invoke (bound method, owned Py ref)
@@ -1574,8 +1735,12 @@ impl PyResourceMgr {
         let rust_card = openjiuwen_core::sys_operation::card::SysOperationCard {
             id: card.id.clone(),
             mode: match card.mode {
-                PyOperationMode::LOCAL => openjiuwen_core::sys_operation::card::OperationMode::Local,
-                PyOperationMode::SANDBOX => openjiuwen_core::sys_operation::card::OperationMode::Sandbox,
+                PyOperationMode::LOCAL => {
+                    openjiuwen_core::sys_operation::card::OperationMode::Local
+                }
+                PyOperationMode::SANDBOX => {
+                    openjiuwen_core::sys_operation::card::OperationMode::Sandbox
+                }
             },
             work_config: card.work_config.to_work_config_json(),
         };

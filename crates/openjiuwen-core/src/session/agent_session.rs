@@ -28,11 +28,11 @@ use serde_json::Map;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::common::schema::BaseCard;
 use crate::session::callback::CallbackManager;
 use crate::session::checkpointer::{
-    CheckpointSession, SessionSnapshot, SharedCheckpointer, get_default_checkpointer,
+    get_default_checkpointer, CheckpointSession, SessionSnapshot, SharedCheckpointer,
 };
 use crate::session::config::{AgentConfigMeta, Config};
 use crate::session::interaction::{AgentInterrupt, SimpleAgentInteraction};
@@ -81,7 +81,10 @@ impl AgentCard {
     pub fn name(&self) -> Option<String> {
         match self {
             AgentCard::Base(c) => Some(c.name.clone()),
-            AgentCard::Opaque(v) => v.get("name").and_then(|i| i.as_str()).map(|s| s.to_string()),
+            AgentCard::Opaque(v) => v
+                .get("name")
+                .and_then(|i| i.as_str())
+                .map(|s| s.to_string()),
             AgentCard::None => None,
         }
     }
@@ -153,7 +156,9 @@ impl AgentSession {
         };
         // Java: `agentSpan = tracer.getTracerAgentSpanManager().createAgentSpan(null)`
         // - no parent, so this span IS the agent's root span.
-        let agent_span = tracer.get_tracer_agent_span_manager().create_agent_span(None);
+        let agent_span = tracer
+            .get_tracer_agent_span_manager()
+            .create_agent_span(None);
         let cp = checkpointer.unwrap_or_else(get_default_checkpointer);
         Self {
             session_id,
@@ -250,10 +255,7 @@ impl AgentSession {
 
     /// Current operator id (Java `BaseSession.getCurrentOperatorId()`).
     pub fn current_operator_id(&self) -> Option<String> {
-        self.current_operator_id
-            .lock()
-            .ok()
-            .and_then(|m| m.clone())
+        self.current_operator_id.lock().ok().and_then(|m| m.clone())
     }
 
     /// Set the current operator id (Java `BaseSession.setCurrentOperatorId(...)`).
@@ -277,11 +279,7 @@ impl AgentSession {
     pub fn create_workflow_session(self: Arc<Self>) -> WorkflowSession {
         // Java `stateField.getGlobal(null)` returns the whole global map; the
         // Rust `SessionState::dump() -> HashMap` is that map (global-only state).
-        let global_map: Map<String, serde_json::Value> = self
-            .state
-            .dump()
-            .into_iter()
-            .collect();
+        let global_map: Map<String, serde_json::Value> = self.state.dump().into_iter().collect();
         let workflow_state = InMemoryState::create(None, Some(global_map), None, None, None);
         WorkflowSession::new(
             None,                           // workflowId = null
@@ -398,12 +396,19 @@ impl AgentSessionApi {
     }
 
     /// `AgentSessionApi(sessionId, envs, card)`.
-    pub fn new(session_id: Option<&str>, envs: Option<&HashMap<String, serde_json::Value>>, card: AgentCard) -> Self {
+    pub fn new(
+        session_id: Option<&str>,
+        envs: Option<&HashMap<String, serde_json::Value>>,
+        card: AgentCard,
+    ) -> Self {
         Self::with_envs_card_modes(session_id, envs, card, None)
     }
 
     /// `AgentSessionApi(sessionId, envs)`.
-    pub fn with_envs(session_id: Option<&str>, envs: Option<&HashMap<String, serde_json::Value>>) -> Self {
+    pub fn with_envs(
+        session_id: Option<&str>,
+        envs: Option<&HashMap<String, serde_json::Value>>,
+    ) -> Self {
         Self::new(session_id, envs, AgentCard::None)
     }
 
@@ -492,9 +497,11 @@ impl AgentSessionApi {
     ) -> Result<(), BaseError> {
         let mgr = self.inner.stream_writer_manager();
         if let Some(w) = mgr.get_custom_writer() {
-            w.write(OutputSchema::new("custom", 0, serde_json::Value::Object(
-                data.into_iter().collect(),
-            )))
+            w.write(OutputSchema::new(
+                "custom",
+                0,
+                serde_json::Value::Object(data.into_iter().collect()),
+            ))
             .await?;
             return Ok(());
         }
@@ -528,7 +535,10 @@ impl AgentSessionApi {
     /// Collect all buffered frames until end-of-stream (mirrors
     /// `collectStreamOutput()`). Runs to completion; the caller awaits.
     pub async fn collect_stream_output(&self) -> Vec<OutputSchema> {
-        self.inner.stream_writer_manager().collect_stream_output().await
+        self.inner
+            .stream_writer_manager()
+            .collect_stream_output()
+            .await
     }
 
     // ---- pre/post run (CAS idempotent) ----
@@ -550,7 +560,12 @@ impl AgentSessionApi {
             return Ok(false);
         }
         // Recover prior snapshot (no-op when none exists — fresh session).
-        if let Some(snap) = self.inner.checkpointer_typed().recover(self.session_id()).await? {
+        if let Some(snap) = self
+            .inner
+            .checkpointer_typed()
+            .recover(self.session_id())
+            .await?
+        {
             log::debug!(
                 "pre_run: recovered session={} messages={}",
                 self.session_id(),
@@ -587,9 +602,16 @@ impl AgentSessionApi {
         if already {
             return Ok(false);
         }
-        self.inner.stream_writer_manager().get_stream_emitter().close().await;
+        self.inner
+            .stream_writer_manager()
+            .get_stream_emitter()
+            .close()
+            .await;
         let snap = (snapshot_builder)();
-        self.inner.checkpointer_typed().save(self.session_id(), &snap).await?;
+        self.inner
+            .checkpointer_typed()
+            .save(self.session_id(), &snap)
+            .await?;
         Ok(true)
     }
 
@@ -643,13 +665,19 @@ impl AgentSessionApi {
                 .clone()
         };
         // Guard dropped here; await on the cloned interaction.
-        interaction.wait_user_inputs(self.session_id(), value).await?;
+        interaction
+            .wait_user_inputs(self.session_id(), value)
+            .await?;
         Ok(())
     }
 
     // ---- factory ----
 
-    pub fn create(session_id: Option<&str>, envs: Option<&HashMap<String, serde_json::Value>>, card: AgentCard) -> Self {
+    pub fn create(
+        session_id: Option<&str>,
+        envs: Option<&HashMap<String, serde_json::Value>>,
+        card: AgentCard,
+    ) -> Self {
         Self::new(session_id, envs, card)
     }
 
@@ -754,7 +782,11 @@ impl TaskScopedAgentSessionApi {
     // ---- task-scoped writers ----
 
     /// Bind a writer to a task id (mirrors `bindTaskWriter(taskId, writer)`).
-    pub fn bind_task_writer(&self, task_id: &str, writer: crate::session::stream_emitter::StreamWriter) {
+    pub fn bind_task_writer(
+        &self,
+        task_id: &str,
+        writer: crate::session::stream_emitter::StreamWriter,
+    ) {
         self.task_writers
             .lock()
             .expect("task_writers mutex poisoned")
@@ -798,7 +830,10 @@ impl TaskScopedAgentSessionApi {
 
     /// Resolve which writer handles `task_id`'s output: the task's bound writer
     /// if present, else the manager's default output writer.
-    fn resolve_output_writer(&self, task_id: Option<&str>) -> Option<crate::session::stream_emitter::StreamWriter> {
+    fn resolve_output_writer(
+        &self,
+        task_id: Option<&str>,
+    ) -> Option<crate::session::stream_emitter::StreamWriter> {
         if let Some(task_id) = task_id {
             if let Some(w) = self
                 .task_writers
@@ -829,14 +864,22 @@ impl TaskScopedAgentSessionApi {
     }
 
     /// Write a frame for a specific task (mirrors `writeStreamForTask`).
-    pub async fn write_stream_for_task(&self, task_id: Option<&str>, data: OutputSchema) -> Result<(), BaseError> {
+    pub async fn write_stream_for_task(
+        &self,
+        task_id: Option<&str>,
+        data: OutputSchema,
+    ) -> Result<(), BaseError> {
         if let Some(w) = self.resolve_output_writer(task_id) {
             w.write(data).await?;
         }
         Ok(())
     }
 
-    pub fn write_stream_for_task_sync(&self, task_id: Option<&str>, data: OutputSchema) -> Result<(), BaseError> {
+    pub fn write_stream_for_task_sync(
+        &self,
+        task_id: Option<&str>,
+        data: OutputSchema,
+    ) -> Result<(), BaseError> {
         if let Some(w) = self.resolve_output_writer(task_id) {
             w.write_sync(data)?;
         }
@@ -1082,11 +1125,16 @@ impl TraceSchema {
 
     /// Build from a map (mirrors `TraceSchema.fromMap`).
     pub fn from_map(data: &serde_json::Map<String, serde_json::Value>) -> Result<Self, BaseError> {
-        let type_ = data
-            .get("type")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| build_error(StatusCode::ParamError, "TraceSchema.fromMap: missing 'type'"))?;
-        let payload = data.get("payload").cloned().unwrap_or(serde_json::Value::Null);
+        let type_ = data.get("type").and_then(|v| v.as_str()).ok_or_else(|| {
+            build_error(
+                StatusCode::ParamError,
+                "TraceSchema.fromMap: missing 'type'",
+            )
+        })?;
+        let payload = data
+            .get("payload")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
         Ok(Self::new(type_, payload))
     }
 }
@@ -1321,7 +1369,12 @@ impl AgentGroupSessionApi {
     /// and written synchronously to the output writer (no-op when absent).
     pub fn write_stream(&self, data: serde_json::Value) -> Result<(), BaseError> {
         let enriched = self.enrich_with_team_metadata(data);
-        if let Some(w) = self.inner.get_inner().stream_writer_manager().get_output_writer() {
+        if let Some(w) = self
+            .inner
+            .get_inner()
+            .stream_writer_manager()
+            .get_output_writer()
+        {
             w.write_sync(OutputSchema::new("message", 0, enriched))?;
         }
         Ok(())
@@ -1399,7 +1452,9 @@ mod tests {
     #[tokio::test]
     async fn write_stream_delivers_to_output_writer() {
         let api = AgentSessionApi::with_id(Some("stream-out"));
-        api.write_stream(OutputSchema::answer("hello")).await.unwrap();
+        api.write_stream(OutputSchema::answer("hello"))
+            .await
+            .unwrap();
         let mut rx = api.take_stream_receiver().expect("receiver");
         let frame = rx.recv().await.expect("frame");
         assert_eq!(frame.type_, "answer");
@@ -1453,13 +1508,7 @@ mod tests {
         config.set_agent_config(AgentConfigMeta::with_id_name("cfg-id", "cfg-name"));
         let card = AgentCard::Base(BaseCard::with_id("card-id", "card-name", "desc"));
         // Build an AgentSession directly to test the meta-first resolution.
-        let inner = AgentSession::new(
-            "s-meta".to_string(),
-            config,
-            None,
-            card,
-            None,
-        );
+        let inner = AgentSession::new("s-meta".to_string(), config, None, card, None);
         assert_eq!(inner.agent_id(), Some("cfg-id".to_string()));
         assert_eq!(inner.agent_name(), Some("card-name".to_string()));
     }
@@ -1491,14 +1540,11 @@ mod tests {
 
     #[tokio::test]
     async fn task_scoped_task_writer_routing() {
-        let cp = TaskScopedAgentSessionApi::new(
-            Some("cockpit-route"),
-            None,
-            AgentCard::None,
-            None,
-        );
+        let cp = TaskScopedAgentSessionApi::new(Some("cockpit-route"), None, AgentCard::None, None);
         cp.set_current_task(Some("task-1"));
-        cp.write_stream(OutputSchema::answer("routed")).await.unwrap();
+        cp.write_stream(OutputSchema::answer("routed"))
+            .await
+            .unwrap();
         let mut rx = cp.take_stream_receiver().expect("receiver");
         let frame = rx.recv().await.expect("frame");
         assert_eq!(frame.payload["output"], "routed");
@@ -1506,12 +1552,7 @@ mod tests {
 
     #[tokio::test]
     async fn task_scoped_bind_stream_task_writer_isolates() {
-        let cp = TaskScopedAgentSessionApi::new(
-            Some("cockpit-bind"),
-            None,
-            AgentCard::None,
-            None,
-        );
+        let cp = TaskScopedAgentSessionApi::new(Some("cockpit-bind"), None, AgentCard::None, None);
         cp.bind_stream_task_writer("task-x");
         cp.write_stream_for_task(Some("task-x"), OutputSchema::answer("tx"))
             .await
@@ -1529,12 +1570,8 @@ mod tests {
 
     #[tokio::test]
     async fn task_scoped_reopen_resets_state() {
-        let cp = TaskScopedAgentSessionApi::new(
-            Some("cockpit-reopen"),
-            None,
-            AgentCard::None,
-            None,
-        );
+        let cp =
+            TaskScopedAgentSessionApi::new(Some("cockpit-reopen"), None, AgentCard::None, None);
         let emitter = cp
             .get_inner()
             .get_inner()
@@ -1550,12 +1587,8 @@ mod tests {
 
     #[tokio::test]
     async fn task_scoped_reopen_if_needed_skips_when_open() {
-        let cp = TaskScopedAgentSessionApi::new(
-            Some("cockpit-if-needed"),
-            None,
-            AgentCard::None,
-            None,
-        );
+        let cp =
+            TaskScopedAgentSessionApi::new(Some("cockpit-if-needed"), None, AgentCard::None, None);
         // Mark pre-done to verify reset.
         cp.get_inner().pre_run(None).await.unwrap();
         assert!(cp.get_inner().is_pre_done());
@@ -1569,18 +1602,13 @@ mod tests {
     #[tokio::test]
     async fn task_scoped_post_run_defers_when_refs_present() {
         SessionStreamRefRegistry::clear();
-        let cp = TaskScopedAgentSessionApi::new(
-            Some("cockpit-defer"),
-            None,
-            AgentCard::None,
-            None,
-        );
+        let cp = TaskScopedAgentSessionApi::new(Some("cockpit-defer"), None, AgentCard::None, None);
         let builder = snapshot_builder(sample_messages());
         SessionStreamRefRegistry::acquire("cockpit-defer");
         let (closed, checkpointed) = cp.post_run(builder.clone()).await.unwrap();
         assert!(closed); // emitter was closed (inner post_run ran)
         assert!(!checkpointed); // deferred — refs > 0
-        // Release the ref, then flush.
+                                // Release the ref, then flush.
         SessionStreamRefRegistry::release("cockpit-defer");
         let flushed = cp.flush_checkpoint_if_idle(builder.clone()).await.unwrap();
         assert!(flushed);
@@ -1589,12 +1617,8 @@ mod tests {
     #[tokio::test]
     async fn task_scoped_post_run_checkpoints_when_no_refs() {
         SessionStreamRefRegistry::clear();
-        let cp = TaskScopedAgentSessionApi::new(
-            Some("cockpit-no-defer"),
-            None,
-            AgentCard::None,
-            None,
-        );
+        let cp =
+            TaskScopedAgentSessionApi::new(Some("cockpit-no-defer"), None, AgentCard::None, None);
         let builder = snapshot_builder(sample_messages());
         let (closed, checkpointed) = cp.post_run(builder).await.unwrap();
         assert!(closed);
@@ -1633,7 +1657,10 @@ mod tests {
         envs.insert("k1".to_string(), serde_json::json!("v1"));
         let api = AgentSessionApi::with_envs(Some("env-s"), Some(&envs));
         assert_eq!(api.get_env("k1").unwrap(), serde_json::json!("v1"));
-        assert_eq!(api.get_env_or("missing", serde_json::json!("d")), serde_json::json!("d"));
+        assert_eq!(
+            api.get_env_or("missing", serde_json::json!("d")),
+            serde_json::json!("d")
+        );
         let all = api.get_envs();
         assert_eq!(all["k1"], serde_json::json!("v1"));
     }
@@ -1681,7 +1708,8 @@ mod tests {
         let m = api
             .enrich_with_team_metadata(broadcast)
             .as_object()
-            .expect("map").clone();
+            .expect("map")
+            .clone();
         assert_eq!(m["source_team_id"], "team-A");
         assert_eq!(m["source_agent_id"], "agent-B");
 
@@ -1690,16 +1718,21 @@ mod tests {
         let m2 = api
             .enrich_with_team_metadata(p2p)
             .as_object()
-            .expect("map").clone();
+            .expect("map")
+            .clone();
         assert_eq!(m2["source_team_id"], "team-A");
-        assert!(!m2.contains_key("source_agent_id"), "p2p must skip source_agent_id");
+        assert!(
+            !m2.contains_key("source_agent_id"),
+            "p2p must skip source_agent_id"
+        );
 
         // Existing keys are NOT overwritten.
         let preset = serde_json::json!({"text": "hi", "source_team_id": "team-Z", "source_agent_id": "agent-Y"});
         let m3 = api
             .enrich_with_team_metadata(preset)
             .as_object()
-            .expect("map").clone();
+            .expect("map")
+            .clone();
         assert_eq!(m3["source_team_id"], "team-Z");
         assert_eq!(m3["source_agent_id"], "agent-Y");
 
@@ -1714,7 +1747,8 @@ mod tests {
         let m4 = api2
             .enrich_with_team_metadata(serde_json::json!({"text": "hi"}))
             .as_object()
-            .expect("map").clone();
+            .expect("map")
+            .clone();
         assert!(!m4.contains_key("source_team_id"));
         assert!(!m4.contains_key("source_agent_id"));
     }

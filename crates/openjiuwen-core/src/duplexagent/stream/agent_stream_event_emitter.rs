@@ -139,14 +139,26 @@ impl AgentStreamEventEmitter {
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .is_ok()
         {
-            self.write(AgentStreamEvent::text_block_start(&self.reply_id, Some(TEXT_BLOCK_ID)));
+            self.write(AgentStreamEvent::text_block_start(
+                &self.reply_id,
+                Some(TEXT_BLOCK_ID),
+            ));
         }
-        self.write(AgentStreamEvent::text_block_delta(&self.reply_id, Some(TEXT_BLOCK_ID), text));
+        self.write(AgentStreamEvent::text_block_delta(
+            &self.reply_id,
+            Some(TEXT_BLOCK_ID),
+            text,
+        ));
     }
 
     pub fn tool_call_start(&self, tool_call_id: &str, tool_name: &str) {
         self.agent_start();
-        if self.open_tool_calls.lock().unwrap().insert(tool_call_id.to_string()) {
+        if self
+            .open_tool_calls
+            .lock()
+            .unwrap()
+            .insert(tool_call_id.to_string())
+        {
             self.write(AgentStreamEvent::tool_call_start(
                 &self.reply_id,
                 tool_call_id,
@@ -167,7 +179,12 @@ impl AgentStreamEventEmitter {
 
     pub fn tool_result_start(&self, tool_call_id: &str, tool_name: &str) {
         self.agent_start();
-        if self.open_tool_results.lock().unwrap().insert(tool_call_id.to_string()) {
+        if self
+            .open_tool_results
+            .lock()
+            .unwrap()
+            .insert(tool_call_id.to_string())
+        {
             self.write(AgentStreamEvent::tool_result_start(
                 &self.reply_id,
                 tool_call_id,
@@ -240,7 +257,10 @@ impl AgentStreamEventEmitter {
             .compare_exchange(true, false, Ordering::SeqCst, Ordering::SeqCst)
             .is_ok()
         {
-            self.write(AgentStreamEvent::text_block_end(&self.reply_id, Some(TEXT_BLOCK_ID)));
+            self.write(AgentStreamEvent::text_block_end(
+                &self.reply_id,
+                Some(TEXT_BLOCK_ID),
+            ));
         }
     }
 

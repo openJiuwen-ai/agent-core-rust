@@ -136,7 +136,11 @@ impl GatedToolCallKeys {
         if body.contains(Self::OUTPUT_MARKER) {
             return body.to_string();
         }
-        format!("{}计划执行工具，等待中控门控批准：{}", Self::OUTPUT_MARKER, body)
+        format!(
+            "{}计划执行工具，等待中控门控批准：{}",
+            Self::OUTPUT_MARKER,
+            body
+        )
     }
 
     /// Whether an output value looks like gated output - mirrors Java
@@ -169,7 +173,9 @@ impl GatedToolCallKeys {
                 return true;
             }
         }
-        if Self::has_gate_kind(result_map.get("_meta")) || Self::has_gate_kind(result_map.get("metadata")) {
+        if Self::has_gate_kind(result_map.get("_meta"))
+            || Self::has_gate_kind(result_map.get("metadata"))
+        {
             return true;
         }
         Self::looks_like_gated_output(result_map.get("output").unwrap_or(&Value::Null))
@@ -275,10 +281,12 @@ impl GatedToolCallRegistry {
         self.get(session_id, call_id).is_some()
     }
     pub fn is_waiting(&self, session_id: &str, call_id: &str) -> bool {
-        self.get(session_id, call_id).map_or(false, |g| g.is_waiting())
+        self.get(session_id, call_id)
+            .map_or(false, |g| g.is_waiting())
     }
     pub fn is_approved(&self, session_id: &str, call_id: &str) -> bool {
-        self.get(session_id, call_id).map_or(false, |g| g.is_approved())
+        self.get(session_id, call_id)
+            .map_or(false, |g| g.is_approved())
     }
 
     /// Whether a call may execute: `true` when not gated, else only if
@@ -297,7 +305,11 @@ impl GatedToolCallRegistry {
             .map_or(Vec::new(), |inner| inner.values().cloned().collect())
     }
 
-    pub fn list_waiting_for_host(&self, session_id: &str, host_task_id: &str) -> Vec<GatedToolCall> {
+    pub fn list_waiting_for_host(
+        &self,
+        session_id: &str,
+        host_task_id: &str,
+    ) -> Vec<GatedToolCall> {
         if host_task_id.trim().is_empty() {
             return Vec::new();
         }
@@ -307,9 +319,15 @@ impl GatedToolCallRegistry {
             .collect()
     }
     pub fn has_waiting_for_host(&self, session_id: &str, host_task_id: &str) -> bool {
-        !self.list_waiting_for_host(session_id, host_task_id).is_empty()
+        !self
+            .list_waiting_for_host(session_id, host_task_id)
+            .is_empty()
     }
-    pub fn list_approved_for_host(&self, session_id: &str, host_task_id: &str) -> Vec<GatedToolCall> {
+    pub fn list_approved_for_host(
+        &self,
+        session_id: &str,
+        host_task_id: &str,
+    ) -> Vec<GatedToolCall> {
         if host_task_id.trim().is_empty() {
             return Vec::new();
         }
@@ -367,7 +385,9 @@ mod tests {
     #[test]
     fn resume_query_detection() {
         assert!(GatedToolCallKeys::is_resume_query("__GATED_TOOL_APPROVE__"));
-        assert!(GatedToolCallKeys::is_resume_query("__GATED_TOOL_APPROVE__ extra"));
+        assert!(GatedToolCallKeys::is_resume_query(
+            "__GATED_TOOL_APPROVE__ extra"
+        ));
         assert!(!GatedToolCallKeys::is_resume_query("nope"));
         assert!(!GatedToolCallKeys::is_resume_query("   "));
     }
@@ -375,7 +395,8 @@ mod tests {
     #[test]
     fn format_gated_output_variants() {
         assert!(GatedToolCallKeys::format_gated_output(None).contains("等待中控门控批准"));
-        let with_marker = GatedToolCallKeys::format_gated_output(Some("【tool_call_gated】already"));
+        let with_marker =
+            GatedToolCallKeys::format_gated_output(Some("【tool_call_gated】already"));
         assert_eq!(with_marker, "【tool_call_gated】already");
         let plain = GatedToolCallKeys::format_gated_output(Some("do thing"));
         assert!(plain.contains("计划执行工具，等待中控门控批准：do thing"));

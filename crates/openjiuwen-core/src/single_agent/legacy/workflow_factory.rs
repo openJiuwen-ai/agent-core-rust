@@ -99,11 +99,7 @@ mod tests {
 
     #[test]
     fn bare_ctor_uses_empty_metadata() {
-        let f = WorkflowFactory::with_id_version(
-            "wf-2",
-            "2.0",
-            Arc::new(|| serde_json::json!({})),
-        );
+        let f = WorkflowFactory::with_id_version("wf-2", "2.0", Arc::new(|| serde_json::json!({})));
         let card = f.card();
         assert_eq!(card["id"], "wf-2");
         assert_eq!(card["version"], "2.0");

@@ -47,7 +47,12 @@ pub fn register_streaming_remote_agent_methods(env: &mut JNIEnv) {
     ];
 
     env.register_native_methods(CLASS_PATH, &methods)
-        .unwrap_or_else(|e| log::error!("Failed to register StreamingRemoteAgent native methods: {}", e));
+        .unwrap_or_else(|e| {
+            log::error!(
+                "Failed to register StreamingRemoteAgent native methods: {}",
+                e
+            )
+        });
 }
 
 #[no_mangle]
@@ -62,7 +67,10 @@ pub extern "system" fn streaming_remote_agent_native_create(
     let client_ref = match env.new_global_ref(&java_client) {
         Ok(r) => r,
         Err(e) => {
-            log::error!("StreamingRemoteAgent.nativeCreate: new_global_ref failed: {}", e);
+            log::error!(
+                "StreamingRemoteAgent.nativeCreate: new_global_ref failed: {}",
+                e
+            );
             return 0;
         }
     };
@@ -93,7 +101,9 @@ pub extern "system" fn streaming_remote_agent_native_invoke(
 ) -> jni::sys::jstring {
     let agent = match deref_agent(handle) {
         Some(a) => a,
-        None => return crate::helpers::jni_error_json(&mut env, "StreamingRemoteAgent handle null", 0),
+        None => {
+            return crate::helpers::jni_error_json(&mut env, "StreamingRemoteAgent handle null", 0)
+        }
     };
     let inputs_str: String = match env.get_string(&inputs_json) {
         Ok(s) => s.into(),
@@ -124,7 +134,9 @@ pub extern "system" fn streaming_remote_agent_native_invoke_streaming(
 ) -> jni::sys::jstring {
     let agent = match deref_agent(handle) {
         Some(a) => a,
-        None => return crate::helpers::jni_error_json(&mut env, "StreamingRemoteAgent handle null", 0),
+        None => {
+            return crate::helpers::jni_error_json(&mut env, "StreamingRemoteAgent handle null", 0)
+        }
     };
     // Hold a GlobalRef to the Java Consumer so tokio worker threads can call
     // back into `onEvent.accept(Map)`. Pattern mirrors JniStreamCallback.
@@ -168,7 +180,10 @@ pub extern "system" fn streaming_remote_agent_native_invoke_streaming(
             use futures::StreamExt;
             while let Some(frame) = rx.next().await {
                 if let Err(e) = forward_frame_to_java_consumer(consumer_for_fwd.clone(), &frame) {
-                    log::warn!("StreamingRemoteAgent: forward frame to Java Consumer failed: {}", e);
+                    log::warn!(
+                        "StreamingRemoteAgent: forward frame to Java Consumer failed: {}",
+                        e
+                    );
                     break;
                 }
             }
@@ -253,7 +268,10 @@ fn deref_agent(handle: jlong) -> Option<&'static StreamingRemoteAgent> {
 ///   - error: `{"result_type":"error","code":N,"message":"..."}`
 fn result_json_or_error(
     env: &mut JNIEnv,
-    result: Result<std::collections::HashMap<String, serde_json::Value>, openjiuwen_core::common::exception::BaseError>,
+    result: Result<
+        std::collections::HashMap<String, serde_json::Value>,
+        openjiuwen_core::common::exception::BaseError,
+    >,
 ) -> jni::sys::jstring {
     let envelope = match result {
         Ok(map) => serde_json::json!({
@@ -275,7 +293,7 @@ fn forward_frame_to_java_consumer(
     consumer_ref: Arc<jni::objects::GlobalRef>,
     frame: &RemoteStreamFrame,
 ) -> Result<(), openjiuwen_core::common::exception::BaseError> {
-    use openjiuwen_core::common::exception::{BaseError, StatusCode, build_error};
+    use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
     tokio::task::block_in_place(|| {
         let vm_ptr = crate::JVM_RAW.load(std::sync::atomic::Ordering::SeqCst);
         if vm_ptr.is_null() {
@@ -284,11 +302,18 @@ fn forward_frame_to_java_consumer(
                 "JVM not initialized for stream callback",
             ));
         }
-        let vm = unsafe { jni::JavaVM::from_raw(vm_ptr) }
-            .map_err(|e| build_error(StatusCode::RemoteAgentExecutionError, format!("reconstruct JavaVM: {e}")))?;
-        let mut env = vm
-            .attach_current_thread_permanently()
-            .map_err(|e| build_error(StatusCode::RemoteAgentExecutionError, format!("attach to JVM: {e}")))?;
+        let vm = unsafe { jni::JavaVM::from_raw(vm_ptr) }.map_err(|e| {
+            build_error(
+                StatusCode::RemoteAgentExecutionError,
+                format!("reconstruct JavaVM: {e}"),
+            )
+        })?;
+        let mut env = vm.attach_current_thread_permanently().map_err(|e| {
+            build_error(
+                StatusCode::RemoteAgentExecutionError,
+                format!("attach to JVM: {e}"),
+            )
+        })?;
         let consumer = consumer_ref.as_ref();
         // Build the Map + call accept inside a local frame so the per-frame
         // Java objects are freed when the frame pops. Without this, every
@@ -298,10 +323,13 @@ fn forward_frame_to_java_consumer(
             let payload_map = frame.payload.clone().unwrap_or(serde_json::Value::Null);
             let j_map = match payload_map {
                 serde_json::Value::Object(_) | serde_json::Value::Null => {
-                    let map: std::collections::HashMap<String, serde_json::Value> = match payload_map {
-                        serde_json::Value::Object(obj) => obj.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-                        _ => std::collections::HashMap::new(),
-                    };
+                    let map: std::collections::HashMap<String, serde_json::Value> =
+                        match payload_map {
+                            serde_json::Value::Object(obj) => {
+                                obj.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+                            }
+                            _ => std::collections::HashMap::new(),
+                        };
                     crate::jni_a2a_remote_client::serde_to_java_map(env, &map)
                 }
                 other => {
@@ -318,7 +346,12 @@ fn forward_frame_to_java_consumer(
                 &[jni::objects::JValue::Object(&j_map)],
             )
             .map(|_| ())
-            .map_err(|e| build_error(StatusCode::RemoteAgentExecutionError, format!("Java Consumer.accept failed: {e}")))
+            .map_err(|e| {
+                build_error(
+                    StatusCode::RemoteAgentExecutionError,
+                    format!("Java Consumer.accept failed: {e}"),
+                )
+            })
         })
     })
 }

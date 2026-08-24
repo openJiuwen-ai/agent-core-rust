@@ -34,9 +34,9 @@ use crate::context_engine::processor::{ContextEvent, ContextProcessor};
 use crate::context_engine::session_memory::{
     find_last_completed_api_round_end, group_completed_api_rounds,
 };
-use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::foundation::llm::message::{AssistantMessage, BaseMessage};
 use crate::foundation::llm::model::Model;
+use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 
 // ---------------------------------------------------------------------------
 // Markers and prompt constants (mirror Java static fields).
@@ -468,7 +468,11 @@ fn describe_tool_call(tool_name: &str, arguments_text: &str) -> String {
             let path = extract_argument_value(&parsed, arguments_text, &["path"]);
             format!(
                 "glob pattern={} path={}",
-                if pattern.trim().is_empty() { "[unknown]" } else { &pattern },
+                if pattern.trim().is_empty() {
+                    "[unknown]"
+                } else {
+                    &pattern
+                },
                 if path.trim().is_empty() { "." } else { &path }
             )
         }
@@ -477,8 +481,16 @@ fn describe_tool_call(tool_name: &str, arguments_text: &str) -> String {
             let path = extract_argument_value(&parsed, arguments_text, &["path", "file_path"]);
             format!(
                 "grep pattern={} path={}",
-                if pattern.trim().is_empty() { "[unknown]" } else { &pattern },
-                if path.trim().is_empty() { "[unknown]" } else { &path }
+                if pattern.trim().is_empty() {
+                    "[unknown]"
+                } else {
+                    &pattern
+                },
+                if path.trim().is_empty() {
+                    "[unknown]"
+                } else {
+                    &path
+                }
             )
         }
         _ => format!("{} args={}", tool_name, arguments_text),
@@ -517,7 +529,11 @@ fn extract_numeric_hint(tool_name: &str, result_text: &str) -> String {
 }
 
 /// Java's `FullCompactProcessorUtil.extractToolResultHint`.
-fn extract_tool_result_hint(tool_name: &str, result_text: &str, allowed_tool_names: &[String]) -> String {
+fn extract_tool_result_hint(
+    tool_name: &str,
+    result_text: &str,
+    allowed_tool_names: &[String],
+) -> String {
     if result_text.trim().is_empty() {
         return String::new();
     }
@@ -566,15 +582,13 @@ fn build_skill_reinjected_content(
     messages: &[BaseMessage],
     messages_to_keep: &[BaseMessage],
 ) -> ReinjectedContent {
-    let keep_signatures: HashSet<String> =
-        messages_to_keep.iter().map(message_signature).collect();
+    let keep_signatures: HashSet<String> = messages_to_keep.iter().map(message_signature).collect();
     let mut selected_rounds: Vec<Vec<BaseMessage>> = Vec::new();
     let mut seen_round_signatures: HashSet<Vec<String>> = HashSet::new();
     let rounds = group_completed_api_rounds_as_messages(messages);
     for index in (0..rounds.len()).rev() {
         let round_messages = &rounds[index];
-        let round_signatures: Vec<String> =
-            round_messages.iter().map(message_signature).collect();
+        let round_signatures: Vec<String> = round_messages.iter().map(message_signature).collect();
         if seen_round_signatures.contains(&round_signatures) {
             continue;
         }
@@ -643,7 +657,10 @@ fn build_task_status_reinjected_content(
         format!("- Pending follow-up queries: {}.", pending_follow_ups),
     ];
     if let Some(reason) = &stop_reason {
-        lines.push(format!("- Last recorded stop reason: {}.", value_to_string(reason)));
+        lines.push(format!(
+            "- Last recorded stop reason: {}.",
+            value_to_string(reason)
+        ));
     }
     ReinjectedContent::Text(processor.truncate_state_text(&lines.join("\n")))
 }
@@ -691,7 +708,10 @@ fn build_plan_mode_reinjected_content(
     ];
     // Java: `if (prePlanMode != null && !String.valueOf(prePlanMode).isBlank())`
     if !pre_is_null && !pre_str.trim().is_empty() {
-        lines.push(format!("- Previous mode before entering plan mode: {}.", pre_str));
+        lines.push(format!(
+            "- Previous mode before entering plan mode: {}.",
+            pre_str
+        ));
     }
     if !slug_is_null && !slug_str.trim().is_empty() {
         lines.push(format!("- Active plan identifier: {}.", slug_str));
@@ -1206,10 +1226,7 @@ impl FullCompactProcessor {
                 format_summary(&content)
             }
             Err(e) => {
-                log::warn!(
-                    "[FullCompact] LLM summary generation failed: {}",
-                    e
-                );
+                log::warn!("[FullCompact] LLM summary generation failed: {}", e);
                 self.build_fallback_summary(messages)
             }
         }
@@ -1292,10 +1309,7 @@ impl FullCompactProcessor {
                 return self.truncate_messages_from_head(&candidate, context);
             }
             groups = groups[1..].to_vec();
-            if !groups.is_empty()
-                && !groups[0].is_empty()
-                && groups[0][0].role == "assistant"
-            {
+            if !groups.is_empty() && !groups[0].is_empty() && groups[0][0].role == "assistant" {
                 let mut first = vec![user_msg(&self.synthetic_user_marker)];
                 first.extend(groups[0].drain(..));
                 groups[0] = first;
@@ -1357,8 +1371,7 @@ impl FullCompactProcessor {
             return None;
         }
         let retained = self.select_messages_to_keep(active_messages);
-        let summary_message =
-            user_msg(&self.build_summary_message(&summary, !retained.is_empty()));
+        let summary_message = user_msg(&self.build_summary_message(&summary, !retained.is_empty()));
         let boundary = system_msg(&format!("{}\nConversation compacted", self.marker));
         let mut new_context_messages = prefix.to_vec();
         new_context_messages.push(boundary);
@@ -1426,10 +1439,9 @@ impl FullCompactProcessor {
             "{}\nEarlier conversation replaced with session memory",
             self.session_memory_marker
         ));
-        let session_memory_message = user_msg(&self.build_session_memory_message(
-            &session_memory_text,
-            !preserved.is_empty(),
-        ));
+        let session_memory_message = user_msg(
+            &self.build_session_memory_message(&session_memory_text, !preserved.is_empty()),
+        );
         let mut candidate = prefix.to_vec();
         candidate.push(boundary);
         candidate.push(session_memory_message.clone());
@@ -1449,7 +1461,10 @@ impl FullCompactProcessor {
     }
 
     /// Java's `loadSessionMemoryRuntime`.
-    fn load_session_memory_runtime(&self, _context: &dyn ProcessorContext) -> HashMap<String, Value> {
+    fn load_session_memory_runtime(
+        &self,
+        _context: &dyn ProcessorContext,
+    ) -> HashMap<String, Value> {
         // SESSION-TODO: Java reads session.getState(SESSION_MEMORY_STATE_KEY) via
         // FullCompactProcessorUtil.getSessionRef(context). ProcessorContext does
         // not yet expose SessionState. Integrator should add:
@@ -1578,8 +1593,7 @@ impl FullCompactProcessor {
             if !active.contains(spec.name.as_str()) {
                 continue;
             }
-            let content =
-                (spec.builder)(self, context, &candidate_messages, messages_to_keep);
+            let content = (spec.builder)(self, context, &candidate_messages, messages_to_keep);
             match content {
                 ReinjectedContent::Messages(msgs) => state_messages.extend(msgs),
                 ReinjectedContent::Text(text) => {
@@ -1612,12 +1626,8 @@ impl FullCompactProcessor {
             };
         }
 
-        let session_memory_build = self.build_session_memory_messages(
-            context,
-            &prefix,
-            &active,
-            boundary_index.is_some(),
-        );
+        let session_memory_build =
+            self.build_session_memory_messages(context, &prefix, &active, boundary_index.is_some());
         if let Some(candidate) = session_memory_build.candidate_messages {
             let tokens = self.count_context_window_tokens(&[], &candidate, context);
             if tokens <= self.trigger_total_tokens {
@@ -1634,7 +1644,9 @@ impl FullCompactProcessor {
             );
         }
 
-        let new_context_messages = self.build_full_compact_messages(context, &prefix, &active).await;
+        let new_context_messages = self
+            .build_full_compact_messages(context, &prefix, &active)
+            .await;
         match new_context_messages {
             None => {
                 log::warn!("[FullCompact] full_compact candidate build failed");
@@ -1680,7 +1692,9 @@ impl ContextProcessor for FullCompactProcessor {
     ) -> ProcessResult {
         let mut all_messages: Vec<BaseMessage> = context.messages().to_vec();
         all_messages.extend_from_slice(&messages_to_add);
-        let replacement = self.build_replacement_messages(context, &all_messages).await;
+        let replacement = self
+            .build_replacement_messages(context, &all_messages)
+            .await;
         match replacement.new_context_messages {
             None => ProcessResult::of_messages(None, messages_to_add),
             Some(new_msgs) => {
@@ -1765,10 +1779,7 @@ mod tests {
 
     fn msg_with_ctx_id(role: &str, content: &str, ctx_id: &str) -> BaseMessage {
         let mut metadata = serde_json::Map::new();
-        metadata.insert(
-            CONTEXT_MESSAGE_ID_KEY.into(),
-            Value::String(ctx_id.into()),
-        );
+        metadata.insert(CONTEXT_MESSAGE_ID_KEY.into(), Value::String(ctx_id.into()));
         BaseMessage {
             role: role.into(),
             content: Value::String(content.into()),
@@ -1834,7 +1845,10 @@ mod tests {
 
     #[test]
     fn build_head_tail_zero_kept() {
-        assert_eq!(build_head_tail_truncated_text("abc", 0), "...[TRUNCATED]...");
+        assert_eq!(
+            build_head_tail_truncated_text("abc", 0),
+            "...[TRUNCATED]..."
+        );
     }
 
     // ----- format_summary -----
@@ -1938,7 +1952,12 @@ mod tests {
             ..no_model_config()
         })
         .unwrap();
-        let msgs = vec![msg("user", "1"), msg("user", "2"), msg("user", "3"), msg("user", "4")];
+        let msgs = vec![
+            msg("user", "1"),
+            msg("user", "2"),
+            msg("user", "3"),
+            msg("user", "4"),
+        ];
         let kept = p.select_messages_to_keep(&msgs);
         assert_eq!(kept.len(), 2);
         assert_eq!(kept[0].content_str(), "3");
@@ -2105,7 +2124,10 @@ mod tests {
 
     #[test]
     fn extract_skill_name_from_path_works() {
-        assert_eq!(extract_skill_name_from_path("/skills/my-skill/skill.md"), "my-skill");
+        assert_eq!(
+            extract_skill_name_from_path("/skills/my-skill/skill.md"),
+            "my-skill"
+        );
         assert_eq!(extract_skill_name_from_path("skill.md"), "");
         assert_eq!(extract_skill_name_from_path(""), "");
     }
@@ -2134,7 +2156,10 @@ mod tests {
     #[test]
     fn parse_tool_arguments_parses_json() {
         let parsed = parse_tool_arguments(r#"{"file_path":"/x/y"}"#);
-        assert_eq!(parsed.get("file_path").and_then(|v| v.as_str()), Some("/x/y"));
+        assert_eq!(
+            parsed.get("file_path").and_then(|v| v.as_str()),
+            Some("/x/y")
+        );
     }
 
     #[test]
@@ -2186,10 +2211,7 @@ mod tests {
 
     #[test]
     fn find_tool_result_text_finds_match() {
-        let msgs = vec![
-            tool_result("c1", "first"),
-            tool_result("c2", "second"),
-        ];
+        let msgs = vec![tool_result("c1", "first"), tool_result("c2", "second")];
         assert_eq!(find_tool_result_text(&msgs, "c2"), "second");
         assert_eq!(find_tool_result_text(&msgs, "c3"), "");
     }
@@ -2278,9 +2300,7 @@ mod tests {
     #[test]
     fn build_fallback_summary_numbers_from_max_size_minus_19() {
         let p = FullCompactProcessor::new(no_model_config()).unwrap();
-        let msgs: Vec<BaseMessage> = (0..25)
-            .map(|i| msg("user", &format!("u{}", i)))
-            .collect();
+        let msgs: Vec<BaseMessage> = (0..25).map(|i| msg("user", &format!("u{}", i))).collect();
         let summary = p.build_fallback_summary(&msgs);
         // size=25, start=max(25-19,1)=6, tail=messages[5..25] (20 msgs)
         assert!(summary.starts_with("Summary:\n"));
@@ -2370,7 +2390,9 @@ mod tests {
         // Replacement produced: boundary + summary + 4 retained.
         assert_eq!(ctx.messages.len(), 6);
         assert_eq!(ctx.messages[0].role, "system");
-        assert!(ctx.messages[0].content_str().starts_with("[FULL_COMPACT_BOUNDARY]"));
+        assert!(ctx.messages[0]
+            .content_str()
+            .starts_with("[FULL_COMPACT_BOUNDARY]"));
         assert_eq!(ctx.messages[1].role, "user");
         assert!(ctx.messages[1].content_str().starts_with(&p.summary_intro));
         assert_eq!(ctx.messages[2].content_str(), "q1");

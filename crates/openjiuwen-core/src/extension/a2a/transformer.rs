@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use a2a::{Message, Part, Role, SendMessageRequest};
 use serde_json::Value;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
 use crate::extension::a2a::A2aEvent;
 
@@ -70,7 +70,11 @@ pub fn build_send_message_request(inputs: &Value) -> Result<SendMessageRequest, 
     // Carry through any extra metadata keys (mirrors Python A2ATransformer).
     let mut metadata: HashMap<String, Value> = HashMap::new();
     for (k, v) in obj.iter() {
-        if k == "query" || k == "sessionId" || k == "conversation_id" || k == "subtask" || k == "question"
+        if k == "query"
+            || k == "sessionId"
+            || k == "conversation_id"
+            || k == "subtask"
+            || k == "question"
         {
             continue;
         }
@@ -180,7 +184,9 @@ fn first_text_part(obj: &Value) -> Option<String> {
 fn is_terminal_state(state: &str) -> bool {
     matches!(
         state,
-        "TASK_STATE_COMPLETED" | "TASK_STATE_FAILED" | "TASK_STATE_CANCELED"
+        "TASK_STATE_COMPLETED"
+            | "TASK_STATE_FAILED"
+            | "TASK_STATE_CANCELED"
             | "TASK_STATE_REJECTED"
     )
 }
@@ -299,9 +305,10 @@ pub fn is_terminal_client_event(event: &A2aEvent) -> bool {
             .and_then(|v| v.as_str())
             .map(is_terminal_state)
             .unwrap_or(false),
-        A2aEvent::ArtifactUpdate { event: ev } => {
-            ev.get("lastChunk").and_then(|v| v.as_bool()).unwrap_or(false)
-        }
+        A2aEvent::ArtifactUpdate { event: ev } => ev
+            .get("lastChunk")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
         A2aEvent::Message { .. } => false,
     }
 }
@@ -406,7 +413,10 @@ pub fn describe_mapped_event_kind(mapped: &Value) -> String {
 /// nullable-list defaulting the Java side did manually).
 pub fn to_agent_card(card: &Value) -> Result<a2a::AgentCard, BaseError> {
     serde_json::from_value::<a2a::AgentCard>(card.clone()).map_err(|e| {
-        build_error(StatusCode::ParamError, format!("invalid a2a agent card: {e}"))
+        build_error(
+            StatusCode::ParamError,
+            format!("invalid a2a agent card: {e}"),
+        )
     })
 }
 
@@ -423,9 +433,9 @@ pub fn from_agent_card(card: &a2a::AgentCard) -> Value {
 ///   matching Java `parseParts`);
 /// - `message_id` / `context_id` / `task_id` / `metadata` carried through.
 pub fn to_message(message_map: &Value) -> Result<Message, BaseError> {
-    let obj = message_map.as_object().ok_or_else(|| {
-        build_error(StatusCode::ParamError, "a2a message must be a JSON object")
-    })?;
+    let obj = message_map
+        .as_object()
+        .ok_or_else(|| build_error(StatusCode::ParamError, "a2a message must be a JSON object"))?;
     let role = obj
         .get("role")
         .and_then(|v| v.as_str())
@@ -510,7 +520,10 @@ pub fn client_event_to_map(event: &A2aEvent) -> Value {
                     au.insert("artifact".to_string(), artifact.clone());
                 }
             }
-            let last_chunk = ev.get("lastChunk").and_then(|v| v.as_bool()).unwrap_or(false);
+            let last_chunk = ev
+                .get("lastChunk")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             au.insert("final".to_string(), Value::Bool(last_chunk));
             insert_non_empty_meta(&mut au, ev.get("metadata"));
             serde_json::json!({ "artifact_update": Value::Object(au) })
@@ -572,7 +585,11 @@ pub fn merge_events(events: &[A2aEvent]) -> Value {
                 if let Some(id) = non_blank_str(task.get("id")) {
                     task_id = Some(id);
                 }
-                if let Some(state) = task.get("status").and_then(|s| s.get("state")).and_then(|v| v.as_str()) {
+                if let Some(state) = task
+                    .get("status")
+                    .and_then(|s| s.get("state"))
+                    .and_then(|v| v.as_str())
+                {
                     final_state = Some(state.to_string());
                     if is_terminal_state(state) {
                         if let Some(arts) = task.get("artifacts").and_then(|v| v.as_array()) {
@@ -593,7 +610,11 @@ pub fn merge_events(events: &[A2aEvent]) -> Value {
                 if let Some(id) = non_blank_str(ev.get("taskId")) {
                     task_id = Some(id);
                 }
-                if let Some(state) = ev.get("status").and_then(|s| s.get("state")).and_then(|v| v.as_str()) {
+                if let Some(state) = ev
+                    .get("status")
+                    .and_then(|s| s.get("state"))
+                    .and_then(|v| v.as_str())
+                {
                     final_state = Some(state.to_string());
                     if state == "TASK_STATE_INPUT_REQUIRED" {
                         if let Some(msg) = ev.get("status").and_then(|s| s.get("message")) {
@@ -646,7 +667,13 @@ pub fn merge_events(events: &[A2aEvent]) -> Value {
     let status = final_state
         .as_deref()
         .map(state_to_status)
-        .unwrap_or_else(|| if output.is_empty() { "unknown" } else { "completed" });
+        .unwrap_or_else(|| {
+            if output.is_empty() {
+                "unknown"
+            } else {
+                "completed"
+            }
+        });
 
     let mut result = serde_json::Map::new();
     if let Some(id) = task_id {
@@ -816,9 +843,15 @@ fn extract_text_from_parts(raw_parts: &Value) -> Option<String> {
         if let Some(obj) = part.as_object() {
             // firstNonBlank(text, TEXT, content)
             let candidate = first_non_blank(&[
-                obj.get("text").and_then(|v| v.as_str()).map(|s| s.to_string()),
-                obj.get("TEXT").and_then(|v| v.as_str()).map(|s| s.to_string()),
-                obj.get("content").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                obj.get("text")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string()),
+                obj.get("TEXT")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string()),
+                obj.get("content")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string()),
             ]);
             if let Some(t) = candidate {
                 if !buf.is_empty() {
@@ -923,7 +956,9 @@ fn to_ojw_status(state: &str) -> &'static str {
         "TASK_STATE_COMPLETED" | "completed" => "completed",
         "TASK_STATE_FAILED" | "TASK_STATE_REJECTED" | "failed" => "failed",
         "TASK_STATE_CANCELED" | "canceled" => "canceled",
-        "TASK_STATE_INPUT_REQUIRED" | "TASK_STATE_AUTH_REQUIRED" | "input-required" => "input-required",
+        "TASK_STATE_INPUT_REQUIRED" | "TASK_STATE_AUTH_REQUIRED" | "input-required" => {
+            "input-required"
+        }
         _ => "unknown",
     }
 }
@@ -983,7 +1018,13 @@ fn message_to_result(message: &Value) -> Value {
         "metadata": Value::Object(serde_json::Map::new()),
     });
     let metadata = map_or_empty(obj.get("metadata").unwrap_or(&Value::Null));
-    build_agent_result(task_id, context_id, "completed", Value::Array(vec![artifact]), metadata)
+    build_agent_result(
+        task_id,
+        context_id,
+        "completed",
+        Value::Array(vec![artifact]),
+        metadata,
+    )
 }
 
 /// `taskToResult`: turn an A2A task map into an openjiuwen result map.
@@ -991,11 +1032,16 @@ fn message_to_result(message: &Value) -> Value {
 fn task_to_result(task: &Value) -> Value {
     let empty = serde_json::Map::new();
     let obj = task.as_object().unwrap_or(&empty);
-    let id_val = obj.get("id").or_else(|| obj.get("task_id")).unwrap_or(&Value::Null);
+    let id_val = obj
+        .get("id")
+        .or_else(|| obj.get("task_id"))
+        .unwrap_or(&Value::Null);
     let task_id = string_or_none(id_val);
     let context_id = string_or_none(obj.get("context_id").unwrap_or(&Value::Null));
     let status_val = obj.get("status").unwrap_or(&Value::Null);
-    let state = extract_state(status_val).map(|s| s.to_string()).unwrap_or_default();
+    let state = extract_state(status_val)
+        .map(|s| s.to_string())
+        .unwrap_or_default();
     let ojw_status = to_ojw_status(&state);
     let artifacts = normalize_artifacts(obj.get("artifacts").unwrap_or(&Value::Null));
     if let Some(arr) = artifacts.as_array() {
@@ -1008,8 +1054,14 @@ fn task_to_result(task: &Value) -> Value {
         // merge task_id / sessionId / status into the status-message result
         let mut merged = from_status;
         if let Some(m) = merged.as_object_mut() {
-            m.insert("task_id".to_string(), Value::String(task_id.clone().unwrap_or_default()));
-            m.insert("sessionId".to_string(), Value::String(context_id.clone().unwrap_or_default()));
+            m.insert(
+                "task_id".to_string(),
+                Value::String(task_id.clone().unwrap_or_default()),
+            );
+            m.insert(
+                "sessionId".to_string(),
+                Value::String(context_id.clone().unwrap_or_default()),
+            );
             m.insert("status".to_string(), Value::String(ojw_status.to_string()));
         }
         return merged;
@@ -1027,7 +1079,8 @@ pub fn from_a2a_response(response: &Value) -> Value {
             // Java: streamResponse = list[0], fallbackPayload = list[1]?
             let stream_response = &arr[0];
             if stream_response.is_object() {
-                if stream_response.get("message").is_some() || stream_response.get("task").is_some() {
+                if stream_response.get("message").is_some() || stream_response.get("task").is_some()
+                {
                     return from_a2a_response_obj(stream_response);
                 }
             }
@@ -1037,16 +1090,36 @@ pub fn from_a2a_response(response: &Value) -> Value {
                     return from_a2a_response_obj(fallback);
                 }
             }
-            build_agent_result(None, None, "completed", Value::Array(Vec::new()), Value::Object(serde_json::Map::new()))
+            build_agent_result(
+                None,
+                None,
+                "completed",
+                Value::Array(Vec::new()),
+                Value::Object(serde_json::Map::new()),
+            )
         }
-        _ => build_agent_result(None, None, "completed", Value::Array(Vec::new()), Value::Object(serde_json::Map::new())),
+        _ => build_agent_result(
+            None,
+            None,
+            "completed",
+            Value::Array(Vec::new()),
+            Value::Object(serde_json::Map::new()),
+        ),
     }
 }
 
 fn from_a2a_response_obj(response: &Value) -> Value {
     let obj = match response.as_object() {
         Some(o) => o,
-        None => return build_agent_result(None, None, "completed", Value::Array(Vec::new()), Value::Object(serde_json::Map::new())),
+        None => {
+            return build_agent_result(
+                None,
+                None,
+                "completed",
+                Value::Array(Vec::new()),
+                Value::Object(serde_json::Map::new()),
+            )
+        }
     };
 
     // artifact_update branch
@@ -1063,7 +1136,10 @@ fn from_a2a_response_obj(response: &Value) -> Value {
             let metadata = map_or_empty(au_obj.get("metadata").unwrap_or(&Value::Null));
             let mut result = build_agent_result(task_id, context_id, "working", arts, metadata);
             if let Some(m) = result.as_object_mut() {
-                m.insert("event_kind".to_string(), Value::String("artifact_delta".to_string()));
+                m.insert(
+                    "event_kind".to_string(),
+                    Value::String("artifact_delta".to_string()),
+                );
             }
             return result;
         }
@@ -1072,14 +1148,34 @@ fn from_a2a_response_obj(response: &Value) -> Value {
     // status_update branch
     if let Some(su) = obj.get("status_update") {
         if let Some(su_obj) = su.as_object() {
-            if let Some(from_status) = result_from_status_message(su_obj.get("status").unwrap_or(&Value::Null)) {
+            if let Some(from_status) =
+                result_from_status_message(su_obj.get("status").unwrap_or(&Value::Null))
+            {
                 let mut merged = from_status;
                 if let Some(m) = merged.as_object_mut() {
-                    if m.get("task_id").map(|v| v.as_str().is_none()).unwrap_or(true) {
-                        m.insert("task_id".to_string(), Value::String(string_or_none(su_obj.get("task_id").unwrap_or(&Value::Null)).unwrap_or_default()));
+                    if m.get("task_id")
+                        .map(|v| v.as_str().is_none())
+                        .unwrap_or(true)
+                    {
+                        m.insert(
+                            "task_id".to_string(),
+                            Value::String(
+                                string_or_none(su_obj.get("task_id").unwrap_or(&Value::Null))
+                                    .unwrap_or_default(),
+                            ),
+                        );
                     }
-                    if m.get("sessionId").map(|v| v.as_str().is_none()).unwrap_or(true) {
-                        m.insert("sessionId".to_string(), Value::String(string_or_none(su_obj.get("context_id").unwrap_or(&Value::Null)).unwrap_or_default()));
+                    if m.get("sessionId")
+                        .map(|v| v.as_str().is_none())
+                        .unwrap_or(true)
+                    {
+                        m.insert(
+                            "sessionId".to_string(),
+                            Value::String(
+                                string_or_none(su_obj.get("context_id").unwrap_or(&Value::Null))
+                                    .unwrap_or_default(),
+                            ),
+                        );
                     }
                 }
                 return merged;
@@ -1091,7 +1187,13 @@ fn from_a2a_response_obj(response: &Value) -> Value {
                 .unwrap_or_default();
             let ojw_status = to_ojw_status(&state);
             let metadata = map_or_empty(su_obj.get("metadata").unwrap_or(&Value::Null));
-            return build_agent_result(task_id, context_id, ojw_status, Value::Array(Vec::new()), metadata);
+            return build_agent_result(
+                task_id,
+                context_id,
+                ojw_status,
+                Value::Array(Vec::new()),
+                metadata,
+            );
         }
     }
 
@@ -1112,7 +1214,13 @@ fn from_a2a_response_obj(response: &Value) -> Value {
     if obj.contains_key("parts") || obj.contains_key("task_id") {
         return message_to_result(response);
     }
-    build_agent_result(None, None, "completed", Value::Array(Vec::new()), Value::Object(serde_json::Map::new()))
+    build_agent_result(
+        None,
+        None,
+        "completed",
+        Value::Array(Vec::new()),
+        Value::Object(serde_json::Map::new()),
+    )
 }
 
 /// Is `state` (a state string) an input-required state? Mirrors Java
@@ -1130,7 +1238,10 @@ fn is_completed_state(state: &str) -> bool {
 /// Extract the status map from a `status_update` event value. Mirrors Java
 /// `extractStatusFromUpdate` (returns the inner `status` object).
 fn extract_status_from_update(status_update: &Value) -> Option<&Value> {
-    status_update.as_object()?.get("status").filter(|v| v.is_object())
+    status_update
+        .as_object()?
+        .get("status")
+        .filter(|v| v.is_object())
 }
 
 /// Extract the status map from a `task` event value. Mirrors Java
@@ -1224,7 +1335,10 @@ fn prefer_completed_settle_body(mid_flight: &str, settle: Option<String>) -> Opt
 }
 
 /// `preferInputRequiredOutput`: prefer the suspend prompt over artifact text.
-fn prefer_input_required_output(prompt: Option<String>, artifact: Option<String>) -> Option<String> {
+fn prefer_input_required_output(
+    prompt: Option<String>,
+    artifact: Option<String>,
+) -> Option<String> {
     if let Some(p) = &prompt {
         if !p.trim().is_empty() {
             return prefer_longer_text(prompt, artifact);
@@ -1249,9 +1363,14 @@ fn resolve_input_required_prompt(events: &[Value]) -> Option<String> {
     for event in events {
         if let Some(su) = event.get("status_update") {
             if let Some(status) = extract_status_from_update(su) {
-                if let Some(state) = status.as_object().and_then(|o| o.get("state")).and_then(|v| v.as_str()) {
+                if let Some(state) = status
+                    .as_object()
+                    .and_then(|o| o.get("state"))
+                    .and_then(|v| v.as_str())
+                {
                     if is_input_required_state(state) {
-                        best = prefer_longer_text(best.clone(), extract_status_message_text(status));
+                        best =
+                            prefer_longer_text(best.clone(), extract_status_message_text(status));
                     }
                 }
             }
@@ -1262,9 +1381,14 @@ fn resolve_input_required_prompt(events: &[Value]) -> Option<String> {
         }
         if let Some(task) = event.get("task") {
             if let Some(status) = extract_task_status(task) {
-                if let Some(state) = status.as_object().and_then(|o| o.get("state")).and_then(|v| v.as_str()) {
+                if let Some(state) = status
+                    .as_object()
+                    .and_then(|o| o.get("state"))
+                    .and_then(|v| v.as_str())
+                {
                     if is_input_required_state(state) {
-                        best = prefer_longer_text(best.clone(), extract_status_message_text(status));
+                        best =
+                            prefer_longer_text(best.clone(), extract_status_message_text(status));
                     }
                 }
             }
@@ -1279,10 +1403,7 @@ fn resolve_completed_status_prompt(events: &[Value]) -> Option<String> {
     for event in events {
         if let Some(su) = event.get("status_update").and_then(|v| v.as_object()) {
             if let Some(status) = extract_status_from_update(&Value::Object(su.clone())) {
-                let terminal = su
-                    .get("final")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false)
+                let terminal = su.get("final").and_then(|v| v.as_bool()).unwrap_or(false)
                     || status
                         .as_object()
                         .and_then(|o| o.get("state"))
@@ -1296,9 +1417,14 @@ fn resolve_completed_status_prompt(events: &[Value]) -> Option<String> {
         }
         if let Some(task) = event.get("task") {
             if let Some(status) = extract_task_status(task) {
-                if let Some(state) = status.as_object().and_then(|o| o.get("state")).and_then(|v| v.as_str()) {
+                if let Some(state) = status
+                    .as_object()
+                    .and_then(|o| o.get("state"))
+                    .and_then(|v| v.as_str())
+                {
                     if is_completed_state(state) {
-                        best = prefer_longer_text(best.clone(), extract_status_message_text(status));
+                        best =
+                            prefer_longer_text(best.clone(), extract_status_message_text(status));
                     }
                 }
             }
@@ -1359,24 +1485,44 @@ fn resolve_task_id(events: &[Value], latest_envelope: Option<&Value>) -> Option<
     }
     // event-level task_id extraction (A2aClientTaskSupport.extractTaskId)
     for event in events {
-        if let Some(id) = event.get("task_id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+        if let Some(id) = event
+            .get("task_id")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+        {
             return Some(id.to_string());
         }
         if let Some(t) = event.get("task").and_then(|v| v.as_object()) {
-            if let Some(id) = t.get("id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            if let Some(id) = t
+                .get("id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
                 return Some(id.to_string());
             }
-            if let Some(id) = t.get("task_id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            if let Some(id) = t
+                .get("task_id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
                 return Some(id.to_string());
             }
         }
         if let Some(au) = event.get("artifact_update").and_then(|v| v.as_object()) {
-            if let Some(id) = au.get("task_id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            if let Some(id) = au
+                .get("task_id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
                 return Some(id.to_string());
             }
         }
         if let Some(su) = event.get("status_update").and_then(|v| v.as_object()) {
-            if let Some(id) = su.get("task_id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            if let Some(id) = su
+                .get("task_id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
                 return Some(id.to_string());
             }
         }
@@ -1455,9 +1601,14 @@ fn merge_input_required_only(events: &[Value]) -> Option<Value> {
     for event in events {
         if let Some(su) = event.get("status_update") {
             if let Some(status) = extract_status_from_update(su) {
-                if let Some(state) = status.as_object().and_then(|o| o.get("state")).and_then(|v| v.as_str()) {
+                if let Some(state) = status
+                    .as_object()
+                    .and_then(|o| o.get("state"))
+                    .and_then(|v| v.as_str())
+                {
                     if is_input_required_state(state) {
-                        input_required_status = prefer_richer_status(input_required_status, status.clone());
+                        input_required_status =
+                            prefer_richer_status(input_required_status, status.clone());
                     }
                 }
             }
@@ -1465,9 +1616,14 @@ fn merge_input_required_only(events: &[Value]) -> Option<Value> {
         if let Some(task) = event.get("task") {
             latest_envelope = Some(from_a2a_response(event));
             if let Some(status) = extract_task_status(task) {
-                if let Some(state) = status.as_object().and_then(|o| o.get("state")).and_then(|v| v.as_str()) {
+                if let Some(state) = status
+                    .as_object()
+                    .and_then(|o| o.get("state"))
+                    .and_then(|v| v.as_str())
+                {
                     if is_input_required_state(state) {
-                        input_required_status = prefer_richer_status(input_required_status, status.clone());
+                        input_required_status =
+                            prefer_richer_status(input_required_status, status.clone());
                     }
                 }
             }
@@ -1479,8 +1635,14 @@ fn merge_input_required_only(events: &[Value]) -> Option<Value> {
         None => serde_json::Map::new().into(),
     };
     if let Some(m) = merged.as_object_mut() {
-        m.insert("status".to_string(), Value::String("input-required".to_string()));
-        m.insert("result_type".to_string(), Value::String("input_required".to_string()));
+        m.insert(
+            "status".to_string(),
+            Value::String("input-required".to_string()),
+        );
+        m.insert(
+            "result_type".to_string(),
+            Value::String("input_required".to_string()),
+        );
         let prompt = resolve_input_required_prompt(events);
         let output = prefer_input_required_output(prompt, None);
         if let Some(o) = output {
@@ -1507,7 +1669,8 @@ fn prefer_richer_status(current: Option<Value>, candidate: Value) -> Option<Valu
             let cand_text = extract_status_message_text(&candidate);
             if let Some(c) = &cand_text {
                 if !c.trim().is_empty()
-                    && (cur_text.is_none() || c.len() > cur_text.as_ref().map(|s| s.len()).unwrap_or(0))
+                    && (cur_text.is_none()
+                        || c.len() > cur_text.as_ref().map(|s| s.len()).unwrap_or(0))
                 {
                     return Some(candidate);
                 }
@@ -1536,9 +1699,14 @@ fn merge_streaming_artifact_events(events: &[Value]) -> Value {
         }
         if let Some(su) = event.get("status_update") {
             if let Some(status) = extract_status_from_update(su) {
-                if let Some(state) = status.as_object().and_then(|o| o.get("state")).and_then(|v| v.as_str()) {
+                if let Some(state) = status
+                    .as_object()
+                    .and_then(|o| o.get("state"))
+                    .and_then(|v| v.as_str())
+                {
                     if is_input_required_state(state) {
-                        input_required_status = prefer_richer_status(input_required_status, status.clone());
+                        input_required_status =
+                            prefer_richer_status(input_required_status, status.clone());
                     }
                     // COMPLETE settle body lives on status.message; keep it as the
                     // envelope so mid-flight "▶ 调用 …" artifacts cannot win when the
@@ -1558,9 +1726,14 @@ fn merge_streaming_artifact_events(events: &[Value]) -> Value {
             }
             if let Some(task) = event.get("task") {
                 if let Some(status) = extract_task_status(task) {
-                    if let Some(state) = status.as_object().and_then(|o| o.get("state")).and_then(|v| v.as_str()) {
+                    if let Some(state) = status
+                        .as_object()
+                        .and_then(|o| o.get("state"))
+                        .and_then(|v| v.as_str())
+                    {
                         if is_input_required_state(state) {
-                            input_required_status = prefer_richer_status(input_required_status, status.clone());
+                            input_required_status =
+                                prefer_richer_status(input_required_status, status.clone());
                         }
                     }
                 }
@@ -1574,8 +1747,14 @@ fn merge_streaming_artifact_events(events: &[Value]) -> Value {
     };
     if let Some(m) = merged.as_object_mut() {
         if let Some(ref _status) = input_required_status {
-            m.insert("status".to_string(), Value::String("input-required".to_string()));
-            m.insert("result_type".to_string(), Value::String("input_required".to_string()));
+            m.insert(
+                "status".to_string(),
+                Value::String("input-required".to_string()),
+            );
+            m.insert(
+                "result_type".to_string(),
+                Value::String("input_required".to_string()),
+            );
             let prompt = resolve_input_required_prompt(events);
             let output = prefer_input_required_output(prompt, Some(merged_text.clone()));
             if let Some(o) = output {
@@ -1592,7 +1771,10 @@ fn merge_streaming_artifact_events(events: &[Value]) -> Value {
             return merged;
         }
         m.insert("status".to_string(), Value::String("completed".to_string()));
-        m.insert("result_type".to_string(), Value::String("answer".to_string()));
+        m.insert(
+            "result_type".to_string(),
+            Value::String("answer".to_string()),
+        );
         let completed_prompt = resolve_completed_status_prompt(events);
         let from_envelope = extract_envelope_text(latest_envelope.as_ref().unwrap_or(&Value::Null));
         let settle_body = prefer_longer_text(completed_prompt, from_envelope);
@@ -1627,7 +1809,10 @@ fn apply_terminal_failure_semantics(merged: &mut Value, events: &[Value]) {
         {
             continue;
         }
-        let stage = metadata.get("stage").and_then(|v| v.as_str()).map(str::trim);
+        let stage = metadata
+            .get("stage")
+            .and_then(|v| v.as_str())
+            .map(str::trim);
         let failed = metadata.get("error").and_then(|v| v.as_bool()) == Some(true)
             || stage.is_some_and(|s| {
                 s.eq_ignore_ascii_case(RemoteDelegationProgressPayload::STAGE_FAILED)
@@ -1681,7 +1866,10 @@ fn merge_terminal_meta(
         .and_then(|v| v.as_str())
         .is_none_or(|s| s.trim().is_empty());
     if stage_missing {
-        meta.insert("stage".to_string(), Value::String(default_stage.to_string()));
+        meta.insert(
+            "stage".to_string(),
+            Value::String(default_stage.to_string()),
+        );
     }
     Value::Object(meta)
 }
@@ -1721,9 +1909,7 @@ pub fn merge_raw_events(events: &[Value]) -> Value {
     if events.is_empty() {
         return from_a2a_response(&Value::Null);
     }
-    let has_artifact_updates = events
-        .iter()
-        .any(|e| e.get("artifact_update").is_some());
+    let has_artifact_updates = events.iter().any(|e| e.get("artifact_update").is_some());
     if has_artifact_updates {
         return merge_streaming_artifact_events(events);
     }
@@ -1766,7 +1952,9 @@ pub fn merge_raw_events(events: &[Value]) -> Value {
             // appendArtifactText
             if let Some(arr) = o.get("artifacts").and_then(|v| v.as_array()) {
                 for art in arr {
-                    if let Some(t) = extract_text_from_parts(art.get("parts").unwrap_or(&Value::Null)) {
+                    if let Some(t) =
+                        extract_text_from_parts(art.get("parts").unwrap_or(&Value::Null))
+                    {
                         text_builder.push_str(&t);
                     }
                 }
@@ -1781,7 +1969,10 @@ pub fn merge_raw_events(events: &[Value]) -> Value {
         };
         if let Some(m) = merged.as_object_mut() {
             m.insert("output".to_string(), Value::String(merged_text));
-            m.insert("result_type".to_string(), Value::String("answer".to_string()));
+            m.insert(
+                "result_type".to_string(),
+                Value::String("answer".to_string()),
+            );
         }
         return merged;
     }
@@ -1840,8 +2031,12 @@ pub fn build_send_message_request_map(inputs: &Value) -> Result<Value, BaseError
     let req = build_send_message_request(inputs)?;
     // Serialize the typed SendMessageRequest to a wire-map JSON Value (matches
     // the LF SDK serialize shape, which is the form Java's toA2aRequest emits).
-    let value = serde_json::to_value(&req)
-        .map_err(|e| build_error(StatusCode::ParamError, &format!("serialize send request failed: {e}")))?;
+    let value = serde_json::to_value(&req).map_err(|e| {
+        build_error(
+            StatusCode::ParamError,
+            &format!("serialize send request failed: {e}"),
+        )
+    })?;
     Ok(value)
 }
 
@@ -1851,12 +2046,18 @@ pub fn build_send_message_request_map(inputs: &Value) -> Result<Value, BaseError
 pub fn from_a2a_message(message_map: &Value) -> Result<Value, BaseError> {
     let obj = match message_map.as_object() {
         Some(o) => o,
-        None => return Err(build_error(StatusCode::ParamError, "A2A message must be a map")),
+        None => {
+            return Err(build_error(
+                StatusCode::ParamError,
+                "A2A message must be a map",
+            ))
+        }
     };
     let mut inputs = serde_json::Map::new();
 
     // query: parts text first, then metadata.query/question, then top-level.
-    let mut query: Option<String> = extract_text_from_parts(obj.get("parts").unwrap_or(&Value::Null));
+    let mut query: Option<String> =
+        extract_text_from_parts(obj.get("parts").unwrap_or(&Value::Null));
     if query.is_none() {
         if let Some(meta) = obj.get("metadata").and_then(|v| v.as_object()) {
             query = first_non_blank(&[
@@ -1878,7 +2079,10 @@ pub fn from_a2a_message(message_map: &Value) -> Result<Value, BaseError> {
     if let Some(cid) = obj.get("context_id").and_then(|v| v.as_str()) {
         if !cid.is_empty() {
             inputs.insert("sessionId".to_string(), Value::String(cid.to_string()));
-            inputs.insert("conversation_id".to_string(), Value::String(cid.to_string()));
+            inputs.insert(
+                "conversation_id".to_string(),
+                Value::String(cid.to_string()),
+            );
         }
     }
     if let Some(tid) = obj.get("task_id").and_then(|v| v.as_str()) {
@@ -1957,7 +2161,10 @@ mod raw_merge_tests {
         let arts = r["artifacts"].as_array().expect("artifacts present");
         assert_eq!(arts.len(), 1);
         assert_eq!(arts[0]["artifactId"].as_str(), Some("message"));
-        assert!(arts[0]["parts"][0]["text"].as_str().unwrap_or("").contains("which city"));
+        assert!(arts[0]["parts"][0]["text"]
+            .as_str()
+            .unwrap_or("")
+            .contains("which city"));
         // through the merger, output surfaces and status is overridden
         let m = merge_raw_events(&[resp]);
         assert_eq!(m["status"].as_str(), Some("input-required"));
@@ -2089,7 +2296,8 @@ mod raw_merge_tests {
     }
 
     #[test]
-    fn merge_raw_events_input_required_only() {        let events = vec![json!({
+    fn merge_raw_events_input_required_only() {
+        let events = vec![json!({
             "status_update": {
                 "task_id": "t1",
                 "status": {
@@ -2127,7 +2335,9 @@ mod raw_merge_tests {
     fn display_status_noise_detected() {
         assert!(is_display_status_noise("▶ 调用 search_poi\n"));
         assert!(is_display_status_noise("▶ 调用 search_poi"));
-        assert!(!is_display_status_noise("▶ 调用 search_poi\nPOI result body"));
+        assert!(!is_display_status_noise(
+            "▶ 调用 search_poi\nPOI result body"
+        ));
         assert!(is_display_status_noise(""));
     }
 
@@ -2334,7 +2544,10 @@ mod tests {
         eprintln!("[spike] StreamResponse::ArtifactUpdate = {auv}");
         assert_eq!(auv["artifactUpdate"]["taskId"], "t1");
         assert_eq!(auv["artifactUpdate"]["lastChunk"], true);
-        assert_eq!(auv["artifactUpdate"]["artifact"]["artifactId"], "nav_result");
+        assert_eq!(
+            auv["artifactUpdate"]["artifact"]["artifactId"],
+            "nav_result"
+        );
     }
 
     // ---- task 1.5 batch A: URL normalization / terminal / task id / kind ----
@@ -2372,8 +2585,14 @@ mod tests {
 
     #[test]
     fn normalize_json_rpc_url_appends_path() {
-        assert_eq!(normalize_json_rpc_url("http://h:8080"), "http://h:8080/a2a/jsonrpc");
-        assert_eq!(normalize_json_rpc_url("http://h:8080/"), "http://h:8080/a2a/jsonrpc");
+        assert_eq!(
+            normalize_json_rpc_url("http://h:8080"),
+            "http://h:8080/a2a/jsonrpc"
+        );
+        assert_eq!(
+            normalize_json_rpc_url("http://h:8080/"),
+            "http://h:8080/a2a/jsonrpc"
+        );
         assert_eq!(
             normalize_json_rpc_url("http://h:8080/a2a/jsonrpc"),
             "http://h:8080/a2a/jsonrpc"
@@ -2390,8 +2609,14 @@ mod tests {
 
     #[test]
     fn strip_json_rpc_path_returns_base() {
-        assert_eq!(strip_json_rpc_path("http://h:8080/a2a/jsonrpc"), "http://h:8080");
-        assert_eq!(strip_json_rpc_path("http://h:8080/a2a/jsonrpc/"), "http://h:8080");
+        assert_eq!(
+            strip_json_rpc_path("http://h:8080/a2a/jsonrpc"),
+            "http://h:8080"
+        );
+        assert_eq!(
+            strip_json_rpc_path("http://h:8080/a2a/jsonrpc/"),
+            "http://h:8080"
+        );
         assert_eq!(strip_json_rpc_path("http://h:8080"), "http://h:8080");
     }
 
@@ -2409,30 +2634,57 @@ mod tests {
 
     #[test]
     fn is_terminal_task_matches_lf_sdk_screaming_snake() {
-        assert!(is_terminal_task(&json!({"status": {"state": "TASK_STATE_COMPLETED"}})));
-        assert!(is_terminal_task(&json!({"status": {"state": "TASK_STATE_FAILED"}})));
-        assert!(is_terminal_task(&json!({"status": {"state": "TASK_STATE_CANCELED"}})));
-        assert!(is_terminal_task(&json!({"status": {"state": "TASK_STATE_REJECTED"}})));
-        assert!(!is_terminal_task(&json!({"status": {"state": "TASK_STATE_WORKING"}})));
-        assert!(!is_terminal_task(&json!({"status": {"state": "TASK_STATE_INPUT_REQUIRED"}})));
-        assert!(!is_terminal_task(&json!({"status": {"state": "completed"}})));
+        assert!(is_terminal_task(
+            &json!({"status": {"state": "TASK_STATE_COMPLETED"}})
+        ));
+        assert!(is_terminal_task(
+            &json!({"status": {"state": "TASK_STATE_FAILED"}})
+        ));
+        assert!(is_terminal_task(
+            &json!({"status": {"state": "TASK_STATE_CANCELED"}})
+        ));
+        assert!(is_terminal_task(
+            &json!({"status": {"state": "TASK_STATE_REJECTED"}})
+        ));
+        assert!(!is_terminal_task(
+            &json!({"status": {"state": "TASK_STATE_WORKING"}})
+        ));
+        assert!(!is_terminal_task(
+            &json!({"status": {"state": "TASK_STATE_INPUT_REQUIRED"}})
+        ));
+        assert!(!is_terminal_task(
+            &json!({"status": {"state": "completed"}})
+        ));
         assert!(!is_terminal_task(&json!({})));
     }
 
     #[test]
     fn is_terminal_client_event_per_variant() {
-        assert!(is_terminal_client_event(&task_event("TASK_STATE_COMPLETED")));
+        assert!(is_terminal_client_event(&task_event(
+            "TASK_STATE_COMPLETED"
+        )));
         assert!(!is_terminal_client_event(&task_event("TASK_STATE_WORKING")));
-        assert!(is_terminal_client_event(&status_update_event("TASK_STATE_FAILED")));
-        assert!(!is_terminal_client_event(&status_update_event("TASK_STATE_INPUT_REQUIRED")));
+        assert!(is_terminal_client_event(&status_update_event(
+            "TASK_STATE_FAILED"
+        )));
+        assert!(!is_terminal_client_event(&status_update_event(
+            "TASK_STATE_INPUT_REQUIRED"
+        )));
         assert!(is_terminal_client_event(&artifact_update_event("t1", true)));
-        assert!(!is_terminal_client_event(&artifact_update_event("t1", false)));
-        assert!(!is_terminal_client_event(&A2aEvent::Message { message: json!({}) }));
+        assert!(!is_terminal_client_event(&artifact_update_event(
+            "t1", false
+        )));
+        assert!(!is_terminal_client_event(&A2aEvent::Message {
+            message: json!({})
+        }));
     }
 
     #[test]
     fn extract_task_id_per_variant() {
-        assert_eq!(extract_task_id(&task_event("TASK_STATE_WORKING")).as_deref(), Some("t1"));
+        assert_eq!(
+            extract_task_id(&task_event("TASK_STATE_WORKING")).as_deref(),
+            Some("t1")
+        );
         assert_eq!(
             extract_task_id(&status_update_event("TASK_STATE_WORKING")).as_deref(),
             Some("t1")
@@ -2441,7 +2693,10 @@ mod tests {
             extract_task_id(&artifact_update_event("t9", true)).as_deref(),
             Some("t9")
         );
-        assert_eq!(extract_task_id(&A2aEvent::Message { message: json!({}) }), None);
+        assert_eq!(
+            extract_task_id(&A2aEvent::Message { message: json!({}) }),
+            None
+        );
     }
 
     #[test]
@@ -2462,13 +2717,19 @@ mod tests {
             extract_task_id_from_map(&json!({"artifact_update": {"task_id": "t4"}})).as_deref(),
             Some("t4")
         );
-        assert_eq!(extract_task_id_from_map(&json!({"task": {"id": "  "}})), None);
+        assert_eq!(
+            extract_task_id_from_map(&json!({"task": {"id": "  "}})),
+            None
+        );
         assert_eq!(extract_task_id_from_map(&json!({})), None);
     }
 
     #[test]
     fn describe_event_and_mapped_kind() {
-        assert_eq!(describe_event_kind(&task_event("TASK_STATE_WORKING")), "task");
+        assert_eq!(
+            describe_event_kind(&task_event("TASK_STATE_WORKING")),
+            "task"
+        );
         assert_eq!(
             describe_event_kind(&status_update_event("TASK_STATE_WORKING")),
             "status_update"
@@ -2482,12 +2743,18 @@ mod tests {
             "message"
         );
         assert_eq!(describe_mapped_event_kind(&json!({"task": {}})), "task");
-        assert_eq!(describe_mapped_event_kind(&json!({"status_update": {}})), "status_update");
+        assert_eq!(
+            describe_mapped_event_kind(&json!({"status_update": {}})),
+            "status_update"
+        );
         assert_eq!(
             describe_mapped_event_kind(&json!({"artifact_update": {}})),
             "artifact_update"
         );
-        assert_eq!(describe_mapped_event_kind(&json!({"message": {}})), "message");
+        assert_eq!(
+            describe_mapped_event_kind(&json!({"message": {}})),
+            "message"
+        );
         assert_eq!(describe_mapped_event_kind(&json!({})), "empty");
         assert_eq!(describe_mapped_event_kind(&json!({"weird": {}})), "weird");
     }
@@ -2589,7 +2856,10 @@ mod tests {
         assert_eq!(m.task_id.as_deref(), Some("t1"));
         assert_eq!(m.parts.len(), 2);
         assert_eq!(
-            m.metadata.as_ref().and_then(|md| md.get("src")).and_then(|v| v.as_str()),
+            m.metadata
+                .as_ref()
+                .and_then(|md| md.get("src"))
+                .and_then(|v| v.as_str()),
             Some("test")
         );
     }
@@ -2695,13 +2965,23 @@ mod tests {
         assert!(m.get("output").is_none());
         // A status line with the tool name is still noise: the whole line is
         // stripped, so nothing survives.
-        let events2 = vec![artifact_update_with("t4", "nav_result", "▶ 调用 nav tool", true)];
+        let events2 = vec![artifact_update_with(
+            "t4",
+            "nav_result",
+            "▶ 调用 nav tool",
+            true,
+        )];
         let m2 = merge_events(&events2);
         assert!(m2.get("output").is_none());
         // A status line followed by a real body survives (not pure noise), but
         // the typed merger keeps the full text including the marker line — it
         // uses `is_display_status_noise` only as a skip-gate, not a stripper.
-        let events3 = vec![artifact_update_with("t4", "nav_result", "▶ 调用 nav tool\nreal answer", true)];
+        let events3 = vec![artifact_update_with(
+            "t4",
+            "nav_result",
+            "▶ 调用 nav tool\nreal answer",
+            true,
+        )];
         let m3 = merge_events(&events3);
         assert!(m3["output"].as_str().unwrap_or("").contains("real answer"));
     }

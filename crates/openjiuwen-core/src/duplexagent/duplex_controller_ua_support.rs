@@ -30,11 +30,11 @@ use serde_json::{Map, Value};
 use crate::controller::modules::task_manager::{AsyncTaskManager, TaskManagerState};
 use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
 use crate::duplexagent::base::duplex_controller_config_support as config_support;
+use crate::duplexagent::duplex_controller::DuplexController;
 use crate::duplexagent::scheduler::routing_event_handler::RoutingEventHandler;
+use crate::duplexagent::ua::ua_commit_helper::set_checkpoint_persist_enabled;
 use crate::duplexagent::ua::SessionUaGate;
 use crate::duplexagent::ua::UaCommitListener;
-use crate::duplexagent::ua::ua_commit_helper::set_checkpoint_persist_enabled;
-use crate::duplexagent::duplex_controller::DuplexController;
 use crate::session::agent_session::AgentSessionApi;
 
 /// Session-state key under which the [`SessionUaGate`] blob is persisted
@@ -79,7 +79,9 @@ pub async fn wire_ua_atomicity_to_routing_handler(
     // downcast to the concrete `RoutingEventHandler`.
     let any_ref: &dyn Any = &*handler;
     if let Some(routing) = any_ref.downcast_ref::<RoutingEventHandler>() {
-        routing.set_session_ua_gate(Arc::clone(session_ua_gate)).await;
+        routing
+            .set_session_ua_gate(Arc::clone(session_ua_gate))
+            .await;
         routing.set_ua_commit_listener(Arc::clone(listener)).await;
     }
 }
@@ -221,7 +223,8 @@ pub async fn restore_task_manager_and_ua_gate(
         session.session_id()
     );
     // Java `TaskManagerState.fromMap((Map) tmState)` -> serde deserialize.
-    let task_manager_state: TaskManagerState = match serde_json::from_value(tm_state_value.clone()) {
+    let task_manager_state: TaskManagerState = match serde_json::from_value(tm_state_value.clone())
+    {
         Ok(s) => s,
         Err(e) => {
             log::error!(
@@ -294,7 +297,9 @@ mod tests {
 
         save_task_manager_state_with_ua_gate(&cfg, &tm, &gate, &sess).await;
 
-        let controller_state = sess.get_state("controller").expect("controller state saved");
+        let controller_state = sess
+            .get_state("controller")
+            .expect("controller state saved");
         let map = controller_state.as_object().expect("controller is a map");
         assert!(map.contains_key("task_manager_state"));
         assert!(map.contains_key(UA_GATE_STATE_KEY));
@@ -313,7 +318,9 @@ mod tests {
 
         save_task_manager_state_with_ua_gate(&cfg, &tm, &gate, &sess).await;
 
-        let controller_state = sess.get_state("controller").expect("controller state saved");
+        let controller_state = sess
+            .get_state("controller")
+            .expect("controller state saved");
         let map = controller_state.as_object().unwrap();
         assert!(map.contains_key("task_manager_state"));
         // UA gate state NOT merged when atomicity disabled.
@@ -344,7 +351,9 @@ mod tests {
 
         save_task_manager_state_with_ua_gate(&cfg, &tm, &gate, &sess).await;
 
-        let controller_state = sess.get_state("controller").expect("controller state saved");
+        let controller_state = sess
+            .get_state("controller")
+            .expect("controller state saved");
         let map = controller_state.as_object().unwrap();
         assert!(map.contains_key("task_manager_state"));
         // Empty gate -> no ua_gate_state key merged.
@@ -370,8 +379,7 @@ mod tests {
         // Fresh manager + gate restore from the persisted state.
         let tm2 = AsyncTaskManager::new(cfg.base.clone());
         let gate2 = SessionUaGate::new();
-        let restored =
-            restore_task_manager_and_ua_gate(&cfg, &tm2, &gate2, &sess).await;
+        let restored = restore_task_manager_and_ua_gate(&cfg, &tm2, &gate2, &sess).await;
         assert!(restored);
         assert_eq!(tm2.get_all_tasks().await.len(), 1);
         let blob = gate2.export_state("s1");
@@ -385,8 +393,7 @@ mod tests {
         let tm = AsyncTaskManager::new(cfg.base.clone());
         let gate = SessionUaGate::new();
         let sess = session("s1");
-        let restored =
-            restore_task_manager_and_ua_gate(&cfg, &tm, &gate, &sess).await;
+        let restored = restore_task_manager_and_ua_gate(&cfg, &tm, &gate, &sess).await;
         assert!(!restored);
     }
 
@@ -401,8 +408,7 @@ mod tests {
         map.insert("controller".to_string(), serde_json::json!({"other": 1}));
         sess.update_state(map);
 
-        let restored =
-            restore_task_manager_and_ua_gate(&cfg, &tm, &gate, &sess).await;
+        let restored = restore_task_manager_and_ua_gate(&cfg, &tm, &gate, &sess).await;
         assert!(!restored);
     }
 

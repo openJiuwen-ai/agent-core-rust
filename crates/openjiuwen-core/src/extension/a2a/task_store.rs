@@ -32,12 +32,12 @@
 
 use std::collections::BTreeMap;
 
-use async_trait::async_trait;
 use a2a::{A2AError, ListTasksRequest, ListTasksResponse, Task, TaskState};
 use a2a_server::TaskStore;
+use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 
 /// Key prefix — matches Java `RedisA2aTaskStore.KEY_PREFIX`.
 pub const KEY_PREFIX: &str = "openjiuwen:a2a:task:";
@@ -465,7 +465,10 @@ mod in_memory {
     #[async_trait]
     impl RedisBackend for InMemoryBackend {
         async fn set(&self, key: &str, value: &str) -> Result<(), BackendError> {
-            self.map.lock().await.insert(key.to_string(), value.to_string());
+            self.map
+                .lock()
+                .await
+                .insert(key.to_string(), value.to_string());
             Ok(())
         }
 
@@ -557,8 +560,14 @@ mod tests {
     #[tokio::test]
     async fn update_increments_version() {
         let store = RedisA2aTaskStore::in_memory();
-        store.create(make_task("t1", "c1", TaskState::Submitted)).await.unwrap();
-        let ver = store.update(make_task("t1", "c1", TaskState::Working)).await.unwrap();
+        store
+            .create(make_task("t1", "c1", TaskState::Submitted))
+            .await
+            .unwrap();
+        let ver = store
+            .update(make_task("t1", "c1", TaskState::Working))
+            .await
+            .unwrap();
         assert_eq!(ver, 2);
         let got = store.get("t1").await.unwrap().unwrap();
         assert_eq!(got.status.state, TaskState::Working);
@@ -567,7 +576,9 @@ mod tests {
     #[tokio::test]
     async fn update_not_found() {
         let store = RedisA2aTaskStore::in_memory();
-        let result = store.update(make_task("t1", "c1", TaskState::Working)).await;
+        let result = store
+            .update(make_task("t1", "c1", TaskState::Working))
+            .await;
         assert!(result.is_err());
     }
 
@@ -581,9 +592,18 @@ mod tests {
     #[tokio::test]
     async fn list_filter_by_context() {
         let store = RedisA2aTaskStore::in_memory();
-        store.create(make_task("t1", "c1", TaskState::Submitted)).await.unwrap();
-        store.create(make_task("t2", "c2", TaskState::Working)).await.unwrap();
-        store.create(make_task("t3", "c1", TaskState::Completed)).await.unwrap();
+        store
+            .create(make_task("t1", "c1", TaskState::Submitted))
+            .await
+            .unwrap();
+        store
+            .create(make_task("t2", "c2", TaskState::Working))
+            .await
+            .unwrap();
+        store
+            .create(make_task("t3", "c1", TaskState::Completed))
+            .await
+            .unwrap();
         let req = ListTasksRequest {
             context_id: Some("c1".to_string()),
             status: None,
@@ -602,8 +622,14 @@ mod tests {
     #[tokio::test]
     async fn list_filter_by_status() {
         let store = RedisA2aTaskStore::in_memory();
-        store.create(make_task("t1", "c1", TaskState::Submitted)).await.unwrap();
-        store.create(make_task("t2", "c1", TaskState::Working)).await.unwrap();
+        store
+            .create(make_task("t1", "c1", TaskState::Submitted))
+            .await
+            .unwrap();
+        store
+            .create(make_task("t2", "c1", TaskState::Working))
+            .await
+            .unwrap();
         let req = ListTasksRequest {
             context_id: None,
             status: Some(TaskState::Working),
@@ -623,9 +649,23 @@ mod tests {
     async fn list_sorts_by_timestamp_desc_then_id_desc() {
         let store = RedisA2aTaskStore::in_memory();
         let now = Utc::now();
-        store.create(make_task_with_ts("a", "c1", TaskState::Working, now)).await.unwrap();
-        store.create(make_task_with_ts("b", "c1", TaskState::Working, now - chrono::Duration::seconds(10))).await.unwrap();
-        store.create(make_task_with_ts("c", "c1", TaskState::Working, now)).await.unwrap();
+        store
+            .create(make_task_with_ts("a", "c1", TaskState::Working, now))
+            .await
+            .unwrap();
+        store
+            .create(make_task_with_ts(
+                "b",
+                "c1",
+                TaskState::Working,
+                now - chrono::Duration::seconds(10),
+            ))
+            .await
+            .unwrap();
+        store
+            .create(make_task_with_ts("c", "c1", TaskState::Working, now))
+            .await
+            .unwrap();
         let req = ListTasksRequest {
             context_id: Some("c1".to_string()),
             status: None,
@@ -647,7 +687,10 @@ mod tests {
     async fn list_pagination_by_id_token() {
         let store = RedisA2aTaskStore::in_memory();
         for i in 0..5u8 {
-            store.create(make_task(&format!("t{i}"), "c1", TaskState::Submitted)).await.unwrap();
+            store
+                .create(make_task(&format!("t{i}"), "c1", TaskState::Submitted))
+                .await
+                .unwrap();
         }
         // No timestamp → all sort by id desc: t4,t3,t2,t1,t0
         let req = ListTasksRequest {
@@ -705,7 +748,10 @@ mod tests {
     async fn list_zero_page_size_uses_default_50() {
         let store = RedisA2aTaskStore::in_memory();
         for i in 0..3u8 {
-            store.create(make_task(&format!("t{i}"), "c1", TaskState::Submitted)).await.unwrap();
+            store
+                .create(make_task(&format!("t{i}"), "c1", TaskState::Submitted))
+                .await
+                .unwrap();
         }
         let req = ListTasksRequest {
             context_id: None,

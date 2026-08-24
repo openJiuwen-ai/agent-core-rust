@@ -75,7 +75,11 @@ impl BackgroundCompletionAsyncEventEmitter {
             return;
         }
         self.model_call_start();
-        self.publish(AgentStreamEvent::text_block_delta(&self.reply_id, Some("text"), text));
+        self.publish(AgentStreamEvent::text_block_delta(
+            &self.reply_id,
+            Some("text"),
+            text,
+        ));
     }
 
     pub fn tool_call_start(&self, tool_call_id: &str, tool_name: &str) {
@@ -145,7 +149,10 @@ impl BackgroundCompletionAsyncEventEmitter {
             Value::String(event.reply_id().unwrap_or(&self.reply_id).to_string()),
         );
         if !event.payload().is_empty() {
-            payload.insert("event_payload".into(), Value::Object(event.payload().clone()));
+            payload.insert(
+                "event_payload".into(),
+                Value::Object(event.payload().clone()),
+            );
         }
         self.sink
             .publish(self.session.session_id(), Value::Object(payload));

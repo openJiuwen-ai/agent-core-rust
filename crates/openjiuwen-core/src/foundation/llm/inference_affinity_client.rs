@@ -20,14 +20,12 @@ use async_trait::async_trait;
 use futures::{Stream, StreamExt};
 use std::pin::Pin;
 
-use crate::common::exception::{BaseError, StatusCode, build_error, build_error_with_cause};
+use crate::common::exception::{build_error, build_error_with_cause, BaseError, StatusCode};
 use crate::common::security::configure_http_client_ssl;
 use crate::foundation::llm::chunk::AssistantMessageChunk;
-use crate::foundation::llm::client::{
-    BaseModelClient, ModelClientFactory, merge_request_config,
-};
-use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
+use crate::foundation::llm::client::{merge_request_config, BaseModelClient, ModelClientFactory};
 use crate::foundation::llm::message::{AssistantMessage, BaseMessage};
+use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::foundation::llm::tool_call::ToolCall;
 use crate::foundation::llm::usage::UsageMetadata;
 use crate::foundation::tool::tool_info::ToolInfo;
@@ -62,7 +60,11 @@ impl InferenceAffinityModelClient {
         let http_client = builder.build().map_err(|e| {
             build_error_with_cause(
                 StatusCode::ModelServiceConfigError,
-                format!("Failed to create HTTP client for {}: {}", Self::CLIENT_NAME, e),
+                format!(
+                    "Failed to create HTTP client for {}: {}",
+                    Self::CLIENT_NAME,
+                    e
+                ),
                 e,
             )
         })?;
@@ -226,17 +228,17 @@ impl InferenceAffinityModelClient {
                     let index = obj.get("index").cloned();
                     let mut cleaned = serde_json::Map::new();
                     cleaned.insert("id".into(), serde_json::Value::String(id));
-                    cleaned.insert("type".into(), serde_json::Value::String("function".to_string()));
+                    cleaned.insert(
+                        "type".into(),
+                        serde_json::Value::String("function".to_string()),
+                    );
                     if let Some(idx) = index {
                         cleaned.insert("index".into(), idx);
                     }
                     let mut func = serde_json::Map::new();
                     func.insert("name".into(), serde_json::Value::String(name));
                     func.insert("arguments".into(), serde_json::Value::String(arguments));
-                    cleaned.insert(
-                        "function".into(),
-                        serde_json::Value::Object(func),
-                    );
+                    cleaned.insert("function".into(), serde_json::Value::Object(func));
                     Some(serde_json::Value::Object(cleaned))
                 })
                 .collect();
@@ -322,16 +324,19 @@ impl InferenceAffinityModelClient {
             }
         }
         if let Some(tool_infos) = tools {
-            let tools_json: Vec<serde_json::Value> = tool_infos.iter().map(|t| {
-                serde_json::json!({
-                    "type": "function",
-                    "function": {
-                        "name": t.name,
-                        "description": t.description,
-                        "parameters": t.parameters,
-                    }
+            let tools_json: Vec<serde_json::Value> = tool_infos
+                .iter()
+                .map(|t| {
+                    serde_json::json!({
+                        "type": "function",
+                        "function": {
+                            "name": t.name,
+                            "description": t.description,
+                            "parameters": t.parameters,
+                        }
+                    })
                 })
-            }).collect();
+                .collect();
             params["tools"] = serde_json::Value::Array(tools_json);
         }
 
@@ -407,13 +412,19 @@ impl InferenceAffinityModelClient {
             .ok_or_else(|| {
                 build_error(
                     StatusCode::ModelCallFailed,
-                    format!("No choices in InferenceAffinity response: {}", response_json),
+                    format!(
+                        "No choices in InferenceAffinity response: {}",
+                        response_json
+                    ),
                 )
             })?;
 
-        let message_obj = choice
-            .get("message")
-            .ok_or_else(|| build_error(StatusCode::ModelCallFailed, "No message in InferenceAffinity response choice"))?;
+        let message_obj = choice.get("message").ok_or_else(|| {
+            build_error(
+                StatusCode::ModelCallFailed,
+                "No message in InferenceAffinity response choice",
+            )
+        })?;
 
         let content = message_obj
             .get("content")
@@ -455,11 +466,10 @@ impl InferenceAffinityModelClient {
         let tool_calls_vec = tool_calls.clone().unwrap_or_default();
 
         let usage = Self::build_usage_metadata(response_json.get("usage"), resolved_model);
-        let finish_reason =
-            Some(Self::resolve_finish_reason(
-                choice.get("finish_reason").and_then(|v| v.as_str()),
-                &tool_calls_vec,
-            ));
+        let finish_reason = Some(Self::resolve_finish_reason(
+            choice.get("finish_reason").and_then(|v| v.as_str()),
+            &tool_calls_vec,
+        ));
         let reasoning_content = message_obj
             .get("reasoning_content")
             .and_then(|v| v.as_str())
@@ -525,10 +535,17 @@ impl BaseModelClient for InferenceAffinityModelClient {
         if !response.status().is_success() {
             let status = response.status();
             let error_text = response.text().await.unwrap_or_default();
-            log::error!("InferenceAffinity API error: status={}, body={}", status, error_text);
+            log::error!(
+                "InferenceAffinity API error: status={}, body={}",
+                status,
+                error_text
+            );
             return Err(build_error(
                 StatusCode::ModelCallFailed,
-                format!("InferenceAffinity API error: status={}, body={}", status, error_text),
+                format!(
+                    "InferenceAffinity API error: status={}, body={}",
+                    status, error_text
+                ),
             ));
         }
 
@@ -744,7 +761,16 @@ impl BaseModelClient for InferenceAffinityModelClient {
         watermark: bool,
         seed: u32,
     ) -> Result<crate::foundation::llm::generation::ImageGenerationResponse, BaseError> {
-        let _ = (model, messages, size, negative_prompt, n, prompt_extend, watermark, seed);
+        let _ = (
+            model,
+            messages,
+            size,
+            negative_prompt,
+            n,
+            prompt_extend,
+            watermark,
+            seed,
+        );
         Err(build_error(
             StatusCode::ModelCallFailed,
             "Image generation is not supported by InferenceAffinityModelClient",
@@ -779,7 +805,19 @@ impl BaseModelClient for InferenceAffinityModelClient {
         negative_prompt: &str,
         seed: Option<u32>,
     ) -> Result<crate::foundation::llm::generation::VideoGenerationResponse, BaseError> {
-        let _ = (model, messages, img_url, audio_url, size, resolution, duration, prompt_extend, watermark, negative_prompt, seed);
+        let _ = (
+            model,
+            messages,
+            img_url,
+            audio_url,
+            size,
+            resolution,
+            duration,
+            prompt_extend,
+            watermark,
+            negative_prompt,
+            seed,
+        );
         Err(build_error(
             StatusCode::ModelCallFailed,
             "Video generation is not supported by InferenceAffinityModelClient",
@@ -808,12 +846,15 @@ impl InferenceAffinityModelClient {
         model: &str,
     ) -> Result<bool, BaseError> {
         let resolved_model = self.resolve_model_name(Some(model), None);
-        let msg_array: Vec<serde_json::Value> = messages.iter().map(|m| {
-            serde_json::json!({
-                "role": m.role,
-                "content": m.content,
+        let msg_array: Vec<serde_json::Value> = messages
+            .iter()
+            .map(|m| {
+                serde_json::json!({
+                    "role": m.role,
+                    "content": m.content,
+                })
             })
-        }).collect();
+            .collect();
 
         let mut body = serde_json::json!({
             "model": resolved_model,
@@ -824,16 +865,19 @@ impl InferenceAffinityModelClient {
         });
 
         if let Some(tool_infos) = tools {
-            let tools_json: Vec<serde_json::Value> = tool_infos.iter().map(|t| {
-                serde_json::json!({
-                    "type": "function",
-                    "function": {
-                        "name": t.name,
-                        "description": t.description,
-                        "parameters": t.parameters,
-                    }
+            let tools_json: Vec<serde_json::Value> = tool_infos
+                .iter()
+                .map(|t| {
+                    serde_json::json!({
+                        "type": "function",
+                        "function": {
+                            "name": t.name,
+                            "description": t.description,
+                            "parameters": t.parameters,
+                        }
+                    })
                 })
-            }).collect();
+                .collect();
             body["tools"] = serde_json::Value::Array(tools_json);
         }
         if let Some(idx) = tools_released_index {
@@ -883,7 +927,10 @@ impl ModelClientFactory for InferenceAffinityFactory {
         model_config: ModelRequestConfig,
         client_config: ModelClientConfig,
     ) -> Result<Box<dyn BaseModelClient>, BaseError> {
-        Ok(Box::new(InferenceAffinityModelClient::new(model_config, client_config)?))
+        Ok(Box::new(InferenceAffinityModelClient::new(
+            model_config,
+            client_config,
+        )?))
     }
 }
 
@@ -918,7 +965,10 @@ mod tests {
         cc.api_key = String::new();
         let client = InferenceAffinityModelClient::new(ModelRequestConfig::default(), cc);
         assert!(client.is_ok(), "empty api_key must be accepted");
-        assert_eq!(client.unwrap().get_client_name(), "InferenceAffinity client");
+        assert_eq!(
+            client.unwrap().get_client_name(),
+            "InferenceAffinity client"
+        );
     }
 
     #[test]
@@ -932,8 +982,12 @@ mod tests {
     #[test]
     fn resolve_model_name_explicit_wins() {
         let client =
-            InferenceAffinityModelClient::new(ModelRequestConfig::default(), client_config()).unwrap();
-        assert_eq!(client.resolve_model_name(Some("explicit-model"), None), "explicit-model");
+            InferenceAffinityModelClient::new(ModelRequestConfig::default(), client_config())
+                .unwrap();
+        assert_eq!(
+            client.resolve_model_name(Some("explicit-model"), None),
+            "explicit-model"
+        );
     }
 
     #[test]
@@ -947,21 +1001,28 @@ mod tests {
     #[test]
     fn resolve_model_name_falls_back_to_response() {
         let client =
-            InferenceAffinityModelClient::new(ModelRequestConfig::default(), client_config()).unwrap();
+            InferenceAffinityModelClient::new(ModelRequestConfig::default(), client_config())
+                .unwrap();
         let resp = serde_json::json!({"model": "response-model"});
-        assert_eq!(client.resolve_model_name(None, Some(&resp)), "response-model");
+        assert_eq!(
+            client.resolve_model_name(None, Some(&resp)),
+            "response-model"
+        );
     }
 
     #[test]
     fn resolve_finish_reason_blank_with_tool_calls() {
         assert_eq!(
-            InferenceAffinityModelClient::resolve_finish_reason(None, &[ToolCall {
-                id: Some("1".into()),
-                type_: "function".into(),
-                name: "f".into(),
-                arguments: "{}".into(),
-                index: Some(0),
-            }]),
+            InferenceAffinityModelClient::resolve_finish_reason(
+                None,
+                &[ToolCall {
+                    id: Some("1".into()),
+                    type_: "function".into(),
+                    name: "f".into(),
+                    arguments: "{}".into(),
+                    index: Some(0),
+                }]
+            ),
             "tool_calls"
         );
     }

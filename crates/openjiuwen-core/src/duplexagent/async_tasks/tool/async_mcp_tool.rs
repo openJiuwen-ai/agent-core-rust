@@ -42,7 +42,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::common::utils::{format_with_schema_full, remove_none_values};
 use crate::duplexagent::async_tasks::api::mcp_async_task_contracts::McpAsyncTaskContracts as C;
 use crate::duplexagent::async_tasks::api::mcp_async_task_prompt_config::McpAsyncTaskPromptConfig;
@@ -55,10 +55,12 @@ use crate::duplexagent::duplex_controller::DuplexController;
 use crate::duplexagent::schema::async_delegation_bridge::AsyncDelegationBridge;
 use crate::duplexagent::schema::deferred_a2a_handoff_settle;
 use crate::duplexagent::schema::keys::PendingRemoteDelegationKeys;
-use crate::foundation::tool::tool_card::Tool;
-use crate::foundation::tool::mcp::McpClient;
 use crate::foundation::tool::mcp::normalizer;
-use crate::foundation::tool::mcp::task::{McpTaskClientCapabilities, McpTaskSupportMode, McpTaskToolCard};
+use crate::foundation::tool::mcp::task::{
+    McpTaskClientCapabilities, McpTaskSupportMode, McpTaskToolCard,
+};
+use crate::foundation::tool::mcp::McpClient;
+use crate::foundation::tool::tool_card::Tool;
 use crate::session::agent_session::TaskScopedAgentSessionApi;
 
 /// Typed kwargs for [`AsyncMcpTool::invoke_with_kwargs`]. Mirrors the Java
@@ -181,8 +183,9 @@ impl AsyncMcpTool {
                 // Mirrors java `formatWithSchema(arguments, inputParams,
                 // /*skipNoneValue=*/ false, skipValidate)`. The separate
                 // `removeNoneValues` below applies skip_none_value after.
-                let formatted = format_with_schema_full(&arguments, input_params, false, skip_validate)
-                    .unwrap_or_else(|_| arguments.clone());
+                let formatted =
+                    format_with_schema_full(&arguments, input_params, false, skip_validate)
+                        .unwrap_or_else(|_| arguments.clone());
                 arguments = if formatted.is_null() || !formatted.is_object() {
                     Value::Object(Map::new())
                 } else {
@@ -278,8 +281,8 @@ impl AsyncMcpTool {
         if let Some(input_resp) = input_resp_util::parse_input_resp_from_tool_args(&arguments) {
             if let Some(sid) = &session_id {
                 if let Some(content) = input_resp_util::try_complete_pending(&input_resp, sid) {
-                    let mcp_task_id =
-                        input_resp_util::string_field(&input_resp, "mcp_task_id").unwrap_or_default();
+                    let mcp_task_id = input_resp_util::string_field(&input_resp, "mcp_task_id")
+                        .unwrap_or_default();
                     log::info!(
                         "[MCP-ASYNC] input_resp short-circuit task={}, tool={}",
                         mcp_task_id,
@@ -481,7 +484,8 @@ impl AsyncMcpTool {
             return;
         };
         if response_meta.is_null()
-            || (response_meta.is_object() && response_meta.as_object().map_or(true, |m| m.is_empty()))
+            || (response_meta.is_object()
+                && response_meta.as_object().map_or(true, |m| m.is_empty()))
         {
             return;
         }
@@ -495,7 +499,10 @@ impl AsyncMcpTool {
                 }
             }
             Err(e) => {
-                log::warn!("[MCP-ASYNC] response_meta sink poisoned, skipping drain: {}", e);
+                log::warn!(
+                    "[MCP-ASYNC] response_meta sink poisoned, skipping drain: {}",
+                    e
+                );
             }
         }
     }
@@ -531,10 +538,7 @@ pub(crate) fn async_handoff_placeholder(task_id: &str, message: &str) -> Value {
         Value::String(C::RESULT_TYPE_HANDOFF.into()),
     );
     let mut meta = Map::new();
-    meta.insert(
-        C::ASYNC_TASK_ID_KEY.into(),
-        Value::String(task_id.into()),
-    );
+    meta.insert(C::ASYNC_TASK_ID_KEY.into(), Value::String(task_id.into()));
     result.insert("_meta".into(), Value::Object(meta));
     Value::Object(result)
 }
@@ -563,7 +567,8 @@ impl Tool for AsyncMcpTool {
         // No-kwargs path == direct tools/call (mirrors java invoke with an
         // empty kwargs map: no task config -> `requiresTaskMode` checks the
         // card + `force_mcp_tasks` only).
-        self.invoke_with_kwargs(inputs, AsyncTaskKwargs::default()).await
+        self.invoke_with_kwargs(inputs, AsyncTaskKwargs::default())
+            .await
     }
 
     async fn invoke_as_stream(&self, _inputs: Value) -> Vec<Result<Value, BaseError>> {
@@ -597,9 +602,15 @@ mod tests {
         let p = async_placeholder(Some("t-1"), "hi", false);
         let m = p.as_object().unwrap();
         assert_eq!(m.get("output").and_then(|v| v.as_str()), Some("hi"));
-        assert_eq!(m.get("result_type").and_then(|v| v.as_str()), Some("answer"));
+        assert_eq!(
+            m.get("result_type").and_then(|v| v.as_str()),
+            Some("answer")
+        );
         let meta = m.get("_meta").unwrap().as_object().unwrap();
-        assert_eq!(meta.get(C::ASYNC_TASK_ID_KEY).and_then(|v| v.as_str()), Some("t-1"));
+        assert_eq!(
+            meta.get(C::ASYNC_TASK_ID_KEY).and_then(|v| v.as_str()),
+            Some("t-1")
+        );
         assert!(meta.get("async_in_flight").is_none());
     }
 
@@ -613,7 +624,10 @@ mod tests {
             .unwrap()
             .as_object()
             .unwrap();
-        assert_eq!(meta.get("async_in_flight").and_then(|v| v.as_bool()), Some(true));
+        assert_eq!(
+            meta.get("async_in_flight").and_then(|v| v.as_bool()),
+            Some(true)
+        );
     }
 
     #[test]
@@ -686,18 +700,39 @@ mod tests {
         #[async_trait]
         impl McpTaskClientCapabilities for NullClient {
             async fn call_tool_with_meta(
-                &self, _: &str, _: &Value, _: Option<&Value>, _: f32,
-            ) -> Result<Value, BaseError> { unreachable!() }
+                &self,
+                _: &str,
+                _: &Value,
+                _: Option<&Value>,
+                _: f32,
+            ) -> Result<Value, BaseError> {
+                unreachable!()
+            }
             async fn create_task(
-                &self, _: &str, _: &Value, _: Option<&Value>, _: f32,
-            ) -> Result<crate::foundation::tool::mcp::task::McpTaskState, BaseError> { unreachable!() }
+                &self,
+                _: &str,
+                _: &Value,
+                _: Option<&Value>,
+                _: f32,
+            ) -> Result<crate::foundation::tool::mcp::task::McpTaskState, BaseError> {
+                unreachable!()
+            }
             async fn get_task(
-                &self, _: &str,
-            ) -> Result<crate::foundation::tool::mcp::task::McpTaskState, BaseError> { unreachable!() }
+                &self,
+                _: &str,
+            ) -> Result<crate::foundation::tool::mcp::task::McpTaskState, BaseError> {
+                unreachable!()
+            }
             async fn submit_task_result(
-                &self, _: &str, _: &Value,
-            ) -> Result<crate::foundation::tool::mcp::task::McpTaskState, BaseError> { unreachable!() }
-            async fn fetch_final_result(&self, _: &str) -> Result<Value, BaseError> { unreachable!() }
+                &self,
+                _: &str,
+                _: &Value,
+            ) -> Result<crate::foundation::tool::mcp::task::McpTaskState, BaseError> {
+                unreachable!()
+            }
+            async fn fetch_final_result(&self, _: &str) -> Result<Value, BaseError> {
+                unreachable!()
+            }
         }
         let card = McpTaskToolCard {
             base: McpToolCard {

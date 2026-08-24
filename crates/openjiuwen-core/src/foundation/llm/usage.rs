@@ -143,8 +143,16 @@ mod tests {
         // Re-serialize and the telemetry keys survive (skip_serializing_if
         // only drops None, not populated values).
         let back = serde_json::to_string(&u).unwrap();
-        assert!(back.contains("\"total_latency\":1.5"), "total_latency lost: {}", back);
-        assert!(back.contains("\"task_id\":\"t-1\""), "task_id lost: {}", back);
+        assert!(
+            back.contains("\"total_latency\":1.5"),
+            "total_latency lost: {}",
+            back
+        );
+        assert!(
+            back.contains("\"task_id\":\"t-1\""),
+            "task_id lost: {}",
+            back
+        );
     }
 
     #[test]

@@ -147,7 +147,11 @@ impl ApiParamMapper {
         }
 
         // Merge defaults for Path/Query/Header; input values override defaults.
-        for loc in [ApiParamLocation::Path, ApiParamLocation::Query, ApiParamLocation::Header] {
+        for loc in [
+            ApiParamLocation::Path,
+            ApiParamLocation::Query,
+            ApiParamLocation::Header,
+        ] {
             let merged = {
                 let mut base = self
                     .defaults
@@ -188,11 +192,23 @@ mod tests {
         assert_eq!(ApiParamLocation::Path.value(), "path");
         assert_eq!(ApiParamLocation::Body.value(), "body");
         assert_eq!(ApiParamLocation::Header.value(), "header");
-        assert_eq!(ApiParamLocation::from_string("QUERY"), ApiParamLocation::Query);
-        assert_eq!(ApiParamLocation::from_string("Path"), ApiParamLocation::Path);
-        assert_eq!(ApiParamLocation::from_string("header"), ApiParamLocation::Header);
+        assert_eq!(
+            ApiParamLocation::from_string("QUERY"),
+            ApiParamLocation::Query
+        );
+        assert_eq!(
+            ApiParamLocation::from_string("Path"),
+            ApiParamLocation::Path
+        );
+        assert_eq!(
+            ApiParamLocation::from_string("header"),
+            ApiParamLocation::Header
+        );
         // Unknown defaults to Body.
-        assert_eq!(ApiParamLocation::from_string("bogus"), ApiParamLocation::Body);
+        assert_eq!(
+            ApiParamLocation::from_string("bogus"),
+            ApiParamLocation::Body
+        );
         assert_eq!(ApiParamLocation::from_string(""), ApiParamLocation::Body);
     }
 
@@ -215,7 +231,10 @@ mod tests {
             obj(&[
                 ("id", obj(&[("location", Value::String("path".into()))])),
                 ("q", obj(&[("location", Value::String("query".into()))])),
-                ("token", obj(&[("location", Value::String("header".into()))])),
+                (
+                    "token",
+                    obj(&[("location", Value::String("header".into()))]),
+                ),
                 ("payload", obj(&[])), // no location → default (Body)
             ]),
         )]);
@@ -259,14 +278,12 @@ mod tests {
             "properties",
             obj(&[("q", obj(&[("location", Value::String("query".into()))]))]),
         )]);
-        let default_queries = obj(&[("q", Value::String("default-q".into())), ("extra", Value::String("d".into()))]);
+        let default_queries = obj(&[
+            ("q", Value::String("default-q".into())),
+            ("extra", Value::String("d".into())),
+        ]);
         let default_paths = obj(&[("id", Value::String("default-id".into()))]);
-        let m = ApiParamMapper::new(
-            schema,
-            default_queries,
-            Value::Null,
-            default_paths,
-        );
+        let m = ApiParamMapper::new(schema, default_queries, Value::Null, default_paths);
         let inputs = obj(&[("q", Value::String("input-q".into()))]);
         let r = m.map(&inputs, ApiParamLocation::Body);
         // Input wins over default for "q".
@@ -301,6 +318,9 @@ mod tests {
             ("b", Value::String("ignored".into())), // not in schema
         ]);
         let r = m.map(&inputs, ApiParamLocation::Body);
-        assert!(r.get(&ApiParamLocation::Query).and_then(|v| v.get("b")).is_none());
+        assert!(r
+            .get(&ApiParamLocation::Query)
+            .and_then(|v| v.get("b"))
+            .is_none());
     }
 }

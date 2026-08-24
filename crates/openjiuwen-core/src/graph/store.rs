@@ -113,15 +113,8 @@ mod tests {
     #[test]
     fn in_memory_store_get_save_delete() {
         let store = InMemoryStore::new();
-        store.save(
-            "s1",
-            "ns1",
-            GraphStoreState::new(json!({"step": 1})),
-        );
-        assert_eq!(
-            store.get("s1", "ns1").unwrap().value()["step"],
-            json!(1)
-        );
+        store.save("s1", "ns1", GraphStoreState::new(json!({"step": 1})));
+        assert_eq!(store.get("s1", "ns1").unwrap().value()["step"], json!(1));
         assert!(store.get("s1", "missing").is_none());
 
         // prefix delete: "ns1" prefix matches "ns1" and "ns1:child"

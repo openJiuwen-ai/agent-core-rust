@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use openjiuwen_core::single_agent::react_agent::ReActAgent;
-use openjiuwen_core::single_agent::controller_agent::ControllerAgent;
 use openjiuwen_core::duplexagent::react::react_controller_agent::DuplexReActAgent;
+use openjiuwen_core::single_agent::controller_agent::ControllerAgent;
+use openjiuwen_core::single_agent::react_agent::ReActAgent;
 
 lazy_static::lazy_static! {
     pub static ref REACT_AGENT_REGISTRY: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<ReActAgent>>>>> =
@@ -84,8 +84,8 @@ pub fn remove_duplex_react_agent(id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use openjiuwen_core::single_agent::agent_card::AgentCard;
     use openjiuwen_core::controller::config::ControllerConfig;
+    use openjiuwen_core::single_agent::agent_card::AgentCard;
 
     #[test]
     fn react_agent_registry_roundtrip() {
@@ -98,7 +98,10 @@ mod tests {
 
     #[test]
     fn controller_agent_registry_roundtrip() {
-        let agent = ControllerAgent::new(AgentCard::new("ctrl1", "CtrlAgent", "test"), ControllerConfig::default());
+        let agent = ControllerAgent::new(
+            AgentCard::new("ctrl1", "CtrlAgent", "test"),
+            ControllerConfig::default(),
+        );
         register_controller_agent("ctrl1", agent);
         assert!(get_controller_agent("ctrl1").is_some());
         assert!(remove_controller_agent("ctrl1"));

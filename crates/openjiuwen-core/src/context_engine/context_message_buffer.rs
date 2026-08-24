@@ -184,9 +184,7 @@ impl ContextMessageBuffer {
             self.history_messages_size = 0;
             return;
         }
-        let hist_end = self
-            .history_messages_size
-            .min(self.context_messages.len());
+        let hist_end = self.history_messages_size.min(self.context_messages.len());
         let mut new_messages: Vec<BaseMessage> = self.context_messages[..hist_end].to_vec();
         new_messages.extend(messages);
         self.context_messages = new_messages;
@@ -308,10 +306,8 @@ mod tests {
 
     #[test]
     fn replace_all_resets_history() {
-        let mut buf = ContextMessageBuffer::from_history(
-            vec![user_msg("h1"), user_msg("h2")],
-            None,
-        );
+        let mut buf =
+            ContextMessageBuffer::from_history(vec![user_msg("h1"), user_msg("h2")], None);
         assert_eq!(buf.history_messages_size(), 2);
         buf.replace_all(vec![user_msg("x"), user_msg("y")]);
         assert_eq!(buf.history_messages_size(), 0);
@@ -340,10 +336,7 @@ mod tests {
 
     #[test]
     fn rebuild_without_cap_keeps_all_as_history() {
-        let buf = ContextMessageBuffer::from_history(
-            vec![user_msg("a"), user_msg("b")],
-            None,
-        );
+        let buf = ContextMessageBuffer::from_history(vec![user_msg("a"), user_msg("b")], None);
         assert_eq!(buf.len(), 2);
         assert_eq!(buf.history_messages_size(), 2);
     }
@@ -351,10 +344,8 @@ mod tests {
     #[test]
     fn get_back_without_history_excludes_history_prefix() {
         // history = 2, then add 2 context messages.
-        let mut buf = ContextMessageBuffer::from_history(
-            vec![user_msg("h1"), user_msg("h2")],
-            None,
-        );
+        let mut buf =
+            ContextMessageBuffer::from_history(vec![user_msg("h1"), user_msg("h2")], None);
         buf.add_back(&[user_msg("c1"), user_msg("c2")]);
         // get_back(None, false) = available minus history prefix.
         assert_eq!(
@@ -370,10 +361,8 @@ mod tests {
 
     #[test]
     fn get_back_size_with_and_without_history() {
-        let mut buf = ContextMessageBuffer::from_history(
-            vec![user_msg("h1"), user_msg("h2")],
-            None,
-        );
+        let mut buf =
+            ContextMessageBuffer::from_history(vec![user_msg("h1"), user_msg("h2")], None);
         buf.add_back(&[user_msg("c1"), user_msg("c2")]);
         // Last 1 with history = "c2"; last 1 without history (context size 2) = "c2".
         assert_eq!(texts(&buf.get_back(Some(1), true)), vec!["c2".to_string()]);
@@ -391,23 +380,22 @@ mod tests {
 
     #[test]
     fn pop_back_removes_and_returns() {
-        let mut buf = ContextMessageBuffer::from_history(
-            vec![user_msg("h1"), user_msg("h2")],
-            None,
-        );
+        let mut buf =
+            ContextMessageBuffer::from_history(vec![user_msg("h1"), user_msg("h2")], None);
         buf.add_back(&[user_msg("c1"), user_msg("c2")]);
         let popped = buf.pop_back(Some(1), false);
         assert_eq!(texts(&popped), vec!["c2".to_string()]);
         assert_eq!(buf.len(), 3);
-        assert_eq!(texts(buf.messages()), vec!["h1".to_string(), "h2".into(), "c1".into()]);
+        assert_eq!(
+            texts(buf.messages()),
+            vec!["h1".to_string(), "h2".into(), "c1".into()]
+        );
     }
 
     #[test]
     fn pop_back_with_history_reduces_history_size() {
-        let mut buf = ContextMessageBuffer::from_history(
-            vec![user_msg("h1"), user_msg("h2")],
-            None,
-        );
+        let mut buf =
+            ContextMessageBuffer::from_history(vec![user_msg("h1"), user_msg("h2")], None);
         buf.add_back(&[user_msg("c1")]);
         // context size = 3 - 2 = 1; pop 2 with history -> pops 1 context + 1 history.
         let popped = buf.pop_back(Some(2), true);
@@ -418,10 +406,8 @@ mod tests {
 
     #[test]
     fn set_messages_without_history_preserves_history_prefix() {
-        let mut buf = ContextMessageBuffer::from_history(
-            vec![user_msg("h1"), user_msg("h2")],
-            None,
-        );
+        let mut buf =
+            ContextMessageBuffer::from_history(vec![user_msg("h1"), user_msg("h2")], None);
         // history_messages_size = 2; replace non-history part.
         buf.set_messages(vec![user_msg("n1"), user_msg("n2")], false);
         assert_eq!(
@@ -433,10 +419,8 @@ mod tests {
 
     #[test]
     fn if_need_resize_drops_front_when_over_2x_cap() {
-        let mut buf = ContextMessageBuffer::from_history(
-            vec![user_msg("a"), user_msg("b")],
-            Some(2),
-        );
+        let mut buf =
+            ContextMessageBuffer::from_history(vec![user_msg("a"), user_msg("b")], Some(2));
         // len=2, cap=2; add 4 more -> len=6 > 2*2=4 -> drop first 2.
         buf.add_back(&[user_msg("c"), user_msg("d"), user_msg("e"), user_msg("f")]);
         assert_eq!(buf.size(), 2);

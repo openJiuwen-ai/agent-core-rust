@@ -22,7 +22,7 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::foundation::llm::tool_call::ToolCall;
 
 /// Request payload describing a pending tool interruption.
@@ -48,7 +48,10 @@ impl InterruptRequest {
     }
 
     pub fn with_message(message: impl Into<String>) -> Self {
-        Self { message: Some(message.into()), ..Default::default() }
+        Self {
+            message: Some(message.into()),
+            ..Default::default()
+        }
     }
 
     pub fn interrupt_id(&self) -> Option<&str> {
@@ -83,7 +86,10 @@ pub struct ToolCallInterruptRequest {
 impl ToolCallInterruptRequest {
     /// Build a tool-call-aware request from a plain interruption request.
     /// Mirrors java `fromToolCall(request, toolCall)`.
-    pub fn from_tool_call(request: Option<&InterruptRequest>, tool_call: Option<&ToolCall>) -> Self {
+    pub fn from_tool_call(
+        request: Option<&InterruptRequest>,
+        tool_call: Option<&ToolCall>,
+    ) -> Self {
         let mut result = Self::default();
         if let Some(req) = request {
             result.base = req.clone();
@@ -139,7 +145,11 @@ impl ToolInterruptError {
             .as_ref()
             .and_then(|r| r.message.clone())
             .unwrap_or_else(|| "Tool execution interrupted".to_string());
-        Self { request, tool_call, message }
+        Self {
+            request,
+            tool_call,
+            message,
+        }
     }
 
     pub fn request(&self) -> Option<&InterruptRequest> {
@@ -248,7 +258,10 @@ mod tests {
         let req = InterruptRequest::with_message("need user input");
         let err = ToolInterruptError::new(Some(req.clone()), Some(tc("c1", "t")));
         assert_eq!(err.to_string(), "need user input");
-        assert_eq!(err.request().unwrap().message.as_deref(), Some("need user input"));
+        assert_eq!(
+            err.request().unwrap().message.as_deref(),
+            Some("need user input")
+        );
         assert_eq!(err.tool_call().unwrap().name, "t");
     }
 
@@ -262,8 +275,14 @@ mod tests {
 
     #[test]
     fn interruption_keys_stable() {
-        assert_eq!(ToolInterruptionState::INTERRUPTION_KEY, "__react_agent_interruption__");
-        assert_eq!(ToolInterruptionState::RESUME_USER_INPUT_KEY, "_resume_user_input");
+        assert_eq!(
+            ToolInterruptionState::INTERRUPTION_KEY,
+            "__react_agent_interruption__"
+        );
+        assert_eq!(
+            ToolInterruptionState::RESUME_USER_INPUT_KEY,
+            "_resume_user_input"
+        );
     }
 
     #[test]
@@ -282,7 +301,10 @@ mod tests {
 
     #[test]
     fn serde_roundtrip_tool_interrupt_entry() {
-        let entry = ToolInterruptEntry::new(Some(tc("c1", "t")), Some(InterruptRequest::with_message("m")));
+        let entry = ToolInterruptEntry::new(
+            Some(tc("c1", "t")),
+            Some(InterruptRequest::with_message("m")),
+        );
         let s = serde_json::to_string(&entry).unwrap();
         let back: ToolInterruptEntry = serde_json::from_str(&s).unwrap();
         assert_eq!(entry, back);
@@ -306,7 +328,10 @@ mod tests {
         // (java subclass serializes base fields inline), not nested under "base".
         let tool = tc("c1", "search");
         let enriched = ToolCallInterruptRequest::from_tool_call(
-            Some(&InterruptRequest { interrupt_id: Some("i1".into()), ..Default::default() }),
+            Some(&InterruptRequest {
+                interrupt_id: Some("i1".into()),
+                ..Default::default()
+            }),
             Some(&tool),
         );
         let s = serde_json::to_string(&enriched).unwrap();

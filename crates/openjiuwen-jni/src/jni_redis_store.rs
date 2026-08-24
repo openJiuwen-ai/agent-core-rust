@@ -65,9 +65,7 @@ fn redis_value_to_json(v: &RedisValue) -> Value {
         RedisValue::Int(i) | RedisValue::Long(i) => serde_json::Number::from(*i).into(),
         RedisValue::Bool(b) => Value::Bool(*b),
         RedisValue::Null => Value::Null,
-        RedisValue::List(items) => {
-            Value::Array(items.iter().map(redis_value_to_json).collect())
-        }
+        RedisValue::List(items) => Value::Array(items.iter().map(redis_value_to_json).collect()),
         RedisValue::Map(map) => {
             let mut obj = serde_json::Map::new();
             for (k, val) in map {
@@ -87,9 +85,7 @@ fn json_to_redis_value(v: &Value) -> RedisValue {
             .map(RedisValue::Long)
             .unwrap_or_else(|| RedisValue::String(n.to_string())),
         Value::String(s) => RedisValue::String(s.clone()),
-        Value::Array(arr) => {
-            RedisValue::List(arr.iter().map(json_to_redis_value).collect())
-        }
+        Value::Array(arr) => RedisValue::List(arr.iter().map(json_to_redis_value).collect()),
         Value::Object(obj) => {
             let mut map = std::collections::BTreeMap::new();
             for (k, val) in obj {
@@ -154,7 +150,9 @@ pub extern "system" fn redis_native_get(
     let key = extract_jstring(&mut env, key);
     let json = match lookup(&h) {
         Some(store) => match store.get(&key) {
-            Ok(v) => serde_json::to_string(&redis_value_to_json(&v)).unwrap_or_else(|_| "null".into()),
+            Ok(v) => {
+                serde_json::to_string(&redis_value_to_json(&v)).unwrap_or_else(|_| "null".into())
+            }
             Err(e) => {
                 log::warn!("redis_native_get: {}", e);
                 "null".into()
@@ -334,12 +332,16 @@ pub fn register_redis_store_methods(env: &mut JNIEnv) {
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeSet"),
-            sig: jni::strings::JNIString::from("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
+            sig: jni::strings::JNIString::from(
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+            ),
             fn_ptr: redis_native_set as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeGet"),
-            sig: jni::strings::JNIString::from("(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
+            sig: jni::strings::JNIString::from(
+                "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+            ),
             fn_ptr: redis_native_get as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
@@ -361,7 +363,9 @@ pub fn register_redis_store_methods(env: &mut JNIEnv) {
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeGetByPrefix"),
-            sig: jni::strings::JNIString::from("(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
+            sig: jni::strings::JNIString::from(
+                "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+            ),
             fn_ptr: redis_native_get_by_prefix as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
@@ -373,7 +377,9 @@ pub fn register_redis_store_methods(env: &mut JNIEnv) {
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeMget"),
-            sig: jni::strings::JNIString::from("(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
+            sig: jni::strings::JNIString::from(
+                "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+            ),
             fn_ptr: redis_native_mget as *mut std::ffi::c_void,
         },
         jni::NativeMethod {

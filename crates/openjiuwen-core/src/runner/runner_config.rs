@@ -299,7 +299,10 @@ mod tests {
     fn default_config_is_non_distributed_fake_mq() {
         let cfg = RunnerConfig::default_config();
         assert!(!cfg.distributed_mode);
-        assert_eq!(cfg.distributed_config.message_queue_config.mq_type(), MessageQueueType::Fake);
+        assert_eq!(
+            cfg.distributed_config.message_queue_config.mq_type(),
+            MessageQueueType::Fake
+        );
         assert_eq!(cfg.distributed_config.request_timeout, 30.0);
     }
 
@@ -321,8 +324,14 @@ mod tests {
 
     #[test]
     fn message_queue_type_roundtrip() {
-        assert_eq!(MessageQueueType::from_str("pulsar"), Some(MessageQueueType::Pulsar));
-        assert_eq!(MessageQueueType::from_str("FAKE"), Some(MessageQueueType::Fake));
+        assert_eq!(
+            MessageQueueType::from_str("pulsar"),
+            Some(MessageQueueType::Pulsar)
+        );
+        assert_eq!(
+            MessageQueueType::from_str("FAKE"),
+            Some(MessageQueueType::Fake)
+        );
         assert_eq!(MessageQueueType::from_str("nope"), None);
         assert_eq!(MessageQueueType::default(), MessageQueueType::Pulsar);
     }
@@ -333,7 +342,10 @@ mod tests {
         let json = serde_json::to_string(&cfg).unwrap();
         let back: RunnerConfig = serde_json::from_str(&json).unwrap();
         assert_eq!(back.distributed_mode, cfg.distributed_mode);
-        assert_eq!(back.distributed_config.request_timeout, cfg.distributed_config.request_timeout);
+        assert_eq!(
+            back.distributed_config.request_timeout,
+            cfg.distributed_config.request_timeout
+        );
         // NB: this rust->rust roundtrip cannot guard the `type` wire key — serde
         // writes and reads the same ident either way, so it stayed green while
         // the key was `type_` and java could not bind it. The literal-key
@@ -352,8 +364,14 @@ mod tests {
     fn message_queue_config_serde_uses_type_not_type_underscore() {
         let cfg = MessageQueueConfig::new(MessageQueueType::Fake);
         let v = serde_json::to_value(&cfg).unwrap();
-        assert!(v.get("type").is_some(), "top-level key must be `type`, got {v}");
-        assert!(v.get("type_").is_none(), "must not emit rust field name type_");
+        assert!(
+            v.get("type").is_some(),
+            "top-level key must be `type`, got {v}"
+        );
+        assert!(
+            v.get("type_").is_none(),
+            "must not emit rust field name type_"
+        );
         assert_eq!(v["type"], "fake");
         // Inbound `type` must bind (java writes `type`).
         let back: MessageQueueConfig =

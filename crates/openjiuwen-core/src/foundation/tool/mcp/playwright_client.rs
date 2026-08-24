@@ -11,9 +11,7 @@ use async_trait::async_trait;
 use crate::common::exception::BaseError;
 use crate::foundation::tool::mcp::sse_client::SseClient;
 use crate::foundation::tool::mcp::stdio_client::StdioMcpClient;
-use crate::foundation::tool::mcp::{
-    McpClient, McpServerConfig, McpToolCard, McpToolResult,
-};
+use crate::foundation::tool::mcp::{McpClient, McpServerConfig, McpToolCard, McpToolResult};
 
 /// Playwright MCP client — delegates to SSE (HTTP path) or stdio (otherwise).
 ///
@@ -28,12 +26,11 @@ impl PlaywrightClient {
     /// `PlaywrightClient(McpServerConfig)`: http(s) path → [`SseClient`],
     /// otherwise → [`StdioMcpClient`].
     pub fn new(config: McpServerConfig) -> Self {
-        let delegate: Box<dyn McpClient> =
-            if config.server_path.starts_with("http") {
-                Box::new(SseClient::new(config))
-            } else {
-                Box::new(StdioMcpClient::new(config))
-            };
+        let delegate: Box<dyn McpClient> = if config.server_path.starts_with("http") {
+            Box::new(SseClient::new(config))
+        } else {
+            Box::new(StdioMcpClient::new(config))
+        };
         Self { delegate }
     }
 }
@@ -60,7 +57,11 @@ impl McpClient for PlaywrightClient {
     async fn list_resources(&self, timeout: f32) -> Result<Vec<serde_json::Value>, BaseError> {
         self.delegate.list_resources(timeout).await
     }
-    async fn read_resource(&self, uri: &str, timeout: f32) -> Result<Vec<serde_json::Value>, BaseError> {
+    async fn read_resource(
+        &self,
+        uri: &str,
+        timeout: f32,
+    ) -> Result<Vec<serde_json::Value>, BaseError> {
         self.delegate.read_resource(uri, timeout).await
     }
     fn server_path(&self) -> &str {

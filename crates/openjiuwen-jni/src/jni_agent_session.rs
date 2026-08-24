@@ -221,11 +221,7 @@ pub extern "system" fn native_mark_superseded(
     } else {
         Some(vec![abandoned_call_id])
     };
-    SupersededHostTaskStore::mark(
-        &session,
-        host,
-        abandoned.as_deref(),
-    );
+    SupersededHostTaskStore::mark(&session, host, abandoned.as_deref());
     log::info!(
         "[BARGE-ATTR] nativeMarkSuperseded sessionId={} hostTaskId={} callId={}",
         session_id,
@@ -275,7 +271,10 @@ pub fn register_agent_session_methods(env: &mut JNIEnv) {
     ];
     if let Ok(class) = env.find_class(CLASS_PATH) {
         if let Err(e) = env.register_native_methods(class, &methods) {
-            log::error!("Failed to register JniAgentSessionApi native methods: {}", e);
+            log::error!(
+                "Failed to register JniAgentSessionApi native methods: {}",
+                e
+            );
         }
     } else {
         log::warn!("JniAgentSessionApi class not found; writeStream-by-sessionId JNI disabled");
@@ -297,10 +296,7 @@ mod tests {
             Some("poi")
         );
         assert_eq!(
-            schema
-                .payload
-                .get("display_style")
-                .and_then(|v| v.as_str()),
+            schema.payload.get("display_style").and_then(|v| v.as_str()),
             Some("result")
         );
     }

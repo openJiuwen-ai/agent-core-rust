@@ -35,7 +35,11 @@ impl TaskSession {
 
     /// Create with a session ID (java `TaskSession(String)`).
     pub fn with_session_id(session_id: &str) -> Self {
-        Self::from_inner(AgentSessionApi::create(Some(session_id), None, AgentCard::None))
+        Self::from_inner(AgentSessionApi::create(
+            Some(session_id),
+            None,
+            AgentCard::None,
+        ))
     }
 
     /// Create with the default session ID (java `TaskSession()`).

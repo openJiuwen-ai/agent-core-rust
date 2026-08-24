@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::controller::legacy::base_controller::BaseController;
 use crate::session::agent_session::{AgentCard, AgentSessionApi};
 use crate::single_agent::legacy::base_agent::LegacyBaseAgent;
@@ -88,7 +88,11 @@ impl ControllerAgent {
             .get("conversation_id")
             .and_then(|v| v.as_str())
             .unwrap_or("default_session");
-        let session_id = if raw.is_empty() { "default_session" } else { raw };
+        let session_id = if raw.is_empty() {
+            "default_session"
+        } else {
+            raw
+        };
         let session = AgentSessionApi::create(Some(session_id), None, AgentCard::None);
         // java preRun(inputs) -> rust pre_run(Some(inputs)).
         session.pre_run(Some(inputs)).await?;

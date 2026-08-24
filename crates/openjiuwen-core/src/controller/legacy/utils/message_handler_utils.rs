@@ -23,7 +23,7 @@
 
 use serde_json::{Map, Value};
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::context_engine::engine::ContextEngine;
 use crate::controller::legacy::event::Event;
 use crate::controller::legacy::task::Task;
@@ -206,7 +206,8 @@ impl MessageHandlerUtils {
         let Some(mut ctx) = context_engine.get_context(session_id).cloned() else {
             return;
         };
-        ctx.add_messages(vec![Self::assistant_to_base(ai_message)]).await;
+        ctx.add_messages(vec![Self::assistant_to_base(ai_message)])
+            .await;
         context_engine.update_context(session_id, ctx);
     }
 
@@ -223,13 +224,10 @@ impl MessageHandlerUtils {
             return;
         };
         let content = value_to_string(task_result);
-        let task_id = event
-            .context
-            .task_id
-            .clone()
-            .unwrap_or_default();
+        let task_id = event.context.task_id.clone().unwrap_or_default();
         let tool_message = ToolMessage::new(&task_id, &content);
-        ctx.add_messages(vec![Self::tool_to_base(&tool_message)]).await;
+        ctx.add_messages(vec![Self::tool_to_base(&tool_message)])
+            .await;
         context_engine.update_context(session_id, ctx);
     }
 
@@ -275,7 +273,10 @@ impl MessageHandlerUtils {
                 }
                 continue;
             }
-            filtered.insert(key.clone(), user_data.get(key).cloned().unwrap_or(Value::Null));
+            filtered.insert(
+                key.clone(),
+                user_data.get(key).cloned().unwrap_or(Value::Null),
+            );
         }
         Ok(filtered)
     }
@@ -371,7 +372,10 @@ mod tests {
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].task_id, "call-1");
         assert_eq!(tasks[0].input.target_name, "search");
-        assert_eq!(tasks[0].input.arguments, Value::String("{\"q\": \"x\"}".into()));
+        assert_eq!(
+            tasks[0].input.arguments,
+            Value::String("{\"q\": \"x\"}".into())
+        );
     }
 
     #[test]
@@ -442,7 +446,11 @@ mod tests {
         let ai = AssistantMessage::new("hi there");
         MessageHandlerUtils::add_ai_message(&ai, &mut ce, "s2").await;
         let event = Event::create_task_completed(
-            "c", "t-1", Value::String("tool-output".into()), None, Vec::new(),
+            "c",
+            "t-1",
+            Value::String("tool-output".into()),
+            None,
+            Vec::new(),
         );
         MessageHandlerUtils::add_tool_result(&event, &mut ce, "s2").await;
         let history = MessageHandlerUtils::get_chat_history(&ce, "s2", 10);

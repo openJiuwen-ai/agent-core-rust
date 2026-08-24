@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::common::exception::BaseError;
 use crate::session::agent_session::{AgentSession, AgentSessionApi};
 use crate::session::stream::StreamMode;
-use crate::session::stream_emitter::StreamWriter;
+use crate::session::stream_emitter::{default_writer, StreamWriter};
 
 use super::agent_stream_event::AgentStreamEvent;
 
@@ -131,7 +131,9 @@ fn ensure_stream_modes_inner(session: &AgentSession, modes: &[StreamMode]) {
         if mgr.get_writer(mode).is_some() {
             continue;
         }
-        mgr.add_writer(mode, StreamWriter::new(mode, emitter.clone()));
+        // Match Java `ensureStreamModes`: each mode gets its default writer with
+        // the mode-specific `fromMap` validator (not a bare unvalidated writer).
+        mgr.add_writer(mode, default_writer(mode, emitter.clone()));
     }
 }
 
@@ -214,12 +216,26 @@ pub(crate) fn write_agent_stream_event_inner(
     // Java has no live_drain; gold keeps U*d text on ASYNC_SUMMARY. With
     // live_drain, an unowned reply_id must not pollute the FG queue.
     if crate::duplexagent::schema::react_round_context::is_background_completion_round() {
+        log::debug!(
+            "agent_stream_event skip (background completion round) event={:?} reply={:?} text={:?}",
+            event.event_type(),
+            event.reply_id(),
+            event.text()
+        );
         return Ok(());
     }
     let mgr = session.stream_writer_manager();
     let emitter = mgr.get_stream_emitter();
     let writer = StreamWriter::new(StreamMode::Custom, emitter);
-    writer.write_sync(event.to_output_schema())
+    let result = writer.write_sync(event.to_output_schema());
+    log::debug!(
+        "agent_stream_event mpsc write event={:?} reply={:?} text={:?} result={}",
+        event.event_type(),
+        event.reply_id(),
+        event.text(),
+        if result.is_ok() { "ok" } else { "err" }
+    );
+    result
 }
 
 #[cfg(test)]
@@ -259,5 +275,35 @@ mod tests {
         notify_reply_id_bound("reply-x");
         assert_eq!(hits.load(AtomicOrdering::SeqCst), 1);
         set_reply_id_bind_handler(None);
+    }
+
+    #[tokio::test]
+    async fn ensure_stream_modes_adds_validated_writers() {
+        // Session with only OUTPUT: ensure_stream_modes must add TRACE/CUSTOM
+        // writers carrying the mode-specific `fromMap` validator (Java
+        // `ensureStreamModes` builds each default writer via its switch).
+        let session = AgentSession::with_id("s");
+        ensure_stream_modes_inner(&session, &[StreamMode::Trace, StreamMode::Custom]);
+
+        let trace = session
+            .stream_writer_manager()
+            .get_writer(StreamMode::Trace)
+            .expect("trace writer should be registered");
+        assert_eq!(trace.schema_type_name(), "TraceSchema");
+
+        // Empty map is rejected by TraceSchema::from_map ("data is null") only
+        // when the validator is wired; a bare StreamWriter would instead frame
+        // it as an OutputSchema and succeed.
+        let err = trace
+            .write_value(serde_json::json!({}))
+            .await
+            .expect_err("empty trace frame should fail validation");
+        assert!(err.to_string().contains("data is null"));
+
+        let custom = session
+            .stream_writer_manager()
+            .get_writer(StreamMode::Custom)
+            .expect("custom writer should be registered");
+        assert_eq!(custom.schema_type_name(), "CustomSchema");
     }
 }

@@ -121,12 +121,7 @@ impl CallbackFramework {
 
     /// Number of total registered callbacks (across all events).
     pub async fn callback_count(&self) -> usize {
-        self.callbacks
-            .lock()
-            .await
-            .values()
-            .map(|v| v.len())
-            .sum()
+        self.callbacks.lock().await.values().map(|v| v.len()).sum()
     }
 
     // ===== Registration =====
@@ -191,7 +186,11 @@ impl CallbackFramework {
         }
 
         if self.enable_logging {
-            log::info!("Registered callback: {} -> {}", event, info.callback_display_name());
+            log::info!(
+                "Registered callback: {} -> {}",
+                event,
+                info.callback_display_name()
+            );
         }
         info
     }
@@ -205,8 +204,20 @@ impl CallbackFramework {
         callback_name: impl Into<String>,
     ) -> CallbackInfo {
         self.register(
-            event, callback, priority, false, "default", HashSet::new(), Vec::new(),
-            None, None, 0, 0.0, None, callback_name, "",
+            event,
+            callback,
+            priority,
+            false,
+            "default",
+            HashSet::new(),
+            Vec::new(),
+            None,
+            None,
+            0,
+            0.0,
+            None,
+            callback_name,
+            "",
         )
         .await
     }
@@ -218,7 +229,8 @@ impl CallbackFramework {
         callback: Callback,
         callback_name: impl Into<String>,
     ) -> CallbackInfo {
-        self.register_simple(event, callback, 0, callback_name).await
+        self.register_simple(event, callback, 0, callback_name)
+            .await
     }
 
     /// Unregister a callback from an event (by id-key surrogate).
@@ -266,7 +278,9 @@ impl CallbackFramework {
     pub async fn unregister_event(&self, event: &str) {
         let removed_keys: Vec<String> = {
             let mut cb_map = self.callbacks.lock().await;
-            cb_map.remove(event).map(|list| list.into_iter().map(|r| r.id_key()).collect())
+            cb_map
+                .remove(event)
+                .map(|list| list.into_iter().map(|r| r.id_key()).collect())
                 .unwrap_or_default()
         };
         {
@@ -295,14 +309,20 @@ impl CallbackFramework {
         kwargs: HashMap<String, Value>,
     ) -> Vec<Value> {
         let resolved_args = if args.is_empty() { Vec::new() } else { args };
-        let mut resolved_kwargs = if kwargs.is_empty() { HashMap::new() } else { kwargs };
+        let mut resolved_kwargs = if kwargs.is_empty() {
+            HashMap::new()
+        } else {
+            kwargs
+        };
 
         if *self.enable_history.lock().await {
-            self.record_history(event, &resolved_args, &resolved_kwargs).await;
+            self.record_history(event, &resolved_args, &resolved_kwargs)
+                .await;
         }
 
         // BEFORE hooks
-        self.execute_hooks(event, HookType::Before, &resolved_args, &resolved_kwargs).await;
+        self.execute_hooks(event, HookType::Before, &resolved_args, &resolved_kwargs)
+            .await;
 
         // Snapshot the event's callbacks (short lock).
         let snapshot: Vec<Registered> = {
@@ -343,7 +363,9 @@ impl CallbackFramework {
                 _ => {}
             }
 
-            let final_args = filter_result.modified_args.unwrap_or_else(|| resolved_args.clone());
+            let final_args = filter_result
+                .modified_args
+                .unwrap_or_else(|| resolved_args.clone());
             let final_kwargs = filter_result
                 .modified_kwargs
                 .unwrap_or_else(|| resolved_kwargs.clone());
@@ -355,7 +377,11 @@ impl CallbackFramework {
             // Invoke. Java wraps in try/catch; a panic in a rust closure is
             // caught via catch_unwind to mirror exception handling.
             let invoke_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                (registered.info.callback.as_ref().expect("registered callback"))(callback_kwargs)
+                (registered
+                    .info
+                    .callback
+                    .as_ref()
+                    .expect("registered callback"))(callback_kwargs)
             }));
 
             match invoke_result {
@@ -420,11 +446,7 @@ impl CallbackFramework {
     }
 
     /// Trigger with just event name + kwargs.
-    pub async fn trigger_kwargs(
-        &self,
-        event: &str,
-        kwargs: HashMap<String, Value>,
-    ) -> Vec<Value> {
+    pub async fn trigger_kwargs(&self, event: &str, kwargs: HashMap<String, Value>) -> Vec<Value> {
         self.trigger(event, Vec::new(), kwargs).await
     }
 
@@ -529,7 +551,13 @@ impl CallbackFramework {
             let args_c = final_args.clone();
             let kwargs_c = final_kwargs.clone();
             let global_filters = self.global_filters.lock().await.clone();
-            let event_filters = self.filters.lock().await.get(event).cloned().unwrap_or_default();
+            let event_filters = self
+                .filters
+                .lock()
+                .await
+                .get(event)
+                .cloned()
+                .unwrap_or_default();
 
             let handle = tokio::spawn(async move {
                 let fr = apply_filters_static(
@@ -551,7 +579,9 @@ impl CallbackFramework {
                 let cb = cb?;
                 let result = if let Some(t) = to {
                     if t > 0.0 {
-                        match timeout(Duration::from_secs_f64(t), run_cb(&cb, callback_kwargs)).await {
+                        match timeout(Duration::from_secs_f64(t), run_cb(&cb, callback_kwargs))
+                            .await
+                        {
                             Ok(v) => v,
                             Err(_) => {
                                 log::error!("Callback {} timed out in parallel", display);
@@ -624,11 +654,16 @@ impl CallbackFramework {
                 Some(cb) => cb,
                 None => continue,
             };
-            let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cb(callback_kwargs))) {
+            let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                cb(callback_kwargs)
+            })) {
                 Ok(v) => v,
                 Err(_) => {
                     if self.enable_logging {
-                        log::error!("Callback {} failed in trigger_until", registered.info.callback_display_name());
+                        log::error!(
+                            "Callback {} failed in trigger_until",
+                            registered.info.callback_display_name()
+                        );
                     }
                     continue;
                 }
@@ -666,7 +701,9 @@ impl CallbackFramework {
             if !registered.info.enabled {
                 continue;
             }
-            let fr = self.apply_filters(event, &registered.info, &args, &kwargs).await;
+            let fr = self
+                .apply_filters(event, &registered.info, &args, &kwargs)
+                .await;
             if fr.action == FilterAction::Stop || fr.action == FilterAction::Skip {
                 continue;
             }
@@ -678,7 +715,8 @@ impl CallbackFramework {
                 Some(cb) => cb,
                 None => continue,
             };
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cb(callback_kwargs)));
+            let result =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cb(callback_kwargs)));
             if let Ok(v) = result {
                 if registered.info.once {
                     self.disable_once(event, &registered.id_key()).await;
@@ -687,7 +725,10 @@ impl CallbackFramework {
                     results.push(v);
                 }
             } else if self.enable_logging {
-                log::error!("Callback {} failed in triggerWithTimeout", registered.info.callback_display_name());
+                log::error!(
+                    "Callback {} failed in triggerWithTimeout",
+                    registered.info.callback_display_name()
+                );
             }
         }
         if start.elapsed().as_secs_f64() > timeout_seconds {
@@ -742,7 +783,8 @@ impl CallbackFramework {
         kwargs: HashMap<String, Value>,
     ) -> Vec<Value> {
         let mut aggregated: Vec<Value> = Vec::new();
-        self.execute_hooks(event, HookType::Before, &args, &kwargs).await;
+        self.execute_hooks(event, HookType::Before, &args, &kwargs)
+            .await;
         let snapshot: Vec<Registered> = {
             let cb_map = self.callbacks.lock().await;
             cb_map.get(event).cloned().unwrap_or_default()
@@ -751,7 +793,9 @@ impl CallbackFramework {
             if !registered.info.enabled {
                 continue;
             }
-            let fr = self.apply_filters(event, &registered.info, &args, &kwargs).await;
+            let fr = self
+                .apply_filters(event, &registered.info, &args, &kwargs)
+                .await;
             if fr.action == FilterAction::Stop {
                 break;
             }
@@ -767,7 +811,9 @@ impl CallbackFramework {
                 Some(cb) => cb,
                 None => continue,
             };
-            let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cb(callback_kwargs))) {
+            let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                cb(callback_kwargs)
+            })) {
                 Ok(v) => v,
                 Err(_) => {
                     if self.enable_metrics {
@@ -775,7 +821,10 @@ impl CallbackFramework {
                         self.update_metric(key, 0.0, true).await;
                     }
                     if self.enable_logging {
-                        log::error!("Callback {} failed in triggerGenerator", registered.info.callback_display_name());
+                        log::error!(
+                            "Callback {} failed in triggerGenerator",
+                            registered.info.callback_display_name()
+                        );
                     }
                     continue;
                 }
@@ -797,7 +846,8 @@ impl CallbackFramework {
         }
         let mut after_kwargs = kwargs.clone();
         after_kwargs.insert("_results".to_string(), Value::Array(aggregated.clone()));
-        self.execute_hooks(event, HookType::After, &args, &after_kwargs).await;
+        self.execute_hooks(event, HookType::After, &args, &after_kwargs)
+            .await;
         aggregated
     }
 
@@ -825,7 +875,11 @@ impl CallbackFramework {
         for registered in transforms {
             let mut callback_kwargs = kwargs.clone();
             callback_kwargs.insert("_args".to_string(), Value::Array(args.clone()));
-            let cb = registered.info.callback.as_ref().expect("transform callback");
+            let cb = registered
+                .info
+                .callback
+                .as_ref()
+                .expect("transform callback");
             result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cb(callback_kwargs)))
                 .unwrap_or(Value::Null);
         }
@@ -860,7 +914,10 @@ impl CallbackFramework {
             timeout,
             "CircuitBreaker",
         ));
-        self.circuit_breakers.lock().await.insert(key.clone(), breaker.clone());
+        self.circuit_breakers
+            .lock()
+            .await
+            .insert(key.clone(), breaker.clone());
         self.add_filter(event, breaker).await;
     }
 
@@ -874,26 +931,36 @@ impl CallbackFramework {
         kwargs: &HashMap<String, Value>,
     ) -> FilterResult {
         let global = self.global_filters.lock().await.clone();
-        let event_filters = self.filters.lock().await.get(event).cloned().unwrap_or_default();
+        let event_filters = self
+            .filters
+            .lock()
+            .await
+            .get(event)
+            .cloned()
+            .unwrap_or_default();
         let cb_filters = {
             let cb_map = self.callbacks.lock().await;
-            cb_map.get(event)
+            cb_map
+                .get(event)
                 .and_then(|list| list.iter().find(|r| r.id_key() == callback_info.id_key()))
                 .map(|r| r.filters.clone())
                 .unwrap_or_default()
         };
-        apply_filters_static(event, callback_info, args, kwargs, &global, &event_filters, &cb_filters)
+        apply_filters_static(
+            event,
+            callback_info,
+            args,
+            kwargs,
+            &global,
+            &event_filters,
+            &cb_filters,
+        )
     }
 
     // ===== Hooks =====
 
     /// Add a lifecycle hook to an event.
-    pub async fn add_hook(
-        &self,
-        event: impl Into<String>,
-        hook_type: HookType,
-        hook: Hook,
-    ) {
+    pub async fn add_hook(&self, event: impl Into<String>, hook_type: HookType, hook: Hook) {
         let event = event.into();
         let mut hooks = self.hooks.lock().await;
         hooks
@@ -920,7 +987,9 @@ impl CallbackFramework {
         let mut hook_kwargs = kwargs.clone();
         hook_kwargs.insert("_args".to_string(), Value::Array(args.to_vec()));
         for hook in hook_list {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hook(hook_kwargs.clone())));
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                hook(hook_kwargs.clone())
+            }));
         }
     }
 
@@ -1014,7 +1083,10 @@ impl CallbackFramework {
             let mut m = HashMap::new();
             m.insert("event".to_string(), Value::String(r.event.clone()));
             m.insert("args".to_string(), Value::Array(r.args.clone()));
-            m.insert("kwargs".to_string(), Value::Object(r.kwargs.clone().into_iter().collect()));
+            m.insert(
+                "kwargs".to_string(),
+                Value::Object(r.kwargs.clone().into_iter().collect()),
+            );
             m.insert("timestamp".to_string(), Value::from(r.timestamp));
             out.push(m);
         }
@@ -1036,12 +1108,7 @@ impl CallbackFramework {
         }
     }
 
-    async fn record_history(
-        &self,
-        event: &str,
-        args: &[Value],
-        kwargs: &HashMap<String, Value>,
-    ) {
+    async fn record_history(&self, event: &str, args: &[Value], kwargs: &HashMap<String, Value>) {
         let record = HistoryRecord {
             event: event.to_string(),
             args: args.to_vec(),
@@ -1091,10 +1158,7 @@ impl CallbackFramework {
         let metrics = self.metrics.lock().await;
         for (key, m) in metrics.iter() {
             let map = m.to_map();
-            metrics_state.insert(
-                key.clone(),
-                Value::Object(map.into_iter().collect()),
-            );
+            metrics_state.insert(key.clone(), Value::Object(map.into_iter().collect()));
         }
         drop(metrics);
         state.insert("metrics".into(), Value::Object(metrics_state));
@@ -1129,7 +1193,8 @@ impl CallbackFramework {
         let mut events: Vec<String> = cb_map.keys().cloned().collect();
         if let Some(ns) = namespace {
             events.retain(|event| {
-                cb_map.get(event)
+                cb_map
+                    .get(event)
                     .map(|list| list.iter().any(|r| r.info.namespace == ns))
                     .unwrap_or(false)
             });
@@ -1144,17 +1209,26 @@ impl CallbackFramework {
         if let Some(list) = cb_map.get(event) {
             for r in list {
                 let mut info = HashMap::new();
-                info.insert("name".to_string(), Value::String(r.info.callback_display_name()));
+                info.insert(
+                    "name".to_string(),
+                    Value::String(r.info.callback_display_name()),
+                );
                 info.insert("priority".to_string(), Value::from(r.info.priority));
                 info.insert("enabled".to_string(), Value::from(r.info.enabled));
-                info.insert("namespace".to_string(), Value::String(r.info.namespace.clone()));
+                info.insert(
+                    "namespace".to_string(),
+                    Value::String(r.info.namespace.clone()),
+                );
                 info.insert(
                     "tags".to_string(),
                     Value::Array(r.info.tags.iter().cloned().map(Value::String).collect()),
                 );
                 info.insert("once".to_string(), Value::from(r.info.once));
                 info.insert("max_retries".to_string(), Value::from(r.info.max_retries));
-                info.insert("timeout".to_string(), r.info.timeout.map(Value::from).unwrap_or(Value::Null));
+                info.insert(
+                    "timeout".to_string(),
+                    r.info.timeout.map(Value::from).unwrap_or(Value::Null),
+                );
                 out.push(info);
             }
         }
@@ -1181,15 +1255,24 @@ impl CallbackFramework {
         let metrics_count = self.metrics.lock().await.len();
         let mut stats = HashMap::new();
         stats.insert("total_events".to_string(), Value::from(total_events as i64));
-        stats.insert("total_callbacks".to_string(), Value::from(total_callbacks as i64));
+        stats.insert(
+            "total_callbacks".to_string(),
+            Value::from(total_callbacks as i64),
+        );
         stats.insert(
             "namespaces".to_string(),
             Value::Array(namespaces.into_iter().map(Value::String).collect()),
         );
-        stats.insert("total_filters".to_string(), Value::from(total_filters as i64));
+        stats.insert(
+            "total_filters".to_string(),
+            Value::from(total_filters as i64),
+        );
         stats.insert("total_chains".to_string(), Value::from(total_chains as i64));
         stats.insert("history_size".to_string(), Value::from(history_size as i64));
-        stats.insert("metrics_collected".to_string(), Value::from(metrics_count as i64));
+        stats.insert(
+            "metrics_collected".to_string(),
+            Value::from(metrics_count as i64),
+        );
         stats
     }
 
@@ -1224,8 +1307,20 @@ impl CallbackFramework {
         callback_name: impl Into<String>,
     ) -> CallbackInfo {
         self.register(
-            event, callback, priority, once, namespace, tags, event_filters,
-            rollback_handler, error_handler, max_retries, retry_delay, timeout, callback_name, "",
+            event,
+            callback,
+            priority,
+            once,
+            namespace,
+            tags,
+            event_filters,
+            rollback_handler,
+            error_handler,
+            max_retries,
+            retry_delay,
+            timeout,
+            callback_name,
+            "",
         )
         .await
     }
@@ -1240,7 +1335,10 @@ impl CallbackFramework {
         pass_args: bool,
     ) -> Callback {
         Arc::new(move |kwargs: HashMap<String, Value>| {
-            let args_val = kwargs.get("_args").cloned().unwrap_or(Value::Array(Vec::new()));
+            let args_val = kwargs
+                .get("_args")
+                .cloned()
+                .unwrap_or(Value::Array(Vec::new()));
             let args_arr = args_val.as_array().cloned().unwrap_or_default();
             let fw = self.clone();
             let results = if pass_args {
@@ -1253,7 +1351,9 @@ impl CallbackFramework {
             if pass_result {
                 let mut result_kwargs = kwargs.clone();
                 result_kwargs.insert("result".to_string(), result.clone());
-                let _ = self.clone().blocking_trigger(&event, args_arr, result_kwargs);
+                let _ = self
+                    .clone()
+                    .blocking_trigger(&event, args_arr, result_kwargs);
             }
             result
         })
@@ -1276,13 +1376,18 @@ impl CallbackFramework {
                 event_kwargs.extend(kwargs.clone());
                 event_kwargs.insert(result_key.clone(), result.clone());
             }
-            let args_val = kwargs.get("_args").cloned().unwrap_or(Value::Array(Vec::new()));
+            let args_val = kwargs
+                .get("_args")
+                .cloned()
+                .unwrap_or(Value::Array(Vec::new()));
             let args_arr = if include_args {
                 args_val.as_array().cloned().unwrap_or_default()
             } else {
                 Vec::new()
             };
-            let _ = self.clone().blocking_trigger(&event, args_arr, event_kwargs);
+            let _ = self
+                .clone()
+                .blocking_trigger(&event, args_arr, event_kwargs);
             result
         })
     }
@@ -1296,7 +1401,11 @@ impl CallbackFramework {
         wrapped: Callback,
         item_key: String,
     ) -> Callback {
-        let mode = if item_key == "result" { "once" } else { "per_item" };
+        let mode = if item_key == "result" {
+            "once"
+        } else {
+            "per_item"
+        };
         self.emits_stream_full(event, wrapped, item_key, true, mode.to_string())
     }
 
@@ -1325,14 +1434,20 @@ impl CallbackFramework {
                 .cloned()
                 .unwrap_or_default();
             let trigger_args = if pass_args { original_args } else { Vec::new() };
-            let key = if item_key.is_empty() { "item".to_string() } else { item_key.clone() };
+            let key = if item_key.is_empty() {
+                "item".to_string()
+            } else {
+                item_key.clone()
+            };
             if stream_mode == "once" {
                 let mut event_kwargs = HashMap::new();
                 if pass_args {
                     event_kwargs.extend(kwargs.clone());
                 }
                 event_kwargs.insert(key.clone(), Value::Array(collected.clone()));
-                let _ = self.clone().blocking_trigger(&event, trigger_args, event_kwargs);
+                let _ = self
+                    .clone()
+                    .blocking_trigger(&event, trigger_args, event_kwargs);
             } else {
                 for item in &collected {
                     let mut event_kwargs = HashMap::new();
@@ -1340,7 +1455,9 @@ impl CallbackFramework {
                         event_kwargs.extend(kwargs.clone());
                     }
                     event_kwargs.insert(key.clone(), item.clone());
-                    let _ = self.clone().blocking_trigger(&event, trigger_args.clone(), event_kwargs);
+                    let _ =
+                        self.clone()
+                            .blocking_trigger(&event, trigger_args.clone(), event_kwargs);
                 }
             }
             Value::Array(collected)
@@ -1358,25 +1475,44 @@ impl CallbackFramework {
         on_error_event: Option<String>,
     ) -> Callback {
         Arc::new(move |kwargs: HashMap<String, Value>| {
-            let args_val = kwargs.get("_args").cloned().unwrap_or(Value::Array(Vec::new()));
+            let args_val = kwargs
+                .get("_args")
+                .cloned()
+                .unwrap_or(Value::Array(Vec::new()));
             let args_arr = args_val.as_array().cloned().unwrap_or_default();
             if pass_args {
-                let _ = self.clone().blocking_trigger(&before_event, args_arr.clone(), kwargs.clone());
+                let _ =
+                    self.clone()
+                        .blocking_trigger(&before_event, args_arr.clone(), kwargs.clone());
             } else {
                 let _ = self.clone().blocking_trigger_event(&before_event);
             }
-            let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| wrapped(kwargs.clone()))) {
+            let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                wrapped(kwargs.clone())
+            })) {
                 Ok(v) => v,
                 Err(_) => {
                     if let Some(err_event) = &on_error_event {
                         let mut err_kwargs = kwargs.clone();
-                        err_kwargs.insert("error".to_string(), Value::String("wrapped failed".to_string()));
+                        err_kwargs.insert(
+                            "error".to_string(),
+                            Value::String("wrapped failed".to_string()),
+                        );
                         if pass_args {
-                            let _ = self.clone().blocking_trigger(err_event, args_arr.clone(), err_kwargs);
+                            let _ = self.clone().blocking_trigger(
+                                err_event,
+                                args_arr.clone(),
+                                err_kwargs,
+                            );
                         } else {
                             let mut err_only = HashMap::new();
-                            err_only.insert("error".to_string(), Value::String("wrapped failed".to_string()));
-                            let _ = self.clone().blocking_trigger(err_event, Vec::new(), err_only);
+                            err_only.insert(
+                                "error".to_string(),
+                                Value::String("wrapped failed".to_string()),
+                            );
+                            let _ = self
+                                .clone()
+                                .blocking_trigger(err_event, Vec::new(), err_only);
                         }
                     }
                     return Value::Null;
@@ -1386,14 +1522,20 @@ impl CallbackFramework {
                 let mut after_kwargs = kwargs.clone();
                 after_kwargs.insert("result".to_string(), result.clone());
                 if pass_args {
-                    let _ = self.clone().blocking_trigger(&after_event, args_arr, after_kwargs);
+                    let _ = self
+                        .clone()
+                        .blocking_trigger(&after_event, args_arr, after_kwargs);
                 } else {
                     let mut result_only = HashMap::new();
                     result_only.insert("result".to_string(), result.clone());
-                    let _ = self.clone().blocking_trigger(&after_event, Vec::new(), result_only);
+                    let _ = self
+                        .clone()
+                        .blocking_trigger(&after_event, Vec::new(), result_only);
                 }
             } else if pass_args {
-                let _ = self.clone().blocking_trigger(&after_event, args_arr, kwargs.clone());
+                let _ = self
+                    .clone()
+                    .blocking_trigger(&after_event, args_arr, kwargs.clone());
             } else {
                 let _ = self.clone().blocking_trigger_event(&after_event);
             }
@@ -1405,11 +1547,17 @@ impl CallbackFramework {
     /// (mirrors `transformIo(input_transform=, output_transform=)`).
     pub fn transform_io(
         wrapped: Callback,
-        input_transform: Option<Arc<dyn Fn(HashMap<String, Value>) -> HashMap<String, Value> + Send + Sync>>,
+        input_transform: Option<
+            Arc<dyn Fn(HashMap<String, Value>) -> HashMap<String, Value> + Send + Sync>,
+        >,
         output_transform: Option<Arc<dyn Fn(Value) -> Value + Send + Sync>>,
     ) -> Callback {
         Arc::new(move |kwargs: HashMap<String, Value>| {
-            let final_kwargs = if let Some(it) = &input_transform { it(kwargs.clone()) } else { kwargs };
+            let final_kwargs = if let Some(it) = &input_transform {
+                it(kwargs.clone())
+            } else {
+                kwargs
+            };
             let mut result = wrapped(final_kwargs);
             if let Some(ot) = &output_transform {
                 result = ot(result);
@@ -1432,9 +1580,14 @@ impl CallbackFramework {
         Arc::new(move |kwargs: HashMap<String, Value>| {
             let mut final_kwargs = kwargs.clone();
             if let Some(input_ev) = &input_event {
-                let args_val = kwargs.get("_args").cloned().unwrap_or(Value::Array(Vec::new()));
+                let args_val = kwargs
+                    .get("_args")
+                    .cloned()
+                    .unwrap_or(Value::Array(Vec::new()));
                 let args_arr = args_val.as_array().cloned().unwrap_or_default();
-                let results = self.clone().blocking_trigger_transform(input_ev, args_arr, kwargs.clone());
+                let results =
+                    self.clone()
+                        .blocking_trigger_transform(input_ev, args_arr, kwargs.clone());
                 if let Some(last) = results.last() {
                     if let Some(map) = last.as_object() {
                         let mut m = HashMap::new();
@@ -1449,7 +1602,9 @@ impl CallbackFramework {
             if let Some(output_ev) = &output_event {
                 let mut out_kwargs = HashMap::new();
                 out_kwargs.insert(result_key.clone(), result.clone());
-                let results = self.clone().blocking_trigger_transform(output_ev, Vec::new(), out_kwargs);
+                let results =
+                    self.clone()
+                        .blocking_trigger_transform(output_ev, Vec::new(), out_kwargs);
                 if let Some(last) = results.last() {
                     result = last.clone();
                 }
@@ -1518,9 +1673,14 @@ impl CallbackFramework {
             }
             let mut callback_kwargs = kwargs.clone();
             callback_kwargs.insert("_args".to_string(), Value::Array(args.clone()));
-            let cb = registered.info.callback.as_ref().expect("transform callback");
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cb(callback_kwargs)))
-                .unwrap_or(Value::Null);
+            let cb = registered
+                .info
+                .callback
+                .as_ref()
+                .expect("transform callback");
+            let result =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cb(callback_kwargs)))
+                    .unwrap_or(Value::Null);
             if !result.is_null() {
                 results.push(result);
             }
@@ -1541,12 +1701,17 @@ impl CallbackFramework {
         args: Vec<Value>,
         kwargs: HashMap<String, Value>,
     ) -> Vec<Value> {
-        block_on_trigger(self, move |fw| async move { fw.trigger(event, args, kwargs).await })
+        block_on_trigger(self, move |fw| async move {
+            fw.trigger(event, args, kwargs).await
+        })
     }
 
     fn blocking_trigger_event(self: Arc<Self>, event: &str) -> Vec<Value> {
         let event = event.to_string();
-        block_on_trigger(self, move |fw| async move { fw.trigger_event(&event).await })
+        block_on_trigger(
+            self,
+            move |fw| async move { fw.trigger_event(&event).await },
+        )
     }
 
     fn blocking_trigger_transform(
@@ -1609,7 +1774,11 @@ fn apply_filters_static(
     let mut current_args = args.to_vec();
     let mut current_kwargs = kwargs.clone();
 
-    for filter in global.iter().chain(event_filters.iter()).chain(cb_filters.iter()) {
+    for filter in global
+        .iter()
+        .chain(event_filters.iter())
+        .chain(cb_filters.iter())
+    {
         let result = filter.filter(event, callback_info, &current_args, &current_kwargs);
         match result.action {
             FilterAction::Stop | FilterAction::Skip => return result,
@@ -1668,15 +1837,11 @@ mod tests {
         CallbackFramework::new()
     }
     fn echo_cb() -> Callback {
-        Arc::new(|mut kw: HashMap<String, Value>| {
-            kw.remove("_args").unwrap_or(Value::Null)
-        })
+        Arc::new(|mut kw: HashMap<String, Value>| kw.remove("_args").unwrap_or(Value::Null))
     }
     fn echo_kwarg(key: &str) -> Callback {
         let key = key.to_string();
-        Arc::new(move |kw: HashMap<String, Value>| {
-            kw.get(&key).cloned().unwrap_or(Value::Null)
-        })
+        Arc::new(move |kw: HashMap<String, Value>| kw.get(&key).cloned().unwrap_or(Value::Null))
     }
 
     #[tokio::test]
@@ -1693,9 +1858,22 @@ mod tests {
     async fn trigger_skips_transform_callbacks() {
         let fw = make_fw();
         fw.register(
-            "e", echo_cb(), 0, false, "default", HashSet::new(), Vec::new(),
-            None, None, 0, 0.0, None, "t", "transform",
-        ).await;
+            "e",
+            echo_cb(),
+            0,
+            false,
+            "default",
+            HashSet::new(),
+            Vec::new(),
+            None,
+            None,
+            0,
+            0.0,
+            None,
+            "t",
+            "transform",
+        )
+        .await;
         let results = fw.trigger("e", vec![Value::from(1)], HashMap::new()).await;
         assert!(results.is_empty());
     }
@@ -1716,9 +1894,22 @@ mod tests {
     async fn once_callback_disabled_after_trigger() {
         let fw = make_fw();
         fw.register(
-            "e", echo_cb(), 0, true, "default", HashSet::new(), Vec::new(),
-            None, None, 0, 0.0, None, "once", "",
-        ).await;
+            "e",
+            echo_cb(),
+            0,
+            true,
+            "default",
+            HashSet::new(),
+            Vec::new(),
+            None,
+            None,
+            0,
+            0.0,
+            None,
+            "once",
+            "",
+        )
+        .await;
         let r1 = fw.trigger_event("e").await;
         assert_eq!(r1.len(), 1);
         let r2 = fw.trigger_event("e").await;
@@ -1729,7 +1920,10 @@ mod tests {
     async fn global_filter_stop_breaks_trigger() {
         let fw = make_fw();
         fw.register_named("e", echo_cb(), "cb").await;
-        fw.add_global_filter(Arc::new(crate::runner::callback::filter::AuthFilter::new("admin"))).await;
+        fw.add_global_filter(Arc::new(crate::runner::callback::filter::AuthFilter::new(
+            "admin",
+        )))
+        .await;
         // No user_role -> skip every callback.
         let results = fw.trigger_event("e").await;
         assert!(results.is_empty());
@@ -1766,9 +1960,22 @@ mod tests {
             Value::Object(m)
         });
         fw.register(
-            "e", inc, 0, false, "default", HashSet::new(), Vec::new(),
-            None, None, 1, 0.0, None, "inc", "",
-        ).await;
+            "e",
+            inc,
+            0,
+            false,
+            "default",
+            HashSet::new(),
+            Vec::new(),
+            None,
+            None,
+            1,
+            0.0,
+            None,
+            "inc",
+            "",
+        )
+        .await;
         let mut kw = HashMap::new();
         kw.insert("n".to_string(), Value::from(0));
         let res = fw.trigger_chain("e", Vec::new(), kw).await;
@@ -1785,9 +1992,22 @@ mod tests {
             Value::Object(m)
         });
         fw.register(
-            "e", t, 0, false, "default", HashSet::new(), Vec::new(),
-            None, None, 0, 0.0, None, "t", "transform",
-        ).await;
+            "e",
+            t,
+            0,
+            false,
+            "default",
+            HashSet::new(),
+            Vec::new(),
+            None,
+            None,
+            0,
+            0.0,
+            None,
+            "t",
+            "transform",
+        )
+        .await;
         let mut kw = HashMap::new();
         kw.insert("n".to_string(), Value::from(5));
         let r = fw.trigger_transform("e", Vec::new(), kw).await;
@@ -1824,7 +2044,10 @@ mod tests {
         fw.register_named("e2", echo_cb(), "b").await;
         let stats = fw.statistics().await;
         assert_eq!(stats.get("total_events").and_then(|v| v.as_i64()), Some(2));
-        assert_eq!(stats.get("total_callbacks").and_then(|v| v.as_i64()), Some(2));
+        assert_eq!(
+            stats.get("total_callbacks").and_then(|v| v.as_i64()),
+            Some(2)
+        );
     }
 
     #[tokio::test]
@@ -1839,10 +2062,40 @@ mod tests {
     #[tokio::test]
     async fn unregister_namespace() {
         let fw = make_fw();
-        fw.register("e", echo_cb(), 0, false, "ns1", HashSet::new(), Vec::new(),
-            None, None, 0, 0.0, None, "a", "").await;
-        fw.register("e", echo_cb(), 0, false, "ns2", HashSet::new(), Vec::new(),
-            None, None, 0, 0.0, None, "b", "").await;
+        fw.register(
+            "e",
+            echo_cb(),
+            0,
+            false,
+            "ns1",
+            HashSet::new(),
+            Vec::new(),
+            None,
+            None,
+            0,
+            0.0,
+            None,
+            "a",
+            "",
+        )
+        .await;
+        fw.register(
+            "e",
+            echo_cb(),
+            0,
+            false,
+            "ns2",
+            HashSet::new(),
+            Vec::new(),
+            None,
+            None,
+            0,
+            0.0,
+            None,
+            "b",
+            "",
+        )
+        .await;
         fw.unregister_namespace("ns1").await;
         let r = fw.trigger_event("e").await;
         assert_eq!(r.len(), 1, "only ns2 callback remains");
@@ -1855,12 +2108,22 @@ mod tests {
         let after_called = Arc::new(std::sync::Mutex::new(false));
         let b = before_called.clone();
         let a = after_called.clone();
-        fw.add_hook("e", HookType::Before, Arc::new(move |_| {
-            *b.lock().unwrap() = true;
-        })).await;
-        fw.add_hook("e", HookType::After, Arc::new(move |_| {
-            *a.lock().unwrap() = true;
-        })).await;
+        fw.add_hook(
+            "e",
+            HookType::Before,
+            Arc::new(move |_| {
+                *b.lock().unwrap() = true;
+            }),
+        )
+        .await;
+        fw.add_hook(
+            "e",
+            HookType::After,
+            Arc::new(move |_| {
+                *a.lock().unwrap() = true;
+            }),
+        )
+        .await;
         fw.register_named("e", echo_cb(), "cb").await;
         let _ = fw.trigger_event("e").await;
         assert!(*before_called.lock().unwrap());

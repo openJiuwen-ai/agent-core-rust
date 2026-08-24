@@ -190,9 +190,7 @@ impl PyA2aServer {
                 };
                 // /health body — mirrors jiuwen_sa's /health (core_backend).
                 // WebUI probes this for the nav/pc rust/python core badge.
-                let health = core_backend.map(|cb| {
-                    serde_json::json!({ "core_backend": cb })
-                });
+                let health = core_backend.map(|cb| serde_json::json!({ "core_backend": cb }));
                 if let Err(e) =
                     server::serve_with_shutdown(card, executor, addr, shutdown, health).await
                 {
@@ -255,13 +253,20 @@ struct PyA2aExecutor {
 }
 
 impl AgentExecutor for PyA2aExecutor {
-    fn execute(&self, ctx: ExecutorContext) -> BoxStream<'static, Result<StreamResponse, A2AError>> {
+    fn execute(
+        &self,
+        ctx: ExecutorContext,
+    ) -> BoxStream<'static, Result<StreamResponse, A2AError>> {
         let task_id: String = ctx.task_id.to_string();
         let context_id: String = ctx.context_id.clone();
         let query: String = ctx
             .message
             .as_ref()
-            .and_then(|m| m.parts.iter().find_map(|p| p.as_text().map(|s| s.to_string())))
+            .and_then(|m| {
+                m.parts
+                    .iter()
+                    .find_map(|p| p.as_text().map(|s| s.to_string()))
+            })
             .unwrap_or_default();
         let invoke = self.invoke_handler.clone();
         let stream = self.stream_handler.clone();
@@ -273,10 +278,8 @@ impl AgentExecutor for PyA2aExecutor {
         let _ = tx.try_send(Ok(task_state(TaskState::Working, &task_id, &context_id)));
 
         pyo3_asyncio::tokio::get_runtime().spawn(async move {
-            if let Err(e) = drive_handlers(
-                invoke, stream, event_loop, query, &task_id, &context_id, tx,
-            )
-            .await
+            if let Err(e) =
+                drive_handlers(invoke, stream, event_loop, query, &task_id, &context_id, tx).await
             {
                 log::error!("PyA2aExecutor: drive failed: {}", e);
             }
@@ -328,9 +331,8 @@ async fn drive_handlers(
     context_id: &str,
     tx: mpsc::Sender<Result<StreamResponse, A2AError>>,
 ) -> PyResult<()> {
-    let event_loop = event_loop.ok_or_else(|| {
-        PyRuntimeError::new_err("PyA2aExecutor: no python event loop captured")
-    })?;
+    let event_loop = event_loop
+        .ok_or_else(|| PyRuntimeError::new_err("PyA2aExecutor: no python event loop captured"))?;
     let (handler, is_stream) = if let Some(s) = stream {
         (s, true)
     } else if let Some(i) = invoke {
@@ -419,10 +421,7 @@ async fn drive_handlers(
 /// released. When the python loop runs the coroutine to completion, the
 /// callback fires (on the loop thread) → oneshot resolves → the await wakes →
 /// we re-acquire the GIL to read the future's `.result()`.
-async fn schedule_coroutine(
-    coro: &Py<PyAny>,
-    event_loop: &Py<PyAny>,
-) -> PyResult<Py<PyAny>> {
+async fn schedule_coroutine(coro: &Py<PyAny>, event_loop: &Py<PyAny>) -> PyResult<Py<PyAny>> {
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     // Arc<Mutex<Option<Sender>>> shared between the closure and the awaiting
     // task; the closure (fired on the python loop thread) drains the sender.
@@ -505,15 +504,20 @@ fn map_agent_result(item: &Py<PyAny>, task_id: &str, context_id: &str) -> Vec<St
             // TaskStatus is a str-enum: serialized as "completed" / "input-required"
             // / "working" / "failed" / "canceled" etc. (may come back as a bare
             // string or, under some encoders, an object with .value).
-            s.as_str()
-                .map(|x| x.to_string())
-                .or_else(|| s.get("value").and_then(|v| v.as_str()).map(|x| x.to_string()))
+            s.as_str().map(|x| x.to_string()).or_else(|| {
+                s.get("value")
+                    .and_then(|v| v.as_str())
+                    .map(|x| x.to_string())
+            })
         })
         .unwrap_or_default();
     let state = parse_task_state(&status_str);
     let is_terminal = matches!(
         state,
-        TaskState::Completed | TaskState::Failed | TaskState::Canceled | TaskState::Rejected
+        TaskState::Completed
+            | TaskState::Failed
+            | TaskState::Canceled
+            | TaskState::Rejected
             | TaskState::InputRequired
     );
 
@@ -564,7 +568,12 @@ fn map_agent_result(item: &Py<PyAny>, task_id: &str, context_id: &str) -> Vec<St
     }
 
     if is_terminal {
-        out.push(terminal_task(state.clone(), &reply_text, task_id, context_id));
+        out.push(terminal_task(
+            state.clone(),
+            &reply_text,
+            task_id,
+            context_id,
+        ));
     }
 
     // If the handler yielded an AgentResult with no artifacts and a terminal

@@ -124,11 +124,7 @@ impl TaskMatcher for PriorityOverrideTaskMatcher {
         if !result.matched() {
             return MatchResult::no_match(self.delegate.get_matcher_id(), self.priority);
         }
-        MatchResult::relabel(
-            &result,
-            result.matcher_id(),
-            self.priority,
-        )
+        MatchResult::relabel(&result, result.matcher_id(), self.priority)
     }
 
     fn build_tool_calls(
@@ -140,7 +136,11 @@ impl TaskMatcher for PriorityOverrideTaskMatcher {
         self.delegate.build_tool_calls(result, context, task)
     }
 
-    fn build_assistant_message(&self, tool_calls: &[ToolCall], result: &MatchResult) -> BaseMessage {
+    fn build_assistant_message(
+        &self,
+        tool_calls: &[ToolCall],
+        result: &MatchResult,
+    ) -> BaseMessage {
         self.delegate.build_assistant_message(tool_calls, result)
     }
 }

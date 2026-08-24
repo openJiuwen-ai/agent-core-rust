@@ -25,17 +25,15 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use jni::objects::{JClass, JString};
-use jni::JNIEnv;
 use jni::sys::{jboolean, jfloat, jlong, jstring};
+use jni::JNIEnv;
 use lazy_static::lazy_static;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
-use openjiuwen_core::extension::a2a::dispatch::{
-    handle_jsonrpc_request, DispatchResult,
-};
+use openjiuwen_core::extension::a2a::dispatch::{handle_jsonrpc_request, DispatchResult};
 use openjiuwen_core::extension::a2a::server::{
     build_card_from_json, serve_with_shutdown, DefaultRequestHandler, InMemoryTaskStore,
 };
@@ -184,9 +182,8 @@ pub extern "system" fn a2a_native_send_message(
             Err(e) => return jni_error_string(&mut env, &format!("parse request: {e}")),
         }
     };
-    let result = crate::TOKIO_RUNTIME.block_on(async {
-        client.send_message(&req, timeout as f32).await
-    });
+    let result =
+        crate::TOKIO_RUNTIME.block_on(async { client.send_message(&req, timeout as f32).await });
     match result {
         Ok(text) => {
             // {"output": text} — matches Java A2aEventResultMerger's output field.
@@ -196,10 +193,7 @@ pub extern "system" fn a2a_native_send_message(
                 Err(_) => std::ptr::null_mut(),
             }
         }
-        Err(e) => jni_error_string(
-            &mut env,
-            &format!("sendMessage failed: {}", e.message()),
-        ),
+        Err(e) => jni_error_string(&mut env, &format!("sendMessage failed: {}", e.message())),
     }
 }
 
@@ -220,9 +214,8 @@ pub extern "system" fn a2a_native_get_task(
         Ok(s) => s.into(),
         Err(_) => return jni_error_string(&mut env, "taskId get_string failed"),
     };
-    let result = crate::TOKIO_RUNTIME.block_on(async {
-        client.get_task(&tid, timeout as f32).await
-    });
+    let result =
+        crate::TOKIO_RUNTIME.block_on(async { client.get_task(&tid, timeout as f32).await });
     match result {
         Ok(task) => {
             let json = serde_json::to_string(&task).unwrap_or_else(|_| "null".to_string());
@@ -255,9 +248,8 @@ pub extern "system" fn a2a_native_cancel_task(
         Ok(s) => s.into(),
         Err(_) => return jni_error_string(&mut env, "taskId get_string failed"),
     };
-    let result = crate::TOKIO_RUNTIME.block_on(async {
-        client.cancel_task(&tid, timeout as f32).await
-    });
+    let result =
+        crate::TOKIO_RUNTIME.block_on(async { client.cancel_task(&tid, timeout as f32).await });
     match result {
         Ok(task) => {
             let json = serde_json::to_string(&task).unwrap_or_else(|_| "null".to_string());
@@ -272,11 +264,7 @@ pub extern "system" fn a2a_native_cancel_task(
 
 /// JniA2aClient.nativeDestroy(handle) -> void
 #[no_mangle]
-pub extern "system" fn a2a_native_destroy(
-    mut _env: JNIEnv,
-    _class: JClass,
-    handle: jlong,
-) {
+pub extern "system" fn a2a_native_destroy(mut _env: JNIEnv, _class: JClass, handle: jlong) {
     if let Some(client) = crate::TOKIO_RUNTIME.block_on(async { get(handle).await }) {
         let _ = crate::TOKIO_RUNTIME.block_on(async { client.destroy().await });
     }
@@ -306,7 +294,11 @@ fn spawn_stream_driver(
     let join = crate::TOKIO_RUNTIME.spawn(async move {
         let mut stream = stream;
         while let Some(item) = stream.next().await {
-            if tx.send(item.map_err(|e| e.message().to_string())).await.is_err() {
+            if tx
+                .send(item.map_err(|e| e.message().to_string()))
+                .await
+                .is_err()
+            {
                 break; // receiver dropped (stop called) - stop driving
             }
         }
@@ -340,9 +332,9 @@ pub extern "system" fn a2a_native_send_streaming_start(
             Err(_) => return 0,
         }
     };
-    let stream = match crate::TOKIO_RUNTIME.block_on(async {
-        client.send_streaming(&req, timeout as f32).await
-    }) {
+    let stream = match crate::TOKIO_RUNTIME
+        .block_on(async { client.send_streaming(&req, timeout as f32).await })
+    {
         Ok(s) => s,
         Err(e) => {
             log::error!(
@@ -378,9 +370,8 @@ pub extern "system" fn a2a_native_poll_event(
     timeout_ms: jlong,
 ) -> jstring {
     let handle = stream_handle as u64;
-    let slot = runtime_spawn_join(async move {
-        STREAM_REGISTRY.lock().await.get(&handle).cloned()
-    });
+    let slot =
+        runtime_spawn_join(async move { STREAM_REGISTRY.lock().await.get(&handle).cloned() });
     let slot = match slot {
         Some(s) => s,
         None => return std::ptr::null_mut(),
@@ -430,9 +421,8 @@ pub extern "system" fn a2a_native_send_streaming_stop(
     _class: JClass,
     stream_handle: jlong,
 ) {
-    let slot = crate::TOKIO_RUNTIME.block_on(async {
-        STREAM_REGISTRY.lock().await.remove(&(stream_handle as u64))
-    });
+    let slot = crate::TOKIO_RUNTIME
+        .block_on(async { STREAM_REGISTRY.lock().await.remove(&(stream_handle as u64)) });
     if let Some(slot) = slot {
         crate::TOKIO_RUNTIME.block_on(async {
             if let Some(join) = slot.join.lock().await.take() {
@@ -467,14 +457,20 @@ pub extern "system" fn a2a_native_serve(
     let card_value: serde_json::Value = match serde_json::from_str(&card_str) {
         Ok(v) => v,
         Err(e) => {
-            log::error!("JniA2aServer.nativeServe: parse agent card json failed: {}", e);
+            log::error!(
+                "JniA2aServer.nativeServe: parse agent card json failed: {}",
+                e
+            );
             return 0;
         }
     };
     let card = match build_card_from_json(&card_value) {
         Ok(c) => c,
         Err(e) => {
-            log::error!("JniA2aServer.nativeServe: build card failed: {}", e.message());
+            log::error!(
+                "JniA2aServer.nativeServe: build card failed: {}",
+                e.message()
+            );
             return 0;
         }
     };
@@ -554,7 +550,10 @@ pub extern "system" fn a2a_native_shutdown(_env: JNIEnv, _class: JClass, handle:
             let _ = tx.send(());
         }
         let _ = crate::TOKIO_RUNTIME.block_on(async { slot.join.await });
-        log::info!("JniA2aServer.nativeShutdown: server handle {} stopped", handle);
+        log::info!(
+            "JniA2aServer.nativeShutdown: server handle {} stopped",
+            handle
+        );
     }
 }
 
@@ -587,7 +586,10 @@ async fn get_or_build_handler(agent_id: &str) -> Arc<DefaultRequestHandler> {
         return h.clone();
     }
     let executor = RustA2aExecutor::new(agent_id);
-    let handler = Arc::new(DefaultRequestHandler::new(executor, InMemoryTaskStore::default()));
+    let handler = Arc::new(DefaultRequestHandler::new(
+        executor,
+        InMemoryTaskStore::default(),
+    ));
     reg.insert(agent_id.to_string(), handler.clone());
     handler
 }
@@ -602,17 +604,14 @@ async fn get_or_build_handler(agent_id: &str) -> Arc<DefaultRequestHandler> {
 /// and the redis store, replacing the cached entry. Returns `Ok(())` on success
 /// or an error message string (the Java side logs + falls back to in-memory).
 async fn set_server_task_store(agent_id: &str, redis_url: &str) -> Result<(), String> {
-    let store = openjiuwen_core::extension::a2a::task_store::RedisA2aTaskStore::from_redis_url(
-        redis_url,
-    )
-    .map_err(|e| e.to_string())?;
+    let store =
+        openjiuwen_core::extension::a2a::task_store::RedisA2aTaskStore::from_redis_url(redis_url)
+            .map_err(|e| e.to_string())?;
     let mut reg = SERVER_HANDLER_REGISTRY.lock().await;
     let executor = RustA2aExecutor::new(agent_id);
     let handler = Arc::new(DefaultRequestHandler::new(executor, store));
     reg.insert(agent_id.to_string(), handler);
-    log::info!(
-        "a2a task store set to redis for agent {agent_id} (cross-pod resume enabled)"
-    );
+    log::info!("a2a task store set to redis for agent {agent_id} (cross-pod resume enabled)");
     Ok(())
 }
 
@@ -624,11 +623,11 @@ fn build_header_map(headers_json: &str) -> axum::http::HeaderMap {
     if headers_json.trim().is_empty() {
         return map;
     }
-    let parsed: std::collections::HashMap<String, String> =
-        match serde_json::from_str(headers_json) {
-            Ok(m) => m,
-            Err(_) => return map,
-        };
+    let parsed: std::collections::HashMap<String, String> = match serde_json::from_str(headers_json)
+    {
+        Ok(m) => m,
+        Err(_) => return map,
+    };
     for (k, v) in parsed {
         if let Ok(name) = axum::http::HeaderName::from_bytes(k.as_bytes()) {
             if let Ok(val) = axum::http::HeaderValue::from_str(&v) {
@@ -696,12 +695,10 @@ pub extern "system" fn a2a_native_handle_request(
     };
     let header_map = build_header_map(&headers_str);
 
-    let handler = crate::TOKIO_RUNTIME
-        .block_on(async { get_or_build_handler(&agent_id).await });
+    let handler = crate::TOKIO_RUNTIME.block_on(async { get_or_build_handler(&agent_id).await });
 
-    let dispatch_result = crate::TOKIO_RUNTIME.block_on(async {
-        handle_jsonrpc_request(&body_str, &header_map, handler).await
-    });
+    let dispatch_result = crate::TOKIO_RUNTIME
+        .block_on(async { handle_jsonrpc_request(&body_str, &header_map, handler).await });
 
     let envelope = match dispatch_result {
         DispatchResult::Unary(value) => serde_json::json!({
@@ -828,8 +825,12 @@ pub extern "system" fn a2a_native_handle_request_stop(
     _class: JClass,
     stream_handle: jlong,
 ) {
-    let slot = crate::TOKIO_RUNTIME
-        .block_on(async { SERVER_STREAM_REGISTRY.lock().await.remove(&(stream_handle as u64)) });
+    let slot = crate::TOKIO_RUNTIME.block_on(async {
+        SERVER_STREAM_REGISTRY
+            .lock()
+            .await
+            .remove(&(stream_handle as u64))
+    });
     if let Some(slot) = slot {
         crate::TOKIO_RUNTIME.block_on(async {
             if let Some(join) = slot.join.lock().await.take() {
@@ -878,8 +879,8 @@ pub extern "system" fn a2a_native_set_task_store(
         Ok(s) => s.into(),
         Err(_) => return jni::sys::JNI_FALSE,
     };
-    let result = crate::TOKIO_RUNTIME
-        .block_on(async { set_server_task_store(&agent_id, &redis_url).await });
+    let result =
+        crate::TOKIO_RUNTIME.block_on(async { set_server_task_store(&agent_id, &redis_url).await });
     match result {
         Ok(()) => jni::sys::JNI_TRUE,
         Err(e) => {
@@ -1058,7 +1059,11 @@ pub extern "system" fn a2a_native_fetch_agent_card(
     let path: Option<String> = match env.get_string(&path) {
         Ok(s) => {
             let p: String = s.into();
-            if p.is_empty() { None } else { Some(p) }
+            if p.is_empty() {
+                None
+            } else {
+                Some(p)
+            }
         }
         Err(_) => None,
     };
@@ -1150,13 +1155,20 @@ pub extern "system" fn a2a_native_from_a2a_response(
     } else {
         match serde_json::from_str(&raw) {
             Ok(v) => v,
-            Err(e) => return jni_error_string(&mut env, &format!("responseJson parse failed: {e}")),
+            Err(e) => {
+                return jni_error_string(&mut env, &format!("responseJson parse failed: {e}"))
+            }
         }
     };
     let result = openjiuwen_core::extension::a2a::transformer::from_a2a_response(&value);
     let out = match serde_json::to_string(&result) {
         Ok(s) => s,
-        Err(e) => return jni_error_string(&mut env, &format!("from_a2a_response serialize failed: {e}")),
+        Err(e) => {
+            return jni_error_string(
+                &mut env,
+                &format!("from_a2a_response serialize failed: {e}"),
+            )
+        }
     };
     match env.new_string(&out) {
         Ok(s) => s.into_raw(),
@@ -1252,7 +1264,9 @@ pub extern "system" fn a2a_native_from_agent_card(
     let map = openjiuwen_core::extension::a2a::transformer::from_agent_card(&typed);
     let out = match serde_json::to_string(&map) {
         Ok(s) => s,
-        Err(e) => return jni_error_string(&mut env, &format!("from_agent_card serialize failed: {e}")),
+        Err(e) => {
+            return jni_error_string(&mut env, &format!("from_agent_card serialize failed: {e}"))
+        }
     };
     match env.new_string(&out) {
         Ok(s) => s.into_raw(),
@@ -1285,7 +1299,8 @@ pub extern "system" fn a2a_native_build_send_message_request(
             Err(e) => return jni_error_string(&mut env, &format!("inputsJson parse failed: {e}")),
         }
     };
-    let result = openjiuwen_core::extension::a2a::transformer::build_send_message_request_map(&inputs);
+    let result =
+        openjiuwen_core::extension::a2a::transformer::build_send_message_request_map(&inputs);
     match result {
         Ok(map) => match serde_json::to_string(&map) {
             Ok(s) => match env.new_string(&s) {

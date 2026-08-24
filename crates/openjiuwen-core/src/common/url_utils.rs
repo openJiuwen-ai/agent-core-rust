@@ -14,22 +14,35 @@
 
 use std::net::IpAddr;
 
-use crate::common::exception::{BaseError, StatusCode, build_error, raise_error};
+use crate::common::exception::{build_error, raise_error, BaseError, StatusCode};
 
 /// Validate that a URL is well-formed, uses http(s), and does not resolve to
 /// an internal IP. Mirrors Java `UrlUtils.checkUrlIsValid`.
 pub fn check_url_is_valid(url: &str) -> Result<(), BaseError> {
     if url.trim().is_empty() {
-        return Err(raise_error(StatusCode::CommonUrlInputInvalid, "url is empty"));
+        return Err(raise_error(
+            StatusCode::CommonUrlInputInvalid,
+            "url is empty",
+        ));
     }
     if !url.starts_with("http://") && !url.starts_with("https://") {
-        return Err(raise_error(StatusCode::CommonUrlInputInvalid, "illegal url protocol"));
+        return Err(raise_error(
+            StatusCode::CommonUrlInputInvalid,
+            "illegal url protocol",
+        ));
     }
     let sanitized = sanitize_url(url);
-    let parsed = url::Url::parse(&sanitized)
-        .map_err(|e| build_error(StatusCode::CommonUrlInputInvalid, format!("resolving IP address failed: {e}")))?;
+    let parsed = url::Url::parse(&sanitized).map_err(|e| {
+        build_error(
+            StatusCode::CommonUrlInputInvalid,
+            format!("resolving IP address failed: {e}"),
+        )
+    })?;
     let host = parsed.host_str().ok_or_else(|| {
-        raise_error(StatusCode::CommonUrlInputInvalid, "resolving IP address failed")
+        raise_error(
+            StatusCode::CommonUrlInputInvalid,
+            "resolving IP address failed",
+        )
     })?;
     // If host is a literal IP, check it directly; otherwise resolve via DNS.
     let addrs: Vec<IpAddr> = if let Ok(ip) = host.parse::<IpAddr>() {
@@ -47,11 +60,17 @@ pub fn check_url_is_valid(url: &str) -> Result<(), BaseError> {
         }
     };
     if addrs.is_empty() {
-        return Err(raise_error(StatusCode::CommonUrlInputInvalid, "resolving IP address failed"));
+        return Err(raise_error(
+            StatusCode::CommonUrlInputInvalid,
+            "resolving IP address failed",
+        ));
     }
     for addr in &addrs {
         if is_inner_ip_address(addr) {
-            return Err(raise_error(StatusCode::CommonUrlInputInvalid, "illegal ip address"));
+            return Err(raise_error(
+                StatusCode::CommonUrlInputInvalid,
+                "illegal ip address",
+            ));
         }
     }
     Ok(())
@@ -125,11 +144,9 @@ fn is_inner_ip_address(addr: &IpAddr) -> bool {
             v4.is_loopback()
                 || v4.is_private()      // site-local 10/8, 172.16/12, 192.168/16
                 || v4.is_link_local()   // 169.254/16
-                || v4.is_unspecified()  // 0.0.0.0 any-local
+                || v4.is_unspecified() // 0.0.0.0 any-local
         }
-        IpAddr::V6(v6) => {
-            v6.is_loopback() || v6.is_unspecified() || v6.is_unicast_link_local()
-        }
+        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified() || v6.is_unicast_link_local(),
     }
 }
 
@@ -140,8 +157,13 @@ fn sanitize_url(url: &str) -> String {
     let mut in_brace = false;
     for ch in url.chars() {
         match ch {
-            '{' => { in_brace = true; out.push_str("placeholder"); }
-            '}' => { in_brace = false; }
+            '{' => {
+                in_brace = true;
+                out.push_str("placeholder");
+            }
+            '}' => {
+                in_brace = false;
+            }
             _ if !in_brace => out.push(ch),
             _ => {}
         }
@@ -373,12 +395,18 @@ mod tests {
         let ip: IpAddr = "127.0.0.1".parse().unwrap();
         let inner = is_inner_ip_address(&ip);
         std::env::remove_var("SSRF_PROTECT_ENABLED");
-        assert!(!inner, "SSRF_PROTECT_ENABLED=false must disable inner-IP check");
+        assert!(
+            !inner,
+            "SSRF_PROTECT_ENABLED=false must disable inner-IP check"
+        );
     }
 
     #[test]
     fn sanitize_url_replaces_placeholders() {
-        assert_eq!(sanitize_url("https://x.com/p/{id}/y"), "https://x.com/p/placeholder/y");
+        assert_eq!(
+            sanitize_url("https://x.com/p/{id}/y"),
+            "https://x.com/p/placeholder/y"
+        );
         assert_eq!(sanitize_url("https://x.com/plain"), "https://x.com/plain");
     }
 
@@ -476,8 +504,11 @@ mod tests {
         let p = get_global_proxy_url("https://api.example.com/");
         std::env::remove_var("https_proxy");
         std::env::remove_var("NO_PROXY");
-        assert_eq!(p.as_deref(), Some("http://proxy.example.com:8080"),
-            "exact-host NO_PROXY must not match a subdomain");
+        assert_eq!(
+            p.as_deref(),
+            Some("http://proxy.example.com:8080"),
+            "exact-host NO_PROXY must not match a subdomain"
+        );
     }
 
     #[test]

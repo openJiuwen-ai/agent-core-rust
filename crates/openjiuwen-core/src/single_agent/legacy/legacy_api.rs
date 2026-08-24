@@ -106,24 +106,16 @@ mod tests {
 
     #[test]
     fn workflow_provider_bare_uses_empty_metadata() {
-        let f = LegacyApi::workflow_provider_bare(
-            "wf-2",
-            "2.0",
-            Arc::new(|| serde_json::json!({})),
-        );
+        let f =
+            LegacyApi::workflow_provider_bare("wf-2", "2.0", Arc::new(|| serde_json::json!({})));
         assert_eq!(f.card()["id"], "wf-2");
         assert_eq!(f.card()["name"], "");
     }
 
     #[test]
     fn create_react_agent_config_delegates_to_legacy_react_agent() {
-        let cfg = LegacyApi::create_react_agent_config(
-            "a",
-            "v",
-            "d",
-            ModelConfig::new("OpenAI"),
-            None,
-        );
+        let cfg =
+            LegacyApi::create_react_agent_config("a", "v", "d", ModelConfig::new("OpenAI"), None);
         assert_eq!(cfg.base.id, "a");
         assert_eq!(cfg.base.version, "v");
     }

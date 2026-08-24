@@ -120,10 +120,7 @@ fn read_jstring(env: &mut JNIEnv, s: JString) -> String {
 }
 
 #[no_mangle]
-pub extern "system" fn native_has_emitter(
-    _env: JNIEnv,
-    _class: JClass,
-) -> jboolean {
+pub extern "system" fn native_has_emitter(_env: JNIEnv, _class: JClass) -> jboolean {
     if remote_tool_column_bridge::has_emitter() {
         jni::sys::JNI_TRUE
     } else {

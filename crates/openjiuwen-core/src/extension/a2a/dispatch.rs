@@ -31,12 +31,25 @@ use std::sync::Arc;
 
 use a2a::methods;
 use a2a::{
-    A2AError, JsonRpcId, JsonRpcRequest, JsonRpcResponse,
+    A2AError,
     // request/response payload types (protojson) — same set the SDK dispatches on.
-    AgentCard, CancelTaskRequest, DeleteTaskPushNotificationConfigRequest, GetExtendedAgentCardRequest,
-    GetTaskPushNotificationConfigRequest, GetTaskRequest, ListTaskPushNotificationConfigsRequest,
-    ListTaskPushNotificationConfigsResponse, ListTasksRequest, ListTasksResponse,
-    SendMessageRequest, SendMessageResponse, SubscribeToTaskRequest, Task,
+    AgentCard,
+    CancelTaskRequest,
+    DeleteTaskPushNotificationConfigRequest,
+    GetExtendedAgentCardRequest,
+    GetTaskPushNotificationConfigRequest,
+    GetTaskRequest,
+    JsonRpcId,
+    JsonRpcRequest,
+    JsonRpcResponse,
+    ListTaskPushNotificationConfigsRequest,
+    ListTaskPushNotificationConfigsResponse,
+    ListTasksRequest,
+    ListTasksResponse,
+    SendMessageRequest,
+    SendMessageResponse,
+    SubscribeToTaskRequest,
+    Task,
     TaskPushNotificationConfig,
 };
 use a2a_pb::protojson_conv::{self, ProtoJsonPayload};
@@ -142,8 +155,7 @@ where
                 .and_then(|r| protojson_value(&r)),
             Err(e) => Err(parse_error(e)),
         },
-        methods::CANCEL_TASK => match protojson_conv::from_value::<CancelTaskRequest>(raw_params)
-        {
+        methods::CANCEL_TASK => match protojson_conv::from_value::<CancelTaskRequest>(raw_params) {
             Ok(req) => handler
                 .cancel_task(params, req)
                 .await
@@ -167,8 +179,7 @@ where
             }
         }
         methods::LIST_PUSH_CONFIGS => {
-            match protojson_conv::from_value::<ListTaskPushNotificationConfigsRequest>(raw_params)
-            {
+            match protojson_conv::from_value::<ListTaskPushNotificationConfigsRequest>(raw_params) {
                 Ok(req) => handler
                     .list_push_configs(params, req)
                     .await
@@ -249,9 +260,8 @@ where
 /// `protojson_value`). Used for every unary success path so the wire format
 /// matches the SDK exactly.
 fn protojson_value<T: ProtoJsonPayload>(value: &T) -> Result<serde_json::Value, A2AError> {
-    protojson_conv::to_value(value).map_err(|e| {
-        A2AError::internal(format!("failed to serialize ProtoJSON payload: {e}"))
-    })
+    protojson_conv::to_value(value)
+        .map_err(|e| A2AError::internal(format!("failed to serialize ProtoJSON payload: {e}")))
 }
 
 /// Convert a stream of `StreamResponse`s into a stream of `JsonRpcResponse`
@@ -270,8 +280,7 @@ fn protojson_stream(
                 "failed to serialize ProtoJSON stream payload: {e}"
             ))),
         },
-        Err(e) => Ok(JsonRpcResponse::error(request_id.clone(), e.to_jsonrpc_error())
-            .to_value()),
+        Err(e) => Ok(JsonRpcResponse::error(request_id.clone(), e.to_jsonrpc_error()).to_value()),
     }))
 }
 
@@ -334,7 +343,7 @@ impl JsonRpcResponseExt for JsonRpcResponse {
 // dispatch surface (re-exports below pull their names into docs); the SDK's
 // `RequestHandler` signatures reference them but our dispatch only forwards.
 #[allow(unused_imports)]
-use a2a::{StreamResponse};
+use a2a::StreamResponse;
 
 // Re-export the wire types the JNI bridge (and Java thin shell) need, so the
 // jni crate doesn't depend on a2a-lf / a2a-server-lf directly — mirrors the
@@ -347,7 +356,14 @@ pub use a2a_server::{DefaultRequestHandler, InMemoryTaskStore};
 // `.and_then` closures). `AgentCard`/`Task`/`SendMessageResponse`/... are
 // referenced by the trait signatures above.
 #[allow(dead_code)]
-fn _types_named_in_signature(_: AgentCard, _: Task, _: SendMessageResponse, _: ListTasksResponse, _: ListTaskPushNotificationConfigsResponse) {}
+fn _types_named_in_signature(
+    _: AgentCard,
+    _: Task,
+    _: SendMessageResponse,
+    _: ListTasksResponse,
+    _: ListTaskPushNotificationConfigsResponse,
+) {
+}
 
 #[cfg(test)]
 mod tests {
@@ -365,10 +381,7 @@ mod tests {
         fn execute(
             &self,
             ctx: a2a_server::ExecutorContext,
-        ) -> futures::stream::BoxStream<
-            'static,
-            Result<StreamResponse, a2a::A2AError>,
-        > {
+        ) -> futures::stream::BoxStream<'static, Result<StreamResponse, a2a::A2AError>> {
             use a2a::{Task, TaskState, TaskStatus};
             use futures::stream;
             let task = Task {
@@ -389,10 +402,7 @@ mod tests {
         fn cancel(
             &self,
             ctx: a2a_server::ExecutorContext,
-        ) -> futures::stream::BoxStream<
-            'static,
-            Result<StreamResponse, a2a::A2AError>,
-        > {
+        ) -> futures::stream::BoxStream<'static, Result<StreamResponse, a2a::A2AError>> {
             use a2a::{Task, TaskState, TaskStatus};
             use futures::stream;
             let task = Task {
@@ -447,8 +457,7 @@ mod tests {
     #[tokio::test]
     async fn unknown_method_returns_method_not_found() {
         let h = handler();
-        let body =
-            r#"{"jsonrpc":"2.0","method":"NoSuchMethod","id":7,"params":{}}"#;
+        let body = r#"{"jsonrpc":"2.0","method":"NoSuchMethod","id":7,"params":{}}"#;
         let res = handle_jsonrpc_request(body, &HeaderMap::new(), h).await;
         match res {
             DispatchResult::Unary(v) => {

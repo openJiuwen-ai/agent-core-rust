@@ -20,7 +20,8 @@ use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
 use crate::duplexagent::base::duplex_controller_config_support;
 use crate::duplexagent::base::duplex_host_agent::DuplexHostAgent;
 use crate::duplexagent::schema::background_completion::{
-    BackgroundCompletionQueryFormatter, BackgroundDelegationCompletionPayload, BackgroundDelegationHandoff,
+    BackgroundCompletionQueryFormatter, BackgroundDelegationCompletionPayload,
+    BackgroundDelegationHandoff,
 };
 use crate::session::agent_session::AgentSessionApi;
 
@@ -111,10 +112,10 @@ mod tests {
     use super::*;
     use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
     use crate::duplexagent::schema::background_completion::DefaultBackgroundCompletionQueryFormatter;
+    use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
     use crate::duplexagent::schema::synthetic_ta_content::{
         DefaultInFlightPlaceholderFormatter, InFlightPlaceholderFormatter,
     };
-    use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
     use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
     use crate::single_agent::agent_card::AgentCard;
     use std::sync::Mutex;

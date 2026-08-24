@@ -28,7 +28,7 @@ use futures::StreamExt;
 use jni::objects::{JObject, JString, JValue};
 use jni::JNIEnv;
 
-use openjiuwen_core::common::exception::{BaseError, StatusCode, build_error};
+use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
 use openjiuwen_core::runner::remoteclient::{
     ProtocolEnum, RemoteClient, RemoteInvokeResult, RemoteStreamFrame,
 };
@@ -108,11 +108,18 @@ impl JniA2aRemoteClient {
                     "JVM not initialized for JniA2aRemoteClient",
                 ));
             }
-            let vm = unsafe { jni::JavaVM::from_raw(vm_ptr) }
-                .map_err(|e| build_error(StatusCode::RemoteAgentExecutionError, format!("reconstruct JavaVM: {e}")))?;
-            let mut env = vm
-                .attach_current_thread_permanently()
-                .map_err(|e| build_error(StatusCode::RemoteAgentExecutionError, format!("attach to JVM: {e}")))?;
+            let vm = unsafe { jni::JavaVM::from_raw(vm_ptr) }.map_err(|e| {
+                build_error(
+                    StatusCode::RemoteAgentExecutionError,
+                    format!("reconstruct JavaVM: {e}"),
+                )
+            })?;
+            let mut env = vm.attach_current_thread_permanently().map_err(|e| {
+                build_error(
+                    StatusCode::RemoteAgentExecutionError,
+                    format!("attach to JVM: {e}"),
+                )
+            })?;
             let client_ref = self.client_ref.as_ref();
             // Run inside a local frame so helper-created JObjects are scoped to
             // the call (jni 0.21 otherwise rejects multiple simultaneous
@@ -129,23 +136,17 @@ impl RemoteClient for JniA2aRemoteClient {
     }
 
     async fn start(&self) -> Result<(), BaseError> {
-        self.with_env_frame(|env, r| {
-            call_void_method(env, r, "start", "()V")
-        })
+        self.with_env_frame(|env, r| call_void_method(env, r, "start", "()V"))
     }
 
     async fn stop(&self) -> Result<(), BaseError> {
-        self.with_env_frame(|env, r| {
-            call_void_method(env, r, "stop", "()V")
-        })
+        self.with_env_frame(|env, r| call_void_method(env, r, "stop", "()V"))
     }
 
     fn is_started(&self) -> bool {
-        self.with_env_frame(|env, r| {
-            match env.call_method(r, "isStarted", "()Z", &[]) {
-                Ok(jv) => Ok(jv.z().unwrap_or(false)),
-                Err(_) => Ok(false),
-            }
+        self.with_env_frame(|env, r| match env.call_method(r, "isStarted", "()Z", &[]) {
+            Ok(jv) => Ok(jv.z().unwrap_or(false)),
+            Err(_) => Ok(false),
         })
         .unwrap_or(false)
     }
@@ -216,9 +217,12 @@ impl RemoteClient for JniA2aRemoteClient {
 
     async fn cancel_task(&self, task_id: &str) -> Result<bool, BaseError> {
         self.with_env_frame(|env, r| {
-            let j_task = env
-                .new_string(task_id)
-                .map_err(|e| build_error(StatusCode::RemoteAgentExecutionError, format!("new_string task_id: {e}")))?;
+            let j_task = env.new_string(task_id).map_err(|e| {
+                build_error(
+                    StatusCode::RemoteAgentExecutionError,
+                    format!("new_string task_id: {e}"),
+                )
+            })?;
             match env.call_method(
                 r,
                 "cancelTask",
@@ -247,7 +251,12 @@ fn call_void_method(
 ) -> Result<(), BaseError> {
     env.call_method(obj, name, sig, &[])
         .map(|_| ())
-        .map_err(|e| build_error(StatusCode::RemoteAgentExecutionError, format!("Java {name} failed: {e}")))
+        .map_err(|e| {
+            build_error(
+                StatusCode::RemoteAgentExecutionError,
+                format!("Java {name} failed: {e}"),
+            )
+        })
 }
 
 /// `env.is_instance_of` as a free function so each call is an independent
@@ -288,11 +297,21 @@ pub(crate) fn serde_to_java_map<'local>(
 ) -> Result<JObject<'local>, BaseError> {
     let j_map = env
         .new_object("java/util/HashMap", "()V", &[])
-        .map_err(|e| build_error(StatusCode::RemoteAgentResponseProcessError, format!("new HashMap: {e}")))?;
+        .map_err(|e| {
+            build_error(
+                StatusCode::RemoteAgentResponseProcessError,
+                format!("new HashMap: {e}"),
+            )
+        })?;
     for (k, v) in map {
         let j_key = env
             .new_string(k)
-            .map_err(|e| build_error(StatusCode::RemoteAgentResponseProcessError, format!("new_string key: {e}")))?
+            .map_err(|e| {
+                build_error(
+                    StatusCode::RemoteAgentResponseProcessError,
+                    format!("new_string key: {e}"),
+                )
+            })?
             .into();
         let j_val = serde_value_to_java_object(env, v)?;
         env.call_method(
@@ -301,7 +320,12 @@ pub(crate) fn serde_to_java_map<'local>(
             "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
             &[JValue::Object(&j_key), JValue::Object(&j_val)],
         )
-        .map_err(|e| build_error(StatusCode::RemoteAgentResponseProcessError, format!("HashMap.put: {e}")))?;
+        .map_err(|e| {
+            build_error(
+                StatusCode::RemoteAgentResponseProcessError,
+                format!("HashMap.put: {e}"),
+            )
+        })?;
     }
     Ok(j_map)
 }
@@ -320,30 +344,61 @@ fn serde_value_to_java_object<'local>(
     match v {
         serde_json::Value::Null => Ok(JObject::null()),
         serde_json::Value::Bool(b) => env
-            .new_object("java/lang/Boolean", "(Z)V", &[JValue::Bool(if *b { 1 } else { 0 })])
-            .map_err(|e| build_error(StatusCode::RemoteAgentResponseProcessError, format!("new Boolean: {e}"))),
+            .new_object(
+                "java/lang/Boolean",
+                "(Z)V",
+                &[JValue::Bool(if *b { 1 } else { 0 })],
+            )
+            .map_err(|e| {
+                build_error(
+                    StatusCode::RemoteAgentResponseProcessError,
+                    format!("new Boolean: {e}"),
+                )
+            }),
         serde_json::Value::Number(n) => {
             if let Some(i) = n.as_i64() {
                 env.new_object("java/lang/Long", "(J)V", &[JValue::Long(i)])
-                    .map_err(|e| build_error(StatusCode::RemoteAgentResponseProcessError, format!("new Long: {e}")))
+                    .map_err(|e| {
+                        build_error(
+                            StatusCode::RemoteAgentResponseProcessError,
+                            format!("new Long: {e}"),
+                        )
+                    })
             } else if let Some(f) = n.as_f64() {
                 env.new_object("java/lang/Double", "(D)V", &[JValue::Double(f)])
-                    .map_err(|e| build_error(StatusCode::RemoteAgentResponseProcessError, format!("new Double: {e}")))
+                    .map_err(|e| {
+                        build_error(
+                            StatusCode::RemoteAgentResponseProcessError,
+                            format!("new Double: {e}"),
+                        )
+                    })
             } else {
                 // Fallback: stringify.
                 env.new_string(v.to_string())
                     .map(|s| s.into())
-                    .map_err(|e| build_error(StatusCode::RemoteAgentResponseProcessError, format!("new_string number fallback: {e}")))
+                    .map_err(|e| {
+                        build_error(
+                            StatusCode::RemoteAgentResponseProcessError,
+                            format!("new_string number fallback: {e}"),
+                        )
+                    })
             }
         }
-        serde_json::Value::String(s) => env
-            .new_string(s)
-            .map(|js| js.into())
-            .map_err(|e| build_error(StatusCode::RemoteAgentResponseProcessError, format!("new_string: {e}"))),
+        serde_json::Value::String(s) => env.new_string(s).map(|js| js.into()).map_err(|e| {
+            build_error(
+                StatusCode::RemoteAgentResponseProcessError,
+                format!("new_string: {e}"),
+            )
+        }),
         serde_json::Value::Array(arr) => {
             let list = env
                 .new_object("java/util/ArrayList", "()V", &[])
-                .map_err(|e| build_error(StatusCode::RemoteAgentResponseProcessError, format!("new ArrayList: {e}")))?;
+                .map_err(|e| {
+                    build_error(
+                        StatusCode::RemoteAgentResponseProcessError,
+                        format!("new ArrayList: {e}"),
+                    )
+                })?;
             for item in arr {
                 let j_item = serde_value_to_java_object(env, item)?;
                 env.call_method(
@@ -352,18 +407,33 @@ fn serde_value_to_java_object<'local>(
                     "(Ljava/lang/Object;)Z",
                     &[JValue::Object(&j_item)],
                 )
-                .map_err(|e| build_error(StatusCode::RemoteAgentResponseProcessError, format!("ArrayList.add: {e}")))?;
+                .map_err(|e| {
+                    build_error(
+                        StatusCode::RemoteAgentResponseProcessError,
+                        format!("ArrayList.add: {e}"),
+                    )
+                })?;
             }
             Ok(list)
         }
         serde_json::Value::Object(obj) => {
             let j_map = env
                 .new_object("java/util/HashMap", "()V", &[])
-                .map_err(|e| build_error(StatusCode::RemoteAgentResponseProcessError, format!("new HashMap: {e}")))?;
+                .map_err(|e| {
+                    build_error(
+                        StatusCode::RemoteAgentResponseProcessError,
+                        format!("new HashMap: {e}"),
+                    )
+                })?;
             for (k, val) in obj {
                 let j_key = env
                     .new_string(k)
-                    .map_err(|e| build_error(StatusCode::RemoteAgentResponseProcessError, format!("new_string key: {e}")))?
+                    .map_err(|e| {
+                        build_error(
+                            StatusCode::RemoteAgentResponseProcessError,
+                            format!("new_string key: {e}"),
+                        )
+                    })?
                     .into();
                 let j_val = serde_value_to_java_object(env, val)?;
                 env.call_method(
@@ -372,7 +442,12 @@ fn serde_value_to_java_object<'local>(
                     "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
                     &[JValue::Object(&j_key), JValue::Object(&j_val)],
                 )
-                .map_err(|e| build_error(StatusCode::RemoteAgentResponseProcessError, format!("HashMap.put: {e}")))?;
+                .map_err(|e| {
+                    build_error(
+                        StatusCode::RemoteAgentResponseProcessError,
+                        format!("HashMap.put: {e}"),
+                    )
+                })?;
             }
             Ok(j_map)
         }
@@ -392,36 +467,75 @@ fn java_object_to_invoke_result(
     // entrySet() → Set<Map.Entry> → iterate
     let entry_set = env
         .call_method(obj, "entrySet", "()Ljava/util/Set;", &[])
-        .map_err(|e| build_error(StatusCode::RemoteAgentResponseProcessError, format!("Map.entrySet: {e}")))?;
-    let entry_set_obj = entry_set
-        .l()
-        .map_err(|e| build_error(StatusCode::RemoteAgentResponseProcessError, format!("entrySet not object: {e}")))?;
+        .map_err(|e| {
+            build_error(
+                StatusCode::RemoteAgentResponseProcessError,
+                format!("Map.entrySet: {e}"),
+            )
+        })?;
+    let entry_set_obj = entry_set.l().map_err(|e| {
+        build_error(
+            StatusCode::RemoteAgentResponseProcessError,
+            format!("entrySet not object: {e}"),
+        )
+    })?;
     let iter = env
         .call_method(&entry_set_obj, "iterator", "()Ljava/util/Iterator;", &[])
-        .map_err(|e| build_error(StatusCode::RemoteAgentResponseProcessError, format!("Set.iterator: {e}")))?;
-    let iter_obj = iter
-        .l()
-        .map_err(|e| build_error(StatusCode::RemoteAgentResponseProcessError, format!("iterator not object: {e}")))?;
+        .map_err(|e| {
+            build_error(
+                StatusCode::RemoteAgentResponseProcessError,
+                format!("Set.iterator: {e}"),
+            )
+        })?;
+    let iter_obj = iter.l().map_err(|e| {
+        build_error(
+            StatusCode::RemoteAgentResponseProcessError,
+            format!("iterator not object: {e}"),
+        )
+    })?;
 
     loop {
         let has_next = env
             .call_method(&iter_obj, "hasNext", "()Z", &[])
-            .map_err(|e| build_error(StatusCode::RemoteAgentResponseProcessError, format!("Iterator.hasNext: {e}")))?;
+            .map_err(|e| {
+                build_error(
+                    StatusCode::RemoteAgentResponseProcessError,
+                    format!("Iterator.hasNext: {e}"),
+                )
+            })?;
         if !has_next.z().unwrap_or(false) {
             break;
         }
         let next = env
             .call_method(&iter_obj, "next", "()Ljava/lang/Object;", &[])
-            .map_err(|e| build_error(StatusCode::RemoteAgentResponseProcessError, format!("Iterator.next: {e}")))?;
-        let entry = next
-            .l()
-            .map_err(|e| build_error(StatusCode::RemoteAgentResponseProcessError, format!("next not object: {e}")))?;
+            .map_err(|e| {
+                build_error(
+                    StatusCode::RemoteAgentResponseProcessError,
+                    format!("Iterator.next: {e}"),
+                )
+            })?;
+        let entry = next.l().map_err(|e| {
+            build_error(
+                StatusCode::RemoteAgentResponseProcessError,
+                format!("next not object: {e}"),
+            )
+        })?;
         let j_key = env
             .call_method(&entry, "getKey", "()Ljava/lang/Object;", &[])
-            .map_err(|e| build_error(StatusCode::RemoteAgentResponseProcessError, format!("Entry.getKey: {e}")))?;
+            .map_err(|e| {
+                build_error(
+                    StatusCode::RemoteAgentResponseProcessError,
+                    format!("Entry.getKey: {e}"),
+                )
+            })?;
         let j_val = env
             .call_method(&entry, "getValue", "()Ljava/lang/Object;", &[])
-            .map_err(|e| build_error(StatusCode::RemoteAgentResponseProcessError, format!("Entry.getValue: {e}")))?;
+            .map_err(|e| {
+                build_error(
+                    StatusCode::RemoteAgentResponseProcessError,
+                    format!("Entry.getValue: {e}"),
+                )
+            })?;
 
         let key_str = jstring_to_string(env, &j_key.l().unwrap_or_default().into());
         let val = java_object_to_serde_value(env, &j_val.l().unwrap_or_default().into());
@@ -442,18 +556,29 @@ fn collect_iterator_to_frames(
 ) -> Result<Vec<RemoteStreamFrame>, BaseError> {
     let mut frames = Vec::new();
     loop {
-        let has_next = env
-            .call_method(iter, "hasNext", "()Z", &[])
-            .map_err(|e| build_error(StatusCode::RemoteAgentResponseProcessError, format!("Iterator.hasNext: {e}")))?;
+        let has_next = env.call_method(iter, "hasNext", "()Z", &[]).map_err(|e| {
+            build_error(
+                StatusCode::RemoteAgentResponseProcessError,
+                format!("Iterator.hasNext: {e}"),
+            )
+        })?;
         if !has_next.z().unwrap_or(false) {
             break;
         }
         let next = env
             .call_method(iter, "next", "()Ljava/lang/Object;", &[])
-            .map_err(|e| build_error(StatusCode::RemoteAgentResponseProcessError, format!("Iterator.next: {e}")))?;
-        let elem = next
-            .l()
-            .map_err(|e| build_error(StatusCode::RemoteAgentResponseProcessError, format!("next not object: {e}")))?;
+            .map_err(|e| {
+                build_error(
+                    StatusCode::RemoteAgentResponseProcessError,
+                    format!("Iterator.next: {e}"),
+                )
+            })?;
+        let elem = next.l().map_err(|e| {
+            build_error(
+                StatusCode::RemoteAgentResponseProcessError,
+                format!("next not object: {e}"),
+            )
+        })?;
         let payload = java_object_to_serde_value(env, &elem);
         frames.push(RemoteStreamFrame {
             payload: Some(payload),

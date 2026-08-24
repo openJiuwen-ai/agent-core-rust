@@ -47,8 +47,7 @@ mod tests {
     #[test]
     fn set_get_clear_current_session() {
         assert!(get_current_session().is_none());
-        let session: Arc<dyn SessionApi> =
-            Arc::new(create_agent_session(Some("ctx-1"), None));
+        let session: Arc<dyn SessionApi> = Arc::new(create_agent_session(Some("ctx-1"), None));
         set_current_session(Some(session.clone()));
         let got = get_current_session().expect("bound");
         assert_eq!(got.get_session_id(), "ctx-1");
@@ -58,8 +57,7 @@ mod tests {
 
     #[test]
     fn set_none_clears() {
-        let session: Arc<dyn SessionApi> =
-            Arc::new(create_agent_session(Some("ctx-2"), None));
+        let session: Arc<dyn SessionApi> = Arc::new(create_agent_session(Some("ctx-2"), None));
         set_current_session(Some(session));
         assert!(get_current_session().is_some());
         set_current_session(None); // null -> remove (Java parity)
@@ -68,8 +66,7 @@ mod tests {
 
     #[test]
     fn current_session_dispatches_trait_methods() {
-        let session: Arc<dyn SessionApi> =
-            Arc::new(create_agent_session(Some("ctx-3"), None));
+        let session: Arc<dyn SessionApi> = Arc::new(create_agent_session(Some("ctx-3"), None));
         set_current_session(Some(session));
         let got = get_current_session().unwrap();
         // Trait dispatch: update_state + get_state round-trip.

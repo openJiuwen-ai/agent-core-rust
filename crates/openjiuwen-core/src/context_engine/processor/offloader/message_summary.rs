@@ -18,21 +18,21 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::common::exception::{BaseError, StatusCode, build_error_with_kv};
+use crate::common::exception::{build_error_with_kv, BaseError, StatusCode};
 use crate::context_engine::context_utils::{
     estimate_message_tokens, resolve_tool_call_from_message,
 };
 use crate::context_engine::processor::base::{
-    ContextProcessor, OffloadType, ProcessResult, ProcessorContext, extract_extra_fields,
-    is_offload_message, offload_messages,
+    extract_extra_fields, is_offload_message, offload_messages, ContextProcessor, OffloadType,
+    ProcessResult, ProcessorContext,
 };
 use crate::context_engine::processor::offloader::message_offloader::{
     MessageOffloader, MessageOffloaderConfig, OffloadTarget,
 };
 use crate::context_engine::schema::ContextEvent;
-use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::foundation::llm::message::BaseMessage;
 use crate::foundation::llm::model::Model;
+use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::foundation::llm::tool_call::ToolCall;
 
 /// Appended to the middle of a smartly-truncated payload to mark the elision.
@@ -105,7 +105,10 @@ impl MessageSummaryOffloaderConfig {
             }
         }
         if self.tokens_threshold == 0 {
-            return Err(format!("tokensThreshold must be > 0, got {}", self.tokens_threshold));
+            return Err(format!(
+                "tokensThreshold must be > 0, got {}",
+                self.tokens_threshold
+            ));
         }
         if self.large_message_threshold == 0 {
             return Err(format!(
@@ -119,7 +122,10 @@ impl MessageSummaryOffloaderConfig {
             }
         }
         if self.summary_max_tokens == 0 {
-            return Err(format!("summaryMaxTokens must be > 0, got {}", self.summary_max_tokens));
+            return Err(format!(
+                "summaryMaxTokens must be > 0, got {}",
+                self.summary_max_tokens
+            ));
         }
         if self.step_summary_max_context_messages == 0 {
             return Err(format!(
@@ -148,10 +154,7 @@ impl MessageSummaryOffloaderConfig {
             protected_tool_names: self.protected_tool_names.clone(),
             messages_to_keep: self.messages_to_keep,
             keep_last_round: self.keep_last_round,
-            trim_size: self
-                .large_message_threshold
-                .saturating_sub(1)
-                .clamp(1, 100),
+            trim_size: self.large_message_threshold.saturating_sub(1).clamp(1, 100),
         }
     }
 }
@@ -344,9 +347,9 @@ impl MessageSummaryOffloader {
                 // Fall back to a linear search by tool_call_id when the
                 // message was cloned into the list (it usually is).
                 if let Some(id) = &tool_message.tool_call_id {
-                    context_messages
-                        .iter()
-                        .position(|m| m.tool_call_id.as_deref() == Some(id.as_str()) && m.role == "tool")
+                    context_messages.iter().position(|m| {
+                        m.tool_call_id.as_deref() == Some(id.as_str()) && m.role == "tool"
+                    })
                 } else {
                     None
                 }
@@ -407,10 +410,7 @@ impl MessageSummaryOffloader {
             reasoning_content: None,
             metadata: None,
         }];
-        let response = match model
-            .invoke(&self.model_name, &prompt_msgs, None)
-            .await
-        {
+        let response = match model.invoke(&self.model_name, &prompt_msgs, None).await {
             Ok(r) => r,
             Err(e) => {
                 if is_context_overflow_error(&e) {
@@ -440,18 +440,13 @@ impl MessageSummaryOffloader {
             if message.role == "user" {
                 filtered.push(message.clone());
             } else if message.role == "assistant" {
-                let no_tool_calls = message
-                    .tool_calls
-                    .as_ref()
-                    .map_or(true, |tc| tc.is_empty());
+                let no_tool_calls = message.tool_calls.as_ref().map_or(true, |tc| tc.is_empty());
                 if no_tool_calls {
                     filtered.push(message.clone());
                 }
             }
         }
-        let contains_current = filtered
-            .iter()
-            .any(|m| std::ptr::eq(m, current_message))
+        let contains_current = filtered.iter().any(|m| std::ptr::eq(m, current_message))
             || context_messages
                 .iter()
                 .any(|m| std::ptr::eq(m, current_message));
@@ -535,10 +530,7 @@ impl MessageSummaryOffloader {
                                 attempts.len(),
                                 e.message()
                             ),
-                            &[(
-                                "error_msg",
-                                Value::String(e.message().to_string()),
-                            )],
+                            &[("error_msg", Value::String(e.message().to_string()))],
                         ));
                     }
                     // else: retry with the next (shorter) attempt
@@ -602,7 +594,10 @@ impl MessageSummaryOffloader {
     /// substring between the first `{` and last `}`. Requires a `summary`
     /// field. Errors mirror Java's ContextExecutionError shapes.
     #[allow(clippy::result_large_err)] // BaseError is a large enum; consistent with Model::invoke etc.
-    fn parse_compression_result(&self, response_content: &str) -> Result<HashMap<String, Value>, BaseError> {
+    fn parse_compression_result(
+        &self,
+        response_content: &str,
+    ) -> Result<HashMap<String, Value>, BaseError> {
         let trimmed = response_content.trim();
         match serde_json::from_str::<HashMap<String, Value>>(trimmed) {
             Ok(result) => {
@@ -610,9 +605,12 @@ impl MessageSummaryOffloader {
                     return Err(build_error_with_kv(
                         StatusCode::ContextExecutionError,
                         "Missing 'summary' field in compression result".to_string(),
-                        &[("error_msg", Value::String(
-                            "Missing 'summary' field in compression result".to_string(),
-                        ))],
+                        &[(
+                            "error_msg",
+                            Value::String(
+                                "Missing 'summary' field in compression result".to_string(),
+                            ),
+                        )],
                     ));
                 }
                 Ok(result)
@@ -629,9 +627,13 @@ impl MessageSummaryOffloader {
                                     return Err(build_error_with_kv(
                                         StatusCode::ContextExecutionError,
                                         "Missing 'summary' field in compression result".to_string(),
-                                        &[("error_msg", Value::String(
-                                            "Missing 'summary' field in compression result".to_string(),
-                                        ))],
+                                        &[(
+                                            "error_msg",
+                                            Value::String(
+                                                "Missing 'summary' field in compression result"
+                                                    .to_string(),
+                                            ),
+                                        )],
                                     ));
                                 }
                                 Ok(result)
@@ -642,10 +644,13 @@ impl MessageSummaryOffloader {
                                     "Failed to parse compression result as JSON: {}",
                                     preview(response_content)
                                 ),
-                                &[("error_msg", Value::String(format!(
-                                    "Failed to parse compression result as JSON: {}",
-                                    preview(response_content)
-                                )))],
+                                &[(
+                                    "error_msg",
+                                    Value::String(format!(
+                                        "Failed to parse compression result as JSON: {}",
+                                        preview(response_content)
+                                    )),
+                                )],
                             )),
                         }
                     }
@@ -655,10 +660,13 @@ impl MessageSummaryOffloader {
                             "No JSON found in compression result: {}",
                             preview(response_content)
                         ),
-                        &[("error_msg", Value::String(format!(
-                            "No JSON found in compression result: {}",
-                            preview(response_content)
-                        )))],
+                        &[(
+                            "error_msg",
+                            Value::String(format!(
+                                "No JSON found in compression result: {}",
+                                preview(response_content)
+                            )),
+                        )],
                     )),
                 }
             }
@@ -688,7 +696,10 @@ impl MessageSummaryOffloader {
             step = Self::get_step_from_chain_default(context_messages);
         }
         let tool_content = to_json_compatible_string(&message.content);
-        Ok(Some(self.compress_with_fallback(&step, function_call.as_ref(), &tool_content).await?))
+        Ok(Some(
+            self.compress_with_fallback(&step, function_call.as_ref(), &tool_content)
+                .await?,
+        ))
     }
 
     /// Offload a single message via LLM summarisation. Mirrors Java
@@ -712,12 +723,28 @@ impl MessageSummaryOffloader {
             .map(|s| s.to_string())
             .unwrap_or_default();
         let mut final_content = summary.clone();
-        if let Some(Value::Object(explanation_map)) = compression_result.get("offload_data_explanation")
+        if let Some(Value::Object(explanation_map)) =
+            compression_result.get("offload_data_explanation")
         {
             if !explanation_map.is_empty() {
-                let category = string_value(&explanation_map.get("category").cloned().unwrap_or(Value::Null));
-                let description = string_value(&explanation_map.get("description").cloned().unwrap_or(Value::Null));
-                let inferability = string_value(&explanation_map.get("inferability").cloned().unwrap_or(Value::Null));
+                let category = string_value(
+                    &explanation_map
+                        .get("category")
+                        .cloned()
+                        .unwrap_or(Value::Null),
+                );
+                let description = string_value(
+                    &explanation_map
+                        .get("description")
+                        .cloned()
+                        .unwrap_or(Value::Null),
+                );
+                let inferability = string_value(
+                    &explanation_map
+                        .get("inferability")
+                        .cloned()
+                        .unwrap_or(Value::Null),
+                );
                 final_content = format!(
                     "{}\n\n[offloaded_info]\ncategory: {}\ndescription: {}\ninferability: {}",
                     summary, category, description, inferability
@@ -727,7 +754,9 @@ impl MessageSummaryOffloader {
         let offload_target = self.new_offload_target(context, processor_type);
         let extra_fields = extract_extra_fields(message);
         let offload_type = match &offload_target.path {
-            Some(p) => OffloadType::Filesystem { path: Some(p.clone()) },
+            Some(p) => OffloadType::Filesystem {
+                path: Some(p.clone()),
+            },
             None => OffloadType::InMemory,
         };
         let offload_message = offload_messages(
@@ -845,7 +874,10 @@ pub fn smart_truncate_content(content: &str, max_chars: usize) -> String {
     let head: String = chars.iter().take(head_chars).collect();
     let middle: String = chars[middle_start..middle_end].iter().collect();
     let tail: String = chars[len.saturating_sub(tail_chars)..].iter().collect();
-    format!("{}\n{}\n{}\n{}\n{}", head, TRUNCATED_MARKER, middle, TRUNCATED_MARKER, tail)
+    format!(
+        "{}\n{}\n{}\n{}\n{}",
+        head, TRUNCATED_MARKER, middle, TRUNCATED_MARKER, tail
+    )
 }
 
 /// True when an error message mentions a context-overflow keyword. Mirrors
@@ -931,7 +963,12 @@ impl ContextProcessor for MessageSummaryOffloader {
                 continue;
             }
             match self
-                .offload_message_adaptive(&message, context, &context_messages, self.processor_type())
+                .offload_message_adaptive(
+                    &message,
+                    context,
+                    &context_messages,
+                    self.processor_type(),
+                )
                 .await
             {
                 Ok(offloaded) => {
@@ -1183,7 +1220,8 @@ mod tests {
         .unwrap();
         let ctx = mock_ctx();
         let mut big = tool_result("c1", &"x".repeat(500));
-        big.metadata = Some(serde_json::json!({"offload_type": "in_memory", "offload_handle": "h1"}));
+        big.metadata =
+            Some(serde_json::json!({"offload_type": "in_memory", "offload_handle": "h1"}));
         assert!(!p.should_offload_message(&big, std::slice::from_ref(&big), &ctx));
     }
 
@@ -1234,13 +1272,17 @@ mod tests {
         //   token-based (summary): 1000 > 1000 -> false (no offload)
         //   char-based (base):     3001 > 1000 -> true  (offload)
         // This proves the summary override uses tokens, not chars.
-        let summary_p = MessageSummaryOffloader::new(MessageSummaryOffloaderConfig::default()).unwrap();
+        let summary_p =
+            MessageSummaryOffloader::new(MessageSummaryOffloaderConfig::default()).unwrap();
         let base_p = MessageOffloader::new(MessageOffloaderConfig::default()).unwrap();
         let ctx = mock_ctx();
         let msg = tool_result("c1", &"x".repeat(3001));
         let by_summary = summary_p.should_offload_message(&msg, std::slice::from_ref(&msg), &ctx);
         let by_base = base_p.should_offload_message(&msg, std::slice::from_ref(&msg), &ctx);
-        assert!(!by_summary, "summary (token-based) should NOT offload at ~1000 tokens");
+        assert!(
+            !by_summary,
+            "summary (token-based) should NOT offload at ~1000 tokens"
+        );
         assert!(by_base, "base (char-based) SHOULD offload at 3001 chars");
     }
 
@@ -1325,7 +1367,10 @@ mod tests {
     fn smart_truncate_inserts_markers_for_long_content() {
         let content = "0123456789".repeat(1000); // 10000 chars
         let out = smart_truncate_content(&content, 500);
-        assert!(out.contains(TRUNCATED_MARKER), "must contain truncation marker");
+        assert!(
+            out.contains(TRUNCATED_MARKER),
+            "must contain truncation marker"
+        );
         // head + middle + tail each non-empty
         let parts: Vec<&str> = out.split(TRUNCATED_MARKER).collect();
         assert_eq!(parts.len(), 3, "head / middle / tail");
@@ -1338,7 +1383,10 @@ mod tests {
         let p = MessageSummaryOffloader::new(MessageSummaryOffloaderConfig::default()).unwrap();
         let json = r#"{"summary":"the summary","offload_data_explanation":{"category":"logs"}}"#;
         let result = p.parse_compression_result(json).unwrap();
-        assert_eq!(result.get("summary").and_then(|v| v.as_str()), Some("the summary"));
+        assert_eq!(
+            result.get("summary").and_then(|v| v.as_str()),
+            Some("the summary")
+        );
     }
 
     #[test]
@@ -1399,7 +1447,7 @@ mod tests {
         let ev = result.event.unwrap();
         assert_eq!(ev.messages_to_modify.len(), 1);
         assert_eq!(ev.messages_to_modify[0], 0); // base_index (0) + 0
-        // The returned message is the original (no offload marker).
+                                                 // The returned message is the original (no offload marker).
         let msgs = result.messages.unwrap();
         assert!(!msgs[0].content_str().contains("[[OFFLOAD:"));
         // Offload buffer is empty (no model -> no offload helper call).
@@ -1427,4 +1475,3 @@ mod tests {
         // buffer holds the original.
     }
 }
-

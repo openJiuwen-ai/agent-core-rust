@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value};
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::session::utils::{get_by_schema, get_by_schema_full, update_dict};
 
 // ================================ Traits ====================================
@@ -621,7 +621,10 @@ impl State for WorkflowStateCollection {
             "global_state_updates".into(),
             Value::Object(self.global_state.get_updates()),
         );
-        r.insert("comp_state".into(), Value::Object(self.comp_state.get_state()));
+        r.insert(
+            "comp_state".into(),
+            Value::Object(self.comp_state.get_state()),
+        );
         r.insert(
             "comp_state_updates".into(),
             Value::Object(self.comp_state.get_updates()),
@@ -738,7 +741,10 @@ impl WorkflowCommitState {
     }
 
     pub fn update_and_commit_workflow_state(&self, data: Map<String, Value>) {
-        let _ = self.base.workflow_state.update_by_id(&self.base.node_id, data);
+        let _ = self
+            .base
+            .workflow_state
+            .update_by_id(&self.base.node_id, data);
         self.base.workflow_state.commit(Some(&self.base.node_id));
     }
 
@@ -925,18 +931,18 @@ impl InMemoryState {
     ) -> WorkflowCommitState {
         let trace = trace_state.map(|m| Arc::new(Mutex::new(m)));
         WorkflowCommitState::new(
-            Arc::new(InMemoryCommitState::with_state(InMemoryStateLike::with_initial(
-                io_state,
-            ))),
-            Arc::new(InMemoryCommitState::with_state(InMemoryStateLike::with_initial(
-                global_state,
-            ))),
-            Arc::new(InMemoryCommitState::with_state(InMemoryStateLike::with_initial(
-                comp_state,
-            ))),
-            Arc::new(InMemoryCommitState::with_state(InMemoryStateLike::with_initial(
-                workflow_state,
-            ))),
+            Arc::new(InMemoryCommitState::with_state(
+                InMemoryStateLike::with_initial(io_state),
+            )),
+            Arc::new(InMemoryCommitState::with_state(
+                InMemoryStateLike::with_initial(global_state),
+            )),
+            Arc::new(InMemoryCommitState::with_state(
+                InMemoryStateLike::with_initial(comp_state),
+            )),
+            Arc::new(InMemoryCommitState::with_state(
+                InMemoryStateLike::with_initial(workflow_state),
+            )),
             trace,
             Some(""),
             Some(DEFAULT_NODE_ID),

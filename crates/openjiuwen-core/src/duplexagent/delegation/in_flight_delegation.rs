@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value};
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct InFlightDelegation {
@@ -57,7 +57,10 @@ impl InFlightDelegation {
     pub fn to_map(&self) -> Map<String, Value> {
         let mut m = Map::new();
         m.insert("call_id".to_string(), Value::String(self.call_id.clone()));
-        m.insert("tool_name".to_string(), Value::String(self.tool_name.clone()));
+        m.insert(
+            "tool_name".to_string(),
+            Value::String(self.tool_name.clone()),
+        );
         m.insert(
             "user_query".to_string(),
             self.user_query
@@ -269,10 +272,7 @@ mod tests {
             .tool_name("t")
             .build()
             .is_err());
-        assert!(InFlightDelegation::builder()
-            .call_id("c")
-            .build()
-            .is_err());
+        assert!(InFlightDelegation::builder().call_id("c").build().is_err());
     }
 
     #[test]
@@ -305,7 +305,10 @@ mod tests {
         m.insert("call_id".to_string(), Value::String("c1".to_string()));
         m.insert("tool_name".to_string(), Value::String("t".to_string()));
         m.insert("ua_turn_seq".to_string(), Value::from(7));
-        m.insert("placeholder_committed".to_string(), Value::String("true".to_string()));
+        m.insert(
+            "placeholder_committed".to_string(),
+            Value::String("true".to_string()),
+        );
         m.insert("started_at_ms".to_string(), Value::from(999));
         let d = InFlightDelegation::from_map(&Value::Object(m)).unwrap();
         assert_eq!(d.ua_turn_seq(), 7);

@@ -153,9 +153,21 @@ mod tests {
     #[test]
     fn register_overwrites_by_name() {
         let cm = CallbackManager::new();
-        cm.register_one("h", Arc::new(EchoHandler { name: "h".into(), seen: Mutex::new(vec![]) }));
+        cm.register_one(
+            "h",
+            Arc::new(EchoHandler {
+                name: "h".into(),
+                seen: Mutex::new(vec![]),
+            }),
+        );
         assert_eq!(cm.len(), 1);
-        cm.register_one("h", Arc::new(EchoHandler { name: "h".into(), seen: Mutex::new(vec![]) }));
+        cm.register_one(
+            "h",
+            Arc::new(EchoHandler {
+                name: "h".into(),
+                seen: Mutex::new(vec![]),
+            }),
+        );
         assert_eq!(cm.len(), 1);
     }
 }

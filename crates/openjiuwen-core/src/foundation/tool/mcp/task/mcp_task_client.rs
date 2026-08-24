@@ -31,7 +31,7 @@ use super::json_rpc::{
 use super::rpc_steps::direct_as_completed_state;
 use super::state::McpTaskState;
 use super::DEFAULT_TASK_TTL_MS;
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::foundation::tool::mcp::{McpClient, McpToolCard, McpToolResult, NO_TIMEOUT};
 
 /// Duplex capabilities adapter backed by a Rust MCP kernel client.
@@ -215,9 +215,9 @@ impl super::McpTaskClientCapabilities for McpTaskClient {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use super::super::McpTaskClientCapabilities;
     use super::super::status::McpTaskStatus;
+    use super::super::McpTaskClientCapabilities;
+    use super::*;
     use async_trait::async_trait;
     use serde_json::json;
     use std::sync::{Arc, Mutex};
@@ -281,10 +281,11 @@ mod tests {
             params: &Value,
             timeout: f32,
         ) -> Result<Value, BaseError> {
-            self.calls
-                .lock()
-                .expect("calls mutex poisoned")
-                .push((method.to_string(), params.clone(), timeout));
+            self.calls.lock().expect("calls mutex poisoned").push((
+                method.to_string(),
+                params.clone(),
+                timeout,
+            ));
             Ok(self.next_response())
         }
     }
@@ -314,7 +315,8 @@ mod tests {
             "pollIntervalMs": 1000,
         });
         let (c, fake) = make_client(vec![state]);
-        let st = c.create_task("nav", &json!({"q": "x"}), None, 5.0)
+        let st = c
+            .create_task("nav", &json!({"q": "x"}), None, 5.0)
             .await
             .expect("create_task");
         assert_eq!(st.task_id, "task-1");
@@ -359,9 +361,12 @@ mod tests {
         // The fake pops from the back, so index 1 is popped first.
         let (c, fake) = make_client(vec![
             json!({"taskId":"t3","status":"completed"}), // popped 2nd (getTask)
-            json!({}),                                  // popped 1st (update ack)
+            json!({}),                                   // popped 1st (update ack)
         ]);
-        let st = c.submit_task_result("t3", &json!({"k":"v"})).await.expect("submit");
+        let st = c
+            .submit_task_result("t3", &json!({"k":"v"}))
+            .await
+            .expect("submit");
         assert_eq!(st.task_id, "t3");
         assert_eq!(st.status, McpTaskStatus::Completed);
         let calls = fake.calls();
@@ -390,7 +395,10 @@ mod tests {
     async fn call_tool_with_meta_returns_direct_result_unchanged() {
         let direct = json!({"content":[{"type":"text","text":"hello"}]});
         let (c, _fake) = make_client(vec![direct.clone()]);
-        let r = c.call_tool_with_meta("nav", &json!({}), None, 5.0).await.unwrap();
+        let r = c
+            .call_tool_with_meta("nav", &json!({}), None, 5.0)
+            .await
+            .unwrap();
         assert_eq!(r, direct);
     }
 
@@ -398,7 +406,10 @@ mod tests {
     async fn call_tool_with_meta_returns_final_result_for_task_state() {
         let state = json!({"taskId":"t5","status":"completed","result":{"content":[{"type":"text","text":"done"}]}});
         let (c, _fake) = make_client(vec![state]);
-        let r = c.call_tool_with_meta("nav", &json!({}), None, 5.0).await.unwrap();
+        let r = c
+            .call_tool_with_meta("nav", &json!({}), None, 5.0)
+            .await
+            .unwrap();
         assert_eq!(r["content"][0]["text"], json!("done"));
     }
 

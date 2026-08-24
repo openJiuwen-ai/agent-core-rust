@@ -22,8 +22,9 @@ use crate::foundation::llm::tool_call::ToolCall;
 
 static TOOL_CALL_BLOCK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?is)<tool_call\s*>(.*?)</tool_call\s*>").unwrap());
-static FUNCTION_BLOCK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?is)<function\s*=\s*([^>\s/]+)\s*>(.*?)</function\s*>").unwrap());
+static FUNCTION_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?is)<function\s*=\s*([^>\s/]+)\s*>(.*?)</function\s*>").unwrap()
+});
 static PARAMETER_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?is)<parameter\s*=\s*([^>\s/]+)\s*>(.*?)</parameter\s*>").unwrap()
 });
@@ -174,7 +175,9 @@ fn visible_equals(original: &str, visible: &str) -> bool {
 /// Fallback in-place align when demo AFTER_MODEL writeback did not strip
 /// cockpit XML. No-op for non-cockpit content.
 pub fn align_assistant_message(msg: &mut AssistantMessage) {
-    let Some(content) = msg.content.as_str() else { return };
+    let Some(content) = msg.content.as_str() else {
+        return;
+    };
     if !contains_cockpit_xml(content) {
         return;
     }
@@ -229,7 +232,10 @@ mod tests {
         assert_eq!(args["subtask"], "导航去世纪大道");
         assert_eq!(args["query"], "导航去世纪大道", "subtask mirrored to query");
         assert!(
-            calls[0].id.as_deref().is_some_and(|id| id.starts_with("xml-tool-")),
+            calls[0]
+                .id
+                .as_deref()
+                .is_some_and(|id| id.starts_with("xml-tool-")),
             "xml-tool id prefix"
         );
     }

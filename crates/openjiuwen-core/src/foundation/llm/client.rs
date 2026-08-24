@@ -4,12 +4,14 @@ use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::common::exception::{BaseError, StatusCode, build_error, build_error_with_cause};
+use crate::common::exception::{build_error, build_error_with_cause, BaseError, StatusCode};
 use crate::common::security::configure_http_client_ssl;
 use crate::foundation::llm::chunk::AssistantMessageChunk;
-use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
-use crate::foundation::llm::generation::{AudioGenerationResponse, ImageGenerationResponse, VideoGenerationResponse};
+use crate::foundation::llm::generation::{
+    AudioGenerationResponse, ImageGenerationResponse, VideoGenerationResponse,
+};
 use crate::foundation::llm::message::{AssistantMessage, BaseMessage};
+use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::foundation::llm::tool_call::ToolCall;
 use crate::foundation::tool::tool_info::ToolInfo;
 
@@ -195,7 +197,16 @@ pub trait BaseModelClient: Send + Sync {
         watermark: bool,
         seed: u32,
     ) -> Result<ImageGenerationResponse, BaseError> {
-        let _ = (model, messages, size, negative_prompt, n, prompt_extend, watermark, seed);
+        let _ = (
+            model,
+            messages,
+            size,
+            negative_prompt,
+            n,
+            prompt_extend,
+            watermark,
+            seed,
+        );
         Err(build_error(
             StatusCode::ModelCallFailed,
             "generate_image not implemented (Rust sink mirrors java UnsupportedOperationException)",
@@ -232,7 +243,19 @@ pub trait BaseModelClient: Send + Sync {
         negative_prompt: &str,
         seed: Option<u32>,
     ) -> Result<VideoGenerationResponse, BaseError> {
-        let _ = (model, messages, img_url, audio_url, size, resolution, duration, prompt_extend, watermark, negative_prompt, seed);
+        let _ = (
+            model,
+            messages,
+            img_url,
+            audio_url,
+            size,
+            resolution,
+            duration,
+            prompt_extend,
+            watermark,
+            negative_prompt,
+            seed,
+        );
         Err(build_error(
             StatusCode::ModelCallFailed,
             "generate_video not implemented (Rust sink mirrors java UnsupportedOperationException)",
@@ -363,7 +386,9 @@ fn ensure_default_factories(map: &mut HashMap<String, Arc<dyn ModelClientFactory
 /// Register a model client factory under its `provider_name`
 /// (mirrors Java `Model.registerFactory`).
 pub fn register_factory(factory: Arc<dyn ModelClientFactory>) {
-    let mut map = factories().lock().expect("model factory registry lock poisoned");
+    let mut map = factories()
+        .lock()
+        .expect("model factory registry lock poisoned");
     ensure_default_factories(&mut map);
     map.insert(factory.provider_name().to_string(), factory);
 }
@@ -375,7 +400,9 @@ pub fn has_factory(provider: &str) -> bool {
 
 /// Look up a factory by provider name (exact match, then case-insensitive).
 pub fn get_factory(provider: &str) -> Option<Arc<dyn ModelClientFactory>> {
-    let mut map = factories().lock().expect("model factory registry lock poisoned");
+    let mut map = factories()
+        .lock()
+        .expect("model factory registry lock poisoned");
     ensure_default_factories(&mut map);
     if let Some(f) = map.get(provider) {
         return Some(f.clone());
@@ -396,7 +423,10 @@ pub fn create_model_client(
     let factory = get_factory(&client_config.client_provider).ok_or_else(|| {
         build_error(
             StatusCode::ModelProviderInvalid,
-            format!("unavailable model provider: {}", client_config.client_provider),
+            format!(
+                "unavailable model provider: {}",
+                client_config.client_provider
+            ),
         )
     })?;
     factory.create(model_config.clone(), client_config.clone())
@@ -427,23 +457,26 @@ impl OpenAIModelClient {
         // SslUtils so cert-path validation + rustls TLS 1.2+ floor stay uniform
         // across HTTP clients (previously this was a reqwest-only
         // danger_accept_invalid_certs shortcut that skipped `ssl_cert`).
-        let builder = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(model_client_config.timeout as u64));
+        let builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(
+            model_client_config.timeout as u64,
+        ));
         let builder = configure_http_client_ssl(
             builder,
             &model_client_config.api_base,
             model_client_config.verify_ssl,
             model_client_config.ssl_cert.as_deref(),
         );
-        let http_client = builder
-            .build()
-            .map_err(|e| {
-                build_error_with_cause(
-                    StatusCode::ModelServiceConfigError,
-                    format!("Failed to create HTTP client for {}: {}", Self::CLIENT_NAME, e),
-                    e,
-                )
-            })?;
+        let http_client = builder.build().map_err(|e| {
+            build_error_with_cause(
+                StatusCode::ModelServiceConfigError,
+                format!(
+                    "Failed to create HTTP client for {}: {}",
+                    Self::CLIENT_NAME,
+                    e
+                ),
+                e,
+            )
+        })?;
 
         Ok(Self {
             model_config,
@@ -560,16 +593,19 @@ impl OpenAIModelClient {
         }
 
         if let Some(tool_infos) = tools {
-            let tools_json: Vec<serde_json::Value> = tool_infos.iter().map(|t| {
-                serde_json::json!({
-                    "type": "function",
-                    "function": {
-                        "name": t.name,
-                        "description": t.description,
-                        "parameters": t.parameters,
-                    }
+            let tools_json: Vec<serde_json::Value> = tool_infos
+                .iter()
+                .map(|t| {
+                    serde_json::json!({
+                        "type": "function",
+                        "function": {
+                            "name": t.name,
+                            "description": t.description,
+                            "parameters": t.parameters,
+                        }
+                    })
                 })
-            }).collect();
+                .collect();
             body["tools"] = serde_json::Value::Array(tools_json);
         }
 
@@ -599,9 +635,13 @@ impl OpenAIModelClient {
 
     fn build_request(&self, body: &serde_json::Value) -> reqwest::RequestBuilder {
         let url = format!("{}/chat/completions", self.model_client_config.api_base);
-        let mut request = self.http_client
+        let mut request = self
+            .http_client
             .post(&url)
-            .header("Authorization", format!("Bearer {}", self.model_client_config.api_key))
+            .header(
+                "Authorization",
+                format!("Bearer {}", self.model_client_config.api_key),
+            )
             .header("Content-Type", "application/json")
             .json(body);
 
@@ -618,37 +658,65 @@ impl OpenAIModelClient {
         request
     }
 
-    fn parse_invoke_response(response_json: &serde_json::Value) -> Result<AssistantMessage, BaseError> {
-        let choice = response_json.get("choices")
+    fn parse_invoke_response(
+        response_json: &serde_json::Value,
+    ) -> Result<AssistantMessage, BaseError> {
+        let choice = response_json
+            .get("choices")
             .and_then(|c| c.get(0))
-            .ok_or_else(|| build_error(StatusCode::ModelCallFailed, "No choices in LLM response"))?;
+            .ok_or_else(|| {
+                build_error(StatusCode::ModelCallFailed, "No choices in LLM response")
+            })?;
 
-        let message_obj = choice.get("message")
-            .ok_or_else(|| build_error(StatusCode::ModelCallFailed, "No message in LLM response choice"))?;
+        let message_obj = choice.get("message").ok_or_else(|| {
+            build_error(
+                StatusCode::ModelCallFailed,
+                "No message in LLM response choice",
+            )
+        })?;
 
-        let content = message_obj.get("content")
+        let content = message_obj
+            .get("content")
             .and_then(|c| c.as_str())
             .unwrap_or("")
             .to_string();
 
-        let tool_calls: Option<Vec<ToolCall>> =
-            message_obj.get("tool_calls").map(|tc_array| {
-                tc_array.as_array().unwrap_or(&vec![]).iter().map(|tc| {
+        let tool_calls: Option<Vec<ToolCall>> = message_obj.get("tool_calls").map(|tc_array| {
+            tc_array
+                .as_array()
+                .unwrap_or(&vec![])
+                .iter()
+                .map(|tc| {
                     let function = tc.get("function").unwrap_or(&serde_json::Value::Null);
                     ToolCall {
                         id: tc.get("id").and_then(|v| v.as_str()).map(|s| s.to_string()),
-                        type_: tc.get("type").and_then(|v| v.as_str()).unwrap_or("function").to_string(),
-                        name: function.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                        arguments: function.get("arguments").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                        type_: tc
+                            .get("type")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("function")
+                            .to_string(),
+                        name: function
+                            .get("name")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        arguments: function
+                            .get("arguments")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
                         index: tc.get("index").and_then(|v| v.as_u64()).map(|i| i as u32),
                     }
-                }).collect()
-            });
+                })
+                .collect()
+        });
 
         let usage = response_json.get("usage").map(|u| {
             crate::foundation::llm::usage::UsageMetadata::new(
                 u.get("prompt_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
-                u.get("completion_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
+                u.get("completion_tokens")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0),
             )
         });
 
@@ -657,8 +725,14 @@ impl OpenAIModelClient {
             content: serde_json::Value::String(content),
             tool_calls,
             usage_metadata: usage,
-            finish_reason: choice.get("finish_reason").and_then(|v| v.as_str()).map(|s| s.to_string()),
-            reasoning_content: message_obj.get("reasoning_content").and_then(|v| v.as_str()).map(|s| s.to_string()),
+            finish_reason: choice
+                .get("finish_reason")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+            reasoning_content: message_obj
+                .get("reasoning_content")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
             prompt_token_ids: None,
             completion_token_ids: None,
             logprobs: None,
@@ -680,27 +754,33 @@ impl BaseModelClient for OpenAIModelClient {
         let body = self.build_request_body(model, messages, tools, false);
         let request = self.build_request(&body);
 
-        let response = request.send().await
-            .map_err(|e| {
-                log::error!("LLM invoke request failed: {}", e);
-                build_error_with_cause(StatusCode::ModelCallFailed,
-                    format!("LLM invoke request failed: {}", e), e)
-            })?;
+        let response = request.send().await.map_err(|e| {
+            log::error!("LLM invoke request failed: {}", e);
+            build_error_with_cause(
+                StatusCode::ModelCallFailed,
+                format!("LLM invoke request failed: {}", e),
+                e,
+            )
+        })?;
 
         if !response.status().is_success() {
             let status = response.status();
             let error_text = response.text().await.unwrap_or_default();
             log::error!("LLM API error: status={}, body={}", status, error_text);
-            return Err(build_error(StatusCode::ModelCallFailed,
-                format!("LLM API error: status={}, body={}", status, error_text)));
+            return Err(build_error(
+                StatusCode::ModelCallFailed,
+                format!("LLM API error: status={}, body={}", status, error_text),
+            ));
         }
 
-        let response_json: serde_json::Value = response.json().await
-            .map_err(|e| {
-                log::error!("Failed to parse LLM response: {}", e);
-                build_error_with_cause(StatusCode::ModelCallFailed,
-                    format!("Failed to parse LLM response: {}", e), e)
-            })?;
+        let response_json: serde_json::Value = response.json().await.map_err(|e| {
+            log::error!("Failed to parse LLM response: {}", e);
+            build_error_with_cause(
+                StatusCode::ModelCallFailed,
+                format!("Failed to parse LLM response: {}", e),
+                e,
+            )
+        })?;
 
         Self::parse_invoke_response(&response_json)
     }
@@ -722,30 +802,37 @@ impl BaseModelClient for OpenAIModelClient {
         override_config: Option<&ModelRequestConfig>,
     ) -> Result<AssistantMessage, BaseError> {
         let request_config = merge_request_config(&self.model_config, override_config);
-        let body = self.build_request_body_with_config(model, messages, tools, false, &request_config);
+        let body =
+            self.build_request_body_with_config(model, messages, tools, false, &request_config);
         let request = self.build_request(&body);
 
-        let response = request.send().await
-            .map_err(|e| {
-                log::error!("LLM invoke request failed: {}", e);
-                build_error_with_cause(StatusCode::ModelCallFailed,
-                    format!("LLM invoke request failed: {}", e), e)
-            })?;
+        let response = request.send().await.map_err(|e| {
+            log::error!("LLM invoke request failed: {}", e);
+            build_error_with_cause(
+                StatusCode::ModelCallFailed,
+                format!("LLM invoke request failed: {}", e),
+                e,
+            )
+        })?;
 
         if !response.status().is_success() {
             let status = response.status();
             let error_text = response.text().await.unwrap_or_default();
             log::error!("LLM API error: status={}, body={}", status, error_text);
-            return Err(build_error(StatusCode::ModelCallFailed,
-                format!("LLM API error: status={}, body={}", status, error_text)));
+            return Err(build_error(
+                StatusCode::ModelCallFailed,
+                format!("LLM API error: status={}, body={}", status, error_text),
+            ));
         }
 
-        let response_json: serde_json::Value = response.json().await
-            .map_err(|e| {
-                log::error!("Failed to parse LLM response: {}", e);
-                build_error_with_cause(StatusCode::ModelCallFailed,
-                    format!("Failed to parse LLM response: {}", e), e)
-            })?;
+        let response_json: serde_json::Value = response.json().await.map_err(|e| {
+            log::error!("Failed to parse LLM response: {}", e);
+            build_error_with_cause(
+                StatusCode::ModelCallFailed,
+                format!("Failed to parse LLM response: {}", e),
+                e,
+            )
+        })?;
 
         Self::parse_invoke_response(&response_json)
     }
@@ -758,7 +845,8 @@ impl BaseModelClient for OpenAIModelClient {
         override_config: Option<&ModelRequestConfig>,
     ) -> Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>> {
         let request_config = merge_request_config(&self.model_config, override_config);
-        let body = self.build_request_body_with_config(model, messages, tools, true, &request_config);
+        let body =
+            self.build_request_body_with_config(model, messages, tools, true, &request_config);
         let request = self.build_request(&body);
 
         // Use reqwest's built-in SSE stream support via bytes_stream
@@ -913,7 +1001,10 @@ impl ModelClientFactory for OpenAICompatibleFactory {
         model_config: ModelRequestConfig,
         client_config: ModelClientConfig,
     ) -> Result<Box<dyn BaseModelClient>, BaseError> {
-        Ok(Box::new(OpenAIModelClient::new(model_config, client_config)?))
+        Ok(Box::new(OpenAIModelClient::new(
+            model_config,
+            client_config,
+        )?))
     }
 }
 
@@ -996,7 +1087,10 @@ mod tests {
         let mc = ModelRequestConfig::new("m");
         let res = create_model_client(&cc, &mc);
         assert!(res.is_err());
-        assert_eq!(res.err().unwrap().status(), StatusCode::ModelProviderInvalid);
+        assert_eq!(
+            res.err().unwrap().status(),
+            StatusCode::ModelProviderInvalid
+        );
     }
 
     #[test]
@@ -1046,7 +1140,9 @@ mod tests {
 
     #[test]
     fn register_custom_factory_is_found() {
-        register_factory(Arc::new(DummyFactory { name: "CustomProvider" }));
+        register_factory(Arc::new(DummyFactory {
+            name: "CustomProvider",
+        }));
         assert!(has_factory("CustomProvider"));
         assert!(has_factory("customprovider"));
         let cc = ModelClientConfig::new("CustomProvider", "key", "https://x/v1");
@@ -1060,7 +1156,16 @@ mod tests {
         let mc = ModelRequestConfig::new("dall-e-3");
         let client = OpenAIModelClient::new(mc, cc).expect("valid OpenAIModelClient");
         let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
-        let res = rt.block_on(client.generate_image("dall-e-3", &[], "1024x1024", "", 1, false, false, 0));
+        let res = rt.block_on(client.generate_image(
+            "dall-e-3",
+            &[],
+            "1024x1024",
+            "",
+            1,
+            false,
+            false,
+            0,
+        ));
         assert!(res.is_err());
         assert_eq!(res.err().unwrap().status(), StatusCode::ModelCallFailed);
     }
@@ -1082,7 +1187,19 @@ mod tests {
         let mc = ModelRequestConfig::new("sora");
         let client = OpenAIModelClient::new(mc, cc).expect("valid OpenAIModelClient");
         let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
-        let res = rt.block_on(client.generate_video("sora", &[], "", "", "1920x1080", "1080p", 5, false, false, "", None));
+        let res = rt.block_on(client.generate_video(
+            "sora",
+            &[],
+            "",
+            "",
+            "1920x1080",
+            "1080p",
+            5,
+            false,
+            false,
+            "",
+            None,
+        ));
         assert!(res.is_err());
         assert_eq!(res.err().unwrap().status(), StatusCode::ModelCallFailed);
     }
@@ -1092,7 +1209,10 @@ mod tests {
         let cc = ModelClientConfig::new("OpenAI", "", "https://x/v1");
         let res = OpenAIModelClient::validate_config(&cc);
         assert!(res.is_err());
-        assert_eq!(res.err().unwrap().status(), StatusCode::ModelServiceConfigError);
+        assert_eq!(
+            res.err().unwrap().status(),
+            StatusCode::ModelServiceConfigError
+        );
     }
 
     #[test]
@@ -1100,7 +1220,10 @@ mod tests {
         let cc = ModelClientConfig::new("OpenAI", "key", "");
         let res = OpenAIModelClient::validate_config(&cc);
         assert!(res.is_err());
-        assert_eq!(res.err().unwrap().status(), StatusCode::ModelServiceConfigError);
+        assert_eq!(
+            res.err().unwrap().status(),
+            StatusCode::ModelServiceConfigError
+        );
     }
 
     #[test]
@@ -1117,7 +1240,10 @@ mod tests {
         let mc = ModelRequestConfig::new("gpt-4");
         let res = OpenAIModelClient::new(mc, cc);
         assert!(res.is_err());
-        assert_eq!(res.err().unwrap().status(), StatusCode::ModelServiceConfigError);
+        assert_eq!(
+            res.err().unwrap().status(),
+            StatusCode::ModelServiceConfigError
+        );
     }
 
     #[test]

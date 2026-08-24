@@ -72,17 +72,18 @@ impl Default for AgentReasoner {
 mod tests {
     use super::*;
     use crate::common::constants::TaskType;
-    use crate::controller::legacy::reasoner::default_intent_detector::DefaultIntentDetector;
-    use crate::controller::legacy::reasoner::default_planner::DefaultPlanner;
     use crate::context_engine::context_engine_config::ContextEngineConfig;
     use crate::context_engine::engine::ContextEngine;
+    use crate::controller::legacy::reasoner::default_intent_detector::DefaultIntentDetector;
+    use crate::controller::legacy::reasoner::default_planner::DefaultPlanner;
     use serde_json::{Map, Value};
     use tokio::sync::Mutex;
 
     #[tokio::test]
     async fn empty_reasoner_returns_none() {
         let r = AgentReasoner::new();
-        let event = Event::create_user_event(Some(Value::String("hi".into())), "c", None, Map::new());
+        let event =
+            Event::create_user_event(Some(Value::String("hi".into())), "c", None, Map::new());
         let session = Arc::new(AgentSessionApi::with_id(Some("s1")));
         assert!(r.detect(&event, session.clone()).await.is_none());
         assert!(r.plan(&Intent::default(), session).await.is_none());
@@ -90,7 +91,9 @@ mod tests {
 
     #[tokio::test]
     async fn reasoner_delegates_to_components() {
-        let ce = Arc::new(Mutex::new(ContextEngine::new(ContextEngineConfig::default())));
+        let ce = Arc::new(Mutex::new(ContextEngine::new(
+            ContextEngineConfig::default(),
+        )));
         let session = Arc::new(AgentSessionApi::with_id(Some("s1")));
         let detector = Box::new(DefaultIntentDetector::new(
             crate::controller::legacy::config::IntentDetectionConfig::default(),
@@ -101,9 +104,13 @@ mod tests {
         let planner = Box::new(DefaultPlanner::new(None, None, None));
         let r = AgentReasoner::with(detector, planner, ReasonerConfig::default());
 
-        let event = Event::create_user_event(Some(Value::String("hi".into())), "c", None, Map::new());
+        let event =
+            Event::create_user_event(Some(Value::String("hi".into())), "c", None, Map::new());
         let intent = r.detect(&event, session.clone()).await.unwrap();
-        assert_eq!(intent.intent_type, crate::controller::legacy::intent_detection_controller::IntentType::ExecNewTask);
+        assert_eq!(
+            intent.intent_type,
+            crate::controller::legacy::intent_detection_controller::IntentType::ExecNewTask
+        );
 
         let task = r.plan(&intent, session).await.unwrap();
         assert_eq!(task.task_type, TaskType::Undefined);

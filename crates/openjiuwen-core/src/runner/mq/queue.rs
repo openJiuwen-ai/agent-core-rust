@@ -179,7 +179,10 @@ impl MessageQueueBase for MessageQueueInMemory {
         if subs.contains_key(topic) {
             return Err(format!("Topic '{}' is already subscribed.", topic));
         }
-        let sub = Arc::new(SubscriptionInMemory::new(self.queue_max_size, DEFAULT_TIMEOUT_MS));
+        let sub = Arc::new(SubscriptionInMemory::new(
+            self.queue_max_size,
+            DEFAULT_TIMEOUT_MS,
+        ));
         subs.insert(topic.to_string(), sub.clone());
         Ok(sub as Arc<dyn SubscriptionBase>)
     }
@@ -338,9 +341,7 @@ impl Default for LocalMessageQueue {
 mod tests {
     use super::*;
     use crate::common::exception::BaseError;
-    use crate::runner::mq::message::{
-        HandlerResponse, InvokeQueueMessage, StreamQueueMessage,
-    };
+    use crate::runner::mq::message::{HandlerResponse, InvokeQueueMessage, StreamQueueMessage};
     use futures::StreamExt;
     use std::time::Duration;
 

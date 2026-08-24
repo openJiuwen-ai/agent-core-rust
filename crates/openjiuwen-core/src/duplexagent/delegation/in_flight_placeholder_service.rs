@@ -42,13 +42,13 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{Map, Value};
 
 use crate::common::logging::Loggers;
-use crate::context_engine::engine::ContextEngine;
 use crate::context_engine::context::ModelContext;
+use crate::context_engine::engine::ContextEngine;
 use crate::duplexagent::schema::gated::default_registry;
+use crate::duplexagent::schema::keys::{InFlightDelegationKeys, MessageMetadataKeys};
 use crate::duplexagent::schema::synthetic_ta_content::{
     DefaultInFlightPlaceholderFormatter, InFlightPlaceholderFormatter,
 };
-use crate::duplexagent::schema::keys::{InFlightDelegationKeys, MessageMetadataKeys};
 use crate::duplexagent::ua::session_shared_context_buffer;
 use crate::duplexagent::ua::ua_commit_helper::commit_ta_pair;
 use crate::foundation::llm::message::BaseMessage;
@@ -62,8 +62,7 @@ use crate::session::agent_session::AgentSessionApi;
 /// emptied B1 barge scans when U2 arrived before U1 `beforeTool`.
 fn hydrate_from_shared_checkpoint(model_context: &mut ModelContext) {
     let engine_msgs = model_context.get_messages().to_vec();
-    let engine_dangling =
-        InFlightPlaceholderService::find_dangling_tool_calls(&engine_msgs).len();
+    let engine_dangling = InFlightPlaceholderService::find_dangling_tool_calls(&engine_msgs).len();
 
     let loaded = session_shared_context_buffer::load_messages(
         model_context.session_id(),
@@ -73,8 +72,7 @@ fn hydrate_from_shared_checkpoint(model_context: &mut ModelContext) {
     let Some(loaded) = loaded else {
         return;
     };
-    let loaded_dangling =
-        InFlightPlaceholderService::find_dangling_tool_calls(&loaded).len();
+    let loaded_dangling = InFlightPlaceholderService::find_dangling_tool_calls(&loaded).len();
 
     if engine_dangling > loaded_dangling {
         return;
@@ -242,7 +240,10 @@ impl InFlightPlaceholderService {
                 continue;
             }
             if Self::has_tool_response_for_call_id(&messages, delegation.call_id()) {
-                InFlightDelegationRegistry::mark_placeholder_committed(session, delegation.call_id());
+                InFlightDelegationRegistry::mark_placeholder_committed(
+                    session,
+                    delegation.call_id(),
+                );
                 continue;
             }
             // Registry-only path: UA pre-register / dual-register may list a call
@@ -267,7 +268,13 @@ impl InFlightPlaceholderService {
             )
             .await
             {
-                Self::remember_supersede(session, &mut superseded_hosts, &mut abandoned_calls, &with_host, false);
+                Self::remember_supersede(
+                    session,
+                    &mut superseded_hosts,
+                    &mut abandoned_calls,
+                    &with_host,
+                    false,
+                );
                 continue;
             }
             Self::commit_placeholder(
@@ -278,7 +285,13 @@ impl InFlightPlaceholderService {
                 &mut jvm_mirrors,
             )
             .await;
-            Self::remember_supersede(session, &mut superseded_hosts, &mut abandoned_calls, &with_host, true);
+            Self::remember_supersede(
+                session,
+                &mut superseded_hosts,
+                &mut abandoned_calls,
+                &with_host,
+                true,
+            );
         }
         for dangling in dangling_by_call_id.values() {
             if default_registry().is_gated(&session_id, &dangling.call_id) {
@@ -314,12 +327,22 @@ impl InFlightPlaceholderService {
             )
             .await
             {
-                Self::remember_supersede(session, &mut superseded_hosts, &mut abandoned_calls, &delegation, false);
+                Self::remember_supersede(
+                    session,
+                    &mut superseded_hosts,
+                    &mut abandoned_calls,
+                    &delegation,
+                    false,
+                );
                 continue;
             }
             match &existing {
                 None => InFlightDelegationRegistry::register(session, delegation.clone()),
-                Some(e) if e.host_task_id().map(|s| s.trim().is_empty()).unwrap_or(true) => {
+                Some(e)
+                    if e.host_task_id()
+                        .map(|s| s.trim().is_empty())
+                        .unwrap_or(true) =>
+                {
                     InFlightDelegationRegistry::register(session, delegation.clone());
                 }
                 _ => {}
@@ -332,7 +355,13 @@ impl InFlightPlaceholderService {
                 &mut jvm_mirrors,
             )
             .await;
-            Self::remember_supersede(session, &mut superseded_hosts, &mut abandoned_calls, &delegation, true);
+            Self::remember_supersede(
+                session,
+                &mut superseded_hosts,
+                &mut abandoned_calls,
+                &delegation,
+                true,
+            );
         }
 
         // Do not supersede a host that still has WAITING gated toolCalls (same-callId park).
@@ -341,10 +370,18 @@ impl InFlightPlaceholderService {
         });
 
         for host_task_id in &superseded_hosts {
-            SupersededHostTaskStore::mark(session, Some(host_task_id), Some(&abandoned_calls.iter().cloned().collect::<Vec<_>>()));
+            SupersededHostTaskStore::mark(
+                session,
+                Some(host_task_id),
+                Some(&abandoned_calls.iter().cloned().collect::<Vec<_>>()),
+            );
         }
         if superseded_hosts.is_empty() && !abandoned_calls.is_empty() {
-            SupersededHostTaskStore::mark(session, None, Some(&abandoned_calls.iter().cloned().collect::<Vec<_>>()));
+            SupersededHostTaskStore::mark(
+                session,
+                None,
+                Some(&abandoned_calls.iter().cloned().collect::<Vec<_>>()),
+            );
         }
 
         // Flush the mutated context back to the engine.
@@ -365,9 +402,7 @@ impl InFlightPlaceholderService {
         abandon_call: bool,
     ) {
         let call_id = delegation.call_id();
-        if !call_id.is_empty()
-            && default_registry().is_gated(session.session_id(), call_id)
-        {
+        if !call_id.is_empty() && default_registry().is_gated(session.session_id(), call_id) {
             return;
         }
         // Real-T close must not mark abandoned: otherwise ReactLoop republishes staging as U*.
@@ -416,14 +451,23 @@ impl InFlightPlaceholderService {
             return false;
         };
         let mut host_task_id = delegation.host_task_id().map(|s| s.to_string());
-        if host_task_id.as_deref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+        if host_task_id
+            .as_deref()
+            .map(|s| s.trim().is_empty())
+            .unwrap_or(true)
+        {
             host_task_id = dangling.host_task_id.clone();
         }
-        if host_task_id.as_deref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+        if host_task_id
+            .as_deref()
+            .map(|s| s.trim().is_empty())
+            .unwrap_or(true)
+        {
             host_task_id = Some("in-flight-placeholder".to_string());
         }
         let host_task_id = host_task_id.unwrap_or_default();
-        let partial_a = InFlightCompletedToolStore::get_partial_assistant(session_id, &host_task_id);
+        let partial_a =
+            InFlightCompletedToolStore::get_partial_assistant(session_id, &host_task_id);
         let closed_partial_a = close_open_tags(&partial_a);
         let closing_a = BaseMessage {
             role: "assistant".to_string(),
@@ -434,7 +478,14 @@ impl InFlightPlaceholderService {
             reasoning_content: None,
             metadata: None,
         };
-        commit_ta_pair(model_context, &[real_t.clone()], &closing_a, &host_task_id, 0).await;
+        commit_ta_pair(
+            model_context,
+            &[real_t.clone()],
+            &closing_a,
+            &host_task_id,
+            0,
+        )
+        .await;
         InFlightCompletedToolStore::remove_tool(session_id, call_id);
         InFlightDelegationRegistry::complete(_session, call_id);
         Loggers::agent().info(&format!(
@@ -481,7 +532,10 @@ impl InFlightPlaceholderService {
         }
     }
 
-    fn ensure_host_task_id(delegation: InFlightDelegation, dangling: &DanglingCall) -> InFlightDelegation {
+    fn ensure_host_task_id(
+        delegation: InFlightDelegation,
+        dangling: &DanglingCall,
+    ) -> InFlightDelegation {
         if delegation
             .host_task_id()
             .map(|s| !s.trim().is_empty())
@@ -489,7 +543,12 @@ impl InFlightPlaceholderService {
         {
             return delegation;
         }
-        if dangling.host_task_id.as_deref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+        if dangling
+            .host_task_id
+            .as_deref()
+            .map(|s| s.trim().is_empty())
+            .unwrap_or(true)
+        {
             return delegation;
         }
         InFlightDelegation::builder()
@@ -513,7 +572,11 @@ impl InFlightPlaceholderService {
         let call_id = delegation.call_id().to_string();
         let tool_name = delegation.tool_name().to_string();
         let mut host_task_id = delegation.host_task_id().map(|s| s.to_string());
-        if host_task_id.as_deref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+        if host_task_id
+            .as_deref()
+            .map(|s| s.trim().is_empty())
+            .unwrap_or(true)
+        {
             host_task_id = Some("in-flight-placeholder".to_string());
         }
         let host_task_id = host_task_id.unwrap_or_else(|| "in-flight-placeholder".to_string());
@@ -536,10 +599,7 @@ impl InFlightPlaceholderService {
             Value::String(tool_name.clone()),
         );
 
-        let content = formatter.format(
-            Some(&tool_name),
-            delegation.user_query(),
-        );
+        let content = formatter.format(Some(&tool_name), delegation.user_query());
         let synthetic_t = BaseMessage {
             role: "tool".to_string(),
             content: Value::String(content.tool_message_content.clone()),
@@ -568,7 +628,14 @@ impl InFlightPlaceholderService {
             metadata: Some(Value::Object(assistant_metadata)),
         };
 
-        commit_ta_pair(model_context, &[synthetic_t], &synthetic_a, &host_task_id, 0).await;
+        commit_ta_pair(
+            model_context,
+            &[synthetic_t],
+            &synthetic_a,
+            &host_task_id,
+            0,
+        )
+        .await;
         InFlightDelegationRegistry::mark_placeholder_committed(session, &call_id);
         let t_content = Self::one_line(&content.tool_message_content);
         let a_content = Self::one_line(&content.assistant_message_content);
@@ -589,7 +656,10 @@ impl InFlightPlaceholderService {
     }
 
     fn one_line(text: &str) -> String {
-        text.replace('\r', " ").replace('\n', " ").trim().to_string()
+        text.replace('\r', " ")
+            .replace('\n', " ")
+            .trim()
+            .to_string()
     }
 
     fn has_tool_response_for_call_id(messages: &[BaseMessage], call_id: &str) -> bool {
@@ -624,8 +694,9 @@ impl InFlightPlaceholderService {
                         if id.is_empty() {
                             continue;
                         }
-                        let query =
-                            InFlightDelegationToolCallFilter::extract_query_from_tool_args(&tool_call.arguments);
+                        let query = InFlightDelegationToolCallFilter::extract_query_from_tool_args(
+                            &tool_call.arguments,
+                        );
                         pending.insert(
                             id.to_string(),
                             DanglingCall {
@@ -683,7 +754,12 @@ mod tests {
         AgentSessionApi::with_id(Some(&unique("sid")))
     }
 
-    fn assistant_with_call(call_id: &str, tool_name: &str, args: &str, task_ref: Option<&str>) -> BaseMessage {
+    fn assistant_with_call(
+        call_id: &str,
+        tool_name: &str,
+        args: &str,
+        task_ref: Option<&str>,
+    ) -> BaseMessage {
         let tc = ToolCall {
             id: Some(call_id.to_string()),
             type_: "function".to_string(),
@@ -693,7 +769,10 @@ mod tests {
         };
         let metadata = task_ref.map(|t| {
             let mut m = Map::new();
-            m.insert(MessageMetadataKeys::TASK_REF_KEY.to_string(), Value::String(t.to_string()));
+            m.insert(
+                MessageMetadataKeys::TASK_REF_KEY.to_string(),
+                Value::String(t.to_string()),
+            );
             Value::Object(m)
         });
         BaseMessage {
@@ -721,9 +800,12 @@ mod tests {
 
     #[test]
     fn find_dangling_collects_open_assistant_tool_calls() {
-        let msgs = vec![
-            assistant_with_call("c1", "navi_search", r#"{"query":"x"}"#, Some("host-1")),
-        ];
+        let msgs = vec![assistant_with_call(
+            "c1",
+            "navi_search",
+            r#"{"query":"x"}"#,
+            Some("host-1"),
+        )];
         let dangling = InFlightPlaceholderService::find_dangling_tool_calls(&msgs);
         assert_eq!(dangling.len(), 1);
         let d = dangling.get("c1").expect("present");
@@ -745,16 +827,27 @@ mod tests {
 
     #[test]
     fn find_dangling_ignores_blank_ids() {
-        let msgs = vec![assistant_with_call("", "navi_search", r#"{"query":"x"}"#, None)];
+        let msgs = vec![assistant_with_call(
+            "",
+            "navi_search",
+            r#"{"query":"x"}"#,
+            None,
+        )];
         assert!(InFlightPlaceholderService::find_dangling_tool_calls(&msgs).is_empty());
     }
 
     #[test]
     fn has_tool_response_for_call_id_detects_tool_message() {
         let msgs = vec![tool_response("c1", "r")];
-        assert!(InFlightPlaceholderService::has_tool_response_for_call_id(&msgs, "c1"));
-        assert!(!InFlightPlaceholderService::has_tool_response_for_call_id(&msgs, "c2"));
-        assert!(!InFlightPlaceholderService::has_tool_response_for_call_id(&msgs, ""));
+        assert!(InFlightPlaceholderService::has_tool_response_for_call_id(
+            &msgs, "c1"
+        ));
+        assert!(!InFlightPlaceholderService::has_tool_response_for_call_id(
+            &msgs, "c2"
+        ));
+        assert!(!InFlightPlaceholderService::has_tool_response_for_call_id(
+            &msgs, ""
+        ));
     }
 
     #[test]
@@ -837,8 +930,12 @@ mod tests {
         // `call-1`/`host-1` registration can't be scanned as ours.
         InFlightDelegationRegistry::clear_live_session(session.session_id());
         let mut engine = ContextEngine::new(ContextEngineConfig::default());
-        let result =
-            InFlightPlaceholderService::commit_placeholders_for_new_user_turn(&mut engine, &session, 1).await;
+        let result = InFlightPlaceholderService::commit_placeholders_for_new_user_turn(
+            &mut engine,
+            &session,
+            1,
+        )
+        .await;
         assert_eq!(result, CommitResult::empty());
         assert!(engine.get_context(session.session_id()).is_some());
     }
@@ -846,7 +943,9 @@ mod tests {
     #[tokio::test]
     async fn commit_placeholders_hydrates_shared_checkpoint_when_engine_stale() {
         use crate::duplexagent::ua::session_shared_context_buffer;
-        use crate::duplexagent::ua::{is_checkpoint_persist_enabled, set_checkpoint_persist_enabled};
+        use crate::duplexagent::ua::{
+            is_checkpoint_persist_enabled, set_checkpoint_persist_enabled,
+        };
 
         let was = is_checkpoint_persist_enabled();
         set_checkpoint_persist_enabled(true);
@@ -893,9 +992,12 @@ mod tests {
             ],
         );
 
-        let result =
-            InFlightPlaceholderService::commit_placeholders_for_new_user_turn(&mut engine, &session, 1)
-                .await;
+        let result = InFlightPlaceholderService::commit_placeholders_for_new_user_turn(
+            &mut engine,
+            &session,
+            1,
+        )
+        .await;
         assert!(
             result.superseded_host_task_ids.contains("host-u1"),
             "expected host-u1 superseded after hydrate, got {:?}",
@@ -914,15 +1016,26 @@ mod tests {
         // Seed a context with an assistant tool_call that has no tool response.
         let mut mc = engine.create_context(session.session_id());
         let call_id = unique("call");
-        mc.add_messages(vec![assistant_with_call(&call_id, "navi_search", r#"{"query":"去哪"}"#, None)])
-            .await;
+        mc.add_messages(vec![assistant_with_call(
+            &call_id,
+            "navi_search",
+            r#"{"query":"去哪"}"#,
+            None,
+        )])
+        .await;
         engine.update_context(session.session_id(), mc);
 
-        let result =
-            InFlightPlaceholderService::commit_placeholders_for_new_user_turn(&mut engine, &session, 1).await;
+        let result = InFlightPlaceholderService::commit_placeholders_for_new_user_turn(
+            &mut engine,
+            &session,
+            1,
+        )
+        .await;
         // A dangling call with a blank host_task_id is not superseded (placeholder
         // host id is excluded), so no superseded hosts; the call is marked committed.
-        assert!(InFlightDelegationRegistry::had_placeholder(&session, &call_id));
+        assert!(InFlightDelegationRegistry::had_placeholder(
+            &session, &call_id
+        ));
         let _ = result;
     }
 
@@ -952,8 +1065,12 @@ mod tests {
                 .build()
                 .expect("valid"),
         );
-        let result =
-            InFlightPlaceholderService::commit_placeholders_for_new_user_turn(&mut engine, &session, 1).await;
+        let result = InFlightPlaceholderService::commit_placeholders_for_new_user_turn(
+            &mut engine,
+            &session,
+            1,
+        )
+        .await;
         // Already answered: no synthetic placeholder is committed, no host
         // supersede. Java marks the delegation placeholder-committed to short-
         // circuit the loop, but no synthetic T/A is appended.
@@ -1004,10 +1121,16 @@ mod tests {
         // The tool finished before the barge landed: its real T is staged but
         // was never flushed into the shared buffer, and no placeholder exists.
         InFlightCompletedToolStore::put_tool(&sid, tool_response(&call_id, "陆家嘴 POI 列表"));
-        assert!(!InFlightDelegationRegistry::had_placeholder(&session, &call_id));
+        assert!(!InFlightDelegationRegistry::had_placeholder(
+            &session, &call_id
+        ));
 
-        let result =
-            InFlightPlaceholderService::commit_placeholders_for_new_user_turn(&mut engine, &session, 1).await;
+        let result = InFlightPlaceholderService::commit_placeholders_for_new_user_turn(
+            &mut engine,
+            &session,
+            1,
+        )
+        .await;
 
         // Real-T branch ran: the staged T was consumed and committed as history.
         assert!(
@@ -1019,8 +1142,9 @@ mod tests {
             .map(|c| c.get_messages().to_vec())
             .unwrap_or_default();
         assert!(
-            messages.iter().any(|m| m.role == "tool"
-                && m.tool_call_id.as_deref() == Some(call_id.as_str())),
+            messages
+                .iter()
+                .any(|m| m.role == "tool" && m.tool_call_id.as_deref() == Some(call_id.as_str())),
             "real T must land in the shared buffer as history, got roles {:?}",
             messages.iter().map(|m| m.role.as_str()).collect::<Vec<_>>()
         );
@@ -1087,8 +1211,12 @@ mod tests {
         );
         InFlightCompletedToolStore::put_tool(&sid, tool_response(&call_id, "陆家嘴 POI 列表"));
 
-        let result =
-            InFlightPlaceholderService::commit_placeholders_for_new_user_turn(&mut engine, &session, 1).await;
+        let result = InFlightPlaceholderService::commit_placeholders_for_new_user_turn(
+            &mut engine,
+            &session,
+            1,
+        )
+        .await;
 
         // Loop 1's real-T branch ran: the staged T was consumed and committed.
         assert!(
@@ -1100,8 +1228,9 @@ mod tests {
             .map(|c| c.get_messages().to_vec())
             .unwrap_or_default();
         assert!(
-            messages.iter().any(|m| m.role == "tool"
-                && m.tool_call_id.as_deref() == Some(call_id.as_str())),
+            messages
+                .iter()
+                .any(|m| m.role == "tool" && m.tool_call_id.as_deref() == Some(call_id.as_str())),
             "real T must land in the shared buffer as history"
         );
         assert!(

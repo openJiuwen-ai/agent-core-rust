@@ -97,10 +97,7 @@ impl TimelineTracker {
             EventKind::MatcherMatched,
             Some(result.matcher_id().to_string()),
             result.priority(),
-            Some(format!(
-                "taskType={}",
-                result.task_type().unwrap_or("null")
-            )),
+            Some(format!("taskType={}", result.task_type().unwrap_or("null"))),
         );
     }
 

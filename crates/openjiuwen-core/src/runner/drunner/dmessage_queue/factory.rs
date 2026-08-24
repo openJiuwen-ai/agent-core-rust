@@ -21,9 +21,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::Value;
 
-use crate::common::exception::{BaseError, StatusCode, build_error_with_kv};
-use crate::runner::runner_config::{MessageQueueConfig, MessageQueueType, PulsarConfig};
+use crate::common::exception::{build_error_with_kv, BaseError, StatusCode};
 use crate::runner::drunner::dmessage_queue::fake::{DmqMessageQueue, FakeMessageQueue};
+use crate::runner::runner_config::{MessageQueueConfig, MessageQueueType, PulsarConfig};
 
 /// Provider that constructs a Pulsar-backed [`DmqMessageQueue`] from a
 /// [`PulsarConfig`]. Registered by the (future) `extensions` crate when the
@@ -35,7 +35,8 @@ pub trait PulsarMessageQueueProvider: Send + Sync {
 }
 
 fn providers() -> &'static Mutex<HashMap<String, Arc<dyn PulsarMessageQueueProvider>>> {
-    static REG: OnceLock<Mutex<HashMap<String, Arc<dyn PulsarMessageQueueProvider>>>> = OnceLock::new();
+    static REG: OnceLock<Mutex<HashMap<String, Arc<dyn PulsarMessageQueueProvider>>>> =
+        OnceLock::new();
     REG.get_or_init(|| Mutex::new(HashMap::new()))
 }
 

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 
 /// Simplified model configuration used by higher-level components.
 ///
@@ -182,8 +182,14 @@ mod tests {
         assert_eq!(info.timeout, 60);
         assert!(info.verify_ssl);
         assert!(info.ssl_cert.is_none());
-        assert_eq!(info.headers, serde_json::Value::Object(serde_json::Map::new()));
-        assert_eq!(info.extra_fields, serde_json::Value::Object(serde_json::Map::new()));
+        assert_eq!(
+            info.headers,
+            serde_json::Value::Object(serde_json::Map::new())
+        );
+        assert_eq!(
+            info.extra_fields,
+            serde_json::Value::Object(serde_json::Map::new())
+        );
     }
 
     #[test]
@@ -219,13 +225,29 @@ mod tests {
         let info = BaseModelInfo::with_provider("k", None, "m");
         let json = serde_json::to_string(&info).unwrap();
         // Renames must appear on the wire (java @JsonProperty parity).
-        assert!(json.contains("\"api_key\""), "api_key rename missing: {}", json);
+        assert!(
+            json.contains("\"api_key\""),
+            "api_key rename missing: {}",
+            json
+        );
         assert!(json.contains("\"model\""), "model rename missing: {}", json);
         assert!(json.contains("\"top_p\""), "top_p rename missing: {}", json);
-        assert!(json.contains("\"stream\""), "stream rename missing: {}", json);
-        assert!(json.contains("\"verify_ssl\""), "verify_ssl rename missing: {}", json);
+        assert!(
+            json.contains("\"stream\""),
+            "stream rename missing: {}",
+            json
+        );
+        assert!(
+            json.contains("\"verify_ssl\""),
+            "verify_ssl rename missing: {}",
+            json
+        );
         // api_base is None and skip_serializing_if=Option::is_none must drop it.
-        assert!(!json.contains("api_base"), "api_base should be skipped: {}", json);
+        assert!(
+            !json.contains("api_base"),
+            "api_base should be skipped: {}",
+            json
+        );
     }
 
     #[test]
@@ -246,8 +268,16 @@ mod tests {
         assert_eq!(info.extra_fields["nested"]["a"], 1);
         // Round-trip: unknown keys re-emit at the top level (flatten).
         let back = serde_json::to_string(&info).unwrap();
-        assert!(back.contains("\"custom_field\":42"), "flatten re-emit: {}", back);
-        assert!(back.contains("\"api_key\":\"k\""), "known field still present: {}", back);
+        assert!(
+            back.contains("\"custom_field\":42"),
+            "flatten re-emit: {}",
+            back
+        );
+        assert!(
+            back.contains("\"api_key\":\"k\""),
+            "known field still present: {}",
+            back
+        );
     }
 
     #[test]
@@ -255,7 +285,12 @@ mod tests {
         // headers is not Option; default serializes as `{}` (not omitted).
         let info = BaseModelInfo::new();
         let json = serde_json::to_string(&info).unwrap();
-        assert!(json.contains("\"headers\":{}"), "headers must serialize as {}: {}", "{}", json);
+        assert!(
+            json.contains("\"headers\":{}"),
+            "headers must serialize as {}: {}",
+            "{}",
+            json
+        );
     }
 
     #[test]
@@ -269,9 +304,17 @@ mod tests {
         let res = BaseModelInfo::default().with_timeout(0);
         let err = res.err().unwrap();
         assert_eq!(err.status(), StatusCode::ModelServiceConfigError);
-        assert!(err.message().contains("Input should be greater than 0"), "{}", err.message());
+        assert!(
+            err.message().contains("Input should be greater than 0"),
+            "{}",
+            err.message()
+        );
         assert!(err.message().contains("input_value=0"), "{}", err.message());
-        assert!(err.message().contains("input_type=int"), "{}", err.message());
+        assert!(
+            err.message().contains("input_type=int"),
+            "{}",
+            err.message()
+        );
     }
 
     #[test]

@@ -7,9 +7,12 @@ package com.openjiuwen.core.duplexagent.react;
 import com.openjiuwen.core.context.ContextEngine;
 import com.openjiuwen.core.context.SessionHistoryLoader;
 import com.openjiuwen.core.foundation.llm.schema.BaseMessage;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskProgressQueryFormatter;
 import com.openjiuwen.core.duplexagent.schema.BackgroundCompletionQueryFormatter;
 import com.openjiuwen.core.duplexagent.schema.BackgroundCompletionQueryFormatterSource;
+import com.openjiuwen.core.duplexagent.schema.GatedToolBargeCancelSupport;
 import com.openjiuwen.core.duplexagent.schema.InFlightSyntheticTaFormatter;
+import com.openjiuwen.core.duplexagent.schema.RemoteDelegationProgressQueryFormatter;
 import com.openjiuwen.core.singleagent.agents.ReActAgentConfig;
 
 import java.util.List;
@@ -25,6 +28,9 @@ public final class ReactRuntimeConfig implements BackgroundCompletionQueryFormat
     private final String remoteDelegationProgressSystemPrompt;
     private final BackgroundCompletionQueryFormatter backgroundCompletionQueryFormatter;
     private final InFlightSyntheticTaFormatter inFlightSyntheticTaFormatter;
+    private final GatedToolBargeCancelSupport.Handler gatedBargeCancelHandler;
+    private final RemoteDelegationProgressQueryFormatter remoteDelegationProgressQueryFormatter;
+    private final McpAsyncTaskProgressQueryFormatter mcpAsyncTaskProgressQueryFormatter;
     private final BackgroundCompletionPolicy backgroundCompletionPolicy;
     private final List<ContextEngine.ProcessorSpec> contextProcessors;
     private final List<BaseMessage> historyMessages;
@@ -55,6 +61,13 @@ public final class ReactRuntimeConfig implements BackgroundCompletionQueryFormat
         this.inFlightSyntheticTaFormatter = builder.inFlightSyntheticTaFormatter != null
                 ? builder.inFlightSyntheticTaFormatter
                 : InFlightSyntheticTaFormatter.DEFAULT;
+        this.gatedBargeCancelHandler = builder.gatedBargeCancelHandler;
+        this.remoteDelegationProgressQueryFormatter = builder.remoteDelegationProgressQueryFormatter != null
+                ? builder.remoteDelegationProgressQueryFormatter
+                : RemoteDelegationProgressQueryFormatter.DEFAULT;
+        this.mcpAsyncTaskProgressQueryFormatter = builder.mcpAsyncTaskProgressQueryFormatter != null
+                ? builder.mcpAsyncTaskProgressQueryFormatter
+                : McpAsyncTaskProgressQueryFormatter.DEFAULT;
         this.backgroundCompletionPolicy = builder.backgroundCompletionPolicy != null
                 ? builder.backgroundCompletionPolicy
                 : BackgroundCompletionPolicy.DEFAULT;
@@ -93,6 +106,19 @@ public final class ReactRuntimeConfig implements BackgroundCompletionQueryFormat
         return inFlightSyntheticTaFormatter;
     }
 
+    /** Optional; null means barge gated-cancel is not installed. */
+    public GatedToolBargeCancelSupport.Handler getGatedBargeCancelHandler() {
+        return gatedBargeCancelHandler;
+    }
+
+    public RemoteDelegationProgressQueryFormatter getRemoteDelegationProgressQueryFormatter() {
+        return remoteDelegationProgressQueryFormatter;
+    }
+
+    public McpAsyncTaskProgressQueryFormatter getMcpAsyncTaskProgressQueryFormatter() {
+        return mcpAsyncTaskProgressQueryFormatter;
+    }
+
     public BackgroundCompletionPolicy getBackgroundCompletionPolicy() {
         return backgroundCompletionPolicy;
     }
@@ -129,6 +155,9 @@ public final class ReactRuntimeConfig implements BackgroundCompletionQueryFormat
         private String remoteDelegationProgressSystemPrompt;
         private BackgroundCompletionQueryFormatter backgroundCompletionQueryFormatter;
         private InFlightSyntheticTaFormatter inFlightSyntheticTaFormatter;
+        private GatedToolBargeCancelSupport.Handler gatedBargeCancelHandler;
+        private RemoteDelegationProgressQueryFormatter remoteDelegationProgressQueryFormatter;
+        private McpAsyncTaskProgressQueryFormatter mcpAsyncTaskProgressQueryFormatter;
         private BackgroundCompletionPolicy backgroundCompletionPolicy = BackgroundCompletionPolicy.DEFAULT;
         private List<ContextEngine.ProcessorSpec> contextProcessors;
         private List<BaseMessage> historyMessages;
@@ -182,6 +211,23 @@ public final class ReactRuntimeConfig implements BackgroundCompletionQueryFormat
             return this;
         }
 
+        public Builder gatedBargeCancelHandler(GatedToolBargeCancelSupport.Handler gatedBargeCancelHandler) {
+            this.gatedBargeCancelHandler = gatedBargeCancelHandler;
+            return this;
+        }
+
+        public Builder remoteDelegationProgressQueryFormatter(
+                RemoteDelegationProgressQueryFormatter remoteDelegationProgressQueryFormatter) {
+            this.remoteDelegationProgressQueryFormatter = remoteDelegationProgressQueryFormatter;
+            return this;
+        }
+
+        public Builder mcpAsyncTaskProgressQueryFormatter(
+                McpAsyncTaskProgressQueryFormatter mcpAsyncTaskProgressQueryFormatter) {
+            this.mcpAsyncTaskProgressQueryFormatter = mcpAsyncTaskProgressQueryFormatter;
+            return this;
+        }
+
         public Builder backgroundCompletionPolicy(BackgroundCompletionPolicy backgroundCompletionPolicy) {
             this.backgroundCompletionPolicy = backgroundCompletionPolicy;
             return this;
@@ -210,6 +256,9 @@ public final class ReactRuntimeConfig implements BackgroundCompletionQueryFormat
             this.remoteDelegationProgressSystemPrompt = other.remoteDelegationProgressSystemPrompt;
             this.backgroundCompletionQueryFormatter = other.backgroundCompletionQueryFormatter;
             this.inFlightSyntheticTaFormatter = other.inFlightSyntheticTaFormatter;
+            this.gatedBargeCancelHandler = other.gatedBargeCancelHandler;
+            this.remoteDelegationProgressQueryFormatter = other.remoteDelegationProgressQueryFormatter;
+            this.mcpAsyncTaskProgressQueryFormatter = other.mcpAsyncTaskProgressQueryFormatter;
             this.backgroundCompletionPolicy = other.backgroundCompletionPolicy;
             this.contextProcessors = other.contextProcessors;
             this.historyMessages = other.historyMessages;

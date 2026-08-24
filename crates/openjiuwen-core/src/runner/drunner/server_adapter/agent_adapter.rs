@@ -7,14 +7,16 @@
 //! rust's `Runner` methods are async, so the handlers run the agent call +
 //! stream collection on the adapter's spawned worker task.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use futures::{Stream, StreamExt};
 use serde_json::Value;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
-use crate::runner::drunner::server_adapter::mq_server_adapter::{MqServerAdapter, MqServerHandlers};
+use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::runner::drunner::server_adapter::mq_server_adapter::{
+    MqServerAdapter, MqServerHandlers,
+};
 use crate::runner::runner::{AgentRef, Runner};
 use crate::session::stream::OutputSchema;
 
@@ -130,12 +132,7 @@ impl MqServerHandlers for AgentHandlers {
         // java: `Runner.runAgent(agentId, inputs, null, null)` returning the
         // result Object. Rust returns `Arc<dyn RResult<Value>>`; unwrap to
         // the inner `Value` or carry the error.
-        let outcome = Runner::run_agent(
-            AgentRef::Id(self.agent_id.clone()),
-            inputs,
-            None,
-        )
-        .await;
+        let outcome = Runner::run_agent(AgentRef::Id(self.agent_id.clone()), inputs, None).await;
         if outcome.is_ok() {
             match outcome.get_value() {
                 Some(v) => Ok(v.clone()),
@@ -170,12 +167,8 @@ impl MqServerHandlers for AgentHandlers {
         // returns a `Stream<OutputSchema>`; map each chunk to its `Value`
         // representation (the whole `OutputSchema` serializes to JSON, which
         // matches java's generic `Object` payload).
-        let stream = Runner::run_agent_streaming(
-            AgentRef::Id(self.agent_id.clone()),
-            inputs,
-            None,
-        )
-        .await?;
+        let stream =
+            Runner::run_agent_streaming(AgentRef::Id(self.agent_id.clone()), inputs, None).await?;
         // Clone the agent id into an owned value so the map closure does not
         // borrow `self` — keeps the returned stream `+ 'static` (the trait's
         // return type is `Box<dyn Stream + Send + Unpin>` with no lifetime).
@@ -184,9 +177,7 @@ impl MqServerHandlers for AgentHandlers {
             serde_json::to_value(&chunk).map_err(|e| {
                 build_error(
                     StatusCode::RemoteAgentResponseProcessError,
-                    format!(
-                        "agent_id={agent_id}, reason=failed to serialize stream chunk: {e}"
-                    ),
+                    format!("agent_id={agent_id}, reason=failed to serialize stream chunk: {e}"),
                 )
             })
         });

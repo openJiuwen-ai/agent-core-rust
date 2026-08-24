@@ -40,8 +40,12 @@ pub struct ContextEngineConfig {
     pub model_context_window_tokens: Option<HashMap<String, u32>>,
 }
 
-fn default_max_messages() -> u32 { 200 }
-fn default_window_rounds_opt() -> Option<u32> { Some(10) }
+fn default_max_messages() -> u32 {
+    200
+}
+fn default_window_rounds_opt() -> Option<u32> {
+    Some(10)
+}
 
 impl ContextEngineConfig {
     pub fn new() -> Self {
@@ -73,7 +77,10 @@ impl ContextEngineConfig {
             ));
         }
         for (name, val) in [
-            ("default_window_message_num", self.default_window_message_num),
+            (
+                "default_window_message_num",
+                self.default_window_message_num,
+            ),
             ("default_window_round_num", self.default_window_round_num),
             ("context_window_tokens", self.context_window_tokens),
         ] {

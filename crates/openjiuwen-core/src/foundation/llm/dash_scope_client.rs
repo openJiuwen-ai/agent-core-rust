@@ -16,16 +16,14 @@ use futures::Stream;
 use std::pin::Pin;
 use std::time::Duration;
 
-use crate::common::exception::{BaseError, StatusCode, build_error, build_error_with_cause};
+use crate::common::exception::{build_error, build_error_with_cause, BaseError, StatusCode};
 use crate::foundation::llm::chunk::AssistantMessageChunk;
-use crate::foundation::llm::client::{
-    BaseModelClient, ModelClientFactory, OpenAIModelClient,
-};
-use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
+use crate::foundation::llm::client::{BaseModelClient, ModelClientFactory, OpenAIModelClient};
 use crate::foundation::llm::generation::{
     AudioGenerationResponse, ImageGenerationResponse, VideoGenerationResponse,
 };
 use crate::foundation::llm::message::{AssistantMessage, BaseMessage};
+use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::foundation::tool::tool_info::ToolInfo;
 
 /// Default voice when the caller does not specify one (java: "Cherry").
@@ -43,11 +41,55 @@ const MIN_MULTIMODAL_TIMEOUT_SECS: u64 = 30;
 /// callers to pick a `voice`; the client only surfaces the default, but the
 /// full list is carried for API parity + lookup validation.
 pub const DASHSCOPE_VOICES: &[&str] = &[
-    "Cherry", "Serena", "Ethan", "Chelsie", "Momo", "Vivian", "Moon", "Maia", "Kai", "Nofish",
-    "Bella", "Jennifer", "Ryan", "Katerina", "Aiden", "Eldric Sage", "Mia", "Mochi", "Bellona",
-    "Vincent", "Bunny", "Neil", "Elias", "Arthur", "Nini", "Ebona", "Seren", "Pip", "Stella",
-    "Bodega", "Sonrisa", "Alek", "Dolce", "Sohee", "Ono Anna", "Lenn", "Emilien", "Andre",
-    "Radio Gol", "Jada", "Dylan", "Li", "Marcus", "Roy", "Peter", "Sunny", "Eric", "Rocky", "Kiki",
+    "Cherry",
+    "Serena",
+    "Ethan",
+    "Chelsie",
+    "Momo",
+    "Vivian",
+    "Moon",
+    "Maia",
+    "Kai",
+    "Nofish",
+    "Bella",
+    "Jennifer",
+    "Ryan",
+    "Katerina",
+    "Aiden",
+    "Eldric Sage",
+    "Mia",
+    "Mochi",
+    "Bellona",
+    "Vincent",
+    "Bunny",
+    "Neil",
+    "Elias",
+    "Arthur",
+    "Nini",
+    "Ebona",
+    "Seren",
+    "Pip",
+    "Stella",
+    "Bodega",
+    "Sonrisa",
+    "Alek",
+    "Dolce",
+    "Sohee",
+    "Ono Anna",
+    "Lenn",
+    "Emilien",
+    "Andre",
+    "Radio Gol",
+    "Jada",
+    "Dylan",
+    "Li",
+    "Marcus",
+    "Roy",
+    "Peter",
+    "Sunny",
+    "Eric",
+    "Rocky",
+    "Kiki",
 ];
 
 /// DashScope multimodal model client.
@@ -74,11 +116,14 @@ impl DashScopeModelClient {
         OpenAIModelClient::validate_config(&model_client_config)?;
 
         // Build the chat client (reuses OpenAIModelClient's full chat impl).
-        let chat_client = OpenAIModelClient::new(model_config.clone(), model_client_config.clone())?;
+        let chat_client =
+            OpenAIModelClient::new(model_config.clone(), model_client_config.clone())?;
 
         // Build the multimodal client with a larger timeout
         // (max(30, timeout)) since generation jobs are long-running.
-        let multimodal_timeout = model_client_config.timeout.max(MIN_MULTIMODAL_TIMEOUT_SECS as f64) as u64;
+        let multimodal_timeout = model_client_config
+            .timeout
+            .max(MIN_MULTIMODAL_TIMEOUT_SECS as f64) as u64;
         let builder = reqwest::Client::builder().timeout(Duration::from_secs(multimodal_timeout));
         let builder = crate::common::security::configure_http_client_ssl(
             builder,
@@ -89,7 +134,11 @@ impl DashScopeModelClient {
         let multi_modal_http_client = builder.build().map_err(|e| {
             build_error_with_cause(
                 StatusCode::ModelServiceConfigError,
-                format!("Failed to create multimodal HTTP client for {}: {}", Self::CLIENT_NAME, e),
+                format!(
+                    "Failed to create multimodal HTTP client for {}: {}",
+                    Self::CLIENT_NAME,
+                    e
+                ),
                 e,
             )
         })?;
@@ -173,8 +222,14 @@ impl DashScopeModelClient {
         // DashScope returns error status in the response body (status_code field).
         if let Some(status_code) = response_map.get("status_code").and_then(|v| v.as_u64()) {
             if status_code != 200 {
-                let code = response_map.get("code").map(|v| v.to_string()).unwrap_or_default();
-                let message = response_map.get("message").map(|v| v.to_string()).unwrap_or_default();
+                let code = response_map
+                    .get("code")
+                    .map(|v| v.to_string())
+                    .unwrap_or_default();
+                let message = response_map
+                    .get("message")
+                    .map(|v| v.to_string())
+                    .unwrap_or_default();
                 let err_msg = format!(
                     "DashScope API failed. HTTP status: {}, Error code: {}, Error message: {}",
                     status_code, code, message
@@ -185,7 +240,11 @@ impl DashScopeModelClient {
         }
 
         if !status.is_success() {
-            let err_msg = format!("DashScope API HTTP error: {} - {}", status.as_u16(), body_text);
+            let err_msg = format!(
+                "DashScope API HTTP error: {} - {}",
+                status.as_u16(),
+                body_text
+            );
             log::error!("{}", err_msg);
             return Err(build_error(StatusCode::ModelCallFailed, err_msg));
         }
@@ -737,7 +796,11 @@ impl BaseModelClient for DashScopeModelClient {
         negative_prompt: &str,
         seed: Option<u32>,
     ) -> Result<VideoGenerationResponse, BaseError> {
-        let img_opt = if img_url.is_empty() { None } else { Some(img_url) };
+        let img_opt = if img_url.is_empty() {
+            None
+        } else {
+            Some(img_url)
+        };
         let audio_opt = if audio_url.is_empty() {
             None
         } else {
@@ -793,7 +856,10 @@ impl ModelClientFactory for DashScopeMultimodalFactory {
         model_config: ModelRequestConfig,
         client_config: ModelClientConfig,
     ) -> Result<Box<dyn BaseModelClient>, BaseError> {
-        Ok(Box::new(DashScopeModelClient::new(model_config, client_config)?))
+        Ok(Box::new(DashScopeModelClient::new(
+            model_config,
+            client_config,
+        )?))
     }
 }
 
@@ -803,7 +869,11 @@ mod tests {
     use crate::foundation::llm::model_request_config::ModelRequestConfig;
 
     fn client_config() -> ModelClientConfig {
-        ModelClientConfig::new("DashScope", "sk-test", "https://dashscope.aliyuncs.com/api/v1")
+        ModelClientConfig::new(
+            "DashScope",
+            "sk-test",
+            "https://dashscope.aliyuncs.com/api/v1",
+        )
     }
 
     #[test]
@@ -816,7 +886,8 @@ mod tests {
 
     #[test]
     fn new_builds_client() {
-        let client = DashScopeModelClient::new(ModelRequestConfig::default(), client_config()).unwrap();
+        let client =
+            DashScopeModelClient::new(ModelRequestConfig::default(), client_config()).unwrap();
         assert_eq!(client.get_client_name(), "DashScope client");
     }
 
@@ -830,7 +901,8 @@ mod tests {
 
     #[test]
     fn resolve_model_name_explicit_wins() {
-        let client = DashScopeModelClient::new(ModelRequestConfig::default(), client_config()).unwrap();
+        let client =
+            DashScopeModelClient::new(ModelRequestConfig::default(), client_config()).unwrap();
         assert_eq!(client.resolve_model_name(Some("wanx-v1")), "wanx-v1");
     }
 
@@ -844,7 +916,11 @@ mod tests {
 
     #[test]
     fn dashscope_voices_has_49_entries() {
-        assert_eq!(DASHSCOPE_VOICES.len(), 49, "must mirror the java 49-voice list");
+        assert_eq!(
+            DASHSCOPE_VOICES.len(),
+            49,
+            "must mirror the java 49-voice list"
+        );
     }
 
     #[test]
@@ -854,7 +930,8 @@ mod tests {
 
     #[test]
     fn generate_image_impl_rejects_zero_messages() {
-        let client = DashScopeModelClient::new(ModelRequestConfig::default(), client_config()).unwrap();
+        let client =
+            DashScopeModelClient::new(ModelRequestConfig::default(), client_config()).unwrap();
         let rt = tokio::runtime::Runtime::new().unwrap();
         let err = rt
             .block_on(client.generate_image_impl(&[], None, None, None, 1, false, false, 0, None))
@@ -864,7 +941,8 @@ mod tests {
 
     #[test]
     fn generate_image_impl_rejects_two_messages() {
-        let client = DashScopeModelClient::new(ModelRequestConfig::default(), client_config()).unwrap();
+        let client =
+            DashScopeModelClient::new(ModelRequestConfig::default(), client_config()).unwrap();
         let m1 = BaseMessage {
             role: "user".into(),
             content: serde_json::Value::String("a".into()),
@@ -885,14 +963,25 @@ mod tests {
         };
         let rt = tokio::runtime::Runtime::new().unwrap();
         let err = rt
-            .block_on(client.generate_image_impl(&[m1, m2], None, None, None, 1, false, false, 0, None))
+            .block_on(client.generate_image_impl(
+                &[m1, m2],
+                None,
+                None,
+                None,
+                1,
+                false,
+                false,
+                0,
+                None,
+            ))
             .unwrap_err();
         assert_eq!(err.status(), StatusCode::ModelInvokeParamError);
     }
 
     #[test]
     fn generate_image_impl_rejects_non_string_content() {
-        let client = DashScopeModelClient::new(ModelRequestConfig::default(), client_config()).unwrap();
+        let client =
+            DashScopeModelClient::new(ModelRequestConfig::default(), client_config()).unwrap();
         let m = BaseMessage {
             role: "user".into(),
             content: serde_json::Value::Number(42.into()),
@@ -911,7 +1000,8 @@ mod tests {
 
     #[test]
     fn generate_image_impl_rejects_too_many_images() {
-        let client = DashScopeModelClient::new(ModelRequestConfig::default(), client_config()).unwrap();
+        let client =
+            DashScopeModelClient::new(ModelRequestConfig::default(), client_config()).unwrap();
         let content = serde_json::Value::Array(vec![
             serde_json::json!({"text": "prompt"}),
             serde_json::json!({"image": "u1"}),
@@ -937,7 +1027,8 @@ mod tests {
 
     #[test]
     fn generate_image_impl_rejects_no_text_prompt() {
-        let client = DashScopeModelClient::new(ModelRequestConfig::default(), client_config()).unwrap();
+        let client =
+            DashScopeModelClient::new(ModelRequestConfig::default(), client_config()).unwrap();
         let content = serde_json::Value::Array(vec![serde_json::json!({"image": "u1"})]);
         let m = BaseMessage {
             role: "user".into(),
@@ -957,7 +1048,8 @@ mod tests {
 
     #[test]
     fn generate_speech_impl_rejects_empty_text() {
-        let client = DashScopeModelClient::new(ModelRequestConfig::default(), client_config()).unwrap();
+        let client =
+            DashScopeModelClient::new(ModelRequestConfig::default(), client_config()).unwrap();
         let m = BaseMessage {
             role: "user".into(),
             content: serde_json::Value::String("   ".into()),
@@ -976,7 +1068,8 @@ mod tests {
 
     #[test]
     fn generate_video_impl_rejects_non_string_prompt() {
-        let client = DashScopeModelClient::new(ModelRequestConfig::default(), client_config()).unwrap();
+        let client =
+            DashScopeModelClient::new(ModelRequestConfig::default(), client_config()).unwrap();
         let m = BaseMessage {
             role: "user".into(),
             content: serde_json::Value::Number(99.into()),
@@ -988,26 +1081,45 @@ mod tests {
         };
         let rt = tokio::runtime::Runtime::new().unwrap();
         let err = rt
-            .block_on(client.generate_video_impl(&[m], None, None, None, None, None, 5, false, false, None, None, None))
+            .block_on(client.generate_video_impl(
+                &[m],
+                None,
+                None,
+                None,
+                None,
+                None,
+                5,
+                false,
+                false,
+                None,
+                None,
+                None,
+            ))
             .unwrap_err();
         assert_eq!(err.status(), StatusCode::ModelInvokeParamError);
     }
 
     #[test]
     fn factory_provider_name() {
-        assert_eq!(DashScopeMultimodalFactory.provider_name(), "DashScopeMultimodal");
+        assert_eq!(
+            DashScopeMultimodalFactory.provider_name(),
+            "DashScopeMultimodal"
+        );
     }
 
     #[test]
     fn factory_create_returns_client() {
         let f = DashScopeMultimodalFactory;
-        let client = f.create(ModelRequestConfig::default(), client_config()).unwrap();
+        let client = f
+            .create(ModelRequestConfig::default(), client_config())
+            .unwrap();
         assert!(!client.supports_kv_cache_release());
     }
 
     #[test]
     fn client_does_not_support_kv_cache_release() {
-        let client = DashScopeModelClient::new(ModelRequestConfig::default(), client_config()).unwrap();
+        let client =
+            DashScopeModelClient::new(ModelRequestConfig::default(), client_config()).unwrap();
         assert!(!client.supports_kv_cache_release());
     }
 }

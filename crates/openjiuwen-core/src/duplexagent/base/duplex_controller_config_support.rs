@@ -46,7 +46,9 @@ pub fn is_session_ua_atomicity_enabled(config: Option<&DuplexControllerConfig>) 
         .unwrap_or(false)
 }
 
-pub fn is_in_flight_delegation_placeholder_enabled(config: Option<&DuplexControllerConfig>) -> bool {
+pub fn is_in_flight_delegation_placeholder_enabled(
+    config: Option<&DuplexControllerConfig>,
+) -> bool {
     config
         .map(|c| c.enable_in_flight_delegation_placeholder)
         .unwrap_or(false)

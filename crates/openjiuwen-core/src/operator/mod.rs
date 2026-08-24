@@ -39,7 +39,7 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::session::SessionApi;
 
 /// Base trait for atomic execution and optimization units (Java `Operator`).
@@ -125,10 +125,16 @@ mod tests {
         struct NoopOperator;
         #[async_trait]
         impl Operator for NoopOperator {
-            fn get_operator_id(&self) -> &str { "noop" }
-            fn get_tunables(&self) -> HashMap<String, TunableSpec> { HashMap::new() }
+            fn get_operator_id(&self) -> &str {
+                "noop"
+            }
+            fn get_tunables(&self) -> HashMap<String, TunableSpec> {
+                HashMap::new()
+            }
             fn set_parameter(&mut self, _t: &str, _v: Value) {}
-            fn get_state(&self) -> HashMap<String, Value> { HashMap::new() }
+            fn get_state(&self) -> HashMap<String, Value> {
+                HashMap::new()
+            }
             fn load_state(&mut self, _s: &HashMap<String, Value>) {}
             async fn invoke(
                 &self,
@@ -147,10 +153,16 @@ mod tests {
         struct NoopOperator;
         #[async_trait]
         impl Operator for NoopOperator {
-            fn get_operator_id(&self) -> &str { "noop" }
-            fn get_tunables(&self) -> HashMap<String, TunableSpec> { HashMap::new() }
+            fn get_operator_id(&self) -> &str {
+                "noop"
+            }
+            fn get_tunables(&self) -> HashMap<String, TunableSpec> {
+                HashMap::new()
+            }
             fn set_parameter(&mut self, _t: &str, _v: Value) {}
-            fn get_state(&self) -> HashMap<String, Value> { HashMap::new() }
+            fn get_state(&self) -> HashMap<String, Value> {
+                HashMap::new()
+            }
             fn load_state(&mut self, _s: &HashMap<String, Value>) {}
             async fn invoke(
                 &self,
@@ -168,12 +180,21 @@ mod tests {
         // methods (write_stream / set/get_current_operator_id) stay as defaults.
         struct StubSession;
         impl SessionApi for StubSession {
-            fn get_session_id(&self) -> &str { "stub" }
-            fn get_state(&self, _key: &str) -> Option<Value> { None }
-            fn update_state(&self, _state: &HashMap<String, Value>) -> Result<(), BaseError> { Ok(()) }
+            fn get_session_id(&self) -> &str {
+                "stub"
+            }
+            fn get_state(&self, _key: &str) -> Option<Value> {
+                None
+            }
+            fn update_state(&self, _state: &HashMap<String, Value>) -> Result<(), BaseError> {
+                Ok(())
+            }
         }
         let session = StubSession;
         let res = op.stream(&inputs, &session, &HashMap::new()).await;
-        assert!(res.is_err(), "default stream must error (UnsupportedOperation)");
+        assert!(
+            res.is_err(),
+            "default stream must error (UnsupportedOperation)"
+        );
     }
 }

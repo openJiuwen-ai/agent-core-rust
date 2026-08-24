@@ -17,12 +17,12 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::foundation::tool::Tool;
+use crate::operator::tool_call::{ToolExecutor, ToolRegistry};
+use crate::operator::tunable_spec::TunableSpec;
 use crate::operator::Operator;
 use crate::operator::OperatorStream;
-use crate::operator::tunable_spec::TunableSpec;
-use crate::operator::tool_call::{ToolExecutor, ToolRegistry};
 use crate::session::SessionApi;
 
 /// Tool invocation operator (Java `ToolCallOperator extends Operator`).
@@ -70,7 +70,10 @@ impl ToolCallOperator {
     }
 
     /// `(tool, toolRegistry)` → `this(tool, "tool_call", null, toolRegistry)`.
-    pub fn with_tool_and_registry(tool: Arc<dyn Tool>, tool_registry: Arc<dyn ToolRegistry>) -> Self {
+    pub fn with_tool_and_registry(
+        tool: Arc<dyn Tool>,
+        tool_registry: Arc<dyn ToolRegistry>,
+    ) -> Self {
         Self::new(Some(tool), None, None, Some(tool_registry))
     }
 
@@ -118,7 +121,9 @@ impl Operator for ToolCallOperator {
         if target != "tool_description" || self.tool_registry.is_none() {
             return;
         }
-        let Some(registry) = &self.tool_registry else { return };
+        let Some(registry) = &self.tool_registry else {
+            return;
+        };
         // Java routes each `(key, value)` entry of the descriptions map into
         // `toolRegistry.setToolDescription(key, value)`.
         if let Value::Object(descriptions) = value {
@@ -138,7 +143,10 @@ impl Operator for ToolCallOperator {
     fn get_state(&self) -> HashMap<String, Value> {
         let mut state = HashMap::new();
         state.insert("enabled".to_string(), Value::Bool(self.enabled));
-        state.insert("max_retries".to_string(), Value::Number(self.max_retries.into()));
+        state.insert(
+            "max_retries".to_string(),
+            Value::Number(self.max_retries.into()),
+        );
         state
     }
 
@@ -277,9 +285,15 @@ mod tests {
 
     struct StubSession;
     impl SessionApi for StubSession {
-        fn get_session_id(&self) -> &str { "stub" }
-        fn get_state(&self, _key: &str) -> Option<Value> { None }
-        fn update_state(&self, _state: &HashMap<String, Value>) -> Result<(), BaseError> { Ok(()) }
+        fn get_session_id(&self) -> &str {
+            "stub"
+        }
+        fn get_state(&self, _key: &str) -> Option<Value> {
+            None
+        }
+        fn update_state(&self, _state: &HashMap<String, Value>) -> Result<(), BaseError> {
+            Ok(())
+        }
     }
 
     /// Tool that fails N times then succeeds.
@@ -290,7 +304,9 @@ mod tests {
     }
     #[async_trait]
     impl Tool for FlakyTool {
-        fn card(&self) -> &ToolCard { &self.card }
+        fn card(&self) -> &ToolCard {
+            &self.card
+        }
         async fn invoke(&self, _inputs: Value) -> Result<Value, BaseError> {
             let n = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
             if n <= self.fail_until.load(Ordering::SeqCst) {
@@ -343,7 +359,11 @@ mod tests {
         let session = StubSession;
         let res = op.invoke(&inputs, &session, &HashMap::new()).await;
         assert!(res.is_err());
-        assert!(res.unwrap_err().message().to_string().contains("no tool configured"));
+        assert!(res
+            .unwrap_err()
+            .message()
+            .to_string()
+            .contains("no tool configured"));
     }
 
     #[test]
@@ -354,8 +374,14 @@ mod tests {
 
     #[test]
     fn clamp_retries_bounds() {
-        assert_eq!(ToolCallOperator::clamp_retries(&Value::Number((-5).into())), 0);
-        assert_eq!(ToolCallOperator::clamp_retries(&Value::Number(42.into())), 5);
+        assert_eq!(
+            ToolCallOperator::clamp_retries(&Value::Number((-5).into())),
+            0
+        );
+        assert_eq!(
+            ToolCallOperator::clamp_retries(&Value::Number(42.into())),
+            5
+        );
         assert_eq!(ToolCallOperator::clamp_retries(&Value::Number(2.into())), 2);
     }
 
@@ -376,6 +402,9 @@ mod tests {
         let mut op2 = ToolCallOperator::empty();
         op2.load_state(&snapshot);
         assert_eq!(op2.get_state().get("enabled"), Some(&Value::Bool(false)));
-        assert_eq!(op2.get_state().get("max_retries"), Some(&Value::Number(3.into())));
+        assert_eq!(
+            op2.get_state().get("max_retries"),
+            Some(&Value::Number(3.into()))
+        );
     }
 }

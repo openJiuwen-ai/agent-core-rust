@@ -18,7 +18,9 @@ pub struct ToolInfo {
     pub parameters: serde_json::Value,
 }
 
-fn default_tool_type() -> String { "function".to_string() }
+fn default_tool_type() -> String {
+    "function".to_string()
+}
 fn default_empty_object() -> serde_json::Value {
     serde_json::Value::Object(serde_json::Map::new())
 }
@@ -65,7 +67,12 @@ pub struct McpToolInfo {
 }
 
 impl McpToolInfo {
-    pub fn new(name: &str, description: &str, parameters: serde_json::Value, server_name: &str) -> Self {
+    pub fn new(
+        name: &str,
+        description: &str,
+        parameters: serde_json::Value,
+        server_name: &str,
+    ) -> Self {
         Self {
             type_: "function".to_string(),
             name: name.to_string(),
@@ -82,7 +89,11 @@ mod tests {
 
     #[test]
     fn tool_info_new() {
-        let info = ToolInfo::new("search", "search the web", serde_json::json!({"type": "object"}));
+        let info = ToolInfo::new(
+            "search",
+            "search the web",
+            serde_json::json!({"type": "object"}),
+        );
         assert_eq!(info.name, "search");
         assert_eq!(info.description, "search the web");
         assert_eq!(info.type_, "function");
@@ -111,8 +122,16 @@ mod tests {
         // `type` to match the java POJO / OpenAI tool format.
         let info = ToolInfo::new("t", "d", serde_json::json!({}));
         let json = serde_json::to_string(&info).unwrap();
-        assert!(json.contains("\"type\":\"function\""), "type must serialize: {}", json);
-        assert!(!json.contains("type_"), "rust field name must not leak: {}", json);
+        assert!(
+            json.contains("\"type\":\"function\""),
+            "type must serialize: {}",
+            json
+        );
+        assert!(
+            !json.contains("type_"),
+            "rust field name must not leak: {}",
+            json
+        );
     }
 
     #[test]
@@ -128,7 +147,12 @@ mod tests {
 
     #[test]
     fn mcp_tool_info_new() {
-        let info = McpToolInfo::new("search", "desc", serde_json::json!({"type": "object"}), "ui-agent-mcp");
+        let info = McpToolInfo::new(
+            "search",
+            "desc",
+            serde_json::json!({"type": "object"}),
+            "ui-agent-mcp",
+        );
         assert_eq!(info.name, "search");
         assert_eq!(info.server_name, "ui-agent-mcp");
         assert_eq!(info.type_, "function");
@@ -139,8 +163,16 @@ mod tests {
         // server_name must serialize as snake_case (mirrors java @JsonProperty).
         let info = McpToolInfo::new("n", "d", serde_json::json!({}), "ui-agent-mcp");
         let json = serde_json::to_string(&info).unwrap();
-        assert!(json.contains("\"server_name\":\"ui-agent-mcp\""), "server_name snake_case: {}", json);
-        assert!(json.contains("\"type\":\"function\""), "type present: {}", json);
+        assert!(
+            json.contains("\"server_name\":\"ui-agent-mcp\""),
+            "server_name snake_case: {}",
+            json
+        );
+        assert!(
+            json.contains("\"type\":\"function\""),
+            "type present: {}",
+            json
+        );
         let back: McpToolInfo = serde_json::from_str(&json).unwrap();
         assert_eq!(info, back);
     }

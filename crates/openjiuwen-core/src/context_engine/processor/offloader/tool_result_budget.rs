@@ -113,7 +113,10 @@ impl ToolResultBudgetProcessor {
         }
         if let (Some(tool_name), Some(allow)) = (
             crate::context_engine::context_utils::resolve_tool_name_from_message(
-                context_messages.iter().position(|m| std::ptr::eq(m, message)).unwrap_or(0),
+                context_messages
+                    .iter()
+                    .position(|m| std::ptr::eq(m, message))
+                    .unwrap_or(0),
                 context_messages,
             ),
             &self.config.tool_name_allowlist,
@@ -196,7 +199,9 @@ impl ToolResultBudgetProcessor {
         let mut candidates = Vec::new();
         for idx in start_idx..=end_idx {
             let message = &messages[idx];
-            if self.should_offload_message(message, messages, context) && Self::is_tool_message(message) {
+            if self.should_offload_message(message, messages, context)
+                && Self::is_tool_message(message)
+            {
                 candidates.push((idx, self.message_size(message, context)));
             }
         }
@@ -242,7 +247,10 @@ impl ToolResultBudgetProcessor {
         let mut offload_path: Option<String> = None;
         let workspace_dir = context.workspace_dir();
         if !workspace_dir.is_empty() {
-            let file_name = format!("{}_{}.json", self.config.offload_file_prefix, offload_handle);
+            let file_name = format!(
+                "{}_{}.json",
+                self.config.offload_file_prefix, offload_handle
+            );
             offload_path = Some(
                 std::path::Path::new(workspace_dir)
                     .join("context")
@@ -256,7 +264,8 @@ impl ToolResultBudgetProcessor {
         let preview_len = std::cmp::min(content.len(), self.config.trim_size as usize);
         let preview = &content[..preview_len];
         let has_more = content.len() > self.config.trim_size as usize;
-        let persisted_content = build_persisted_output_message(content.len(), "pending", preview, has_more);
+        let persisted_content =
+            build_persisted_output_message(content.len(), "pending", preview, has_more);
 
         // Build the offloaded replacement directly (we know it's a tool message).
         let mut extra = HashMap::new();
@@ -266,13 +275,22 @@ impl ToolResultBudgetProcessor {
         if let Some(name) = &message.name {
             extra.insert("name".to_string(), Value::String(name.clone()));
         }
-        let mut offload_msg = create_offload_message("tool", &persisted_content, &offload_handle, "in_memory", &extra);
+        let mut offload_msg = create_offload_message(
+            "tool",
+            &persisted_content,
+            &offload_handle,
+            "in_memory",
+            &extra,
+        );
         let actual_handle = offload_handle_of(&offload_msg).unwrap_or_else(|| "unknown".into());
         let actual_type = offload_type_of(&offload_msg).unwrap_or_else(|| "unknown".into());
         let path_str = offload_path.clone().unwrap_or_else(|| "null".into());
         let final_content = build_persisted_output_message(
             content.len(),
-            &format!("[[OFFLOAD: handle={}, type={}, path={}]]", actual_handle, actual_type, path_str),
+            &format!(
+                "[[OFFLOAD: handle={}, type={}, path={}]]",
+                actual_handle, actual_type, path_str
+            ),
             preview,
             has_more,
         );
@@ -313,7 +331,8 @@ impl ContextProcessor for ToolResultBudgetProcessor {
         let mut modified_indices: Vec<i32> = Vec::new();
 
         for range in Self::iter_round_ranges(&updated.clone()) {
-            let round_modified = self.shrink_round_to_budget(&mut updated, range[0], range[1], context);
+            let round_modified =
+                self.shrink_round_to_budget(&mut updated, range[0], range[1], context);
             modified_indices.extend(round_modified);
         }
 
@@ -338,7 +357,12 @@ impl ContextProcessor for ToolResultBudgetProcessor {
 }
 
 /// Build the `<persisted-output>` wrapper. Mirrors `buildPersistedOutputMessage`.
-fn build_persisted_output_message(original_size: usize, offload_handle: &str, preview: &str, has_more: bool) -> String {
+fn build_persisted_output_message(
+    original_size: usize,
+    offload_handle: &str,
+    preview: &str,
+    has_more: bool,
+) -> String {
     let suffix = if has_more { "\n...\n" } else { "\n" };
     format!(
         "{}\nOutput too large ({} bytes).\n{}\nPreview (first {} chars):\n{}{}{}",
@@ -375,8 +399,13 @@ mod tests {
         fn workspace_dir(&self) -> &str {
             &self.workspace_dir
         }
-        fn as_offload_capable(&mut self) -> Option<&mut dyn crate::context_engine::schema::OffloadCapableContext> {
-            Some(&mut self.offloaded as &mut dyn crate::context_engine::schema::OffloadCapableContext)
+        fn as_offload_capable(
+            &mut self,
+        ) -> Option<&mut dyn crate::context_engine::schema::OffloadCapableContext> {
+            Some(
+                &mut self.offloaded
+                    as &mut dyn crate::context_engine::schema::OffloadCapableContext,
+            )
         }
     }
     // Note: the `impl OffloadCapableContext for RefCell<HashMap<String, Vec<BaseMessage>>>`

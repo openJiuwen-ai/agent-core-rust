@@ -34,13 +34,13 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use rmcp::model::{CallToolRequestParams, Tool};
-use rmcp::service::{RunningService, RoleClient};
+use rmcp::service::{RoleClient, RunningService};
 use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::{serve_client, Peer, ServiceError};
 
 use super::stdio_client::extract_result_content;
 use super::{McpClient, McpServerConfig, McpToolCard, McpToolResult};
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 
 /// Streamable-HTTP-transport MCP client.
 ///
@@ -402,8 +402,7 @@ impl StreamableHttpMcpClient {
                 StatusCode::ToolExecutionError,
                 format!(
                     "MCP streamable_http serve failed for server '{}': {}",
-                    self.config.server_name,
-                    e
+                    self.config.server_name, e
                 ),
             )
         })?;
@@ -465,17 +464,12 @@ impl StreamableHttpMcpClient {
         let session = self.session.lock().map_err(|e| {
             build_error(StatusCode::ToolExecutionError, format!("session lock: {e}"))
         })?;
-        let sess = session
-            .as_ref()
-            .ok_or_else(|| {
-                build_error(
-                    StatusCode::ToolExecutionError,
-                    format!(
-                        "MCP not connected to server '{}'",
-                        self.config.server_name
-                    ),
-                )
-            })?;
+        let sess = session.as_ref().ok_or_else(|| {
+            build_error(
+                StatusCode::ToolExecutionError,
+                format!("MCP not connected to server '{}'", self.config.server_name),
+            )
+        })?;
         Ok(sess.service.peer().clone())
     }
 }

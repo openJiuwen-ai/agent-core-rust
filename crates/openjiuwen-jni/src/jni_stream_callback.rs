@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use jni::objects::JValue;
 
-use openjiuwen_core::common::exception::{BaseError, StatusCode, build_error};
+use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
 use openjiuwen_core::controller::schema::controller_output::ControllerOutputChunk;
 use openjiuwen_core::duplexagent::stream::agent_stream_event::AgentStreamEvent;
 use openjiuwen_core::duplexagent::stream::agent_stream_event_session_support as stream_support;
@@ -75,8 +75,7 @@ impl ReplyStreamRouter {
         if stream_task_id.is_empty() {
             return;
         }
-        self.task_owners
-            .insert(stream_task_id.to_string(), owner);
+        self.task_owners.insert(stream_task_id.to_string(), owner);
     }
 
     fn owner_for_task(&self, stream_task_id: &str) -> Option<u64> {
@@ -234,10 +233,7 @@ pub fn install_agent_stream_live_drain() {
 
 fn push_agent_stream_event_live(event: &AgentStreamEvent) -> bool {
     let event_label = format!("{:?}", event.event_type());
-    let tool_call_id = event
-        .payload()
-        .get("tool_call_id")
-        .and_then(|v| v.as_str());
+    let tool_call_id = event.payload().get("tool_call_id").and_then(|v| v.as_str());
     let display_style = event
         .payload()
         .get("display_style")
@@ -329,7 +325,10 @@ impl JniStreamCallback {
         let payload = serde_json::to_string(schema).map_err(|e| {
             build_error(
                 StatusCode::AgentControllerRuntimeError,
-                format!("Failed to serialize OutputSchema for stream callback: {}", e),
+                format!(
+                    "Failed to serialize OutputSchema for stream callback: {}",
+                    e
+                ),
             )
         })?;
         self.send_raw(&schema.type_, payload.as_str())
@@ -345,7 +344,10 @@ impl JniStreamCallback {
         let payload = serde_json::to_string(chunk).map_err(|e| {
             build_error(
                 StatusCode::AgentControllerRuntimeError,
-                format!("Failed to serialize ControllerOutputChunk for stream callback: {}", e),
+                format!(
+                    "Failed to serialize ControllerOutputChunk for stream callback: {}",
+                    e
+                ),
             )
         })?;
         self.send_raw(&chunk.type_, payload.as_str())

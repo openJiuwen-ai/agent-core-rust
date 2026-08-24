@@ -55,9 +55,15 @@ pub struct ReActAgentConfig {
     pub workspace: Option<serde_json::Value>,
 }
 
-fn default_model_provider() -> String { "openai".to_string() }
-fn default_max_iterations() -> u32 { 5 }
-fn default_prompt_mode() -> String { "full".to_string() }
+fn default_model_provider() -> String {
+    "openai".to_string()
+}
+fn default_max_iterations() -> u32 {
+    5
+}
+fn default_prompt_mode() -> String {
+    "full".to_string()
+}
 
 impl ReActAgentConfig {
     pub fn new() -> Self {
@@ -93,7 +99,9 @@ impl ReActAgentConfig {
         model_name: &str,
         verify_ssl: bool,
     ) -> &mut Self {
-        self.configure_model_client_full(provider, api_key, api_base, model_name, verify_ssl, None, None)
+        self.configure_model_client_full(
+            provider, api_key, api_base, model_name, verify_ssl, None, None,
+        )
     }
 
     /// Configure model client with SSL cert + custom headers — mirrors Java
@@ -137,8 +145,8 @@ impl ReActAgentConfig {
             (None, None) => serde_json::Value::Object(serde_json::Map::new()),
         };
 
-        let mut client = ModelClientConfig::new(provider, api_key, api_base)
-            .with_verify_ssl(verify_ssl);
+        let mut client =
+            ModelClientConfig::new(provider, api_key, api_base).with_verify_ssl(verify_ssl);
         client.ssl_cert = ssl_cert.map(|s| s.to_string());
         // Only set headers when non-empty; empty map → None keeps serde output
         // free of a spurious "headers":{} (matches Java only putting headers
@@ -148,11 +156,7 @@ impl ReActAgentConfig {
                 merged = serde_json::Value::Null;
             }
         }
-        client.headers = if merged.is_null() {
-            None
-        } else {
-            Some(merged)
-        };
+        client.headers = if merged.is_null() { None } else { Some(merged) };
         self.model_client_config = Some(client);
 
         if self.model_config_obj.is_none() {
@@ -245,7 +249,9 @@ impl ReActAgentConfig {
                     }
                 }
                 (None, overlay) => {
-                    if overlay.is_object() && overlay.as_object().map(|o| o.is_empty()).unwrap_or(false) {
+                    if overlay.is_object()
+                        && overlay.as_object().map(|o| o.is_empty()).unwrap_or(false)
+                    {
                         None
                     } else {
                         Some(overlay)
@@ -346,4 +352,3 @@ mod tests {
         assert_eq!(c.custom_headers.unwrap()["X-Trace"], "abc");
     }
 }
-

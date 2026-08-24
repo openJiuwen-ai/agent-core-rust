@@ -34,13 +34,21 @@ use async_trait::async_trait;
 
 #[async_trait]
 impl McpClient for SseClient {
-    async fn connect(&self, retry_times: u32, timeout: f32) -> Result<bool, crate::common::exception::BaseError> {
+    async fn connect(
+        &self,
+        retry_times: u32,
+        timeout: f32,
+    ) -> Result<bool, crate::common::exception::BaseError> {
         self.inner.connect(retry_times, timeout).await
     }
     async fn disconnect(&self, timeout: f32) -> Result<bool, crate::common::exception::BaseError> {
         self.inner.disconnect(timeout).await
     }
-    async fn list_tools(&self, timeout: f32) -> Result<Vec<crate::foundation::tool::mcp::McpToolCard>, crate::common::exception::BaseError> {
+    async fn list_tools(
+        &self,
+        timeout: f32,
+    ) -> Result<Vec<crate::foundation::tool::mcp::McpToolCard>, crate::common::exception::BaseError>
+    {
         self.inner.list_tools(timeout).await
     }
     async fn call_tool(
@@ -48,13 +56,21 @@ impl McpClient for SseClient {
         tool_name: &str,
         arguments: &serde_json::Value,
         timeout: f32,
-    ) -> Result<crate::foundation::tool::mcp::McpToolResult, crate::common::exception::BaseError> {
+    ) -> Result<crate::foundation::tool::mcp::McpToolResult, crate::common::exception::BaseError>
+    {
         self.inner.call_tool(tool_name, arguments, timeout).await
     }
-    async fn list_resources(&self, timeout: f32) -> Result<Vec<serde_json::Value>, crate::common::exception::BaseError> {
+    async fn list_resources(
+        &self,
+        timeout: f32,
+    ) -> Result<Vec<serde_json::Value>, crate::common::exception::BaseError> {
         self.inner.list_resources(timeout).await
     }
-    async fn read_resource(&self, uri: &str, timeout: f32) -> Result<Vec<serde_json::Value>, crate::common::exception::BaseError> {
+    async fn read_resource(
+        &self,
+        uri: &str,
+        timeout: f32,
+    ) -> Result<Vec<serde_json::Value>, crate::common::exception::BaseError> {
         self.inner.read_resource(uri, timeout).await
     }
     fn server_path(&self) -> &str {

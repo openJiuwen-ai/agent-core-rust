@@ -1,8 +1,8 @@
+use futures::StreamExt;
 use std::sync::Arc;
 use tokio::sync::Mutex;
-use futures::StreamExt;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::context_engine::engine::ContextEngine;
 use crate::controller::config::ControllerConfig;
 use crate::controller::modules::event_handler::EventHandler;
@@ -10,9 +10,11 @@ use crate::controller::modules::event_queue::EventQueue;
 use crate::controller::modules::task_executor::{TaskExecutor, TaskExecutorDependencies};
 use crate::controller::modules::task_manager::{AsyncTaskManager, TaskManagerState};
 use crate::controller::modules::task_scheduler::TaskScheduler;
-use crate::controller::schema::controller_output::{ControllerOutput, ControllerOutputChunk, ControllerOutputPayload};
+use crate::controller::schema::controller_output::{
+    ControllerOutput, ControllerOutputChunk, ControllerOutputPayload,
+};
 use crate::controller::schema::event::{EventType, InputEvent};
-use crate::session::session::{Session, create_agent_session};
+use crate::session::session::{create_agent_session, Session};
 use crate::session::session_api::SessionApi;
 use crate::single_agent::ability::BaseAbilityManager;
 use crate::single_agent::agent_card::AgentCard;
@@ -74,7 +76,14 @@ impl Controller {
     pub async fn add_task_executor(
         &self,
         task_type: &str,
-        builder: Box<dyn Fn(TaskExecutorDependencies) -> Box<dyn crate::controller::modules::task_executor::TaskExecutor> + Send + Sync>,
+        builder: Box<
+            dyn Fn(
+                    TaskExecutorDependencies,
+                )
+                    -> Box<dyn crate::controller::modules::task_executor::TaskExecutor>
+                + Send
+                + Sync,
+        >,
     ) {
         let mut registry = self.task_scheduler.task_executor_registry().lock().await;
         registry.add_task_executor(task_type, builder);
@@ -175,7 +184,8 @@ impl Controller {
 
         let controller_state = state_json.unwrap();
         if let Some(tm_state) = controller_state.get("task_manager_state") {
-            let state_result: Result<TaskManagerState, _> = serde_json::from_value(tm_state.clone());
+            let state_result: Result<TaskManagerState, _> =
+                serde_json::from_value(tm_state.clone());
             if let Ok(state) = state_result {
                 self.task_manager.load_state(state).await;
                 return true;
@@ -214,14 +224,19 @@ impl Controller {
         self.restore_task_manager_state(&session_id, &session).await;
 
         // Subscribe to events
-        self.event_queue.subscribe(self.card.id(), &session_id).await.ok();
+        self.event_queue
+            .subscribe(self.card.id(), &session_id)
+            .await
+            .ok();
 
         // Publish input event
-        self.event_queue.publish_event(
-            self.card.id(),
-            &session_id,
-            crate::controller::schema::event::ControllerEvent::Input(inputs.clone()),
-        ).await?;
+        self.event_queue
+            .publish_event(
+                self.card.id(),
+                &session_id,
+                crate::controller::schema::event::ControllerEvent::Input(inputs.clone()),
+            )
+            .await?;
 
         // Take the stream receiver BEFORE registering the session: the scheduler
         // holds the session (and its stream_tx) so task executors can write
@@ -229,7 +244,9 @@ impl Controller {
         // separate scheduler_session was registered, leaving executors writing
         // to a channel nobody read.)
         let rx = session.take_stream_rx();
-        self.task_scheduler.register_session(&session_id, session).await;
+        self.task_scheduler
+            .register_session(&session_id, session)
+            .await;
 
         // Submit the default task for this input. The Rust controller has no
         // matchers (3e gap), so every input routes to default_task_type; the
@@ -249,14 +266,17 @@ impl Controller {
         // With a Submitted (active) task present, this won't prematurely signal
         // completion; the executor's spawned task calls
         // maybe_send_completion_signal once it finishes.
-        self.task_scheduler.ensure_session_completion_signal(&session_id).await;
+        self.task_scheduler
+            .ensure_session_completion_signal(&session_id)
+            .await;
 
         let mut chunks = Vec::new();
 
         if let Some(rx) = rx {
             let mut stream = tokio_stream::wrappers::ReceiverStream::new(rx);
 
-            let first_timeout = tokio::time::Duration::from_secs_f64(self.config.stream_first_frame_timeout);
+            let first_timeout =
+                tokio::time::Duration::from_secs_f64(self.config.stream_first_frame_timeout);
 
             let first_result = tokio::time::timeout(first_timeout, stream.next()).await;
             match first_result {
@@ -266,9 +286,14 @@ impl Controller {
                             chunks.push(chunk);
                         }
                     } else {
-                        chunks.push(ControllerOutputChunk::new(0, ControllerOutputPayload::processing(
-                            vec![crate::controller::schema::data_frame::DataFrame::json(schema.payload.clone())]
-                        )));
+                        chunks.push(ControllerOutputChunk::new(
+                            0,
+                            ControllerOutputPayload::processing(vec![
+                                crate::controller::schema::data_frame::DataFrame::json(
+                                    schema.payload.clone(),
+                                ),
+                            ]),
+                        ));
                     }
 
                     while let Some(schema) = stream.next().await {
@@ -284,8 +309,13 @@ impl Controller {
                 Err(_) => {
                     // Cleanup before returning the error.
                     let _ = self.task_scheduler.remove_session(&session_id).await;
-                    self.event_queue.unsubscribe(self.card.id(), &session_id).await;
-                    return Err(build_error(StatusCode::AgentControllerRuntimeError, "Stream first frame timeout"));
+                    self.event_queue
+                        .unsubscribe(self.card.id(), &session_id)
+                        .await;
+                    return Err(build_error(
+                        StatusCode::AgentControllerRuntimeError,
+                        "Stream first frame timeout",
+                    ));
                 }
             }
         }
@@ -298,9 +328,14 @@ impl Controller {
             let mut s = session_arc.lock().await;
             self.save_task_manager_state(&mut s).await;
         }
-        self.event_queue.unsubscribe(self.card.id(), &session_id).await;
+        self.event_queue
+            .unsubscribe(self.card.id(), &session_id)
+            .await;
 
-        Ok((chunks, create_agent_session(Some(&session_id), Some(self.card.id()))))
+        Ok((
+            chunks,
+            create_agent_session(Some(&session_id), Some(self.card.id())),
+        ))
     }
 
     /// Batch execution — invoke the controller and collect all output.
@@ -310,17 +345,36 @@ impl Controller {
         session: Session,
     ) -> Result<ControllerOutput, BaseError> {
         let (chunks, _session) = self.stream(inputs, session).await?;
-        Ok(ControllerOutput::new(EventType::TaskCompletion.as_str(), chunks))
+        Ok(ControllerOutput::new(
+            EventType::TaskCompletion.as_str(),
+            chunks,
+        ))
     }
 
-    pub fn card(&self) -> &AgentCard { &self.card }
-    pub fn config(&self) -> &ControllerConfig { &self.config }
-    pub fn ability_manager(&self) -> &Arc<Mutex<BaseAbilityManager>> { &self.ability_manager }
-    pub fn context_engine(&self) -> &Arc<Mutex<ContextEngine>> { &self.context_engine }
-    pub fn task_manager(&self) -> &Arc<AsyncTaskManager> { &self.task_manager }
-    pub fn task_scheduler(&self) -> &Arc<TaskScheduler> { &self.task_scheduler }
-    pub fn event_queue(&self) -> &Arc<EventQueue> { &self.event_queue }
-    pub fn event_handler(&self) -> &Arc<Mutex<Option<Arc<dyn EventHandler>>>> { &self.event_handler }
+    pub fn card(&self) -> &AgentCard {
+        &self.card
+    }
+    pub fn config(&self) -> &ControllerConfig {
+        &self.config
+    }
+    pub fn ability_manager(&self) -> &Arc<Mutex<BaseAbilityManager>> {
+        &self.ability_manager
+    }
+    pub fn context_engine(&self) -> &Arc<Mutex<ContextEngine>> {
+        &self.context_engine
+    }
+    pub fn task_manager(&self) -> &Arc<AsyncTaskManager> {
+        &self.task_manager
+    }
+    pub fn task_scheduler(&self) -> &Arc<TaskScheduler> {
+        &self.task_scheduler
+    }
+    pub fn event_queue(&self) -> &Arc<EventQueue> {
+        &self.event_queue
+    }
+    pub fn event_handler(&self) -> &Arc<Mutex<Option<Arc<dyn EventHandler>>>> {
+        &self.event_handler
+    }
 }
 
 #[cfg(test)]
@@ -336,10 +390,24 @@ mod tests {
         async fn handle_input(&self, _input: EventHandlerInput) -> Option<serde_json::Value> {
             Some(serde_json::json!({"status": "handled"}))
         }
-        async fn handle_task_interaction(&self, _input: EventHandlerInput) -> Option<serde_json::Value> { None }
-        async fn handle_task_completion(&self, _input: EventHandlerInput) -> Option<serde_json::Value> { None }
-        async fn handle_task_failed(&self, _input: EventHandlerInput) -> Option<serde_json::Value> { None }
-        async fn handle_follow_up(&self, _input: EventHandlerInput) -> Option<serde_json::Value> { None }
+        async fn handle_task_interaction(
+            &self,
+            _input: EventHandlerInput,
+        ) -> Option<serde_json::Value> {
+            None
+        }
+        async fn handle_task_completion(
+            &self,
+            _input: EventHandlerInput,
+        ) -> Option<serde_json::Value> {
+            None
+        }
+        async fn handle_task_failed(&self, _input: EventHandlerInput) -> Option<serde_json::Value> {
+            None
+        }
+        async fn handle_follow_up(&self, _input: EventHandlerInput) -> Option<serde_json::Value> {
+            None
+        }
     }
 
     #[tokio::test]
@@ -347,7 +415,9 @@ mod tests {
         let card = AgentCard::new("ctrl1", "Controller", "A test controller");
         let config = ControllerConfig::default();
         let ability_mgr = BaseAbilityManager::new();
-        let ctx_engine = ContextEngine::new(crate::context_engine::context_engine_config::ContextEngineConfig::default());
+        let ctx_engine = ContextEngine::new(
+            crate::context_engine::context_engine_config::ContextEngineConfig::default(),
+        );
 
         let controller = Controller::init(card, config, ability_mgr, ctx_engine);
         assert_eq!(controller.card().id(), "ctrl1");
@@ -358,10 +428,14 @@ mod tests {
         let card = AgentCard::new("ctrl1", "Controller", "A test controller");
         let config = ControllerConfig::default();
         let ability_mgr = BaseAbilityManager::new();
-        let ctx_engine = ContextEngine::new(crate::context_engine::context_engine_config::ContextEngineConfig::default());
+        let ctx_engine = ContextEngine::new(
+            crate::context_engine::context_engine_config::ContextEngineConfig::default(),
+        );
 
         let controller = Controller::init(card, config, ability_mgr, ctx_engine);
-        controller.set_event_handler(Arc::new(MockEventHandler)).await;
+        controller
+            .set_event_handler(Arc::new(MockEventHandler))
+            .await;
 
         let handler = controller.event_handler().lock().await;
         assert!(handler.is_some());

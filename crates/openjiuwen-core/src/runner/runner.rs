@@ -1,19 +1,19 @@
+use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::collections::HashMap;
 
 use futures::Stream;
 use tokio::sync::RwLock;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::runner::base::{Error as RError, Ok as ROk, Result as RResult};
 use crate::runner::callback::CallbackFramework;
-use crate::runner::runner_config::{RunnerConfig, get_runner_config, set_runner_config};
 use crate::runner::mq::LocalMessageQueue;
 use crate::runner::resource::ResourceMgr;
+use crate::runner::runner_config::{get_runner_config, set_runner_config, RunnerConfig};
 use crate::session::checkpointer::{
-    CheckpointerFactory, get_default_checkpointer, set_default_checkpointer,
+    get_default_checkpointer, set_default_checkpointer, CheckpointerFactory,
 };
 use crate::session::session::Session;
 use crate::session::stream::OutputSchema;
@@ -169,7 +169,10 @@ impl Runner {
             match CheckpointerFactory::create(type_, &conf) {
                 Ok(cp) => {
                     set_default_checkpointer(cp);
-                    log::info!("Runner::start: default checkpointer installed (type={})", type_);
+                    log::info!(
+                        "Runner::start: default checkpointer installed (type={})",
+                        type_
+                    );
                 }
                 Err(e) => {
                     // java rethrows; rust keeps the default in-memory checkpointer
@@ -200,9 +203,9 @@ impl Runner {
         if REGISTERED.get().is_some() {
             return;
         }
-        use crate::session::checkpointer::{TYPE_IN_MEMORY, TYPE_PERSISTENCE};
         use crate::session::checkpointer::inmemory::InMemoryCheckpointerProvider;
         use crate::session::checkpointer::persistence::PersistenceCheckpointerProvider;
+        use crate::session::checkpointer::{TYPE_IN_MEMORY, TYPE_PERSISTENCE};
         // `register` is "first wins" — only insert if the slot is empty so a
         // host-registered provider (e.g. an injected persistence provider with
         // a real KV store) isn't clobbered.
@@ -432,8 +435,8 @@ impl Runner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runner::runner_config::MessageQueueType;
     use crate::runner::resource::AgentFactory;
+    use crate::runner::runner_config::MessageQueueType;
     use crate::single_agent::ability::BaseAbilityManager;
     use crate::single_agent::agent_card::AgentCard;
     use crate::single_agent::prompt_builder::SystemPromptBuilder;
@@ -569,11 +572,7 @@ mod tests {
         {
             let mut g = mgr.write().await;
             if g.get_agent_by_id(id).is_none() {
-                g.add_agent(
-                    AgentCard::new(id, "Echo", "echo"),
-                    echo_factory(id),
-                    "test",
-                );
+                g.add_agent(AgentCard::new(id, "Echo", "echo"), echo_factory(id), "test");
             }
         }
         let inputs = serde_json::json!({"query": "hello"});
@@ -594,19 +593,24 @@ mod tests {
 
     #[tokio::test]
     async fn runner_run_agent_unknown_id_errors() {
-        let res =
-            Runner::run_agent(AgentRef::Id("runner-echo-ghost".to_string()), serde_json::json!({}), None)
-                .await;
+        let res = Runner::run_agent(
+            AgentRef::Id("runner-echo-ghost".to_string()),
+            serde_json::json!({}),
+            None,
+        )
+        .await;
         assert!(res.is_error());
-        assert_eq!(res.get_error().unwrap().status(), StatusCode::RunnerRunAgentError);
+        assert_eq!(
+            res.get_error().unwrap().status(),
+            StatusCode::RunnerRunAgentError
+        );
     }
 
     #[tokio::test]
     async fn runner_run_agent_streaming_drains_chunks() {
         let agent = Box::new(EchoAgent::new("runner-echo-stream"));
         let inputs = serde_json::json!({"query": "x"});
-        let res =
-            Runner::run_agent_streaming(AgentRef::Instance(agent), inputs, None).await;
+        let res = Runner::run_agent_streaming(AgentRef::Instance(agent), inputs, None).await;
         let stream = res.expect("streaming should succeed");
         let chunks: Vec<OutputSchema> = stream.collect().await;
         assert!(!chunks.is_empty(), "stream should yield the echo chunk");

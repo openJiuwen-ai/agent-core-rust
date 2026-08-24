@@ -24,7 +24,9 @@
 
 use serde_json::{Map, Value};
 
-use crate::controller::schema::controller_output::{ControllerOutput, ControllerOutputChunk, OutputData};
+use crate::controller::schema::controller_output::{
+    ControllerOutput, ControllerOutputChunk, OutputData,
+};
 use crate::controller::schema::data_frame::DataFrame;
 
 /// Stateless converter (java `final class` with a private ctor + static
@@ -57,10 +59,7 @@ impl ControllerOutputConverter {
 /// by concatenating the collected `llm_output` chunk contents. Candidate
 /// untouched when it already has a non-blank output or no `llm_output`
 /// frames were collected.
-fn fill_output_from_llm_output_chunks(
-    chunks: &[ControllerOutputChunk],
-    candidate: Value,
-) -> Value {
+fn fill_output_from_llm_output_chunks(chunks: &[ControllerOutputChunk], candidate: Value) -> Value {
     let has_output = candidate
         .get("output")
         .and_then(Value::as_str)
@@ -201,7 +200,10 @@ mod tests {
     fn map_output_preserves_explicit_result_type() {
         let mut map = Map::new();
         map.insert("output".to_string(), Value::String("boom".to_string()));
-        map.insert("result_type".to_string(), Value::String("error".to_string()));
+        map.insert(
+            "result_type".to_string(),
+            Value::String("error".to_string()),
+        );
         let output = ControllerOutput {
             type_: "task_completion".to_string(),
             data: OutputData::Map(map),

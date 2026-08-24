@@ -122,7 +122,16 @@ pub async fn commit_ua_pair_text(
     listener: Option<&dyn UaCommitListener>,
 ) {
     let assistant = assistant_from_text(answer_text);
-    commit_ua_pair(context, query, &assistant, task_id, ua_turn_seq, session_id, listener).await;
+    commit_ua_pair(
+        context,
+        query,
+        &assistant,
+        task_id,
+        ua_turn_seq,
+        session_id,
+        listener,
+    )
+    .await;
 }
 
 /// Commit synthetic User+Assistant for a background delegation completion round.
@@ -199,7 +208,8 @@ pub async fn commit_ta_pair(
     if tool_messages.is_empty() {
         return;
     }
-    let mut pair: Vec<BaseMessage> = stamp_background_completion_list(tool_messages, task_id, round);
+    let mut pair: Vec<BaseMessage> =
+        stamp_background_completion_list(tool_messages, task_id, round);
     pair.push(stamp_assistant(assistant, task_id, -1));
     let first_tool_content = first_tool_content(tool_messages);
     let tool_call_ids = tool_call_ids(tool_messages);
@@ -260,21 +270,23 @@ fn log_checkpoint_commit(
     } else {
         tool_call_ids.join(",")
     };
-    Loggers::agent().info(
-        &format!(
-            "[CHECKPOINT-COMMIT] kind={}, sessionId={}, taskId={}, seq={}, stage={}, \
+    Loggers::agent().info(&format!(
+        "[CHECKPOINT-COMMIT] kind={}, sessionId={}, taskId={}, seq={}, stage={}, \
              toolCallIds={}, checkpointSize={}, U/N_preview={}, A_preview={}",
-            kind,
-            if session_id.is_empty() { "-" } else { session_id },
-            if task_id.is_empty() { "-" } else { task_id },
-            seq_or_round.map_or("-".to_string(), |v| v.to_string()),
-            stage.unwrap_or("-"),
-            ids,
-            checkpoint_size,
-            preview(user_or_tool_preview),
-            preview(assistant_preview),
-        ),
-    );
+        kind,
+        if session_id.is_empty() {
+            "-"
+        } else {
+            session_id
+        },
+        if task_id.is_empty() { "-" } else { task_id },
+        seq_or_round.map_or("-".to_string(), |v| v.to_string()),
+        stage.unwrap_or("-"),
+        ids,
+        checkpoint_size,
+        preview(user_or_tool_preview),
+        preview(assistant_preview),
+    ));
 }
 
 /// Collect non-blank `tool_call_id`s from tool messages - mirrors Java
@@ -358,16 +370,7 @@ mod tests {
     #[tokio::test]
     async fn commit_ua_pair_stamps_and_appends() {
         let mut ctx = ModelContext::new("s1", 200);
-        commit_ua_pair(
-            &mut ctx,
-            "hi",
-            &assistant("hello"),
-            "t1",
-            3,
-            "s1",
-            None,
-        )
-        .await;
+        commit_ua_pair(&mut ctx, "hi", &assistant("hello"), "t1", 3, "s1", None).await;
         let msgs = ctx.get_messages();
         assert_eq!(msgs.len(), 2);
         assert_eq!(msgs[0].role, "user");
@@ -392,7 +395,8 @@ mod tests {
         }
         impl UaCommitListener for CountingListener {
             fn on_ua_pair_committed(&self, _session_id: &str, ua_turn_seq: i32) {
-                self.seen.fetch_add(ua_turn_seq, std::sync::atomic::Ordering::Relaxed);
+                self.seen
+                    .fetch_add(ua_turn_seq, std::sync::atomic::Ordering::Relaxed);
             }
         }
         let seen = std::sync::Arc::new(std::sync::atomic::AtomicI32::new(0));
@@ -459,14 +463,11 @@ mod tests {
 
     #[test]
     fn tool_call_ids_filters_blank() {
-        let tools = vec![
-            tool_msg("id1", "r1"),
-            {
-                let mut m = tool_msg("", "r2");
-                m.tool_call_id = Some("  ".to_string());
-                m
-            },
-        ];
+        let tools = vec![tool_msg("id1", "r1"), {
+            let mut m = tool_msg("", "r2");
+            m.tool_call_id = Some("  ".to_string());
+            m
+        }];
         assert_eq!(tool_call_ids(&tools), vec!["id1"]);
     }
 
@@ -537,14 +538,14 @@ mod tests {
         )
         .await;
 
-        let loaded = session_shared_context_buffer::load_messages("sess-ckpt", "default_context_id")
-            .expect("shared checkpoint");
+        let loaded =
+            session_shared_context_buffer::load_messages("sess-ckpt", "default_context_id")
+                .expect("shared checkpoint");
         assert!(loaded.iter().any(|m| {
             m.role == "assistant"
-                && m.tool_calls.as_ref().is_some_and(|tc| {
-                    tc.iter()
-                        .any(|c| c.id.as_deref() == Some("call_navi"))
-                })
+                && m.tool_calls
+                    .as_ref()
+                    .is_some_and(|tc| tc.iter().any(|c| c.id.as_deref() == Some("call_navi")))
         }));
 
         session_shared_context_buffer::clear_session("sess-ckpt");

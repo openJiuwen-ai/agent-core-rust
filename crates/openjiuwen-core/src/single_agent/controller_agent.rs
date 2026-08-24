@@ -4,19 +4,19 @@ use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::context_engine::engine::ContextEngine;
 use crate::controller::base::Controller;
 use crate::controller::config::ControllerConfig;
 use crate::controller::modules::event_handler::EventHandler;
 use crate::controller::schema::event::InputEvent;
-use crate::context_engine::engine::ContextEngine;
 use crate::runner::runner::Runner;
 use crate::session::agent_session::AgentSessionApi;
-use crate::session::session::{Session, create_agent_session};
+use crate::session::session::{create_agent_session, Session};
 use crate::session::stream::OutputSchema;
 use crate::single_agent::ability::BaseAbilityManager;
-use crate::single_agent::base::BaseAgent;
 use crate::single_agent::agent_card::AgentCard;
+use crate::single_agent::base::BaseAgent;
 use crate::single_agent::prompt_builder::SystemPromptBuilder;
 
 /// ControllerAgent — wraps a Controller, implements BaseAgent.
@@ -36,9 +36,20 @@ pub struct ControllerAgent {
 impl ControllerAgent {
     pub fn new(card: AgentCard, config: ControllerConfig) -> Self {
         let ability_mgr = BaseAbilityManager::new();
-        let ctx_engine = ContextEngine::new(crate::context_engine::context_engine_config::ContextEngineConfig::default());
-        let controller = Arc::new(Controller::init(card.clone(), config.clone(), ability_mgr, ctx_engine));
-        Self { card, controller, config }
+        let ctx_engine = ContextEngine::new(
+            crate::context_engine::context_engine_config::ContextEngineConfig::default(),
+        );
+        let controller = Arc::new(Controller::init(
+            card.clone(),
+            config.clone(),
+            ability_mgr,
+            ctx_engine,
+        ));
+        Self {
+            card,
+            controller,
+            config,
+        }
     }
 
     pub fn with_components(
@@ -47,8 +58,17 @@ impl ControllerAgent {
         ability_manager: BaseAbilityManager,
         context_engine: ContextEngine,
     ) -> Self {
-        let controller = Arc::new(Controller::init(card.clone(), config.clone(), ability_manager, context_engine));
-        Self { card, controller, config }
+        let controller = Arc::new(Controller::init(
+            card.clone(),
+            config.clone(),
+            ability_manager,
+            context_engine,
+        ));
+        Self {
+            card,
+            controller,
+            config,
+        }
     }
 
     pub fn controller(&self) -> &Arc<Controller> {
@@ -69,7 +89,14 @@ impl ControllerAgent {
     pub async fn add_task_executor(
         &self,
         task_type: &str,
-        builder: Box<dyn Fn(crate::controller::modules::task_executor::TaskExecutorDependencies) -> Box<dyn crate::controller::modules::task_executor::TaskExecutor> + Send + Sync>,
+        builder: Box<
+            dyn Fn(
+                    crate::controller::modules::task_executor::TaskExecutorDependencies,
+                )
+                    -> Box<dyn crate::controller::modules::task_executor::TaskExecutor>
+                + Send
+                + Sync,
+        >,
     ) {
         self.controller.add_task_executor(task_type, builder).await;
     }
@@ -145,8 +172,14 @@ impl ControllerAgent {
         self.config = merged.clone();
         // Propagate to the components reachable through the Arc<Controller>.
         // Each component's `set_config(&self)` is async with interior mutability.
-        self.controller.task_manager().set_config(merged.clone()).await;
-        self.controller.event_queue().set_config(merged.clone()).await;
+        self.controller
+            .task_manager()
+            .set_config(merged.clone())
+            .await;
+        self.controller
+            .event_queue()
+            .set_config(merged.clone())
+            .await;
         self.controller.task_scheduler().set_config(merged).await;
         Ok(())
     }
@@ -154,7 +187,9 @@ impl ControllerAgent {
 
 #[async_trait]
 impl BaseAgent for ControllerAgent {
-    fn card(&self) -> &AgentCard { &self.card }
+    fn card(&self) -> &AgentCard {
+        &self.card
+    }
 
     fn ability_manager(&self) -> &BaseAbilityManager {
         // ControllerAgent uses Arc<Mutex<BaseAbilityManager>> — not directly accessible
@@ -175,7 +210,10 @@ impl BaseAgent for ControllerAgent {
         panic!("ControllerAgent does not use SystemPromptBuilder");
     }
 
-    async fn register_rail(&mut self, _rail: Box<dyn crate::single_agent::rail::AgentRail>) -> Result<(), BaseError> {
+    async fn register_rail(
+        &mut self,
+        _rail: Box<dyn crate::single_agent::rail::AgentRail>,
+    ) -> Result<(), BaseError> {
         Ok(())
     }
 
@@ -252,7 +290,9 @@ mod tests {
         let card = AgentCard::new("pc1", "PCAgent", "Handles PC automation");
         let config = ControllerConfig::default();
         let ability_mgr = BaseAbilityManager::new();
-        let ctx_engine = ContextEngine::new(crate::context_engine::context_engine_config::ContextEngineConfig::default());
+        let ctx_engine = ContextEngine::new(
+            crate::context_engine::context_engine_config::ContextEngineConfig::default(),
+        );
         let agent = ControllerAgent::with_components(card, config, ability_mgr, ctx_engine);
         assert_eq!(agent.card().id(), "pc1");
     }
@@ -295,4 +335,3 @@ mod tests {
         assert_eq!(asa.session_id(), "conv-1");
     }
 }
-

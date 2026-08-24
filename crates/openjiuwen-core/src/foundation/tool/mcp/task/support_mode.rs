@@ -39,9 +39,21 @@ mod tests {
 
     #[test]
     fn parse_modes() {
-        assert_eq!(McpTaskSupportMode::from_value("required"), McpTaskSupportMode::Required);
-        assert_eq!(McpTaskSupportMode::from_value("OPTIONAL"), McpTaskSupportMode::Optional);
-        assert_eq!(McpTaskSupportMode::from_value(""), McpTaskSupportMode::Forbidden);
-        assert_eq!(McpTaskSupportMode::from_value("nonsense"), McpTaskSupportMode::Forbidden);
+        assert_eq!(
+            McpTaskSupportMode::from_value("required"),
+            McpTaskSupportMode::Required
+        );
+        assert_eq!(
+            McpTaskSupportMode::from_value("OPTIONAL"),
+            McpTaskSupportMode::Optional
+        );
+        assert_eq!(
+            McpTaskSupportMode::from_value(""),
+            McpTaskSupportMode::Forbidden
+        );
+        assert_eq!(
+            McpTaskSupportMode::from_value("nonsense"),
+            McpTaskSupportMode::Forbidden
+        );
     }
 }

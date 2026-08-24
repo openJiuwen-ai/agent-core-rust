@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::common::schema::BaseCard;
 use crate::foundation::tool::tool_info::ToolInfo;
 
@@ -30,9 +30,15 @@ impl ToolCard {
         self
     }
 
-    pub fn id(&self) -> &str { &self.base.id }
-    pub fn name(&self) -> &str { &self.base.name }
-    pub fn description(&self) -> &str { &self.base.description }
+    pub fn id(&self) -> &str {
+        &self.base.id
+    }
+    pub fn name(&self) -> &str {
+        &self.base.name
+    }
+    pub fn description(&self) -> &str {
+        &self.base.description
+    }
 
     pub fn tool_info(&self) -> ToolInfo {
         // Mirror java ToolCard.toolInfo(): blank-fallback name -> id, blank desc -> "".
@@ -68,7 +74,10 @@ pub trait Tool: Send + Sync {
 
     /// Streaming execution — default implementation invokes once and yields the result.
     /// Override for tools that support incremental output.
-    async fn invoke_as_stream(&self, inputs: serde_json::Value) -> Vec<Result<serde_json::Value, BaseError>> {
+    async fn invoke_as_stream(
+        &self,
+        inputs: serde_json::Value,
+    ) -> Vec<Result<serde_json::Value, BaseError>> {
         vec![self.invoke(inputs).await]
     }
 
@@ -87,7 +96,9 @@ pub trait Tool: Send + Sync {
     /// `tool instanceof AsyncMcpTool`. Default `None`; `AsyncMcpTool` overrides
     /// to `Some(self)`. Used by the duplex ability manager to invoke an already
     /// task-capable tool directly with MCP kwargs.
-    fn as_async_mcp_tool(&self) -> Option<&crate::duplexagent::async_tasks::tool::async_mcp_tool::AsyncMcpTool> {
+    fn as_async_mcp_tool(
+        &self,
+    ) -> Option<&crate::duplexagent::async_tasks::tool::async_mcp_tool::AsyncMcpTool> {
         None
     }
 }
@@ -137,8 +148,8 @@ mod tests {
 
     #[test]
     fn tool_card_serde_roundtrip() {
-        let card = ToolCard::new("t1", "test", "desc")
-            .with_params(serde_json::json!({"type": "object"}));
+        let card =
+            ToolCard::new("t1", "test", "desc").with_params(serde_json::json!({"type": "object"}));
         let json = serde_json::to_string(&card).unwrap();
         let back: ToolCard = serde_json::from_str(&json).unwrap();
         assert_eq!(card, back);

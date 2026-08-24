@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::common::exception::BaseError;
 use crate::runner::drunner::dmessage_queue::message::{
-    DmqRequestMessage, DmqResponseMessage, DMessageType, ResultType,
+    DMessageType, DmqRequestMessage, DmqResponseMessage, ResultType,
 };
 
 /// Build a streaming response chunk (mirrors java `buildStreamResponse`).
@@ -41,7 +41,13 @@ pub fn build_final_response(
     sender_id: &str,
     seq: i32,
 ) -> DmqResponseMessage {
-    build_stream_response(request, sender_id, Value::Object(serde_json::Map::new()), seq, true)
+    build_stream_response(
+        request,
+        sender_id,
+        Value::Object(serde_json::Map::new()),
+        seq,
+        true,
+    )
 }
 
 /// Build a single non-streaming result response (mirrors java
@@ -80,7 +86,7 @@ pub fn build_error_response(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::common::exception::{StatusCode, build_error};
+    use crate::common::exception::{build_error, StatusCode};
     use serde_json::json;
 
     fn req(message_id: &str, sender_id: &str, request_id: Option<&str>) -> DmqRequestMessage {

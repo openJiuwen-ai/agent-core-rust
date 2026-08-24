@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value};
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::duplexagent::schema::keys::PendingRemoteDelegationKeys;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -67,7 +67,10 @@ impl PendingRemoteDelegation {
     /// Mirror Java `toMap`.
     pub fn to_map(&self) -> Map<String, Value> {
         let mut map = Map::new();
-        map.insert("remote_agent_id".to_string(), Value::String(self.remote_agent_id.clone()));
+        map.insert(
+            "remote_agent_id".to_string(),
+            Value::String(self.remote_agent_id.clone()),
+        );
         map.insert(
             "a2a_task_id".to_string(),
             Value::String(self.a2a_task_id.clone().unwrap_or_default()),
@@ -88,8 +91,14 @@ impl PendingRemoteDelegation {
             "mcp_task_id".to_string(),
             Value::String(self.mcp_task_id.clone().unwrap_or_default()),
         );
-        map.insert("async_mcp_in_flight".to_string(), Value::Bool(self.async_mcp_in_flight));
-        map.insert("created_at_ms".to_string(), Value::Number(self.created_at_ms.into()));
+        map.insert(
+            "async_mcp_in_flight".to_string(),
+            Value::Bool(self.async_mcp_in_flight),
+        );
+        map.insert(
+            "created_at_ms".to_string(),
+            Value::Number(self.created_at_ms.into()),
+        );
         map
     }
 
@@ -104,7 +113,9 @@ impl PendingRemoteDelegation {
                 a2a_task_id: string_or_none(map.get("a2a_task_id")),
                 child_conversation_id: string_or_none(map.get("child_conversation_id")),
                 pending_prompt: string_or_none(map.get("pending_prompt")),
-                remote_base_url: string_or_none(map.get(PendingRemoteDelegationKeys::REMOTE_BASE_URL)),
+                remote_base_url: string_or_none(
+                    map.get(PendingRemoteDelegationKeys::REMOTE_BASE_URL),
+                ),
                 mcp_task_id: string_or_none(map.get("mcp_task_id")),
                 async_mcp_in_flight: bool_value(map.get("async_mcp_in_flight")),
                 created_at_ms: long_value(map.get("created_at_ms"), 0),
@@ -180,7 +191,11 @@ impl PendingRemoteDelegationBuilder {
 
     /// Mirror Java `build()` (throws on blank `remoteAgentId`) as `Result`.
     pub fn build(self) -> Result<PendingRemoteDelegation, BaseError> {
-        let id = self.remote_agent_id.as_deref().map(|s| s.trim()).unwrap_or("");
+        let id = self
+            .remote_agent_id
+            .as_deref()
+            .map(|s| s.trim())
+            .unwrap_or("");
         if id.is_empty() {
             return Err(build_error(StatusCode::Error, "remoteAgentId is required"));
         }
@@ -224,7 +239,10 @@ fn string_or_none(v: Option<&Value>) -> Option<String> {
 /// Mirror Java `longValue`.
 fn long_value(v: Option<&Value>, default: i64) -> i64 {
     v.and_then(|x| x.as_i64())
-        .or_else(|| v.and_then(|x| x.as_str()).and_then(|s| s.parse::<i64>().ok()))
+        .or_else(|| {
+            v.and_then(|x| x.as_str())
+                .and_then(|s| s.parse::<i64>().ok())
+        })
         .unwrap_or(default)
 }
 

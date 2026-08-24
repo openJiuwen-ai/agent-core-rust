@@ -25,8 +25,7 @@ pub use event::{
     Event, EventContent, EventContext, EventPriority, EventSource, EventType, SourceType,
 };
 pub use intent_detection_controller::{
-    Intent, IntentDetectionController, IntentType, LegacyIntentDetector, RunningTaskInfo,
-    TaskQueue,
+    Intent, IntentDetectionController, IntentType, LegacyIntentDetector, RunningTaskInfo, TaskQueue,
 };
 pub use reasoner::{AgentReasoner, DefaultIntentDetector, DefaultPlanner, IntentDetector, Planner};
 pub use task::{DependencyType, Task, TaskDependency, TaskInput, TaskResult, TaskStatus};

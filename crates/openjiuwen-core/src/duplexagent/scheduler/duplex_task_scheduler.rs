@@ -79,12 +79,14 @@ use crate::duplexagent::base::duplex_controller_config_support as config_support
 use crate::duplexagent::base::duplex_controller_parallel_support as parallel_support;
 use crate::duplexagent::base::ua_turn_seq_support;
 use crate::duplexagent::delegation::background_delegation_result_publisher::BackgroundDelegationResultPublisher;
+use crate::duplexagent::scheduler::duplex_task_executor::{
+    DuplexTaskExecutor, DuplexTaskExecutorRegistry,
+};
+use crate::duplexagent::scheduler::parallel_event_queue::ParallelEventQueue;
 use crate::duplexagent::schema::background_completion::BackgroundDelegationCompletionPayload;
 use crate::duplexagent::schema::deferred_a2a_handoff_settle as deferred_a2a_settle;
 use crate::duplexagent::schema::keys::InFlightDelegationKeys;
 use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
-use crate::duplexagent::scheduler::duplex_task_executor::{DuplexTaskExecutor, DuplexTaskExecutorRegistry};
-use crate::duplexagent::scheduler::parallel_event_queue::ParallelEventQueue;
 use crate::duplexagent::ua::session_ua_gate::SessionUaGate;
 use crate::session::agent_session::{AgentSessionApi, TaskScopedAgentSessionApi};
 use crate::single_agent::agent_card::AgentCard;
@@ -203,11 +205,7 @@ impl DuplexTaskScheduler {
 
     /// Convenience: register a pre-built executor for a task type — mirrors
     /// the registry population the Java factory would perform lazily.
-    pub async fn register_executor(
-        &self,
-        task_type: &str,
-        executor: Arc<dyn DuplexTaskExecutor>,
-    ) {
+    pub async fn register_executor(&self, task_type: &str, executor: Arc<dyn DuplexTaskExecutor>) {
         self.executor_registry
             .register_executor(task_type, executor)
             .await;
@@ -489,7 +487,10 @@ impl DuplexTaskScheduler {
                 .await;
             return;
         }
-        if self.has_active_foreground_work(&session_id, Some(task_id)).await {
+        if self
+            .has_active_foreground_work(&session_id, Some(task_id))
+            .await
+        {
             let mut deferred = self.deferred_background_pin_releases.write().await;
             let count = deferred.entry(session_id.clone()).or_insert(0);
             *count += 1;
@@ -567,9 +568,16 @@ impl DuplexTaskScheduler {
         chunk: &ControllerOutputChunk,
     ) -> Result<(), BaseError> {
         if self.is_parallel_session_queries_enabled().await {
-            parallel_support::write_stream_for_task(session, Some(task_id), chunk.to_output_schema())
+            parallel_support::write_stream_for_task(
+                session,
+                Some(task_id),
+                chunk.to_output_schema(),
+            )
         } else {
-            session.get_inner().write_stream(chunk.to_output_schema()).await
+            session
+                .get_inner()
+                .write_stream(chunk.to_output_schema())
+                .await
         }
     }
 
@@ -687,7 +695,11 @@ impl DuplexTaskScheduler {
             ),
         )
         .with_last_chunk();
-        if let Err(e) = session.get_inner().write_stream(chunk.to_output_schema()).await {
+        if let Err(e) = session
+            .get_inner()
+            .write_stream(chunk.to_output_schema())
+            .await
+        {
             log::error!(
                 "DuplexTaskScheduler: failed to write session completion signal for {}: {}",
                 session_id,
@@ -708,12 +720,13 @@ impl DuplexTaskScheduler {
         self.task_manager
             .update_task_status(task_id, TaskStatus::Failed, Some(error_message))
             .await;
-        let mut failed_chunk = ControllerOutputChunk::new(0, ControllerOutputPayload::task_failed(
-            error_message,
-        ))
-        .with_last_chunk();
+        let mut failed_chunk =
+            ControllerOutputChunk::new(0, ControllerOutputPayload::task_failed(error_message))
+                .with_last_chunk();
         parallel_support::stamp_task_id(&mut failed_chunk, task_id);
-        let _ = self.write_task_stream(session, task_id, &failed_chunk).await;
+        let _ = self
+            .write_task_stream(session, task_id, &failed_chunk)
+            .await;
         self.publish_task_event_safely(task_id, session, &failed_chunk)
             .await;
         self.notify_background_completion_failure(task_id, session, error_message)
@@ -1112,11 +1125,7 @@ impl DuplexTaskScheduler {
         let session = match self.sessions.read().await.get(&task.session_id).cloned() {
             Some(s) => s,
             None => {
-                log::error!(
-                    "Session {} not found for task {}",
-                    task.session_id,
-                    task_id
-                );
+                log::error!("Session {} not found for task {}", task.session_id, task_id);
                 return false;
             }
         };
@@ -1130,7 +1139,11 @@ impl DuplexTaskScheduler {
         };
         let check = executor.can_pause(task_id, session.session_id()).await;
         if !check.can_pause {
-            log::warn!("Task {} cannot be paused, reason: {}", task_id, check.reason);
+            log::warn!(
+                "Task {} cannot be paused, reason: {}",
+                task_id,
+                check.reason
+            );
             return false;
         }
         executor.pause(task_id, session.session_id()).await;
@@ -1143,7 +1156,10 @@ impl DuplexTaskScheduler {
                     }
                 }
                 None => {
-                    log::warn!("Task {} was already removed during pause operation", task_id);
+                    log::warn!(
+                        "Task {} was already removed during pause operation",
+                        task_id
+                    );
                     return false;
                 }
             }
@@ -1174,11 +1190,7 @@ impl DuplexTaskScheduler {
         let session = match self.sessions.read().await.get(&task.session_id).cloned() {
             Some(s) => s,
             None => {
-                log::error!(
-                    "Session {} not found for task {}",
-                    task.session_id,
-                    task_id
-                );
+                log::error!("Session {} not found for task {}", task.session_id, task_id);
                 return false;
             }
         };
@@ -1205,7 +1217,10 @@ impl DuplexTaskScheduler {
                     }
                 }
                 None => {
-                    log::warn!("Task {} was already removed during cancel operation", task_id);
+                    log::warn!(
+                        "Task {} was already removed during cancel operation",
+                        task_id
+                    );
                     return false;
                 }
             }
@@ -1222,9 +1237,9 @@ impl DuplexTaskScheduler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::controller::modules::{EventHandler, EventHandlerInput};
     use crate::controller::schema::controller_output::ControllerOutputPayload;
     use crate::controller::schema::data_frame::DataFrame;
-    use crate::controller::modules::{EventHandler, EventHandlerInput};
     use async_trait::async_trait;
     use serde_json::json;
     use std::sync::atomic::AtomicUsize;
@@ -1241,11 +1256,17 @@ mod tests {
         async fn handle_input(&self, _input: EventHandlerInput) -> Option<serde_json::Value> {
             None
         }
-        async fn handle_task_interaction(&self, _input: EventHandlerInput) -> Option<serde_json::Value> {
+        async fn handle_task_interaction(
+            &self,
+            _input: EventHandlerInput,
+        ) -> Option<serde_json::Value> {
             self.interactions.fetch_add(1, Ordering::SeqCst);
             None
         }
-        async fn handle_task_completion(&self, _input: EventHandlerInput) -> Option<serde_json::Value> {
+        async fn handle_task_completion(
+            &self,
+            _input: EventHandlerInput,
+        ) -> Option<serde_json::Value> {
             self.completions.fetch_add(1, Ordering::SeqCst);
             None
         }
@@ -1315,7 +1336,8 @@ mod tests {
 
         // taskSessions hit takes precedence.
         let cp_task = cockpit("sess-2");
-        s.register_task_session("task-A", Arc::clone(&cp_task)).await;
+        s.register_task_session("task-A", Arc::clone(&cp_task))
+            .await;
         let resolved2 = s.resolve_session_for_task(&task).await.unwrap();
         assert_eq!(resolved2.session_id(), "sess-2");
 
@@ -1329,8 +1351,8 @@ mod tests {
 
     #[tokio::test]
     async fn executor_registry_roundtrip() {
-        use crate::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor;
         use crate::controller::schema::controller_output::ControllerOutputChunk;
+        use crate::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor;
 
         struct Echo;
         #[async_trait]
@@ -1347,7 +1369,8 @@ mod tests {
         assert!(!s.executor_registry().has_executor("react").await);
         s.register_executor("react", Arc::new(Echo)).await;
         assert!(s.executor_registry().has_executor("react").await);
-        assert!(s.get_task_executor_registry()
+        assert!(s
+            .get_task_executor_registry()
             .get_executor("react")
             .await
             .is_some());
@@ -1486,10 +1509,11 @@ mod tests {
             interactions: Arc::new(AtomicUsize::new(0)),
             failures: Arc::new(AtomicUsize::new(0)),
         });
+        s.event_queue().set_event_handler(handler).await;
         s.event_queue()
-            .set_event_handler(handler)
-            .await;
-        s.event_queue().subscribe(s.card().id(), "sess-1").await.unwrap();
+            .subscribe(s.card().id(), "sess-1")
+            .await
+            .unwrap();
 
         let cp = cockpit("sess-1");
         s.task_manager()
@@ -1516,7 +1540,10 @@ mod tests {
             failures: Arc::clone(&failures),
         });
         s.event_queue().set_event_handler(handler).await;
-        s.event_queue().subscribe(s.card().id(), "sess-1").await.unwrap();
+        s.event_queue()
+            .subscribe(s.card().id(), "sess-1")
+            .await
+            .unwrap();
 
         let cp = cockpit("sess-1");
         s.task_manager()
@@ -1524,9 +1551,8 @@ mod tests {
             .await
             .unwrap();
 
-        let chunk =
-            ControllerOutputChunk::new(0, ControllerOutputPayload::task_failed("boom"))
-                .with_last_chunk();
+        let chunk = ControllerOutputChunk::new(0, ControllerOutputPayload::task_failed("boom"))
+            .with_last_chunk();
         s.publish_task_event("t1", &cp, &chunk).await;
         assert_eq!(failures.load(Ordering::SeqCst), 1);
 
@@ -1548,7 +1574,10 @@ mod tests {
             failures: Arc::clone(&failures),
         });
         s.event_queue().set_event_handler(handler).await;
-        s.event_queue().subscribe(s.card().id(), "sess-1").await.unwrap();
+        s.event_queue()
+            .subscribe(s.card().id(), "sess-1")
+            .await
+            .unwrap();
 
         let cp = cockpit("sess-1");
         s.register_session("sess-1", Arc::clone(&cp)).await;
@@ -1566,7 +1595,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(tasks[0].status, TaskStatus::Failed);
-        assert_eq!(tasks[0].error_message.as_deref(), Some("execution exploded"));
+        assert_eq!(
+            tasks[0].error_message.as_deref(),
+            Some("execution exploded")
+        );
     }
 
     #[tokio::test]
@@ -1603,7 +1635,8 @@ mod tests {
             Arc::new(move |_s: &TaskScopedAgentSessionApi| {
                 count.fetch_add(1, Ordering::SeqCst);
             });
-        s.set_background_completion_pin_releaser(Some(releaser)).await;
+        s.set_background_completion_pin_releaser(Some(releaser))
+            .await;
 
         let cp = cockpit("sess-1");
         let mut bg = Task::new("sess-1", "t-bg", "react");
@@ -1611,7 +1644,8 @@ mod tests {
         s.task_manager().add_task(bg).await.unwrap();
 
         // No foreground work -> immediate release.
-        s.release_background_completion_pin_if_needed("t-bg", &cp).await;
+        s.release_background_completion_pin_if_needed("t-bg", &cp)
+            .await;
         assert_eq!(releases.load(Ordering::SeqCst), 1);
     }
 
@@ -1624,7 +1658,8 @@ mod tests {
             Arc::new(move |_s: &TaskScopedAgentSessionApi| {
                 count.fetch_add(1, Ordering::SeqCst);
             });
-        s.set_background_completion_pin_releaser(Some(releaser)).await;
+        s.set_background_completion_pin_releaser(Some(releaser))
+            .await;
 
         let cp = cockpit("sess-1");
         let mut bg = Task::new("sess-1", "t-bg", "react");
@@ -1636,7 +1671,8 @@ mod tests {
         fg.status = TaskStatus::Submitted;
         s.task_manager().add_task(fg).await.unwrap();
 
-        s.release_background_completion_pin_if_needed("t-bg", &cp).await;
+        s.release_background_completion_pin_if_needed("t-bg", &cp)
+            .await;
         assert_eq!(
             releases.load(Ordering::SeqCst),
             0,
@@ -1756,7 +1792,10 @@ mod tests {
             failures: Arc::new(AtomicUsize::new(0)),
         });
         s.event_queue().set_event_handler(handler).await;
-        s.event_queue().subscribe(s.card().id(), "sess-1").await.unwrap();
+        s.event_queue()
+            .subscribe(s.card().id(), "sess-1")
+            .await
+            .unwrap();
         let cp = cockpit("sess-1");
         s.register_session("sess-1", Arc::clone(&cp)).await;
         s.register_executor(
@@ -1798,7 +1837,10 @@ mod tests {
             failures: Arc::clone(&failures),
         });
         s.event_queue().set_event_handler(handler).await;
-        s.event_queue().subscribe(s.card().id(), "sess-1").await.unwrap();
+        s.event_queue()
+            .subscribe(s.card().id(), "sess-1")
+            .await
+            .unwrap();
         let cp = cockpit("sess-1");
         s.register_session("sess-1", Arc::clone(&cp)).await;
         s.register_executor(
@@ -1838,7 +1880,10 @@ mod tests {
             failures: Arc::clone(&failures),
         });
         s.event_queue().set_event_handler(handler).await;
-        s.event_queue().subscribe(s.card().id(), "sess-1").await.unwrap();
+        s.event_queue()
+            .subscribe(s.card().id(), "sess-1")
+            .await
+            .unwrap();
         let cp = cockpit("sess-1");
         s.register_session("sess-1", Arc::clone(&cp)).await;
         // No executor registered for "react".

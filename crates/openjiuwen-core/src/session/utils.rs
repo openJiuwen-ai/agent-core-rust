@@ -20,7 +20,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 use serde_json::{Map, Value};
 
-use crate::common::exception::{StatusCode, validate_error};
+use crate::common::exception::{validate_error, StatusCode};
 
 /// One segment of a parsed nested path. Java mixes `String` and `Integer` in a
 /// `List<Object>`; Rust uses a tagged enum (parsing `Value::String` /
@@ -673,7 +673,11 @@ mod tests {
     fn split_nested_path_variants() {
         assert_eq!(
             split_nested_path("a.b.c"),
-            vec![PathSeg::Key("a".into()), PathSeg::Key("b".into()), PathSeg::Key("c".into())]
+            vec![
+                PathSeg::Key("a".into()),
+                PathSeg::Key("b".into()),
+                PathSeg::Key("c".into())
+            ]
         );
         assert_eq!(
             split_nested_path("a.b.c[1].d"),
@@ -698,12 +702,20 @@ mod tests {
         assert_eq!(split_nested_path("[1]"), vec![PathSeg::Index(1)]);
         assert_eq!(
             split_nested_path("c[1][2]"),
-            vec![PathSeg::Key("c".into()), PathSeg::Index(1), PathSeg::Index(2)]
+            vec![
+                PathSeg::Key("c".into()),
+                PathSeg::Index(1),
+                PathSeg::Index(2)
+            ]
         );
         // Java quirk: empty middle/trailing segments preserved.
         assert_eq!(
             split_nested_path("a..b"),
-            vec![PathSeg::Key("a".into()), PathSeg::Key("".into()), PathSeg::Key("b".into())]
+            vec![
+                PathSeg::Key("a".into()),
+                PathSeg::Key("".into()),
+                PathSeg::Key("b".into())
+            ]
         );
         assert_eq!(
             split_nested_path("a."),
@@ -856,14 +868,16 @@ mod tests {
         let mut c: Vec<Value> = vec![];
         assert!(!safe_extend_container(&mut c, -1, true)); // negative
         assert!(!safe_extend_container(&mut c, 10001, true)); // > 10000
-        // expansion of 10001 from empty -> rejected.
+                                                              // expansion of 10001 from empty -> rejected.
         assert!(!safe_extend_container(&mut c, 10000, false)); // expansion_needed = 10001
     }
 
     #[test]
     fn root_to_index_mut_simple() {
         let mut src = json!([[1, 2], [3, 4]]);
-        let (idx, list) = root_to_index_mut(&[1, 1], Some(&mut src), false).unwrap().unwrap();
+        let (idx, list) = root_to_index_mut(&[1, 1], Some(&mut src), false)
+            .unwrap()
+            .unwrap();
         assert_eq!(idx, 1);
         assert_eq!(*list, vec![json!(3), json!(4)]);
     }
@@ -871,7 +885,9 @@ mod tests {
     #[test]
     fn root_to_index_mut_creates_final_map() {
         let mut src = json!([]);
-        let (_idx, list) = root_to_index_mut(&[0], Some(&mut src), true).unwrap().unwrap();
+        let (_idx, list) = root_to_index_mut(&[0], Some(&mut src), true)
+            .unwrap()
+            .unwrap();
         // safe_extend_container(is_final=true) pushed an empty Map at index 0.
         assert_eq!(list[0], json!({}));
     }

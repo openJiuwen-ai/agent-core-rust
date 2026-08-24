@@ -45,7 +45,7 @@ use serde_json::{Map, Value};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::duplexagent::async_tasks::input::mcp_pending_input_registry::{
     McpPendingInputRegistry, PendingMcpInput,
 };
@@ -54,7 +54,7 @@ use crate::duplexagent::async_tasks::runner::mcp_async_task_context::McpAsyncTas
 use crate::duplexagent::async_tasks::runner::mcp_async_task_prompt_builder as prompt_builder;
 use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
 use crate::foundation::tool::mcp::task::elicit::{
-    ElicitFormRequest, accept as elicit_accept, requested_schema,
+    accept as elicit_accept, requested_schema, ElicitFormRequest,
 };
 use crate::foundation::tool::mcp::task::rpc_steps;
 use crate::foundation::tool::mcp::task::status::McpTaskStatus;
@@ -342,7 +342,12 @@ async fn handle_input_required(
             &tool_name,
         );
         if let Err(err) = ctx
-            .request_llm_round_for_input_path_b(&prompt_b, &correlation_id, &tool_name, &elicit_request)
+            .request_llm_round_for_input_path_b(
+                &prompt_b,
+                &correlation_id,
+                &tool_name,
+                &elicit_request,
+            )
             .await
         {
             return Err(err);
@@ -372,7 +377,10 @@ async fn handle_input_required(
             );
             let err = build_error(
                 StatusCode::Error,
-                &format!("LLM did not produce input_resp for MCP task {}", task.task_id),
+                &format!(
+                    "LLM did not produce input_resp for MCP task {}",
+                    task.task_id
+                ),
             );
             ctx.fail(Some(&err)).await;
             return Err(err);
@@ -417,7 +425,9 @@ async fn await_input_content(
     timeout_ms: u64,
 ) -> Result<Option<Value>, BaseError> {
     // Fast path: already completed.
-    if let Some(completed) = McpPendingInputRegistry::instance().get_completed_content(correlation_id) {
+    if let Some(completed) =
+        McpPendingInputRegistry::instance().get_completed_content(correlation_id)
+    {
         return Ok(Some(completed));
     }
 
@@ -499,32 +509,35 @@ async fn publish_input_required_notification(
     let mut payload = Map::new();
     payload.insert("stage".into(), Value::String("input_required".into()));
     payload.insert("mcp_task_id".into(), Value::String(mcp_task_id.into()));
-    payload.insert("correlation_id".into(), Value::String(correlation_id.into()));
+    payload.insert(
+        "correlation_id".into(),
+        Value::String(correlation_id.into()),
+    );
     payload.insert("tool_name".into(), Value::String(tool_name.into()));
     payload.insert(
         "message".into(),
-        Value::String(
-            if !elicit_request.message.is_empty() {
-                elicit_request.message.clone()
-            } else {
-                "MCP task requires input".to_string()
-            },
-        ),
+        Value::String(if !elicit_request.message.is_empty() {
+            elicit_request.message.clone()
+        } else {
+            "MCP task requires input".to_string()
+        }),
     );
-    payload.insert(
-        "requestedSchema".into(),
-        requested_schema(elicit_request),
-    );
+    payload.insert("requestedSchema".into(), requested_schema(elicit_request));
     ctx.report_progress(Value::Object(payload)).await;
 }
 
 /// Whether a `WORKING` task should publish its first `working` progress event.
 /// Mirrors Java `shouldPublishWorkingTransition`.
-fn should_publish_working_transition(task: &McpTaskState, working_progress_published: bool) -> bool {
+fn should_publish_working_transition(
+    task: &McpTaskState,
+    working_progress_published: bool,
+) -> bool {
     if task.status != McpTaskStatus::Working || working_progress_published {
         return false;
     }
-    McpTaskStatusMessages::should_publish_working_progress(task.status_message.as_deref().unwrap_or(""))
+    McpTaskStatusMessages::should_publish_working_progress(
+        task.status_message.as_deref().unwrap_or(""),
+    )
 }
 
 /// Publish the `working` progress event via the context. Mirrors Java
@@ -558,7 +571,11 @@ fn build_elicit_content(content: Value, _elicit_request: &ElicitFormRequest) -> 
     let mut result = map;
     // putIfAbsent "text" = first value's string form.
     if !result.contains_key("text") {
-        let first = result.values().next().map(value_to_string).unwrap_or_default();
+        let first = result
+            .values()
+            .next()
+            .map(value_to_string)
+            .unwrap_or_default();
         result.insert("text".into(), Value::String(first));
     }
     Value::Object(result)
@@ -662,10 +679,7 @@ async fn sleep(poll_interval_ms: u64) -> Result<(), BaseError> {
 /// Throw an `IllegalStateException`-equivalent when the deadline has passed.
 /// Mirrors Java `assertNotTimedOut`. The `Long.MAX_VALUE` no-timeout path
 /// (java) collapses to `deadline == None` (always passes).
-async fn assert_not_timed_out(
-    deadline: Option<Instant>,
-    task_id: &str,
-) -> Result<(), BaseError> {
+async fn assert_not_timed_out(deadline: Option<Instant>, task_id: &str) -> Result<(), BaseError> {
     if let Some(deadline) = deadline {
         if Instant::now() > deadline {
             return Err(build_error(
@@ -752,15 +766,13 @@ mod tests {
     #[test]
     fn extract_result_text_missing_content_empty() {
         assert_eq!(extract_result_text(&serde_json::json!({})), "");
-        assert_eq!(
-            extract_result_text(&serde_json::json!({"content": []})),
-            ""
-        );
+        assert_eq!(extract_result_text(&serde_json::json!({"content": []})), "");
     }
 
     #[test]
     fn build_elicit_content_adds_text_from_first_value() {
-        let req = crate::foundation::tool::mcp::task::elicit::form_request("m", serde_json::json!({}));
+        let req =
+            crate::foundation::tool::mcp::task::elicit::form_request("m", serde_json::json!({}));
         let content = serde_json::json!({"answer": "42"});
         let built = build_elicit_content(content, &req);
         let map = built.as_object().unwrap();
@@ -770,14 +782,16 @@ mod tests {
 
     #[test]
     fn build_elicit_content_empty_in_empty_out() {
-        let req = crate::foundation::tool::mcp::task::elicit::form_request("m", serde_json::json!({}));
+        let req =
+            crate::foundation::tool::mcp::task::elicit::form_request("m", serde_json::json!({}));
         let built = build_elicit_content(serde_json::json!({}), &req);
         assert!(built.as_object().unwrap().is_empty());
     }
 
     #[test]
     fn build_elicit_content_non_object_yields_empty() {
-        let req = crate::foundation::tool::mcp::task::elicit::form_request("m", serde_json::json!({}));
+        let req =
+            crate::foundation::tool::mcp::task::elicit::form_request("m", serde_json::json!({}));
         let built = build_elicit_content(serde_json::json!("scalar"), &req);
         assert!(built.as_object().unwrap().is_empty());
     }
@@ -826,10 +840,7 @@ mod tests {
 
     #[test]
     fn content_keys_object_joined_non_object_placeholder() {
-        assert_eq!(
-            content_keys(&serde_json::json!({"a": 1, "b": 2})),
-            "a,b"
-        );
+        assert_eq!(content_keys(&serde_json::json!({"a": 1, "b": 2})), "a,b");
         assert_eq!(content_keys(&serde_json::json!("x")), "<non-object>");
     }
 

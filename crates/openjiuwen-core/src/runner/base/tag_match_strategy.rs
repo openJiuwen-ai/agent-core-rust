@@ -134,8 +134,14 @@ mod tests {
     fn tag_match_strategy_roundtrip() {
         assert_eq!(TagMatchStrategy::All.as_str(), "all");
         assert_eq!(TagMatchStrategy::Any.as_str(), "any");
-        assert_eq!(TagMatchStrategy::from_str("ALL"), Some(TagMatchStrategy::All));
-        assert_eq!(TagMatchStrategy::from_str("any"), Some(TagMatchStrategy::Any));
+        assert_eq!(
+            TagMatchStrategy::from_str("ALL"),
+            Some(TagMatchStrategy::All)
+        );
+        assert_eq!(
+            TagMatchStrategy::from_str("any"),
+            Some(TagMatchStrategy::Any)
+        );
         assert_eq!(TagMatchStrategy::from_str("nope"), None);
         assert_eq!(TagMatchStrategy::default(), TagMatchStrategy::All);
     }
@@ -145,9 +151,18 @@ mod tests {
         assert_eq!(TagUpdateStrategy::Merge.as_str(), "merge");
         // java parity: the REPLACE value is literally "isReplace".
         assert_eq!(TagUpdateStrategy::Replace.as_str(), "isReplace");
-        assert_eq!(TagUpdateStrategy::from_str("merge"), Some(TagUpdateStrategy::Merge));
-        assert_eq!(TagUpdateStrategy::from_str("isReplace"), Some(TagUpdateStrategy::Replace));
-        assert_eq!(TagUpdateStrategy::from_str("replace"), Some(TagUpdateStrategy::Replace));
+        assert_eq!(
+            TagUpdateStrategy::from_str("merge"),
+            Some(TagUpdateStrategy::Merge)
+        );
+        assert_eq!(
+            TagUpdateStrategy::from_str("isReplace"),
+            Some(TagUpdateStrategy::Replace)
+        );
+        assert_eq!(
+            TagUpdateStrategy::from_str("replace"),
+            Some(TagUpdateStrategy::Replace)
+        );
         assert_eq!(TagUpdateStrategy::default(), TagUpdateStrategy::Merge);
     }
 
@@ -161,14 +176,30 @@ mod tests {
     fn tags_match_all_requires_every_query_tag() {
         let res = vec!["a".to_string(), "b".to_string()];
         assert!(tags_match(&res, &["a".to_string()], TagMatchStrategy::All));
-        assert!(tags_match(&res, &["a".to_string(), "b".to_string()], TagMatchStrategy::All));
-        assert!(!tags_match(&res, &["a".to_string(), "c".to_string()], TagMatchStrategy::All));
+        assert!(tags_match(
+            &res,
+            &["a".to_string(), "b".to_string()],
+            TagMatchStrategy::All
+        ));
+        assert!(!tags_match(
+            &res,
+            &["a".to_string(), "c".to_string()],
+            TagMatchStrategy::All
+        ));
     }
 
     #[test]
     fn tags_match_any_requires_one() {
         let res = vec!["a".to_string(), "b".to_string()];
-        assert!(tags_match(&res, &["a".to_string(), "c".to_string()], TagMatchStrategy::Any));
-        assert!(!tags_match(&res, &["c".to_string(), "d".to_string()], TagMatchStrategy::Any));
+        assert!(tags_match(
+            &res,
+            &["a".to_string(), "c".to_string()],
+            TagMatchStrategy::Any
+        ));
+        assert!(!tags_match(
+            &res,
+            &["c".to_string(), "d".to_string()],
+            TagMatchStrategy::Any
+        ));
     }
 }

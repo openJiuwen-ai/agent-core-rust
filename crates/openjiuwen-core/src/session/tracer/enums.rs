@@ -148,7 +148,11 @@ pub fn workflow_handler_key(parent_node_id: &str) -> String {
     if parent_node_id.is_empty() {
         TracerHandlerName::TracerWorkflow.value().to_string()
     } else {
-        format!("{}.{}", TracerHandlerName::TracerWorkflow.value(), parent_node_id)
+        format!(
+            "{}.{}",
+            TracerHandlerName::TracerWorkflow.value(),
+            parent_node_id
+        )
     }
 }
 
@@ -230,7 +234,10 @@ pub enum AgentEvent {
         error: Value,
     },
     /// `on_llm_request` - appends running data to on_invoke_data.
-    Running { invoke_id: String, data: Map<String, Value> },
+    Running {
+        invoke_id: String,
+        data: Map<String, Value>,
+    },
 }
 
 /// Workflow-span events (Java `TraceWorkflowHandler`'s 8 `on_*` methods).
@@ -301,26 +308,26 @@ impl WorkflowEvent {
     pub fn invoke_id(&self) -> &str {
         match self {
             WorkflowEvent::CallStart { invoke_id, .. }
-        | WorkflowEvent::PreInvoke { invoke_id, .. }
-        | WorkflowEvent::PreStream { invoke_id, .. }
-        | WorkflowEvent::Invoke { invoke_id, .. }
-        | WorkflowEvent::Interact { invoke_id, .. }
-        | WorkflowEvent::PostStream { invoke_id, .. }
-        | WorkflowEvent::PostInvoke { invoke_id, .. }
-        | WorkflowEvent::CallDone { invoke_id, .. } => invoke_id,
+            | WorkflowEvent::PreInvoke { invoke_id, .. }
+            | WorkflowEvent::PreStream { invoke_id, .. }
+            | WorkflowEvent::Invoke { invoke_id, .. }
+            | WorkflowEvent::Interact { invoke_id, .. }
+            | WorkflowEvent::PostStream { invoke_id, .. }
+            | WorkflowEvent::PostInvoke { invoke_id, .. }
+            | WorkflowEvent::CallDone { invoke_id, .. } => invoke_id,
         }
     }
 
     pub fn parent_node_id(&self) -> String {
         match self {
             WorkflowEvent::CallStart { parent_node_id, .. }
-        | WorkflowEvent::PreInvoke { parent_node_id, .. }
-        | WorkflowEvent::PreStream { parent_node_id, .. }
-        | WorkflowEvent::Invoke { parent_node_id, .. }
-        | WorkflowEvent::Interact { parent_node_id, .. }
-        | WorkflowEvent::PostStream { parent_node_id, .. }
-        | WorkflowEvent::PostInvoke { parent_node_id, .. }
-        | WorkflowEvent::CallDone { parent_node_id, .. } => parent_node_id.clone(),
+            | WorkflowEvent::PreInvoke { parent_node_id, .. }
+            | WorkflowEvent::PreStream { parent_node_id, .. }
+            | WorkflowEvent::Invoke { parent_node_id, .. }
+            | WorkflowEvent::Interact { parent_node_id, .. }
+            | WorkflowEvent::PostStream { parent_node_id, .. }
+            | WorkflowEvent::PostInvoke { parent_node_id, .. }
+            | WorkflowEvent::CallDone { parent_node_id, .. } => parent_node_id.clone(),
         }
     }
 }
@@ -349,8 +356,14 @@ mod tests {
         // Corrected wire value on emit:
         assert_eq!(InvokeType::Evaluator.value(), "evaluator");
         // Legacy Java typo still accepted on read (cross-build tolerance):
-        assert_eq!(InvokeType::from_value("evalutor"), Some(InvokeType::Evaluator));
-        assert_eq!(InvokeType::from_value("evaluator"), Some(InvokeType::Evaluator));
+        assert_eq!(
+            InvokeType::from_value("evalutor"),
+            Some(InvokeType::Evaluator)
+        );
+        assert_eq!(
+            InvokeType::from_value("evaluator"),
+            Some(InvokeType::Evaluator)
+        );
         assert_eq!(InvokeType::from_value("llm"), Some(InvokeType::Llm));
         assert_eq!(InvokeType::from_value("??"), None);
     }

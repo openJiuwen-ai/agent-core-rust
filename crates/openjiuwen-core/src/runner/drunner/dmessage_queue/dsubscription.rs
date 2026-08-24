@@ -34,8 +34,10 @@ use serde_json::Value;
 use tokio::sync::{mpsc, Mutex};
 use tokio::task::JoinHandle;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
-use crate::runner::drunner::dmessage_queue::fake::{DmqMessageHandler, DmqMessageQueue, DmqSubscription};
+use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::runner::drunner::dmessage_queue::fake::{
+    DmqMessageHandler, DmqMessageQueue, DmqSubscription,
+};
 use crate::runner::drunner::dmessage_queue::message::{DmqMessage, DmqResponseMessage, ResultType};
 
 // =========================================================================
@@ -98,7 +100,12 @@ impl CancelEvent {
 impl std::fmt::Display for CancelEvent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match &self.info {
-            Some(info) => write!(f, "CancelEvent{{reason={}, info='{}'}}", self.reason.as_str(), info),
+            Some(info) => write!(
+                f,
+                "CancelEvent{{reason={}, info='{}'}}",
+                self.reason.as_str(),
+                info
+            ),
             None => write!(f, "CancelEvent{{reason={}}}", self.reason.as_str()),
         }
     }
@@ -261,7 +268,10 @@ impl ResponseCollector {
         if self.is_cancelled() {
             return Err(build_error(
                 StatusCode::Error,
-                format!("Collector({}) was cancelled before request send", self.message_id),
+                format!(
+                    "Collector({}) was cancelled before request send",
+                    self.message_id
+                ),
             ));
         }
         if self.is_expired() {
@@ -277,10 +287,7 @@ impl ResponseCollector {
                 self.expired.store(true, Ordering::SeqCst);
                 return Err(build_error(
                     StatusCode::RemoteAgentExecutionTimeout,
-                    format!(
-                        "Collector({}) timeout waiting for result",
-                        self.message_id
-                    ),
+                    format!("Collector({}) timeout waiting for result", self.message_id),
                 ));
             }
         };
@@ -315,11 +322,8 @@ impl ResponseCollector {
         tokio::spawn(async move {
             let mut rx = rx;
             loop {
-                match tokio::time::timeout(
-                    Duration::from_secs_f64(effective_timeout),
-                    rx.recv(),
-                )
-                .await
+                match tokio::time::timeout(Duration::from_secs_f64(effective_timeout), rx.recv())
+                    .await
                 {
                     Err(_) => {
                         // Timeout on recv.
@@ -430,7 +434,11 @@ impl ResponseCollector {
         if reason != CancelReason::Finish {
             // Wake blocked waiters (java `wakeWaiters(reason)`).
             let _ = self.tx.try_send(CollectorItem::Cancel(reason));
-            log::info!("[Collector:{}] cancelled by close({})", self.message_id, reason.as_str());
+            log::info!(
+                "[Collector:{}] cancelled by close({})",
+                self.message_id,
+                reason.as_str()
+            );
         } else {
             log::info!("[Collector:{}] isClosed (finished)", self.message_id);
         }
@@ -488,7 +496,11 @@ pub struct CollectorKey {
 }
 
 impl CollectorKey {
-    pub fn new(remote_id: impl Into<String>, message_id: impl Into<String>, request_id: Option<String>) -> Self {
+    pub fn new(
+        remote_id: impl Into<String>,
+        message_id: impl Into<String>,
+        request_id: Option<String>,
+    ) -> Self {
         Self {
             remote_id: remote_id.into(),
             message_id: message_id.into(),
@@ -581,15 +593,18 @@ impl ReplyTopicSubscription {
                 ),
             ));
         }
-        let key = CollectorKey::new(remote_id, message_id, normalize_request_id(request_id.clone()));
+        let key = CollectorKey::new(
+            remote_id,
+            message_id,
+            normalize_request_id(request_id.clone()),
+        );
         if collectors.contains_key(&key) {
             return Err(build_error(
                 StatusCode::Error,
                 format!("Collector already exists for {:?}", key),
             ));
         }
-        let collector =
-            ResponseCollector::new(message_id, remote_id, request_id, ttl_seconds);
+        let collector = ResponseCollector::new(message_id, remote_id, request_id, ttl_seconds);
         collectors.insert(key.clone(), collector.clone());
         log::info!("[ReplyTopicSubscription] register collector for {:?}", key);
         Ok(collector)
@@ -689,11 +704,17 @@ mod tests {
     use super::*;
     use crate::runner::drunner::dmessage_queue::fake::FakeMessageQueue;
     use crate::runner::drunner::dmessage_queue::message::{DmqResponseMessage, ResultType};
+    use futures::StreamExt;
     use serde_json::json;
     use std::time::Duration;
-    use futures::StreamExt;
 
-    fn resp(message_id: &str, sender_id: &str, request_id: Option<&str>, body: Value, last: bool) -> DmqResponseMessage {
+    fn resp(
+        message_id: &str,
+        sender_id: &str,
+        request_id: Option<&str>,
+        body: Value,
+        last: bool,
+    ) -> DmqResponseMessage {
         let mut m = DmqResponseMessage::new();
         m.set_message_id(message_id);
         m.sender_id = sender_id.to_string();
@@ -790,7 +811,13 @@ mod tests {
             .unwrap();
 
         // Produce a matching response onto the reply topic.
-        let m = resp("msg-1", "agent-1", Some("req-1"), json!({"answer": 42}), true);
+        let m = resp(
+            "msg-1",
+            "agent-1",
+            Some("req-1"),
+            json!({"answer": 42}),
+            true,
+        );
         mq.produce_message("reply", DmqMessage::Response(m)).await;
 
         let body = tokio::time::timeout(Duration::from_secs(2), collector.result(Some(5.0)))
@@ -823,9 +850,7 @@ mod tests {
         mq.start().await;
         let rts = ReplyTopicSubscription::new(mq.clone(), "reply3");
         // Never activated.
-        let res = rts
-            .register_collector("m", "a", None, Some(5.0), 100)
-            .await;
+        let res = rts.register_collector("m", "a", None, Some(5.0), 100).await;
         assert!(res.is_err());
         mq.stop().await;
     }

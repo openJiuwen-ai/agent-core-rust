@@ -84,14 +84,20 @@ impl MicroCompactProcessor {
     fn has_any_tool_exceed_threshold(&self, messages: &[BaseMessage]) -> bool {
         let grouped = self.collect_compactable_indices_by_tool(messages);
         for indices in grouped.values() {
-            if indices.len() as u32 > self.config.trigger_threshold + self.config.keep_recent_per_tool {
+            if indices.len() as u32
+                > self.config.trigger_threshold + self.config.keep_recent_per_tool
+            {
                 return true;
             }
         }
         false
     }
 
-    fn collect_flat_indices_for_compact(&self, messages: &[BaseMessage], is_force: bool) -> Vec<usize> {
+    fn collect_flat_indices_for_compact(
+        &self,
+        messages: &[BaseMessage],
+        is_force: bool,
+    ) -> Vec<usize> {
         let grouped = self.collect_compactable_indices_by_tool(messages);
         let mut result = Vec::new();
         for indices in grouped.values() {
@@ -113,7 +119,10 @@ impl MicroCompactProcessor {
         result
     }
 
-    fn collect_compactable_indices_by_tool(&self, messages: &[BaseMessage]) -> HashMap<String, Vec<usize>> {
+    fn collect_compactable_indices_by_tool(
+        &self,
+        messages: &[BaseMessage],
+    ) -> HashMap<String, Vec<usize>> {
         let mut result: HashMap<String, Vec<usize>> = HashMap::new();
         for index in 0..messages.len() {
             let message = &messages[index];
@@ -274,7 +283,9 @@ mod tests {
         fn workspace_dir(&self) -> &str {
             ""
         }
-        fn as_offload_capable(&mut self) -> Option<&mut dyn crate::context_engine::schema::OffloadCapableContext> {
+        fn as_offload_capable(
+            &mut self,
+        ) -> Option<&mut dyn crate::context_engine::schema::OffloadCapableContext> {
             None
         }
     }
@@ -301,7 +312,9 @@ mod tests {
         .unwrap();
         // 3 grep results → threshold(5)+keep(2)=7, 3 < 7 → no trigger
         let msgs = build_round_with_tool_results(3);
-        let ctx = MockCtx { messages: msgs.clone() };
+        let ctx = MockCtx {
+            messages: msgs.clone(),
+        };
         assert!(!p.trigger_add_messages(&ctx, &[]));
     }
 
@@ -315,7 +328,9 @@ mod tests {
         .unwrap();
         // 5 grep results → threshold(2)+keep(1)=3, 5 > 3 → trigger
         let msgs = build_round_with_tool_results(5);
-        let ctx = MockCtx { messages: msgs.clone() };
+        let ctx = MockCtx {
+            messages: msgs.clone(),
+        };
         assert!(p.trigger_add_messages(&ctx, &[]));
     }
 
@@ -337,7 +352,7 @@ mod tests {
             .filter(|m| m.role == "tool" && m.content_str() == p.config.cleared_marker)
             .count();
         assert_eq!(cleared, 4); // 5 results - 1 kept = 4 cleared
-        // event records the modified indices
+                                // event records the modified indices
         assert!(result.event.is_some());
         let ev = result.event.unwrap();
         assert_eq!(ev.event_type.as_deref(), Some("MicroCompactProcessor"));

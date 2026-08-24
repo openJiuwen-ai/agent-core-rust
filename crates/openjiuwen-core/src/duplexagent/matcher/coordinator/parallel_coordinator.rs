@@ -137,7 +137,10 @@ impl ParallelCoordinator {
                 matched.matcher_id(),
                 matcher_end - start
             ));
-            return CoordinatorResult::from_matcher(matched, matcher_result.completed_results().to_vec());
+            return CoordinatorResult::from_matcher(
+                matched,
+                matcher_result.completed_results().to_vec(),
+            );
         }
 
         Loggers::controller().info(&format!(
@@ -325,7 +328,10 @@ mod tests {
             .coordinate("q", &match_ctx(), &Event::new(EventType::Input), session())
             .await;
         assert!(result.is_llm());
-        assert_eq!(result.llm_pending().unwrap().response().content_str(), "plan");
+        assert_eq!(
+            result.llm_pending().unwrap().response().content_str(),
+            "plan"
+        );
     }
 
     #[tokio::test]

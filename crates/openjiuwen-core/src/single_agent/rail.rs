@@ -177,7 +177,11 @@ pub struct RetryRequest {
 impl RetryRequest {
     pub fn new(delay_seconds: f64) -> Self {
         Self {
-            delay_seconds: if delay_seconds < 0.0 { 0.0 } else { delay_seconds },
+            delay_seconds: if delay_seconds < 0.0 {
+                0.0
+            } else {
+                delay_seconds
+            },
         }
     }
 }
@@ -244,9 +248,7 @@ pub trait AgentRef: Send + Sync {
     /// `agent instanceof DuplexHostAgent host ? host : null`. The
     /// background-delegation publisher uses this to resolve the host's
     /// `DuplexControllerApi` from `ctx.agent`.
-    fn as_duplex_host_agent(
-        &self,
-    ) -> Option<&dyn crate::duplexagent::base::DuplexHostAgent> {
+    fn as_duplex_host_agent(&self) -> Option<&dyn crate::duplexagent::base::DuplexHostAgent> {
         None
     }
 
@@ -255,9 +257,7 @@ pub trait AgentRef: Send + Sync {
     /// `agent instanceof BaseAgent`. The react loop uses this to resolve the
     /// before-invoke rail surface (`fireBeforeInvoke`) from the `AgentRef` it
     /// receives in `run` / `run_from_pending`.
-    fn as_base_agent(
-        &self,
-    ) -> Option<&dyn crate::single_agent::base::BaseAgent> {
+    fn as_base_agent(&self) -> Option<&dyn crate::single_agent::base::BaseAgent> {
         None
     }
 }
@@ -387,7 +387,11 @@ impl<'a> AgentCallbackContext<'a> {
     /// delegates to the bound agent's firer (if any). Mirrors Java `fire`.
     ///
     /// Async because rails are async — the agent's firer awaits each rail.
-    pub async fn fire(&mut self, event: AgentCallbackEvent, firer: Option<&dyn AgentCallbackFirer>) {
+    pub async fn fire(
+        &mut self,
+        event: AgentCallbackEvent,
+        firer: Option<&dyn AgentCallbackFirer>,
+    ) {
         self.event = Some(event);
         if let Some(f) = firer {
             f.fire_callback_event(event, self).await;
@@ -704,13 +708,22 @@ mod tests {
     #[async_trait]
     impl AgentRail for RecordingRail {
         async fn before_invoke(&self, _ctx: &AgentCallbackContext<'_>) {
-            self.events.lock().unwrap().push(AgentCallbackEvent::BeforeInvoke);
+            self.events
+                .lock()
+                .unwrap()
+                .push(AgentCallbackEvent::BeforeInvoke);
         }
         async fn after_invoke(&self, _ctx: &AgentCallbackContext<'_>) {
-            self.events.lock().unwrap().push(AgentCallbackEvent::AfterInvoke);
+            self.events
+                .lock()
+                .unwrap()
+                .push(AgentCallbackEvent::AfterInvoke);
         }
         async fn on_model_exception(&self, _ctx: &AgentCallbackContext<'_>) {
-            self.events.lock().unwrap().push(AgentCallbackEvent::OnModelException);
+            self.events
+                .lock()
+                .unwrap()
+                .push(AgentCallbackEvent::OnModelException);
         }
     }
 
@@ -738,7 +751,9 @@ mod tests {
     #[tokio::test]
     async fn execute_fires_before_and_after_on_success() {
         let events = Arc::new(Mutex::new(Vec::new()));
-        let rail = RecordingRail { events: events.clone() };
+        let rail = RecordingRail {
+            events: events.clone(),
+        };
         let firer = SingleRailFirer { rail: &rail };
         let mut ctx = AgentCallbackContext::new();
         let outcome = RailExecutor::execute(
@@ -755,7 +770,10 @@ mod tests {
         let got = events.lock().unwrap().clone();
         assert_eq!(
             got,
-            vec![AgentCallbackEvent::BeforeInvoke, AgentCallbackEvent::AfterInvoke]
+            vec![
+                AgentCallbackEvent::BeforeInvoke,
+                AgentCallbackEvent::AfterInvoke
+            ]
         );
     }
 
@@ -993,7 +1011,10 @@ mod tests {
         ctx.push_steering("go left");
         ctx.push_steering("now right");
         let drained = ctx.drain_steering();
-        assert_eq!(drained, vec!["go left".to_string(), "now right".to_string()]);
+        assert_eq!(
+            drained,
+            vec!["go left".to_string(), "now right".to_string()]
+        );
         // Second drain is empty.
         assert!(ctx.drain_steering().is_empty());
     }
@@ -1001,7 +1022,9 @@ mod tests {
     #[tokio::test]
     async fn fire_rail_event_dispatches_overridden_hooks_only() {
         let events = Arc::new(Mutex::new(Vec::new()));
-        let rail = RecordingRail { events: events.clone() };
+        let rail = RecordingRail {
+            events: events.clone(),
+        };
         let ctx = AgentCallbackContext::new();
         // RecordingRail overrides before_invoke/after_invoke/on_model_exception only.
         fire_rail_event(&rail, AgentCallbackEvent::BeforeInvoke, &ctx).await;
@@ -1011,7 +1034,10 @@ mod tests {
         let got = events.lock().unwrap().clone();
         assert_eq!(
             got,
-            vec![AgentCallbackEvent::BeforeInvoke, AgentCallbackEvent::AfterInvoke]
+            vec![
+                AgentCallbackEvent::BeforeInvoke,
+                AgentCallbackEvent::AfterInvoke
+            ]
         );
     }
 
@@ -1077,7 +1103,10 @@ mod tests {
         let tc = ToolCall::new("tc-1", "search", r#"{"q": "rust"}"#);
         let inputs = ToolCallInputsWithMeta::from_tool_call(&tc);
         assert_eq!(inputs.base.tool_name, "search");
-        assert_eq!(inputs.base.tool_args, serde_json::Value::String(r#"{"q": "rust"}"#.to_string()));
+        assert_eq!(
+            inputs.base.tool_args,
+            serde_json::Value::String(r#"{"q": "rust"}"#.to_string())
+        );
         assert!(inputs.base.tool_result.is_none());
         assert!(inputs.tool_request_meta.is_none());
         assert!(inputs.tool_response_meta.is_none());

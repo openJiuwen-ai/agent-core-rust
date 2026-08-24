@@ -32,7 +32,7 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use rusqlite::{Connection, params, params_from_iter};
+use rusqlite::{params, params_from_iter, Connection};
 
 use super::base::{BaseKVStore, KVStoreProvider, StoreError};
 use super::pipeline::{KvOp, KvPipelineExecutor, KvStorePipeline};
@@ -96,9 +96,10 @@ impl SqliteKVStore {
 
 impl BaseKVStore for SqliteKVStore {
     fn set(&self, key: &str, value: &RedisValue) -> Result<(), StoreError> {
-        let conn = self.conn.lock().map_err(|e| {
-            StoreError::operation("set", format!("conn lock poisoned: {e}"))
-        })?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| StoreError::operation("set", format!("conn lock poisoned: {e}")))?;
         conn.execute(
             "INSERT OR REPLACE INTO kv (key, value) VALUES (?1, ?2)",
             params![key, Self::encode(value)],
@@ -129,24 +130,24 @@ impl BaseKVStore for SqliteKVStore {
     }
 
     fn get(&self, key: &str) -> Result<RedisValue, StoreError> {
-        let conn = self.conn.lock().map_err(|e| {
-            StoreError::operation("get", format!("conn lock poisoned: {e}"))
-        })?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| StoreError::operation("get", format!("conn lock poisoned: {e}")))?;
         let bytes: Option<Vec<u8>> = conn
-            .query_row(
-                "SELECT value FROM kv WHERE key = ?1",
-                params![key],
-                |row| row.get(0),
-            )
+            .query_row("SELECT value FROM kv WHERE key = ?1", params![key], |row| {
+                row.get(0)
+            })
             .ok()
             .map(|b: Vec<u8>| b);
         Ok(Self::decode(bytes))
     }
 
     fn is_exists(&self, key: &str) -> Result<bool, StoreError> {
-        let conn = self.conn.lock().map_err(|e| {
-            StoreError::operation("is_exists", format!("conn lock poisoned: {e}"))
-        })?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| StoreError::operation("is_exists", format!("conn lock poisoned: {e}")))?;
         let exists: i64 = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM kv WHERE key = ?1)",
@@ -158,18 +159,16 @@ impl BaseKVStore for SqliteKVStore {
     }
 
     fn delete(&self, key: &str) -> Result<(), StoreError> {
-        let conn = self.conn.lock().map_err(|e| {
-            StoreError::operation("delete", format!("conn lock poisoned: {e}"))
-        })?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| StoreError::operation("delete", format!("conn lock poisoned: {e}")))?;
         conn.execute("DELETE FROM kv WHERE key = ?1", params![key])
             .map_err(|e| StoreError::operation("delete", format!("sqlite delete: {e}")))?;
         Ok(())
     }
 
-    fn get_by_prefix(
-        &self,
-        prefix: &str,
-    ) -> Result<BTreeMap<String, RedisValue>, StoreError> {
+    fn get_by_prefix(&self, prefix: &str) -> Result<BTreeMap<String, RedisValue>, StoreError> {
         // Literal prefix match via substr — no LIKE wildcard expansion. Mirrors
         // InProcessRedisClient's `String::starts_with` semantics exactly.
         let conn = self.conn.lock().map_err(|e| {
@@ -188,9 +187,8 @@ impl BaseKVStore for SqliteKVStore {
             .map_err(|e| StoreError::operation("get_by_prefix", format!("sqlite query: {e}")))?;
         let mut out = BTreeMap::new();
         for row in rows {
-            let (k, v) = row.map_err(|e| {
-                StoreError::operation("get_by_prefix", format!("sqlite row: {e}"))
-            })?;
+            let (k, v) = row
+                .map_err(|e| StoreError::operation("get_by_prefix", format!("sqlite row: {e}")))?;
             out.insert(k, Self::decode(Some(v)));
         }
         Ok(out)
@@ -221,9 +219,10 @@ impl BaseKVStore for SqliteKVStore {
         if keys.is_empty() {
             return Ok(Vec::new());
         }
-        let conn = self.conn.lock().map_err(|e| {
-            StoreError::operation("mget", format!("conn lock poisoned: {e}"))
-        })?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| StoreError::operation("mget", format!("conn lock poisoned: {e}")))?;
         let placeholders = (0..keys.len()).map(|_| "?").collect::<Vec<_>>().join(",");
         let sql = format!("SELECT key, value FROM kv WHERE key IN ({placeholders})");
         let mut stmt = conn
@@ -426,9 +425,12 @@ mod tests {
     #[test]
     fn get_by_prefix() {
         let s = fresh_store();
-        s.set("session1:agent:a", &RedisValue::String("va".into())).unwrap();
-        s.set("session1:workflow:w", &RedisValue::String("vw".into())).unwrap();
-        s.set("session2:agent:b", &RedisValue::String("vb".into())).unwrap();
+        s.set("session1:agent:a", &RedisValue::String("va".into()))
+            .unwrap();
+        s.set("session1:workflow:w", &RedisValue::String("vw".into()))
+            .unwrap();
+        s.set("session2:agent:b", &RedisValue::String("vb".into()))
+            .unwrap();
         let out = s.get_by_prefix("session1:").unwrap();
         assert_eq!(out.len(), 2);
         assert_eq!(
@@ -452,10 +454,7 @@ mod tests {
         // "key_with" or "keyXwith" (a LIKE would have matched all three).
         let out = s.get_by_prefix("key%with").unwrap();
         assert_eq!(out.len(), 1);
-        assert_eq!(
-            out.get("key%with"),
-            Some(&RedisValue::String("v1".into()))
-        );
+        assert_eq!(out.get("key%with"), Some(&RedisValue::String("v1".into())));
     }
 
     #[test]
