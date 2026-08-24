@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-use openjiuwen_core::common::exception::{BaseError, StatusCode, build_error};
+use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
 use openjiuwen_core::foundation::tool::tool_card::{Tool, ToolCard};
 
 /// CallbackTool — wraps a Python callable as a Rust Tool.
@@ -33,7 +33,9 @@ impl Tool for CallbackTool {
             Python::with_gil(|py| {
                 let py_inputs = crate::json_value_to_pydict(py, &inputs);
 
-                let result = self.callback.call1(py, (py_inputs,))
+                let result = self
+                    .callback
+                    .call1(py, (py_inputs,))
                     .map_err(|e| build_error(StatusCode::ToolExecutionError, e.to_string()))?;
 
                 Ok(crate::pyvalue_result_to_json(py, result.as_ref(py)))

@@ -47,9 +47,7 @@ use std::sync::Arc;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 
-use openjiuwen_core::foundation::tool::mcp::{
-    McpClient, McpServerConfig, NO_TIMEOUT,
-};
+use openjiuwen_core::foundation::tool::mcp::{McpClient, McpServerConfig, NO_TIMEOUT};
 
 /// Python-facing MCP client handle.
 ///
@@ -78,7 +76,10 @@ impl PyMcpClient {
         })?;
         let server_name = config.server_name.clone();
         let client = openjiuwen_core::foundation::tool::mcp::build_client(config);
-        Ok(Self { client, server_name })
+        Ok(Self {
+            client,
+            server_name,
+        })
     }
 
     /// `client.connect(retry_times, timeout) -> bool`.
