@@ -12,16 +12,18 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use jni::JNIEnv;
 use jni::objects::{JClass, JString};
 use jni::sys::{jboolean, jint, jstring};
+use jni::JNIEnv;
 
 use openjiuwen_core::common::exception::BaseError;
 use openjiuwen_core::foundation::llm::chunk::AssistantMessageChunk;
-use openjiuwen_core::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use openjiuwen_core::foundation::llm::message::BaseMessage;
 use openjiuwen_core::foundation::llm::model::Model;
 use openjiuwen_core::foundation::llm::model_call_id;
+use openjiuwen_core::foundation::llm::model_request_config::{
+    ModelClientConfig, ModelRequestConfig,
+};
 use openjiuwen_core::foundation::tool::tool_info::ToolInfo;
 
 use crate::helpers::*;
@@ -125,12 +127,13 @@ pub extern "system" fn model_native_create(
     let request_json_str = extract_jstring(&mut env, request_config_json);
 
     let result: Result<String, BaseError> = (|| {
-        let client_config: ModelClientConfig = serde_json::from_str(&client_json_str).map_err(|e| {
-            openjiuwen_core::common::exception::build_error(
-                openjiuwen_core::common::exception::StatusCode::ModelServiceConfigError,
-                format!("nativeCreate: invalid client_config json: {}", e),
-            )
-        })?;
+        let client_config: ModelClientConfig =
+            serde_json::from_str(&client_json_str).map_err(|e| {
+                openjiuwen_core::common::exception::build_error(
+                    openjiuwen_core::common::exception::StatusCode::ModelServiceConfigError,
+                    format!("nativeCreate: invalid client_config json: {}", e),
+                )
+            })?;
         // request_config is optional — fall back to default if empty.
         let request_config: ModelRequestConfig = if request_json_str.is_empty() {
             ModelRequestConfig::default()
@@ -171,7 +174,11 @@ pub extern "system" fn model_native_invoke(
     let model = match get_model(&handle_str) {
         Some(m) => m,
         None => {
-            return jni_error_json(&mut env, &format!("JniModelClient: handle not found: {}", handle_str), 120100);
+            return jni_error_json(
+                &mut env,
+                &format!("JniModelClient: handle not found: {}", handle_str),
+                120100,
+            );
         }
     };
 
@@ -223,15 +230,22 @@ pub extern "system" fn model_native_invoke(
 
         let outcome = crate::TOKIO_RUNTIME.block_on(async {
             model
-                .invoke_with_config(&model_name_arg, &messages, tools.as_deref(), override_config.as_ref())
+                .invoke_with_config(
+                    &model_name_arg,
+                    &messages,
+                    tools.as_deref(),
+                    override_config.as_ref(),
+                )
                 .await
         });
-        outcome.map(serde_json::to_value).and_then(|v| v.map_err(|e| {
-            openjiuwen_core::common::exception::build_error(
-                openjiuwen_core::common::exception::StatusCode::ModelServiceConfigError,
-                format!("nativeInvoke: serialize result failed: {}", e),
-            )
-        }))
+        outcome.map(serde_json::to_value).and_then(|v| {
+            v.map_err(|e| {
+                openjiuwen_core::common::exception::build_error(
+                    openjiuwen_core::common::exception::StatusCode::ModelServiceConfigError,
+                    format!("nativeInvoke: serialize result failed: {}", e),
+                )
+            })
+        })
     })();
 
     jni_result_or_error(&mut env, result)
@@ -256,7 +270,11 @@ pub extern "system" fn model_native_stream(
     let model = match get_model(&handle_str) {
         Some(m) => m,
         None => {
-            return jni_error_json(&mut env, &format!("JniModelClient: handle not found: {}", handle_str), 120100);
+            return jni_error_json(
+                &mut env,
+                &format!("JniModelClient: handle not found: {}", handle_str),
+                120100,
+            );
         }
     };
 
@@ -306,7 +324,12 @@ pub extern "system" fn model_native_stream(
         // is a follow-up (step 3d-2 reuses the react_agent callback bridge); for the
         // sink verification, collecting is sufficient.
         let outcome = crate::TOKIO_RUNTIME.block_on(async {
-            let stream = model.stream_with_config(&model_name_arg, &messages, tools.as_deref(), override_config.as_ref());
+            let stream = model.stream_with_config(
+                &model_name_arg,
+                &messages,
+                tools.as_deref(),
+                override_config.as_ref(),
+            );
             use futures::StreamExt;
             let mut chunks: Vec<AssistantMessageChunk> = Vec::new();
             let mut s = stream;
@@ -318,20 +341,15 @@ pub extern "system" fn model_native_stream(
             }
             Ok(chunks)
         });
-        outcome.map(|chunks| {
-            serde_json::to_value(&chunks).unwrap_or(serde_json::Value::Array(vec![]))
-        })
+        outcome
+            .map(|chunks| serde_json::to_value(&chunks).unwrap_or(serde_json::Value::Array(vec![])))
     })();
 
     jni_result_or_error(&mut env, result)
 }
 
 #[no_mangle]
-pub extern "system" fn model_native_destroy(
-    mut env: JNIEnv,
-    _class: JClass,
-    handle: JString,
-) {
+pub extern "system" fn model_native_destroy(mut env: JNIEnv, _class: JClass, handle: JString) {
     let handle_str = extract_jstring(&mut env, handle);
     remove_model(&handle_str);
 }
@@ -368,7 +386,11 @@ pub extern "system" fn model_native_generate_image(
     let model = match get_model(&handle_str) {
         Some(m) => m,
         None => {
-            return jni_error_json(&mut env, &format!("JniModelClient: handle not found: {}", handle_str), 120100);
+            return jni_error_json(
+                &mut env,
+                &format!("JniModelClient: handle not found: {}", handle_str),
+                120100,
+            );
         }
     };
 
@@ -398,12 +420,14 @@ pub extern "system" fn model_native_generate_image(
                 )
                 .await
         });
-        outcome.map(serde_json::to_value).and_then(|v| v.map_err(|e| {
-            openjiuwen_core::common::exception::build_error(
-                openjiuwen_core::common::exception::StatusCode::ModelServiceConfigError,
-                format!("nativeGenerateImage: serialize result failed: {}", e),
-            )
-        }))
+        outcome.map(serde_json::to_value).and_then(|v| {
+            v.map_err(|e| {
+                openjiuwen_core::common::exception::build_error(
+                    openjiuwen_core::common::exception::StatusCode::ModelServiceConfigError,
+                    format!("nativeGenerateImage: serialize result failed: {}", e),
+                )
+            })
+        })
     })();
 
     jni_result_or_error(&mut env, result)
@@ -428,7 +452,11 @@ pub extern "system" fn model_native_generate_speech(
     let model = match get_model(&handle_str) {
         Some(m) => m,
         None => {
-            return jni_error_json(&mut env, &format!("JniModelClient: handle not found: {}", handle_str), 120100);
+            return jni_error_json(
+                &mut env,
+                &format!("JniModelClient: handle not found: {}", handle_str),
+                120100,
+            );
         }
     };
 
@@ -449,12 +477,14 @@ pub extern "system" fn model_native_generate_speech(
                 .generate_speech(&model_name_arg, &messages, &voice_str, &language_type_str)
                 .await
         });
-        outcome.map(serde_json::to_value).and_then(|v| v.map_err(|e| {
-            openjiuwen_core::common::exception::build_error(
-                openjiuwen_core::common::exception::StatusCode::ModelServiceConfigError,
-                format!("nativeGenerateSpeech: serialize result failed: {}", e),
-            )
-        }))
+        outcome.map(serde_json::to_value).and_then(|v| {
+            v.map_err(|e| {
+                openjiuwen_core::common::exception::build_error(
+                    openjiuwen_core::common::exception::StatusCode::ModelServiceConfigError,
+                    format!("nativeGenerateSpeech: serialize result failed: {}", e),
+                )
+            })
+        })
     })();
 
     jni_result_or_error(&mut env, result)
@@ -489,7 +519,11 @@ pub extern "system" fn model_native_generate_video(
     let model = match get_model(&handle_str) {
         Some(m) => m,
         None => {
-            return jni_error_json(&mut env, &format!("JniModelClient: handle not found: {}", handle_str), 120100);
+            return jni_error_json(
+                &mut env,
+                &format!("JniModelClient: handle not found: {}", handle_str),
+                120100,
+            );
         }
     };
 
@@ -523,12 +557,14 @@ pub extern "system" fn model_native_generate_video(
                 )
                 .await
         });
-        outcome.map(serde_json::to_value).and_then(|v| v.map_err(|e| {
-            openjiuwen_core::common::exception::build_error(
-                openjiuwen_core::common::exception::StatusCode::ModelServiceConfigError,
-                format!("nativeGenerateVideo: serialize result failed: {}", e),
-            )
-        }))
+        outcome.map(serde_json::to_value).and_then(|v| {
+            v.map_err(|e| {
+                openjiuwen_core::common::exception::build_error(
+                    openjiuwen_core::common::exception::StatusCode::ModelServiceConfigError,
+                    format!("nativeGenerateVideo: serialize result failed: {}", e),
+                )
+            })
+        })
     })();
 
     jni_result_or_error(&mut env, result)
@@ -565,7 +601,12 @@ pub fn register_model_call_id_methods(env: &mut JNIEnv) {
     ];
 
     env.register_native_methods(MODEL_CALL_ID_CLASS_PATH, &methods)
-        .unwrap_or_else(|e| log::error!("Failed to register ModelCallIdContext native methods: {}", e));
+        .unwrap_or_else(|e| {
+            log::error!(
+                "Failed to register ModelCallIdContext native methods: {}",
+                e
+            )
+        });
 }
 
 #[no_mangle]
@@ -579,19 +620,13 @@ pub extern "system" fn model_call_id_native_set(
 }
 
 #[no_mangle]
-pub extern "system" fn model_call_id_native_get(
-    mut env: JNIEnv,
-    _class: JClass,
-) -> jstring {
+pub extern "system" fn model_call_id_native_get(mut env: JNIEnv, _class: JClass) -> jstring {
     let id = model_call_id::get();
     new_jstring(&mut env, &id)
 }
 
 #[no_mangle]
-pub extern "system" fn model_call_id_native_clear(
-    _env: JNIEnv,
-    _class: JClass,
-) {
+pub extern "system" fn model_call_id_native_clear(_env: JNIEnv, _class: JClass) {
     model_call_id::clear();
 }
 

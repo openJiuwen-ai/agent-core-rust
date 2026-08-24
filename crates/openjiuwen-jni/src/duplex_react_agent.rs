@@ -28,9 +28,9 @@
 //! (NaviAgent); agents that do (SystemAgent) defer the java->rust formatter
 //! bridge to a later phase.
 
-use jni::JNIEnv;
 use jni::objects::{JClass, JObject, JString};
 use jni::sys::{jint, jstring};
+use jni::JNIEnv;
 
 use std::sync::Arc;
 
@@ -46,21 +46,21 @@ use openjiuwen_core::duplexagent::react::react_controller_agent::DuplexReActAgen
 use openjiuwen_core::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
 use openjiuwen_core::duplexagent::schema::background_completion::BackgroundDelegationCompletionPayload;
 use openjiuwen_core::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
-use openjiuwen_core::session::agent_session::{AgentCard as SessionAgentCard, AgentSessionApi};
-use openjiuwen_core::session::session::create_agent_session;
-use openjiuwen_core::single_agent::base::BaseAgent;
-use openjiuwen_core::single_agent::agent_card::AgentCard;
-use openjiuwen_core::single_agent::rail::AgentCallbackEvent;
-use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
 use openjiuwen_core::foundation::llm::tool_call::ToolCall;
 use openjiuwen_core::foundation::tool::tool_card::ToolCard;
+use openjiuwen_core::session::agent_session::{AgentCard as SessionAgentCard, AgentSessionApi};
+use openjiuwen_core::session::session::create_agent_session;
 use openjiuwen_core::single_agent::ability::AbilityManager;
+use openjiuwen_core::single_agent::agent_card::AgentCard;
+use openjiuwen_core::single_agent::base::BaseAgent;
+use openjiuwen_core::single_agent::rail::AgentCallbackEvent;
 use openjiuwen_core::single_agent::rail::{AgentCallbackContext, SessionRef};
+use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
 
 use crate::helpers::*;
 use crate::jni_callback_duplex_task_executor::JniDuplexTaskExecutorBridge;
 use crate::jni_callback_matcher::{read_matcher_identity, JniCallbackMatcher};
-use crate::jni_callback_rail::{DUPLEX_DISPATCH_CLASS, JniCallbackRail};
+use crate::jni_callback_rail::{JniCallbackRail, DUPLEX_DISPATCH_CLASS};
 use crate::jni_stream_callback::JniStreamCallback;
 use crate::registry::{
     get_duplex_react_agent, register_duplex_react_agent, remove_duplex_react_agent,
@@ -177,7 +177,12 @@ pub fn register_duplex_react_agent_methods(env: &mut JNIEnv) {
     ];
 
     env.register_native_methods(CLASS_PATH, &methods)
-        .unwrap_or_else(|e| log::error!("Failed to register duplex DuplexReActAgent native methods: {}", e));
+        .unwrap_or_else(|e| {
+            log::error!(
+                "Failed to register duplex DuplexReActAgent native methods: {}",
+                e
+            )
+        });
 }
 
 pub(crate) fn duplex_get_agent_id_from_obj(env: &mut JNIEnv, obj: &JObject) -> String {
@@ -218,7 +223,8 @@ pub extern "system" fn duplex_native_create(
             Err(e) => {
                 log::warn!(
                     "duplex_native_create: react_config deserialization FAILED: {}. raw={}",
-                    e, v
+                    e,
+                    v
                 );
                 ReActAgentConfig::default()
             }
@@ -403,7 +409,9 @@ pub extern "system" fn duplex_native_stream(
         // `stream` needs `&Arc<Self>`, same shape but the helper is clearer).
         // `stream_modes` is unused by `DuplexController::stream` (the param is
         // `_stream_modes`), so `None` is faithful.
-        let mut stream = agent_arc.stream_via_controller(inputs_value, &session, None).await?;
+        let mut stream = agent_arc
+            .stream_via_controller(inputs_value, &session, None)
+            .await?;
         let mut chunks: Vec<ControllerOutputChunk> = Vec::new();
         while let Some(chunk) = stream.next().await? {
             chunks.push(chunk);
@@ -456,14 +464,17 @@ pub extern "system" fn duplex_native_stream_cb(
         Ok(g) => g,
         Err(e) => {
             log::error!("Failed to create GlobalRef for stream callback: {}", e);
-            return jni_error_json(&mut env, &format!("Failed to create GlobalRef: {}", e), 182100);
+            return jni_error_json(
+                &mut env,
+                &format!("Failed to create GlobalRef: {}", e),
+                182100,
+            );
         }
     };
     let stream_cb = JniStreamCallback::new(cb_ref);
     // Stack-push for agent-stream live drain (barge-safe: older streamCb Drop
     // must not clear a newer active callback).
-    let active_stream_cb =
-        crate::jni_stream_callback::ActiveStreamCbGuard::new(stream_cb.clone());
+    let active_stream_cb = crate::jni_stream_callback::ActiveStreamCbGuard::new(stream_cb.clone());
     // Pin this id into the spawned future so emitter reply_id bind does not
     // race with a newer barge Guard (stack.last() would steal turn-1).
     let stream_cb_id = active_stream_cb.id();
@@ -562,15 +573,15 @@ pub extern "system" fn duplex_native_configure(
     let config_value: serde_json::Value = if config_str.is_empty() {
         serde_json::Value::Object(serde_json::Map::new())
     } else {
-        serde_json::from_str(&config_str).unwrap_or(serde_json::Value::Object(serde_json::Map::new()))
+        serde_json::from_str(&config_str)
+            .unwrap_or(serde_json::Value::Object(serde_json::Map::new()))
     };
 
     // java `configure(Object)` accepts a `ControllerConfig` (java-only typed
     // replace) or a `Map` (merge). Rust `configure_shared(Value)` always
     // merges an object via `merge_controller_config` (snake_case keys).
     let result =
-        crate::TOKIO_RUNTIME
-            .block_on(async { agent_arc.configure_shared(config_value).await });
+        crate::TOKIO_RUNTIME.block_on(async { agent_arc.configure_shared(config_value).await });
 
     match result {
         Ok(()) => jni_ok_json(&mut env, &serde_json::json!({ "configured": true })),
@@ -580,10 +591,7 @@ pub extern "system" fn duplex_native_configure(
 
 /// `&self` hot path: clone the `Arc`, return `get_config()` as JSON.
 #[no_mangle]
-pub extern "system" fn duplex_native_get_config(
-    mut env: JNIEnv,
-    obj: JObject,
-) -> jstring {
+pub extern "system" fn duplex_native_get_config(mut env: JNIEnv, obj: JObject) -> jstring {
     let agent_id = duplex_get_agent_id_from_obj(&mut env, &obj);
     let agent_arc = match get_duplex_react_agent(&agent_id) {
         Some(a) => a,
@@ -619,19 +627,24 @@ pub extern "system" fn duplex_native_add_tool(
         None => return jni_error_json(&mut env, &format!("Agent {} not found", agent_id), 120100),
     };
 
-    let tc_value: serde_json::Value = serde_json::from_str(&tc_str)
-        .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
+    let tc_value: serde_json::Value =
+        serde_json::from_str(&tc_str).unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
     let tool_name = tc_value.get("name").and_then(|n| n.as_str()).unwrap_or("");
-    let tool_id = tc_value.get("id").and_then(|i| i.as_str()).unwrap_or(tool_name);
-    let tool_desc = tc_value.get("description").and_then(|d| d.as_str()).unwrap_or("");
+    let tool_id = tc_value
+        .get("id")
+        .and_then(|i| i.as_str())
+        .unwrap_or(tool_name);
+    let tool_desc = tc_value
+        .get("description")
+        .and_then(|d| d.as_str())
+        .unwrap_or("");
     let params = tc_value
         .get("input_params")
         .cloned()
         .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
     let card = ToolCard::new(tool_id, tool_name, tool_desc).with_params(params);
 
-    let result = crate::TOKIO_RUNTIME
-        .block_on(async { agent_arc.add_tool_shared(card).await });
+    let result = crate::TOKIO_RUNTIME.block_on(async { agent_arc.add_tool_shared(card).await });
 
     match result {
         Ok(()) => jni_ok_json(&mut env, &serde_json::json!({ "added": tool_name })),
@@ -672,11 +685,7 @@ pub extern "system" fn duplex_native_execute_tools(
         Some(v) => match serde_json::from_value(v.clone()) {
             Ok(calls) => calls,
             Err(e) => {
-                return jni_error_json(
-                    &mut env,
-                    &format!("invalid tool_calls: {}", e),
-                    120102,
-                );
+                return jni_error_json(&mut env, &format!("invalid tool_calls: {}", e), 120102);
             }
         },
         None => {
@@ -707,9 +716,7 @@ pub extern "system" fn duplex_native_execute_tools(
     let entries = crate::TOKIO_RUNTIME.block_on(async {
         let ctx = AgentCallbackContext {
             agent: Some(agent_arc.as_ref()),
-            session: agent_session
-                .as_ref()
-                .map(|s| s as &dyn SessionRef),
+            session: agent_session.as_ref().map(|s| s as &dyn SessionRef),
             ..Default::default()
         };
         AbilityManager::execute(
@@ -775,7 +782,10 @@ pub extern "system" fn duplex_native_publish_background_complete(
     agent_arc
         .controller()
         .publish_background_delegation_complete(&session, &payload, None);
-    jni_ok_json(&mut env, &serde_json::json!({ "published": true, "kind": "background_complete" }))
+    jni_ok_json(
+        &mut env,
+        &serde_json::json!({ "published": true, "kind": "background_complete" }),
+    )
 }
 
 #[no_mangle]
@@ -812,7 +822,10 @@ pub extern "system" fn duplex_native_publish_remote_progress(
     agent_arc
         .controller()
         .publish_remote_delegation_progress(&session, &payload);
-    jni_ok_json(&mut env, &serde_json::json!({ "published": true, "kind": "remote_progress" }))
+    jni_ok_json(
+        &mut env,
+        &serde_json::json!({ "published": true, "kind": "remote_progress" }),
+    )
 }
 
 #[no_mangle]
@@ -837,7 +850,11 @@ pub extern "system" fn duplex_native_publish_mcp_progress(
     let map: serde_json::Map<String, serde_json::Value> = match serde_json::from_str(&payload_str) {
         Ok(serde_json::Value::Object(m)) => m,
         Ok(_) => {
-            return jni_error_json(&mut env, "mcp progress payload must be a JSON object", 120102);
+            return jni_error_json(
+                &mut env,
+                "mcp progress payload must be a JSON object",
+                120102,
+            );
         }
         Err(e) => {
             return jni_error_json(
@@ -855,15 +872,14 @@ pub extern "system" fn duplex_native_publish_mcp_progress(
     agent_arc
         .controller()
         .publish_mcp_async_task_progress(&session, &payload);
-    jni_ok_json(&mut env, &serde_json::json!({ "published": true, "kind": "mcp_progress" }))
+    jni_ok_json(
+        &mut env,
+        &serde_json::json!({ "published": true, "kind": "mcp_progress" }),
+    )
 }
 
 #[no_mangle]
-pub extern "system" fn duplex_native_add_matcher(
-    mut env: JNIEnv,
-    obj: JObject,
-    matcher: JObject,
-) {
+pub extern "system" fn duplex_native_add_matcher(mut env: JNIEnv, obj: JObject, matcher: JObject) {
     let agent_id = duplex_get_agent_id_from_obj(&mut env, &obj);
     let Some(agent_arc) = get_duplex_react_agent(&agent_id) else {
         log::error!("duplex addMatcher: agent {} not found", agent_id);
@@ -881,7 +897,11 @@ pub extern "system" fn duplex_native_add_matcher(
         log::error!("duplex addMatcher: GlobalRef failed");
         return;
     };
-    let bridge = Arc::new(JniCallbackMatcher::new(matcher_id.clone(), priority, global_ref));
+    let bridge = Arc::new(JniCallbackMatcher::new(
+        matcher_id.clone(),
+        priority,
+        global_ref,
+    ));
     agent_arc
         .controller()
         .add_matcher_with_priority(bridge, priority);
@@ -930,10 +950,7 @@ pub extern "system" fn duplex_native_add_task_executor(
 }
 
 #[no_mangle]
-pub extern "system" fn duplex_native_destroy(
-    mut env: JNIEnv,
-    obj: JObject,
-) {
+pub extern "system" fn duplex_native_destroy(mut env: JNIEnv, obj: JObject) {
     let agent_id = duplex_get_agent_id_from_obj(&mut env, &obj);
     crate::jni_bg_completion_formatter::unbind_java_host(&agent_id);
     remove_duplex_react_agent(&agent_id);
@@ -1040,8 +1057,8 @@ pub extern "system" fn duplex_native_register_callback(
     };
 
     let rail_box: Box<dyn openjiuwen_core::single_agent::rail::AgentRail> = Box::new(rail);
-    let result = crate::TOKIO_RUNTIME
-        .block_on(async { agent_arc.register_rail_shared(rail_box).await });
+    let result =
+        crate::TOKIO_RUNTIME.block_on(async { agent_arc.register_rail_shared(rail_box).await });
 
     if let Err(e) = result {
         log::warn!("duplex registerCallback: register_rail failed: {}", e);
@@ -1089,8 +1106,8 @@ mod tests {
     #[tokio::test]
     async fn registry_roundtrip_returns_registered_arc() {
         let agent = build_and_register_agent("duplex-jni-test").await;
-        let looked_up = get_duplex_react_agent("duplex-jni-test")
-            .expect("registered agent is lookable-up");
+        let looked_up =
+            get_duplex_react_agent("duplex-jni-test").expect("registered agent is lookable-up");
         // The registry stores the exact Arc instance the ctor built (shared,
         // not copied) — invoke/stream/get_config on the JNI hot path all see
         // the same agent.
@@ -1136,4 +1153,3 @@ mod tests {
         remove_duplex_react_agent("duplex-cfg-test");
     }
 }
-

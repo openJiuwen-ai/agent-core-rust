@@ -1,18 +1,20 @@
-use jni::JNIEnv;
 use jni::objects::JString;
 use jni::sys::jstring;
+use jni::JNIEnv;
 
 use openjiuwen_core::common::exception::BaseError;
 
 pub fn extract_jstring(env: &mut JNIEnv, js: JString) -> String {
-    env.get_string(&js)
-        .map(|s| s.into())
-        .unwrap_or_default()
+    env.get_string(&js).map(|s| s.into()).unwrap_or_default()
 }
 
 pub fn extract_optional_jstring(env: &mut JNIEnv, js: JString) -> Option<String> {
     let s = extract_jstring(env, js);
-    if s.is_empty() { None } else { Some(s) }
+    if s.is_empty() {
+        None
+    } else {
+        Some(s)
+    }
 }
 
 pub fn new_jstring(env: &mut JNIEnv, s: &str) -> jstring {
@@ -52,15 +54,13 @@ pub fn jni_error_json(env: &mut JNIEnv, message: &str, code: i32) -> jstring {
 pub fn get_field_string(env: &mut JNIEnv, obj: &jni::objects::JObject, field: &str) -> String {
     let result = env.get_field(obj, field, "Ljava/lang/String;");
     match result {
-        Ok(jvalue) => {
-            match jvalue.l() {
-                Ok(jobj) => {
-                    let js = JString::from(jobj);
-                    env.get_string(&js).map(|s| s.into()).unwrap_or_default()
-                }
-                Err(_) => String::new(),
+        Ok(jvalue) => match jvalue.l() {
+            Ok(jobj) => {
+                let js = JString::from(jobj);
+                env.get_string(&js).map(|s| s.into()).unwrap_or_default()
             }
-        }
+            Err(_) => String::new(),
+        },
         Err(_) => String::new(),
     }
 }

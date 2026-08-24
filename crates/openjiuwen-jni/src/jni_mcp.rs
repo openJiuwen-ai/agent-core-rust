@@ -17,14 +17,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use jni::objects::{JClass, JString};
-use jni::JNIEnv;
 use jni::sys::jstring;
+use jni::JNIEnv;
 use lazy_static::lazy_static;
 use tokio::sync::Mutex;
 
-use openjiuwen_core::foundation::tool::mcp::{
-    McpClient, McpServerConfig, McpToolCard, NO_TIMEOUT,
-};
+use openjiuwen_core::foundation::tool::mcp::{McpClient, McpServerConfig, McpToolCard, NO_TIMEOUT};
 
 const CLASS_PATH: &str = "com/openjiuwen/jni/JniMcpClient";
 
@@ -96,11 +94,16 @@ pub extern "system" fn nativeConnect(
         Some(c) => c,
         None => return JNI_FALSE,
     };
-    let result = crate::TOKIO_RUNTIME.block_on(async {
-        client.connect(retry_times as u32, timeout as f32).await
-    });
+    let result = crate::TOKIO_RUNTIME
+        .block_on(async { client.connect(retry_times as u32, timeout as f32).await });
     match result {
-        Ok(b) => if b { JNI_TRUE } else { JNI_FALSE },
+        Ok(b) => {
+            if b {
+                JNI_TRUE
+            } else {
+                JNI_FALSE
+            }
+        }
         Err(e) => {
             log::warn!("JniMcpClient.nativeConnect: {}", e.message());
             JNI_FALSE
@@ -120,11 +123,15 @@ pub extern "system" fn nativeDisconnect(
         Some(c) => c,
         None => return JNI_TRUE,
     };
-    let result = crate::TOKIO_RUNTIME.block_on(async {
-        client.disconnect(timeout as f32).await
-    });
+    let result = crate::TOKIO_RUNTIME.block_on(async { client.disconnect(timeout as f32).await });
     match result {
-        Ok(b) => if b { JNI_TRUE } else { JNI_FALSE },
+        Ok(b) => {
+            if b {
+                JNI_TRUE
+            } else {
+                JNI_FALSE
+            }
+        }
         Err(_) => JNI_FALSE,
     }
 }
@@ -142,17 +149,14 @@ pub extern "system" fn nativeListTools(
         Some(c) => c,
         None => return jni_error_string(&mut env, "MCP client not found"),
     };
-    let tools: Vec<McpToolCard> = match crate::TOKIO_RUNTIME.block_on(async {
-        client.list_tools(timeout as f32).await
-    }) {
-        Ok(t) => t,
-        Err(e) => {
-            return jni_error_string(&mut env, &format!("listTools failed: {}", e.message()));
-        }
-    };
-    let json = serde_json::to_string(&tools).unwrap_or_else(|e| {
-        format!("[]")
-    });
+    let tools: Vec<McpToolCard> =
+        match crate::TOKIO_RUNTIME.block_on(async { client.list_tools(timeout as f32).await }) {
+            Ok(t) => t,
+            Err(e) => {
+                return jni_error_string(&mut env, &format!("listTools failed: {}", e.message()));
+            }
+        };
+    let json = serde_json::to_string(&tools).unwrap_or_else(|e| format!("[]"));
     log::debug!("JniMcpClient.nativeListTools: {} tools", tools.len());
     match env.new_string(&json) {
         Ok(s) => s.into_raw(),
@@ -189,9 +193,8 @@ pub extern "system" fn nativeCallTool(
     } else {
         serde_json::from_str(&args_str).unwrap_or(serde_json::Value::Null)
     };
-    let result = crate::TOKIO_RUNTIME.block_on(async {
-        client.call_tool(&name, &args, timeout as f32).await
-    });
+    let result = crate::TOKIO_RUNTIME
+        .block_on(async { client.call_tool(&name, &args, timeout as f32).await });
     match result {
         Ok(r) => {
             let json = serde_json::to_string(&r).unwrap_or_else(|_| "\"\"".to_string());
@@ -200,17 +203,16 @@ pub extern "system" fn nativeCallTool(
                 Err(_) => std::ptr::null_mut(),
             }
         }
-        Err(e) => jni_error_string(&mut env, &format!("callTool '{}' failed: {}", name, e.message())),
+        Err(e) => jni_error_string(
+            &mut env,
+            &format!("callTool '{}' failed: {}", name, e.message()),
+        ),
     }
 }
 
 /// JniMcpClient.nativeDestroy(handle) -> void
 #[no_mangle]
-pub extern "system" fn nativeDestroy(
-    mut _env: JNIEnv,
-    _class: JClass,
-    handle: jlong,
-) {
+pub extern "system" fn nativeDestroy(mut _env: JNIEnv, _class: JClass, handle: jlong) {
     // Drop the client — StdioMcpClient's Drop disconnects (kills child).
     let _ = crate::TOKIO_RUNTIME.block_on(async { remove(handle).await });
 }
@@ -248,7 +250,9 @@ pub extern "system" fn nativeSendCustomRequest(
         serde_json::from_str(&params_str).unwrap_or(serde_json::Value::Null)
     };
     let result = crate::TOKIO_RUNTIME.block_on(async {
-        client.send_custom_request(&method_s, &params, timeout as f32).await
+        client
+            .send_custom_request(&method_s, &params, timeout as f32)
+            .await
     });
     match result {
         Ok(v) => {
@@ -290,12 +294,16 @@ pub fn register_mcp_methods(env: &mut JNIEnv) {
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeCallTool"),
-            sig: jni::strings::JNIString::from("(JLjava/lang/String;Ljava/lang/String;F)Ljava/lang/String;"),
+            sig: jni::strings::JNIString::from(
+                "(JLjava/lang/String;Ljava/lang/String;F)Ljava/lang/String;",
+            ),
             fn_ptr: nativeCallTool as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeSendCustomRequest"),
-            sig: jni::strings::JNIString::from("(JLjava/lang/String;Ljava/lang/String;F)Ljava/lang/String;"),
+            sig: jni::strings::JNIString::from(
+                "(JLjava/lang/String;Ljava/lang/String;F)Ljava/lang/String;",
+            ),
             fn_ptr: nativeSendCustomRequest as *mut std::ffi::c_void,
         },
         jni::NativeMethod {

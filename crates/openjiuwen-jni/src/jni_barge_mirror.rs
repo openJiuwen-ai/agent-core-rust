@@ -11,8 +11,7 @@ use openjiuwen_core::session::agent_session::AgentSessionApi;
 
 use crate::helpers::extract_jstring;
 
-const BRIDGE_CLASS: &str =
-    "com/openjiuwen/core/duplexagent/delegation/JniBargeMirrorBridge";
+const BRIDGE_CLASS: &str = "com/openjiuwen/core/duplexagent/delegation/JniBargeMirrorBridge";
 const SESSION_CLASS: &str = "com/openjiuwen/jni/JniAgentSessionApi";
 
 fn mirror_to_java(session_id: &str, call_id: &str, tool_name: &str, host_task_id: &str) {
@@ -20,7 +19,9 @@ fn mirror_to_java(session_id: &str, call_id: &str, tool_name: &str, host_task_id
     // Still use block_in_place so any accidental nested native (get/update
     // state) can progress on other workers instead of parking this one.
     if tokio::runtime::Handle::try_current().is_ok() {
-        tokio::task::block_in_place(|| mirror_to_java_inner(session_id, call_id, tool_name, host_task_id));
+        tokio::task::block_in_place(|| {
+            mirror_to_java_inner(session_id, call_id, tool_name, host_task_id)
+        });
     } else {
         mirror_to_java_inner(session_id, call_id, tool_name, host_task_id);
     }

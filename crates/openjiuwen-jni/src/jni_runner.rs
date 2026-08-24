@@ -13,20 +13,20 @@
 //!   `extractText` helpers work unchanged. The Java `Runner` stays a thin glue
 //!   layer (core rule: core behavior sinks to Rust).
 
-use jni::JNIEnv;
 use jni::objects::{JClass, JObject, JString};
 use jni::sys::jstring;
+use jni::JNIEnv;
 
+use openjiuwen_core::controller::schema::controller_output::{
+    ControllerOutput, ControllerOutputChunk, ControllerOutputPayload,
+};
+use openjiuwen_core::controller::schema::data_frame::DataFrame;
+use openjiuwen_core::controller::schema::event::InputEvent;
 use openjiuwen_core::foundation::tool::tool_card::{Tool, ToolCard};
 use openjiuwen_core::runner::runner::Runner;
 use openjiuwen_core::runner::runner_config::RunnerConfig as RustRunnerConfig;
 use openjiuwen_core::session::session::create_agent_session;
 use openjiuwen_core::single_agent::base::BaseAgent;
-use openjiuwen_core::controller::schema::event::InputEvent;
-use openjiuwen_core::controller::schema::controller_output::{
-    ControllerOutput, ControllerOutputChunk, ControllerOutputPayload,
-};
-use openjiuwen_core::controller::schema::data_frame::DataFrame;
 
 use crate::helpers::*;
 use crate::jni_callback_tool::JniCallbackTool;
@@ -107,7 +107,10 @@ pub extern "system" fn runner_native_stop(_env: JNIEnv, _class: JClass) {
 }
 
 #[no_mangle]
-pub extern "system" fn runner_native_is_started(_env: JNIEnv, _class: JClass) -> jni::sys::jboolean {
+pub extern "system" fn runner_native_is_started(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jni::sys::jboolean {
     if Runner::is_started() {
         jni::sys::JNI_TRUE
     } else {
@@ -134,7 +137,11 @@ pub extern "system" fn runner_native_release(mut env: JNIEnv, _class: JClass, se
 /// back to Rust defaults (the checkpointer / kv / vector SPI maps are consumed
 /// by the 3d-5 sinks).
 #[no_mangle]
-pub extern "system" fn runner_native_set_config(mut env: JNIEnv, _class: JClass, config_json: JString) {
+pub extern "system" fn runner_native_set_config(
+    mut env: JNIEnv,
+    _class: JClass,
+    config_json: JString,
+) {
     let config_str = extract_jstring(&mut env, config_json);
     if config_str.is_empty() {
         return;
@@ -347,8 +354,7 @@ pub extern "system" fn runner_native_generate_workflow_key(
     workflow_version: JString,
 ) -> jstring {
     let id = extract_jstring(&mut env, workflow_id);
-    let version = extract_optional_jstring(&mut env, workflow_version)
-        .filter(|v| !v.is_empty());
+    let version = extract_optional_jstring(&mut env, workflow_version).filter(|v| !v.is_empty());
     let key = Runner::generate_workflow_key(&id, version.as_deref());
     new_jstring(&mut env, &key)
 }
@@ -373,12 +379,20 @@ pub extern "system" fn runner_native_add_callback_tool(
     let tc_str = extract_jstring(&mut env, tool_card_json);
     let tag_str = extract_jstring(&mut env, tag);
 
-    let tc_value: serde_json::Value = serde_json::from_str(&tc_str)
-        .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
+    let tc_value: serde_json::Value =
+        serde_json::from_str(&tc_str).unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
     let tool_name = tc_value.get("name").and_then(|n| n.as_str()).unwrap_or("");
-    let tool_id = tc_value.get("id").and_then(|i| i.as_str()).unwrap_or(tool_name);
-    let tool_desc = tc_value.get("description").and_then(|d| d.as_str()).unwrap_or("");
-    let params = tc_value.get("input_params").cloned()
+    let tool_id = tc_value
+        .get("id")
+        .and_then(|i| i.as_str())
+        .unwrap_or(tool_name);
+    let tool_desc = tc_value
+        .get("description")
+        .and_then(|d| d.as_str())
+        .unwrap_or("");
+    let params = tc_value
+        .get("input_params")
+        .cloned()
         .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
     let card = ToolCard::new(tool_id, tool_name, tool_desc).with_params(params);
 
@@ -386,7 +400,11 @@ pub extern "system" fn runner_native_add_callback_tool(
         Ok(g) => g,
         Err(e) => {
             log::error!("nativeAddCallbackTool: failed to create GlobalRef: {}", e);
-            return jni_error_json(&mut env, &format!("Failed to create GlobalRef: {}", e), 182100);
+            return jni_error_json(
+                &mut env,
+                &format!("Failed to create GlobalRef: {}", e),
+                182100,
+            );
         }
     };
 
@@ -448,15 +466,22 @@ mod tests {
     #[tokio::test]
     async fn register_callback_tool_resolves_by_name_and_id_with_tag() {
         let tag = "b6-test-agent-tag";
-        let card = ToolCard::new("b6-test-tool-id", "b6_test_tool", "mock").with_params(serde_json::json!({}));
+        let card = ToolCard::new("b6-test-tool-id", "b6_test_tool", "mock")
+            .with_params(serde_json::json!({}));
         let tool: std::sync::Arc<dyn Tool> = std::sync::Arc::new(MockTool { card });
 
         register_callback_tool(tool, "b6-test-tool-id", "b6_test_tool", tag).await;
 
         let mgr = Runner::global();
         let guard = mgr.read().await;
-        assert!(guard.get_tool("b6_test_tool").is_some(), "name lookup must hit");
-        assert!(guard.get_tool("b6-test-tool-id").is_some(), "id lookup must hit");
+        assert!(
+            guard.get_tool("b6_test_tool").is_some(),
+            "name lookup must hit"
+        );
+        assert!(
+            guard.get_tool("b6-test-tool-id").is_some(),
+            "id lookup must hit"
+        );
         assert!(
             guard
                 .get_tool_with_tag("b6_test_tool", &[tag.to_string()], TagMatchStrategy::All)
@@ -471,7 +496,11 @@ mod tests {
         );
         assert!(
             guard
-                .get_tool_with_tag("b6_test_tool", &["other-tag".to_string()], TagMatchStrategy::All)
+                .get_tool_with_tag(
+                    "b6_test_tool",
+                    &["other-tag".to_string()],
+                    TagMatchStrategy::All
+                )
                 .is_none(),
             "an unrelated tag must not match (mirrors Java tag:id registry)"
         );
@@ -479,7 +508,8 @@ mod tests {
 
     #[tokio::test]
     async fn register_callback_tool_empty_tag_still_resolves_by_name() {
-        let card = ToolCard::new("b6-test-tool-2", "b6_test_tool_2", "mock").with_params(serde_json::json!({}));
+        let card = ToolCard::new("b6-test-tool-2", "b6_test_tool_2", "mock")
+            .with_params(serde_json::json!({}));
         let tool: std::sync::Arc<dyn Tool> = std::sync::Arc::new(MockTool { card });
 
         register_callback_tool(tool, "b6-test-tool-2", "b6_test_tool_2", "").await;

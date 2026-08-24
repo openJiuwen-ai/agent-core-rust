@@ -1,7 +1,7 @@
 //! JNI wrapper: Java {@code JniTaskMatcher} → rust {@code TaskMatcher}.
 
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 
 use jni::objects::{GlobalRef, JObject, JString, JValue};
 use jni::JNIEnv;
@@ -76,10 +76,7 @@ impl JniCallbackMatcher {
                 Err(_) => return String::new(),
             }
         }
-        let jvalues: Vec<JValue> = owned
-            .iter()
-            .map(|s| JValue::Object(s.as_ref()))
-            .collect();
+        let jvalues: Vec<JValue> = owned.iter().map(|s| JValue::Object(s.as_ref())).collect();
         let result = env.call_method(matcher_ref.as_obj(), method, sig, &jvalues);
         match result {
             Ok(jv) => match jv.l() {

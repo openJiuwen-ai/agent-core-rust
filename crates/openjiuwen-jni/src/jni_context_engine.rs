@@ -31,8 +31,8 @@ use jni::sys::{jboolean, jint, jstring};
 use jni::JNIEnv;
 use serde_json::Value;
 
-use openjiuwen_core::context_engine::context_engine_config::ContextEngineConfig;
 use openjiuwen_core::context_engine::context::ModelContext;
+use openjiuwen_core::context_engine::context_engine_config::ContextEngineConfig;
 use openjiuwen_core::context_engine::engine::ContextEngine;
 use openjiuwen_core::context_engine::schema::{ContextStats, ContextWindow, ProcessorSpec};
 use openjiuwen_core::foundation::llm::message::BaseMessage;
@@ -46,10 +46,10 @@ const CLASS_PATH: &str = "com/openjiuwen/jni/JniContextEngine";
 static ENGINE_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone)]
-struct ContextEntry {
-    context: Arc<Mutex<ModelContext>>,
-    session_id: String,
-    context_id: String,
+pub struct ContextEntry {
+    pub context: Arc<Mutex<ModelContext>>,
+    pub session_id: String,
+    pub context_id: String,
 }
 
 lazy_static::lazy_static! {
@@ -82,7 +82,7 @@ fn lookup_engine(handle: &str) -> Option<Arc<Mutex<ContextEngine>>> {
     CONTEXT_ENGINE_REGISTRY.lock().unwrap().get(handle).cloned()
 }
 
-fn lookup_context(handle: &str) -> Option<ContextEntry> {
+pub fn lookup_context(handle: &str) -> Option<ContextEntry> {
     CONTEXT_REGISTRY.lock().unwrap().get(handle).cloned()
 }
 
@@ -111,7 +111,10 @@ pub extern "system" fn ce_native_create(
         match serde_json::from_str(&cfg_str) {
             Ok(c) => c,
             Err(e) => {
-                log::warn!("ce_native_create: invalid config json, using default: {}", e);
+                log::warn!(
+                    "ce_native_create: invalid config json, using default: {}",
+                    e
+                );
                 ContextEngineConfig::new()
             }
         }
@@ -126,11 +129,7 @@ pub extern "system" fn ce_native_create(
 }
 
 #[no_mangle]
-pub extern "system" fn ce_native_dispose(
-    mut env: JNIEnv,
-    _class: JClass,
-    handle: JString,
-) {
+pub extern "system" fn ce_native_dispose(mut env: JNIEnv, _class: JClass, handle: JString) {
     let h = extract_jstring(&mut env, handle);
     let _ = CONTEXT_ENGINE_REGISTRY.lock().unwrap().remove(&h);
 }
@@ -158,7 +157,13 @@ pub extern "system" fn ce_native_create_context(
 
     let engine_arc = match lookup_engine(&handle) {
         Some(e) => e,
-        None => return jni_error_json(&mut env, &format!("createContext: unknown engine handle '{}'", handle), 120300),
+        None => {
+            return jni_error_json(
+                &mut env,
+                &format!("createContext: unknown engine handle '{}'", handle),
+                120300,
+            )
+        }
     };
 
     let specs: Vec<ProcessorSpec> = parse_json(&processors_str).unwrap_or_default();
@@ -232,11 +237,7 @@ pub extern "system" fn ce_native_save_contexts(
 // ---------------------------------------------------------------------------
 
 #[no_mangle]
-pub extern "system" fn ce_context_size(
-    mut env: JNIEnv,
-    _class: JClass,
-    handle: JString,
-) -> jint {
+pub extern "system" fn ce_context_size(mut env: JNIEnv, _class: JClass, handle: JString) -> jint {
     let h = extract_jstring(&mut env, handle);
     match lookup_context(&h) {
         Some(entry) => entry.context.lock().unwrap().get_messages().len() as jint,
@@ -253,7 +254,13 @@ pub extern "system" fn ce_context_get_messages(
     let h = extract_jstring(&mut env, handle);
     let entry = match lookup_context(&h) {
         Some(e) => e,
-        None => return jni_error_json(&mut env, &format!("getMessages: unknown context '{}'", h), 120301),
+        None => {
+            return jni_error_json(
+                &mut env,
+                &format!("getMessages: unknown context '{}'", h),
+                120301,
+            )
+        }
     };
     let msgs = entry.context.lock().unwrap().get_messages().to_vec();
     match serde_json::to_value(&msgs) {
@@ -277,7 +284,13 @@ pub extern "system" fn ce_context_add_messages(
     };
     let entry = match lookup_context(&h) {
         Some(e) => e,
-        None => return jni_error_json(&mut env, &format!("addMessages: unknown context '{}'", h), 120301),
+        None => {
+            return jni_error_json(
+                &mut env,
+                &format!("addMessages: unknown context '{}'", h),
+                120301,
+            )
+        }
     };
     let appended = {
         let mut ctx = entry.context.lock().unwrap();
@@ -324,7 +337,13 @@ pub extern "system" fn ce_context_pop_messages(
     let h = extract_jstring(&mut env, handle);
     let entry = match lookup_context(&h) {
         Some(e) => e,
-        None => return jni_error_json(&mut env, &format!("popMessages: unknown context '{}'", h), 120301),
+        None => {
+            return jni_error_json(
+                &mut env,
+                &format!("popMessages: unknown context '{}'", h),
+                120301,
+            )
+        }
     };
     let n = if size < 0 { 0 } else { size as usize };
     // Delegate to `ModelContext::pop_messages`, which mirrors Java
@@ -395,7 +414,13 @@ pub extern "system" fn ce_context_statistic(
     let h = extract_jstring(&mut env, handle);
     let entry = match lookup_context(&h) {
         Some(e) => e,
-        None => return jni_error_json(&mut env, &format!("statistic: unknown context '{}'", h), 120301),
+        None => {
+            return jni_error_json(
+                &mut env,
+                &format!("statistic: unknown context '{}'", h),
+                120301,
+            )
+        }
     };
     let ctx = entry.context.lock().unwrap();
     let mut stats = ContextStats::default();
@@ -431,10 +456,18 @@ pub extern "system" fn ce_context_get_context_window(
     let h = extract_jstring(&mut env, handle);
     let entry = match lookup_context(&h) {
         Some(e) => e,
-        None => return jni_error_json(&mut env, &format!("getContextWindow: unknown context '{}'", h), 120301),
+        None => {
+            return jni_error_json(
+                &mut env,
+                &format!("getContextWindow: unknown context '{}'", h),
+                120301,
+            )
+        }
     };
-    let system_msgs: Vec<BaseMessage> = parse_json(&extract_jstring(&mut env, system_msgs_json)).unwrap_or_default();
-    let tools: Vec<ToolInfo> = parse_json(&extract_jstring(&mut env, tools_json)).unwrap_or_default();
+    let system_msgs: Vec<BaseMessage> =
+        parse_json(&extract_jstring(&mut env, system_msgs_json)).unwrap_or_default();
+    let tools: Vec<ToolInfo> =
+        parse_json(&extract_jstring(&mut env, tools_json)).unwrap_or_default();
     let window_size: Option<u32> = parse_json(&extract_jstring(&mut env, window_size_json));
     let dialogue_round: Option<u32> = parse_json(&extract_jstring(&mut env, dialogue_round_json));
     let mut kwargs: HashMap<String, Value> =
@@ -448,12 +481,21 @@ pub extern "system" fn ce_context_get_context_window(
         let dr = dialogue_round.filter(|&r| r > 0);
         // `get_context_window` is `async` (processors may call `Model::invoke`);
         // drive it on the crate `TOKIO_RUNTIME` (Java callers are synchronous).
-        crate::TOKIO_RUNTIME
-            .block_on(ctx.get_context_window(system_msgs, tools, ws, dr, &mut kwargs))
+        crate::TOKIO_RUNTIME.block_on(ctx.get_context_window(
+            system_msgs,
+            tools,
+            ws,
+            dr,
+            &mut kwargs,
+        ))
     };
     match serde_json::to_value(&window) {
         Ok(v) => jni_ok_json(&mut env, &v),
-        Err(e) => jni_error_json(&mut env, &format!("getContextWindow serialize: {}", e), 120302),
+        Err(e) => jni_error_json(
+            &mut env,
+            &format!("getContextWindow serialize: {}", e),
+            120302,
+        ),
     }
 }
 
@@ -476,7 +518,13 @@ pub extern "system" fn ce_context_compress(
     let h = extract_jstring(&mut env, handle);
     let entry = match lookup_context(&h) {
         Some(e) => e,
-        None => return jni_error_json(&mut env, &format!("compressContext: unknown context '{}'", h), 120301),
+        None => {
+            return jni_error_json(
+                &mut env,
+                &format!("compressContext: unknown context '{}'", h),
+                120301,
+            )
+        }
     };
     let processor_types: Option<Vec<String>> = {
         let s = extract_jstring(&mut env, processor_types_json);
@@ -495,13 +543,10 @@ pub extern "system" fn ce_context_compress(
         let mut ctx = entry.context.lock().unwrap();
         // `compress_context` is `async` (compression processors call
         // `Model::invoke`); drive it on the crate `TOKIO_RUNTIME`.
-        crate::TOKIO_RUNTIME
-            .block_on(ctx.compress_context(processor_types.as_deref(), &mut kwargs))
+        crate::TOKIO_RUNTIME.block_on(ctx.compress_context(processor_types.as_deref(), &mut kwargs))
     };
     jni_ok_json(&mut env, &Value::String(result))
 }
-
-
 
 // ---------------------------------------------------------------------------
 // Registration
@@ -599,5 +644,7 @@ pub fn register_context_engine_methods(env: &mut JNIEnv) {
     ];
 
     env.register_native_methods(CLASS_PATH, &methods)
-        .unwrap_or_else(|e| log::error!("Failed to register JniContextEngine native methods: {}", e));
+        .unwrap_or_else(|e| {
+            log::error!("Failed to register JniContextEngine native methods: {}", e)
+        });
 }

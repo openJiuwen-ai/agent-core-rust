@@ -142,5 +142,7 @@ pub fn register_token_counter_methods(env: &mut JNIEnv) {
     ];
 
     env.register_native_methods(CLASS_PATH, &methods)
-        .unwrap_or_else(|e| log::error!("Failed to register JniTokenCounter native methods: {}", e));
+        .unwrap_or_else(|e| {
+            log::error!("Failed to register JniTokenCounter native methods: {}", e)
+        });
 }

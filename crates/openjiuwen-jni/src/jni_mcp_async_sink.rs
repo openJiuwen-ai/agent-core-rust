@@ -16,8 +16,7 @@ use serde_json::Value;
 
 use crate::registry::get_duplex_react_agent;
 
-const BRIDGE_CLASS: &str =
-    "com/openjiuwen/core/duplexagent/async/JniMcpAsyncTaskResultSinkBridge";
+const BRIDGE_CLASS: &str = "com/openjiuwen/core/duplexagent/async/JniMcpAsyncTaskResultSinkBridge";
 
 struct JniMcpAsyncTaskResultSink {
     sink_ref: GlobalRef,
@@ -102,10 +101,8 @@ pub fn register_mcp_async_sink_methods(env: &mut JNIEnv) {
         sig: jni::strings::JNIString::from("(Ljava/lang/Object;)V"),
         fn_ptr: duplex_native_set_mcp_async_task_result_sink as *mut std::ffi::c_void,
     }];
-    if let Err(e) = env.register_native_methods(
-        "com/openjiuwen/jni/JniDuplexReActAgent",
-        &methods,
-    ) {
+    if let Err(e) = env.register_native_methods("com/openjiuwen/jni/JniDuplexReActAgent", &methods)
+    {
         log::error!("Failed to register setMcpAsyncTaskResultSink native: {}", e);
     }
 }
@@ -143,9 +140,8 @@ pub extern "system" fn duplex_native_set_mcp_async_task_result_sink(
         );
         return;
     };
-    let rust_sink: Arc<dyn McpAsyncTaskResultSink> = Arc::new(JniMcpAsyncTaskResultSink {
-        sink_ref: global,
-    });
+    let rust_sink: Arc<dyn McpAsyncTaskResultSink> =
+        Arc::new(JniMcpAsyncTaskResultSink { sink_ref: global });
     agent.set_mcp_async_task_result_sink_shared(Some(rust_sink));
     log::info!(
         "[BARGE-ATTR] setMcpAsyncTaskResultSink installed agentId={}",

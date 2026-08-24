@@ -4,7 +4,7 @@ use std::sync::Arc;
 use jni::objects::JValue;
 use jni::JNIEnv;
 
-use openjiuwen_core::common::exception::{BaseError, StatusCode, build_error};
+use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
 use openjiuwen_core::foundation::tool::tool_card::{Tool, ToolCard};
 
 /// JniCallbackTool — wraps a Java JniToolCallback object as a Rust Tool.
@@ -31,8 +31,12 @@ fn call_java_callback(
     callback_ref: &jni::objects::GlobalRef,
     inputs_json: &str,
 ) -> Result<serde_json::Value, BaseError> {
-    let j_inputs = env.new_string(inputs_json)
-        .map_err(|e| build_error(StatusCode::ToolExecutionError, format!("Failed to create JNI string: {}", e)))?;
+    let j_inputs = env.new_string(inputs_json).map_err(|e| {
+        build_error(
+            StatusCode::ToolExecutionError,
+            format!("Failed to create JNI string: {}", e),
+        )
+    })?;
 
     let result = env.call_method(
         callback_ref,
@@ -46,9 +50,7 @@ fn call_java_callback(
             let result_str = match jvalue.l() {
                 Ok(obj) => {
                     let js = jni::objects::JString::from(obj);
-                    env.get_string(&js)
-                        .map(|s| s.into())
-                        .unwrap_or_default()
+                    env.get_string(&js).map(|s| s.into()).unwrap_or_default()
                 }
                 Err(_) => String::new(),
             };
@@ -56,11 +58,18 @@ fn call_java_callback(
             if result_str.is_empty() {
                 Ok(serde_json::Value::Null)
             } else {
-                serde_json::from_str(&result_str)
-                    .map_err(|e| build_error(StatusCode::ToolExecutionError, format!("Failed to parse tool result JSON: {}", e)))
+                serde_json::from_str(&result_str).map_err(|e| {
+                    build_error(
+                        StatusCode::ToolExecutionError,
+                        format!("Failed to parse tool result JSON: {}", e),
+                    )
+                })
             }
         }
-        Err(e) => Err(build_error(StatusCode::ToolExecutionError, format!("Java callback invocation failed: {}", e))),
+        Err(e) => Err(build_error(
+            StatusCode::ToolExecutionError,
+            format!("Java callback invocation failed: {}", e),
+        )),
     }
 }
 
@@ -81,14 +90,25 @@ impl Tool for JniCallbackTool {
         tokio::task::spawn_blocking(move || {
             let vm_ptr = crate::JVM_RAW.load(std::sync::atomic::Ordering::SeqCst);
             if vm_ptr.is_null() {
-                return Err(build_error(StatusCode::ToolExecutionError, "JVM not initialized"));
+                return Err(build_error(
+                    StatusCode::ToolExecutionError,
+                    "JVM not initialized",
+                ));
             }
 
-            let vm = unsafe { jni::JavaVM::from_raw(vm_ptr) }
-                .map_err(|e| build_error(StatusCode::ToolExecutionError, format!("Failed to reconstruct JavaVM: {}", e)))?;
+            let vm = unsafe { jni::JavaVM::from_raw(vm_ptr) }.map_err(|e| {
+                build_error(
+                    StatusCode::ToolExecutionError,
+                    format!("Failed to reconstruct JavaVM: {}", e),
+                )
+            })?;
 
-            let mut env = vm.attach_current_thread_permanently()
-                .map_err(|e| build_error(StatusCode::ToolExecutionError, format!("Failed to attach to JVM: {}", e)))?;
+            let mut env = vm.attach_current_thread_permanently().map_err(|e| {
+                build_error(
+                    StatusCode::ToolExecutionError,
+                    format!("Failed to attach to JVM: {}", e),
+                )
+            })?;
 
             call_java_callback(&mut env, callback_ref.as_ref(), &inputs_json)
         })

@@ -35,10 +35,12 @@ use async_trait::async_trait;
 
 use jni::objects::JValue;
 
-use openjiuwen_core::common::exception::{BaseError, StatusCode, build_error};
+use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
 use openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle;
 use openjiuwen_core::duplexagent::schema::react_round_context as rrc;
-use openjiuwen_core::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail, SessionRef};
+use openjiuwen_core::single_agent::rail::{
+    AgentCallbackContext, AgentCallbackEvent, AgentRail, SessionRef,
+};
 use serde_json::{json, Map, Value};
 
 /// Java class path of the singleagent dispatch helper.
@@ -111,7 +113,10 @@ impl JniCallbackRail {
         if let Some(payload) = rrc::get_remote_delegation_progress_payload() {
             // Shape expected by Java RemoteDelegationProgressPayload.fromProgressMap.
             let mut pm = Map::new();
-            pm.insert("sessionId".into(), Value::String(payload.sa_session_id.clone()));
+            pm.insert(
+                "sessionId".into(),
+                Value::String(payload.sa_session_id.clone()),
+            );
             pm.insert("stage".into(), Value::String(payload.stage.clone()));
             if let Some(message) = payload.message.clone() {
                 pm.insert("message".into(), Value::String(message));
@@ -179,11 +184,19 @@ impl JniCallbackRail {
                 ));
             }
 
-            let vm = unsafe { jni::JavaVM::from_raw(vm_ptr) }
-                .map_err(|e| build_error(StatusCode::AgentControllerRuntimeError, format!("Failed to reconstruct JavaVM: {}", e)))?;
+            let vm = unsafe { jni::JavaVM::from_raw(vm_ptr) }.map_err(|e| {
+                build_error(
+                    StatusCode::AgentControllerRuntimeError,
+                    format!("Failed to reconstruct JavaVM: {}", e),
+                )
+            })?;
 
-            let mut env = vm.attach_current_thread_permanently()
-                .map_err(|e| build_error(StatusCode::AgentControllerRuntimeError, format!("Failed to attach to JVM: {}", e)))?;
+            let mut env = vm.attach_current_thread_permanently().map_err(|e| {
+                build_error(
+                    StatusCode::AgentControllerRuntimeError,
+                    format!("Failed to attach to JVM: {}", e),
+                )
+            })?;
 
             // Mirror Java RunnerA2aAgentHandler / ReActTaskExecutor:
             // bind DeferredA2aHandoffSettle ThreadLocal from rust task-local so
@@ -191,13 +204,27 @@ impl JniCallbackRail {
             let a2a_for_tls = deferred_a2a_handoff_settle::current_a2a_task_id();
             bind_java_deferred_a2a_task_id(&mut env, a2a_for_tls.as_deref());
 
-            let inputs_jstr = env.new_string(&inputs_json)
-                .map_err(|e| build_error(StatusCode::AgentControllerRuntimeError, format!("Failed to create inputs jstring: {}", e)))?;
-            let extra_jstr = env.new_string(&extra_json)
-                .map_err(|e| build_error(StatusCode::AgentControllerRuntimeError, format!("Failed to create extra jstring: {}", e)))?;
+            let inputs_jstr = env.new_string(&inputs_json).map_err(|e| {
+                build_error(
+                    StatusCode::AgentControllerRuntimeError,
+                    format!("Failed to create inputs jstring: {}", e),
+                )
+            })?;
+            let extra_jstr = env.new_string(&extra_json).map_err(|e| {
+                build_error(
+                    StatusCode::AgentControllerRuntimeError,
+                    format!("Failed to create extra jstring: {}", e),
+                )
+            })?;
             let exc_jstr = match &exception_msg {
-                Some(m) => env.new_string(m)
-                    .map_err(|e| build_error(StatusCode::AgentControllerRuntimeError, format!("Failed to create exception jstring: {}", e)))?
+                Some(m) => env
+                    .new_string(m)
+                    .map_err(|e| {
+                        build_error(
+                            StatusCode::AgentControllerRuntimeError,
+                            format!("Failed to create exception jstring: {}", e),
+                        )
+                    })?
                     .into(),
                 None => jni::objects::JObject::null(),
             };
@@ -297,9 +324,8 @@ impl JniCallbackRail {
 /// `DeferredA2aHandoffSettle.bindA2aTaskId`.
 fn bind_java_deferred_a2a_task_id(env: &mut jni::JNIEnv, a2a_task_id: Option<&str>) {
     let ok = (|| -> jni::errors::Result<()> {
-        let class = env.find_class(
-            "com/openjiuwen/core/duplexagent/schema/DeferredA2aHandoffSettle",
-        )?;
+        let class =
+            env.find_class("com/openjiuwen/core/duplexagent/schema/DeferredA2aHandoffSettle")?;
         let arg = match a2a_task_id {
             Some(id) if !id.trim().is_empty() => {
                 let jstr = env.new_string(id)?;

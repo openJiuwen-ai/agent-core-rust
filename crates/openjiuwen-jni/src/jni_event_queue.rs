@@ -126,11 +126,7 @@ pub extern "system" fn eq_native_create(
 
 /// `nativeDispose(String handle)`
 #[no_mangle]
-pub extern "system" fn eq_native_dispose(
-    mut env: JNIEnv,
-    _class: JClass,
-    handle: JString,
-) {
+pub extern "system" fn eq_native_dispose(mut env: JNIEnv, _class: JClass, handle: JString) {
     let h = extract_jstring(&mut env, handle);
     EQ_REGISTRY.lock().unwrap().remove(&h);
 }
@@ -152,11 +148,7 @@ pub extern "system" fn eq_native_set_event_handler(
 ) {
     let h = extract_jstring(&mut env, handle);
     let hj = extract_jstring(&mut env, handler_json);
-    log::debug!(
-        "eq_set_event_handler: handle={} handler_class={}",
-        h,
-        hj
-    );
+    log::debug!("eq_set_event_handler: handle={} handler_class={}", h, hj);
 }
 
 /// `nativeSubscribe(String handle, String agentId, String sessionId)`
@@ -237,25 +229,26 @@ pub extern "system" fn eq_native_publish_event(
     // event_type (more robust than `#[serde(untagged)]` elimination, and
     // surfaces malformed events instead of silently mistyping them).
     let et_str = val.get("event_type").and_then(|v| v.as_str());
-    let event_result: Result<ControllerEvent, serde_json::Error> = match et_str.and_then(parse_event_type) {
-        Some(EventType::Input) => serde_json::from_value::<InputEvent>(val).map(ControllerEvent::Input),
-        Some(EventType::TaskInteraction) => {
-            serde_json::from_value::<TaskInteractionEvent>(val).map(ControllerEvent::TaskInteraction)
-        }
-        Some(EventType::TaskCompletion) => {
-            serde_json::from_value::<TaskCompletionEvent>(val).map(ControllerEvent::TaskCompletion)
-        }
-        Some(EventType::TaskFailed) => {
-            serde_json::from_value::<TaskFailedEvent>(val).map(ControllerEvent::TaskFailed)
-        }
-        Some(EventType::FollowUp) => {
-            serde_json::from_value::<FollowUpEvent>(val).map(ControllerEvent::FollowUp)
-        }
-        None => {
-            log::error!("eq_publish_event: unknown/missing event_type");
-            return;
-        }
-    };
+    let event_result: Result<ControllerEvent, serde_json::Error> =
+        match et_str.and_then(parse_event_type) {
+            Some(EventType::Input) => {
+                serde_json::from_value::<InputEvent>(val).map(ControllerEvent::Input)
+            }
+            Some(EventType::TaskInteraction) => serde_json::from_value::<TaskInteractionEvent>(val)
+                .map(ControllerEvent::TaskInteraction),
+            Some(EventType::TaskCompletion) => serde_json::from_value::<TaskCompletionEvent>(val)
+                .map(ControllerEvent::TaskCompletion),
+            Some(EventType::TaskFailed) => {
+                serde_json::from_value::<TaskFailedEvent>(val).map(ControllerEvent::TaskFailed)
+            }
+            Some(EventType::FollowUp) => {
+                serde_json::from_value::<FollowUpEvent>(val).map(ControllerEvent::FollowUp)
+            }
+            None => {
+                log::error!("eq_publish_event: unknown/missing event_type");
+                return;
+            }
+        };
     let event: ControllerEvent = match event_result {
         Ok(e) => e,
         Err(e) => {
@@ -311,7 +304,6 @@ pub fn register_event_queue_methods(env: &mut JNIEnv) {
         },
     ];
 
-    env.register_native_methods(CLASS_PATH, &methods).unwrap_or_else(|e| {
-        log::error!("Failed to register JniEventQueue native methods: {}", e)
-    });
+    env.register_native_methods(CLASS_PATH, &methods)
+        .unwrap_or_else(|e| log::error!("Failed to register JniEventQueue native methods: {}", e));
 }

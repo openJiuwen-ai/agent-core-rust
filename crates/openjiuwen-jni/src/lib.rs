@@ -4,40 +4,41 @@
 //! loadable by the JVM. Java classes in `com.openjiuwen.jni` declare
 //! native methods that are registered via `JNI_OnLoad`.
 
-mod registry;
-mod helpers;
-mod jni_callback_tool;
-mod jni_stream_callback;
-mod jni_callback_rail;
-mod jni_callback_matcher;
-mod jni_callback_duplex_task_executor;
-mod jni_checkpointer;
-mod jni_mcp;
-mod jni_a2a;
-mod jni_a2a_remote_client;
-mod jni_streaming_remote_agent;
 mod a2a_server_executor;
-mod react_agent;
 mod controller_agent;
 mod duplex_react_agent;
-mod jni_sysop;
-mod jni_model;
-mod jni_chunk_merge;
-mod jni_runner;
-mod jni_context_engine;
-mod jni_redis_store;
-mod jni_token_counter;
-mod jni_inmemory_checkpointer;
-mod jni_task_manager;
-mod jni_event_queue;
-mod jni_task_scheduler;
-mod jni_remote_tool_column;
-mod jni_mcp_async_task_ops;
-mod jni_mcp_async_sink;
+mod helpers;
+mod jni_a2a;
+mod jni_a2a_remote_client;
 mod jni_agent_session;
 mod jni_barge_mirror;
 mod jni_bg_completion_formatter;
+mod jni_callback_duplex_task_executor;
+mod jni_callback_matcher;
+mod jni_callback_rail;
+mod jni_callback_tool;
+mod jni_checkpointer;
+mod jni_chunk_merge;
+mod jni_context_engine;
+mod jni_event_queue;
+mod jni_gated_barge_cancel;
+mod jni_inmemory_checkpointer;
 mod jni_jul_log;
+mod jni_mcp;
+mod jni_mcp_async_sink;
+mod jni_mcp_async_task_ops;
+mod jni_model;
+mod jni_redis_store;
+mod jni_remote_tool_column;
+mod jni_runner;
+mod jni_stream_callback;
+mod jni_streaming_remote_agent;
+mod jni_sysop;
+mod jni_task_manager;
+mod jni_task_scheduler;
+mod jni_token_counter;
+mod react_agent;
+mod registry;
 
 use std::sync::atomic::{AtomicPtr, Ordering};
 
@@ -73,7 +74,8 @@ pub extern "system" fn JNI_OnLoad(
     let vm = unsafe { JavaVM::from_raw(vm_ptr) }
         .expect("Failed to create JavaVM from raw pointer in JNI_OnLoad");
 
-    let mut env = vm.get_env()
+    let mut env = vm
+        .get_env()
         .expect("Failed to get JNIEnv from JavaVM in JNI_OnLoad");
 
     react_agent::register_react_agent_methods(&mut env);
@@ -101,6 +103,7 @@ pub extern "system" fn JNI_OnLoad(
     jni_mcp_async_sink::register_mcp_async_sink_methods(&mut env);
     jni_agent_session::register_agent_session_methods(&mut env);
     jni_barge_mirror::register_barge_mirror(&mut env);
+    jni_gated_barge_cancel::register_gated_barge_cancel_methods(&mut env);
 
     log::info!("openjiuwen-jni JNI_OnLoad complete");
 

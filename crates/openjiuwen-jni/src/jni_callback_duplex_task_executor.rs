@@ -1,7 +1,7 @@
 //! JNI wrapper: Java {@code JniDuplexTaskExecutor} → rust {@code DuplexTaskExecutor}.
 
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use jni::objects::{GlobalRef, JString, JValue};
@@ -109,10 +109,7 @@ impl JniDuplexTaskExecutorBridge {
             executor_ref.as_obj(),
             method,
             sig,
-            &[
-                JValue::Object(&j_a.into()),
-                JValue::Object(&j_b.into()),
-            ],
+            &[JValue::Object(&j_a.into()), JValue::Object(&j_b.into())],
         );
         match result {
             Ok(jv) => match jv.l() {
@@ -225,7 +222,8 @@ impl DuplexTaskExecutor for JniDuplexTaskExecutorBridge {
     }
 
     async fn can_pause(&self, task_id: &str, session_id: &str) -> PauseCheckResult {
-        let raw = tokio::task::block_in_place(|| self.call_string2("canPause", task_id, session_id));
+        let raw =
+            tokio::task::block_in_place(|| self.call_string2("canPause", task_id, session_id));
         let (can, reason) = Self::parse_can_result(&raw);
         PauseCheckResult::new(can, reason)
     }

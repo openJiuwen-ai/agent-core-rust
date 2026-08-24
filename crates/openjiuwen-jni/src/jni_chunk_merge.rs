@@ -14,9 +14,9 @@
 //! round-trips losslessly. The merge algorithm is the faithful port of the
 //! agent-core-java streaming-merge semantics.
 
-use jni::JNIEnv;
 use jni::objects::{JClass, JString};
 use jni::sys::jstring;
+use jni::JNIEnv;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -143,7 +143,10 @@ fn merge(left: JAssistantMessageChunk, right: &JAssistantMessageChunk) -> JAssis
                 if !bucket.contains_key(&k) {
                     order.push(k.clone());
                 }
-                bucket.entry(k).and_modify(|e| merge_tool_call(e, tc)).or_insert_with(|| tc.clone());
+                bucket
+                    .entry(k)
+                    .and_modify(|e| merge_tool_call(e, tc))
+                    .or_insert_with(|| tc.clone());
             }
         }
         // Merge in the right fragments.
@@ -157,8 +160,15 @@ fn merge(left: JAssistantMessageChunk, right: &JAssistantMessageChunk) -> JAssis
                 .and_modify(|e| merge_tool_call(e, tc))
                 .or_insert_with(|| tc.clone());
         }
-        let merged: Vec<JToolCall> = order.into_iter().filter_map(|k| bucket.remove(&k)).collect();
-        out.tool_calls = if merged.is_empty() { None } else { Some(merged) };
+        let merged: Vec<JToolCall> = order
+            .into_iter()
+            .filter_map(|k| bucket.remove(&k))
+            .collect();
+        out.tool_calls = if merged.is_empty() {
+            None
+        } else {
+            Some(merged)
+        };
     }
 
     // Last-wins fields.
@@ -213,7 +223,9 @@ fn merge_tool_call(dst: &mut JToolCall, src: &JToolCall) {
 pub fn register_chunk_merge_methods(env: &mut JNIEnv) {
     let methods = [jni::NativeMethod {
         name: jni::strings::JNIString::from("nativeMergeChunks"),
-        sig: jni::strings::JNIString::from("(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
+        sig: jni::strings::JNIString::from(
+            "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+        ),
         fn_ptr: chunk_merge_native as *mut std::ffi::c_void,
     }];
 
@@ -245,7 +257,8 @@ pub extern "system" fn chunk_merge_native(
                 .map_err(|e| format!("nativeMergeChunks: invalid right json: {}", e))?
         };
         let merged = merge(left, &right);
-        serde_json::to_string(&merged).map_err(|e| format!("nativeMergeChunks: serialize failed: {}", e))
+        serde_json::to_string(&merged)
+            .map_err(|e| format!("nativeMergeChunks: serialize failed: {}", e))
     })();
 
     match result {
@@ -269,7 +282,10 @@ mod tests {
             ..Default::default()
         };
         let merged = merge(left, &right);
-        assert_eq!(merged.content, Some(serde_json::Value::String("hello".to_string())));
+        assert_eq!(
+            merged.content,
+            Some(serde_json::Value::String("hello".to_string()))
+        );
     }
 
     #[test]

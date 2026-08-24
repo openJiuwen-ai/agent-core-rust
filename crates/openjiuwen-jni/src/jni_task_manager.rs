@@ -236,7 +236,11 @@ fn denormalize_task_value(v: &mut Value) {
 /// scheduler loop) would silently find no tasks.
 fn normalize_task_filter(v: &mut Value) {
     if let Some(obj) = v.as_object_mut() {
-        if let Some(status) = obj.get("status").and_then(|s| s.as_str()).map(|s| s.to_string()) {
+        if let Some(status) = obj
+            .get("status")
+            .and_then(|s| s.as_str())
+            .map(|s| s.to_string())
+        {
             let ts = parse_task_status(&status);
             obj.insert(
                 "status".to_string(),
@@ -462,7 +466,11 @@ pub extern "system" fn tm_native_update_task_status_with_err(
         None => return,
     };
     let status = parse_task_status(&sstr);
-    let err_ref = if emsg.is_empty() { None } else { Some(emsg.as_str()) };
+    let err_ref = if emsg.is_empty() {
+        None
+    } else {
+        Some(emsg.as_str())
+    };
     crate::TOKIO_RUNTIME.block_on(async move {
         mgr.update_task_status(&tid, status, err_ref).await;
     });
@@ -470,7 +478,11 @@ pub extern "system" fn tm_native_update_task_status_with_err(
 
 /// `nativeGetState(String handle) -> String stateJson`
 #[no_mangle]
-pub extern "system" fn tm_native_get_state(mut env: JNIEnv, _class: JClass, handle: JString) -> jstring {
+pub extern "system" fn tm_native_get_state(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: JString,
+) -> jstring {
     let h = extract_jstring(&mut env, handle);
     let mgr = match lookup(&h) {
         Some(m) => m,
@@ -547,9 +559,7 @@ pub fn register_task_manager_methods(env: &mut JNIEnv) {
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeRemoveTask"),
-            sig: jni::strings::JNIString::from(
-                "(Ljava/lang/String;Ljava/lang/String;)V",
-            ),
+            sig: jni::strings::JNIString::from("(Ljava/lang/String;Ljava/lang/String;)V"),
             fn_ptr: tm_native_remove_task as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
@@ -578,9 +588,8 @@ pub fn register_task_manager_methods(env: &mut JNIEnv) {
         },
     ];
 
-    env.register_native_methods(CLASS_PATH, &methods).unwrap_or_else(|e| {
-        log::error!("Failed to register JniTaskManager native methods: {}", e)
-    });
+    env.register_native_methods(CLASS_PATH, &methods)
+        .unwrap_or_else(|e| log::error!("Failed to register JniTaskManager native methods: {}", e));
 }
 
 #[cfg(test)]
@@ -657,7 +666,14 @@ mod tests {
     /// 2026-07-28 11:22:15Z in logs/system.log.
     #[test]
     fn normalize_status_kebab_enables_deserialize() {
-        for raw in ["SUBMITTED", "submitted", "Submitted", "input-required", "INPUT_REQUIRED", "InputRequired"] {
+        for raw in [
+            "SUBMITTED",
+            "submitted",
+            "Submitted",
+            "input-required",
+            "INPUT_REQUIRED",
+            "InputRequired",
+        ] {
             let mut v = json!({
                 "session_id": "s1",
                 "task_id": "t1",
@@ -665,9 +681,17 @@ mod tests {
                 "status": raw,
             });
             normalize_task_value(&mut v);
-            let task: Task = serde_json::from_value(v.clone())
-                .unwrap_or_else(|e| panic!("status=\"{raw}\" normalized to {} but failed: {e}", v["status"]));
-            assert_ne!(task.status, TaskStatus::Unknown, "status=\"{raw}\" should not map to Unknown");
+            let task: Task = serde_json::from_value(v.clone()).unwrap_or_else(|e| {
+                panic!(
+                    "status=\"{raw}\" normalized to {} but failed: {e}",
+                    v["status"]
+                )
+            });
+            assert_ne!(
+                task.status,
+                TaskStatus::Unknown,
+                "status=\"{raw}\" should not map to Unknown"
+            );
         }
         // the kebab form must be exactly what serde emits (round-trip check)
         let mut v = json!({"status": "SUBMITTED"});
