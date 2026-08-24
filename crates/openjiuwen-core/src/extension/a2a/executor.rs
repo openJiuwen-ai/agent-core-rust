@@ -36,24 +36,25 @@ use tokio::sync::mpsc;
 use tokio::time::{sleep_until, Instant};
 use tokio_stream::wrappers::ReceiverStream;
 
-use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
-use openjiuwen_core::controller::schema::event::InputEvent;
-use openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle as deferred_a2a_settle;
-use openjiuwen_core::extension::a2a::server::{
+use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::controller::schema::event::InputEvent;
+use crate::duplexagent::schema::deferred_a2a_handoff_settle as deferred_a2a_settle;
+use crate::extension::a2a::server::{
     A2AError, AgentExecutor, ExecutorContext, Message, Part, Role, StreamResponse, Task, TaskState,
     TaskStatus,
 };
-use openjiuwen_core::extension::a2a::stream_mapper::{
-    artifact_update, attach_terminal_message, chunk_is_agent_end, complete_responses,
-    extract_payload_text, is_terminal_task_response, llm_delta_text, map_controller_chunk,
-    map_react_schema, settle_text_from_accumulated, status_update, task_state,
-    with_deferred_a2a_task_id, SUPERSEDED_HANDOFF_FALLBACK_OUTPUT,
+use crate::extension::a2a::stream_mapper::{
+    artifact_update, artifact_update_with_meta, attach_terminal_message, chunk_is_agent_end,
+    complete_responses, extract_payload_text, is_terminal_task_response, llm_delta_text,
+    map_controller_chunk, map_react_schema, settle_text_from_accumulated, status_update,
+    task_state, with_deferred_a2a_task_id, SUPERSEDED_HANDOFF_FALLBACK_OUTPUT,
+    A2A_ARTIFACT_STATUS_DELEGATION_PROGRESS, A2A_ARTIFACT_STATUS_KEY,
 };
-use openjiuwen_core::extension::a2a::transformer::from_a2a_message;
-use openjiuwen_core::session::session::create_agent_session;
-use openjiuwen_core::session::stream::StreamMode;
+use crate::extension::a2a::transformer::from_a2a_message;
+use crate::session::session::create_agent_session;
+use crate::session::stream::StreamMode;
 
-use crate::registry::{get_controller_agent, get_duplex_react_agent, get_react_agent};
+use crate::extension::a2a::agent_registry::{get_controller_agent, get_duplex_react_agent, get_react_agent};
 
 /// After DA emits AGENT_END (e.g. barge handoff_close) without a following
 /// `task_completion`, wait this long for a terminal controller chunk before
@@ -98,7 +99,7 @@ impl AgentExecutor for RustA2aExecutor {
         // Emit Working as StatusUpdate so SA first_event matches the Java
         // emitter.startWork() shape (eventKind=status_update), not bare Task.
         let _ = tx.try_send(Ok(status_update(TaskState::Working, &task_id, &context_id)));
-        crate::TOKIO_RUNTIME.spawn(async move {
+        tokio::spawn(async move {
             if let Err(e) = drive_agent(&agent_id, inputs, &task_id, &context_id, tx).await {
                 log::error!(
                     "RustA2aExecutor: agent {} drive failed: {}",
@@ -270,7 +271,7 @@ async fn drive_agent(
 /// - after AGENT_END without task_completion, grace-settle so SA does not hang
 async fn drive_duplex_react_agent(
     arc: std::sync::Arc<
-        openjiuwen_core::duplexagent::react::react_controller_agent::DuplexReActAgent,
+        crate::duplexagent::react::react_controller_agent::DuplexReActAgent,
     >,
     inputs: Value,
     agent_id: &str,
@@ -464,8 +465,28 @@ async fn settle_duplex_stream_end(
             );
             if deferred_a2a_settle::is_delegation_progress_type(Some(&result_type)) {
                 if !text.trim().is_empty() {
+                    // Java `delegationProgressMetadata`: mark mid-flight progress
+                    // with `status=7` (+ optional `stage` from `_meta.stage`),
+                    // mirroring the DA→SA code the SA relies on.
+                    let mut meta = HashMap::from([(
+                        A2A_ARTIFACT_STATUS_KEY.to_string(),
+                        Value::from(A2A_ARTIFACT_STATUS_DELEGATION_PROGRESS),
+                    )]);
+                    if let Some(stage) = settled
+                        .get("_meta")
+                        .and_then(|v| v.get("stage"))
+                        .and_then(|v| v.as_str())
+                    {
+                        meta.insert("stage".to_string(), Value::String(stage.to_string()));
+                    }
                     if tx
-                        .send(Ok(artifact_update(text, task_id, context_id, false)))
+                        .send(Ok(artifact_update_with_meta(
+                            text,
+                            task_id,
+                            context_id,
+                            false,
+                            Some(meta),
+                        )))
                         .await
                         .is_err()
                     {
@@ -526,7 +547,12 @@ async fn settle_duplex_stream_end(
                 result_type,
                 settle_body.len()
             );
-            for resp in complete_responses(settle_body, task_id, context_id) {
+            // Java `settleCompleteMetadata`: `settled.get("error")` selects the
+            // DA→SA code — 8 (answer) vs 9 (error/cancelled). Without this the
+            // error payload (deferred_a2a_handoff_settle::fail writes
+            // {"error": true, ...}) would surface as a normal completion.
+            let is_error = settled.get("error").and_then(|v| v.as_bool()).unwrap_or(false);
+            for resp in complete_responses(settle_body, task_id, context_id, is_error) {
                 if tx.send(Ok(resp)).await.is_err() {
                     return;
                 }
@@ -542,7 +568,7 @@ async fn settle_duplex_stream_end(
         context_id,
         settle_text.len()
     );
-    for resp in complete_responses(settle_text, task_id, context_id) {
+    for resp in complete_responses(settle_text, task_id, context_id, false) {
         if tx.send(Ok(resp)).await.is_err() {
             return;
         }
@@ -586,11 +612,11 @@ mod tests {
     /// model call, but never with the not-found error).
     #[tokio::test]
     async fn drive_agent_finds_duplex_registry_agents() {
-        use crate::registry::{register_duplex_react_agent, remove_duplex_react_agent};
-        use openjiuwen_core::duplexagent::react::react_controller_agent::DuplexReActAgent;
-        use openjiuwen_core::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
-        use openjiuwen_core::single_agent::agent_card::AgentCard;
-        use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
+        use crate::extension::a2a::agent_registry::{register_duplex_react_agent, remove_duplex_react_agent};
+        use crate::duplexagent::react::react_controller_agent::DuplexReActAgent;
+        use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
+        use crate::single_agent::agent_card::AgentCard;
+        use crate::single_agent::react_agent_config::ReActAgentConfig;
         use std::sync::Arc;
 
         let mut rc = ReActAgentConfig::new();

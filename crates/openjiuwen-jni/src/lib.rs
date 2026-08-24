@@ -4,7 +4,6 @@
 //! loadable by the JVM. Java classes in `com.openjiuwen.jni` declare
 //! native methods that are registered via `JNI_OnLoad`.
 
-mod a2a_server_executor;
 mod controller_agent;
 mod duplex_react_agent;
 mod helpers;
@@ -38,7 +37,6 @@ mod jni_task_manager;
 mod jni_task_scheduler;
 mod jni_token_counter;
 mod react_agent;
-mod registry;
 
 use std::sync::atomic::{AtomicPtr, Ordering};
 

@@ -16,7 +16,7 @@ use openjiuwen_core::session::agent_session::{AgentSessionApi, TaskScopedAgentSe
 use openjiuwen_core::session::stream::OutputSchema;
 
 use crate::helpers::{extract_jstring, new_jstring};
-use crate::registry::list_duplex_react_agents;
+use openjiuwen_core::extension::a2a::agent_registry::list_duplex_react_agents;
 
 const CLASS_PATH: &str = "com/openjiuwen/jni/JniAgentSessionApi";
 

@@ -13,7 +13,7 @@ use crate::helpers::*;
 use crate::jni_callback_rail::JniCallbackRail;
 use crate::jni_callback_tool::JniCallbackTool;
 use crate::jni_stream_callback::JniStreamCallback;
-use crate::registry::{get_react_agent, register_react_agent, remove_react_agent};
+use openjiuwen_core::extension::a2a::agent_registry::{get_react_agent, register_react_agent, remove_react_agent};
 
 const CLASS_PATH: &str = "com/openjiuwen/jni/JniReActAgent";
 
