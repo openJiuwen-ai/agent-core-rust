@@ -274,10 +274,8 @@ public class A2ARemoteClient implements RemoteClient {
                 if (mapped == null || mapped.isEmpty()) {
                     continue;
                 }
-                if (handleNativeEvent(
-                        mapped, rawEvents, onEvent, timing, eventCounter, firstEventLogged, agentName)) {
-                    break;
-                }
+                handleNativeEvent(
+                        mapped, rawEvents, onEvent, timing, eventCounter, firstEventLogged, agentName);
             }
             timing.complete("invoke_complete", A2aTimingLog.extra(Map.of(
                     "taskId", activeTaskId,
@@ -321,7 +319,7 @@ public class A2ARemoteClient implements RemoteClient {
         return merged;
     }
 
-    private boolean handleNativeEvent(
+    private void handleNativeEvent(
             Map<String, Object> mapped,
             List<Map<String, Object>> rawEvents,
             Consumer<Map<String, Object>> onEvent,
@@ -349,24 +347,6 @@ public class A2ARemoteClient implements RemoteClient {
         } else {
             JniRemoteToolColumn.forwardWireEvent(mapped, agentName);
         }
-        if (A2aClientTaskSupport.isTerminalClientEvent(mapped)) {
-            timing.mark("terminal_event", A2aTimingLog.extra(Map.of(
-                    "taskId", activeTaskId,
-                    "eventIndex", eventIndex,
-                    "eventKind", A2aClientTaskSupport.describeMappedEventKind(mapped))));
-            return true;
-        }
-        // input-required is non-terminal in A2A, but for the caller it means "remote agent
-        // suspended to ask the user" - release the blocking wait early so the prompt can be
-        // surfaced to the user. The task stays in the remote TaskStore; a follow-up message
-        // (same task id) resumes it. See OpenJiuwenA2aAgentExecutor.requiresInput emission.
-        if (isInputRequiredEvent(mapped)) {
-            timing.mark("input_required_release", A2aTimingLog.extra(Map.of(
-                    "taskId", activeTaskId,
-                    "eventIndex", eventIndex)));
-            return true;
-        }
-        return false;
     }
 
     @SuppressWarnings("unchecked")
@@ -376,7 +356,12 @@ public class A2ARemoteClient implements RemoteClient {
         }
         try {
             Object parsed = MAPPER.readValue(json.trim(), Object.class);
+            if (parsed instanceof String message) {
+                throw new RuntimeException("A2A native stream failed: " + message);
+            }
             return parsed instanceof Map<?, ?> map ? (Map<String, Object>) map : null;
+        } catch (RuntimeException e) {
+            throw e;
         } catch (Exception e) {
             LOG.warn("A2ARemoteClient: skip unparseable native event: {}", json);
             return null;
@@ -390,20 +375,6 @@ public class A2ARemoteClient implements RemoteClient {
         }
         Object id = effectiveCard.get("id");
         return id != null && !String.valueOf(id).isBlank() ? String.valueOf(id) : "unknown";
-    }
-
-    @SuppressWarnings("unchecked")
-    private static boolean isInputRequiredEvent(Map<String, Object> mapped) {
-        Object statusUpdate = mapped.get("status_update");
-        if (!(statusUpdate instanceof Map<?, ?> statusUpdateMap)) {
-            return false;
-        }
-        Object status = ((Map<String, Object>) statusUpdateMap).get("status");
-        if (!(status instanceof Map<?, ?> statusMap)) {
-            return false;
-        }
-        Object state = ((Map<String, Object>) statusMap).get("state");
-        return state != null && String.valueOf(state).toLowerCase().contains("input");
     }
 
     private static String stringOrEmpty(Object value) {

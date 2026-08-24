@@ -12,7 +12,8 @@
 
 use std::time::Duration;
 
-use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::security::configure_http_client_ssl;
 
 /// The default well-known card path (mirrors Java's
 /// `WellKnownAgentCardResolver.DEFAULT_AGENT_CARD_PATH`).
@@ -31,11 +32,35 @@ pub const DEFAULT_TIMEOUT_SECS: u64 = 30;
 /// [`DEFAULT_AGENT_CARD_PATH`] when `None`/empty. `auth_headers` is an optional
 /// `Map<String,String>` of header → value (mirrors Java's `authHeaders`).
 /// `timeout_secs` overrides the 30s default (`0` → default).
+///
+/// TLS mirrors Java `WellKnownAgentCardResolver`'s `remoteClientConfig` branch
+/// (`:45-48`), which routes the card fetch through
+/// `A2aHttpClients.create(config)` so a per-agent cert / `verify=false` applies
+/// to card discovery too — not just to the JSON-RPC calls that follow.
+/// [`fetch_well_known_agent_card`] keeps the historical no-TLS-args signature;
+/// pass TLS settings via [`fetch_well_known_agent_card_with_tls`].
 pub async fn fetch_well_known_agent_card(
     base_url: &str,
     path: Option<&str>,
     auth_headers: Option<&serde_json::Value>,
     timeout_secs: u64,
+) -> Result<String, BaseError> {
+    fetch_well_known_agent_card_with_tls(base_url, path, auth_headers, timeout_secs, true, None)
+        .await
+}
+
+/// [`fetch_well_known_agent_card`] with explicit TLS settings.
+///
+/// `verify_ssl` / `ssl_cert` carry the same meaning as on
+/// [`crate::extension::a2a::A2aClientConfig`] and are applied by
+/// [`configure_http_client_ssl`] (no-op for non-`https` `base_url`).
+pub async fn fetch_well_known_agent_card_with_tls(
+    base_url: &str,
+    path: Option<&str>,
+    auth_headers: Option<&serde_json::Value>,
+    timeout_secs: u64,
+    verify_ssl: bool,
+    ssl_cert: Option<&str>,
 ) -> Result<String, BaseError> {
     if base_url.trim().is_empty() {
         return Err(build_error(
@@ -55,10 +80,14 @@ pub async fn fetch_well_known_agent_card(
         timeout_secs
     });
 
-    let client = reqwest::Client::builder()
-        .timeout(timeout)
-        .build()
-        .map_err(|e| build_error(StatusCode::SysOperationError, format!("reqwest build: {e}")))?;
+    let client = configure_http_client_ssl(
+        reqwest::Client::builder().timeout(timeout),
+        &url,
+        verify_ssl,
+        ssl_cert,
+    )
+    .build()
+    .map_err(|e| build_error(StatusCode::SysOperationError, format!("reqwest build: {e}")))?;
 
     let mut req = client.get(&url);
     if let Some(headers) = auth_headers {

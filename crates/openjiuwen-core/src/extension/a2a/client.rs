@@ -31,15 +31,14 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use tokio::sync::Mutex;
 
-use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::extension::a2a::http::build_client_factory;
 use crate::extension::a2a::transformer;
-use crate::extension::a2a::{
-    A2aClient, A2aClientConfig, A2aEvent, A2aEventStream, DEFAULT_TIMEOUT,
-};
+use crate::extension::a2a::{A2aClient, A2aClientConfig, A2aEvent, A2aEventStream, DEFAULT_INPUT_MODES, DEFAULT_OUTPUT_MODES, DEFAULT_TIMEOUT};
 
 /// A2A client backed by `a2a_client_lf`.
 pub struct LfA2aClient {
-    config: A2aClientConfig,
+    config: Arc<A2aClientConfig>,
     /// Lazily-constructed LF client. `None` until first use / after destroy.
     inner: Mutex<Option<A2AClient<Box<dyn Transport>>>>,
 }
@@ -47,42 +46,70 @@ pub struct LfA2aClient {
 impl LfA2aClient {
     pub fn new(config: A2aClientConfig) -> Self {
         Self {
-            config,
+            config: Arc::new(config),
             inner: Mutex::new(None),
         }
     }
 
     /// Build the LF client: local `AgentCard` + `create_from_card`.
     async fn build_client(&self) -> Result<A2AClient<Box<dyn Transport>>, BaseError> {
-        let card = AgentCard {
-            name: "openjiuwen-a2a-client".to_string(),
-            description: "Rust core A2A client".to_string(),
-            version: a2a::VERSION.to_string(),
-            supported_interfaces: vec![AgentInterface::new(
-                self.config.endpoint.clone(),
-                TRANSPORT_PROTOCOL_JSONRPC,
-            )],
-            capabilities: AgentCapabilities {
-                streaming: Some(true),
-                push_notifications: Some(false),
-                extensions: None,
-                extended_agent_card: None,
+        // Prefer a real card from the config (java `config.kwargs.card` →
+        // `A2AAgentCardAdapter.toA2aAgentCard`); fall back to a placeholder only
+        // when none was supplied. Java gold never advertises a hard-coded card:
+        // it folds the local agent's description / input-output params into the
+        // advertised A2A card so the remote knows what this agent supports.
+        let card = match self.config.card.as_ref() {
+            Some(card_json) => match transformer::openjiuwen_agent_card_to_a2a(
+                card_json,
+                &self.config.endpoint,
+            ) {
+                Some(card) => card,
+                None => placeholder_agent_card(&self.config.endpoint),
             },
-            default_input_modes: vec!["text".to_string()],
-            default_output_modes: vec!["text".to_string()],
-            skills: vec![],
-            provider: None,
-            documentation_url: None,
-            icon_url: None,
-            security_schemes: None,
-            security_requirements: None,
-            signatures: None,
+            None => placeholder_agent_card(&self.config.endpoint),
         };
-        let factory = A2AClientFactory::builder().build();
+        // Factory carries our TLS-configured transport + auth-header interceptor
+        // (java: A2aHttpClients.create → A2aTransportHttpClientSupport +
+        // A2aDynamicAuthHttpClient). Without this the SDK default would use a
+        // bare client: system roots only, no per-agent cert, no auth headers.
+        let factory = build_client_factory(
+            &self.config,
+            std::time::Duration::from_secs_f32(DEFAULT_TIMEOUT),
+        )?;
         factory
             .create_from_card(&card)
             .await
             .map_err(|e| a2a_error_to_base(e, "create_from_card"))
+    }
+}
+
+/// The placeholder A2A card used when no openjiuwen `AgentCard` is configured.
+/// Mirrors the old hard-coded client card (before the real card was threaded
+/// through `A2aClientConfig.card`).
+fn placeholder_agent_card(endpoint: &str) -> AgentCard {
+    AgentCard {
+        name: "openjiuwen-a2a-client".to_string(),
+        description: "Rust core A2A client".to_string(),
+        version: a2a::VERSION.to_string(),
+        supported_interfaces: vec![AgentInterface::new(
+            endpoint.to_string(),
+            TRANSPORT_PROTOCOL_JSONRPC,
+        )],
+        capabilities: AgentCapabilities {
+            streaming: Some(true),
+            push_notifications: Some(false),
+            extensions: None,
+            extended_agent_card: None,
+        },
+        default_input_modes: DEFAULT_INPUT_MODES.iter().map(|s| s.to_string()).collect(),
+        default_output_modes: DEFAULT_OUTPUT_MODES.iter().map(|s| s.to_string()).collect(),
+        skills: vec![],
+        provider: None,
+        documentation_url: None,
+        icon_url: None,
+        security_schemes: None,
+        security_requirements: None,
+        signatures: None,
     }
 }
 

@@ -83,12 +83,29 @@ pub struct RemoteClientConfig {
     pub topic: String,
     #[serde(default)]
     pub url: String,
+    /// Headers injected on every outbound request (mirrors java
+    /// `RemoteClientConfig.authHeaders`). Re-read per request by the A2A client
+    /// so a rotating token takes effect without rebuilding the transport.
+    #[serde(default)]
+    pub auth_headers: HashMap<String, String>,
+    /// Verify the remote certificate chain (mirrors java
+    /// `RemoteClientConfig.verifySsl`, default `true`).
+    #[serde(default = "default_verify_ssl")]
+    pub verify_ssl: bool,
+    /// Filesystem path to a PEM CA bundle (mirrors java
+    /// `RemoteClientConfig.sslCert` — a path, not the certificate body).
+    #[serde(default)]
+    pub ssl_cert: Option<String>,
     #[serde(default)]
     pub kwargs: HashMap<String, serde_json::Value>,
 }
 
 fn default_version() -> String {
     "v1".to_string()
+}
+
+fn default_verify_ssl() -> bool {
+    true
 }
 
 impl Default for RemoteClientConfig {
@@ -102,6 +119,9 @@ impl Default for RemoteClientConfig {
             type_: String::new(),
             topic: String::new(),
             url: String::new(),
+            auth_headers: HashMap::new(),
+            verify_ssl: default_verify_ssl(),
+            ssl_cert: None,
             kwargs: HashMap::new(),
         }
     }
@@ -123,46 +143,25 @@ pub struct RemoteClientConfigBuilder {
     type_: Option<String>,
     topic: Option<String>,
     url: Option<String>,
+    auth_headers: Option<HashMap<String, String>>,
+    verify_ssl: Option<bool>,
+    ssl_cert: Option<String>,
     kwargs: Option<HashMap<String, serde_json::Value>>,
 }
 
 impl RemoteClientConfigBuilder {
-    pub fn id(mut self, v: impl Into<String>) -> Self {
-        self.id = Some(v.into());
-        self
-    }
-    pub fn version(mut self, v: impl Into<String>) -> Self {
-        self.version = Some(v.into());
-        self
-    }
-    pub fn name(mut self, v: impl Into<String>) -> Self {
-        self.name = Some(v.into());
-        self
-    }
-    pub fn description(mut self, v: impl Into<String>) -> Self {
-        self.description = Some(v.into());
-        self
-    }
-    pub fn protocol(mut self, v: ProtocolEnum) -> Self {
-        self.protocol = Some(v);
-        self
-    }
-    pub fn type_(mut self, v: impl Into<String>) -> Self {
-        self.type_ = Some(v.into());
-        self
-    }
-    pub fn topic(mut self, v: impl Into<String>) -> Self {
-        self.topic = Some(v.into());
-        self
-    }
-    pub fn url(mut self, v: impl Into<String>) -> Self {
-        self.url = Some(v.into());
-        self
-    }
-    pub fn kwargs(mut self, v: HashMap<String, serde_json::Value>) -> Self {
-        self.kwargs = Some(v);
-        self
-    }
+    pub fn id(mut self, v: impl Into<String>) -> Self { self.id = Some(v.into()); self }
+    pub fn version(mut self, v: impl Into<String>) -> Self { self.version = Some(v.into()); self }
+    pub fn name(mut self, v: impl Into<String>) -> Self { self.name = Some(v.into()); self }
+    pub fn description(mut self, v: impl Into<String>) -> Self { self.description = Some(v.into()); self }
+    pub fn protocol(mut self, v: ProtocolEnum) -> Self { self.protocol = Some(v); self }
+    pub fn type_(mut self, v: impl Into<String>) -> Self { self.type_ = Some(v.into()); self }
+    pub fn topic(mut self, v: impl Into<String>) -> Self { self.topic = Some(v.into()); self }
+    pub fn url(mut self, v: impl Into<String>) -> Self { self.url = Some(v.into()); self }
+    pub fn auth_headers(mut self, v: HashMap<String, String>) -> Self { self.auth_headers = Some(v); self }
+    pub fn verify_ssl(mut self, v: bool) -> Self { self.verify_ssl = Some(v); self }
+    pub fn ssl_cert(mut self, v: impl Into<String>) -> Self { self.ssl_cert = Some(v.into()); self }
+    pub fn kwargs(mut self, v: HashMap<String, serde_json::Value>) -> Self { self.kwargs = Some(v); self }
 
     pub fn build(self) -> RemoteClientConfig {
         RemoteClientConfig {
@@ -174,6 +173,9 @@ impl RemoteClientConfigBuilder {
             type_: self.type_.unwrap_or_default(),
             topic: self.topic.unwrap_or_default(),
             url: self.url.unwrap_or_default(),
+            auth_headers: self.auth_headers.unwrap_or_default(),
+            verify_ssl: self.verify_ssl.unwrap_or_else(default_verify_ssl),
+            ssl_cert: self.ssl_cert,
             kwargs: self.kwargs.unwrap_or_default(),
         }
     }
@@ -368,9 +370,24 @@ impl A2aRemoteClient {
                 ),
             ));
         }
+        // Thread the TLS / auth fields through to the A2A client, mirroring java
+        // `JiuwenA2aRemoteClientFactory` → `A2aHttpClients.create(config)`
+        // (TLS via A2aTransportHttpClientSupport / SslUtils, headers via
+        // A2aDynamicAuthHttpClient's per-request re-read). `kwargs["card"]`
+        // carries the local openjiuwen `AgentCard`, folded into the advertised
+        // A2A card (java `A2ARemoteClient.resolveCard`).
+        let card = config
+            .kwargs
+            .get("card")
+            .filter(|v| !v.is_null())
+            .cloned();
         let a2a_cfg = A2aClientConfig {
             endpoint: config.url.clone(),
             streaming: true,
+            auth_headers: config.auth_headers.clone(),
+            verify_ssl: config.verify_ssl,
+            ssl_cert: config.ssl_cert.clone(),
+            card,
         };
         Ok(Self {
             config,
@@ -598,6 +615,9 @@ impl RemoteAgentDescriptor {
             type_: self.type_.clone(),
             topic: self.topic.clone(),
             url: self.url.clone(),
+            auth_headers: HashMap::new(),
+            verify_ssl: default_verify_ssl(),
+            ssl_cert: None,
             kwargs: self.kwargs.clone(),
         }
     }

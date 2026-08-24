@@ -25,6 +25,8 @@ use std::sync::Arc;
 use a2a_server::agent_card::agent_card_router;
 use a2a_server::jsonrpc::jsonrpc_router;
 
+use crate::extension::a2a::{DEFAULT_INPUT_MODES, DEFAULT_OUTPUT_MODES};
+
 // Re-export the LF SDK types the JNI server bridge (`openjiuwen-jni`) needs to
 // impl `AgentExecutor` and build `StreamResponse`s, so the jni crate doesn't
 // depend on a2a-lf / a2a-server-lf directly (mirrors the MCP bridge pattern of
@@ -231,7 +233,7 @@ pub fn build_card_from_json(json: &serde_json::Value) -> Result<AgentCard, BaseE
                 .filter_map(|v| v.as_str().map(String::from))
                 .collect()
         })
-        .unwrap_or_else(|| vec!["text".to_string()]);
+        .unwrap_or_else(|| DEFAULT_INPUT_MODES.iter().map(|s| s.to_string()).collect());
     let default_output_modes = json
         .get("defaultOutputModes")
         .and_then(|v| v.as_array())
@@ -240,7 +242,7 @@ pub fn build_card_from_json(json: &serde_json::Value) -> Result<AgentCard, BaseE
                 .filter_map(|v| v.as_str().map(String::from))
                 .collect()
         })
-        .unwrap_or_else(|| vec!["text".to_string()]);
+        .unwrap_or_else(|| DEFAULT_OUTPUT_MODES.iter().map(|s| s.to_string()).collect());
 
     let skills = json
         .get("skills")
@@ -360,8 +362,8 @@ fn echo_agent_card(endpoint_url: &str) -> AgentCard {
             extensions: None,
             extended_agent_card: None,
         },
-        default_input_modes: vec!["text".to_string()],
-        default_output_modes: vec!["text".to_string()],
+        default_input_modes: DEFAULT_INPUT_MODES.iter().map(|s| s.to_string()).collect(),
+        default_output_modes: DEFAULT_OUTPUT_MODES.iter().map(|s| s.to_string()).collect(),
         skills: vec![],
         provider: None,
         documentation_url: None,
@@ -523,10 +525,7 @@ mod tests {
         // Let the server start accepting connections before we send.
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
 
-        let client = LfA2aClient::new(A2aClientConfig {
-            endpoint: endpoint.clone(),
-            streaming: true,
-        });
+        let client = LfA2aClient::new(A2aClientConfig::new(endpoint.clone()));
         let reply = client
             .send_message(&serde_json::json!({"query": "hello"}), 30.0)
             .await
