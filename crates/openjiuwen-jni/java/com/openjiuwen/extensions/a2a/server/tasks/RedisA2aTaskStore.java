@@ -4,7 +4,6 @@
 
 package com.openjiuwen.extensions.a2a.server.tasks;
 
-import com.openjiuwen.extensions.store.kv.RedisClientFactory;
 import com.openjiuwen.extensions.store.kv.RedisKvTextUtil;
 import com.openjiuwen.extensions.store.kv.RedisStore;
 import org.a2aproject.sdk.jsonrpc.common.json.JsonProcessingException;
@@ -55,9 +54,21 @@ public final class RedisA2aTaskStore implements A2aTaskStore, TaskStateProvider 
         this.redisUrl = redisUrl;
     }
 
+    /**
+     * Build a store for {@code redisUrl}.
+     *
+     * <p>The url is what matters on the Rust backend: {@code
+     * OpenJiuwenA2aServer.build()} reads it back via {@link #getRedisUrl()} and
+     * forwards it to {@code JniA2aServer.setTaskStore}, so the real Redis
+     * connection is opened by the Rust {@code RedisA2aTaskStore} (the {@code
+     * redis} crate). The {@link RedisStore} held here is itself a native shell
+     * over the Rust in-process KV store, so no Java-side Redis client (Jedis)
+     * is constructed — the former {@code RedisClientFactory.createStandaloneClient}
+     * call built a {@code JedisStandaloneRedisClient} that {@code RedisStore}
+     * only stored and never invoked.
+     */
     public static RedisA2aTaskStore fromRedisUrl(String redisUrl) {
-        Object client = RedisClientFactory.createStandaloneClient(redisUrl);
-        return new RedisA2aTaskStore(new RedisStore(client), redisUrl);
+        return new RedisA2aTaskStore(new RedisStore(), redisUrl);
     }
 
     /**
