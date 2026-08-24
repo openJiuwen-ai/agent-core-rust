@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 use crate::common::constants::ControllerType;
-use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::foundation::llm::model_config::ModelConfig;
+use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::single_agent::legacy::schema::{PluginSchema, WorkflowSchema};
 
 /// Legacy agent configuration (base). Mirrors Java
@@ -431,7 +431,10 @@ mod tests {
     #[test]
     fn constrain_config_defaults_match_java() {
         let c = ConstrainConfig::default();
-        assert_eq!(c.reserved_max_chat_rounds, ConstrainConfig::DEFAULT_RESERVED_MAX_CHAT_ROUNDS);
+        assert_eq!(
+            c.reserved_max_chat_rounds,
+            ConstrainConfig::DEFAULT_RESERVED_MAX_CHAT_ROUNDS
+        );
         assert_eq!(c.max_iteration, ConstrainConfig::DEFAULT_MAX_ITERATION);
         assert_eq!(c.reserved_max_chat_rounds, 10);
         assert_eq!(c.max_iteration, 5);
@@ -537,7 +540,11 @@ mod tests {
     fn workflow_agent_config_serde_flatten_roundtrip_preserves_controller_type() {
         let c = WorkflowAgentConfig::default();
         let json = serde_json::to_string(&c).unwrap();
-        assert!(json.contains("\"controller_type\":\"workflow\""), "{}", json);
+        assert!(
+            json.contains("\"controller_type\":\"workflow\""),
+            "{}",
+            json
+        );
         let back: WorkflowAgentConfig = serde_json::from_str(&json).unwrap();
         assert_eq!(back, c);
     }

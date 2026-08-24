@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 
 // ---------------------------------------------------------------------------
 // Skill
@@ -55,7 +55,11 @@ pub struct Skill {
 }
 
 impl Skill {
-    pub fn new(name: impl Into<String>, description: impl Into<String>, directory: impl Into<String>) -> Self {
+    pub fn new(
+        name: impl Into<String>,
+        description: impl Into<String>,
+        directory: impl Into<String>,
+    ) -> Self {
         Self {
             name: name.into(),
             description: description.into(),
@@ -84,7 +88,11 @@ impl Skill {
 impl std::fmt::Display for Skill {
     /// Mirrors java `toString()`.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Skill: {}\nDescription: {}\nDirectory: {}", self.name, self.description, self.directory)
+        write!(
+            f,
+            "Skill: {}\nDescription: {}\nDirectory: {}",
+            self.name, self.description, self.directory
+        )
     }
 }
 
@@ -97,7 +105,10 @@ impl Skill {
         } else {
             self.description.clone()
         };
-        format!("[Skill: {} / Description: {} / Directory: {}]", self.name, desc, self.directory)
+        format!(
+            "[Skill: {} / Description: {} / Directory: {}]",
+            self.name, desc, self.directory
+        )
     }
 }
 
@@ -189,11 +200,20 @@ pub struct GitHubError {
 
 impl GitHubError {
     pub fn new(message: impl Into<String>) -> Self {
-        Self { message: message.into(), source: None }
+        Self {
+            message: message.into(),
+            source: None,
+        }
     }
 
-    pub fn with_cause(message: impl Into<String>, cause: Box<dyn std::error::Error + Send + Sync>) -> Self {
-        Self { message: message.into(), source: Some(cause) }
+    pub fn with_cause(
+        message: impl Into<String>,
+        cause: Box<dyn std::error::Error + Send + Sync>,
+    ) -> Self {
+        Self {
+            message: message.into(),
+            source: Some(cause),
+        }
     }
 
     pub fn message(&self) -> &str {
@@ -267,7 +287,12 @@ impl SkillManager {
 
     /// Register skills from a list of path strings (java `register(List<String>,
     /// sessionId, overwrite)`).
-    pub fn register_list(&mut self, skill_paths: &[String], session_id: Option<&str>, overwrite: bool) {
+    pub fn register_list(
+        &mut self,
+        skill_paths: &[String],
+        session_id: Option<&str>,
+        overwrite: bool,
+    ) {
         for path in skill_paths {
             self.register(path, session_id, overwrite);
         }
@@ -299,8 +324,11 @@ impl SkillManager {
                     None => continue,
                 };
 
-                let key = subdir.canonicalize().unwrap_or_else(|_| subdir.clone())
-                    .to_string_lossy().to_string();
+                let key = subdir
+                    .canonicalize()
+                    .unwrap_or_else(|_| subdir.clone())
+                    .to_string_lossy()
+                    .to_string();
                 let mtime = file_mtime_millis(&skill_md).unwrap_or(0);
 
                 discovered_keys.push(key.clone());
@@ -381,8 +409,11 @@ impl SkillManager {
                     Some(p) => p,
                     None => continue,
                 };
-                let key = subdir.canonicalize().unwrap_or_else(|_| subdir.clone())
-                    .to_string_lossy().to_string();
+                let key = subdir
+                    .canonicalize()
+                    .unwrap_or_else(|_| subdir.clone())
+                    .to_string_lossy()
+                    .to_string();
                 let mtime = file_mtime_millis(&skill_md).unwrap_or(0);
                 entries.push((key, mtime));
             }
@@ -414,9 +445,13 @@ impl SkillManager {
                     if !overwrite && self.registry.contains_key(&direct_skill.name) {
                         return Err(format!("Skill already exists: {}", direct_skill.name));
                     }
-                    let key = root.canonicalize().unwrap_or_else(|_| root.to_path_buf())
-                        .to_string_lossy().to_string();
-                    self.registry.insert(direct_skill.name.clone(), direct_skill);
+                    let key = root
+                        .canonicalize()
+                        .unwrap_or_else(|_| root.to_path_buf())
+                        .to_string_lossy()
+                        .to_string();
+                    self.registry
+                        .insert(direct_skill.name.clone(), direct_skill);
                     self.update_at_cache
                         .insert(key, file_mtime_millis(&skill_md).unwrap_or(0));
                     return Ok(());
@@ -446,8 +481,11 @@ impl SkillManager {
                     if !overwrite && self.registry.contains_key(&s.name) {
                         return Err(format!("Skill already exists: {}", s.name));
                     }
-                    let key = subdir.canonicalize().unwrap_or_else(|_| subdir.clone())
-                        .to_string_lossy().to_string();
+                    let key = subdir
+                        .canonicalize()
+                        .unwrap_or_else(|_| subdir.clone())
+                        .to_string_lossy()
+                        .to_string();
                     self.registry.insert(s.name.clone(), s);
                     self.update_at_cache
                         .insert(key.clone(), file_mtime_millis(&skill_md).unwrap_or(0));
@@ -695,7 +733,9 @@ fn list_subdirs(root: &Path) -> Option<Vec<PathBuf>> {
         })
         .collect();
     subdirs.sort_by(|a, b| {
-        a.file_name().unwrap_or_default().cmp(&b.file_name().unwrap_or_default())
+        a.file_name()
+            .unwrap_or_default()
+            .cmp(&b.file_name().unwrap_or_default())
     });
     Some(subdirs)
 }
@@ -790,7 +830,10 @@ impl RemoteSkillUtil {
             "{}/repos/{}/{}/contents/{}{}",
             GITHUB_API, tree.repo_owner, tree.repo_name, file_path, query
         );
-        let mut req = self.client.get(&url).header("Accept", "application/vnd.github.raw");
+        let mut req = self
+            .client
+            .get(&url)
+            .header("Accept", "application/vnd.github.raw");
         if let Some(tok) = token.filter(|t| !t.is_empty()) {
             req = req.header("Authorization", format!("Bearer {}", tok));
         }
@@ -808,12 +851,16 @@ impl RemoteSkillUtil {
                 file_path
             )));
         }
-        Ok(resp.bytes().await.map_err(|e| {
-            GitHubError::with_cause(
-                format!("Failed to read body for {}", file_path),
-                Box::new(e),
-            )
-        })?.to_vec())
+        Ok(resp
+            .bytes()
+            .await
+            .map_err(|e| {
+                GitHubError::with_cause(
+                    format!("Failed to read body for {}", file_path),
+                    Box::new(e),
+                )
+            })?
+            .to_vec())
     }
 
     /// Download skills from GitHub into a local skills directory. Mirrors java
@@ -836,19 +883,27 @@ impl RemoteSkillUtil {
             PathBuf::from(skills_dir)
         };
         for skill_file in &search.files {
-            let data = self.download_file_from_github(tree, &skill_file.path, token).await?;
+            let data = self
+                .download_file_from_github(tree, &skill_file.path, token)
+                .await?;
             let target = base_dir.join(&skill_file.relative_path);
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| {
                     GitHubError::with_cause(
-                        format!("Failed to write downloaded skill file: {}", target.display()),
+                        format!(
+                            "Failed to write downloaded skill file: {}",
+                            target.display()
+                        ),
                         Box::new(e),
                     )
                 })?;
             }
             std::fs::write(&target, &data).map_err(|e| {
                 GitHubError::with_cause(
-                    format!("Failed to write downloaded skill file: {}", target.display()),
+                    format!(
+                        "Failed to write downloaded skill file: {}",
+                        target.display()
+                    ),
                     Box::new(e),
                 )
             })?;
@@ -924,7 +979,10 @@ impl RemoteSkillUtil {
             }
         }
 
-        Ok(SearchResult { files: skill_files, skill_paths })
+        Ok(SearchResult {
+            files: skill_files,
+            skill_paths,
+        })
     }
 
     /// List all files in a GitHub tree. Mirrors java `listGitHubFiles`.
@@ -947,7 +1005,9 @@ impl RemoteSkillUtil {
         current_directory: PathBuf,
         remaining_directory: &'a str,
         token: Option<&'a str>,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<GitHubBlob>, GitHubError>> + Send + 'a>> {
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<Vec<GitHubBlob>, GitHubError>> + Send + 'a>,
+    > {
         Box::pin(async move {
             let tree_url = format!(
                 "{}/repos/{}/{}/git/trees/{}",
@@ -961,7 +1021,10 @@ impl RemoteSkillUtil {
             let data = self.read_github_json(&tree_url, token, params).await?;
 
             if remaining_directory.is_empty() {
-                let truncated = data.get("truncated").and_then(|v| v.as_bool()).unwrap_or(false);
+                let truncated = data
+                    .get("truncated")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
                 if truncated {
                     log::warn!("Warning: file results truncated. Results can be incomplete");
                 }
@@ -1196,10 +1259,7 @@ impl SkillUtil {
         for (i, skill) in skills.iter().enumerate() {
             skills_info.push_str(&format!(
                 "{}.Skill name: {}; Skill description: {}; Skill directory file path: {}\n",
-                i,
-                skill.name,
-                skill.description,
-                skill.directory
+                i, skill.name, skill.description, skill.directory
             ));
         }
         let skill_text = format!("{}{}", SKILL_PROMPT_CONTENT, skills_info);
@@ -1253,7 +1313,9 @@ mod tests {
             "Skill: search\nDescription: searches the web\nDirectory: /skills/search"
         );
         let repr = s.to_repr();
-        assert!(repr.starts_with("[Skill: search / Description: searches the web / Directory: /skills/search]"));
+        assert!(repr.starts_with(
+            "[Skill: search / Description: searches the web / Directory: /skills/search]"
+        ));
     }
 
     #[test]
@@ -1339,11 +1401,7 @@ mod tests {
     fn register_with_overwrite_replaces() {
         let tmp = temp_test_dir();
         let _g = TmpGuard(tmp.clone());
-        tmp_skill_md(
-            &tmp,
-            "search",
-            "---\ndescription: v1\n---\nbody\n",
-        );
+        tmp_skill_md(&tmp, "search", "---\ndescription: v1\n---\nbody\n");
         let mut mgr = SkillManager::new("sysop");
         let path = &tmp.join("search").to_string_lossy().to_string();
         mgr.register(&path, None, false);
@@ -1474,11 +1532,7 @@ mod tests {
         let tmp = temp_test_dir();
         let _g = TmpGuard(tmp.clone());
         let path = &tmp.join("SKILL.md");
-        fs::write(
-            &path,
-            "---\ndescription: >\n  folded\n  lines\n---\nbody\n",
-        )
-        .unwrap();
+        fs::write(&path, "---\ndescription: >\n  folded\n  lines\n---\nbody\n").unwrap();
         let got = load_description(&path).unwrap();
         // folded → lines joined with a space
         assert!(got.contains("folded lines"));

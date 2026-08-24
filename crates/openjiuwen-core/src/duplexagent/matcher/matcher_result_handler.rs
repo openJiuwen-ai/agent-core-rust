@@ -21,7 +21,9 @@ use uuid::Uuid;
 use crate::context_engine::context::ModelContext;
 use crate::context_engine::engine::ContextEngine;
 use crate::controller::modules::task_manager::AsyncTaskManager;
-use crate::controller::schema::controller_output::{ControllerOutputChunk, ControllerOutputPayload};
+use crate::controller::schema::controller_output::{
+    ControllerOutputChunk, ControllerOutputPayload,
+};
 use crate::controller::schema::data_frame::DataFrame;
 use crate::controller::schema::event::{EventType, InputEvent};
 use crate::controller::task::{Task, TaskStatus};
@@ -34,7 +36,9 @@ use crate::duplexagent::matcher::match_result::MatchResult;
 use crate::duplexagent::matcher::matcher_query_utils::MatcherQueryUtils;
 use crate::duplexagent::matcher::matcher_registry::MatcherRegistry;
 use crate::duplexagent::schema::message_stamper as stamper;
-use crate::duplexagent::ua::ua_commit_helper::{commit_ta_pair, commit_ua_pair, commit_ua_pair_text};
+use crate::duplexagent::ua::ua_commit_helper::{
+    commit_ta_pair, commit_ua_pair, commit_ua_pair_text,
+};
 use crate::duplexagent::ua::UaCommitListener;
 use crate::foundation::llm::message::ToolMessage;
 use crate::foundation::llm::{BaseMessage, ToolCall};
@@ -175,9 +179,7 @@ impl MatcherResultHandler {
         let matcher = matcher_registry.get_matcher_by_id(match_result.matcher_id());
         let task_id = Self::resolve_task_id(event);
         let task_type = Self::resolve_task_type(match_result, config);
-        let priority = config
-            .map(|c| c.base.default_task_priority)
-            .unwrap_or(1);
+        let priority = config.map(|c| c.base.default_task_priority).unwrap_or(1);
         let mut task = Task::new(&session_id, &task_id, &task_type)
             .with_description(&query)
             .with_priority(priority);
@@ -211,7 +213,10 @@ impl MatcherResultHandler {
             .await;
             context_engine.update_context(&session_id, model_context);
             task.status = TaskStatus::Submitted;
-            task_manager.add_task(task).await.map_err(|e| e.to_string())?;
+            task_manager
+                .add_task(task)
+                .await
+                .map_err(|e| e.to_string())?;
             log::info!(
                 "Matcher {} created task {} with UA commit, taskType={}",
                 match_result.matcher_id(),
@@ -235,7 +240,10 @@ impl MatcherResultHandler {
         )
         .await;
         task.status = TaskStatus::Submitted;
-        task_manager.add_task(task).await.map_err(|e| e.to_string())?;
+        task_manager
+            .add_task(task)
+            .await
+            .map_err(|e| e.to_string())?;
         log::warn!(
             "Matcher {} not found in registry, created fallback task {}",
             match_result.matcher_id(),
@@ -261,9 +269,7 @@ impl MatcherResultHandler {
         let task_type = Self::resolve_task_type(match_result, config);
         let query = MatcherQueryUtils::extract_query(event)
             .map_err(|e| format!("handleForTaskScheduler extractQuery failed: {}", e))?;
-        let priority = config
-            .map(|c| c.base.default_task_priority)
-            .unwrap_or(1);
+        let priority = config.map(|c| c.base.default_task_priority).unwrap_or(1);
         let mut task = Task::new(&session_id, &task_id, &task_type)
             .with_description(&query)
             .with_priority(priority);
@@ -291,7 +297,10 @@ impl MatcherResultHandler {
             .await;
             context_engine.update_context(&session_id, model_context);
             task.status = TaskStatus::Submitted;
-            task_manager.add_task(task).await.map_err(|e| e.to_string())?;
+            task_manager
+                .add_task(task)
+                .await
+                .map_err(|e| e.to_string())?;
             log::info!(
                 "Matcher {} created task {}, taskType={}",
                 match_result.matcher_id(),
@@ -315,7 +324,10 @@ impl MatcherResultHandler {
         )
         .await;
         task.status = TaskStatus::Submitted;
-        task_manager.add_task(task).await.map_err(|e| e.to_string())?;
+        task_manager
+            .add_task(task)
+            .await
+            .map_err(|e| e.to_string())?;
         log::warn!(
             "Matcher {} not found in registry, created fallback task {}",
             match_result.matcher_id(),
@@ -326,12 +338,12 @@ impl MatcherResultHandler {
 
     /// Mirrors Java `sendCompletionSignal`. Emits a final
     /// `all_tasks_processed` controller-output chunk.
-    pub async fn send_completion_signal(
-        session: &TaskScopedAgentSessionApi,
-    ) -> Result<(), String> {
+    pub async fn send_completion_signal(session: &TaskScopedAgentSessionApi) -> Result<(), String> {
         let chunk = ControllerOutputChunk::new(
             0,
-            ControllerOutputPayload::all_tasks_processed("All tasks have been successfully processed"),
+            ControllerOutputPayload::all_tasks_processed(
+                "All tasks have been successfully processed",
+            ),
         )
         .with_last_chunk();
         session
@@ -444,9 +456,7 @@ impl MatcherResultHandler {
                 }
                 task.inputs = tc
                     .iter()
-                    .map(|c| {
-                        DataFrame::json(serde_json::to_value(c).unwrap_or(Value::Null))
-                    })
+                    .map(|c| DataFrame::json(serde_json::to_value(c).unwrap_or(Value::Null)))
                     .collect();
             }
             _ => {
@@ -510,8 +520,10 @@ impl MatcherResultHandler {
             return;
         }
 
-        let tool_bases: Vec<BaseMessage> =
-            tool_messages.iter().map(Self::tool_message_to_base).collect();
+        let tool_bases: Vec<BaseMessage> = tool_messages
+            .iter()
+            .map(Self::tool_message_to_base)
+            .collect();
         if ta_atomicity_enabled {
             let synthetic = BaseMessage {
                 role: "assistant".to_string(),
@@ -654,7 +666,10 @@ mod tests {
         assert_eq!(first.payload["output"], "hello answer");
         assert_eq!(first.payload["result_type"], "answer");
         // No task is created on the preset-answer path.
-        let tasks = task_mgr.get_task(&TaskFilter::by_task_id("preset-sess")).await.unwrap();
+        let tasks = task_mgr
+            .get_task(&TaskFilter::by_task_id("preset-sess"))
+            .await
+            .unwrap();
         assert!(tasks.is_empty());
     }
 
@@ -672,12 +687,22 @@ mod tests {
         let event = input_with_task_id("go", "fb-task");
 
         MatcherResultHandler::handle_for_task_scheduler_defaults(
-            &mr, &event, &session, &registry, &mut engine, &task_mgr, &ability, Some(&config),
+            &mr,
+            &event,
+            &session,
+            &registry,
+            &mut engine,
+            &task_mgr,
+            &ability,
+            Some(&config),
         )
         .await
         .unwrap();
 
-        let tasks = task_mgr.get_task(&TaskFilter::by_task_id("fb-task")).await.unwrap();
+        let tasks = task_mgr
+            .get_task(&TaskFilter::by_task_id("fb-task"))
+            .await
+            .unwrap();
         assert_eq!(tasks.len(), 1);
         let task = &tasks[0];
         assert_eq!(task.status, TaskStatus::Submitted);
@@ -703,12 +728,22 @@ mod tests {
         let event = input_with_task_id("go", "m-task");
 
         MatcherResultHandler::handle_for_task_scheduler_defaults(
-            &mr, &event, &session, &registry, &mut engine, &task_mgr, &ability, Some(&config),
+            &mr,
+            &event,
+            &session,
+            &registry,
+            &mut engine,
+            &task_mgr,
+            &ability,
+            Some(&config),
         )
         .await
         .unwrap();
 
-        let tasks = task_mgr.get_task(&TaskFilter::by_task_id("m-task")).await.unwrap();
+        let tasks = task_mgr
+            .get_task(&TaskFilter::by_task_id("m-task"))
+            .await
+            .unwrap();
         assert_eq!(tasks.len(), 1);
         let task = &tasks[0];
         assert_eq!(task.status, TaskStatus::Submitted);

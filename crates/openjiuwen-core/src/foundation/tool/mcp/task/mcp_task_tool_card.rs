@@ -22,7 +22,11 @@ pub struct McpTaskToolCard {
     #[serde(flatten)]
     pub base: McpToolCard,
     /// MCP `execution.taskSupport` value: required / optional / forbidden.
-    #[serde(rename = "task_support", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "task_support",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub task_support: Option<String>,
 }
 
@@ -59,11 +63,7 @@ pub fn upgrade(base: McpToolCard, raw_tool_map: Option<&serde_json::Value>) -> M
     }
 
     if task_support.is_none() && !base.id.is_empty() {
-        task_support = registry()
-            .lock()
-            .unwrap()
-            .get(base.id.as_str())
-            .cloned();
+        task_support = registry().lock().unwrap().get(base.id.as_str()).cloned();
     }
 
     if task_support.is_none() && base.server_id == "media-agent-mcp" {

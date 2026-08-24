@@ -256,8 +256,14 @@ mod tests {
             },
         );
         let v = serde_json::to_value(&chunk).unwrap();
-        assert!(v.get("type").is_some(), "top-level key must be `type`, got {v}");
-        assert!(v.get("type_").is_none(), "must not emit rust field name type_");
+        assert!(
+            v.get("type").is_some(),
+            "top-level key must be `type`, got {v}"
+        );
+        assert!(
+            v.get("type_").is_none(),
+            "must not emit rust field name type_"
+        );
         assert_eq!(v["type"], "controller_output");
         assert_eq!(v["controller_payload"]["type"], "llm_output");
         assert!(v["controller_payload"].get("type_").is_none());
@@ -265,7 +271,8 @@ mod tests {
 
     #[test]
     fn chunk_from_output_schema() {
-        let chunk = ControllerOutputChunk::new(0, ControllerOutputPayload::all_tasks_processed("done"));
+        let chunk =
+            ControllerOutputChunk::new(0, ControllerOutputPayload::all_tasks_processed("done"));
         let schema = chunk.to_output_schema();
         let back = ControllerOutputChunk::from_output_schema(&schema).unwrap();
         assert_eq!(chunk, back);

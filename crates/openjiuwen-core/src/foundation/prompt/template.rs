@@ -10,7 +10,9 @@ pub struct PromptTemplate {
 
 impl PromptTemplate {
     pub fn new(content: &str) -> Self {
-        Self { content: content.to_string() }
+        Self {
+            content: content.to_string(),
+        }
     }
 
     /// Format the template by replacing `{key}` placeholders with values from the map.

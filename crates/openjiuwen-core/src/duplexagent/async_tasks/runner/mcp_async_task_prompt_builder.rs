@@ -23,24 +23,36 @@ pub fn build_delegate_resume_hint(
     let placeholders: [(&str, String); 3] = [
         ("{mcp_task_id}", snapshot.mcp_task_id.clone()),
         ("{correlation_id}", snapshot.correlation_id.clone()),
-        ("{example_content_json}", snapshot.example_content_json.clone()),
+        (
+            "{example_content_json}",
+            snapshot.example_content_json.clone(),
+        ),
     ];
     apply_placeholders(config.delegate_resume_hint_template(), &placeholders)
 }
 
 /// Mirrors Java `buildCompletePrompt(config, resultText)`.
 pub fn build_complete_prompt(config: &McpAsyncTaskPromptConfig, result_text: &str) -> String {
-    apply_placeholders(config.complete_template(), &[("{result}", result_text.to_string())])
+    apply_placeholders(
+        config.complete_template(),
+        &[("{result}", result_text.to_string())],
+    )
 }
 
 /// Mirrors Java `buildCancelledPrompt(config, reasonText)`.
 pub fn build_cancelled_prompt(config: &McpAsyncTaskPromptConfig, reason_text: &str) -> String {
-    apply_placeholders(config.cancelled_template(), &[("{reason}", reason_text.to_string())])
+    apply_placeholders(
+        config.cancelled_template(),
+        &[("{reason}", reason_text.to_string())],
+    )
 }
 
 /// Mirrors Java `buildFailedPrompt(config, reasonText)`.
 pub fn build_failed_prompt(config: &McpAsyncTaskPromptConfig, reason_text: &str) -> String {
-    apply_placeholders(config.failed_template(), &[("{reason}", reason_text.to_string())])
+    apply_placeholders(
+        config.failed_template(),
+        &[("{reason}", reason_text.to_string())],
+    )
 }
 
 /// Path A: pseudo-user event - LLM outputs text JSON `input_resp`. Mirrors Java
@@ -55,10 +67,7 @@ pub fn build_input_required_prompt(
     let json_example = build_input_resp_json_example(req, mcp_task_id, correlation_id);
     apply_placeholders(
         config.input_required_template(),
-        &[
-            ("{message}", message),
-            ("{json_example}", json_example),
-        ],
+        &[("{message}", message), ("{json_example}", json_example)],
     )
 }
 
@@ -186,8 +195,8 @@ fn apply_placeholders(template: &str, placeholders: &[(&str, String)]) -> String
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foundation::tool::mcp::task::elicit::form_request;
     use crate::duplexagent::async_tasks::input::McpPendingInputSnapshot;
+    use crate::foundation::tool::mcp::task::elicit::form_request;
     use serde_json::Value;
 
     fn config() -> McpAsyncTaskPromptConfig {
@@ -228,7 +237,8 @@ mod tests {
     #[test]
     fn build_input_required_prompt_path_a_example() {
         // Empty schema -> example content {"text": "<填写输入内容>"}.
-        let p = build_input_required_prompt(&config(), &req("please fill", Value::Null), "t1", "c1");
+        let p =
+            build_input_required_prompt(&config(), &req("please fill", Value::Null), "t1", "c1");
         assert!(p.contains("请求说明: please fill"));
         assert!(p.contains("\"mcp_task_id\": \"t1\""));
         assert!(p.contains("\"correlation_id\": \"c1\""));
@@ -266,7 +276,13 @@ mod tests {
 
     #[test]
     fn build_input_required_path_b_blank_tool_defaults_to_action() {
-        let p = build_input_required_path_b_prompt(&config(), &req("msg", Value::Null), "t1", "c1", "   ");
+        let p = build_input_required_path_b_prompt(
+            &config(),
+            &req("msg", Value::Null),
+            "t1",
+            "c1",
+            "   ",
+        );
         // Blank tool name -> "uiagent_action" -> actionInfo wrapper.
         assert!(p.contains("\"actionInfo\":"));
         assert!(p.contains("工具 \"uiagent_action\""));

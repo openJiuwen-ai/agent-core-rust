@@ -50,7 +50,9 @@ use async_trait::async_trait;
 use crate::context_engine::engine::ContextEngine;
 use crate::controller::modules::task_executor::TaskExecutorDependencies;
 use crate::controller::modules::task_manager::AsyncTaskManager;
-use crate::controller::schema::controller_output::{ControllerOutputChunk, ControllerOutputPayload};
+use crate::controller::schema::controller_output::{
+    ControllerOutputChunk, ControllerOutputPayload,
+};
 use crate::controller::schema::data_frame::DataFrame;
 use crate::controller::task::{Task, TaskFilter};
 use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
@@ -370,7 +372,10 @@ fn streaming_completion_payload(
     if let Some(result_type) = result.get("result_type") {
         payload.insert("result_type".to_string(), result_type.clone());
     }
-    let result_type_str = result.get("result_type").and_then(Value::as_str).unwrap_or("");
+    let result_type_str = result
+        .get("result_type")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     if "input_required".eq_ignore_ascii_case(result_type_str) {
         if let Some(output) = result.get("output") {
             if let Some(s) = value_to_string(output).filter(|s| !s.trim().is_empty()) {
@@ -379,7 +384,10 @@ fn streaming_completion_payload(
         }
         return Value::Object(payload);
     }
-    let is_error = result.get("error").and_then(Value::as_bool).unwrap_or(false);
+    let is_error = result
+        .get("error")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let force_finish = result
         .get("_force_finish")
         .and_then(Value::as_bool)
@@ -409,11 +417,13 @@ fn remember_host_a2a_task_binding(session: &AgentSessionApi, host_task_id: &str,
     let Some(metadata) = task.metadata.as_ref().and_then(Value::as_object) else {
         return;
     };
-    let Some(a2a_task_id) = metadata.get(InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID)
+    let Some(a2a_task_id) =
+        metadata.get(InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID)
     else {
         return;
     };
-    let Some(a2a_task_id_str) = value_to_string(a2a_task_id).filter(|s| !s.trim().is_empty()) else {
+    let Some(a2a_task_id_str) = value_to_string(a2a_task_id).filter(|s| !s.trim().is_empty())
+    else {
         return;
     };
     let mut map = Map::new();
@@ -424,7 +434,10 @@ fn remember_host_a2a_task_binding(session: &AgentSessionApi, host_task_id: &str,
             map.insert(k.clone(), v.clone());
         }
     }
-    map.insert(host_task_id.to_string(), Value::String(a2a_task_id_str.clone()));
+    map.insert(
+        host_task_id.to_string(),
+        Value::String(a2a_task_id_str.clone()),
+    );
     let mut state = HashMap::new();
     state.insert(
         InFlightDelegationKeys::STATE_HOST_A2A_TASK_MAP.to_string(),
@@ -495,11 +508,13 @@ fn settle_deferred_a2a_handoff(task: &Task, result: &Value) {
     let Some(metadata) = task.metadata.as_ref().and_then(Value::as_object) else {
         return;
     };
-    let Some(a2a_task_id) = metadata.get(InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID)
+    let Some(a2a_task_id) =
+        metadata.get(InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID)
     else {
         return;
     };
-    let Some(a2a_task_id_str) = value_to_string(a2a_task_id).filter(|s| !s.trim().is_empty()) else {
+    let Some(a2a_task_id_str) = value_to_string(a2a_task_id).filter(|s| !s.trim().is_empty())
+    else {
         return;
     };
 
@@ -516,13 +531,22 @@ fn settle_deferred_a2a_handoff(task: &Task, result: &Value) {
         .and_then(|v| value_to_string(v).map(|s| s.trim().is_empty()))
         .unwrap_or(true);
     if rt_blank {
-        settle.insert("result_type".to_string(), Value::String("answer".to_string()));
+        settle.insert(
+            "result_type".to_string(),
+            Value::String("answer".to_string()),
+        );
     }
     // Background A2A is for SA async display - normalize non-settling leftovers
     // to "answer".
-    let rt_str = settle.get("result_type").and_then(Value::as_str).unwrap_or("");
+    let rt_str = settle
+        .get("result_type")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     if "background_delegation_handoff".eq_ignore_ascii_case(rt_str) {
-        settle.insert("result_type".to_string(), Value::String("answer".to_string()));
+        settle.insert(
+            "result_type".to_string(),
+            Value::String("answer".to_string()),
+        );
     }
 
     // Prefer notify_sa_msg message already folded into output; keep the settle
@@ -550,7 +574,10 @@ fn settle_deferred_a2a_handoff(task: &Task, result: &Value) {
     // MCP long-hang still owns this A2A task: publish startup text as progress
     // and keep the stream open for working / input_required / cancelled /
     // completed.
-    let rt_str = settle.get("result_type").and_then(Value::as_str).unwrap_or("");
+    let rt_str = settle
+        .get("result_type")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     if async_delegation_bridge::default_registry().has_bridge_for_a2a_task_id(&a2a_task_id_str)
         && !is_input_required_type(rt_str)
         && !"error".eq_ignore_ascii_case(rt_str)
@@ -592,11 +619,13 @@ fn fail_deferred_a2a_handoff(task: &Task, error: Option<&str>) {
     let Some(metadata) = task.metadata.as_ref().and_then(Value::as_object) else {
         return;
     };
-    let Some(a2a_task_id) = metadata.get(InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID)
+    let Some(a2a_task_id) =
+        metadata.get(InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID)
     else {
         return;
     };
-    let Some(a2a_task_id_str) = value_to_string(a2a_task_id).filter(|s| !s.trim().is_empty()) else {
+    let Some(a2a_task_id_str) = value_to_string(a2a_task_id).filter(|s| !s.trim().is_empty())
+    else {
         return;
     };
     deferred_a2a_settle::fail(&a2a_task_id_str, error);
@@ -705,8 +734,14 @@ mod tests {
     fn streaming_payload_input_required_keeps_output() {
         let result = json!({"result_type": "input_required", "output": "need more info"});
         let got = streaming_completion_payload(&result, true, true);
-        assert_eq!(got.get("output").and_then(Value::as_str), Some("need more info"));
-        assert_eq!(got.get("result_type").and_then(Value::as_str), Some("input_required"));
+        assert_eq!(
+            got.get("output").and_then(Value::as_str),
+            Some("need more info")
+        );
+        assert_eq!(
+            got.get("result_type").and_then(Value::as_str),
+            Some("input_required")
+        );
     }
 
     #[test]
@@ -721,7 +756,10 @@ mod tests {
     fn streaming_payload_keeps_output_when_not_streamed() {
         let result = json!({"result_type": "answer", "output": "fresh answer"});
         let got = streaming_completion_payload(&result, true, false);
-        assert_eq!(got.get("output").and_then(Value::as_str), Some("fresh answer"));
+        assert_eq!(
+            got.get("output").and_then(Value::as_str),
+            Some("fresh answer")
+        );
     }
 
     #[test]
@@ -735,7 +773,10 @@ mod tests {
         let got = streaming_completion_payload(&result, true, true);
         assert_eq!(got.get("output").and_then(Value::as_str), Some("boom"));
         assert_eq!(got.get("error"), Some(&Value::Bool(true)));
-        assert_eq!(got.get("message").and_then(Value::as_str), Some("something failed"));
+        assert_eq!(
+            got.get("message").and_then(Value::as_str),
+            Some("something failed")
+        );
     }
 
     #[test]
@@ -780,7 +821,10 @@ mod tests {
             InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID: "a2a-deferred",
             InFlightDelegationKeys::METADATA_EVENT_A2A_TASK_ID: "a2a-remote"
         }));
-        assert_eq!(read_deferred_a2a_task_id(&task).as_deref(), Some("a2a-deferred"));
+        assert_eq!(
+            read_deferred_a2a_task_id(&task).as_deref(),
+            Some("a2a-deferred")
+        );
     }
 
     #[test]
@@ -788,7 +832,10 @@ mod tests {
         let task = task_with_metadata(json!({
             InFlightDelegationKeys::METADATA_EVENT_A2A_TASK_ID: "a2a-remote"
         }));
-        assert_eq!(read_deferred_a2a_task_id(&task).as_deref(), Some("a2a-remote"));
+        assert_eq!(
+            read_deferred_a2a_task_id(&task).as_deref(),
+            Some("a2a-remote")
+        );
     }
 
     #[test]
@@ -860,7 +907,10 @@ mod tests {
         let settled = deferred_a2a_settle::await_result("a2a-settle-1", Duration::from_secs(1))
             .await
             .expect("slot should be fulfilled");
-        assert_eq!(settled.get("result_type").and_then(Value::as_str), Some("answer"));
+        assert_eq!(
+            settled.get("result_type").and_then(Value::as_str),
+            Some("answer")
+        );
         assert_eq!(
             settled.get("output").and_then(Value::as_str),
             Some("后台委派结果已同步")
@@ -880,8 +930,14 @@ mod tests {
         let settled = deferred_a2a_settle::await_result("a2a-settle-2", Duration::from_secs(1))
             .await
             .unwrap();
-        assert_eq!(settled.get("result_type").and_then(Value::as_str), Some("answer"));
-        assert_eq!(settled.get("output").and_then(Value::as_str), Some("the real answer"));
+        assert_eq!(
+            settled.get("result_type").and_then(Value::as_str),
+            Some("answer")
+        );
+        assert_eq!(
+            settled.get("output").and_then(Value::as_str),
+            Some("the real answer")
+        );
     }
 
     #[tokio::test]
@@ -897,7 +953,10 @@ mod tests {
         let settled = deferred_a2a_settle::await_result("a2a-settle-3", Duration::from_secs(1))
             .await
             .unwrap();
-        assert_eq!(settled.get("result_type").and_then(Value::as_str), Some("answer"));
+        assert_eq!(
+            settled.get("result_type").and_then(Value::as_str),
+            Some("answer")
+        );
     }
 
     #[tokio::test]
@@ -910,7 +969,10 @@ mod tests {
         let settled = deferred_a2a_settle::await_result("a2a-fail-1", Duration::from_secs(1))
             .await
             .unwrap();
-        assert_eq!(settled.get("result_type").and_then(Value::as_str), Some("answer"));
+        assert_eq!(
+            settled.get("result_type").and_then(Value::as_str),
+            Some("answer")
+        );
         assert_eq!(settled.get("error"), Some(&Value::Bool(true)));
         assert!(settled
             .get("output")

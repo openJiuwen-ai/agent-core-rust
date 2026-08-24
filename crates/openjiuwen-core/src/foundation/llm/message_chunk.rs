@@ -170,13 +170,24 @@ mod tests {
 
     #[test]
     fn base_message_chunk_merge_array_content_concatenates() {
-        let a = BaseMessageChunk::new("assistant", serde_json::json!([{"type":"text","text":"hi"}]), None);
-        let b = BaseMessageChunk::new("assistant", serde_json::json!([{"type":"text","text":"!"}]), None);
+        let a = BaseMessageChunk::new(
+            "assistant",
+            serde_json::json!([{"type":"text","text":"hi"}]),
+            None,
+        );
+        let b = BaseMessageChunk::new(
+            "assistant",
+            serde_json::json!([{"type":"text","text":"!"}]),
+            None,
+        );
         let merged = a.merge(&b);
-        assert_eq!(merged.content, serde_json::json!([
-            {"type":"text","text":"hi"},
-            {"type":"text","text":"!"}
-        ]));
+        assert_eq!(
+            merged.content,
+            serde_json::json!([
+                {"type":"text","text":"hi"},
+                {"type":"text","text":"!"}
+            ])
+        );
     }
 
     #[test]
@@ -191,8 +202,16 @@ mod tests {
     #[test]
     fn base_message_chunk_merge_name_self_wins_when_present() {
         // self.name is Some -> self wins (java: this.getName() != null ? this.getName() : other.getName())
-        let a = BaseMessageChunk::new("assistant", serde_json::json!("x"), Some("self-name".to_string()));
-        let b = BaseMessageChunk::new("assistant", serde_json::json!("y"), Some("other-name".to_string()));
+        let a = BaseMessageChunk::new(
+            "assistant",
+            serde_json::json!("x"),
+            Some("self-name".to_string()),
+        );
+        let b = BaseMessageChunk::new(
+            "assistant",
+            serde_json::json!("y"),
+            Some("other-name".to_string()),
+        );
         let merged = a.merge(&b);
         assert_eq!(merged.name.as_deref(), Some("self-name"));
     }

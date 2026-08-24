@@ -37,7 +37,7 @@ use tokio::task::JoinHandle;
 
 use crate::context_engine::engine::ContextEngine;
 use crate::controller::legacy::base_controller::{
-    BaseController, GroupRouter, LegacyEventHandler, conversation_id_from_inputs,
+    conversation_id_from_inputs, BaseController, GroupRouter, LegacyEventHandler,
 };
 use crate::controller::legacy::event::{Event, EventContent};
 use crate::controller::legacy::task::{Task, TaskStatus};
@@ -111,11 +111,7 @@ pub trait LegacyIntentDetector: Send + Sync {
     ) -> Value;
 
     /// Interrupt a task. Mirrors java `interruptTask(Task, Session)`.
-    async fn interrupt_task(
-        &self,
-        task: &mut Task,
-        session: Arc<AgentSessionApi>,
-    ) -> Value;
+    async fn interrupt_task(&self, task: &mut Task, session: Arc<AgentSessionApi>) -> Value;
 }
 
 /// Tracked running task info. Mirrors java
@@ -167,7 +163,12 @@ impl TaskQueue {
     /// `cancelRunningTask`). Aborts the tracked handle. Returns `false` when no
     /// task / handle is registered.
     pub fn cancel_running_task(&self, conversation_id: &str) -> bool {
-        let info = self.running_tasks.lock().unwrap().get(conversation_id).map(|i| i.handle.is_some());
+        let info = self
+            .running_tasks
+            .lock()
+            .unwrap()
+            .get(conversation_id)
+            .map(|i| i.handle.is_some());
         if info != Some(true) {
             return false;
         }
@@ -192,7 +193,10 @@ impl TaskQueue {
 
     /// Whether a running task is registered (mirrors java `hasRunningTask`).
     pub fn has_running_task(&self, conversation_id: &str) -> bool {
-        self.running_tasks.lock().unwrap().contains_key(conversation_id)
+        self.running_tasks
+            .lock()
+            .unwrap()
+            .contains_key(conversation_id)
     }
 
     /// Find a running task's info (mirrors java `findTask`). Returns a cloned
@@ -345,9 +349,7 @@ impl IntentDetectionController {
                 if !provided.user_inputs().is_empty() {
                     let provided_keys: Vec<&str> =
                         provided.user_inputs().keys().map(String::as_str).collect();
-                    let matches = provided_keys
-                        .iter()
-                        .any(|k| *k == target_component_id);
+                    let matches = provided_keys.iter().any(|k| *k == target_component_id);
                     if !matches {
                         let user_value = provided
                             .user_inputs()
@@ -423,11 +425,7 @@ impl IntentDetectionController {
         })
     }
 
-    async fn handle_unknown_intent(
-        &self,
-        _event: &Event,
-        _intent: Option<&Intent>,
-    ) -> Value {
+    async fn handle_unknown_intent(&self, _event: &Event, _intent: Option<&Intent>) -> Value {
         json!({ "status": "error", "message": "Unknown intent type" })
     }
 }
@@ -445,7 +443,8 @@ impl LegacyEventHandler for IntentDetectionController {
             IntentType::ResumeTask => self.handle_resume(event, &mut intent, session).await,
             IntentType::CancelTask => self.handle_cancel(event, &mut intent, session).await,
             IntentType::DefaultResponse => {
-                self.handle_default_response(event, Some(&intent), session).await
+                self.handle_default_response(event, Some(&intent), session)
+                    .await
             }
             IntentType::Unknown => self.handle_unknown_intent(event, Some(&intent)).await,
         }
@@ -524,11 +523,7 @@ mod tests {
             json!({ "executed": task.task_id, "status": format!("{:?}", task.status) })
         }
 
-        async fn interrupt_task(
-            &self,
-            task: &mut Task,
-            _session: Arc<AgentSessionApi>,
-        ) -> Value {
+        async fn interrupt_task(&self, task: &mut Task, _session: Arc<AgentSessionApi>) -> Value {
             json!({ "interrupted": task.task_id })
         }
     }
@@ -555,18 +550,18 @@ mod tests {
     }
 
     fn make_controller() -> Arc<IntentDetectionController> {
-        IntentDetectionController::new(
-            Value::Null,
-            None,
-            Arc::new(MockDetector),
-            None,
-        )
+        IntentDetectionController::new(Value::Null, None, Arc::new(MockDetector), None)
     }
 
     #[tokio::test]
     async fn dispatch_exec_new_task() {
         let c = make_controller();
-        let event = Event::create_user_event(Some(Value::String("build it".into())), "conv", None, serde_json::Map::new());
+        let event = Event::create_user_event(
+            Some(Value::String("build it".into())),
+            "conv",
+            None,
+            serde_json::Map::new(),
+        );
         let session = Arc::new(AgentSessionApi::with_id(Some("s1")));
         let result = c.handle_event(&event, session).await;
         assert_eq!(result.get("executed"), Some(&Value::String("t-new".into())));
@@ -576,25 +571,47 @@ mod tests {
     #[tokio::test]
     async fn dispatch_cancel_task() {
         let c = make_controller();
-        let event = Event::create_user_event(Some(Value::String("please cancel".into())), "conv", None, serde_json::Map::new());
+        let event = Event::create_user_event(
+            Some(Value::String("please cancel".into())),
+            "conv",
+            None,
+            serde_json::Map::new(),
+        );
         let session = Arc::new(AgentSessionApi::with_id(Some("s1")));
         let result = c.handle_event(&event, session).await;
-        assert_eq!(result.get("status"), Some(&Value::String("cancelled".into())));
-        assert_eq!(result.get("task_id"), Some(&Value::String("t-cancel".into())));
+        assert_eq!(
+            result.get("status"),
+            Some(&Value::String("cancelled".into()))
+        );
+        assert_eq!(
+            result.get("task_id"),
+            Some(&Value::String("t-cancel".into()))
+        );
     }
 
     #[tokio::test]
     async fn dispatch_default_response() {
         let c = make_controller();
-        let event = Event::create_user_event(Some(Value::String("default".into())), "conv", None, serde_json::Map::new());
+        let event = Event::create_user_event(
+            Some(Value::String("default".into())),
+            "conv",
+            None,
+            serde_json::Map::new(),
+        );
         let session = Arc::new(AgentSessionApi::with_id(Some("s1")));
         let result = c.handle_event(&event, session).await;
-        assert_eq!(result.get("status"), Some(&Value::String("default_response".into())));
+        assert_eq!(
+            result.get("status"),
+            Some(&Value::String("default_response".into()))
+        );
         assert_eq!(
             result.get("output").unwrap().get("answer"),
             Some(&Value::String("default-answer".into()))
         );
-        assert_eq!(result.get("result_type"), Some(&Value::String("answer".into())));
+        assert_eq!(
+            result.get("result_type"),
+            Some(&Value::String("answer".into()))
+        );
     }
 
     #[tokio::test]
@@ -602,13 +619,21 @@ mod tests {
         let c = make_controller();
         let session = Arc::new(AgentSessionApi::with_id(Some("s1")));
 
-        let unknown = Event::create_user_event(Some(Value::String("unknown".into())), "conv", None, serde_json::Map::new());
+        let unknown = Event::create_user_event(
+            Some(Value::String("unknown".into())),
+            "conv",
+            None,
+            serde_json::Map::new(),
+        );
         let result = c.handle_event(&unknown, session.clone()).await;
         assert_eq!(result.get("status"), Some(&Value::String("error".into())));
 
         let empty = Event::create_user_event(None, "conv", None, serde_json::Map::new());
         let result = c.handle_event(&empty, session).await;
-        assert_eq!(result.get("message"), Some(&Value::String("Unknown intent type".into())));
+        assert_eq!(
+            result.get("message"),
+            Some(&Value::String("Unknown intent type".into()))
+        );
     }
 
     #[tokio::test]
@@ -628,7 +653,8 @@ mod tests {
 
         // Provided InteractiveInput with a mismatched key -> remapped to real_comp.
         let mut ii = InteractiveInput::new();
-        ii.update("wrong_comp", Value::String("user-answer".into())).unwrap();
+        ii.update("wrong_comp", Value::String("user-answer".into()))
+            .unwrap();
         let mut content = crate::controller::legacy::event::EventContent::new();
         content.interactive_input = Some(ii);
         // Query "resume" routes the MockDetector to `ResumeTask` (real detection
@@ -636,11 +662,19 @@ mod tests {
         content.query = Some("resume".into());
         let event = Event {
             content,
-            ..Event::create_user_event(Some(Value::String("resume".into())), "conv", None, serde_json::Map::new())
+            ..Event::create_user_event(
+                Some(Value::String("resume".into())),
+                "conv",
+                None,
+                serde_json::Map::new(),
+            )
         };
 
         let result = c.handle_event(&event, session).await;
-        assert_eq!(result.get("executed"), Some(&Value::String("t-resume".into())));
+        assert_eq!(
+            result.get("executed"),
+            Some(&Value::String("t-resume".into()))
+        );
     }
 
     #[tokio::test]

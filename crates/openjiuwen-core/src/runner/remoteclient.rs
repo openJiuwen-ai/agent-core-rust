@@ -14,10 +14,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use futures::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 
-use crate::common::exception::{BaseError, StatusCode, build_error, build_error_with_kv};
+use crate::common::exception::{build_error, build_error_with_kv, BaseError, StatusCode};
 use crate::extension::a2a::client::LfA2aClient;
 use crate::extension::a2a::{A2aClient, A2aClientConfig, DEFAULT_TIMEOUT as A2A_DEFAULT_TIMEOUT};
-use crate::runner::base::{TagMatchStrategy, tags_match};
+use crate::runner::base::{tags_match, TagMatchStrategy};
 
 // ---------------------------------------------------------------------------
 // ProtocolEnum
@@ -127,15 +127,42 @@ pub struct RemoteClientConfigBuilder {
 }
 
 impl RemoteClientConfigBuilder {
-    pub fn id(mut self, v: impl Into<String>) -> Self { self.id = Some(v.into()); self }
-    pub fn version(mut self, v: impl Into<String>) -> Self { self.version = Some(v.into()); self }
-    pub fn name(mut self, v: impl Into<String>) -> Self { self.name = Some(v.into()); self }
-    pub fn description(mut self, v: impl Into<String>) -> Self { self.description = Some(v.into()); self }
-    pub fn protocol(mut self, v: ProtocolEnum) -> Self { self.protocol = Some(v); self }
-    pub fn type_(mut self, v: impl Into<String>) -> Self { self.type_ = Some(v.into()); self }
-    pub fn topic(mut self, v: impl Into<String>) -> Self { self.topic = Some(v.into()); self }
-    pub fn url(mut self, v: impl Into<String>) -> Self { self.url = Some(v.into()); self }
-    pub fn kwargs(mut self, v: HashMap<String, serde_json::Value>) -> Self { self.kwargs = Some(v); self }
+    pub fn id(mut self, v: impl Into<String>) -> Self {
+        self.id = Some(v.into());
+        self
+    }
+    pub fn version(mut self, v: impl Into<String>) -> Self {
+        self.version = Some(v.into());
+        self
+    }
+    pub fn name(mut self, v: impl Into<String>) -> Self {
+        self.name = Some(v.into());
+        self
+    }
+    pub fn description(mut self, v: impl Into<String>) -> Self {
+        self.description = Some(v.into());
+        self
+    }
+    pub fn protocol(mut self, v: ProtocolEnum) -> Self {
+        self.protocol = Some(v);
+        self
+    }
+    pub fn type_(mut self, v: impl Into<String>) -> Self {
+        self.type_ = Some(v.into());
+        self
+    }
+    pub fn topic(mut self, v: impl Into<String>) -> Self {
+        self.topic = Some(v.into());
+        self
+    }
+    pub fn url(mut self, v: impl Into<String>) -> Self {
+        self.url = Some(v.into());
+        self
+    }
+    pub fn kwargs(mut self, v: HashMap<String, serde_json::Value>) -> Self {
+        self.kwargs = Some(v);
+        self
+    }
 
     pub fn build(self) -> RemoteClientConfig {
         RemoteClientConfig {
@@ -232,7 +259,9 @@ pub struct RemoteClientFactory {
 
 impl RemoteClientFactory {
     fn new() -> Self {
-        let factory = Self { providers: Mutex::new(HashMap::new()) };
+        let factory = Self {
+            providers: Mutex::new(HashMap::new()),
+        };
         // Built-in default: the A2A provider (mirrors Java's bundled
         // `A2ARemoteClientProvider`). The Java host's richer
         // `JiuwenA2aRemoteClientProvider` overrides "a2a" via `register` once
@@ -278,10 +307,12 @@ impl RemoteClientFactory {
     /// `RemoteClientFactory.create`, which resolves by protocol and throws
     /// `REMOTE_AGENT_EXECUTION_ERROR` when no provider is registered.
     pub fn create(config: RemoteClientConfig) -> Result<Arc<dyn RemoteClient>, BaseError> {
-        let map = Self::global()
-            .providers
-            .lock()
-            .map_err(|e| build_error(StatusCode::ResourceProviderInvalid, format!("provider registry lock poisoned: {e}")))?;
+        let map = Self::global().providers.lock().map_err(|e| {
+            build_error(
+                StatusCode::ResourceProviderInvalid,
+                format!("provider registry lock poisoned: {e}"),
+            )
+        })?;
         // Try type-specific provider first (case-insensitive).
         if !config.type_.is_empty() {
             if let Some(p) = map.get(&config.type_.to_lowercase()) {
@@ -294,7 +325,10 @@ impl RemoteClientFactory {
         }
         Err(build_error(
             StatusCode::RemoteAgentExecutionError,
-            format!("agent_id={}, reason=No RemoteClientProvider registered for protocol={:?} type={}", config.id, config.protocol, config.type_),
+            format!(
+                "agent_id={}, reason=No RemoteClientProvider registered for protocol={:?} type={}",
+                config.id, config.protocol, config.type_
+            ),
         ))
     }
 }
@@ -581,7 +615,10 @@ pub struct RemoteAgent {
 
 impl RemoteAgent {
     pub fn new(descriptor: RemoteAgentDescriptor) -> Self {
-        Self { descriptor, client: None }
+        Self {
+            descriptor,
+            client: None,
+        }
     }
 
     /// Build a client from the descriptor and attach it.
@@ -648,7 +685,11 @@ pub struct StreamingRemoteAgent {
 impl StreamingRemoteAgent {
     /// Build a streaming remote agent over an existing `RemoteClient`.
     pub fn new(agent_id: String, streaming_enabled: bool, client: Arc<dyn RemoteClient>) -> Self {
-        Self { agent_id, streaming_enabled, client }
+        Self {
+            agent_id,
+            streaming_enabled,
+            client,
+        }
     }
 
     /// The underlying client (for hosts that need to drive lifecycle directly).
@@ -746,19 +787,13 @@ impl A2aCapableRemoteAgent for StreamingRemoteAgent {
 /// cancellation / generic remote-agent error) set by the client impl; this
 /// helper preserves that status and only attaches the `agent_id` param,
 /// mirroring Java's `Map.of("agent_id", agentId, ...)`.
-fn translate_remote_runtime(
-    agent_id: &str,
-    error: BaseError,
-    _timeout: Option<f64>,
-) -> BaseError {
+fn translate_remote_runtime(agent_id: &str, error: BaseError, _timeout: Option<f64>) -> BaseError {
     let status = error.status();
     let message = error.message().to_string();
     build_error_with_kv(
         status,
         message,
-        &[
-            ("agent_id", serde_json::Value::String(agent_id.to_string())),
-        ],
+        &[("agent_id", serde_json::Value::String(agent_id.to_string()))],
     )
 }
 
@@ -805,7 +840,9 @@ mod tests {
 
     struct DummyProvider;
     impl RemoteClientProvider for DummyProvider {
-        fn type_name(&self) -> &'static str { "dummy" }
+        fn type_name(&self) -> &'static str {
+            "dummy"
+        }
         fn create(&self, _config: RemoteClientConfig) -> Result<Arc<dyn RemoteClient>, BaseError> {
             Err(build_error(StatusCode::ResourceProviderInvalid, "dummy"))
         }
@@ -881,8 +918,14 @@ mod tests {
         let mut cfg = RemoteClientConfig::default();
         cfg.type_ = "pulsar".into();
         let v = serde_json::to_value(&cfg).unwrap();
-        assert!(v.get("type").is_some(), "top-level key must be `type`, got {v}");
-        assert!(v.get("type_").is_none(), "must not emit rust field name type_");
+        assert!(
+            v.get("type").is_some(),
+            "top-level key must be `type`, got {v}"
+        );
+        assert!(
+            v.get("type_").is_none(),
+            "must not emit rust field name type_"
+        );
         assert_eq!(v["type"], "pulsar");
         let back: RemoteClientConfig = serde_json::from_value(v).unwrap();
         assert_eq!(back.type_, "pulsar");
@@ -896,8 +939,14 @@ mod tests {
         let mut d = RemoteAgentDescriptor::default();
         d.type_ = "pulsar".into();
         let v = serde_json::to_value(&d).unwrap();
-        assert!(v.get("type").is_some(), "top-level key must be `type`, got {v}");
-        assert!(v.get("type_").is_none(), "must not emit rust field name type_");
+        assert!(
+            v.get("type").is_some(),
+            "top-level key must be `type`, got {v}"
+        );
+        assert!(
+            v.get("type_").is_none(),
+            "must not emit rust field name type_"
+        );
         let back: RemoteAgentDescriptor = serde_json::from_value(v).unwrap();
         assert_eq!(back.type_, "pulsar");
         assert_eq!(back.to_client_config("nm").type_, "pulsar");
@@ -922,8 +971,16 @@ mod tests {
     fn remote_tags_match_delegates_to_base() {
         let s = crate::runner::base::TagMatchStrategy::All;
         assert!(remote_tags_match(&["t1".into()], &[], &s));
-        assert!(remote_tags_match(&["t1".into(), "t2".into()], &["t1".into()], &s));
-        assert!(!remote_tags_match(&["t1".into()], &["t1".into(), "t2".into()], &s));
+        assert!(remote_tags_match(
+            &["t1".into(), "t2".into()],
+            &["t1".into()],
+            &s
+        ));
+        assert!(!remote_tags_match(
+            &["t1".into()],
+            &["t1".into(), "t2".into()],
+            &s
+        ));
     }
 
     // ----- StreamingRemoteAgent tests (mock-backed) -----
@@ -1019,7 +1076,10 @@ mod tests {
         let result = agent.invoke_streaming(HashMap::new(), tx).await.unwrap();
         // The last non-empty object payload wins.
         assert_eq!(result.get("output").and_then(|v| v.as_str()), Some("final"));
-        assert_eq!(result.get("result_type").and_then(|v| v.as_str()), Some("answer"));
+        assert_eq!(
+            result.get("result_type").and_then(|v| v.as_str()),
+            Some("answer")
+        );
         // Both frames pushed to the sink.
         let mut received = Vec::new();
         while let Ok(Some(f)) = rx.try_next() {
@@ -1083,17 +1143,16 @@ mod tests {
                 Ok(vec![])
             }
         }
-        let agent = StreamingRemoteAgent::new(
-            "err-agent".to_string(),
-            true,
-            Arc::new(ErrorClient),
-        );
+        let agent = StreamingRemoteAgent::new("err-agent".to_string(), true, Arc::new(ErrorClient));
         let err = agent.invoke(HashMap::new()).await.unwrap_err();
         // Status preserved (timeout) + agent_id attached (params live in to_map).
         assert_eq!(err.status(), StatusCode::RemoteAgentExecutionTimeout);
         let map = err.to_map();
         let serialized = serde_json::to_string(&map).unwrap_or_default();
-        assert!(serialized.contains("err-agent"), "agent_id missing: {serialized}");
+        assert!(
+            serialized.contains("err-agent"),
+            "agent_id missing: {serialized}"
+        );
         // params carries agent_id explicitly.
         assert_eq!(
             err.params().get("agent_id").and_then(|v| v.as_str()),

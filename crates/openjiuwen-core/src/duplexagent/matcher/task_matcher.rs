@@ -41,7 +41,11 @@ pub trait TaskMatcher: Send + Sync {
     /// Mirrors the Java default method. With no tool calls the content is the
     /// preset answer (stringified) or `Value::Null` when absent; with tool
     /// calls the message carries them and content is `Value::Null`.
-    fn build_assistant_message(&self, tool_calls: &[ToolCall], result: &MatchResult) -> BaseMessage {
+    fn build_assistant_message(
+        &self,
+        tool_calls: &[ToolCall],
+        result: &MatchResult,
+    ) -> BaseMessage {
         if tool_calls.is_empty() {
             let content = match result.preset_answer() {
                 Some(v) => value_to_string(v),
@@ -195,7 +199,8 @@ mod tests {
     #[test]
     fn build_assistant_message_with_tool_calls() {
         let m = dummy();
-        let result = MatchResult::matched_with("dummy", 5, "task_a", std::collections::HashMap::new());
+        let result =
+            MatchResult::matched_with("dummy", 5, "task_a", std::collections::HashMap::new());
         let tc = ToolCall::new("tc1", "search", "{}");
         let msg = m.build_assistant_message(&[tc], &result);
         assert_eq!(msg.content, Value::Null);

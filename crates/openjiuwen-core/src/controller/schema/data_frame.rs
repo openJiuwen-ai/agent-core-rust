@@ -22,7 +22,9 @@ pub enum DataFrame {
 
 impl DataFrame {
     pub fn text(text: &str) -> Self {
-        Self::Text { text: text.to_string() }
+        Self::Text {
+            text: text.to_string(),
+        }
     }
 
     pub fn json(data: serde_json::Value) -> Self {

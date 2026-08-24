@@ -19,10 +19,8 @@ pub fn close_open_tags(partial: &str) -> String {
     let closeable: HashSet<&'static str> = CLOSEABLE_TAGS.iter().copied().collect();
     let mut open: VecDeque<String> = VecDeque::new();
 
-    let tag_re = Regex::new(
-        r"(?is)<\s*(/?)\s*([a-z_][\w-]*)\b[^>]*(/?)\s*>",
-    )
-    .expect("static xml closer regex");
+    let tag_re = Regex::new(r"(?is)<\s*(/?)\s*([a-z_][\w-]*)\b[^>]*(/?)\s*>")
+        .expect("static xml closer regex");
 
     for caps in tag_re.captures_iter(partial) {
         let slash = caps.get(1).map(|m| m.as_str()).unwrap_or("");

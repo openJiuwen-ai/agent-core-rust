@@ -9,7 +9,7 @@
 
 use serde_json::{Map, Value};
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::session::stream::{OutputSchema, StreamSchema};
 
 use super::agent_stream_event_type::AgentStreamEventType;
@@ -59,21 +59,37 @@ impl AgentStreamEvent {
     }
 
     pub fn agent_start(reply_id: &str) -> Self {
-        Self::new(AgentStreamEventType::AgentStart, Some(reply_id.into()), Map::new())
+        Self::new(
+            AgentStreamEventType::AgentStart,
+            Some(reply_id.into()),
+            Map::new(),
+        )
     }
 
     pub fn agent_end(reply_id: &str) -> Self {
-        Self::new(AgentStreamEventType::AgentEnd, Some(reply_id.into()), Map::new())
+        Self::new(
+            AgentStreamEventType::AgentEnd,
+            Some(reply_id.into()),
+            Map::new(),
+        )
     }
 
     pub fn agent_result(reply_id: &str, result: Map<String, Value>) -> Self {
         let mut payload = Map::new();
         payload.insert("result".into(), Value::Object(result));
-        Self::new(AgentStreamEventType::AgentResult, Some(reply_id.into()), payload)
+        Self::new(
+            AgentStreamEventType::AgentResult,
+            Some(reply_id.into()),
+            payload,
+        )
     }
 
     pub fn model_call_start(reply_id: &str) -> Self {
-        Self::new(AgentStreamEventType::ModelCallStart, Some(reply_id.into()), Map::new())
+        Self::new(
+            AgentStreamEventType::ModelCallStart,
+            Some(reply_id.into()),
+            Map::new(),
+        )
     }
 
     pub fn model_call_end(reply_id: &str, usage: Map<String, Value>) -> Self {
@@ -81,7 +97,11 @@ impl AgentStreamEvent {
         if !usage.is_empty() {
             payload.insert("usage".into(), Value::Object(usage));
         }
-        Self::new(AgentStreamEventType::ModelCallEnd, Some(reply_id.into()), payload)
+        Self::new(
+            AgentStreamEventType::ModelCallEnd,
+            Some(reply_id.into()),
+            payload,
+        )
     }
 
     pub fn text_block_start(reply_id: &str, block_id: Option<&str>) -> Self {
@@ -90,7 +110,11 @@ impl AgentStreamEvent {
             "block_id".into(),
             Value::String(block_id.unwrap_or("text").to_string()),
         );
-        Self::new(AgentStreamEventType::TextBlockStart, Some(reply_id.into()), payload)
+        Self::new(
+            AgentStreamEventType::TextBlockStart,
+            Some(reply_id.into()),
+            payload,
+        )
     }
 
     pub fn text_block_delta(reply_id: &str, block_id: Option<&str>, text: &str) -> Self {
@@ -100,7 +124,11 @@ impl AgentStreamEvent {
             Value::String(block_id.unwrap_or("text").to_string()),
         );
         payload.insert("text".into(), Value::String(text.to_string()));
-        Self::new(AgentStreamEventType::TextBlockDelta, Some(reply_id.into()), payload)
+        Self::new(
+            AgentStreamEventType::TextBlockDelta,
+            Some(reply_id.into()),
+            payload,
+        )
     }
 
     pub fn text_block_end(reply_id: &str, block_id: Option<&str>) -> Self {
@@ -109,28 +137,44 @@ impl AgentStreamEvent {
             "block_id".into(),
             Value::String(block_id.unwrap_or("text").to_string()),
         );
-        Self::new(AgentStreamEventType::TextBlockEnd, Some(reply_id.into()), payload)
+        Self::new(
+            AgentStreamEventType::TextBlockEnd,
+            Some(reply_id.into()),
+            payload,
+        )
     }
 
     pub fn tool_call_start(reply_id: &str, tool_call_id: &str, tool_name: &str) -> Self {
         let mut payload = Map::new();
         payload.insert("tool_call_id".into(), Value::String(tool_call_id.into()));
         payload.insert("tool_name".into(), Value::String(tool_name.into()));
-        Self::new(AgentStreamEventType::ToolCallStart, Some(reply_id.into()), payload)
+        Self::new(
+            AgentStreamEventType::ToolCallStart,
+            Some(reply_id.into()),
+            payload,
+        )
     }
 
     pub fn tool_call_end(reply_id: &str, tool_call_id: &str, tool_name: &str) -> Self {
         let mut payload = Map::new();
         payload.insert("tool_call_id".into(), Value::String(tool_call_id.into()));
         payload.insert("tool_name".into(), Value::String(tool_name.into()));
-        Self::new(AgentStreamEventType::ToolCallEnd, Some(reply_id.into()), payload)
+        Self::new(
+            AgentStreamEventType::ToolCallEnd,
+            Some(reply_id.into()),
+            payload,
+        )
     }
 
     pub fn tool_result_start(reply_id: &str, tool_call_id: &str, tool_name: &str) -> Self {
         let mut payload = Map::new();
         payload.insert("tool_call_id".into(), Value::String(tool_call_id.into()));
         payload.insert("tool_name".into(), Value::String(tool_name.into()));
-        Self::new(AgentStreamEventType::ToolResultStart, Some(reply_id.into()), payload)
+        Self::new(
+            AgentStreamEventType::ToolResultStart,
+            Some(reply_id.into()),
+            payload,
+        )
     }
 
     /// Tool-result text delta with optional display style / status - mirrors
@@ -160,22 +204,24 @@ impl AgentStreamEvent {
         )
     }
 
-    pub fn tool_result_end(reply_id: &str, tool_call_id: &str, tool_name: &str, state: &str) -> Self {
+    pub fn tool_result_end(
+        reply_id: &str,
+        tool_call_id: &str,
+        tool_name: &str,
+        state: &str,
+    ) -> Self {
         let mut payload = Map::new();
         payload.insert("tool_call_id".into(), Value::String(tool_call_id.into()));
         payload.insert("tool_name".into(), Value::String(tool_name.into()));
         payload.insert(
             "state".into(),
-            Value::String(
-                if state.is_empty() {
-                    "success"
-                } else {
-                    state
-                }
-                .to_string(),
-            ),
+            Value::String(if state.is_empty() { "success" } else { state }.to_string()),
         );
-        Self::new(AgentStreamEventType::ToolResultEnd, Some(reply_id.into()), payload)
+        Self::new(
+            AgentStreamEventType::ToolResultEnd,
+            Some(reply_id.into()),
+            payload,
+        )
     }
 
     /// Deserialize from a map - mirrors Java `fromMap`. `type` is required.
@@ -203,7 +249,10 @@ impl AgentStreamEvent {
     /// Serialize to a map - mirrors Java `toMap`.
     pub fn to_map(&self) -> Map<String, Value> {
         let mut m = Map::new();
-        m.insert("type".into(), Value::String(self.event_type.name().to_string()));
+        m.insert(
+            "type".into(),
+            Value::String(self.event_type.name().to_string()),
+        );
         if let Some(rid) = &self.reply_id {
             m.insert("reply_id".into(), Value::String(rid.clone()));
         }
@@ -227,7 +276,14 @@ mod tests {
 
     #[test]
     fn factories_shape_payloads() {
-        let e = AgentStreamEvent::tool_result_text_delta("r1", "tc1", "search", "hit", Some("markdown"), Some(200));
+        let e = AgentStreamEvent::tool_result_text_delta(
+            "r1",
+            "tc1",
+            "search",
+            "hit",
+            Some("markdown"),
+            Some(200),
+        );
         assert_eq!(e.event_type(), AgentStreamEventType::ToolResultTextDelta);
         assert_eq!(e.payload()["tool_call_id"], "tc1");
         assert_eq!(e.payload()["display_style"], "markdown");

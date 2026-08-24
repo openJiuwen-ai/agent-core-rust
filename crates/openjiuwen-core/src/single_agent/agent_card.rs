@@ -103,7 +103,11 @@ impl AgentCard {
     /// Mirrors java `toolInfo()` (`ToolInfo.builder().name().description()
     /// .parameters(getInputParamsAsMap()).build()`).
     pub fn tool_info(&self) -> ToolInfo {
-        ToolInfo::new(self.name(), self.description(), self.get_input_params_as_map())
+        ToolInfo::new(
+            self.name(),
+            self.description(),
+            self.get_input_params_as_map(),
+        )
     }
 }
 
@@ -129,7 +133,10 @@ impl AgentResult {
     }
 
     pub fn with_task(task_id: impl Into<String>) -> Self {
-        Self { task_id: Some(task_id.into()), ..Default::default() }
+        Self {
+            task_id: Some(task_id.into()),
+            ..Default::default()
+        }
     }
 }
 
@@ -152,7 +159,10 @@ pub struct Artifact {
 
 impl Artifact {
     pub fn new(name: impl Into<String>) -> Self {
-        Self { name: name.into(), ..Default::default() }
+        Self {
+            name: name.into(),
+            ..Default::default()
+        }
     }
 }
 

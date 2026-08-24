@@ -167,7 +167,10 @@ mod tests {
         })
         .await;
         assert_eq!(id.len(), 12);
-        assert_eq!(extra.get(EXTRA_KEY).and_then(|v| v.as_str()), Some(id.as_str()));
+        assert_eq!(
+            extra.get(EXTRA_KEY).and_then(|v| v.as_str()),
+            Some(id.as_str())
+        );
     }
 
     #[tokio::test]
@@ -193,7 +196,10 @@ mod tests {
         })
         .await;
         assert_eq!(id.len(), 12);
-        assert_eq!(extra.get(EXTRA_KEY).and_then(|v| v.as_str()), Some(id.as_str()));
+        assert_eq!(
+            extra.get(EXTRA_KEY).and_then(|v| v.as_str()),
+            Some(id.as_str())
+        );
     }
 
     #[tokio::test]

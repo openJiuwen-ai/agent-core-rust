@@ -7,11 +7,11 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::operator::memory_call::{MemoryInvoker, MemoryOperation};
+use crate::operator::tunable_spec::TunableSpec;
 use crate::operator::Operator;
 use crate::operator::OperatorStream;
-use crate::operator::tunable_spec::TunableSpec;
-use crate::operator::memory_call::{MemoryInvoker, MemoryOperation};
 use crate::session::SessionApi;
 
 /// Memory invocation operator (Java `MemoryCallOperator extends Operator`).
@@ -82,7 +82,12 @@ impl Operator for MemoryCallOperator {
         let mut tunables = HashMap::new();
         tunables.insert(
             "enabled".to_string(),
-            TunableSpec::with_constraint("enabled", "discrete", "enabled", serde_json::json!({"type": "bool"})),
+            TunableSpec::with_constraint(
+                "enabled",
+                "discrete",
+                "enabled",
+                serde_json::json!({"type": "bool"}),
+            ),
         );
         tunables.insert(
             "max_retries".to_string(),
@@ -112,7 +117,10 @@ impl Operator for MemoryCallOperator {
     fn get_state(&self) -> HashMap<String, Value> {
         let mut state = HashMap::new();
         state.insert("enabled".to_string(), Value::Bool(self.enabled));
-        state.insert("max_retries".to_string(), Value::Number(self.max_retries.into()));
+        state.insert(
+            "max_retries".to_string(),
+            Value::Number(self.max_retries.into()),
+        );
         state
     }
 
@@ -231,9 +239,15 @@ mod tests {
     /// Stub session — implements the 3 required `SessionApi` methods as no-ops.
     struct StubSession;
     impl SessionApi for StubSession {
-        fn get_session_id(&self) -> &str { "stub" }
-        fn get_state(&self, _key: &str) -> Option<Value> { None }
-        fn update_state(&self, _state: &HashMap<String, Value>) -> Result<(), BaseError> { Ok(()) }
+        fn get_session_id(&self) -> &str {
+            "stub"
+        }
+        fn get_state(&self, _key: &str) -> Option<Value> {
+            None
+        }
+        fn update_state(&self, _state: &HashMap<String, Value>) -> Result<(), BaseError> {
+            Ok(())
+        }
     }
 
     /// Memory that fails N times then succeeds — verifies the retry loop.
@@ -272,7 +286,10 @@ mod tests {
     #[tokio::test]
     async fn retry_succeeds_within_max() {
         // fail the first 2 attempts, succeed on 3rd; max_retries=2 (3 attempts total).
-        let memory = FlakyMemory { fail_until: AtomicU32::new(2), calls: AtomicU32::new(0) };
+        let memory = FlakyMemory {
+            fail_until: AtomicU32::new(2),
+            calls: AtomicU32::new(0),
+        };
         let mut op = MemoryCallOperator::with_memory(Arc::new(memory));
         op.set_parameter("max_retries", Value::Number(2.into()));
         let inputs = HashMap::new();
@@ -285,25 +302,47 @@ mod tests {
     #[tokio::test]
     async fn retry_exhausts_then_errors() {
         // always fails; max_retries=1 (2 attempts total) → Err.
-        let memory = FlakyMemory { fail_until: AtomicU32::new(u32::MAX), calls: AtomicU32::new(0) };
+        let memory = FlakyMemory {
+            fail_until: AtomicU32::new(u32::MAX),
+            calls: AtomicU32::new(0),
+        };
         let mut op = MemoryCallOperator::with_memory(Arc::new(memory));
         op.set_parameter("max_retries", Value::Number(1.into()));
         let inputs = HashMap::new();
         let session = StubSession;
         let res = op.invoke(&inputs, &session, &HashMap::new()).await;
         assert!(res.is_err());
-        assert!(res.unwrap_err().message().to_string().contains("flaky fail"));
+        assert!(res
+            .unwrap_err()
+            .message()
+            .to_string()
+            .contains("flaky fail"));
     }
 
     #[test]
     fn clamp_retries_bounds() {
         // Java `Math.max(0, Math.min(5, value))` parity.
-        assert_eq!(MemoryCallOperator::clamp_retries(&Value::Number((-3).into())), 0);
-        assert_eq!(MemoryCallOperator::clamp_retries(&Value::Number(99.into())), 5);
-        assert_eq!(MemoryCallOperator::clamp_retries(&Value::Number(3.into())), 3);
+        assert_eq!(
+            MemoryCallOperator::clamp_retries(&Value::Number((-3).into())),
+            0
+        );
+        assert_eq!(
+            MemoryCallOperator::clamp_retries(&Value::Number(99.into())),
+            5
+        );
+        assert_eq!(
+            MemoryCallOperator::clamp_retries(&Value::Number(3.into())),
+            3
+        );
         // String coercion (Java `Integer.parseInt(String.valueOf(value))`).
-        assert_eq!(MemoryCallOperator::clamp_retries(&Value::String("4".into())), 4);
-        assert_eq!(MemoryCallOperator::clamp_retries(&Value::String("not-a-number".into())), 0);
+        assert_eq!(
+            MemoryCallOperator::clamp_retries(&Value::String("4".into())),
+            4
+        );
+        assert_eq!(
+            MemoryCallOperator::clamp_retries(&Value::String("not-a-number".into())),
+            0
+        );
     }
 
     #[test]
@@ -313,7 +352,10 @@ mod tests {
         assert!(tunables.contains_key("enabled"));
         assert!(tunables.contains_key("max_retries"));
         let max_retries = tunables.get("max_retries").unwrap();
-        assert_eq!(max_retries.constraint, serde_json::json!({"type": "int", "min": 0, "max": 5}));
+        assert_eq!(
+            max_retries.constraint,
+            serde_json::json!({"type": "int", "min": 0, "max": 5})
+        );
     }
 
     #[test]

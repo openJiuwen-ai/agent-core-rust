@@ -12,7 +12,7 @@
 
 use std::time::Duration;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 
 /// The default well-known card path (mirrors Java's
 /// `WellKnownAgentCardResolver.DEFAULT_AGENT_CARD_PATH`).
@@ -76,10 +76,12 @@ pub async fn fetch_well_known_agent_card(
         }
     }
 
-    let resp = req
-        .send()
-        .await
-        .map_err(|e| build_error(StatusCode::SysOperationError, format!("a2a card fetch {url}: {e}")))?;
+    let resp = req.send().await.map_err(|e| {
+        build_error(
+            StatusCode::SysOperationError,
+            format!("a2a card fetch {url}: {e}"),
+        )
+    })?;
 
     let status = resp.status();
     if status != reqwest::StatusCode::OK {
@@ -88,10 +90,12 @@ pub async fn fetch_well_known_agent_card(
             format!("a2a card fetch from {base_url}: HTTP {status}"),
         ));
     }
-    let body = resp
-        .text()
-        .await
-        .map_err(|e| build_error(StatusCode::SysOperationError, format!("a2a card body read: {e}")))?;
+    let body = resp.text().await.map_err(|e| {
+        build_error(
+            StatusCode::SysOperationError,
+            format!("a2a card body read: {e}"),
+        )
+    })?;
     Ok(body)
 }
 
@@ -133,7 +137,9 @@ mod tests {
 
     #[tokio::test]
     async fn empty_base_url_errors() {
-        let err = fetch_well_known_agent_card("", None, None, 0).await.unwrap_err();
+        let err = fetch_well_known_agent_card("", None, None, 0)
+            .await
+            .unwrap_err();
         assert!(err.to_string().contains("baseUrl is required"));
     }
 
@@ -167,7 +173,9 @@ mod tests {
             let _ = sock.flush().await;
         });
 
-        let out = fetch_well_known_agent_card(&base, None, None, 5).await.unwrap();
+        let out = fetch_well_known_agent_card(&base, None, None, 5)
+            .await
+            .unwrap();
         assert!(out.contains("test-agent"));
         assert!(out.contains("1.0"));
     }
@@ -190,7 +198,9 @@ mod tests {
             let _ = sock.flush().await;
         });
 
-        let err = fetch_well_known_agent_card(&base, None, None, 5).await.unwrap_err();
+        let err = fetch_well_known_agent_card(&base, None, None, 5)
+            .await
+            .unwrap_err();
         assert!(err.to_string().contains("HTTP 404"));
     }
 }

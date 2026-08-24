@@ -64,22 +64,37 @@ mod tests {
     #[test]
     fn reads_execution_task_support() {
         let map = serde_json::json!({ "execution": { "taskSupport": "required" } });
-        assert_eq!(task_support_from_tool_map(&map), McpTaskSupportMode::Required);
+        assert_eq!(
+            task_support_from_tool_map(&map),
+            McpTaskSupportMode::Required
+        );
 
         let map = serde_json::json!({ "execution": { "task_support": "optional" } });
-        assert_eq!(task_support_from_tool_map(&map), McpTaskSupportMode::Optional);
+        assert_eq!(
+            task_support_from_tool_map(&map),
+            McpTaskSupportMode::Optional
+        );
     }
 
     #[test]
     fn reads_meta_execution() {
         let map = serde_json::json!({ "_meta": { "execution": { "taskSupport": "optional" } } });
-        assert_eq!(task_support_from_tool_map(&map), McpTaskSupportMode::Optional);
+        assert_eq!(
+            task_support_from_tool_map(&map),
+            McpTaskSupportMode::Optional
+        );
     }
 
     #[test]
     fn forbidden_when_absent() {
-        assert_eq!(task_support_from_tool_map(&serde_json::json!({})), McpTaskSupportMode::Forbidden);
-        assert_eq!(task_support_from_tool_map(&serde_json::Value::Null), McpTaskSupportMode::Forbidden);
+        assert_eq!(
+            task_support_from_tool_map(&serde_json::json!({})),
+            McpTaskSupportMode::Forbidden
+        );
+        assert_eq!(
+            task_support_from_tool_map(&serde_json::Value::Null),
+            McpTaskSupportMode::Forbidden
+        );
     }
 
     #[test]
@@ -87,6 +102,9 @@ mod tests {
         let caps = build_task_client_capabilities();
         assert_eq!(caps["tasks"]["list"], serde_json::json!({}));
         assert_eq!(caps["tasks"]["cancel"], serde_json::json!({}));
-        assert_eq!(caps["tasks"]["requests"]["tools"]["call"], serde_json::json!({}));
+        assert_eq!(
+            caps["tasks"]["requests"]["tools"]["call"],
+            serde_json::json!({})
+        );
     }
 }

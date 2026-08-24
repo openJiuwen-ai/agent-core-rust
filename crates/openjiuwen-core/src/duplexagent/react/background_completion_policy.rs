@@ -213,9 +213,7 @@ fn parse_result_delivery(raw: &str) -> ResultDelivery {
 }
 
 fn matches_any(tool_name: &str, candidates: &HashSet<String>) -> bool {
-    candidates
-        .iter()
-        .any(|c| c.eq_ignore_ascii_case(tool_name))
+    candidates.iter().any(|c| c.eq_ignore_ascii_case(tool_name))
 }
 
 fn copy_names(names: Vec<String>) -> HashSet<String> {

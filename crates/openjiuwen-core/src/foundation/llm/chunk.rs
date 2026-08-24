@@ -104,8 +104,12 @@ impl AssistantMessageChunk {
                             });
                         }
                         // Merge delta fields into the existing entry
-                        if tc.id.is_some() { existing[idx].id = tc.id.clone(); }
-                        if !tc.name.is_empty() { existing[idx].name = tc.name.clone(); }
+                        if tc.id.is_some() {
+                            existing[idx].id = tc.id.clone();
+                        }
+                        if !tc.name.is_empty() {
+                            existing[idx].name = tc.name.clone();
+                        }
                         existing[idx].arguments.push_str(&tc.arguments);
                         existing[idx].index = tc.index;
                     }
@@ -124,8 +128,12 @@ impl AssistantMessageChunk {
                                 index: Some(vec.len() as u32),
                             });
                         }
-                        if tc.id.is_some() { vec[idx].id = tc.id.clone(); }
-                        if !tc.name.is_empty() { vec[idx].name = tc.name.clone(); }
+                        if tc.id.is_some() {
+                            vec[idx].id = tc.id.clone();
+                        }
+                        if !tc.name.is_empty() {
+                            vec[idx].name = tc.name.clone();
+                        }
                         vec[idx].arguments.push_str(&tc.arguments);
                         vec[idx].index = tc.index;
                     }
@@ -165,7 +173,10 @@ impl AssistantMessageChunk {
 }
 
 /// Support `chunk + chunk` syntax.
-pub fn merge_chunks(left: AssistantMessageChunk, right: &AssistantMessageChunk) -> AssistantMessageChunk {
+pub fn merge_chunks(
+    left: AssistantMessageChunk,
+    right: &AssistantMessageChunk,
+) -> AssistantMessageChunk {
     let mut result = left;
     result.add(right);
     result
@@ -288,8 +299,11 @@ mod tests {
             ..AssistantMessageChunk::empty()
         };
         let json = serde_json::to_string(&chunk).unwrap();
-        assert!(json.contains("\"finish_reason\":\"stop\""),
-            "finish_reason must serialize: {}", json);
+        assert!(
+            json.contains("\"finish_reason\":\"stop\""),
+            "finish_reason must serialize: {}",
+            json
+        );
         let back: AssistantMessageChunk = serde_json::from_str(&json).unwrap();
         assert_eq!(back.finish_reason, Some("stop".into()));
     }
@@ -325,13 +339,35 @@ mod tests {
         let chunk: AssistantMessageChunk = serde_json::from_str(json).unwrap();
         assert_eq!(chunk.role.as_deref(), Some("assistant"));
         assert_eq!(chunk.name.as_deref(), Some("n1"));
-        assert_eq!(chunk.metadata.as_ref().and_then(|v| v.get("k")).and_then(|v| v.as_str()), Some("v"));
-        assert_eq!(chunk.parser_content.as_ref().and_then(|v| v.get("parsed")).and_then(|v| v.as_bool()), Some(true));
+        assert_eq!(
+            chunk
+                .metadata
+                .as_ref()
+                .and_then(|v| v.get("k"))
+                .and_then(|v| v.as_str()),
+            Some("v")
+        );
+        assert_eq!(
+            chunk
+                .parser_content
+                .as_ref()
+                .and_then(|v| v.get("parsed"))
+                .and_then(|v| v.as_bool()),
+            Some(true)
+        );
         // Re-serialize: populated fields survive, absent ones stay absent
         // (skip_serializing_if drops None, mirroring java @JsonInclude(NON_NULL)).
         let back = serde_json::to_string(&chunk).unwrap();
-        assert!(back.contains("\"role\":\"assistant\""), "role lost: {}", back);
-        assert!(back.contains("\"parser_content\""), "parser_content lost: {}", back);
+        assert!(
+            back.contains("\"role\":\"assistant\""),
+            "role lost: {}",
+            back
+        );
+        assert!(
+            back.contains("\"parser_content\""),
+            "parser_content lost: {}",
+            back
+        );
     }
 
     #[test]
@@ -340,7 +376,15 @@ mod tests {
         // emit nulls for them (mirrors java @JsonInclude(NON_NULL)).
         let chunk = AssistantMessageChunk::empty();
         let json = serde_json::to_string(&chunk).unwrap();
-        assert!(!json.contains("\"role\""), "None role must be absent: {}", json);
-        assert!(!json.contains("\"parser_content\""), "None parser_content must be absent: {}", json);
+        assert!(
+            !json.contains("\"role\""),
+            "None role must be absent: {}",
+            json
+        );
+        assert!(
+            !json.contains("\"parser_content\""),
+            "None parser_content must be absent: {}",
+            json
+        );
     }
 }

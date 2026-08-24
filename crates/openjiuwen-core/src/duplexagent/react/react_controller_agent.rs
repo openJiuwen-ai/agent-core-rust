@@ -27,7 +27,7 @@ use async_trait::async_trait;
 use futures::Stream;
 use serde_json::{Map, Value};
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::context_engine::{context_engine_config::ContextEngineConfig, engine::ContextEngine};
 use crate::controller::modules::event_queue::EventQueue;
 use crate::controller::modules::task_executor::TaskExecutorDependencies;
@@ -38,7 +38,6 @@ use crate::duplexagent::base::{
     DuplexControllerApi, DuplexControllerConfig, DuplexHostAgent, RailRole, WorkerBgHistoryMode,
 };
 use crate::duplexagent::duplex_ability_manager::DuplexAbilityManager;
-use crate::foundation::tool::tool_card::ToolCard;
 use crate::duplexagent::duplex_controller::{DuplexController, ParallelControllerStream};
 use crate::duplexagent::react::background_completion_policy::ResultDelivery;
 use crate::duplexagent::react::react_loop::ReactLoop;
@@ -46,8 +45,9 @@ use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
 use crate::duplexagent::react::react_task_executor::ReActTaskExecutor;
 use crate::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor;
 use crate::duplexagent::scheduler::routing_event_handler::RoutingEventHandler;
-use crate::duplexagent::schema::synthetic_ta_content::InFlightPlaceholderFormatter;
 use crate::duplexagent::schema::keys::InFlightDelegationKeys;
+use crate::duplexagent::schema::synthetic_ta_content::InFlightPlaceholderFormatter;
+use crate::foundation::tool::tool_card::ToolCard;
 use crate::runner::runner::Runner;
 use crate::session::agent_session::{
     AgentCard as SessionAgentCard, AgentSessionApi, TaskScopedAgentSessionApi,
@@ -56,11 +56,11 @@ use crate::session::session::Session;
 use crate::session::stream::{OutputSchema, StreamMode};
 use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
 use crate::single_agent::agent_callback_manager::AgentCallbackManager;
-use crate::single_agent::base::BaseAgent;
 use crate::single_agent::agent_card::AgentCard;
+use crate::single_agent::base::BaseAgent;
 use crate::single_agent::prompt_builder::SystemPromptBuilder;
-use crate::single_agent::rail::AgentRef;
 use crate::single_agent::rail::AgentCallbackEvent;
+use crate::single_agent::rail::AgentRef;
 
 /// ReAct controller agent - Matcher-routed, [`ReactLoop`]-executed host.
 ///
@@ -117,10 +117,10 @@ impl DuplexReActAgent {
             context_engine,
         )
         .await;
-        let react_loop = Arc::new(
-            ReactLoop::new(runtime_config.clone())
-                .map_err(|e| build_error(StatusCode::Error, format!("ReactLoop init failed: {e}")))?,
-        );
+        let react_loop =
+            Arc::new(ReactLoop::new(runtime_config.clone()).map_err(|e| {
+                build_error(StatusCode::Error, format!("ReactLoop init failed: {e}"))
+            })?);
         let callback_manager = AgentCallbackManager::new(card.id());
         Ok(Self {
             card,
@@ -240,7 +240,10 @@ impl DuplexReActAgent {
         // Seed deviceId (and cms.deviceId) from inputs so DA Context Hub /
         // DemoA2aScopeRail work when Java NaviAgent.captureFromInputs is skipped.
         seed_session_scope_from_inputs(agent_session.get_inner(), &inputs);
-        self.controller.clone().invoke(input_event, agent_session).await
+        self.controller
+            .clone()
+            .invoke(input_event, agent_session)
+            .await
     }
 
     /// Stream via the controller. The real duplex streaming path (jni callers
@@ -737,8 +740,9 @@ impl DuplexHostAgent for DuplexReActAgent {
 
     fn background_completion_query_formatter(
         &self,
-    ) -> Option<&dyn crate::duplexagent::schema::background_completion::BackgroundCompletionQueryFormatter>
-    {
+    ) -> Option<
+        &dyn crate::duplexagent::schema::background_completion::BackgroundCompletionQueryFormatter,
+    > {
         // Java resolves via RuntimeConfig / BackgroundCompletionQueryFormatterSource.
         // Without this override the trait default returns None and publish always
         // uses DefaultBackgroundCompletionQueryFormatter ("后台委派已完成：…").
@@ -959,8 +963,7 @@ mod tests {
         // Single strong owner (handlers hold Weak) -> try_unwrap yields the
         // owned agent for `&mut self` configure. `unwrap_or_else` (not
         // `expect`) avoids requiring `DuplexReActAgent: Debug`.
-        let mut agent =
-            Arc::try_unwrap(agent).unwrap_or_else(|_| panic!("single strong owner"));
+        let mut agent = Arc::try_unwrap(agent).unwrap_or_else(|_| panic!("single strong owner"));
         let config = serde_json::json!({ "enable_session_ua_atomicity": true });
         agent.configure(config).await.unwrap();
         assert_eq!(
@@ -1025,10 +1028,11 @@ mod tests {
         let events = Arc::new(Mutex::new(Vec::new()));
         // Single strong owner (handlers hold Weak back-refs) -> try_unwrap
         // yields the owned agent for the `&mut self` register_rail call.
-        let mut agent =
-            Arc::try_unwrap(agent).unwrap_or_else(|_| panic!("single strong owner"));
+        let mut agent = Arc::try_unwrap(agent).unwrap_or_else(|_| panic!("single strong owner"));
         agent
-            .register_rail(Box::new(RecordingRail { events: events.clone() }))
+            .register_rail(Box::new(RecordingRail {
+                events: events.clone(),
+            }))
             .await
             .expect("register_rail ok");
 
@@ -1097,10 +1101,11 @@ mod tests {
 
         let agent = build_agent().await;
         let events = Arc::new(Mutex::new(Vec::new()));
-        let mut agent =
-            Arc::try_unwrap(agent).unwrap_or_else(|_| panic!("single strong owner"));
+        let mut agent = Arc::try_unwrap(agent).unwrap_or_else(|_| panic!("single strong owner"));
         agent
-            .register_rail(Box::new(RecordingRail { events: events.clone() }))
+            .register_rail(Box::new(RecordingRail {
+                events: events.clone(),
+            }))
             .await
             .expect("register_rail ok");
 
@@ -1130,8 +1135,7 @@ mod tests {
         ctx.inputs = serde_json::json!({ "query": "demo" });
         let result = serde_json::json!({ "output": "done" });
         let override_res =
-            ReactLoop::fire_after_invoke(agent.as_base_agent(), &mut ctx, Some(&result))
-                .await;
+            ReactLoop::fire_after_invoke(agent.as_base_agent(), &mut ctx, Some(&result)).await;
         assert!(override_res.is_none(), "no force-finish requested");
 
         let got = events.lock().unwrap().clone();

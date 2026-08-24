@@ -1,16 +1,20 @@
+use futures::StreamExt;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{Mutex, Notify};
 use tokio::task::JoinHandle;
-use futures::StreamExt;
 
 use crate::context_engine::engine::ContextEngine;
 use crate::controller::config::ControllerConfig;
 use crate::controller::modules::event_queue::EventQueue;
-use crate::controller::modules::task_executor::{TaskExecutor, TaskExecutorDependencies, TaskExecutorRegistry};
+use crate::controller::modules::task_executor::{
+    TaskExecutor, TaskExecutorDependencies, TaskExecutorRegistry,
+};
 use crate::controller::modules::task_manager::AsyncTaskManager;
-use crate::controller::schema::controller_output::{ControllerOutputChunk, ControllerOutputPayload};
+use crate::controller::schema::controller_output::{
+    ControllerOutputChunk, ControllerOutputPayload,
+};
 use crate::controller::schema::data_frame::DataFrame;
 use crate::controller::schema::event::{
     ControllerEvent, TaskCompletionEvent, TaskFailedEvent, TaskInteractionEvent,
@@ -148,7 +152,9 @@ impl TaskScheduler {
                 for task in &submitted {
                     log::info!(
                         "scheduler: picked submitted task {} (type={}, session={})",
-                        task.task_id, task.task_type, task.session_id
+                        task.task_id,
+                        task.task_type,
+                        task.session_id
                     );
                     // Concurrency cap + dedup check (locks held briefly).
                     {
@@ -187,10 +193,16 @@ impl TaskScheduler {
                         Err(e) => {
                             log::warn!(
                                 "Task {} ({}) failed: no executor registered ({}); marking failed",
-                                task.task_id, task.task_type, e.message()
+                                task.task_id,
+                                task.task_type,
+                                e.message()
                             );
                             task_manager
-                                .update_task_status(&task.task_id, TaskStatus::Failed, Some(e.message()))
+                                .update_task_status(
+                                    &task.task_id,
+                                    TaskStatus::Failed,
+                                    Some(e.message()),
+                                )
                                 .await;
                             maybe_send_completion_signal(
                                 config.clone(),
@@ -205,33 +217,34 @@ impl TaskScheduler {
 
                     // Resolve the session for this task's session_id.
                     let session_arc = sessions.lock().await.get(&task.session_id).cloned();
-                    let session_arc = match session_arc {
-                        Some(s) => {
-                            log::info!("scheduler: session found for {}", task.session_id);
-                            s
-                        }
-                        None => {
-                            log::warn!(
+                    let session_arc =
+                        match session_arc {
+                            Some(s) => {
+                                log::info!("scheduler: session found for {}", task.session_id);
+                                s
+                            }
+                            None => {
+                                log::warn!(
                                 "Task {} ({}) failed: session {} not registered; marking failed",
                                 task.task_id, task.task_type, task.session_id
                             );
-                            task_manager
-                                .update_task_status(
-                                    &task.task_id,
-                                    TaskStatus::Failed,
-                                    Some("session not registered"),
+                                task_manager
+                                    .update_task_status(
+                                        &task.task_id,
+                                        TaskStatus::Failed,
+                                        Some("session not registered"),
+                                    )
+                                    .await;
+                                maybe_send_completion_signal(
+                                    config.clone(),
+                                    task_manager.clone(),
+                                    sessions.clone(),
+                                    &task.session_id,
                                 )
                                 .await;
-                            maybe_send_completion_signal(
-                                config.clone(),
-                                task_manager.clone(),
-                                sessions.clone(),
-                                &task.session_id,
-                            )
-                            .await;
-                            continue;
-                        }
-                    };
+                                continue;
+                            }
+                        };
 
                     // Mark Working and spawn the execution.
                     task_manager
@@ -269,7 +282,11 @@ impl TaskScheduler {
                                     "task_completion" => {
                                         log::info!("Task {} completed", task_id);
                                         tm_exec
-                                            .update_task_status(&task_id, TaskStatus::Completed, None)
+                                            .update_task_status(
+                                                &task_id,
+                                                TaskStatus::Completed,
+                                                None,
+                                            )
                                             .await;
                                         publish_task_event(
                                             eq_clone.clone(),
@@ -389,7 +406,10 @@ impl TaskScheduler {
 
                     let mut entry = RunningTaskEntry::new(handle);
                     entry.executor = Some(executor_for_entry);
-                    running_tasks.lock().await.insert(task.task_id.clone(), entry);
+                    running_tasks
+                        .lock()
+                        .await
+                        .insert(task.task_id.clone(), entry);
                 }
 
                 // 3. Reap finished tasks so running_tasks doesn't grow unbounded.
@@ -663,7 +683,10 @@ async fn maybe_send_completion_signal(
     }
 
     let all_done = {
-        let tasks = task_manager.get_task(&TaskFilter::by_session_id(session_id)).await.unwrap_or_default();
+        let tasks = task_manager
+            .get_task(&TaskFilter::by_session_id(session_id))
+            .await
+            .unwrap_or_default();
         tasks.is_empty() || !tasks.iter().any(|t| t.status.is_active())
     };
     if !all_done {
@@ -708,7 +731,10 @@ async fn publish_task_event(
 ) {
     let payload_type = chunk.controller_payload.type_.as_str();
     if payload_type.is_empty() {
-        log::error!("publish_task_event: invalid chunk for task {}: missing payload type", task_id);
+        log::error!(
+            "publish_task_event: invalid chunk for task {}: missing payload type",
+            task_id
+        );
         return;
     }
 
@@ -721,7 +747,10 @@ async fn publish_task_event(
     {
         Some(t) => t,
         None => {
-            log::error!("publish_task_event: task {} not found in TaskManager", task_id);
+            log::error!(
+                "publish_task_event: task {} not found in TaskManager",
+                task_id
+            );
             return;
         }
     };
@@ -757,10 +786,22 @@ async fn publish_task_event(
         }
     };
 
-    if let Err(e) = event_queue.publish_event(card.id(), session_id, event).await {
-        log::error!("publish_task_event: publish {} for task {} failed: {}", payload_type, task_id, e.message());
+    if let Err(e) = event_queue
+        .publish_event(card.id(), session_id, event)
+        .await
+    {
+        log::error!(
+            "publish_task_event: publish {} for task {} failed: {}",
+            payload_type,
+            task_id,
+            e.message()
+        );
     } else {
-        log::info!("publish_task_event: published {} for task {}", payload_type, task_id);
+        log::info!(
+            "publish_task_event: published {} for task {}",
+            payload_type,
+            task_id
+        );
     }
 }
 
@@ -778,8 +819,17 @@ async fn handle_task_execution_failure(
     task_manager
         .update_task_status(task_id, TaskStatus::Failed, Some(error_msg))
         .await;
-    let failed_chunk = ControllerOutputChunk::new(0, ControllerOutputPayload::task_failed(error_msg));
-    publish_task_event(event_queue, card, task_manager, task_id, session_id, &failed_chunk).await;
+    let failed_chunk =
+        ControllerOutputChunk::new(0, ControllerOutputPayload::task_failed(error_msg));
+    publish_task_event(
+        event_queue,
+        card,
+        task_manager,
+        task_id,
+        session_id,
+        &failed_chunk,
+    )
+    .await;
 }
 
 #[cfg(test)]
@@ -795,8 +845,9 @@ mod tests {
         task_manager: Arc<AsyncTaskManager>,
     ) -> TaskScheduler {
         let ability_manager = Arc::new(Mutex::new(BaseAbilityManager::new()));
-        let context_engine =
-            Arc::new(Mutex::new(ContextEngine::new(ContextEngineConfig::default())));
+        let context_engine = Arc::new(Mutex::new(ContextEngine::new(
+            ContextEngineConfig::default(),
+        )));
         let event_queue = Arc::new(EventQueue::new(config.clone()));
         let card = AgentCard::new("sched-test", "TaskScheduler", "test scheduler");
         TaskScheduler::new(
@@ -872,7 +923,10 @@ mod tests {
         let result = scheduler.cancel_task("t1").await;
         assert!(result);
 
-        let tasks = task_manager.get_task(&TaskFilter::by_task_id("t1")).await.unwrap();
+        let tasks = task_manager
+            .get_task(&TaskFilter::by_task_id("t1"))
+            .await
+            .unwrap();
         assert_eq!(tasks[0].status, TaskStatus::Canceled);
     }
 }

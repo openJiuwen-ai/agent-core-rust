@@ -137,7 +137,8 @@ pub fn find_all_dialogue_round(messages: &[BaseMessage]) -> Vec<[i64; 2]> {
             while last_round_index > found_user_idx {
                 if is_user(&messages[last_round_index as usize]) {
                     rounds.push([
-                        find_contiguous_user_group_start(messages, last_round_index as usize) as i64,
+                        find_contiguous_user_group_start(messages, last_round_index as usize)
+                            as i64,
                         -1,
                     ]);
                     break;
@@ -147,10 +148,7 @@ pub fn find_all_dialogue_round(messages: &[BaseMessage]) -> Vec<[i64; 2]> {
         }
 
         let user_idx = find_contiguous_user_group_start(messages, found_user_idx as usize) as i64;
-        rounds.push([
-            user_idx,
-            assistant_idx.unwrap_or(-1),
-        ]);
+        rounds.push([user_idx, assistant_idx.unwrap_or(-1)]);
         i = user_idx - 1;
     }
 
@@ -208,8 +206,13 @@ pub fn resolve_tool_call_from_message(
 /// Resolve the tool name for a tool message by scanning backward for its
 /// matching assistant tool call. Returns `None` if `message_index` is not a
 /// tool message (no `tool_call_id`).
-pub fn resolve_tool_name_from_message(message_index: usize, messages: &[BaseMessage]) -> Option<String> {
-    resolve_tool_call_from_message(message_index, messages).map(|tc| tc.name).filter(|n| !n.is_empty())
+pub fn resolve_tool_name_from_message(
+    message_index: usize,
+    messages: &[BaseMessage],
+) -> Option<String> {
+    resolve_tool_call_from_message(message_index, messages)
+        .map(|tc| tc.name)
+        .filter(|n| !n.is_empty())
 }
 
 /// Ensure every message carries a `context_message_id` in its metadata.
@@ -388,10 +391,18 @@ mod tests {
 
     #[test]
     fn find_last_ai_without_tool_call() {
-        let msgs = [msg("user", "hi"), assistant_with_tool_call("c1", "t"), msg("user", "ok")];
+        let msgs = [
+            msg("user", "hi"),
+            assistant_with_tool_call("c1", "t"),
+            msg("user", "ok"),
+        ];
         assert_eq!(find_last_ai_message_without_tool_call(&msgs), None);
 
-        let msgs = [msg("user", "hi"), msg("assistant", "hello"), msg("user", "again")];
+        let msgs = [
+            msg("user", "hi"),
+            msg("assistant", "hello"),
+            msg("user", "again"),
+        ];
         assert_eq!(find_last_ai_message_without_tool_call(&msgs), Some(1));
     }
 
@@ -402,7 +413,10 @@ mod tests {
             assistant_with_tool_call("call_1", "search"),
             tool_msg("call_1", "results"),
         ];
-        assert_eq!(resolve_tool_name_from_message(2, &msgs), Some("search".into()));
+        assert_eq!(
+            resolve_tool_name_from_message(2, &msgs),
+            Some("search".into())
+        );
     }
 
     #[test]
@@ -415,38 +429,71 @@ mod tests {
     fn resolve_context_max_precedence() {
         let provided: HashMap<String, u32> = [("qwen-max".into(), 32_000)].into_iter().collect();
         // explicit fallback wins
-        assert_eq!(resolve_context_max(Some("qwen-max"), Some(999), Some(&provided)), 999);
+        assert_eq!(
+            resolve_context_max(Some("qwen-max"), Some(999), Some(&provided)),
+            999
+        );
         // caller map wins over builtin
-        assert_eq!(resolve_context_max(Some("glm-4"), None, Some(&provided)), 128_000);
+        assert_eq!(
+            resolve_context_max(Some("glm-4"), None, Some(&provided)),
+            128_000
+        );
         // builtin
         assert_eq!(resolve_context_max(Some("gpt-4o"), None, None), 128_000);
         // default
-        assert_eq!(resolve_context_max(Some("unknown-model"), None, None), DEFAULT_CONTEXT_MAX_TOKENS);
-        assert_eq!(resolve_context_max(None, None, None), DEFAULT_CONTEXT_MAX_TOKENS);
+        assert_eq!(
+            resolve_context_max(Some("unknown-model"), None, None),
+            DEFAULT_CONTEXT_MAX_TOKENS
+        );
+        assert_eq!(
+            resolve_context_max(None, None, None),
+            DEFAULT_CONTEXT_MAX_TOKENS
+        );
     }
 
     #[test]
     fn estimate_tokens_string_and_object() {
         assert_eq!(estimate_tokens(&Value::String("abc".into())), 1); // 3/3=1
         assert_eq!(estimate_tokens(&Value::String("abcdefghij".into())), 3); // 10/3=3
-        assert_eq!(estimate_tokens(&serde_json::json!({"a": 1})), std::cmp::max("{\"a\":1}".len() as u32 / 3, 1));
+        assert_eq!(
+            estimate_tokens(&serde_json::json!({"a": 1})),
+            std::cmp::max("{\"a\":1}".len() as u32 / 3, 1)
+        );
     }
 
     #[test]
     fn ensure_context_message_ids_assigns_unique_ids() {
         let mut msgs = [msg("user", "a"), msg("user", "b")];
         ensure_context_message_ids(&mut msgs);
-        let id0 = msgs[0].metadata.as_ref().and_then(|m| m.get(CONTEXT_MESSAGE_ID_KEY)).and_then(|v| v.as_str()).unwrap().to_string();
-        let id1 = msgs[1].metadata.as_ref().and_then(|m| m.get(CONTEXT_MESSAGE_ID_KEY)).and_then(|v| v.as_str()).unwrap().to_string();
+        let id0 = msgs[0]
+            .metadata
+            .as_ref()
+            .and_then(|m| m.get(CONTEXT_MESSAGE_ID_KEY))
+            .and_then(|v| v.as_str())
+            .unwrap()
+            .to_string();
+        let id1 = msgs[1]
+            .metadata
+            .as_ref()
+            .and_then(|m| m.get(CONTEXT_MESSAGE_ID_KEY))
+            .and_then(|v| v.as_str())
+            .unwrap()
+            .to_string();
         assert_ne!(id0, id1);
         assert_eq!(id0.len(), 32);
     }
 
     #[test]
     fn is_compression_processor_heuristic() {
-        assert!(is_compression_processor("DialogueCompressor", "com.openjiuwen.core.context.processor.compressor"));
+        assert!(is_compression_processor(
+            "DialogueCompressor",
+            "com.openjiuwen.core.context.processor.compressor"
+        ));
         assert!(is_compression_processor("MicroCompactProcessor", ""));
-        assert!(!is_compression_processor("MessageOffloader", "com.openjiuwen.core.context.processor.offloader"));
+        assert!(!is_compression_processor(
+            "MessageOffloader",
+            "com.openjiuwen.core.context.processor.offloader"
+        ));
     }
 
     #[test]

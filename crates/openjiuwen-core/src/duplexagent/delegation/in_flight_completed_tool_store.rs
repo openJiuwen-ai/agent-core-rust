@@ -35,7 +35,9 @@ impl InFlightCompletedToolStore {
             Some(id) if !id.trim().is_empty() => id.to_string(),
             _ => return,
         };
-        let mut by_session = tools_by_session().lock().expect("tools store mutex poisoned");
+        let mut by_session = tools_by_session()
+            .lock()
+            .expect("tools store mutex poisoned");
         by_session
             .entry(session_id.to_string())
             .or_default()
@@ -54,7 +56,9 @@ impl InFlightCompletedToolStore {
         if call_id.trim().is_empty() {
             return None;
         }
-        let by_session = tools_by_session().lock().expect("tools store mutex poisoned");
+        let by_session = tools_by_session()
+            .lock()
+            .expect("tools store mutex poisoned");
         by_session.get(session_id)?.get(call_id).cloned()
     }
 
@@ -63,7 +67,9 @@ impl InFlightCompletedToolStore {
         if call_id.trim().is_empty() {
             return;
         }
-        let mut by_session = tools_by_session().lock().expect("tools store mutex poisoned");
+        let mut by_session = tools_by_session()
+            .lock()
+            .expect("tools store mutex poisoned");
         if let Some(map) = by_session.get_mut(session_id) {
             map.remove(call_id);
         }
@@ -75,7 +81,9 @@ impl InFlightCompletedToolStore {
         if host_task_id.trim().is_empty() || delta.is_empty() {
             return;
         }
-        let mut by_session = partial_a_by_session().lock().expect("partial-a store mutex poisoned");
+        let mut by_session = partial_a_by_session()
+            .lock()
+            .expect("partial-a store mutex poisoned");
         by_session
             .entry(session_id.to_string())
             .or_default()
@@ -90,7 +98,9 @@ impl InFlightCompletedToolStore {
         if host_task_id.trim().is_empty() {
             return String::new();
         }
-        let by_session = partial_a_by_session().lock().expect("partial-a store mutex poisoned");
+        let by_session = partial_a_by_session()
+            .lock()
+            .expect("partial-a store mutex poisoned");
         by_session
             .get(session_id)
             .and_then(|m| m.get(host_task_id))
@@ -103,7 +113,9 @@ impl InFlightCompletedToolStore {
         if host_task_id.trim().is_empty() {
             return;
         }
-        let mut by_session = partial_a_by_session().lock().expect("partial-a store mutex poisoned");
+        let mut by_session = partial_a_by_session()
+            .lock()
+            .expect("partial-a store mutex poisoned");
         if let Some(map) = by_session.get_mut(session_id) {
             map.remove(host_task_id);
         }
@@ -111,9 +123,13 @@ impl InFlightCompletedToolStore {
 
     /// Drop all state for a session - mirrors Java `clearSession`.
     pub fn clear_session(session_id: &str) {
-        let mut tools = tools_by_session().lock().expect("tools store mutex poisoned");
+        let mut tools = tools_by_session()
+            .lock()
+            .expect("tools store mutex poisoned");
         tools.remove(session_id);
-        let mut partial = partial_a_by_session().lock().expect("partial-a store mutex poisoned");
+        let mut partial = partial_a_by_session()
+            .lock()
+            .expect("partial-a store mutex poisoned");
         partial.remove(session_id);
     }
 }
@@ -187,6 +203,9 @@ mod tests {
         InFlightCompletedToolStore::append_partial_assistant(&sid, "t1", "x");
         InFlightCompletedToolStore::clear_session(&sid);
         assert!(InFlightCompletedToolStore::get_tool(&sid, "c1").is_none());
-        assert_eq!(InFlightCompletedToolStore::get_partial_assistant(&sid, "t1"), "");
+        assert_eq!(
+            InFlightCompletedToolStore::get_partial_assistant(&sid, "t1"),
+            ""
+        );
     }
 }

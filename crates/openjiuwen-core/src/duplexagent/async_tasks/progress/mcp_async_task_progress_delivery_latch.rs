@@ -145,6 +145,9 @@ mod tests {
     #[test]
     fn delivery_key_handles_blank_mcp_task_id() {
         assert_eq!(delivery_key(None, "input_required"), "?:input_required");
-        assert_eq!(delivery_key(Some("t1"), "input_required"), "t1:input_required");
+        assert_eq!(
+            delivery_key(Some("t1"), "input_required"),
+            "t1:input_required"
+        );
     }
 }

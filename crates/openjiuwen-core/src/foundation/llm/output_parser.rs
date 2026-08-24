@@ -1,4 +1,4 @@
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use futures::Stream;
 use std::pin::Pin;
 
@@ -141,7 +141,10 @@ mod tests {
         let input = serde_json::json!({"role": "assistant"});
         let res = parser.parse(&input);
         assert!(res.is_err());
-        assert_eq!(res.err().unwrap().status(), StatusCode::ModelInvokeParamError);
+        assert_eq!(
+            res.err().unwrap().status(),
+            StatusCode::ModelInvokeParamError
+        );
     }
 
     #[test]

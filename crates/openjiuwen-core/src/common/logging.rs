@@ -138,37 +138,79 @@ pub struct Loggers;
 
 impl Loggers {
     // ========== General ==========
-    pub fn common() -> Logger { Logger::new("common") }
-    pub fn interface() -> Logger { Logger::new("interface") }
-    pub fn performance() -> Logger { Logger::new("performance") }
-    pub fn prompt_builder() -> Logger { Logger::new("prompt_builder") }
+    pub fn common() -> Logger {
+        Logger::new("common")
+    }
+    pub fn interface() -> Logger {
+        Logger::new("interface")
+    }
+    pub fn performance() -> Logger {
+        Logger::new("performance")
+    }
+    pub fn prompt_builder() -> Logger {
+        Logger::new("prompt_builder")
+    }
 
     // ========== Core ==========
-    pub fn agent() -> Logger { Logger::new("agent") }
-    pub fn multi_agent() -> Logger { Logger::new("multi_agent") }
-    pub fn workflow() -> Logger { Logger::new("workflow") }
-    pub fn session() -> Logger { Logger::new("session") }
-    pub fn controller() -> Logger { Logger::new("controller") }
-    pub fn runner() -> Logger { Logger::new("runner") }
-    pub fn sys_operation() -> Logger { Logger::new("sys_operation") }
+    pub fn agent() -> Logger {
+        Logger::new("agent")
+    }
+    pub fn multi_agent() -> Logger {
+        Logger::new("multi_agent")
+    }
+    pub fn workflow() -> Logger {
+        Logger::new("workflow")
+    }
+    pub fn session() -> Logger {
+        Logger::new("session")
+    }
+    pub fn controller() -> Logger {
+        Logger::new("controller")
+    }
+    pub fn runner() -> Logger {
+        Logger::new("runner")
+    }
+    pub fn sys_operation() -> Logger {
+        Logger::new("sys_operation")
+    }
 
     // ========== Foundation ==========
-    pub fn llm() -> Logger { Logger::new("llm") }
-    pub fn tool() -> Logger { Logger::new("tool") }
-    pub fn prompt() -> Logger { Logger::new("prompt") }
-    pub fn store() -> Logger { Logger::new("store") }
+    pub fn llm() -> Logger {
+        Logger::new("llm")
+    }
+    pub fn tool() -> Logger {
+        Logger::new("tool")
+    }
+    pub fn prompt() -> Logger {
+        Logger::new("prompt")
+    }
+    pub fn store() -> Logger {
+        Logger::new("store")
+    }
 
     // ========== Data & Retrieval ==========
-    pub fn memory() -> Logger { Logger::new("memory") }
-    pub fn retrieval() -> Logger { Logger::new("retrieval") }
-    pub fn context_engine() -> Logger { Logger::new("context_engine") }
+    pub fn memory() -> Logger {
+        Logger::new("memory")
+    }
+    pub fn retrieval() -> Logger {
+        Logger::new("retrieval")
+    }
+    pub fn context_engine() -> Logger {
+        Logger::new("context_engine")
+    }
 
     // ========== Execution & Graph ==========
-    pub fn graph() -> Logger { Logger::new("graph") }
-    pub fn operator() -> Logger { Logger::new("operator") }
+    pub fn graph() -> Logger {
+        Logger::new("graph")
+    }
+    pub fn operator() -> Logger {
+        Logger::new("operator")
+    }
 
     // ========== Protocol & Extension ==========
-    pub fn mcp() -> Logger { Logger::new("mcp") }
+    pub fn mcp() -> Logger {
+        Logger::new("mcp")
+    }
 }
 
 static INIT: Once = Once::new();
@@ -183,10 +225,9 @@ impl LogManager {
     /// multiple times.
     pub fn initialize() {
         INIT.call_once(|| {
-            let _ = env_logger::Builder::from_env(
-                env_logger::Env::default().default_filter_or("info"),
-            )
-            .try_init();
+            let _ =
+                env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+                    .try_init();
         });
     }
 
@@ -224,12 +265,18 @@ mod tests {
         assert_eq!(Loggers::common().target(), "openjiuwen.common");
         assert_eq!(Loggers::agent().target(), "openjiuwen.agent");
         assert_eq!(Loggers::mcp().target(), "openjiuwen.mcp");
-        assert_eq!(Loggers::context_engine().target(), "openjiuwen.context_engine");
+        assert_eq!(
+            Loggers::context_engine().target(),
+            "openjiuwen.context_engine"
+        );
     }
 
     #[test]
     fn log_manager_get_logger() {
-        assert_eq!(LogManager::get_logger("workflow").target(), "openjiuwen.workflow");
+        assert_eq!(
+            LogManager::get_logger("workflow").target(),
+            "openjiuwen.workflow"
+        );
     }
 
     #[test]

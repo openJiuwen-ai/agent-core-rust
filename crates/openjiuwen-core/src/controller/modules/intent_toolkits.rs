@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::controller::schema::event::Event;
 use crate::controller::schema::intent::{Intent, IntentType};
 
@@ -525,15 +525,12 @@ fn get_str<'a>(args: &'a Map<String, Value>, key: &str) -> Result<String, BaseEr
 /// Extract a required string-list argument (mirrors java
 /// `(List<String>) arguments.get("dependent_task_ids")`).
 fn get_str_list(args: &Map<String, Value>, key: &str) -> Result<Vec<String>, BaseError> {
-    let arr = args
-        .get(key)
-        .and_then(|v| v.as_array())
-        .ok_or_else(|| {
-            build_error(
-                StatusCode::AgentControllerRuntimeError,
-                format!("missing/invalid array argument '{}'", key),
-            )
-        })?;
+    let arr = args.get(key).and_then(|v| v.as_array()).ok_or_else(|| {
+        build_error(
+            StatusCode::AgentControllerRuntimeError,
+            format!("missing/invalid array argument '{}'", key),
+        )
+    })?;
     let mut out = Vec::with_capacity(arr.len());
     for v in arr {
         out.push(
@@ -643,10 +640,7 @@ mod tests {
 
         let r = tk.supplement_task(0.9, "t1", "extra info").unwrap();
         assert_eq!(r.intent.intent_type, IntentType::SupplementTask);
-        assert_eq!(
-            r.intent.supplementary_info.as_deref(),
-            Some("extra info")
-        );
+        assert_eq!(r.intent.supplementary_info.as_deref(), Some("extra info"));
     }
 
     #[test]
@@ -671,10 +665,7 @@ mod tests {
             r.intent.depend_task_id.as_deref(),
             Some(&["t1".to_string()][..])
         );
-        assert_eq!(
-            r.intent.modification_details.as_deref(),
-            Some("new desc")
-        );
+        assert_eq!(r.intent.modification_details.as_deref(), Some("new desc"));
     }
 
     #[test]
@@ -689,11 +680,17 @@ mod tests {
             IntentType::PauseTask
         );
         assert_eq!(
-            tk.dispatch("cancel_task", &args).unwrap().intent.intent_type,
+            tk.dispatch("cancel_task", &args)
+                .unwrap()
+                .intent
+                .intent_type,
             IntentType::CancelTask
         );
         assert_eq!(
-            tk.dispatch("resume_task", &args).unwrap().intent.intent_type,
+            tk.dispatch("resume_task", &args)
+                .unwrap()
+                .intent
+                .intent_type,
             IntentType::ResumeTask
         );
 
@@ -708,10 +705,7 @@ mod tests {
         let mut args = Map::new();
         args.insert("confidence".into(), 0.9.into());
         args.insert("task_description".into(), "step 2".into());
-        args.insert(
-            "dependent_task_ids".into(),
-            serde_json::json!(["t1", "t2"]),
-        );
+        args.insert("dependent_task_ids".into(), serde_json::json!(["t1", "t2"]));
         let r = tk.dispatch("create_dependent_task", &args).unwrap();
         assert_eq!(r.intent.intent_type, IntentType::ContinueTask);
         assert_eq!(r.intent.depend_task_id.as_deref().unwrap().len(), 2);

@@ -24,11 +24,26 @@ mod tests {
 
     #[test]
     fn constants_match_java() {
-        assert_eq!(McpAsyncTaskContracts::REQUEST_META_KWARG, "mcp_request_meta");
-        assert_eq!(McpAsyncTaskContracts::RESPONSE_META_SINK_KWARG, "mcp_response_meta_sink");
+        assert_eq!(
+            McpAsyncTaskContracts::REQUEST_META_KWARG,
+            "mcp_request_meta"
+        );
+        assert_eq!(
+            McpAsyncTaskContracts::RESPONSE_META_SINK_KWARG,
+            "mcp_response_meta_sink"
+        );
         assert_eq!(McpAsyncTaskContracts::ASYNC_TASK_ID_KEY, "async_task_id");
-        assert_eq!(McpAsyncTaskContracts::SUBMIT_MCP_INPUT_RESP_TOOL, "submit_mcp_input_resp");
-        assert_eq!(McpAsyncTaskContracts::RESULT_TYPE_HANDOFF, "background_delegation_handoff");
-        assert_eq!(McpAsyncTaskContracts::TASK_LOST_MESSAGE, "MCP 服务重启导致任务丢失，请重新发起");
+        assert_eq!(
+            McpAsyncTaskContracts::SUBMIT_MCP_INPUT_RESP_TOOL,
+            "submit_mcp_input_resp"
+        );
+        assert_eq!(
+            McpAsyncTaskContracts::RESULT_TYPE_HANDOFF,
+            "background_delegation_handoff"
+        );
+        assert_eq!(
+            McpAsyncTaskContracts::TASK_LOST_MESSAGE,
+            "MCP 服务重启导致任务丢失，请重新发起"
+        );
     }
 }

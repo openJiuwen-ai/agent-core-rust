@@ -97,7 +97,11 @@ pub fn is_direct_tool_result(response: &Value) -> bool {
     if obj.contains_key("taskId") && obj.contains_key("status") {
         return false;
     }
-    obj.contains_key("content") || obj.get("isError").and_then(|v| v.as_bool()).unwrap_or(false)
+    obj.contains_key("content")
+        || obj
+            .get("isError")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
 }
 
 /// Parse a task state from a `tasks/get` / create response - mirrors Java
@@ -115,12 +119,18 @@ pub fn parse_task_state(response: &Value) -> Result<McpTaskState, String> {
     if task_id.trim().is_empty() {
         return Err(format!("Task response missing taskId: {}", response));
     }
-    let status_raw = obj.get("status").and_then(value_to_string).unwrap_or_default();
+    let status_raw = obj
+        .get("status")
+        .and_then(value_to_string)
+        .unwrap_or_default();
     let status = McpTaskStatus::from_value(&status_raw)?;
     let poll_interval = first_present(obj, &["pollIntervalMs", "pollInterval"])
         .and_then(long_value)
         .unwrap_or(1_000);
-    let ttl = obj.get("ttlMs").or_else(|| obj.get("ttl")).and_then(long_value);
+    let ttl = obj
+        .get("ttlMs")
+        .or_else(|| obj.get("ttl"))
+        .and_then(long_value);
     let status_message = obj.get("statusMessage").and_then(value_to_string);
     let input_requests = obj.get("inputRequests").cloned().unwrap_or(Value::Null);
     let final_result = obj.get("result").or_else(|| obj.get("error")).cloned();
@@ -151,8 +161,8 @@ pub fn extract_task_map(response: &Value) -> Value {
 /// Convert a `tasks/result` response into a `CallToolResult`-shaped JSON -
 /// mirrors Java `toCallToolResult`. An empty response becomes an error result.
 pub fn to_call_tool_result(response: &Value) -> Value {
-    let empty = response.is_null()
-        || (response.is_object() && response.as_object().unwrap().is_empty());
+    let empty =
+        response.is_null() || (response.is_object() && response.as_object().unwrap().is_empty());
     if empty {
         return serde_json::json!({
             "isError": true,
@@ -174,7 +184,10 @@ pub fn first_elicitation_request(input_requests: &Value) -> Option<InputRequestE
             Some(r) => r,
             None => continue,
         };
-        let method = req.get("method").and_then(value_to_string).unwrap_or_default();
+        let method = req
+            .get("method")
+            .and_then(value_to_string)
+            .unwrap_or_default();
         if method != "elicitation/create" {
             log::debug!(
                 "[MCP-TASK] skipping non-elicitation inputRequest key={} method={}",
@@ -255,7 +268,9 @@ mod tests {
         assert!(is_direct_tool_result(&serde_json::json!({
             "content": [{"type": "text", "text": "hi"}]
         })));
-        assert!(is_direct_tool_result(&serde_json::json!({ "isError": true })));
+        assert!(is_direct_tool_result(
+            &serde_json::json!({ "isError": true })
+        ));
         // task-wrapped -> not direct
         assert!(!is_direct_tool_result(&serde_json::json!({
             "task": { "taskId": "t1" }

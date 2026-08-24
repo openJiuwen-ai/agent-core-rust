@@ -4,7 +4,7 @@
 //! Prompt assembly (`build_xxx`) lives in the runner-internal
 //! `McpAsyncTaskPromptBuilder`; this struct only holds the raw templates.
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 
 pub const DEFAULT_COMPLETE_TEMPLATE: &str = "MCP 异步任务已完成，结果如下，请据此给出最终回复。不要调用任何工具，直接给出回复。\n结果: {result}";
 
@@ -62,10 +62,7 @@ impl McpAsyncTaskPromptConfig {
     }
 
     /// Mirror Java `setCompleteTemplate` (throws on blank) as a `Result`.
-    pub fn set_complete_template(
-        &mut self,
-        template: impl Into<String>,
-    ) -> Result<(), BaseError> {
+    pub fn set_complete_template(&mut self, template: impl Into<String>) -> Result<(), BaseError> {
         let t = template.into();
         if t.trim().is_empty() {
             return Err(build_error(
@@ -76,10 +73,7 @@ impl McpAsyncTaskPromptConfig {
         self.complete_template = t;
         Ok(())
     }
-    pub fn set_cancelled_template(
-        &mut self,
-        template: impl Into<String>,
-    ) -> Result<(), BaseError> {
+    pub fn set_cancelled_template(&mut self, template: impl Into<String>) -> Result<(), BaseError> {
         let t = template.into();
         if t.trim().is_empty() {
             return Err(build_error(
@@ -155,7 +149,10 @@ mod tests {
         assert_eq!(cfg.complete_template(), DEFAULT_COMPLETE_TEMPLATE);
         assert_eq!(cfg.cancelled_template(), DEFAULT_CANCELLED_TEMPLATE);
         assert_eq!(cfg.failed_template(), DEFAULT_FAILED_TEMPLATE);
-        assert_eq!(cfg.input_required_template(), DEFAULT_INPUT_REQUIRED_TEMPLATE);
+        assert_eq!(
+            cfg.input_required_template(),
+            DEFAULT_INPUT_REQUIRED_TEMPLATE
+        );
         assert_eq!(
             cfg.input_required_path_b_template(),
             DEFAULT_INPUT_REQUIRED_PATH_B_TEMPLATE
@@ -172,7 +169,8 @@ mod tests {
     #[test]
     fn setters_apply_and_reject_blank() {
         let mut cfg = McpAsyncTaskPromptConfig::default();
-        cfg.set_complete_template("custom complete {result}").unwrap();
+        cfg.set_complete_template("custom complete {result}")
+            .unwrap();
         assert_eq!(cfg.complete_template(), "custom complete {result}");
         assert!(cfg.set_complete_template("   ").is_err());
         assert!(cfg.set_cancelled_template("").is_err());

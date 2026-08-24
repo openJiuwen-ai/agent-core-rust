@@ -28,7 +28,9 @@ pub fn persist_messages(session_id: &str, context_id: &str, messages: Vec<BaseMe
     if session_id.trim().is_empty() || context_id.trim().is_empty() {
         return;
     }
-    let mut store = STORE.write().expect("session shared context store poisoned");
+    let mut store = STORE
+        .write()
+        .expect("session shared context store poisoned");
     store
         .entry(session_key(session_id))
         .or_default()
@@ -75,7 +77,9 @@ pub fn clear_session(session_id: &str) {
     if session_id.trim().is_empty() {
         return;
     }
-    let mut store = STORE.write().expect("session shared context store poisoned");
+    let mut store = STORE
+        .write()
+        .expect("session shared context store poisoned");
     store.remove(&session_key(session_id));
 }
 

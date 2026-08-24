@@ -139,7 +139,10 @@ impl ModelContext {
     /// Arcs are cloned out first so the loop body can borrow `self` (as the
     /// `&mut dyn ProcessorContext` the hooks read/replace messages through)
     /// without holding a borrow of `self.processors` simultaneously.
-    async fn run_add_messages_processors(&mut self, mut batch: Vec<BaseMessage>) -> Vec<BaseMessage> {
+    async fn run_add_messages_processors(
+        &mut self,
+        mut batch: Vec<BaseMessage>,
+    ) -> Vec<BaseMessage> {
         if self.processors.is_empty() {
             return batch;
         }
@@ -163,6 +166,18 @@ impl ModelContext {
 
     pub fn get_messages(&self) -> &[BaseMessage] {
         self.message_buffer.messages()
+    }
+
+    /// Whether a tool message with `tool_call_id == call_id` exists in the
+    /// buffer - mirrors Java `GatedToolBargeCancelSupport.hasToolResponse`.
+    pub fn has_tool_response(&self, call_id: &str) -> bool {
+        if call_id.is_empty() {
+            return false;
+        }
+        self.message_buffer
+            .messages()
+            .iter()
+            .any(|m| m.role == "tool" && m.tool_call_id.as_deref() == Some(call_id))
     }
 
     /// Replace all messages at once (bypasses max_messages truncation).
@@ -225,11 +240,7 @@ impl ModelContext {
     /// `n` in chronological order. `with_history` toggles whether the buffer's
     /// history prefix is included (the buffer is constructed with no history, so
     /// this is a no-op today - retained for Java API parity).
-    pub fn get_messages_with(
-        &self,
-        size: Option<usize>,
-        with_history: bool,
-    ) -> Vec<BaseMessage> {
+    pub fn get_messages_with(&self, size: Option<usize>, with_history: bool) -> Vec<BaseMessage> {
         self.message_buffer.get_back(size, with_history)
     }
 
@@ -397,7 +408,10 @@ impl ModelContext {
     /// attached processors (Java `getContextWindow` step 5). Each processor may
     /// replace the window via `ProcessResult.context_window`; pass a clone so a
     /// pass-through processor (returning `None`) leaves the window intact.
-    async fn run_get_context_window_processors(&mut self, mut window: ContextWindow) -> ContextWindow {
+    async fn run_get_context_window_processors(
+        &mut self,
+        mut window: ContextWindow,
+    ) -> ContextWindow {
         if self.processors.is_empty() {
             return window;
         }
@@ -702,7 +716,10 @@ mod tests {
         }
         assert_eq!(ctx.get_messages().len(), 3);
         // Oldest messages should be dropped
-        assert_eq!(ctx.get_messages()[0].content, serde_json::Value::String("msg 2".into()));
+        assert_eq!(
+            ctx.get_messages()[0].content,
+            serde_json::Value::String("msg 2".into())
+        );
     }
 
     #[tokio::test]
@@ -870,16 +887,26 @@ mod tests {
     async fn get_context_window_slices_by_window_size() {
         let mut ctx = ModelContext::with_config("s1", window_test_config(), None);
         for i in 0..6 {
-            ctx.add_message(helper_msg("user", &format!("u{}", i))).await;
-            ctx.add_message(helper_msg("assistant", &format!("a{}", i))).await;
+            ctx.add_message(helper_msg("user", &format!("u{}", i)))
+                .await;
+            ctx.add_message(helper_msg("assistant", &format!("a{}", i)))
+                .await;
         }
         // 12 messages; window_size=4, no system msgs -> last 4 context msgs.
         let mut kwargs = HashMap::new();
-        let window = ctx.get_context_window(vec![], vec![], Some(4), None, &mut kwargs).await;
+        let window = ctx
+            .get_context_window(vec![], vec![], Some(4), None, &mut kwargs)
+            .await;
         assert_eq!(window.system_messages.len(), 0);
         assert_eq!(window.context_messages.len(), 4);
-        assert_eq!(window.context_messages[0].content, serde_json::Value::String("u4".into()));
-        assert_eq!(window.context_messages[3].content, serde_json::Value::String("a5".into()));
+        assert_eq!(
+            window.context_messages[0].content,
+            serde_json::Value::String("u4".into())
+        );
+        assert_eq!(
+            window.context_messages[3].content,
+            serde_json::Value::String("a5".into())
+        );
         // kwargs side-effect: window_size injected.
         assert_eq!(kwargs.get("window_size").and_then(|v| v.as_u64()), Some(4));
     }
@@ -890,7 +917,9 @@ mod tests {
         ctx.add_message(helper_msg("user", "hi")).await;
         let sys = vec![helper_msg("system", "you are helpful")];
         let mut kwargs = HashMap::new();
-        let window = ctx.get_context_window(sys, vec![], None, None, &mut kwargs).await;
+        let window = ctx
+            .get_context_window(sys, vec![], None, None, &mut kwargs)
+            .await;
         assert_eq!(window.system_messages.len(), 1);
         assert_eq!(window.context_messages.len(), 1);
         assert_eq!(window.context_messages[0].role, "user");
@@ -900,15 +929,25 @@ mod tests {
     async fn get_context_window_slices_by_dialogue_round() {
         let mut ctx = ModelContext::with_config("s1", window_test_config(), None);
         for i in 0..3 {
-            ctx.add_message(helper_msg("user", &format!("u{}", i))).await;
-            ctx.add_message(helper_msg("assistant", &format!("a{}", i))).await;
+            ctx.add_message(helper_msg("user", &format!("u{}", i)))
+                .await;
+            ctx.add_message(helper_msg("assistant", &format!("a{}", i)))
+                .await;
         }
         // 6 messages, 3 rounds; dialogue_round=1 -> last round only (u2, a2).
         let mut kwargs = HashMap::new();
-        let window = ctx.get_context_window(vec![], vec![], None, Some(1), &mut kwargs).await;
+        let window = ctx
+            .get_context_window(vec![], vec![], None, Some(1), &mut kwargs)
+            .await;
         assert_eq!(window.context_messages.len(), 2);
-        assert_eq!(window.context_messages[0].content, serde_json::Value::String("u2".into()));
-        assert_eq!(window.context_messages[1].content, serde_json::Value::String("a2".into()));
+        assert_eq!(
+            window.context_messages[0].content,
+            serde_json::Value::String("u2".into())
+        );
+        assert_eq!(
+            window.context_messages[1].content,
+            serde_json::Value::String("a2".into())
+        );
     }
 
     #[tokio::test]
@@ -918,7 +957,9 @@ mod tests {
         ctx.add_message(helper_msg("tool", "result2")).await;
         ctx.add_message(helper_msg("user", "hello")).await;
         let mut kwargs = HashMap::new();
-        let window = ctx.get_context_window(vec![], vec![], None, None, &mut kwargs).await;
+        let window = ctx
+            .get_context_window(vec![], vec![], None, None, &mut kwargs)
+            .await;
         assert_eq!(window.context_messages.len(), 1);
         assert_eq!(window.context_messages[0].role, "user");
     }
@@ -929,7 +970,9 @@ mod tests {
         ctx.add_message(helper_msg("tool", "r1")).await;
         ctx.add_message(helper_msg("tool", "r2")).await;
         let mut kwargs = HashMap::new();
-        let window = ctx.get_context_window(vec![], vec![], None, None, &mut kwargs).await;
+        let window = ctx
+            .get_context_window(vec![], vec![], None, None, &mut kwargs)
+            .await;
         assert!(window.context_messages.is_empty());
     }
 
@@ -940,7 +983,9 @@ mod tests {
         ctx.add_message(helper_msg("user", "u")).await;
         ctx.add_message(helper_msg("assistant", "a")).await;
         let mut kwargs = HashMap::new();
-        let window = ctx.get_context_window(vec![], vec![], None, None, &mut kwargs).await;
+        let window = ctx
+            .get_context_window(vec![], vec![], None, None, &mut kwargs)
+            .await;
         let stat = &window.statistic;
         assert_eq!(stat.total_messages, 3);
         assert_eq!(stat.system_messages, 1);
@@ -1039,8 +1084,14 @@ mod tests {
         assert!(replacement.content_str().contains("[[OFFLOAD:"));
         let meta = replacement.metadata.expect("metadata set");
         let obj = meta.as_object().expect("metadata object");
-        assert_eq!(obj.get("offload_type").and_then(|v| v.as_str()), Some("in_memory"));
-        assert_eq!(obj.get("offload_handle").and_then(|v| v.as_str()), Some("h1"));
+        assert_eq!(
+            obj.get("offload_type").and_then(|v| v.as_str()),
+            Some("in_memory")
+        );
+        assert_eq!(
+            obj.get("offload_handle").and_then(|v| v.as_str()),
+            Some("h1")
+        );
     }
 
     #[test]

@@ -8,7 +8,7 @@
 
 use serde_json::Value;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::controller::schema::data_frame::DataFrame;
 use crate::controller::schema::event::InputEvent;
 
@@ -122,7 +122,10 @@ mod tests {
 
     #[test]
     fn extract_from_text() {
-        assert_eq!(MatcherQueryUtils::extract_query(&input_text("hello")).unwrap(), "hello");
+        assert_eq!(
+            MatcherQueryUtils::extract_query(&input_text("hello")).unwrap(),
+            "hello"
+        );
     }
 
     #[test]

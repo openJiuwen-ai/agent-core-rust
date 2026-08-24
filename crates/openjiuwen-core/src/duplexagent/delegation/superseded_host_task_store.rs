@@ -15,8 +15,8 @@ use std::sync::{Mutex, OnceLock};
 
 use serde_json::{Map, Value};
 
-use crate::session::agent_session::AgentSessionApi;
 use crate::duplexagent::schema::keys::InFlightDelegationKeys;
+use crate::session::agent_session::AgentSessionApi;
 
 /// Process-wide store; all access is via associated functions.
 ///
@@ -46,7 +46,11 @@ impl SupersededHostTaskStore {
     /// superseded for `session`. Blank ids and the literal `"in-flight-placeholder"`
     /// host id are ignored. The merged state is persisted onto the session so a
     /// resumed stream sees it. Mirrors Java `mark`.
-    pub fn mark(session: &AgentSessionApi, host_task_id: Option<&str>, abandoned_call_ids: Option<&[String]>) {
+    pub fn mark(
+        session: &AgentSessionApi,
+        host_task_id: Option<&str>,
+        abandoned_call_ids: Option<&[String]>,
+    ) {
         let session_id = session.session_id().to_string();
         let mut by = by_session().lock().expect("supersede store mutex poisoned");
         let state = by.entry(session_id.clone()).or_default();
@@ -209,8 +213,12 @@ mod tests {
     fn mark_and_query_host_task() {
         let session = fresh_session();
         SupersededHostTaskStore::mark(&session, Some("host-1"), None);
-        assert!(SupersededHostTaskStore::is_host_superseded(&session, "host-1"));
-        assert!(!SupersededHostTaskStore::is_host_superseded(&session, "host-2"));
+        assert!(SupersededHostTaskStore::is_host_superseded(
+            &session, "host-1"
+        ));
+        assert!(!SupersededHostTaskStore::is_host_superseded(
+            &session, "host-2"
+        ));
     }
 
     #[test]
@@ -240,7 +248,9 @@ mod tests {
     #[test]
     fn blank_queries_are_false() {
         let session = fresh_session();
-        assert!(!SupersededHostTaskStore::is_host_superseded(&session, "   "));
+        assert!(!SupersededHostTaskStore::is_host_superseded(
+            &session, "   "
+        ));
         assert!(!SupersededHostTaskStore::is_abandoned_call(&session, "  "));
     }
 
@@ -250,7 +260,9 @@ mod tests {
         SupersededHostTaskStore::mark(&session, Some("host-9"), Some(&["a1".to_string()]));
         // Clear the live cache so the next query must round-trip via session state.
         SupersededHostTaskStore::clear_session(session.session_id());
-        assert!(SupersededHostTaskStore::is_host_superseded(&session, "host-9"));
+        assert!(SupersededHostTaskStore::is_host_superseded(
+            &session, "host-9"
+        ));
         assert!(SupersededHostTaskStore::is_abandoned_call(&session, "a1"));
     }
 
@@ -261,6 +273,8 @@ mod tests {
         SupersededHostTaskStore::clear_session(session.session_id());
         // Persistence still holds it, so a query re-loads it; assert the live
         // cache is what cleared by confirming a fresh host id is not seen.
-        assert!(!SupersededHostTaskStore::is_host_superseded(&session, "host-2"));
+        assert!(!SupersededHostTaskStore::is_host_superseded(
+            &session, "host-2"
+        ));
     }
 }

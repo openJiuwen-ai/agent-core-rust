@@ -19,8 +19,8 @@ use serde_json::Value;
 use tokio::time::timeout;
 
 use crate::runner::callback::types::{
-    Callback, CallbackInfo, ChainAction, ChainContext, ChainError, ChainResult,
-    ErrorHandler, RollbackHandler,
+    Callback, CallbackInfo, ChainAction, ChainContext, ChainError, ChainResult, ErrorHandler,
+    RollbackHandler,
 };
 
 /// Manages sequential execution of callbacks with rollback support.
@@ -122,7 +122,12 @@ impl CallbackChain {
                                             sleep_retry_delay(callback_info.retry_delay).await;
                                             continue;
                                         }
-                                        Self::rollback(&mut context, &executed_keys, &self.rollback_handlers).await;
+                                        Self::rollback(
+                                            &mut context,
+                                            &executed_keys,
+                                            &self.rollback_handlers,
+                                        )
+                                        .await;
                                         return ChainResult::builder()
                                             .action(ChainAction::Rollback)
                                             .context(context)
@@ -161,11 +166,16 @@ impl CallbackChain {
                         }
                         ChainAction::Rollback => {
                             let inner_err = extract_chain_error(&result);
-                            Self::rollback(&mut context, &executed_keys, &self.rollback_handlers).await;
+                            Self::rollback(&mut context, &executed_keys, &self.rollback_handlers)
+                                .await;
                             return ChainResult::builder()
                                 .action(ChainAction::Rollback)
                                 .context(context)
-                                .error(inner_err.unwrap_or_else(|| ChainError::generic("rollback requested")))
+                                .error(
+                                    inner_err.unwrap_or_else(|| {
+                                        ChainError::generic("rollback requested")
+                                    }),
+                                )
                                 .build();
                         }
                         ChainAction::Continue => {
@@ -213,7 +223,8 @@ impl CallbackChain {
             if let Some(handler) = rollback_handlers.get(key) {
                 // Rollback handler may itself be fallible; mirror java's
                 // try/catch that swallows failures and logs.
-                let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler(context)));
+                let res =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler(context)));
                 if res.is_err() {
                     log::error!("Rollback failed for callback: {}", key);
                 }
@@ -350,10 +361,7 @@ mod tests {
     async fn chain_merges_map_result_into_kwargs() {
         let cb: Callback = Arc::new(|mut kw| {
             // The merged map from previous callback should appear here.
-            let prev = kw
-                .get("accumulated")
-                .cloned()
-                .unwrap_or(Value::from(0));
+            let prev = kw.get("accumulated").cloned().unwrap_or(Value::from(0));
             let n = prev.as_i64().unwrap_or(0) + 1;
             let mut m = serde_json::Map::new();
             m.insert("accumulated".to_string(), Value::from(n));
@@ -365,7 +373,11 @@ mod tests {
         let ctx = ChainContext::new("e", vec![], HashMap::new());
         let res = chain.execute(ctx).await;
         // After 2 increments the final accumulated value should be 2.
-        assert_eq!(res.result.and_then(|v| v.get("accumulated").and_then(|x| x.as_i64())), Some(2));
+        assert_eq!(
+            res.result
+                .and_then(|v| v.get("accumulated").and_then(|x| x.as_i64())),
+            Some(2)
+        );
     }
 
     #[tokio::test]
@@ -385,7 +397,9 @@ mod tests {
         let mut chain = CallbackChain::new("c");
         chain.add(cb_info("breaker", breaker, 10), None, None);
         chain.add(cb_info("after", after, 0), None, None);
-        let res = chain.execute(ChainContext::new("e", vec![], HashMap::new())).await;
+        let res = chain
+            .execute(ChainContext::new("e", vec![], HashMap::new()))
+            .await;
         assert_eq!(res.action, ChainAction::Break);
         assert_eq!(res.result, Some(Value::from("stopped")));
         assert!(!*reached.lock().unwrap());
@@ -403,7 +417,9 @@ mod tests {
         info.enabled = false;
         let mut chain = CallbackChain::new("c");
         chain.add(info, None, None);
-        let res = chain.execute(ChainContext::new("e", vec![], HashMap::new())).await;
+        let res = chain
+            .execute(ChainContext::new("e", vec![], HashMap::new()))
+            .await;
         assert!(!*reached.lock().unwrap());
         assert_eq!(res.result, Some(Value::Null));
     }
@@ -427,13 +443,11 @@ mod tests {
             Value::Object(m)
         });
         let mut chain = CallbackChain::new("c");
-        chain.add(
-            cb_info("ok", ok, 10),
-            Some(rollback),
-            None,
-        );
+        chain.add(cb_info("ok", ok, 10), Some(rollback), None);
         chain.add(cb_info("bad", bad, 0), None, None);
-        let res = chain.execute(ChainContext::new("e", vec![], HashMap::new())).await;
+        let res = chain
+            .execute(ChainContext::new("e", vec![], HashMap::new()))
+            .await;
         assert_eq!(res.action, ChainAction::Rollback);
         assert!(res.error.is_some());
         assert!(res.context.as_ref().unwrap().rolled_back);
@@ -444,7 +458,10 @@ mod tests {
     fn extract_chain_action_recognizes_values() {
         let mut m = serde_json::Map::new();
         m.insert("__chain_action".to_string(), Value::from("break"));
-        assert_eq!(extract_chain_action(&Value::Object(m)), Some(ChainAction::Break));
+        assert_eq!(
+            extract_chain_action(&Value::Object(m)),
+            Some(ChainAction::Break)
+        );
         assert_eq!(extract_chain_action(&json!(42)), None);
     }
 }

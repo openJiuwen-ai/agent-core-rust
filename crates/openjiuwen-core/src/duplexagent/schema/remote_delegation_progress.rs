@@ -93,7 +93,10 @@ impl RemoteDelegationProgressPayload {
     /// optional fields included only when non-null - mirrors Java `toProgressMap`.
     pub fn to_progress_map(&self) -> Map<String, Value> {
         let mut m = Map::new();
-        m.insert("sa_session_id".into(), Value::String(self.sa_session_id.clone()));
+        m.insert(
+            "sa_session_id".into(),
+            Value::String(self.sa_session_id.clone()),
+        );
         m.insert("stage".into(), Value::String(self.stage.clone()));
         m.insert(
             "message".into(),
@@ -186,11 +189,26 @@ impl RemoteDelegationProgressPayload {
             Value::String(payload.stage.clone()),
         );
         for (key, val) in [
-            (InFlightDelegationKeys::METADATA_EVENT_MCP_TASK_ID, &payload.mcp_task_id),
-            (InFlightDelegationKeys::METADATA_EVENT_CORRELATION_ID, &payload.correlation_id),
-            (InFlightDelegationKeys::METADATA_EVENT_TOOL_NAME, &payload.tool_name),
-            (InFlightDelegationKeys::METADATA_EVENT_CALL_ID, &payload.call_id),
-            (InFlightDelegationKeys::METADATA_EVENT_A2A_TASK_ID, &payload.a2a_task_id),
+            (
+                InFlightDelegationKeys::METADATA_EVENT_MCP_TASK_ID,
+                &payload.mcp_task_id,
+            ),
+            (
+                InFlightDelegationKeys::METADATA_EVENT_CORRELATION_ID,
+                &payload.correlation_id,
+            ),
+            (
+                InFlightDelegationKeys::METADATA_EVENT_TOOL_NAME,
+                &payload.tool_name,
+            ),
+            (
+                InFlightDelegationKeys::METADATA_EVENT_CALL_ID,
+                &payload.call_id,
+            ),
+            (
+                InFlightDelegationKeys::METADATA_EVENT_A2A_TASK_ID,
+                &payload.a2a_task_id,
+            ),
         ] {
             if let Some(v) = val.as_deref().filter(|s| !s.is_empty()) {
                 meta.insert(key.to_string(), Value::String(v.to_string()));
@@ -236,7 +254,9 @@ impl RemoteDelegationProgressPayload {
             .metadata
             .as_ref()
             .and_then(|v| v.as_object())
-            .and_then(|m| m.get(InFlightDelegationKeys::METADATA_EVENT_REMOTE_DELEGATION_PAYLOAD))?;
+            .and_then(|m| {
+                m.get(InFlightDelegationKeys::METADATA_EVENT_REMOTE_DELEGATION_PAYLOAD)
+            })?;
         Self::from_progress_map(raw)
     }
 
@@ -328,8 +348,7 @@ mod tests {
 
     #[test]
     fn synthetic_query_shape() {
-        let p = RemoteDelegationProgressPayload::new("sa", "working")
-            .with_mcp_task_id("mcp-1");
+        let p = RemoteDelegationProgressPayload::new("sa", "working").with_mcp_task_id("mcp-1");
         let q = RemoteDelegationProgressPayload::build_synthetic_user_query(Some(&p));
         assert!(q.starts_with("远程委派进度通知：remote-agent，stage=working，mcp_task_id=mcp-1"));
         assert!(q.contains("通知正文：\n（无正文）"));
@@ -343,8 +362,14 @@ mod tests {
         let ev = RemoteDelegationProgressPayload::to_input_event(&p);
         assert!(RemoteDelegationProgressPayload::is_remote_delegation_progress_input(&ev.base));
         let meta = ev.base.metadata.as_ref().unwrap().as_object().unwrap();
-        assert_eq!(meta[InFlightDelegationKeys::METADATA_EVENT_PROGRESS_STAGE], "working");
-        assert_eq!(meta[InFlightDelegationKeys::METADATA_EVENT_MCP_TASK_ID], "mcp-1");
+        assert_eq!(
+            meta[InFlightDelegationKeys::METADATA_EVENT_PROGRESS_STAGE],
+            "working"
+        );
+        assert_eq!(
+            meta[InFlightDelegationKeys::METADATA_EVENT_MCP_TASK_ID],
+            "mcp-1"
+        );
         assert!(meta[InFlightDelegationKeys::METADATA_EVENT_REMOTE_DELEGATION_PAYLOAD].is_object());
     }
 

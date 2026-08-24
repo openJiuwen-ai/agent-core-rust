@@ -19,7 +19,10 @@ pub struct ToolExecutionResult {
 
 impl ToolExecutionResult {
     pub fn new(result: Value, tool_message: ToolMessage) -> Self {
-        Self { result, tool_message }
+        Self {
+            result,
+            tool_message,
+        }
     }
 }
 

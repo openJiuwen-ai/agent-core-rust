@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use tokio::sync::Mutex;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::controller::config::ControllerConfig;
 use crate::controller::task::{Task, TaskFilter, TaskStatus};
 
@@ -203,7 +203,8 @@ impl AsyncTaskManager {
                 .entry(pid.clone())
                 .or_default()
                 .insert(task.task_id.clone());
-            mgr.child_to_parent.insert(task.task_id.clone(), pid.clone());
+            mgr.child_to_parent
+                .insert(task.task_id.clone(), pid.clone());
         } else {
             mgr.root_tasks.insert(task.task_id.clone());
         }
@@ -234,7 +235,8 @@ impl AsyncTaskManager {
                     .entry(pid.clone())
                     .or_default()
                     .insert(task.task_id.clone());
-                mgr.child_to_parent.insert(task.task_id.clone(), pid.clone());
+                mgr.child_to_parent
+                    .insert(task.task_id.clone(), pid.clone());
             } else {
                 mgr.root_tasks.insert(task.task_id.clone());
             }
@@ -470,8 +472,13 @@ impl AsyncTaskManager {
         with_children: bool,
         recursive: bool,
     ) {
-        self.set_priorities(&[task_id.to_string()], new_priority, with_children, recursive)
-            .await;
+        self.set_priorities(
+            &[task_id.to_string()],
+            new_priority,
+            with_children,
+            recursive,
+        )
+        .await;
     }
 
     /// Mirrors java `setPriority(List<String>, int, withChildren, isRecursive)`.
@@ -556,7 +563,10 @@ mod tests {
         mgr.add_task(task.clone()).await.unwrap();
         let result = mgr.add_task(task).await;
         assert!(result.is_err());
-        assert_eq!(result.unwrap_err().status(), StatusCode::AgentControllerTaskParamError);
+        assert_eq!(
+            result.unwrap_err().status(),
+            StatusCode::AgentControllerTaskParamError
+        );
     }
 
     #[tokio::test]
@@ -565,7 +575,10 @@ mod tests {
         mgr.add_task(Task::new("s1", "t1", "nav")).await.unwrap();
         mgr.add_task(Task::new("s1", "t2", "pc")).await.unwrap();
         mgr.add_task(Task::new("s2", "t3", "nav")).await.unwrap();
-        let tasks = mgr.get_task(&TaskFilter::by_session_id("s1")).await.unwrap();
+        let tasks = mgr
+            .get_task(&TaskFilter::by_session_id("s1"))
+            .await
+            .unwrap();
         assert_eq!(tasks.len(), 2);
     }
 
@@ -573,7 +586,8 @@ mod tests {
     async fn get_by_status() {
         let mgr = AsyncTaskManager::new(ControllerConfig::default());
         mgr.add_task(Task::new("s1", "t1", "nav")).await.unwrap();
-        mgr.update_task_status("t1", TaskStatus::Working, None).await;
+        mgr.update_task_status("t1", TaskStatus::Working, None)
+            .await;
         mgr.add_task(Task::new("s1", "t2", "pc")).await.unwrap();
         let tasks = mgr
             .get_task(&TaskFilter::by_status(TaskStatus::Submitted))
@@ -587,7 +601,9 @@ mod tests {
     async fn get_task_rejects_highest_priority() {
         // java: getTask throws on highest_priority ("use popTask instead").
         let mgr = AsyncTaskManager::new(ControllerConfig::default());
-        mgr.add_task(Task::new("s1", "t1", "nav").with_priority(3)).await.unwrap();
+        mgr.add_task(Task::new("s1", "t1", "nav").with_priority(3))
+            .await
+            .unwrap();
         let err = mgr
             .get_task(&TaskFilter::by_highest_priority())
             .await
@@ -599,7 +615,8 @@ mod tests {
     async fn update_status() {
         let mgr = AsyncTaskManager::new(ControllerConfig::default());
         mgr.add_task(Task::new("s1", "t1", "nav")).await.unwrap();
-        mgr.update_task_status("t1", TaskStatus::Completed, None).await;
+        mgr.update_task_status("t1", TaskStatus::Completed, None)
+            .await;
         let tasks = mgr.get_task(&TaskFilter::by_task_id("t1")).await.unwrap();
         assert_eq!(tasks[0].status, TaskStatus::Completed);
     }
@@ -608,8 +625,12 @@ mod tests {
     async fn update_task_status_batch_cascades() {
         let mgr = AsyncTaskManager::new(ControllerConfig::default());
         mgr.add_task(Task::new("s1", "t1", "nav")).await.unwrap();
-        mgr.add_task(Task::new("s1", "t2", "nav_step").with_parent("t1")).await.unwrap();
-        mgr.add_task(Task::new("s1", "t3", "nav_step2").with_parent("t2")).await.unwrap();
+        mgr.add_task(Task::new("s1", "t2", "nav_step").with_parent("t1"))
+            .await
+            .unwrap();
+        mgr.add_task(Task::new("s1", "t3", "nav_step2").with_parent("t2"))
+            .await
+            .unwrap();
 
         // Cascade to children recursively.
         mgr.update_task_status_batch(
@@ -632,7 +653,9 @@ mod tests {
     async fn remove_task() {
         let mgr = AsyncTaskManager::new(ControllerConfig::default());
         mgr.add_task(Task::new("s1", "t1", "nav")).await.unwrap();
-        mgr.remove_task(&TaskFilter::by_task_id("t1")).await.unwrap();
+        mgr.remove_task(&TaskFilter::by_task_id("t1"))
+            .await
+            .unwrap();
         let tasks = mgr.get_all_tasks().await;
         assert!(tasks.is_empty());
     }
@@ -641,9 +664,14 @@ mod tests {
     async fn remove_task_promotes_children_to_root() {
         let mgr = AsyncTaskManager::new(ControllerConfig::default());
         mgr.add_task(Task::new("s1", "t1", "nav")).await.unwrap();
-        mgr.add_task(Task::new("s1", "t2", "step").with_parent("t1")).await.unwrap();
+        mgr.add_task(Task::new("s1", "t2", "step").with_parent("t1"))
+            .await
+            .unwrap();
 
-        let removed = mgr.remove_task(&TaskFilter::by_task_id("t1")).await.unwrap();
+        let removed = mgr
+            .remove_task(&TaskFilter::by_task_id("t1"))
+            .await
+            .unwrap();
         assert_eq!(removed.len(), 1);
 
         // Child t2 promoted to root, parent_task_id cleared.
@@ -692,8 +720,12 @@ mod tests {
     async fn get_child_task_recursive() {
         let mgr = AsyncTaskManager::new(ControllerConfig::default());
         mgr.add_task(Task::new("s1", "t1", "nav")).await.unwrap();
-        mgr.add_task(Task::new("s1", "t2", "step").with_parent("t1")).await.unwrap();
-        mgr.add_task(Task::new("s1", "t3", "step2").with_parent("t2")).await.unwrap();
+        mgr.add_task(Task::new("s1", "t2", "step").with_parent("t1"))
+            .await
+            .unwrap();
+        mgr.add_task(Task::new("s1", "t3", "step2").with_parent("t2"))
+            .await
+            .unwrap();
 
         let direct = mgr.get_child_task("t1", false).await;
         assert_eq!(direct.len(), 1);
@@ -709,11 +741,20 @@ mod tests {
     #[tokio::test]
     async fn pop_task_highest_priority() {
         let mgr = AsyncTaskManager::new(ControllerConfig::default());
-        mgr.add_task(Task::new("s1", "t1", "nav").with_priority(1)).await.unwrap();
-        mgr.add_task(Task::new("s1", "t2", "nav").with_priority(5)).await.unwrap();
-        mgr.add_task(Task::new("s1", "t3", "nav").with_priority(3)).await.unwrap();
+        mgr.add_task(Task::new("s1", "t1", "nav").with_priority(1))
+            .await
+            .unwrap();
+        mgr.add_task(Task::new("s1", "t2", "nav").with_priority(5))
+            .await
+            .unwrap();
+        mgr.add_task(Task::new("s1", "t3", "nav").with_priority(3))
+            .await
+            .unwrap();
 
-        let popped = mgr.pop_task(&TaskFilter::by_highest_priority()).await.unwrap();
+        let popped = mgr
+            .pop_task(&TaskFilter::by_highest_priority())
+            .await
+            .unwrap();
         assert_eq!(popped.len(), 1);
         assert_eq!(popped[0].task_id, "t2");
 
@@ -726,7 +767,8 @@ mod tests {
         let mgr = AsyncTaskManager::new(ControllerConfig::default());
         mgr.add_task(Task::new("s1", "t1", "nav")).await.unwrap();
         mgr.add_task(Task::new("s1", "t2", "nav")).await.unwrap();
-        mgr.update_task_status("t1", TaskStatus::Completed, None).await;
+        mgr.update_task_status("t1", TaskStatus::Completed, None)
+            .await;
 
         let popped = mgr
             .pop_task(&TaskFilter::by_status(TaskStatus::Completed))
@@ -740,11 +782,15 @@ mod tests {
     #[tokio::test]
     async fn update_task_changes_priority_and_parent() {
         let mgr = AsyncTaskManager::new(ControllerConfig::default());
-        mgr.add_task(Task::new("s1", "t1", "nav").with_priority(1)).await.unwrap();
+        mgr.add_task(Task::new("s1", "t1", "nav").with_priority(1))
+            .await
+            .unwrap();
         mgr.add_task(Task::new("s1", "t2", "nav")).await.unwrap();
 
         // Update t1: new priority + parent.
-        let mut updated = Task::new("s1", "t1", "nav").with_priority(9).with_parent("t2");
+        let mut updated = Task::new("s1", "t1", "nav")
+            .with_priority(9)
+            .with_parent("t2");
         updated.status = TaskStatus::Working;
         assert!(mgr.update_task(updated).await);
 
@@ -769,9 +815,15 @@ mod tests {
     #[tokio::test]
     async fn set_priority_cascades() {
         let mgr = AsyncTaskManager::new(ControllerConfig::default());
-        mgr.add_task(Task::new("s1", "t1", "nav").with_priority(1)).await.unwrap();
-        mgr.add_task(Task::new("s1", "t2", "step").with_parent("t1")).await.unwrap();
-        mgr.add_task(Task::new("s1", "t3", "step2").with_parent("t2")).await.unwrap();
+        mgr.add_task(Task::new("s1", "t1", "nav").with_priority(1))
+            .await
+            .unwrap();
+        mgr.add_task(Task::new("s1", "t2", "step").with_parent("t1"))
+            .await
+            .unwrap();
+        mgr.add_task(Task::new("s1", "t3", "step2").with_parent("t2"))
+            .await
+            .unwrap();
 
         mgr.set_priority("t1", 7, true, true).await;
         let all = mgr.get_all_tasks().await;

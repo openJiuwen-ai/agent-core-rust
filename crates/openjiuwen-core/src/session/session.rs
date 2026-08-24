@@ -1,7 +1,7 @@
-use tokio::sync::mpsc;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::common::exception::BaseError;
@@ -59,7 +59,9 @@ impl CheckpointSession for Session {
 
 impl Session {
     pub fn new(session_id: Option<&str>) -> Self {
-        let id = session_id.map(|s| s.to_string()).unwrap_or_else(|| Uuid::new_v4().to_string());
+        let id = session_id
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
         let (tx, rx) = mpsc::channel(1000);
         // Auto-pick up the process-global default checkpointer (installed by
         // a binding host at startup, or falls back to in-memory). A caller
@@ -117,7 +119,9 @@ impl Session {
 
     /// Write an output schema to the stream.
     pub async fn write_stream(&self, schema: OutputSchema) -> Result<(), String> {
-        self.stream_tx.send(schema).await
+        self.stream_tx
+            .send(schema)
+            .await
             .map_err(|e| format!("Stream closed: {}", e))
     }
 
@@ -156,10 +160,7 @@ impl SessionApi for Session {
         self.state.get_global(key)
     }
 
-    fn update_state(
-        &self,
-        state: &HashMap<String, serde_json::Value>,
-    ) -> Result<(), BaseError> {
+    fn update_state(&self, state: &HashMap<String, serde_json::Value>) -> Result<(), BaseError> {
         self.state.update_global(state);
         Ok(())
     }
@@ -171,10 +172,7 @@ impl SessionApi for Session {
     }
 
     fn get_current_operator_id(&self) -> Option<String> {
-        self.current_operator_id
-            .lock()
-            .ok()
-            .and_then(|m| m.clone())
+        self.current_operator_id.lock().ok().and_then(|m| m.clone())
     }
 }
 
@@ -237,11 +235,15 @@ mod tests {
     fn session_state() {
         let session = Session::new(None);
         session
-            .update_state(&HashMap::from([
-                ("key".to_string(), serde_json::json!("value")),
-            ]))
+            .update_state(&HashMap::from([(
+                "key".to_string(),
+                serde_json::json!("value"),
+            )]))
             .unwrap();
-        assert_eq!(session.get_state("key").unwrap(), serde_json::json!("value"));
+        assert_eq!(
+            session.get_state("key").unwrap(),
+            serde_json::json!("value")
+        );
     }
 
     #[test]

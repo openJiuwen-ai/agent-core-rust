@@ -49,11 +49,20 @@ impl AsyncDelegationBridge {
     pub fn to_map(&self) -> Map<String, Value> {
         let mut m = Map::new();
         m.insert("sa_session_id".into(), opt_to_value(&self.sa_session_id));
-        m.insert("delegate_session_id".into(), opt_to_value(&self.delegate_session_id));
-        m.insert("remote_agent_id".into(), opt_to_value(&self.remote_agent_id));
+        m.insert(
+            "delegate_session_id".into(),
+            opt_to_value(&self.delegate_session_id),
+        );
+        m.insert(
+            "remote_agent_id".into(),
+            opt_to_value(&self.remote_agent_id),
+        );
         m.insert("a2a_task_id".into(), opt_to_value(&self.a2a_task_id));
         m.insert("mcp_task_id".into(), opt_to_value(&self.mcp_task_id));
-        m.insert("delegate_call_id".into(), opt_to_value(&self.delegate_call_id));
+        m.insert(
+            "delegate_call_id".into(),
+            opt_to_value(&self.delegate_call_id),
+        );
         m
     }
 
@@ -65,8 +74,7 @@ impl AsyncDelegationBridge {
         if delegate_session_id.trim().is_empty() {
             return None;
         }
-        let idx = delegate_session_id
-            .find(PendingRemoteDelegationKeys::DELEGATE_SESSION_INFIX)?;
+        let idx = delegate_session_id.find(PendingRemoteDelegationKeys::DELEGATE_SESSION_INFIX)?;
         if idx == 0 {
             return None;
         }
@@ -277,7 +285,10 @@ mod tests {
             None
         );
         // no infix
-        assert_eq!(AsyncDelegationBridge::resolve_sa_session_id("no-infix"), None);
+        assert_eq!(
+            AsyncDelegationBridge::resolve_sa_session_id("no-infix"),
+            None
+        );
     }
 
     #[test]

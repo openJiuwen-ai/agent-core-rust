@@ -341,7 +341,8 @@ mod tests {
         let _ = mq.subscribe("ghost").await; // never activated
         let mut resp = DmqResponseMessage::new();
         resp.set_message_id("r1");
-        mq.produce_message("ghost", DmqMessage::Response(resp)).await;
+        mq.produce_message("ghost", DmqMessage::Response(resp))
+            .await;
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 

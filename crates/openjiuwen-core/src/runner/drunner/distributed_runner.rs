@@ -21,10 +21,10 @@ use std::sync::{Arc, OnceLock};
 
 use tokio::sync::Mutex;
 
-use crate::runner::runner_config::{DistributedConfig, MessageQueueConfig, MessageQueueType};
 use crate::runner::drunner::dmessage_queue::dsubscription::ReplyTopicSubscription;
 use crate::runner::drunner::dmessage_queue::factory::create as create_message_queue;
 use crate::runner::drunner::dmessage_queue::fake::DmqMessageQueue;
+use crate::runner::runner_config::{DistributedConfig, MessageQueueConfig, MessageQueueType};
 
 /// Default request timeout (seconds) when the distributed config is unset.
 const DEFAULT_REQUEST_TIMEOUT: f64 = 30.0;
@@ -71,8 +71,9 @@ pub async fn ensure_started_with_config(config: DistributedConfig) -> bool {
                 "[DistributedRunner] message-queue create failed ({}); falling back to FakeMessageQueue",
                 e.message()
             );
-            Arc::new(crate::runner::drunner::dmessage_queue::fake::FakeMessageQueue::with_defaults())
-                as Arc<dyn DmqMessageQueue>
+            Arc::new(
+                crate::runner::drunner::dmessage_queue::fake::FakeMessageQueue::with_defaults(),
+            ) as Arc<dyn DmqMessageQueue>
         }
     };
     message_queue.start().await;
@@ -121,7 +122,11 @@ pub async fn stop() {
 /// The message queue (requires [`ensure_started`]). Returns `None` if the
 /// runner has not been started.
 pub async fn message_queue() -> Option<Arc<dyn DmqMessageQueue>> {
-    state().lock().await.as_ref().map(|s| s.message_queue.clone())
+    state()
+        .lock()
+        .await
+        .as_ref()
+        .map(|s| s.message_queue.clone())
 }
 
 /// The reply-topic subscription (requires [`ensure_started`]). Returns `None`

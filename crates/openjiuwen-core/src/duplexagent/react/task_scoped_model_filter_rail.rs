@@ -133,10 +133,7 @@ mod tests {
     fn base(role: &str, content: &str, ephemeral: bool, task_id: Option<&str>) -> BaseMessage {
         let mut metadata = serde_json::Map::new();
         if ephemeral {
-            metadata.insert(
-                MODEL_CALL_EPHEMERAL_KEY.to_string(),
-                Value::Bool(true),
-            );
+            metadata.insert(MODEL_CALL_EPHEMERAL_KEY.to_string(), Value::Bool(true));
         }
         if let Some(id) = task_id {
             metadata.insert(
@@ -215,7 +212,10 @@ mod tests {
     #[tokio::test]
     async fn before_model_call_no_task_ref_is_noop() {
         let rail = TaskScopedModelFilterRail::new();
-        let ctx = ctx_with(None, vec![serde_json::to_value(base("user", "x", true, None)).unwrap()]);
+        let ctx = ctx_with(
+            None,
+            vec![serde_json::to_value(base("user", "x", true, None)).unwrap()],
+        );
         rail.before_model_call(&ctx).await;
         // messages unchanged (no panic, no mutation)
         assert_eq!(ctx.inputs["messages"].as_array().unwrap().len(), 1);

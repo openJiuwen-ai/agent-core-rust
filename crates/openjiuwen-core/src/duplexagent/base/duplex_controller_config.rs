@@ -8,7 +8,7 @@
 //! `ControllerConfig` has no such field), keeping `base` identical to gold
 //! `ControllerConfig`.
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::controller::config::ControllerConfig;
 
 const DEFAULT_TASK_TYPE: &str = "default_task_type";

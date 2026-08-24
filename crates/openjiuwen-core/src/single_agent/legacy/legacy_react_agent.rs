@@ -29,16 +29,16 @@ use std::sync::Arc;
 use futures::Stream;
 use serde_json::Value;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::context_engine::context_engine_config::ContextEngineConfig;
-use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::foundation::llm::message::AssistantMessage;
 use crate::foundation::llm::model::Model;
+use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::foundation::tool::tool_card::Tool;
 use crate::session::agent_session::AgentSessionApi;
 use crate::session::stream::OutputSchema;
-use crate::single_agent::base::BaseAgent;
 use crate::single_agent::agent_card::AgentCard;
+use crate::single_agent::base::BaseAgent;
 use crate::single_agent::legacy::base_agent::{LegacyBaseAgent, WorkflowItem};
 use crate::single_agent::legacy::config::LegacyReActAgentConfig;
 use crate::single_agent::react_agent::ReActAgent as ModernReActAgent;
@@ -331,7 +331,8 @@ mod tests {
         let model = crate::foundation::llm::model_config::ModelConfig::new("OpenAI");
         let mut entry = HashMap::new();
         entry.insert("role".to_string(), "system".to_string());
-        let cfg = create_react_agent_config("agent-1", "0.1", "demo agent", model, Some(vec![entry]));
+        let cfg =
+            create_react_agent_config("agent-1", "0.1", "demo agent", model, Some(vec![entry]));
         assert_eq!(cfg.base.id, "agent-1");
         assert_eq!(cfg.base.version, "0.1");
         assert_eq!(cfg.base.description, "demo agent");
@@ -344,20 +345,30 @@ mod tests {
 
     #[test]
     fn create_react_agent_config_null_prompt_template_defaults_empty() {
-        let cfg = create_react_agent_config("a", "v", "d", crate::foundation::llm::model_config::ModelConfig::new("DashScope"), None);
+        let cfg = create_react_agent_config(
+            "a",
+            "v",
+            "d",
+            crate::foundation::llm::model_config::ModelConfig::new("DashScope"),
+            None,
+        );
         assert!(cfg.prompt_template.is_empty());
     }
 
     #[test]
     fn to_modern_config_maps_constrain_and_prompt_template() {
         let mut legacy = LegacyReActAgentConfig::default();
-        legacy.constrain = crate::single_agent::legacy::config::ConstrainConfig::new(Some(7), Some(3));
+        legacy.constrain =
+            crate::single_agent::legacy::config::ConstrainConfig::new(Some(7), Some(3));
         let mut entry = HashMap::new();
         entry.insert("role".to_string(), "system".to_string());
         legacy.prompt_template = vec![entry];
         let modern = LegacyReActAgent::to_modern_config(&legacy);
         assert_eq!(modern.max_iterations, 3);
-        assert_eq!(modern.context_engine_config.default_window_round_num, Some(7));
+        assert_eq!(
+            modern.context_engine_config.default_window_round_num,
+            Some(7)
+        );
         assert_eq!(modern.context_engine_config.max_context_message_num, 14);
         assert_eq!(modern.prompt_template.len(), 1);
         assert!(modern.prompt_template[0].is_object());
@@ -375,7 +386,8 @@ mod tests {
             top_p: 0.2,
             ..BaseModelInfo::default()
         };
-        legacy.base.model = Some(crate::foundation::llm::model_config::ModelConfig::with_info("OpenAI", info));
+        legacy.base.model =
+            Some(crate::foundation::llm::model_config::ModelConfig::with_info("OpenAI", info));
         let modern = LegacyReActAgent::to_modern_config(&legacy);
         assert_eq!(modern.model_provider, "OpenAI");
         assert_eq!(modern.model_name, "gpt-4");
@@ -430,25 +442,43 @@ mod tests {
 
     #[tokio::test]
     async fn add_tools_registers_on_delegate_ability_manager() {
-        use async_trait::async_trait;
         use crate::foundation::tool::tool_card::ToolCard;
+        use async_trait::async_trait;
 
-        struct MockTool { card: ToolCard }
+        struct MockTool {
+            card: ToolCard,
+        }
         #[async_trait]
         impl Tool for MockTool {
-            fn card(&self) -> &ToolCard { &self.card }
-            async fn invoke(&self, _inputs: serde_json::Value) -> Result<serde_json::Value, BaseError> { Ok(serde_json::json!({})) }
+            fn card(&self) -> &ToolCard {
+                &self.card
+            }
+            async fn invoke(
+                &self,
+                _inputs: serde_json::Value,
+            ) -> Result<serde_json::Value, BaseError> {
+                Ok(serde_json::json!({}))
+            }
         }
 
         let cfg = LegacyReActAgentConfig::default();
         let mut agent = LegacyReActAgent::with_config(cfg).await.unwrap();
-        let tool: Arc<dyn Tool> = Arc::new(MockTool { card: ToolCard::new("t-1", "legacy-react-mock-tool", "mock") });
+        let tool: Arc<dyn Tool> = Arc::new(MockTool {
+            card: ToolCard::new("t-1", "legacy-react-mock-tool", "mock"),
+        });
         agent.add_tools(vec![tool]).await;
         // Delegate ability manager now has the tool card.
         let tool_infos = agent.delegate().ability_manager().list_tool_info();
-        assert!(tool_infos.iter().any(|t| t.name == "legacy-react-mock-tool"));
+        assert!(tool_infos
+            .iter()
+            .any(|t| t.name == "legacy-react-mock-tool"));
         // Base also recorded the name in config.tools.
-        assert!(agent.base.get_agent_config().base.tools.contains(&"legacy-react-mock-tool".to_string()));
+        assert!(agent
+            .base
+            .get_agent_config()
+            .base
+            .tools
+            .contains(&"legacy-react-mock-tool".to_string()));
     }
 
     #[test]

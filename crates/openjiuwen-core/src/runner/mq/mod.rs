@@ -21,6 +21,6 @@ pub use message::{
     TypedMessage,
 };
 pub use queue::{
-    MessageQueueBase, MessageQueueInMemory, LocalMessageQueue, SubscriptionBase,
+    LocalMessageQueue, MessageQueueBase, MessageQueueInMemory, SubscriptionBase,
     SubscriptionInMemory, DEFAULT_QUEUE_MAX_SIZE, DEFAULT_TIMEOUT_MS,
 };

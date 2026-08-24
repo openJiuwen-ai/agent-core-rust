@@ -595,39 +595,77 @@ impl StatusCode {
             StatusCode::ComponentLoopGroupParamInvalid => "COMPONENT_LOOP_GROUP_PARAM_INVALID",
             StatusCode::ComponentLoopSetVarParamInvalid => "COMPONENT_LOOP_SET_VAR_PARAM_INVALID",
             StatusCode::ComponentLoopExecutionError => "COMPONENT_LOOP_EXECUTION_ERROR",
-            StatusCode::ComponentLoopConditionExecutionError => "COMPONENT_LOOP_CONDITION_EXECUTION_ERROR",
+            StatusCode::ComponentLoopConditionExecutionError => {
+                "COMPONENT_LOOP_CONDITION_EXECUTION_ERROR"
+            }
             StatusCode::ComponentLoopBreakExecutionError => "COMPONENT_LOOP_BREAK_EXECUTION_ERROR",
-            StatusCode::ComponentLoopSetVarExecutionError => "COMPONENT_LOOP_SET_VAR_EXECUTION_ERROR",
+            StatusCode::ComponentLoopSetVarExecutionError => {
+                "COMPONENT_LOOP_SET_VAR_EXECUTION_ERROR"
+            }
             StatusCode::ComponentSubWorkflowParamInvalid => "COMPONENT_SUB_WORKFLOW_PARAM_INVALID",
             StatusCode::ComponentLlmTemplateConfigError => "COMPONENT_LLM_TEMPLATE_CONFIG_ERROR",
-            StatusCode::ComponentLlmResponseConfigInvalid => "COMPONENT_LLM_RESPONSE_CONFIG_INVALID",
+            StatusCode::ComponentLlmResponseConfigInvalid => {
+                "COMPONENT_LLM_RESPONSE_CONFIG_INVALID"
+            }
             StatusCode::ComponentLlmConfigError => "COMPONENT_LLM_CONFIG_ERROR",
             StatusCode::ComponentLlmInvokeCallFailed => "COMPONENT_LLM_INVOKE_CALL_FAILED",
-            StatusCode::ComponentLlmExecutionProcessError => "COMPONENT_LLM_EXECUTION_PROCESS_ERROR",
+            StatusCode::ComponentLlmExecutionProcessError => {
+                "COMPONENT_LLM_EXECUTION_PROCESS_ERROR"
+            }
             StatusCode::ComponentLlmInitFailed => "COMPONENT_LLM_INIT_FAILED",
             StatusCode::ComponentLlmTemplateProcessError => "COMPONENT_LLM_TEMPLATE_PROCESS_ERROR",
             StatusCode::ComponentLlmConfigInvalid => "COMPONENT_LLM_CONFIG_INVALID",
-            StatusCode::ComponentIntentDetectionInputParamError => "COMPONENT_INTENT_DETECTION_INPUT_PARAM_ERROR",
-            StatusCode::ComponentIntentDetectionLlmInitFailed => "COMPONENT_INTENT_DETECTION_LLM_INIT_FAILED",
-            StatusCode::ComponentIntentDetectionInvokeCallFailed => "COMPONENT_INTENT_DETECTION_INVOKE_CALL_FAILED",
-            StatusCode::ComponentQuestionerInputParamError => "COMPONENT_QUESTIONER_INPUT_PARAM_ERROR",
+            StatusCode::ComponentIntentDetectionInputParamError => {
+                "COMPONENT_INTENT_DETECTION_INPUT_PARAM_ERROR"
+            }
+            StatusCode::ComponentIntentDetectionLlmInitFailed => {
+                "COMPONENT_INTENT_DETECTION_LLM_INIT_FAILED"
+            }
+            StatusCode::ComponentIntentDetectionInvokeCallFailed => {
+                "COMPONENT_INTENT_DETECTION_INVOKE_CALL_FAILED"
+            }
+            StatusCode::ComponentQuestionerInputParamError => {
+                "COMPONENT_QUESTIONER_INPUT_PARAM_ERROR"
+            }
             StatusCode::ComponentQuestionerConfigError => "COMPONENT_QUESTIONER_CONFIG_ERROR",
             StatusCode::ComponentQuestionerInputInvalid => "COMPONENT_QUESTIONER_INPUT_INVALID",
-            StatusCode::ComponentQuestionerStateInitFailed => "COMPONENT_QUESTIONER_STATE_INIT_FAILED",
+            StatusCode::ComponentQuestionerStateInitFailed => {
+                "COMPONENT_QUESTIONER_STATE_INIT_FAILED"
+            }
             StatusCode::ComponentQuestionerRuntimeError => "COMPONENT_QUESTIONER_RUNTIME_ERROR",
-            StatusCode::ComponentQuestionerInvokeCallFailed => "COMPONENT_QUESTIONER_INVOKE_CALL_FAILED",
-            StatusCode::ComponentQuestionerExecutionProcessError => "COMPONENT_QUESTIONER_EXECUTION_PROCESS_ERROR",
+            StatusCode::ComponentQuestionerInvokeCallFailed => {
+                "COMPONENT_QUESTIONER_INVOKE_CALL_FAILED"
+            }
+            StatusCode::ComponentQuestionerExecutionProcessError => {
+                "COMPONENT_QUESTIONER_EXECUTION_PROCESS_ERROR"
+            }
             StatusCode::ComponentToolExecutionError => "COMPONENT_TOOL_EXECUTION_ERROR",
             StatusCode::ComponentToolInputParamError => "COMPONENT_TOOL_INPUT_PARAM_ERROR",
             StatusCode::ComponentToolInitFailed => "COMPONENT_TOOL_INIT_FAILED",
-            StatusCode::ComponentKnowledgeRetrievalInputParamError => "COMPONENT_KNOWLEDGE_RETRIEVAL_INPUT_PARAM_ERROR",
-            StatusCode::ComponentKnowledgeRetrievalInvokeCallFailed => "COMPONENT_KNOWLEDGE_RETRIEVAL_INVOKE_CALL_FAILED",
-            StatusCode::ComponentKnowledgeRetrievalEmbedModelInitError => "COMPONENT_KNOWLEDGE_RETRIEVAL_EMBED_MODEL_INIT_ERROR",
-            StatusCode::ComponentKnowledgeRetrievalLlmModelInitError => "COMPONENT_KNOWLEDGE_RETRIEVAL_LLM_MODEL_INIT_ERROR",
-            StatusCode::ComponentMemoryWriteInputParamError => "COMPONENT_MEMORY_WRITE_INPUT_PARAM_ERROR",
-            StatusCode::ComponentMemoryWriteInvokeCallFailed => "COMPONENT_MEMORY_WRITE_INVOKE_CALL_FAILED",
-            StatusCode::ComponentMemoryRetrievalInputParamError => "COMPONENT_MEMORY_RETRIEVAL_INPUT_PARAM_ERROR",
-            StatusCode::ComponentMemoryRetrievalInvokeCallFailed => "COMPONENT_MEMORY_RETRIEVAL_INVOKE_CALL_FAILED",
+            StatusCode::ComponentKnowledgeRetrievalInputParamError => {
+                "COMPONENT_KNOWLEDGE_RETRIEVAL_INPUT_PARAM_ERROR"
+            }
+            StatusCode::ComponentKnowledgeRetrievalInvokeCallFailed => {
+                "COMPONENT_KNOWLEDGE_RETRIEVAL_INVOKE_CALL_FAILED"
+            }
+            StatusCode::ComponentKnowledgeRetrievalEmbedModelInitError => {
+                "COMPONENT_KNOWLEDGE_RETRIEVAL_EMBED_MODEL_INIT_ERROR"
+            }
+            StatusCode::ComponentKnowledgeRetrievalLlmModelInitError => {
+                "COMPONENT_KNOWLEDGE_RETRIEVAL_LLM_MODEL_INIT_ERROR"
+            }
+            StatusCode::ComponentMemoryWriteInputParamError => {
+                "COMPONENT_MEMORY_WRITE_INPUT_PARAM_ERROR"
+            }
+            StatusCode::ComponentMemoryWriteInvokeCallFailed => {
+                "COMPONENT_MEMORY_WRITE_INVOKE_CALL_FAILED"
+            }
+            StatusCode::ComponentMemoryRetrievalInputParamError => {
+                "COMPONENT_MEMORY_RETRIEVAL_INPUT_PARAM_ERROR"
+            }
+            StatusCode::ComponentMemoryRetrievalInvokeCallFailed => {
+                "COMPONENT_MEMORY_RETRIEVAL_INVOKE_CALL_FAILED"
+            }
             StatusCode::AgentToolNotFound => "AGENT_TOOL_NOT_FOUND",
             StatusCode::AgentToolExecutionError => "AGENT_TOOL_EXECUTION_ERROR",
             StatusCode::AgentTaskNotSupport => "AGENT_TASK_NOT_SUPPORT",
@@ -635,13 +673,21 @@ impl StatusCode {
             StatusCode::AgentPromptParamError => "AGENT_PROMPT_PARAM_ERROR",
             StatusCode::AgentControllerInvokeCallFailed => "AGENT_CONTROLLER_INVOKE_CALL_FAILED",
             StatusCode::AgentSubTaskTypeNotSupport => "AGENT_SUB_TASK_TYPE_NOT_SUPPORT",
-            StatusCode::AgentControllerUserInputProcessError => "AGENT_CONTROLLER_USER_INPUT_PROCESS_ERROR",
+            StatusCode::AgentControllerUserInputProcessError => {
+                "AGENT_CONTROLLER_USER_INPUT_PROCESS_ERROR"
+            }
             StatusCode::AgentControllerRuntimeError => "AGENT_CONTROLLER_RUNTIME_ERROR",
-            StatusCode::AgentControllerExecutionCallFailed => "AGENT_CONTROLLER_EXECUTION_CALL_FAILED",
-            StatusCode::AgentControllerToolExecutionProcessError => "AGENT_CONTROLLER_TOOL_EXECUTION_PROCESS_ERROR",
+            StatusCode::AgentControllerExecutionCallFailed => {
+                "AGENT_CONTROLLER_EXECUTION_CALL_FAILED"
+            }
+            StatusCode::AgentControllerToolExecutionProcessError => {
+                "AGENT_CONTROLLER_TOOL_EXECUTION_PROCESS_ERROR"
+            }
             StatusCode::AgentControllerTaskParamError => "AGENT_CONTROLLER_TASK_PARAM_ERROR",
             StatusCode::AgentControllerIntentParamError => "AGENT_CONTROLLER_INTENT_PARAM_ERROR",
-            StatusCode::AgentControllerTaskExecutionError => "AGENT_CONTROLLER_TASK_EXECUTION_ERROR",
+            StatusCode::AgentControllerTaskExecutionError => {
+                "AGENT_CONTROLLER_TASK_EXECUTION_ERROR"
+            }
             StatusCode::AgentControllerEventHandlerError => "AGENT_CONTROLLER_EVENT_HANDLER_ERROR",
             StatusCode::AgentControllerEventQueueError => "AGENT_CONTROLLER_EVENT_QUEUE_ERROR",
             StatusCode::RunnerError => "RUNNER_ERROR",
@@ -651,10 +697,16 @@ impl StatusCode {
             StatusCode::RemoteAgentExecutionError => "REMOTE_AGENT_EXECUTION_ERROR",
             StatusCode::RemoteAgentResponseProcessError => "REMOTE_AGENT_RESPONSE_PROCESS_ERROR",
             StatusCode::MessageQueueInitiationError => "MESSAGE_QUEUE_INITIATION_ERROR",
-            StatusCode::MessageQueueTopicSubscriptionError => "MESSAGE_QUEUE_TOPIC_SUBSCRIPTION_ERROR",
-            StatusCode::MessageQueueTopicMessageProductionError => "MESSAGE_QUEUE_TOPIC_MESSAGE_PRODUCTION_ERROR",
+            StatusCode::MessageQueueTopicSubscriptionError => {
+                "MESSAGE_QUEUE_TOPIC_SUBSCRIPTION_ERROR"
+            }
+            StatusCode::MessageQueueTopicMessageProductionError => {
+                "MESSAGE_QUEUE_TOPIC_MESSAGE_PRODUCTION_ERROR"
+            }
             StatusCode::MessageQueueMessageConsumeError => "MESSAGE_QUEUE_MESSAGE_CONSUME_ERROR",
-            StatusCode::MessageQueueMessageProcessExecutionError => "MESSAGE_QUEUE_MESSAGE_PROCESS_EXECUTION_ERROR",
+            StatusCode::MessageQueueMessageProcessExecutionError => {
+                "MESSAGE_QUEUE_MESSAGE_PROCESS_EXECUTION_ERROR"
+            }
             StatusCode::DistMessageQueueClientStartError => "DIST_MESSAGE_QUEUE_CLIENT_START_ERROR",
             StatusCode::ResourceIdValueInvalid => "RESOURCE_ID_VALUE_INVALID",
             StatusCode::ResourceTagValueInvalid => "RESOURCE_TAG_VALUE_INVALID",
@@ -664,8 +716,12 @@ impl StatusCode {
             StatusCode::ResourceAddError => "RESOURCE_ADD_ERROR",
             StatusCode::ResourceTagRemoveTagError => "RESOURCE_TAG_REMOVE_TAG_ERROR",
             StatusCode::ResourceTagAddResourceTagError => "RESOURCE_TAG_ADD_RESOURCE_TAG_ERROR",
-            StatusCode::ResourceTagRemoveResourceTagError => "RESOURCE_TAG_REMOVE_RESOURCE_TAG_ERROR",
-            StatusCode::ResourceTagReplaceResourceTagError => "RESOURCE_TAG_REPLACE_RESOURCE_TAG_ERROR",
+            StatusCode::ResourceTagRemoveResourceTagError => {
+                "RESOURCE_TAG_REMOVE_RESOURCE_TAG_ERROR"
+            }
+            StatusCode::ResourceTagReplaceResourceTagError => {
+                "RESOURCE_TAG_REPLACE_RESOURCE_TAG_ERROR"
+            }
             StatusCode::ResourceTagFindResourceError => "RESOURCE_TAG_FIND_RESOURCE_ERROR",
             StatusCode::ResourceMcpServerParamInvalid => "RESOURCE_MCP_SERVER_PARAM_INVALID",
             StatusCode::ResourceMcpServerConnectionError => "RESOURCE_MCP_SERVER_CONNECTION_ERROR",
@@ -677,16 +733,30 @@ impl StatusCode {
             StatusCode::SessionNotFoundError => "SESSION_NOT_FOUND_ERROR",
             StatusCode::CompSessionInteractError => "COMP_SESSION_INTERACT_ERROR",
             StatusCode::InteractionInputInvalid => "INTERACTION_INPUT_INVALID",
-            StatusCode::CheckpointerPostWorkflowExecutionError => "CHECKPOINTER_POST_WORKFLOW_EXECUTION_ERROR",
-            StatusCode::CheckpointerPreWorkflowExecutionError => "CHECKPOINTER_PRE_WORKFLOW_EXECUTION_ERROR",
+            StatusCode::CheckpointerPostWorkflowExecutionError => {
+                "CHECKPOINTER_POST_WORKFLOW_EXECUTION_ERROR"
+            }
+            StatusCode::CheckpointerPreWorkflowExecutionError => {
+                "CHECKPOINTER_PRE_WORKFLOW_EXECUTION_ERROR"
+            }
             StatusCode::CheckpointerInterruptAgentError => "CHECKPOINTER_INTERRUPT_AGENT_ERROR",
-            StatusCode::CheckpointerPostAgentExecutionError => "CHECKPOINTER_POST_AGENT_EXECUTION_ERROR",
+            StatusCode::CheckpointerPostAgentExecutionError => {
+                "CHECKPOINTER_POST_AGENT_EXECUTION_ERROR"
+            }
             StatusCode::CheckpointerConfigError => "CHECKPOINTER_CONFIG_ERROR",
-            StatusCode::StreamWriterManagerAddWriterError => "STREAM_WRITER_MANAGER_ADD_WRITER_ERROR",
-            StatusCode::StreamWriterManagerRemoveWriterError => "STREAM_WRITER_MANAGER_REMOVE_WRITER_ERROR",
-            StatusCode::StreamWriterWriteStreamValidationError => "STREAM_WRITER_WRITE_STREAM_VALIDATION_ERROR",
+            StatusCode::StreamWriterManagerAddWriterError => {
+                "STREAM_WRITER_MANAGER_ADD_WRITER_ERROR"
+            }
+            StatusCode::StreamWriterManagerRemoveWriterError => {
+                "STREAM_WRITER_MANAGER_REMOVE_WRITER_ERROR"
+            }
+            StatusCode::StreamWriterWriteStreamValidationError => {
+                "STREAM_WRITER_WRITE_STREAM_VALIDATION_ERROR"
+            }
             StatusCode::StreamWriterWriteStreamError => "STREAM_WRITER_WRITE_STREAM_ERROR",
-            StatusCode::StreamOutputFirstChunkIntervalTimeout => "STREAM_OUTPUT_FIRST_CHUNK_INTERVAL_TIMEOUT",
+            StatusCode::StreamOutputFirstChunkIntervalTimeout => {
+                "STREAM_OUTPUT_FIRST_CHUNK_INTERVAL_TIMEOUT"
+            }
             StatusCode::StreamOutputChunkIntervalTimeout => "STREAM_OUTPUT_CHUNK_INTERVAL_TIMEOUT",
             StatusCode::TracerWorkflowTraceError => "TRACER_WORKFLOW_TRACE_ERROR",
             StatusCode::TracerAgentTraceError => "TRACER_AGENT_TRACE_ERROR",
@@ -714,34 +784,72 @@ impl StatusCode {
             StatusCode::RetrievalEmbeddingModelNotFound => "RETRIEVAL_EMBEDDING_MODEL_NOT_FOUND",
             StatusCode::RetrievalEmbeddingCallFailed => "RETRIEVAL_EMBEDDING_CALL_FAILED",
             StatusCode::RetrievalEmbeddingResponseInvalid => "RETRIEVAL_EMBEDDING_RESPONSE_INVALID",
-            StatusCode::RetrievalEmbeddingRequestCallFailed => "RETRIEVAL_EMBEDDING_REQUEST_CALL_FAILED",
-            StatusCode::RetrievalEmbeddingUnreachableCallFailed => "RETRIEVAL_EMBEDDING_UNREACHABLE_CALL_FAILED",
+            StatusCode::RetrievalEmbeddingRequestCallFailed => {
+                "RETRIEVAL_EMBEDDING_REQUEST_CALL_FAILED"
+            }
+            StatusCode::RetrievalEmbeddingUnreachableCallFailed => {
+                "RETRIEVAL_EMBEDDING_UNREACHABLE_CALL_FAILED"
+            }
             StatusCode::RetrievalEmbeddingCallbackInvalid => "RETRIEVAL_EMBEDDING_CALLBACK_INVALID",
-            StatusCode::RetrievalIndexingChunkSizeInvalid => "RETRIEVAL_INDEXING_CHUNK_SIZE_INVALID",
-            StatusCode::RetrievalIndexingChunkOverlapInvalid => "RETRIEVAL_INDEXING_CHUNK_OVERLAP_INVALID",
-            StatusCode::RetrievalIndexingTokenizerProcessError => "RETRIEVAL_INDEXING_TOKENIZER_PROCESS_ERROR",
+            StatusCode::RetrievalIndexingChunkSizeInvalid => {
+                "RETRIEVAL_INDEXING_CHUNK_SIZE_INVALID"
+            }
+            StatusCode::RetrievalIndexingChunkOverlapInvalid => {
+                "RETRIEVAL_INDEXING_CHUNK_OVERLAP_INVALID"
+            }
+            StatusCode::RetrievalIndexingTokenizerProcessError => {
+                "RETRIEVAL_INDEXING_TOKENIZER_PROCESS_ERROR"
+            }
             StatusCode::RetrievalIndexingFileNotFound => "RETRIEVAL_INDEXING_FILE_NOT_FOUND",
-            StatusCode::RetrievalIndexingFormatNotSupport => "RETRIEVAL_INDEXING_FORMAT_NOT_SUPPORT",
-            StatusCode::RetrievalIndexingEmbedModelNotFound => "RETRIEVAL_INDEXING_EMBED_MODEL_NOT_FOUND",
-            StatusCode::RetrievalIndexingDimensionNotFound => "RETRIEVAL_INDEXING_DIMENSION_NOT_FOUND",
+            StatusCode::RetrievalIndexingFormatNotSupport => {
+                "RETRIEVAL_INDEXING_FORMAT_NOT_SUPPORT"
+            }
+            StatusCode::RetrievalIndexingEmbedModelNotFound => {
+                "RETRIEVAL_INDEXING_EMBED_MODEL_NOT_FOUND"
+            }
+            StatusCode::RetrievalIndexingDimensionNotFound => {
+                "RETRIEVAL_INDEXING_DIMENSION_NOT_FOUND"
+            }
             StatusCode::RetrievalIndexingPathNotFound => "RETRIEVAL_INDEXING_PATH_NOT_FOUND",
-            StatusCode::RetrievalIndexingAddDocRuntimeError => "RETRIEVAL_INDEXING_ADD_DOC_RUNTIME_ERROR",
-            StatusCode::RetrievalIndexingVectorFieldInvalid => "RETRIEVAL_INDEXING_VECTOR_FIELD_INVALID",
+            StatusCode::RetrievalIndexingAddDocRuntimeError => {
+                "RETRIEVAL_INDEXING_ADD_DOC_RUNTIME_ERROR"
+            }
+            StatusCode::RetrievalIndexingVectorFieldInvalid => {
+                "RETRIEVAL_INDEXING_VECTOR_FIELD_INVALID"
+            }
             StatusCode::RetrievalIndexingFetchError => "RETRIEVAL_INDEXING_FETCH_ERROR",
             StatusCode::RetrievalRetrieverModeNotSupport => "RETRIEVAL_RETRIEVER_MODE_NOT_SUPPORT",
-            StatusCode::RetrievalRetrieverScoreThresholdInvalid => "RETRIEVAL_RETRIEVER_SCORE_THRESHOLD_INVALID",
-            StatusCode::RetrievalRetrieverEmbedModelNotFound => "RETRIEVAL_RETRIEVER_EMBED_MODEL_NOT_FOUND",
-            StatusCode::RetrievalRetrieverIndexTypeNotSupport => "RETRIEVAL_RETRIEVER_INDEX_TYPE_NOT_SUPPORT",
+            StatusCode::RetrievalRetrieverScoreThresholdInvalid => {
+                "RETRIEVAL_RETRIEVER_SCORE_THRESHOLD_INVALID"
+            }
+            StatusCode::RetrievalRetrieverEmbedModelNotFound => {
+                "RETRIEVAL_RETRIEVER_EMBED_MODEL_NOT_FOUND"
+            }
+            StatusCode::RetrievalRetrieverIndexTypeNotSupport => {
+                "RETRIEVAL_RETRIEVER_INDEX_TYPE_NOT_SUPPORT"
+            }
             StatusCode::RetrievalRetrieverModeInvalid => "RETRIEVAL_RETRIEVER_MODE_INVALID",
-            StatusCode::RetrievalRetrieverCapabilityNotSupport => "RETRIEVAL_RETRIEVER_CAPABILITY_NOT_SUPPORT",
-            StatusCode::RetrievalRetrieverVectorStoreNotFound => "RETRIEVAL_RETRIEVER_VECTOR_STORE_NOT_FOUND",
-            StatusCode::RetrievalRetrieverCollectionNotFound => "RETRIEVAL_RETRIEVER_COLLECTION_NOT_FOUND",
-            StatusCode::RetrievalRetrieverGraphRetrieverNotFound => "RETRIEVAL_RETRIEVER_GRAPH_RETRIEVER_NOT_FOUND",
-            StatusCode::RetrievalRetrieverLlmClientNotFound => "RETRIEVAL_RETRIEVER_LLM_CLIENT_NOT_FOUND",
+            StatusCode::RetrievalRetrieverCapabilityNotSupport => {
+                "RETRIEVAL_RETRIEVER_CAPABILITY_NOT_SUPPORT"
+            }
+            StatusCode::RetrievalRetrieverVectorStoreNotFound => {
+                "RETRIEVAL_RETRIEVER_VECTOR_STORE_NOT_FOUND"
+            }
+            StatusCode::RetrievalRetrieverCollectionNotFound => {
+                "RETRIEVAL_RETRIEVER_COLLECTION_NOT_FOUND"
+            }
+            StatusCode::RetrievalRetrieverGraphRetrieverNotFound => {
+                "RETRIEVAL_RETRIEVER_GRAPH_RETRIEVER_NOT_FOUND"
+            }
+            StatusCode::RetrievalRetrieverLlmClientNotFound => {
+                "RETRIEVAL_RETRIEVER_LLM_CLIENT_NOT_FOUND"
+            }
             StatusCode::RetrievalRetrieverTopKNotFound => "RETRIEVAL_RETRIEVER_TOP_K_NOT_FOUND",
             StatusCode::RetrievalUtilsConfigFileNotFound => "RETRIEVAL_UTILS_CONFIG_FILE_NOT_FOUND",
             StatusCode::RetrievalUtilsPyyamlNotFound => "RETRIEVAL_UTILS_PYYAML_NOT_FOUND",
-            StatusCode::RetrievalUtilsConfigFormatNotSupport => "RETRIEVAL_UTILS_CONFIG_FORMAT_NOT_SUPPORT",
+            StatusCode::RetrievalUtilsConfigFormatNotSupport => {
+                "RETRIEVAL_UTILS_CONFIG_FORMAT_NOT_SUPPORT"
+            }
             StatusCode::RetrievalUtilsConfigNotFound => "RETRIEVAL_UTILS_CONFIG_NOT_FOUND",
             StatusCode::RetrievalUtilsConfigProcessError => "RETRIEVAL_UTILS_CONFIG_PROCESS_ERROR",
             StatusCode::RetrievalVectorStorePathNotFound => "RETRIEVAL_VECTOR_STORE_PATH_NOT_FOUND",
@@ -750,19 +858,41 @@ impl StatusCode {
             StatusCode::RetrievalKbChunkerNotFound => "RETRIEVAL_KB_CHUNKER_NOT_FOUND",
             StatusCode::RetrievalKbIndexManagerNotFound => "RETRIEVAL_KB_INDEX_MANAGER_NOT_FOUND",
             StatusCode::RetrievalKbVectorStoreNotFound => "RETRIEVAL_KB_VECTOR_STORE_NOT_FOUND",
-            StatusCode::RetrievalKbIndexBuildExecutionError => "RETRIEVAL_KB_INDEX_BUILD_EXECUTION_ERROR",
-            StatusCode::RetrievalKbChunkIndexBuildExecutionError => "RETRIEVAL_KB_CHUNK_INDEX_BUILD_EXECUTION_ERROR",
-            StatusCode::RetrievalKbTripleIndexBuildExecutionError => "RETRIEVAL_KB_TRIPLE_INDEX_BUILD_EXECUTION_ERROR",
-            StatusCode::RetrievalKbTripleExtractionProcessError => "RETRIEVAL_KB_TRIPLE_EXTRACTION_PROCESS_ERROR",
+            StatusCode::RetrievalKbIndexBuildExecutionError => {
+                "RETRIEVAL_KB_INDEX_BUILD_EXECUTION_ERROR"
+            }
+            StatusCode::RetrievalKbChunkIndexBuildExecutionError => {
+                "RETRIEVAL_KB_CHUNK_INDEX_BUILD_EXECUTION_ERROR"
+            }
+            StatusCode::RetrievalKbTripleIndexBuildExecutionError => {
+                "RETRIEVAL_KB_TRIPLE_INDEX_BUILD_EXECUTION_ERROR"
+            }
+            StatusCode::RetrievalKbTripleExtractionProcessError => {
+                "RETRIEVAL_KB_TRIPLE_EXTRACTION_PROCESS_ERROR"
+            }
             StatusCode::RetrievalKbDatabaseConfigInvalid => "RETRIEVAL_KB_DATABASE_CONFIG_INVALID",
-            StatusCode::RetrievalRerankerRequestCallFailed => "RETRIEVAL_RERANKER_REQUEST_CALL_FAILED",
-            StatusCode::RetrievalRerankerUnreachableCallFailed => "RETRIEVAL_RERANKER_UNREACHABLE_CALL_FAILED",
+            StatusCode::RetrievalRerankerRequestCallFailed => {
+                "RETRIEVAL_RERANKER_REQUEST_CALL_FAILED"
+            }
+            StatusCode::RetrievalRerankerUnreachableCallFailed => {
+                "RETRIEVAL_RERANKER_UNREACHABLE_CALL_FAILED"
+            }
             StatusCode::RetrievalRerankerInputInvalid => "RETRIEVAL_RERANKER_INPUT_INVALID",
-            StatusCode::RetrievalQueryRewriterInputInvalid => "RETRIEVAL_QUERY_REWRITER_INPUT_INVALID",
-            StatusCode::RetrievalQueryRewriterLlmInvokeFailed => "RETRIEVAL_QUERY_REWRITER_LLM_INVOKE_FAILED",
-            StatusCode::RetrievalQueryRewriterOutputInvalid => "RETRIEVAL_QUERY_REWRITER_OUTPUT_INVALID",
-            StatusCode::RetrievalQueryRewriterPromptNotFound => "RETRIEVAL_QUERY_REWRITER_PROMPT_NOT_FOUND",
-            StatusCode::MemoryRegisterStoreExecutionError => "MEMORY_REGISTER_STORE_EXECUTION_ERROR",
+            StatusCode::RetrievalQueryRewriterInputInvalid => {
+                "RETRIEVAL_QUERY_REWRITER_INPUT_INVALID"
+            }
+            StatusCode::RetrievalQueryRewriterLlmInvokeFailed => {
+                "RETRIEVAL_QUERY_REWRITER_LLM_INVOKE_FAILED"
+            }
+            StatusCode::RetrievalQueryRewriterOutputInvalid => {
+                "RETRIEVAL_QUERY_REWRITER_OUTPUT_INVALID"
+            }
+            StatusCode::RetrievalQueryRewriterPromptNotFound => {
+                "RETRIEVAL_QUERY_REWRITER_PROMPT_NOT_FOUND"
+            }
+            StatusCode::MemoryRegisterStoreExecutionError => {
+                "MEMORY_REGISTER_STORE_EXECUTION_ERROR"
+            }
             StatusCode::MemorySetConfigExecutionError => "MEMORY_SET_CONFIG_EXECUTION_ERROR",
             StatusCode::MemoryAddMemoryExecutionError => "MEMORY_ADD_MEMORY_EXECUTION_ERROR",
             StatusCode::MemoryDeleteMemoryExecutionError => "MEMORY_DELETE_MEMORY_EXECUTION_ERROR",
@@ -771,22 +901,40 @@ impl StatusCode {
             StatusCode::MemoryStoreInitFailed => "MEMORY_STORE_INIT_FAILED",
             StatusCode::MemoryConnectStoreExecutionError => "MEMORY_CONNECT_STORE_EXECUTION_ERROR",
             StatusCode::MemoryStoreValidationInvalid => "MEMORY_STORE_VALIDATION_INVALID",
-            StatusCode::MemoryMigrateMemoryExecutionError => "MEMORY_MIGRATE_MEMORY_EXECUTION_ERROR",
-            StatusCode::MemoryRegisterOperationValidationInvalid => "MEMORY_REGISTER_OPERATION_VALIDATION_INVALID",
+            StatusCode::MemoryMigrateMemoryExecutionError => {
+                "MEMORY_MIGRATE_MEMORY_EXECUTION_ERROR"
+            }
+            StatusCode::MemoryRegisterOperationValidationInvalid => {
+                "MEMORY_REGISTER_OPERATION_VALIDATION_INVALID"
+            }
             StatusCode::MemoryInitError => "MEMORY_INIT_ERROR",
             StatusCode::ToolchainAgentParamError => "TOOLCHAIN_AGENT_PARAM_ERROR",
-            StatusCode::ToolchainOptimizerBackwardExecutionError => "TOOLCHAIN_OPTIMIZER_BACKWARD_EXECUTION_ERROR",
-            StatusCode::ToolchainOptimizerUpdateExecutionError => "TOOLCHAIN_OPTIMIZER_UPDATE_EXECUTION_ERROR",
+            StatusCode::ToolchainOptimizerBackwardExecutionError => {
+                "TOOLCHAIN_OPTIMIZER_BACKWARD_EXECUTION_ERROR"
+            }
+            StatusCode::ToolchainOptimizerUpdateExecutionError => {
+                "TOOLCHAIN_OPTIMIZER_UPDATE_EXECUTION_ERROR"
+            }
             StatusCode::ToolchainOptimizerParamError => "TOOLCHAIN_OPTIMIZER_PARAM_ERROR",
             StatusCode::ToolchainEvaluatorExecutionError => "TOOLCHAIN_EVALUATOR_EXECUTION_ERROR",
             StatusCode::ToolchainTrainerExecutionError => "TOOLCHAIN_TRAINER_EXECUTION_ERROR",
             StatusCode::AgentRlRewardNameInvalid => "AGENT_RL_REWARD_NAME_INVALID",
             StatusCode::AgentRlRewardNotFound => "AGENT_RL_REWARD_NOT_FOUND",
-            StatusCode::ToolchainMetaTemplateExecutionError => "TOOLCHAIN_META_TEMPLATE_EXECUTION_ERROR",
-            StatusCode::ToolchainFeedbackTemplateExecutionError => "TOOLCHAIN_FEEDBACK_TEMPLATE_EXECUTION_ERROR",
-            StatusCode::ToolchainBadCaseTemplateExecutionError => "TOOLCHAIN_BAD_CASE_TEMPLATE_EXECUTION_ERROR",
-            StatusCode::PromptAssemblerVariableInitFailed => "PROMPT_ASSEMBLER_VARIABLE_INIT_FAILED",
-            StatusCode::PromptAssemblerTemplateParamError => "PROMPT_ASSEMBLER_TEMPLATE_PARAM_ERROR",
+            StatusCode::ToolchainMetaTemplateExecutionError => {
+                "TOOLCHAIN_META_TEMPLATE_EXECUTION_ERROR"
+            }
+            StatusCode::ToolchainFeedbackTemplateExecutionError => {
+                "TOOLCHAIN_FEEDBACK_TEMPLATE_EXECUTION_ERROR"
+            }
+            StatusCode::ToolchainBadCaseTemplateExecutionError => {
+                "TOOLCHAIN_BAD_CASE_TEMPLATE_EXECUTION_ERROR"
+            }
+            StatusCode::PromptAssemblerVariableInitFailed => {
+                "PROMPT_ASSEMBLER_VARIABLE_INIT_FAILED"
+            }
+            StatusCode::PromptAssemblerTemplateParamError => {
+                "PROMPT_ASSEMBLER_TEMPLATE_PARAM_ERROR"
+            }
             StatusCode::PromptTemplateRuntimeError => "PROMPT_TEMPLATE_RUNTIME_ERROR",
             StatusCode::PromptTemplateNotFound => "PROMPT_TEMPLATE_NOT_FOUND",
             StatusCode::PromptTemplateInvalid => "PROMPT_TEMPLATE_INVALID",
@@ -802,11 +950,17 @@ impl StatusCode {
             StatusCode::ToolExecutionError => "TOOL_EXECUTION_ERROR",
             StatusCode::ToolRestfulApiCardConfigInvalid => "TOOL_RESTFUL_API_CARD_CONFIG_INVALID",
             StatusCode::ToolRestfulApiExecutionTimeout => "TOOL_RESTFUL_API_EXECUTION_TIMEOUT",
-            StatusCode::ToolRestfulApiResponseSizeExceedLimit => "TOOL_RESTFUL_API_RESPONSE_SIZE_EXCEED_LIMIT",
+            StatusCode::ToolRestfulApiResponseSizeExceedLimit => {
+                "TOOL_RESTFUL_API_RESPONSE_SIZE_EXCEED_LIMIT"
+            }
             StatusCode::ToolRestfulApiResponseError => "TOOL_RESTFUL_API_RESPONSE_ERROR",
             StatusCode::ToolRestfulApiExecutionError => "TOOL_RESTFUL_API_EXECUTION_ERROR",
-            StatusCode::ToolRestfulApiResponseProcessError => "TOOL_RESTFUL_API_RESPONSE_PROCESS_ERROR",
-            StatusCode::ToolLocalFunctionFuncNotSupported => "TOOL_LOCAL_FUNCTION_FUNC_NOT_SUPPORTED",
+            StatusCode::ToolRestfulApiResponseProcessError => {
+                "TOOL_RESTFUL_API_RESPONSE_PROCESS_ERROR"
+            }
+            StatusCode::ToolLocalFunctionFuncNotSupported => {
+                "TOOL_LOCAL_FUNCTION_FUNC_NOT_SUPPORTED"
+            }
             StatusCode::ToolLocalFunctionExecutionError => "TOOL_LOCAL_FUNCTION_EXECUTION_ERROR",
             StatusCode::ToolMcpClientNotSupported => "TOOL_MCP_CLIENT_NOT_SUPPORTED",
             StatusCode::ToolMcpExecutionError => "TOOL_MCP_EXECUTION_ERROR",
@@ -1314,9 +1468,15 @@ impl BaseError {
 
     pub fn template_message(&self) -> &str {
         match self {
-            BaseError::Framework { template_message, .. }
-            | BaseError::Validation { template_message, .. }
-            | BaseError::Execution { template_message, .. } => template_message,
+            BaseError::Framework {
+                template_message, ..
+            }
+            | BaseError::Validation {
+                template_message, ..
+            }
+            | BaseError::Execution {
+                template_message, ..
+            } => template_message,
             BaseError::Termination { .. } | BaseError::RunnerTermination { .. } => "",
         }
     }
@@ -1431,7 +1591,14 @@ pub fn build_error_with_cause(
 ) -> BaseError {
     let template = status.errmsg().to_string();
     let source = Some(Box::new(cause) as Box<dyn std::error::Error + Send + Sync>);
-    classify_and_build(status, message.into(), source, HashMap::new(), None, template)
+    classify_and_build(
+        status,
+        message.into(),
+        source,
+        HashMap::new(),
+        None,
+        template,
+    )
 }
 
 /// Build an error carrying structured params. If `message` is empty, the
@@ -1459,10 +1626,8 @@ pub fn build_error_with_kv(
     message: impl Into<String>,
     kv: &[(&str, Value)],
 ) -> BaseError {
-    let params: HashMap<String, Value> = kv
-        .iter()
-        .map(|(k, v)| (k.to_string(), v.clone()))
-        .collect();
+    let params: HashMap<String, Value> =
+        kv.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
     build_error_with_params(status, message, params)
 }
 
@@ -1569,7 +1734,11 @@ fn classify_and_build(
             details,
             template_message,
         },
-        ExceptionClass::Termination => BaseError::Termination { status, message, params },
+        ExceptionClass::Termination => BaseError::Termination {
+            status,
+            message,
+            params,
+        },
         ExceptionClass::RunnerTermination => BaseError::RunnerTermination {
             status,
             reason: message,
@@ -1759,7 +1928,10 @@ mod tests {
     #[test]
     fn status_code_name() {
         assert_eq!(StatusCode::Success.name(), "SUCCESS");
-        assert_eq!(StatusCode::ModelProviderInvalid.name(), "MODEL_PROVIDER_INVALID");
+        assert_eq!(
+            StatusCode::ModelProviderInvalid.name(),
+            "MODEL_PROVIDER_INVALID"
+        );
     }
 
     #[test]
@@ -1771,13 +1943,19 @@ mod tests {
         // rust-only variants carry the short descriptions we assigned
         assert_eq!(StatusCode::RunnerError.errmsg(), "runner error");
         assert_eq!(StatusCode::ConfigError.errmsg(), "configuration error");
-        assert_eq!(StatusCode::ContextEngineError.errmsg(), "context engine error");
+        assert_eq!(
+            StatusCode::ContextEngineError.errmsg(),
+            "context engine error"
+        );
     }
 
     #[test]
     fn status_code_display() {
         assert_eq!(format!("{}", StatusCode::Success), "SUCCESS(0)");
-        assert_eq!(format!("{}", StatusCode::ModelCallFailed), "MODEL_CALL_FAILED(181002)");
+        assert_eq!(
+            format!("{}", StatusCode::ModelCallFailed),
+            "MODEL_CALL_FAILED(181002)"
+        );
     }
 
     #[test]

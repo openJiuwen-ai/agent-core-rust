@@ -121,7 +121,7 @@ impl<T: Send + Sync> Result<T> for Error<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::common::exception::{StatusCode, build_error};
+    use crate::common::exception::{build_error, StatusCode};
 
     #[test]
     fn ok_accessors() {
@@ -165,4 +165,3 @@ mod tests {
         assert_eq!(owned.into_inner(), "v");
     }
 }
-

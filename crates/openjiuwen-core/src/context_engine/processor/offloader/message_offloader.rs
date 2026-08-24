@@ -17,8 +17,8 @@ use crate::context_engine::context_utils::{
     resolve_tool_call_from_message,
 };
 use crate::context_engine::processor::base::{
-    create_offload_message, extract_extra_fields, is_offload_message, offload_messages, ContextProcessor,
-    OffloadType, ProcessResult, ProcessorContext,
+    create_offload_message, extract_extra_fields, is_offload_message, offload_messages,
+    ContextProcessor, OffloadType, ProcessResult, ProcessorContext,
 };
 use crate::context_engine::schema::ContextEvent;
 use crate::foundation::llm::message::BaseMessage;
@@ -60,7 +60,10 @@ impl MessageOffloaderConfig {
             }
         }
         if self.tokens_threshold == 0 {
-            return Err(format!("tokensThreshold must be > 0, got {}", self.tokens_threshold));
+            return Err(format!(
+                "tokensThreshold must be > 0, got {}",
+                self.tokens_threshold
+            ));
         }
         if self.large_message_threshold == 0 {
             return Err(format!(
@@ -154,7 +157,9 @@ impl MessageOffloader {
             context,
             Some(&offload_target.handle),
             &match &offload_target.path {
-                Some(p) => OffloadType::Filesystem { path: Some(p.clone()) },
+                Some(p) => OffloadType::Filesystem {
+                    path: Some(p.clone()),
+                },
                 None => OffloadType::InMemory,
             },
             &extra_fields,
@@ -249,7 +254,10 @@ impl MessageOffloader {
             return false;
         }
         // resolveToolCallFromMessage needs the message index; find it.
-        let Some(idx) = context_messages.iter().position(|m| std::ptr::eq(m, message)) else {
+        let Some(idx) = context_messages
+            .iter()
+            .position(|m| std::ptr::eq(m, message))
+        else {
             // fall back to linear search by identity of tool_call_id
             return false;
         };
@@ -313,7 +321,8 @@ impl MessageOffloader {
             }
             let msg = processed[idx].clone();
             if let Some(offloaded) = self.offload_message(&msg, context, processor_type) {
-                processed = replace_messages(&processed, std::slice::from_ref(&offloaded), idx, idx);
+                processed =
+                    replace_messages(&processed, std::slice::from_ref(&offloaded), idx, idx);
                 event.messages_to_modify.push(idx as i32);
             }
         }
@@ -458,8 +467,13 @@ mod tests {
         fn workspace_dir(&self) -> &str {
             &self.workspace_dir
         }
-        fn as_offload_capable(&mut self) -> Option<&mut dyn crate::context_engine::schema::OffloadCapableContext> {
-            Some(&mut self.offloaded as &mut dyn crate::context_engine::schema::OffloadCapableContext)
+        fn as_offload_capable(
+            &mut self,
+        ) -> Option<&mut dyn crate::context_engine::schema::OffloadCapableContext> {
+            Some(
+                &mut self.offloaded
+                    as &mut dyn crate::context_engine::schema::OffloadCapableContext,
+            )
         }
     }
     // Note: the `impl OffloadCapableContext for RefCell<HashMap<String, Vec<BaseMessage>>>`
@@ -527,7 +541,8 @@ mod tests {
             offloaded: RefCell::new(HashMap::new()),
         };
         let mut big = big_tool_msg("c1", &"x".repeat(50));
-        big.metadata = Some(serde_json::json!({"offload_type": "in_memory", "offload_handle": "h1"}));
+        big.metadata =
+            Some(serde_json::json!({"offload_type": "in_memory", "offload_handle": "h1"}));
         assert!(!p.should_offload_message(&big, std::slice::from_ref(&big), &ctx));
     }
 

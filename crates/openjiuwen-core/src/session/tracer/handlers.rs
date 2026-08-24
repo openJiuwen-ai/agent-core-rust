@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
-use crate::common::exception::{BaseError, StatusCode, build_error_with_kv};
+use crate::common::exception::{build_error_with_kv, BaseError, StatusCode};
 use crate::session::callback::Handler;
 use crate::session::stream::TraceSchema;
 use crate::session::stream_emitter::StreamWriter;
@@ -147,11 +147,10 @@ impl TraceAgentHandler {
     }
 
     fn send_data(&self, span: Option<&SpanKind>) {
-        self.base.send_data_with(
-            TracerHandlerName::TraceAgent.value(),
-            span,
-            |snap| snap.set_status(get_node_status(snap).value()),
-        );
+        self.base
+            .send_data_with(TracerHandlerName::TraceAgent.value(), span, |snap| {
+                snap.set_status(get_node_status(snap).value())
+            });
     }
 
     /// `on_<type>_start` (Java `updateStartTraceData`): start_time / invoke_type /
@@ -172,7 +171,9 @@ impl TraceAgentHandler {
             }
             span.meta_data = Some(Value::Object(info.clone()));
         }
-        self.base.span_manager.store_span(&SpanKind::Agent(span.clone()));
+        self.base
+            .span_manager
+            .store_span(&SpanKind::Agent(span.clone()));
     }
 
     /// `on_<type>_end` (Java `updateEndTraceData`): end_time / outputs / elapsed.
@@ -181,7 +182,9 @@ impl TraceAgentHandler {
         span.base.end_time = Some(now);
         span.base.outputs = Some(outputs);
         span.elapsed_time = Some(get_elapsed_time(span.base.start_time, Some(now)));
-        self.base.span_manager.store_span(&SpanKind::Agent(span.clone()));
+        self.base
+            .span_manager
+            .store_span(&SpanKind::Agent(span.clone()));
     }
 
     /// `on_<type>_error` (Java `updateErrorTraceData`): end_time / error / elapsed.
@@ -190,7 +193,9 @@ impl TraceAgentHandler {
         span.base.end_time = Some(now);
         span.base.error = Some(error);
         span.elapsed_time = Some(get_elapsed_time(span.base.start_time, Some(now)));
-        self.base.span_manager.store_span(&SpanKind::Agent(span.clone()));
+        self.base
+            .span_manager
+            .store_span(&SpanKind::Agent(span.clone()));
     }
 
     /// `on_llm_request` (Java `updateRunningTraceData`): append running data to
@@ -198,7 +203,9 @@ impl TraceAgentHandler {
     fn update_running(&self, span: &mut TraceAgentSpan, data: &Map<String, Value>) {
         let list = span.base.on_invoke_data.get_or_insert_with(Vec::new);
         list.push(Value::Object(data.clone()));
-        self.base.span_manager.store_span(&SpanKind::Agent(span.clone()));
+        self.base
+            .span_manager
+            .store_span(&SpanKind::Agent(span.clone()));
     }
 }
 
@@ -214,9 +221,10 @@ impl Handler for TraceAgentHandler {
                 return Err(build_error_with_kv(
                     StatusCode::TracerAgentTraceError,
                     "",
-                    &[
-                        ("reason", Value::String("non-agent event routed to agent handler".into())),
-                    ],
+                    &[(
+                        "reason",
+                        Value::String("non-agent event routed to agent handler".into()),
+                    )],
                 ))
             }
         };
@@ -228,15 +236,24 @@ impl Handler for TraceAgentHandler {
                 instance_info,
             } => {
                 let mut span = self.get_tracer_agent_span(Some(invoke_id));
-                self.update_start(&mut span, invoke_type.value(), inputs.clone(), instance_info.as_ref());
+                self.update_start(
+                    &mut span,
+                    invoke_type.value(),
+                    inputs.clone(),
+                    instance_info.as_ref(),
+                );
                 self.send_data(Some(&SpanKind::Agent(span)));
             }
-            AgentEvent::End { invoke_id, outputs, .. } => {
+            AgentEvent::End {
+                invoke_id, outputs, ..
+            } => {
                 let mut span = self.get_tracer_agent_span(Some(invoke_id));
                 self.update_end(&mut span, outputs.clone());
                 self.send_data(Some(&SpanKind::Agent(span)));
             }
-            AgentEvent::Error { invoke_id, error, .. } => {
+            AgentEvent::Error {
+                invoke_id, error, ..
+            } => {
                 let mut span = self.get_tracer_agent_span(Some(invoke_id));
                 self.update_error(&mut span, error.clone());
                 self.send_data(Some(&SpanKind::Agent(span)));
@@ -273,7 +290,9 @@ impl TraceWorkflowHandler {
     /// Get an existing workflow span by id, or create one parented to the last
     /// span (Java `getTracerWorkflowSpan`).
     pub fn get_tracer_workflow_span(&self, invoke_id: &str) -> TraceWorkflowSpan {
-        self.base.span_manager.get_or_create_workflow_span(invoke_id)
+        self.base
+            .span_manager
+            .get_or_create_workflow_span(invoke_id)
     }
 
     fn send_data(&self, event_name: &str, span: Option<&SpanKind>) {
@@ -308,9 +327,10 @@ impl Handler for TraceWorkflowHandler {
                 return Err(build_error_with_kv(
                     StatusCode::TracerWorkflowTraceError,
                     "",
-                    &[
-                        ("reason", Value::String("non-workflow event routed to workflow handler".into())),
-                    ],
+                    &[(
+                        "reason",
+                        Value::String("non-workflow event routed to workflow handler".into()),
+                    )],
                 ))
             }
         };
@@ -319,7 +339,13 @@ impl Handler for TraceWorkflowHandler {
         let event_name = self.event_name_for(&parent_node_id);
 
         match wf_event {
-            WorkflowEvent::CallStart { metadata, inputs, need_send, source_ids, .. } => {
+            WorkflowEvent::CallStart {
+                metadata,
+                inputs,
+                need_send,
+                source_ids,
+                ..
+            } => {
                 let mut span = self.get_tracer_workflow_span(&invoke_id);
                 span.base.start_time = Some(now_millis());
                 span.base.on_invoke_data = Some(Vec::new());
@@ -329,37 +355,56 @@ impl Handler for TraceWorkflowHandler {
                 span.source_ids = Some(source_ids.clone());
                 // spread metadata (workflow_id / workflow_version / etc.) onto fields:
                 span.update(metadata);
-                self.base.span_manager.store_span(&SpanKind::Workflow(span.clone()));
+                self.base
+                    .span_manager
+                    .store_span(&SpanKind::Workflow(span.clone()));
                 if *need_send {
                     self.send_data(&event_name, Some(&SpanKind::Workflow(span)));
                 }
             }
-            WorkflowEvent::PreInvoke { inputs, component_metadata, need_send, .. } => {
+            WorkflowEvent::PreInvoke {
+                inputs,
+                component_metadata,
+                need_send,
+                ..
+            } => {
                 let mut span = self.get_tracer_workflow_span(&invoke_id);
                 span.base.inputs = Some(inputs.clone());
                 span.update(component_metadata);
-                self.base.span_manager.store_span(&SpanKind::Workflow(span.clone()));
+                self.base
+                    .span_manager
+                    .store_span(&SpanKind::Workflow(span.clone()));
                 if *need_send {
                     self.send_data(&event_name, Some(&SpanKind::Workflow(span)));
                 }
             }
-            WorkflowEvent::PreStream { chunk, need_send, .. } => {
+            WorkflowEvent::PreStream {
+                chunk, need_send, ..
+            } => {
                 let mut span = self.get_tracer_workflow_span(&invoke_id);
                 if chunk.is_object() {
                     span.append_stream_input(chunk.clone());
                 }
-                self.base.span_manager.store_span(&SpanKind::Workflow(span.clone()));
+                self.base
+                    .span_manager
+                    .store_span(&SpanKind::Workflow(span.clone()));
                 if *need_send {
                     self.send_data(&event_name, Some(&SpanKind::Workflow(span)));
                 }
             }
-            WorkflowEvent::Invoke { on_invoke_data, exception, .. } => {
+            WorkflowEvent::Invoke {
+                on_invoke_data,
+                exception,
+                ..
+            } => {
                 let mut span = self.get_tracer_workflow_span(&invoke_id);
                 match exception {
                     Some(TraceException::GraphInterrupt(_)) => {
                         span.base.end_time = Some(now_millis());
                         span.base.status = Some(NodeStatus::Interrupted.value().to_string());
-                        if let (Some(d), Some(list)) = (on_invoke_data, span.base.on_invoke_data.as_mut()) {
+                        if let (Some(d), Some(list)) =
+                            (on_invoke_data, span.base.on_invoke_data.as_mut())
+                        {
                             list.push(d.clone());
                         }
                     }
@@ -368,7 +413,9 @@ impl Handler for TraceWorkflowHandler {
                         let mut err = Map::new();
                         err.insert("message".into(), Value::String(exc.message()));
                         span.base.error = Some(Value::Object(err));
-                        if let (Some(d), Some(list)) = (on_invoke_data, span.base.on_invoke_data.as_mut()) {
+                        if let (Some(d), Some(list)) =
+                            (on_invoke_data, span.base.on_invoke_data.as_mut())
+                        {
                             list.push(d.clone());
                         }
                     }
@@ -379,14 +426,23 @@ impl Handler for TraceWorkflowHandler {
                         }
                     }
                 }
-                self.base.span_manager.store_span(&SpanKind::Workflow(span.clone()));
+                self.base
+                    .span_manager
+                    .store_span(&SpanKind::Workflow(span.clone()));
                 self.send_data(&event_name, Some(&SpanKind::Workflow(span)));
             }
-            WorkflowEvent::Interact { inputs, component_metadata, need_send, .. } => {
+            WorkflowEvent::Interact {
+                inputs,
+                component_metadata,
+                need_send,
+                ..
+            } => {
                 let mut span = self.get_tracer_workflow_span(&invoke_id);
                 span.interactive_inputs = Some(inputs.clone());
                 span.update(component_metadata);
-                self.base.span_manager.store_span(&SpanKind::Workflow(span.clone()));
+                self.base
+                    .span_manager
+                    .store_span(&SpanKind::Workflow(span.clone()));
                 if *need_send {
                     self.send_data(&event_name, Some(&SpanKind::Workflow(span)));
                 }
@@ -410,7 +466,9 @@ impl Handler for TraceWorkflowHandler {
                 // Java's `TraceWorkflowSpan.setField` has no `elapsed_time` case
                 // (it's TraceAgentSpan-only), so on_call_done's elapsed_time is
                 // silently dropped - preserved here by not assigning it.
-                self.base.span_manager.store_span(&SpanKind::Workflow(span.clone()));
+                self.base
+                    .span_manager
+                    .store_span(&SpanKind::Workflow(span.clone()));
                 self.send_data(&event_name, Some(&SpanKind::Workflow(span)));
             }
         }
@@ -669,18 +727,30 @@ mod tests {
     fn get_node_status_decision_tree() {
         let mut s = TraceAgentSpan::new("t", "i", None);
         // no data -> start
-        assert_eq!(get_node_status(&SpanKind::Agent(s.clone())), NodeStatus::Start);
+        assert_eq!(
+            get_node_status(&SpanKind::Agent(s.clone())),
+            NodeStatus::Start
+        );
         // end_time set -> finish
         s.base.end_time = Some(1);
-        assert_eq!(get_node_status(&SpanKind::Agent(s.clone())), NodeStatus::Finish);
+        assert_eq!(
+            get_node_status(&SpanKind::Agent(s.clone())),
+            NodeStatus::Finish
+        );
         // error set -> error (wins)
         s.base.error = Some(json!({"message": "x"}));
-        assert_eq!(get_node_status(&SpanKind::Agent(s.clone())), NodeStatus::Error);
+        assert_eq!(
+            get_node_status(&SpanKind::Agent(s.clone())),
+            NodeStatus::Error
+        );
         // on_invoke_data non-empty, no end_time -> running
         s.base.error = None;
         s.base.end_time = None;
         s.base.on_invoke_data = Some(vec![json!({})]);
-        assert_eq!(get_node_status(&SpanKind::Agent(s.clone())), NodeStatus::Running);
+        assert_eq!(
+            get_node_status(&SpanKind::Agent(s.clone())),
+            NodeStatus::Running
+        );
         // on_invoke_data non-empty + end_time -> finish
         s.base.end_time = Some(1);
         assert_eq!(get_node_status(&SpanKind::Agent(s)), NodeStatus::Finish);

@@ -169,7 +169,10 @@ pub(crate) fn normalize_value(value: RedisValue) -> RedisValue {
 ///   (the string path mis-decoded a binary payload).
 /// - Otherwise → prefer string.
 pub(crate) fn prefer_binary_over_string(bytes: &[u8], text: Option<&str>) -> bool {
-    if bytes.len() >= 2 && bytes[0] == RedisValue::JAVA_SER_MAGIC[0] && bytes[1] == RedisValue::JAVA_SER_MAGIC[1] {
+    if bytes.len() >= 2
+        && bytes[0] == RedisValue::JAVA_SER_MAGIC[0]
+        && bytes[1] == RedisValue::JAVA_SER_MAGIC[1]
+    {
         return true;
     }
     match text {
@@ -207,7 +210,10 @@ mod tests {
         assert_eq!(RedisValue::Long(0).as_delete_count(10), 0);
         assert_eq!(RedisValue::Bool(true).as_delete_count(7), 7);
         assert_eq!(RedisValue::Bool(false).as_delete_count(7), 0);
-        assert_eq!(RedisValue::String("truthy".to_string()).as_delete_count(9), 9);
+        assert_eq!(
+            RedisValue::String("truthy".to_string()).as_delete_count(9),
+            9
+        );
         assert_eq!(RedisValue::Null.as_delete_count(9), 0);
     }
 
@@ -245,10 +251,7 @@ mod tests {
 
     #[test]
     fn normalize_value_passes_through_non_map() {
-        assert_eq!(
-            normalize_value(RedisValue::Int(42)),
-            RedisValue::Int(42)
-        );
+        assert_eq!(normalize_value(RedisValue::Int(42)), RedisValue::Int(42));
     }
 
     #[test]

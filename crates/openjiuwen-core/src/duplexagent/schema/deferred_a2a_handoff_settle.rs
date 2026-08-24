@@ -32,9 +32,9 @@ task_local! {
     static CURRENT_A2A_TASK_ID: RefCell<Option<String>>;
 }
 
-fn pending(
-) -> &'static RwLock<HashMap<String, watch::Sender<Option<Value>>>> {
-    static PENDING: OnceLock<RwLock<HashMap<String, watch::Sender<Option<Value>>>>> = OnceLock::new();
+fn pending() -> &'static RwLock<HashMap<String, watch::Sender<Option<Value>>>> {
+    static PENDING: OnceLock<RwLock<HashMap<String, watch::Sender<Option<Value>>>>> =
+        OnceLock::new();
     PENDING.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
@@ -67,11 +67,7 @@ fn a2a_for_host_task(host_task_id: &str) -> Option<String> {
     if host_task_id.trim().is_empty() {
         return None;
     }
-    host_bound_a2a()
-        .read()
-        .unwrap()
-        .get(host_task_id)
-        .cloned()
+    host_bound_a2a().read().unwrap().get(host_task_id).cloned()
 }
 
 /// Bind `a2a_task_id` as the current task id for the duration of `future` -
@@ -239,7 +235,10 @@ pub fn clear_all() {
 pub fn is_delegation_progress_type(result_type: Option<&Value>) -> bool {
     result_type
         .and_then(|v| v.as_str())
-        .map(|s| s.trim().eq_ignore_ascii_case(RESULT_TYPE_DELEGATION_PROGRESS))
+        .map(|s| {
+            s.trim()
+                .eq_ignore_ascii_case(RESULT_TYPE_DELEGATION_PROGRESS)
+        })
         .unwrap_or(false)
 }
 
@@ -272,9 +271,7 @@ mod tests {
     #[tokio::test]
     async fn register_concurrent_complete_resolves_awaiter() {
         let _rx = register("task-B");
-        let awaiter = tokio::spawn(async {
-            await_result("task-B", Duration::from_secs(2)).await
-        });
+        let awaiter = tokio::spawn(async { await_result("task-B", Duration::from_secs(2)).await });
         // yield so the awaiter can subscribe before we complete
         tokio::task::yield_now().await;
         tokio::task::yield_now().await;
@@ -315,9 +312,15 @@ mod tests {
 
     #[test]
     fn delegation_progress_type_check() {
-        assert!(is_delegation_progress_type(Some(&serde_json::json!("delegation_progress"))));
-        assert!(is_delegation_progress_type(Some(&serde_json::json!("  Delegation_Progress  "))));
-        assert!(!is_delegation_progress_type(Some(&serde_json::json!("answer"))));
+        assert!(is_delegation_progress_type(Some(&serde_json::json!(
+            "delegation_progress"
+        ))));
+        assert!(is_delegation_progress_type(Some(&serde_json::json!(
+            "  Delegation_Progress  "
+        ))));
+        assert!(!is_delegation_progress_type(Some(&serde_json::json!(
+            "answer"
+        ))));
         assert!(!is_delegation_progress_type(None));
     }
 

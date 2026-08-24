@@ -21,8 +21,14 @@ pub struct UaGateListener {
 }
 
 impl UaGateListener {
-    pub fn new(gate: Arc<SessionUaGate>, duplex_config: Option<Arc<DuplexControllerConfig>>) -> Self {
-        Self { gate, duplex_config }
+    pub fn new(
+        gate: Arc<SessionUaGate>,
+        duplex_config: Option<Arc<DuplexControllerConfig>>,
+    ) -> Self {
+        Self {
+            gate,
+            duplex_config,
+        }
     }
 }
 

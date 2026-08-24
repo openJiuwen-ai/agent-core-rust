@@ -11,7 +11,7 @@ use std::sync::{Mutex, RwLock};
 
 use serde_json::{Map, Value};
 
-use crate::common::exception::{BaseError, StatusCode, execution_error, system_error};
+use crate::common::exception::{execution_error, system_error, BaseError, StatusCode};
 use crate::session::utils::{get_by_schema, update_dict};
 
 /// Abstract key-value store. Mirrors Java `com.openjiuwen.core.session.store.Store`.
@@ -158,11 +158,7 @@ impl FileStore {
                 fs::create_dir_all(parent).map_err(|e| {
                     execution_error(
                         StatusCode::SessionError,
-                        &format!(
-                            "Failed to create dirs {}: {}",
-                            parent.display(),
-                            e
-                        ),
+                        &format!("Failed to create dirs {}: {}", parent.display(), e),
                     )
                 })?;
             }
@@ -188,9 +184,10 @@ impl FileStore {
     /// Snapshot of the store data (fresh copy loaded from disk).
     /// Mirrors Java `FileStore.getDataSnapshot()`.
     pub fn get_data_snapshot(&self) -> Result<Map<String, Value>, BaseError> {
-        let _g = self.lock.lock().map_err(|_| {
-            system_error(StatusCode::SessionError, "FileStore lock poisoned")
-        })?;
+        let _g = self
+            .lock
+            .lock()
+            .map_err(|_| system_error(StatusCode::SessionError, "FileStore lock poisoned"))?;
         self.load_data()
     }
 }
@@ -219,9 +216,10 @@ impl Store for FileStore {
     }
 
     fn write(&self, value: &Map<String, Value>) -> Result<(), BaseError> {
-        let _g = self.lock.lock().map_err(|_| {
-            system_error(StatusCode::SessionError, "FileStore lock poisoned")
-        })?;
+        let _g = self
+            .lock
+            .lock()
+            .map_err(|_| system_error(StatusCode::SessionError, "FileStore lock poisoned"))?;
         let mut data = self.load_data()?;
         let mut data_val = Value::Object(std::mem::take(&mut data));
         update_dict(value, &mut data_val, false);
@@ -310,10 +308,8 @@ mod tests {
 
     #[test]
     fn file_store_round_trip() {
-        let dir = std::env::temp_dir().join(format!(
-            "file_store_round_trip_{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("file_store_round_trip_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("store.json");
         let store = FileStore::with_path(&path);
@@ -338,10 +334,8 @@ mod tests {
 
     #[test]
     fn file_store_missing_file_reads_null() {
-        let path = std::env::temp_dir().join(format!(
-            "file_store_missing_{}.json",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("file_store_missing_{}.json", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let store = FileStore::with_path(&path);
         assert_eq!(store.read(&json!("anything")), Value::Null);

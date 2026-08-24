@@ -9,9 +9,7 @@
 
 use serde_json::Value;
 
-use super::{
-    IntentDetectionConfig, PlannerConfig, ProactiveIdentifierConfig, ReflectorConfig,
-};
+use super::{IntentDetectionConfig, PlannerConfig, ProactiveIdentifierConfig, ReflectorConfig};
 
 /// Legacy reasoner configuration. All fields default to the Java
 /// `@Builder.Default` values; [`Default`] is implemented manually so the

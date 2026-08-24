@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::common::exception::{BaseError, StatusCode, build_error, build_error_with_kv};
+use crate::common::exception::{build_error, build_error_with_kv, BaseError, StatusCode};
 use crate::foundation::llm::message::BaseMessage;
 use crate::graph::GraphStore;
 use crate::session::config::Config;
@@ -55,7 +55,11 @@ pub fn build_key_with_namespace(
     suffixes: &[&str],
 ) -> String {
     let mut s = String::with_capacity(
-        session_id.len() + namespace.len() + entity_id.len() + suffixes.iter().map(|x| x.len() + 1).sum::<usize>() + 2,
+        session_id.len()
+            + namespace.len()
+            + entity_id.len()
+            + suffixes.iter().map(|x| x.len() + 1).sum::<usize>()
+            + 2,
     );
     s.push_str(session_id);
     s.push(':');
@@ -220,11 +224,7 @@ pub trait Checkpointer: Send + Sync {
 
     /// Clear a workflow snapshot keyed by `(session_id, workflow_id)`.
     /// Default: no-op.
-    async fn clear_workflow(
-        &self,
-        _session_id: &str,
-        _workflow_id: &str,
-    ) -> Result<(), BaseError> {
+    async fn clear_workflow(&self, _session_id: &str, _workflow_id: &str) -> Result<(), BaseError> {
         Ok(())
     }
 
@@ -286,19 +286,13 @@ pub trait Checkpointer: Send + Sync {
 
     /// Interrupt agent execution for interaction (Java `interruptAgentExecute`).
     /// Saves the agent checkpoint so a later `pre_agent_execute` can resume.
-    fn interrupt_agent_execute(
-        &self,
-        _session: &dyn CheckpointSession,
-    ) -> Result<(), BaseError> {
+    fn interrupt_agent_execute(&self, _session: &dyn CheckpointSession) -> Result<(), BaseError> {
         Ok(())
     }
 
     /// Post-agent execution hook (Java `postAgentExecute`). Saves the agent
     /// checkpoint on completion.
-    fn post_agent_execute(
-        &self,
-        _session: &dyn CheckpointSession,
-    ) -> Result<(), BaseError> {
+    fn post_agent_execute(&self, _session: &dyn CheckpointSession) -> Result<(), BaseError> {
         Ok(())
     }
 
@@ -375,9 +369,7 @@ pub fn get_default_checkpointer() -> SharedCheckpointer {
         return cp.clone();
     }
     static FALLBACK_INMEMORY: std::sync::OnceLock<SharedCheckpointer> = std::sync::OnceLock::new();
-    FALLBACK_INMEMORY
-        .get_or_init(default_inmemory)
-        .clone()
+    FALLBACK_INMEMORY.get_or_init(default_inmemory).clone()
 }
 
 /// Check whether a real (non-in-memory) default checkpointer was installed.
@@ -469,17 +461,20 @@ pub struct CheckpointerFactory;
 
 impl CheckpointerFactory {
     /// Provider registry: type-name -> provider.
-    pub(crate) fn registry() -> &'static std::sync::Mutex<HashMap<String, Arc<dyn CheckpointerProvider>>> {
-        static REGISTRY: std::sync::OnceLock<std::sync::Mutex<HashMap<String, Arc<dyn CheckpointerProvider>>>> =
-            std::sync::OnceLock::new();
+    pub(crate) fn registry(
+    ) -> &'static std::sync::Mutex<HashMap<String, Arc<dyn CheckpointerProvider>>> {
+        static REGISTRY: std::sync::OnceLock<
+            std::sync::Mutex<HashMap<String, Arc<dyn CheckpointerProvider>>>,
+        > = std::sync::OnceLock::new();
         REGISTRY.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
     }
 
     /// Pre-built instance cache: store-type -> checkpointer (Java
     /// `TYPE_CHECKPOINTERS`).
     fn type_checkpointers() -> &'static std::sync::Mutex<HashMap<String, SharedCheckpointer>> {
-        static TYPE_CHECKPOINTERS: std::sync::OnceLock<std::sync::Mutex<HashMap<String, SharedCheckpointer>>> =
-            std::sync::OnceLock::new();
+        static TYPE_CHECKPOINTERS: std::sync::OnceLock<
+            std::sync::Mutex<HashMap<String, SharedCheckpointer>>,
+        > = std::sync::OnceLock::new();
         TYPE_CHECKPOINTERS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
     }
 
@@ -490,9 +485,7 @@ impl CheckpointerFactory {
             // Java's static init aliases redis -> redis_checkpointer_cluster.
             // Mirror for the persistence type: a `redis_checkpointer_cluster`
             // alias pointing at the persistence provider when only one is set.
-            if name == TYPE_PERSISTENCE
-                && !reg.contains_key(TYPE_REDIS_CLUSTER)
-            {
+            if name == TYPE_PERSISTENCE && !reg.contains_key(TYPE_REDIS_CLUSTER) {
                 if let Some(p) = reg.get(TYPE_PERSISTENCE).cloned() {
                     reg.insert(TYPE_REDIS_CLUSTER.to_string(), p);
                 }
@@ -501,9 +494,7 @@ impl CheckpointerFactory {
     }
 
     /// Create a checkpointer from a [`CheckpointerConfig`] (Java `create(config)`).
-    pub fn create_from_config(
-        conf: &CheckpointerConfig,
-    ) -> Result<SharedCheckpointer, BaseError> {
+    pub fn create_from_config(conf: &CheckpointerConfig) -> Result<SharedCheckpointer, BaseError> {
         Self::create(conf.type_(), conf.conf())
     }
 
@@ -514,20 +505,24 @@ impl CheckpointerFactory {
         conf: &HashMap<String, Value>,
     ) -> Result<SharedCheckpointer, BaseError> {
         let provider = {
-            let reg = Self::registry()
-                .lock()
-                .map_err(|e| build_error(StatusCode::CheckpointerConfigError, format!("registry lock: {e}")))?;
-            reg.get(type_)
-                .cloned()
-                .ok_or_else(|| {
-                    build_error_with_kv(
-                        StatusCode::CheckpointerConfigError,
-                        "",
-                        &[
-                            ("reason", Value::String(format!("No checkpointer provider registered for type: {type_}"))),
-                        ],
-                    )
-                })?
+            let reg = Self::registry().lock().map_err(|e| {
+                build_error(
+                    StatusCode::CheckpointerConfigError,
+                    format!("registry lock: {e}"),
+                )
+            })?;
+            reg.get(type_).cloned().ok_or_else(|| {
+                build_error_with_kv(
+                    StatusCode::CheckpointerConfigError,
+                    "",
+                    &[(
+                        "reason",
+                        Value::String(format!(
+                            "No checkpointer provider registered for type: {type_}"
+                        )),
+                    )],
+                )
+            })?
         };
         provider.create(conf)
     }
@@ -633,10 +628,14 @@ mod tests {
         // Round-trip via the trait to confirm it behaves as a checkpointer.
         let rt = tokio::runtime::Runtime::new().unwrap();
         let snap = SessionSnapshot::from_messages(&[]);
-        rt.block_on(async { cp.save("test-default", &snap).await }).unwrap();
-        let got = rt.block_on(async { cp.recover("test-default").await }).unwrap();
+        rt.block_on(async { cp.save("test-default", &snap).await })
+            .unwrap();
+        let got = rt
+            .block_on(async { cp.recover("test-default").await })
+            .unwrap();
         assert!(got.is_some());
-        rt.block_on(async { cp.clear("test-default").await }).unwrap();
+        rt.block_on(async { cp.clear("test-default").await })
+            .unwrap();
     }
 
     #[test]

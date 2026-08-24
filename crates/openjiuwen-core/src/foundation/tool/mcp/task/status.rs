@@ -67,10 +67,22 @@ mod tests {
 
     #[test]
     fn parse_wire_and_enum_name() {
-        assert_eq!(McpTaskStatus::from_value("working").unwrap(), McpTaskStatus::Working);
-        assert_eq!(McpTaskStatus::from_value("INPUT_REQUIRED").unwrap(), McpTaskStatus::InputRequired);
-        assert_eq!(McpTaskStatus::from_value("input-required").unwrap(), McpTaskStatus::InputRequired);
-        assert_eq!(McpTaskStatus::from_value("Completed").unwrap(), McpTaskStatus::Completed);
+        assert_eq!(
+            McpTaskStatus::from_value("working").unwrap(),
+            McpTaskStatus::Working
+        );
+        assert_eq!(
+            McpTaskStatus::from_value("INPUT_REQUIRED").unwrap(),
+            McpTaskStatus::InputRequired
+        );
+        assert_eq!(
+            McpTaskStatus::from_value("input-required").unwrap(),
+            McpTaskStatus::InputRequired
+        );
+        assert_eq!(
+            McpTaskStatus::from_value("Completed").unwrap(),
+            McpTaskStatus::Completed
+        );
     }
 
     #[test]

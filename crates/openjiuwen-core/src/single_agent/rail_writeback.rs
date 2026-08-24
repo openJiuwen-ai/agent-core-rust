@@ -504,9 +504,7 @@ mod tests {
             rrc::bind_task_scope(Some("task-ua".to_string()), async {
                 stash_inputs(serde_json::json!({"tool_result": "poi_search: 北京大学"}));
                 stash_extra(HashMap::from([("who".to_string(), Value::from("ua"))]));
-                stash_context_messages(
-                    serde_json::json!([{"role": "assistant", "content": "ua"}]),
-                );
+                stash_context_messages(serde_json::json!([{"role": "assistant", "content": "ua"}]));
                 let mut ua_ctx = AgentCallbackContext::default();
                 apply_pending_inputs(&mut ua_ctx);
                 apply_pending_extra(&mut ua_ctx);
@@ -549,7 +547,13 @@ mod tests {
         })
         .await;
 
-        assert!(!pending_inputs().lock().unwrap().contains_key("task-abandoned"));
-        assert!(!pending_extra().lock().unwrap().contains_key("task-abandoned"));
+        assert!(!pending_inputs()
+            .lock()
+            .unwrap()
+            .contains_key("task-abandoned"));
+        assert!(!pending_extra()
+            .lock()
+            .unwrap()
+            .contains_key("task-abandoned"));
     }
 }

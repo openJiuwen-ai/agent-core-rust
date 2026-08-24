@@ -19,7 +19,9 @@ pub mod task_scoped_model_filter_rail;
 
 pub use react_controller_agent::DuplexReActAgent;
 
-pub use background_completion_policy::{BackgroundCompletionPolicy, BackgroundCompletionPolicyBuilder, ResultDelivery, ToolExposureMode};
+pub use background_completion_policy::{
+    BackgroundCompletionPolicy, BackgroundCompletionPolicyBuilder, ResultDelivery, ToolExposureMode,
+};
 pub use context_commit_policy::ContextCommitPolicy;
 pub use context_write_phase::ContextWritePhase;
 pub use react_runtime_config::{ReactRuntimeConfig, ReactRuntimeConfigBuilder};

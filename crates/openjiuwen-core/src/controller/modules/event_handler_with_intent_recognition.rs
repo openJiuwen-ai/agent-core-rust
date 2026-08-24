@@ -31,7 +31,7 @@ use async_trait::async_trait;
 use serde_json::{Map, Value};
 use tokio::sync::Mutex;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::context_engine::engine::ContextEngine;
 use crate::controller::config::ControllerConfig;
 use crate::controller::modules::event_handler::{EventHandler, EventHandlerInput};
@@ -119,7 +119,11 @@ impl EventHandler for EventHandlerWithIntentRecognition {
             }
         };
 
-        let intents = match self.recognizer.recognize(&input_event, &input.session_id).await {
+        let intents = match self
+            .recognizer
+            .recognize(&input_event, &input.session_id)
+            .await
+        {
             Ok(v) => v,
             Err(e) => {
                 log::error!("handle_input: intent recognition failed: {}", e.message());
@@ -214,17 +218,19 @@ impl EventHandlerWithIntentRecognition {
         input_event: &InputEvent,
     ) -> Result<(), BaseError> {
         match intent.intent_type {
-            IntentType::CreateTask => self.process_create_task_intent(intent, session_id, input_event).await,
+            IntentType::CreateTask => {
+                self.process_create_task_intent(intent, session_id, input_event)
+                    .await
+            }
             IntentType::PauseTask => self.process_pause_task_intent(intent).await,
             IntentType::ResumeTask => self.process_resume_task_intent(intent).await,
             IntentType::ContinueTask => {
-                self.process_continue_task_intent(intent, session_id, input_event).await
+                self.process_continue_task_intent(intent, session_id, input_event)
+                    .await
             }
             IntentType::SupplementTask => self.process_supplement_task_intent(intent).await,
             IntentType::CancelTask => self.process_cancel_task_intent(intent).await,
-            IntentType::ModifyTask => {
-                self.process_modify_task_intent(intent, input_event).await
-            }
+            IntentType::ModifyTask => self.process_modify_task_intent(intent, input_event).await,
             // SwitchTask / UnknownTask -> default -> processUnknownTaskIntent
             IntentType::SwitchTask | IntentType::UnknownTask => {
                 self.process_unknown_task_intent(intent, session_id).await
@@ -427,11 +433,7 @@ async fn write_completion(
     }
 }
 
-async fn write_failed(
-    scheduler: &TaskScheduler,
-    session_id: &str,
-    event: &TaskFailedEvent,
-) {
+async fn write_failed(scheduler: &TaskScheduler, session_id: &str, event: &TaskFailedEvent) {
     let value = Value::String(event.error_message.clone().unwrap_or_default());
     let schema = EventHandlerWithIntentRecognition::stream_schema_from_kv("error_message", value);
     if let Err(e) = scheduler.write_stream(session_id, schema).await {
@@ -473,10 +475,7 @@ mod tests {
 
     #[test]
     fn error_value_carries_status_and_message() {
-        let v = error_value(
-            StatusCode::AgentControllerRuntimeError,
-            "boom".to_string(),
-        );
+        let v = error_value(StatusCode::AgentControllerRuntimeError, "boom".to_string());
         let obj = v.as_object().expect("error value is an object");
         // to_map emits code / status / message / params.
         assert_eq!(obj.get("message").and_then(|v| v.as_str()), Some("boom"));

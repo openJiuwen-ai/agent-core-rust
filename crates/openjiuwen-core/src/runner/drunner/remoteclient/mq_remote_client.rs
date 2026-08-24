@@ -31,14 +31,16 @@
 //!   when isClosed early, not on timeout").
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
-use crate::runner::drunner::dmessage_queue::message::{DmqMessage, DmqRequestMessage, DMessageType};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::runner::drunner::distributed_runner;
+use crate::runner::drunner::dmessage_queue::message::{
+    DMessageType, DmqMessage, DmqRequestMessage,
+};
 use crate::runner::remoteclient::{
     ProtocolEnum, RemoteClient, RemoteClientConfig, RemoteClientProvider, RemoteInvokeResult,
     RemoteStreamFrame,
@@ -133,12 +135,7 @@ impl MqRemoteClient {
     /// Send a STOP message to cancel an in-flight request (mirrors java
     /// `sendStopMessage`). Best-effort — `produce_message` is fire-and-forget
     /// pub-sub (returns `()`); java logs failures + continues, so do we.
-    async fn send_stop_message(
-        &self,
-        message_id: &str,
-        reply_topic: &str,
-        request_timeout: f64,
-    ) {
+    async fn send_stop_message(&self, message_id: &str, reply_topic: &str, request_timeout: f64) {
         let Some(mq) = distributed_runner::message_queue().await else {
             return;
         };
@@ -216,13 +213,8 @@ impl RemoteClient for MqRemoteClient {
             )
             .await?;
 
-        let request = self.build_request(
-            &message_id,
-            inputs,
-            false,
-            effective_timeout,
-            &reply_topic,
-        );
+        let request =
+            self.build_request(&message_id, inputs, false, effective_timeout, &reply_topic);
         let _ = mq
             .produce_message(&self.config.topic, DmqMessage::Request(request))
             .await;
@@ -293,13 +285,8 @@ impl RemoteClient for MqRemoteClient {
             )
             .await?;
 
-        let request = self.build_request(
-            &message_id,
-            inputs,
-            true,
-            effective_timeout,
-            &reply_topic,
-        );
+        let request =
+            self.build_request(&message_id, inputs, true, effective_timeout, &reply_topic);
         let _ = mq
             .produce_message(&self.config.topic, DmqMessage::Request(request))
             .await;
@@ -381,8 +368,8 @@ impl RemoteClientProvider for MqRemoteClientProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runner::drunner::dmessage_queue::message::{DmqMessage, DmqResponseMessage};
     use crate::runner::drunner::distributed_runner;
+    use crate::runner::drunner::dmessage_queue::message::{DmqMessage, DmqResponseMessage};
     use crate::runner::remoteclient::{
         ProtocolEnum, RemoteClient, RemoteClientConfig, RemoteClientProvider,
     };
@@ -505,8 +492,7 @@ mod tests {
                     let mq = mq_clone.clone();
                     let rt = reply_topic_clone.clone();
                     tokio::spawn(async move {
-                        mq.produce_message(&rt, DmqMessage::Response(resp))
-                            .await;
+                        mq.produce_message(&rt, DmqMessage::Response(resp)).await;
                     });
                 }
             }))

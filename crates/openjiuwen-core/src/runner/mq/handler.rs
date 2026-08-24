@@ -45,9 +45,7 @@ mod tests {
 
     #[tokio::test]
     async fn closure_handler_returns_value() {
-        let h = |payload: Value| -> Result<Value, BaseError> {
-            Ok(payload)
-        };
+        let h = |payload: Value| -> Result<Value, BaseError> { Ok(payload) };
         let r = h.handle(Value::from(42)).await.unwrap();
         match r {
             HandlerResponse::Value(v) => assert_eq!(v, Value::from(42)),

@@ -60,10 +60,7 @@ impl PendingRemoteDelegationStore {
     pub fn has_pending_for_agent(session: &AgentSessionApi, agent_id: &str) -> bool {
         match Self::get(session) {
             Some(pending) => {
-                !agent_id.is_empty()
-                    && pending
-                        .remote_agent_id()
-                        .eq_ignore_ascii_case(agent_id)
+                !agent_id.is_empty() && pending.remote_agent_id().eq_ignore_ascii_case(agent_id)
             }
             None => false,
         }
@@ -132,16 +129,24 @@ mod tests {
     fn has_pending_for_agent_case_insensitive() {
         let session = fresh_session();
         PendingRemoteDelegationStore::save(&session, &delegation("Navi", Some("x")));
-        assert!(PendingRemoteDelegationStore::has_pending_for_agent(&session, "navi"));
-        assert!(PendingRemoteDelegationStore::has_pending_for_agent(&session, "NAVI"));
-        assert!(!PendingRemoteDelegationStore::has_pending_for_agent(&session, "finance"));
+        assert!(PendingRemoteDelegationStore::has_pending_for_agent(
+            &session, "navi"
+        ));
+        assert!(PendingRemoteDelegationStore::has_pending_for_agent(
+            &session, "NAVI"
+        ));
+        assert!(!PendingRemoteDelegationStore::has_pending_for_agent(
+            &session, "finance"
+        ));
     }
 
     #[test]
     fn has_pending_empty_agent_false() {
         let session = fresh_session();
         PendingRemoteDelegationStore::save(&session, &delegation("navi", Some("x")));
-        assert!(!PendingRemoteDelegationStore::has_pending_for_agent(&session, ""));
+        assert!(!PendingRemoteDelegationStore::has_pending_for_agent(
+            &session, ""
+        ));
     }
 
     #[test]

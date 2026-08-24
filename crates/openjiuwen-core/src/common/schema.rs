@@ -228,8 +228,17 @@ mod tests {
         let card = BaseCard::new("test", "a test card");
         // Java BaseCard default id = UUID without hyphens (32 hex chars);
         // rust must match so cards cross the JNI boundary consistently.
-        assert_eq!(card.id.len(), 32, "id should be 32 hex chars (no hyphens): {}", card.id);
-        assert!(!card.id.contains('-'), "id must not contain hyphens: {}", card.id);
+        assert_eq!(
+            card.id.len(),
+            32,
+            "id should be 32 hex chars (no hyphens): {}",
+            card.id
+        );
+        assert!(
+            !card.id.contains('-'),
+            "id must not contain hyphens: {}",
+            card.id
+        );
         assert_eq!(card.name, "test");
         assert_eq!(card.description, "a test card");
     }

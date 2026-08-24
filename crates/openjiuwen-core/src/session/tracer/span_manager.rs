@@ -60,11 +60,7 @@ impl SpanManager {
         if !in_order {
             return None;
         }
-        self.session_spans
-            .lock()
-            .ok()?
-            .get(invoke_id)
-            .cloned()
+        self.session_spans.lock().ok()?.get(invoke_id).cloned()
     }
 
     /// Remove a span (Java `popSpan`).
@@ -103,11 +99,7 @@ impl SpanManager {
     /// Most-recently-touched span (Java `getLastSpan` - null if `order` empty).
     pub fn get_last_span(&self) -> Option<SpanKind> {
         let last_id = self.order.lock().ok()?.last().cloned()?;
-        self.session_spans
-            .lock()
-            .ok()?
-            .get(&last_id)
-            .cloned()
+        self.session_spans.lock().ok()?.get(&last_id).cloned()
     }
 
     /// Create an agent span parented to `parent` (Java `createAgentSpan`).
@@ -204,18 +196,27 @@ mod tests {
         let mgr = SpanManager::new("trace-1");
         let root = mgr.create_agent_span(None); // parented to nothing
         let child = mgr.create_agent_span(Some(&SpanKind::Agent(root.clone())));
-        assert_eq!(child.base.parent_invoke_id.as_deref(), Some(root.base.invoke_id.as_str()));
+        assert_eq!(
+            child.base.parent_invoke_id.as_deref(),
+            Some(root.base.invoke_id.as_str())
+        );
         // parent's child_invokes_id updated:
         let stored_root = mgr.get_span(&root.base.invoke_id).unwrap();
         match stored_root {
             SpanKind::Agent(s) => {
-                assert_eq!(s.base.child_invokes_id.as_deref(), Some(&[child.base.invoke_id.clone()][..]))
+                assert_eq!(
+                    s.base.child_invokes_id.as_deref(),
+                    Some(&[child.base.invoke_id.clone()][..])
+                )
             }
             _ => unreachable!(),
         }
         // child stored + in order:
         assert!(mgr.get_span(&child.base.invoke_id).is_some());
-        assert_eq!(mgr.get_last_span().unwrap().invoke_id(), child.base.invoke_id);
+        assert_eq!(
+            mgr.get_last_span().unwrap().invoke_id(),
+            child.base.invoke_id
+        );
     }
 
     #[test]

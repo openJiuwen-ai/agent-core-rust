@@ -45,14 +45,14 @@ use std::sync::{Arc, Mutex};
 use futures::{Stream, StreamExt};
 use serde_json::Value;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::foundation::llm::chunk::AssistantMessageChunk;
 use crate::foundation::llm::message::{AssistantMessage, BaseMessage};
 use crate::foundation::llm::model::Model;
 use crate::foundation::prompt::PromptTemplate;
 use crate::foundation::tool::tool_info::ToolInfo;
-use crate::operator::OperatorStream;
 use crate::operator::legacy::llm_call::LegacyOptimizerCallback;
+use crate::operator::OperatorStream;
 use crate::session::SessionApi;
 
 /// Default user-prompt placeholder when none is supplied (Java `"{{query}}"`).
@@ -117,7 +117,15 @@ impl LLMCall {
         system_prompt: &str,
         user_prompt: &str,
     ) -> Self {
-        Self::new(model_name, llm, system_prompt, user_prompt, false, true, Some("llm_call"))
+        Self::new(
+            model_name,
+            llm,
+            system_prompt,
+            user_prompt,
+            false,
+            true,
+            Some("llm_call"),
+        )
     }
 
     pub fn get_system_prompt(&self) -> &PromptTemplate {
@@ -268,10 +276,7 @@ impl LLMCall {
             // is dropped (detached) so this is truly fire-and-forget.
             let accumulated = accumulated.clone();
             let _ = tokio::spawn(async move {
-                let response = accumulated
-                    .lock()
-                    .map(|s| s.clone())
-                    .unwrap_or_default();
+                let response = accumulated.lock().map(|s| s.clone()).unwrap_or_default();
                 let _ = callback
                     .on_complete(
                         &llm_call_id,
@@ -337,7 +342,10 @@ impl LLMCall {
         session: Arc<dyn SessionApi>,
         history: Option<Vec<BaseMessage>>,
         tools: Option<Vec<ToolInfo>>,
-    ) -> Result<Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>>, BaseError> {
+    ) -> Result<
+        Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>>,
+        BaseError,
+    > {
         let op_stream = self
             .stream(
                 &inputs,
@@ -416,9 +424,15 @@ fn user_message_from_rendered(rendered: &PromptTemplate) -> BaseMessage {
 /// parameter without affecting the (dead-code) legacy callback path.
 struct LegacyStubSession;
 impl SessionApi for LegacyStubSession {
-    fn get_session_id(&self) -> &str { "legacy-llm-call-stub" }
-    fn get_state(&self, _key: &str) -> Option<Value> { None }
-    fn update_state(&self, _state: &HashMap<String, Value>) -> Result<(), BaseError> { Ok(()) }
+    fn get_session_id(&self) -> &str {
+        "legacy-llm-call-stub"
+    }
+    fn get_state(&self, _key: &str) -> Option<Value> {
+        None
+    }
+    fn update_state(&self, _state: &HashMap<String, Value>) -> Result<(), BaseError> {
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -504,17 +518,15 @@ mod tests {
         let mut inputs = HashMap::new();
         inputs.insert("role".to_string(), Value::String("helper".into()));
         inputs.insert("query".to_string(), Value::String("hi".into()));
-        let history = vec![
-            BaseMessage {
-                role: "user".into(),
-                content: Value::String("past".into()),
-                name: None,
-                tool_call_id: None,
-                tool_calls: None,
-                reasoning_content: None,
-                metadata: None,
-            },
-        ];
+        let history = vec![BaseMessage {
+            role: "user".into(),
+            content: Value::String("past".into()),
+            name: None,
+            tool_call_id: None,
+            tool_calls: None,
+            reasoning_content: None,
+            metadata: None,
+        }];
         let msgs = op.format_llm_input(&inputs, Some(&history));
         // system, history, user
         assert_eq!(msgs.len(), 3);
@@ -563,14 +575,23 @@ mod tests {
         let op = LLMCall::new_test_only("m1", "sys", "{query}", false, true, None);
         struct StubSession;
         impl SessionApi for StubSession {
-            fn get_session_id(&self) -> &str { "stub" }
-            fn get_state(&self, _key: &str) -> Option<Value> { None }
-            fn update_state(&self, _state: &HashMap<String, Value>) -> Result<(), BaseError> { Ok(()) }
+            fn get_session_id(&self) -> &str {
+                "stub"
+            }
+            fn get_state(&self, _key: &str) -> Option<Value> {
+                None
+            }
+            fn update_state(&self, _state: &HashMap<String, Value>) -> Result<(), BaseError> {
+                Ok(())
+            }
         }
         let inputs = HashMap::new();
         let result = op.invoke(&inputs, &StubSession, None, None).await;
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("no model configured"));
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("no model configured"));
     }
 
     #[tokio::test]
@@ -578,13 +599,22 @@ mod tests {
         let op = LLMCall::new_test_only("m1", "sys", "{query}", false, true, None);
         struct StubSession;
         impl SessionApi for StubSession {
-            fn get_session_id(&self) -> &str { "stub" }
-            fn get_state(&self, _key: &str) -> Option<Value> { None }
-            fn update_state(&self, _state: &HashMap<String, Value>) -> Result<(), BaseError> { Ok(()) }
+            fn get_session_id(&self) -> &str {
+                "stub"
+            }
+            fn get_state(&self, _key: &str) -> Option<Value> {
+                None
+            }
+            fn update_state(&self, _state: &HashMap<String, Value>) -> Result<(), BaseError> {
+                Ok(())
+            }
         }
         let inputs = HashMap::new();
         let result = op.stream(&inputs, &StubSession, None, None).await;
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("no model configured"));
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("no model configured"));
     }
 }

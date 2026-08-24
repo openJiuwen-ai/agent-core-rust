@@ -3,15 +3,17 @@ use futures::Stream;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::foundation::llm::chunk::AssistantMessageChunk;
-use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
+use crate::foundation::llm::generation::{
+    AudioGenerationResponse, ImageGenerationResponse, VideoGenerationResponse,
+};
 use crate::foundation::llm::message::{AssistantMessage, BaseMessage};
-use crate::foundation::llm::generation::{AudioGenerationResponse, ImageGenerationResponse, VideoGenerationResponse};
+use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::foundation::llm::tool_call::ToolCall;
 use crate::foundation::tool::tool_info::ToolInfo;
-use crate::common::exception::{BaseError, StatusCode, build_error};
 
-use super::client::{BaseModelClient, ModelClientFactory, create_model_client, register_factory};
+use super::client::{create_model_client, register_factory, BaseModelClient, ModelClientFactory};
 
 /// Unified LLM invocation entry point.
 ///
@@ -123,7 +125,16 @@ impl Model {
         seed: u32,
     ) -> Result<ImageGenerationResponse, BaseError> {
         self.client
-            .generate_image(model, messages, size, negative_prompt, n, prompt_extend, watermark, seed)
+            .generate_image(
+                model,
+                messages,
+                size,
+                negative_prompt,
+                n,
+                prompt_extend,
+                watermark,
+                seed,
+            )
             .await
     }
 
@@ -158,7 +169,19 @@ impl Model {
         seed: Option<u32>,
     ) -> Result<VideoGenerationResponse, BaseError> {
         self.client
-            .generate_video(model, messages, img_url, audio_url, size, resolution, duration, prompt_extend, watermark, negative_prompt, seed)
+            .generate_video(
+                model,
+                messages,
+                img_url,
+                audio_url,
+                size,
+                resolution,
+                duration,
+                prompt_extend,
+                watermark,
+                negative_prompt,
+                seed,
+            )
             .await
     }
 
@@ -168,7 +191,8 @@ impl Model {
         messages: &[BaseMessage],
         tools: Option<&[ToolInfo]>,
     ) -> Result<AssistantMessage, BaseError> {
-        self.invoke(&self.model_config.model_name, messages, tools).await
+        self.invoke(&self.model_config.model_name, messages, tools)
+            .await
     }
 
     /// The configured model name (mirrors Java `ModelRequestConfig.modelName`).

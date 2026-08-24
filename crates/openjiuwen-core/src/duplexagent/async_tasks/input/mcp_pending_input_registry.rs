@@ -97,9 +97,7 @@ impl McpPendingInputRegistry {
             .read()
             .unwrap()
             .values()
-            .find(|p| {
-                mcp_task_id == p.mcp_task_id.as_str() && !p.completed.load(Ordering::Acquire)
-            })
+            .find(|p| mcp_task_id == p.mcp_task_id.as_str() && !p.completed.load(Ordering::Acquire))
             .cloned()
     }
 
@@ -187,10 +185,7 @@ impl McpPendingInputRegistry {
     /// Mirrors Java `remove(String)`. The java `correlationId != null` guard
     /// collapses (rust `&str` is non-null).
     pub fn remove(&self, correlation_id: &str) {
-        self.by_correlation
-            .write()
-            .unwrap()
-            .remove(correlation_id);
+        self.by_correlation.write().unwrap().remove(correlation_id);
     }
 
     /// Unblock any pending `input_resp` wait for `mcp_task_id` when the server
@@ -532,12 +527,9 @@ mod tests {
 
         // A concurrent awaiter resolves once complete fires.
         let awaiter = tokio::spawn(async move {
-            tokio::time::timeout(
-                Duration::from_millis(500),
-                rx.wait_for(|v| v.is_some()),
-            )
-            .await
-            .is_ok()
+            tokio::time::timeout(Duration::from_millis(500), rx.wait_for(|v| v.is_some()))
+                .await
+                .is_ok()
         });
 
         // Yield once so the awaiter subscribes before complete fires.

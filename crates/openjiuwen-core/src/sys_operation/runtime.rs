@@ -23,7 +23,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::sys_operation::card::SysOperationCard;
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -90,9 +90,16 @@ impl SysOperationRuntime {
         self.work_dir.as_deref()
     }
 
-    pub async fn read_file(&self, path: &str, _encoding: &str) -> Result<ReadFileOutcome, BaseError> {
+    pub async fn read_file(
+        &self,
+        path: &str,
+        _encoding: &str,
+    ) -> Result<ReadFileOutcome, BaseError> {
         if path.is_empty() {
-            return Err(build_error(StatusCode::SysOperationError, "path cannot be empty"));
+            return Err(build_error(
+                StatusCode::SysOperationError,
+                "path cannot be empty",
+            ));
         }
         let resolved = self.resolve_path(path);
         let path_str = path.to_string();
@@ -100,7 +107,12 @@ impl SysOperationRuntime {
         let bytes = tokio::task::spawn_blocking(move || std::fs::read(&resolved_clone))
             .await
             .map_err(|e| build_error(StatusCode::SysOperationError, format!("join failed: {}", e)))?
-            .map_err(|e| build_error(StatusCode::SysOperationError, format!("read_file failed for {}: {}", path_str, e)))?;
+            .map_err(|e| {
+                build_error(
+                    StatusCode::SysOperationError,
+                    format!("read_file failed for {}: {}", path_str, e),
+                )
+            })?;
         let content = String::from_utf8_lossy(&bytes).into_owned();
         Ok(ReadFileOutcome {
             path: resolved.to_string_lossy().into_owned(),
@@ -109,9 +121,16 @@ impl SysOperationRuntime {
         })
     }
 
-    pub async fn write_file(&self, path: &str, content: String) -> Result<WriteFileOutcome, BaseError> {
+    pub async fn write_file(
+        &self,
+        path: &str,
+        content: String,
+    ) -> Result<WriteFileOutcome, BaseError> {
         if path.is_empty() {
-            return Err(build_error(StatusCode::SysOperationError, "path cannot be empty"));
+            return Err(build_error(
+                StatusCode::SysOperationError,
+                "path cannot be empty",
+            ));
         }
         let resolved = self.resolve_path(path);
         let size = content.len();
@@ -127,7 +146,12 @@ impl SysOperationRuntime {
         })
         .await
         .map_err(|e| build_error(StatusCode::SysOperationError, format!("join failed: {}", e)))?
-        .map_err(|e| build_error(StatusCode::SysOperationError, format!("write_file failed for {}: {}", path_str, e)))?;
+        .map_err(|e| {
+            build_error(
+                StatusCode::SysOperationError,
+                format!("write_file failed for {}: {}", path_str, e),
+            )
+        })?;
         Ok(WriteFileOutcome {
             path: resolved.to_string_lossy().into_owned(),
             size,
@@ -143,9 +167,16 @@ impl SysOperationRuntime {
     /// resolves the path against `work_dir`, creates parent dirs, writes
     /// content, returns the outcome. On IO error returns the same
     /// `SysOperationError` shape as the async variant.
-    pub fn write_file_sync(&self, path: &str, content: String) -> Result<WriteFileOutcome, BaseError> {
+    pub fn write_file_sync(
+        &self,
+        path: &str,
+        content: String,
+    ) -> Result<WriteFileOutcome, BaseError> {
         if path.is_empty() {
-            return Err(build_error(StatusCode::SysOperationError, "path cannot be empty"));
+            return Err(build_error(
+                StatusCode::SysOperationError,
+                "path cannot be empty",
+            ));
         }
         let resolved = self.resolve_path(path);
         if let Some(parent) = resolved.parent() {
@@ -172,7 +203,12 @@ impl SysOperationRuntime {
         })
     }
 
-    pub async fn list_files(&self, path: &str, recursive: bool, max_depth: usize) -> Result<Vec<FileEntry>, BaseError> {
+    pub async fn list_files(
+        &self,
+        path: &str,
+        recursive: bool,
+        max_depth: usize,
+    ) -> Result<Vec<FileEntry>, BaseError> {
         let resolved = self.resolve_path(path);
         let path_str = path.to_string();
         let resolved_clone = resolved.clone();
@@ -183,46 +219,79 @@ impl SysOperationRuntime {
                 Ok(v)
             })
             .await
-            .map_err(|e| build_error(StatusCode::SysOperationError, format!("join failed: {}", e)))?;
+            .map_err(|e| {
+                build_error(StatusCode::SysOperationError, format!("join failed: {}", e))
+            })?;
         collected
     }
 
-    pub async fn search_files(&self, path: &str, pattern: &str) -> Result<Vec<FileEntry>, BaseError> {
+    pub async fn search_files(
+        &self,
+        path: &str,
+        pattern: &str,
+    ) -> Result<Vec<FileEntry>, BaseError> {
         let glob = glob_pattern_matcher(pattern)?;
         let resolved = self.resolve_path(path);
         let path_str = path.to_string();
         let resolved_clone = resolved.clone();
-        let collected = tokio::task::spawn_blocking(move || -> Result<Vec<FileEntry>, BaseError> {
-            let mut all = Vec::new();
-            walk_dir(&resolved_clone, &mut all, true, 8, 1, &path_str)?;
-            Ok(all.into_iter().filter(|e| glob.matches(&e.name) || glob.matches(&e.path)).collect())
-        })
-        .await
-        .map_err(|e| build_error(StatusCode::SysOperationError, format!("join failed: {}", e)))??;
+        let collected =
+            tokio::task::spawn_blocking(move || -> Result<Vec<FileEntry>, BaseError> {
+                let mut all = Vec::new();
+                walk_dir(&resolved_clone, &mut all, true, 8, 1, &path_str)?;
+                Ok(all
+                    .into_iter()
+                    .filter(|e| glob.matches(&e.name) || glob.matches(&e.path))
+                    .collect())
+            })
+            .await
+            .map_err(|e| {
+                build_error(StatusCode::SysOperationError, format!("join failed: {}", e))
+            })??;
         Ok(collected)
     }
 
     /// Execute a code snippet. Multi-line → tmpfile; single-line python →
     /// `python -u -c <code>`; node always uses tmpfile.
-    pub async fn execute_code(&self, code: &str, language: &str, timeout_secs: u64) -> Result<CodeOutcome, BaseError> {
+    pub async fn execute_code(
+        &self,
+        code: &str,
+        language: &str,
+        timeout_secs: u64,
+    ) -> Result<CodeOutcome, BaseError> {
         if code.is_empty() {
-            return Err(build_error(StatusCode::SysOperationError, "code cannot be empty"));
+            return Err(build_error(
+                StatusCode::SysOperationError,
+                "code cannot be empty",
+            ));
         }
         let lang = language.to_lowercase();
         let (interpreter, suffix): (&str, &str) = match lang.as_str() {
             "python" | "python3" => ("python", ".py"),
             "javascript" | "js" | "node" => ("node", ".js"),
-            other => return Err(build_error(StatusCode::SysOperationError, format!("{} is not supported", other))),
+            other => {
+                return Err(build_error(
+                    StatusCode::SysOperationError,
+                    format!("{} is not supported", other),
+                ))
+            }
         };
 
         let multiline = code.contains('\n');
         let use_tmpfile = multiline || interpreter == "node";
 
         let tmp_path: Option<PathBuf> = if use_tmpfile {
-            let p = self.make_tmpfile(suffix).map_err(|e| build_error(StatusCode::SysOperationError, format!("create tmpfile failed: {}", e)))?;
+            let p = self.make_tmpfile(suffix).map_err(|e| {
+                build_error(
+                    StatusCode::SysOperationError,
+                    format!("create tmpfile failed: {}", e),
+                )
+            })?;
             std::fs::write(&p, code).map_err(|e| {
                 let _ = std::fs::remove_file(&p);
-                build_error(StatusCode::SysOperationError, format!("write tmpfile failed: {}", e))
+                build_error(
+                    StatusCode::SysOperationError,
+                    format!("write tmpfile failed: {}", e),
+                )
             })?;
             Some(p)
         } else {
@@ -230,11 +299,19 @@ impl SysOperationRuntime {
         };
 
         let (program, args): (String, Vec<String>) = match &tmp_path {
-            Some(p) => (interpreter.to_string(), vec![p.to_string_lossy().into_owned()]),
-            None => (interpreter.to_string(), vec!["-u".to_string(), "-c".to_string(), code.to_string()]),
+            Some(p) => (
+                interpreter.to_string(),
+                vec![p.to_string_lossy().into_owned()],
+            ),
+            None => (
+                interpreter.to_string(),
+                vec!["-u".to_string(), "-c".to_string(), code.to_string()],
+            ),
         };
 
-        let outcome = self.run_subprocess(&program, &args, None, timeout_secs).await;
+        let outcome = self
+            .run_subprocess(&program, &args, None, timeout_secs)
+            .await;
 
         if let Some(p) = tmp_path {
             let _ = std::fs::remove_file(&p);
@@ -250,15 +327,33 @@ impl SysOperationRuntime {
         })
     }
 
-    pub async fn execute_cmd(&self, command: &str, cwd: Option<&str>, timeout_secs: u64) -> Result<CmdOutcome, BaseError> {
+    pub async fn execute_cmd(
+        &self,
+        command: &str,
+        cwd: Option<&str>,
+        timeout_secs: u64,
+    ) -> Result<CmdOutcome, BaseError> {
         if command.is_empty() {
-            return Err(build_error(StatusCode::SysOperationError, "command cannot be empty"));
+            return Err(build_error(
+                StatusCode::SysOperationError,
+                "command cannot be empty",
+            ));
         }
         let cwd_path = cwd.map(|c| self.resolve_path(c).to_string_lossy().into_owned());
         let (exit_code, stdout, stderr) = self
-            .run_subprocess("sh", &["-c".to_string(), command.to_string()], cwd_path.as_deref(), timeout_secs)
+            .run_subprocess(
+                "sh",
+                &["-c".to_string(), command.to_string()],
+                cwd_path.as_deref(),
+                timeout_secs,
+            )
             .await?;
-        Ok(CmdOutcome { command: command.to_string(), exit_code, stdout, stderr })
+        Ok(CmdOutcome {
+            command: command.to_string(),
+            exit_code,
+            stdout,
+            stderr,
+        })
     }
 
     fn resolve_path(&self, path: &str) -> PathBuf {
@@ -273,14 +368,23 @@ impl SysOperationRuntime {
     }
 
     fn make_tmpfile(&self, suffix: &str) -> std::io::Result<PathBuf> {
-        let dir = self.work_dir.clone().unwrap_or_else(|| std::env::temp_dir());
+        let dir = self
+            .work_dir
+            .clone()
+            .unwrap_or_else(|| std::env::temp_dir());
         std::fs::create_dir_all(&dir)?;
         let mut name = uuid::Uuid::new_v4().to_string();
         name.push_str(suffix);
         Ok(dir.join(name))
     }
 
-    async fn run_subprocess(&self, program: &str, args: &[String], cwd: Option<&str>, timeout_secs: u64) -> Result<(Option<i32>, String, String), BaseError> {
+    async fn run_subprocess(
+        &self,
+        program: &str,
+        args: &[String],
+        cwd: Option<&str>,
+        timeout_secs: u64,
+    ) -> Result<(Option<i32>, String, String), BaseError> {
         let mut cmd = tokio::process::Command::new(program);
         cmd.args(args);
         if let Some(c) = cwd {
@@ -293,7 +397,12 @@ impl SysOperationRuntime {
         cmd.stderr(std::process::Stdio::piped());
         cmd.kill_on_drop(true);
 
-        let child = cmd.spawn().map_err(|e| build_error(StatusCode::SysOperationError, format!("spawn '{}' failed: {}", program, e)))?;
+        let child = cmd.spawn().map_err(|e| {
+            build_error(
+                StatusCode::SysOperationError,
+                format!("spawn '{}' failed: {}", program, e),
+            )
+        })?;
         let timeout = Duration::from_secs(timeout_secs.max(1));
 
         match tokio::time::timeout(timeout, child.wait_with_output()).await {
@@ -302,14 +411,35 @@ impl SysOperationRuntime {
                 let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
                 Ok((output.status.code(), stdout, stderr))
             }
-            Ok(Err(e)) => Err(build_error(StatusCode::SysOperationError, format!("'{}' wait failed: {}", program, e))),
-            Err(_) => Err(build_error(StatusCode::SysOperationError, format!("'{}' execution timeout after {} seconds", program, timeout_secs))),
+            Ok(Err(e)) => Err(build_error(
+                StatusCode::SysOperationError,
+                format!("'{}' wait failed: {}", program, e),
+            )),
+            Err(_) => Err(build_error(
+                StatusCode::SysOperationError,
+                format!(
+                    "'{}' execution timeout after {} seconds",
+                    program, timeout_secs
+                ),
+            )),
         }
     }
 }
 
-fn walk_dir(root: &Path, out: &mut Vec<FileEntry>, recursive: bool, max_depth: usize, depth: usize, root_path_str: &str) -> Result<(), BaseError> {
-    let rd = std::fs::read_dir(root).map_err(|e| build_error(StatusCode::SysOperationError, format!("list_files: {}: {}", root_path_str, e)))?;
+fn walk_dir(
+    root: &Path,
+    out: &mut Vec<FileEntry>,
+    recursive: bool,
+    max_depth: usize,
+    depth: usize,
+    root_path_str: &str,
+) -> Result<(), BaseError> {
+    let rd = std::fs::read_dir(root).map_err(|e| {
+        build_error(
+            StatusCode::SysOperationError,
+            format!("list_files: {}: {}", root_path_str, e),
+        )
+    })?;
     for entry in rd.flatten() {
         let path = entry.path();
         let meta = match entry.metadata() {
@@ -329,12 +459,21 @@ fn walk_dir(root: &Path, out: &mut Vec<FileEntry>, recursive: bool, max_depth: u
     Ok(())
 }
 
-struct GlobMatcher { patterns: Vec<String> }
+struct GlobMatcher {
+    patterns: Vec<String>,
+}
 
 fn glob_pattern_matcher(pattern: &str) -> Result<GlobMatcher, BaseError> {
-    let patterns = pattern.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>();
+    let patterns = pattern
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>();
     if patterns.is_empty() {
-        return Err(build_error(StatusCode::SysOperationError, "search pattern cannot be empty"));
+        return Err(build_error(
+            StatusCode::SysOperationError,
+            "search pattern cannot be empty",
+        ));
     }
     Ok(GlobMatcher { patterns })
 }
@@ -347,14 +486,26 @@ impl GlobMatcher {
 
 fn glob_match(pat: &str, s: &str) -> bool {
     fn rec(pat: &[char], s: &[char]) -> bool {
-        if pat.is_empty() { return s.is_empty(); }
+        if pat.is_empty() {
+            return s.is_empty();
+        }
         match pat[0] {
-            '*' => { for i in 0..=s.len() { if rec(&pat[1..], &s[i..]) { return true; } } false }
+            '*' => {
+                for i in 0..=s.len() {
+                    if rec(&pat[1..], &s[i..]) {
+                        return true;
+                    }
+                }
+                false
+            }
             '?' => !s.is_empty() && rec(&pat[1..], &s[1..]),
             c => !s.is_empty() && s[0] == c && rec(&pat[1..], &s[1..]),
         }
     }
-    rec(&pat.chars().collect::<Vec<_>>(), &s.chars().collect::<Vec<_>>())
+    rec(
+        &pat.chars().collect::<Vec<_>>(),
+        &s.chars().collect::<Vec<_>>(),
+    )
 }
 
 #[cfg(test)]
@@ -380,7 +531,10 @@ mod tests {
     }
 
     fn dummy_card() -> SysOperationCard {
-        SysOperationCard::new(crate::sys_operation::card::OperationMode::Local, serde_json::json!({}))
+        SysOperationCard::new(
+            crate::sys_operation::card::OperationMode::Local,
+            serde_json::json!({}),
+        )
     }
 
     #[test]
@@ -391,7 +545,10 @@ mod tests {
 
     #[test]
     fn runtime_resolve_relative_with_workdir() {
-        let card = SysOperationCard::new(crate::sys_operation::card::OperationMode::Local, serde_json::json!({"work_dir": "/tmp"}));
+        let card = SysOperationCard::new(
+            crate::sys_operation::card::OperationMode::Local,
+            serde_json::json!({"work_dir": "/tmp"}),
+        );
         let rt = SysOperationRuntime::new(card);
         assert_eq!(rt.resolve_path("foo.txt"), PathBuf::from("/tmp/foo.txt"));
         assert_eq!(rt.resolve_path("/abs/foo"), PathBuf::from("/abs/foo"));

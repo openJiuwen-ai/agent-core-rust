@@ -3,12 +3,16 @@ use futures::Stream;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use crate::controller::modules::task_executor::{CancelCheckResult, PauseCheckResult, TaskExecutor};
+use crate::controller::modules::task_executor::{
+    CancelCheckResult, PauseCheckResult, TaskExecutor,
+};
 use crate::controller::modules::task_manager::AsyncTaskManager;
-use crate::controller::schema::controller_output::{ControllerOutputChunk, ControllerOutputPayload};
+use crate::controller::schema::controller_output::{
+    ControllerOutputChunk, ControllerOutputPayload,
+};
 use crate::controller::schema::data_frame::DataFrame;
 use crate::controller::task::TaskFilter;
-use crate::session::session::{Session, create_agent_session};
+use crate::session::session::{create_agent_session, Session};
 use crate::single_agent::agent_card::AgentCard;
 use crate::single_agent::react_agent::ReActAgent;
 use crate::single_agent::react_agent_config::ReActAgentConfig;
@@ -42,7 +46,11 @@ impl ReactTaskExecutor {
         react_config: ReActAgentConfig,
         task_manager: Arc<AsyncTaskManager>,
     ) -> Self {
-        Self { card, react_config, task_manager }
+        Self {
+            card,
+            react_config,
+            task_manager,
+        }
     }
 
     /// Recover the user query from the task's `inputs` (first text DataFrame).
@@ -71,7 +79,8 @@ impl TaskExecutor for ReactTaskExecutor {
         let query = self.extract_query(task_id).await;
         log::info!(
             "react_executor: execute_ability task={} query={:?}",
-            task_id, query
+            task_id,
+            query
         );
 
         // Run the ReAct loop on a throwaway session so the raw LLM/tool frames
@@ -84,7 +93,10 @@ impl TaskExecutor for ReactTaskExecutor {
         let result = agent.react_loop_invoke(&mut react_session, &query).await;
         log::info!(
             "react_executor: react_loop_invoke result_type={}",
-            result.as_ref().map(|v| v.get("result_type").and_then(|r| r.as_str()).unwrap_or("?")).unwrap_or("err")
+            result
+                .as_ref()
+                .map(|v| v.get("result_type").and_then(|r| r.as_str()).unwrap_or("?"))
+                .unwrap_or("err")
         );
 
         let chunk = match result {
@@ -99,10 +111,9 @@ impl TaskExecutor for ReactTaskExecutor {
                     ControllerOutputPayload::task_completion(vec![DataFrame::text(&output)]),
                 )
             }
-            Err(e) => ControllerOutputChunk::new(
-                0,
-                ControllerOutputPayload::task_failed(e.message()),
-            ),
+            Err(e) => {
+                ControllerOutputChunk::new(0, ControllerOutputPayload::task_failed(e.message()))
+            }
         };
 
         Box::pin(futures::stream::iter(vec![chunk]))

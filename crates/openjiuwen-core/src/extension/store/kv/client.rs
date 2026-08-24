@@ -168,17 +168,12 @@ pub trait RedisPipeline: Send {
 pub enum RedisStoreError {
     /// A redis operation failed on the host client (network, auth, etc.).
     #[error("redis operation '{op}' failed: {message}")]
-    Operation {
-        op: &'static str,
-        message: String,
-    },
+    Operation { op: &'static str, message: String },
 
     /// The client does not support the requested operation/shape at all
     /// (after all alias fallbacks were exhausted).
     #[error("redis client does not support '{op}'")]
-    Unsupported {
-        op: &'static str,
-    },
+    Unsupported { op: &'static str },
 }
 
 impl RedisStoreError {
@@ -225,10 +220,7 @@ mod tests {
         fn exists(&self, _: &str) -> Result<Option<RedisValue>, RedisStoreError> {
             Ok(None)
         }
-        fn delete_many(
-            &self,
-            _: &[&str],
-        ) -> Result<Option<RedisValue>, RedisStoreError> {
+        fn delete_many(&self, _: &[&str]) -> Result<Option<RedisValue>, RedisStoreError> {
             Ok(None)
         }
         fn mget(&self, _: &[&str]) -> Result<Option<RedisValue>, RedisStoreError> {
@@ -251,7 +243,10 @@ mod tests {
     #[test]
     fn nop_client_reports_unsupported_everywhere() {
         let c = NopClient;
-        assert!(c.set("k", &RedisValue::String("v".into())).unwrap().is_none());
+        assert!(c
+            .set("k", &RedisValue::String("v".into()))
+            .unwrap()
+            .is_none());
         assert!(c.exists("k").unwrap().is_none());
         assert!(!c.is_cluster());
     }

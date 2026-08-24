@@ -1,17 +1,21 @@
 use async_trait::async_trait;
 use std::sync::Arc;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::common::utils::format_with_schema;
 use crate::foundation::tool::tool_card::{Tool, ToolCard};
 
-type SyncHandler = Arc<dyn Fn(serde_json::Value) -> Result<serde_json::Value, BaseError> + Send + Sync>;
+type SyncHandler =
+    Arc<dyn Fn(serde_json::Value) -> Result<serde_json::Value, BaseError> + Send + Sync>;
 /// Context-aware handler taking (inputs, kwargs) — mirrors Java
 /// `LocalFunction.ContextFunction` (BiFunction<Map, Map, Object>). The
 /// `kwargs` map carries per-call overrides (timeout / skip_none_value /
 /// skip_inputs_validate / raise_for_status / session ...).
-type SyncContextHandler =
-    Arc<dyn Fn(serde_json::Value, serde_json::Value) -> Result<serde_json::Value, BaseError> + Send + Sync>;
+type SyncContextHandler = Arc<
+    dyn Fn(serde_json::Value, serde_json::Value) -> Result<serde_json::Value, BaseError>
+        + Send
+        + Sync,
+>;
 
 /// A simple function-based tool that wraps a sync or async function.
 ///
@@ -43,7 +47,10 @@ impl LocalFunction {
     /// Create a LocalFunction from a synchronous single-arg handler.
     pub fn new(
         card: ToolCard,
-        handler: impl Fn(serde_json::Value) -> Result<serde_json::Value, BaseError> + Send + Sync + 'static,
+        handler: impl Fn(serde_json::Value) -> Result<serde_json::Value, BaseError>
+            + Send
+            + Sync
+            + 'static,
     ) -> Self {
         Self {
             card,
@@ -57,7 +64,9 @@ impl LocalFunction {
     pub fn new_with_context(
         card: ToolCard,
         context_handler: impl Fn(serde_json::Value, serde_json::Value) -> Result<serde_json::Value, BaseError>
-            + Send + Sync + 'static,
+            + Send
+            + Sync
+            + 'static,
     ) -> Self {
         Self {
             card,
@@ -109,7 +118,10 @@ impl Tool for LocalFunction {
     /// - array result -> one chunk per element
     /// - non-array result -> `ToolStreamNotSupported` (the handler is not a
     ///   streaming function)
-    async fn invoke_as_stream(&self, inputs: serde_json::Value) -> Vec<Result<serde_json::Value, BaseError>> {
+    async fn invoke_as_stream(
+        &self,
+        inputs: serde_json::Value,
+    ) -> Vec<Result<serde_json::Value, BaseError>> {
         let validated = match self.validate_inputs(inputs) {
             Ok(v) => v,
             Err(e) => return vec![Err(e)],
@@ -119,13 +131,14 @@ impl Tool for LocalFunction {
             LocalFunctionHandler::Context(h) => h(validated, serde_json::Value::Null),
         };
         match result {
-            Ok(serde_json::Value::Array(items)) => {
-                items.into_iter().map(Ok).collect()
-            }
+            Ok(serde_json::Value::Array(items)) => items.into_iter().map(Ok).collect(),
             Ok(other) => vec![Err(build_error(
                 StatusCode::ToolStreamNotSupported,
-                format!("func returned non-array result, not a streaming function: {} (value_kind={})",
-                    self.card.name(), value_kind(&other)),
+                format!(
+                    "func returned non-array result, not a streaming function: {} (value_kind={})",
+                    self.card.name(),
+                    value_kind(&other)
+                ),
             ))],
             Err(e) => vec![Err(e)],
         }
@@ -135,7 +148,7 @@ impl Tool for LocalFunction {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::common::exception::{StatusCode, build_error};
+    use crate::common::exception::{build_error, StatusCode};
 
     #[tokio::test]
     async fn local_function_invoke() {
@@ -151,7 +164,10 @@ mod tests {
     async fn local_function_invoke_error() {
         let card = ToolCard::new("fail", "fail", "always fails");
         let func = LocalFunction::new(card, |_inputs| {
-            Err(build_error(StatusCode::ToolExecutionError, "intentional fail"))
+            Err(build_error(
+                StatusCode::ToolExecutionError,
+                "intentional fail",
+            ))
         });
 
         let result = func.invoke(serde_json::json!({})).await;
@@ -162,9 +178,7 @@ mod tests {
     async fn local_function_context_handler_receives_inputs() {
         // Context variant: handler returns kwargs echoed alongside inputs.
         let card = ToolCard::new("ctx", "ctx", "context func");
-        let func = LocalFunction::new_with_context(card, |inputs, _kwargs| {
-            Ok(inputs)
-        });
+        let func = LocalFunction::new_with_context(card, |inputs, _kwargs| Ok(inputs));
         let r = func.invoke(serde_json::json!({"x": 1})).await.unwrap();
         assert_eq!(r["x"], 1);
     }
@@ -174,16 +188,18 @@ mod tests {
         // input_params non-empty -> validate_inputs runs format_with_schema.
         // A schema requiring a "name" field, with the input missing it, yields
         // a validation error (format_with_schema enforces required keys).
-        let card = ToolCard::new("v", "v", "validated")
-            .with_params(serde_json::json!({
-                "type": "object",
-                "properties": {"name": {"type": "string"}},
-                "required": ["name"]
-            }));
+        let card = ToolCard::new("v", "v", "validated").with_params(serde_json::json!({
+            "type": "object",
+            "properties": {"name": {"type": "string"}},
+            "required": ["name"]
+        }));
         let func = LocalFunction::new(card, |inputs| Ok(inputs));
         // Missing required "name" -> validation should reject.
         let r = func.invoke(serde_json::json!({"other": 1})).await;
-        assert!(r.is_err(), "required-field violation must surface a validation error");
+        assert!(
+            r.is_err(),
+            "required-field violation must surface a validation error"
+        );
     }
 
     #[tokio::test]
@@ -191,7 +207,10 @@ mod tests {
         // Empty input_params -> no validation, inputs pass through.
         let card = ToolCard::new("p", "p", "passthrough");
         let func = LocalFunction::new(card, |inputs| Ok(inputs));
-        let r = func.invoke(serde_json::json!({"anything": 1})).await.unwrap();
+        let r = func
+            .invoke(serde_json::json!({"anything": 1}))
+            .await
+            .unwrap();
         assert_eq!(r["anything"], 1);
     }
 
@@ -218,6 +237,9 @@ mod tests {
         let chunks = func.invoke_as_stream(serde_json::json!({})).await;
         assert_eq!(chunks.len(), 1);
         assert!(chunks[0].is_err());
-        assert_eq!(chunks[0].as_ref().err().unwrap().status(), StatusCode::ToolStreamNotSupported);
+        assert_eq!(
+            chunks[0].as_ref().err().unwrap().status(),
+            StatusCode::ToolStreamNotSupported
+        );
     }
 }

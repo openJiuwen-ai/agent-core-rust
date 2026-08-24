@@ -7,7 +7,7 @@
 
 use serde_json::{Map, Value};
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::controller::schema::event::{Event, InputEvent};
 use crate::controller::task::Task;
 use crate::duplexagent::schema::keys::InFlightDelegationKeys;
@@ -65,13 +65,35 @@ impl McpAsyncTaskProgressPayload {
 
     /// Mirrors Java `isTerminal`.
     pub fn is_terminal(&self) -> bool {
-        self.stage.eq_ignore_ascii_case(RemoteDelegationProgressPayload::STAGE_COMPLETED)
+        self.stage
+            .eq_ignore_ascii_case(RemoteDelegationProgressPayload::STAGE_COMPLETED)
             || self
                 .stage
                 .eq_ignore_ascii_case(RemoteDelegationProgressPayload::STAGE_CANCELLED)
             || self
                 .stage
                 .eq_ignore_ascii_case(RemoteDelegationProgressPayload::STAGE_FAILED)
+    }
+
+    /// Build a progress payload from the string fields the JNI bridge carries.
+    /// Fields the bridge does not carry default to `None`/empty - mirrors the
+    /// Java payload shape used by `buildSyntheticUserQuery`.
+    pub fn from_progress_fields(
+        stage: String,
+        message: Option<String>,
+        mcp_task_id: Option<String>,
+    ) -> Self {
+        Self {
+            stage,
+            message,
+            mcp_task_id,
+            correlation_id: None,
+            sa_session_id: None,
+            tool_name: None,
+            a2a_task_id: None,
+            source_agent: None,
+            requested_schema: None,
+        }
     }
 
     /// Serialize to the notify map delivered to the DA - mirrors Java
@@ -430,7 +452,10 @@ mod tests {
         assert_eq!(back.message(), Some("进度正文"));
         assert_eq!(back.mcp_task_id(), Some("mcp-1"));
         assert_eq!(back.sa_session_id(), Some("sa-1"));
-        assert_eq!(back.requested_schema().unwrap().get("k"), Some(&Value::from("v")));
+        assert_eq!(
+            back.requested_schema().unwrap().get("k"),
+            Some(&Value::from("v"))
+        );
     }
 
     #[test]

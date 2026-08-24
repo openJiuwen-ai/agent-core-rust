@@ -4,8 +4,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use crate::common::exception::BaseError;
-use crate::session::stream::OutputSchema;
 use crate::session::session::Session;
+use crate::session::stream::OutputSchema;
 use crate::single_agent::ability::BaseAbilityManager;
 use crate::single_agent::agent_callback_manager::{AgentCallback, AgentCallbackManager};
 use crate::single_agent::agent_card::AgentCard;

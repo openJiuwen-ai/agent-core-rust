@@ -75,29 +75,39 @@ mod tests {
 
     #[test]
     fn extract_query_string_value() {
-        let q = InFlightDelegationToolCallFilter::extract_query_from_tool_args(r#"{"query":"去哪"}"#);
+        let q =
+            InFlightDelegationToolCallFilter::extract_query_from_tool_args(r#"{"query":"去哪"}"#);
         assert_eq!(q.as_deref(), Some("去哪"));
     }
 
     #[test]
     fn extract_query_trims_whitespace() {
-        let q = InFlightDelegationToolCallFilter::extract_query_from_tool_args(r#"{"query":"  hi  "}"#);
+        let q =
+            InFlightDelegationToolCallFilter::extract_query_from_tool_args(r#"{"query":"  hi  "}"#);
         assert_eq!(q.as_deref(), Some("hi"));
     }
 
     #[test]
     fn extract_query_blank_returns_none() {
-        assert!(InFlightDelegationToolCallFilter::extract_query_from_tool_args(r#"{"query":"  "}"#).is_none());
+        assert!(
+            InFlightDelegationToolCallFilter::extract_query_from_tool_args(r#"{"query":"  "}"#)
+                .is_none()
+        );
     }
 
     #[test]
     fn extract_query_missing_key_returns_none() {
-        assert!(InFlightDelegationToolCallFilter::extract_query_from_tool_args(r#"{"other":1}"#).is_none());
+        assert!(
+            InFlightDelegationToolCallFilter::extract_query_from_tool_args(r#"{"other":1}"#)
+                .is_none()
+        );
     }
 
     #[test]
     fn extract_query_non_object_returns_none() {
-        assert!(InFlightDelegationToolCallFilter::extract_query_from_tool_args("not json").is_none());
+        assert!(
+            InFlightDelegationToolCallFilter::extract_query_from_tool_args("not json").is_none()
+        );
         assert!(InFlightDelegationToolCallFilter::extract_query_from_tool_args("").is_none());
     }
 

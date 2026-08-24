@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::controller::schema::data_frame::DataFrame;
 use crate::session::stream::OutputSchema;
 
@@ -110,8 +110,12 @@ pub struct Task {
     pub extensions: Option<serde_json::Value>,
 }
 
-fn default_priority() -> i32 { 1 }
-fn default_status() -> TaskStatus { TaskStatus::Submitted }
+fn default_priority() -> i32 {
+    1
+}
+fn default_status() -> TaskStatus {
+    TaskStatus::Submitted
+}
 
 impl Task {
     /// Mirrors java `Task(sessionId, taskId, taskType)`: trims the three
@@ -267,34 +271,55 @@ pub struct TaskFilter {
 
 impl TaskFilter {
     pub fn by_task_id(id: &str) -> Self {
-        Self { task_id: Some(id.to_string()), ..Default::default() }
+        Self {
+            task_id: Some(id.to_string()),
+            ..Default::default()
+        }
     }
 
     /// Mirrors java `byTaskIds(List<String>)`.
     pub fn by_task_ids(ids: Vec<String>) -> Self {
-        Self { task_ids: Some(ids), ..Default::default() }
+        Self {
+            task_ids: Some(ids),
+            ..Default::default()
+        }
     }
 
     pub fn by_session_id(sid: &str) -> Self {
-        Self { session_id: Some(sid.to_string()), ..Default::default() }
+        Self {
+            session_id: Some(sid.to_string()),
+            ..Default::default()
+        }
     }
 
     /// Mirrors java `userId` filter (matches `task.metadata["user_id"]`).
     pub fn by_user_id(uid: &str) -> Self {
-        Self { user_id: Some(uid.to_string()), ..Default::default() }
+        Self {
+            user_id: Some(uid.to_string()),
+            ..Default::default()
+        }
     }
 
     pub fn by_status(status: TaskStatus) -> Self {
-        Self { status: Some(status), ..Default::default() }
+        Self {
+            status: Some(status),
+            ..Default::default()
+        }
     }
 
     pub fn root_tasks() -> Self {
-        Self { is_root: true, ..Default::default() }
+        Self {
+            is_root: true,
+            ..Default::default()
+        }
     }
 
     /// Mirrors java `byHighestPriority()`.
     pub fn by_highest_priority() -> Self {
-        Self { highest_priority: true, ..Default::default() }
+        Self {
+            highest_priority: true,
+            ..Default::default()
+        }
     }
 
     /// Mirrors java `isHighestPriority()`.
@@ -340,7 +365,10 @@ impl TaskFilter {
     }
 
     /// Collect candidate task IDs from the filter fields.
-    pub fn candidate_ids(&self, all_tasks: &std::collections::HashMap<String, Task>) -> HashSet<String> {
+    pub fn candidate_ids(
+        &self,
+        all_tasks: &std::collections::HashMap<String, Task>,
+    ) -> HashSet<String> {
         let mut candidates = HashSet::new();
 
         if let Some(id) = &self.task_id {
@@ -358,7 +386,10 @@ impl TaskFilter {
         }
         if let Some(uid) = &self.user_id {
             for t in all_tasks.values() {
-                if t.metadata.as_ref().and_then(|m| m.get("user_id")).and_then(|v| v.as_str())
+                if t.metadata
+                    .as_ref()
+                    .and_then(|m| m.get("user_id"))
+                    .and_then(|v| v.as_str())
                     == Some(uid.as_str())
                 {
                     candidates.insert(t.task_id.clone());
@@ -391,10 +422,14 @@ impl TaskFilter {
         }
 
         // If no primary filter specified but status is given, scan all tasks
-        if self.task_id.is_none() && self.task_ids.is_none()
-            && self.session_id.is_none() && self.user_id.is_none()
-            && self.priority.is_none() && !self.highest_priority
-            && !self.is_root && self.status.is_some()
+        if self.task_id.is_none()
+            && self.task_ids.is_none()
+            && self.session_id.is_none()
+            && self.user_id.is_none()
+            && self.priority.is_none()
+            && !self.highest_priority
+            && !self.is_root
+            && self.status.is_some()
         {
             candidates.extend(all_tasks.keys().cloned());
         }
@@ -483,7 +518,10 @@ mod tests {
         assert_eq!(json, "\"input-required\"");
         let back: TaskStatus = serde_json::from_str("\"input-required\"").unwrap();
         assert_eq!(back, TaskStatus::InputRequired);
-        assert_eq!(TaskStatus::from_str("input-required"), Some(TaskStatus::InputRequired));
+        assert_eq!(
+            TaskStatus::from_str("input-required"),
+            Some(TaskStatus::InputRequired)
+        );
         assert_eq!(TaskStatus::from_str("bogus"), None);
     }
 
@@ -535,7 +573,10 @@ mod tests {
     #[test]
     fn task_filter_new_fields() {
         let f = TaskFilter::by_task_ids(vec!["a".into(), "b".into()]);
-        assert_eq!(f.task_ids.as_deref(), Some(&["a".to_string(), "b".to_string()][..]));
+        assert_eq!(
+            f.task_ids.as_deref(),
+            Some(&["a".to_string(), "b".to_string()][..])
+        );
         assert_eq!(f.task_id_list(), Some(vec!["a".into(), "b".into()]));
 
         let f = TaskFilter::by_task_id("x");
@@ -564,7 +605,9 @@ mod tests {
         assert!(TaskFilter::by_session_id("s1").validate().is_ok());
         assert!(TaskFilter::by_highest_priority().validate().is_ok());
         assert!(TaskFilter::by_user_id("u1").validate().is_ok());
-        assert!(TaskFilter::by_status(TaskStatus::Working).validate().is_ok());
+        assert!(TaskFilter::by_status(TaskStatus::Working)
+            .validate()
+            .is_ok());
     }
 
     #[test]

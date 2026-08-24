@@ -14,7 +14,7 @@
 //! `InvokeType` enum variant directly (no `"on_" + value + "_start"` string
 //! concatenation), so evaluator tracing resolves correctly.
 
-use serde_json::{Map, Value, json};
+use serde_json::{json, Map, Value};
 
 use crate::common::exception::BaseError;
 use crate::session::tracer::enums::{AgentEvent, InvokeType, TracerEvent};
@@ -45,7 +45,9 @@ pub fn trace(
         return callable(args);
     }
 
-    let span = tracer.get_tracer_agent_span_manager().create_agent_span(parent_ref);
+    let span = tracer
+        .get_tracer_agent_span_manager()
+        .create_agent_span(parent_ref);
     let invoke_id = span.base.invoke_id.clone();
 
     let inputs = json!({ "inputs": args.first().cloned().unwrap_or(json!({})) });
@@ -128,6 +130,7 @@ pub fn decorate_workflow_with_trace(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::exception::build_error;
     use crate::session::callback::CallbackManager;
     use crate::session::config::Config;
     use crate::session::state::SessionState;
@@ -137,7 +140,6 @@ mod tests {
     use crate::session::tracer::tracer::Tracer;
     use serde_json::json;
     use std::sync::Arc;
-    use crate::common::exception::build_error;
 
     /// An AgentSession-like stub: wired tracer + a root current_span.
     struct AgentLikeSession {
@@ -153,7 +155,9 @@ mod tests {
             let swm = Arc::new(StreamWriterManager::new(None));
             let tracer = Tracer::new();
             tracer.init(Arc::clone(&swm), Arc::clone(&cm));
-            let root = tracer.get_tracer_agent_span_manager().create_agent_span(None);
+            let root = tracer
+                .get_tracer_agent_span_manager()
+                .create_agent_span(None);
             Self {
                 tracer,
                 root_span: SpanKind::Agent(root),
@@ -191,13 +195,11 @@ mod tests {
             SpanKind::Agent(a) => a.base.invoke_id.clone(),
             _ => unreachable!(),
         };
-        let result = decorate_model_with_trace(
-            &s,
-            "DashScope",
-            &[json!({"prompt": "hi"})],
-            |args| Ok(json!({"answer": format!("{:?}", args[0])})),
-        )
-        .unwrap();
+        let result =
+            decorate_model_with_trace(&s, "DashScope", &[json!({"prompt": "hi"})], |args| {
+                Ok(json!({"answer": format!("{:?}", args[0])}))
+            })
+            .unwrap();
         assert_eq!(result["answer"].as_str().unwrap().contains("hi"), true);
 
         // A child agent span was created (parented to root) with invoke_type=llm.
@@ -218,7 +220,10 @@ mod tests {
                 assert_eq!(a.base.status.as_deref(), Some("finish"));
                 // Java wraps outputs as `{"outputs": result}` (TracerDecorator.trace).
                 let outs = a.base.outputs.as_ref().unwrap();
-                assert_eq!(outs["outputs"]["answer"].as_str().unwrap().contains("hi"), true);
+                assert_eq!(
+                    outs["outputs"]["answer"].as_str().unwrap().contains("hi"),
+                    true
+                );
             }
             _ => unreachable!(),
         }
@@ -227,14 +232,17 @@ mod tests {
     #[test]
     fn trace_error_fires_start_then_error_and_rethrows() {
         let s = AgentLikeSession::new();
-        let err = decorate_tool_with_trace(
-            &s,
-            "MyTool",
-            &[json!({})],
-            |_| Err(build_error(crate::common::exception::StatusCode::SessionError, "test")),
-        )
+        let err = decorate_tool_with_trace(&s, "MyTool", &[json!({})], |_| {
+            Err(build_error(
+                crate::common::exception::StatusCode::SessionError,
+                "test",
+            ))
+        })
         .unwrap_err();
-        assert_eq!(err.status(), crate::common::exception::StatusCode::SessionError);
+        assert_eq!(
+            err.status(),
+            crate::common::exception::StatusCode::SessionError
+        );
 
         // The most-recent child span recorded an error.
         let mgr = s.tracer.get_tracer_agent_span_manager();
@@ -297,16 +305,16 @@ mod tests {
         // Java's evaluator decorator path threw "event name not isExists" because
         // of the "evalutor" typo. The enum-dispatch redesign routes correctly.
         let s = AgentLikeSession::new();
-        let r = trace(
-            &s,
-            InvokeType::Evaluator,
-            Map::new(),
-            &[json!({})],
-            |_| Ok(json!("ok")),
-        )
+        let r = trace(&s, InvokeType::Evaluator, Map::new(), &[json!({})], |_| {
+            Ok(json!("ok"))
+        })
         .unwrap();
         assert_eq!(r, "ok");
-        let last = s.tracer.get_tracer_agent_span_manager().get_last_span().unwrap();
+        let last = s
+            .tracer
+            .get_tracer_agent_span_manager()
+            .get_last_span()
+            .unwrap();
         match last {
             SpanKind::Agent(a) => assert_eq!(a.invoke_type.as_deref(), Some("evaluator")),
             _ => unreachable!(),

@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
-use crate::context_engine::context_engine_config::ContextEngineConfig;
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::context_engine::context::{ModelContext, SharedProcessor};
+use crate::context_engine::context_engine_config::ContextEngineConfig;
 use crate::context_engine::processor::base::ContextProcessor;
 use crate::context_engine::processor::compressor::{
     CurrentRoundCompressor, CurrentRoundCompressorConfig, DialogueCompressor,
@@ -13,8 +13,7 @@ use crate::context_engine::processor::compressor::{
 };
 use crate::context_engine::processor::offloader::{
     MessageOffloader, MessageOffloaderConfig, MessageSummaryOffloader,
-    MessageSummaryOffloaderConfig, ToolResultBudgetProcessor,
-    ToolResultBudgetProcessorConfig,
+    MessageSummaryOffloaderConfig, ToolResultBudgetProcessor, ToolResultBudgetProcessorConfig,
 };
 use crate::context_engine::schema::ProcessorSpec;
 use crate::session::checkpointer::SessionSnapshot;
@@ -44,7 +43,9 @@ fn factory_map() -> &'static Mutex<HashMap<String, ProcessorFactory>> {
 /// ContextEngine.registerProcessor(type, clazz, factory)). Overwrites any
 /// prior factory for the same type (Java map-put semantics).
 pub fn register_processor(processor_type: &str, factory: ProcessorFactory) {
-    let mut map = factory_map().lock().expect("processor factory map poisoned");
+    let mut map = factory_map()
+        .lock()
+        .expect("processor factory map poisoned");
     map.insert(processor_type.to_string(), factory);
     log::debug!("register_processor: registered '{}'", processor_type);
 }
@@ -61,18 +62,18 @@ pub fn has_processor(processor_type: &str) -> bool {
 /// Instantiate a processor from a ProcessorSpec via the registry.
 fn create_processor(spec: &ProcessorSpec) -> Result<Box<dyn ContextProcessor + Send>, BaseError> {
     let factory = {
-        let map = factory_map().lock().expect("processor factory map poisoned");
-        map.get(&spec.processor_type)
-            .cloned()
-            .ok_or_else(|| {
-                build_error(
-                    StatusCode::ContextEngineError,
-                    format!(
-                        "create_processor: no processor registered for type '{}'",
-                        spec.processor_type
-                    ),
-                )
-            })?
+        let map = factory_map()
+            .lock()
+            .expect("processor factory map poisoned");
+        map.get(&spec.processor_type).cloned().ok_or_else(|| {
+            build_error(
+                StatusCode::ContextEngineError,
+                format!(
+                    "create_processor: no processor registered for type '{}'",
+                    spec.processor_type
+                ),
+            )
+        })?
     };
     Ok(factory(spec.config.clone()))
 }
@@ -97,17 +98,20 @@ fn ensure_default_processors() {
     macro_rules! register_default {
         ($type:expr, $config:ty, $processor:ty) => {
             if !has_processor($type) {
-                register_processor($type, Arc::new(|cfg: serde_json::Value| {
-                    let config = serde_json::from_value::<$config>(cfg).unwrap_or_default();
-                    Box::new(<$processor>::new(config).unwrap_or_else(|e| {
-                        log::warn!(
-                            "ensure_default_processors: {} invalid config ({}), using default",
-                            $type,
-                            e
-                        );
-                        <$processor>::new(<$config>::default()).unwrap()
-                    })) as Box<dyn ContextProcessor + Send>
-                }));
+                register_processor(
+                    $type,
+                    Arc::new(|cfg: serde_json::Value| {
+                        let config = serde_json::from_value::<$config>(cfg).unwrap_or_default();
+                        Box::new(<$processor>::new(config).unwrap_or_else(|e| {
+                            log::warn!(
+                                "ensure_default_processors: {} invalid config ({}), using default",
+                                $type,
+                                e
+                            );
+                            <$processor>::new(<$config>::default()).unwrap()
+                        })) as Box<dyn ContextProcessor + Send>
+                    }),
+                );
             }
         };
     }
@@ -255,7 +259,11 @@ impl ContextEngine {
 
         // If the engine already has an in-memory context for this session
         // (same-process reuse), use it as the base — recover only overlays.
-        let in_mem_count = self.contexts.get(session_id).map(|c| c.get_messages().len()).unwrap_or(0);
+        let in_mem_count = self
+            .contexts
+            .get(session_id)
+            .map(|c| c.get_messages().len())
+            .unwrap_or(0);
         let mut ctx = self
             .contexts
             .get(session_id)
@@ -263,11 +271,16 @@ impl ContextEngine {
             .unwrap_or_else(|| self.fresh_context(session_id));
         log::debug!(
             "recover_context: session={} in_mem_ctx_msgs={} has_cp={}",
-            session_id, in_mem_count, session.checkpointer().is_some()
+            session_id,
+            in_mem_count,
+            session.checkpointer().is_some()
         );
 
         let Some(cp) = session.checkpointer() else {
-            log::debug!("recover_context: no checkpointer on session {} (fresh)", session_id);
+            log::debug!(
+                "recover_context: no checkpointer on session {} (fresh)",
+                session_id
+            );
             self.contexts.insert(session_id.to_string(), ctx.clone());
             return Ok(ctx);
         };
@@ -276,17 +289,25 @@ impl ContextEngine {
             Ok(Some(snapshot)) => {
                 log::debug!(
                     "recover_context: session={} recovered {} messages from checkpointer",
-                    session_id, snapshot.messages.len()
+                    session_id,
+                    snapshot.messages.len()
                 );
                 ctx.set_messages(snapshot.messages);
             }
             Ok(None) => {
-                log::debug!("recover_context: session {} (no prior snapshot)", session_id);
+                log::debug!(
+                    "recover_context: session {} (no prior snapshot)",
+                    session_id
+                );
             }
             Err(e) => {
                 return Err(build_error(
                     StatusCode::SessionError,
-                    format!("checkpointer recover failed for session {}: {}", session_id, e.message()),
+                    format!(
+                        "checkpointer recover failed for session {}: {}",
+                        session_id,
+                        e.message()
+                    ),
                 ));
             }
         }
@@ -309,10 +330,16 @@ impl ContextEngine {
     /// This overload takes a concrete `&Session` (the `react_agent` runner
     /// path). The duplexagent react loop holds an `AgentSessionApi` (not a
     /// `Session`); use [`Self::save_contexts_for_agent_session`] for that.
-    pub async fn save_contexts(&self, session: &crate::session::session::Session) -> Result<(), BaseError> {
+    pub async fn save_contexts(
+        &self,
+        session: &crate::session::session::Session,
+    ) -> Result<(), BaseError> {
         let session_id = session.get_session_id();
         let Some(cp) = session.checkpointer() else {
-            log::debug!("save_contexts: no checkpointer on session {} (in-memory only)", session_id);
+            log::debug!(
+                "save_contexts: no checkpointer on session {} (in-memory only)",
+                session_id
+            );
             return Ok(());
         };
         self.save_snapshot(session_id, cp).await
@@ -336,8 +363,8 @@ impl ContextEngine {
         session: &crate::session::agent_session::AgentSessionApi,
     ) -> Result<(), BaseError> {
         let inner = session.get_inner(); // Arc<AgentSession>
-        // Clone the session id out of the borrow so `inner` can drop before
-        // the await (AgentSession::session_id returns a &str into inner).
+                                         // Clone the session id out of the borrow so `inner` can drop before
+                                         // the await (AgentSession::session_id returns a &str into inner).
         let session_id = inner.session_id().to_string();
         let cp = match inner.checkpointer() {
             Some(cp) => cp.clone(),
@@ -363,17 +390,28 @@ impl ContextEngine {
         let messages = match self.contexts.get(session_id) {
             Some(ctx) => ctx.get_messages(),
             None => {
-                log::debug!("save_contexts: no context for session {} (nothing to save)", session_id);
+                log::debug!(
+                    "save_contexts: no context for session {} (nothing to save)",
+                    session_id
+                );
                 return Ok(());
             }
         };
-        log::debug!("save_contexts: session={} saving {} messages", session_id, messages.len());
+        log::debug!(
+            "save_contexts: session={} saving {} messages",
+            session_id,
+            messages.len()
+        );
 
         let snapshot = SessionSnapshot::from_messages(messages);
         cp.save(session_id, &snapshot).await.map_err(|e| {
             build_error(
                 StatusCode::SessionError,
-                format!("checkpointer save failed for session {}: {}", session_id, e.message()),
+                format!(
+                    "checkpointer save failed for session {}: {}",
+                    session_id,
+                    e.message()
+                ),
             )
         })?;
         Ok(())
@@ -534,7 +572,10 @@ mod tests {
     #[test]
     fn processor_spec_serde_roundtrip() {
         use crate::context_engine::schema::ProcessorSpec;
-        let spec = ProcessorSpec::new("MicroCompactProcessor", serde_json::json!({"max_messages": 10}));
+        let spec = ProcessorSpec::new(
+            "MicroCompactProcessor",
+            serde_json::json!({"max_messages": 10}),
+        );
         let json = serde_json::to_string(&spec).unwrap();
         let back: ProcessorSpec = serde_json::from_str(&json).unwrap();
         assert_eq!(spec, back);

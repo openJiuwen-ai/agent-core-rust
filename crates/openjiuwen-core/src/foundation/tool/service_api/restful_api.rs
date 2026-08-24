@@ -14,16 +14,14 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
-use crate::common::security::{
-    configure_http_client_ssl, get_ssl_config,
-};
+use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::common::security::{configure_http_client_ssl, get_ssl_config};
 use crate::common::url_utils::{check_url_is_valid, get_global_proxy_url};
 use crate::common::utils::format_with_schema;
-use crate::foundation::tool::tool_card::Tool;
 use crate::foundation::tool::service_api::api_param::{ApiParamLocation, ApiParamMapper};
 use crate::foundation::tool::service_api::parser::ParserRegistry;
-use crate::foundation::tool::service_api::restful_api_card::{SUPPORTED_METHODS, RestfulApiCard};
+use crate::foundation::tool::service_api::restful_api_card::{RestfulApiCard, SUPPORTED_METHODS};
+use crate::foundation::tool::tool_card::Tool;
 
 /// RESTful API tool. Mirrors Java `RestfulApi extends Tool`.
 #[derive(Debug)]
@@ -88,7 +86,11 @@ impl RestfulApi {
 
     /// Build the HTTP client with proxy + SSL config. Mirrors Java
     /// `buildHttpClient` + `configureProxy` + `configureSsl`.
-    fn build_http_client(&self, resolved_url: &str, timeout_sec: f64) -> Result<reqwest::Client, BaseError> {
+    fn build_http_client(
+        &self,
+        resolved_url: &str,
+        timeout_sec: f64,
+    ) -> Result<reqwest::Client, BaseError> {
         let mut builder = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_millis((timeout_sec * 1000.0) as u64));
@@ -99,10 +101,12 @@ impl RestfulApi {
                 if let Ok(parsed) = url::Url::parse(&proxy_url) {
                     if let (Some(host), Some(port)) = (parsed.host_str(), parsed.port()) {
                         let proxy_addr = format!("{}:{}", host, port);
-                        let proxy = reqwest::Proxy::all(&proxy_addr).map_err(|e| build_error(
-                            StatusCode::ToolRestfulApiExecutionError,
-                            format!("invalid proxy '{}': {}", proxy_addr, e),
-                        ))?;
+                        let proxy = reqwest::Proxy::all(&proxy_addr).map_err(|e| {
+                            build_error(
+                                StatusCode::ToolRestfulApiExecutionError,
+                                format!("invalid proxy '{}': {}", proxy_addr, e),
+                            )
+                        })?;
                         builder = builder.proxy(proxy);
                     }
                 }
@@ -130,17 +134,22 @@ impl RestfulApi {
             ssl_cfg.ssl_cert_path.as_deref(),
         );
 
-        builder.build().map_err(|e| build_error(
-            StatusCode::ToolRestfulApiExecutionError,
-            format!("build http client failed: {}", e),
-        ))
+        builder.build().map_err(|e| {
+            build_error(
+                StatusCode::ToolRestfulApiExecutionError,
+                format!("build http client failed: {}", e),
+            )
+        })
     }
 
     /// Resolve path placeholders + append query params. Mirrors Java
     /// `resolveUrl`.
     fn resolve_url(&self, map_results: &HashMap<ApiParamLocation, Value>) -> String {
         let mut resolved = self.url.clone();
-        if let Some(path_params) = map_results.get(&ApiParamLocation::Path).and_then(|v| v.as_object()) {
+        if let Some(path_params) = map_results
+            .get(&ApiParamLocation::Path)
+            .and_then(|v| v.as_object())
+        {
             for (k, v) in path_params {
                 let val = if let Some(s) = v.as_str() {
                     s.to_string()
@@ -168,17 +177,21 @@ impl RestfulApi {
     ) -> Result<(u16, HashMap<String, String>, Vec<u8>), BaseError> {
         let resolved_url = self.resolve_url(map_results);
         let client = self.build_http_client(&resolved_url, timeout_sec)?;
-        let method = reqwest::Method::from_bytes(self.method.as_bytes())
-            .map_err(|e| build_error(
+        let method = reqwest::Method::from_bytes(self.method.as_bytes()).map_err(|e| {
+            build_error(
                 StatusCode::ToolRestfulApiCardConfigInvalid,
                 format!("invalid method '{}': {}", self.method, e),
-            ))?;
+            )
+        })?;
         let mut req = client
             .request(method, &resolved_url)
             .timeout(Duration::from_millis((timeout_sec * 1000.0) as u64));
 
         // Headers (mirrors Java: HEADER params).
-        if let Some(headers) = map_results.get(&ApiParamLocation::Header).and_then(|v| v.as_object()) {
+        if let Some(headers) = map_results
+            .get(&ApiParamLocation::Header)
+            .and_then(|v| v.as_object())
+        {
             for (k, v) in headers {
                 let val = if let Some(s) = v.as_str() {
                     s.to_string()
@@ -201,32 +214,50 @@ impl RestfulApi {
             let mut url_with_q = resolved_url.clone();
             if !body_params.is_empty() {
                 url_with_q = append_query_params(&url_with_q, &body_params);
-                req = self.build_http_client(&resolved_url, timeout_sec)?
-                    .request(reqwest::Method::from_bytes(self.method.as_bytes()).unwrap(), &url_with_q)
+                req = self
+                    .build_http_client(&resolved_url, timeout_sec)?
+                    .request(
+                        reqwest::Method::from_bytes(self.method.as_bytes()).unwrap(),
+                        &url_with_q,
+                    )
                     .timeout(Duration::from_millis((timeout_sec * 1000.0) as u64));
                 // re-apply headers (new request).
-                if let Some(headers) = map_results.get(&ApiParamLocation::Header).and_then(|v| v.as_object()) {
+                if let Some(headers) = map_results
+                    .get(&ApiParamLocation::Header)
+                    .and_then(|v| v.as_object())
+                {
                     for (k, v) in headers {
-                        let val = if let Some(s) = v.as_str() { s.to_string() } else { v.to_string() };
+                        let val = if let Some(s) = v.as_str() {
+                            s.to_string()
+                        } else {
+                            v.to_string()
+                        };
                         req = req.header(k, val);
                     }
                 }
             }
         } else if self.method == "DELETE" {
             if !body_params.is_empty() {
-                req = req.header("Content-Type", "application/json").json(&Value::Object(body_params));
+                req = req
+                    .header("Content-Type", "application/json")
+                    .json(&Value::Object(body_params));
             }
             // DELETE with empty body: no body publisher (java noBody).
         } else {
             // POST / PUT / PATCH: JSON body.
-            req = req.header("Content-Type", "application/json").json(&Value::Object(body_params));
+            req = req
+                .header("Content-Type", "application/json")
+                .json(&Value::Object(body_params));
         }
 
         let resp = req.send().await.map_err(|e| {
             if e.is_timeout() {
                 build_error(
                     StatusCode::ToolRestfulApiExecutionTimeout,
-                    format!("method=invoke, timeout={}, card.url={}", timeout_sec, self.url),
+                    format!(
+                        "method=invoke, timeout={}, card.url={}",
+                        timeout_sec, self.url
+                    ),
                 )
             } else {
                 build_error(
@@ -243,10 +274,12 @@ impl RestfulApi {
                 headers.insert(k.as_str().to_string(), s.to_string());
             }
         }
-        let body = resp.bytes().await.map_err(|e| build_error(
-            StatusCode::ToolRestfulApiExecutionError,
-            format!("read body failed: {}", e),
-        ))?;
+        let body = resp.bytes().await.map_err(|e| {
+            build_error(
+                StatusCode::ToolRestfulApiExecutionError,
+                format!("read body failed: {}", e),
+            )
+        })?;
         Ok((status, headers, body.to_vec()))
     }
 
@@ -291,15 +324,18 @@ impl RestfulApi {
     ) -> Result<Value, BaseError> {
         let parsed = ParserRegistry::instance()
             .parse(headers, body, status as i32)
-            .map_err(|e| build_error(
-                StatusCode::ToolRestfulApiResponseProcessError,
-                format!("reason={}, card.url={}", e, self.url),
-            ))?;
+            .map_err(|e| {
+                build_error(
+                    StatusCode::ToolRestfulApiResponseProcessError,
+                    format!("reason={}, card.url={}", e, self.url),
+                )
+            })?;
         let mut result = Map::new();
         result.insert("code".to_string(), Value::Number(status.into()));
         result.insert("data".to_string(), parsed);
         result.insert("url".to_string(), Value::String(self.url.clone()));
-        let header_val = serde_json::to_value(headers).unwrap_or_else(|_| Value::Object(Map::new()));
+        let header_val =
+            serde_json::to_value(headers).unwrap_or_else(|_| Value::Object(Map::new()));
         result.insert("headers".to_string(), header_val);
         let reason = reason_phrase(status);
         result.insert("reason".to_string(), Value::String(reason.to_string()));
@@ -337,7 +373,9 @@ impl Tool for RestfulApi {
                 validated_inputs = formatted;
             }
         }
-        let map_results = self.api_param_mapper.map(&validated_inputs, ApiParamLocation::Body);
+        let map_results = self
+            .api_param_mapper
+            .map(&validated_inputs, ApiParamLocation::Body);
         let timeout_sec = self.timeout;
         let max_size = self.max_response_byte_size;
         let (status, headers, body) = self.execute_request(&map_results, timeout_sec).await?;
@@ -381,7 +419,12 @@ fn append_query_params(url: &str, query_params: &Map<String, Value>) -> String {
         }
     }
     let joiner = pairs.join("&");
-    format!("{}{}{}", url, if url.contains('?') { "&" } else { "?" }, joiner)
+    format!(
+        "{}{}{}",
+        url,
+        if url.contains('?') { "&" } else { "?" },
+        joiner
+    )
 }
 
 /// HTTP reason phrase. Mirrors Java `reasonPhrase`.
@@ -527,7 +570,11 @@ mod tests {
         query.insert("verbose".into(), Value::Bool(true));
         map.insert(ApiParamLocation::Query, Value::Object(query));
         let url = api.resolve_url(&map);
-        assert!(url.starts_with("http://example.com/users/42/posts"), "{}", url);
+        assert!(
+            url.starts_with("http://example.com/users/42/posts"),
+            "{}",
+            url
+        );
         assert!(url.contains("verbose=true"), "{}", url);
     }
 
@@ -537,7 +584,10 @@ mod tests {
         let api = RestfulApi::new(c).unwrap();
         let r = api.invoke(Value::Object(Map::new())).await;
         assert!(r.is_err());
-        assert_eq!(r.unwrap_err().status(), StatusCode::ToolRestfulApiExecutionError);
+        assert_eq!(
+            r.unwrap_err().status(),
+            StatusCode::ToolRestfulApiExecutionError
+        );
     }
 
     #[tokio::test]

@@ -60,7 +60,10 @@ mod tests {
             EventType::from_str("task_completion"),
             Some(EventType::TaskCompletion)
         );
-        assert_eq!(EventType::from_str("task_failed"), Some(EventType::TaskFailed));
+        assert_eq!(
+            EventType::from_str("task_failed"),
+            Some(EventType::TaskFailed)
+        );
         // rust-only extension
         assert_eq!(EventType::from_str("follow_up"), Some(EventType::FollowUp));
         assert_eq!(EventType::from_str("bogus"), None);

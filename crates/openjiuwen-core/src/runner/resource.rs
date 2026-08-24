@@ -2,17 +2,19 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::foundation::llm::Model;
 use crate::foundation::prompt::PromptTemplate;
+use crate::foundation::tool::mcp::{
+    create_client, McpClient, McpServerConfig, McpTool, NO_TIMEOUT,
+};
 use crate::foundation::tool::tool_card::Tool;
-use crate::foundation::tool::mcp::{McpClient, McpServerConfig, McpTool, NO_TIMEOUT, create_client};
 use crate::foundation::tool::tool_info::ToolInfo;
 use crate::runner::base::{
-    Error as RError, Ok as ROk, Result as RResult, TagMatchStrategy, tags_match,
+    tags_match, Error as RError, Ok as ROk, Result as RResult, TagMatchStrategy,
 };
-use crate::single_agent::base::BaseAgent;
 use crate::single_agent::agent_card::AgentCard;
+use crate::single_agent::base::BaseAgent;
 use crate::sys_operation::card::SysOperationCard;
 use crate::sys_operation::runtime::SysOperationRuntime;
 
@@ -52,7 +54,9 @@ pub struct TaggedRegistry<T> {
 
 impl<T> TaggedRegistry<T> {
     pub fn new() -> Self {
-        Self { entries: HashMap::new() }
+        Self {
+            entries: HashMap::new(),
+        }
     }
 
     /// Remove all entries (mirrors Java `ResourceRegistry.clearAll()`).
@@ -77,7 +81,8 @@ impl<T> TaggedRegistry<T> {
                 if !tag.is_empty() {
                     tags.insert(tag.to_string());
                 }
-                self.entries.insert(id.to_string(), TaggedEntry { value, tags });
+                self.entries
+                    .insert(id.to_string(), TaggedEntry { value, tags });
             }
         }
     }
@@ -123,7 +128,12 @@ impl<T> TaggedRegistry<T> {
             }
         };
         if matches {
-            RemoveOutcome::Removed(self.entries.remove(id).map(|e| e.value).expect("entry present"))
+            RemoveOutcome::Removed(
+                self.entries
+                    .remove(id)
+                    .map(|e| e.value)
+                    .expect("entry present"),
+            )
         } else {
             RemoveOutcome::TagMismatch
         }
@@ -227,7 +237,6 @@ pub struct McpServerResource {
     /// Optional refresh expiry in seconds (None = never expire).
     pub expiry_time: Option<f64>,
 }
-
 
 // ---------------------------------------------------------------------------
 // ResourceMgr
@@ -683,7 +692,10 @@ impl ResourceMgr {
         {
             return vec![Arc::new(RError::new(build_error(
                 StatusCode::ResourceMcpServerParamInvalid,
-                format!("param=client_type, reason=Unsupported MCP client type: {}", ct),
+                format!(
+                    "param=client_type, reason=Unsupported MCP client type: {}",
+                    ct
+                ),
             )))];
         }
         if expiry_time.map(|e| e <= 0.0).unwrap_or(false) {
@@ -695,7 +707,10 @@ impl ResourceMgr {
         if self.mcp_server_resources.contains_key(&config.server_id) {
             return vec![Arc::new(RError::new(build_error(
                 StatusCode::ResourceMcpServerAddError,
-                format!("server_config={}, reason=server_id is already exist", config.server_id),
+                format!(
+                    "server_config={}, reason=server_id is already exist",
+                    config.server_id
+                ),
             )))];
         }
         let server_id = config.server_id.clone();
@@ -727,14 +742,20 @@ impl ResourceMgr {
         if !connected {
             return Err(build_error(
                 StatusCode::ResourceMcpServerConnectionError,
-                format!("server_config={}, reason=connect returned false", config.server_id),
+                format!(
+                    "server_config={}, reason=connect returned false",
+                    config.server_id
+                ),
             ));
         }
         let tool_ids = self
             .inner_refresh_mcp_tools(&client, &config, tag)
             .await
             .map_err(|e| {
-                build_error(StatusCode::ResourceMcpServerAddError, format!("server_config, reason={}", e))
+                build_error(
+                    StatusCode::ResourceMcpServerAddError,
+                    format!("server_config, reason={}", e),
+                )
             })?;
         let server_id = config.server_id.clone();
         let server_name = config.server_name.clone();
@@ -868,7 +889,8 @@ impl ResourceMgr {
     /// Get a single MCP tool by name + server id (mirrors `ToolMgr.getMcpTool`).
     pub fn get_mcp_tool(&self, tool_name: &str, server_id: &str) -> Option<Arc<dyn Tool>> {
         let resource = self.mcp_server_resources.get(server_id)?;
-        let tool_id = Self::generate_mcp_tool_id(server_id, &resource.config.server_name, tool_name);
+        let tool_id =
+            Self::generate_mcp_tool_id(server_id, &resource.config.server_name, tool_name);
         self.tools.get_by_id(&tool_id).cloned()
     }
 
@@ -940,17 +962,17 @@ impl ResourceMgr {
 
     /// All registered MCP server ids.
     pub fn list_mcp_servers(&self) -> Vec<&str> {
-        self.mcp_server_resources.keys().map(|s| s.as_str()).collect()
+        self.mcp_server_resources
+            .keys()
+            .map(|s| s.as_str())
+            .collect()
     }
 
     /// Disconnect all MCP clients and clear the MCP registries (mirrors the
     /// MCP portion of `ToolMgr.release`).
     pub async fn release_mcp_servers(&mut self) {
-        let resources: Vec<McpServerResource> = self
-            .mcp_server_resources
-            .drain()
-            .map(|(_, v)| v)
-            .collect();
+        let resources: Vec<McpServerResource> =
+            self.mcp_server_resources.drain().map(|(_, v)| v).collect();
         for resource in &resources {
             let _ = resource.client.disconnect(NO_TIMEOUT).await;
         }
@@ -989,8 +1011,8 @@ impl Default for ResourceMgr {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foundation::tool::tool_card::ToolCard;
     use crate::foundation::tool::function::LocalFunction;
+    use crate::foundation::tool::tool_card::ToolCard;
     use crate::single_agent::ability::BaseAbilityManager;
     use crate::single_agent::prompt_builder::SystemPromptBuilder;
     use crate::single_agent::rail::AgentRail;
@@ -998,12 +1020,12 @@ mod tests {
     use futures::Stream;
     use std::pin::Pin;
 
+    use crate::foundation::llm::ModelClientConfig;
+    use crate::foundation::tool::mcp::{
+        register_provider, McpClient, McpClientProvider, McpToolCard, McpToolResult,
+    };
     use crate::session::session::Session;
     use crate::session::stream::OutputSchema;
-    use crate::foundation::tool::mcp::{
-        McpClient, McpClientProvider, McpToolCard, McpToolResult, register_provider,
-    };
-    use crate::foundation::llm::ModelClientConfig;
     use std::sync::Once;
 
     // ---- Model / prompt registries (1f) ----
@@ -1028,12 +1050,8 @@ mod tests {
         assert!(mgr
             .get_model_with_tag("gpt-x", &["dev".to_string()], TagMatchStrategy::All)
             .is_none());
-        let removed = mgr.remove_model(
-            "gpt-x",
-            &["prod".to_string()],
-            TagMatchStrategy::All,
-            false,
-        );
+        let removed =
+            mgr.remove_model("gpt-x", &["prod".to_string()], TagMatchStrategy::All, false);
         assert!(removed.is_ok());
         assert!(mgr.get_model("gpt-x").is_none());
     }
@@ -1066,7 +1084,9 @@ mod tests {
         assert!(mgr
             .get_prompt_with_tag("greet", &["v1".to_string()], TagMatchStrategy::All)
             .is_some());
-        assert!(mgr.remove_prompt("greet", &["v1".to_string()], TagMatchStrategy::All, false).is_ok());
+        assert!(mgr
+            .remove_prompt("greet", &["v1".to_string()], TagMatchStrategy::All, false)
+            .is_ok());
         assert!(mgr.get_prompt("greet").is_none());
     }
 
@@ -1074,22 +1094,36 @@ mod tests {
     fn blocked_workflow_and_agent_group_stubs_return_config_error() {
         let mut mgr = ResourceMgr::new();
         let v = serde_json::Value::Null;
-        assert_eq!(mgr.add_workflow(&v, "").unwrap_err().status(), StatusCode::ConfigError);
         assert_eq!(
-            mgr.get_workflow("wf", &[], TagMatchStrategy::All).unwrap_err().status(),
+            mgr.add_workflow(&v, "").unwrap_err().status(),
             StatusCode::ConfigError
         );
         assert_eq!(
-            mgr.remove_workflow("wf", &[], TagMatchStrategy::All, false).unwrap_err().status(),
-            StatusCode::ConfigError
-        );
-        assert_eq!(mgr.add_agent_group(&v, "").unwrap_err().status(), StatusCode::ConfigError);
-        assert_eq!(
-            mgr.get_agent_group("g", &[], TagMatchStrategy::All).unwrap_err().status(),
+            mgr.get_workflow("wf", &[], TagMatchStrategy::All)
+                .unwrap_err()
+                .status(),
             StatusCode::ConfigError
         );
         assert_eq!(
-            mgr.remove_agent_group("g", &[], TagMatchStrategy::All, false).unwrap_err().status(),
+            mgr.remove_workflow("wf", &[], TagMatchStrategy::All, false)
+                .unwrap_err()
+                .status(),
+            StatusCode::ConfigError
+        );
+        assert_eq!(
+            mgr.add_agent_group(&v, "").unwrap_err().status(),
+            StatusCode::ConfigError
+        );
+        assert_eq!(
+            mgr.get_agent_group("g", &[], TagMatchStrategy::All)
+                .unwrap_err()
+                .status(),
+            StatusCode::ConfigError
+        );
+        assert_eq!(
+            mgr.remove_agent_group("g", &[], TagMatchStrategy::All, false)
+                .unwrap_err()
+                .status(),
             StatusCode::ConfigError
         );
     }
@@ -1121,8 +1155,14 @@ mod tests {
     fn tagged_registry_empty_query_matches_any() {
         let mut reg: TaggedRegistry<String> = TaggedRegistry::new();
         reg.add("a", "v1".to_string(), "t1");
-        assert_eq!(reg.get("a", &[], TagMatchStrategy::All), Some(&"v1".to_string()));
-        assert_eq!(reg.get("a", &[], TagMatchStrategy::Any), Some(&"v1".to_string()));
+        assert_eq!(
+            reg.get("a", &[], TagMatchStrategy::All),
+            Some(&"v1".to_string())
+        );
+        assert_eq!(
+            reg.get("a", &[], TagMatchStrategy::Any),
+            Some(&"v1".to_string())
+        );
     }
 
     #[test]
@@ -1143,11 +1183,28 @@ mod tests {
         reg.add("a", "v1".to_string(), "t1");
         reg.add("a", "v1".to_string(), "t2");
         // resource has {t1,t2}; query [t1] under ALL matches (t1 present)
-        assert_eq!(reg.get("a", &["t1".to_string()], TagMatchStrategy::All), Some(&"v1".to_string()));
+        assert_eq!(
+            reg.get("a", &["t1".to_string()], TagMatchStrategy::All),
+            Some(&"v1".to_string())
+        );
         // query [t1,t3] under ALL fails (t3 missing)
-        assert_eq!(reg.get("a", &["t1".to_string(), "t3".to_string()], TagMatchStrategy::All), None);
+        assert_eq!(
+            reg.get(
+                "a",
+                &["t1".to_string(), "t3".to_string()],
+                TagMatchStrategy::All
+            ),
+            None
+        );
         // query [t1,t3] under ANY matches (t1 present)
-        assert_eq!(reg.get("a", &["t1".to_string(), "t3".to_string()], TagMatchStrategy::Any), Some(&"v1".to_string()));
+        assert_eq!(
+            reg.get(
+                "a",
+                &["t1".to_string(), "t3".to_string()],
+                TagMatchStrategy::Any
+            ),
+            Some(&"v1".to_string())
+        );
     }
 
     #[test]
@@ -1155,13 +1212,22 @@ mod tests {
         let mut reg: TaggedRegistry<String> = TaggedRegistry::new();
         reg.add("a", "v1".to_string(), "t1");
         // mismatch
-        assert_eq!(reg.remove("a", &["nope".to_string()], TagMatchStrategy::All), RemoveOutcome::TagMismatch);
+        assert_eq!(
+            reg.remove("a", &["nope".to_string()], TagMatchStrategy::All),
+            RemoveOutcome::TagMismatch
+        );
         // still present
         assert!(reg.contains_id("a"));
         // unconditional remove
-        assert_eq!(reg.remove("a", &[], TagMatchStrategy::All), RemoveOutcome::Removed("v1".to_string()));
+        assert_eq!(
+            reg.remove("a", &[], TagMatchStrategy::All),
+            RemoveOutcome::Removed("v1".to_string())
+        );
         // now gone
-        assert_eq!(reg.remove("a", &[], TagMatchStrategy::All), RemoveOutcome::NotFound);
+        assert_eq!(
+            reg.remove("a", &[], TagMatchStrategy::All),
+            RemoveOutcome::NotFound
+        );
     }
 
     // ---- ResourceMgr tool/sysop tests (existing behavior preserved) ----
@@ -1216,10 +1282,26 @@ mod tests {
         let func = LocalFunction::new(card, |_inputs| Ok(serde_json::json!({})));
         mgr.add_tool_with_tag(Arc::new(func), "agent-1");
         // mismatched tag, skip=true -> Ok(None), tool remains
-        assert!(mgr.remove_tool("ask_user", &["other".to_string()], TagMatchStrategy::All, true).unwrap().is_none());
+        assert!(mgr
+            .remove_tool(
+                "ask_user",
+                &["other".to_string()],
+                TagMatchStrategy::All,
+                true
+            )
+            .unwrap()
+            .is_none());
         assert!(mgr.get_tool("ask_user").is_some());
         // matching tag -> removed
-        assert!(mgr.remove_tool("ask_user", &["agent-1".to_string()], TagMatchStrategy::All, true).unwrap().is_some());
+        assert!(mgr
+            .remove_tool(
+                "ask_user",
+                &["agent-1".to_string()],
+                TagMatchStrategy::All,
+                true
+            )
+            .unwrap()
+            .is_some());
         assert!(mgr.get_tool("ask_user").is_none());
     }
 
@@ -1240,9 +1322,15 @@ mod tests {
         let id = card.id.clone();
         mgr.add_sys_operation_with_tag(card, "t1");
         // mismatched tag, skip=true -> Ok(None)
-        assert!(mgr.remove_sys_operation(&id, &["nope".to_string()], TagMatchStrategy::All, true).unwrap().is_none());
+        assert!(mgr
+            .remove_sys_operation(&id, &["nope".to_string()], TagMatchStrategy::All, true)
+            .unwrap()
+            .is_none());
         // matching tag -> removed
-        assert!(mgr.remove_sys_operation(&id, &["t1".to_string()], TagMatchStrategy::All, true).unwrap().is_some());
+        assert!(mgr
+            .remove_sys_operation(&id, &["t1".to_string()], TagMatchStrategy::All, true)
+            .unwrap()
+            .is_some());
         assert!(mgr.get_sys_operation(&id).is_none());
     }
 
@@ -1266,16 +1354,39 @@ mod tests {
 
     #[async_trait]
     impl BaseAgent for DummyAgent {
-        fn card(&self) -> &AgentCard { &self.card }
-        fn ability_manager(&self) -> &BaseAbilityManager { &self.ability }
-        fn ability_manager_mut(&mut self) -> &mut BaseAbilityManager { &mut self.ability }
-        fn prompt_builder(&self) -> &SystemPromptBuilder { &self.prompt }
-        fn prompt_builder_mut(&mut self) -> &mut SystemPromptBuilder { &mut self.prompt }
-        async fn register_rail(&mut self, _rail: Box<dyn AgentRail>) -> Result<(), crate::common::exception::BaseError> { Ok(()) }
-        async fn invoke(&mut self, _inputs: serde_json::Value, _session: Option<Session>) -> Result<serde_json::Value, crate::common::exception::BaseError> {
+        fn card(&self) -> &AgentCard {
+            &self.card
+        }
+        fn ability_manager(&self) -> &BaseAbilityManager {
+            &self.ability
+        }
+        fn ability_manager_mut(&mut self) -> &mut BaseAbilityManager {
+            &mut self.ability
+        }
+        fn prompt_builder(&self) -> &SystemPromptBuilder {
+            &self.prompt
+        }
+        fn prompt_builder_mut(&mut self) -> &mut SystemPromptBuilder {
+            &mut self.prompt
+        }
+        async fn register_rail(
+            &mut self,
+            _rail: Box<dyn AgentRail>,
+        ) -> Result<(), crate::common::exception::BaseError> {
+            Ok(())
+        }
+        async fn invoke(
+            &mut self,
+            _inputs: serde_json::Value,
+            _session: Option<Session>,
+        ) -> Result<serde_json::Value, crate::common::exception::BaseError> {
             Ok(serde_json::json!({"dummy": true}))
         }
-        fn stream(self: Box<Self>, _inputs: serde_json::Value, _session: Option<Session>) -> Pin<Box<dyn Stream<Item = OutputSchema> + Send>> {
+        fn stream(
+            self: Box<Self>,
+            _inputs: serde_json::Value,
+            _session: Option<Session>,
+        ) -> Pin<Box<dyn Stream<Item = OutputSchema> + Send>> {
             drop(self);
             Box::pin(futures::stream::empty())
         }
@@ -1295,9 +1406,13 @@ mod tests {
         let e = mgr.get_agent_by_id("agent-1").expect("agent present");
         assert_eq!(e.card.id(), "agent-1");
         // get by matching tag
-        assert!(mgr.get_agent("agent-1", &["t1".to_string()], TagMatchStrategy::All).is_some());
+        assert!(mgr
+            .get_agent("agent-1", &["t1".to_string()], TagMatchStrategy::All)
+            .is_some());
         // get by mismatched tag -> None
-        assert!(mgr.get_agent("agent-1", &["other".to_string()], TagMatchStrategy::All).is_none());
+        assert!(mgr
+            .get_agent("agent-1", &["other".to_string()], TagMatchStrategy::All)
+            .is_none());
     }
 
     #[test]
@@ -1306,25 +1421,35 @@ mod tests {
         let card = AgentCard::new("agent-2", "Agent Two", "desc");
         mgr.add_agent(card, dummy_factory("agent-2"), "t1");
         // mismatched tag, skip=true -> Ok(None), agent remains
-        assert!(mgr.remove_agent("agent-2", &["nope".to_string()], TagMatchStrategy::All, true).unwrap().is_none());
+        assert!(mgr
+            .remove_agent(
+                "agent-2",
+                &["nope".to_string()],
+                TagMatchStrategy::All,
+                true
+            )
+            .unwrap()
+            .is_none());
         assert!(mgr.get_agent_by_id("agent-2").is_some());
         // matching tag -> removed
-        assert!(mgr.remove_agent("agent-2", &["t1".to_string()], TagMatchStrategy::All, true).unwrap().is_some());
+        assert!(mgr
+            .remove_agent("agent-2", &["t1".to_string()], TagMatchStrategy::All, true)
+            .unwrap()
+            .is_some());
         assert!(mgr.get_agent_by_id("agent-2").is_none());
     }
 
     #[test]
     fn resource_mgr_remove_agent_skip_false_errors() {
         let mut mgr = ResourceMgr::new();
-        assert!(mgr.remove_agent("ghost", &[], TagMatchStrategy::All, false).is_err());
+        assert!(mgr
+            .remove_agent("ghost", &[], TagMatchStrategy::All, false)
+            .is_err());
     }
 
     #[test]
     fn agent_entry_build_produces_instance() {
-        let entry = AgentEntry::new(
-            AgentCard::new("x", "X", "d"),
-            dummy_factory("x"),
-        );
+        let entry = AgentEntry::new(AgentCard::new("x", "X", "d"), dummy_factory("x"));
         let agent = entry.build();
         assert_eq!(agent.card().id(), "x");
     }
@@ -1413,7 +1538,9 @@ mod tests {
     async fn mcp_add_server_registers_tools() {
         ensure_mock_mcp_provider();
         let mut mgr = ResourceMgr::new();
-        let results = mgr.add_mcp_server(mock_mcp_config("srv-1"), "tag-1", None).await;
+        let results = mgr
+            .add_mcp_server(mock_mcp_config("srv-1"), "tag-1", None)
+            .await;
         assert_eq!(results.len(), 1);
         assert!(results[0].is_ok());
         assert_eq!(mgr.list_tools().len(), 2);
@@ -1428,7 +1555,8 @@ mod tests {
     async fn mcp_get_tool_infos_and_tools() {
         ensure_mock_mcp_provider();
         let mut mgr = ResourceMgr::new();
-        mgr.add_mcp_server(mock_mcp_config("srv-2"), "t", None).await;
+        mgr.add_mcp_server(mock_mcp_config("srv-2"), "t", None)
+            .await;
         let infos = mgr.get_mcp_tool_infos(&[], "srv-2");
         assert_eq!(infos.len(), 2);
         let names: Vec<&str> = infos.iter().map(|i| i.name.as_str()).collect();
@@ -1442,7 +1570,8 @@ mod tests {
     async fn mcp_remove_server_drops_tools() {
         ensure_mock_mcp_provider();
         let mut mgr = ResourceMgr::new();
-        mgr.add_mcp_server(mock_mcp_config("srv-3"), "t", None).await;
+        mgr.add_mcp_server(mock_mcp_config("srv-3"), "t", None)
+            .await;
         assert_eq!(mgr.list_tools().len(), 2);
         let results = mgr
             .remove_mcp_server(Some("srv-3"), None, &[], TagMatchStrategy::All, true)
@@ -1457,8 +1586,11 @@ mod tests {
     async fn mcp_add_duplicate_server_errors() {
         ensure_mock_mcp_provider();
         let mut mgr = ResourceMgr::new();
-        mgr.add_mcp_server(mock_mcp_config("srv-4"), "t", None).await;
-        let results = mgr.add_mcp_server(mock_mcp_config("srv-4"), "t", None).await;
+        mgr.add_mcp_server(mock_mcp_config("srv-4"), "t", None)
+            .await;
+        let results = mgr
+            .add_mcp_server(mock_mcp_config("srv-4"), "t", None)
+            .await;
         assert!(results[0].is_error());
     }
 

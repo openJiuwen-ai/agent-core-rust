@@ -408,7 +408,11 @@ impl CallbackMetrics {
         result.insert("avg_time".into(), Value::from(avg));
         result.insert(
             "min_time".into(),
-            Value::from(if g.min_time != f64::MAX { g.min_time } else { 0.0 }),
+            Value::from(if g.min_time != f64::MAX {
+                g.min_time
+            } else {
+                0.0
+            }),
         );
         result.insert("max_time".into(), Value::from(g.max_time));
         result.insert("error_count".into(), Value::from(g.error_count));
@@ -442,7 +446,11 @@ impl CallbackMetricsBuilder {
             inner: Mutex::new(CallbackMetricsInner {
                 call_count: self.call_count,
                 total_time: self.total_time,
-                min_time: if self.min_time == 0.0 { f64::MAX } else { self.min_time },
+                min_time: if self.min_time == 0.0 {
+                    f64::MAX
+                } else {
+                    self.min_time
+                },
                 max_time: self.max_time,
                 error_count: self.error_count,
                 last_call_time: self.last_call_time,
@@ -484,10 +492,7 @@ impl FilterResult {
     }
 
     /// Create a CONTINUE result with modified arguments.
-    pub fn continue_result_with(
-        args: Vec<Value>,
-        kwargs: HashMap<String, Value>,
-    ) -> Self {
+    pub fn continue_result_with(args: Vec<Value>, kwargs: HashMap<String, Value>) -> Self {
         Self {
             action: FilterAction::Continue,
             modified_args: Some(args),
@@ -757,7 +762,10 @@ mod tests {
     #[test]
     fn chain_action_roundtrip() {
         assert_eq!(ChainAction::Break.as_str(), "break");
-        assert_eq!(ChainAction::from_str("ROLLBACK"), Some(ChainAction::Rollback));
+        assert_eq!(
+            ChainAction::from_str("ROLLBACK"),
+            Some(ChainAction::Rollback)
+        );
     }
 
     #[test]
@@ -768,9 +776,7 @@ mod tests {
 
     #[test]
     fn callback_info_builder_defaults() {
-        let info = CallbackInfo::builder()
-            .callback_name("my-cb")
-            .build();
+        let info = CallbackInfo::builder().callback_name("my-cb").build();
         assert_eq!(info.namespace, "default");
         assert!(info.enabled);
         assert_eq!(info.priority, 0);
@@ -811,7 +817,10 @@ mod tests {
 
     #[test]
     fn filter_result_constructors() {
-        assert_eq!(FilterResult::continue_result().action, FilterAction::Continue);
+        assert_eq!(
+            FilterResult::continue_result().action,
+            FilterAction::Continue
+        );
         let s = FilterResult::skip_result("nope");
         assert_eq!(s.action, FilterAction::Skip);
         assert_eq!(s.reason.as_deref(), Some("nope"));
@@ -829,7 +838,10 @@ mod tests {
         assert_eq!(ctx.all_results().len(), 2);
         ctx.set_metadata("k", Value::from("v"));
         assert_eq!(ctx.get_metadata("k", Value::Null), Value::from("v"));
-        assert_eq!(ctx.get_metadata("missing", Value::from(42)), Value::from(42));
+        assert_eq!(
+            ctx.get_metadata("missing", Value::from(42)),
+            Value::from(42)
+        );
         assert!(ctx.elapsed_time() >= 0.0);
     }
 }

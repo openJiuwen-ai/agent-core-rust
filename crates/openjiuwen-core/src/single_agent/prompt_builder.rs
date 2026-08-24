@@ -128,7 +128,8 @@ impl PromptMode {
 }
 
 /// Minimal-mode section allow-list (java `MINIMAL_SECTIONS`).
-pub const MINIMAL_SECTIONS: &[&str] = &["identity", "safety", "skills", "tools", "runtime", "memory"];
+pub const MINIMAL_SECTIONS: &[&str] =
+    &["identity", "safety", "skills", "tools", "runtime", "memory"];
 
 /// System prompt builder — assembles sections into a system prompt.
 ///

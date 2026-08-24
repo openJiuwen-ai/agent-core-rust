@@ -57,8 +57,14 @@ impl DefaultPlanner {
         let query_text = event.content.query_text();
         let desc = format!("Planner task for message: {}", query_text);
         let mut meta = Map::new();
-        meta.insert("original_message_id".to_string(), Value::String(event.event_id.clone()));
-        meta.insert("task_source".to_string(), Value::String("planner".to_string()));
+        meta.insert(
+            "original_message_id".to_string(),
+            Value::String(event.event_id.clone()),
+        );
+        meta.insert(
+            "task_source".to_string(),
+            Value::String("planner".to_string()),
+        );
         Task {
             task_type: TaskType::Undefined,
             description: Some(desc),
@@ -72,7 +78,10 @@ impl DefaultPlanner {
     /// `createDefaultTask(Intent)`.
     fn create_default_task_from_intent(_intent: &Intent) -> Task {
         let mut meta = Map::new();
-        meta.insert("task_source".to_string(), Value::String("planner".to_string()));
+        meta.insert(
+            "task_source".to_string(),
+            Value::String("planner".to_string()),
+        );
         Task {
             task_type: TaskType::Undefined,
             description: Some("Planner task from intent".to_string()),
@@ -104,14 +113,21 @@ mod tests {
             .unwrap();
         assert_eq!(task.task_type, TaskType::Undefined);
         assert_eq!(task.status, TaskStatus::Pending);
-        assert_eq!(task.description.as_deref(), Some("Planner task from intent"));
-        assert_eq!(task.metadata.get("task_source"), Some(&Value::String("planner".into())));
+        assert_eq!(
+            task.description.as_deref(),
+            Some("Planner task from intent")
+        );
+        assert_eq!(
+            task.metadata.get("task_source"),
+            Some(&Value::String("planner".into()))
+        );
     }
 
     #[tokio::test]
     async fn process_message_carries_event_id() {
         let p = DefaultPlanner::new(None, None, None);
-        let event = Event::create_user_event(Some(Value::String("hi".into())), "c", None, Map::new());
+        let event =
+            Event::create_user_event(Some(Value::String("hi".into())), "c", None, Map::new());
         let tasks = p.process_message(&event).await;
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].task_type, TaskType::Undefined);

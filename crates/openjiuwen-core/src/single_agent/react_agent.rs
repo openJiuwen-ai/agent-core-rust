@@ -3,19 +3,19 @@ use futures::Stream;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::context_engine::context::ModelContext;
 use crate::context_engine::engine::ContextEngine;
 use crate::foundation::llm::chunk::AssistantMessageChunk;
 use crate::foundation::llm::message::{AssistantMessage, BaseMessage, SystemMessage, ToolMessage};
 use crate::foundation::llm::model::Model;
 use crate::foundation::tool::tool_info::ToolInfo;
-use crate::session::session::{Session, create_agent_session};
+use crate::session::session::{create_agent_session, Session};
 use crate::session::stream::OutputSchema;
 use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
 use crate::single_agent::agent_callback_manager::{AgentCallback, AgentCallbackManager};
-use crate::single_agent::base::BaseAgent;
 use crate::single_agent::agent_card::AgentCard;
+use crate::single_agent::base::BaseAgent;
 use crate::single_agent::prompt_builder::{PromptSection, SystemPromptBuilder};
 use crate::single_agent::rail::{
     AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail, InvokeInputs,
@@ -138,7 +138,8 @@ impl ReActAgent {
         }
         // (Re)apply processor specs so a configure() with new processors takes
         // effect on subsequently-created contexts.
-        self.context_engine.set_processor_specs(self.config.context_processors.clone());
+        self.context_engine
+            .set_processor_specs(self.config.context_processors.clone());
 
         // Re-init memory scope if changed (deferred - LongTermMemory not ported).
         if old_config.mem_scope_id != self.config.mem_scope_id {
@@ -161,7 +162,10 @@ impl ReActAgent {
     /// builder with the config's `prompt_mode` (java 2-arg ctor
     /// `new SystemPromptBuilder(DEFAULT_LANGUAGE, promptMode)`).
     fn rebuild_prompt_builder_from_config(&mut self) {
-        let system_content = self.config.prompt_template.iter()
+        let system_content = self
+            .config
+            .prompt_template
+            .iter()
             .filter_map(|msg| {
                 if msg.get("role").and_then(|r| r.as_str()) == Some("system") {
                     msg.get("content").and_then(|c| c.as_str())
@@ -177,7 +181,10 @@ impl ReActAgent {
             &self.config.prompt_mode,
         );
         self.prompt_builder.add_section(PromptSection::single(
-            "cn", "identity", system_content, 10,
+            "cn",
+            "identity",
+            system_content,
+            10,
         ));
     }
 
@@ -243,9 +250,12 @@ impl ReActAgent {
     /// as two shared disjoint field borrows (split borrowing).
     fn ensure_llm(&mut self) -> Result<(), BaseError> {
         if self.llm.is_none() {
-            let client_config = self.config.model_client_config.as_ref()
-                .ok_or_else(|| build_error(StatusCode::ModelServiceConfigError,
-                    "model_client_config is required"))?;
+            let client_config = self.config.model_client_config.as_ref().ok_or_else(|| {
+                build_error(
+                    StatusCode::ModelServiceConfigError,
+                    "model_client_config is required",
+                )
+            })?;
             let model_config = self.config.model_config_obj.clone().unwrap_or_default();
             self.llm = Some(Model::new(client_config.clone(), Some(model_config))?);
         }
@@ -320,10 +330,7 @@ impl ReActAgent {
     /// Stash the model response onto the `ModelCallInputs` in `ctx.inputs`
     /// (java `inputs.setResponse(aiMessage)`) so an AFTER_MODEL_CALL rail can
     /// read it. Round-trips through serde since `ctx.inputs` is a `Value`.
-    fn stash_model_response(
-        ctx: &mut AgentCallbackContext<'_>,
-        response: &AssistantMessage,
-    ) {
+    fn stash_model_response(ctx: &mut AgentCallbackContext<'_>, response: &AssistantMessage) {
         if let Ok(mut inputs) = serde_json::from_value::<ModelCallInputs>(ctx.inputs.clone()) {
             inputs.response = serde_json::to_value(response).ok();
             ctx.inputs = serde_json::to_value(&inputs).unwrap_or(serde_json::Value::Null);
@@ -460,9 +467,7 @@ impl ReActAgent {
                                 .await;
                         }
                         if let Some(rc) = &chunk.reasoning_content {
-                            let _ = session
-                                .write_stream(OutputSchema::llm_reasoning(rc))
-                                .await;
+                            let _ = session.write_stream(OutputSchema::llm_reasoning(rc)).await;
                         }
                         // usage_metadata is NOT emitted per-chunk (would
                         // over-count MODEL_CALL_END); accumulate + emit once
@@ -549,7 +554,13 @@ impl ReActAgent {
         Self::prepare_model_call_inputs(ctx, &messages, tools);
         let model_name = self.config.model_name.clone();
         Self::railed_model_stream_call(
-            ctx, llm, Some(firer), session, &model_name, &messages, Some(tools),
+            ctx,
+            llm,
+            Some(firer),
+            session,
+            &model_name,
+            &messages,
+            Some(tools),
         )
         .await
     }
@@ -557,10 +568,7 @@ impl ReActAgent {
     /// Drain pending steering instructions and inject them as a user message
     /// into the context. Port of java `injectPendingSteering`. No-op when no
     /// steering queue is bound or the queue is empty.
-    async fn inject_pending_steering(
-        ctx: &AgentCallbackContext<'_>,
-        context: &mut ModelContext,
-    ) {
+    async fn inject_pending_steering(ctx: &AgentCallbackContext<'_>, context: &mut ModelContext) {
         let steering = ctx.drain_steering();
         if steering.is_empty() {
             return;
@@ -588,16 +596,17 @@ impl ReActAgent {
 
         let mut context = self.context_engine.create_context(session.get_session_id());
 
-        context.add_message(BaseMessage {
-            role: "user".to_string(),
-            content: serde_json::Value::String(query.to_string()),
-            name: None,
-            tool_call_id: None,
-            tool_calls: None,
-            reasoning_content: None,
-            metadata: None,
-        })
-        .await;
+        context
+            .add_message(BaseMessage {
+                role: "user".to_string(),
+                content: serde_json::Value::String(query.to_string()),
+                name: None,
+                tool_call_id: None,
+                tool_calls: None,
+                reasoning_content: None,
+                metadata: None,
+            })
+            .await;
 
         let tools = self.ability_manager.list_tool_info();
 
@@ -633,7 +642,11 @@ impl ReActAgent {
 
         if loop_result.is_none() {
             for iteration in 0..self.config.max_iterations {
-                log::info!("ReAct iteration {}/{}", iteration + 1, self.config.max_iterations);
+                log::info!(
+                    "ReAct iteration {}/{}",
+                    iteration + 1,
+                    self.config.max_iterations
+                );
 
                 // injectPendingSteering: drain any steering instructions queued
                 // by a rail and inject them as a user message.
@@ -675,16 +688,17 @@ impl ReActAgent {
 
                 // Add assistant message to context (preserving tool_calls and
                 // reasoning_content for the next LLM round).
-                context.add_message(BaseMessage {
-                    role: "assistant".to_string(),
-                    content: ai_message.content.clone(),
-                    name: None,
-                    tool_call_id: None,
-                    tool_calls: ai_message.tool_calls.clone(),
-                    reasoning_content: ai_message.reasoning_content.clone(),
-                    metadata: None,
-                })
-                .await;
+                context
+                    .add_message(BaseMessage {
+                        role: "assistant".to_string(),
+                        content: ai_message.content.clone(),
+                        name: None,
+                        tool_call_id: None,
+                        tool_calls: ai_message.tool_calls.clone(),
+                        reasoning_content: ai_message.reasoning_content.clone(),
+                        metadata: None,
+                    })
+                    .await;
 
                 if !ai_message.has_tool_calls() {
                     loop_result = Some(serde_json::json!({
@@ -791,16 +805,17 @@ impl ReActAgent {
                         .unwrap_or("");
                     let effective_msg = tool_msg_after_rails(&ctx, tool_msg.as_ref(), tc_id);
                     if let Some(msg) = effective_msg.as_ref() {
-                        context.add_message(BaseMessage {
-                            role: "tool".to_string(),
-                            content: msg.content.clone(),
-                            name: msg.name.clone(),
-                            tool_call_id: Some(tc_id.to_string()),
-                            tool_calls: None,
-                            reasoning_content: None,
-                            metadata: msg.metadata.clone(),
-                        })
-                        .await;
+                        context
+                            .add_message(BaseMessage {
+                                role: "tool".to_string(),
+                                content: msg.content.clone(),
+                                name: msg.name.clone(),
+                                tool_call_id: Some(tc_id.to_string()),
+                                tool_calls: None,
+                                reasoning_content: None,
+                                metadata: msg.metadata.clone(),
+                            })
+                            .await;
                     }
                 }
 
@@ -823,10 +838,12 @@ impl ReActAgent {
             return Ok(ff.result);
         }
 
-        Ok(loop_result.unwrap_or_else(|| serde_json::json!({
-            "output": "Max iterations reached without completion",
-            "result_type": "error",
-        })))
+        Ok(loop_result.unwrap_or_else(|| {
+            serde_json::json!({
+                "output": "Max iterations reached without completion",
+                "result_type": "error",
+            })
+        }))
     }
 
     /// Core ReAct loop - stream mode.
@@ -842,16 +859,17 @@ impl ReActAgent {
         // prior messages into the context so the LLM sees the full history.
         let mut context = self.context_engine.recover_context(session).await?;
 
-        context.add_message(BaseMessage {
-            role: "user".to_string(),
-            content: serde_json::Value::String(query.to_string()),
-            name: None,
-            tool_call_id: None,
-            tool_calls: None,
-            reasoning_content: None,
-            metadata: None,
-        })
-        .await;
+        context
+            .add_message(BaseMessage {
+                role: "user".to_string(),
+                content: serde_json::Value::String(query.to_string()),
+                name: None,
+                tool_call_id: None,
+                tool_calls: None,
+                reasoning_content: None,
+                metadata: None,
+            })
+            .await;
 
         let tools = self.ability_manager.list_tool_info();
 
@@ -891,18 +909,20 @@ impl ReActAgent {
                 // callModel (railed streaming: BeforeModelCall -> stream ->
                 // AfterModelCall, chunks written to session, OnModelException +
                 // retry on failure). On a terminal error AfterInvoke still fires.
-                let model_outcome =
-                    match self.call_model_stream(&mut ctx, &context, &tools, session).await {
-                        Ok(o) => o,
-                        Err(e) => {
-                            ctx.fire(
-                                AgentCallbackEvent::AfterInvoke,
-                                Some(&self.callback_manager as &dyn AgentCallbackFirer),
-                            )
-                            .await;
-                            return Err(e);
-                        }
-                    };
+                let model_outcome = match self
+                    .call_model_stream(&mut ctx, &context, &tools, session)
+                    .await
+                {
+                    Ok(o) => o,
+                    Err(e) => {
+                        ctx.fire(
+                            AgentCallbackEvent::AfterInvoke,
+                            Some(&self.callback_manager as &dyn AgentCallbackFirer),
+                        )
+                        .await;
+                        return Err(e);
+                    }
+                };
 
                 // Force-finish requested during the model call -> break.
                 if let Some(ff) = ctx.consume_force_finish() {
@@ -923,16 +943,17 @@ impl ReActAgent {
                     }
                 };
 
-                context.add_message(BaseMessage {
-                    role: "assistant".to_string(),
-                    content: ai_message.content.clone(),
-                    name: None,
-                    tool_call_id: None,
-                    tool_calls: ai_message.tool_calls.clone(),
-                    reasoning_content: ai_message.reasoning_content.clone(),
-                    metadata: None,
-                })
-                .await;
+                context
+                    .add_message(BaseMessage {
+                        role: "assistant".to_string(),
+                        content: ai_message.content.clone(),
+                        name: None,
+                        tool_call_id: None,
+                        tool_calls: ai_message.tool_calls.clone(),
+                        reasoning_content: ai_message.reasoning_content.clone(),
+                        metadata: None,
+                    })
+                    .await;
 
                 if !ai_message.has_tool_calls() {
                     let output = ai_message.content_str();
@@ -940,7 +961,8 @@ impl ReActAgent {
                     // post_agent_execute: persist the completed conversation (final
                     // answer included) so a restart resumes from here. Mirrors
                     // Python's post_agent_execute -> agent_storage.save(session).
-                    self.context_engine.update_context(session.get_session_id(), context);
+                    self.context_engine
+                        .update_context(session.get_session_id(), context);
                     if let Err(e) = self.context_engine.save_contexts(session).await {
                         log::warn!(
                             "checkpointer save (answer) failed for session {}: {}",
@@ -1056,16 +1078,17 @@ impl ReActAgent {
                         .unwrap_or("");
                     let effective_msg = tool_msg_after_rails(&ctx, tool_msg.as_ref(), tc_id);
                     if let Some(msg) = effective_msg.as_ref() {
-                        context.add_message(BaseMessage {
-                            role: "tool".to_string(),
-                            content: msg.content.clone(),
-                            name: msg.name.clone(),
-                            tool_call_id: Some(tc_id.to_string()),
-                            tool_calls: None,
-                            reasoning_content: None,
-                            metadata: msg.metadata.clone(),
-                        })
-                        .await;
+                        context
+                            .add_message(BaseMessage {
+                                role: "tool".to_string(),
+                                content: msg.content.clone(),
+                                name: msg.name.clone(),
+                                tool_call_id: Some(tc_id.to_string()),
+                                tool_calls: None,
+                                reasoning_content: None,
+                                metadata: msg.metadata.clone(),
+                            })
+                            .await;
                     }
                 }
 
@@ -1081,7 +1104,8 @@ impl ReActAgent {
                 // save_contexts(session) calls after each tool round. Clone into
                 // the engine (the local `context` stays alive for the next
                 // iteration) - ModelContext is cheap to clone (Vec of messages).
-                self.context_engine.update_context(session.get_session_id(), context.clone());
+                self.context_engine
+                    .update_context(session.get_session_id(), context.clone());
                 if let Err(e) = self.context_engine.save_contexts(session).await {
                     log::warn!(
                         "checkpointer save (tool round) failed for session {}: {}",
@@ -1106,7 +1130,9 @@ impl ReActAgent {
         match loop_result {
             Some(result) => Ok(result),
             None => {
-                let _ = session.write_stream(OutputSchema::error("Max iterations reached")).await;
+                let _ = session
+                    .write_stream(OutputSchema::error("Max iterations reached"))
+                    .await;
                 Ok(serde_json::json!({
                     "output": "Max iterations reached without completion",
                     "result_type": "error",
@@ -1216,11 +1242,21 @@ pub(crate) fn tool_msg_after_rails(
 
 #[async_trait]
 impl BaseAgent for ReActAgent {
-    fn card(&self) -> &AgentCard { &self.card }
-    fn ability_manager(&self) -> &BaseAbilityManager { &self.ability_manager }
-    fn ability_manager_mut(&mut self) -> &mut BaseAbilityManager { &mut self.ability_manager }
-    fn prompt_builder(&self) -> &SystemPromptBuilder { &self.prompt_builder }
-    fn prompt_builder_mut(&mut self) -> &mut SystemPromptBuilder { &mut self.prompt_builder }
+    fn card(&self) -> &AgentCard {
+        &self.card
+    }
+    fn ability_manager(&self) -> &BaseAbilityManager {
+        &self.ability_manager
+    }
+    fn ability_manager_mut(&mut self) -> &mut BaseAbilityManager {
+        &mut self.ability_manager
+    }
+    fn prompt_builder(&self) -> &SystemPromptBuilder {
+        &self.prompt_builder
+    }
+    fn prompt_builder_mut(&mut self) -> &mut SystemPromptBuilder {
+        &mut self.prompt_builder
+    }
 
     fn agent_callback_manager(&self) -> &AgentCallbackManager {
         &self.callback_manager
@@ -1292,7 +1328,8 @@ impl BaseAgent for ReActAgent {
         callback: Arc<dyn AgentCallback>,
         priority: i32,
     ) {
-        self.callback_manager.register_callback(event, callback, priority);
+        self.callback_manager
+            .register_callback(event, callback, priority);
     }
 
     /// Unregister a rail. Mirrors java `BaseAgent.unregisterRail(rail)`: removes
@@ -1344,7 +1381,10 @@ impl BaseAgent for ReActAgent {
         inputs: serde_json::Value,
         session: Option<Session>,
     ) -> Result<serde_json::Value, BaseError> {
-        let query = inputs.get("query").and_then(|q| q.as_str()).unwrap_or("")
+        let query = inputs
+            .get("query")
+            .and_then(|q| q.as_str())
+            .unwrap_or("")
             .to_string();
         let conversation_id = inputs.get("conversation_id").and_then(|c| c.as_str());
 
@@ -1408,7 +1448,11 @@ mod tests {
 
     /// Build a config with the given system-role prompt content, prompt mode,
     /// and optional `sys_operation_id`.
-    fn config_with(system_content: &str, prompt_mode: &str, sysop: Option<&str>) -> ReActAgentConfig {
+    fn config_with(
+        system_content: &str,
+        prompt_mode: &str,
+        sysop: Option<&str>,
+    ) -> ReActAgentConfig {
         let mut cfg = ReActAgentConfig::default();
         if !system_content.is_empty() {
             cfg.prompt_template = vec![serde_json::json!({
@@ -1813,16 +1857,10 @@ mod tests {
         };
         let mut ctx = AgentCallbackContext::new();
         let messages: Vec<BaseMessage> = vec![];
-        let outcome = ReActAgent::railed_model_call(
-            &mut ctx,
-            &model,
-            Some(&firer),
-            "stub",
-            &messages,
-            None,
-        )
-        .await
-        .unwrap();
+        let outcome =
+            ReActAgent::railed_model_call(&mut ctx, &model, Some(&firer), "stub", &messages, None)
+                .await
+                .unwrap();
         assert!(outcome.is_some());
         assert_eq!(outcome.unwrap().content_str(), "hello");
         // Success path: BeforeModelCall -> (body) -> AfterModelCall.
@@ -1857,16 +1895,10 @@ mod tests {
         };
         let mut ctx = AgentCallbackContext::new();
         let messages: Vec<BaseMessage> = vec![];
-        let outcome = ReActAgent::railed_model_call(
-            &mut ctx,
-            &model,
-            Some(&firer),
-            "stub",
-            &messages,
-            None,
-        )
-        .await
-        .unwrap();
+        let outcome =
+            ReActAgent::railed_model_call(&mut ctx, &model, Some(&firer), "stub", &messages, None)
+                .await
+                .unwrap();
         assert_eq!(outcome.unwrap().content_str(), "recovered");
         // 3 model calls: 2 failed + 1 success.
         assert_eq!(*calls.lock().unwrap(), 3);
@@ -1915,16 +1947,10 @@ mod tests {
         };
         let mut ctx = AgentCallbackContext::new();
         let messages: Vec<BaseMessage> = vec![];
-        let err = ReActAgent::railed_model_call(
-            &mut ctx,
-            &model,
-            Some(&firer),
-            "stub",
-            &messages,
-            None,
-        )
-        .await
-        .unwrap_err();
+        let err =
+            ReActAgent::railed_model_call(&mut ctx, &model, Some(&firer), "stub", &messages, None)
+                .await
+                .unwrap_err();
         assert_eq!(err.status(), StatusCode::ModelServiceConfigError);
         assert_eq!(*calls.lock().unwrap(), 1); // single attempt, no retry
         let got = events.lock().unwrap().clone();
@@ -1961,16 +1987,10 @@ mod tests {
         };
         let mut ctx = AgentCallbackContext::new();
         let messages: Vec<BaseMessage> = vec![];
-        let outcome = ReActAgent::railed_model_call(
-            &mut ctx,
-            &model,
-            Some(&firer),
-            "stub",
-            &messages,
-            None,
-        )
-        .await
-        .unwrap();
+        let outcome =
+            ReActAgent::railed_model_call(&mut ctx, &model, Some(&firer), "stub", &messages, None)
+                .await
+                .unwrap();
         // Force-finish before body -> Skipped (Ok(None)); model NOT invoked.
         assert!(outcome.is_none());
         assert_eq!(*calls.lock().unwrap(), 0);
@@ -2010,7 +2030,10 @@ mod tests {
         // Queue drained.
         assert!(queue.items.lock().unwrap().is_empty());
         // A [STEERING] user message was appended.
-        let last = context.get_messages().last().expect("steering message added");
+        let last = context
+            .get_messages()
+            .last()
+            .expect("steering message added");
         assert_eq!(last.role, "user");
         let content = last.content.as_str().expect("string content");
         assert!(content.contains("[STEERING]"), "got: {content}");
@@ -2061,10 +2084,7 @@ mod tests {
         let mut session = create_agent_session(Some("sess-invoke"), Some("a1"));
         let result = agent.react_loop_invoke(&mut session, "hi").await.unwrap();
         // Stub returns "done" (no tool_calls) -> answer on iteration 1.
-        assert_eq!(
-            result.get("output").and_then(|v| v.as_str()),
-            Some("done")
-        );
+        assert_eq!(result.get("output").and_then(|v| v.as_str()), Some("done"));
         assert_eq!(
             *events.lock().unwrap(),
             vec![

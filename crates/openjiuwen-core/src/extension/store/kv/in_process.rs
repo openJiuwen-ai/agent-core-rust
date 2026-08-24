@@ -175,7 +175,13 @@ impl InProcessRedisClient {
         false
     }
 
-    fn set_internal(&self, key: &str, value: RedisValue, nx: bool, expiry_secs: Option<u64>) -> bool {
+    fn set_internal(
+        &self,
+        key: &str,
+        value: RedisValue,
+        nx: bool,
+        expiry_secs: Option<u64>,
+    ) -> bool {
         self.cleanup_if_expired(key);
         let mut v = match self.values.lock() {
             Ok(v) => v,
@@ -613,8 +619,12 @@ mod tests {
     #[test]
     fn exclusive_set_blocks_when_present() {
         let s = manual_store();
-        assert!(BaseKVStore::exclusive_set(&s, "lock", &RedisValue::String("a".into()), None).unwrap());
-        assert!(!BaseKVStore::exclusive_set(&s, "lock", &RedisValue::String("b".into()), None).unwrap());
+        assert!(
+            BaseKVStore::exclusive_set(&s, "lock", &RedisValue::String("a".into()), None).unwrap()
+        );
+        assert!(
+            !BaseKVStore::exclusive_set(&s, "lock", &RedisValue::String("b".into()), None).unwrap()
+        );
         assert_eq!(
             BaseKVStore::get(&s, "lock").unwrap(),
             RedisValue::String("a".into())
@@ -624,13 +634,22 @@ mod tests {
     #[test]
     fn exclusive_set_with_expiry_expires_and_releases() {
         let (s, clock) = InProcessRedisClient::with_manual_clock(1_000_000);
-        assert!(BaseKVStore::exclusive_set(&s, "lock", &RedisValue::String("a".into()), Some(5)).unwrap());
-        assert!(!BaseKVStore::exclusive_set(&s, "lock", &RedisValue::String("b".into()), Some(5)).unwrap());
+        assert!(
+            BaseKVStore::exclusive_set(&s, "lock", &RedisValue::String("a".into()), Some(5))
+                .unwrap()
+        );
+        assert!(
+            !BaseKVStore::exclusive_set(&s, "lock", &RedisValue::String("b".into()), Some(5))
+                .unwrap()
+        );
         assert!(BaseKVStore::is_exists(&s, "lock").unwrap());
         clock.advance(6);
         assert!(!BaseKVStore::is_exists(&s, "lock").unwrap());
         // After expiry, a new exclusive set succeeds.
-        assert!(BaseKVStore::exclusive_set(&s, "lock", &RedisValue::String("c".into()), Some(5)).unwrap());
+        assert!(
+            BaseKVStore::exclusive_set(&s, "lock", &RedisValue::String("c".into()), Some(5))
+                .unwrap()
+        );
     }
 
     #[test]
@@ -733,7 +752,9 @@ mod tests {
         let s = manual_store();
         BaseKVStore::set(&s, "k", &RedisValue::String("v".into())).unwrap();
         RedisClient::expire(&s, "k", 5).unwrap();
-        let mut pipe = RedisClient::pipeline(&s).unwrap().expect("pipeline supported");
+        let mut pipe = RedisClient::pipeline(&s)
+            .unwrap()
+            .expect("pipeline supported");
         assert!(pipe.expire("k", 10));
         assert!(pipe.execute());
         assert!(BaseKVStore::is_exists(&s, "k").unwrap());
@@ -744,7 +765,9 @@ mod tests {
         let s = manual_store();
         BaseKVStore::set(&s, "a", &RedisValue::String("1".into())).unwrap();
         BaseKVStore::set(&s, "b", &RedisValue::String("2".into())).unwrap();
-        let r = RedisClient::delete_many(&s, &["a", "b", "missing"]).unwrap().unwrap();
+        let r = RedisClient::delete_many(&s, &["a", "b", "missing"])
+            .unwrap()
+            .unwrap();
         match r {
             RedisValue::Long(n) => assert_eq!(n, 2),
             _ => panic!("expected long"),

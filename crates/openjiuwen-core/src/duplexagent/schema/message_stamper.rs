@@ -100,7 +100,10 @@ pub fn stamp_user(query: &str, task_id: &str, ua_turn_seq: i32) -> BaseMessage {
 /// `markModelCallEphemeral(T)`.
 pub fn mark_model_call_ephemeral(msg: &mut BaseMessage) {
     let mut meta = metadata_map_owned(&msg.metadata);
-    meta.insert(MessageMetadataKeys::MODEL_CALL_EPHEMERAL_KEY.to_string(), Value::Bool(true));
+    meta.insert(
+        MessageMetadataKeys::MODEL_CALL_EPHEMERAL_KEY.to_string(),
+        Value::Bool(true),
+    );
     msg.metadata = some_or_none(meta);
 }
 
@@ -139,7 +142,10 @@ pub fn stamp_background_completion_user(query: &str, task_id: &str) -> BaseMessa
 
 /// Stamp an assistant message for a background-completion round - mirrors
 /// Java `stampBackgroundCompletionAssistant`.
-pub fn stamp_background_completion_assistant(assistant: &BaseMessage, task_id: &str) -> BaseMessage {
+pub fn stamp_background_completion_assistant(
+    assistant: &BaseMessage,
+    task_id: &str,
+) -> BaseMessage {
     let mut msg = stamp_assistant(assistant, task_id, -1);
     let mut meta = metadata_map_owned(&msg.metadata);
     meta.insert(

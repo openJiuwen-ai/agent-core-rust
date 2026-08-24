@@ -32,8 +32,8 @@
 //! JSON out), matching the MCP bridge.
 
 pub mod client;
-pub mod dispatch;
 pub mod discovery;
+pub mod dispatch;
 pub mod server;
 pub mod stream_mapper;
 pub mod task_store;
@@ -51,8 +51,7 @@ use crate::common::exception::BaseError;
 /// A boxed, sendable async stream of A2A events. `Pin<Box<...>>` because the
 /// underlying LF SDK returns `BoxStream` (`Pin<Box<dyn Stream + Send>>`); we
 /// preserve that shape so the host can drive it with `StreamExt::next`.
-pub type A2aEventStream =
-    Pin<Box<dyn Stream<Item = Result<A2aEvent, BaseError>> + Send>>;
+pub type A2aEventStream = Pin<Box<dyn Stream<Item = Result<A2aEvent, BaseError>> + Send>>;
 
 /// Default call timeout in seconds (mirrors Python `A2ASSECallTool` 180s default).
 pub const DEFAULT_TIMEOUT: f32 = 180.0;
@@ -126,11 +125,7 @@ pub trait A2aClient: Send + Sync {
     ) -> Result<String, BaseError>;
 
     /// Fetch a task by id (`tasks/get`). Returns the raw Task JSON.
-    async fn get_task(
-        &self,
-        task_id: &str,
-        timeout: f32,
-    ) -> Result<serde_json::Value, BaseError>;
+    async fn get_task(&self, task_id: &str, timeout: f32) -> Result<serde_json::Value, BaseError>;
 
     /// Cancel a task by id (`tasks/cancel`). Returns the cancelled Task JSON.
     async fn cancel_task(

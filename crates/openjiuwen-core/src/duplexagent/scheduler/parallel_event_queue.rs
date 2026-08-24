@@ -139,11 +139,7 @@ impl ParallelEventQueue {
     /// re-subscribe.
     pub async fn ensure_subscribed(&self, agent_id: &str, session_id: &str) {
         let input_topic = Self::topic_key(agent_id, session_id, EventType::Input);
-        let exists = self
-            .subscriptions
-            .read()
-            .await
-            .contains_key(&input_topic);
+        let exists = self.subscriptions.read().await.contains_key(&input_topic);
         if !exists {
             let _ = self.subscribe(agent_id, session_id).await;
         }
@@ -304,10 +300,16 @@ mod tests {
             self.input_calls.fetch_add(1, Ordering::SeqCst);
             Some(serde_json::json!({"status": "handled"}))
         }
-        async fn handle_task_interaction(&self, _input: EventHandlerInput) -> Option<serde_json::Value> {
+        async fn handle_task_interaction(
+            &self,
+            _input: EventHandlerInput,
+        ) -> Option<serde_json::Value> {
             None
         }
-        async fn handle_task_completion(&self, _input: EventHandlerInput) -> Option<serde_json::Value> {
+        async fn handle_task_completion(
+            &self,
+            _input: EventHandlerInput,
+        ) -> Option<serde_json::Value> {
             None
         }
         async fn handle_task_failed(&self, _input: EventHandlerInput) -> Option<serde_json::Value> {
@@ -330,8 +332,10 @@ mod tests {
     async fn subscribe_and_publish() {
         let q = make_queue();
         let calls = Arc::new(AtomicUsize::new(0));
-        q.set_event_handler(Arc::new(CountingHandler { input_calls: calls.clone() }))
-            .await;
+        q.set_event_handler(Arc::new(CountingHandler {
+            input_calls: calls.clone(),
+        }))
+        .await;
 
         q.subscribe("a", "s").await.unwrap();
         q.publish_event("a", "s", input_event("hi")).await.unwrap();
@@ -350,8 +354,10 @@ mod tests {
     async fn ref_counting_shared_handlers() {
         let q = make_queue();
         let calls = Arc::new(AtomicUsize::new(0));
-        q.set_event_handler(Arc::new(CountingHandler { input_calls: calls.clone() }))
-            .await;
+        q.set_event_handler(Arc::new(CountingHandler {
+            input_calls: calls.clone(),
+        }))
+        .await;
         let input_topic = ParallelEventQueue::topic_key("a", "s", EventType::Input);
 
         // First stream subscribes.
@@ -448,8 +454,10 @@ mod tests {
         let q = make_queue();
         q.subscribe("a", "s").await.unwrap();
         let calls = Arc::new(AtomicUsize::new(0));
-        q.set_event_handler(Arc::new(CountingHandler { input_calls: calls.clone() }))
-            .await;
+        q.set_event_handler(Arc::new(CountingHandler {
+            input_calls: calls.clone(),
+        }))
+        .await;
         q.publish_event("a", "s", input_event("hi")).await.unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }

@@ -68,7 +68,10 @@ mod tests {
 
     #[test]
     fn delegate_infix_is_stable() {
-        assert_eq!(PendingRemoteDelegationKeys::DELEGATE_SESSION_INFIX, ":delegate:");
+        assert_eq!(
+            PendingRemoteDelegationKeys::DELEGATE_SESSION_INFIX,
+            ":delegate:"
+        );
     }
 
     #[test]

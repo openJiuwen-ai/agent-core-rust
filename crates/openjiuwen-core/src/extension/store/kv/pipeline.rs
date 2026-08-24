@@ -83,12 +83,7 @@ impl KvStorePipeline {
     }
 
     /// Queue a `set` with an expiry in seconds.
-    pub fn set_with_expiry(
-        &self,
-        key: impl Into<String>,
-        value: RedisValue,
-        expiry_secs: u64,
-    ) {
+    pub fn set_with_expiry(&self, key: impl Into<String>, value: RedisValue, expiry_secs: u64) {
         self.push(KvOp::Set {
             key: key.into(),
             value,

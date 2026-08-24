@@ -100,10 +100,19 @@ pub fn get_component_metadata(session: &dyn TraceSession) -> Map<String, Value> 
     let mut m = Map::new();
     m.insert("component_id".into(), Value::String(node_id.to_string()));
     m.insert("component_name".into(), Value::String(node_id.to_string()));
-    m.insert("component_type".into(), Value::String(node_type.to_string()));
-    m.insert("workflow_id".into(), Value::String(session.workflow_id().to_string()));
+    m.insert(
+        "component_type".into(),
+        Value::String(node_type.to_string()),
+    );
+    m.insert(
+        "workflow_id".into(),
+        Value::String(session.workflow_id().to_string()),
+    );
 
-    if let Some(loop_id) = session.state().get_global(&Value::String(LOOP_ID.to_string())) {
+    if let Some(loop_id) = session
+        .state()
+        .get_global(&Value::String(LOOP_ID.to_string()))
+    {
         if let Some(id_str) = loop_id.as_str() {
             m.insert("loop_node_id".into(), Value::String(id_str.to_string()));
             let idx_key = format!("{}{}{}", id_str, NESTED_PATH_SPLIT, INDEX);
@@ -307,8 +316,8 @@ pub fn register_workflow_span_manager(session: &dyn TraceSession) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::callback::CallbackManager;
     use crate::common::exception::build_error;
+    use crate::session::callback::CallbackManager;
     use crate::session::config::Config;
     use crate::session::stream_emitter::StreamWriterManager;
     use crate::session::tracer::span::SpanKind;
@@ -443,7 +452,10 @@ mod tests {
     fn trace_error_records_exception() {
         let s = make_session();
         trace_component_begin(&s, vec![]);
-        trace_error(&s, build_error(crate::common::exception::StatusCode::SessionError, "test"));
+        trace_error(
+            &s,
+            build_error(crate::common::exception::StatusCode::SessionError, "test"),
+        );
         let span = s.tracer.get_workflow_span("node-9", "parent-1").unwrap();
         assert!(span.base.error.is_some());
         assert_eq!(span.base.status.as_deref(), Some("error"));
@@ -500,7 +512,10 @@ mod tests {
         // None of these should panic:
         trace_workflow_start(&s, json!({}));
         trace_component_begin(&s, vec![]);
-        trace_error(&s, build_error(crate::common::exception::StatusCode::SessionError, "test"));
+        trace_error(
+            &s,
+            build_error(crate::common::exception::StatusCode::SessionError, "test"),
+        );
         trace_component_done(&s);
     }
 }

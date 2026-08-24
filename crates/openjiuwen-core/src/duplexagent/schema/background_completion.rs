@@ -19,7 +19,9 @@ pub use super::background_delegation_completion_payload::BackgroundDelegationCom
 impl BackgroundDelegationCompletionPayload {
     /// Build the synthetic user query using the default formatter - mirrors
     /// Java `buildSyntheticUserQuery`.
-    pub fn build_synthetic_user_query(payload: Option<&BackgroundDelegationCompletionPayload>) -> String {
+    pub fn build_synthetic_user_query(
+        payload: Option<&BackgroundDelegationCompletionPayload>,
+    ) -> String {
         format_user_query(payload, None)
     }
 
@@ -49,13 +51,21 @@ impl BackgroundDelegationCompletionPayload {
             InFlightDelegationKeys::METADATA_EVENT_CALL_ID.to_string(),
             Value::String(payload.call_id.clone()),
         );
-        if let Some(host) = payload.host_task_id.as_deref().filter(|s| !s.trim().is_empty()) {
+        if let Some(host) = payload
+            .host_task_id
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
             meta.insert(
                 InFlightDelegationKeys::METADATA_EVENT_HOST_TASK_ID.to_string(),
                 Value::String(host.to_string()),
             );
         }
-        if let Some(a2a) = payload.a2a_task_id.as_deref().filter(|s| !s.trim().is_empty()) {
+        if let Some(a2a) = payload
+            .a2a_task_id
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
             meta.insert(
                 InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID.to_string(),
                 Value::String(a2a.to_string()),
@@ -91,7 +101,8 @@ impl BackgroundCompletionQueryFormatter for DefaultBackgroundCompletionQueryForm
             .filter(|q| !q.trim().is_empty())
             .map(|q| format!("（原请求：{}）", q.trim()))
             .unwrap_or_default();
-        let tool_content = BackgroundDelegationCompletionPayload::format_tool_content(Some(payload));
+        let tool_content =
+            BackgroundDelegationCompletionPayload::format_tool_content(Some(payload));
         format!(
             "后台委派已完成：{}{}。\n工具结果：\n{}",
             payload.tool_name, query_part, tool_content
@@ -127,7 +138,10 @@ impl BackgroundDelegationHandoff {
     /// mirrors Java `forceFinishResult`.
     pub fn force_finish_result() -> Map<String, Value> {
         let mut m = Map::new();
-        m.insert("result_type".into(), Value::String(Self::RESULT_TYPE.to_string()));
+        m.insert(
+            "result_type".into(),
+            Value::String(Self::RESULT_TYPE.to_string()),
+        );
         m
     }
 }
@@ -151,9 +165,19 @@ mod tests {
         let ev = BackgroundDelegationCompletionPayload::to_input_event(&p);
         let meta = ev.base.metadata.as_ref().unwrap().as_object().unwrap();
         assert_eq!(meta[InFlightDelegationKeys::METADATA_EVENT_CALL_ID], "c1");
-        assert_eq!(meta[InFlightDelegationKeys::METADATA_EVENT_TOOL_NAME], "search");
-        assert_eq!(meta[InFlightDelegationKeys::METADATA_EVENT_HOST_TASK_ID], "h1");
-        assert!(meta[InFlightDelegationKeys::METADATA_EVENT_BACKGROUND_COMPLETION].as_bool().unwrap());
+        assert_eq!(
+            meta[InFlightDelegationKeys::METADATA_EVENT_TOOL_NAME],
+            "search"
+        );
+        assert_eq!(
+            meta[InFlightDelegationKeys::METADATA_EVENT_HOST_TASK_ID],
+            "h1"
+        );
+        assert!(
+            meta[InFlightDelegationKeys::METADATA_EVENT_BACKGROUND_COMPLETION]
+                .as_bool()
+                .unwrap()
+        );
         // a2a absent -> not written
         assert!(!meta.contains_key(InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID));
         assert!(BackgroundDelegationCompletionPayload::is_background_completion_input(&ev.base));

@@ -85,7 +85,9 @@ pub trait ProcessorContext: Send {
     /// Downcast to `&mut dyn OffloadCapableContext` when supported. Processors
     /// use this for in-memory offload. Returns `None` for contexts that don't
     /// implement `OffloadCapableContext`.
-    fn as_offload_capable(&mut self) -> Option<&mut dyn crate::context_engine::schema::OffloadCapableContext>;
+    fn as_offload_capable(
+        &mut self,
+    ) -> Option<&mut dyn crate::context_engine::schema::OffloadCapableContext>;
 
     /// Optional `SysOperationRuntime` for filesystem offload (mirrors Java
     /// `ModelContext.sysOperation()`). Returns `None` when no sysop is
@@ -223,10 +225,8 @@ pub fn offload_messages(
                 let content_json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into());
                 let written = write_offload_file(context, path_str, content_json);
                 if written {
-                    let marked = format!(
-                        "{}[[OFFLOAD: handle={}, type=filesystem]]",
-                        content, handle
-                    );
+                    let marked =
+                        format!("{}[[OFFLOAD: handle={}, type=filesystem]]", content, handle);
                     return Some(create_offload_message(
                         role,
                         &marked,
@@ -253,7 +253,10 @@ fn offload_messages_to_memory(
     extra_fields: &HashMap<String, Value>,
 ) -> Option<BaseMessage> {
     // Java format: "[[OFFLOAD: handle=%s, type=%s]]" → handle + type=in_memory.
-    let marked = format!("{}[[OFFLOAD: handle={}, type=in_memory]]", content, offload_handle);
+    let marked = format!(
+        "{}[[OFFLOAD: handle={}, type=in_memory]]",
+        content, offload_handle
+    );
 
     if let Some(offload_capable) = context.as_offload_capable() {
         offload_capable.offload_messages(offload_handle, messages.to_vec());
@@ -270,7 +273,10 @@ fn offload_messages_to_memory(
 /// no per-message map conversion is needed.
 fn build_offload_payload(offload_handle: &str, messages: &[BaseMessage]) -> Value {
     let mut map = serde_json::Map::new();
-    map.insert("offload_handle".into(), Value::String(offload_handle.to_string()));
+    map.insert(
+        "offload_handle".into(),
+        Value::String(offload_handle.to_string()),
+    );
     let msgs: Vec<Value> = messages
         .iter()
         .map(|m| serde_json::to_value(m).unwrap_or(Value::Null))
@@ -286,11 +292,7 @@ fn build_offload_payload(offload_handle: &str, messages: &[BaseMessage]) -> Valu
 /// `sysOperation == null` branch, which returns false for relative paths.
 /// Returns `true` on success, `false` on any error (caller degrades to
 /// in-memory offload, same as Java's false return).
-fn write_offload_file(
-    context: &dyn ProcessorContext,
-    path: &str,
-    content_json: String,
-) -> bool {
+fn write_offload_file(context: &dyn ProcessorContext, path: &str, content_json: String) -> bool {
     if let Some(sysop) = context.sys_operation() {
         return sysop.write_file_sync(path, content_json).is_ok();
     }
@@ -325,8 +327,14 @@ pub fn create_offload_message(
     extra_fields: &HashMap<String, Value>,
 ) -> BaseMessage {
     let mut metadata = serde_json::Map::new();
-    metadata.insert("offload_handle".into(), Value::String(offload_handle.to_string()));
-    metadata.insert("offload_type".into(), Value::String(offload_type.to_string()));
+    metadata.insert(
+        "offload_handle".into(),
+        Value::String(offload_handle.to_string()),
+    );
+    metadata.insert(
+        "offload_type".into(),
+        Value::String(offload_type.to_string()),
+    );
 
     let name = match extra_fields.get("name") {
         Some(Value::String(s)) => Some(s.clone()),
@@ -343,7 +351,10 @@ pub fn create_offload_message(
     };
 
     let tool_calls = if role == "assistant" {
-        extra_fields.get("tool_calls").cloned().filter(|v| !v.is_null())
+        extra_fields
+            .get("tool_calls")
+            .cloned()
+            .filter(|v| !v.is_null())
     } else {
         None
     };
@@ -369,7 +380,9 @@ pub fn create_offload_message(
         content: Value::String(content.to_string()),
         name,
         tool_call_id,
-        tool_calls: tool_calls.and_then(|v| serde_json::from_value::<Vec<crate::foundation::llm::tool_call::ToolCall>>(v).ok()),
+        tool_calls: tool_calls.and_then(|v| {
+            serde_json::from_value::<Vec<crate::foundation::llm::tool_call::ToolCall>>(v).ok()
+        }),
         reasoning_content,
         metadata: Some(Value::Object(metadata)),
     }
@@ -428,7 +441,10 @@ pub fn extract_extra_fields(message: &BaseMessage) -> HashMap<String, Value> {
             }
         }
         if let Some(reasoning) = &message.reasoning_content {
-            extra.insert("reasoning_content".to_string(), Value::String(reasoning.clone()));
+            extra.insert(
+                "reasoning_content".to_string(),
+                Value::String(reasoning.clone()),
+            );
         }
     }
     extra
@@ -460,12 +476,19 @@ mod tests {
         fn workspace_dir(&self) -> &str {
             &self.workspace_dir
         }
-        fn as_offload_capable(&mut self) -> Option<&mut dyn crate::context_engine::schema::OffloadCapableContext> {
-            Some(&mut self.offloaded as &mut dyn crate::context_engine::schema::OffloadCapableContext)
+        fn as_offload_capable(
+            &mut self,
+        ) -> Option<&mut dyn crate::context_engine::schema::OffloadCapableContext> {
+            Some(
+                &mut self.offloaded
+                    as &mut dyn crate::context_engine::schema::OffloadCapableContext,
+            )
         }
     }
 
-    impl crate::context_engine::schema::OffloadCapableContext for RefCell<HashMap<String, Vec<BaseMessage>>> {
+    impl crate::context_engine::schema::OffloadCapableContext
+        for RefCell<HashMap<String, Vec<BaseMessage>>>
+    {
         fn offload_messages(&mut self, offload_handle: &str, messages: Vec<BaseMessage>) {
             self.get_mut().insert(offload_handle.to_string(), messages);
         }
@@ -490,8 +513,14 @@ mod tests {
         assert_eq!(m.role, "user");
         let meta = m.metadata.expect("metadata set");
         let obj = meta.as_object().expect("metadata object");
-        assert_eq!(obj.get("offload_handle").and_then(|v| v.as_str()), Some("h1"));
-        assert_eq!(obj.get("offload_type").and_then(|v| v.as_str()), Some("in_memory"));
+        assert_eq!(
+            obj.get("offload_handle").and_then(|v| v.as_str()),
+            Some("h1")
+        );
+        assert_eq!(
+            obj.get("offload_type").and_then(|v| v.as_str()),
+            Some("in_memory")
+        );
     }
 
     #[test]
@@ -539,7 +568,16 @@ mod tests {
             offloaded: RefCell::new(HashMap::new()),
         };
         let extra = HashMap::new();
-        assert!(offload_messages("user", "x", &[], &mut ctx, None, &OffloadType::InMemory, &extra).is_none());
+        assert!(offload_messages(
+            "user",
+            "x",
+            &[],
+            &mut ctx,
+            None,
+            &OffloadType::InMemory,
+            &extra
+        )
+        .is_none());
     }
 
     /// A `MockContext` variant that carries a `SysOperationRuntime`, to exercise
@@ -562,7 +600,9 @@ mod tests {
         fn workspace_dir(&self) -> &str {
             self.inner.workspace_dir()
         }
-        fn as_offload_capable(&mut self) -> Option<&mut dyn crate::context_engine::schema::OffloadCapableContext> {
+        fn as_offload_capable(
+            &mut self,
+        ) -> Option<&mut dyn crate::context_engine::schema::OffloadCapableContext> {
             self.inner.as_offload_capable()
         }
         fn sys_operation(&self) -> Option<&crate::sys_operation::runtime::SysOperationRuntime> {
@@ -598,20 +638,34 @@ mod tests {
             &to_offload,
             &mut ctx,
             None,
-            &OffloadType::Filesystem { path: Some(path.clone()) },
+            &OffloadType::Filesystem {
+                path: Some(path.clone()),
+            },
             &extra,
         )
         .expect("filesystem offload returns a marker");
         // File written
-        assert!(std::path::Path::new(&path).exists(), "offload file should exist");
+        assert!(
+            std::path::Path::new(&path).exists(),
+            "offload file should exist"
+        );
         let written = std::fs::read_to_string(&path).unwrap();
-        assert!(written.contains("offload_handle"), "payload should carry handle");
-        assert!(written.contains("big result payload"), "payload should carry message content");
+        assert!(
+            written.contains("offload_handle"),
+            "payload should carry handle"
+        );
+        assert!(
+            written.contains("big result payload"),
+            "payload should carry message content"
+        );
         // Marker marked filesystem
         assert!(replacement.content_str().contains("type=filesystem"));
         let meta = replacement.metadata.expect("metadata set");
         let obj = meta.as_object().expect("metadata object");
-        assert_eq!(obj.get("offload_type").and_then(|v| v.as_str()), Some("filesystem"));
+        assert_eq!(
+            obj.get("offload_type").and_then(|v| v.as_str()),
+            Some("filesystem")
+        );
         let _ = std::fs::remove_file(&path);
     }
 
@@ -634,7 +688,9 @@ mod tests {
             &to_offload,
             &mut ctx,
             None,
-            &OffloadType::Filesystem { path: Some("relative/no/abs.json".into()) },
+            &OffloadType::Filesystem {
+                path: Some("relative/no/abs.json".into()),
+            },
             &extra,
         )
         .expect("fallback produced an in-memory marker");
@@ -670,7 +726,9 @@ mod tests {
             &to_offload,
             &mut ctx,
             None,
-            &OffloadType::Filesystem { path: Some(rel.clone()) },
+            &OffloadType::Filesystem {
+                path: Some(rel.clone()),
+            },
             &extra,
         )
         .expect("sysop offload returns a marker");

@@ -120,8 +120,11 @@ mod tests {
             format: "mp3".to_string(),
         };
         let json = serde_json::to_string(&r).unwrap();
-        assert!(json.contains("\"audio_data\":\"base64-bytes-here\""),
-            "audio_data must serialize as a JSON string: {}", json);
+        assert!(
+            json.contains("\"audio_data\":\"base64-bytes-here\""),
+            "audio_data must serialize as a JSON string: {}",
+            json
+        );
         let back: AudioGenerationResponse = serde_json::from_str(&json).unwrap();
         assert_eq!(back.audio_data, "base64-bytes-here");
     }
@@ -137,8 +140,11 @@ mod tests {
             format: "mp4".to_string(),
         };
         let json = serde_json::to_string(&r).unwrap();
-        assert!(json.contains("\"video_data\":\"video-base64\""),
-            "video_data must be a string: {}", json);
+        assert!(
+            json.contains("\"video_data\":\"video-base64\""),
+            "video_data must be a string: {}",
+            json
+        );
         let back: VideoGenerationResponse = serde_json::from_str(&json).unwrap();
         assert_eq!(back.video_data, "video-base64");
     }

@@ -40,7 +40,10 @@ impl Serialize for SessionState {
     where
         S: serde::Serializer,
     {
-        let global = self.global.lock().map_err(|_| serde::ser::Error::custom("state lock poisoned"))?;
+        let global = self
+            .global
+            .lock()
+            .map_err(|_| serde::ser::Error::custom("state lock poisoned"))?;
         global.serialize(serializer)
     }
 }
@@ -125,10 +128,9 @@ impl crate::session::state_traits::RecoverableState for SessionState {
     }
 
     fn set_state(&self, state: Map<String, Value>) {
-        if let Some(Value::Object(g)) =
-            state
-                .get(crate::session::state_traits::GLOBAL_STATE_KEY)
-                .cloned()
+        if let Some(Value::Object(g)) = state
+            .get(crate::session::state_traits::GLOBAL_STATE_KEY)
+            .cloned()
         {
             if let Ok(mut m) = self.global.lock() {
                 m.clear();
@@ -188,14 +190,15 @@ impl crate::session::state_traits::State for SessionState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::state_traits::{State, RecoverableState, GLOBAL_STATE_KEY};
+    use crate::session::state_traits::{RecoverableState, State, GLOBAL_STATE_KEY};
 
     #[test]
     fn update_and_get() {
         let state = SessionState::new();
-        state.update_global(&HashMap::from([
-            ("key".to_string(), serde_json::json!("value")),
-        ]));
+        state.update_global(&HashMap::from([(
+            "key".to_string(),
+            serde_json::json!("value"),
+        )]));
         assert_eq!(state.get_global("key").unwrap(), serde_json::json!("value"));
         assert!(state.get_global("missing").is_none());
     }
@@ -203,9 +206,7 @@ mod tests {
     #[test]
     fn dump_and_clear() {
         let state = SessionState::new();
-        state.update_global(&HashMap::from([
-            ("a".to_string(), serde_json::json!(1)),
-        ]));
+        state.update_global(&HashMap::from([("a".to_string(), serde_json::json!(1))]));
         assert_eq!(state.dump().len(), 1);
         state.clear();
         assert!(state.dump().is_empty());
@@ -216,18 +217,14 @@ mod tests {
         // A shared SessionState (as AgentSession holds it) must be mutable
         // from a shared reference — the whole point of interior mutability.
         let state = std::sync::Arc::new(SessionState::new());
-        state.update_global(&HashMap::from([
-            ("k".to_string(), serde_json::json!("v")),
-        ]));
+        state.update_global(&HashMap::from([("k".to_string(), serde_json::json!("v"))]));
         assert_eq!(state.get_global("k").unwrap(), serde_json::json!("v"));
     }
 
     #[test]
     fn serde_roundtrip() {
         let state = SessionState::new();
-        state.update_global(&HashMap::from([
-            ("k".to_string(), serde_json::json!("v")),
-        ]));
+        state.update_global(&HashMap::from([("k".to_string(), serde_json::json!("v"))]));
         let json = serde_json::to_string(&state).unwrap();
         let back: SessionState = serde_json::from_str(&json).unwrap();
         assert_eq!(back.get_global("k").unwrap(), serde_json::json!("v"));

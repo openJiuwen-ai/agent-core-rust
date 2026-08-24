@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use serde_json::{Map, Value};
 
-use crate::common::exception::{BaseError, build_error};
+use crate::common::exception::{build_error, BaseError};
 use crate::workflow::WorkflowChunk;
 
 /// Marker for any streamable schema (Java `com.openjiuwen.core.session.stream.StreamSchema`).
@@ -93,48 +93,81 @@ impl OutputSchema {
     }
 
     pub fn llm_output(content: &str) -> Self {
-        Self::new("llm_output", 0, serde_json::json!({
-            "content": content,
-            "result_type": "answer",
-        }))
+        Self::new(
+            "llm_output",
+            0,
+            serde_json::json!({
+                "content": content,
+                "result_type": "answer",
+            }),
+        )
     }
 
     pub fn llm_reasoning(content: &str) -> Self {
-        Self::new("llm_reasoning", 0, serde_json::json!({
-            "content": content,
-            "result_type": "answer",
-        }))
+        Self::new(
+            "llm_reasoning",
+            0,
+            serde_json::json!({
+                "content": content,
+                "result_type": "answer",
+            }),
+        )
     }
 
-    pub fn tool_call(tool_name: &str, tool_args: serde_json::Value, tool_call_id: Option<&str>) -> Self {
-        Self::new("tool_call", 0, serde_json::json!({
-            "tool_name": tool_name,
-            "tool_args": tool_args,
-            "tool_call_id": tool_call_id,
-        }))
+    pub fn tool_call(
+        tool_name: &str,
+        tool_args: serde_json::Value,
+        tool_call_id: Option<&str>,
+    ) -> Self {
+        Self::new(
+            "tool_call",
+            0,
+            serde_json::json!({
+                "tool_name": tool_name,
+                "tool_args": tool_args,
+                "tool_call_id": tool_call_id,
+            }),
+        )
     }
 
-    pub fn tool_result(tool_name: &str, tool_result: &str, tool_args: serde_json::Value, tool_call_id: Option<&str>) -> Self {
-        Self::new("tool_result", 0, serde_json::json!({
-            "tool_name": tool_name,
-            "tool_result": tool_result,
-            "tool_args": tool_args,
-            "tool_call_id": tool_call_id,
-        }))
+    pub fn tool_result(
+        tool_name: &str,
+        tool_result: &str,
+        tool_args: serde_json::Value,
+        tool_call_id: Option<&str>,
+    ) -> Self {
+        Self::new(
+            "tool_result",
+            0,
+            serde_json::json!({
+                "tool_name": tool_name,
+                "tool_result": tool_result,
+                "tool_args": tool_args,
+                "tool_call_id": tool_call_id,
+            }),
+        )
     }
 
     pub fn answer(output: &str) -> Self {
-        Self::new("answer", 0, serde_json::json!({
-            "output": output,
-            "result_type": "answer",
-        }))
+        Self::new(
+            "answer",
+            0,
+            serde_json::json!({
+                "output": output,
+                "result_type": "answer",
+            }),
+        )
     }
 
     pub fn error(message: &str) -> Self {
-        Self::new("error", 0, serde_json::json!({
-            "output": message,
-            "result_type": "error",
-        }))
+        Self::new(
+            "error",
+            0,
+            serde_json::json!({
+                "output": message,
+                "result_type": "error",
+            }),
+        )
     }
 
     pub fn llm_usage(usage: &crate::foundation::llm::usage::UsageMetadata) -> Self {
@@ -211,7 +244,11 @@ impl TraceSchema {
                 "data is null",
             ));
         }
-        let type_ = data.get("type").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let type_ = data
+            .get("type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
         let payload = data.get("payload").cloned().unwrap_or(Value::Null);
         Ok(Self { type_, payload })
     }
@@ -297,7 +334,8 @@ mod tests {
 
     #[test]
     fn output_schema_tool_call() {
-        let schema = OutputSchema::tool_call("search", serde_json::json!({"q": "rust"}), Some("call_123"));
+        let schema =
+            OutputSchema::tool_call("search", serde_json::json!({"q": "rust"}), Some("call_123"));
         assert_eq!(schema.type_, "tool_call");
         assert_eq!(schema.payload["tool_name"], "search");
         assert_eq!(schema.payload["tool_call_id"], "call_123");
@@ -305,7 +343,12 @@ mod tests {
 
     #[test]
     fn output_schema_tool_result() {
-        let schema = OutputSchema::tool_result("search", "found 3 results", serde_json::json!({"q": "rust"}), Some("call_123"));
+        let schema = OutputSchema::tool_result(
+            "search",
+            "found 3 results",
+            serde_json::json!({"q": "rust"}),
+            Some("call_123"),
+        );
         assert_eq!(schema.type_, "tool_result");
         assert_eq!(schema.payload["tool_result"], "found 3 results");
         assert_eq!(schema.payload["tool_call_id"], "call_123");
@@ -337,8 +380,14 @@ mod tests {
     fn output_schema_serde_uses_type_not_type_underscore() {
         let schema = OutputSchema::llm_output("你好");
         let v = serde_json::to_value(&schema).unwrap();
-        assert!(v.get("type").is_some(), "top-level key must be `type`, got {v}");
-        assert!(v.get("type_").is_none(), "must not emit rust field name type_");
+        assert!(
+            v.get("type").is_some(),
+            "top-level key must be `type`, got {v}"
+        );
+        assert!(
+            v.get("type_").is_none(),
+            "must not emit rust field name type_"
+        );
         assert_eq!(v["type"], "llm_output");
     }
 

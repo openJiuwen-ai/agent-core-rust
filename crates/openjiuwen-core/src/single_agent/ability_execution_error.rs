@@ -21,7 +21,7 @@
 
 use std::fmt;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::foundation::llm::message::ToolMessage;
 
 /// Unified exception for ability execution failures.
@@ -65,7 +65,10 @@ impl AbilityExecutionError {
 
     /// Wrap an existing `BaseError` with a tool message.
     pub fn from_base_error(error: BaseError, tool_message: ToolMessage) -> Self {
-        Self { inner: error, tool_message }
+        Self {
+            inner: error,
+            tool_message,
+        }
     }
 
     /// Return the interruption request. Mirrors java `getToolMessage()`.
@@ -121,7 +124,10 @@ impl From<BaseError> for AbilityExecutionError {
     fn from(error: BaseError) -> Self {
         let msg = error.message().to_string();
         let tool_message = ToolMessage::new("", &msg);
-        Self { inner: error, tool_message }
+        Self {
+            inner: error,
+            tool_message,
+        }
     }
 }
 
@@ -132,11 +138,8 @@ mod tests {
     #[test]
     fn new_sets_status_and_message_and_tool_message() {
         let tm = ToolMessage::new("call_1", "tool failed");
-        let err = AbilityExecutionError::new(
-            StatusCode::AgentToolExecutionError,
-            "boom",
-            tm.clone(),
-        );
+        let err =
+            AbilityExecutionError::new(StatusCode::AgentToolExecutionError, "boom", tm.clone());
         assert_eq!(err.inner.status(), StatusCode::AgentToolExecutionError);
         assert_eq!(err.inner.message(), "boom");
         assert_eq!(err.tool_message().tool_call_id, "call_1");
@@ -145,22 +148,14 @@ mod tests {
     #[test]
     fn display_delegates_to_inner() {
         let tm = ToolMessage::new("c1", "msg");
-        let err = AbilityExecutionError::new(
-            StatusCode::AgentToolExecutionError,
-            "displayed",
-            tm,
-        );
+        let err = AbilityExecutionError::new(StatusCode::AgentToolExecutionError, "displayed", tm);
         assert!(err.to_string().contains("displayed"));
     }
 
     #[test]
     fn bridges_to_base_error() {
         let tm = ToolMessage::new("c1", "fail");
-        let err = AbilityExecutionError::new(
-            StatusCode::AgentToolExecutionError,
-            "boom",
-            tm,
-        );
+        let err = AbilityExecutionError::new(StatusCode::AgentToolExecutionError, "boom", tm);
         let base: BaseError = err.into();
         assert_eq!(base.status(), StatusCode::AgentToolExecutionError);
         assert_eq!(base.message(), "boom");
@@ -173,7 +168,10 @@ mod tests {
         assert_eq!(err.inner.status(), StatusCode::AgentToolExecutionError);
         assert_eq!(err.inner.message(), "wrapped");
         // tool message content reflects the wrapped error message
-        assert_eq!(err.tool_message.content, serde_json::Value::String("wrapped".into()));
+        assert_eq!(
+            err.tool_message.content,
+            serde_json::Value::String("wrapped".into())
+        );
     }
 
     #[test]
@@ -191,11 +189,7 @@ mod tests {
     #[test]
     fn borrow_bridge_to_base_error() {
         let tm = ToolMessage::new("c1", "fail");
-        let err = AbilityExecutionError::new(
-            StatusCode::AgentToolExecutionError,
-            "boom",
-            tm,
-        );
+        let err = AbilityExecutionError::new(StatusCode::AgentToolExecutionError, "boom", tm);
         let base: BaseError = (&err).into();
         assert_eq!(base.message(), "boom");
     }

@@ -16,14 +16,14 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::context_engine::context_utils::{estimate_message_tokens, replace_messages};
 use crate::context_engine::processor::base::{ProcessResult, ProcessorContext};
 use crate::context_engine::processor::{ContextEvent, ContextProcessor};
-use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::foundation::llm::json_output_parser::JsonOutputParser;
 use crate::foundation::llm::message::{AssistantMessage, BaseMessage};
 use crate::foundation::llm::model::Model;
+use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::foundation::llm::output_parser::BaseOutputParser;
 
 /// Marker prefixing every compressed dialogue-memory block (mirrors java
@@ -265,7 +265,11 @@ impl DialogueCompressor {
     /// counter and falls back; the rust `ProcessorContext::count_messages_tokens`
     /// returns `Option<u32>` (None = no counter / failed), collapsing java's
     /// catch into the `None` arm - observable behavior (fallback) matches.
-    fn count_messages_tokens(&self, context: &dyn ProcessorContext, messages: &[BaseMessage]) -> u32 {
+    fn count_messages_tokens(
+        &self,
+        context: &dyn ProcessorContext,
+        messages: &[BaseMessage],
+    ) -> u32 {
         match context.count_messages_tokens(messages) {
             Some(n) => n,
             None => messages.iter().map(estimate_message_tokens).sum(),
@@ -297,12 +301,7 @@ impl DialogueCompressor {
     fn find_last_final_assistant_idx(messages: &[BaseMessage]) -> Option<usize> {
         for index in (0..messages.len()).rev() {
             let msg = &messages[index];
-            if msg.role == "assistant"
-                && msg
-                    .tool_calls
-                    .as_ref()
-                    .map_or(true, |tc| tc.is_empty())
-            {
+            if msg.role == "assistant" && msg.tool_calls.as_ref().map_or(true, |tc| tc.is_empty()) {
                 return Some(index);
             }
         }
@@ -322,10 +321,7 @@ impl DialogueCompressor {
                     current_user = Some(index);
                 }
             } else if msg.role == "assistant"
-                && msg
-                    .tool_calls
-                    .as_ref()
-                    .map_or(true, |tc| tc.is_empty())
+                && msg.tool_calls.as_ref().map_or(true, |tc| tc.is_empty())
             {
                 if let Some(user_idx) = current_user {
                     if index >= user_idx + 1 {
@@ -403,8 +399,10 @@ impl DialogueCompressor {
 
     /// Build the system prompt, substituting `{compression_target_tokens}`.
     fn build_system_prompt(&self) -> String {
-        self.compressed_prompt
-            .replace("{compression_target_tokens}", &self.compression_target_tokens.to_string())
+        self.compressed_prompt.replace(
+            "{compression_target_tokens}",
+            &self.compression_target_tokens.to_string(),
+        )
     }
 
     /// Build the split-context payload: context before targets, each target
@@ -414,11 +412,7 @@ impl DialogueCompressor {
         context_messages: &[BaseMessage],
         targets: &[CompressTarget],
     ) -> String {
-        let first_target_start = targets
-            .iter()
-            .map(|t| t.start_idx)
-            .min()
-            .unwrap_or(0);
+        let first_target_start = targets.iter().map(|t| t.start_idx).min().unwrap_or(0);
         let last_target_end = targets
             .iter()
             .map(|t| t.end_idx)
@@ -696,9 +690,7 @@ impl DialogueCompressor {
         for replacement in ordered {
             // replace_messages asserts start <= end && end < len. After a
             // higher-index replacement the lower range is still in bounds.
-            if replacement.start_idx <= replacement.end_idx
-                && replacement.end_idx < updated.len()
-            {
+            if replacement.start_idx <= replacement.end_idx && replacement.end_idx < updated.len() {
                 updated = replace_messages(
                     &updated,
                     &replacement.replacement_messages,
@@ -898,7 +890,8 @@ impl ContextProcessor for DialogueCompressor {
 
         let replacement_result = self.build_json_replacements(context, &targets, &parsed);
         if !replacement_result.replacements.is_empty() {
-            let updated_messages = Self::apply_replacements(&context_messages, replacement_result.replacements);
+            let updated_messages =
+                Self::apply_replacements(&context_messages, replacement_result.replacements);
             let event = ContextEvent {
                 event_type: Some(self.processor_type().to_string()),
                 messages_to_modify: replacement_result.modified_indices,
@@ -912,10 +905,10 @@ impl ContextProcessor for DialogueCompressor {
             None => String::new(),
         };
         if !Self::is_valid_blocks_payload(&parsed) {
-            if let Some(fallback) = self.build_fallback_replacement(context, &targets, &raw_content) {
+            if let Some(fallback) = self.build_fallback_replacement(context, &targets, &raw_content)
+            {
                 let modified_indices = Self::range(fallback.start_idx, fallback.end_idx);
-                let updated_messages =
-                    Self::apply_replacements(&context_messages, vec![fallback]);
+                let updated_messages = Self::apply_replacements(&context_messages, vec![fallback]);
                 let event = ContextEvent {
                     event_type: Some(self.processor_type().to_string()),
                     messages_to_modify: modified_indices,
@@ -1076,7 +1069,9 @@ mod tests {
     #[test]
     fn new_uses_default_prompt_when_none() {
         let p = DialogueCompressor::new(DialogueCompressorConfig::default()).unwrap();
-        assert!(p.compressed_prompt.contains("Task Data Preservation Expert"));
+        assert!(p
+            .compressed_prompt
+            .contains("Task Data Preservation Expert"));
         assert!(p.compressed_prompt.contains("{compression_target_tokens}"));
         assert!(p.model.is_none());
         assert!(p.model_name.is_empty());
@@ -1087,7 +1082,10 @@ mod tests {
         let mut c = DialogueCompressorConfig::default();
         c.custom_compression_prompt = Some("custom {compression_target_tokens} prompt".into());
         let p = DialogueCompressor::new(c).unwrap();
-        assert_eq!(p.compressed_prompt, "custom {compression_target_tokens} prompt");
+        assert_eq!(
+            p.compressed_prompt,
+            "custom {compression_target_tokens} prompt"
+        );
     }
 
     // ----- pure helpers -----
@@ -1100,13 +1098,19 @@ mod tests {
             tool_result("c1", "r"),
             assistant_final("done"),
         ];
-        assert_eq!(DialogueCompressor::find_last_final_assistant_idx(&msgs), Some(3));
+        assert_eq!(
+            DialogueCompressor::find_last_final_assistant_idx(&msgs),
+            Some(3)
+        );
     }
 
     #[test]
     fn find_last_final_assistant_idx_returns_none_when_only_tool_calls() {
         let msgs = vec![user_msg("q"), assistant_call("c1", "grep")];
-        assert_eq!(DialogueCompressor::find_last_final_assistant_idx(&msgs), None);
+        assert_eq!(
+            DialogueCompressor::find_last_final_assistant_idx(&msgs),
+            None
+        );
     }
 
     #[test]
@@ -1176,11 +1180,7 @@ mod tests {
     #[test]
     fn get_compress_pairs_consecutive_users_keep_first() {
         // Two user messages back-to-back: only the first opens a round.
-        let msgs = vec![
-            user_msg("q1"),
-            user_msg("q2"),
-            assistant_final("a"),
-        ];
+        let msgs = vec![user_msg("q1"), user_msg("q2"), assistant_final("a")];
         let pairs = DialogueCompressor::get_compress_pairs(&msgs);
         assert_eq!(pairs, vec![[0, 2]]);
     }
@@ -1220,7 +1220,7 @@ mod tests {
         assert_eq!(r.messages.len(), 3);
         assert_eq!(r.messages[0].role, "assistant"); // the tool-call assistant
         assert_eq!(r.messages[2].role, "assistant"); // the final assistant
-        // block_message_count = assistantIdx - userIdx + 1 = 3 - 0 + 1 = 4
+                                                     // block_message_count = assistantIdx - userIdx + 1 = 3 - 0 + 1 = 4
         assert_eq!(r.block_message_count, 4);
     }
 
@@ -1548,7 +1548,9 @@ mod tests {
         };
         let p = DialogueCompressor::new(DialogueCompressorConfig::default()).unwrap();
         let ctx = MockCtx { messages: vec![] };
-        assert!(p.build_fallback_replacement(&ctx, &[target], "   ").is_none());
+        assert!(p
+            .build_fallback_replacement(&ctx, &[target], "   ")
+            .is_none());
     }
 
     #[test]
@@ -1603,12 +1605,7 @@ mod tests {
 
     #[test]
     fn apply_replacements_single_range() {
-        let msgs = vec![
-            user_msg("a"),
-            user_msg("b"),
-            user_msg("c"),
-            user_msg("d"),
-        ];
+        let msgs = vec![user_msg("a"), user_msg("b"), user_msg("c"), user_msg("d")];
         let repl = vec![Replacement {
             start_idx: 1,
             end_idx: 2,
@@ -1810,13 +1807,16 @@ mod tests {
         let api_key = env::var("DIALOGUE_COMPRESSOR_API_KEY").ok();
         let api_base = env::var("DIALOGUE_COMPRESSOR_API_BASE").ok();
         let model_name = env::var("DIALOGUE_COMPRESSOR_MODEL_NAME").ok();
-        let (provider, api_key, api_base, model_name) = match (provider, api_key, api_base, model_name) {
-            (Some(p), Some(k), Some(b), Some(m)) => (p, k, b, m),
-            _ => {
-                eprintln!("skipping: set DIALOGUE_COMPRESSOR_{{PROVIDER,API_KEY,API_BASE,MODEL_NAME}}");
-                return;
-            }
-        };
+        let (provider, api_key, api_base, model_name) =
+            match (provider, api_key, api_base, model_name) {
+                (Some(p), Some(k), Some(b), Some(m)) => (p, k, b, m),
+                _ => {
+                    eprintln!(
+                    "skipping: set DIALOGUE_COMPRESSOR_{{PROVIDER,API_KEY,API_BASE,MODEL_NAME}}"
+                );
+                    return;
+                }
+            };
         let client = ModelClientConfig::new(&provider, &api_key, &api_base);
         let mut req = ModelRequestConfig::new(&model_name);
         req.temperature = 0.0;

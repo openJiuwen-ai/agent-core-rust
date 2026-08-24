@@ -142,11 +142,7 @@ mod tests {
         let session = Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(
             AgentSessionApi::with_id(Some("s1")),
         )));
-        let chunks = exec
-            .unwrap()
-            .execute_ability("t1", session)
-            .await
-            .unwrap();
+        let chunks = exec.unwrap().execute_ability("t1", session).await.unwrap();
         assert_eq!(chunks.len(), 1);
         assert_eq!(chunks[0].controller_payload.type_, "task_completion");
 

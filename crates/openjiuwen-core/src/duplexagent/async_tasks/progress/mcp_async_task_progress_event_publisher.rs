@@ -42,9 +42,9 @@ pub fn publish(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::controller::config::ControllerConfig;
     use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
     use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
-    use crate::controller::config::ControllerConfig;
     use std::sync::{Arc, Mutex};
 
     /// Recording `DuplexControllerApi` that captures the published payload.
@@ -78,10 +78,10 @@ mod tests {
             session: &AgentSessionApi,
             payload: &McpAsyncTaskProgressPayload,
         ) {
-            self.published
-                .lock()
-                .unwrap()
-                .push((session.session_id().to_string(), payload.stage().to_string()));
+            self.published.lock().unwrap().push((
+                session.session_id().to_string(),
+                payload.stage().to_string(),
+            ));
         }
     }
 
@@ -127,7 +127,10 @@ mod tests {
         // latch exists - a missing latch would return false immediately).
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            latch::complete(Some("mcp-2"), RemoteDelegationProgressPayload::STAGE_INPUT_REQUIRED);
+            latch::complete(
+                Some("mcp-2"),
+                RemoteDelegationProgressPayload::STAGE_INPUT_REQUIRED,
+            );
         });
         let released = latch::await_latch(
             Some("mcp-2"),

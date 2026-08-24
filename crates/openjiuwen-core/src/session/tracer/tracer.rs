@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use crate::session::callback::CallbackManager;
 use crate::session::stream_emitter::StreamWriterManager;
-use crate::session::tracer::enums::{TracerEvent, TracerHandlerName, workflow_handler_key};
+use crate::session::tracer::enums::{workflow_handler_key, TracerEvent, TracerHandlerName};
 use crate::session::tracer::handlers::{TraceAgentHandler, TraceWorkflowHandler};
 use crate::session::tracer::span::{SpanKind, TraceWorkflowSpan};
 use crate::session::tracer::span_manager::SpanManager;
@@ -48,7 +48,11 @@ impl Tracer {
 
     /// Wire the tracer handlers into the callback manager (Java `init`). Creates
     /// the agent handler + the root workflow handler (`parent_node_id = ""`).
-    pub fn init(&self, stream_writer_manager: Arc<StreamWriterManager>, callback_manager: Arc<CallbackManager>) {
+    pub fn init(
+        &self,
+        stream_writer_manager: Arc<StreamWriterManager>,
+        callback_manager: Arc<CallbackManager>,
+    ) {
         let trace_writer = stream_writer_manager.get_trace_writer();
         // Agent handler shares the agent span manager.
         let agent_handler = Arc::new(TraceAgentHandler::new(
@@ -68,7 +72,10 @@ impl Tracer {
             dict.insert(String::new(), root_wf_mgr);
         }
 
-        if let (Ok(mut cm), Ok(mut swm)) = (self.callback_manager.lock(), self.stream_writer_manager.lock()) {
+        if let (Ok(mut cm), Ok(mut swm)) = (
+            self.callback_manager.lock(),
+            self.stream_writer_manager.lock(),
+        ) {
             *cm = Some(callback_manager);
             *swm = Some(stream_writer_manager);
         }
@@ -78,7 +85,10 @@ impl Tracer {
     /// `registerWorkflowSpanManager`). The handler is registered as
     /// `"tracer_workflow.<parent_node_id>"`.
     pub fn register_workflow_span_manager(&self, parent_node_id: &str) {
-        let (cm, swm) = match (self.callback_manager.lock(), self.stream_writer_manager.lock()) {
+        let (cm, swm) = match (
+            self.callback_manager.lock(),
+            self.stream_writer_manager.lock(),
+        ) {
             (Ok(cm), Ok(swm)) => (cm, swm),
             _ => return,
         };
@@ -88,7 +98,10 @@ impl Tracer {
             _ => return,
         };
         let mgr = Arc::new(SpanManager::with_parent(&self.trace_id, parent_node_id));
-        let handler = Arc::new(TraceWorkflowHandler::new(swm.get_trace_writer(), Arc::clone(&mgr)));
+        let handler = Arc::new(TraceWorkflowHandler::new(
+            swm.get_trace_writer(),
+            Arc::clone(&mgr),
+        ));
         cm.register_one(&workflow_handler_key(parent_node_id), handler);
         if let Ok(mut dict) = self.tracer_workflow_span_manager_dict.lock() {
             dict.insert(parent_node_id.to_string(), mgr);
@@ -106,7 +119,11 @@ impl Tracer {
     }
 
     /// Look up a workflow span (Java `getWorkflowSpan`).
-    pub fn get_workflow_span(&self, invoke_id: &str, parent_node_id: &str) -> Option<TraceWorkflowSpan> {
+    pub fn get_workflow_span(
+        &self,
+        invoke_id: &str,
+        parent_node_id: &str,
+    ) -> Option<TraceWorkflowSpan> {
         let mgr = self.workflow_span_manager(parent_node_id)?;
         match mgr.get_span(invoke_id)? {
             SpanKind::Workflow(s) => Some(s),
@@ -171,8 +188,12 @@ mod tests {
     #[test]
     fn init_registers_agent_and_root_workflow_handlers() {
         let (tracer, cm, _swm) = wired_tracer();
-        assert!(cm.get_handler(TracerHandlerName::TraceAgent.value()).is_some());
-        assert!(cm.get_handler(TracerHandlerName::TracerWorkflow.value()).is_some());
+        assert!(cm
+            .get_handler(TracerHandlerName::TraceAgent.value())
+            .is_some());
+        assert!(cm
+            .get_handler(TracerHandlerName::TracerWorkflow.value())
+            .is_some());
         assert_eq!(cm.len(), 2);
         // root workflow manager keyed under "":
         assert!(tracer.workflow_span_manager("").is_some());
@@ -182,7 +203,9 @@ mod tests {
     fn trigger_routes_agent_event_to_handler() {
         let (tracer, _cm, _swm) = wired_tracer();
         // Create the root agent span first (AgentSession does this in its ctor).
-        let _root = tracer.get_tracer_agent_span_manager().create_agent_span(None);
+        let _root = tracer
+            .get_tracer_agent_span_manager()
+            .create_agent_span(None);
 
         tracer
             .trigger(&TracerEvent::Agent(AgentEvent::Start {
@@ -193,7 +216,10 @@ mod tests {
             }))
             .unwrap();
 
-        let span = tracer.get_tracer_agent_span_manager().get_span("inv-trig").unwrap();
+        let span = tracer
+            .get_tracer_agent_span_manager()
+            .get_span("inv-trig")
+            .unwrap();
         match span {
             SpanKind::Agent(s) => assert_eq!(s.invoke_type.as_deref(), Some("llm")),
             _ => unreachable!(),

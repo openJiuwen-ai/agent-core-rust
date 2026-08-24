@@ -17,7 +17,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::foundation::tool::mcp::{McpClient, McpServerConfig, McpToolCard, NO_TIMEOUT};
 
 /// OpenAPI-file backed MCP client. Mirrors Java `OpenApiClient`.
@@ -74,47 +74,58 @@ impl OpenApiClient {
     /// `loadConf`: rejects missing/non-regular/symlink paths, dispatches on
     /// extension (.json/.yaml/.yml), requires a top-level object.
     pub fn load_conf(file_path: &str) -> Result<Value, BaseError> {
-        let path = Path::new(file_path)
-            .canonicalize()
-            .map_err(|_| build_error(
+        let path = Path::new(file_path).canonicalize().map_err(|_| {
+            build_error(
                 StatusCode::CommonUrlInputInvalid,
                 format!("Path not isExists: {}", file_path),
-            ))?;
+            )
+        })?;
         if !path.is_file() {
             return Err(build_error(
                 StatusCode::CommonUrlInputInvalid,
                 format!("The path is not a file: {}", path.display()),
             ));
         }
-        let metadata = fs::symlink_metadata(&path).map_err(|e| build_error(
-            StatusCode::CommonUrlInputInvalid,
-            format!("read metadata {}: {}", path.display(), e),
-        ))?;
+        let metadata = fs::symlink_metadata(&path).map_err(|e| {
+            build_error(
+                StatusCode::CommonUrlInputInvalid,
+                format!("read metadata {}: {}", path.display(), e),
+            )
+        })?;
         if metadata.file_type().is_symlink() {
             return Err(build_error(
                 StatusCode::CommonUrlInputInvalid,
                 format!("Symbolic link not allowed: {}", path.display()),
             ));
         }
-        let content = fs::read_to_string(&path).map_err(|e| build_error(
-            StatusCode::CommonUrlInputInvalid,
-            format!("read file {}: {}", path.display(), e),
-        ))?;
+        let content = fs::read_to_string(&path).map_err(|e| {
+            build_error(
+                StatusCode::CommonUrlInputInvalid,
+                format!("read file {}: {}", path.display(), e),
+            )
+        })?;
         let lower = file_path.to_lowercase();
         let data: Value = if lower.ends_with(".json") {
-            serde_json::from_str(&content).map_err(|e| build_error(
-                StatusCode::CommonUrlInputInvalid,
-                format!("parse JSON {}: {}", path.display(), e),
-            ))?
+            serde_json::from_str(&content).map_err(|e| {
+                build_error(
+                    StatusCode::CommonUrlInputInvalid,
+                    format!("parse JSON {}: {}", path.display(), e),
+                )
+            })?
         } else if lower.ends_with(".yaml") || lower.ends_with(".yml") {
-            serde_yaml::from_str(&content).map_err(|e| build_error(
-                StatusCode::CommonUrlInputInvalid,
-                format!("parse YAML {}: {}", path.display(), e),
-            ))?
+            serde_yaml::from_str(&content).map_err(|e| {
+                build_error(
+                    StatusCode::CommonUrlInputInvalid,
+                    format!("parse YAML {}: {}", path.display(), e),
+                )
+            })?
         } else {
             return Err(build_error(
                 StatusCode::CommonUrlInputInvalid,
-                format!("Only supports .json/.yaml/.yml, current extension: {}", lower),
+                format!(
+                    "Only supports .json/.yaml/.yml, current extension: {}",
+                    lower
+                ),
             ));
         };
         if !data.is_object() {
@@ -128,7 +139,10 @@ impl OpenApiClient {
 
     fn get_unique_name(&self, name: &str) -> String {
         let mut used = self.used_names.lock().unwrap();
-        let count = used.entry(name.to_string()).and_modify(|c| *c += 1).or_insert(1);
+        let count = used
+            .entry(name.to_string())
+            .and_modify(|c| *c += 1)
+            .or_insert(1);
         if *count == 1 {
             name.to_string()
         } else {
@@ -141,7 +155,11 @@ impl OpenApiClient {
     /// unique name, build input + output schemas, collect path params.
     fn load_spec(&self, spec: &Value, _source_path: &str) {
         let base_url = self.extract_base_url(spec);
-        let paths = spec.get("paths").and_then(|p| p.as_object()).cloned().unwrap_or_default();
+        let paths = spec
+            .get("paths")
+            .and_then(|p| p.as_object())
+            .cloned()
+            .unwrap_or_default();
         let component_schemas = spec
             .get("components")
             .and_then(|c| c.get("schemas"))
@@ -151,21 +169,29 @@ impl OpenApiClient {
 
         let mut ops = self.operations.lock().unwrap();
         for (path_tmpl, methods_map) in &paths {
-            let Some(methods) = methods_map.as_object() else { continue };
+            let Some(methods) = methods_map.as_object() else {
+                continue;
+            };
             for (http_method_lower, operation_val) in methods {
                 let http_method = http_method_lower.to_uppercase();
                 // Skip OpenAPI keywords (parameters/summary at path level).
-                if matches!(http_method_lower.as_str(), "parameters" | "summary" | "description") {
+                if matches!(
+                    http_method_lower.as_str(),
+                    "parameters" | "summary" | "description"
+                ) {
                     continue;
                 }
-                let Some(operation) = operation_val.as_object() else { continue };
-                let base_name = if let Some(oid) = operation.get("operationId").and_then(|v| v.as_str()) {
-                    oid.split("__").next().unwrap_or("").to_string()
-                } else if let Some(sum) = operation.get("summary").and_then(|v| v.as_str()) {
-                    sum.to_string()
-                } else {
-                    format!("{}_{}", http_method, path_tmpl.replace('/', "_"))
+                let Some(operation) = operation_val.as_object() else {
+                    continue;
                 };
+                let base_name =
+                    if let Some(oid) = operation.get("operationId").and_then(|v| v.as_str()) {
+                        oid.split("__").next().unwrap_or("").to_string()
+                    } else if let Some(sum) = operation.get("summary").and_then(|v| v.as_str()) {
+                        sum.to_string()
+                    } else {
+                        format!("{}_{}", http_method, path_tmpl.replace('/', "_"))
+                    };
                 let base_name = if base_name.chars().count() > 64 {
                     base_name.chars().take(64).collect::<String>()
                 } else {
@@ -286,33 +312,36 @@ impl McpClient for OpenApiClient {
     ) -> Result<crate::foundation::tool::mcp::McpToolResult, BaseError> {
         let operation = {
             let ops = self.operations.lock().unwrap();
-            ops.get(tool_name)
-                .map(|o| Operation {
-                    method: o.method.clone(),
-                    path: o.path.clone(),
-                    base_url: o.base_url.clone(),
-                    path_params: o.path_params.clone(),
-                    card: o.card(),
-                })
+            ops.get(tool_name).map(|o| Operation {
+                method: o.method.clone(),
+                path: o.path.clone(),
+                base_url: o.base_url.clone(),
+                path_params: o.path_params.clone(),
+                card: o.card(),
+            })
         };
-        let operation = operation.ok_or_else(|| build_error(
-            StatusCode::ToolMcpExecutionError,
-            format!("OpenAPI tool not found: {}", tool_name),
-        ))?;
+        let operation = operation.ok_or_else(|| {
+            build_error(
+                StatusCode::ToolMcpExecutionError,
+                format!("OpenAPI tool not found: {}", tool_name),
+            )
+        })?;
 
         let url = Self::resolve_url(&operation, arguments);
-        let mut req = self.http_client
-            .request(reqwest::Method::from_bytes(operation.method.as_bytes()).unwrap_or(reqwest::Method::GET), &url)
+        let mut req = self
+            .http_client
+            .request(
+                reqwest::Method::from_bytes(operation.method.as_bytes())
+                    .unwrap_or(reqwest::Method::GET),
+                &url,
+            )
             .header("Content-Type", "application/json");
         if timeout != NO_TIMEOUT && timeout > 0.0 {
             req = req.timeout(Duration::from_millis((timeout * 1000.0) as u64));
         }
 
         // Separate path params from body params.
-        let mut body_args: Map<String, Value> = arguments
-            .as_object()
-            .cloned()
-            .unwrap_or_default();
+        let mut body_args: Map<String, Value> = arguments.as_object().cloned().unwrap_or_default();
         for pp in &operation.path_params {
             body_args.remove(pp);
         }
@@ -332,9 +361,14 @@ impl McpClient for OpenApiClient {
                     } else {
                         v.to_string()
                     };
-                    url_with_query.push_str(&format!("{}={}", urlencoding::encode(k), urlencoding::encode(&val)));
+                    url_with_query.push_str(&format!(
+                        "{}={}",
+                        urlencoding::encode(k),
+                        urlencoding::encode(&val)
+                    ));
                 }
-                req = self.http_client
+                req = self
+                    .http_client
                     .request(reqwest::Method::GET, &url_with_query)
                     .header("Content-Type", "application/json");
                 if timeout != NO_TIMEOUT && timeout > 0.0 {
@@ -345,14 +379,18 @@ impl McpClient for OpenApiClient {
             req = req.json(&Value::Object(body_args));
         }
 
-        let resp = req.send().await.map_err(|e| build_error(
-            StatusCode::ToolMcpExecutionError,
-            format!("OpenAPI call_tool {} send failed: {}", tool_name, e),
-        ))?;
-        let text = resp.text().await.map_err(|e| build_error(
-            StatusCode::ToolMcpExecutionError,
-            format!("OpenAPI call_tool {} decode failed: {}", tool_name, e),
-        ))?;
+        let resp = req.send().await.map_err(|e| {
+            build_error(
+                StatusCode::ToolMcpExecutionError,
+                format!("OpenAPI call_tool {} send failed: {}", tool_name, e),
+            )
+        })?;
+        let text = resp.text().await.map_err(|e| {
+            build_error(
+                StatusCode::ToolMcpExecutionError,
+                format!("OpenAPI call_tool {} decode failed: {}", tool_name, e),
+            )
+        })?;
         Ok(crate::foundation::tool::mcp::McpToolResult::Text(text))
     }
 
@@ -360,7 +398,11 @@ impl McpClient for OpenApiClient {
         Ok(vec![])
     }
 
-    async fn read_resource(&self, _uri: &str, _timeout: f32) -> Result<Vec<serde_json::Value>, BaseError> {
+    async fn read_resource(
+        &self,
+        _uri: &str,
+        _timeout: f32,
+    ) -> Result<Vec<serde_json::Value>, BaseError> {
         Ok(vec![])
     }
 
@@ -382,12 +424,17 @@ fn build_input_schema(
     // Process parameters (path, query, header).
     if let Some(params) = operation.get("parameters").and_then(|p| p.as_array()) {
         for param_obj in params {
-            let Some(param) = param_obj.as_object() else { continue };
-            let Some(param_name) = param.get("name").and_then(|n| n.as_str()) else { continue };
+            let Some(param) = param_obj.as_object() else {
+                continue;
+            };
+            let Some(param_name) = param.get("name").and_then(|n| n.as_str()) else {
+                continue;
+            };
             if param_name.is_empty() {
                 continue;
             }
-            let mut schema = param.get("schema")
+            let mut schema = param
+                .get("schema")
                 .map(|s| OpenApiClient::resolve_ref(s, component_schemas))
                 .unwrap_or_else(|| {
                     let mut m = Map::new();
@@ -400,7 +447,11 @@ fn build_input_schema(
                 }
             }
             properties.insert(param_name.to_string(), schema);
-            if param.get("required").and_then(|r| r.as_bool()).unwrap_or(false) {
+            if param
+                .get("required")
+                .and_then(|r| r.as_bool())
+                .unwrap_or(false)
+            {
                 required.push(Value::String(param_name.to_string()));
             }
         }
@@ -410,23 +461,36 @@ fn build_input_schema(
     if let Some(request_body) = operation.get("requestBody").and_then(|b| b.as_object()) {
         if let Some(content) = request_body.get("content").and_then(|c| c.as_object()) {
             for (_mt, media_type) in content {
-                let Some(mt_map) = media_type.as_object() else { continue };
+                let Some(mt_map) = media_type.as_object() else {
+                    continue;
+                };
                 if let Some(schema_obj) = mt_map.get("schema") {
                     let resolved = OpenApiClient::resolve_ref(schema_obj, component_schemas);
                     // Flatten body properties into the top-level schema.
-                    if let Some(body_props) = resolved.get("properties").and_then(|p| p.as_object()) {
+                    if let Some(body_props) = resolved.get("properties").and_then(|p| p.as_object())
+                    {
                         for (bp_key, bp_val) in body_props {
-                            let prop_schema = bp_val.as_object()
-                                .map(|pm| OpenApiClient::resolve_ref(&Value::Object(pm.clone()), component_schemas))
+                            let prop_schema = bp_val
+                                .as_object()
+                                .map(|pm| {
+                                    OpenApiClient::resolve_ref(
+                                        &Value::Object(pm.clone()),
+                                        component_schemas,
+                                    )
+                                })
                                 .unwrap_or_else(|| {
                                     let mut m = Map::new();
-                                    m.insert("type".to_string(), Value::String("string".to_string()));
+                                    m.insert(
+                                        "type".to_string(),
+                                        Value::String("string".to_string()),
+                                    );
                                     Value::Object(m)
                                 });
                             properties.insert(bp_key.clone(), prop_schema);
                         }
                     }
-                    if let Some(body_required) = resolved.get("required").and_then(|r| r.as_array()) {
+                    if let Some(body_required) = resolved.get("required").and_then(|r| r.as_array())
+                    {
                         for r in body_required {
                             required.push(r.clone());
                         }
@@ -448,7 +512,10 @@ fn build_input_schema(
 
 /// Extract the output schema from `responses` (200/201, then any 2xx).
 /// Mirrors Java `extractOutputSchema`.
-fn extract_output_schema(operation: &Map<String, Value>, component_schemas: &Map<String, Value>) -> Value {
+fn extract_output_schema(
+    operation: &Map<String, Value>,
+    component_schemas: &Map<String, Value>,
+) -> Value {
     let Some(responses) = operation.get("responses").and_then(|r| r.as_object()) else {
         return Value::Object(Map::new());
     };
@@ -624,7 +691,10 @@ mod tests {
     fn extract_base_url_falls_back_to_params() {
         let c = OpenApiClient::new(cfg("/p".into(), Some("https://fallback.example.com/api")));
         let spec: Value = serde_json::json!({});
-        assert_eq!(c.extract_base_url(&spec), "https://fallback.example.com/api");
+        assert_eq!(
+            c.extract_base_url(&spec),
+            "https://fallback.example.com/api"
+        );
     }
 
     #[test]
@@ -646,7 +716,10 @@ mod tests {
     #[test]
     fn resolve_ref_resolves_components_schema() {
         let mut cs = Map::new();
-        cs.insert("Pet".into(), serde_json::json!({"type": "object", "properties": {"id": {"type": "integer"}}}));
+        cs.insert(
+            "Pet".into(),
+            serde_json::json!({"type": "object", "properties": {"id": {"type": "integer"}}}),
+        );
         let schema = serde_json::json!({"$ref": "#/components/schemas/Pet"});
         let r = OpenApiClient::resolve_ref(&schema, &cs);
         assert_eq!(r.get("type").and_then(|t| t.as_str()), Some("object"));
@@ -688,26 +761,38 @@ mod tests {
     #[test]
     fn build_input_schema_from_parameters_and_body() {
         let mut operation = Map::new();
-        operation.insert("parameters".into(), serde_json::json!([
-            {"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}},
-            {"name": "verbose", "in": "query", "schema": {"type": "boolean"}}
-        ]));
-        operation.insert("requestBody".into(), serde_json::json!({
-            "content": {
-                "application/json": {
-                    "schema": {"$ref": "#/components/schemas/Body"}
+        operation.insert(
+            "parameters".into(),
+            serde_json::json!([
+                {"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}},
+                {"name": "verbose", "in": "query", "schema": {"type": "boolean"}}
+            ]),
+        );
+        operation.insert(
+            "requestBody".into(),
+            serde_json::json!({
+                "content": {
+                    "application/json": {
+                        "schema": {"$ref": "#/components/schemas/Body"}
+                    }
                 }
-            }
-        }));
+            }),
+        );
         let mut cs = Map::new();
-        cs.insert("Body".into(), serde_json::json!({
-            "type": "object",
-            "properties": {"name": {"type": "string"}},
-            "required": ["name"]
-        }));
+        cs.insert(
+            "Body".into(),
+            serde_json::json!({
+                "type": "object",
+                "properties": {"name": {"type": "string"}},
+                "required": ["name"]
+            }),
+        );
         let schema = build_input_schema(&operation, "/items/{id}", &cs);
         assert_eq!(schema.get("type").and_then(|t| t.as_str()), Some("object"));
-        let props = schema.get("properties").and_then(|p| p.as_object()).unwrap();
+        let props = schema
+            .get("properties")
+            .and_then(|p| p.as_object())
+            .unwrap();
         assert!(props.contains_key("id"));
         assert!(props.contains_key("verbose"));
         assert!(props.contains_key("name"));
@@ -719,13 +804,16 @@ mod tests {
     #[test]
     fn extract_output_schema_from_200_response() {
         let mut operation = Map::new();
-        operation.insert("responses".into(), serde_json::json!({
-            "200": {
-                "content": {
-                    "application/json": {"schema": {"$ref": "#/components/schemas/Item"}}
+        operation.insert(
+            "responses".into(),
+            serde_json::json!({
+                "200": {
+                    "content": {
+                        "application/json": {"schema": {"$ref": "#/components/schemas/Item"}}
+                    }
                 }
-            }
-        }));
+            }),
+        );
         let mut cs = Map::new();
         cs.insert("Item".into(), serde_json::json!({"type": "object"}));
         let out = extract_output_schema(&operation, &cs);
@@ -772,7 +860,13 @@ mod tests {
         let schema = &tools[0].input_params;
         assert_eq!(schema.get("type").and_then(|t| t.as_str()), Some("object"));
         assert!(schema.get("properties").unwrap().get("id").is_some());
-        assert!(schema.get("required").unwrap().as_array().unwrap().iter().any(|v| v.as_str() == Some("id")));
+        assert!(schema
+            .get("required")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v.as_str() == Some("id")));
     }
 
     #[tokio::test]
@@ -780,7 +874,8 @@ mod tests {
         let spec = serde_json::json!({
             "servers": [{"url": "https://x"}],
             "paths": {"/h": {"get": {"operationId": "hi"}}}
-        }).to_string();
+        })
+        .to_string();
         let tmp = std::env::temp_dir().join(format!("openapi-disc-{}.json", std::process::id()));
         std::fs::write(&tmp, &spec).unwrap();
         let c = OpenApiClient::new(cfg(tmp.to_str().unwrap().into(), None));
@@ -799,7 +894,8 @@ mod tests {
         let spec = serde_json::json!({
             "servers": [{"url": "https://x"}],
             "paths": {"/h": {"get": {"operationId": long_id}}}
-        }).to_string();
+        })
+        .to_string();
         let tmp = std::env::temp_dir().join(format!("openapi-trunc-{}.json", std::process::id()));
         std::fs::write(&tmp, &spec).unwrap();
         let c = OpenApiClient::new(cfg(tmp.to_str().unwrap().into(), None));

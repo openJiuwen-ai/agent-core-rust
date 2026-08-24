@@ -9,6 +9,7 @@
 pub mod background_delegation_event_publisher;
 pub mod background_delegation_result_publisher;
 pub mod barge_jvm_mirror;
+pub mod delegation_tool_args_util;
 pub mod in_flight_completed_tool_store;
 pub mod in_flight_delegation;
 pub mod in_flight_delegation_live_store;
@@ -20,9 +21,10 @@ pub mod pending_remote_delegation;
 pub mod pending_remote_delegation_store;
 pub mod remote_delegation_mcp_task_lifecycle_registry;
 pub mod superseded_host_task_store;
-pub mod delegation_tool_args_util;
 
-pub use barge_jvm_mirror::{mirror_placeholder_committed, set_placeholder_mirror, PlaceholderMirrorFn};
+pub use barge_jvm_mirror::{
+    mirror_placeholder_committed, set_placeholder_mirror, PlaceholderMirrorFn,
+};
 pub use in_flight_completed_tool_store::InFlightCompletedToolStore;
 pub use in_flight_delegation::{InFlightDelegation, InFlightDelegationBuilder};
 pub use in_flight_delegation_live_store::InFlightDelegationLiveStore;

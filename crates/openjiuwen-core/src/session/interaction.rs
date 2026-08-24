@@ -5,9 +5,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::common::constants::{INTERACTION, INTERACTIVE_INPUT};
-use crate::common::exception::{BaseError, StatusCode, build_error, build_error_with_kv};
-use crate::session::checkpointer::{Checkpointer, CheckpointSession};
+use crate::common::exception::{build_error, build_error_with_kv, BaseError, StatusCode};
 use crate::graph::{GraphInterrupt, Interrupt};
+use crate::session::checkpointer::{CheckpointSession, Checkpointer};
 use crate::session::internal::BaseSession;
 use crate::session::state_traits::State;
 use crate::session::stream::OutputSchema;
@@ -44,7 +44,10 @@ impl InteractiveInput {
             return Err(build_error_with_kv(
                 StatusCode::InteractionInputInvalid,
                 "",
-                &[("reason", Value::String("value of raw_inputs is none".to_string()))],
+                &[(
+                    "reason",
+                    Value::String("value of raw_inputs is none".to_string()),
+                )],
             ));
         }
         Ok(Self {
@@ -72,7 +75,10 @@ impl InteractiveInput {
             return Err(build_error_with_kv(
                 StatusCode::InteractionInputInvalid,
                 "",
-                &[("reason", Value::String("value is none or node_id is none".to_string()))],
+                &[(
+                    "reason",
+                    Value::String("value is none or node_id is none".to_string()),
+                )],
             ));
         }
         self.user_inputs.insert(node_id.to_string(), value);
@@ -163,7 +169,8 @@ impl AgentInterrupt {
     pub fn into_error(self) -> BaseError {
         build_error(
             StatusCode::SessionError,
-            self.message.unwrap_or_else(|| "Agent interrupted for user interaction.".to_string()),
+            self.message
+                .unwrap_or_else(|| "Agent interrupted for user interaction.".to_string()),
         )
     }
 }
@@ -209,7 +216,9 @@ impl SimpleAgentInteraction {
     /// (mirrors Java's `agentStore.save(session)` reading session.state()).
     pub fn new(
         checkpointer: Option<Arc<dyn crate::session::checkpointer::Checkpointer>>,
-        snapshot_builder: Arc<dyn Fn() -> crate::session::checkpointer::SessionSnapshot + Send + Sync>,
+        snapshot_builder: Arc<
+            dyn Fn() -> crate::session::checkpointer::SessionSnapshot + Send + Sync,
+        >,
     ) -> Self {
         Self {
             checkpointer,
@@ -420,10 +429,7 @@ impl Interaction for AgentInteraction {
         if let Some(cp) = self.base.session().checkpointer() {
             let _ = cp.interrupt_agent_execute(self.base.session().as_checkpoint_session());
         }
-        let payload = InteractionOutput::with(
-            self.base.session().session_id().to_string(),
-            value,
-        );
+        let payload = InteractionOutput::with(self.base.session().session_id().to_string(), value);
         write_interaction_event(self.base.session(), self.base.idx(), &payload);
         Err(InteractionError::Agent(AgentInterrupt::new()))
     }
@@ -519,9 +525,9 @@ impl Interaction for WorkflowInteraction {
         let payload = InteractionOutput::with(self.node_id.clone(), value);
         write_interaction_event(self.base.session(), self.base.idx(), &payload);
         let output_data = build_output_data(self.base.idx(), &payload);
-        Err(InteractionError::Graph(GraphInterrupt::with_value(Interrupt::new(
-            output_data,
-        ))))
+        Err(InteractionError::Graph(GraphInterrupt::with_value(
+            Interrupt::new(output_data),
+        )))
     }
 
     fn user_latest_input(&self, value: Value) -> Result<Value, InteractionError> {
@@ -531,9 +537,9 @@ impl Interaction for WorkflowInteraction {
         let payload = InteractionOutput::with(self.node_id.clone(), value);
         write_interaction_event(self.base.session(), self.base.idx(), &payload);
         let output_data = build_output_data(self.base.idx(), &payload);
-        Err(InteractionError::Graph(GraphInterrupt::with_value(Interrupt::new(
-            output_data,
-        ))))
+        Err(InteractionError::Graph(GraphInterrupt::with_value(
+            Interrupt::new(output_data),
+        )))
     }
 }
 
@@ -699,7 +705,9 @@ mod tests {
     fn agent_interaction_no_input_raises_agent_interrupt() {
         let session = MockSession::new("agent-1").arc();
         let interaction = AgentInteraction::new(session);
-        let err = interaction.wait_user_inputs(json!("reply please")).unwrap_err();
+        let err = interaction
+            .wait_user_inputs(json!("reply please"))
+            .unwrap_err();
         match err {
             InteractionError::Agent(a) => assert!(a.message().is_none()),
             other => panic!("expected Agent, got {other:?}"),
@@ -788,7 +796,9 @@ mod tests {
         let mut ii = InteractiveInput::from_raw(json!("raw")).unwrap();
         let err = ii.update("id", json!("value")).unwrap_err();
         assert_eq!(err.status(), StatusCode::InteractionInputInvalid);
-        assert!(err.message().contains("raw_inputs isExisted, update is invalid"));
+        assert!(err
+            .message()
+            .contains("raw_inputs isExisted, update is invalid"));
     }
 
     #[test]
@@ -805,8 +815,14 @@ mod tests {
         assert_eq!(out.id(), "sess-1");
         assert_eq!(out.value(), &json!("please reply"));
         // Equality (Java `equals` on id + value).
-        assert_eq!(out, InteractionOutput::with("sess-1", json!("please reply")));
-        assert_ne!(out, InteractionOutput::with("sess-2", json!("please reply")));
+        assert_eq!(
+            out,
+            InteractionOutput::with("sess-1", json!("please reply"))
+        );
+        assert_ne!(
+            out,
+            InteractionOutput::with("sess-2", json!("please reply"))
+        );
         // Serde round-trip (Java field names `id`/`value`).
         let s = serde_json::to_string(&out).unwrap();
         assert_eq!(s, r#"{"id":"sess-1","value":"please reply"}"#);
@@ -841,7 +857,9 @@ mod tests {
         let builder: Arc<dyn Fn() -> crate::session::checkpointer::SessionSnapshot + Send + Sync> =
             Arc::new(|| crate::session::checkpointer::SessionSnapshot::from_messages(&[]));
         let interaction = SimpleAgentInteraction::new(None, builder);
-        let result = interaction.wait_user_inputs("s1", Some("reply please")).await;
+        let result = interaction
+            .wait_user_inputs("s1", Some("reply please"))
+            .await;
         assert!(result.is_err());
         let interrupt = result.unwrap_err();
         assert_eq!(interrupt.message(), Some("reply please"));
@@ -849,8 +867,8 @@ mod tests {
 
     #[tokio::test]
     async fn simple_interaction_persists_then_interrupts() {
-        use crate::session::checkpointer::inmemory::InMemoryCheckpointer;
         use crate::foundation::llm::message::BaseMessage;
+        use crate::session::checkpointer::inmemory::InMemoryCheckpointer;
         use async_trait::async_trait;
         use std::sync::Mutex;
 
@@ -870,7 +888,8 @@ mod tests {
             async fn recover(
                 &self,
                 session_id: &str,
-            ) -> Result<Option<crate::session::checkpointer::SessionSnapshot>, BaseError> {
+            ) -> Result<Option<crate::session::checkpointer::SessionSnapshot>, BaseError>
+            {
                 self.0.recover(session_id).await
             }
             async fn clear(&self, session_id: &str) -> Result<(), BaseError> {
@@ -892,14 +911,20 @@ mod tests {
             Arc::new(move || {
                 crate::session::checkpointer::SessionSnapshot::from_messages(&messages_for_closure)
             });
-        let recorded = Arc::new(Recording(InMemoryCheckpointer::new(), Mutex::new(Vec::new())));
+        let recorded = Arc::new(Recording(
+            InMemoryCheckpointer::new(),
+            Mutex::new(Vec::new()),
+        ));
         let cp: Arc<dyn crate::session::checkpointer::Checkpointer> = recorded.clone();
         let interaction = SimpleAgentInteraction::new(Some(cp), builder);
 
         let result = interaction.wait_user_inputs("s-int", Some("reply")).await;
         assert!(result.is_err());
         // Save-on-interrupt was called with the right session id.
-        assert_eq!(recorded.1.lock().unwrap().as_slice(), &["s-int".to_string()]);
+        assert_eq!(
+            recorded.1.lock().unwrap().as_slice(),
+            &["s-int".to_string()]
+        );
     }
 
     // ---- WorkflowInteraction (Java `WorkflowInteraction`) ----
@@ -924,8 +949,13 @@ mod tests {
             }
             None => Map::new(),
         };
-        let wcs: Arc<dyn State> =
-            Arc::new(InMemoryState::create(None, None, None, Some(workflow_partition), None));
+        let wcs: Arc<dyn State> = Arc::new(InMemoryState::create(
+            None,
+            None,
+            None,
+            Some(workflow_partition),
+            None,
+        ));
         let mut s = MockWorkflowSession::new(session_id, wcs, node_exec_id.map(str::to_string));
         if swm {
             s = s.with_swm();
@@ -960,12 +990,7 @@ mod tests {
         // Seed INTERACTIVE_INPUT on the workflow partition BEFORE construction.
         // `getWorkflowInteractiveInput` consumes it as the default input, then
         // init seeds the queue. `wait_user_inputs` returns it (no interrupt).
-        let session = workflow_session_with_seed(
-            "wf-1",
-            None,
-            Some(json!("queued-reply")),
-            false,
-        );
+        let session = workflow_session_with_seed("wf-1", None, Some(json!("queued-reply")), false);
         let interaction = WorkflowInteraction::new(session);
         let got = interaction.wait_user_inputs(json!("ignored")).unwrap();
         assert_eq!(got, json!("queued-reply"));
@@ -977,8 +1002,7 @@ mod tests {
 
     #[test]
     fn workflow_interaction_with_stream_writer_no_panic() {
-        let session =
-            workflow_session_with_seed("wf-1", Some("node-x"), None, true);
+        let session = workflow_session_with_seed("wf-1", Some("node-x"), None, true);
         let interaction = WorkflowInteraction::new(session);
         let err = interaction.wait_user_inputs(json!("reply")).unwrap_err();
         assert!(matches!(err, InteractionError::Graph(_)));
@@ -1004,21 +1028,19 @@ mod tests {
         // Without a seeded latest (init only sets latest when the queue is
         // non-empty AND the workflow partition had an input), user_latest_input
         // raises immediately. Seed an input so init populates `latest`.
-        let session =
-            workflow_session_with_seed("wf-2", Some("n-2"), Some(json!("seed")), false);
+        let session = workflow_session_with_seed("wf-2", Some("n-2"), Some(json!("seed")), false);
         let interaction = WorkflowInteraction::new(session);
         // First call returns the latest (consumed from BaseInteraction::latest).
         let latest = interaction.user_latest_input(json!("prompt")).unwrap();
         assert_eq!(latest, json!("seed"));
         // Second call: latest cleared -> raises GraphInterrupt carrying the
         // prompt value.
-        let err = interaction.user_latest_input(json!("prompt-2")).unwrap_err();
+        let err = interaction
+            .user_latest_input(json!("prompt-2"))
+            .unwrap_err();
         match err {
             InteractionError::Graph(g) => {
-                assert_eq!(
-                    g.value().unwrap().0["payload"]["value"],
-                    json!("prompt-2")
-                );
+                assert_eq!(g.value().unwrap().0["payload"]["value"], json!("prompt-2"));
             }
             _ => panic!("expected Graph"),
         }
@@ -1028,13 +1050,9 @@ mod tests {
     fn workflow_interaction_clears_consumed_workflow_input() {
         // After `getWorkflowInteractiveInput` consumes the seeded input, a fresh
         // WorkflowInteraction over the same state finds no input (cleared).
-        let session =
-            workflow_session_with_seed("wf-3", Some("n-3"), Some(json!("once")), false);
+        let session = workflow_session_with_seed("wf-3", Some("n-3"), Some(json!("once")), false);
         let first = WorkflowInteraction::new(session.clone());
-        assert_eq!(
-            first.wait_user_inputs(json!("_")).unwrap(),
-            json!("once")
-        );
+        assert_eq!(first.wait_user_inputs(json!("_")).unwrap(), json!("once"));
         let second = WorkflowInteraction::new(session);
         let err = second.wait_user_inputs(json!("_")).unwrap_err();
         assert!(matches!(err, InteractionError::Graph(_)));

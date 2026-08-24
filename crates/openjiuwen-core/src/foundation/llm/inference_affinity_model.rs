@@ -13,12 +13,12 @@
 use futures::Stream;
 use std::pin::Pin;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::foundation::llm::chunk::AssistantMessageChunk;
 use crate::foundation::llm::client::BaseModelClient;
-use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::foundation::llm::inference_affinity_client::InferenceAffinityModelClient;
 use crate::foundation::llm::message::{AssistantMessage, BaseMessage};
+use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 use crate::foundation::tool::tool_info::ToolInfo;
 
 /// Unified entry point for InferenceAffinity (vLLM-style) invocation.
@@ -48,7 +48,8 @@ impl InferenceAffinityModel {
             ));
         }
         let model_config = model_config.unwrap_or_default();
-        let client = InferenceAffinityModelClient::new(model_config.clone(), model_client_config.clone())?;
+        let client =
+            InferenceAffinityModelClient::new(model_config.clone(), model_client_config.clone())?;
         Ok(Self {
             model_config,
             model_client_config,
@@ -93,7 +94,10 @@ impl InferenceAffinityModel {
         // Then inject session_id / enable_cache_sharing (mirrors java: options
         // built from kwargs, then session_id/enable_cache_sharing put on top).
         if let Some(sid) = session_id {
-            extra.insert("session_id".into(), serde_json::Value::String(sid.to_string()));
+            extra.insert(
+                "session_id".into(),
+                serde_json::Value::String(sid.to_string()),
+            );
         }
         extra.insert(
             "enable_cache_sharing".into(),
@@ -115,7 +119,8 @@ impl InferenceAffinityModel {
         enable_cache_sharing: bool,
         kwargs: Option<&serde_json::Value>,
     ) -> Result<AssistantMessage, BaseError> {
-        let merged = self.inject_session_params(override_config, session_id, enable_cache_sharing, kwargs);
+        let merged =
+            self.inject_session_params(override_config, session_id, enable_cache_sharing, kwargs);
         self.client
             .invoke_with_config(model, messages, tools, Some(&merged))
             .await
@@ -132,7 +137,8 @@ impl InferenceAffinityModel {
         enable_cache_sharing: bool,
         kwargs: Option<&serde_json::Value>,
     ) -> Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>> {
-        let merged = self.inject_session_params(override_config, session_id, enable_cache_sharing, kwargs);
+        let merged =
+            self.inject_session_params(override_config, session_id, enable_cache_sharing, kwargs);
         self.client
             .stream_with_config(model, messages, tools, Some(&merged))
     }
@@ -221,7 +227,10 @@ mod tests {
         let kwargs = serde_json::json!({"session_id": "from-kwargs"});
         let cfg = m.inject_session_params(None, Some("arg"), true, Some(&kwargs));
         let extra = cfg.extra_fields.unwrap();
-        assert_eq!(extra["session_id"], "arg", "positional session_id arg must win over kwargs");
+        assert_eq!(
+            extra["session_id"], "arg",
+            "positional session_id arg must win over kwargs"
+        );
     }
 
     #[test]

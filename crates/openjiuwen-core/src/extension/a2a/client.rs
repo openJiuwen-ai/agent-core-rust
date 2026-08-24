@@ -22,18 +22,20 @@
 
 use std::sync::Arc;
 
-use async_trait::async_trait;
 use a2a::{
-    AgentCapabilities, AgentCard, AgentInterface, A2AError, CancelTaskRequest, GetTaskRequest,
+    A2AError, AgentCapabilities, AgentCard, AgentInterface, CancelTaskRequest, GetTaskRequest,
     StreamResponse, TRANSPORT_PROTOCOL_JSONRPC,
 };
 use a2a_client::{A2AClient, A2AClientFactory, Transport};
+use async_trait::async_trait;
 use futures::StreamExt;
 use tokio::sync::Mutex;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::extension::a2a::transformer;
-use crate::extension::a2a::{A2aClient, A2aClientConfig, A2aEvent, A2aEventStream, DEFAULT_TIMEOUT};
+use crate::extension::a2a::{
+    A2aClient, A2aClientConfig, A2aEvent, A2aEventStream, DEFAULT_TIMEOUT,
+};
 
 /// A2A client backed by `a2a_client_lf`.
 pub struct LfA2aClient {
@@ -107,14 +109,12 @@ impl A2aClient for LfA2aClient {
             let fut = client.send_streaming_message(&req);
             // The future borrows `client` (→ `guard`); await it under the lock.
             match timeout_secs(timeout) {
-                Some(secs) => tokio::time::timeout(secs, fut)
-                    .await
-                    .map_err(|_| {
-                        build_error(
-                            StatusCode::ToolExecutionError,
-                            format!("a2a send_streaming timed out after {timeout}s"),
-                        )
-                    })?,
+                Some(secs) => tokio::time::timeout(secs, fut).await.map_err(|_| {
+                    build_error(
+                        StatusCode::ToolExecutionError,
+                        format!("a2a send_streaming timed out after {timeout}s"),
+                    )
+                })?,
                 None => fut.await,
             }
             .map_err(|e| a2a_error_to_base(e, "send_streaming_message"))?
@@ -145,11 +145,7 @@ impl A2aClient for LfA2aClient {
         Ok(transformer::collect_final_text(&events))
     }
 
-    async fn get_task(
-        &self,
-        task_id: &str,
-        timeout: f32,
-    ) -> Result<serde_json::Value, BaseError> {
+    async fn get_task(&self, task_id: &str, timeout: f32) -> Result<serde_json::Value, BaseError> {
         let req = GetTaskRequest {
             id: task_id.to_string(),
             history_length: None,
@@ -165,19 +161,21 @@ impl A2aClient for LfA2aClient {
         let client = guard.as_ref().expect("client initialized");
         let fut = client.get_task(&req);
         let task = match timeout_secs(timeout) {
-            Some(secs) => tokio::time::timeout(secs, fut)
-                .await
-                .map_err(|_| {
-                    build_error(
-                        StatusCode::ToolExecutionError,
-                        format!("a2a get_task timed out after {timeout}s"),
-                    )
-                })?,
+            Some(secs) => tokio::time::timeout(secs, fut).await.map_err(|_| {
+                build_error(
+                    StatusCode::ToolExecutionError,
+                    format!("a2a get_task timed out after {timeout}s"),
+                )
+            })?,
             None => fut.await,
         }
         .map_err(|e| a2a_error_to_base(e, "get_task"))?;
-        serde_json::to_value(&task)
-            .map_err(|e| build_error(StatusCode::ToolExecutionError, format!("serialize task: {e}")))
+        serde_json::to_value(&task).map_err(|e| {
+            build_error(
+                StatusCode::ToolExecutionError,
+                format!("serialize task: {e}"),
+            )
+        })
     }
 
     async fn cancel_task(
@@ -200,19 +198,21 @@ impl A2aClient for LfA2aClient {
         let client = guard.as_ref().expect("client initialized");
         let fut = client.cancel_task(&req);
         let task = match timeout_secs(timeout) {
-            Some(secs) => tokio::time::timeout(secs, fut)
-                .await
-                .map_err(|_| {
-                    build_error(
-                        StatusCode::ToolExecutionError,
-                        format!("a2a cancel_task timed out after {timeout}s"),
-                    )
-                })?,
+            Some(secs) => tokio::time::timeout(secs, fut).await.map_err(|_| {
+                build_error(
+                    StatusCode::ToolExecutionError,
+                    format!("a2a cancel_task timed out after {timeout}s"),
+                )
+            })?,
             None => fut.await,
         }
         .map_err(|e| a2a_error_to_base(e, "cancel_task"))?;
-        serde_json::to_value(&task)
-            .map_err(|e| build_error(StatusCode::ToolExecutionError, format!("serialize task: {e}")))
+        serde_json::to_value(&task).map_err(|e| {
+            build_error(
+                StatusCode::ToolExecutionError,
+                format!("serialize task: {e}"),
+            )
+        })
     }
 
     async fn destroy(&self) -> Result<(), BaseError> {
@@ -238,8 +238,9 @@ impl A2aClient for LfA2aClient {
 fn stream_response_to_event(ev: StreamResponse) -> Result<A2aEvent, BaseError> {
     match ev {
         StreamResponse::Task(t) => {
-            let v = serde_json::to_value(&t)
-                .map_err(|e| build_error(StatusCode::ToolExecutionError, format!("ser task: {e}")))?;
+            let v = serde_json::to_value(&t).map_err(|e| {
+                build_error(StatusCode::ToolExecutionError, format!("ser task: {e}"))
+            })?;
             Ok(A2aEvent::Task { task: v })
         }
         StreamResponse::Message(m) => {
@@ -268,7 +269,11 @@ fn stream_response_to_event(ev: StreamResponse) -> Result<A2aEvent, BaseError> {
 /// Preserves the error code + message so callers see e.g. `-32601 method not
 /// found` if the server rejects the method name (the v0.3-compat fallback case).
 fn a2a_error_to_base(e: A2AError, context: &str) -> BaseError {
-    log::debug!("a2a error in {context}: code={} message={}", e.code, e.message);
+    log::debug!(
+        "a2a error in {context}: code={} message={}",
+        e.code,
+        e.message
+    );
     build_error(
         StatusCode::ToolExecutionError,
         format!("a2a {context} failed: code={} {}", e.code, e.message),

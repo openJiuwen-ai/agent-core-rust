@@ -75,11 +75,8 @@ pub fn try_complete_pending(input_resp: &Value, session_id: &str) -> Option<Valu
     if pending.mcp_task_id() != mcp_task_id.as_str() {
         return None;
     }
-    let content = validate_and_extract_content(
-        input_resp,
-        Some(&correlation_id),
-        Some(&mcp_task_id),
-    )?;
+    let content =
+        validate_and_extract_content(input_resp, Some(&correlation_id), Some(&mcp_task_id))?;
     if registry.complete(&correlation_id, content.clone()) {
         Some(content)
     } else {
@@ -227,9 +224,7 @@ fn candidate_json_bodies(text: &str) -> Vec<String> {
 
 fn fence_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"(?i)```(?:json)?\s*([\s\S]*?)```").expect("valid fence regex")
-    })
+    RE.get_or_init(|| Regex::new(r"(?i)```(?:json)?\s*([\s\S]*?)```").expect("valid fence regex"))
 }
 
 /// Mirrors Java `parseJsonObject(String)` (private) - parse to an object, or
@@ -253,8 +248,8 @@ fn value_to_string(v: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foundation::tool::mcp::task::elicit::form_request;
     use crate::duplexagent::async_tasks::input::PendingMcpInput;
+    use crate::foundation::tool::mcp::task::elicit::form_request;
     use serde_json::json;
 
     fn parsed_eq(actual: &str, expected: Value) -> bool {
@@ -265,7 +260,10 @@ mod tests {
     fn parse_root_input_resp_from_fenced_block() {
         let text = "here is the response:\n```json\n{\"input_resp\": {\"mcp_task_id\": \"t1\", \"correlation_id\": \"c1\", \"content\": {\"text\": \"hi\"}}}\n```\n";
         let r = parse_root_input_resp(text).expect("parsed");
-        assert_eq!(r, json!({"mcp_task_id": "t1", "correlation_id": "c1", "content": {"text": "hi"}}));
+        assert_eq!(
+            r,
+            json!({"mcp_task_id": "t1", "correlation_id": "c1", "content": {"text": "hi"}})
+        );
     }
 
     #[test]
@@ -310,9 +308,18 @@ mod tests {
 
     #[test]
     fn extract_content_object_scalar_and_empty() {
-        assert_eq!(extract_content(&json!({"content": {"text": "hi"}})), json!({"text": "hi"}));
-        assert_eq!(extract_content(&json!({"content": "plain"})), json!({"text": "plain"}));
-        assert_eq!(extract_content(&json!({"content": 42})), json!({"text": "42"}));
+        assert_eq!(
+            extract_content(&json!({"content": {"text": "hi"}})),
+            json!({"text": "hi"})
+        );
+        assert_eq!(
+            extract_content(&json!({"content": "plain"})),
+            json!({"text": "plain"})
+        );
+        assert_eq!(
+            extract_content(&json!({"content": 42})),
+            json!({"text": "42"})
+        );
         // blank scalar -> empty
         assert_eq!(extract_content(&json!({"content": "  "})), json!({}));
         // absent -> empty
@@ -321,7 +328,8 @@ mod tests {
 
     #[test]
     fn validate_and_extract_content_checks_ids() {
-        let input_resp = json!({"correlation_id": "c1", "mcp_task_id": "t1", "content": {"text": "x"}});
+        let input_resp =
+            json!({"correlation_id": "c1", "mcp_task_id": "t1", "content": {"text": "x"}});
         // matching ids -> content
         assert_eq!(
             validate_and_extract_content(&input_resp, Some("c1"), Some("t1")),

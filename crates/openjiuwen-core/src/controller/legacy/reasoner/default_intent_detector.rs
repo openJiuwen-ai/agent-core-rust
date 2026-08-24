@@ -126,7 +126,9 @@ impl DefaultIntentDetector {
 
         // Update chat history when enabled.
         if self.intent_config.enable_history {
-            let chat_history = self.get_chat_history(self.intent_config.chat_history_max_turn as usize).await;
+            let chat_history = self
+                .get_chat_history(self.intent_config.chat_history_max_turn as usize)
+                .await;
             let role_map = IntentDetectionConstants::role_map();
             let mut chat_history_str = String::new();
             for msg in &chat_history {
@@ -228,7 +230,10 @@ impl IntentDetector for DefaultIntentDetector {
         let tasks = self.process_message(event).await;
         if tasks.is_empty() {
             let mut metadata = Map::new();
-            metadata.insert("default_response_text".to_string(), Value::String(String::new()));
+            metadata.insert(
+                "default_response_text".to_string(),
+                Value::String(String::new()),
+            );
             return Some(Intent {
                 intent_type: IntentType::DefaultResponse,
                 metadata,
@@ -266,7 +271,9 @@ mod tests {
     use crate::context_engine::context_engine_config::ContextEngineConfig;
 
     fn make_detector() -> DefaultIntentDetector {
-        let ce = Arc::new(Mutex::new(ContextEngine::new(ContextEngineConfig::default())));
+        let ce = Arc::new(Mutex::new(ContextEngine::new(
+            ContextEngineConfig::default(),
+        )));
         let session = Arc::new(AgentSessionApi::with_id(Some("s1")));
         let cfg = IntentDetectionConfig {
             category_list: vec!["天气".into(), "音乐".into()],
@@ -281,7 +288,13 @@ mod tests {
     async fn detect_empty_query_returns_default_response() {
         let d = make_detector();
         let event = Event::create_user_event(None, "c", None, Map::new());
-        let intent = d.detect(&event, Arc::new(AgentSessionApi::with_id(Some("s1"))), &ReasonerConfig::default()).await;
+        let intent = d
+            .detect(
+                &event,
+                Arc::new(AgentSessionApi::with_id(Some("s1"))),
+                &ReasonerConfig::default(),
+            )
+            .await;
         let intent = intent.unwrap();
         assert_eq!(intent.intent_type, IntentType::DefaultResponse);
         assert_eq!(
@@ -293,8 +306,15 @@ mod tests {
     #[tokio::test]
     async fn detect_with_query_returns_exec_new_task() {
         let d = make_detector();
-        let event = Event::create_user_event(Some(Value::String("hello".into())), "c", None, Map::new());
-        let intent = d.detect(&event, Arc::new(AgentSessionApi::with_id(Some("s1"))), &ReasonerConfig::default()).await;
+        let event =
+            Event::create_user_event(Some(Value::String("hello".into())), "c", None, Map::new());
+        let intent = d
+            .detect(
+                &event,
+                Arc::new(AgentSessionApi::with_id(Some("s1"))),
+                &ReasonerConfig::default(),
+            )
+            .await;
         let intent = intent.unwrap();
         assert_eq!(intent.intent_type, IntentType::ExecNewTask);
         let task = intent.task.unwrap();
@@ -316,7 +336,10 @@ mod tests {
     fn parse_intent_from_output_out_of_range_falls_back() {
         let d = make_detector();
         // number 5 > categories.len() (2) -> fallback to DEFAULT_CLASS constant.
-        assert_eq!(d.parse_intent_from_output(r#"{"result": 5}"#), "default_class");
+        assert_eq!(
+            d.parse_intent_from_output(r#"{"result": 5}"#),
+            "default_class"
+        );
     }
 
     #[test]
@@ -328,10 +351,21 @@ mod tests {
     #[tokio::test]
     async fn prepare_detection_input_shape() {
         let d = make_detector();
-        let event = Event::create_user_event(Some(Value::String("hi".into())), "c", None, Map::new());
+        let event =
+            Event::create_user_event(Some(Value::String("hi".into())), "c", None, Map::new());
         let input = d.prepare_detection_input(&event).await;
-        assert!(input.get("category_list").unwrap().as_str().unwrap().contains("分类0：意图不明"));
-        assert!(input.get("category_list").unwrap().as_str().unwrap().contains("分类1：天气"));
+        assert!(input
+            .get("category_list")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .contains("分类0：意图不明"));
+        assert!(input
+            .get("category_list")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .contains("分类1：天气"));
         assert_eq!(input.get("input").unwrap(), &Value::String("hi".into()));
         assert_eq!(input.get("enable_input").unwrap(), &Value::Bool(true));
     }

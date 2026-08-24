@@ -144,10 +144,7 @@ impl RedisStore {
                 expiry_applied = true;
             } else {
                 // Combined unsupported → plain set, expire later.
-                let _ = self
-                    .client
-                    .set(key, value)
-                    .map_err(StoreError::from)?;
+                let _ = self.client.set(key, value).map_err(StoreError::from)?;
             }
         } else {
             self.client.set(key, value).map_err(StoreError::from)?;
@@ -202,10 +199,7 @@ impl RedisStore {
     /// `getValuePreferringBinaryKey` — Java's dual GET (string + binary),
     /// preferring binary when the payload carries the Java serialization
     /// magic or the string mis-decoded.
-    fn get_value_preferring_binary_key(
-        &self,
-        key: &str,
-    ) -> Result<RedisValue, StoreError> {
+    fn get_value_preferring_binary_key(&self, key: &str) -> Result<RedisValue, StoreError> {
         let string_outcome = self.client.get_string(key).map_err(StoreError::from)?;
         let string_value = string_outcome;
 
@@ -315,10 +309,7 @@ impl RedisStore {
         if keys.is_empty() {
             return Ok(0);
         }
-        let outcome = self
-            .client
-            .delete_many(keys)
-            .map_err(StoreError::from)?;
+        let outcome = self.client.delete_many(keys).map_err(StoreError::from)?;
         if let Some(v) = outcome {
             return Ok(v.as_delete_count(keys.len()));
         }
@@ -326,7 +317,10 @@ impl RedisStore {
         let mut deleted = 0usize;
         for k in keys {
             let existed = self.is_exists(k)?;
-            let _ = self.client.delete_many(std::slice::from_ref(k)).map_err(StoreError::from)?;
+            let _ = self
+                .client
+                .delete_many(std::slice::from_ref(k))
+                .map_err(StoreError::from)?;
             if existed {
                 deleted += 1;
             }
@@ -492,7 +486,10 @@ impl BaseKVStore for RedisStore {
             .scan_keys(prefix)
             .map_err(|e| Self::wrap(e, "delete_by_prefix", prefix))?;
         if !keys.is_empty() {
-            self.batch_delete(&keys.iter().map(|s| s.as_str()).collect::<Vec<_>>(), batch_size)?;
+            self.batch_delete(
+                &keys.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+                batch_size,
+            )?;
         }
         Ok(())
     }
@@ -501,8 +498,7 @@ impl BaseKVStore for RedisStore {
         if keys.is_empty() {
             return Ok(Vec::new());
         }
-        self.try_mget(keys)
-            .map_err(|e| Self::wrap(e, "mget", ""))
+        self.try_mget(keys).map_err(|e| Self::wrap(e, "mget", ""))
     }
 
     fn batch_delete(&self, keys: &[&str], batch_size: Option<u32>) -> Result<i32, StoreError> {
@@ -530,7 +526,9 @@ impl BaseKVStore for RedisStore {
     fn pipeline(&self) -> Result<KvStorePipeline, StoreError> {
         // The executor routes each queued op back through this store — mirrors
         // Java's `pipeline()` lambda (set→setInternal, get→get, isExists→isExists).
-        let executor = RedisStorePipelineExecutor { store_ptr: self as *const _ };
+        let executor = RedisStorePipelineExecutor {
+            store_ptr: self as *const _,
+        };
         Ok(KvStorePipeline::new(Box::new(executor)))
     }
 }
@@ -620,7 +618,10 @@ mod tests {
         RedisStore::new(Box::new(c))
     }
 
-    fn store_with_clock() -> (RedisStore, std::sync::Arc<crate::extension::store::kv::in_process::ManualClock>) {
+    fn store_with_clock() -> (
+        RedisStore,
+        std::sync::Arc<crate::extension::store::kv::in_process::ManualClock>,
+    ) {
         let (c, mc) = InProcessRedisClient::with_manual_clock(1_000_000);
         (RedisStore::new(Box::new(c)), mc)
     }
@@ -628,9 +629,11 @@ mod tests {
     #[test]
     fn basic_crud_and_prefix_operations() {
         let s = store();
-        s.set("user:1", &RedisValue::String("alice".into())).unwrap();
+        s.set("user:1", &RedisValue::String("alice".into()))
+            .unwrap();
         s.set("user:2", &RedisValue::Bytes(vec![1, 2, 3])).unwrap();
-        s.set("other:1", &RedisValue::String("ignored".into())).unwrap();
+        s.set("other:1", &RedisValue::String("ignored".into()))
+            .unwrap();
 
         assert_eq!(s.get("user:1").unwrap().as_str(), Some("alice"));
         match s.get("user:2").unwrap() {
@@ -649,11 +652,17 @@ mod tests {
     #[test]
     fn exclusive_set_nx_semantics() {
         let (s, clock) = store_with_clock();
-        assert!(s.exclusive_set("lock", &RedisValue::String("first".into()), Some(1)).unwrap());
-        assert!(!s.exclusive_set("lock", &RedisValue::String("second".into()), Some(1)).unwrap());
+        assert!(s
+            .exclusive_set("lock", &RedisValue::String("first".into()), Some(1))
+            .unwrap());
+        assert!(!s
+            .exclusive_set("lock", &RedisValue::String("second".into()), Some(1))
+            .unwrap());
         // After TTL expires, NX succeeds again.
         clock.advance(2);
-        assert!(s.exclusive_set("lock", &RedisValue::String("second".into()), Some(1)).unwrap());
+        assert!(s
+            .exclusive_set("lock", &RedisValue::String("second".into()), Some(1))
+            .unwrap());
     }
 
     #[test]
@@ -661,7 +670,8 @@ mod tests {
         let s = store();
         s.set("k1", &RedisValue::String("v1".into())).unwrap();
         s.set("k2", &RedisValue::String("v2".into())).unwrap();
-        s.exclusive_set("lock", &RedisValue::String("held".into()), None).unwrap();
+        s.exclusive_set("lock", &RedisValue::String("held".into()), None)
+            .unwrap();
         let r = s.mget(&["k1", "missing", "lock"]).unwrap();
         assert_eq!(r.len(), 3);
         assert_eq!(r[0].as_str(), Some("v1"));
@@ -707,7 +717,10 @@ mod tests {
         clock.advance(0);
         s.refresh_ttl(&["k".to_string()], 10);
         clock.advance(5);
-        assert!(s.is_exists("k").unwrap(), "key should still be alive after refresh+5s");
+        assert!(
+            s.is_exists("k").unwrap(),
+            "key should still be alive after refresh+5s"
+        );
     }
 
     #[test]
@@ -726,7 +739,8 @@ mod tests {
         // A payload starting with 0xAC 0xED must round-trip as bytes.
         let s = store();
         let payload = vec![0xAC, 0xED, 0x00, 0x05, 0x7B];
-        s.set("blob-key", &RedisValue::Bytes(payload.clone())).unwrap();
+        s.set("blob-key", &RedisValue::Bytes(payload.clone()))
+            .unwrap();
         match s.get("blob-key").unwrap() {
             RedisValue::Bytes(b) => assert_eq!(b, payload),
             _ => panic!("expected bytes preserved for java ser magic"),

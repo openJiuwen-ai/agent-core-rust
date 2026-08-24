@@ -280,7 +280,10 @@ mod tests {
         let session = Arc::new(AgentSessionApi::with_id(Some("s1")));
         let mut ctx = MatchContext::new(session);
         ctx.set_history_messages(vec![user("past"), assistant("reply")]);
-        assert_eq!(ctx.resolve_match_query(Some("now")), Some("now".to_string()));
+        assert_eq!(
+            ctx.resolve_match_query(Some("now")),
+            Some("now".to_string())
+        );
         assert_eq!(ctx.resolve_match_query(None), None);
     }
 
@@ -316,12 +319,7 @@ mod tests {
     fn conversation_summary_caps_count_and_skips_tool() {
         let session = Arc::new(AgentSessionApi::with_id(Some("s1")));
         let mut ctx = MatchContext::new(session);
-        ctx.set_history_messages(vec![
-            user("u1"),
-            assistant("a1"),
-            tool("t1"),
-            user("u2"),
-        ]);
+        ctx.set_history_messages(vec![user("u1"), assistant("a1"), tool("t1"), user("u2")]);
         let s = ctx.conversation_summary(2);
         assert!(s.contains("User: u1"));
         assert!(s.contains("Assistant: a1"));

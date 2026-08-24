@@ -26,9 +26,7 @@ use std::sync::Mutex;
 
 use serde_json::Value;
 
-use crate::runner::callback::types::{
-    epoch_seconds, CallbackInfo, FilterAction, FilterResult,
-};
+use crate::runner::callback::types::{epoch_seconds, CallbackInfo, FilterAction, FilterResult};
 
 /// Base trait for event filters. Mirrors java `EventFilter`.
 ///
@@ -199,8 +197,9 @@ impl EventFilter for ValidationFilter {
 
 /// Predicate `(event, callback, args, kwargs) -> bool`. Mirrors java
 /// `ConditionalFilter.ConditionPredicate`.
-pub type ConditionPredicate =
-    std::sync::Arc<dyn Fn(&str, &CallbackInfo, &[Value], &HashMap<String, Value>) -> bool + Send + Sync>;
+pub type ConditionPredicate = std::sync::Arc<
+    dyn Fn(&str, &CallbackInfo, &[Value], &HashMap<String, Value>) -> bool + Send + Sync,
+>;
 
 /// Conditional filter based on a custom predicate. Executes callback only if
 /// condition is met; otherwise takes `action_on_false` (default SKIP).
@@ -293,9 +292,7 @@ impl EventFilter for ParamModifyFilter {
         kwargs: &HashMap<String, Value>,
     ) -> FilterResult {
         match std::panic::catch_unwind(panic::AssertUnwindSafe(|| (self.modifier)(args, kwargs))) {
-            Ok((new_args, new_kwargs)) => {
-                FilterResult::modify_result(new_args, new_kwargs)
-            }
+            Ok((new_args, new_kwargs)) => FilterResult::modify_result(new_args, new_kwargs),
             Err(_) => FilterResult::skip_result("Parameter modification failed: panic"),
         }
     }
@@ -395,11 +392,7 @@ impl CircuitBreakerFilter {
     pub fn with_threshold(failure_threshold: usize, timeout: f64) -> Self {
         Self::with_params(failure_threshold, timeout, "CircuitBreaker")
     }
-    pub fn with_params(
-        failure_threshold: usize,
-        timeout: f64,
-        name: impl Into<String>,
-    ) -> Self {
+    pub fn with_params(failure_threshold: usize, timeout: f64, name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
             failure_threshold,
@@ -495,7 +488,10 @@ mod tests {
     }
     fn dummy_cb_info() -> CallbackInfo {
         let cb: Callback = Arc::new(|_| Value::Null);
-        CallbackInfo::builder().callback(cb).callback_name("cb").build()
+        CallbackInfo::builder()
+            .callback(cb)
+            .callback_name("cb")
+            .build()
     }
 
     #[test]
@@ -504,7 +500,10 @@ mod tests {
         let info = dummy_info("cb");
         let mut kw = HashMap::new();
         kw.insert("user_role".to_string(), Value::from("admin"));
-        assert_eq!(f.filter("e", &info, &[], &kw).action, FilterAction::Continue);
+        assert_eq!(
+            f.filter("e", &info, &[], &kw).action,
+            FilterAction::Continue
+        );
     }
 
     #[test]
@@ -519,7 +518,10 @@ mod tests {
     fn logging_filter_continues() {
         let f = LoggingFilter::new();
         let info = dummy_info("cb");
-        assert_eq!(f.filter("e", &info, &[], &HashMap::new()).action, FilterAction::Continue);
+        assert_eq!(
+            f.filter("e", &info, &[], &HashMap::new()).action,
+            FilterAction::Continue
+        );
     }
 
     #[test]
@@ -529,21 +531,26 @@ mod tests {
         let info = dummy_info("cb");
         let mut kw = HashMap::new();
         kw.insert("ok".to_string(), Value::from(true));
-        assert_eq!(f.filter("e", &info, &[], &kw).action, FilterAction::Continue);
+        assert_eq!(
+            f.filter("e", &info, &[], &kw).action,
+            FilterAction::Continue
+        );
         let kw2 = HashMap::new();
         assert_eq!(f.filter("e", &info, &[], &kw2).action, FilterAction::Skip);
     }
 
     #[test]
     fn conditional_filter_action_on_false() {
-        let cond: ConditionPredicate = Arc::new(|_, _, _, kw| {
-            kw.get("go").and_then(|x| x.as_bool()).unwrap_or(false)
-        });
+        let cond: ConditionPredicate =
+            Arc::new(|_, _, _, kw| kw.get("go").and_then(|x| x.as_bool()).unwrap_or(false));
         let f = ConditionalFilter::new(cond);
         let info = dummy_info("cb");
         let mut kw = HashMap::new();
         kw.insert("go".to_string(), Value::from(true));
-        assert_eq!(f.filter("e", &info, &[], &kw).action, FilterAction::Continue);
+        assert_eq!(
+            f.filter("e", &info, &[], &kw).action,
+            FilterAction::Continue
+        );
         let kw2 = HashMap::new();
         assert_eq!(f.filter("e", &info, &[], &kw2).action, FilterAction::Skip);
     }
@@ -567,8 +574,14 @@ mod tests {
         let f = RateLimitFilter::new(2, 60.0);
         let info = dummy_info("cb");
         let kw = HashMap::new();
-        assert_eq!(f.filter("e", &info, &[], &kw).action, FilterAction::Continue);
-        assert_eq!(f.filter("e", &info, &[], &kw).action, FilterAction::Continue);
+        assert_eq!(
+            f.filter("e", &info, &[], &kw).action,
+            FilterAction::Continue
+        );
+        assert_eq!(
+            f.filter("e", &info, &[], &kw).action,
+            FilterAction::Continue
+        );
         // Third call within window -> skip.
         assert_eq!(f.filter("e", &info, &[], &kw).action, FilterAction::Skip);
     }
@@ -577,11 +590,17 @@ mod tests {
     fn circuit_breaker_opens_after_threshold() {
         let f = CircuitBreakerFilter::with_threshold(2, 60.0);
         let info = dummy_info("cb");
-        assert_eq!(f.filter("e", &info, &[], &HashMap::new()).action, FilterAction::Continue);
+        assert_eq!(
+            f.filter("e", &info, &[], &HashMap::new()).action,
+            FilterAction::Continue
+        );
         f.record_failure("e", &info);
         f.record_failure("e", &info);
         // Now open (within timeout window).
-        assert_eq!(f.filter("e", &info, &[], &HashMap::new()).action, FilterAction::Skip);
+        assert_eq!(
+            f.filter("e", &info, &[], &HashMap::new()).action,
+            FilterAction::Skip
+        );
         f.record_success("e", &info);
         // Success resets; still open flag set — but failures reset to 0 and
         // is_open stays true until a filter() call sees timeout elapsed. We
@@ -599,7 +618,10 @@ mod tests {
         }
         let f = NoOp;
         let info = dummy_info("cb");
-        assert_eq!(f.filter("e", &info, &[], &HashMap::new()).action, FilterAction::Continue);
+        assert_eq!(
+            f.filter("e", &info, &[], &HashMap::new()).action,
+            FilterAction::Continue
+        );
     }
 
     #[test]
@@ -608,7 +630,10 @@ mod tests {
         let f = CircuitBreakerFilter::with_threshold(1, 60.0);
         let info = dummy_cb_info();
         f.record_failure("e", &info);
-        assert_eq!(f.filter("e", &info, &[], &HashMap::new()).action, FilterAction::Skip);
+        assert_eq!(
+            f.filter("e", &info, &[], &HashMap::new()).action,
+            FilterAction::Skip
+        );
         let _ = json!(null); // touch serde_json for unused-import safety
     }
 }

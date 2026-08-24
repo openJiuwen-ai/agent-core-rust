@@ -15,7 +15,7 @@ use async_stream::stream;
 use futures::{Stream, StreamExt};
 use std::pin::Pin;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::foundation::llm::output_parser::BaseOutputParser;
 
 /// Opening fence for a JSON code block: `` ```json\n ``.
@@ -214,19 +214,21 @@ impl BaseOutputParser for JsonOutputParser {
 /// failure).
 fn try_parse(buffer: &mut String, pending: &mut Vec<serde_json::Value>) {
     match find_json_code_block(buffer) {
-        CodeBlockMatch::Found { json, end } => match serde_json::from_str::<serde_json::Value>(&json) {
-            Ok(parsed) => {
-                pending.push(parsed);
-                // Truncate past the match end (mirrors `buffer.delete(0, matcher.end())`).
-                let drained: String = buffer.drain(end..).collect();
-                *buffer = drained;
+        CodeBlockMatch::Found { json, end } => {
+            match serde_json::from_str::<serde_json::Value>(&json) {
+                Ok(parsed) => {
+                    pending.push(parsed);
+                    // Truncate past the match end (mirrors `buffer.delete(0, matcher.end())`).
+                    let drained: String = buffer.drain(end..).collect();
+                    *buffer = drained;
+                }
+                Err(e) => {
+                    log::error!("Streaming JSON parse error: {}", e);
+                    // java leaves the buffer as-is on code-block parse failure
+                    // (the `catch` block does not mutate the buffer).
+                }
             }
-            Err(e) => {
-                log::error!("Streaming JSON parse error: {}", e);
-                // java leaves the buffer as-is on code-block parse failure
-                // (the `catch` block does not mutate the buffer).
-            }
-        },
+        }
         CodeBlockMatch::None => {
             // java: else if (text.strip().startsWith("{") && text.strip().endsWith("}"))
             let trimmed = buffer.trim();
@@ -345,7 +347,7 @@ mod tests {
 
     #[test]
     fn parse_unsupported_type_returns_null() {
-        let input = serde_json::json!([1,2,3]);
+        let input = serde_json::json!([1, 2, 3]);
         let out = parser().parse(&input).unwrap();
         assert_eq!(out, serde_json::Value::Null);
     }

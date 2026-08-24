@@ -38,30 +38,34 @@ use crate::controller::modules::task_manager::AsyncTaskManager;
 use crate::controller::schema::data_frame::DataFrame;
 use crate::controller::schema::event::{ControllerEvent, Event, InputEvent};
 use crate::controller::task::{Task, TaskStatus};
+use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
 use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
 use crate::duplexagent::base::duplex_controller_config_support as config_support;
 use crate::duplexagent::base::duplex_controller_parallel_support as parallel_support;
-use crate::duplexagent::base::ua_turn_seq_support::{stamp_ua_turn_seq_event, stamp_ua_turn_seq_task};
+use crate::duplexagent::base::ua_turn_seq_support::{
+    stamp_ua_turn_seq_event, stamp_ua_turn_seq_task,
+};
 use crate::duplexagent::base::DuplexHostAgent;
-use crate::duplexagent::delegation::in_flight_placeholder_service::{CommitResult, InFlightPlaceholderService};
+use crate::duplexagent::delegation::in_flight_placeholder_service::{
+    CommitResult, InFlightPlaceholderService,
+};
 use crate::duplexagent::matcher::coordinator::llm_pending_result::LlmPendingResult;
-use crate::duplexagent::matcher::coordinator::parallel_coordinator::ParallelCoordinator;
 use crate::duplexagent::matcher::coordinator::parallel_coordination;
+use crate::duplexagent::matcher::coordinator::parallel_coordinator::ParallelCoordinator;
 use crate::duplexagent::matcher::coordinator::react_llm_runner::PlanInvoker;
 use crate::duplexagent::matcher::match_context::MatchContext;
 use crate::duplexagent::matcher::matcher_query_utils::MatcherQueryUtils;
-use crate::duplexagent::matcher::matcher_result_handler::MatcherResultHandler;
 use crate::duplexagent::matcher::matcher_registry::MatcherRegistry;
+use crate::duplexagent::matcher::matcher_result_handler::MatcherResultHandler;
 use crate::duplexagent::react::react_loop::ReactLoop;
 use crate::duplexagent::react::react_task_executor::ReActTaskExecutor;
+use crate::duplexagent::scheduler::duplex_task_scheduler::DuplexTaskScheduler;
 use crate::duplexagent::schema::background_completion::BackgroundDelegationCompletionPayload;
+use crate::duplexagent::schema::keys::InFlightDelegationKeys;
+use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
 use crate::duplexagent::schema::synthetic_ta_content::{
     DefaultInFlightPlaceholderFormatter, InFlightPlaceholderFormatter,
 };
-use crate::duplexagent::schema::keys::InFlightDelegationKeys;
-use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
-use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
-use crate::duplexagent::scheduler::duplex_task_scheduler::DuplexTaskScheduler;
 use crate::duplexagent::ua::{NoOpUaCommitListener, SessionUaGate, UaCommitListener};
 use crate::session::agent_session::{AgentSessionApi, TaskScopedAgentSessionApi};
 
@@ -254,7 +258,12 @@ impl RoutingEventHandler {
         let mut coordinator =
             ParallelCoordinator::new_with_timeout(&registry, plan_invoker, event_timeout);
         let result = coordinator
-            .coordinate(&query, &match_context, &event.base, Arc::clone(&agent_session))
+            .coordinate(
+                &query,
+                &match_context,
+                &event.base,
+                Arc::clone(&agent_session),
+            )
             .await;
 
         if result.is_matcher() {
@@ -312,7 +321,9 @@ impl RoutingEventHandler {
         }
         // Error branch: Java throws AGENT_CONTROLLER_RUNTIME_ERROR; rust logs
         // (handle_input returns Option, not Result - see module doc).
-        let msg = result.error_message().unwrap_or("Parallel coordination failed");
+        let msg = result
+            .error_message()
+            .unwrap_or("Parallel coordination failed");
         log::error!(
             "[PARALLEL-COORDINATOR] sessionId={}, reason=error: {}",
             session.session_id(),
@@ -435,7 +446,8 @@ impl RoutingEventHandler {
         let Some(meta) = event.base.metadata.as_ref().and_then(|m| m.as_object()) else {
             return;
         };
-        let Some(a2a_task_id) = meta.get(InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID)
+        let Some(a2a_task_id) =
+            meta.get(InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID)
         else {
             return;
         };
@@ -491,14 +503,24 @@ impl EventHandler for RoutingEventHandler {
                 )
                 .await
             {
-                log::error!("createReactTask (background_delegation_complete) failed: {}", e);
+                log::error!(
+                    "createReactTask (background_delegation_complete) failed: {}",
+                    e
+                );
             }
             return None;
         }
         if RemoteDelegationProgressPayload::is_remote_delegation_progress_input(&event.base) {
             let user_input = extract_user_input(&event);
             if let Err(e) = self
-                .create_react_task(&session, &user_input, None, "remote_delegation_progress", &event, -1)
+                .create_react_task(
+                    &session,
+                    &user_input,
+                    None,
+                    "remote_delegation_progress",
+                    &event,
+                    -1,
+                )
                 .await
             {
                 log::error!("createReactTask (remote_delegation_progress) failed: {}", e);
@@ -508,7 +530,14 @@ impl EventHandler for RoutingEventHandler {
         if McpAsyncTaskProgressPayload::is_mcp_async_task_progress_input(&event.base) {
             let user_input = extract_user_input(&event);
             if let Err(e) = self
-                .create_react_task(&session, &user_input, None, "mcp_async_task_progress", &event, -1)
+                .create_react_task(
+                    &session,
+                    &user_input,
+                    None,
+                    "mcp_async_task_progress",
+                    &event,
+                    -1,
+                )
                 .await
             {
                 log::error!("createReactTask (mcp_async_task_progress) failed: {}", e);
@@ -516,7 +545,9 @@ impl EventHandler for RoutingEventHandler {
             return None;
         }
 
-        let ua_turn_seq = self.register_ua_turn_and_await(&config, session.session_id()).await;
+        let ua_turn_seq = self
+            .register_ua_turn_and_await(&config, session.session_id())
+            .await;
         crate::common::logging::Loggers::controller().info(&format!(
             "[UA-GATE] registerUaTurnAndAwait sessionId={}, uaTurnSeq={}, uaAtomicity={}, placeholder={}",
             session.session_id(),
@@ -536,11 +567,24 @@ impl EventHandler for RoutingEventHandler {
             .unwrap_or(false);
         if parallel_enabled {
             return self
-                .handle_input_with_parallel_coordination(&event, &session, &user_input, ua_turn_seq, &config)
+                .handle_input_with_parallel_coordination(
+                    &event,
+                    &session,
+                    &user_input,
+                    ua_turn_seq,
+                    &config,
+                )
                 .await;
         }
         if let Err(e) = self
-            .create_react_task(&session, &user_input, None, "no_matcher", &event, ua_turn_seq)
+            .create_react_task(
+                &session,
+                &user_input,
+                None,
+                "no_matcher",
+                &event,
+                ua_turn_seq,
+            )
             .await
         {
             log::error!("createReactTask (no_matcher) failed: {}", e);
@@ -673,7 +717,9 @@ mod tests {
     }
 
     impl DuplexHostAgent for StubHost {
-        fn get_duplex_controller(&self) -> Option<&dyn crate::duplexagent::base::DuplexControllerApi> {
+        fn get_duplex_controller(
+            &self,
+        ) -> Option<&dyn crate::duplexagent::base::DuplexControllerApi> {
             None
         }
         fn get_ability_manager(&self) -> &dyn AbilityManager {
@@ -727,7 +773,9 @@ mod tests {
             react_loop,
             owner_agent,
             Arc::new(std::sync::RwLock::new(cfg)),
-            Arc::new(Mutex::new(ContextEngine::new(ContextEngineConfig::default()))),
+            Arc::new(Mutex::new(ContextEngine::new(
+                ContextEngineConfig::default(),
+            ))),
             Arc::clone(&tm),
             Arc::clone(&scheduler),
         );

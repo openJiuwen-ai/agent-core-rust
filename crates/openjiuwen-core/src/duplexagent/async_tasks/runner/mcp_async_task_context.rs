@@ -42,12 +42,13 @@ use serde_json::{Map, Value};
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::controller::schema::controller_output::{
     ControllerOutputChunk, ControllerOutputPayload,
 };
 use crate::controller::schema::data_frame::DataFrame;
 use crate::controller::schema::event::{Event, EventType, InputEvent};
+use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
 use crate::duplexagent::async_tasks::api::mcp_async_task_prompt_config::McpAsyncTaskPromptConfig;
 use crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink;
 use crate::duplexagent::async_tasks::progress::mcp_async_task_poll_failures;
@@ -56,12 +57,11 @@ use crate::duplexagent::async_tasks::runner::mcp_async_task_prompt_builder as pr
 use crate::duplexagent::base::duplex_controller_api::DuplexControllerApi;
 use crate::duplexagent::duplex_controller::{DuplexController, ParallelControllerStream};
 use crate::duplexagent::schema::async_delegation_bridge::{
-    AsyncDelegationBridge, default_registry as delegation_default_registry,
+    default_registry as delegation_default_registry, AsyncDelegationBridge,
 };
 use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
-use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
 use crate::foundation::tool::mcp::task::elicit::{requested_schema, ElicitFormRequest};
-use crate::session::agent_session::{TaskScopedAgentSessionApi, SessionStreamRefRegistry};
+use crate::session::agent_session::{SessionStreamRefRegistry, TaskScopedAgentSessionApi};
 
 /// Metadata key carrying the correlation id on continuation `InputEvent`s.
 pub const META_MCP_TASK_CORRELATION: &str = "mcp_task_correlation";
@@ -223,11 +223,7 @@ impl McpAsyncTaskContext {
             return;
         };
         let task_id = self.task_id().await;
-        if task_id
-            .as_deref()
-            .map(|s| !s.is_empty())
-            .unwrap_or(false)
-        {
+        if task_id.as_deref().map(|s| !s.is_empty()).unwrap_or(false) {
             delegation_default_registry().register(&bridge);
         }
         *self.delegation_bridge.lock().await = Some(bridge);
@@ -250,7 +246,12 @@ impl McpAsyncTaskContext {
             return;
         }
         bridge.a2a_task_id = Some(a2a);
-        if bridge.mcp_task_id.as_deref().map(|s| s.is_empty()).unwrap_or(true) {
+        if bridge
+            .mcp_task_id
+            .as_deref()
+            .map(|s| s.is_empty())
+            .unwrap_or(true)
+        {
             bridge.mcp_task_id = self.task_id.lock().await.clone();
         }
         let updated = bridge.clone();
@@ -287,7 +288,11 @@ impl McpAsyncTaskContext {
         if id.is_empty() {
             return None;
         }
-        let ctx = live_contexts().read().expect("LIVE_CONTEXTS poisoned").get(id).cloned()?;
+        let ctx = live_contexts()
+            .read()
+            .expect("LIVE_CONTEXTS poisoned")
+            .get(id)
+            .cloned()?;
         if ctx.is_cancelled() {
             None
         } else {
@@ -462,7 +467,10 @@ impl McpAsyncTaskContext {
                 .to_string(),
             ),
         );
-        tmpl.insert("message".into(), Value::String(elicit_request.message.clone()));
+        tmpl.insert(
+            "message".into(),
+            Value::String(elicit_request.message.clone()),
+        );
         tmpl.insert("requestedSchema".into(), requested_schema(elicit_request));
         if let Some(name) = tool_name {
             tmpl.insert("tool_name".into(), Value::String(name.to_string()));
@@ -703,9 +711,7 @@ impl McpAsyncTaskContext {
             let task_id = self.task_id().await;
             enriched.insert(
                 "mcp_task_id".into(),
-                task_id
-                    .map(Value::String)
-                    .unwrap_or(Value::Null),
+                task_id.map(Value::String).unwrap_or(Value::Null),
             );
         }
         let Some(payload) = McpAsyncTaskProgressPayload::from_progress_map(&enriched) else {
@@ -759,7 +765,8 @@ impl McpAsyncTaskContext {
         if delegated {
             // Upcast to `&dyn Error` only for the synchronous `resolve_message`
             // call (no await holds the borrowed trait object).
-            let dyn_err: Option<&(dyn Error + 'static)> = error.map(|e| e as &(dyn Error + 'static));
+            let dyn_err: Option<&(dyn Error + 'static)> =
+                error.map(|e| e as &(dyn Error + 'static));
             let reason = mcp_async_task_poll_failures::resolve_message(dyn_err);
             self.failed(Some(&reason)).await;
             return;
@@ -811,7 +818,10 @@ impl McpAsyncTaskContext {
                 );
                 break;
             }
-            if payload_type == "task_completion" || payload_type == "task_interaction" || payload_type == "task_failed" {
+            if payload_type == "task_completion"
+                || payload_type == "task_interaction"
+                || payload_type == "task_failed"
+            {
                 let text = Self::extract_answer_text(&chunk);
                 if let Some(t) = text.filter(|s| !s.trim().is_empty()) {
                     if completion_output.is_none() {
@@ -990,9 +1000,9 @@ impl std::fmt::Debug for McpAsyncTaskContext {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::controller::config::ControllerConfig;
     use crate::context_engine::context_engine_config::ContextEngineConfig;
     use crate::context_engine::engine::ContextEngine;
+    use crate::controller::config::ControllerConfig;
     use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
     use crate::duplexagent::duplex_controller::DuplexController;
     use crate::session::agent_session::{AgentSessionApi, TaskScopedAgentSessionApi};
@@ -1214,7 +1224,8 @@ mod tests {
 
     #[test]
     fn extract_llm_output_delta_from_content_or_output() {
-        let content = serde_json::json!({"type":"llm_output","content":"hello","result_type":"answer"});
+        let content =
+            serde_json::json!({"type":"llm_output","content":"hello","result_type":"answer"});
         assert_eq!(extract_llm_output_delta(&content).as_deref(), Some("hello"));
 
         let output = serde_json::json!({"type":"answer","output":"world","result_type":"answer"});
@@ -1278,10 +1289,8 @@ mod tests {
         );
 
         // Non-task_completion type → None.
-        let chunk3 = ControllerOutputChunk::new(
-            0,
-            ControllerOutputPayload::all_tasks_processed("done"),
-        );
+        let chunk3 =
+            ControllerOutputChunk::new(0, ControllerOutputPayload::all_tasks_processed("done"));
         assert!(McpAsyncTaskContext::extract_answer_text(&chunk3).is_none());
     }
 

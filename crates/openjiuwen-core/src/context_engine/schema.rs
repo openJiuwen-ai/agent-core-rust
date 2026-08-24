@@ -167,7 +167,11 @@ pub struct ContextCompressionMetric {
     pub messages: i32,
     #[serde(default)]
     pub tokens: i32,
-    #[serde(default, rename = "context_percent", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "context_percent",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub context_percent: Option<i32>,
 }
 
@@ -199,7 +203,11 @@ pub const CONTEXT_COMPRESSION_STATE_TYPE: &str = "context_compression_state";
 pub struct ContextCompressionState {
     #[serde(default = "default_compression_state_type", rename = "type")]
     pub type_: String,
-    #[serde(default, rename = "operation_id", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "operation_id",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub operation_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
@@ -217,9 +225,17 @@ pub struct ContextCompressionState {
     pub statistic: ContextStats,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved: Option<ContextCompressionSaved>,
-    #[serde(default, rename = "duration_ms", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "duration_ms",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub duration_ms: Option<i32>,
-    #[serde(default, rename = "context_max", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "context_max",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub context_max: Option<i32>,
     #[serde(default)]
     pub summary: String,

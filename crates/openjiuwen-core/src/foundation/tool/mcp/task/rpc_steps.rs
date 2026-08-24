@@ -27,11 +27,11 @@ use std::hash::{Hash, Hasher};
 
 use serde_json::{Map, Value};
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
-use crate::foundation::tool::mcp::NO_TIMEOUT;
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::foundation::tool::mcp::McpClient;
+use crate::foundation::tool::mcp::NO_TIMEOUT;
 
-use super::elicit::{ElicitFormRequest, ElicitResult, form_request};
+use super::elicit::{form_request, ElicitFormRequest, ElicitResult};
 use super::json_rpc;
 use super::state::McpTaskState;
 use super::status::McpTaskStatus;
@@ -49,7 +49,8 @@ pub async fn create_task(
     meta: Option<&Value>,
     timeout: f32,
 ) -> Result<McpTaskState, BaseError> {
-    let params = json_rpc::build_task_tool_call_params(tool_name, arguments, DEFAULT_TASK_TTL_MS, meta);
+    let params =
+        json_rpc::build_task_tool_call_params(tool_name, arguments, DEFAULT_TASK_TTL_MS, meta);
     let response = client
         .send_custom_request("tools/call", &params, timeout)
         .await?;
@@ -97,7 +98,10 @@ pub async fn fetch_final_result(
     client: &dyn McpClient,
     task: &McpTaskState,
 ) -> Result<Value, BaseError> {
-    if matches!(task.status, McpTaskStatus::Failed | McpTaskStatus::Cancelled) {
+    if matches!(
+        task.status,
+        McpTaskStatus::Failed | McpTaskStatus::Cancelled
+    ) {
         let message = task
             .status_message
             .as_deref()
@@ -253,8 +257,10 @@ mod tests {
     #[test]
     fn direct_state_is_terminal_and_not_polled() {
         // direct ids are unique per distinct payload
-        let a = direct_as_completed_state(serde_json::json!({"content":[{"type":"text","text":"a"}]}));
-        let b = direct_as_completed_state(serde_json::json!({"content":[{"type":"text","text":"b"}]}));
+        let a =
+            direct_as_completed_state(serde_json::json!({"content":[{"type":"text","text":"a"}]}));
+        let b =
+            direct_as_completed_state(serde_json::json!({"content":[{"type":"text","text":"b"}]}));
         assert_ne!(a.task_id, b.task_id);
     }
 

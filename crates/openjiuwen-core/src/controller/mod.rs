@@ -1,6 +1,6 @@
-pub mod task;
-pub mod config;
 pub mod base;
-pub mod schema;
-pub mod modules;
+pub mod config;
 pub mod legacy;
+pub mod modules;
+pub mod schema;
+pub mod task;

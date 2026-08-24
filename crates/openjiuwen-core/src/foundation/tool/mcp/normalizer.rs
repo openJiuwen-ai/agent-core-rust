@@ -88,7 +88,9 @@ pub fn extract_tool_result_content(tool_result: &Value) -> Value {
     if let Some(text) = item_map.get("text") {
         return text.clone();
     }
-    let mime_type = item_map.get("mimeType").or_else(|| item_map.get("mime_type"));
+    let mime_type = item_map
+        .get("mimeType")
+        .or_else(|| item_map.get("mime_type"));
     if let Some(data) = item_map.get("data") {
         if let Some(mt) = mime_type.and_then(|v| v.as_str()) {
             if mt.starts_with("image/") {
@@ -130,7 +132,11 @@ mod tests {
             "content": [{ "type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo=" }]
         });
         let n = normalize(&raw);
-        assert!(n.content.as_str().unwrap().starts_with("[image content: image/png,"));
+        assert!(n
+            .content
+            .as_str()
+            .unwrap()
+            .starts_with("[image content: image/png,"));
     }
 
     #[test]

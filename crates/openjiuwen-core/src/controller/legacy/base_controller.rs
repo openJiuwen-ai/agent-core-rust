@@ -44,12 +44,12 @@ use serde_json::{Map, Value};
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::context_engine::engine::ContextEngine;
 use crate::controller::legacy::event::Event;
 use crate::runner::mq::{
-    AsyncMessageHandler, HandlerResponse, InvokeQueueMessage, MessageQueueBase, MessageQueueInMemory,
-    SubscriptionBase, TypedMessage,
+    AsyncMessageHandler, HandlerResponse, InvokeQueueMessage, MessageQueueBase,
+    MessageQueueInMemory, SubscriptionBase, TypedMessage,
 };
 use crate::session::agent_session::AgentSessionApi;
 
@@ -194,10 +194,8 @@ impl BaseController {
             .get("user_id")
             .filter(|v| !v.is_null())
             .map(value_to_string);
-        let mut extensions: Map<String, Value> = inputs
-            .as_object()
-            .map(|m| m.clone())
-            .unwrap_or_default();
+        let mut extensions: Map<String, Value> =
+            inputs.as_object().map(|m| m.clone()).unwrap_or_default();
         extensions.remove("query");
         extensions.remove("conversation_id");
         extensions.remove("user_id");
@@ -210,7 +208,9 @@ impl BaseController {
         let subscription = self.subscriptions.lock().await.remove(conversation_id);
         if let Some(subscription) = subscription {
             subscription.deactivate().await;
-            self.msg_queue.unsubscribe(&topic_for(conversation_id)).await;
+            self.msg_queue
+                .unsubscribe(&topic_for(conversation_id))
+                .await;
             log::info!(
                 "Cleaned up subscription for conversation_id={}",
                 conversation_id
@@ -258,7 +258,9 @@ impl BaseController {
                 ),
             ));
         };
-        group.send_to_agent(event, agent_id.to_string(), session).await
+        group
+            .send_to_agent(event, agent_id.to_string(), session)
+            .await
     }
 
     /// Publish an event to subscribers (broadcast). Mirrors java `publish`.
@@ -282,7 +284,11 @@ impl BaseController {
     /// [`crate::controller::legacy::IntentDetectionController`] for real-time
     /// interruption). Returns `true` when a live handle was aborted.
     pub fn abort_processing_handler(&self, conversation_id: &str) -> bool {
-        let handle = self.processing_handlers.lock().unwrap().remove(conversation_id);
+        let handle = self
+            .processing_handlers
+            .lock()
+            .unwrap()
+            .remove(conversation_id);
         if let Some(handle) = handle {
             handle.abort();
             true
@@ -386,11 +392,10 @@ impl AsyncMessageHandler for BaseControllerHandler {
         // returns `Err` -> the cancelled map below (java's
         // `InterruptedException` branch).
         let (tx, rx) = tokio::sync::oneshot::channel::<Value>();
-        let join_handle =
-            tokio::spawn(async move {
-                let v = handler.handle_event(&event, session).await;
-                let _ = tx.send(v);
-            });
+        let join_handle = tokio::spawn(async move {
+            let v = handler.handle_event(&event, session).await;
+            let _ = tx.send(v);
+        });
         self.processing_handlers
             .lock()
             .unwrap()
@@ -409,10 +414,7 @@ impl AsyncMessageHandler for BaseControllerHandler {
                 // Task aborted (real-time interruption) -> cancelled map.
                 let mut cancelled = Map::new();
                 cancelled.insert("status".into(), Value::String("cancelled".into()));
-                cancelled.insert(
-                    "conversation_id".into(),
-                    Value::String(conversation_id),
-                );
+                cancelled.insert("conversation_id".into(), Value::String(conversation_id));
                 Ok(HandlerResponse::Value(Value::Object(cancelled)))
             }
         }
@@ -534,7 +536,8 @@ mod tests {
     async fn send_to_agent_without_group_errors() {
         let base = BaseController::empty();
         let session = Arc::new(AgentSessionApi::with_id(Some("s1")));
-        let event = Event::create_user_event(Some(Value::String("hi".into())), "c", None, Map::new());
+        let event =
+            Event::create_user_event(Some(Value::String("hi".into())), "c", None, Map::new());
         let err = base
             .send_to_agent("agent-2", event, session)
             .await
@@ -566,11 +569,16 @@ mod tests {
         let base = BaseController::empty();
         base.set_group(Arc::new(EchoRouter));
         let session = Arc::new(AgentSessionApi::with_id(Some("s1")));
-        let event = Event::create_user_event(Some(Value::String("hi".into())), "c", None, Map::new());
+        let event =
+            Event::create_user_event(Some(Value::String("hi".into())), "c", None, Map::new());
         let result = base.send_to_agent("agent-2", event, session).await.unwrap();
-        assert_eq!(result.get("routed_to"), Some(&Value::String("agent-2".into())));
+        assert_eq!(
+            result.get("routed_to"),
+            Some(&Value::String("agent-2".into()))
+        );
 
-        let event2 = Event::create_user_event(Some(Value::String("hi".into())), "c", None, Map::new());
+        let event2 =
+            Event::create_user_event(Some(Value::String("hi".into())), "c", None, Map::new());
         let session2 = Arc::new(AgentSessionApi::with_id(Some("s1")));
         let published = base.publish(event2, session2).await.unwrap();
         assert_eq!(published.len(), 1);

@@ -107,10 +107,7 @@ pub fn clear(tool_call_id: &str) {
 
 /// Clear all slots (tests / process teardown). Prefer [`clear`] per call_id.
 pub fn clear_all() {
-    bridges()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clear();
+    bridges().lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 /// Whether any slot currently has an emitter.
@@ -229,7 +226,8 @@ pub fn forward_host_event_for_call(
     if delta.trim().is_empty() {
         return;
     }
-    let display_style = resolve_display_style(event).or_else(|| infer_display_style_from_text(&delta));
+    let display_style =
+        resolve_display_style(event).or_else(|| infer_display_style_from_text(&delta));
     let status = resolve_artifact_status(event);
     // Drop the lock before writing / JNI live push (may re-enter / block).
     drop(guard);
@@ -324,17 +322,19 @@ fn should_forward_to_tool_column(event: &Value) -> bool {
             return true;
         }
     }
-    let result_type = metadata
-        .get("result_type")
-        .cloned()
-        .or_else(|| event.get("result_type").and_then(|v| v.as_str()).map(|s| s.to_string()));
+    let result_type = metadata.get("result_type").cloned().or_else(|| {
+        event
+            .get("result_type")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+    });
     let Some(result_type) = result_type.filter(|s| !s.trim().is_empty()) else {
         return true;
     };
     let result_type_value = Value::String(result_type.clone());
-    if crate::duplexagent::schema::deferred_a2a_handoff_settle::is_delegation_progress_type(
-        Some(&result_type_value),
-    ) {
+    if crate::duplexagent::schema::deferred_a2a_handoff_settle::is_delegation_progress_type(Some(
+        &result_type_value,
+    )) {
         let stage = metadata.get("stage").map(|s| s.as_str()).unwrap_or("");
         return stage.eq_ignore_ascii_case("working") || stage.eq_ignore_ascii_case("cancelled");
     }
@@ -361,7 +361,9 @@ fn collect_metadata(event: &Value) -> std::collections::HashMap<String, String> 
     if let Some(obj) = event.get("_meta").and_then(|v| v.as_object()) {
         for (k, v) in obj {
             metadata.entry(k.clone()).or_insert_with(|| {
-                v.as_str().map(|s| s.to_string()).unwrap_or_else(|| v.to_string())
+                v.as_str()
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| v.to_string())
             });
         }
     }
@@ -370,7 +372,9 @@ fn collect_metadata(event: &Value) -> std::collections::HashMap<String, String> 
             if let Some(nested) = art.get("metadata").and_then(|v| v.as_object()) {
                 for (k, v) in nested {
                     metadata.entry(k.clone()).or_insert_with(|| {
-                        v.as_str().map(|s| s.to_string()).unwrap_or_else(|| v.to_string())
+                        v.as_str()
+                            .map(|s| s.to_string())
+                            .unwrap_or_else(|| v.to_string())
                     });
                 }
             }

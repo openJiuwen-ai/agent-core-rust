@@ -223,9 +223,8 @@ impl AgentCallbackManager {
         event: AgentCallbackEvent,
         callback: &Arc<dyn AgentCallback>,
     ) {
-        self.callbacks.retain(|r| {
-            !(r.event == event && Arc::ptr_eq(&r.callback, callback))
-        });
+        self.callbacks
+            .retain(|r| !(r.event == event && Arc::ptr_eq(&r.callback, callback)));
     }
 
     /// Clear hooks for a specific event, or all events when `event` is `None`.

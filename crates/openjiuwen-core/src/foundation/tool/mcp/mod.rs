@@ -19,17 +19,17 @@
 //! loop does not directly reference MCP — tools surfaced from MCP are wrapped
 //! into the ability manager by the host (see jiuwen_sa_java's McpToolRegistrar).
 
-pub mod stdio_client;
-pub mod streamable_http_client;
 pub mod abstract_http_client;
-pub mod sse_client;
-pub mod playwright_client;
-pub mod openapi_client;
-pub mod provider;
-pub mod task;
-pub mod normalizer;
 pub mod mcp_server_config;
 pub mod mcp_tool_card;
+pub mod normalizer;
+pub mod openapi_client;
+pub mod playwright_client;
+pub mod provider;
+pub mod sse_client;
+pub mod stdio_client;
+pub mod streamable_http_client;
+pub mod task;
 
 pub use mcp_server_config::McpServerConfig;
 pub use mcp_tool_card::McpToolCard;
@@ -40,7 +40,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::common::utils::format_with_schema;
 use crate::foundation::tool::tool_card::{Tool, ToolCard};
 
@@ -93,7 +93,11 @@ pub trait McpClient: Send + Sync {
     ) -> Result<McpToolResult, BaseError>;
 
     /// Get info for a specific tool (default: scan list_tools).
-    async fn get_tool_info(&self, tool_name: &str, timeout: f32) -> Result<Option<McpToolCard>, BaseError> {
+    async fn get_tool_info(
+        &self,
+        tool_name: &str,
+        timeout: f32,
+    ) -> Result<Option<McpToolCard>, BaseError> {
         let tools = self.list_tools(timeout).await?;
         Ok(tools.into_iter().find(|t| t.name == tool_name))
     }
@@ -197,7 +201,6 @@ pub fn build_client(config: McpServerConfig) -> Arc<dyn McpClient> {
     }
 }
 
-
 // ---------------------------------------------------------------------------
 // McpClientProvider SPI + McpClientFactory registry
 // ---------------------------------------------------------------------------
@@ -220,7 +223,8 @@ pub trait McpClientProvider: Send + Sync {
 /// startup) instead of classpath `ServiceLoader`. The built-in stdio and
 /// streamable_http transports are always available via [`build_client`] as the
 /// fallback when no override is registered for a type.
-static MCP_PROVIDER_MAP: OnceLock<Mutex<HashMap<String, Arc<dyn McpClientProvider>>>> = OnceLock::new();
+static MCP_PROVIDER_MAP: OnceLock<Mutex<HashMap<String, Arc<dyn McpClientProvider>>>> =
+    OnceLock::new();
 
 fn provider_map() -> &'static Mutex<HashMap<String, Arc<dyn McpClientProvider>>> {
     MCP_PROVIDER_MAP.get_or_init(|| Mutex::new(HashMap::new()))
@@ -266,10 +270,7 @@ pub fn has_provider(type_name: &str) -> bool {
 /// can substitute its SDK-backed client for `streamable_http` / `sse`.
 pub fn create_client(config: McpServerConfig) -> Arc<dyn McpClient> {
     let ct = normalize_client_type(&config.client_type);
-    let override_provider = provider_map()
-        .lock()
-        .ok()
-        .and_then(|m| m.get(&ct).cloned());
+    let override_provider = provider_map().lock().ok().and_then(|m| m.get(&ct).cloned());
     if let Some(provider) = override_provider {
         log::debug!(
             "create_client: using registered provider '{}' for server '{}'",

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 
 /// Controller configuration - controls task scheduling, event queue, and streaming behavior.
 ///
@@ -53,7 +53,6 @@ pub struct ControllerConfig {
     pub stream_first_frame_timeout: f64,
 
     // ==================== Intent recognition configuration ====================
-
     /// Intent LLM model id (mirrors java `intentLlmId`, default `""`). `None`
     /// means "use the default model" (the ModelProvider decides).
     #[serde(default)]
@@ -70,13 +69,27 @@ pub struct ControllerConfig {
     pub intent_type_list: Vec<String>,
 }
 
-fn default_max_concurrent_tasks() -> u32 { 5 }
-fn default_schedule_interval() -> f64 { 1.0 }
-fn default_task_priority() -> i32 { 1 }
-fn default_event_queue_size() -> u32 { 10000 }
-fn default_event_timeout() -> f64 { 300.0 }
-fn default_stream_first_frame_timeout() -> f64 { 30.0 }
-fn default_intent_confidence_threshold() -> f64 { 0.7 }
+fn default_max_concurrent_tasks() -> u32 {
+    5
+}
+fn default_schedule_interval() -> f64 {
+    1.0
+}
+fn default_task_priority() -> i32 {
+    1
+}
+fn default_event_queue_size() -> u32 {
+    10000
+}
+fn default_event_timeout() -> f64 {
+    300.0
+}
+fn default_stream_first_frame_timeout() -> f64 {
+    30.0
+}
+fn default_intent_confidence_threshold() -> f64 {
+    0.7
+}
 fn default_intent_type_list() -> Vec<String> {
     vec![
         "create_task".to_string(),

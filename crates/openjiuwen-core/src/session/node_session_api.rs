@@ -19,14 +19,14 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
-use crate::common::exception::{BaseError, StatusCode, build_error_with_kv};
+use crate::common::exception::{build_error_with_kv, BaseError, StatusCode};
 use crate::session::checkpointer::CheckpointSession;
 use crate::session::interaction::{Interaction, InteractionError, WorkflowInteraction};
 use crate::session::internal::{BaseSession, BaseTraceAdapter, NodeSession};
 use crate::session::state_traits::State;
 use crate::session::stream::OutputSchema;
 use crate::session::tracer::workflow_utils::{
-    TraceSession, trace, trace_component_interactive_inputs, trace_error,
+    trace, trace_component_interactive_inputs, trace_error, TraceSession,
 };
 
 /// Node session façade. Mirrors Java `NodeSessionApi`.
@@ -82,17 +82,19 @@ impl From<&NodeSessionInteractError> for BaseError {
     /// not a `BaseError` — callers match on it, not render it.
     fn from(err: &NodeSessionInteractError) -> Self {
         match err {
-            NodeSessionInteractError::StreamModeRejected { reason, comp_id, workflow } => {
-                build_error_with_kv(
-                    StatusCode::CompSessionInteractError,
-                    "",
-                    &[
-                        ("reason", Value::String(reason.clone())),
-                        ("comp_id", Value::String(comp_id.clone())),
-                        ("workflow", Value::String(workflow.clone())),
-                    ],
-                )
-            }
+            NodeSessionInteractError::StreamModeRejected {
+                reason,
+                comp_id,
+                workflow,
+            } => build_error_with_kv(
+                StatusCode::CompSessionInteractError,
+                "",
+                &[
+                    ("reason", Value::String(reason.clone())),
+                    ("comp_id", Value::String(comp_id.clone())),
+                    ("workflow", Value::String(workflow.clone())),
+                ],
+            ),
             // Interrupt as a BaseError would lose the recoverable type; render
             // its message but keep the GraphInterrupt as the cause so callers
             // can downcast it back out.
@@ -324,9 +326,9 @@ impl NodeSessionApi {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
     use crate::session::agent_session::AgentSession;
     use crate::session::internal::WorkflowSession;
+    use serde_json::json;
 
     fn node_api(stream_mode: bool, node_id: &str) -> NodeSessionApi {
         let parent: Arc<dyn BaseSession> =
@@ -350,7 +352,11 @@ mod tests {
         let api = node_api(true, "node-S");
         let err = api.interact(Value::Null).unwrap_err();
         match err {
-            NodeSessionInteractError::StreamModeRejected { reason, comp_id, workflow } => {
+            NodeSessionInteractError::StreamModeRejected {
+                reason,
+                comp_id,
+                workflow,
+            } => {
                 assert!(reason.contains("streaming"), "reason was: {reason}");
                 assert_eq!(comp_id, "node-S");
                 assert_eq!(workflow, "wf-1");

@@ -39,7 +39,7 @@ use std::sync::Arc;
 
 use tokio::sync::{Mutex, RwLock};
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::context_engine::engine::ContextEngine;
 use crate::controller::modules::event_handler::EventHandler;
 use crate::controller::modules::task_manager::AsyncTaskManager;
@@ -62,9 +62,11 @@ use crate::duplexagent::schema::background_completion::{
     BackgroundCompletionQueryFormatter, BackgroundDelegationCompletionPayload,
 };
 use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
-use crate::duplexagent::ua::{NoOpUaCommitListener, SessionUaGate, UaCommitListener, UaGateListener};
+use crate::duplexagent::ua::{
+    NoOpUaCommitListener, SessionUaGate, UaCommitListener, UaGateListener,
+};
 use crate::session::agent_session::{
-    AgentSessionApi, TaskScopedAgentSessionApi, SessionStreamRefRegistry,
+    AgentSessionApi, SessionStreamRefRegistry, TaskScopedAgentSessionApi,
 };
 use crate::session::stream::OutputSchema;
 use crate::single_agent::ability::BaseAbilityManager;
@@ -144,17 +146,18 @@ impl DuplexController {
         let releaser_task_scheduler = Arc::clone(&task_scheduler);
         let releaser_task_manager = Arc::clone(&task_manager);
         let releaser_session_ua_gate = Arc::clone(&session_ua_gate);
-        let releaser: Arc<dyn Fn(&TaskScopedAgentSessionApi) + Send + Sync> = Arc::new(move |session| {
-            Self::release_background_completion_pin(
-                session,
-                &card_id,
-                &releaser_config,
-                &releaser_event_queue,
-                &releaser_task_scheduler,
-                &releaser_task_manager,
-                &releaser_session_ua_gate,
-            );
-        });
+        let releaser: Arc<dyn Fn(&TaskScopedAgentSessionApi) + Send + Sync> =
+            Arc::new(move |session| {
+                Self::release_background_completion_pin(
+                    session,
+                    &card_id,
+                    &releaser_config,
+                    &releaser_event_queue,
+                    &releaser_task_scheduler,
+                    &releaser_task_manager,
+                    &releaser_session_ua_gate,
+                );
+            });
         task_scheduler
             .set_background_completion_pin_releaser(Some(releaser))
             .await;
@@ -310,7 +313,8 @@ impl DuplexController {
                 );
             }
         }
-        if !config_support::is_parallel_session_queries_enabled(Some(&*self.config.read().unwrap())) {
+        if !config_support::is_parallel_session_queries_enabled(Some(&*self.config.read().unwrap()))
+        {
             // java: `return super.stream(inputs, session, streamModes);`
             return self.stream_non_parallel(&mut inputs, session).await;
         }
@@ -345,8 +349,13 @@ impl DuplexController {
         // parallel restore helper is a safe superset here.
         let _state_restored = {
             let cfg = self.config.read().unwrap().clone();
-            ua_support::restore_task_manager_and_ua_gate(&cfg, &self.task_manager, &self.session_ua_gate, session.get_inner())
-                .await
+            ua_support::restore_task_manager_and_ua_gate(
+                &cfg,
+                &self.task_manager,
+                &self.session_ua_gate,
+                session.get_inner(),
+            )
+            .await
         };
 
         self.task_scheduler
@@ -361,7 +370,11 @@ impl DuplexController {
             // `streamParallel`-only).
 
             self.event_queue
-                .publish_event(&agent_id, &session_id, ControllerEvent::Input(inputs.clone()))
+                .publish_event(
+                    &agent_id,
+                    &session_id,
+                    ControllerEvent::Input(inputs.clone()),
+                )
                 .await?;
 
             // emitCompletionSignalIfIdle(session) — the scheduler helper is
@@ -372,9 +385,12 @@ impl DuplexController {
                 .ensure_session_completion_signal(&session_id)
                 .await;
 
-            let rx = session
-                .take_stream_receiver()
-                .ok_or_else(|| build_error(StatusCode::AgentControllerRuntimeError, "session stream receiver already taken"))?;
+            let rx = session.take_stream_receiver().ok_or_else(|| {
+                build_error(
+                    StatusCode::AgentControllerRuntimeError,
+                    "session stream receiver already taken",
+                )
+            })?;
 
             Ok(ParallelControllerStream::new_non_parallel(
                 rx,
@@ -422,8 +438,13 @@ impl DuplexController {
         // restoreTaskManagerAndUaGate(this, session).
         let _state_restored = {
             let cfg = self.config.read().unwrap().clone();
-            ua_support::restore_task_manager_and_ua_gate(&cfg, &self.task_manager, &self.session_ua_gate, session.get_inner())
-                .await
+            ua_support::restore_task_manager_and_ua_gate(
+                &cfg,
+                &self.task_manager,
+                &self.session_ua_gate,
+                session.get_inner(),
+            )
+            .await
         };
 
         // taskScheduler.getSessions().put(sessionId, session) (overwrite, not
@@ -1308,7 +1329,11 @@ impl ParallelControllerStream {
         let parallel = self.parallel;
         tokio::spawn(async move {
             Self::run_finish_cleanup(
-                &controller, &agent_id, &session_id, &stream_task_id, parallel,
+                &controller,
+                &agent_id,
+                &session_id,
+                &stream_task_id,
+                parallel,
             )
             .await;
         });
@@ -1412,7 +1437,11 @@ impl Drop for ParallelControllerStream {
         let parallel = self.parallel;
         tokio::spawn(async move {
             Self::run_finish_cleanup(
-                &controller, &agent_id, &session_id, &stream_task_id, parallel,
+                &controller,
+                &agent_id,
+                &session_id,
+                &stream_task_id,
+                parallel,
             )
             .await;
         });
@@ -1461,13 +1490,13 @@ impl DuplexControllerApi for DuplexController {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::single_agent::ability::AbilityManager;
     use crate::context_engine::context_engine_config::ContextEngineConfig;
     use crate::controller::config::ControllerConfig;
     use crate::controller::modules::event_handler::EventHandlerInput;
     use crate::duplexagent::matcher::match_context::MatchContext;
     use crate::duplexagent::matcher::AbstractTaskMatcher;
     use crate::foundation::llm::ToolCall;
+    use crate::single_agent::ability::AbilityManager;
     use async_trait::async_trait;
     use serde_json::{json, Value};
     use std::sync::Mutex as StdMutex;
@@ -1517,7 +1546,11 @@ mod tests {
         fn get_matcher_id(&self) -> &str {
             self.base.matcher_id()
         }
-        fn match_query(&self, _query: &str, _context: &MatchContext) -> crate::duplexagent::matcher::MatchResult {
+        fn match_query(
+            &self,
+            _query: &str,
+            _context: &MatchContext,
+        ) -> crate::duplexagent::matcher::MatchResult {
             self.base.no_match()
         }
         fn build_tool_calls(
@@ -1671,7 +1704,10 @@ mod tests {
         let session = AgentSessionApi::with_id(Some("pub-sid"));
         let agent_id = ctrl.card().id().to_string();
         // Subscribe so publish_event has a topic to dispatch to.
-        ctrl.event_queue().subscribe(&agent_id, "pub-sid").await.unwrap();
+        ctrl.event_queue()
+            .subscribe(&agent_id, "pub-sid")
+            .await
+            .unwrap();
         let (tx, rx) = oneshot::channel();
         ctrl.set_event_handler(Arc::new(SignalingHandler {
             tx: StdMutex::new(Some(tx)),
@@ -1726,15 +1762,7 @@ mod tests {
 
         // First release: remaining=1 -> cleanup_task (session stays pinned).
         DuplexController::release_stream_ref(
-            &agent_id,
-            session_id,
-            None,
-            &session,
-            &config,
-            &eq,
-            &ts,
-            &tm,
-            &gate,
+            &agent_id, session_id, None, &session, &config, &eq, &ts, &tm, &gate,
         )
         .await;
         assert_eq!(SessionStreamRefRegistry::get_ref_count(session_id), 1);
@@ -1742,15 +1770,7 @@ mod tests {
 
         // Second release: remaining=0 -> cleanup_session (session removed).
         DuplexController::release_stream_ref(
-            &agent_id,
-            session_id,
-            None,
-            &session,
-            &config,
-            &eq,
-            &ts,
-            &tm,
-            &gate,
+            &agent_id, session_id, None, &session, &config, &eq, &ts, &tm, &gate,
         )
         .await;
         assert_eq!(SessionStreamRefRegistry::get_ref_count(session_id), 0);
@@ -1955,7 +1975,9 @@ mod tests {
             Arc::clone(&react_loop),
             owner_agent,
             Arc::new(std::sync::RwLock::new(cfg)),
-            Arc::new(Mutex::new(ContextEngine::new(ContextEngineConfig::default()))),
+            Arc::new(Mutex::new(ContextEngine::new(
+                ContextEngineConfig::default(),
+            ))),
             tm,
             ts,
         );
@@ -2024,7 +2046,10 @@ mod tests {
         let session = Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(
             AgentSessionApi::with_id(Some(session_id)),
         )));
-        ctrl.event_queue().subscribe(&agent_id, session_id).await.unwrap();
+        ctrl.event_queue()
+            .subscribe(&agent_id, session_id)
+            .await
+            .unwrap();
         ctrl.set_event_handler(Arc::new(NoOpEventHandler)).await;
         ctrl.start().await;
 
@@ -2043,7 +2068,10 @@ mod tests {
             "stream open should hold one stream ref"
         );
         assert!(
-            ctrl.task_scheduler().get_sessions().await.contains(&session_id.to_string()),
+            ctrl.task_scheduler()
+                .get_sessions()
+                .await
+                .contains(&session_id.to_string()),
             "session registered on stream open"
         );
 
@@ -2054,12 +2082,19 @@ mod tests {
             if SessionStreamRefRegistry::get_ref_count(session_id) == 0 {
                 break;
             }
-            assert!(std::time::Instant::now() < deadline, "ref not released within 2s");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "ref not released within 2s"
+            );
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         // Last ref → cleanup_session removed the session.
         assert!(
-            !ctrl.task_scheduler().get_sessions().await.contains(&session_id.to_string()),
+            !ctrl
+                .task_scheduler()
+                .get_sessions()
+                .await
+                .contains(&session_id.to_string()),
             "session removed on last ref release"
         );
         ctrl.stop().await;
@@ -2073,13 +2108,15 @@ mod tests {
         // on it (vs the parallel path's `stream_task_id` match).
         let mut config = make_config();
         config.set_allow_parallel_session_queries(false);
-        let ctrl = Arc::new(DuplexController::new(
-            AgentCard::new("duplex-np", "Duplex", "no parallel"),
-            config,
-            BaseAbilityManager::new(),
-            ContextEngine::new(ContextEngineConfig::default()),
-        )
-        .await);
+        let ctrl = Arc::new(
+            DuplexController::new(
+                AgentCard::new("duplex-np", "Duplex", "no parallel"),
+                config,
+                BaseAbilityManager::new(),
+                ContextEngine::new(ContextEngineConfig::default()),
+            )
+            .await,
+        );
         let agent_id = ctrl.card().id().to_string();
         let session_id = "np-stream";
         let session = Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(
@@ -2106,20 +2143,24 @@ mod tests {
             crate::controller::schema::controller_output::ControllerOutputPayload::ALL_TASKS_PROCESSED
         );
         // Stream ends after the terminal chunk.
-        assert!(stream
-            .next()
-            .await
-            .expect("next succeeds")
-            .is_none());
+        assert!(stream.next().await.expect("next succeeds").is_none());
 
         // Non-parallel cleanup ran on finish: session dropped from scheduler.
         // (Poll — cleanup is spawned fire-and-forget.)
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         loop {
-            if !ctrl.task_scheduler().get_sessions().await.contains(&session_id.to_string()) {
+            if !ctrl
+                .task_scheduler()
+                .get_sessions()
+                .await
+                .contains(&session_id.to_string())
+            {
                 break;
             }
-            assert!(std::time::Instant::now() < deadline, "session not removed within 2s");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "session not removed within 2s"
+            );
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         drop(stream);
@@ -2133,9 +2174,7 @@ mod tests {
         // executor that returns one terminal task-completion chunk.
         struct EchoExecutor;
         #[async_trait]
-        impl crate::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor
-            for EchoExecutor
-        {
+        impl crate::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor for EchoExecutor {
             async fn execute_ability(
                 &self,
                 _task_id: &str,
@@ -2149,12 +2188,20 @@ mod tests {
             }
         }
         assert!(
-            !ctrl.task_scheduler().get_task_executor_registry().has_executor("react").await,
+            !ctrl
+                .task_scheduler()
+                .get_task_executor_registry()
+                .has_executor("react")
+                .await,
             "react executor not registered yet"
         );
-        ctrl.add_task_executor("react", Arc::new(EchoExecutor)).await;
+        ctrl.add_task_executor("react", Arc::new(EchoExecutor))
+            .await;
         assert!(
-            ctrl.task_scheduler().get_task_executor_registry().has_executor("react").await,
+            ctrl.task_scheduler()
+                .get_task_executor_registry()
+                .has_executor("react")
+                .await,
             "react executor registered via add_task_executor"
         );
     }
@@ -2173,9 +2220,7 @@ mod tests {
         // session stream.
         struct EchoExecutor;
         #[async_trait]
-        impl crate::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor
-            for EchoExecutor
-        {
+        impl crate::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor for EchoExecutor {
             async fn execute_ability(
                 &self,
                 _task_id: &str,
@@ -2190,7 +2235,8 @@ mod tests {
                 .with_last_chunk()])
             }
         }
-        ctrl.add_task_executor("react", Arc::new(EchoExecutor)).await;
+        ctrl.add_task_executor("react", Arc::new(EchoExecutor))
+            .await;
 
         // Wire a real RoutingEventHandler so the Input event is routed to a
         // react task (whose id = stream_task_id stamped on the input). The
@@ -2213,7 +2259,9 @@ mod tests {
         // At least one chunk carries the echo payload (ALL_TASKS_PROCESSED is
         // suppressed by ParallelControllerStream::next, so only the echo chunk
         // survives).
-        let chunks = output.data_as_chunks().expect("invoke output is chunk list");
+        let chunks = output
+            .data_as_chunks()
+            .expect("invoke output is chunk list");
         assert!(!chunks.is_empty(), "invoke collected the echo chunk");
         ctrl.stop().await;
     }
@@ -2232,9 +2280,7 @@ mod tests {
 
         struct StreamingExecutor;
         #[async_trait]
-        impl crate::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor
-            for StreamingExecutor
-        {
+        impl crate::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor for StreamingExecutor {
             async fn execute_ability(
                 &self,
                 _task_id: &str,
@@ -2262,7 +2308,8 @@ mod tests {
                 .with_last_chunk()])
             }
         }
-        ctrl.add_task_executor("react", Arc::new(StreamingExecutor)).await;
+        ctrl.add_task_executor("react", Arc::new(StreamingExecutor))
+            .await;
         let (handler, _react_loop) = make_routing_handler(&ctrl).await;
         ctrl.set_event_handler(Arc::new(handler)).await;
         ctrl.start().await;
@@ -2273,7 +2320,9 @@ mod tests {
             .expect("invoke drains the stream");
         let chunks = output.data_as_chunks().expect("chunk list");
         assert!(
-            chunks.iter().any(|c| c.controller_payload.type_ == "llm_output"),
+            chunks
+                .iter()
+                .any(|c| c.controller_payload.type_ == "llm_output"),
             "llm_output frame must keep its schema type (not a processing placeholder): {chunks:?}"
         );
         let result =
@@ -2313,7 +2362,10 @@ mod tests {
         ctrl.set_config(new_cfg).await;
 
         // The controller sees the flip via its shared cell.
-        assert!(!ctrl.config().allow_parallel_session_queries, "controller sees flip");
+        assert!(
+            !ctrl.config().allow_parallel_session_queries,
+            "controller sees flip"
+        );
         // The handler reads the SAME shared cell (wired by share_config), so
         // it sees the flip without a separate set_config call on the trait.
         let any_ref: &dyn std::any::Any = &*handler;

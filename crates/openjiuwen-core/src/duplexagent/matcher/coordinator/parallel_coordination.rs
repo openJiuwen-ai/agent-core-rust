@@ -13,7 +13,7 @@
 //! (`None` == "not a duplex config", matching the Java `null`-return
 //! semantics).
 
-use crate::duplexagent::base::{DuplexControllerConfig, duplex_controller_config_support};
+use crate::duplexagent::base::{duplex_controller_config_support, DuplexControllerConfig};
 use crate::duplexagent::matcher::MatcherRegistry;
 
 /// Whether the handler should route through `ParallelCoordinator`. Mirrors Java
@@ -22,7 +22,8 @@ use crate::duplexagent::matcher::MatcherRegistry;
 /// Requires the feature flag and at least one registered matcher so Matcher and
 /// LLM can actually run in parallel.
 pub fn is_enabled(config: Option<&DuplexControllerConfig>, registry: &MatcherRegistry) -> bool {
-    duplex_controller_config_support::is_parallel_coordination_enabled(config) && registry.size() > 0
+    duplex_controller_config_support::is_parallel_coordination_enabled(config)
+        && registry.size() > 0
 }
 
 #[cfg(test)]

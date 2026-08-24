@@ -31,7 +31,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::Value;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::runner::drunner::dmessage_queue::message::DmqMessage;
 
 /// Maximum recursion depth for payload serialization / deserialization.
@@ -128,8 +128,7 @@ pub fn deserialize_payload(payload: &Value, depth: u32) -> Value {
         return payload.clone();
     }
     match payload {
-        Value::Object(map)
-            if matches!(map.get("__type__"), Some(Value::String(s)) if s == "datetime") =>
+        Value::Object(map) if matches!(map.get("__type__"), Some(Value::String(s)) if s == "datetime") =>
         {
             // datetime marker -> ISO string value (rust body carries Value,
             // not typed dates; the ISO string is the faithful representation).
@@ -178,9 +177,11 @@ pub fn deserialize_payload(payload: &Value, depth: u32) -> Value {
                 .collect();
             Value::Object(fields)
         }
-        Value::Array(arr) => {
-            Value::Array(arr.iter().map(|v| deserialize_payload(v, depth + 1)).collect())
-        }
+        Value::Array(arr) => Value::Array(
+            arr.iter()
+                .map(|v| deserialize_payload(v, depth + 1))
+                .collect(),
+        ),
         _ => payload.clone(),
     }
 }
@@ -205,9 +206,11 @@ pub fn serialize_payload(payload: &Value, depth: u32) -> Value {
                 .collect();
             Value::Object(out)
         }
-        Value::Array(arr) => {
-            Value::Array(arr.iter().map(|v| serialize_payload(v, depth + 1)).collect())
-        }
+        Value::Array(arr) => Value::Array(
+            arr.iter()
+                .map(|v| serialize_payload(v, depth + 1))
+                .collect(),
+        ),
         _ => payload.clone(),
     }
 }
@@ -216,7 +219,7 @@ pub fn serialize_payload(payload: &Value, depth: u32) -> Value {
 mod tests {
     use super::*;
     use crate::runner::drunner::dmessage_queue::message::{
-        DmqMessage, DmqRequestMessage, DmqResponseMessage, DMessageType, ResultType,
+        DMessageType, DmqMessage, DmqRequestMessage, DmqResponseMessage, ResultType,
     };
     use serde_json::json;
 

@@ -2,9 +2,9 @@ use std::collections::HashMap;
 use std::sync::{Mutex, RwLock};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
-use crate::common::exception::{BaseError, StatusCode, system_error, validate_error};
+use crate::common::exception::{system_error, validate_error, BaseError, StatusCode};
 use crate::session::constants;
 
 /// Agent-config metadata - the (id, name, event) triple Java carries in
@@ -180,11 +180,7 @@ impl std::fmt::Debug for Config {
 impl Clone for Config {
     fn clone(&self) -> Self {
         let envs = self.envs.lock().map(|m| m.clone()).unwrap_or_default();
-        let agent_config = self
-            .agent_config
-            .lock()
-            .map(|m| m.clone())
-            .unwrap_or(None);
+        let agent_config = self.agent_config.lock().map(|m| m.clone()).unwrap_or(None);
         let callback_metadata = self
             .callback_metadata
             .read()
@@ -220,8 +216,14 @@ impl Config {
     /// overrides. Mirrors Java `Config.loadBuiltinConfigs`.
     fn load_builtin_configs(&self) {
         let mut builtin: HashMap<String, Value> = HashMap::new();
-        builtin.insert(constants::COMP_STREAM_CALL_TIMEOUT_KEY.to_string(), json!(-1.0_f64));
-        builtin.insert(constants::STREAM_INPUT_GEN_TIMEOUT_KEY.to_string(), json!(-1.0_f64));
+        builtin.insert(
+            constants::COMP_STREAM_CALL_TIMEOUT_KEY.to_string(),
+            json!(-1.0_f64),
+        );
+        builtin.insert(
+            constants::STREAM_INPUT_GEN_TIMEOUT_KEY.to_string(),
+            json!(-1.0_f64),
+        );
         builtin.insert(
             constants::END_COMP_TEMPLATE_BATCH_READER_TIMEOUT_KEY.to_string(),
             json!(5.0_f64),
@@ -230,8 +232,14 @@ impl Config {
             constants::END_COMP_TEMPLATE_RENDER_POSITION_TIMEOUT_KEY.to_string(),
             json!(5.0_f64),
         );
-        builtin.insert(constants::WORKFLOW_EXECUTE_TIMEOUT.to_string(), json!(60.0_f64));
-        builtin.insert(constants::WORKFLOW_STREAM_FRAME_TIMEOUT.to_string(), json!(-1.0_f64));
+        builtin.insert(
+            constants::WORKFLOW_EXECUTE_TIMEOUT.to_string(),
+            json!(60.0_f64),
+        );
+        builtin.insert(
+            constants::WORKFLOW_STREAM_FRAME_TIMEOUT.to_string(),
+            json!(-1.0_f64),
+        );
         builtin.insert(
             constants::WORKFLOW_STREAM_FIRST_FRAME_TIMEOUT.to_string(),
             json!(-1.0_f64),
@@ -240,7 +248,10 @@ impl Config {
             constants::LOOP_NUMBER_MAX_LIMIT_KEY.to_string(),
             json!(constants::LOOP_NUMBER_MAX_LIMIT_DEFAULT),
         );
-        builtin.insert(constants::FORCE_DEL_WORKFLOW_STATE_KEY.to_string(), json!(false));
+        builtin.insert(
+            constants::FORCE_DEL_WORKFLOW_STATE_KEY.to_string(),
+            json!(false),
+        );
 
         // Process env + thread-local override win over the builtins above.
         let env_configs = Self::load_env_configs();
@@ -260,7 +271,8 @@ impl Config {
                 try_set_env(&mut env_configs, config_key, env_key, &value);
             }
             // 2. Thread-local override (wins over process env).
-            let session_var = WORKFLOW_SESSION_VARS.with(|cell| cell.borrow().get(*env_key).cloned());
+            let session_var =
+                WORKFLOW_SESSION_VARS.with(|cell| cell.borrow().get(*env_key).cloned());
             if let Some(sv) = session_var {
                 let s = value_to_env_string(&sv); // String.valueOf(sessionVar)
                 try_set_env(&mut env_configs, config_key, env_key, &s);
@@ -452,7 +464,10 @@ mod tests {
     fn config_new_seeds_builtin_defaults() {
         // Config::new() now loads builtin timeout/limit defaults (Java parity).
         let config = Config::new();
-        assert_eq!(config.get_env(constants::WORKFLOW_EXECUTE_TIMEOUT), Some(json!(60.0_f64)));
+        assert_eq!(
+            config.get_env(constants::WORKFLOW_EXECUTE_TIMEOUT),
+            Some(json!(60.0_f64))
+        );
         assert_eq!(
             config.get_env(constants::COMP_STREAM_CALL_TIMEOUT_KEY),
             Some(json!(-1.0_f64))
@@ -526,7 +541,10 @@ mod tests {
         config
             .add_workflow_config("wf-1", json!({"spec": "x"}))
             .unwrap();
-        assert_eq!(config.get_workflow_config("wf-1").unwrap(), json!({"spec": "x"}));
+        assert_eq!(
+            config.get_workflow_config("wf-1").unwrap(),
+            json!({"spec": "x"})
+        );
     }
 
     #[test]
@@ -553,7 +571,12 @@ mod tests {
         try_set_env(&mut m, "_k_float", "WORKFLOW_EXECUTE_TIMEOUT", "1.5");
         try_set_env(&mut m, "_k_int", "LOOP_NUMBER_MAX_LIMIT", "42");
         try_set_env(&mut m, "_k_bool", "FORCE_DEL_WORKFLOW_STATE", "True");
-        try_set_env(&mut m, "_k_bad_float", "WORKFLOW_EXECUTE_TIMEOUT", "not-a-number");
+        try_set_env(
+            &mut m,
+            "_k_bad_float",
+            "WORKFLOW_EXECUTE_TIMEOUT",
+            "not-a-number",
+        );
         try_set_env(&mut m, "_k_bad_bool", "FORCE_DEL_WORKFLOW_STATE", "maybe");
         try_set_env(&mut m, "_k_empty", "WORKFLOW_EXECUTE_TIMEOUT", "");
         assert_eq!(m.get("_k_float").unwrap(), &json!(1.5_f64));
