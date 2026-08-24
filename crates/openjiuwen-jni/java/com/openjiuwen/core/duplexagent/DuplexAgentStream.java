@@ -39,6 +39,10 @@ public final class DuplexAgentStream {
         return AgentStreamSessionSupport.hasAgentEvents(session);
     }
 
+    public static boolean shouldStreamModel(AgentSessionApi session) {
+        return AgentStreamSessionSupport.shouldStreamModel(session);
+    }
+
     public static void write(AgentSessionApi session, AgentStreamEvent event) {
         AgentStreamSessionSupport.writeAgentStreamEvent(session, event);
     }

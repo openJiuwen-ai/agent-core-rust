@@ -225,6 +225,30 @@ public final class DuplexDelegationSession {
         return null;
     }
 
+    /**
+     * Best-effort lookup of the host agent's MCP async result sink (for sticky UI publish).
+     *
+     * @param hostAgentId resource-mgr agent id of the duplex host (e.g. demo {@code system-agent})
+     */
+    public static McpAsyncTaskResultSink resolveMcpAsyncResultSink(String hostAgentId) {
+        if (hostAgentId == null || hostAgentId.isBlank()) {
+            return null;
+        }
+        if ("system-agent".equals(hostAgentId)) {
+            return resolveMcpAsyncResultSink();
+        }
+        try {
+            Object hostAgent = Runner.resourceMgr().getAgent(hostAgentId);
+            if (hostAgent instanceof DuplexHostAgent host
+                    && host.getAbilityManager() instanceof McpAsyncTaskResultSinkSource source) {
+                return source.getMcpAsyncTaskResultSink();
+            }
+        } catch (RuntimeException ignored) {
+            // best-effort
+        }
+        return null;
+    }
+
     private static PendingRemoteView toView(PendingRemoteDelegation delegation) {
         if (delegation == null) {
             return null;

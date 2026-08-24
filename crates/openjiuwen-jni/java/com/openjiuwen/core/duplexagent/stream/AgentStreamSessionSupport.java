@@ -17,7 +17,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Bridges {@link AgentStreamEvent} streaming for BBP 0.1.12, which lacks {@code StreamMode.AGENT_EVENTS}.
+ * Bridges {@link AgentStreamEvent} streaming because {@code openjiuwen_src}
+ * {@link StreamMode} has no {@code AGENT_EVENTS} (only OUTPUT / TRACE / CUSTOM).
  */
 public final class AgentStreamSessionSupport {
 
@@ -44,7 +45,7 @@ public final class AgentStreamSessionSupport {
                 case CUSTOM -> manager.addWriter(
                         mode, new StreamWriter<>(emitter, CustomSchema.class, CustomSchema::fromMap));
                 default -> {
-                    // BBP StreamMode has no AGENT_EVENTS; use enableAgentEvents() instead.
+                    // openjiuwen_src StreamMode has no AGENT_EVENTS; use enableAgentEvents() instead.
                 }
             }
         }
@@ -72,6 +73,11 @@ public final class AgentStreamSessionSupport {
 
     public static boolean hasOutputStream(AgentSessionApi session) {
         return session != null && session.getInner().streamWriterManager().getOutputWriter() != null;
+    }
+
+    /** True when the session can stream model tokens (OUTPUT writer and/or agent-events). */
+    public static boolean shouldStreamModel(AgentSessionApi session) {
+        return hasOutputStream(session) || hasAgentEvents(session);
     }
 
     public static void writeAgentStreamEvent(AgentSessionApi session, AgentStreamEvent event) {
