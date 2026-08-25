@@ -30,6 +30,45 @@ public final class JniBargeMirrorBridge {
     }
 
     /**
+     * Mirror rust-side {@code RemoteAgentDelegationRail} writes into the JVM
+     * live index. Pending rows live in JVM instance state and are covered by
+     * the read-side Rust fallback in {@code PendingRemoteDelegationStore},
+     * so {@code pending_saved} / {@code pending_cleared} are no-ops here.
+     */
+    public static void onDelegationMirror(
+            String kind, String sessionId, String callId, String toolName, String extra) {
+        if (kind == null || sessionId == null || sessionId.isBlank()) {
+            return;
+        }
+        switch (kind) {
+            case "delegation_registered" -> {
+                if (callId == null || callId.isBlank()) {
+                    return;
+                }
+                String tool = (toolName != null && !toolName.isBlank()) ? toolName : "unknown-agent";
+                InFlightDelegation existing = InFlightDelegationLiveStore.get(sessionId, callId);
+                if (existing == null) {
+                    InFlightDelegationLiveStore.upsert(
+                            sessionId,
+                            InFlightDelegation.builder()
+                                    .callId(callId)
+                                    .toolName(tool)
+                                    .build());
+                }
+            }
+            case "delegation_completed" -> {
+                if (callId != null && !callId.isBlank()) {
+                    InFlightDelegationLiveStore.remove(sessionId, callId);
+                }
+            }
+            default -> {
+                // pending_saved / pending_cleared: covered by the Rust read
+                // fallback; nothing to write here.
+            }
+        }
+    }
+
+    /**
      * Called from Rust after a synthetic T*A* placeholder is committed.
      */
     public static void onPlaceholderCommitted(

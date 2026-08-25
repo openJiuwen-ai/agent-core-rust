@@ -4,8 +4,11 @@
 
 package com.openjiuwen.core.duplexagent.delegation;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.core.session.AgentSessionApi;
 import com.openjiuwen.core.session.Session;
+import com.openjiuwen.jni.JniAgentSessionApi;
 
 import java.util.Map;
 import com.openjiuwen.core.duplexagent.schema.PendingRemoteDelegationKeys;
@@ -15,8 +18,15 @@ import com.openjiuwen.core.duplexagent.schema.PendingRemoteDelegationKeys;
  * <p>
  * Framework-internal store. Application / demo code must use
  * {@link com.openjiuwen.core.duplexagent.DuplexDelegationSession}.
+ * <p>
+ * The JVM session state is a local mirror (Phase 3c skeleton); the rust side
+ * owns the authoritative state once the rust delegation rail runs, so {@link #get}
+ * falls back to the rust session state via
+ * {@link JniAgentSessionApi#nativeGetStateBySessionId}.
  */
 public final class PendingRemoteDelegationStore {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private PendingRemoteDelegationStore() {
     }
@@ -26,7 +36,28 @@ public final class PendingRemoteDelegationStore {
         if (agentSession == null) {
             return null;
         }
-        return PendingRemoteDelegation.fromMap(agentSession.getState(PendingRemoteDelegationKeys.STATE_KEY));
+        PendingRemoteDelegation fromState = PendingRemoteDelegation.fromMap(
+                agentSession.getState(PendingRemoteDelegationKeys.STATE_KEY));
+        if (fromState != null) {
+            return fromState;
+        }
+        return getFromRust(agentSession);
+    }
+
+    /** Rust-side fallback: read the authoritative pending row from the rust session state. */
+    private static PendingRemoteDelegation getFromRust(AgentSessionApi agentSession) {
+        try {
+            String json = JniAgentSessionApi.nativeGetStateBySessionId(
+                    agentSession.getSessionId(), PendingRemoteDelegationKeys.STATE_KEY);
+            if (json == null || json.isBlank() || "null".equals(json.trim())) {
+                return null;
+            }
+            Map<String, Object> map = MAPPER.readValue(json, new TypeReference<Map<String, Object>>() {
+            });
+            return PendingRemoteDelegation.fromMap(map);
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     public static void save(Session session, PendingRemoteDelegation delegation) {

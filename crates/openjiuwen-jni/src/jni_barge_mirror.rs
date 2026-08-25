@@ -5,7 +5,7 @@ use jni::objects::{JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use openjiuwen_core::duplexagent::delegation::{
-    set_placeholder_mirror, InFlightDelegationRegistry, SupersededHostTaskStore,
+    set_placeholder_mirror, set_rail_mirror, InFlightDelegationRegistry, SupersededHostTaskStore,
 };
 use openjiuwen_core::session::agent_session::AgentSessionApi;
 
@@ -136,9 +136,69 @@ pub extern "system" fn native_is_host_superseded(
     }
 }
 
+/// Mirror rust-side `RemoteAgentDelegationRail` writes to the JVM
+/// (`JniBargeMirrorBridge.onDelegationMirror`). Keeps the JVM live store /
+/// pending view current for JVM demo rails after the JVM rails are
+/// unregistered.
+fn rail_mirror_to_java(kind: &str, session_id: &str, call_id: &str, tool_name: &str, extra: &str) {
+    if tokio::runtime::Handle::try_current().is_ok() {
+        tokio::task::block_in_place(|| {
+            rail_mirror_to_java_inner(kind, session_id, call_id, tool_name, extra)
+        });
+    } else {
+        rail_mirror_to_java_inner(kind, session_id, call_id, tool_name, extra);
+    }
+}
+
+fn rail_mirror_to_java_inner(
+    kind: &str,
+    session_id: &str,
+    call_id: &str,
+    tool_name: &str,
+    extra: &str,
+) {
+    let vm_ptr = crate::JVM_RAW.load(std::sync::atomic::Ordering::SeqCst);
+    if vm_ptr.is_null() {
+        return;
+    }
+    let Ok(vm) = (unsafe { jni::JavaVM::from_raw(vm_ptr) }) else {
+        return;
+    };
+    let Ok(mut env) = vm.attach_current_thread_permanently() else {
+        return;
+    };
+    let Ok(class) = env.find_class(BRIDGE_CLASS) else {
+        let _ = env.exception_clear();
+        return;
+    };
+    let make = |s: &str| env.new_string(s).ok();
+    let (Some(j_kind), Some(j_sid), Some(j_cid), Some(j_tool), Some(j_extra)) =
+        (make(kind), make(session_id), make(call_id), make(tool_name), make(extra))
+    else {
+        return;
+    };
+    let result = env.call_static_method(
+        class,
+        "onDelegationMirror",
+        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+        &[
+            JValue::Object(&JObject::from(j_kind)),
+            JValue::Object(&JObject::from(j_sid)),
+            JValue::Object(&JObject::from(j_cid)),
+            JValue::Object(&JObject::from(j_tool)),
+            JValue::Object(&JObject::from(j_extra)),
+        ],
+    );
+    if let Err(e) = result {
+        let _ = env.exception_clear();
+        log::warn!("[RAIL-MIRROR] onDelegationMirror failed kind={}: {}", kind, e);
+    }
+}
+
 /// Register barge mirror hook + query natives on [`JniAgentSessionApi`].
 pub fn register_barge_mirror(env: &mut JNIEnv) {
     set_placeholder_mirror(Some(mirror_to_java));
+    set_rail_mirror(Some(rail_mirror_to_java));
 
     let methods = [
         jni::NativeMethod {

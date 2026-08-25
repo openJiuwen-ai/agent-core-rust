@@ -169,7 +169,6 @@ public final class InFlightDelegationRegistry {
     public static void clearLiveSession(String sessionId) {
         InFlightDelegationLiveStore.clear(sessionId);
         SupersededHostTaskStore.clearSession(sessionId);
-        InFlightCompletedToolStore.clearSession(sessionId);
     }
 
     private static Map<String, InFlightDelegation> mergedMap(Session session) {

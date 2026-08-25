@@ -29,6 +29,14 @@ pub fn parse_args(tool_args: &str) -> Map<String, Value> {
     }
 }
 
+/// True when `tool_name` is a remote domain-agent tool (`*-agent`).
+///
+/// Mirrors Java `DelegationToolArgsUtil.isRemoteAgentTool` (null-safe in Java;
+/// Rust `&str` is never null, an empty string simply returns `false`).
+pub fn is_remote_agent_tool(tool_name: &str) -> bool {
+    tool_name.ends_with("-agent")
+}
+
 /// Serialize an arguments map to a JSON string.
 ///
 /// Mirrors Java `toJson(Map<String,Object>)`. Rust panics on serialization
@@ -81,6 +89,16 @@ mod tests {
         // A JSON array is not an object -> empty map, matching Java's
         // TypeReference<Map<String,Object>> which would fail to coerce.
         assert!(parse_args("[1,2,3]").is_empty());
+    }
+
+    #[test]
+    fn is_remote_agent_tool_suffix_match() {
+        // Mirrors Java `DelegationToolArgsUtil.isRemoteAgentTool`.
+        assert!(is_remote_agent_tool("navi-agent"));
+        assert!(is_remote_agent_tool("poi-agent"));
+        assert!(!is_remote_agent_tool("poi_search"));
+        assert!(!is_remote_agent_tool("navi"));
+        assert!(!is_remote_agent_tool(""));
     }
 
     #[test]

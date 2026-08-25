@@ -30,23 +30,28 @@ impl InFlightDelegationToolCallFilter {
         tool_calls
     }
 
-    /// Extract the `query` field from a tool-call arguments payload.
-    /// Mirrors package-private Java `extractQueryFromToolArgs(Object)`.
-    /// Returns `None` when the args are not an object, lack a `query` key,
-    /// or the value is blank.
+    /// Extract the user-facing query from a tool-call arguments payload —
+    /// prefers `query`, falls back to `subtask` (SA remote-agent tools such as
+    /// `{*}-agent` often use the latter). Mirrors Java
+    /// `DelegationToolArgsUtil.extractUserText`.
+    /// Returns `None` when the args are not an object, lack both keys,
+    /// or the values are blank.
     pub fn extract_query_from_tool_args(tool_args: &str) -> Option<String> {
         let args = parse_args(tool_args);
-        let query = args.get("query")?;
-        let text = match query {
-            serde_json::Value::String(s) => s.clone(),
-            other => other.to_string(),
-        };
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_string())
+        for key in ["query", "subtask"] {
+            let Some(value) = args.get(key) else {
+                continue;
+            };
+            let text = match value {
+                serde_json::Value::String(s) => s.clone(),
+                other => other.to_string(),
+            };
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
         }
+        None
     }
 }
 
@@ -101,6 +106,32 @@ mod tests {
             InFlightDelegationToolCallFilter::extract_query_from_tool_args(r#"{"other":1}"#)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn extract_query_falls_back_to_subtask() {
+        // Mirrors Java `extractUserText`: prefer `query`, then `subtask`
+        // (SA remote-agent tools like navi-agent use `subtask`).
+        let q = InFlightDelegationToolCallFilter::extract_query_from_tool_args(
+            r#"{"subtask":"导航去陆家嘴"}"#,
+        );
+        assert_eq!(q.as_deref(), Some("导航去陆家嘴"));
+    }
+
+    #[test]
+    fn extract_query_prefers_query_over_subtask() {
+        let q = InFlightDelegationToolCallFilter::extract_query_from_tool_args(
+            r#"{"query":"去北京大学","subtask":"导航去陆家嘴"}"#,
+        );
+        assert_eq!(q.as_deref(), Some("去北京大学"));
+    }
+
+    #[test]
+    fn extract_query_blank_query_falls_back_to_subtask() {
+        let q = InFlightDelegationToolCallFilter::extract_query_from_tool_args(
+            r#"{"query":"  ","subtask":"导航去陆家嘴"}"#,
+        );
+        assert_eq!(q.as_deref(), Some("导航去陆家嘴"));
     }
 
     #[test]
