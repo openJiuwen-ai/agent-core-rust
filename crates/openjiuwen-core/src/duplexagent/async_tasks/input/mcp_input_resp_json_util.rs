@@ -172,6 +172,50 @@ pub fn string_field(map: &Value, key: &str) -> Option<String> {
     map.get(key).and_then(value_to_string)
 }
 
+/// Mirrors Java `parseContentObject(Object)` - the `content` tool arg as a JSON
+/// object, whether supplied as an object or a JSON string.
+pub fn parse_content_object(content_arg: &Value) -> Option<Map<String, Value>> {
+    match content_arg {
+        Value::Object(m) if !m.is_empty() => Some(m.clone()),
+        Value::String(s) if !s.trim().is_empty() => {
+            let parsed = serde_json::from_str::<Value>(s.trim()).ok()?;
+            match parsed {
+                Value::Object(m) if !m.is_empty() => Some(m),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Mirrors Java `missingRequiredKeys(Map, Map)` - the required keys of the
+/// `requestedSchema` not present in `content`. When the schema has no `required`
+/// list, falls back to the first property key (matching
+/// [`build_example_content_json`]'s property fallback).
+pub fn missing_required_keys(requested_schema: &Value, content: &Map<String, Value>) -> Vec<String> {
+    if requested_schema.is_object() {
+        if let Some(Value::Array(required)) = requested_schema.get("required") {
+            let mut missing = Vec::new();
+            for key_val in required {
+                if let Some(key) = value_to_string(key_val) {
+                    if !content.contains_key(&key) {
+                        missing.push(key);
+                    }
+                }
+            }
+            return missing;
+        }
+        if let Some(Value::Object(properties)) = requested_schema.get("properties") {
+            if let Some((first_key, _)) = properties.iter().next() {
+                if !content.contains_key(first_key) {
+                    return vec![first_key.clone()];
+                }
+            }
+        }
+    }
+    Vec::new()
+}
+
 /// Mirrors Java `parseInputRespValue(Object)` (private). `raw` is an object or a
 /// JSON string.
 fn parse_input_resp_value(raw: &Value) -> Option<Value> {

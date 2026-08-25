@@ -15,7 +15,8 @@ use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAs
 use crate::duplexagent::async_tasks::progress::mcp_async_task_progress_delivery_latch as latch;
 use crate::duplexagent::async_tasks::progress::mcp_async_task_progress_holder::McpAsyncTaskProgressHolder;
 use crate::duplexagent::base::duplex_controller_api::DuplexControllerApi;
-use crate::session::agent_session::AgentSessionApi;
+use crate::session::agent_session::TaskScopedAgentSessionApi;
+use std::sync::Arc;
 
 /// Mirrors Java `publish(Controller, AgentSessionApi, McpAsyncTaskProgressPayload)`:
 /// capture the payload in the holder, register a delivery latch when the stage
@@ -23,7 +24,7 @@ use crate::session::agent_session::AgentSessionApi;
 /// duplex controller API.
 pub fn publish(
     controller: &dyn DuplexControllerApi,
-    delegate_session: &AgentSessionApi,
+    delegate_session: &Arc<TaskScopedAgentSessionApi>,
     payload: &McpAsyncTaskProgressPayload,
 ) {
     McpAsyncTaskProgressHolder::capture(payload);
@@ -45,6 +46,7 @@ mod tests {
     use crate::controller::config::ControllerConfig;
     use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
     use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
+    use crate::session::agent_session::AgentSessionApi;
     use std::sync::{Arc, Mutex};
 
     /// Recording `DuplexControllerApi` that captures the published payload.
@@ -60,7 +62,7 @@ mod tests {
         }
         fn publish_background_delegation_complete(
             &self,
-            _session: &AgentSessionApi,
+            _session: &Arc<TaskScopedAgentSessionApi>,
             _payload: &crate::duplexagent::schema::background_completion::BackgroundDelegationCompletionPayload,
             _query_formatter: Option<
                 &dyn crate::duplexagent::schema::background_completion::BackgroundCompletionQueryFormatter,
@@ -69,13 +71,13 @@ mod tests {
         }
         fn publish_remote_delegation_progress(
             &self,
-            _session: &AgentSessionApi,
+            _session: &Arc<TaskScopedAgentSessionApi>,
             _payload: &RemoteDelegationProgressPayload,
         ) {
         }
         fn publish_mcp_async_task_progress(
             &self,
-            session: &AgentSessionApi,
+            session: &Arc<TaskScopedAgentSessionApi>,
             payload: &McpAsyncTaskProgressPayload,
         ) {
             self.published.lock().unwrap().push((
@@ -91,7 +93,9 @@ mod tests {
         let ctrl = RecordingController {
             published: published.clone(),
         };
-        let session = AgentSessionApi::with_id(Some("delegate-sid"));
+        let session = Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(
+            AgentSessionApi::with_id(Some("delegate-sid")),
+        )));
         let payload = McpAsyncTaskProgressPayload::builder()
             .stage("working")
             .mcp_task_id(Some("mcp-1".to_string()))
@@ -115,7 +119,9 @@ mod tests {
         let ctrl = RecordingController {
             published: published.clone(),
         };
-        let session = AgentSessionApi::with_id(Some("delegate-sid-2"));
+        let session = Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(
+            AgentSessionApi::with_id(Some("delegate-sid-2")),
+        )));
         let payload = McpAsyncTaskProgressPayload::builder()
             .stage(RemoteDelegationProgressPayload::STAGE_INPUT_REQUIRED)
             .mcp_task_id(Some("mcp-2".to_string()))

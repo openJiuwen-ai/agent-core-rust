@@ -7,5 +7,6 @@ pub mod api;
 pub mod client;
 pub mod input;
 pub mod progress;
+pub mod rails;
 pub mod runner;
 pub mod tool;

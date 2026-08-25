@@ -23,7 +23,8 @@ use crate::duplexagent::schema::background_completion::{
     BackgroundCompletionQueryFormatter, BackgroundDelegationCompletionPayload,
     BackgroundDelegationHandoff,
 };
-use crate::session::agent_session::AgentSessionApi;
+use crate::session::agent_session::{AgentSessionApi, TaskScopedAgentSessionApi};
+use std::sync::Arc;
 
 /// Rust port of Java `BackgroundDelegationEventPublisher` (a final class of
 /// static methods -> a unit struct of associated functions, for call-site
@@ -43,7 +44,7 @@ impl BackgroundDelegationEventPublisher {
     /// and returns - a strict improvement over the prior deferred no-op log.
     pub fn publish(
         agent: Option<&dyn DuplexHostAgent>,
-        session: &AgentSessionApi,
+        session: &Arc<TaskScopedAgentSessionApi>,
         payload: Option<&BackgroundDelegationCompletionPayload>,
     ) {
         let Some(payload) = payload else {
@@ -118,7 +119,7 @@ mod tests {
     };
     use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
     use crate::single_agent::agent_card::AgentCard;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     /// Recording mock controller. Flip `enable_background_completion_event` on
     /// its config to capture a publish.
@@ -133,7 +134,7 @@ mod tests {
         }
         fn publish_background_delegation_complete(
             &self,
-            _session: &AgentSessionApi,
+            _session: &Arc<TaskScopedAgentSessionApi>,
             payload: &BackgroundDelegationCompletionPayload,
             _formatter: Option<&dyn BackgroundCompletionQueryFormatter>,
         ) {
@@ -141,13 +142,13 @@ mod tests {
         }
         fn publish_remote_delegation_progress(
             &self,
-            _session: &AgentSessionApi,
+            _session: &Arc<TaskScopedAgentSessionApi>,
             _payload: &RemoteDelegationProgressPayload,
         ) {
         }
         fn publish_mcp_async_task_progress(
             &self,
-            _session: &AgentSessionApi,
+            _session: &Arc<TaskScopedAgentSessionApi>,
             _payload: &McpAsyncTaskProgressPayload,
         ) {
         }
@@ -195,8 +196,10 @@ mod tests {
         }
     }
 
-    fn session() -> AgentSessionApi {
-        AgentSessionApi::with_id(Some("pub-sid"))
+    fn session() -> Arc<TaskScopedAgentSessionApi> {
+        Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(
+            AgentSessionApi::with_id(Some("pub-sid")),
+        )))
     }
 
     fn payload() -> BackgroundDelegationCompletionPayload {

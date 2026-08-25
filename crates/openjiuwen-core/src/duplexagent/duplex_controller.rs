@@ -551,6 +551,7 @@ impl DuplexController {
                 session_id,
                 task_id,
                 &agent_session,
+                Some(&session),
                 &cfg,
                 &self.event_queue,
                 &self.task_scheduler,
@@ -758,9 +759,10 @@ impl DuplexController {
     /// publishers that do not need the enqueue to complete before the caller
     /// continues. The spawn captures `Arc` clones of the controller's fields
     /// (not `self`, which is only `&Self` here), all `Send + 'static`.
-    fn spawn_publish(&self, session: &AgentSessionApi, event: InputEvent) {
+    fn spawn_publish(&self, session: &Arc<TaskScopedAgentSessionApi>, event: InputEvent) {
         let agent_id = self.card.id().to_string();
         let session_id = session.session_id().to_string();
+        let task_scoped_session = Arc::clone(session);
         let event_queue = Arc::clone(&self.event_queue);
         let task_scheduler = Arc::clone(&self.task_scheduler);
         let event_handler = Arc::clone(&self.event_handler);
@@ -775,6 +777,7 @@ impl DuplexController {
                 config,
                 agent_id,
                 session_id,
+                task_scoped_session,
                 event,
             )
             .await;
@@ -789,9 +792,10 @@ impl DuplexController {
     /// `Handle::block_on`. On a current-thread runtime (cannot
     /// `block_in_place`), falls back to spawn. Without any runtime handle,
     /// runs on a short-lived current-thread runtime.
-    fn sync_publish(&self, session: &AgentSessionApi, event: InputEvent) {
+    fn sync_publish(&self, session: &Arc<TaskScopedAgentSessionApi>, event: InputEvent) {
         let agent_id = self.card.id().to_string();
         let session_id = session.session_id().to_string();
+        let task_scoped_session = Arc::clone(session);
         let event_queue = Arc::clone(&self.event_queue);
         let task_scheduler = Arc::clone(&self.task_scheduler);
         let event_handler = Arc::clone(&self.event_handler);
@@ -805,6 +809,7 @@ impl DuplexController {
             config,
             agent_id,
             session_id,
+            task_scoped_session,
             event,
         );
         match tokio::runtime::Handle::try_current() {
@@ -859,6 +864,7 @@ impl DuplexController {
         config: DuplexControllerConfig,
         agent_id: String,
         session_id: String,
+        task_scoped_session: Arc<TaskScopedAgentSessionApi>,
         event: InputEvent,
     ) {
         // ensure_started (mirrors Controller.start; java: `if (!started) start()`).
@@ -886,8 +892,9 @@ impl DuplexController {
             );
         }
         event_queue.ensure_subscribed(&agent_id, &session_id).await;
-        // TODO(chunk: parallel-streaming): register_session (putIfAbsent) once
-        // the TaskScopedAgentSessionApi recovery from &AgentSessionApi is wired.
+        task_scheduler
+            .register_session_if_absent(&session_id, task_scoped_session)
+            .await;
 
         if let Err(e) = event_queue
             .publish_event(&agent_id, &session_id, ControllerEvent::Input(event))
@@ -938,6 +945,7 @@ impl DuplexController {
                 &session_id,
                 None,
                 &agent_session,
+                None,
                 &config,
                 &event_queue,
                 &task_scheduler,
@@ -967,6 +975,7 @@ impl DuplexController {
         session_id: &str,
         task_id: Option<&str>,
         session: &AgentSessionApi,
+        task_scoped_session: Option<&TaskScopedAgentSessionApi>,
         config: &DuplexControllerConfig,
         event_queue: &Arc<ParallelEventQueue>,
         task_scheduler: &Arc<DuplexTaskScheduler>,
@@ -974,6 +983,14 @@ impl DuplexController {
         session_ua_gate: &Arc<SessionUaGate>,
     ) {
         if let Some(tid) = task_id.filter(|s| !s.is_empty()) {
+            // Java `releaseStreamRef` unbinds the stream task writer FIRST, then
+            // unregisters the task session. The unbind needs the
+            // `TaskScopedAgentSessionApi` (task-scoped writer map), which the
+            // stream path holds; the background releaser passes `None` (its
+            // `task_id` is always `None`, so unbind is a no-op there).
+            if let Some(task_scoped) = task_scoped_session {
+                parallel_support::unbind_stream_task_writer(task_scoped, Some(tid));
+            }
             task_scheduler.unregister_task_session(tid).await;
         }
         let remaining = SessionStreamRefRegistry::release(session_id);
@@ -1360,7 +1377,7 @@ impl ParallelControllerStream {
         let scheduler = controller.task_scheduler();
         let task_scoped = scheduler.resolve_session(session_id).await;
         let agent_session = match task_scoped {
-            Some(cp) => cp.inner_arc(),
+            Some(ref cp) => cp.inner_arc(),
             None => {
                 log::warn!(
                     "ParallelControllerStream: session {} not found on finish; \
@@ -1393,6 +1410,7 @@ impl ParallelControllerStream {
                 session_id,
                 Some(stream_task_id),
                 &agent_session,
+                task_scoped.as_deref(),
                 &config,
                 &controller.event_queue(),
                 &controller.task_scheduler(),
@@ -1455,7 +1473,7 @@ impl DuplexControllerApi for DuplexController {
 
     fn publish_background_delegation_complete(
         &self,
-        session: &AgentSessionApi,
+        session: &Arc<TaskScopedAgentSessionApi>,
         payload: &BackgroundDelegationCompletionPayload,
         query_formatter: Option<&dyn BackgroundCompletionQueryFormatter>,
     ) {
@@ -1470,7 +1488,7 @@ impl DuplexControllerApi for DuplexController {
 
     fn publish_remote_delegation_progress(
         &self,
-        session: &AgentSessionApi,
+        session: &Arc<TaskScopedAgentSessionApi>,
         payload: &RemoteDelegationProgressPayload,
     ) {
         let event = RemoteDelegationProgressPayload::to_input_event(payload);
@@ -1479,7 +1497,7 @@ impl DuplexControllerApi for DuplexController {
 
     fn publish_mcp_async_task_progress(
         &self,
-        session: &AgentSessionApi,
+        session: &Arc<TaskScopedAgentSessionApi>,
         payload: &McpAsyncTaskProgressPayload,
     ) {
         let event = McpAsyncTaskProgressPayload::to_input_event(payload);
@@ -1701,7 +1719,9 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn publish_background_delegation_complete_dispatches_synthetic_event() {
         let ctrl = make_controller().await;
-        let session = AgentSessionApi::with_id(Some("pub-sid"));
+        let session = Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(
+            AgentSessionApi::with_id(Some("pub-sid")),
+        )));
         let agent_id = ctrl.card().id().to_string();
         // Subscribe so publish_event has a topic to dispatch to.
         ctrl.event_queue()
@@ -1762,7 +1782,7 @@ mod tests {
 
         // First release: remaining=1 -> cleanup_task (session stays pinned).
         DuplexController::release_stream_ref(
-            &agent_id, session_id, None, &session, &config, &eq, &ts, &tm, &gate,
+            &agent_id, session_id, None, &session, None, &config, &eq, &ts, &tm, &gate,
         )
         .await;
         assert_eq!(SessionStreamRefRegistry::get_ref_count(session_id), 1);
@@ -1770,7 +1790,7 @@ mod tests {
 
         // Second release: remaining=0 -> cleanup_session (session removed).
         DuplexController::release_stream_ref(
-            &agent_id, session_id, None, &session, &config, &eq, &ts, &tm, &gate,
+            &agent_id, session_id, None, &session, None, &config, &eq, &ts, &tm, &gate,
         )
         .await;
         assert_eq!(SessionStreamRefRegistry::get_ref_count(session_id), 0);

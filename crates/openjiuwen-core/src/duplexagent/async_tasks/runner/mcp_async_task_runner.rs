@@ -74,10 +74,6 @@ const DELEGATED_LATCH_TIMEOUT_MS: u64 = 120_000;
 /// `awaitInputContent(..., 300_000)` on the delegated path.
 const DELEGATED_INPUT_TIMEOUT_MS: u64 = 300_000;
 
-/// Non-delegated Path A / Path B `input_resp` await timeout (ms) - mirrors
-/// Java `awaitInputContent(..., 120_000)`.
-const INPUT_TIMEOUT_MS: u64 = 120_000;
-
 /// Poll a task until terminal, driving input via LLM events. Runs to
 /// completion on the calling background task; intended to be `tokio::spawn`ed
 /// by the async tool (Step 4).
@@ -289,78 +285,17 @@ async fn handle_input_required(
             .await;
     }
 
-    // Path A (preferred): pseudo-user event — LLM outputs text JSON input_resp.
-    // Avoids invoking the originating MCP tool (e.g. uiagent_action/actionInfo
-    // schema conflict).
-    let prompt_config = ctx.prompt_config().clone();
-    let prompt_a = prompt_builder::build_input_required_prompt(
-        &prompt_config,
-        &elicit_request,
-        &task.task_id,
-        &correlation_id,
-    );
-    log::info!(
-        "[ASYNC-MCP] taskId={} starting Path A input event, correlationId={}",
-        task.task_id,
-        correlation_id
-    );
-    // requestLlmRoundForInput is synchronous in spirit (it awaits the
-    // controller stream drain); see the context module doc for the rationale
-    // (simple single-task ordering; supersede cancel may lag the round end).
-    if let Err(err) = ctx
-        .request_llm_round_for_input(&prompt_a, &correlation_id, &elicit_request)
-        .await
-    {
-        return Err(err);
-    }
-    let mut content_opt = await_input_content(
+    // Non-delegated: the DA delegate session owns input_resp routing (Path C:
+    // `submit_mcp_input_resp` via McpPendingInputRegistry), so we only await
+    // the pending entry being completed — no internal LLM round.
+    let content_opt = await_input_content(
         mcp_client,
         &task.task_id,
         &correlation_id,
-        response_rx.clone(),
-        INPUT_TIMEOUT_MS,
+        response_rx,
+        DELEGATED_INPUT_TIMEOUT_MS,
     )
     .await?;
-
-    // Path B fallback: pseudo-user event — LLM tool-calls with input_resp.
-    if content_opt.is_none() {
-        let latest = mcp_client.get_task(&task.task_id).await?;
-        if latest.status.is_terminal() {
-            McpPendingInputRegistry::instance().remove(&correlation_id);
-            return Ok(latest);
-        }
-        log::info!(
-            "[ASYNC-MCP] taskId={} Path A incomplete, fallback Path B, correlationId={}",
-            task.task_id,
-            correlation_id
-        );
-        let prompt_b = prompt_builder::build_input_required_path_b_prompt(
-            &prompt_config,
-            &elicit_request,
-            &task.task_id,
-            &correlation_id,
-            &tool_name,
-        );
-        if let Err(err) = ctx
-            .request_llm_round_for_input_path_b(
-                &prompt_b,
-                &correlation_id,
-                &tool_name,
-                &elicit_request,
-            )
-            .await
-        {
-            return Err(err);
-        }
-        content_opt = await_input_content(
-            mcp_client,
-            &task.task_id,
-            &correlation_id,
-            response_rx,
-            INPUT_TIMEOUT_MS,
-        )
-        .await?;
-    }
 
     McpPendingInputRegistry::instance().remove(&correlation_id);
 

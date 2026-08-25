@@ -640,6 +640,20 @@ impl RailExecutor {
                 fire_after_safely(ctx, after, firer).await;
                 return Ok(RailOutcome::Skipped);
             }
+            // Java `railedExecuteSingleToolCall` reads `ctx.getExtra().get("_skip_tool")`
+            // inside the railed body. A before rail (e.g. MCP Path C
+            // `submit_mcp_input_resp`) sets it so the body is replaced by a
+            // synthetic tool result carried on `ctx.inputs` (returned via the
+            // caller's `Skipped` handling).
+            if ctx
+                .extra
+                .get("_skip_tool")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+            {
+                fire_after_safely(ctx, after, firer).await;
+                return Ok(RailOutcome::Skipped);
+            }
 
             match body_factory().await {
                 Ok(value) => {

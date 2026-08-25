@@ -139,7 +139,7 @@ impl JniCallbackRail {
             map.insert("progress_payload".into(), Value::Object(pm));
         }
         if let Some(mcp) = rrc::get_mcp_async_task_progress_payload() {
-            map.insert("mcp_progress".into(), mcp);
+            map.insert("mcp_progress".into(), Value::Object(mcp.to_notify_map()));
         }
         Value::Object(map).to_string()
     }

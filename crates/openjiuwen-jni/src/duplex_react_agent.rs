@@ -48,7 +48,9 @@ use openjiuwen_core::duplexagent::schema::background_completion::BackgroundDeleg
 use openjiuwen_core::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
 use openjiuwen_core::foundation::llm::tool_call::ToolCall;
 use openjiuwen_core::foundation::tool::tool_card::ToolCard;
-use openjiuwen_core::session::agent_session::{AgentCard as SessionAgentCard, AgentSessionApi};
+use openjiuwen_core::session::agent_session::{
+    AgentCard as SessionAgentCard, AgentSessionApi, TaskScopedAgentSessionApi,
+};
 use openjiuwen_core::session::session::create_agent_session;
 use openjiuwen_core::single_agent::ability::AbilityManager;
 use openjiuwen_core::single_agent::agent_card::AgentCard;
@@ -716,7 +718,9 @@ pub extern "system" fn duplex_native_execute_tools(
     let entries = crate::TOKIO_RUNTIME.block_on(async {
         let ctx = AgentCallbackContext {
             agent: Some(agent_arc.as_ref()),
-            session: agent_session.as_ref().map(|s| s as &dyn SessionRef),
+            session: agent_session
+                .as_ref()
+                .map(|s| s.get_inner() as &dyn SessionRef),
             ..Default::default()
         };
         AbilityManager::execute(
@@ -741,9 +745,15 @@ pub extern "system" fn duplex_native_execute_tools(
     jni_ok_json(&mut env, &serde_json::Value::Array(payload))
 }
 
-fn duplex_session_for_publish(agent: &DuplexReActAgent, session_id: &str) -> AgentSessionApi {
+fn duplex_session_for_publish(
+    agent: &DuplexReActAgent,
+    session_id: &str,
+) -> std::sync::Arc<TaskScopedAgentSessionApi> {
     let session_card = SessionAgentCard::Base(agent.get_card().base.clone());
-    AgentSessionApi::new(Some(session_id), None, session_card)
+    let session = AgentSessionApi::new(Some(session_id), None, session_card);
+    std::sync::Arc::new(TaskScopedAgentSessionApi::from_inner(std::sync::Arc::new(
+        session,
+    )))
 }
 
 /// Thin-shell: Java rails/publishers enqueue synthetic events onto the rust

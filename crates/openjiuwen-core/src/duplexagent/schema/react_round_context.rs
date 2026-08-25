@@ -21,10 +21,10 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use serde_json::Value;
 use tokio::task_local;
 
 use super::remote_delegation_progress::RemoteDelegationProgressPayload;
+use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
 use crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter;
 use crate::session::agent_session::TaskScopedAgentSessionApi;
 
@@ -41,8 +41,9 @@ struct ReactRoundState {
     bg_completion: bool,
     progress_stage: Option<String>,
     progress_payload: Option<RemoteDelegationProgressPayload>,
-    /// MCP async task progress payload (strong type pending Phase 5).
-    mcp_async_payload: Option<Value>,
+    /// MCP async task progress payload (strong type, see
+    /// `async_tasks/api/mcp_async_task_progress_payload.rs`).
+    mcp_async_payload: Option<McpAsyncTaskProgressPayload>,
     /// Agent stream event emitter for the current round. Mirrors Java
     /// `AgentStreamEventEmitter` stashed in `ctx.extra` under
     /// `CONTEXT_KEY`; rust `ctx.extra` is JSON-only so the emitter lives here.
@@ -245,11 +246,11 @@ pub fn get_remote_delegation_progress_payload() -> Option<RemoteDelegationProgre
         .flatten()
 }
 
-pub fn bind_mcp_async_task_progress_payload(payload: Option<Value>) {
+pub fn bind_mcp_async_task_progress_payload(payload: Option<McpAsyncTaskProgressPayload>) {
     let _ = with_state(|s| s.mcp_async_payload = payload);
 }
 
-pub fn get_mcp_async_task_progress_payload() -> Option<Value> {
+pub fn get_mcp_async_task_progress_payload() -> Option<McpAsyncTaskProgressPayload> {
     REACT_ROUND
         .try_with(|c| c.borrow().mcp_async_payload.clone())
         .ok()
@@ -350,9 +351,14 @@ mod tests {
     #[tokio::test]
     async fn mcp_async_payload_round_trip() {
         bind_task_scope(Some("t".into()), async {
-            bind_mcp_async_task_progress_payload(Some(serde_json::json!({"stage": "working"})));
+            let payload = McpAsyncTaskProgressPayload::from_progress_fields(
+                "working".to_string(),
+                None,
+                None,
+            );
+            bind_mcp_async_task_progress_payload(Some(payload));
             let v = get_mcp_async_task_progress_payload().unwrap();
-            assert_eq!(v["stage"], "working");
+            assert_eq!(v.stage(), "working");
         })
         .await;
     }
