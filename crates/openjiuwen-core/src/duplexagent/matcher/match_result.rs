@@ -15,7 +15,11 @@ pub struct MatchResult {
     matcher_id: String,
     priority: i32,
     task_type: Option<String>,
-    params: HashMap<String, Value>,
+    // Java `params` is `Map<String,Object>` and may be `null` (`noMatch` /
+    // `qaMatched` leave it `null`; `matched` carries a - possibly empty - map).
+    // Rust models that as `Option`: `None` == Java `null`, `Some(map)` == the
+    // non-null map (an empty map is still `Some`).
+    params: Option<HashMap<String, Value>>,
     preset_answer: Option<Value>,
     complete_time_ms: i64,
 }
@@ -33,8 +37,8 @@ impl MatchResult {
     pub fn task_type(&self) -> Option<&str> {
         self.task_type.as_deref()
     }
-    pub fn params(&self) -> &HashMap<String, Value> {
-        &self.params
+    pub fn params(&self) -> Option<&HashMap<String, Value>> {
+        self.params.as_ref()
     }
     pub fn preset_answer(&self) -> Option<&Value> {
         self.preset_answer.as_ref()
@@ -50,7 +54,7 @@ impl MatchResult {
             matcher_id: matcher_id.to_string(),
             priority,
             task_type: None,
-            params: HashMap::new(),
+            params: None,
             preset_answer: None,
             complete_time_ms: now_millis(),
         }
@@ -69,7 +73,7 @@ impl MatchResult {
             matcher_id: matcher_id.to_string(),
             priority,
             task_type: Some(task_type.to_string()),
-            params,
+            params: Some(params),
             preset_answer: None,
             complete_time_ms: now_millis(),
         }
@@ -82,7 +86,7 @@ impl MatchResult {
             matcher_id: matcher_id.to_string(),
             priority,
             task_type: Some("qa_direct".to_string()),
-            params: HashMap::new(),
+            params: None,
             preset_answer: Some(preset_answer),
             complete_time_ms: now_millis(),
         }
@@ -132,7 +136,7 @@ mod tests {
         let r = MatchResult::matched_with("m1", 2, "task_a", params);
         assert!(r.matched());
         assert_eq!(r.task_type(), Some("task_a"));
-        assert_eq!(r.params().get("k"), Some(&Value::from("v")));
+        assert_eq!(r.params().unwrap().get("k"), Some(&Value::from("v")));
     }
 
     #[test]
