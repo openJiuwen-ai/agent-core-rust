@@ -14,6 +14,9 @@ use tokio::time::{self, Instant, MissedTickBehavior};
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::duplexagent::schema::gated::GatedToolCallKeys;
+use crate::duplexagent::stream::remote_tool_column_bridge;
+
+use super::host_event::to_host_event;
 
 use super::transformer::{
     client_event_to_map, extract_task_id, is_input_required_client_event,
@@ -23,6 +26,15 @@ use super::{A2aClient, A2aEvent, A2aEventStream};
 
 /// Java's A2A client checks TaskStore every 500 ms while waiting for SSE.
 pub const DEFAULT_GET_TASK_POLL_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Reserved request key carrying the SA tool_call_id for tool-column routing.
+///
+/// The JVM ability wrapper (`AbilityManager`) adds `_ojw_host_tool_call_id`
+/// to the flat host inputs so barge multi-slot forwarding lands on the exact
+/// tool-column slot. It is stripped here before the request reaches
+/// `build_send_message_request`, so the reserved key never leaks onto the
+/// wire as A2A message metadata.
+pub const HOST_TOOL_CALL_ID_KEY: &str = "_ojw_host_tool_call_id";
 
 /// Wrap a wire stream with the framework-level A2A client lifecycle.
 ///
@@ -49,7 +61,22 @@ async fn send_streaming_with_poll_interval(
     timeout_seconds: f32,
     poll_interval: Duration,
 ) -> Result<A2aEventStream, BaseError> {
-    let source = client.send_streaming(request, timeout_seconds).await?;
+    // Strip the JVM host tool_call_id routing key before the request is sent;
+    // it is not A2A wire metadata and must never reach the remote server.
+    let host_tool_call_id = request
+        .as_object()
+        .and_then(|obj| obj.get(HOST_TOOL_CALL_ID_KEY))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
+    let wire_request = match request.as_object() {
+        Some(obj) if host_tool_call_id.is_some() => {
+            let mut stripped = obj.clone();
+            stripped.remove(HOST_TOOL_CALL_ID_KEY);
+            serde_json::Value::Object(stripped)
+        }
+        _ => request.clone(),
+    };
+    let source = client.send_streaming(&wire_request, timeout_seconds).await?;
     let deadline = timeout_duration(timeout_seconds).map(|duration| Instant::now() + duration);
     let get_task_timeout = timeout_seconds;
 
@@ -130,7 +157,38 @@ async fn send_streaming_with_poll_interval(
         }
     };
 
-    Ok(Box::pin(coordinated))
+    // Forward each event to the SA tool column on the rust side (the JVM
+    // A2ATransformer / JniRemoteToolColumn round-trip is gone). The JVM host
+    // tool_call_id (when present) routes to the exact barge slot, so
+    // overlapping barge turns keep their own column; an absent call id falls
+    // back to the unique-slot resolution.
+    let forwarded = stream! {
+        let mut pinned = Box::pin(coordinated);
+        while let Some(item) = pinned.next().await {
+            forward_to_tool_column(&item, host_tool_call_id.as_deref());
+            yield item;
+        }
+    };
+    Ok(Box::pin(forwarded))
+}
+
+/// Convert one wire event into a host-shaped tool-column event and forward it.
+/// `host_tool_call_id` (the stripped JVM routing key) pins the exact slot when
+/// overlapping barge turns are active; `None` falls back to unique-slot
+/// resolution inside the bridge.
+fn forward_to_tool_column(item: &Result<A2aEvent, BaseError>, host_tool_call_id: Option<&str>) {
+    let Ok(event) = item else {
+        return;
+    };
+    let wire = match event {
+        A2aEvent::Task { task } => serde_json::json!({ "task": task }),
+        A2aEvent::Message { message } => serde_json::json!({ "message": message }),
+        A2aEvent::StatusUpdate { event } => serde_json::json!({ "status_update": event }),
+        A2aEvent::ArtifactUpdate { event } => serde_json::json!({ "artifact_update": event }),
+    };
+    if let Some(host) = to_host_event(&wire) {
+        remote_tool_column_bridge::forward_host_event_for_call(&host, "", host_tool_call_id);
+    }
 }
 
 fn needs_input_required_enrichment(events: &[serde_json::Value]) -> bool {
@@ -194,6 +252,7 @@ mod tests {
         stream: Mutex<Option<A2aEventStream>>,
         tasks: Mutex<VecDeque<Value>>,
         get_task_calls: AtomicUsize,
+        requests: Mutex<Vec<Value>>,
     }
 
     impl MockClient {
@@ -202,6 +261,7 @@ mod tests {
                 stream: Mutex::new(Some(stream)),
                 tasks: Mutex::new(tasks.into()),
                 get_task_calls: AtomicUsize::new(0),
+                requests: Mutex::new(Vec::new()),
             }
         }
     }
@@ -210,9 +270,10 @@ mod tests {
     impl A2aClient for MockClient {
         async fn send_streaming(
             &self,
-            _request: &Value,
+            request: &Value,
             _timeout: f32,
         ) -> Result<A2aEventStream, BaseError> {
+            self.requests.lock().await.push(request.clone());
             Ok(self
                 .stream
                 .lock()
@@ -329,6 +390,37 @@ mod tests {
 
         assert_eq!(events.len(), 1);
         assert_eq!(client.get_task_calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn host_tool_call_id_is_stripped_before_wire_request() {
+        let client = Arc::new(MockClient::new(
+            event_stream(vec![Ok(status_event("TASK_STATE_COMPLETED"))]),
+            vec![],
+        ));
+
+        let stream = send_streaming_with_poll_interval(
+            client.clone(),
+            &json!({
+                "query": "去陆家嘴",
+                "_ojw_host_tool_call_id": "call_123"
+            }),
+            1.0,
+            Duration::from_secs(1),
+        )
+        .await
+        .unwrap();
+        let events: Vec<_> = stream.collect::<Vec<_>>().await;
+        assert_eq!(events.len(), 1);
+
+        let requests = client.requests.lock().await;
+        assert_eq!(requests.len(), 1);
+        let wire = requests[0].as_object().unwrap();
+        assert_eq!(wire.get("query"), Some(&json!("去陆家嘴")));
+        assert!(
+            !wire.contains_key(HOST_TOOL_CALL_ID_KEY),
+            "reserved routing key must never reach the wire request"
+        );
     }
 
     #[tokio::test]

@@ -385,9 +385,11 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
      * Install built-in {@link DuplexDelegationRails} from {@link DuplexControllerConfig}
      * (host/worker role, parallel session queries). Idempotent on reconfigure.
      * <p>
-     * Without {@link DuplexDelegationRails#forHost()}, barge afterTool never reaches
-     * {@code dispatchBackgroundU*} / handoff and in-flight navi calls are not registered — B1
-     * then keeps looping the old host with full FG {@code <say>}.
+     * The host rail ({@code RemoteAgentDelegationRail}) is now sunk into the rust core
+     * (before/after tool call run inside {@code run_single_tool_call}); rust mirrors its
+     * writes back to the JVM live store / pending fallback so JVM demo rails keep
+     * reading current data. The JVM host rail must NOT be registered here — it would
+     * double-execute the same logic.
      */
     private void applyStandardDelegationRails() {
         for (AgentRail rail : autoDelegationRails) {
@@ -399,9 +401,14 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
         }
         List<AgentRail> next = new ArrayList<>();
         switch (duplex.getRailRole()) {
-            case HOST -> next.add(DuplexDelegationRails.forHost());
+            case HOST -> {
+                // RemoteAgentDelegationRail lives in the rust core now; no JVM host rail.
+            }
             case WORKER -> {
                 if (duplex.isEnableSessionUaAtomicity()) {
+                    // InFlightLocalToolInterruptRail is sunk into the rust core
+                    // (before/after tool call inside run_single_tool_call);
+                    // keep the history rails on the JVM side.
                     next.addAll(DuplexDelegationRails.forWorkerUaAtomicity(
                             toWorkerBgHistory(duplex.getWorkerBgHistoryMode())));
                 }

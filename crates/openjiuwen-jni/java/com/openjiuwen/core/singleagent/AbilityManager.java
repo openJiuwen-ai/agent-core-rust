@@ -167,24 +167,23 @@ public class AbilityManager {
                     AgentSessionApi childSession =
                             AgentSessionApi.create(conversationId, null, agentCard);
                     // Prefer A2A streaming so mid-flight frames (display_style
-                    // status/result — gray italic DA plan + bold tool body) hit
-                    // JniRemoteToolColumn while the rust React bridge is bound.
-                    // Pass host tool_call_id so barge multi-slot resolve is exact;
-                    // onEvent owns forwarding (A2ARemoteClient skips dual forward).
+                    // status/result — gray italic DA plan + bold tool body) reach
+                    // the SA tool column while the rust React bridge is bound.
+                    // The host tool_call_id stays in args: the rust
+                    // client_stream strips it (never sent on the wire) and uses
+                    // it to pin the exact barge slot, so rust is the single
+                    // tool-column forwarder — no JVM onEvent round-trip.
                     if (agentInstance instanceof com.openjiuwen.core.runner.drunner.remoteclient
                             .A2aCapableRemoteAgent remote
                             && remote.isStreamingEnabled()) {
                         try {
-                            String hostCallId = firstNonBlankArg(args.remove("_ojw_host_tool_call_id"));
+                            String hostCallId = firstNonBlankArg(args.get("_ojw_host_tool_call_id"));
                             String agentName = name;
                             Loggers.AGENT.info(
                                     "[BARGE-ATTR] invokeStreaming start agent={} hostCallId={}",
                                     agentName,
                                     hostCallId);
-                            Object result = remote.invokeStreaming(
-                                    args,
-                                    hostEvent -> com.openjiuwen.core.duplexagent.JniRemoteToolColumn
-                                            .forwardHostEvent(hostEvent, agentName, hostCallId));
+                            Object result = remote.invokeStreaming(args, null);
                             if (result instanceof java.util.Map<?, ?> map) {
                                 @SuppressWarnings("unchecked")
                                 java.util.Map<String, Object> resultMap =

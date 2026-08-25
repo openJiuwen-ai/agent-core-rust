@@ -461,13 +461,20 @@ impl MatcherResultHandler {
             }
             _ => {
                 // Java: `else if (params != null) setInputs([params]); else
-                // setInputs([])`. Rust `params()` is `&HashMap` (never null),
-                // so the null branch is dead; mirror the non-null path (an
-                // empty map serializes to `{}`).
-                let params = match_result.params();
-                task.inputs = vec![DataFrame::json(
-                    serde_json::to_value(params).unwrap_or(Value::Null),
-                )];
+                // setInputs([])`. Rust `params()` is `Option<&HashMap>`:
+                // `Some(map)` (even an empty map) mirrors the non-null branch
+                // -> one JSON frame; `None` (Java null, noMatch/qaMatched)
+                // mirrors the null branch -> empty inputs.
+                match match_result.params() {
+                    Some(params) => {
+                        task.inputs = vec![DataFrame::json(
+                            serde_json::to_value(params).unwrap_or(Value::Null),
+                        )];
+                    }
+                    None => {
+                        task.inputs = Vec::new();
+                    }
+                }
             }
         }
     }
@@ -713,6 +720,44 @@ mod tests {
             DataFrame::Json { data } => assert_eq!(data["key"], "value"),
             other => panic!("expected Json frame, got {:?}", other),
         }
+    }
+
+    #[tokio::test]
+    async fn no_match_fallback_yields_empty_inputs() {
+        // A non-matched result (Java `params == null`) that reaches the
+        // matcher-not-found fallback must yield an empty inputs list, not a
+        // stray `{}` frame. Mirrors Java `setTaskInputs` null branch.
+        let session = session_for("nm-sess");
+        let mut engine = ContextEngine::new(ContextEngineConfig::default());
+        let task_mgr = AsyncTaskManager::new(ControllerConfig::default());
+        let registry = MatcherRegistry::new(); // no matcher registered -> fallback
+        let ability = BaseAbilityManager::new();
+        let config = DuplexControllerConfig::default();
+        let mr = MatchResult::no_match("none", 0);
+        let event = input_with_task_id("go", "nm-task");
+
+        MatcherResultHandler::handle_for_task_scheduler_defaults(
+            &mr,
+            &event,
+            &session,
+            &registry,
+            &mut engine,
+            &task_mgr,
+            &ability,
+            Some(&config),
+        )
+        .await
+        .unwrap();
+
+        let tasks = task_mgr
+            .get_task(&TaskFilter::by_task_id("nm-task"))
+            .await
+            .unwrap();
+        assert_eq!(tasks.len(), 1);
+        let task = &tasks[0];
+        assert_eq!(task.status, TaskStatus::Submitted);
+        // Null-params branch: empty inputs (no `{}` frame).
+        assert!(task.inputs.is_empty(), "expected empty inputs, got {:?}", task.inputs);
     }
 
     #[tokio::test]

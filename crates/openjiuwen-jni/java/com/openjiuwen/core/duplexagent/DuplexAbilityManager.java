@@ -485,8 +485,7 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncTask
                                 toolCall.getName(),
                                 streamTracker,
                                 streamEmitter);
-                        com.openjiuwen.core.duplexagent.delegation.RemoteA2aProgressSpeakBridge.forward(
-                                event, ctx, streamEmitter, toolCall.getName());
+
                     });
             RemoteA2aStreamBridge.flushFinalOutput(
                     result,

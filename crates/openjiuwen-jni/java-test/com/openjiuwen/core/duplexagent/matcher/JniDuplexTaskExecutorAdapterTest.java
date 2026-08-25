@@ -52,14 +52,14 @@ class JniDuplexTaskExecutorAdapterTest {
         assertFalse(first.has("lastChunk"), "must use snake_case last_chunk for rust serde");
         assertEquals(
                 ControllerOutputPayload.TASK_PROCESSING,
-                first.getAsJsonObject("payload").get("type").getAsString());
+                first.getAsJsonObject("controller_payload").get("type").getAsString());
 
         JsonObject second = chunks.get(1).getAsJsonObject();
         assertTrue(second.get("last_chunk").getAsBoolean());
         assertEquals(
                 EventType.TASK_COMPLETION.getValue(),
-                second.getAsJsonObject("payload").get("type").getAsString());
-        JsonObject frame = second.getAsJsonObject("payload").getAsJsonArray("data").get(0).getAsJsonObject();
+                second.getAsJsonObject("controller_payload").get("type").getAsString());
+        JsonObject frame = second.getAsJsonObject("controller_payload").getAsJsonArray("data").get(0).getAsJsonObject();
         assertEquals("text", frame.get("type").getAsString());
         assertEquals("Car control done", frame.get("text").getAsString());
     }

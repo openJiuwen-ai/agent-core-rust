@@ -19,11 +19,13 @@ pub mod in_flight_placeholder_service;
 pub mod interrupted_assistant_xml_closer;
 pub mod pending_remote_delegation;
 pub mod pending_remote_delegation_store;
+pub mod remote_agent_delegation_rail;
 pub mod remote_delegation_mcp_task_lifecycle_registry;
 pub mod superseded_host_task_store;
 
 pub use barge_jvm_mirror::{
-    mirror_placeholder_committed, set_placeholder_mirror, PlaceholderMirrorFn,
+    mirror_placeholder_committed, mirror_rail, set_placeholder_mirror, set_rail_mirror,
+    PlaceholderMirrorFn, RailMirrorFn,
 };
 pub use in_flight_completed_tool_store::InFlightCompletedToolStore;
 pub use in_flight_delegation::{InFlightDelegation, InFlightDelegationBuilder};

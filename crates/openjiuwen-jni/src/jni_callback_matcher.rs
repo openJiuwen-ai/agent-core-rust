@@ -251,7 +251,7 @@ mod tests {
         let r = match_result_from_json(raw, "fallback", 9);
         assert!(r.matched());
         assert_eq!(r.task_type(), Some("car_control"));
-        assert_eq!(r.params().get("action"), Some(&serde_json::json!("open")));
+        assert_eq!(r.params().unwrap().get("action"), Some(&serde_json::json!("open")));
     }
 
     #[test]

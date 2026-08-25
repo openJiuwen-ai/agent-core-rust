@@ -3642,7 +3642,9 @@ impl ReactLoop {
             let Some(call_id) = tc.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
                 continue;
             };
-            if !tc.name.ends_with("-agent") {
+            if !crate::duplexagent::delegation::delegation_tool_args_util::is_remote_agent_tool(
+                &tc.name,
+            ) {
                 continue;
             }
             if InFlightDelegationRegistry::get(session, call_id).is_some() {

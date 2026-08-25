@@ -498,12 +498,22 @@ impl SkillManager {
 
     /// Create a `Skill` from a `SKILL.md` file path. Mirrors java
     /// `createSkillFromPath`.
+    ///
+    /// `directory` is stored as the canonical path when available so it matches
+    /// keys in `update_at_cache` / `skill_order` (also canonicalized). Without
+    /// this, macOS temp paths (`/var/...` → `/private/var/...`) make
+    /// [`Self::find_skill_by_directory`] miss on stale removal after the dir is
+    /// deleted (canonicalize-on-compare would also fail once the path is gone).
     fn create_skill_from_path(path: &Path) -> Option<Skill> {
         match load_description(path) {
             Some(description_text) => {
                 let skill_dir = path.parent()?;
                 let name = skill_dir.file_name()?.to_string_lossy().to_string();
-                let directory = skill_dir.to_string_lossy().to_string();
+                let directory = skill_dir
+                    .canonicalize()
+                    .unwrap_or_else(|_| skill_dir.to_path_buf())
+                    .to_string_lossy()
+                    .to_string();
                 Some(Skill::new(name, description_text, directory))
             }
             None => None,
