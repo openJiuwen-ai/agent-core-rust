@@ -409,13 +409,6 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
             case NONE -> {
             }
         }
-        if (duplex.isEnableMcpInputResp()) {
-            // McpInputRespRail is not yet ported into the JNI thin-shell tree;
-            // log so bootstrap enableMcpInputResp=true is not silently ignored.
-            Loggers.AGENT.warning(
-                    "DuplexReActAgent enableMcpInputResp=true but McpInputRespRail is not "
-                            + "available on the rust/JNI path; MCP input_resp resume may be limited");
-        }
         if (duplex.isAllowParallelSessionQueries()) {
             next.add(DuplexDelegationRails.forParallelSessionQueries());
         }

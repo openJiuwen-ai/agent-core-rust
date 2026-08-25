@@ -4,6 +4,7 @@
 
 package com.openjiuwen.core.duplexagent;
 
+import com.openjiuwen.core.duplexagent.async.rails.McpInputRespRail;
 import com.openjiuwen.core.duplexagent.delegation.InFlightLocalToolInterruptRail;
 import com.openjiuwen.core.duplexagent.delegation.RemoteAgentDelegationRail;
 import com.openjiuwen.core.duplexagent.react.AbandonedCallHistoryFilterRail;
@@ -78,5 +79,15 @@ public final class DuplexDelegationRails {
      */
     public static AgentRail forParallelSessionQueries() {
         return new TaskScopedModelFilterRail();
+    }
+
+    /**
+     * Resume an MCP task from {@code input_required} via {@code submit_mcp_input_resp}.
+     * Installed by the rust core when {@code enableMcpInputResp} is true.
+     * Behaviour is in the rust core (see `mcp_input_resp_rail.rs`); this returns
+     * the thin-shell placeholder for API parity.
+     */
+    public static AgentRail forMcpInputResp() {
+        return new McpInputRespRail();
     }
 }
