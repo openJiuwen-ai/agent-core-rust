@@ -18,7 +18,8 @@ use crate::duplexagent::schema::background_completion::{
     BackgroundCompletionQueryFormatter, BackgroundDelegationCompletionPayload,
 };
 use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
-use crate::session::agent_session::AgentSessionApi;
+use crate::session::agent_session::TaskScopedAgentSessionApi;
+use std::sync::Arc;
 
 /// Narrow controller surface exposed to delegation/mcp capability packages.
 ///
@@ -44,7 +45,7 @@ pub trait DuplexControllerApi: Send + Sync {
     /// overload). Unifies java's two- and three-arg overloads.
     fn publish_background_delegation_complete(
         &self,
-        session: &AgentSessionApi,
+        session: &Arc<TaskScopedAgentSessionApi>,
         payload: &BackgroundDelegationCompletionPayload,
         query_formatter: Option<&dyn BackgroundCompletionQueryFormatter>,
     );
@@ -52,14 +53,14 @@ pub trait DuplexControllerApi: Send + Sync {
     /// Publish incremental remote-delegation progress.
     fn publish_remote_delegation_progress(
         &self,
-        session: &AgentSessionApi,
+        session: &Arc<TaskScopedAgentSessionApi>,
         payload: &RemoteDelegationProgressPayload,
     );
 
     /// Publish MCP async-task progress.
     fn publish_mcp_async_task_progress(
         &self,
-        session: &AgentSessionApi,
+        session: &Arc<TaskScopedAgentSessionApi>,
         payload: &McpAsyncTaskProgressPayload,
     );
 }

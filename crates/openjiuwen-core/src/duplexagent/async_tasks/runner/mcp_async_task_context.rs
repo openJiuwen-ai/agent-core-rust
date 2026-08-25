@@ -60,7 +60,6 @@ use crate::duplexagent::schema::async_delegation_bridge::{
     default_registry as delegation_default_registry, AsyncDelegationBridge,
 };
 use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
-use crate::foundation::tool::mcp::task::elicit::{requested_schema, ElicitFormRequest};
 use crate::session::agent_session::{SessionStreamRefRegistry, TaskScopedAgentSessionApi};
 
 /// Metadata key carrying the correlation id on continuation `InputEvent`s.
@@ -68,14 +67,6 @@ pub const META_MCP_TASK_CORRELATION: &str = "mcp_task_correlation";
 /// Metadata key carrying the originating async task id on continuation
 /// `InputEvent`s.
 pub const META_MCP_SOURCE_TASK: &str = "mcp_source_task";
-/// Metadata key marking Path A / B / C continuation on `InputEvent`s.
-pub const META_MCP_INPUT_PATH: &str = "mcp_input_path";
-/// Path B continuation marker.
-pub const MCP_INPUT_PATH_B: &str = "path_b";
-/// Path A continuation marker.
-pub const MCP_INPUT_PATH_A: &str = "path_a";
-/// Path C: virtual tool `submit_mcp_input_resp` (not implemented).
-pub const MCP_INPUT_PATH_C: &str = "path_c";
 
 /// Process-wide registry of live async MCP task contexts keyed by task id.
 /// Used for cancellation (`POST /chat/async-cancel/{taskId}`) and task
@@ -393,106 +384,23 @@ impl McpAsyncTaskContext {
 
     /// Trigger a new LLM round on the same session and block until the round
     /// completes, returning the assistant's answer text. Used by
-    /// [`complete`](Self::complete) to phrase the terminal reply. For
-    /// `input_required`, use [`request_llm_round_for_input`](Self::request_llm_round_for_input).
+    /// [`complete`](Self::complete) to phrase the terminal reply.
     /// Mirrors Java `requestLlmRound`.
     pub async fn request_llm_round(self: &Arc<Self>, prompt: &str) -> Result<String, BaseError> {
         let correlation_id = uuid::Uuid::new_v4().to_string();
-        self.request_llm_round_internal(prompt, &correlation_id, None, None)
+        self.request_llm_round_internal(prompt, &correlation_id)
             .await
-    }
-
-    /// Trigger an LLM round for MCP `input_required` (Path A). Mirrors Java
-    /// `requestLlmRoundForInput`.
-    pub async fn request_llm_round_for_input(
-        self: &Arc<Self>,
-        prompt: &str,
-        correlation_id: &str,
-        elicit_request: &ElicitFormRequest,
-    ) -> Result<String, BaseError> {
-        if correlation_id.trim().is_empty() {
-            return Err(build_error(
-                StatusCode::Error,
-                "correlationId is required for input_resp routing",
-            ));
-        }
-        let template = Self::build_input_required_template(elicit_request, None);
-        self.request_llm_round_internal(
-            prompt,
-            correlation_id,
-            Some(vec![DataFrame::json(template)]),
-            Some(MCP_INPUT_PATH_A),
-        )
-        .await
-    }
-
-    /// Trigger an LLM round for MCP `input_required` (Path B): pseudo-user
-    /// event that steers the LLM to invoke the same MCP tool with
-    /// `input_resp` in arguments. Mirrors Java `requestLlmRoundForInputPathB`.
-    pub async fn request_llm_round_for_input_path_b(
-        self: &Arc<Self>,
-        prompt: &str,
-        correlation_id: &str,
-        tool_name: &str,
-        elicit_request: &ElicitFormRequest,
-    ) -> Result<String, BaseError> {
-        if correlation_id.trim().is_empty() {
-            return Err(build_error(
-                StatusCode::Error,
-                "correlationId is required for input_resp routing",
-            ));
-        }
-        let template = Self::build_input_required_template(elicit_request, Some(tool_name));
-        self.request_llm_round_internal(
-            prompt,
-            correlation_id,
-            Some(vec![DataFrame::json(template)]),
-            Some(MCP_INPUT_PATH_B),
-        )
-        .await
-    }
-
-    fn build_input_required_template(
-        elicit_request: &ElicitFormRequest,
-        tool_name: Option<&str>,
-    ) -> Value {
-        let mut tmpl = Map::new();
-        tmpl.insert(
-            "type".into(),
-            Value::String(
-                match tool_name {
-                    Some(_) => "mcp_input_required_path_b",
-                    None => "mcp_input_required",
-                }
-                .to_string(),
-            ),
-        );
-        tmpl.insert(
-            "message".into(),
-            Value::String(elicit_request.message.clone()),
-        );
-        tmpl.insert("requestedSchema".into(), requested_schema(elicit_request));
-        if let Some(name) = tool_name {
-            tmpl.insert("tool_name".into(), Value::String(name.to_string()));
-        }
-        tmpl.insert("input_resp".into(), Value::Null);
-        Value::Object(tmpl)
     }
 
     async fn request_llm_round_internal(
         self: &Arc<Self>,
         prompt: &str,
         correlation_id: &str,
-        extra_frames: Option<Vec<DataFrame>>,
-        input_path: Option<&str>,
     ) -> Result<String, BaseError> {
         let stream_was_closed = self.session.stream_emitter_is_closed();
         self.session.reopen_stream_if_needed();
 
-        let mut input_data = vec![DataFrame::text(if prompt.is_empty() { "" } else { prompt })];
-        if let Some(extra) = extra_frames {
-            input_data.extend(extra);
-        }
+        let input_data = vec![DataFrame::text(if prompt.is_empty() { "" } else { prompt })];
         let mut input_event = InputEvent {
             base: Event::new(EventType::Input),
             input_data,
@@ -512,20 +420,13 @@ impl McpAsyncTaskContext {
             META_MCP_SOURCE_TASK.to_string(),
             Value::String(task_id.clone().unwrap_or_default()),
         );
-        if let Some(path) = input_path {
-            meta.insert(
-                META_MCP_INPUT_PATH.to_string(),
-                Value::String(path.to_string()),
-            );
-        }
         input_event.base.metadata = Some(Value::Object(meta));
 
         log::info!(
-            "[MCP-ASYNC-TASK] requestLlmRound sessionId={}, taskId={}, correlationId={}, path={:?}, streamWasClosed={}",
+            "[MCP-ASYNC-TASK] requestLlmRound sessionId={}, taskId={}, correlationId={}, streamWasClosed={}",
             self.session.session_id(),
             task_id.as_deref().unwrap_or("?"),
             correlation_id,
-            input_path,
             stream_was_closed
         );
         let stream = Arc::clone(&self.controller)
@@ -723,7 +624,7 @@ impl McpAsyncTaskContext {
         };
         progress_publisher::publish(
             self.controller.as_ref() as &dyn DuplexControllerApi,
-            self.session.get_inner(),
+            &self.session,
             &payload,
         );
     }
@@ -1292,24 +1193,5 @@ mod tests {
         let chunk3 =
             ControllerOutputChunk::new(0, ControllerOutputPayload::all_tasks_processed("done"));
         assert!(McpAsyncTaskContext::extract_answer_text(&chunk3).is_none());
-    }
-
-    #[test]
-    fn build_input_required_template_shape() {
-        let req = crate::foundation::tool::mcp::task::elicit::form_request(
-            "please fill",
-            serde_json::json!({"type":"object"}),
-        );
-        // Path A (no tool name).
-        let a = McpAsyncTaskContext::build_input_required_template(&req, None);
-        assert_eq!(a["type"], "mcp_input_required");
-        assert_eq!(a["message"], "please fill");
-        assert_eq!(a["input_resp"], serde_json::Value::Null);
-        assert!(a.get("tool_name").is_none());
-
-        // Path B (tool name).
-        let b = McpAsyncTaskContext::build_input_required_template(&req, Some("uiagent_action"));
-        assert_eq!(b["type"], "mcp_input_required_path_b");
-        assert_eq!(b["tool_name"], "uiagent_action");
     }
 }

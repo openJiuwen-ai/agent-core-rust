@@ -239,6 +239,22 @@ impl DuplexTaskScheduler {
             .insert(session_id.to_string(), session);
     }
 
+    /// Mirrors Java `getSessions().putIfAbsent(sessionId, session)`: register a
+    /// session only when it is absent, preserving a live-stream session over a
+    /// late/background re-registration. Used by the synthetic-event publish path
+    /// so a publish after the chat stream closed can re-register the session.
+    pub async fn register_session_if_absent(
+        &self,
+        session_id: &str,
+        session: Arc<TaskScopedAgentSessionApi>,
+    ) {
+        self.sessions
+            .write()
+            .await
+            .entry(session_id.to_string())
+            .or_insert(session);
+    }
+
     /// Mirrors Java `sessions.remove(sessionId)`.
     pub async fn remove_session(&self, session_id: &str) -> Option<Arc<TaskScopedAgentSessionApi>> {
         self.sessions.write().await.remove(session_id)

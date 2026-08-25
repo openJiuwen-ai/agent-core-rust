@@ -208,9 +208,7 @@ impl ReActTaskExecutor {
                         }
                     }
                     rrc::bind_mcp_async_task_progress_payload(
-                        mcp_progress_payload
-                            .as_ref()
-                            .map(|p| Value::Object(p.to_notify_map())),
+                        mcp_progress_payload.clone(),
                     );
                     // TODO(phase-8): Java calls
                     // `TaskScopedAgentSessionApi.reopenStreamIfNeeded(session)` here to

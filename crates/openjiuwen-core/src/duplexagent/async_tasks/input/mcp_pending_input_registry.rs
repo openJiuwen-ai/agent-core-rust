@@ -130,6 +130,23 @@ impl McpPendingInputRegistry {
             .cloned()
     }
 
+    /// Mirrors Java `listOpenBySessionId(String)` - every non-completed entry
+    /// for `session_id`. Used by the Path C rail to reject the 0-open and
+    /// >1-open cases, matching `McpInputRespRail.routeSubmitMcpInputResp`.
+    pub fn list_open_by_session_id(&self, session_id: &str) -> Vec<Arc<PendingMcpInput>> {
+        if session_id.is_empty() {
+            return Vec::new();
+        }
+        self.evict_expired();
+        self.by_correlation
+            .read()
+            .unwrap()
+            .values()
+            .filter(|p| session_id == p.session_id.as_str() && !p.completed.load(Ordering::Acquire))
+            .cloned()
+            .collect()
+    }
+
     /// Mark a pending entry completed and resolve its response signal with
     /// `content`. Mirrors Java `complete(String, Map)`. Returns `true` when a
     /// waiting entry was found and completed.

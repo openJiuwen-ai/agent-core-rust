@@ -8,6 +8,7 @@
 
 pub mod async_tasks;
 pub mod base;
+pub mod ability;
 pub mod delegation;
 pub mod duplex_ability_manager;
 pub mod duplex_controller;

@@ -1837,7 +1837,9 @@ impl ReactLoop {
             // DuplexControllerApi (java: BackgroundDelegationEventPublisher.publish).
             // Until a controller impl exists, the publisher logs the
             // java-faithful "no controller" warning and returns.
-            BackgroundDelegationEventPublisher::publish(host, session, Some(&payload));
+            if let Some(ts_session) = crate::duplexagent::schema::react_round_context::current_task_scoped_session() {
+                BackgroundDelegationEventPublisher::publish(host, &ts_session, Some(&payload));
+            }
             InFlightDelegationRegistry::complete(session, call_id);
             last_finish = Some(Self::background_staging_handoff_finish());
         }

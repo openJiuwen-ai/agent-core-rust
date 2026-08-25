@@ -34,6 +34,7 @@ use crate::controller::modules::task_executor::TaskExecutorDependencies;
 use crate::controller::schema::controller_output::ControllerOutput;
 use crate::controller::schema::controller_output_converter::ControllerOutputConverter;
 use crate::controller::schema::event::InputEvent;
+use crate::duplexagent::async_tasks::rails::mcp_input_resp_rail::McpInputRespRail;
 use crate::duplexagent::base::{
     DuplexControllerApi, DuplexControllerConfig, DuplexHostAgent, RailRole, WorkerBgHistoryMode,
 };
@@ -569,6 +570,7 @@ impl DuplexReActAgent {
         // partial merge (the typed-replace branch is java-only).
         if let Value::Object(map) = &config {
             let merged = self.merge_controller_config(map);
+            let enable_mcp_input_resp = merged.enable_mcp_input_resp();
             *self
                 .config
                 .write()
@@ -578,6 +580,13 @@ impl DuplexReActAgent {
             self.controller
                 .wire_ua_atomicity(Some(self.react_loop.as_ref()))
                 .await;
+            // Path C: install `McpInputRespRail` (submit_mcp_input_resp resume)
+            // when the config enables MCP input_resp. Logic lives in the rust
+            // core rail; the JNI shell only forwards the flag.
+            if enable_mcp_input_resp {
+                self.register_rail_shared(Box::new(McpInputRespRail::default()))
+                    .await?;
+            }
         }
         Ok(())
     }
