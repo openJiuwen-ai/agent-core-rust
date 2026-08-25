@@ -6,21 +6,18 @@ package com.openjiuwen.core.duplexagent;
 
 import com.google.gson.Gson;
 import com.openjiuwen.core.common.logging.Loggers;
-import com.openjiuwen.extensions.a2a.common.A2ATransformer;
 
 import java.util.Map;
 
 /**
  * Forwards A2A streaming host events into the SA tool column via the Rust
  * OS-thread bridge ({@code remote_tool_column_bridge}), so
- * {@code TOOL_RESULT_TEXT_DELTA} reaches SSE when
- * {@code Runner.runAgent} invokes A2A with a null {@code onEvent} consumer
- * (no {@code AgentStreamEventEmitter} in {@code ctx.extra}).
+ * {@code TOOL_RESULT_TEXT_DELTA} reaches SSE.
  * <p>
- * When duplex {@code onEvent} / {@link RemoteA2aStreamBridge} is already
- * driving the tool column, callers should skip the wire dual-forward path and
- * instead call {@link #forwardHostEvent} from that consumer with an explicit
- * {@code toolCallId} (barge multi-slot safe).
+ * Mid-flight frame forwarding is owned by the rust client_stream (single
+ * forwarder, barge-slot exact via the stripped host tool_call_id); this class
+ * only exposes the terminal {@link #flushFinalOutput} (and the explicit-call
+ * forward for duplex {@code onEvent} consumers).
  */
 public final class JniRemoteToolColumn {
 
@@ -40,28 +37,6 @@ public final class JniRemoteToolColumn {
 
     private static native void nativeFlushFinalOutputForCall(
             String resultJson, String fallbackToolName, String toolCallId);
-
-    /**
-     * Forward a wire-mapped A2A client event when a React tool bridge is bound.
-     */
-    @SuppressWarnings("unchecked")
-    public static void forwardWireEvent(Map<String, Object> mappedWireEvent, String fallbackToolName) {
-        if (mappedWireEvent == null || mappedWireEvent.isEmpty()) {
-            return;
-        }
-        try {
-            if (!nativeHasEmitter()) {
-                return;
-            }
-            Map<String, Object> hostEvent = A2ATransformer.fromA2aResponse(mappedWireEvent);
-            if (hostEvent == null || hostEvent.isEmpty()) {
-                return;
-            }
-            nativeForwardHostEvent(GSON.toJson(hostEvent), fallbackToolName != null ? fallbackToolName : "");
-        } catch (Throwable t) {
-            // Best-effort: never break the A2A poll loop for UI forwarding.
-        }
-    }
 
     /**
      * Forward an already-transformed host event (from {@code onEvent}) into the

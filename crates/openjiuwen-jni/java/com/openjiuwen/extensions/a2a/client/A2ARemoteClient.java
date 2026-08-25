@@ -310,11 +310,15 @@ public class A2ARemoteClient implements RemoteClient {
         }
         A2aJsonTraceLog.logAssembledDaToSa(agentName, mergedTaskId, merged);
         // Ensure terminal output reaches the SA tool column even when mid-flight
-        // deltas were skipped (non-streaming onEvent path / empty incremental).
-        // When onEvent was used, RemoteA2aStreamBridge.flushFinalOutput already
-        // owns the correct call_id; skip the ambiguous process-wide bridge flush.
+        // deltas were skipped (empty incremental / filter-missed frames). When
+        // onEvent was used, RemoteA2aStreamBridge.flushFinalOutput already owns
+        // the correct emitter; skip the process-wide bridge flush. The host
+        // tool_call_id (when present) pins the exact barge slot.
         if (onEvent == null) {
-            JniRemoteToolColumn.flushFinalOutput(merged, agentName);
+            JniRemoteToolColumn.flushFinalOutput(
+                    merged,
+                    agentName,
+                    firstNonBlank(inputs.get("_ojw_host_tool_call_id")));
         }
         return merged;
     }
@@ -338,14 +342,12 @@ public class A2ARemoteClient implements RemoteClient {
         rawEvents.add(mapped);
         Map<String, Object> transformed = A2ATransformer.fromA2aResponse(mapped);
         maybeLogSaReceivedDelta(agentName, activeTaskId, transformed);
-        // When duplex onEvent is set (RemoteA2aStreamBridge / ability streaming),
-        // mid-flight frames already reach the correct emitter+reply_id. Skip the
-        // process-wide JniRemoteToolColumn forward so a late turn-1 frame cannot
-        // land in turn-2's bridge slot under barge.
+        // Tool-column forwarding is owned by the rust client_stream (single
+        // forwarder, barge-slot exact via the stripped host tool_call_id); the
+        // JVM no longer mirrors events into the bridge. The Java-emitter path
+        // (duplex onEvent) is kept for callers that drive their own emitter.
         if (onEvent != null) {
             onEvent.accept(transformed);
-        } else {
-            JniRemoteToolColumn.forwardWireEvent(mapped, agentName);
         }
     }
 
@@ -379,6 +381,14 @@ public class A2ARemoteClient implements RemoteClient {
 
     private static String stringOrEmpty(Object value) {
         return value == null ? "" : String.valueOf(value);
+    }
+
+    private static String firstNonBlank(Object value) {
+        if (value == null) {
+            return null;
+        }
+        String text = String.valueOf(value).trim();
+        return text.isEmpty() ? null : text;
     }
 
     /** Log user-visible mid-stream DA→SA chunks at SA receive time (Java-parity). */

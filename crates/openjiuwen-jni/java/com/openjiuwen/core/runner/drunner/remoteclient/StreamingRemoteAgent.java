@@ -86,9 +86,9 @@ public final class StreamingRemoteAgent implements A2aCapableRemoteAgent {
     public Object invoke(Map<String, Object> inputs, Double timeoutSeconds) throws Exception {
         try {
             a2aClient.start();
-            // Always use the Java streaming poll loop (even for invoke) so
-            // JniRemoteToolColumn.forwardWireEvent runs mid-flight. Avoids
-            // StreamingRemoteAgent.nativeInvoke → nested TOKIO_RUNTIME.block_on.
+            // Always use the Java streaming poll loop (even for invoke): the
+            // rust client_stream forwards mid-flight frames to the tool column.
+            // Avoids StreamingRemoteAgent.nativeInvoke → nested TOKIO_RUNTIME.block_on.
             return a2aClient.invoke(inputs, timeoutSeconds);
         } catch (Exception e) {
             throw translateRuntime(e);

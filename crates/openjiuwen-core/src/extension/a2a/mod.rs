@@ -37,6 +37,7 @@ pub mod client_stream;
 pub mod discovery;
 pub mod dispatch;
 pub mod executor;
+pub mod host_event;
 pub mod http;
 pub mod server;
 pub mod stream_mapper;
