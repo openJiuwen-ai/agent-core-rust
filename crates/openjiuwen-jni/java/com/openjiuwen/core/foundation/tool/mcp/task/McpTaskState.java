@@ -11,7 +11,7 @@ import java.util.Map;
  * <p>
  * Field names follow the MCP Tasks extension specification
  * ({@code io.modelcontextprotocol/tasks}); legacy server payloads without the
- * {@code Ms} suffix are tolerated by {@link McpTaskJsonRpc}.
+ * {@code Ms} suffix are tolerated by the Rust McpTaskClient parser.
  */
 public record McpTaskState(
         String taskId,

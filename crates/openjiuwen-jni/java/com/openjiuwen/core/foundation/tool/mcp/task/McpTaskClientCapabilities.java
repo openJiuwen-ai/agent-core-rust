@@ -14,7 +14,7 @@ import java.util.Map;
  * Optional MCP client extensions for step-wise task RPC.
  * <p>
  * Implemented on the Rust backend by {@link com.openjiuwen.jni.JniMcpClient}
- * (task payload construction / state parsing via {@code McpTaskRpcSteps},
+ * (task payload construction / state parsing sunk to the Rust McpTaskClient,
  * transport via native {@code sendCustomRequest}); upstream {@link McpClient}
  * does not declare these methods so extension code uses this interface instead of modifying core.
  */

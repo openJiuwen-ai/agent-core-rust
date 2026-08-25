@@ -22,6 +22,8 @@ use jni::JNIEnv;
 use lazy_static::lazy_static;
 use tokio::sync::Mutex;
 
+use openjiuwen_core::foundation::tool::mcp::task::mcp_task_client::McpTaskClient;
+use openjiuwen_core::foundation::tool::mcp::task::McpTaskClientCapabilities;
 use openjiuwen_core::foundation::tool::mcp::{McpClient, McpServerConfig, McpToolCard, NO_TIMEOUT};
 
 const CLASS_PATH: &str = "com/openjiuwen/jni/JniMcpClient";
@@ -270,6 +272,174 @@ pub extern "system" fn nativeSendCustomRequest(
 }
 
 /// Register JniMcpClient native methods — called from JNI_OnLoad.
+
+// --- mcp.task native task methods (sunk to rust McpTaskClient) ---
+
+/// JniMcpClient.nativeTaskCall(handle, toolName, argsJson, metaJson, timeout) -> JSON
+/// Task-augmented tools/call via rust McpTaskClient::call_tool_with_meta.
+#[no_mangle]
+pub extern "system" fn nativeTaskCall(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    tool_name: JString,
+    args_json: JString,
+    meta_json: JString,
+    timeout: jfloat,
+) -> jstring {
+    let client = match get_sync(handle) {
+        Some(c) => c,
+        None => return jni_error_string(&mut env, "MCP client not found"),
+    };
+    let name = match extract_str(&mut env, &tool_name) {
+        Some(s) => s,
+        None => return jni_error_string(&mut env, "toolName get_string failed"),
+    };
+    let args = parse_json_or_null(&args_json, &mut env, "argsJson");
+    let meta = parse_json_or_null(&meta_json, &mut env, "metaJson");
+    let result = crate::TOKIO_RUNTIME.block_on(async {
+        McpTaskClient::new(client)
+            .call_tool_with_meta(&name, &args, if meta.is_null() { None } else { Some(&meta) }, timeout)
+            .await
+    });
+    match result {
+        Ok(v) => json_to_jstring(&mut env, &v),
+        Err(e) => jni_error_string(&mut env, &format!("taskCall '{}' failed: {}", name, e.message())),
+    }
+}
+
+/// JniMcpClient.nativeTaskCreate(handle, toolName, argsJson, metaJson, timeout) -> McpTaskState JSON
+#[no_mangle]
+pub extern "system" fn nativeTaskCreate(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    tool_name: JString,
+    args_json: JString,
+    meta_json: JString,
+    timeout: jfloat,
+) -> jstring {
+    let client = match get_sync(handle) {
+        Some(c) => c,
+        None => return jni_error_string(&mut env, "MCP client not found"),
+    };
+    let name = match extract_str(&mut env, &tool_name) {
+        Some(s) => s,
+        None => return jni_error_string(&mut env, "toolName get_string failed"),
+    };
+    let args = parse_json_or_null(&args_json, &mut env, "argsJson");
+    let meta = parse_json_or_null(&meta_json, &mut env, "metaJson");
+    let result = crate::TOKIO_RUNTIME.block_on(async {
+        McpTaskClient::new(client)
+            .create_task(&name, &args, if meta.is_null() { None } else { Some(&meta) }, timeout)
+            .await
+    });
+    match result {
+        Ok(state) => json_to_jstring(&mut env, &serde_json::to_value(state).unwrap_or(serde_json::Value::Null)),
+        Err(e) => jni_error_string(&mut env, &format!("taskCreate '{}' failed: {}", name, e.message())),
+    }
+}
+
+/// JniMcpClient.nativeTaskGet(handle, taskId) -> McpTaskState JSON
+#[no_mangle]
+pub extern "system" fn nativeTaskGet(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    task_id: JString,
+) -> jstring {
+    let client = match get_sync(handle) {
+        Some(c) => c,
+        None => return jni_error_string(&mut env, "MCP client not found"),
+    };
+    let tid = match extract_str(&mut env, &task_id) {
+        Some(s) => s,
+        None => return jni_error_string(&mut env, "taskId get_string failed"),
+    };
+    let result = crate::TOKIO_RUNTIME
+        .block_on(async { McpTaskClient::new(client).get_task(&tid).await });
+    match result {
+        Ok(state) => json_to_jstring(&mut env, &serde_json::to_value(state).unwrap_or(serde_json::Value::Null)),
+        Err(e) => jni_error_string(&mut env, &format!("taskGet '{}' failed: {}", tid, e.message())),
+    }
+}
+
+/// JniMcpClient.nativeTaskSubmit(handle, taskId, payloadJson) -> McpTaskState JSON
+#[no_mangle]
+pub extern "system" fn nativeTaskSubmit(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    task_id: JString,
+    payload_json: JString,
+) -> jstring {
+    let client = match get_sync(handle) {
+        Some(c) => c,
+        None => return jni_error_string(&mut env, "MCP client not found"),
+    };
+    let tid = match extract_str(&mut env, &task_id) {
+        Some(s) => s,
+        None => return jni_error_string(&mut env, "taskId get_string failed"),
+    };
+    let payload = parse_json_or_null(&payload_json, &mut env, "payloadJson");
+    let result = crate::TOKIO_RUNTIME.block_on(async {
+        McpTaskClient::new(client).submit_task_result(&tid, &payload).await
+    });
+    match result {
+        Ok(state) => json_to_jstring(&mut env, &serde_json::to_value(state).unwrap_or(serde_json::Value::Null)),
+        Err(e) => jni_error_string(&mut env, &format!("taskSubmit '{}' failed: {}", tid, e.message())),
+    }
+}
+
+/// JniMcpClient.nativeTaskFetchFinal(handle, taskId) -> CallToolResult JSON
+#[no_mangle]
+pub extern "system" fn nativeTaskFetchFinal(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    task_id: JString,
+) -> jstring {
+    let client = match get_sync(handle) {
+        Some(c) => c,
+        None => return jni_error_string(&mut env, "MCP client not found"),
+    };
+    let tid = match extract_str(&mut env, &task_id) {
+        Some(s) => s,
+        None => return jni_error_string(&mut env, "taskId get_string failed"),
+    };
+    let result = crate::TOKIO_RUNTIME
+        .block_on(async { McpTaskClient::new(client).fetch_final_result(&tid).await });
+    match result {
+        Ok(v) => json_to_jstring(&mut env, &v),
+        Err(e) => jni_error_string(&mut env, &format!("taskFetchFinal '{}' failed: {}", tid, e.message())),
+    }
+}
+
+fn get_sync(handle: jlong) -> Option<Arc<dyn McpClient>> {
+    crate::TOKIO_RUNTIME.block_on(async { get(handle).await })
+}
+
+fn extract_str(env: &mut JNIEnv, s: &JString) -> Option<String> {
+    env.get_string(s).ok().map(|j| j.into())
+}
+
+fn parse_json_or_null(json: &JString, env: &mut JNIEnv, label: &str) -> serde_json::Value {
+    match extract_str(env, json) {
+        Some(s) if !s.trim().is_empty() => {
+            serde_json::from_str(&s).unwrap_or_else(|_| serde_json::Value::Null)
+        }
+        _ => serde_json::Value::Null,
+    }
+}
+
+fn json_to_jstring(env: &mut JNIEnv, v: &serde_json::Value) -> jstring {
+    let json = serde_json::to_string(v).unwrap_or_else(|_| "null".to_string());
+    match env.new_string(&json) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
 pub fn register_mcp_methods(env: &mut JNIEnv) {
     let methods = [
         jni::NativeMethod {
@@ -310,6 +480,37 @@ pub fn register_mcp_methods(env: &mut JNIEnv) {
             name: jni::strings::JNIString::from("nativeDestroy"),
             sig: jni::strings::JNIString::from("(J)V"),
             fn_ptr: nativeDestroy as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeTaskCall"),
+            sig: jni::strings::JNIString::from(
+                "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;F)Ljava/lang/String;",
+            ),
+            fn_ptr: nativeTaskCall as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeTaskCreate"),
+            sig: jni::strings::JNIString::from(
+                "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;F)Ljava/lang/String;",
+            ),
+            fn_ptr: nativeTaskCreate as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeTaskGet"),
+            sig: jni::strings::JNIString::from("(JLjava/lang/String;)Ljava/lang/String;"),
+            fn_ptr: nativeTaskGet as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeTaskSubmit"),
+            sig: jni::strings::JNIString::from(
+                "(JLjava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+            ),
+            fn_ptr: nativeTaskSubmit as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeTaskFetchFinal"),
+            sig: jni::strings::JNIString::from("(JLjava/lang/String;)Ljava/lang/String;"),
+            fn_ptr: nativeTaskFetchFinal as *mut std::ffi::c_void,
         },
     ];
 
