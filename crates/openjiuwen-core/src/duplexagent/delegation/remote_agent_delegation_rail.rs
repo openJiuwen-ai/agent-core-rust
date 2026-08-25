@@ -159,6 +159,7 @@ impl RemoteAgentDelegationRail {
         call_id: Option<&str>,
         tool_result: Option<&Value>,
         had_placeholder: bool,
+        bg_completion_enabled: bool,
     ) -> AfterToolCallOutcome {
         if !is_remote_agent_tool(tool_name) || rrc::is_background_completion_round() {
             return AfterToolCallOutcome::Settled;
@@ -189,7 +190,14 @@ impl RemoteAgentDelegationRail {
                 return AfterToolCallOutcome::HandoffWithoutBackgroundEvent;
             }
         };
-        settle_after_placeholder(session, delegation, call_id, tool_name, &normalized)
+        settle_after_placeholder(
+            session,
+            delegation,
+            call_id,
+            tool_name,
+            &normalized,
+            bg_completion_enabled,
+        )
     }
 
     /// Mirrors Java `InFlightLocalToolInterruptRail.beforeToolCall` (DA /
@@ -223,6 +231,7 @@ impl RemoteAgentDelegationRail {
         call_id: Option<&str>,
         tool_result: Option<&Value>,
         had_placeholder: bool,
+        bg_completion_enabled: bool,
     ) -> AfterToolCallOutcome {
         if is_remote_agent_tool(tool_name) || rrc::is_background_completion_round() {
             return AfterToolCallOutcome::Settled;
@@ -260,7 +269,7 @@ impl RemoteAgentDelegationRail {
             }
         };
         let result_type = string_or_none(normalized.get("result_type"));
-        if BackgroundDelegationEventPublisher::is_enabled(None) {
+        if bg_completion_enabled {
             AfterToolCallOutcome::DispatchBackgroundCompletion {
                 delegation,
                 tool_result: Value::Object(normalized),
@@ -382,6 +391,7 @@ fn settle_after_placeholder(
     call_id: &str,
     tool_name: &str,
     normalized: &Map<String, Value>,
+    bg_completion_enabled: bool,
 ) -> AfterToolCallOutcome {
     let result_type = string_or_none(normalized.get("result_type"));
     let a2a_task_id = string_or_none(normalized.get("task_id"))
@@ -417,7 +427,7 @@ fn settle_after_placeholder(
         };
     }
 
-    if BackgroundDelegationEventPublisher::is_enabled(None) {
+    if bg_completion_enabled {
         log::info!(
             "[DEFERRED-SETTLE] sa afterTool dispatchBackgroundU* callId={} toolName={} resultType={:?} a2aTaskId={:?}",
             delegation.call_id(),
@@ -614,6 +624,7 @@ mod tests {
                 "sessionId": "child-1",
             })),
             false,
+            false,
         );
         assert_eq!(
             out,
@@ -644,6 +655,7 @@ mod tests {
             Some("c1"),
             Some(&serde_json::json!({"result_type": "completed"})),
             false,
+            false,
         );
         assert_eq!(out, AfterToolCallOutcome::PendingCleared);
         assert!(PendingRemoteDelegationStore::get(&s).is_none(), "pending cleared on terminal");
@@ -670,6 +682,7 @@ mod tests {
             Some("c1"),
             Some(&serde_json::json!({"result_type": "mcp_cancelled", "mcp_task_id": "m1"})),
             had,
+            false,
         );
         match out {
             AfterToolCallOutcome::McpCancelledProgress { tool_name, call_id, .. } => {
@@ -700,6 +713,7 @@ mod tests {
             Some("c1"),
             Some(&serde_json::json!({"result_type": "completed", "output": "done"})),
             had,
+            false,
         );
         // No DuplexControllerConfig available in the pure-decision module:
         // publisher defaults to off -> handoff without background event.
@@ -724,6 +738,7 @@ mod tests {
             Some("c1"),
             Some(&serde_json::json!({"result_type": "background_delegation_handoff"})),
             had,
+            false,
         );
         assert_eq!(out, AfterToolCallOutcome::HandoffWithoutBackgroundEvent);
     }

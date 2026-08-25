@@ -387,6 +387,15 @@ impl DuplexAbilityManager {
             .and_then(|h| h.get_duplex_controller())
             .map(|c| c.config().rail_role());
         let is_host_path = matches!(rail_role, None | Some(RailRole::Host));
+        // Mirrors gold `InFlightDelegationRailSupport.resolveControllerConfig(ctx)`
+        // → `BackgroundDelegationEventPublisher.isEnabled(config)`: the demo host
+        // sets `enable_background_completion_event` on its DuplexControllerConfig.
+        let bg_completion_enabled = tool_ctx
+            .agent
+            .and_then(|a| a.as_duplex_host_agent())
+            .and_then(|h| h.get_duplex_controller())
+            .map(|c| c.config().enable_background_completion_event)
+            .unwrap_or(false);
         if let Some(agent_session) = tool_ctx.session.and_then(|s| s.as_agent_session_api()) {
             if is_host_path {
                 if let Some(args_json) = RemoteAgentDelegationRail::before_tool_call(
@@ -555,6 +564,7 @@ impl DuplexAbilityManager {
                     Some(&call_id),
                     tool_result_ref,
                     had_placeholder,
+                    bg_completion_enabled,
                 )
             } else {
                 RemoteAgentDelegationRail::after_tool_call_da(
@@ -563,6 +573,7 @@ impl DuplexAbilityManager {
                     Some(&call_id),
                     tool_result_ref,
                     had_placeholder,
+                    bg_completion_enabled,
                 )
             };
             if !matches!(outcome, AfterToolCallOutcome::Settled) {
