@@ -200,87 +200,6 @@ impl RemoteAgentDelegationRail {
         )
     }
 
-    /// Mirrors Java `InFlightLocalToolInterruptRail.beforeToolCall` (DA /
-    /// worker side): register a local (non-remote) tool call in the in-flight
-    /// registry so a later barge can placeholder it. Args are NOT rewritten.
-    pub fn before_tool_call_da(
-        session: &AgentSessionApi,
-        tool_name: &str,
-        tool_args: &str,
-        call_id: Option<&str>,
-    ) -> Option<String> {
-        if is_remote_agent_tool(tool_name) || rrc::is_background_completion_round() {
-            return None;
-        }
-        register_in_flight_delegation(session, tool_name, &parse_args(tool_args), call_id, false);
-        None
-    }
-
-    /// Mirrors Java `InFlightLocalToolInterruptRail.afterToolCall` (DA /
-    /// worker side).
-    ///
-    /// - No placeholder: the tool finished before any barge — the caller
-    ///   stashes the real `ToolMessage` (`InFlightCompletedToolStore::put_tool`)
-    ///   and the row is completed (`Completed`).
-    /// - Placeholder committed: dispatch background completion (U*d) with the
-    ///   real mid-flight result (`DispatchBackgroundCompletion`), or handoff
-    ///   when the publisher is off (`HandoffWithoutBackgroundEvent`).
-    pub fn after_tool_call_da(
-        session: &AgentSessionApi,
-        tool_name: &str,
-        call_id: Option<&str>,
-        tool_result: Option<&Value>,
-        had_placeholder: bool,
-        bg_completion_enabled: bool,
-    ) -> AfterToolCallOutcome {
-        if is_remote_agent_tool(tool_name) || rrc::is_background_completion_round() {
-            return AfterToolCallOutcome::Settled;
-        }
-        let Some(call_id) = call_id else {
-            return AfterToolCallOutcome::Settled;
-        };
-        if !had_placeholder {
-            complete_in_flight_delegation(session, call_id);
-            return AfterToolCallOutcome::Completed;
-        }
-        let Some(delegation) = InFlightDelegationRegistry::get(session, call_id) else {
-            return AfterToolCallOutcome::Settled;
-        };
-        let normalized = match tool_result {
-            Some(Value::Object(obj)) => {
-                let mut m = obj.clone();
-                if !m.contains_key("output") {
-                    m.insert("output".to_string(), Value::String(String::new()));
-                }
-                m
-            }
-            Some(other) => {
-                let mut m = Map::new();
-                m.insert(
-                    "output".to_string(),
-                    Value::String(other.to_string()),
-                );
-                m
-            }
-            None => {
-                let mut m = Map::new();
-                m.insert("output".to_string(), Value::String(String::new()));
-                m
-            }
-        };
-        let result_type = string_or_none(normalized.get("result_type"));
-        if bg_completion_enabled {
-            AfterToolCallOutcome::DispatchBackgroundCompletion {
-                delegation,
-                tool_result: Value::Object(normalized),
-                result_type,
-            }
-        } else {
-            complete_in_flight_delegation(session, call_id);
-            AfterToolCallOutcome::HandoffWithoutBackgroundEvent
-        }
-    }
-
     /// Mirrors Java `probePlaceholder` + the registry flag check: true when the
     /// delegation row is placeholder-committed. Callers with a synthetic
     /// in-flight ToolMessage should pass `message_proves_placeholder` to
@@ -338,7 +257,7 @@ fn abandon_other_live_for_agent(session: &AgentSessionApi, tool_name: &str, keep
     }
 }
 
-fn register_in_flight_delegation(
+pub(crate) fn register_in_flight_delegation(
     session: &AgentSessionApi,
     tool_name: &str,
     args: &Map<String, Value>,
@@ -526,7 +445,7 @@ fn is_mcp_cancelled_tool_result(normalized: &Map<String, Value>) -> bool {
         .is_some_and(|t| t.eq_ignore_ascii_case("mcp_cancelled"))
 }
 
-fn complete_in_flight_delegation(session: &AgentSessionApi, call_id: &str) {
+pub(crate) fn complete_in_flight_delegation(session: &AgentSessionApi, call_id: &str) {
     InFlightDelegationRegistry::complete(session, call_id);
 }
 
@@ -534,7 +453,7 @@ fn complete_in_flight_delegation(session: &AgentSessionApi, call_id: &str) {
 // Shared utilities
 // -------------------------------------------------------------------------
 
-fn string_or_none(value: Option<&Value>) -> Option<String> {
+pub(crate) fn string_or_none(value: Option<&Value>) -> Option<String> {
     let text = match value {
         Some(Value::String(s)) => s.clone(),
         Some(other) => other.to_string(),

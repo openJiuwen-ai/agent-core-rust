@@ -58,6 +58,7 @@ use crate::duplexagent::delegation::background_delegation_result_publisher::Back
 use crate::duplexagent::delegation::delegation_tool_args_util;
 use crate::duplexagent::delegation::in_flight_delegation_registry::InFlightDelegationRegistry;
 use crate::duplexagent::delegation::pending_remote_delegation_store::PendingRemoteDelegationStore;
+use crate::duplexagent::delegation::in_flight_local_tool_interrupt_rail::InFlightLocalToolInterruptRail;
 use crate::duplexagent::delegation::remote_agent_delegation_rail::{
     AfterToolCallOutcome, RemoteAgentDelegationRail,
 };
@@ -358,7 +359,7 @@ impl DuplexAbilityManager {
                     effective_call.arguments = args_json;
                 }
             } else {
-                RemoteAgentDelegationRail::before_tool_call_da(
+                InFlightLocalToolInterruptRail::before_tool_call_da(
                     agent_session,
                     &effective_call.name,
                     &effective_call.arguments,
@@ -518,7 +519,7 @@ impl DuplexAbilityManager {
                     bg_completion_enabled,
                 )
             } else {
-                RemoteAgentDelegationRail::after_tool_call_da(
+                InFlightLocalToolInterruptRail::after_tool_call_da(
                     agent_session,
                     &effective_call.name,
                     Some(&call_id),
