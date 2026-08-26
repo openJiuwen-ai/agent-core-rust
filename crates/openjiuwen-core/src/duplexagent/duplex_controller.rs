@@ -849,13 +849,12 @@ impl DuplexController {
     /// construction, done by the caller).
     ///
     /// `register_session` (java `taskScheduler.getSessions().putIfAbsent`) is
-    /// deferred: the publish trait methods receive `&AgentSessionApi`, but the
-    /// scheduler's session map is `Arc<TaskScopedAgentSessionApi>` (a wrapper
-    /// type with no downcast from the inner `AgentSessionApi`). The common
-    /// case works - the session is already registered from the stream path, so
-    /// `RoutingEventHandler::resolve_session(session_id)` finds it; only the
-    /// late-session case (session removed after the chat stream closed) is not
-    /// re-registered yet.
+    /// done right before `publish_event` below (`register_session_if_absent`):
+    /// the publish path receives the `Arc<TaskScopedAgentSessionApi>` directly,
+    /// so a late synthetic event (session removed after the chat stream
+    /// closed) is re-registered before the handler resolves it —
+    /// `RoutingEventHandler` never sees an empty session map for U*d / progress
+    /// events (its `resolve_session` miss is a defensive drop only).
     async fn publish_synthetic_event(
         event_queue: Arc<ParallelEventQueue>,
         task_scheduler: Arc<DuplexTaskScheduler>,

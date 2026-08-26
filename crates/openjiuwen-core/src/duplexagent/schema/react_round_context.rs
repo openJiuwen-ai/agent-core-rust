@@ -25,6 +25,7 @@ use tokio::task_local;
 
 use super::remote_delegation_progress::RemoteDelegationProgressPayload;
 use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
+use crate::duplexagent::react::background_completion_async_event_emitter::BackgroundCompletionAsyncEventEmitter;
 use crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter;
 use crate::session::agent_session::TaskScopedAgentSessionApi;
 
@@ -51,6 +52,14 @@ struct ReactRoundState {
     /// `resolve_stream_event_emitter`. `Option<Arc<...>>` because the emitter
     /// is not `Clone` (AtomicBool/Mutex state) and must be shared by `Arc`.
     stream_event_emitter: Option<Arc<AgentStreamEventEmitter>>,
+    /// Background completion async emitter for the current round. Mirrors Java
+    /// `BackgroundCompletionAsyncEventEmitter` stashed in `ctx.extra` under
+    /// `CONTEXT_KEY`; rust `ctx.extra` is JSON-only so the emitter lives here
+    /// (same pattern as `stream_event_emitter`). Set by
+    /// `register_stream_event_emitter` when the round is a background
+    /// completion with `ASYNC_AGENT_EVENTS` delivery; read by
+    /// `resolve_background_async_event_emitter`.
+    background_async_event_emitter: Option<Arc<BackgroundCompletionAsyncEventEmitter>>,
     /// Task-scoped session for OUTPUT `writeStream` routing (Java polymorphic
     /// `TaskScopedAgentSessionApi.writeStream`). Bound by `ReActTaskExecutor`
     /// when `DuplexTaskScheduler` passes the TaskScoped session into
@@ -271,6 +280,23 @@ pub fn set_stream_event_emitter(emitter: Arc<AgentStreamEventEmitter>) {
 pub fn current_stream_event_emitter() -> Option<Arc<AgentStreamEventEmitter>> {
     REACT_ROUND
         .try_with(|c| c.borrow().stream_event_emitter.clone())
+        .ok()
+        .flatten()
+}
+
+/// Bind the background completion async emitter for the current round scope -
+/// mirrors Java `registerStreamEventEmitter` stashing the async emitter in
+/// `ctx.extra`. Held by `Arc` (not `Clone`), same as `stream_event_emitter`.
+pub fn set_background_async_event_emitter(emitter: Arc<BackgroundCompletionAsyncEventEmitter>) {
+    let _ = with_state(|s| s.background_async_event_emitter = Some(emitter));
+}
+
+/// Current round's background completion async emitter, if registered - mirrors
+/// Java `resolveBackgroundAsyncEventEmitter(ctx)` reading `ctx.extra`.
+pub fn current_background_async_event_emitter(
+) -> Option<Arc<BackgroundCompletionAsyncEventEmitter>> {
+    REACT_ROUND
+        .try_with(|c| c.borrow().background_async_event_emitter.clone())
         .ok()
         .flatten()
 }

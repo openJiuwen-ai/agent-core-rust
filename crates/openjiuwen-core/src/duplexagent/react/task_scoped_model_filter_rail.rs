@@ -61,17 +61,14 @@ impl AgentRail for TaskScopedModelFilterRail {
                 filtered.push(message);
             }
         }
-        // Write the filtered array back onto a cloned inputs object so the
-        // model call sees the isolated view. Java mutates `inputs.setMessages`;
-        // rust reassigns the `messages` field of the JSON inputs.
-        // NOTE: `AgentCallbackContext.inputs` is `pub`, but `before_model_call`
-        // receives `&AgentCallbackContext` (immutable) per the rail trait —
-        // the caller (RailExecutor / callback manager) reads the rail's effect
-        // through the context it owns. To stay within the immutable hook
-        // signature, we cannot mutate `ctx.inputs` here; the filtering is
-        // computed but applied by the host agent when it owns the context. This
-        // mirrors Java's pre-model-call filtering intent.
-        let _ = filtered;
+        // Write the filtered array back through the rail-writeback channel:
+        // `agent_callback_manager` applies pending inputs right after this
+        // rail returns (`apply_pending_inputs` replaces `ctx.inputs`), so the
+        // model call sees the isolated view — mirrors Java's
+        // `inputs.setMessages(filtered)` on the shared mutable ctx.
+        let mut inputs = ctx.inputs.clone();
+        inputs["messages"] = Value::Array(filtered);
+        crate::single_agent::rail_writeback::stash_inputs(inputs);
     }
 }
 

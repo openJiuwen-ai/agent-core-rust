@@ -28,9 +28,8 @@
 //!   before-invoke rails - faithful to the deferral.
 //!
 //! - Java `TaskScopedAgentSessionApi.reopenStreamIfNeeded(session)` (mcp async
-//!   branch) touches unsunk `StreamEmitter`/`AsyncStreamQueue` session
-//!   plumbing; deferred. The mcp branch still binds the progress payload (the
-//!   sunk part).
+//!   branch) is sunk: the mcp branch calls
+//!   `session.get_inner().reopen_stream_if_needed()` (mirrors the java call).
 //!
 //! - Java `BackgroundDelegationResultPublisher.publishCompletion(abilityManager,
 //!   ...)` resolves the sink via `abilityManager instanceof
@@ -63,6 +62,7 @@ use crate::duplexagent::base::ua_turn_seq_support;
 use crate::duplexagent::delegation::background_delegation_result_publisher::BackgroundDelegationResultPublisher;
 use crate::duplexagent::delegation::remote_delegation_mcp_task_lifecycle_registry as remote_mcp_lifecycle;
 use crate::duplexagent::react::react_loop::{ReactLoop, REACT_LLM_OUTPUT_STREAMED};
+use crate::controller::modules::task_executor::CancelCheckResult;
 use crate::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor;
 use crate::duplexagent::schema::async_delegation_bridge;
 use crate::duplexagent::schema::background_completion::BackgroundDelegationCompletionPayload;
@@ -210,12 +210,12 @@ impl ReActTaskExecutor {
                     rrc::bind_mcp_async_task_progress_payload(
                         mcp_progress_payload.clone(),
                     );
-                    // TODO(phase-8): Java calls
-                    // `TaskScopedAgentSessionApi.reopenStreamIfNeeded(session)` here to
-                    // reopen a closed SSE emitter/queue. That touches unsunk
-                    // `StreamEmitter`/`AsyncStreamQueue` session plumbing; deferred
-                    // until that sinks. The progress payload binding above is the
-                    // sunk part.
+                    // Mirror Java `TaskScopedAgentSessionApi.reopenStreamIfNeeded(
+                    // session)`: MCP progress may arrive after the chat stream
+                    // closed (agent-events SSE / AsyncStreamQueue) — reopen the
+                    // emitter/queue so the progress writes still reach the
+                    // frontend instead of being dropped on a closed stream.
+                    session_for_scope.reopen_stream_if_needed();
                 }
                 bind_deferred_a2a_task_id_for_execution(&task, mcp_progress_payload.as_ref());
 
@@ -656,6 +656,16 @@ impl DuplexTaskExecutor for ReActTaskExecutor {
         // Delegate to the inherent method (inherent methods take priority over
         // trait methods, so this is not recursive).
         ReActTaskExecutor::execute_ability(self, task_id, session).await
+    }
+
+    // Mirror Java `ReActTaskExecutor`: react tasks cannot be paused but are
+    // always cancellable (`canCancel -> true`, `cancel -> true`).
+    async fn can_cancel(&self, _task_id: &str, _session_id: &str) -> CancelCheckResult {
+        CancelCheckResult::new(true, "")
+    }
+
+    async fn cancel(&self, _task_id: &str, _session_id: &str) -> bool {
+        true
     }
 }
 

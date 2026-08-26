@@ -12,10 +12,12 @@ pub mod context_commit_policy;
 pub mod context_write_phase;
 pub mod react_controller_agent;
 pub mod react_loop;
+pub(crate) mod reactloop;
 pub mod react_runtime_config;
 pub mod react_task_executor;
 pub mod session_history_loader;
 pub mod task_scoped_model_filter_rail;
+pub mod tool_exposure_policy;
 
 pub use react_controller_agent::DuplexReActAgent;
 
@@ -26,3 +28,4 @@ pub use context_commit_policy::ContextCommitPolicy;
 pub use context_write_phase::ContextWritePhase;
 pub use react_runtime_config::{ReactRuntimeConfig, ReactRuntimeConfigBuilder};
 pub use session_history_loader::SessionHistoryLoader;
+pub use tool_exposure_policy::{ToolExposureMode as FgToolExposureMode, ToolExposurePolicy};

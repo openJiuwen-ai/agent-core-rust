@@ -226,8 +226,7 @@ pub fn forward_host_event_for_call(
     if delta.trim().is_empty() {
         return;
     }
-    let display_style =
-        resolve_display_style(event).or_else(|| infer_display_style_from_text(&delta));
+    let display_style = resolve_display_style(event);
     let status = resolve_artifact_status(event);
     // Drop the lock before writing / JNI live push (may re-enter / block).
     drop(guard);
@@ -462,36 +461,6 @@ fn resolve_display_style(event: &Value) -> Option<String> {
     None
 }
 
-/// Infer UI style when A2A metadata lost `display_style` (Rust path regression).
-/// Mirrors demo `DemoToolStreamEmitter.inferStatus` text heuristics.
-fn infer_display_style_from_text(text: &str) -> Option<String> {
-    let t = text.trim();
-    if t.is_empty() {
-        return None;
-    }
-    if t.contains("【da_planned_tools】")
-        || t.contains("{da_planned_tools}")
-        || t.contains("【da_tool_done】")
-        || t.contains("[da_tool_done]")
-        || t.contains("【tool_call_gated】")
-        || t.starts_with('▶')
-        || t.contains("▶ 调用")
-    {
-        return Some("status".to_string());
-    }
-    if t.contains("【导航已发起】")
-        || t.contains("【POI")
-        || t.contains("预计驾车")
-        || t.lines().any(|l| {
-            let s = l.trim();
-            s.starts_with(|c: char| c.is_ascii_digit()) && s.contains('.')
-        })
-    {
-        return Some("result".to_string());
-    }
-    None
-}
-
 fn resolve_artifact_status(event: &Value) -> Option<i64> {
     let metadata = collect_metadata(event);
     if let Some(raw) = metadata.get("status") {
@@ -588,19 +557,4 @@ mod tests {
         })));
     }
 
-    #[test]
-    fn infer_status_and_result_styles() {
-        assert_eq!(
-            infer_display_style_from_text("▶ 调用 navigation_start\n\n").as_deref(),
-            Some("status")
-        );
-        assert_eq!(
-            infer_display_style_from_text("【da_tool_done】poi_search\n\n").as_deref(),
-            Some("status")
-        );
-        assert_eq!(
-            infer_display_style_from_text("【导航已发起】\n目的地: poi@2\n").as_deref(),
-            Some("result")
-        );
-    }
 }

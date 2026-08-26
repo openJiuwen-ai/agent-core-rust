@@ -18,6 +18,7 @@ use crate::single_agent::react_agent_config::ReActAgentConfig;
 
 use super::background_completion_policy::BackgroundCompletionPolicyBuilder;
 use super::session_history_loader::SessionHistoryLoader;
+use super::tool_exposure_policy::ToolExposurePolicy;
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -29,6 +30,7 @@ pub struct ReactRuntimeConfig {
     background_completion_query_formatter: Arc<dyn BackgroundCompletionQueryFormatter>,
     in_flight_placeholder_formatter: Arc<dyn InFlightPlaceholderFormatter>,
     background_completion_policy: BackgroundCompletionPolicy,
+    foreground_tool_policy: ToolExposurePolicy,
     context_processors: Vec<ProcessorSpec>,
     history_messages: Vec<BaseMessage>,
     agent_id: Option<String>,
@@ -81,6 +83,10 @@ impl ReactRuntimeConfig {
     pub fn background_completion_policy(&self) -> &BackgroundCompletionPolicy {
         &self.background_completion_policy
     }
+    /// Independent FG tool-table filter. Mirrors Java `getForegroundToolPolicy`.
+    pub fn foreground_tool_policy(&self) -> &ToolExposurePolicy {
+        &self.foreground_tool_policy
+    }
     pub fn context_processors(&self) -> &[ProcessorSpec] {
         &self.context_processors
     }
@@ -125,6 +131,7 @@ pub struct ReactRuntimeConfigBuilder {
     background_completion_query_formatter: Option<Arc<dyn BackgroundCompletionQueryFormatter>>,
     in_flight_placeholder_formatter: Option<Arc<dyn InFlightPlaceholderFormatter>>,
     background_completion_policy: Option<BackgroundCompletionPolicy>,
+    foreground_tool_policy: Option<ToolExposurePolicy>,
     context_processors: Vec<ProcessorSpec>,
     history_messages: Vec<BaseMessage>,
     agent_id: Option<String>,
@@ -167,6 +174,10 @@ impl ReactRuntimeConfigBuilder {
         self.background_completion_policy = Some(policy);
         self
     }
+    pub fn foreground_tool_policy(mut self, policy: ToolExposurePolicy) -> Self {
+        self.foreground_tool_policy = Some(policy);
+        self
+    }
     pub fn context_processors(mut self, processors: Vec<ProcessorSpec>) -> Self {
         self.context_processors = processors;
         self
@@ -187,10 +198,50 @@ impl ReactRuntimeConfigBuilder {
         self.llm_streaming = llm_streaming;
         self
     }
+    /// Mirror Java `Builder.backgroundCompletion(Object)`: parse a
+    /// `BackgroundCompletionPolicy` from a JSON map (demo SPI / config blob).
+    /// Absent or unparsable -> default policy (NONE), same as the Java builder
+    /// falling back to `DEFAULT`.
+    pub fn background_completion(mut self, value: &serde_json::Value) -> Self {
+        self.background_completion_policy =
+            Some(BackgroundCompletionPolicy::from_map(value).unwrap_or_default());
+        self
+    }
+    /// Mirror Java `Builder.mergeFrom(ReactRuntimeConfig)`: copy every field
+    /// from an existing config (for demo SPI overlays). Strategy objects are
+    /// `Arc`-shared, like Java's reference copy.
+    pub fn merge_from(mut self, other: &ReactRuntimeConfig) -> Self {
+        self.react_config = Some(other.react_config.clone());
+        self.system_prompt = other.system_prompt.clone();
+        self.background_completion_system_prompt =
+            other.background_completion_system_prompt.clone();
+        self.remote_delegation_progress_system_prompt =
+            other.remote_delegation_progress_system_prompt.clone();
+        self.background_completion_query_formatter =
+            Some(Arc::clone(&other.background_completion_query_formatter));
+        self.in_flight_placeholder_formatter =
+            Some(Arc::clone(&other.in_flight_placeholder_formatter));
+        self.background_completion_policy = Some(other.background_completion_policy.clone());
+        self.foreground_tool_policy = Some(other.foreground_tool_policy.clone());
+        self.context_processors = other.context_processors.clone();
+        self.history_messages = other.history_messages.clone();
+        self.agent_id = other.agent_id.clone();
+        self.session_history_loader = other.session_history_loader.clone();
+        self.llm_streaming = other.llm_streaming;
+        self
+    }
 
     /// Mirror Java `build()` (throws when `reactConfig == null`) as `Result`.
     pub fn build(self) -> ReactRuntimeConfig {
         let react_config = self.react_config.expect("reactConfig is required");
+        let bg_policy = self
+            .background_completion_policy
+            .unwrap_or_else(|| BackgroundCompletionPolicyBuilder::default().build());
+        let fg_policy = self.foreground_tool_policy.unwrap_or_else(|| {
+            // Compat seed: hide BG_allow tools on FG (matches legacy
+            // `excludeBackgroundOnlyTools`).
+            ToolExposurePolicy::legacy_hide_background_allow_list(&bg_policy)
+        });
         ReactRuntimeConfig {
             react_config,
             system_prompt: self.system_prompt,
@@ -202,9 +253,8 @@ impl ReactRuntimeConfigBuilder {
             in_flight_placeholder_formatter: self
                 .in_flight_placeholder_formatter
                 .unwrap_or_else(|| Arc::new(DefaultInFlightPlaceholderFormatter)),
-            background_completion_policy: self
-                .background_completion_policy
-                .unwrap_or_else(|| BackgroundCompletionPolicyBuilder::default().build()),
+            background_completion_policy: bg_policy,
+            foreground_tool_policy: fg_policy,
             context_processors: self.context_processors,
             history_messages: self.history_messages,
             agent_id: self.agent_id,
