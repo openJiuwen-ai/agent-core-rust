@@ -1,0 +1,10 @@
+{
+  "modelVersion": "5.0.0",
+  "name": "openjiuwen-napi",
+  "version": "1.0.0",
+  "description": "openjiuwen-agent-core Native SDK — distributable as openjiuwen-napi.har. App developers depend on this HAR to get the NAPI binding (.so) + its ArkTS type surface.",
+  "dependencies": {
+  },
+  "devDependencies": {
+  }
+}

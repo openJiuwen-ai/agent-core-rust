@@ -1,0 +1,3 @@
+# consumer-rules.txt — obfuscation rules consumed by PRODUCERS that depend on
+# this HAR. We disable obfuscation (ruleOptions.enable=false), so nothing needs
+# to be kept. Left here to match the DevEco Static Library template.

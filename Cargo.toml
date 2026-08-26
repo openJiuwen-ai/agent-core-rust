@@ -4,6 +4,7 @@ members = [
     "crates/openjiuwen-core",
     "crates/openjiuwen-py",
     "crates/openjiuwen-jni",
+    "crates/openjiuwen-napi",
     "src/tests/rust",
     "plugins/context_engine/other",
     "plugins/context_engine/jiuwen",

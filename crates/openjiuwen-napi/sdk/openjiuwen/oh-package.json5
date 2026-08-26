@@ -1,0 +1,15 @@
+{
+  "name": "openjiuwen",
+  "version": "1.0.0",
+  "description": "openjiuwen-agent-core Native SDK — JavaScript bindings for openjiuwen-core (agent runtime, tools, MCP, A2A, model inference) exposed as a HarmonyOS NAPI module. Distribution: openjiuwen-napi.har",
+  "main": "./src/main/ets/Index.ets",
+  "author": "openjiuwen",
+  "license": "MIT",
+  // The native module is declared as a local file dependency so the HAR's
+  // Index.ets can `import * as jiuwen from 'libjiuwenrust_napi.so'`. DevEco
+  // auto-discovers the cpp/types/libjiuwenrust_napi/oh-package.json5 that
+  // declares the lib name and its index.d.ts type surface.
+  "dependencies": {
+    "libjiuwenrust_napi.so": "file:./src/main/cpp/types/libjiuwenrust_napi"
+  }
+}

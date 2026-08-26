@@ -1,0 +1,9 @@
+{
+  "modelVersion": "5.0.0",
+  "description": "openjiuwen-napi M1 toolchain-spike HAP — loads libjiuwenrust_napi.so and calls add(a,b) from ArkTS.",
+  "dependencies": {
+  },
+  "devDependencies": {
+    "@ohos/hypium": "1.0.18"
+  }
+}

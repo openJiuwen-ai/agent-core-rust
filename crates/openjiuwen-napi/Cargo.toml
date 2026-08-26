@@ -1,0 +1,53 @@
+[package]
+name = "openjiuwen-napi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "NAPI bindings for openjiuwen-core — HarmonyOS/ArkTS native module"
+
+# NOTE (M1 — toolchain spike):
+# This milestone proved the OHOS cross-compile toolchain end-to-end with the
+# SMALLEST possible .so: a single `add(i32, i32) -> i32` exposed to ArkTS via
+# NAPI. We deliberately did NOT depend on openjiuwen-core yet, and we do NOT
+# depend on napi-rs/napi-sys (napi-rs does not officially support
+# *-linux-ohos targets — see napi-rs issue #1779; hand-written FFI mirrors the
+# openjiuwen-jni crate's "low-level binding + hand-written register" approach,
+# see crates/openjiuwen-jni/src/lib.rs:60).
+#
+# (M2 — synchronous ReAct path) added the openjiuwen-core dep + global tokio
+# runtime + agent registry + JSON-over-boundary helpers + createReActAgent/
+# configure/invoke/getCard/destroy/addTool. M2 deliberately mirrors the jni
+# crate's dep set + feature passthrough verbatim (see
+# crates/openjiuwen-jni/Cargo.toml) so the three bindings stay in lockstep.
+
+[dependencies]
+openjiuwen-core = { path = "../openjiuwen-core", default-features = false }
+tokio = { workspace = true }
+tokio-stream = { workspace = true }
+serde_json = { workspace = true }
+serde = { workspace = true }
+uuid = { workspace = true }
+lazy_static = { workspace = true }
+futures = { workspace = true }
+async-trait = { workspace = true }
+log = { workspace = true }
+env_logger = { workspace = true }
+
+[lib]
+name = "jiuwenrust_napi"
+crate-type = ["cdylib"]
+
+[features]
+# Compile-time log-level ceiling — passthrough to openjiuwen-core (which
+# forwards to log/max_level_*). `default-features = false` on the core dep
+# ensures only ONE level is active; otherwise cargo feature unification would
+# merge e.g. max_level_info + core's default max_level_debug and the more
+# verbose (debug) would win, defeating the ceiling. Mirrors the jni crate.
+default = ["max_level_debug"]
+max_level_off = ["openjiuwen-core/max_level_off"]
+max_level_error = ["openjiuwen-core/max_level_error"]
+max_level_warn = ["openjiuwen-core/max_level_warn"]
+max_level_info = ["openjiuwen-core/max_level_info"]
+max_level_debug = ["openjiuwen-core/max_level_debug"]
+max_level_trace = ["openjiuwen-core/max_level_trace"]
