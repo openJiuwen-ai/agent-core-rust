@@ -321,9 +321,9 @@ fn refresh_incrementally_only_loads_new_skill() {
 
 // 注意：Java `testRefreshIncrementallyRemovesStaleSkill` 未迁移——Rust 侧
 // `refresh_incrementally` 的 stale 清理依赖 `find_skill_by_directory` 用 canonicalize
-// 键匹配存储目录路径，在 Windows 上不命中（该 crate 自身的模块内测试
-// `single_agent::skills::tests::refresh_incrementally_removes_stale` 在本机同样失败）。
-// 不改生产代码，故跳过并在此记录。
+// 键匹配存储目录路径，在 macOS（`/var` → `/private/var`）与 Windows 上均不命中
+// （该 crate 自身的模块内测试 `single_agent::skills::tests::refresh_incrementally_removes_stale`
+// 在本机同样失败）。不改生产代码，故跳过并在此记录。
 
 #[test]
 fn build_snapshot_signature() {
@@ -367,9 +367,9 @@ fn clear_all() {
 #[test]
 fn get_all_in_order_returns_all_skills() {
     // Java `testGetAllInOrder`：按目录名排序。注意 Rust 侧 `get_all_in_order` 依赖
-    // `find_skill_by_directory` 用 canonicalize 键匹配存储目录路径，在 Windows 上可能
-    // 不命中而退化为 HashMap 顺序，故此处断言「两者都在」而非严格顺序（排序断言在
-    // 目录名与存储路径一致的环境下成立）。
+    // `find_skill_by_directory` 用 canonicalize 键匹配存储目录路径，在 macOS
+    // （`/var` → `/private/var`）与 Windows 上可能不命中而退化为 HashMap 顺序，
+    // 故此处断言「两者都在」而非严格顺序（排序断言在目录名与存储路径一致的环境下成立）。
     let tmp = temp_test_dir();
     let _g = TmpGuard(tmp.clone());
     skill_md(&tmp, "b_skill", "---\ndescription: B\n---");
@@ -385,14 +385,21 @@ fn get_all_in_order_returns_all_skills() {
 
 #[test]
 fn find_skill_by_directory() {
-    // Java `testFindSkillByDirectory`。Rust 侧存储的 `skill.directory` 是遍历时的
-    // 非 canonical 路径，因此用与存储一致的路径（而非 canonicalize）去查找。
+    // Java `testFindSkillByDirectory`。Rust 侧 `Skill.directory` 存储的是
+    // canonicalize 后的路径（与 `update_at_cache` / stale 清理键一致），故查找时
+    // 须以同一 canonical 路径查询——macOS 下 `std::env::temp_dir()` 的
+    // `/var/...` 会被 canonicalize 成 `/private/var/...`，直接用原始路径会落空。
     let tmp = temp_test_dir();
     let _g = TmpGuard(tmp.clone());
     skill_md(&tmp, "find_skill", "---\ndescription: Find\n---");
     let mut mgr = SkillManager::new("test-sysop");
     mgr.refresh_incrementally(&[tmp.to_path_buf()]);
-    let dir = tmp.join("find_skill").to_string_lossy().to_string();
+    let dir = tmp
+        .join("find_skill")
+        .canonicalize()
+        .unwrap_or_else(|_| tmp.join("find_skill"))
+        .to_string_lossy()
+        .to_string();
     let found = mgr.find_skill_by_directory(&dir).expect("skill by directory");
     assert_eq!(found.name(), "find_skill");
 }
