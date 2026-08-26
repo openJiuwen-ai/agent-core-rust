@@ -31,7 +31,11 @@ use crate::runner::base::TagMatchStrategy;
 use crate::runner::resource::ResourceMgr;
 use crate::runner::runner::Runner;
 use crate::session::session::Session;
-use crate::single_agent::ability::{parse_tool_args, Ability, AbilityManager, BaseAbilityManager, ToolExecutionEntry};
+use crate::single_agent::ability::{
+    parse_tool_args, Ability, AbilityManager, BaseAbilityManager, ToolExecutionEntry,
+};
+use crate::single_agent::ability_execution_error::AbilityExecutionError;
+use crate::single_agent::interrupt::ToolInterruptError;
 use crate::single_agent::rail::AgentCallbackContext;
 
 use super::tool_call_json_support::build_tool_message_content;
@@ -295,7 +299,17 @@ impl DuplexMcpToolAdapter {
                 // super wrapper handles workflow/agent non-streaming.
                 AbilityManager::execute_single_tool_call(base, tool_call, session, tag)
                     .await
-                    .unwrap_or_else(|e| error_entry(tool_call, e.inner().message()))
+                    .unwrap_or_else(|e| {
+                        // Mirror Java `DuplexAbilityManager` catch: an
+                        // interrupt in the exception chain surfaces as the
+                        // tool result (entry with null tool message) so the
+                        // loop suspends instead of failing the turn; only a
+                        // genuine error becomes an error entry.
+                        match unwrap_tool_interrupt(&e) {
+                            Some(interrupt) => interrupt_entry(tool_call, interrupt),
+                            None => error_entry(tool_call, e.inner().message()),
+                        }
+                    })
             }
             Some(Ability::Mcp(_)) => error_entry(
                 tool_call,
@@ -311,7 +325,10 @@ impl DuplexMcpToolAdapter {
                 } else {
                     AbilityManager::execute_single_tool_call(base, tool_call, session, tag)
                         .await
-                        .unwrap_or_else(|e| error_entry(tool_call, e.inner().message()))
+                        .unwrap_or_else(|e| match unwrap_tool_interrupt(&e) {
+                            Some(interrupt) => interrupt_entry(tool_call, interrupt),
+                            None => error_entry(tool_call, e.inner().message()),
+                        })
                 }
             }
         }
@@ -360,5 +377,48 @@ pub fn error_entry(tool_call: &ToolCall, msg: &str) -> ToolExecutionEntry {
     ToolExecutionEntry {
         result: Value::String(msg.to_string()),
         tool_message: Some(tool_message),
+    }
+}
+
+/// Mirror Java `DuplexAbilityManager.unwrapToolInterrupt`: walk the exception
+/// chain (`BaseError.source` → ...) for a `ToolInterruptError`. An interrupt
+/// must surface as the tool result — not as an error entry — so the ReAct
+/// loop suspends on it instead of failing the turn.
+fn unwrap_tool_interrupt(err: &AbilityExecutionError) -> Option<&ToolInterruptError> {
+    let mut cursor: Option<&(dyn std::error::Error + 'static)> = Some(&err.inner);
+    while let Some(current) = cursor {
+        if let Some(interrupt) = current.downcast_ref::<ToolInterruptError>() {
+            return Some(interrupt);
+        }
+        cursor = current.source();
+    }
+    None
+}
+
+/// Build the interrupt entry — java `new ToolExecutionEntry(interruptException,
+/// null)`: the interrupt payload becomes the tool result with a null tool
+/// message. The result carries a `__tool_interrupt` marker + the
+/// `InterruptRequest` / `ToolCall` so a future resume path can recognize and
+/// replay it (rust has no interrupt rail wired yet; the entry shape mirrors
+/// java's `toolResult instanceof ToolInterruptException` consumer).
+fn interrupt_entry(tool_call: &ToolCall, interrupt: &ToolInterruptError) -> ToolExecutionEntry {
+    let mut result = Map::new();
+    result.insert("__tool_interrupt".to_string(), Value::Bool(true));
+    if let Some(req) = interrupt.request() {
+        result.insert(
+            "request".to_string(),
+            serde_json::to_value(req).unwrap_or(Value::Null),
+        );
+    }
+    if let Some(tc) = interrupt.tool_call() {
+        result.insert(
+            "tool_call".to_string(),
+            serde_json::to_value(tc).unwrap_or(Value::Null),
+        );
+    }
+    let _ = tool_call;
+    ToolExecutionEntry {
+        result: Value::Object(result),
+        tool_message: None,
     }
 }

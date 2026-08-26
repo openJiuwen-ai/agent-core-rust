@@ -94,13 +94,24 @@ const SKIP_TOOL_EXTRA_KEY: &str = "_skip_tool";
 
 /// Mirrors gold `InFlightLocalToolInterruptRail.resolveA2aTaskId`: host task →
 /// `host_a2a_task_map`, falling back to the thread-local current A2A task id.
-fn resolve_a2a_task_id_for_dispatch(session: &AgentSessionApi) -> Option<String> {
-    if let Some(host_task_id) = rrc::current_host_task_id() {
+///
+/// The host-task lookup is passed in explicitly rather than read from
+/// `rrc::current_host_task_id()`: the afterTool rail can run on a JNI
+/// callback / other worker where the task-local is lost — or worse, poisoned
+/// by a concurrent A2A task (interrupt case: the superseded 陆家嘴 host's
+/// dispatch resolved to the 北大 request's task id, so the U*d round's
+/// notify_sa_msg landed on the wrong A2A stream). `delegation.host_task_id()`
+/// is the deterministic host identity of the tool call being dispatched.
+fn resolve_a2a_task_id_for_dispatch(
+    session: &AgentSessionApi,
+    host_task_id: Option<&str>,
+) -> Option<String> {
+    if let Some(host_task_id) = host_task_id.filter(|s| !s.trim().is_empty()) {
         if let Some(Value::Object(map)) = session
             .get_state(InFlightDelegationKeys::STATE_HOST_A2A_TASK_MAP)
             .as_ref()
         {
-            if let Some(value) = map.get(&host_task_id) {
+            if let Some(value) = map.get(host_task_id) {
                 let s = match value {
                     Value::String(s) => s.clone(),
                     other => other.to_string(),
@@ -258,6 +269,25 @@ impl DuplexAbilityManager {
 
     pub fn get_mcp_async_task_prompt_config(&self) -> &McpAsyncTaskPromptConfig {
         self.mcp_tool_adapter.get_mcp_async_task_prompt_config()
+    }
+
+    /// Mirror Java `setDelegateResumeHintTemplate`: only touches the DA resume
+    /// hint on the MCP async-task prompt config (delegates to
+    /// `set_mcp_async_task_prompt_config` like the Java setter does).
+    pub fn set_delegate_resume_hint_template(
+        &mut self,
+        template: impl Into<String>,
+    ) -> Result<(), String> {
+        let mut config = self
+            .mcp_tool_adapter
+            .get_mcp_async_task_prompt_config()
+            .clone();
+        config
+            .set_delegate_resume_hint_template(template)
+            .map_err(|e| e.message().to_string())?;
+        self.mcp_tool_adapter
+            .set_mcp_async_task_prompt_config(config);
+        Ok(())
     }
 
     pub fn is_parallel_tool_execution_enabled(&self) -> bool {
@@ -657,10 +687,23 @@ impl DuplexAbilityManager {
                 } => {
                     // DA 路径:gold dispatchBackgroundCompletion 先注册
                     // DeferredA2aHandoffSettle,再由 U*d 的 A*d 结算 A2A。
-                    if !is_host_path {
-                        if let Some(a2a) = resolve_a2a_task_id_for_dispatch(agent_session) {
-                            deferred_a2a_handoff_settle::register(&a2a);
-                        }
+                    //
+                    // a2a_task_id 必须带进 payload:U*d 事件经
+                    // METADATA_EVENT_DEFERRED_A2A_TASK_ID 路由回原 A2A 流
+                    // (task_executor::read_deferred_a2a_task_id /
+                    // settle_deferred_a2a_handoff)。漏填时后台任务的
+                    // notify_sa_msg 会落到并发活跃的 A2A 桥——插话场景里
+                    // 旧任务的陆家嘴结果被当成北大任务的结果返回。
+                    let a2a_task_id = if !is_host_path {
+                        resolve_a2a_task_id_for_dispatch(
+                            agent_session,
+                            delegation.host_task_id().as_deref(),
+                        )
+                    } else {
+                        None
+                    };
+                    if let Some(a2a) = a2a_task_id.as_deref() {
+                        deferred_a2a_handoff_settle::register(a2a);
                     }
                     // Take over the JVM rail's dispatchBackgroundCompletion:
                     // publish the background U* (with the real result), then
@@ -676,7 +719,7 @@ impl DuplexAbilityManager {
                                     tool_name: delegation.tool_name().to_string(),
                                     user_query: delegation.user_query().map(|s| s.to_string()),
                                     host_task_id: delegation.host_task_id().map(|s| s.to_string()),
-                                    a2a_task_id: None,
+                                    a2a_task_id,
                                     tool_result: tool_result.clone(),
                                     result_type: result_type.clone(),
                                     had_placeholder: true,
@@ -884,6 +927,10 @@ impl McpAsyncTaskResultSinkSource for DuplexAbilityManager {
 
 #[async_trait]
 impl AbilityManager for DuplexAbilityManager {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
     fn list_tool_info(&self) -> Vec<ToolInfo> {
         // Merge the base registry's ToolInfo with the late-registered
         // `shared_tool_cards` (JNI `&self` path, 2c-β-4). Short lock to snapshot

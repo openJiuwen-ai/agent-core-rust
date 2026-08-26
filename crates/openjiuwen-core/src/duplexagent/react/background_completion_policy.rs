@@ -27,6 +27,14 @@ pub enum ResultDelivery {
     AsyncAgentEvents,
 }
 
+/// Where background-round UA/TA pairs checkpoint. Mirrors Java
+/// `BackgroundCompletionPolicy.CommitTarget`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommitTarget {
+    IsolatedOnly,
+    MainShared,
+}
+
 #[derive(Debug, Clone)]
 pub struct BackgroundCompletionPolicy {
     tool_exposure_mode: ToolExposureMode,
@@ -34,6 +42,7 @@ pub struct BackgroundCompletionPolicy {
     tool_deny_list: HashSet<String>,
     max_iterations: i32,
     result_delivery: ResultDelivery,
+    commit_target: CommitTarget,
 }
 
 impl Default for BackgroundCompletionPolicy {
@@ -79,6 +88,13 @@ impl BackgroundCompletionPolicy {
     }
 
     /// Mirror Java `allowsToolExecution`.
+    pub fn commit_target(&self) -> CommitTarget {
+        self.commit_target
+    }
+    /// Mirror Java `writesToMainShared()`.
+    pub fn writes_to_main_shared(&self) -> bool {
+        self.commit_target == CommitTarget::MainShared
+    }
     pub fn allows_tool_execution(&self) -> bool {
         self.tool_exposure_mode != ToolExposureMode::None
     }
@@ -233,6 +249,7 @@ pub struct BackgroundCompletionPolicyBuilder {
     tool_deny_list: Vec<String>,
     max_iterations: i32,
     result_delivery: ResultDelivery,
+    commit_target: CommitTarget,
 }
 
 impl Default for BackgroundCompletionPolicyBuilder {
@@ -243,6 +260,7 @@ impl Default for BackgroundCompletionPolicyBuilder {
             tool_deny_list: Vec::new(),
             max_iterations: 1,
             result_delivery: ResultDelivery::AsyncSummary,
+            commit_target: CommitTarget::IsolatedOnly,
         }
     }
 }
@@ -268,6 +286,10 @@ impl BackgroundCompletionPolicyBuilder {
         self.result_delivery = delivery;
         self
     }
+    pub fn commit_target(mut self, target: CommitTarget) -> Self {
+        self.commit_target = target;
+        self
+    }
     pub fn build(self) -> BackgroundCompletionPolicy {
         BackgroundCompletionPolicy {
             tool_exposure_mode: self.tool_exposure_mode,
@@ -279,6 +301,7 @@ impl BackgroundCompletionPolicyBuilder {
                 1
             },
             result_delivery: self.result_delivery,
+            commit_target: self.commit_target,
         }
     }
 }

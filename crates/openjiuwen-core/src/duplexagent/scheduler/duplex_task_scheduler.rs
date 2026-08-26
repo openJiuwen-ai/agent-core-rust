@@ -1107,19 +1107,23 @@ impl DuplexTaskScheduler {
     /// Mirrors Java `postRunBackgroundCheckpoint(session)`. TaskScopedAgentSessionApi
     /// IS the task-scoped session (java's `instanceof TaskScopedAgentSessionApi`
     /// branch always holds - Phase 2 collapsed the instanceof to static typing),
-    /// so java calls `session.postRun()` (close emitter + save snapshot). Rust
-    /// `AgentSessionApi::post_run` requires a `snapshot_builder` (the message
-    /// list lives in the ReactLoop/host, not the session) which the scheduler
-    /// layer cannot supply - the same gap the legacy `controller_agent` stubs.
-    /// Deferred until the ReactLoop/host provides a snapshot_builder; the
-    /// checkpoint round's `reset_run_state` clears the run-state bit on the
-    /// next round so no stuck state results.
+    /// so java calls `session.postRun()` (close emitter + save snapshot).
+    ///
+    /// Rust splits the two halves: the snapshot save happens inside
+    /// `ReactLoop.run`'s finally (`save_contexts_for_agent_session` — the
+    /// message list lives in the ReactLoop/host, which is why the scheduler
+    /// layer cannot construct a `snapshot_builder`). What was missing is the
+    /// emitter close — Java's `postRun()` closes the stream emitter once so a
+    /// closed chat stream does not keep accepting writes. `StreamEmitter::close`
+    /// is CAS-idempotent, so running after ReactLoop's save is safe.
     async fn post_run_background_checkpoint(&self, session: &TaskScopedAgentSessionApi) {
-        log::warn!(
-            "DuplexTaskScheduler: postRunBackgroundCheckpoint stub for session {} \
-             (snapshot_builder unavailable at scheduler layer; deferred - see controller_agent)",
-            session.session_id()
-        );
+        session
+            .get_inner()
+            .get_inner()
+            .stream_writer_manager()
+            .get_stream_emitter()
+            .close()
+            .await;
     }
 
     /// Mirrors Java `pauseTask(taskId)`: resolve task + session, fetch the

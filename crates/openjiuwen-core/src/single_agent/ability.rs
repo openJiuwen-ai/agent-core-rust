@@ -98,6 +98,11 @@ fn ability_key_from_value(v: &serde_json::Value) -> Option<String> {
 /// construction time on a concrete base, never through a `&dyn`.
 #[async_trait]
 pub trait AbilityManager: Send + Sync {
+    /// Type-erased self for `resolveAsyncTaskSink`'s Java `instanceof
+    /// McpAsyncTaskResultSinkSource` mirror (`DuplexAbilityManager` is the only
+    /// impl carrying the MCP async-task result sink).
+    fn as_any(&self) -> &dyn std::any::Any;
+
     /// List all tool info for the LLM (java `listToolInfo()`).
     fn list_tool_info(&self) -> Vec<ToolInfo>;
 
@@ -323,6 +328,10 @@ impl BaseAbilityManager {
 
 #[async_trait]
 impl AbilityManager for BaseAbilityManager {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
     /// List all tool info for LLM.
     fn list_tool_info(&self) -> Vec<ToolInfo> {
         self.tools.values().map(|c| c.tool_info()).collect()
