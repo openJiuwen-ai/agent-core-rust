@@ -35,6 +35,7 @@ use crate::duplexagent::matcher::match_context::MatchContext;
 use crate::duplexagent::matcher::match_result::MatchResult;
 use crate::duplexagent::matcher::matcher_query_utils::MatcherQueryUtils;
 use crate::duplexagent::matcher::matcher_registry::MatcherRegistry;
+use crate::duplexagent::schema::keys::ResultTypeKeys;
 use crate::duplexagent::schema::message_stamper as stamper;
 use crate::duplexagent::ua::ua_commit_helper::{
     commit_ta_pair, commit_ua_pair, commit_ua_pair_text,
@@ -363,7 +364,7 @@ impl MatcherResultHandler {
         let answer = Self::value_to_string(preset);
         let payload = json!({
             "output": answer,
-            "result_type": "answer",
+            "result_type": ResultTypeKeys::ANSWER,
         });
 
         let stream_task_id = parallel_support::resolve_stream_task_id(&event.base);
@@ -384,7 +385,7 @@ impl MatcherResultHandler {
         }
 
         session
-            .write_stream(OutputSchema::new("answer", 0, payload))
+            .write_stream(OutputSchema::new(ResultTypeKeys::ANSWER, 0, payload))
             .await
             .map_err(|e| e.to_string())?;
         Self::send_completion_signal(session).await?;
