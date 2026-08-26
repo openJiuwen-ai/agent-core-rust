@@ -7,7 +7,7 @@ pub mod match_result;
 pub mod matcher_query_utils;
 pub mod matcher_registry;
 pub mod matcher_result_handler;
-pub mod matcher_tool_calls;
+pub mod matcher_tool_call_utils;
 pub mod task_matcher;
 
 pub use match_context::MatchContext;

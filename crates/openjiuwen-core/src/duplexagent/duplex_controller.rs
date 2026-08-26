@@ -52,6 +52,7 @@ use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
 use crate::duplexagent::base::duplex_controller_config_support as config_support;
 use crate::duplexagent::base::duplex_controller_parallel_support as parallel_support;
 use crate::duplexagent::delegation::in_flight_delegation_registry::InFlightDelegationRegistry;
+use crate::duplexagent::duplex_ability_manager::DuplexAbilityManager;
 use crate::duplexagent::duplex_controller_ua_support as ua_support;
 use crate::duplexagent::matcher::{MatcherRegistry, TaskMatcher};
 use crate::duplexagent::react::react_loop::ReactLoop;
@@ -86,7 +87,7 @@ pub struct DuplexController {
     /// `config()` accessor and the `DuplexControllerApi::config` trait method
     /// synchronous; config reads are short and never cross an await.
     config: Arc<std::sync::RwLock<DuplexControllerConfig>>,
-    ability_manager: Arc<Mutex<BaseAbilityManager>>,
+    ability_manager: Arc<DuplexAbilityManager>,
     context_engine: Arc<Mutex<ContextEngine>>,
     task_manager: Arc<AsyncTaskManager>,
     event_queue: Arc<ParallelEventQueue>,
@@ -111,7 +112,7 @@ impl DuplexController {
     pub async fn new(
         card: AgentCard,
         config: DuplexControllerConfig,
-        ability_manager: BaseAbilityManager,
+        ability_manager: Arc<DuplexAbilityManager>,
         context_engine: ContextEngine,
     ) -> Self {
         let task_manager = Arc::new(AsyncTaskManager::new(config.base.clone()));
@@ -121,6 +122,7 @@ impl DuplexController {
             Arc::clone(&task_manager),
             Arc::clone(&event_queue),
             card.clone(),
+            Arc::clone(&ability_manager),
         ));
         let session_ua_gate = Arc::new(SessionUaGate::new());
         // Java: `taskScheduler.setSessionUaGate(sessionUaGate)`.
@@ -165,7 +167,7 @@ impl DuplexController {
         Self {
             card,
             config: Arc::new(std::sync::RwLock::new(config)),
-            ability_manager: Arc::new(Mutex::new(ability_manager)),
+            ability_manager,
             context_engine: Arc::new(Mutex::new(context_engine)),
             task_manager,
             event_queue,
@@ -632,7 +634,7 @@ impl DuplexController {
         *self.config.write().unwrap() = config;
     }
 
-    pub fn ability_manager(&self) -> &Arc<Mutex<BaseAbilityManager>> {
+    pub fn ability_manager(&self) -> &Arc<DuplexAbilityManager> {
         &self.ability_manager
     }
 
@@ -1545,7 +1547,7 @@ mod tests {
         DuplexController::new(
             AgentCard::new("duplex-1", "Duplex", "test duplex controller"),
             make_config(),
-            BaseAbilityManager::new(),
+            Arc::new(DuplexAbilityManager::new()),
             ContextEngine::new(ContextEngineConfig::default()),
         )
         .await
@@ -1847,7 +1849,7 @@ mod tests {
         let ctrl = DuplexController::new(
             AgentCard::new("duplex-np", "Duplex", "no parallel"),
             config,
-            BaseAbilityManager::new(),
+            Arc::new(DuplexAbilityManager::new()),
             ContextEngine::new(ContextEngineConfig::default()),
         )
         .await;
@@ -1879,7 +1881,7 @@ mod tests {
         let ctrl = DuplexController::new(
             AgentCard::new("duplex-ua", "Duplex", "ua"),
             config,
-            BaseAbilityManager::new(),
+            Arc::new(DuplexAbilityManager::new()),
             ContextEngine::new(ContextEngineConfig::default()),
         )
         .await;
@@ -2010,7 +2012,7 @@ mod tests {
         let ctrl = DuplexController::new(
             AgentCard::new("duplex-ua", "Duplex", "ua"),
             config,
-            BaseAbilityManager::new(),
+            Arc::new(DuplexAbilityManager::new()),
             ContextEngine::new(ContextEngineConfig::default()),
         )
         .await;
@@ -2131,7 +2133,7 @@ mod tests {
             DuplexController::new(
                 AgentCard::new("duplex-np", "Duplex", "no parallel"),
                 config,
-                BaseAbilityManager::new(),
+                Arc::new(DuplexAbilityManager::new()),
                 ContextEngine::new(ContextEngineConfig::default()),
             )
             .await,

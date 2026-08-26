@@ -81,11 +81,16 @@ pub struct DuplexReActAgent {
     /// inert - `register_rail` was a no-op and the loop fired with
     /// `firer=None`). Mirrors singleagent `ReActAgent.callback_manager`.
     callback_manager: AgentCallbackManager,
-    /// The real ability registry. The controller is given a placeholder
-    /// `BaseAbilityManager` (it only exposes it, never uses it for routing -
-    /// the executor resolves abilities from this host via `get_ability_manager`,
-    /// mirroring java's `ownerAgent` shadowing `deps.abilityManager`).
-    duplex_ability_manager: DuplexAbilityManager,
+    /// The real ability registry. The controller holds an `Arc` clone of the
+    /// SAME manager (not a separate placeholder): the controller builds the
+    /// task scheduler, and the scheduler's execute pipeline resolves the
+    /// async-task result sink from this manager (see
+    /// [`TaskExecutePipeline`](crate::duplexagent::scheduler::task_execute_pipeline)),
+    /// so agent-side `set_mcp_async_task_result_sink_shared` and the sink
+    /// consumers must see one instance. The executor resolves abilities from
+    /// this host via `get_ability_manager` (mirroring java's `ownerAgent`
+    /// shadowing `deps.abilityManager`), i.e. the same manager again.
+    duplex_ability_manager: Arc<DuplexAbilityManager>,
     /// Most recently applied config snapshot (mirrors java `config` field).
     /// The controller owns the live config (`Arc<RwLock<…>>`); this snapshot
     /// backs `get_config` / `merge_controller_config`. Held under an
@@ -114,10 +119,14 @@ impl DuplexReActAgent {
         // java `applySharedBufferLockFlag()` - documented no-op: rust uses
         // `Arc<Mutex>` for shared buffer access, so the java
         // `SessionSharedBufferLock` flag has no rust equivalent.
+        // The ability manager is created ONCE here and shared: this agent keeps
+        // one Arc clone (host-side routing + sink setter) and the controller
+        // keeps another (task scheduler sink resolution).
+        let duplex_ability_manager = Arc::new(DuplexAbilityManager::new());
         let controller = DuplexController::new(
             card.clone(),
             config.clone(),
-            BaseAbilityManager::new(),
+            Arc::clone(&duplex_ability_manager),
             context_engine,
         )
         .await;
@@ -129,7 +138,7 @@ impl DuplexReActAgent {
         Ok(Self {
             card,
             callback_manager,
-            duplex_ability_manager: DuplexAbilityManager::new(),
+            duplex_ability_manager,
             config: Arc::new(RwLock::new(config)),
             controller: Arc::new(controller),
             runtime_config,
@@ -147,7 +156,10 @@ impl DuplexReActAgent {
         // manager comes from the host). event_queue is a placeholder.
         let deps = TaskExecutorDependencies {
             config: self.controller.config().base.clone(),
-            ability_manager: Arc::clone(self.controller.ability_manager()),
+            // Discarded by ReActTaskExecutor (abilities come from the host);
+            // deps wants Arc<Mutex<BaseAbilityManager>>, so a fresh placeholder
+            // is passed and dropped with `deps` here.
+            ability_manager: Arc::new(tokio::sync::Mutex::new(BaseAbilityManager::new())),
             context_engine: Arc::clone(self.controller.context_engine()),
             task_manager: self.controller.task_manager(),
             event_queue: Arc::new(EventQueue::new(self.controller.config().base.clone())),
@@ -214,7 +226,10 @@ impl DuplexReActAgent {
         Arc::clone(self.controller.context_engine())
     }
 
-    /// The duplex ability manager (the real registry).
+    /// The duplex ability manager (the real registry). Shared with the
+    /// controller (which hands it to the scheduler pipeline for async-task
+    /// result sink resolution) - callers get `&DuplexAbilityManager` through
+    /// the `Arc` so JNI's UFCS `AbilityManager::execute(...)` site stays valid.
     pub fn duplex_ability_manager(&self) -> &DuplexAbilityManager {
         &self.duplex_ability_manager
     }
@@ -631,7 +646,9 @@ impl BaseAgent for DuplexReActAgent {
     }
 
     fn ability_manager_mut(&mut self) -> &mut BaseAbilityManager {
-        self.duplex_ability_manager.base_mut()
+        Arc::get_mut(&mut self.duplex_ability_manager)
+            .expect("duplex ability manager Arc must be uniquely owned")
+            .base_mut()
     }
 
     fn prompt_builder(&self) -> &SystemPromptBuilder {
@@ -655,7 +672,9 @@ impl BaseAgent for DuplexReActAgent {
         // then store the rail. (Previously a no-op -> rails were inert.)
         rail.init(self as &dyn crate::single_agent::rail::AgentRef);
         for tool in rail.tools() {
-            self.duplex_ability_manager.add(tool);
+            Arc::get_mut(&mut self.duplex_ability_manager)
+                .expect("duplex ability manager Arc must be uniquely owned")
+                .add(tool);
         }
         self.callback_manager.register_rail(rail);
         Ok(())
@@ -741,7 +760,7 @@ impl DuplexHostAgent for DuplexReActAgent {
     }
 
     fn get_ability_manager(&self) -> &dyn AbilityManager {
-        &self.duplex_ability_manager
+        &*self.duplex_ability_manager
     }
 
     fn get_card(&self) -> &AgentCard {

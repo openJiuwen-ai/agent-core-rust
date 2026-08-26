@@ -54,7 +54,7 @@ use crate::duplexagent::async_tasks::runner::mcp_async_task_runner;
 use crate::duplexagent::duplex_controller::DuplexController;
 use crate::duplexagent::schema::async_delegation_bridge::AsyncDelegationBridge;
 use crate::duplexagent::schema::deferred_a2a_handoff_settle;
-use crate::duplexagent::schema::keys::PendingRemoteDelegationKeys;
+use crate::duplexagent::schema::keys::{PendingRemoteDelegationKeys, ResultTypeKeys};
 use crate::foundation::tool::mcp::normalizer;
 use crate::foundation::tool::mcp::task::{
     McpTaskClientCapabilities, McpTaskSupportMode, McpTaskToolCard,
@@ -354,7 +354,7 @@ impl AsyncMcpTool {
                 &kwargs,
             )?;
             return Ok(if direct_content.is_null() {
-                serde_json::json!({"output": "", "result_type": "answer"})
+                serde_json::json!({"output": "", "result_type": ResultTypeKeys::ANSWER})
             } else {
                 direct_content
             });

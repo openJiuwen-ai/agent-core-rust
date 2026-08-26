@@ -39,6 +39,7 @@ use crate::controller::schema::data_frame::DataFrame;
 use crate::controller::schema::event::{ControllerEvent, Event, InputEvent};
 use crate::controller::task::{Task, TaskStatus};
 use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
+use crate::duplexagent::duplex_ability_manager::DuplexAbilityManager;
 use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
 use crate::duplexagent::base::duplex_controller_config_support as config_support;
 use crate::duplexagent::base::duplex_controller_parallel_support as parallel_support;
@@ -319,8 +320,16 @@ impl RoutingEventHandler {
             }
             return None;
         }
-        // Error branch: Java throws AGENT_CONTROLLER_RUNTIME_ERROR; rust logs
-        // (handle_input returns Option, not Result - see module doc).
+        // Error branch: Java throws AGENT_CONTROLLER_RUNTIME_ERROR, which
+        // bubbles up ParallelEventQueue.publishEvent (catch RuntimeException →
+        // rethrow) to DuplexController.stream's catch, which runs
+        // abortStreamStartup (releases stream ref / unbinds writer /
+        // unregisters task session) and rethrows. Rust deliberately does NOT
+        // replicate that bubble: `handle_input` returns `Option` (the base
+        // EventHandler trait signature), so a coord failure is logged here and
+        // the caller treats it as "no route" - the abort-stream side effect is
+        // not triggered (deviation from java, accepted as B-scope; do not
+        // "fix" by panic - see module doc).
         let msg = result
             .error_message()
             .unwrap_or("Parallel coordination failed");
@@ -592,10 +601,14 @@ impl EventHandler for RoutingEventHandler {
             config_support::is_in_flight_delegation_placeholder_enabled(Some(&config)),
         ));
         stamp_ua_turn_seq_event(&mut event.base, ua_turn_seq);
-        self.commit_in_flight_placeholders_if_enabled(&config, &session, ua_turn_seq)
-            .await;
         let user_input = extract_user_input(&event);
+        // Java order: extractUserInput → cancelStaleGatedStickyIfNeeded →
+        // commitInFlightPlaceholdersIfEnabled. The gated barge-cancel runs
+        // BEFORE in-flight placeholders so a stale gated park is closed before
+        // new placeholders commit.
         self.cancel_stale_gated_sticky_if_needed(&session, &user_input)
+            .await;
+        self.commit_in_flight_placeholders_if_enabled(&config, &session, ua_turn_seq)
             .await;
 
         let registry = self.matcher_registry.read().await.clone();
@@ -699,6 +712,7 @@ mod tests {
     use crate::controller::schema::event::{EventType, TaskCompletionEvent};
     use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
     use crate::duplexagent::scheduler::parallel_event_queue::ParallelEventQueue;
+    use crate::duplexagent::schema::gated_tool_barge_cancel::GatedBargeCancelHandler;
     use crate::duplexagent::schema::synthetic_ta_content::DefaultInFlightPlaceholderFormatter;
     use crate::foundation::llm::{
         AssistantMessage, AssistantMessageChunk, BaseModelClient, Model, ModelClientConfig,
@@ -799,6 +813,7 @@ mod tests {
             Arc::clone(&tm),
             eq,
             AgentCard::new("h1", "host", "test"),
+            Arc::new(DuplexAbilityManager::new()),
         ));
         // Register a session so resolve_session succeeds.
         let session = Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(

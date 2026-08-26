@@ -14,9 +14,13 @@
 //! `DuplexTaskScheduler`, then `RoutingEventHandler`, then the `DuplexController`
 //! keystone that wires them.
 
+pub mod background_completion_pin_policy;
 pub mod duplex_task_executor;
 pub mod duplex_task_scheduler;
 pub mod parallel_event_queue;
 pub mod routing_event_handler;
+pub mod scheduler_session_registry;
+pub mod task_execute_pipeline;
+pub mod task_lifecycle_publisher;
 
 pub use routing_event_handler::RoutingEventHandler;
