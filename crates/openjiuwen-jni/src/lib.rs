@@ -12,6 +12,7 @@ mod jni_a2a_remote_client;
 mod jni_agent_session;
 mod jni_barge_mirror;
 mod jni_bg_completion_formatter;
+mod jni_runtime_config_bridges;
 mod jni_callback_duplex_task_executor;
 mod jni_callback_matcher;
 mod jni_callback_rail;

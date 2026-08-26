@@ -485,7 +485,21 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncTask
                                 toolCall.getName(),
                                 streamTracker,
                                 streamEmitter);
-
+                        // Mirror Java `RemoteA2aToolExecutor.execute`'s event
+                        // callback: mid-flight remote-delegation progress U*
+                        // reaches rust core `remote_a2a_progress_speak_bridge`
+                        // (parse / stale-terminal tracking / async sink
+                        // publish; speak + context commit degrade to the
+                        // None branches — the Java-side ctx/emitter/engine
+                        // are not crossable here).
+                        try {
+                            com.openjiuwen.jni.JniDuplexReActAgent.forwardRemoteProgress(
+                                    agentId,
+                                    toolCall.getName(),
+                                    MAPPER.writeValueAsString(event));
+                        } catch (Exception ignored) {
+                            // progress forwarding is best-effort
+                        }
                     });
             RemoteA2aStreamBridge.flushFinalOutput(
                     result,

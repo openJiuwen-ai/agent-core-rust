@@ -5,9 +5,7 @@
 package com.openjiuwen.core.duplexagent;
 
 import com.openjiuwen.core.duplexagent.async.rails.McpInputRespRail;
-import com.openjiuwen.core.duplexagent.react.AbandonedCallHistoryFilterRail;
 import com.openjiuwen.core.duplexagent.react.BackgroundHistoryRail;
-import com.openjiuwen.core.duplexagent.react.TaskScopedModelFilterRail;
 import com.openjiuwen.core.singleagent.rail.AgentRail;
 
 import java.util.List;
@@ -53,23 +51,27 @@ public final class DuplexDelegationRails {
     // JVM host/worker delegation rails are constructed here anymore.
 
     /**
-     * Standard DA UA-atomicity stack: worker interrupt + background history + abandoned-call filter.
+     * Standard DA UA-atomicity stack: worker interrupt + background history
+     * (extension gold; no abandoned-call scrub).
      * <p>
-     * Register each rail (order preserved; priorities are set on the rail instances).
+     * {@code BackgroundHistoryRail} lives in the rust core (installed by
+     * {@code DuplexReActAgent.configure_shared} under WORKER + UA atomicity),
+     * so this returns an empty list — the JVM shell must not double-install
+     * the Java twin.
      */
     public static List<AgentRail> forWorkerUaAtomicity(WorkerBgHistory history) {
-        WorkerBgHistory mode = history != null ? history : WorkerBgHistory.ISOLATED;
-        return List.of(
-                new BackgroundHistoryRail(mode.toRailMode()),
-                new AbandonedCallHistoryFilterRail());
+        return List.of();
     }
 
     /**
      * Parallel session-query isolation for model calls (host or worker).
-     * Register when {@code allowParallelSessionQueries} is enabled.
+     * <p>
+     * Now a rust core rail (installed by `configure_shared` when
+     * `allowParallelSessionQueries` is enabled); returns {@code null} so the
+     * JVM shell does not double-install the Java twin.
      */
     public static AgentRail forParallelSessionQueries() {
-        return new TaskScopedModelFilterRail();
+        return null;
     }
 
     /**

@@ -42,7 +42,7 @@ pub fn unbind_java_host(agent_id: &str) {
         .remove(agent_id);
 }
 
-fn get_java_host(agent_id: &str) -> Option<GlobalRef> {
+pub(crate) fn get_java_host(agent_id: &str) -> Option<GlobalRef> {
     JAVA_DUPLEX_HOSTS
         .lock()
         .expect("JAVA_DUPLEX_HOSTS poisoned")

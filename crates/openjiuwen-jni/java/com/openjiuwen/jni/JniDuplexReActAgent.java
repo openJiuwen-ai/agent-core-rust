@@ -140,6 +140,66 @@ public class JniDuplexReActAgent {
     }
 
     /**
+     * Format synthetic in-flight T*A* via the bound host's
+     * {@code ReactRuntimeConfig.getInFlightSyntheticTaFormatter()}. Called from
+     * Rust; returns snake_case JSON (GSON policy matches rust serde) or
+     * {@code null} on failure (Rust falls back to DEFAULT).
+     */
+    public static String formatInFlightSyntheticTa(Object hostAgent, String toolName, String userQuery) {
+        if (hostAgent == null) {
+            return null;
+        }
+        try {
+            if (!(hostAgent instanceof com.openjiuwen.core.duplexagent.DuplexReActAgent duplex)) {
+                return null;
+            }
+            com.openjiuwen.core.duplexagent.react.ReactRuntimeConfig rc = duplex.getRuntimeConfig();
+            if (rc == null || rc.getInFlightSyntheticTaFormatter() == null) {
+                return null;
+            }
+            com.openjiuwen.core.duplexagent.schema.SyntheticTaContent content =
+                    rc.getInFlightSyntheticTaFormatter().format(toolName, userQuery);
+            if (content == null) {
+                return null;
+            }
+            return GSON.toJson(content);
+        } catch (Exception e) {
+            System.err.println("formatInFlightSyntheticTa: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Load session-history seed messages via the bound host's
+     * {@code ReactRuntimeConfig.getSessionHistoryLoader()}. Called from Rust;
+     * returns a snake_case JSON array of {@code BaseMessage} or {@code null}
+     * (Rust falls back to empty seeds).
+     */
+    public static String loadSessionHistory(Object hostAgent, String agentId, String sessionId) {
+        if (hostAgent == null) {
+            return null;
+        }
+        try {
+            if (!(hostAgent instanceof com.openjiuwen.core.duplexagent.DuplexReActAgent duplex)) {
+                return null;
+            }
+            com.openjiuwen.core.duplexagent.react.ReactRuntimeConfig rc = duplex.getRuntimeConfig();
+            if (rc == null || rc.getSessionHistoryLoader() == null) {
+                return null;
+            }
+            java.util.List<com.openjiuwen.core.foundation.llm.schema.BaseMessage> msgs =
+                    rc.getSessionHistoryLoader().load(agentId, sessionId);
+            if (msgs == null) {
+                return null;
+            }
+            return GSON.toJson(msgs);
+        } catch (Exception e) {
+            System.err.println("loadSessionHistory: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
      * Get the agent config as JSON (the merged {@code ControllerConfig}).
      */
     public native String getConfig();
@@ -243,6 +303,15 @@ public class JniDuplexReActAgent {
      * Destroy the agent - removes it from the registry.
      */
     public native void destroy();
+
+    /**
+     * Forward a mid-flight A2A progress event (from the streaming callback of
+     * {@code executeSingleToolCallWithA2a}) into rust core
+     * {@code remote_a2a_progress_speak_bridge}. Mirrors Java
+     * {@code RemoteA2aToolExecutor.execute}'s event callback calling
+     * {@code RemoteA2aProgressSpeakBridge.forward}.
+     */
+    public static native void forwardRemoteProgress(String agentId, String toolName, String eventJson);
 
     public String getAgentId() {
         return agentId;

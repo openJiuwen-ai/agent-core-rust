@@ -28,7 +28,7 @@ import java.util.List;
 public final class ProviderHistorySanitizeRail extends AgentRail {
 
     public ProviderHistorySanitizeRail() {
-        // Before AbandonedCallHistoryFilterRail(13) / ModelCallLoggingRail(50).
+        // Before ModelCallLoggingRail(50); same priority as BackgroundHistoryRail.
         setPriority(12);
     }
 
