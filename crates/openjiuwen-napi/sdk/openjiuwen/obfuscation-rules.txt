@@ -1,0 +1,2 @@
+# obfuscation-rules.txt — rules for obfuscating THIS module at release build.
+# Obfuscation is disabled (ruleOptions.enable=false); kept to match the template.

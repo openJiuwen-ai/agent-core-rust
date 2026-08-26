@@ -36,6 +36,40 @@
 
 #![allow(non_camel_case_types, non_snake_case)]
 
+// ============================================================
+// M2 modules — registry, JSON-over-boundary helpers, ReAct surface.
+// All three are pure Rust + `openjiuwen-core` deps on the host (the NAPI
+// FFI callbacks inside `react_agent` are ohos-gated); they link cleanly
+// for host `cargo check`/`cargo test`. Mirrors the jni crate's module layout
+// (`crates/openjiuwen-jni/src/lib.rs:7-20`), minus the M3+/M4+ modules.
+// ============================================================
+mod registry;
+mod helpers;
+mod react_agent;
+mod napi_stream;
+mod napi_callback_tool;
+mod napi_sysop;
+mod napi_model;
+mod napi_runner;
+mod napi_mcp;
+mod controller_agent;
+mod napi_context_engine;
+mod napi_a2a;
+mod napi_cleanup;
+mod napi_log;
+
+// ============================================================
+// Global tokio runtime for running async agent operations.
+// ArkTS callers expect synchronous return, so every NAPI method that drives
+// a core async fn (`invoke`/`stream`) `block_on`s against this runtime.
+// Mirrors `crates/openjiuwen-jni/src/lib.rs:55-58` (TOKIO_RUNTIME) exactly.
+// `pub` so `react_agent::invoke_cb` can reach it via `crate::TOKIO_RUNTIME`.
+// ============================================================
+lazy_static::lazy_static! {
+    pub static ref TOKIO_RUNTIME: tokio::runtime::Runtime =
+        tokio::runtime::Runtime::new().expect("Failed to create tokio runtime");
+}
+
 use std::os::raw::{c_char, c_int, c_uint, c_void};
 
 /// Opaque NAPI environment handle (the ArkTS VM context for the current call).
@@ -49,6 +83,84 @@ pub type napi_value = *mut napi_value__;
 /// Opaque callback-info handle (carries argv/this/data for a native callback).
 pub enum napi_callback_info__ {}
 pub type napi_callback_info = *mut napi_callback_info__;
+
+/// Opaque persistent-reference handle (`napi_create_reference` out-param).
+/// A `napi_ref` keeps an ArkTS value alive across calls without a live
+/// `napi_env` — used by `NapiCallbackTool`/`NapiStreamCallback` to hold the
+/// ArkTS callback function after the creating call returns.
+/// Mirrors `typedef struct napi_ref__* napi_ref;` (js_native_api_types.h).
+pub enum napi_ref__ {}
+pub type napi_ref = *mut napi_ref__;
+
+/// Opaque thread-safe function handle (`napi_create_threadsafe_function`
+/// out-param). The ONLY cross-thread channel into the ArkTS main thread —
+/// native worker threads cannot `napi_call_function` an ArkTS fn directly.
+/// Mirrors `typedef struct napi_threadsafe_function__* napi_threadsafe_function;`
+/// (node_api_types.h:10).
+pub enum napi_threadsafe_function__ {}
+pub type napi_threadsafe_function = *mut napi_threadsafe_function__;
+
+/// A safe owning handle around a raw `napi_threadsafe_function`.
+///
+/// The tsfn pointer is a handle to a reference-counted object that is
+/// *designed* to be used from any thread (Node-API's spec for tsfn: "a
+/// thread-safe function ... may be called from any thread"). The raw pointer
+/// is not `Send`/`Sync` (a bare `*mut` never is), but the value it points to
+/// is — that's the whole point of tsfn. So we wrap it in a newtype and assert
+/// `Send + Sync`, which is correct for a `napi_threadsafe_function`: the
+/// underlying object refcounts its own lifetime, and a release on any thread
+/// is legal.
+///
+/// Used by `napi_stream`/`napi_callback_tool` so the handle can move across
+/// the tokio worker / ArkTS-main-thread boundary.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+#[derive(Copy, Clone)]
+pub struct NapiThreadsafeFunction(pub napi_threadsafe_function);
+
+// SAFETY: a `napi_threadsafe_function` is reference-counted by the NAPI runtime
+// and may be called/released from any thread. Moving the raw handle between
+// threads is exactly the design intent. The `Send`/`Sync` impls are therefore
+// sound for the wrapped handle.
+unsafe impl Send for NapiThreadsafeFunction {}
+unsafe impl Sync for NapiThreadsafeFunction {}
+
+/// Thread-safe-function call mode. Mirrors `napi_threadsafe_function_call_mode`
+/// (node_api_types.h:19-22). `nonblocking` returns `napi_queue_full` if the
+/// queue is full (caller can retry); `blocking` waits for space.
+#[repr(C)]
+#[derive(PartialEq, Eq, Copy, Clone)]
+#[allow(non_camel_case_types)]
+pub enum napi_threadsafe_function_call_mode {
+    nonblocking = 0,
+    blocking = 1,
+}
+
+/// Thread-safe-function release mode. Mirrors
+/// `napi_threadsafe_function_release_mode` (node_api_types.h:14-17).
+/// `release` says "no more calls from this thread"; `abort` discards the
+/// queue and cancels pending items. Only meaningful with initial_thread_count.
+#[repr(C)]
+#[derive(PartialEq, Eq, Copy, Clone)]
+#[allow(non_camel_case_types)]
+pub enum napi_threadsafe_function_release_mode {
+    release = 0,
+    abort = 1,
+}
+
+/// The `call_js_cb` invoked by the tsfn machinery on the ArkTS main thread:
+/// it receives the (already-extracted) `js_callback`, the `context` set at
+/// `napi_create_threadsafe_function`, and the `data` pointer handed to
+/// `napi_call_threadsafe_function`. Mirrors
+/// `typedef void (*napi_threadsafe_function_call_js)(napi_env, napi_value,
+/// void*, void*)` (node_api_types.h:31-34).
+pub type napi_threadsafe_function_call_js =
+    unsafe extern "C" fn(env: napi_env, js_callback: napi_value, context: *mut c_void, data: *mut c_void);
+
+/// Finalize callback invoked when a resource is GC'd / the env closes.
+/// Mirrors `typedef void (*napi_finalize)(napi_env, void*, void*)`
+/// (js_native_api_types.h:110-113). Used as the tsfn `thread_finalize_cb`.
+pub type napi_finalize =
+    unsafe extern "C" fn(env: napi_env, finalize_data: *mut c_void, finalize_hint: *mut c_void);
 
 /// Result status of every NAPI call. Mirrors `js_native_api_types.h` enum
 /// `napi_status` (`napi_ok = 0`, …). We only need the head of the enum.
@@ -141,6 +253,38 @@ extern "C" {
     ) -> napi_status;
     pub fn napi_create_int32(env: napi_env, value: i32, result: *mut napi_value) -> napi_status;
     pub fn napi_get_value_int32(env: napi_env, value: napi_value, result: *mut i32) -> napi_status;
+    /// Read an i64 from an ArkTS number (M4 sysop handle / model ints).
+    pub fn napi_get_value_int64(env: napi_env, value: napi_value, result: *mut i64) -> napi_status;
+    /// Create an ArkTS number from an i64.
+    pub fn napi_create_int64(env: napi_env, value: i64, result: *mut napi_value) -> napi_status;
+    /// Read a boolean from an ArkTS bool.
+    pub fn napi_get_value_bool(env: napi_env, value: napi_value, result: *mut bool) -> napi_status;
+    /// Read an f64 from an ArkTS number. Used by M4 a2a client for the `timeout`
+    /// arg (a float in the jni signature `jfloat`, crossed as a double here).
+    pub fn napi_get_value_double(env: napi_env, value: napi_value, result: *mut f64) -> napi_status;
+
+    /// Register an env-teardown cleanup hook (M5 / 7.4). The runtime calls
+    /// `fun(arg)` once when the `napi_env` is destroyed — the sanctioned place
+    /// to release the global registries (agents / contexts / mcp / a2a clients)
+    /// so their underlying transports don't outlive the VM. Mirrors
+    /// `napi_add_env_cleanup_hook` (native_api.h:199, @since 11). Used by
+    /// `napi_cleanup::register_env_cleanup_hook`.
+    pub fn napi_add_env_cleanup_hook(
+        env: napi_env,
+        fun: Option<unsafe extern "C" fn(arg: *mut c_void)>,
+        arg: *mut c_void,
+    ) -> napi_status;
+    /// Read a UTF-8 string value into a buffer. Two-pass: pass `buf=null,
+    /// bufsize=0` to query the byte length (incl. NUL) via `result`; then
+    /// allocate and pass `bufsize=len`, get bytes-written (excl. NUL) in
+    /// `result`. M2 uses this in `helpers::extract_string`.
+    pub fn napi_get_value_string_utf8(
+        env: napi_env,
+        value: napi_value,
+        buf: *mut c_char,
+        bufsize: usize,
+        result: *mut usize,
+    ) -> napi_status;
     pub fn napi_get_undefined(env: napi_env, result: *mut napi_value) -> napi_status;
     pub fn napi_set_named_property(
         env: napi_env,
@@ -159,6 +303,82 @@ extern "C" {
         str_: *const c_char,
         length: usize,
         result: *mut napi_value,
+    ) -> napi_status;
+
+    // ---- M3: thread-safe function (tsfn) + persistent reference + call-back
+    // into ArkTS from a native worker thread. All signatures mirror
+    // {node_api.h, node_api_types.h, js_native_api.h}.
+
+    /// Create a persistent reference to an ArkTS value. The ref keeps the value
+    /// alive independent of the current call frame — the tsfn `call_js_cb` may
+    /// need the callback fn after the creating `env`/`napi_value` is gone.
+    pub fn napi_create_reference(
+        env: napi_env,
+        value: napi_value,
+        initial_refcount: u32,
+        result: *mut napi_ref,
+    ) -> napi_status;
+    /// Delete a persistent reference (release the held value). Called when the
+    /// tool/stream callback is torn down — otherwise the ArkTS fn leaks.
+    pub fn napi_delete_reference(env: napi_env, ref_: napi_ref) -> napi_status;
+
+    /// Get the global object (passed as `recv` to `napi_call_function` — the
+    /// `this` the ArkTS callback sees; use global, not the module exports).
+    pub fn napi_get_global(env: napi_env, result: *mut napi_value) -> napi_status;
+
+    /// Call an ArkTS function from the ArkTS main thread. `recv` is the `this`
+    /// for the call, `func` the function value. M3's tsfn `call_js_cb` uses
+    /// this to invoke the ArkTS `onChunk(type, payload)` / tool callback.
+    pub fn napi_call_function(
+        env: napi_env,
+        recv: napi_value,
+        func: napi_value,
+        argc: usize,
+        argv: *const napi_value,
+        result: *mut napi_value,
+    ) -> napi_status;
+
+    /// Wrap an ArkTS function as a thread-safe function. After this, ANY
+    /// thread may `napi_call_threadsafe_function` to schedule a call to the
+    /// ArkTS fn (which runs on the main thread via `call_js_cb`). This is the
+    /// ONLY legal cross-thread call path into ArkTS.
+    ///
+    /// `max_queue_size` bounds the pending queue (0 = unlimited); data flowing
+    /// into the tsfn is opaque `void*` — for one call-site payloads we pass a
+    /// heap `StreamChunk`/`ToolInvoke` box and free it in `call_js_cb` (or a
+    /// finalize hook) to avoid a leak on the abandoned-queue path.
+    pub fn napi_create_threadsafe_function(
+        env: napi_env,
+        func: napi_value,
+        async_resource: napi_value,
+        async_resource_name: napi_value,
+        max_queue_size: usize,
+        initial_thread_count: usize,
+        thread_finalize_data: *mut c_void,
+        thread_finalize_cb: Option<napi_finalize>,
+        context: *mut c_void,
+        call_js_cb: napi_threadsafe_function_call_js,
+        result: *mut napi_threadsafe_function,
+    ) -> napi_status;
+
+    /// Schedule a call to the tsfn's ArkTS fn. `data` is handed to `call_js_cb`
+    /// on the main thread. `nonblocking` returns `napi_queue_full` if the (bounded)
+    /// queue is full; `blocking` waits. Streaming chunks use nonblocking (drop on
+    /// full is acceptable — a slow ArkTS consumer stalls the loop's emission).
+    pub fn napi_call_threadsafe_function(
+        func: napi_threadsafe_function,
+        data: *mut c_void,
+        is_blocking: napi_threadsafe_function_call_mode,
+    ) -> napi_status;
+
+    /// Release the tsfn. `release` = "no more calls from this thread" (queue
+    /// drains then finalize); `abort` = discard the queue immediately. Must be
+    /// called once per thread that called `initial_thread_count` at create —
+    /// for single-shot stream/tool tsfns, release once on a worker (e.g.
+    /// `tokio::task::block_in_place` on the drain side) after the loop ends.
+    pub fn napi_release_threadsafe_function(
+        func: napi_threadsafe_function,
+        mode: napi_threadsafe_function_release_mode,
     ) -> napi_status;
 
     // hilog/log.h — native logging to the same buffer `hdc hilog` reads, so
@@ -283,15 +503,28 @@ unsafe extern "C" fn add_cb(env: napi_env, info: napi_callback_info) -> napi_val
     result
 }
 
-/// Module init: called by the NAPI runtime on `import`. Defines `add` on the
-/// exports object via `napi_define_properties` — the batch path the OHOS CNapi
-/// template and the qwen-audio reference both use (more battle-tested on OHOS
-/// than per-property `napi_set_named_property`, though both are spec-legal).
-/// Written by hand (no `NAPI_MODULE` macro) so the `napi_module` static +
-/// constructor stay explicit and auditable.
+/// Module init: called by the NAPI runtime on `import`. Defines the module's
+/// methods on the exports object via `napi_define_properties` — the batch
+/// path the OHOS CNapi template and the qwen-audio reference both use (more
+/// battle-tested on OHOS than per-property `napi_set_named_property`, though
+/// both are spec-legal). Written by hand (no `NAPI_MODULE` macro) so the
+/// `napi_module` static + constructor stay explicit and auditable.
+///
+/// M1 surface: `add`.
+/// M2 surface: `createReActAgent`, `configure`, `invoke`, `getCard`,
+/// `destroy`, `addTool` (from `react_agent::m2_property_descriptors()`).
+/// M3 surface: `stream`, `addCallbackTool` (from `napi_stream` /
+/// `napi_callback_tool`).
 #[allow(dead_code)]
 pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) -> napi_value {
-    let props: [napi_property_descriptor; 1] = [napi_property_descriptor {
+    // Install the Rust `log` facade → hilog bridge BEFORE any other code runs,
+    // so core/reqwest records during createReActAgent/configure/stream land in
+    // `hdc hilog` (otherwise a failed HTTP call inside the stream worker is
+    // silent — only a `stream_end` frame reaches ArkTS). Safe to call from
+    // module_init (hilog channel is up by import time — see note at lib.rs:588).
+    crate::napi_log::register_hilog_logger();
+    // M1 `add` — static descriptor (the toolchain-spike surface).
+    let mut props: Vec<napi_property_descriptor> = vec![napi_property_descriptor {
         utf8name: b"add\0".as_ptr() as *const c_char,
         name: std::ptr::null_mut(),
         method: Some(add_cb),
@@ -301,7 +534,32 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
         attributes: 0, // napi_default
         data: std::ptr::null_mut(),
     }];
+    // M2 ReAct methods — six descriptors for the sync ReAct surface.
+    props.extend(crate::react_agent::m2_property_descriptors());
+    // M3 stream + callback tool — tsfn-backed async surface.
+    props.push(crate::napi_stream::stream_property_descriptor());
+    props.push(crate::napi_callback_tool::add_callback_tool_property_descriptor());
+    // M4 sysop — local fs/code/shell execution (eight methods).
+    props.extend(crate::napi_sysop::sysop_property_descriptors());
+    // M4 model — LLM invoke/stream/generate + model-call-id (ten methods).
+    props.extend(crate::napi_model::model_property_descriptors());
+    // M4 runner — Runner lifecycle + agent execution + tool dispatch (nine methods).
+    props.extend(crate::napi_runner::runner_property_descriptors());
+    // M4 mcp — MCP client lifecycle + tool calls (seven methods).
+    props.extend(crate::napi_mcp::mcp_property_descriptors());
+    // M4 controller-agent — createControllerAgent/invoke/stream/getCard/destroy (five methods).
+    props.extend(crate::controller_agent::controller_agent_property_descriptors());
+    // M4 context-engine — ceCreate/ceCreateContext/ceContext* (sixteen methods).
+    props.extend(crate::napi_context_engine::context_engine_property_descriptors());
+    // M4 a2a client — a2aCreate/SendMessage/GetTask/CancelTask/Destroy +
+    // SendStreamingStart/PollEvent/SendStreamingStop (pull-mode) + 10
+    // transformer/URL helpers (eighteen methods; server DEFERRED to M5).
+    props.extend(crate::napi_a2a::a2a_property_descriptors());
     let _ = napi_define_properties(env, exports, props.len(), props.as_ptr());
+    // M5 / 7.4 — register the env-teardown cleanup hook so the global
+    // registries (agents / contexts / mcp / a2a / sysop / model) are drained
+    // when the ArkTS VM env is destroyed, not leaked until process exit.
+    crate::napi_cleanup::register_env_cleanup_hook(env);
     exports
 }
 

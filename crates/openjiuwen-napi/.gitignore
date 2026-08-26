@@ -26,6 +26,15 @@ target/
 *.so
 *.hap
 *.abc
+*.har
+
+# ── HAR SDK distribution (Option A) ──────────────────────────────────────────
+# The authoritative .d.ts is at the crate root (index.d.ts). The sdk/ HAR
+# project stages a copy of it + the cross-compiled .so (both ignored by
+# sdk/.gitignore); the example consumes the built .har via a `file:` dep, so it
+# has NO local cpp/types or libs/. Note: the example directory is a nested,
+# ignorable set of .ets/.json5 sources — see its own .gitignore for what DevEco
+# generates there.
 
 # Signing materials live in user home, but if ever dropped here, ignore
 *.p12

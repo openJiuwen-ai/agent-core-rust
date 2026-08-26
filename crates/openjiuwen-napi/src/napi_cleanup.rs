@@ -1,0 +1,88 @@
+//! Environment cleanup hook (M5 / 7.4): tear down the global registries when
+//! the ArkTS VM environment is destroyed.
+//!
+//! OHOS native modules have a stricter lifecycle than a desktop NAPI addon:
+//! the `napi_env` can be torn down (app process exits the VM, or — in test /
+//! hot-reload scenarios — the module is unloaded) while the process and our
+//! `lazy_static` globals (the registries + `TOKIO_RUNTIME`) outlive it. Without
+//! a cleanup hook, every agent / context / mcp / a2a handle ever registered
+//! stays live in its registry HashMap until process exit — the underlying
+//! agent `Arc`s keep their transport / session state open (e.g. an MCP client
+//! connection never gets `disconnect()`ed, an A2A client never gets
+//! `destroy()`ed). Registering `napi_add_env_cleanup_hook` in `module_init`
+//! hands the runtime a `(fn, arg)` pair it calls at env teardown, which is
+//! the sanctioned place to release them.
+//!
+//! # Safety contract
+//!
+//! The cleanup callback runs during env destruction — a restricted context.
+//! We must NOT call `TOKIO_RUNTIME.block_on` here (env already tearing down;
+//! a nested drive can deadlock or touch freed runtime state). Instead we only
+//! **drop the registry maps** (`HashMap::clear`): releasing the stored `Arc`s.
+//! If an agent's transport needs an async `destroy()`, that runs later when
+//! the runtime itself drops at process exit (the runtime is process-global
+//! `lazy_static`, so it outlives the env). This mirrors the jni crate's
+//! `JNI_OnUnload` intent (release global refs) without the JNI attach dance.
+//!
+//! Only the FFI declaration is unconditional (host builds resolve `extern`
+//! symbols lazily); the callback + registration are ohos-gated like the other
+//! surfaces.
+
+// ============================================================
+// OHOS-gated cleanup surface
+// ============================================================
+
+#[cfg(target_env = "ohos")]
+mod napi_cleanup_surface {
+#![allow(dead_code)]
+
+use crate::napi_env;
+
+/// The env-teardown callback handed to `napi_add_env_cleanup_hook`. Runs once
+/// per env at destruction. `arg` is unused (we drain the static registries
+/// directly); we keep the `void*` arg slot because the NAPI signature requires
+/// one and a future hook may want to pass a payload.
+///
+/// Drains, in order: ReAct agent registry, controller-agent registry, model
+/// registry, mcp registry, context-engine registries, a2a client + stream
+/// registries, sysop registry, runner. Each `clear()` releases the `Arc`s;
+/// whichever agent drop impls need the runtime will find it still alive (it's
+/// process-global). We do NOT `block_on` here — see the module safety note.
+pub unsafe extern "C" fn env_cleanup_cb(_arg: *mut std::ffi::c_void) {
+    // ReAct + controller agent registries (registry.rs). `clear` drops the
+    // stored Arc<tokio::Mutex<...>> — the agent's Drop runs here (sync drop).
+    let _ = crate::registry::clear_react_agent_registry();
+    let _ = crate::registry::clear_controller_agent_registry();
+    // The M4 module registries. Each exposes a `clear_*` that drops its map.
+    let _ = crate::napi_model::clear_model_registry();
+    let _ = crate::napi_mcp::clear_mcp_registry();
+    let _ = crate::napi_context_engine::clear_context_engine_registries();
+    let _ = crate::napi_a2a::clear_a2a_registries();
+    let _ = crate::napi_sysop::clear_sysop_registry();
+    // The Runner is process-global state in core; its `release()` is the
+    // documented teardown path. We leave the Runner itself alone (core owns
+    // its lifetime); only the per-handle registries above are ours to clear.
+    log::debug!("openjiuwen-napi env cleanup: registries cleared");
+}
+
+/// Register the env-cleanup hook. Called from `module_init` (ohos-gated) so
+/// the runtime invokes `env_cleanup_cb` at env teardown. Idempotent-ish: NAPI
+/// allows multiple hooks; we register exactly one per `module_init` call.
+/// Failures are non-fatal (logged) — a missing cleanup hook just means the
+/// registries persist until process exit, the pre-7.4 behavior.
+pub unsafe fn register_env_cleanup_hook(env: napi_env) {
+    let st = crate::napi_add_env_cleanup_hook(env, Some(env_cleanup_cb), std::ptr::null_mut());
+    if st != crate::napi_status::ok {
+        // `napi_status` doesn't impl Debug; log the numeric code so a failed
+        // registration is still legible in hilog (non-fatal — see module note).
+        log::warn!(
+            "openjiuwen-napi: napi_add_env_cleanup_hook failed (status {}); \
+             registries will persist until process exit",
+            st as i32
+        );
+    }
+}
+} // end mod napi_cleanup_surface (ohos-gated)
+
+#[cfg(target_env = "ohos")]
+pub use napi_cleanup_surface::register_env_cleanup_hook;

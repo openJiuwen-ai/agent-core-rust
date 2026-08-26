@@ -8,12 +8,34 @@
     // signing, and hvigor will fill `signingConfigs[0]` + set
     // `products[0].signingConfig = "default"` for you. The committed state
     // builds an UNSIGNED hap (SignHap is skipped) — enough for compile checks.
-    "signingConfigs": [],
+    "signingConfigs": [
+      {
+        "name": "default",
+        "type": "HarmonyOS",
+        "material": {
+          "certpath": "C:\\Users\\liwei\\.ohos\\config\\default_demo_napi_hap_plH9a2xJ39DAVO23ZFWFbE-vEFR90dMD2KaVi8unVUI=.cer",
+          "keyAlias": "debugKey",
+          "keyPassword": "0000001B6E42AB8AA667153B0C1C2C0E71577CCA97FA2A85C8DD12662F9CF9CE4A2DB9665C2FD50E08D901",
+          "profile": "C:\\Users\\liwei\\.ohos\\config\\default_demo_napi_hap_plH9a2xJ39DAVO23ZFWFbE-vEFR90dMD2KaVi8unVUI=.p7b",
+          "signAlg": "SHA256withECDSA",
+          "storeFile": "C:\\Users\\liwei\\.ohos\\config\\default_demo_napi_hap_plH9a2xJ39DAVO23ZFWFbE-vEFR90dMD2KaVi8unVUI=.p12",
+          "storePassword": "0000001B7E0E859D39AEE41C49B789ED0DCEF95C36D61D23F1AC61855FE1CE1F04DE4D20FB8BFC5ACFFA30"
+        }
+      }
+    ],
     "products": [
       {
         "name": "default",
+        "signingConfig": "default",
         "compatibleSdkVersion": "5.0.0(12)",
-        "runtimeOS": "HarmonyOS"
+        "targetSdkVersion": "5.0.0(12)",
+        "runtimeOS": "HarmonyOS",
+        "buildOption": {
+          "strictMode": {
+            "caseSensitiveCheck": true,
+            "useNormalizedOHMUrl": true
+          }
+        }
       }
     ],
     "buildModeSet": [

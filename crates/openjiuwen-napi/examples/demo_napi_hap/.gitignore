@@ -7,3 +7,10 @@
 /build
 /entry/build
 /oh-package-lock.json5
+
+# Signed build-profile snapshot — contains encrypted keystore/profile
+# passwords from DevEco auto-signing. Local-only; never commit.
+/build-profile.json5.signed
+
+# Local LLM credentials (DashScope api_key) for the chat demo. Local-only.
+/entry/src/main/ets/config/LocalConfig.ets

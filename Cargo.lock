@@ -1519,6 +1519,19 @@ dependencies = [
 [[package]]
 name = "openjiuwen-napi"
 version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "env_logger",
+ "futures",
+ "lazy_static",
+ "log",
+ "openjiuwen-core",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-stream",
+ "uuid",
+]
 
 [[package]]
 name = "openjiuwen-py"

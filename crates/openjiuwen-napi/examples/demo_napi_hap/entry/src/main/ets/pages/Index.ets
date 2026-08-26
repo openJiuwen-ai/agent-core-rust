@@ -11,7 +11,7 @@
 // `.d.ts` at that path — no `file:` dependency in oh-package.json5 needed.
 
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import * as jiuwen from 'libjiuwenrust_napi.so';
+import * as jiuwen from 'openjiuwen';
 
 const DOMAIN = 0x0000;
 const TAG = 'JiuwenNapiAdd';
