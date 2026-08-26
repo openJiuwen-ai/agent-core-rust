@@ -8,6 +8,7 @@ use crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTa
 use crate::duplexagent::base::duplex_controller_api::DuplexControllerApi;
 use crate::duplexagent::duplex_controller::DuplexController;
 use crate::duplexagent::schema::background_completion::BackgroundCompletionQueryFormatter;
+use crate::duplexagent::schema::gated_tool_barge_cancel::GatedBargeCancelHandler;
 use crate::duplexagent::schema::synthetic_ta_content::InFlightPlaceholderFormatter;
 use crate::single_agent::ability::AbilityManager;
 use crate::single_agent::agent_card::AgentCard;
@@ -45,6 +46,24 @@ pub trait DuplexHostAgent: Send + Sync {
     /// When true, background-completion rounds publish via the async-summary
     /// path. Mirrors java `publishBackgroundCompletionAsAsyncSummary`.
     fn publish_background_completion_as_async_summary(&self) -> bool;
+
+    /// Optional demo hook cancelling stale gated parks on a new user turn —
+    /// mirrors Java `DuplexHostAgent.getGatedBargeCancelHandler()` (null when
+    /// the demo does not register one; rust defaults to `None`).
+    fn get_gated_barge_cancel_handler(&self) -> Option<&dyn GatedBargeCancelHandler> {
+        None
+    }
+
+    /// Progress U* formatter source — mirrors Java `DuplexReActAgent` exposing
+    /// its `ReactRuntimeConfig` (a `ProgressQueryFormatterSource`) so
+    /// `RemoteA2aProgressSpeakBridge` can resolve remote / MCP progress
+    /// formatters. Default `None` (callers fall back to DEFAULT).
+    fn get_progress_query_formatter_source(
+        &self,
+    ) -> Option<&dyn crate::duplexagent::schema::progress_query_formatter_source::ProgressQueryFormatterSource>
+    {
+        None
+    }
 
     /// Demo async SSE sink (`McpAsyncTaskResultSink`) when installed on the
     /// duplex ability manager. Default `None` (core hosts without a sink).

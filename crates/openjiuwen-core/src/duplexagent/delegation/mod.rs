@@ -20,6 +20,7 @@ pub mod interrupted_assistant_xml_closer;
 pub mod pending_remote_delegation;
 pub mod pending_remote_delegation_store;
 pub mod remote_agent_delegation_rail;
+pub mod remote_a2a_progress_speak_bridge;
 pub mod remote_delegation_mcp_task_lifecycle_registry;
 pub mod superseded_host_task_store;
 

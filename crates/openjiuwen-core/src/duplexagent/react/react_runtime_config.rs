@@ -6,9 +6,16 @@
 //! `Vec<BaseMessage>`. Implements `BackgroundCompletionQueryFormatterSource`.
 
 use crate::context_engine::schema::ProcessorSpec;
+use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::{
+    DefaultMcpAsyncTaskProgressQueryFormatter, McpAsyncTaskProgressQueryFormatter,
+};
 use crate::duplexagent::react::background_completion_policy::BackgroundCompletionPolicy;
 use crate::duplexagent::schema::background_completion::{
     BackgroundCompletionQueryFormatter, DefaultBackgroundCompletionQueryFormatter,
+};
+use crate::duplexagent::schema::gated_tool_barge_cancel::GatedBargeCancelHandler;
+use crate::duplexagent::schema::remote_delegation_progress::{
+    DefaultRemoteDelegationProgressQueryFormatter, RemoteDelegationProgressQueryFormatter,
 };
 use crate::duplexagent::schema::synthetic_ta_content::{
     DefaultInFlightPlaceholderFormatter, InFlightPlaceholderFormatter,
@@ -29,6 +36,13 @@ pub struct ReactRuntimeConfig {
     remote_delegation_progress_system_prompt: Option<String>,
     background_completion_query_formatter: Arc<dyn BackgroundCompletionQueryFormatter>,
     in_flight_placeholder_formatter: Arc<dyn InFlightPlaceholderFormatter>,
+    remote_delegation_progress_query_formatter:
+        Arc<dyn RemoteDelegationProgressQueryFormatter>,
+    mcp_async_task_progress_query_formatter: Arc<dyn McpAsyncTaskProgressQueryFormatter>,
+    /// Optional demo hook cancelling stale gated parks on a new user turn —
+    /// mirrors Java `gatedBargeCancelHandler` (null when the demo does not
+    /// register one).
+    gated_barge_cancel_handler: Option<Arc<dyn GatedBargeCancelHandler>>,
     background_completion_policy: BackgroundCompletionPolicy,
     foreground_tool_policy: ToolExposurePolicy,
     context_processors: Vec<ProcessorSpec>,
@@ -80,6 +94,19 @@ impl ReactRuntimeConfig {
     pub fn in_flight_placeholder_formatter(&self) -> &dyn InFlightPlaceholderFormatter {
         self.in_flight_placeholder_formatter.as_ref()
     }
+    pub fn remote_delegation_progress_query_formatter(
+        &self,
+    ) -> &dyn RemoteDelegationProgressQueryFormatter {
+        self.remote_delegation_progress_query_formatter.as_ref()
+    }
+    pub fn mcp_async_task_progress_query_formatter(
+        &self,
+    ) -> &dyn McpAsyncTaskProgressQueryFormatter {
+        self.mcp_async_task_progress_query_formatter.as_ref()
+    }
+    pub fn gated_barge_cancel_handler(&self) -> Option<&dyn GatedBargeCancelHandler> {
+        self.gated_barge_cancel_handler.as_deref()
+    }
     pub fn background_completion_policy(&self) -> &BackgroundCompletionPolicy {
         &self.background_completion_policy
     }
@@ -122,6 +149,21 @@ impl crate::duplexagent::schema::background_completion::BackgroundCompletionQuer
     }
 }
 
+/// Mirrors Java `ProgressQueryFormatterSource`: progress publishers resolve
+/// the remote-delegation / MCP async-task U* formatters from here.
+impl crate::duplexagent::schema::progress_query_formatter_source::ProgressQueryFormatterSource
+    for ReactRuntimeConfig
+{
+    fn remote_delegation_progress_query_formatter(
+        &self,
+    ) -> &dyn RemoteDelegationProgressQueryFormatter {
+        ReactRuntimeConfig::remote_delegation_progress_query_formatter(self)
+    }
+    fn mcp_async_task_progress_query_formatter(&self) -> &dyn McpAsyncTaskProgressQueryFormatter {
+        ReactRuntimeConfig::mcp_async_task_progress_query_formatter(self)
+    }
+}
+
 #[derive(Default)]
 pub struct ReactRuntimeConfigBuilder {
     react_config: Option<ReActAgentConfig>,
@@ -130,6 +172,10 @@ pub struct ReactRuntimeConfigBuilder {
     remote_delegation_progress_system_prompt: Option<String>,
     background_completion_query_formatter: Option<Arc<dyn BackgroundCompletionQueryFormatter>>,
     in_flight_placeholder_formatter: Option<Arc<dyn InFlightPlaceholderFormatter>>,
+    remote_delegation_progress_query_formatter:
+        Option<Arc<dyn RemoteDelegationProgressQueryFormatter>>,
+    mcp_async_task_progress_query_formatter: Option<Arc<dyn McpAsyncTaskProgressQueryFormatter>>,
+    gated_barge_cancel_handler: Option<Arc<dyn GatedBargeCancelHandler>>,
     background_completion_policy: Option<BackgroundCompletionPolicy>,
     foreground_tool_policy: Option<ToolExposurePolicy>,
     context_processors: Vec<ProcessorSpec>,
@@ -170,12 +216,39 @@ impl ReactRuntimeConfigBuilder {
         self.in_flight_placeholder_formatter = Some(formatter);
         self
     }
+    pub fn remote_delegation_progress_query_formatter(
+        mut self,
+        formatter: Arc<dyn RemoteDelegationProgressQueryFormatter>,
+    ) -> Self {
+        self.remote_delegation_progress_query_formatter = Some(formatter);
+        self
+    }
+    pub fn mcp_async_task_progress_query_formatter(
+        mut self,
+        formatter: Arc<dyn McpAsyncTaskProgressQueryFormatter>,
+    ) -> Self {
+        self.mcp_async_task_progress_query_formatter = Some(formatter);
+        self
+    }
+    pub fn gated_barge_cancel_handler(mut self, handler: Arc<dyn GatedBargeCancelHandler>) -> Self {
+        self.gated_barge_cancel_handler = Some(handler);
+        self
+    }
     pub fn background_completion_policy(mut self, policy: BackgroundCompletionPolicy) -> Self {
         self.background_completion_policy = Some(policy);
         self
     }
     pub fn foreground_tool_policy(mut self, policy: ToolExposurePolicy) -> Self {
         self.foreground_tool_policy = Some(policy);
+        self
+    }
+    /// Mirror Java builder `foregroundToolExposure(map)`: parse a
+    /// `ToolExposurePolicy` from a JSON map (demo SPI / config blob). Absent
+    /// or unparsable -> leave the legacy seed fallback in place.
+    pub fn foreground_tool_exposure(mut self, value: &serde_json::Value) -> Self {
+        if let Some(policy) = ToolExposurePolicy::from_map(value) {
+            self.foreground_tool_policy = Some(policy);
+        }
         self
     }
     pub fn context_processors(mut self, processors: Vec<ProcessorSpec>) -> Self {
@@ -221,12 +294,17 @@ impl ReactRuntimeConfigBuilder {
             Some(Arc::clone(&other.background_completion_query_formatter));
         self.in_flight_placeholder_formatter =
             Some(Arc::clone(&other.in_flight_placeholder_formatter));
+        self.remote_delegation_progress_query_formatter =
+            Some(Arc::clone(&other.remote_delegation_progress_query_formatter));
+        self.mcp_async_task_progress_query_formatter =
+            Some(Arc::clone(&other.mcp_async_task_progress_query_formatter));
         self.background_completion_policy = Some(other.background_completion_policy.clone());
         self.foreground_tool_policy = Some(other.foreground_tool_policy.clone());
         self.context_processors = other.context_processors.clone();
         self.history_messages = other.history_messages.clone();
         self.agent_id = other.agent_id.clone();
         self.session_history_loader = other.session_history_loader.clone();
+        self.gated_barge_cancel_handler = other.gated_barge_cancel_handler.clone();
         self.llm_streaming = other.llm_streaming;
         self
     }
@@ -253,6 +331,13 @@ impl ReactRuntimeConfigBuilder {
             in_flight_placeholder_formatter: self
                 .in_flight_placeholder_formatter
                 .unwrap_or_else(|| Arc::new(DefaultInFlightPlaceholderFormatter)),
+            remote_delegation_progress_query_formatter: self
+                .remote_delegation_progress_query_formatter
+                .unwrap_or_else(|| Arc::new(DefaultRemoteDelegationProgressQueryFormatter)),
+            mcp_async_task_progress_query_formatter: self
+                .mcp_async_task_progress_query_formatter
+                .unwrap_or_else(|| Arc::new(DefaultMcpAsyncTaskProgressQueryFormatter)),
+            gated_barge_cancel_handler: self.gated_barge_cancel_handler,
             background_completion_policy: bg_policy,
             foreground_tool_policy: fg_policy,
             context_processors: self.context_processors,

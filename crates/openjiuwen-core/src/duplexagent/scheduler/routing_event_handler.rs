@@ -417,6 +417,42 @@ impl RoutingEventHandler {
         Self::cancel_superseded_host_tasks(&commit_result);
     }
 
+    /// Mirrors Java `cancelStaleGatedStickyIfNeeded`: when the demo registered
+    /// a `GatedBargeCancelHandler`, a new user turn cancels stale gated /
+    /// sticky parks. No-op when the host has no handler (demo default).
+    async fn cancel_stale_gated_sticky_if_needed(
+        &self,
+        session: &Arc<TaskScopedAgentSessionApi>,
+        user_input: &Value,
+    ) {
+        let Some(owner_agent) = self.upgrade_owner() else {
+            return;
+        };
+        let Some(handler) = owner_agent.get_gated_barge_cancel_handler() else {
+            return;
+        };
+        let query = user_input
+            .get("query")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let mut engine = self.context_engine.lock().await;
+        let cancelled = handler.on_new_user_turn(&mut engine, session.get_inner(), &query);
+        drop(engine);
+        if cancelled {
+            crate::common::logging::Loggers::controller().info(&format!(
+                "Barge gated cancel applied sessionId={} queryPreview={}",
+                session.session_id(),
+                if query.len() > 48 {
+                    format!("{}…", &query[..48])
+                } else {
+                    query
+                }
+            ));
+        }
+    }
+
     /// Mirrors Java `cancelSupersededHostTasks`. Does NOT interrupt the host
     /// React thread - cooperative handoff/finish happens in `ReactLoop`
     /// (`after_model` / `after_tool_handoff`); interrupting previously starved
@@ -559,6 +595,8 @@ impl EventHandler for RoutingEventHandler {
         self.commit_in_flight_placeholders_if_enabled(&config, &session, ua_turn_seq)
             .await;
         let user_input = extract_user_input(&event);
+        self.cancel_stale_gated_sticky_if_needed(&session, &user_input)
+            .await;
 
         let registry = self.matcher_registry.read().await.clone();
         let parallel_enabled = registry

@@ -540,3 +540,20 @@ mod tests {
         assert!(McpAsyncTaskProgressPayload::read_progress_payload(&task).is_some());
     }
 }
+
+/// Mirrors Java `McpAsyncTaskProgressQueryFormatter` — injectable U* query
+/// text for MCP async-task progress rounds. Resolved via
+/// `ProgressQueryFormatterSource` (ReactRuntimeConfig implements it); the
+/// default matches Java's `DEFAULT` (legacy `buildSyntheticUserQuery`).
+pub trait McpAsyncTaskProgressQueryFormatter: Send + Sync {
+    fn format(&self, payload: &McpAsyncTaskProgressPayload) -> String;
+}
+
+/// Default formatter — mirrors Java `McpAsyncTaskProgressQueryFormatter.DEFAULT`.
+pub struct DefaultMcpAsyncTaskProgressQueryFormatter;
+
+impl McpAsyncTaskProgressQueryFormatter for DefaultMcpAsyncTaskProgressQueryFormatter {
+    fn format(&self, payload: &McpAsyncTaskProgressPayload) -> String {
+        McpAsyncTaskProgressPayload::build_synthetic_user_query(Some(payload))
+    }
+}
