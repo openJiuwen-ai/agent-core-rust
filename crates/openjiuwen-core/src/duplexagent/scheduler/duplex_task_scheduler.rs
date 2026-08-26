@@ -33,27 +33,20 @@
 //! (no per-task deps state), semantically equivalent; (b)
 //! `TaskExecutorDependencies.event_queue` is `Arc<EventQueue>` (base) but
 //! duplex has `Arc<ParallelEventQueue>` (type mismatch). This drops the Java
-//! `abilityManager`/`contextEngine` fields (unused: pre-built executors +
-//! `sink=None` collapse).
+//! `contextEngine` field, but the `abilityManager` is now used: the execute
+//! pipeline resolves the async-task result sink from it (see
+//! [`TaskExecutePipeline`](super::task_execute_pipeline) — the old `sink=None`
+//! collapse is gone).
 //!
-//! # Chunking
+//! # Module split (mirrors Java sibling classes)
 //!
-//! This file is **2a**: struct + fields + ctor + accessors/setters + session
-//! registration + pure helpers + publish path. NO live `scheduleLoop`/
-//! `executeTask`/`start`/`stop`/`pause`/`cancel` (those are **2b**, where
-//! `RunningTaskEntry::handle` gets a real `JoinHandle`).
-//!
-//! # Faithful collapses / deferrals
-//!
-//! - `publish_failure` / `notify_background_completion_failure`: core
-//!   `AbilityManager` does NOT impl `McpAsyncTaskResultSinkSource`, so the Java
-//!   `abilityManager instanceof AbilityManager` branch is collapsed to
-//!   `sink=None` (no-op) — mirrors the [`BackgroundDelegationResultPublisher`]
-//!   pattern.
-//! - `postRunBackgroundCheckpoint`: needs `snapshot_builder` (session-internal);
-//!   deferred to **2b** (requires the live execute path).
-//! - `pauseTask`/`cancelTask`: executor negotiation via trait defaults; deferred
-//!   to **2b**.
+//! Java `DuplexTaskScheduler` was refactored into four sibling classes in the
+//! gold tree (`SchedulerSessionRegistry` / `BackgroundCompletionPinPolicy` /
+//! `TaskLifecyclePublisher` / `TaskExecutePipeline` + the scheduler shell). The
+//! rust port follows the same boundaries this file used to hold, delegating
+//! session tables, pin policy, lifecycle publishing, and the execute pipeline
+//! to their own modules. This shell keeps the live loop (`start`/`stop`/
+//! `schedule_loop`), pause/cancel, and the accessors.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -64,36 +57,27 @@ use tokio::sync::{Mutex, RwLock};
 use tokio::task::JoinHandle;
 
 use crate::common::exception::BaseError;
-use crate::controller::config::ControllerConfig;
 use crate::controller::modules::task_manager::AsyncTaskManager;
-use crate::controller::schema::controller_output::{
-    ControllerOutputChunk, ControllerOutputPayload,
-};
-use crate::controller::schema::event::{
-    ControllerEvent, TaskCompletionEvent, TaskFailedEvent, TaskInteractionEvent,
-};
+use crate::controller::schema::controller_output::ControllerOutputChunk;
 use crate::controller::task::{Task, TaskFilter, TaskStatus};
-use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
 use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
 use crate::duplexagent::base::duplex_controller_config_support as config_support;
-use crate::duplexagent::base::duplex_controller_parallel_support as parallel_support;
 use crate::duplexagent::base::ua_turn_seq_support;
-use crate::duplexagent::delegation::background_delegation_result_publisher::BackgroundDelegationResultPublisher;
+use crate::duplexagent::duplex_ability_manager::DuplexAbilityManager;
+use crate::duplexagent::scheduler::background_completion_pin_policy::BackgroundCompletionPinPolicy;
 use crate::duplexagent::scheduler::duplex_task_executor::{
     DuplexTaskExecutor, DuplexTaskExecutorRegistry,
 };
 use crate::duplexagent::scheduler::parallel_event_queue::ParallelEventQueue;
-use crate::duplexagent::schema::background_completion::BackgroundDelegationCompletionPayload;
-use crate::duplexagent::schema::deferred_a2a_handoff_settle as deferred_a2a_settle;
-use crate::duplexagent::schema::keys::InFlightDelegationKeys;
-use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
+use crate::duplexagent::scheduler::scheduler_session_registry::SchedulerSessionRegistry;
+use crate::duplexagent::scheduler::task_execute_pipeline::TaskExecutePipeline;
+use crate::duplexagent::scheduler::task_lifecycle_publisher::TaskLifecyclePublisher;
 use crate::duplexagent::ua::session_ua_gate::SessionUaGate;
 use crate::session::agent_session::{AgentSessionApi, TaskScopedAgentSessionApi};
 use crate::single_agent::agent_card::AgentCard;
 
 /// A running task entry — mirrors Java inner class `RunningTaskEntry`
-/// `{executor, taskThread, sessionId}`. In **2a** `handle` is always `None`
-/// (set in **2b** when the live `executeTask` spawns a tokio task).
+/// `{executor, taskThread, sessionId}`.
 #[derive(Default)]
 pub(crate) struct RunningTaskEntry {
     pub(crate) session_id: String,
@@ -122,47 +106,69 @@ pub struct DuplexTaskScheduler {
     event_queue: Arc<ParallelEventQueue>,
     card: AgentCard,
     executor_registry: Arc<DuplexTaskExecutorRegistry>,
-    /// Session id -> primary session (mirrors Java `sessions`).
-    sessions: Arc<RwLock<HashMap<String, Arc<TaskScopedAgentSessionApi>>>>,
-    /// Task id -> task-scoped session (mirrors Java `taskSessions`).
-    task_sessions: Arc<RwLock<HashMap<String, Arc<TaskScopedAgentSessionApi>>>>,
+    session_registry: Arc<SchedulerSessionRegistry>,
+    pin_policy: Arc<BackgroundCompletionPinPolicy>,
+    lifecycle_publisher: Arc<TaskLifecyclePublisher>,
+    execute_pipeline: Arc<TaskExecutePipeline>,
     /// Task id -> running entry (mirrors Java `runningTasks`).
     running_tasks: Arc<Mutex<HashMap<String, RunningTaskEntry>>>,
     session_ua_gate: Arc<RwLock<Option<Arc<SessionUaGate>>>>,
-    /// Releases a background-completion pin (one UA turn) — mirrors Java
-    /// `backgroundCompletionPinReleaser: Consumer<AgentSessionApi>`.
-    background_completion_pin_releaser:
-        Arc<RwLock<Option<Arc<dyn Fn(&TaskScopedAgentSessionApi) + Send + Sync>>>>,
-    /// Deferred pin-release counts per session — mirrors Java
-    /// `deferredBackgroundPinReleases: ConcurrentHashMap<String,Integer>`.
-    deferred_background_pin_releases: Arc<RwLock<HashMap<String, u32>>>,
     /// Whether the live loop is running (mirrors Java `running`).
     running: Arc<AtomicBool>,
 }
 
 impl DuplexTaskScheduler {
     /// Mirrors Java `DuplexTaskScheduler(config, taskManager, contextEngine,
-    /// abilityManager, eventQueue, card)`. `contextEngine`/`abilityManager`
-    /// are dropped (pre-built executors + `sink=None` collapse — see module
-    /// doc); the controller builds `ReActTaskExecutor` itself and registers it.
+    /// abilityManager, eventQueue, card)`. `contextEngine` is dropped
+    /// (pre-built executors — see module doc); `abilityManager` is kept and
+    /// shared with the controller-side agent (the async-task result sink lives
+    /// there, used by the execute pipeline on background-completion failure).
     pub fn new(
         config: DuplexControllerConfig,
         task_manager: Arc<AsyncTaskManager>,
         event_queue: Arc<ParallelEventQueue>,
         card: AgentCard,
+        ability_manager: Arc<DuplexAbilityManager>,
     ) -> Self {
+        let config = Arc::new(RwLock::new(config));
+        let executor_registry = Arc::new(DuplexTaskExecutorRegistry::new());
+        let running_tasks: Arc<Mutex<HashMap<String, RunningTaskEntry>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+
+        let session_registry = Arc::new(SchedulerSessionRegistry::new());
+        let pin_policy = Arc::new(BackgroundCompletionPinPolicy::new(
+            Arc::clone(&task_manager),
+            Arc::clone(&running_tasks),
+        ));
+        let lifecycle_publisher = Arc::new(TaskLifecyclePublisher::new(
+            Arc::clone(&config),
+            Arc::clone(&task_manager),
+            Arc::clone(&event_queue),
+            card.clone(),
+            Arc::clone(&session_registry),
+        ));
+        let execute_pipeline = Arc::new(TaskExecutePipeline::new(
+            Arc::clone(&config),
+            Arc::clone(&task_manager),
+            Arc::clone(&executor_registry),
+            Arc::clone(&ability_manager),
+            Arc::clone(&lifecycle_publisher),
+            Arc::clone(&running_tasks),
+            Arc::clone(&pin_policy),
+        ));
+
         Self {
-            config: Arc::new(RwLock::new(config)),
+            config,
             task_manager,
             event_queue,
             card,
-            executor_registry: Arc::new(DuplexTaskExecutorRegistry::new()),
-            sessions: Arc::new(RwLock::new(HashMap::new())),
-            task_sessions: Arc::new(RwLock::new(HashMap::new())),
-            running_tasks: Arc::new(Mutex::new(HashMap::new())),
+            executor_registry,
+            session_registry,
+            pin_policy,
+            lifecycle_publisher,
+            execute_pipeline,
+            running_tasks,
             session_ua_gate: Arc::new(RwLock::new(None)),
-            background_completion_pin_releaser: Arc::new(RwLock::new(None)),
-            deferred_background_pin_releases: Arc::new(RwLock::new(HashMap::new())),
             running: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -217,15 +223,15 @@ impl DuplexTaskScheduler {
     }
 
     /// Mirrors Java `setBackgroundCompletionPinReleaser(Consumer)`. `None`
-    /// clears it.
+    /// clears it (delegates to the pin policy).
     pub async fn set_background_completion_pin_releaser(
         &self,
         releaser: Option<Arc<dyn Fn(&TaskScopedAgentSessionApi) + Send + Sync>>,
     ) {
-        *self.background_completion_pin_releaser.write().await = releaser;
+        self.pin_policy.set_releaser(releaser).await;
     }
 
-    // ---- session registration ----
+    // ---- session registration (delegates to SchedulerSessionRegistry) ----
 
     /// Mirrors Java `sessions.put(sessionId, session)`.
     pub async fn register_session(
@@ -233,10 +239,9 @@ impl DuplexTaskScheduler {
         session_id: &str,
         session: Arc<TaskScopedAgentSessionApi>,
     ) {
-        self.sessions
-            .write()
-            .await
-            .insert(session_id.to_string(), session);
+        self.session_registry
+            .register_session(session_id, session)
+            .await;
     }
 
     /// Mirrors Java `getSessions().putIfAbsent(sessionId, session)`: register a
@@ -248,31 +253,26 @@ impl DuplexTaskScheduler {
         session_id: &str,
         session: Arc<TaskScopedAgentSessionApi>,
     ) {
-        self.sessions
-            .write()
-            .await
-            .entry(session_id.to_string())
-            .or_insert(session);
+        self.session_registry
+            .register_session_if_absent(session_id, session)
+            .await;
     }
 
     /// Mirrors Java `sessions.remove(sessionId)`.
     pub async fn remove_session(&self, session_id: &str) -> Option<Arc<TaskScopedAgentSessionApi>> {
-        self.sessions.write().await.remove(session_id)
+        self.session_registry.remove_session(session_id).await
     }
 
     /// Mirrors Java `getSessions()` (returns the session ids).
     pub async fn get_sessions(&self) -> Vec<String> {
-        self.sessions.read().await.keys().cloned().collect()
+        self.session_registry.get_sessions().await
     }
 
     /// Read-only session lookup by id (does not remove, unlike
     /// `remove_session`). Used by the mcp.task direct-connection chain to
-    /// resolve the owned `Arc<TaskScopedAgentSessionApi>` for an in-flight task:
-    /// `DuplexAbilityManager::assemble_tool_kwargs` knows only the session id
-    /// (from `ctx.session`) and looks the owned handle up here so the spawned
-    /// async MCP task can outlive the `&AgentSessionApi` borrow.
+    /// resolve the owned `Arc<TaskScopedAgentSessionApi>` for an in-flight task.
     pub async fn get_session(&self, session_id: &str) -> Option<Arc<TaskScopedAgentSessionApi>> {
-        self.sessions.read().await.get(session_id).cloned()
+        self.session_registry.get_session(session_id).await
     }
 
     /// Mirrors Java `registerTaskSession(taskId, session)`.
@@ -281,15 +281,14 @@ impl DuplexTaskScheduler {
         task_id: &str,
         session: Arc<TaskScopedAgentSessionApi>,
     ) {
-        self.task_sessions
-            .write()
-            .await
-            .insert(task_id.to_string(), session);
+        self.session_registry
+            .register_task_session(task_id, session)
+            .await;
     }
 
     /// Mirrors Java `unregisterTaskSession(taskId)`.
     pub async fn unregister_task_session(&self, task_id: &str) {
-        self.task_sessions.write().await.remove(task_id);
+        self.session_registry.unregister_task_session(task_id).await;
     }
 
     /// Mirrors Java `resolveSessionForTask(task)`:
@@ -298,10 +297,7 @@ impl DuplexTaskScheduler {
         &self,
         task: &Task,
     ) -> Option<Arc<TaskScopedAgentSessionApi>> {
-        if let Some(s) = self.task_sessions.read().await.get(&task.task_id).cloned() {
-            return Some(s);
-        }
-        self.sessions.read().await.get(&task.session_id).cloned()
+        self.session_registry.resolve_session_for_task(task).await
     }
 
     /// Resolve the primary session for a session id (mirrors Java
@@ -313,7 +309,7 @@ impl DuplexTaskScheduler {
         &self,
         session_id: &str,
     ) -> Option<Arc<TaskScopedAgentSessionApi>> {
-        self.sessions.read().await.get(session_id).cloned()
+        self.session_registry.resolve_session(session_id).await
     }
 
     // ---- pure helpers ----
@@ -321,9 +317,7 @@ impl DuplexTaskScheduler {
     /// Mirrors Java static `isBackgroundCheckpointRound(Task)`: a background
     /// completion, remote-delegation progress, or MCP async progress task.
     pub fn is_background_checkpoint_round(task: &Task) -> bool {
-        BackgroundDelegationCompletionPayload::is_background_completion_task(task)
-            || RemoteDelegationProgressPayload::is_remote_delegation_progress_task(task)
-            || McpAsyncTaskProgressPayload::is_mcp_async_task_progress_task(task)
+        BackgroundCompletionPinPolicy::is_background_checkpoint_round(task)
     }
 
     /// Mirrors Java `isSessionUaAtomicityEnabled(config)` resolved against the
@@ -367,24 +361,7 @@ impl DuplexTaskScheduler {
     /// Mirrors Java `areAllTasksCompleted(sessionId)`. Empty session-task list
     /// -> `true` (Java logs a warning + returns true).
     pub async fn are_all_tasks_completed(&self, session_id: &str) -> bool {
-        let session_tasks = self
-            .task_manager
-            .get_task(&TaskFilter::by_session_id(session_id))
-            .await
-            .unwrap_or_default();
-        if session_tasks.is_empty() {
-            log::warn!(
-                "DuplexTaskScheduler: no tasks found for session {} when checking completion",
-                session_id
-            );
-            return true;
-        }
-        for t in &session_tasks {
-            if t.status == TaskStatus::Submitted || t.status == TaskStatus::Working {
-                return false;
-            }
-        }
-        true
+        self.lifecycle_publisher.are_all_tasks_completed(session_id).await
     }
 
     /// Mirrors Java `hasActiveForegroundWork(sessionId, excludingTaskId)`.
@@ -397,53 +374,9 @@ impl DuplexTaskScheduler {
         session_id: &str,
         excluding_task_id: Option<&str>,
     ) -> bool {
-        if session_id.is_empty() {
-            return false;
-        }
-        // 1. Running tasks for this session (lock briefly, collect ids, then do
-        //    the async manager lookups outside the lock).
-        let candidate_task_ids: Vec<String> = {
-            let rt = self.running_tasks.lock().await;
-            rt.iter()
-                .filter(|(id, entry)| {
-                    excluding_task_id.map_or(true, |ex| id.as_str() != ex)
-                        && entry.session_id == session_id
-                })
-                .map(|(id, _)| id.clone())
-                .collect()
-        };
-        for tid in candidate_task_ids {
-            let tasks = self
-                .task_manager
-                .get_task(&TaskFilter::by_task_id(&tid))
-                .await
-                .unwrap_or_default();
-            let is_foreground = tasks
-                .first()
-                .map(|t| !Self::is_background_checkpoint_round(t))
-                .unwrap_or(true);
-            if is_foreground {
-                return true;
-            }
-        }
-        // 2. Session tasks that are non-background + Submitted/Working.
-        let session_tasks = self
-            .task_manager
-            .get_task(&TaskFilter::by_session_id(session_id))
+        self.pin_policy
+            .has_active_foreground_work(session_id, excluding_task_id)
             .await
-            .unwrap_or_default();
-        for t in session_tasks {
-            if Some(t.task_id.as_str()) == excluding_task_id {
-                continue;
-            }
-            if Self::is_background_checkpoint_round(&t) {
-                continue;
-            }
-            if t.status == TaskStatus::Submitted || t.status == TaskStatus::Working {
-                return true;
-            }
-        }
-        false
     }
 
     /// Mirrors Java `markUaTurnSkippedIfNeeded(task)`: under UA atomicity, mark
@@ -463,17 +396,11 @@ impl DuplexTaskScheduler {
         gate.mark_skipped(&task.session_id, ua_turn_seq, "cancelled");
     }
 
-    // ---- background-completion pin release ----
+    // ---- background-completion pin release (delegates to the pin policy) ----
 
     /// Mirrors Java `clearDeferredBackgroundPinReleases(sessionId)`.
     pub async fn clear_deferred_background_pin_releases(&self, session_id: &str) {
-        if session_id.is_empty() {
-            return;
-        }
-        self.deferred_background_pin_releases
-            .write()
-            .await
-            .remove(session_id);
+        self.pin_policy.clear_deferred(session_id).await;
     }
 
     /// Mirrors Java `releaseBackgroundCompletionPinIfNeeded(taskId, session)`:
@@ -485,94 +412,23 @@ impl DuplexTaskScheduler {
         task_id: &str,
         session: &TaskScopedAgentSessionApi,
     ) {
-        let releaser = self.background_completion_pin_releaser.read().await.clone();
-        let Some(releaser) = releaser else {
-            return;
-        };
-        let tasks = self
-            .task_manager
-            .get_task(&TaskFilter::by_task_id(task_id))
-            .await
-            .unwrap_or_default();
-        let Some(task) = tasks.into_iter().next() else {
-            return;
-        };
-        let session_id = session.session_id().to_string();
-        if !Self::is_background_checkpoint_round(&task) {
-            self.flush_deferred_background_completion_pins_if_idle(session, task_id)
-                .await;
-            return;
-        }
-        if self
-            .has_active_foreground_work(&session_id, Some(task_id))
-            .await
-        {
-            let mut deferred = self.deferred_background_pin_releases.write().await;
-            let count = deferred.entry(session_id.clone()).or_insert(0);
-            *count += 1;
-            log::info!(
-                "DuplexTaskScheduler: deferring background completion pin release for session {} (foreground work still active), deferredCount={}",
-                session_id,
-                count
-            );
-            return;
-        }
-        releaser(session);
-    }
-
-    /// Mirrors Java `flushDeferredBackgroundCompletionPinsIfIdle(session,
-    /// finishingTaskId)`: if a deferred count exists and no foreground work
-    /// remains, release that many pins.
-    async fn flush_deferred_background_completion_pins_if_idle(
-        &self,
-        session: &TaskScopedAgentSessionApi,
-        finishing_task_id: &str,
-    ) {
-        let session_id = session.session_id().to_string();
-        let pending = *self
-            .deferred_background_pin_releases
-            .read()
-            .await
-            .get(&session_id)
-            .unwrap_or(&0);
-        if pending == 0 {
-            return;
-        }
-        if self
-            .has_active_foreground_work(&session_id, Some(finishing_task_id))
-            .await
-        {
-            return;
-        }
-        let owed = self
-            .deferred_background_pin_releases
-            .write()
-            .await
-            .remove(&session_id)
-            .unwrap_or(0);
-        if owed == 0 {
-            return;
-        }
-        let releaser = self.background_completion_pin_releaser.read().await.clone();
-        let Some(releaser) = releaser else {
-            return;
-        };
-        for _ in 0..owed {
-            releaser(session);
-        }
-        log::info!(
-            "DuplexTaskScheduler: released {} deferred background completion pin(s) for session {}",
-            owed,
-            session_id
-        );
+        self.pin_policy.release_if_needed(task_id, session).await;
     }
 
     /// Mirrors Java `hasActiveForegroundWork`-derived idle check (used by 2b).
     pub async fn has_active_foreground_work_for(&self, session_id: &str) -> bool {
-        self.has_active_foreground_work(session_id, None).await
+        self.pin_policy
+            .has_active_foreground_work(session_id, None)
+            .await
     }
 
-    // ---- publish path ----
+    /// Read-only peek at a session's deferred pin-release count (test observer;
+    /// delegates to the pin policy).
+    pub(crate) async fn deferred_count(&self, session_id: &str) -> u32 {
+        self.pin_policy.deferred_count(session_id).await
+    }
+
+    // ---- publish path (delegates to the lifecycle publisher) ----
 
     /// Mirrors Java `writeTaskStream(session, taskId, chunk)`: parallel mode
     /// routes through the task-scoped writer; otherwise writes to the session
@@ -583,145 +439,41 @@ impl DuplexTaskScheduler {
         task_id: &str,
         chunk: &ControllerOutputChunk,
     ) -> Result<(), BaseError> {
-        if self.is_parallel_session_queries_enabled().await {
-            parallel_support::write_stream_for_task(
-                session,
-                Some(task_id),
-                chunk.to_output_schema(),
-            )
-        } else {
-            session
-                .get_inner()
-                .write_stream(chunk.to_output_schema())
-                .await
-        }
+        self.lifecycle_publisher
+            .write_stream(session, task_id, chunk)
+            .await
     }
 
-    /// Mirrors Java `publishTaskEvent(taskId, session, chunk)`: resolves the
-    /// task, builds the matching `ControllerEvent` (completion / interaction /
-    /// failed), stamps chunk metadata onto the event, and publishes to the
-    /// event queue. Unknown / empty payload types are logged + dropped.
+    /// Mirrors Java `publishTaskEvent(taskId, session, chunk)`.
     async fn publish_task_event(
         &self,
         task_id: &str,
         session: &TaskScopedAgentSessionApi,
         chunk: &ControllerOutputChunk,
     ) {
-        let payload_type = chunk.controller_payload.type_.as_str();
-        if payload_type.is_empty() {
-            log::error!(
-                "DuplexTaskScheduler: cannot publish task event with empty type for task {}",
-                task_id
-            );
-            return;
-        }
-        let tasks = self
-            .task_manager
-            .get_task(&TaskFilter::by_task_id(task_id))
-            .await
-            .unwrap_or_default();
-        let Some(task) = tasks.into_iter().next() else {
-            log::error!(
-                "DuplexTaskScheduler: task {} not found when publishing event {}",
-                task_id,
-                payload_type
-            );
-            return;
-        };
-        let payload_data = chunk.controller_payload.data.clone();
-        let payload_metadata = chunk.controller_payload.metadata.clone();
-        let event: ControllerEvent = match payload_type {
-            "task_completion" => {
-                let mut ev = TaskCompletionEvent::new(payload_data).with_task(task);
-                ev.base.metadata = payload_metadata;
-                ControllerEvent::TaskCompletion(ev)
-            }
-            "task_interaction" => {
-                let mut ev = TaskInteractionEvent::new(payload_data).with_task(task);
-                ev.base.metadata = payload_metadata;
-                ControllerEvent::TaskInteraction(ev)
-            }
-            "task_failed" => {
-                let error_msg = payload_data
-                    .first()
-                    .and_then(|df| df.as_text())
-                    .unwrap_or("Unknown error")
-                    .to_string();
-                let mut task = task;
-                task.error_message = Some(error_msg.clone());
-                // Java mutates the live task reference returned by `getTask`;
-                // rust `get_task` returns owned clones, so persist the
-                // side-effect with an explicit update (clean replace - only
-                // `error_message` changed).
-                self.task_manager.update_task(task.clone()).await;
-                ControllerEvent::TaskFailed(TaskFailedEvent::new(&error_msg).with_task(task))
-            }
-            other => {
-                log::warn!(
-                    "DuplexTaskScheduler: ignoring unknown task event type '{}' for task {}",
-                    other,
-                    task_id
-                );
-                return;
-            }
-        };
-        if let Err(e) = self
-            .event_queue
-            .publish_event(self.card.id(), session.session_id(), event)
-            .await
-        {
-            log::error!(
-                "DuplexTaskScheduler: failed to publish task event for task {}: {}",
-                task_id,
-                e
-            );
-        }
+        self.lifecycle_publisher
+            .publish_task_event_safely(task_id, session, chunk)
+            .await;
     }
 
     /// Mirrors Java `publishTaskEventSafely(taskId, session, chunk)`: a thin
-    /// try/catch wrapper. Rust's `publish_task_event` is infallible (errors are
-    /// logged internally), so this delegates directly.
+    /// try/catch wrapper.
     async fn publish_task_event_safely(
         &self,
         task_id: &str,
         session: &TaskScopedAgentSessionApi,
         chunk: &ControllerOutputChunk,
     ) {
-        self.publish_task_event(task_id, session, chunk).await;
+        self.lifecycle_publisher
+            .publish_task_event_safely(task_id, session, chunk)
+            .await;
     }
 
-    /// Mirrors Java `ensureSessionCompletionSignal(sessionId)`: in non-parallel
-    /// mode, when all tasks are completed, write an `all_tasks_processed`
-    /// terminal chunk to the session stream.
+    /// Mirrors Java `ensureSessionCompletionSignal(sessionId)`.
     pub async fn ensure_session_completion_signal(&self, session_id: &str) {
-        if self.is_parallel_session_queries_enabled().await {
-            return;
-        }
-        if !self.are_all_tasks_completed(session_id).await {
-            return;
-        }
-        let session = self.sessions.read().await.get(session_id).cloned();
-        let Some(session) = session else {
-            return;
-        };
-        let chunk = ControllerOutputChunk::new(
-            0,
-            ControllerOutputPayload::all_tasks_processed(
-                "All tasks have been successfully processed",
-            ),
-        )
-        .with_last_chunk();
-        if let Err(e) = session
-            .get_inner()
-            .write_stream(chunk.to_output_schema())
-            .await
-        {
-            log::error!(
-                "DuplexTaskScheduler: failed to write session completion signal for {}: {}",
-                session_id,
-                e
-            );
-        }
+        self.lifecycle_publisher
+            .ensure_session_completion_signal(session_id)
+            .await;
     }
 
     /// Mirrors Java `handleTaskExecutionFailure(taskId, session, errorMessage)`:
@@ -733,65 +485,24 @@ impl DuplexTaskScheduler {
         session: &TaskScopedAgentSessionApi,
         error_message: &str,
     ) {
-        self.task_manager
-            .update_task_status(task_id, TaskStatus::Failed, Some(error_message))
-            .await;
-        let mut failed_chunk =
-            ControllerOutputChunk::new(0, ControllerOutputPayload::task_failed(error_message))
-                .with_last_chunk();
-        parallel_support::stamp_task_id(&mut failed_chunk, task_id);
-        let _ = self
-            .write_task_stream(session, task_id, &failed_chunk)
-            .await;
-        self.publish_task_event_safely(task_id, session, &failed_chunk)
-            .await;
-        self.notify_background_completion_failure(task_id, session, error_message)
+        self.execute_pipeline
+            .handle_task_execution_failure(task_id, session, error_message)
             .await;
     }
 
     /// Mirrors Java `notifyBackgroundCompletionFailure(taskId, session,
     /// errorMessage)`: for a background-completion task, fail the deferred A2A
     /// handoff settle slot (if any) and publish a failure through the result
-    /// sink. Core `AbilityManager` does not impl `McpAsyncTaskResultSinkSource`,
-    /// so the sink is `None` (no-op) — mirrors the
-    /// [`BackgroundDelegationResultPublisher`] pattern.
+    /// sink resolved from the shared ability manager.
     async fn notify_background_completion_failure(
         &self,
         task_id: &str,
         session: &TaskScopedAgentSessionApi,
         error_message: &str,
     ) {
-        let tasks = self
-            .task_manager
-            .get_task(&TaskFilter::by_task_id(task_id))
-            .await
-            .unwrap_or_default();
-        let Some(task) = tasks.into_iter().next() else {
-            return;
-        };
-        if !BackgroundDelegationCompletionPayload::is_background_completion_task(&task) {
-            return;
-        }
-        let a2a_task_id = task
-            .metadata
-            .as_ref()
-            .and_then(|m| m.as_object())
-            .and_then(|o| o.get(InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID))
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty());
-        if let Some(a2a) = a2a_task_id {
-            // Java passes `new IllegalStateException(errorMessage != null ?
-            // errorMessage : "U*d failed")`; rust `&str` is never null so the
-            // "U*d failed" fallback is dead here — pass the message through.
-            deferred_a2a_settle::fail(a2a, Some(error_message));
-        }
-        BackgroundDelegationResultPublisher::publish_failure(
-            None,
-            session.get_inner(),
-            &task,
-            Some(error_message),
-        );
+        self.execute_pipeline
+            .notify_background_completion_failure(task_id, session, error_message)
+            .await;
     }
 
     // ---- 2b: live schedule loop + execute path + start/stop/pause/cancel ----
@@ -939,191 +650,12 @@ impl DuplexTaskScheduler {
         }
     }
 
-    /// Mirrors Java `executeTaskWrapper(taskId, session)`: runs
-    /// [`Self::execute_task`] under an optional `task_timeout` watchdog
-    /// (java: ScheduledExecutorService that interrupts the thread; rust:
-    /// `tokio::time::timeout` races + drops the future on elapsed), maps any
-    /// failure to [`Self::handle_task_execution_failure`], then ALWAYS runs
-    /// the finally cleanup (remove from `runningTasks`, release the background
-    /// pin, ensure the session completion signal).
+    /// Mirrors Java `executeTaskWrapper(taskId, session)`: runs the execute
+    /// pipeline (timeout wrapper + finally cleanup, see
+    /// [`TaskExecutePipeline::execute_wrapper`]). Returns `()` — the scheduled
+    /// spawn ignores the pipeline result like Java's thread did.
     async fn execute_task_wrapper(&self, task_id: &str, session: Arc<TaskScopedAgentSessionApi>) {
-        let timeout_opt = self.config.read().await.base.task_timeout;
-        let exec_result: Result<(), String> = match timeout_opt {
-            Some(secs) if secs > 0.0 => {
-                match tokio::time::timeout(
-                    Duration::from_secs_f64(secs),
-                    self.execute_task(task_id, Arc::clone(&session)),
-                )
-                .await
-                {
-                    Ok(inner) => inner,
-                    Err(_elapsed) => Err(format!("Task timeout after {} seconds", secs)),
-                }
-            }
-            _ => self.execute_task(task_id, Arc::clone(&session)).await,
-        };
-        if let Err(msg) = &exec_result {
-            log::error!("Task {} execution failed: {}", task_id, msg);
-            self.handle_task_execution_failure(task_id, &session, msg.as_str())
-                .await;
-        }
-        // finally: cleanup always runs (success or failure).
-        self.running_tasks.lock().await.remove(task_id);
-        self.release_background_completion_pin_if_needed(task_id, &session)
-            .await;
-        self.ensure_session_completion_signal(session.session_id())
-            .await;
-    }
-
-    /// Mirrors Java `executeTask(taskId, session)`: set the current task,
-    /// run the body, clear the current task (finally).
-    async fn execute_task(
-        &self,
-        task_id: &str,
-        session: Arc<TaskScopedAgentSessionApi>,
-    ) -> Result<(), String> {
-        parallel_support::set_current_task(session.as_ref(), task_id);
-        let result = self.execute_task_body(task_id, Arc::clone(&session)).await;
-        parallel_support::clear_current_task(session.as_ref());
-        result
-    }
-
-    /// Mirrors Java `executeTaskBody(taskId, session)`: fetch the task (error
-    /// if absent), and for a background checkpoint round `resetRunState` +
-    /// `preRun(Map.of())` before the body, `postRunBackgroundCheckpoint` after.
-    async fn execute_task_body(
-        &self,
-        task_id: &str,
-        session: Arc<TaskScopedAgentSessionApi>,
-    ) -> Result<(), String> {
-        let tasks = self
-            .task_manager
-            .get_task(&TaskFilter::by_task_id(task_id))
-            .await
-            .map_err(|e| format!("Task lookup failed for {task_id}: {e}"))?;
-        let task = tasks
-            .into_iter()
-            .next()
-            .ok_or_else(|| format!("task {} not found", task_id))?;
-        log::info!("Executing task {} (type: {})", task_id, task.task_type);
-        let checkpoint_round = Self::is_background_checkpoint_round(&task);
-        if checkpoint_round {
-            session.get_inner().reset_run_state();
-            let empty = serde_json::Value::Object(serde_json::Map::new());
-            let _ = session.get_inner().pre_run(Some(&empty)).await;
-        }
-        let result = self
-            .execute_task_body_core(task_id, Arc::clone(&session), &task)
-            .await;
-        if checkpoint_round {
-            self.post_run_background_checkpoint(session.as_ref()).await;
-        }
-        result
-    }
-
-    /// Mirrors Java `executeTaskBodyCore(taskId, session, task)`: resolve the
-    /// pre-built executor, stamp it on the running entry, mark WORKING, run
-    /// `execute_ability`, and for each chunk stamp the task id + dispatch on
-    /// payload type (completion/interaction/failed -> update status, publish
-    /// event BEFORE streaming the terminal chunk, then break; processing ->
-    /// stream + continue). `execute_ability` errors propagate to
-    /// [`Self::execute_task_wrapper`].
-    async fn execute_task_body_core(
-        &self,
-        task_id: &str,
-        session: Arc<TaskScopedAgentSessionApi>,
-        task: &Task,
-    ) -> Result<(), String> {
-        let executor = self
-            .executor_registry
-            .get_executor(&task.task_type)
-            .await
-            .ok_or_else(|| format!("No executor registered for task type: {}", task.task_type))?;
-        {
-            let mut rt = self.running_tasks.lock().await;
-            if let Some(entry) = rt.get_mut(task_id) {
-                entry.executor = Some(Arc::clone(&executor));
-            }
-        }
-        self.task_manager
-            .update_task_status(task_id, TaskStatus::Working, None)
-            .await;
-        // Pass the same TaskScoped session (Java `executeAbility(taskId, session)`);
-        // do NOT strip to get_inner() — OUTPUT writes must route by current_task_id.
-        let chunks = executor
-            .execute_ability(task_id, Arc::clone(&session))
-            .await?;
-        for mut chunk in chunks {
-            parallel_support::stamp_task_id(&mut chunk, task_id);
-            let ptype = chunk.controller_payload.type_.as_str();
-            match ptype {
-                "task_completion" => {
-                    log::info!("Task {} completed", task_id);
-                    self.task_manager
-                        .update_task_status(task_id, TaskStatus::Completed, None)
-                        .await;
-                    self.publish_task_event_safely(task_id, session.as_ref(), &chunk)
-                        .await;
-                    let _ = self
-                        .write_task_stream(session.as_ref(), task_id, &chunk)
-                        .await;
-                    break;
-                }
-                "task_interaction" => {
-                    log::info!("Task {} requires interaction", task_id);
-                    self.task_manager
-                        .update_task_status(task_id, TaskStatus::InputRequired, None)
-                        .await;
-                    self.publish_task_event_safely(task_id, session.as_ref(), &chunk)
-                        .await;
-                    let _ = self
-                        .write_task_stream(session.as_ref(), task_id, &chunk)
-                        .await;
-                    break;
-                }
-                "task_failed" => {
-                    log::error!("Task {} failed", task_id);
-                    self.task_manager
-                        .update_task_status(task_id, TaskStatus::Failed, None)
-                        .await;
-                    self.publish_task_event_safely(task_id, session.as_ref(), &chunk)
-                        .await;
-                    let _ = self
-                        .write_task_stream(session.as_ref(), task_id, &chunk)
-                        .await;
-                    break;
-                }
-                _ => {
-                    // "processing" -> stream + continue.
-                    let _ = self
-                        .write_task_stream(session.as_ref(), task_id, &chunk)
-                        .await;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Mirrors Java `postRunBackgroundCheckpoint(session)`. TaskScopedAgentSessionApi
-    /// IS the task-scoped session (java's `instanceof TaskScopedAgentSessionApi`
-    /// branch always holds - Phase 2 collapsed the instanceof to static typing),
-    /// so java calls `session.postRun()` (close emitter + save snapshot).
-    ///
-    /// Rust splits the two halves: the snapshot save happens inside
-    /// `ReactLoop.run`'s finally (`save_contexts_for_agent_session` — the
-    /// message list lives in the ReactLoop/host, which is why the scheduler
-    /// layer cannot construct a `snapshot_builder`). What was missing is the
-    /// emitter close — Java's `postRun()` closes the stream emitter once so a
-    /// closed chat stream does not keep accepting writes. `StreamEmitter::close`
-    /// is CAS-idempotent, so running after ReactLoop's save is safe.
-    async fn post_run_background_checkpoint(&self, session: &TaskScopedAgentSessionApi) {
-        session
-            .get_inner()
-            .get_inner()
-            .stream_writer_manager()
-            .get_stream_emitter()
-            .close()
-            .await;
+        self.execute_pipeline.execute_wrapper(task_id, session).await;
     }
 
     /// Mirrors Java `pauseTask(taskId)`: resolve task + session, fetch the
@@ -1142,7 +674,7 @@ impl DuplexTaskScheduler {
                 return false;
             }
         };
-        let session = match self.sessions.read().await.get(&task.session_id).cloned() {
+        let session = match self.session_registry.get_session(&task.session_id).await {
             Some(s) => s,
             None => {
                 log::error!("Session {} not found for task {}", task.session_id, task_id);
@@ -1207,7 +739,7 @@ impl DuplexTaskScheduler {
                 return false;
             }
         };
-        let session = match self.sessions.read().await.get(&task.session_id).cloned() {
+        let session = match self.session_registry.get_session(&task.session_id).await {
             Some(s) => s,
             None => {
                 log::error!("Session {} not found for task {}", task.session_id, task_id);
@@ -1257,9 +789,11 @@ impl DuplexTaskScheduler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::controller::config::ControllerConfig;
     use crate::controller::modules::{EventHandler, EventHandlerInput};
     use crate::controller::schema::controller_output::ControllerOutputPayload;
     use crate::controller::schema::data_frame::DataFrame;
+    use crate::duplexagent::schema::deferred_a2a_handoff_settle;
     use async_trait::async_trait;
     use serde_json::json;
     use std::sync::atomic::AtomicUsize;
@@ -1315,7 +849,7 @@ mod tests {
         let cfg = make_config(parallel, max_concurrent);
         let tm = Arc::new(AsyncTaskManager::new(cfg.base.clone()));
         let eq = Arc::new(ParallelEventQueue::new(cfg.base.clone()));
-        DuplexTaskScheduler::new(cfg, tm, eq, make_card())
+        DuplexTaskScheduler::new(cfg, tm, eq, make_card(), Arc::new(DuplexAbilityManager::new()))
     }
 
     fn cockpit(session_id: &str) -> Arc<TaskScopedAgentSessionApi> {
@@ -1627,7 +1161,7 @@ mod tests {
         let cp = cockpit("sess-1");
 
         let a2a_id = format!("a2a-notify-{}", line!());
-        let _rx = deferred_a2a_settle::register(&a2a_id);
+        let _rx = deferred_a2a_handoff_settle::register(&a2a_id);
 
         let mut bg = Task::new("sess-1", "t-bg", "react");
         bg.metadata = Some(json!({
@@ -1639,8 +1173,7 @@ mod tests {
         s.notify_background_completion_failure("t-bg", &cp, "bg failed")
             .await;
         // The receiver should now carry the synthetic failure payload.
-        // (re-fetch the receiver to observe the settled value)
-        let rx = deferred_a2a_settle::register(&a2a_id);
+        let rx = deferred_a2a_handoff_settle::register(&a2a_id);
         let borrowed = rx.borrow();
         assert!(borrowed.is_some(), "a2a settle slot should be resolved");
         assert_eq!(borrowed.as_ref().unwrap()["error"], json!(true));
@@ -1699,12 +1232,7 @@ mod tests {
             "should defer while foreground work active"
         );
         // A deferred count was recorded.
-        let pending = *s
-            .deferred_background_pin_releases
-            .read()
-            .await
-            .get("sess-1")
-            .unwrap_or(&0);
+        let pending = s.deferred_count("sess-1").await;
         assert_eq!(pending, 1);
 
         // Complete the foreground task -> flush releases the deferred pin.

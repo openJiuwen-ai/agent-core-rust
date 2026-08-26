@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use serde_json::Value;
 
 use crate::duplexagent::base::remote_tool_stream_tracker::RemoteToolStreamTracker;
+use crate::duplexagent::schema::keys::ResultTypeKeys;
 use crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter;
 
 /// `(session_id, tool_call_id, tool_name, delta, display_style) -> accepted`
@@ -337,10 +338,10 @@ fn should_forward_to_tool_column(event: &Value) -> bool {
         let stage = metadata.get("stage").map(|s| s.as_str()).unwrap_or("");
         return stage.eq_ignore_ascii_case("working") || stage.eq_ignore_ascii_case("cancelled");
     }
-    if result_type.eq_ignore_ascii_case("answer")
-        || result_type.eq_ignore_ascii_case("complete")
-        || result_type.eq_ignore_ascii_case("completed")
-    {
+    // Terminal settle types (answer / completed / error) — mirrors Java
+    // `ResultTypeKeys.isTerminal`. The old `complete` (singular) branch was a
+    // rust-only extension not present in Java gold; dropped to align.
+    if ResultTypeKeys::is_terminal(Some(&result_type)) {
         return true;
     }
     false
@@ -477,8 +478,21 @@ fn resolve_artifact_status(event: &Value) -> Option<i64> {
 mod tests {
     use super::*;
 
+    /// Serializes the tests that mutate the process-wide [`bridges`]/`live_push_slot`
+    /// maps. They run in parallel by default, and each test brackets itself with
+    /// `clear_all()` at entry/exit without holding the map lock between calls —
+    /// another test's `bind`/`clear_all` can land in that window, so the
+    /// shared-map tests race (observed flaky `resolve_refuses_ambiguous_tool_name`
+    /// on macOS). A `&'static Mutex<()>` with RAII guard keeps the ordering
+    /// while leaving every object-local lock untouched.
+    fn test_lock() -> &'static Mutex<()> {
+        static CELL: OnceLock<Mutex<()>> = OnceLock::new();
+        CELL.get_or_init(|| Mutex::new(()))
+    }
+
     #[test]
     fn forward_without_emitter_is_noop() {
+        let _lock = test_lock().lock().unwrap();
         clear_all();
         forward_host_event(&serde_json::json!({"output": "hi"}), "navi-agent");
         clear_all();
@@ -492,6 +506,7 @@ mod tests {
 
     #[test]
     fn bind_visible_across_logical_threads() {
+        let _lock = test_lock().lock().unwrap();
         clear_all();
         assert!(!has_emitter());
         bind(None, "sess-1", "call-1", "navi-agent");
@@ -502,6 +517,7 @@ mod tests {
 
     #[test]
     fn overlapping_binds_do_not_overwrite() {
+        let _lock = test_lock().lock().unwrap();
         clear_all();
         bind(None, "sess-1", "call-1", "navi-agent");
         bind(None, "sess-1", "call-2", "navi-agent");
@@ -519,6 +535,7 @@ mod tests {
 
     #[test]
     fn resolve_refuses_ambiguous_tool_name() {
+        let _lock = test_lock().lock().unwrap();
         clear_all();
         bind(None, "sess-1", "call-1", "navi-agent");
         bind(None, "sess-1", "call-2", "navi-agent");
@@ -534,6 +551,7 @@ mod tests {
 
     #[test]
     fn resolve_single_slot_without_call_id() {
+        let _lock = test_lock().lock().unwrap();
         clear_all();
         bind(None, "sess-1", "call-1", "navi-agent");
         let map = bridges().lock().unwrap();

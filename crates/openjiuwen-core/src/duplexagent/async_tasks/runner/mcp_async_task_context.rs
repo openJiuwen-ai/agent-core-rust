@@ -905,9 +905,10 @@ mod tests {
     use crate::context_engine::engine::ContextEngine;
     use crate::controller::config::ControllerConfig;
     use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
+    use crate::duplexagent::duplex_ability_manager::DuplexAbilityManager;
     use crate::duplexagent::duplex_controller::DuplexController;
     use crate::session::agent_session::{AgentSessionApi, TaskScopedAgentSessionApi};
-    use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
+    use crate::single_agent::ability::AbilityManager;
     use crate::single_agent::agent_card::AgentCard;
     use std::sync::Mutex as StdMutex;
 
@@ -915,7 +916,7 @@ mod tests {
         DuplexController::new(
             AgentCard::new("duplex-ctx", "Duplex", "ctx test"),
             DuplexControllerConfig::new(ControllerConfig::default()),
-            BaseAbilityManager::new(),
+            Arc::new(DuplexAbilityManager::new()),
             ContextEngine::new(ContextEngineConfig::default()),
         )
         .await
