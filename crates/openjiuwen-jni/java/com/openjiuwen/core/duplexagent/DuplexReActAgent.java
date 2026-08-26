@@ -406,9 +406,10 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
             }
             case WORKER -> {
                 if (duplex.isEnableSessionUaAtomicity()) {
-                    // InFlightLocalToolInterruptRail is sunk into the rust core
-                    // (before/after tool call inside run_single_tool_call);
-                    // keep the history rails on the JVM side.
+                    // BackgroundHistoryRail is installed by the rust core
+                    // under WORKER + UA atomicity (AbandonedCall is not —
+                    // extension gold does not scrub). JVM must not
+                    // double-install. (forWorkerUaAtomicity returns empty.)
                     next.addAll(DuplexDelegationRails.forWorkerUaAtomicity(
                             toWorkerBgHistory(duplex.getWorkerBgHistoryMode())));
                 }
@@ -417,7 +418,12 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
             }
         }
         if (duplex.isAllowParallelSessionQueries()) {
-            next.add(DuplexDelegationRails.forParallelSessionQueries());
+            // TaskScopedModelFilterRail is installed by the rust core; the
+            // JVM twin is suppressed (returns null) to avoid double filtering.
+            AgentRail parallelRail = DuplexDelegationRails.forParallelSessionQueries();
+            if (parallelRail != null) {
+                next.add(parallelRail);
+            }
         }
         for (AgentRail rail : next) {
             registerRail(rail);

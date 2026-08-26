@@ -16,6 +16,8 @@ pub(crate) mod reactloop;
 pub mod react_runtime_config;
 pub mod react_task_executor;
 pub mod session_history_loader;
+pub mod background_history_rail;
+pub mod provider_history_sanitize_rail;
 pub mod task_scoped_model_filter_rail;
 pub mod tool_exposure_policy;
 

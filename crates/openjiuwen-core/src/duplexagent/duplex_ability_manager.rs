@@ -54,6 +54,7 @@ use crate::duplexagent::async_tasks::api::mcp_async_task_result_sink_source::Mcp
 use crate::duplexagent::async_tasks::tool::async_mcp_tool::AsyncTaskKwargs;
 use crate::duplexagent::delegation::barge_jvm_mirror;
 use crate::duplexagent::delegation::background_delegation_result_publisher::BackgroundDelegationResultPublisher;
+#[cfg(test)]
 use crate::duplexagent::delegation::delegation_tool_args_util;
 use crate::duplexagent::delegation::in_flight_delegation_registry::InFlightDelegationRegistry;
 use crate::duplexagent::delegation::pending_remote_delegation_store::PendingRemoteDelegationStore;
@@ -61,6 +62,7 @@ use crate::duplexagent::delegation::remote_agent_delegation_rail::{
     AfterToolCallOutcome, RemoteAgentDelegationRail,
 };
 use crate::duplexagent::delegation::remote_delegation_mcp_task_lifecycle_registry::mark_terminal as mark_mcp_task_terminal;
+#[cfg(test)]
 use crate::duplexagent::delegation::PendingRemoteDelegation;
 use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
 use crate::duplexagent::base::duplex_controller_config::RailRole;
@@ -68,6 +70,7 @@ use crate::duplexagent::delegation::in_flight_completed_tool_store::InFlightComp
 use crate::duplexagent::schema::background_delegation_completion_payload::BackgroundDelegationCompletionPayload;
 use crate::duplexagent::schema::deferred_a2a_handoff_settle;
 use crate::duplexagent::schema::keys::InFlightDelegationKeys;
+#[cfg(test)]
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::foundation::llm::message::BaseMessage;
 use crate::session::agent_session::AgentSessionApi;
@@ -86,8 +89,10 @@ use crate::single_agent::ability_execution_error::AbilityExecutionError;
 use crate::single_agent::agent_card::AgentCard;
 use crate::single_agent::rail::{
     AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, RailError,
-    RailExecutor, RailOutcome, SessionRef, ToolCallInputsWithMeta,
+    RailExecutor, RailOutcome, ToolCallInputsWithMeta,
 };
+#[cfg(test)]
+use crate::single_agent::rail::SessionRef;
 
 /// `_skip_tool` extra key (java `ctx.getExtra().get("_skip_tool")`).
 const SKIP_TOOL_EXTRA_KEY: &str = "_skip_tool";
@@ -125,90 +130,6 @@ fn resolve_a2a_task_id_for_dispatch(
     deferred_a2a_handoff_settle::current_a2a_task_id()
 }
 
-/// Fill missing remote-agent tool args that Java rails normally inject before
-/// dispatch (`DemoRemoteAgentArgsRail` subtask→query / `deviceId`,
-/// `RemoteAgentDelegationRail` sticky `conversation_id`). No-op for non-`*-agent`
-/// tools. JNI BeforeToolCall rails mutate a Java-side copy that is not written
-/// back into Rust tool args — these defaults keep the A2A wire path aligned.
-fn apply_remote_agent_arg_defaults(tool_call: &mut ToolCall, session: Option<&dyn SessionRef>) {
-    if !delegation_tool_args_util::is_remote_agent_tool(&tool_call.name) {
-        return;
-    }
-    let mut args = delegation_tool_args_util::parse_args(&tool_call.arguments);
-
-    let has_query = args
-        .get("query")
-        .and_then(|v| v.as_str())
-        .map(|s| !s.trim().is_empty())
-        .unwrap_or(false);
-    if !has_query {
-        if let Some(subtask) = args
-            .get("subtask")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            args.insert("query".to_string(), Value::String(subtask.to_string()));
-        }
-    }
-
-    let has_conversation_id = args
-        .get("conversation_id")
-        .and_then(|v| v.as_str())
-        .map(|s| !s.trim().is_empty())
-        .unwrap_or(false);
-    if !has_conversation_id {
-        if let Some(session_id) = session
-            .and_then(|s| s.as_agent_session_api())
-            .map(|s| s.session_id().to_string())
-            .filter(|s| !s.trim().is_empty())
-        {
-            let child =
-                PendingRemoteDelegation::build_child_conversation_id(&session_id, &tool_call.name);
-            args.insert("conversation_id".to_string(), Value::String(child));
-        }
-    }
-
-    // Mirror DemoRemoteAgentArgsRail: fill deviceId from session env when the
-    // LLM omitted it (required for DA Context Hub / metadata on A2A outbound).
-    let has_device_id = args
-        .get("deviceId")
-        .and_then(|v| v.as_str())
-        .map(|s| !s.trim().is_empty())
-        .unwrap_or(false);
-    if !has_device_id {
-        if let Some(device_id) = session
-            .and_then(|s| s.as_agent_session_api())
-            .and_then(|s| s.get_env("deviceId"))
-            .and_then(|v| match v {
-                Value::String(s) => {
-                    let t = s.trim().to_string();
-                    if t.is_empty() {
-                        None
-                    } else {
-                        Some(t)
-                    }
-                }
-                other => {
-                    let t = other
-                        .as_str()
-                        .map(|s| s.trim().to_string())
-                        .unwrap_or_else(|| other.to_string());
-                    let t = t.trim().trim_matches('"').to_string();
-                    if t.is_empty() {
-                        None
-                    } else {
-                        Some(t)
-                    }
-                }
-            })
-        {
-            args.insert("deviceId".to_string(), Value::String(device_id));
-        }
-    }
-
-    tool_call.arguments = delegation_tool_args_util::to_json(&args);
-}
 
 /// Duplex `AbilityManager` with optional parallel tool execution and the
 /// mcp.task direct-connection chain.
@@ -406,7 +327,7 @@ impl DuplexAbilityManager {
         // multi-turn remote DA resume (e.g. navi 「第一个」) keeps working on
         // the rust thin-shell path.
         let mut effective_call = single_tool_call.clone();
-        apply_remote_agent_arg_defaults(&mut effective_call, tool_ctx.session);
+        crate::duplexagent::ability::remote_a2a_tool_executor::apply_remote_agent_arg_defaults(&mut effective_call, tool_ctx.session);
         // Delegation rail parity on the rust side (beforeToolCall), gated by
         // the rail role: HOST runs RemoteAgentDelegationRail (remote `*-agent`
         // tools), WORKER runs InFlightLocalToolInterruptRail (local tools).
@@ -896,8 +817,19 @@ impl DuplexAbilityManager {
     ) -> ToolExecutionEntry {
         let extra = ctx.extra.clone();
         let mut tool_ctx = Self::build_tool_context(ctx, single_tool_call, extra);
-        self.run_single_tool_call(&mut tool_ctx, single_tool_call, session, tag)
-            .await
+        let entry = self
+            .run_single_tool_call(&mut tool_ctx, single_tool_call, session, tag)
+            .await;
+        // Mirror Java `mergeExtra(toolCtx, parentCtx)` (finally path): merge
+        // the tool ctx's extra (rails + tool side effects) back onto the
+        // parent ctx. The execute surface holds `&AgentCallbackContext`
+        // (immutable), so the writeback goes through rail_writeback
+        // (`apply_pending_extra` merges onto the live ctx at the caller).
+        // `_skip_tool` is internal and removed first, like Java's finally.
+        let mut merged = tool_ctx.extra.clone();
+        merged.remove(SKIP_TOOL_EXTRA_KEY);
+        crate::single_agent::rail_writeback::stash_extra(merged);
+        entry
     }
 
     /// Mirror Java `DuplexAbilityManager.resolveTaskClientCapabilities(toolName,
@@ -1063,18 +995,18 @@ mod tests {
     use crate::runner::runner::Runner;
 
     #[test]
-    fn remote_agent_defaults_mirror_subtask_and_sticky_conversation_id() {
+    fn remote_agent_defaults_mirror_subtask_and_per_call_conversation_id() {
+        // Mirrors Java `RemoteA2aToolExecutor.execute`'s
+        // `putIfAbsent("conversation_id", sessionId + ":" + callId)` fallback
+        // (the rails normally inject the sticky delegate id first).
         let session = AgentSessionApi::create(Some("sess-host"), None, SessionAgentCard::None);
         let mut call = ToolCall::new("c1", "navi-agent", r#"{"subtask":"第一个"}"#);
-        apply_remote_agent_arg_defaults(&mut call, Some(&session as &dyn SessionRef));
+        crate::duplexagent::ability::remote_a2a_tool_executor::apply_remote_agent_arg_defaults(&mut call, Some(&session as &dyn SessionRef));
         let args = delegation_tool_args_util::parse_args(&call.arguments);
         assert_eq!(args.get("query").and_then(|v| v.as_str()), Some("第一个"));
         assert_eq!(
             args.get("conversation_id").and_then(|v| v.as_str()),
-            Some(
-                PendingRemoteDelegation::build_child_conversation_id("sess-host", "navi-agent")
-                    .as_str()
-            )
+            Some("sess-host:c1")
         );
     }
 
@@ -1085,7 +1017,7 @@ mod tests {
             "navi-agent",
             r#"{"subtask":"第一个","query":"保留","conversation_id":"sticky"}"#,
         );
-        apply_remote_agent_arg_defaults(&mut call, None);
+        crate::duplexagent::ability::remote_a2a_tool_executor::apply_remote_agent_arg_defaults(&mut call, None);
         let args = delegation_tool_args_util::parse_args(&call.arguments);
         assert_eq!(args.get("query").and_then(|v| v.as_str()), Some("保留"));
         assert_eq!(
@@ -1101,7 +1033,7 @@ mod tests {
         let session =
             AgentSessionApi::create(Some("sess-host"), Some(&envs), SessionAgentCard::None);
         let mut call = ToolCall::new("c1", "navi-agent", r#"{"query":"导航去陆家嘴"}"#);
-        apply_remote_agent_arg_defaults(&mut call, Some(&session as &dyn SessionRef));
+        crate::duplexagent::ability::remote_a2a_tool_executor::apply_remote_agent_arg_defaults(&mut call, Some(&session as &dyn SessionRef));
         let args = delegation_tool_args_util::parse_args(&call.arguments);
         assert_eq!(
             args.get("deviceId").and_then(|v| v.as_str()),
@@ -1120,7 +1052,7 @@ mod tests {
             "navi-agent",
             r#"{"query":"导航去陆家嘴","deviceId":"explicit-device"}"#,
         );
-        apply_remote_agent_arg_defaults(&mut call, Some(&session as &dyn SessionRef));
+        crate::duplexagent::ability::remote_a2a_tool_executor::apply_remote_agent_arg_defaults(&mut call, Some(&session as &dyn SessionRef));
         let args = delegation_tool_args_util::parse_args(&call.arguments);
         assert_eq!(
             args.get("deviceId").and_then(|v| v.as_str()),

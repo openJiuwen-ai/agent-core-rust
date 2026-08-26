@@ -172,6 +172,13 @@ pub fn register_duplex_react_agent_methods(env: &mut JNIEnv) {
                 as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
+            name: jni::strings::JNIString::from("forwardRemoteProgress"),
+            // (agentId, toolName, eventJson) — mid-flight A2A progress event
+            // from the Java thin-shell streaming callback into rust core.
+            sig: jni::strings::JNIString::from("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
+            fn_ptr: duplex_native_forward_remote_progress as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
             name: jni::strings::JNIString::from("destroy"),
             sig: jni::strings::JNIString::from("()V"),
             fn_ptr: duplex_native_destroy as *mut std::ffi::c_void,
@@ -319,9 +326,23 @@ pub extern "system" fn duplex_native_create(
         .remote_delegation_progress_system_prompt(remote_prompt)
         .background_completion_query_formatter(
             crate::jni_bg_completion_formatter::JniHostBackgroundCompletionQueryFormatter::arc(
-                formatter_agent_id,
+                formatter_agent_id.clone(),
             ),
-        );
+        )
+        // Java ReactRuntimeConfig strategy objects (in-flight synthetic TA
+        // formatter + session history loader) live on the Java host only; the
+        // wrappers resolve them via bindJavaHost at call time and fall back to
+        // rust DEFAULT when absent.
+        .in_flight_placeholder_formatter(
+            crate::jni_runtime_config_bridges::JniInFlightPlaceholderFormatter::arc(
+                formatter_agent_id.clone(),
+            ),
+        )
+        .session_history_loader(Arc::new(
+            crate::jni_runtime_config_bridges::JniSessionHistoryLoader::new(
+                formatter_agent_id.clone(),
+            ),
+        ));
     if let Some(policy) = bg_policy {
         builder = builder.background_completion_policy(policy);
     }
@@ -886,6 +907,49 @@ pub extern "system" fn duplex_native_publish_mcp_progress(
         &mut env,
         &serde_json::json!({ "published": true, "kind": "mcp_progress" }),
     )
+}
+
+/// Forward a mid-flight A2A progress event from the Java thin-shell streaming
+/// callback into rust core (`remote_a2a_progress_speak_bridge::forward`).
+///
+/// The host agent is resolved from the registry; session / emitter / engine
+/// are not available on this JNI path, so speak / text-delta / context-commit
+/// degrade to their `None` branches (async sink publish + lifecycle tracking
+/// still run). Mirrors Java `RemoteA2aToolExecutor.execute`'s event callback
+/// calling `RemoteA2aProgressSpeakBridge.forward`.
+#[no_mangle]
+pub extern "system" fn duplex_native_forward_remote_progress(
+    mut env: JNIEnv,
+    _class: JClass,
+    agent_id: JString,
+    tool_name: JString,
+    event_json: JString,
+) {
+    let agent_id = extract_jstring(&mut env, agent_id);
+    let tool_name_str = extract_jstring(&mut env, tool_name);
+    let event_str = extract_jstring(&mut env, event_json);
+    let Some(agent_arc) = get_duplex_react_agent(&agent_id) else {
+        return;
+    };
+    let event: serde_json::Value = match serde_json::from_str(&event_str) {
+        Ok(v) => v,
+        Err(_) => return,
+    };
+    if event.is_null() {
+        return;
+    }
+    crate::TOKIO_RUNTIME.block_on(async move {
+        let host: &dyn openjiuwen_core::duplexagent::base::DuplexHostAgent = agent_arc.as_ref();
+        openjiuwen_core::duplexagent::delegation::remote_a2a_progress_speak_bridge::forward(
+            &event,
+            Some(host),
+            None,
+            None,
+            &tool_name_str,
+            None,
+        )
+        .await;
+    });
 }
 
 #[no_mangle]

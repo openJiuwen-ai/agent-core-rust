@@ -64,6 +64,10 @@ pub(crate) async fn invoke_tools(
     let entries = ability_manager
         .execute(ctx, tool_calls, None, agent_tag)
         .await;
+    // Mirror Java `DuplexAbilityManager.mergeExtra(toolCtx, parentCtx)`: the
+    // execute path stashed the tool ctx's extra onto rail_writeback; merge it
+    // onto the live loop ctx (ctx is `&mut` here).
+    crate::single_agent::rail_writeback::apply_pending_extra(ctx);
     if let Some(ff) = crate::single_agent::rail_writeback::take_parent_force_finish() {
         ctx.request_force_finish(ff);
     }

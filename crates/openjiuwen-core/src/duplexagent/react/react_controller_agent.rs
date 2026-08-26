@@ -38,6 +38,8 @@ use crate::duplexagent::async_tasks::rails::mcp_input_resp_rail::McpInputRespRai
 use crate::duplexagent::base::{
     DuplexControllerApi, DuplexControllerConfig, DuplexHostAgent, RailRole, WorkerBgHistoryMode,
 };
+use crate::duplexagent::react::background_history_rail::{BackgroundHistoryMode, BackgroundHistoryRail};
+use crate::duplexagent::react::task_scoped_model_filter_rail::TaskScopedModelFilterRail;
 use crate::duplexagent::duplex_ability_manager::DuplexAbilityManager;
 use crate::duplexagent::duplex_controller::{DuplexController, ParallelControllerStream};
 use crate::duplexagent::react::background_completion_policy::ResultDelivery;
@@ -46,6 +48,7 @@ use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
 use crate::duplexagent::react::react_task_executor::ReActTaskExecutor;
 use crate::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor;
 use crate::duplexagent::scheduler::routing_event_handler::RoutingEventHandler;
+use crate::duplexagent::schema::gated_tool_barge_cancel::GatedBargeCancelHandler;
 use crate::duplexagent::schema::keys::InFlightDelegationKeys;
 use crate::duplexagent::schema::synthetic_ta_content::InFlightPlaceholderFormatter;
 use crate::foundation::tool::tool_card::ToolCard;
@@ -575,7 +578,7 @@ impl DuplexReActAgent {
                 .config
                 .write()
                 .expect("DuplexReActAgent config lock poisoned") = merged.clone();
-            self.controller.set_config(merged).await;
+            self.controller.set_config(merged.clone()).await;
             self.apply_shared_buffer_lock_flag();
             self.controller
                 .wire_ua_atomicity(Some(self.react_loop.as_ref()))
@@ -585,6 +588,31 @@ impl DuplexReActAgent {
             // core rail; the JNI shell only forwards the flag.
             if enable_mcp_input_resp {
                 self.register_rail_shared(Box::new(McpInputRespRail::default()))
+                    .await?;
+            }
+            // Mirrors extension `DuplexReActAgent.applyStandardDelegationRails`
+            // (WORKER + UA atomicity -> `DuplexDelegationRails.forWorkerUaAtomicity`
+            // = worker interrupt + BackgroundHistoryRail only; parallel session
+            // queries -> `forParallelSessionQueries` = TaskScopedModelFilterRail).
+            // AbandonedCallHistoryFilterRail is **not** installed — extension
+            // gold removed it (keep barge timeline; rust module stays optional).
+            // ProviderHistorySanitizeRail stays opt-in (not default-installed).
+            // JNI shell must NOT install Java twins (double history merge /
+            // double filter).
+            if merged.rail_role() == RailRole::Worker && merged.enable_session_ua_atomicity() {
+                let mode = match merged.worker_bg_history_mode() {
+                    WorkerBgHistoryMode::Isolated => BackgroundHistoryMode::Isolated,
+                    WorkerBgHistoryMode::FullSession => BackgroundHistoryMode::FullSession,
+                    WorkerBgHistoryMode::SincePlaceholder => BackgroundHistoryMode::SincePlaceholder,
+                };
+                self.register_rail_shared(Box::new(BackgroundHistoryRail::new(
+                    mode,
+                    self.context_engine(),
+                )))
+                .await?;
+            }
+            if merged.allow_parallel_session_queries() {
+                self.register_rail_shared(Box::new(TaskScopedModelFilterRail::new()))
                     .await?;
             }
         }
@@ -724,6 +752,21 @@ impl DuplexHostAgent for DuplexReActAgent {
         // java falls back to DEFAULT when runtimeConfig/formatter is null; both
         // are always present in rust (non-Option fields), so the null branch is dead.
         self.runtime_config.in_flight_placeholder_formatter()
+    }
+
+    fn get_gated_barge_cancel_handler(&self) -> Option<&dyn GatedBargeCancelHandler> {
+        // Mirrors Java `DuplexReActAgent.getGatedBargeCancelHandler()`:
+        // runtimeConfig.getGatedBargeCancelHandler() (null when unset).
+        self.runtime_config.gated_barge_cancel_handler()
+    }
+
+    fn get_progress_query_formatter_source(
+        &self,
+    ) -> Option<&dyn crate::duplexagent::schema::progress_query_formatter_source::ProgressQueryFormatterSource>
+    {
+        // Mirrors Java `DuplexReActAgent` exposing its `ReactRuntimeConfig`
+        // (a `ProgressQueryFormatterSource`) to progress publishers.
+        Some(&self.runtime_config)
     }
 
     fn publish_background_completion_as_async_summary(&self) -> bool {
