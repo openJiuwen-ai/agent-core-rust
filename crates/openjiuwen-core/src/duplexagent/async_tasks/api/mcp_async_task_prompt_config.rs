@@ -12,7 +12,14 @@ pub const DEFAULT_CANCELLED_TEMPLATE: &str = "MCP 异步任务已被取消，原
 
 pub const DEFAULT_FAILED_TEMPLATE: &str = "MCP 异步任务执行失败，原因如下，请据此告知用户。不要调用任何工具，直接给出回复。\n原因: {reason}";
 
-pub const DEFAULT_DELEGATE_RESUME_HINT_TEMPLATE: &str = "当前有 MCP 任务等待用户补充输入。请判断用户本轮消息是「续答挂起问题」还是「全新意图」：\n挂起任务：mcp_task_id={mcp_task_id}，correlation_id={correlation_id}\n续答必须调用：\nsubmit_mcp_input_resp(content={example_content_json})";
+pub const DEFAULT_DELEGATE_RESUME_HINT_TEMPLATE: &str = "当前有 MCP 任务等待用户补充输入。请判断用户本轮消息是「续答挂起问题」还是「全新意图」：\
+\n挂起任务：mcp_task_id={mcp_task_id}，correlation_id={correlation_id}\
+\n问句：{message}\
+\nrequestedSchema：\
+\n{requested_schema_json}\
+\n续答必须调用：\
+\nsubmit_mcp_input_resp(content={example_content_json})\
+\ncontent 必须符合 requestedSchema（类型、必填字段、字段数量）；禁止只传用户原话字符串。";
 
 #[derive(Debug, Clone)]
 pub struct McpAsyncTaskPromptConfig {
@@ -114,6 +121,13 @@ mod tests {
         // sanity: placeholders present
         assert!(cfg.complete_template().contains("{result}"));
         assert!(cfg.delegate_resume_hint_template().contains("{mcp_task_id}"));
+        assert!(cfg.delegate_resume_hint_template().contains("{message}"));
+        assert!(cfg
+            .delegate_resume_hint_template()
+            .contains("{requested_schema_json}"));
+        assert!(cfg
+            .delegate_resume_hint_template()
+            .contains("submit_mcp_input_resp(content="));
     }
 
     #[test]

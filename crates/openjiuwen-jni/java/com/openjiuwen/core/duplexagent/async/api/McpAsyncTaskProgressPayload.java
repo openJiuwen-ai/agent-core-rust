@@ -33,6 +33,7 @@ public final class McpAsyncTaskProgressPayload {
     private final String a2aTaskId;
     private final String sourceAgent;
     private final Map<String, Object> requestedSchema;
+    private final Boolean pendingUserChoice;
 
     private McpAsyncTaskProgressPayload(Builder builder) {
         this.stage = builder.stage;
@@ -44,6 +45,7 @@ public final class McpAsyncTaskProgressPayload {
         this.a2aTaskId = builder.a2aTaskId;
         this.sourceAgent = builder.sourceAgent;
         this.requestedSchema = builder.requestedSchema;
+        this.pendingUserChoice = builder.pendingUserChoice;
     }
 
     public String getStage() {
@@ -82,6 +84,14 @@ public final class McpAsyncTaskProgressPayload {
         return requestedSchema;
     }
 
+    public Boolean getPendingUserChoice() {
+        return pendingUserChoice;
+    }
+
+    public boolean isPendingUserChoice() {
+        return Boolean.TRUE.equals(pendingUserChoice);
+    }
+
     public boolean isInputRequired() {
         return RemoteDelegationProgressPayload.STAGE_INPUT_REQUIRED.equalsIgnoreCase(stage);
     }
@@ -96,7 +106,13 @@ public final class McpAsyncTaskProgressPayload {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("stage", stage);
         map.put("message", message != null ? message : "");
-        map.put("sa_session_id", saSessionId);
+        if (saSessionId != null) {
+            map.put("sessionId", saSessionId);
+            map.put("sa_session_id", saSessionId);
+        } else {
+            map.put("sessionId", "");
+            map.put("sa_session_id", "");
+        }
         if (mcpTaskId != null) {
             map.put("mcp_task_id", mcpTaskId);
         }
@@ -114,6 +130,9 @@ public final class McpAsyncTaskProgressPayload {
         }
         if (requestedSchema != null && !requestedSchema.isEmpty()) {
             map.put("requestedSchema", requestedSchema);
+        }
+        if (pendingUserChoice != null) {
+            map.put("pending_user_choice", pendingUserChoice);
         }
         return map;
     }
@@ -140,11 +159,14 @@ public final class McpAsyncTaskProgressPayload {
                 .message(stringOrNull(raw.get("message")))
                 .mcpTaskId(stringOrNull(raw.get("mcp_task_id")))
                 .correlationId(stringOrNull(raw.get("correlation_id")))
-                .saSessionId(stringOrNull(raw.get("sa_session_id")))
+                .saSessionId(stringOrNull(raw.get("sessionId")) != null
+                        ? stringOrNull(raw.get("sessionId"))
+                        : stringOrNull(raw.get("sa_session_id")))
                 .toolName(stringOrNull(raw.get("tool_name")))
                 .a2aTaskId(stringOrNull(raw.get("a2a_task_id")))
                 .sourceAgent(stringOrNull(raw.get("source_agent")))
                 .requestedSchema(requestedSchema)
+                .pendingUserChoice(booleanOrNull(raw.get("pending_user_choice")))
                 .build();
     }
 
@@ -283,6 +305,16 @@ public final class McpAsyncTaskProgressPayload {
         return text.isBlank() ? null : text;
     }
 
+    private static Boolean booleanOrNull(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Boolean bool) {
+            return bool;
+        }
+        return Boolean.parseBoolean(String.valueOf(value));
+    }
+
     public static final class Builder {
         private String stage;
         private String message;
@@ -293,6 +325,7 @@ public final class McpAsyncTaskProgressPayload {
         private String a2aTaskId;
         private String sourceAgent;
         private Map<String, Object> requestedSchema;
+        private Boolean pendingUserChoice;
 
         public Builder stage(String stage) {
             this.stage = stage;
@@ -336,6 +369,11 @@ public final class McpAsyncTaskProgressPayload {
 
         public Builder requestedSchema(Map<String, Object> requestedSchema) {
             this.requestedSchema = requestedSchema;
+            return this;
+        }
+
+        public Builder pendingUserChoice(Boolean pendingUserChoice) {
+            this.pendingUserChoice = pendingUserChoice;
             return this;
         }
 

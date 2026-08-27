@@ -26,6 +26,7 @@ pub struct McpAsyncTaskProgressPayload {
     a2a_task_id: Option<String>,
     source_agent: Option<String>,
     requested_schema: Option<Value>,
+    pending_user_choice: Option<bool>,
 }
 
 impl McpAsyncTaskProgressPayload {
@@ -55,6 +56,14 @@ impl McpAsyncTaskProgressPayload {
     }
     pub fn requested_schema(&self) -> Option<&Value> {
         self.requested_schema.as_ref()
+    }
+    pub fn pending_user_choice(&self) -> Option<bool> {
+        self.pending_user_choice
+    }
+
+    /// Mirrors Java `isPendingUserChoice`.
+    pub fn is_pending_user_choice(&self) -> bool {
+        self.pending_user_choice == Some(true)
     }
 
     /// Mirrors Java `isInputRequired`.
@@ -93,6 +102,7 @@ impl McpAsyncTaskProgressPayload {
             a2a_task_id: None,
             source_agent: None,
             requested_schema: None,
+            pending_user_choice: None,
         }
     }
 
@@ -105,10 +115,9 @@ impl McpAsyncTaskProgressPayload {
             "message".to_string(),
             Value::String(self.message.clone().unwrap_or_default()),
         );
-        map.insert(
-            "sa_session_id".to_string(),
-            Value::String(self.sa_session_id.clone().unwrap_or_default()),
-        );
+        let session = self.sa_session_id.clone().unwrap_or_default();
+        map.insert("sessionId".to_string(), Value::String(session.clone()));
+        map.insert("sa_session_id".to_string(), Value::String(session));
         if let Some(v) = &self.mcp_task_id {
             map.insert("mcp_task_id".to_string(), Value::String(v.clone()));
         }
@@ -128,6 +137,9 @@ impl McpAsyncTaskProgressPayload {
             if !m.is_empty() {
                 map.insert("requestedSchema".to_string(), Value::Object(m.clone()));
             }
+        }
+        if let Some(flag) = self.pending_user_choice {
+            map.insert("pending_user_choice".to_string(), Value::Bool(flag));
         }
         map
     }
@@ -149,11 +161,12 @@ impl McpAsyncTaskProgressPayload {
                 message: string_or_none(raw.get("message")),
                 mcp_task_id: string_or_none(raw.get("mcp_task_id")),
                 correlation_id: string_or_none(raw.get("correlation_id")),
-                sa_session_id: string_or_none(raw.get("sa_session_id")),
+                sa_session_id: resolve_sa_session_id(raw),
                 tool_name: string_or_none(raw.get("tool_name")),
                 a2a_task_id: string_or_none(raw.get("a2a_task_id")),
                 source_agent: string_or_none(raw.get("source_agent")),
                 requested_schema,
+                pending_user_choice: boolean_or_none(raw.get("pending_user_choice")),
             }
             .build_inner(),
         )
@@ -351,6 +364,7 @@ pub struct McpAsyncTaskProgressPayloadBuilder {
     a2a_task_id: Option<String>,
     source_agent: Option<String>,
     requested_schema: Option<Value>,
+    pending_user_choice: Option<bool>,
 }
 
 impl McpAsyncTaskProgressPayloadBuilder {
@@ -390,6 +404,10 @@ impl McpAsyncTaskProgressPayloadBuilder {
         self.requested_schema = requested_schema;
         self
     }
+    pub fn pending_user_choice(mut self, pending_user_choice: Option<bool>) -> Self {
+        self.pending_user_choice = pending_user_choice;
+        self
+    }
 
     /// Build, requiring a non-blank `stage` - mirrors Java `build()` which
     /// throws otherwise.
@@ -412,8 +430,14 @@ impl McpAsyncTaskProgressPayloadBuilder {
             a2a_task_id: self.a2a_task_id,
             source_agent: self.source_agent,
             requested_schema: self.requested_schema,
+            pending_user_choice: self.pending_user_choice,
         }
     }
+}
+
+/// Read SA session id from BBP `sessionId` or rust `sa_session_id` wire keys.
+fn resolve_sa_session_id(raw: &Map<String, Value>) -> Option<String> {
+    string_or_none(raw.get("sessionId")).or_else(|| string_or_none(raw.get("sa_session_id")))
 }
 
 /// Java `stringOrNull`: `None` when absent/null/blank, else `Some(String)`.
@@ -426,9 +450,43 @@ fn string_or_none(v: Option<&Value>) -> Option<String> {
     }
 }
 
+/// Java `booleanOrNull`: `None` when absent/null, else parsed bool.
+fn boolean_or_none(v: Option<&Value>) -> Option<bool> {
+    match v {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(b)) => Some(*b),
+        Some(Value::String(s)) => Some(s.eq_ignore_ascii_case("true")),
+        Some(other) => Some(other.to_string().eq_ignore_ascii_case("true")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notify_map_writes_dual_session_keys() {
+        let p = McpAsyncTaskProgressPayload::builder()
+            .stage("working")
+            .sa_session_id(Some("sa-1".to_string()))
+            .build()
+            .unwrap();
+        let map = p.to_notify_map();
+        assert_eq!(map.get("sessionId"), Some(&Value::String("sa-1".into())));
+        assert_eq!(
+            map.get("sa_session_id"),
+            Some(&Value::String("sa-1".into()))
+        );
+    }
+
+    #[test]
+    fn from_progress_map_reads_bbp_session_id_key() {
+        let mut map = Map::new();
+        map.insert("stage".into(), Value::String("working".into()));
+        map.insert("sessionId".into(), Value::String("sa-bbp".into()));
+        let p = McpAsyncTaskProgressPayload::from_progress_map(&map).unwrap();
+        assert_eq!(p.sa_session_id(), Some("sa-bbp"));
+    }
 
     #[test]
     fn builder_round_trip_via_notify_map() {
@@ -444,6 +502,7 @@ mod tests {
             .a2a_task_id(Some("a2a-1".to_string()))
             .source_agent(Some("agent-x".to_string()))
             .requested_schema(Some(Value::Object(schema)))
+            .pending_user_choice(Some(true))
             .build()
             .unwrap();
         let map = p.to_notify_map();
@@ -452,6 +511,7 @@ mod tests {
         assert_eq!(back.message(), Some("进度正文"));
         assert_eq!(back.mcp_task_id(), Some("mcp-1"));
         assert_eq!(back.sa_session_id(), Some("sa-1"));
+        assert!(back.is_pending_user_choice());
         assert_eq!(
             back.requested_schema().unwrap().get("k"),
             Some(&Value::from("v"))

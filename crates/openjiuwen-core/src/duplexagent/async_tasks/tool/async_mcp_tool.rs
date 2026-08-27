@@ -48,7 +48,6 @@ use crate::duplexagent::async_tasks::api::mcp_async_task_contracts::McpAsyncTask
 use crate::duplexagent::async_tasks::api::mcp_async_task_prompt_config::McpAsyncTaskPromptConfig;
 use crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink;
 use crate::duplexagent::async_tasks::client::async_mcp_clients::require_capabilities;
-use crate::duplexagent::async_tasks::input::mcp_input_resp_json_util as input_resp_util;
 use crate::duplexagent::async_tasks::runner::mcp_async_task_context::McpAsyncTaskContext;
 use crate::duplexagent::async_tasks::runner::mcp_async_task_runner;
 use crate::duplexagent::duplex_controller::DuplexController;
@@ -59,6 +58,7 @@ use crate::foundation::tool::mcp::normalizer;
 use crate::foundation::tool::mcp::task::{
     McpTaskClientCapabilities, McpTaskSupportMode, McpTaskToolCard,
 };
+use crate::foundation::tool::tool_card::ToolCard;
 use crate::foundation::tool::mcp::McpClient;
 use crate::foundation::tool::tool_card::Tool;
 use crate::session::agent_session::TaskScopedAgentSessionApi;
@@ -122,6 +122,8 @@ impl Default for AsyncTaskKwargs {
 pub struct AsyncMcpTool {
     /// The extension tool card (carries `task_support`).
     pub card: McpTaskToolCard,
+    /// LLM/registry-facing card (mirrors java `McpTool` → `ToolCard` bridge).
+    tool_card: ToolCard,
     /// Base MCP client view (for the direct `tools/call` path via
     /// `McpTaskClientCapabilities::call_tool_with_meta`, which the task client
     /// also implements — mirrors java `taskClient.callTool`).
@@ -142,8 +144,16 @@ impl AsyncMcpTool {
         task_client: Option<Arc<dyn McpTaskClientCapabilities>>,
     ) -> Result<Self, BaseError> {
         let task_client = require_capabilities(task_client.as_ref(), &card.base.name)?;
+        let tool_id = if card.base.id.is_empty() {
+            card.base.name.clone()
+        } else {
+            card.base.id.clone()
+        };
+        let mut tool_card = ToolCard::new(&tool_id, &card.base.name, &card.base.description);
+        tool_card.input_params = card.base.input_params.clone();
         Ok(Self {
             card,
+            tool_card,
             client,
             task_client,
         })
@@ -215,28 +225,18 @@ impl AsyncMcpTool {
                     build_error(
                         StatusCode::ToolMcpExecutionError,
                         format!(
-                            "reason=taskSupport requires async MCP task configuration (controller and sink), method=invoke, card={}",
+                            "reason=taskSupport requires async MCP task configuration (controller), method=invoke, card={}",
                             self.card.base.name
                         ),
                     )
                 })?;
-            let sink = kwargs.sink.as_ref();
-            let sink = sink.ok_or_else(|| {
-                build_error(
-                    StatusCode::ToolMcpExecutionError,
-                    format!(
-                        "reason=taskSupport requires async MCP task configuration (controller and sink), method=invoke, card={}",
-                        self.card.base.name
-                    ),
-                )
-            })?;
             let async_result = self
                 .maybe_invoke_async_task(
                     arguments,
                     request_meta.as_ref(),
                     kwargs.clone(),
                     controller.clone(),
-                    sink.clone(),
+                    kwargs.sink.clone(),
                     timeout,
                 )
                 .await?;
@@ -259,8 +259,9 @@ impl AsyncMcpTool {
         self.resolve_normalized_invoke_result(normalized, &kwargs)
     }
 
-    /// Launch (or short-circuit) an async MCP task. Mirrors java
-    /// `maybeInvokeAsyncTask`.
+    /// Launch an async MCP task. Mirrors current Java `maybeInvokeAsyncTask`
+    /// (BBP has no input_resp short-circuit here; resume is Path C on
+    /// `McpInputRespRail`).
     #[allow(clippy::too_many_arguments)]
     async fn maybe_invoke_async_task(
         &self,
@@ -268,38 +269,11 @@ impl AsyncMcpTool {
         request_meta: Option<&Value>,
         kwargs: AsyncTaskKwargs,
         controller: Arc<DuplexController>,
-        sink: Arc<dyn McpAsyncTaskResultSink>,
+        sink: Option<Arc<dyn McpAsyncTaskResultSink>>,
         timeout: f32,
     ) -> Result<Value, BaseError> {
         let prompts = kwargs.prompts.clone();
         let session = kwargs.session.clone();
-        let session_id = session.as_ref().map(|s| s.session_id().to_string());
-
-        // input_resp short-circuit: a prior round already produced the
-        // input_resp in the tool args; complete the pending entry directly.
-        if let Some(input_resp) = input_resp_util::parse_input_resp_from_tool_args(&arguments) {
-            if let Some(sid) = &session_id {
-                if input_resp_util::try_complete_pending(&input_resp, sid).is_some() {
-                    let mcp_task_id = input_resp_util::string_field(&input_resp, "mcp_task_id")
-                        .unwrap_or_default();
-                    log::info!(
-                        "[MCP-ASYNC] input_resp short-circuit task={}, tool={}",
-                        mcp_task_id,
-                        self.card.base.name
-                    );
-                    return Ok(async_placeholder(
-                        Some(&mcp_task_id),
-                        &format!("已将 input_resp 送回 MCP 任务 {}", mcp_task_id),
-                        false,
-                    ));
-                }
-                log::warn!(
-                    "[MCP-ASYNC] input_resp present but no matching pending sessionId={}, tool={}",
-                    sid,
-                    self.card.base.name
-                );
-            }
-        }
 
         let placeholder_task_id = format!("pending-{}", new_placeholder_id());
         let session_for_ctx = match session {
@@ -324,7 +298,7 @@ impl AsyncMcpTool {
             session_for_ctx,
             controller,
             Some(placeholder_task_id.clone()),
-            Some(sink),
+            sink,
             prompts,
         );
         Self::bind_delegation_bridge_if_needed(&ctx, &kwargs).await;
@@ -461,14 +435,10 @@ impl AsyncMcpTool {
             .await
     }
 
-    /// Whether this invocation must use the step-wise task RPC. Mirrors java
-    /// `requiresTaskMode`.
+    /// Whether this invocation must use the step-wise task RPC. Mirrors current
+    /// Java `requiresTaskMode`: `force_mcp_tasks` or card `taskSupport=required`.
     fn requires_task_mode(&self, kwargs: &AsyncTaskKwargs) -> bool {
         if kwargs.force_mcp_tasks {
-            return true;
-        }
-        let server_id = &self.card.base.server_id;
-        if server_id == "media-agent-mcp" {
             return true;
         }
         let mode = McpTaskSupportMode::from_value(self.card.task_support.as_deref().unwrap_or(""));
@@ -545,8 +515,7 @@ impl AsyncMcpTool {
 
 /// Build an async-task placeholder result. Mirrors java `asyncPlaceholder`.
 ///
-/// `task_id: None` mirrors java's `null` task id (the input_resp short-circuit
-/// returns a placeholder keyed by `mcp_task_id`, which may be blank).
+/// `task_id: None` mirrors java's `null` task id.
 pub(crate) fn async_placeholder(task_id: Option<&str>, message: &str, delegated: bool) -> Value {
     let mut result = Map::new();
     result.insert("output".into(), Value::String(message.into()));
@@ -586,12 +555,8 @@ fn new_placeholder_id() -> u64 {
 
 #[async_trait]
 impl Tool for AsyncMcpTool {
-    fn card(&self) -> &crate::foundation::tool::tool_card::ToolCard {
-        // AsyncMcpTool is duplex-internal and not registered via the ToolCard
-        // registry; the card accessor surfaces the extension card's base for
-        // trait parity. (A dedicated owned ToolCard could be stored; the live
-        // consumers route on `McpTaskToolCard.base` directly.)
-        unimplemented!("AsyncMcpTool exposes its card via the `card` field (McpTaskToolCard)")
+    fn card(&self) -> &ToolCard {
+        &self.tool_card
     }
 
     fn as_async_mcp_tool(&self) -> Option<&AsyncMcpTool> {
@@ -795,9 +760,11 @@ mod tests {
     }
 
     #[test]
-    fn requires_task_mode_media_agent_server() {
+    fn requires_task_mode_media_agent_without_required_is_false() {
+        // Current Java `requiresTaskMode` has no serverId hard rule; media
+        // tools only enter task mode via card `taskSupport=required`.
         let tool = make_tool("media-agent-mcp", None);
-        assert!(tool.requires_task_mode(&AsyncTaskKwargs::default()));
+        assert!(!tool.requires_task_mode(&AsyncTaskKwargs::default()));
     }
 
     #[test]

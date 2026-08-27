@@ -60,7 +60,9 @@ use crate::duplexagent::schema::async_delegation_bridge::{
     default_registry as delegation_default_registry, AsyncDelegationBridge,
 };
 use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
+use crate::duplexagent::async_tasks::input::mcp_pending_input_resume_guard;
 use crate::session::agent_session::{SessionStreamRefRegistry, TaskScopedAgentSessionApi};
+use crate::session::checkpointer::CheckpointSession;
 
 /// Metadata key carrying the correlation id on continuation `InputEvent`s.
 pub const META_MCP_TASK_CORRELATION: &str = "mcp_task_correlation";
@@ -364,18 +366,29 @@ impl McpAsyncTaskContext {
     }
 
     async fn release_async_session_hold(&self) {
-        let remaining = SessionStreamRefRegistry::release(self.session.session_id());
-        // Java: `if remaining == 0 && session instanceof TaskScopedAgentSessionApi
-        //        -> flushCheckpointIfIdle()`. The rust TaskScopedAgentSessionApi is
-        // always the task-scoped session, but `flush_checkpoint_if_idle`
-        // requires a snapshot builder the runner layer owns — deferred (matches
-        // the sunk scheduler's `postRunBackgroundCheckpoint` stub). The ref
-        // release itself is the active path here; the checkpoint flush is
-        // faithful-deferred.
-        if remaining == 0 {
+        let session_id = self.session.session_id();
+        let remaining = SessionStreamRefRegistry::release(session_id);
+        if remaining > 0 {
+            return;
+        }
+        if !self.session.is_post_done() {
             log::debug!(
-                "[MCP-ASYNC-TASK] last async session hold released sessionId={} (checkpoint flush deferred)",
-                self.session.session_id()
+                "[MCP-ASYNC-TASK] last async session hold released sessionId={} (checkpoint flush deferred: post_run not done)",
+                session_id
+            );
+            return;
+        }
+        let inner = self.session.get_inner().get_inner();
+        let emitter = inner.stream_writer_manager().get_stream_emitter();
+        if !emitter.is_closed() {
+            emitter.close().await;
+        }
+        let session_ref: &dyn CheckpointSession = inner.as_ref();
+        if let Err(e) = inner.checkpointer_typed().post_agent_execute(session_ref) {
+            log::debug!(
+                "[MCP-ASYNC-TASK] flushCheckpointIfIdle failed sessionId={}: {}",
+                session_id,
+                e
             );
         }
     }
@@ -437,8 +450,12 @@ impl McpAsyncTaskContext {
 
     /// Deliver the final result of the MCP async task. Runs a final LLM round
     /// so the agent can phrase the conclusion, then publishes it via the
-    /// sink. Mirrors Java `complete(Object)`.
-    pub async fn complete(self: &Arc<Self>, final_result: Option<&str>) {
+    /// sink. Mirrors Java `complete(Object, Boolean)`.
+    pub async fn complete(
+        self: &Arc<Self>,
+        final_result: Option<&str>,
+        pending_user_choice: Option<bool>,
+    ) {
         let result_text = final_result.unwrap_or("").to_string();
         if self.is_delegated_mode().await {
             let mut map = Map::new();
@@ -447,6 +464,9 @@ impl McpAsyncTaskContext {
                 Value::String(RemoteDelegationProgressPayload::STAGE_COMPLETED.to_string()),
             );
             map.insert("message".into(), Value::String(result_text.clone()));
+            if let Some(flag) = pending_user_choice {
+                map.insert("pending_user_choice".into(), Value::Bool(flag));
+            }
             self.publish_delegated_progress(map).await;
             let task_id = self.task_id().await;
             if let Some(id) = task_id.as_deref().filter(|s| !s.is_empty()) {
@@ -481,6 +501,7 @@ impl McpAsyncTaskContext {
     /// agent can inform the user, then publishes via the sink
     /// (`stage=cancelled`). Mirrors Java `cancelled(String)`.
     pub async fn cancelled(self: &Arc<Self>, reason: Option<&str>) {
+        mcp_pending_input_resume_guard::discard_pending_input(self).await;
         let reason_text = match reason {
             Some(r) if !r.trim().is_empty() => r.to_string(),
             _ => "MCP task cancelled".to_string(),
@@ -662,6 +683,7 @@ impl McpAsyncTaskContext {
     /// [`mcp_async_task_poll_failures::resolve_message`] by upcasting
     /// `&BaseError` to `&dyn Error` at the (synchronous) call site.
     pub async fn fail(self: &Arc<Self>, error: Option<&BaseError>) {
+        mcp_pending_input_resume_guard::discard_pending_input(self).await;
         let delegated = self.is_delegated_mode().await;
         if delegated {
             // Upcast to `&dyn Error` only for the synchronous `resolve_message`

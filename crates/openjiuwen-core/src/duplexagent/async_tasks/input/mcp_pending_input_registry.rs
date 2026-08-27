@@ -52,13 +52,9 @@ impl McpPendingInputRegistry {
         }
     }
 
-    /// Mirrors Java `register(PendingMcpInput)`. No-op when the correlation id
-    /// is blank (java `pending == null || correlationId() == null` collapses to a
-    /// blank check - rust `String` is non-null).
+    /// Mirrors Java `register(PendingMcpInput)`. No-op only when `correlation_id`
+    /// is absent (`None`); blank strings are registered like Java `""`.
     pub fn register(&self, pending: PendingMcpInput) {
-        if pending.correlation_id.is_empty() {
-            return;
-        }
         self.evict_expired();
         let correlation_id = pending.correlation_id.clone();
         let mcp_task_id = pending.mcp_task_id.clone();
@@ -154,9 +150,7 @@ impl McpPendingInputRegistry {
     /// Faithful to java's `volatile` check-then-set (non-atomic); the
     /// `response_signal.send` is idempotent in effect because the `completed`
     /// flag gates a single resolution (java's `CompletableFuture.complete` is
-    /// likewise idempotent). The java `content != null ? content : Map.of()`
-    /// guard collapses - rust `Value` is non-null; a caller passing `Value::Null`
-    /// keeps it (java null != JSON null).
+    /// likewise idempotent).
     pub fn complete(&self, correlation_id: &str, content: Value) -> bool {
         let pending = match self
             .by_correlation
@@ -171,10 +165,11 @@ impl McpPendingInputRegistry {
         if pending.completed.load(Ordering::Acquire) {
             return false;
         }
-        let keys = content_keys(&content);
-        pending.mark_completed(content.clone());
+        let safe_content = safe_content(content);
+        let keys = content_keys(&safe_content);
+        pending.mark_completed(safe_content.clone());
         pending.response_resolved.store(true, Ordering::Release);
-        let _ = pending.response_signal.send(Some(content));
+        let _ = pending.response_signal.send(Some(safe_content));
         log::info!(
             "[MCP-PENDING] complete correlationId={}, taskId={}, keys={}",
             correlation_id,
@@ -199,10 +194,44 @@ impl McpPendingInputRegistry {
         }
     }
 
-    /// Mirrors Java `remove(String)`. The java `correlationId != null` guard
-    /// collapses (rust `&str` is non-null).
-    pub fn remove(&self, correlation_id: &str) {
-        self.by_correlation.write().unwrap().remove(correlation_id);
+    /// Mirrors Java `remove(String)` — no-op when `correlation_id` is `None`
+    /// (java `correlationId == null`).
+    pub fn remove(&self, correlation_id: Option<&str>) {
+        if let Some(id) = correlation_id {
+            self.by_correlation.write().unwrap().remove(id);
+        }
+    }
+
+    /// Remove all pending rows for `mcp_task_id` after local failure/cancel so
+    /// delegate resume hints and `input_resp` routing stop targeting a dead task.
+    /// Mirrors Java `discardByMcpTaskId(String)`.
+    pub fn discard_by_mcp_task_id(&self, mcp_task_id: &str) {
+        if mcp_task_id.is_empty() {
+            return;
+        }
+        self.evict_expired();
+        for pending in self.by_correlation.read().unwrap().values() {
+            if mcp_task_id == pending.mcp_task_id.as_str() && !pending.is_response_done() {
+                pending.response_resolved.store(true, Ordering::Release);
+                let _ = pending.response_signal.send(Some(empty_content()));
+            }
+        }
+        let mut removed = 0usize;
+        self.by_correlation.write().unwrap().retain(|_, pending| {
+            if mcp_task_id == pending.mcp_task_id.as_str() {
+                removed += 1;
+                false
+            } else {
+                true
+            }
+        });
+        if removed > 0 {
+            log::info!(
+                "[MCP-PENDING] discardByMcpTaskId taskId={}, removed={}",
+                mcp_task_id,
+                removed
+            );
+        }
     }
 
     /// Unblock any pending `input_resp` wait for `mcp_task_id` when the server
@@ -261,6 +290,7 @@ pub struct PendingMcpInput {
     correlation_id: String,
     mcp_task_id: String,
     session_id: String,
+    originating_tool_name: String,
     input_request_key: String,
     elicit: ElicitFormRequest,
     response_signal: watch::Sender<Option<Value>>,
@@ -285,6 +315,7 @@ impl PendingMcpInput {
         correlation_id: impl Into<String>,
         mcp_task_id: impl Into<String>,
         session_id: impl Into<String>,
+        originating_tool_name: impl Into<String>,
         input_request_key: impl Into<String>,
         elicit: ElicitFormRequest,
         response_signal: Option<watch::Sender<Option<Value>>>,
@@ -294,6 +325,7 @@ impl PendingMcpInput {
             correlation_id: correlation_id.into(),
             mcp_task_id: mcp_task_id.into(),
             session_id: session_id.into(),
+            originating_tool_name: originating_tool_name.into(),
             input_request_key: input_request_key.into(),
             elicit,
             response_signal,
@@ -314,6 +346,10 @@ impl PendingMcpInput {
 
     pub fn session_id(&self) -> &str {
         &self.session_id
+    }
+
+    pub fn originating_tool_name(&self) -> &str {
+        &self.originating_tool_name
     }
 
     pub fn input_request_key(&self) -> &str {
@@ -361,6 +397,15 @@ fn empty_content() -> Value {
     Value::Object(serde_json::Map::new())
 }
 
+/// Mirrors Java `content != null ? content : Map.of()`.
+fn safe_content(content: Value) -> Value {
+    if content.is_null() {
+        empty_content()
+    } else {
+        content
+    }
+}
+
 /// Comma-joined keys of an object content (java `safeContent.keySet()`); for
 /// non-object content, a placeholder.
 fn content_keys(content: &Value) -> String {
@@ -387,6 +432,7 @@ mod tests {
             correlation,
             task,
             session,
+            "uiagent_action",
             "input_key",
             form_request("please answer", Value::Null),
             None,
@@ -407,10 +453,10 @@ mod tests {
     }
 
     #[test]
-    fn register_blank_correlation_is_noop() {
+    fn register_blank_correlation_is_allowed() {
         let reg = registry();
         reg.register(pending("", "t1", "s1"));
-        assert!(reg.find_by_correlation("").is_none());
+        assert!(reg.find_by_correlation("").is_some());
     }
 
     #[test]
@@ -447,6 +493,14 @@ mod tests {
     fn complete_unknown_correlation_returns_false() {
         let reg = registry();
         assert!(!reg.complete("missing", json!({})));
+    }
+
+    #[test]
+    fn complete_null_content_becomes_empty_object() {
+        let reg = registry();
+        reg.register(pending("c1", "t1", "s1"));
+        assert!(reg.complete("c1", Value::Null));
+        assert_eq!(reg.get_completed_content("c1"), Some(json!({})));
     }
 
     #[test]
@@ -508,8 +562,16 @@ mod tests {
     fn remove_drops_entry() {
         let reg = registry();
         reg.register(pending("c1", "t1", "s1"));
-        reg.remove("c1");
+        reg.remove(Some("c1"));
         assert!(reg.find_by_correlation("c1").is_none());
+    }
+
+    #[test]
+    fn remove_none_is_noop() {
+        let reg = registry();
+        reg.register(pending("c1", "t1", "s1"));
+        reg.remove(None);
+        assert!(reg.find_by_correlation("c1").is_some());
     }
 
     #[test]
@@ -524,6 +586,16 @@ mod tests {
         assert!(reg.find_by_correlation("c1").is_none());
     }
 
+    #[test]
+    fn discard_by_mcp_task_id_removes_rows() {
+        let reg = registry();
+        reg.register(pending("c1", "t1", "s1"));
+        reg.register(pending("c2", "t2", "s1"));
+        reg.discard_by_mcp_task_id("t1");
+        assert!(reg.find_by_correlation("c1").is_none());
+        assert!(reg.find_by_correlation("c2").is_some());
+    }
+
     #[tokio::test]
     async fn complete_signals_subscribed_receiver() {
         // The runner pattern: create the signal, pass the sender into the
@@ -534,6 +606,7 @@ mod tests {
             "c1",
             "t1",
             "s1",
+            "uiagent_action",
             "input_key",
             form_request("please answer", Value::Null),
             Some(tx),

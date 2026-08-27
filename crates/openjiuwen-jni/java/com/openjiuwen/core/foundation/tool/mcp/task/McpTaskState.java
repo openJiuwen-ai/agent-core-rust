@@ -11,7 +11,7 @@ import java.util.Map;
  * <p>
  * Field names follow the MCP Tasks extension specification
  * ({@code io.modelcontextprotocol/tasks}); legacy server payloads without the
- * {@code Ms} suffix are tolerated by the Rust McpTaskClient parser.
+ * {@code Ms} suffix are also supported.
  */
 public record McpTaskState(
         String taskId,
@@ -20,7 +20,23 @@ public record McpTaskState(
         long pollIntervalMs,
         Long ttlMs,
         Map<String, Object> inputRequests,
-        Object finalResult) {
+        Object finalResult,
+        Boolean pendingUserChoice) {
+
+    /** Compact constructor for callers that omit {@code pendingUserChoice}. */
+    public McpTaskState(
+            String taskId,
+            McpTaskStatus status,
+            String statusMessage,
+            long pollIntervalMs,
+            Long ttlMs,
+            Map<String, Object> inputRequests,
+            Object finalResult) {
+        this(taskId, status, statusMessage, pollIntervalMs, ttlMs, inputRequests, finalResult, null);
+    }
+
+    /** Default poll interval when the server omits or provides an invalid value. */
+    static final long DEFAULT_POLL_INTERVAL_MS = 1_000L;
 
     public McpTaskState {
         if (taskId == null || taskId.isBlank()) {
@@ -30,7 +46,7 @@ public record McpTaskState(
             throw new IllegalArgumentException("status is required");
         }
         if (pollIntervalMs <= 0) {
-            pollIntervalMs = 1_000L;
+            pollIntervalMs = DEFAULT_POLL_INTERVAL_MS;
         }
         if (inputRequests == null) {
             inputRequests = Map.of();

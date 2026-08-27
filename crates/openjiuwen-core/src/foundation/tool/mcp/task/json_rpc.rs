@@ -134,8 +134,9 @@ pub fn parse_task_state(response: &Value) -> Result<McpTaskState, String> {
     let status_message = obj.get("statusMessage").and_then(value_to_string);
     let input_requests = obj.get("inputRequests").cloned().unwrap_or(Value::Null);
     let final_result = obj.get("result").or_else(|| obj.get("error")).cloned();
+    let pending_user_choice = boolean_or_none(obj.get("pending_user_choice"));
 
-    Ok(McpTaskState::new(
+    let mut state = McpTaskState::new(
         task_id,
         status,
         status_message,
@@ -143,7 +144,9 @@ pub fn parse_task_state(response: &Value) -> Result<McpTaskState, String> {
         ttl,
         input_requests,
         final_result,
-    ))
+    );
+    state.pending_user_choice = pending_user_choice;
+    Ok(state)
 }
 
 /// Extract the task map: honor a `task` wrapper, else treat the whole response
@@ -259,6 +262,15 @@ fn first_present<'a>(obj: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a V
     None
 }
 
+fn boolean_or_none(v: Option<&Value>) -> Option<bool> {
+    match v {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(b)) => Some(*b),
+        Some(Value::String(s)) => Some(s.eq_ignore_ascii_case("true")),
+        Some(other) => Some(other.to_string().eq_ignore_ascii_case("true")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -298,6 +310,18 @@ mod tests {
         assert_eq!(s.poll_interval_ms, 500);
         assert_eq!(s.ttl_ms, Some(30000));
         assert!(s.final_result.is_some());
+        assert!(s.pending_user_choice.is_none());
+    }
+
+    #[test]
+    fn parse_task_state_reads_pending_user_choice() {
+        let resp = serde_json::json!({
+            "taskId": "t3",
+            "status": "completed",
+            "pending_user_choice": true
+        });
+        let s = parse_task_state(&resp).unwrap();
+        assert_eq!(s.pending_user_choice, Some(true));
     }
 
     #[test]

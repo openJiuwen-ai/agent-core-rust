@@ -18,9 +18,14 @@ pub fn build_delegate_resume_hint(
     config: &McpAsyncTaskPromptConfig,
     snapshot: &McpPendingInputSnapshot,
 ) -> String {
-    let placeholders: [(&str, String); 3] = [
+    let placeholders: [(&str, String); 5] = [
         ("{mcp_task_id}", snapshot.mcp_task_id.clone()),
         ("{correlation_id}", snapshot.correlation_id.clone()),
+        ("{message}", snapshot.elicit_message.clone()),
+        (
+            "{requested_schema_json}",
+            snapshot.requested_schema_json.clone(),
+        ),
         (
             "{example_content_json}",
             snapshot.example_content_json.clone(),
@@ -89,10 +94,18 @@ mod tests {
 
     #[test]
     fn build_delegate_resume_hint_substitutes_snapshot() {
-        let snapshot = McpPendingInputSnapshot::new("t1", "c1", "{\"text\":\"x\"}");
+        let snapshot = McpPendingInputSnapshot::new(
+            "t1",
+            "c1",
+            "{\"text\":\"x\"}",
+            "问句",
+            "{\"type\":\"object\"}",
+        );
         let p = build_delegate_resume_hint(&config(), &snapshot);
         assert!(p.contains("mcp_task_id=t1"));
         assert!(p.contains("correlation_id=c1"));
+        assert!(p.contains("问句"));
+        assert!(p.contains("\"type\":\"object\""));
         // example_content_json is inlined into the hint example.
         assert!(p.contains("{\"text\":\"x\"}"));
         assert!(!p.contains("{mcp_task_id}"));

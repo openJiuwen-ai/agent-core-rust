@@ -25,32 +25,18 @@ public class McpAsyncTaskPromptConfig {
     public static final String DEFAULT_FAILED_TEMPLATE =
             "MCP 异步任务执行失败，原因如下，请据此告知用户。不要调用任何工具，直接给出回复。\n原因: {reason}";
 
-    public static final String DEFAULT_INPUT_REQUIRED_TEMPLATE =
-            "MCP 任务需要补充输入。请求说明: {message}"
-                    + "\n\n你必须只输出一段 JSON，根对象必须包含 input_resp 字段。"
-                    + "禁止调用任何工具。"
-                    + "\n\nJSON 格式示例:\n"
-                    + "{json_example}";
-
-    public static final String DEFAULT_INPUT_REQUIRED_PATH_B_TEMPLATE =
-            "MCP 任务需要补充输入。请求说明: {message}"
-                    + "\n\n你必须调用工具 \"{tool_name}\"，arguments 必须包含 input_resp（可放在 actionInfo/sopInfo JSON 字符串内）。"
-                    + "禁止仅输出纯文本 JSON，必须通过 tool 调用提交。"
-                    + "\n\narguments 格式示例:\n"
-                    + "{args_example}";
-
     public static final String DEFAULT_DELEGATE_RESUME_HINT_TEMPLATE =
             "当前有 MCP 任务等待用户补充输入。请判断用户本轮消息是「续答挂起问题」还是「全新意图」："
                     + "\n挂起任务：mcp_task_id={mcp_task_id}，correlation_id={correlation_id}"
-                    + "\nPath C 示例：submit_mcp_input_resp(mcp_task_id=\"{mcp_task_id}\", text=\"<用户回复>\")"
-                    + "\nPath A 示例："
-                    + "\n{\"input_resp\":{\"mcp_task_id\":\"{mcp_task_id}\",\"correlation_id\":\"{correlation_id}\",\"content\":{example_content_json}}}";
+                    + "\n问句：{message}"
+                    + "\nrequestedSchema：\n{requested_schema_json}"
+                    + "\n续答必须调用："
+                    + "\nsubmit_mcp_input_resp(content={example_content_json})"
+                    + "\ncontent 必须符合 requestedSchema（类型、必填字段、字段数量）；禁止只传用户原话字符串。";
 
     private String completeTemplate = DEFAULT_COMPLETE_TEMPLATE;
     private String cancelledTemplate = DEFAULT_CANCELLED_TEMPLATE;
     private String failedTemplate = DEFAULT_FAILED_TEMPLATE;
-    private String inputRequiredTemplate = DEFAULT_INPUT_REQUIRED_TEMPLATE;
-    private String inputRequiredPathBTemplate = DEFAULT_INPUT_REQUIRED_PATH_B_TEMPLATE;
     private String delegateResumeHintTemplate = DEFAULT_DELEGATE_RESUME_HINT_TEMPLATE;
 
     public String getCompleteTemplate() {
@@ -86,30 +72,6 @@ public class McpAsyncTaskPromptConfig {
             throw new IllegalArgumentException("failedTemplate must not be blank");
         }
         this.failedTemplate = failedTemplate;
-        return this;
-    }
-
-    public String getInputRequiredTemplate() {
-        return inputRequiredTemplate;
-    }
-
-    public McpAsyncTaskPromptConfig setInputRequiredTemplate(String inputRequiredTemplate) {
-        if (inputRequiredTemplate == null || inputRequiredTemplate.isBlank()) {
-            throw new IllegalArgumentException("inputRequiredTemplate must not be blank");
-        }
-        this.inputRequiredTemplate = inputRequiredTemplate;
-        return this;
-    }
-
-    public String getInputRequiredPathBTemplate() {
-        return inputRequiredPathBTemplate;
-    }
-
-    public McpAsyncTaskPromptConfig setInputRequiredPathBTemplate(String inputRequiredPathBTemplate) {
-        if (inputRequiredPathBTemplate == null || inputRequiredPathBTemplate.isBlank()) {
-            throw new IllegalArgumentException("inputRequiredPathBTemplate must not be blank");
-        }
-        this.inputRequiredPathBTemplate = inputRequiredPathBTemplate;
         return this;
     }
 
