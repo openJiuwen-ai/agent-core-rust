@@ -1,5 +1,5 @@
 //! JNI bridge: forward A2A host events into the SA tool column via the
-//! process-scoped [`remote_tool_column_bridge`], and install a live-push
+//! process-scoped [`remote_a2a_stream_bridge`], and install a live-push
 //! handler that calls Java [`LiveToolColumnLivePush`].
 
 use std::sync::Arc;
@@ -7,7 +7,7 @@ use std::sync::Arc;
 use jni::objects::{JClass, JObject, JString, JValue};
 use jni::sys::jboolean;
 use jni::JNIEnv;
-use openjiuwen_core::duplexagent::stream::remote_tool_column_bridge;
+use openjiuwen_core::duplexagent::remote_a2a_stream_bridge;
 
 const CLASS_PATH: &str = "com/openjiuwen/core/duplexagent/JniRemoteToolColumn";
 const LIVE_PUSH_CLASS: &str = "com/openjiuwen/core/duplexagent/LiveToolColumnLivePush";
@@ -55,7 +55,7 @@ pub fn register_methods(env: &mut JNIEnv) {
 }
 
 fn install_live_push_handler() {
-    remote_tool_column_bridge::set_live_push_handler(Some(Arc::new(
+    remote_a2a_stream_bridge::set_live_push_handler(Some(Arc::new(
         |session_id, tool_call_id, tool_name, text, display_style| {
             call_java_live_push(session_id, tool_call_id, tool_name, text, display_style)
         },
@@ -121,7 +121,7 @@ fn read_jstring(env: &mut JNIEnv, s: JString) -> String {
 
 #[no_mangle]
 pub extern "system" fn native_has_emitter(_env: JNIEnv, _class: JClass) -> jboolean {
-    if remote_tool_column_bridge::has_emitter() {
+    if remote_a2a_stream_bridge::has_emitter() {
         jni::sys::JNI_TRUE
     } else {
         jni::sys::JNI_FALSE
@@ -144,7 +144,7 @@ pub extern "system" fn native_forward_host_event(
             return;
         }
     };
-    remote_tool_column_bridge::forward_host_event(&event, &tool_name);
+    remote_a2a_stream_bridge::forward_host_event(&event, &tool_name);
 }
 
 #[no_mangle]
@@ -165,7 +165,7 @@ pub extern "system" fn native_forward_host_event_for_call(
             return;
         }
     };
-    remote_tool_column_bridge::forward_host_event_for_call(
+    remote_a2a_stream_bridge::forward_host_event_for_call(
         &event,
         &tool_name,
         Some(call_id.as_str()).filter(|s| !s.is_empty()),
@@ -185,7 +185,7 @@ pub extern "system" fn native_flush_final_output(
         Ok(v) => v,
         Err(_) => return,
     };
-    remote_tool_column_bridge::flush_final_output(&result, &tool_name);
+    remote_a2a_stream_bridge::flush_final_output(&result, &tool_name);
 }
 
 #[no_mangle]
@@ -203,7 +203,7 @@ pub extern "system" fn native_flush_final_output_for_call(
         Ok(v) => v,
         Err(_) => return,
     };
-    remote_tool_column_bridge::flush_final_output_for_call(
+    remote_a2a_stream_bridge::flush_final_output_for_call(
         &result,
         &tool_name,
         Some(call_id.as_str()).filter(|s| !s.is_empty()),

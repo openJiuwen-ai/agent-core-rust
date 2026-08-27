@@ -87,7 +87,9 @@ impl<'r> RoundPolicy<'r> {
 
     /// Mirror Java `ReactRoundPolicy.foregroundToolPolicy()`. Falls back to
     /// [`ToolExposurePolicy::all`] when the runtime config carries no FG policy.
-    pub(crate) fn foreground_tool_policy(&self) -> &super::super::tool_exposure_policy::ToolExposurePolicy {
+    pub(crate) fn foreground_tool_policy(
+        &self,
+    ) -> &super::super::tool_exposure_policy::ToolExposurePolicy {
         self.runtime_config.foreground_tool_policy()
     }
 
@@ -105,7 +107,9 @@ impl<'r> RoundPolicy<'r> {
         let background_only = policy.tool_allow_list();
         all_tools
             .iter()
-            .filter(|tool| !super::react_loop_utils::is_name_in_set_ignore_case(&tool.name, background_only))
+            .filter(|tool| {
+                !super::react_loop_utils::is_name_in_set_ignore_case(&tool.name, background_only)
+            })
             .cloned()
             .collect()
     }
@@ -241,7 +245,7 @@ mod tests_moved {
         }
     }
 
-        #[test]
+    #[test]
     fn should_defer_user_query_disabled_when_atomicity_off() {
         // Without a constructed ReactLoop we test the static predicate logic:
         // disabled atomicity => never defer, regardless of committed flag.
@@ -265,5 +269,4 @@ mod tests_moved {
     }
 
     // ---- L4 helper tests ------------------------------------------------
-
 }

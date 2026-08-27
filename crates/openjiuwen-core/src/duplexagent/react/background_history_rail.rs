@@ -269,12 +269,12 @@ mod tests {
 
     #[test]
     fn since_drops_assistant_when_all_tool_calls_are_synthetic_even_with_text() {
-        let messages = vec![
-            assistant("keep this text?", &["c1"]),
-            tool("c1", true),
-        ];
+        let messages = vec![assistant("keep this text?", &["c1"]), tool("c1", true)];
         let out = filter_since_placeholder(&messages);
-        assert!(out.is_empty(), "extension gold drops the assistant entirely");
+        assert!(
+            out.is_empty(),
+            "extension gold drops the assistant entirely"
+        );
     }
 
     #[test]

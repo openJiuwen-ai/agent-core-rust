@@ -12,13 +12,13 @@
 //!   `DuplexTaskScheduler` sink. Until then this is an inherent async method
 //!   (`execute_ability`), wired when the duplex scheduler sinks.
 //!
-//! - Java `runFromPending` (resume from a concurrent `LlmPendingResult`) is
-//!   DEAD via the `TaskManager` JSON round-trip: a `LlmPendingResult` degrades
-//!   to a generic Map across the boundary (see Java `extractTaskInputs`), so
-//!   `pending` is always `null` at runtime and `run` re-invokes the model. The
-//!   rust port mirrors this: `extract_task_inputs` returns the user-input Map
-//!   only and `execute_ability` always calls `run`. `run_from_pending` is
-//!   exercised only on the (unsunk) in-memory resume path.
+//! - Java `runFromPending` (resume from a concurrent `LlmPendingResult`) is dead
+//!   on the JNI/Java executor path: tasks round-trip through the TaskManager JSON
+//!   boundary and the typed pending object is lost. On the rust-native path,
+//!   `RoutingEventHandler` stashes the live pending in
+//!   [`llm_pending_task_registry`](crate::duplexagent::matcher::coordinator::llm_pending_task_registry)
+//!   at task creation; `execute_ability` consumes it and calls
+//!   [`ReactLoop::run_from_pending`](ReactLoop::run_from_pending).
 //!
 //! - Java `asBaseAgent(ownerAgent)` THROWS when the host is not a `BaseAgent`.
 //!   The rust `ReactLoop::run` takes `Option<&dyn AgentRef>` and resolves the
@@ -47,6 +47,7 @@ use tokio::sync::Mutex;
 use async_trait::async_trait;
 
 use crate::context_engine::engine::ContextEngine;
+use crate::controller::modules::task_executor::CancelCheckResult;
 use crate::controller::modules::task_executor::TaskExecutorDependencies;
 use crate::controller::modules::task_manager::AsyncTaskManager;
 use crate::controller::schema::controller_output::{
@@ -61,8 +62,8 @@ use crate::duplexagent::base::duplex_host_agent::DuplexHostAgent;
 use crate::duplexagent::base::ua_turn_seq_support;
 use crate::duplexagent::delegation::background_delegation_result_publisher::BackgroundDelegationResultPublisher;
 use crate::duplexagent::delegation::remote_delegation_mcp_task_lifecycle_registry as remote_mcp_lifecycle;
+use crate::duplexagent::matcher::coordinator::llm_pending_task_registry;
 use crate::duplexagent::react::react_loop::{ReactLoop, REACT_LLM_OUTPUT_STREAMED};
-use crate::controller::modules::task_executor::CancelCheckResult;
 use crate::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor;
 use crate::duplexagent::schema::async_delegation_bridge;
 use crate::duplexagent::schema::background_completion::BackgroundDelegationCompletionPayload;
@@ -139,15 +140,17 @@ impl ReActTaskExecutor {
             .ok_or_else(|| format!("Task not found: {task_id}"))?;
 
         let user_input = extract_task_inputs(&task)?;
+        let pending = llm_pending_task_registry::take(task_id).await;
         // ability_manager / agent_tag are resolved from the host agent inside the
         // task scope below (the host owns the ability manager; the deps' ability
         // manager is shadowed, as in Java).
 
         log::info!(
-            "[EXECUTOR] start sessionId={}, executorType={}, taskId={}",
+            "[EXECUTOR] start sessionId={}, executorType={}, taskId={}, pending={}",
             session.session_id(),
             Self::TASK_TYPE,
             task_id,
+            pending.is_some(),
         );
 
         let ua_turn_seq = ua_turn_seq_support::resolve_ua_turn_seq_task(&task);
@@ -164,6 +167,7 @@ impl ReActTaskExecutor {
         let owner_agent = self.owner_agent.clone();
         let context_engine = self.context_engine.clone();
         let session_for_scope = Arc::clone(&session);
+        let pending_for_scope = pending;
 
         let result: Result<Value, String> = rrc::bind_task_scope(
             Some(task_id.to_string()),
@@ -230,16 +234,32 @@ impl ReActTaskExecutor {
                 let ability_manager: &dyn AbilityManager = owner_agent.get_ability_manager();
                 let agent_tag: &str = owner_agent.get_card().id();
                 let agent_owner = owner_agent.as_agent_ref();
-                let run_result = react_loop
-                    .run(
-                        &user_input,
-                        session,
-                        Arc::clone(&context_engine),
-                        ability_manager,
-                        agent_owner,
-                        agent_tag,
-                    )
-                    .await;
+                let run_result = if let Some(pending) = pending_for_scope {
+                    let query = resolve_pending_query(&pending, &user_input);
+                    react_loop
+                        .run_from_pending(
+                            pending.response().clone(),
+                            pending.context().clone(),
+                            query,
+                            session,
+                            Arc::clone(&context_engine),
+                            ability_manager,
+                            agent_owner,
+                            agent_tag,
+                        )
+                        .await
+                } else {
+                    react_loop
+                        .run(
+                            &user_input,
+                            session,
+                            Arc::clone(&context_engine),
+                            ability_manager,
+                            agent_owner,
+                            agent_tag,
+                        )
+                        .await
+                };
 
                 let final_result = match run_result {
                     Ok(ref result) => {
@@ -330,10 +350,8 @@ impl ReActTaskExecutor {
 
 /// Extract the user-input Map from a react task's inputs. Mirrors Java
 /// `extractTaskInputs`. Prefers the Map carrying a `query` (the real user
-/// input); falls back to the first Map. A `LlmPendingResult` degrades to a
-/// generic Map across the `TaskManager` JSON boundary, so (as in Java) no typed
-/// pending is recoverable here and `run_from_pending` is never triggered from
-/// this path.
+/// input); falls back to the first Map. Typed `LlmPendingResult` is not stored
+/// in `task.inputs` on the rust path (see `llm_pending_task_registry`).
 fn extract_task_inputs(task: &Task) -> Result<Value, String> {
     if task.inputs.is_empty() {
         return Err("react task missing inputs".to_string());
@@ -351,6 +369,28 @@ fn extract_task_inputs(task: &Task) -> Result<Value, String> {
         }
     }
     user_input.ok_or_else(|| "react task inputs must include user input Map".to_string())
+}
+
+/// Resolve the user query for `run_from_pending`. Mirrors Java
+/// `ReactLoop.runFromPending` (user message content, then task user-input map).
+fn resolve_pending_query(
+    pending: &crate::duplexagent::matcher::coordinator::llm_pending_result::LlmPendingResult,
+    user_input: &Value,
+) -> String {
+    let from_message = match &pending.user_message().content {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    if !from_message.trim().is_empty() {
+        return from_message;
+    }
+    user_input
+        .get("query")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+        .unwrap_or("")
+        .to_string()
 }
 
 /// Build the streaming task-completion payload, omitting the full `output` when

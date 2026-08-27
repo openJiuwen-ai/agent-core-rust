@@ -54,7 +54,7 @@ pub(crate) async fn invoke_tools(
         );
     }
     for tool_call in tool_calls {
-        crate::duplexagent::stream::remote_tool_column_bridge::bind(
+        crate::duplexagent::remote_a2a_stream_bridge::bind(
             event_emitter.clone(),
             &session_id,
             tool_call.id.as_deref().unwrap_or(""),
@@ -72,9 +72,7 @@ pub(crate) async fn invoke_tools(
         ctx.request_force_finish(ff);
     }
     for tool_call in tool_calls {
-        crate::duplexagent::stream::remote_tool_column_bridge::clear(
-            tool_call.id.as_deref().unwrap_or(""),
-        );
+        crate::duplexagent::remote_a2a_stream_bridge::clear(tool_call.id.as_deref().unwrap_or(""));
     }
     let mut tool_messages: Vec<ToolMessage> = Vec::new();
     for (i, entry) in entries.into_iter().enumerate() {
@@ -178,7 +176,7 @@ mod tests_moved {
         }
     }
 
-        #[test]
+    #[test]
     fn log_tools_smoke() {
         // No assertions — just exercises the log path (does not panic).
         super::super::super::reactloop::react_tool_invoke::log_tools(0, &[]);
@@ -191,5 +189,4 @@ mod tests_moved {
             )],
         );
     }
-
 }

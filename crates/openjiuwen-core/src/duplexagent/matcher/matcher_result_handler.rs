@@ -758,7 +758,11 @@ mod tests {
         let task = &tasks[0];
         assert_eq!(task.status, TaskStatus::Submitted);
         // Null-params branch: empty inputs (no `{}` frame).
-        assert!(task.inputs.is_empty(), "expected empty inputs, got {:?}", task.inputs);
+        assert!(
+            task.inputs.is_empty(),
+            "expected empty inputs, got {:?}",
+            task.inputs
+        );
     }
 
     #[tokio::test]

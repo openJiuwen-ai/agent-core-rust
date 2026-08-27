@@ -230,11 +230,11 @@ pub(crate) fn copy_gate_meta_from_inputs(ctx: &mut AgentCallbackContext<'_>, inp
 mod tests_moved {
     use super::*;
     use crate::duplexagent::react::react_loop::ReactLoop;
+    use crate::duplexagent::schema::gated::GatedToolCallKeys;
     use crate::foundation::llm::message::{AssistantMessage, ToolMessage};
     use crate::foundation::llm::tool_call::ToolCall;
-    use crate::duplexagent::schema::gated::GatedToolCallKeys;
-    use ::std::collections::HashSet;
     use ::serde_json::Value;
+    use ::std::collections::HashSet;
 
     /// Build a `BaseMessage` literal for tests (all roles are one struct).
     fn msg(role: &str, content: &str) -> crate::foundation::llm::message::BaseMessage {
@@ -249,7 +249,7 @@ mod tests_moved {
         }
     }
 
-        #[test]
+    #[test]
     fn copy_gate_meta_from_inputs_copies_all_keys() {
         let mut ctx = AgentCallbackContext::new();
         let inputs = serde_json::json!({
@@ -257,7 +257,9 @@ mod tests_moved {
             "peer_tools": ["a", "b"],
             "park_tools": null,
         });
-        super::super::super::reactloop::react_gated_tool_support::copy_gate_meta_from_inputs(&mut ctx, &inputs);
+        super::super::super::reactloop::react_gated_tool_support::copy_gate_meta_from_inputs(
+            &mut ctx, &inputs,
+        );
         assert_eq!(
             ctx.extra.get(GatedToolCallKeys::META_IS_TASK).unwrap(),
             &serde_json::Value::Bool(true)
@@ -278,7 +280,9 @@ mod tests_moved {
                 "is_task": "from_meta",
             },
         });
-        super::super::super::reactloop::react_gated_tool_support::copy_gate_meta_from_inputs(&mut ctx, &inputs);
+        super::super::super::reactloop::react_gated_tool_support::copy_gate_meta_from_inputs(
+            &mut ctx, &inputs,
+        );
         assert_eq!(
             ctx.extra.get(GatedToolCallKeys::META_IS_TASK).unwrap(),
             "from_meta"
@@ -288,7 +292,10 @@ mod tests_moved {
     #[test]
     fn copy_gate_meta_from_inputs_noop_on_null() {
         let mut ctx = AgentCallbackContext::new();
-        super::super::super::reactloop::react_gated_tool_support::copy_gate_meta_from_inputs(&mut ctx, &Value::Null);
+        super::super::super::reactloop::react_gated_tool_support::copy_gate_meta_from_inputs(
+            &mut ctx,
+            &Value::Null,
+        );
         assert!(ctx.extra.is_empty());
     }
 
@@ -341,9 +348,12 @@ mod tests_moved {
     fn complete_gated_tool_calls_noop_without_session() {
         let ids: HashSet<String> = ["c1".to_string()].into_iter().collect();
         // No session → no-op (does not panic).
-        super::super::super::reactloop::react_gated_tool_support::complete_gated_tool_calls(None, &ids, &[]);
+        super::super::super::reactloop::react_gated_tool_support::complete_gated_tool_calls(
+            None,
+            &ids,
+            &[],
+        );
     }
 
     // ---- force-finish helper tests ---------------------------------------
-
 }

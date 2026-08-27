@@ -21,7 +21,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 
 use crate::controller::modules::task_manager::AsyncTaskManager;
 use crate::controller::schema::controller_output::{ControllerOutputChunk, ControllerOutputPayload};
@@ -40,7 +40,11 @@ use crate::duplexagent::scheduler::task_lifecycle_publisher::TaskLifecyclePublis
 use crate::duplexagent::schema::background_completion::BackgroundDelegationCompletionPayload;
 use crate::duplexagent::schema::deferred_a2a_handoff_settle as deferred_a2a_settle;
 use crate::duplexagent::schema::keys::InFlightDelegationKeys;
+use crate::context_engine::engine::ContextEngine;
+use crate::duplexagent::react::background_completion_policy::BackgroundCompletionPolicy;
+use crate::foundation::llm::message::BaseMessage;
 use crate::session::agent_session::TaskScopedAgentSessionApi;
+use crate::session::checkpointer::SessionSnapshot;
 
 /// Mirrors the Java `TaskExecutePipeline` — owns the execute path only.
 pub struct TaskExecutePipeline {
@@ -50,6 +54,13 @@ pub struct TaskExecutePipeline {
     /// Shared with the controller-side agent instance: the async-task result
     /// sink lives here (Java `abilityManager`).
     ability_manager: Arc<DuplexAbilityManager>,
+    /// Shared with the react loop so a background checkpoint round can persist
+    /// its message snapshot (Java passes `contextEngine` into the scheduler and
+    /// the pipeline's `postRunBackgroundCheckpoint` runs `session.postRun()`,
+    /// whose checkpointer saves the session's messages; rust threads the same
+    /// engine here because the `snapshot_builder` closure must capture the
+    /// messages, which live in the engine, not on the session).
+    context_engine: Arc<Mutex<ContextEngine>>,
     lifecycle_publisher: Arc<TaskLifecyclePublisher>,
     /// Shared running-task map (Java `runningTasks`) — pipeline removes the
     /// entry in its finally block, so it holds the map directly instead of
@@ -65,6 +76,7 @@ impl TaskExecutePipeline {
         task_manager: Arc<AsyncTaskManager>,
         executor_registry: Arc<DuplexTaskExecutorRegistry>,
         ability_manager: Arc<DuplexAbilityManager>,
+        context_engine: Arc<Mutex<ContextEngine>>,
         lifecycle_publisher: Arc<TaskLifecyclePublisher>,
         running_tasks: RunningTasksMap,
         pin_policy: Arc<BackgroundCompletionPinPolicy>,
@@ -74,6 +86,7 @@ impl TaskExecutePipeline {
             task_manager,
             executor_registry,
             ability_manager,
+            context_engine,
             lifecycle_publisher,
             running_tasks,
             pin_policy,
@@ -157,7 +170,8 @@ impl TaskExecutePipeline {
             .execute_body_core(task_id, Arc::clone(&session), &task)
             .await;
         if checkpoint_round {
-            self.post_run_background_checkpoint(session.as_ref()).await;
+            self.post_run_background_checkpoint(task_id, session.as_ref())
+                .await;
         }
         result
     }
@@ -211,19 +225,74 @@ impl TaskExecutePipeline {
         Ok(())
     }
 
-    /// Mirrors Java `postRunBackgroundCheckpoint(session)`: the emitter-close
-    /// half of `session.postRun()` (the snapshot save happens inside
-    /// `ReactLoop.run`'s finally — the scheduler layer cannot construct a
-    /// `snapshot_builder`). `StreamEmitter::close` is CAS-idempotent, so
-    /// running after ReactLoop's save is safe.
-    async fn post_run_background_checkpoint(&self, session: &TaskScopedAgentSessionApi) {
-        session
-            .get_inner()
-            .get_inner()
-            .stream_writer_manager()
-            .get_stream_emitter()
-            .close()
-            .await;
+    /// Mirrors Java `postRunBackgroundCheckpoint(session)` — the three-branch
+    /// checkpoint that runs after a background-completion round:
+    /// (1) `TaskScopedAgentSessionApi` → full `postRun()` (mark POST_DONE +
+    ///     refs>0 defer close+checkpoint; refs==0 close+checkpoint);
+    /// (2) plain session + `isParallelSessionQueriesEnabled` + refs>0 → skip
+    ///     the emitter-close, persist the checkpoint only;
+    /// (3) otherwise → `postRun()`.
+    ///
+    /// Rust sessions are always task-scoped (Phase 2 collapsed the plain-session
+    /// model — see `DuplexTaskScheduler` module doc), so branch (2) is a type
+    /// dead branch; branches (1)/(3) both resolve to
+    /// [`TaskScopedAgentSessionApi::post_run`], which drives mark-POST_DONE,
+    /// the refs-aware emitter close, and the checkpointer save exactly like
+    /// Java's TaskScoped `postRun()` (Java branch (3) is plain (`AgentSessionApi.
+    /// postRun`), the rust type model folds it into the task-scoped entry).
+    ///
+    /// The `snapshot_builder` captures the session's live messages from the
+    /// shared [`ContextEngine`]: the foreground shared buffer
+    /// (`contexts[session_id]`) plus this task's isolated background buffer
+    /// (`contexts[background-{taskId}]`). Java's
+    /// `ContextEngine.saveContexts(session, null)` saves every context whose
+    /// `sessionId()` matches the session — including the background buffers;
+    /// the react loop's finally saves only the single `session_id` key, so
+    /// without this aggregation background-round messages would never reach the
+    /// checkpointer (the "无完整 checkpoint 链" gap). Built under the engine
+    /// lock once, then handed to `post_run` as the sync closure it requires.
+    ///
+    /// Rust's bg `ModelContext` keeps the bg id as its `session_id` (a single
+    /// key namespace), so the bg buffer is addressed explicitly by `task_id`
+    /// (`BACKGROUND_CONTEXT_PREFIX` + task id) rather than by matching a real
+    /// session id — that mapping is only known to the scheduler.
+    async fn post_run_background_checkpoint(
+        &self,
+        task_id: &str,
+        session: &TaskScopedAgentSessionApi,
+    ) {
+        let session_id = session.session_id().to_string();
+        let bg_key = BackgroundCompletionPolicy::resolve_background_context_id(task_id);
+        let snapshot = {
+            let ce = self.context_engine.lock().await;
+            let mut messages: Vec<BaseMessage> = Vec::new();
+            if let Some(fg) = ce.get_context(&session_id) {
+                messages.extend_from_slice(fg.get_messages());
+            }
+            if bg_key != session_id {
+                if let Some(bg) = ce.get_context(&bg_key) {
+                    // Do not double-count when the foreground and background
+                    // maps alias (defensive — distinct keys in practice).
+                    let fg_texts: Vec<String> =
+                        messages.iter().map(|m| m.content_str()).collect();
+                    for m in bg.get_messages() {
+                        if !fg_texts.contains(&m.content_str()) {
+                            messages.push(m.clone());
+                        }
+                    }
+                }
+            }
+            SessionSnapshot::from_messages(&messages)
+        };
+        let builder: Arc<dyn Fn() -> SessionSnapshot + Send + Sync> =
+            Arc::new(move || snapshot.clone());
+        if let Err(e) = session.post_run(builder).await {
+            log::error!(
+                "post_run (background checkpoint) failed sessionId={}: {}",
+                session_id,
+                e
+            );
+        }
     }
 
     /// Mirrors Java `handleTaskExecutionFailure(taskId, session, errorMessage)`:

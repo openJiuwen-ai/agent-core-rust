@@ -40,7 +40,10 @@ pub(crate) struct ModelInvoke<'r> {
 
 impl<'r> ModelInvoke<'r> {
     pub(crate) fn new(model: &'r Model, runtime_config: &'r ReactRuntimeConfig) -> Self {
-        Self { model, runtime_config }
+        Self {
+            model,
+            runtime_config,
+        }
     }
 
     /// Mirror Java `ReactLoop.buildDeferredUserMessage(String)`.
@@ -54,8 +57,7 @@ impl<'r> ModelInvoke<'r> {
         model_context: &ModelContext,
         deferred_query: Option<&str>,
     ) -> Vec<BaseMessage> {
-        let mut preview_messages: Vec<BaseMessage> =
-            build_system_messages(self.runtime_config);
+        let mut preview_messages: Vec<BaseMessage> = build_system_messages(self.runtime_config);
         preview_messages.extend(model_context.get_messages().iter().cloned());
         if let Some(q) = deferred_query.filter(|q| !q.trim().is_empty()) {
             preview_messages.push(build_deferred_user_message(q));
@@ -456,15 +458,12 @@ pub(crate) async fn invoke_model_body(
             stream_support::ensure_stream_modes(s, &[StreamMode::Output]);
         }
     }
-    let should_stream =
-        runtime_config.is_llm_streaming()
-            || session
-                .map(|s| stream::should_stream_model(s))
-                .unwrap_or(false);
+    let should_stream = runtime_config.is_llm_streaming()
+        || session
+            .map(|s| stream::should_stream_model(s))
+            .unwrap_or(false);
     if !should_stream {
-        return model
-            .invoke(&config.model_name, &messages, tool_list)
-            .await;
+        return model.invoke(&config.model_name, &messages, tool_list).await;
     }
     let async_emitter = stream::resolve_background_async_event_emitter(ctx);
     if let Some(emitter) = event_emitter {
@@ -619,12 +618,12 @@ pub(crate) fn apply_rail_context(model_context: &mut ModelContext) {
 mod tests_moved {
     use super::*;
     use crate::duplexagent::react::react_loop::ReactLoop;
+    use crate::duplexagent::schema::react_round_context as rrc;
     use crate::foundation::llm::chunk::AssistantMessageChunk;
     use crate::foundation::llm::message::{AssistantMessage, BaseMessage, ToolMessage};
     use crate::foundation::llm::tool_call::ToolCall;
     use crate::foundation::llm::usage::UsageMetadata;
     use crate::session::agent_session::AgentSessionApi;
-    use crate::duplexagent::schema::react_round_context as rrc;
     use ::serde_json::Value;
 
     /// Build a `BaseMessage` literal for tests (all roles are one struct).
@@ -640,14 +639,15 @@ mod tests_moved {
         }
     }
 
-        #[tokio::test]
+    #[tokio::test]
     async fn publish_rail_context_exposes_live_transcript() {
         rrc::bind_task_scope(Some("task-1".to_string()), async {
             let mut model_context = ModelContext::new("sid", 10);
             model_context.set_messages(vec![msg("user", "导航去陆家嘴")]);
             self::publish_rail_context(&model_context);
 
-            let published = rrc::current_rail_context_messages().expect("snapshot published");            let parsed: Vec<BaseMessage> = serde_json::from_str(&published).expect("valid json");
+            let published = rrc::current_rail_context_messages().expect("snapshot published");
+            let parsed: Vec<BaseMessage> = serde_json::from_str(&published).expect("valid json");
             assert_eq!(parsed.len(), 1);
             assert_eq!(parsed[0].role, "user");
         })
@@ -708,9 +708,22 @@ mod tests_moved {
     #[test]
     fn log_llm_output_smoke() {
         let asst = msg("assistant", "hello world");
-        super::super::super::reactloop::react_model_invoke::log_llm_output(None, 1, false, &asst, &[], None);
+        super::super::super::reactloop::react_model_invoke::log_llm_output(
+            None,
+            1,
+            false,
+            &asst,
+            &[],
+            None,
+        );
         let ctx = AgentCallbackContext::new();
-        super::super::super::reactloop::react_model_invoke::log_llm_output(None, 1, true, &asst, &[], Some(&ctx));
+        super::super::super::reactloop::react_model_invoke::log_llm_output(
+            None,
+            1,
+            true,
+            &asst,
+            &[],
+            Some(&ctx),
+        );
     }
-
 }

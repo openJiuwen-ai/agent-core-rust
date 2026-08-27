@@ -150,18 +150,54 @@ pub struct RemoteClientConfigBuilder {
 }
 
 impl RemoteClientConfigBuilder {
-    pub fn id(mut self, v: impl Into<String>) -> Self { self.id = Some(v.into()); self }
-    pub fn version(mut self, v: impl Into<String>) -> Self { self.version = Some(v.into()); self }
-    pub fn name(mut self, v: impl Into<String>) -> Self { self.name = Some(v.into()); self }
-    pub fn description(mut self, v: impl Into<String>) -> Self { self.description = Some(v.into()); self }
-    pub fn protocol(mut self, v: ProtocolEnum) -> Self { self.protocol = Some(v); self }
-    pub fn type_(mut self, v: impl Into<String>) -> Self { self.type_ = Some(v.into()); self }
-    pub fn topic(mut self, v: impl Into<String>) -> Self { self.topic = Some(v.into()); self }
-    pub fn url(mut self, v: impl Into<String>) -> Self { self.url = Some(v.into()); self }
-    pub fn auth_headers(mut self, v: HashMap<String, String>) -> Self { self.auth_headers = Some(v); self }
-    pub fn verify_ssl(mut self, v: bool) -> Self { self.verify_ssl = Some(v); self }
-    pub fn ssl_cert(mut self, v: impl Into<String>) -> Self { self.ssl_cert = Some(v.into()); self }
-    pub fn kwargs(mut self, v: HashMap<String, serde_json::Value>) -> Self { self.kwargs = Some(v); self }
+    pub fn id(mut self, v: impl Into<String>) -> Self {
+        self.id = Some(v.into());
+        self
+    }
+    pub fn version(mut self, v: impl Into<String>) -> Self {
+        self.version = Some(v.into());
+        self
+    }
+    pub fn name(mut self, v: impl Into<String>) -> Self {
+        self.name = Some(v.into());
+        self
+    }
+    pub fn description(mut self, v: impl Into<String>) -> Self {
+        self.description = Some(v.into());
+        self
+    }
+    pub fn protocol(mut self, v: ProtocolEnum) -> Self {
+        self.protocol = Some(v);
+        self
+    }
+    pub fn type_(mut self, v: impl Into<String>) -> Self {
+        self.type_ = Some(v.into());
+        self
+    }
+    pub fn topic(mut self, v: impl Into<String>) -> Self {
+        self.topic = Some(v.into());
+        self
+    }
+    pub fn url(mut self, v: impl Into<String>) -> Self {
+        self.url = Some(v.into());
+        self
+    }
+    pub fn auth_headers(mut self, v: HashMap<String, String>) -> Self {
+        self.auth_headers = Some(v);
+        self
+    }
+    pub fn verify_ssl(mut self, v: bool) -> Self {
+        self.verify_ssl = Some(v);
+        self
+    }
+    pub fn ssl_cert(mut self, v: impl Into<String>) -> Self {
+        self.ssl_cert = Some(v.into());
+        self
+    }
+    pub fn kwargs(mut self, v: HashMap<String, serde_json::Value>) -> Self {
+        self.kwargs = Some(v);
+        self
+    }
 
     pub fn build(self) -> RemoteClientConfig {
         RemoteClientConfig {
@@ -376,11 +412,7 @@ impl A2aRemoteClient {
         // A2aDynamicAuthHttpClient's per-request re-read). `kwargs["card"]`
         // carries the local openjiuwen `AgentCard`, folded into the advertised
         // A2A card (java `A2ARemoteClient.resolveCard`).
-        let card = config
-            .kwargs
-            .get("card")
-            .filter(|v| !v.is_null())
-            .cloned();
+        let card = config.kwargs.get("card").filter(|v| !v.is_null()).cloned();
         let a2a_cfg = A2aClientConfig {
             endpoint: config.url.clone(),
             streaming: true,

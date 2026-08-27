@@ -15,7 +15,10 @@
 
 use std::collections::HashMap;
 
-use a2a::{AgentCard, AgentCapabilities, AgentInterface, AgentSkill, Message, Part, Role, SendMessageRequest, TRANSPORT_PROTOCOL_JSONRPC};
+use a2a::{
+    AgentCapabilities, AgentCard, AgentInterface, AgentSkill, Message, Part, Role,
+    SendMessageRequest, TRANSPORT_PROTOCOL_JSONRPC,
+};
 use serde_json::{Map, Value};
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
@@ -573,7 +576,11 @@ pub fn openjiuwen_agent_card_to_a2a(card: &Value, endpoint: &str) -> Option<a2a:
 
 /// Java `A2AAgentCardAdapter.buildDescription`: `base` + `[input_params] <json>`
 /// + `[output_params] <json>` joined by newlines (blank sections omitted).
-fn build_description(base: &str, input_params: Option<&Value>, output_params: Option<&Value>) -> String {
+fn build_description(
+    base: &str,
+    input_params: Option<&Value>,
+    output_params: Option<&Value>,
+) -> String {
     let mut sections: Vec<String> = Vec::new();
     if !base.is_empty() {
         sections.push(base.to_string());
@@ -3617,7 +3624,10 @@ mod tests {
         assert_eq!(a2a.supported_interfaces[0].url, "http://h:1/a2a/jsonrpc/");
         assert_eq!(a2a.supported_interfaces[0].protocol_binding, "JSONRPC");
         // modes default to the shared Java-aligned constants.
-        assert_eq!(a2a.default_input_modes, vec!["text/plain", "application/json"]);
+        assert_eq!(
+            a2a.default_input_modes,
+            vec!["text/plain", "application/json"]
+        );
     }
 
     #[test]

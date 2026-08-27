@@ -27,7 +27,10 @@ pub trait BuiltinPlugin: Send + Sync {
     fn name(&self) -> &str;
     fn kind(&self) -> PluginKind;
     /// 注入宿主能力（DB、HTTP 等）。demo 里为空实现。
-    fn bind_host_services(&self, _services: &super::plugin_mgr::PluginHostServices) -> Result<(), String> {
+    fn bind_host_services(
+        &self,
+        _services: &super::plugin_mgr::PluginHostServices,
+    ) -> Result<(), String> {
         Ok(())
     }
     /// 每个 session 创建 wrapper 时调用一次。

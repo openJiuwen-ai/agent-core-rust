@@ -293,8 +293,8 @@ pub fn set_background_async_event_emitter(emitter: Arc<BackgroundCompletionAsync
 
 /// Current round's background completion async emitter, if registered - mirrors
 /// Java `resolveBackgroundAsyncEventEmitter(ctx)` reading `ctx.extra`.
-pub fn current_background_async_event_emitter(
-) -> Option<Arc<BackgroundCompletionAsyncEventEmitter>> {
+pub fn current_background_async_event_emitter() -> Option<Arc<BackgroundCompletionAsyncEventEmitter>>
+{
     REACT_ROUND
         .try_with(|c| c.borrow().background_async_event_emitter.clone())
         .ok()

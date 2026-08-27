@@ -220,11 +220,11 @@ mod tests {
 mod tests_moved {
     use super::*;
     use crate::duplexagent::react::react_loop::ReactLoop;
+    use crate::duplexagent::schema::gated::GatedToolCallKeys;
+    use crate::foundation::llm::chunk::AssistantMessageChunk;
     use crate::foundation::llm::message::BaseMessage;
     use crate::foundation::llm::tool_call::ToolCall;
     use crate::foundation::llm::usage::UsageMetadata;
-    use crate::foundation::llm::chunk::AssistantMessageChunk;
-    use crate::duplexagent::schema::gated::GatedToolCallKeys;
     use ::serde_json::Value;
     use ::std::collections::HashSet;
 
@@ -243,7 +243,10 @@ mod tests_moved {
 
     #[test]
     fn preview_short_passthrough() {
-        assert_eq!(super::super::super::reactloop::react_loop_utils::preview("hi"), "hi");
+        assert_eq!(
+            super::super::super::reactloop::react_loop_utils::preview("hi"),
+            "hi"
+        );
     }
 
     #[test]
@@ -258,12 +261,18 @@ mod tests_moved {
 
     #[test]
     fn preview_empty_is_empty() {
-        assert_eq!(super::super::super::reactloop::react_loop_utils::preview(""), "");
+        assert_eq!(
+            super::super::super::reactloop::react_loop_utils::preview(""),
+            ""
+        );
     }
 
     #[test]
     fn format_tool_calls_empty() {
-        assert_eq!(super::super::super::reactloop::react_loop_utils::format_tool_calls(&[]), "[]");
+        assert_eq!(
+            super::super::super::reactloop::react_loop_utils::format_tool_calls(&[]),
+            "[]"
+        );
     }
 
     #[test]
@@ -280,7 +289,8 @@ mod tests_moved {
 
     #[test]
     fn build_result_shape() {
-        let v = super::super::super::reactloop::react_loop_utils::build_result("tool_call_gated", "ok");
+        let v =
+            super::super::super::reactloop::react_loop_utils::build_result("tool_call_gated", "ok");
         let obj = v.as_object().unwrap();
         assert_eq!(obj.get("output").unwrap(), "ok");
         assert_eq!(obj.get("result_type").unwrap(), "tool_call_gated");
@@ -302,13 +312,19 @@ mod tests_moved {
     #[test]
     fn require_query_present() {
         let v = serde_json::json!({"query": "hello"});
-        assert_eq!(super::super::super::reactloop::react_loop_utils::require_query(&v).unwrap(), "hello");
+        assert_eq!(
+            super::super::super::reactloop::react_loop_utils::require_query(&v).unwrap(),
+            "hello"
+        );
     }
 
     #[test]
     fn require_query_non_string_coerces() {
         let v = serde_json::json!({"query": 42});
-        assert_eq!(super::super::super::reactloop::react_loop_utils::require_query(&v).unwrap(), "42");
+        assert_eq!(
+            super::super::super::reactloop::react_loop_utils::require_query(&v).unwrap(),
+            "42"
+        );
     }
 
     #[test]
@@ -317,7 +333,8 @@ mod tests_moved {
             ToolCall::new("c1", "search", "{}"),
             ToolCall::new("", "  ", "{}"),
         ];
-        let kept = super::super::super::reactloop::react_loop_utils::filter_valid_tool_calls(&calls);
+        let kept =
+            super::super::super::reactloop::react_loop_utils::filter_valid_tool_calls(&calls);
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].name, "search");
     }
@@ -387,7 +404,9 @@ mod tests_moved {
     #[test]
     fn has_persisted_context_empty_is_false() {
         let ctx = ModelContext::new("sid", 10);
-        assert!(!super::super::super::reactloop::react_loop_utils::has_persisted_context(Some(&ctx)));
+        assert!(
+            !super::super::super::reactloop::react_loop_utils::has_persisted_context(Some(&ctx))
+        );
     }
 
     /// A JNI rail reads the transcript through Java `ctx.getContext()`; the
@@ -397,13 +416,17 @@ mod tests_moved {
     fn has_persisted_context_with_messages_is_true() {
         let mut ctx = ModelContext::new("sid", 10);
         ctx.set_messages(vec![msg("user", "hi")]);
-        assert!(super::super::super::reactloop::react_loop_utils::has_persisted_context(Some(&ctx)));
+        assert!(
+            super::super::super::reactloop::react_loop_utils::has_persisted_context(Some(&ctx))
+        );
     }
 
     #[test]
     fn tool_call_ids_of_no_tool_calls() {
         let asst = msg("assistant", "not assistant");
-        assert!(super::super::super::reactloop::react_loop_utils::tool_call_ids_of(&asst).is_empty());
+        assert!(
+            super::super::super::reactloop::react_loop_utils::tool_call_ids_of(&asst).is_empty()
+        );
     }
 
     #[test]
@@ -425,19 +448,37 @@ mod tests_moved {
         let mut set = HashSet::new();
         set.insert("Search".to_string());
         set.insert("Navi".to_string());
-        assert!(super::super::super::reactloop::react_loop_utils::is_name_in_set_ignore_case("search", &set));
-        assert!(super::super::super::reactloop::react_loop_utils::is_name_in_set_ignore_case("NAVI", &set));
-        assert!(!super::super::super::reactloop::react_loop_utils::is_name_in_set_ignore_case("missing", &set));
+        assert!(
+            super::super::super::reactloop::react_loop_utils::is_name_in_set_ignore_case(
+                "search", &set
+            )
+        );
+        assert!(
+            super::super::super::reactloop::react_loop_utils::is_name_in_set_ignore_case(
+                "NAVI", &set
+            )
+        );
+        assert!(
+            !super::super::super::reactloop::react_loop_utils::is_name_in_set_ignore_case(
+                "missing", &set
+            )
+        );
     }
 
     #[test]
     fn normalize_chunk_text_none_is_empty() {
-        assert_eq!(super::super::super::reactloop::react_loop_utils::normalize_chunk_text(None), "");
+        assert_eq!(
+            super::super::super::reactloop::react_loop_utils::normalize_chunk_text(None),
+            ""
+        );
     }
 
     #[test]
     fn normalize_chunk_text_some() {
-        assert_eq!(super::super::super::reactloop::react_loop_utils::normalize_chunk_text(Some("delta")), "delta");
+        assert_eq!(
+            super::super::super::reactloop::react_loop_utils::normalize_chunk_text(Some("delta")),
+            "delta"
+        );
     }
 
     #[test]
@@ -497,5 +538,4 @@ mod tests_moved {
     }
 
     // ---- gated-tool resume tests ------------------------------------------
-
 }

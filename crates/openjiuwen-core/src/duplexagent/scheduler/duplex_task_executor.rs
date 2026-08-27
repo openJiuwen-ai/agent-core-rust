@@ -107,6 +107,58 @@ impl Default for DuplexTaskExecutorRegistry {
     }
 }
 
+/// Routes `execute_ability` to the native rust react executor when a concurrent
+/// plan stashed an [`LlmPendingResult`] in
+/// [`llm_pending_task_registry`](crate::duplexagent::matcher::coordinator::llm_pending_task_registry);
+/// otherwise delegates to the JNI (or other) fallback executor. Used when demo
+/// registers `JniDuplexTaskExecutorAdapter` so `run_from_pending` still runs
+/// in rust while ordinary react tasks stay on Java.
+pub struct PendingFirstDuplexTaskExecutor {
+    native: Arc<crate::duplexagent::react::react_task_executor::ReActTaskExecutor>,
+    fallback: Arc<dyn DuplexTaskExecutor>,
+}
+
+impl PendingFirstDuplexTaskExecutor {
+    pub fn new(
+        native: Arc<crate::duplexagent::react::react_task_executor::ReActTaskExecutor>,
+        fallback: Arc<dyn DuplexTaskExecutor>,
+    ) -> Self {
+        Self { native, fallback }
+    }
+}
+
+#[async_trait]
+impl DuplexTaskExecutor for PendingFirstDuplexTaskExecutor {
+    async fn execute_ability(
+        &self,
+        task_id: &str,
+        session: Arc<TaskScopedAgentSessionApi>,
+    ) -> Result<Vec<ControllerOutputChunk>, String> {
+        if crate::duplexagent::matcher::coordinator::llm_pending_task_registry::contains(task_id)
+            .await
+        {
+            return self.native.execute_ability(task_id, session).await;
+        }
+        self.fallback.execute_ability(task_id, session).await
+    }
+
+    async fn can_pause(&self, task_id: &str, session_id: &str) -> PauseCheckResult {
+        self.fallback.can_pause(task_id, session_id).await
+    }
+
+    async fn pause(&self, task_id: &str, session_id: &str) -> bool {
+        self.fallback.pause(task_id, session_id).await
+    }
+
+    async fn can_cancel(&self, task_id: &str, session_id: &str) -> CancelCheckResult {
+        self.fallback.can_cancel(task_id, session_id).await
+    }
+
+    async fn cancel(&self, task_id: &str, session_id: &str) -> bool {
+        self.fallback.cancel(task_id, session_id).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

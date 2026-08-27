@@ -19,7 +19,7 @@
 //!   streaming): remote AgentCard abilities are sunk as `JniCallbackTool` /
 //!   `LocalFunction` wrappers that call `invokeStreaming` on the Java
 //!   `StreamingRemoteAgent` (direct `A2ARemoteClient` poll). Mid-flight frames
-//!   reach the SA tool column via `remote_tool_column_bridge` (process-scoped
+//!   reach the SA tool column via `remote_a2a_stream_bridge` (process-scoped
 //!   mutex bound in `ReactLoop.invoke_tools`) + `JniRemoteToolColumn`. The
 //!   Java thin-shell `DuplexAbilityManager.executeSingleToolCallWithA2a` covers
 //!   the java-legacy execute path.
@@ -43,38 +43,20 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 use crate::context_engine::engine::ContextEngine;
-use crate::duplexagent::ability::duplex_mcp_tool_adapter::{
-    error_entry, DuplexMcpToolAdapter,
-};
+use crate::duplexagent::ability::duplex_mcp_tool_adapter::{error_entry, DuplexMcpToolAdapter};
 use crate::duplexagent::ability::tool_call_json_support::build_tool_message_content;
 use crate::duplexagent::ability::tool_info_list_support::dedupe_tool_infos_by_name;
 use crate::duplexagent::async_tasks::api::mcp_async_task_prompt_config::McpAsyncTaskPromptConfig;
 use crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink;
 use crate::duplexagent::async_tasks::api::mcp_async_task_result_sink_source::McpAsyncTaskResultSinkSource;
 use crate::duplexagent::async_tasks::tool::async_mcp_tool::AsyncTaskKwargs;
-use crate::duplexagent::delegation::barge_jvm_mirror;
-use crate::duplexagent::delegation::background_delegation_result_publisher::BackgroundDelegationResultPublisher;
 #[cfg(test)]
 use crate::duplexagent::delegation::delegation_tool_args_util;
-use crate::duplexagent::delegation::in_flight_delegation_registry::InFlightDelegationRegistry;
-use crate::duplexagent::delegation::pending_remote_delegation_store::PendingRemoteDelegationStore;
-use crate::duplexagent::delegation::in_flight_local_tool_interrupt_rail::InFlightLocalToolInterruptRail;
-use crate::duplexagent::delegation::remote_agent_delegation_rail::{
-    AfterToolCallOutcome, RemoteAgentDelegationRail,
-};
-use crate::duplexagent::delegation::remote_delegation_mcp_task_lifecycle_registry::mark_terminal as mark_mcp_task_terminal;
 #[cfg(test)]
 use crate::duplexagent::delegation::PendingRemoteDelegation;
-use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
-use crate::duplexagent::base::duplex_controller_config::RailRole;
-use crate::duplexagent::delegation::in_flight_completed_tool_store::InFlightCompletedToolStore;
-use crate::duplexagent::schema::background_delegation_completion_payload::BackgroundDelegationCompletionPayload;
-use crate::duplexagent::schema::deferred_a2a_handoff_settle;
 use crate::duplexagent::schema::keys::InFlightDelegationKeys;
 #[cfg(test)]
 use crate::duplexagent::schema::react_round_context as rrc;
-use crate::foundation::llm::message::BaseMessage;
-use crate::session::agent_session::AgentSessionApi;
 use crate::foundation::llm::message::ToolMessage;
 use crate::foundation::llm::tool_call::ToolCall;
 use crate::foundation::tool::mcp::task::McpTaskClientCapabilities;
@@ -88,49 +70,15 @@ use crate::single_agent::ability::{
 };
 use crate::single_agent::ability_execution_error::AbilityExecutionError;
 use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::rail::{
-    AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, RailError,
-    RailExecutor, RailOutcome, ToolCallInputsWithMeta,
-};
 #[cfg(test)]
 use crate::single_agent::rail::SessionRef;
+use crate::single_agent::rail::{
+    AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, RailError, RailExecutor,
+    RailOutcome, ToolCallInputsWithMeta,
+};
 
 /// `_skip_tool` extra key (java `ctx.getExtra().get("_skip_tool")`).
 const SKIP_TOOL_EXTRA_KEY: &str = "_skip_tool";
-
-/// Mirrors gold `InFlightLocalToolInterruptRail.resolveA2aTaskId`: host task →
-/// `host_a2a_task_map`, falling back to the thread-local current A2A task id.
-///
-/// The host-task lookup is passed in explicitly rather than read from
-/// `rrc::current_host_task_id()`: the afterTool rail can run on a JNI
-/// callback / other worker where the task-local is lost — or worse, poisoned
-/// by a concurrent A2A task (interrupt case: the superseded 陆家嘴 host's
-/// dispatch resolved to the 北大 request's task id, so the U*d round's
-/// notify_sa_msg landed on the wrong A2A stream). `delegation.host_task_id()`
-/// is the deterministic host identity of the tool call being dispatched.
-fn resolve_a2a_task_id_for_dispatch(
-    session: &AgentSessionApi,
-    host_task_id: Option<&str>,
-) -> Option<String> {
-    if let Some(host_task_id) = host_task_id.filter(|s| !s.trim().is_empty()) {
-        if let Some(Value::Object(map)) = session
-            .get_state(InFlightDelegationKeys::STATE_HOST_A2A_TASK_MAP)
-            .as_ref()
-        {
-            if let Some(value) = map.get(host_task_id) {
-                let s = match value {
-                    Value::String(s) => s.clone(),
-                    other => other.to_string(),
-                };
-                if !s.trim().is_empty() {
-                    return Some(s);
-                }
-            }
-        }
-    }
-    deferred_a2a_handoff_settle::current_a2a_task_id()
-}
-
 
 /// Duplex `AbilityManager` with optional parallel tool execution and the
 /// mcp.task direct-connection chain.
@@ -138,14 +86,18 @@ pub struct DuplexAbilityManager {
     /// The base registry. Registration surface stays on `BaseAbilityManager`
     /// per the Chunk A seam (`add`/`add_tool`/`get_ability`/`list_all`/...).
     base: BaseAbilityManager,
-    parallel_tool_execution_enabled: bool,
+    /// Parallel-execution flag. `AtomicBool` so the demo can toggle it through
+    /// the agent facade after the agent is `Arc`-shared (mirrors Java
+    /// `setParallelToolExecutionEnabled`, which writes a plain boolean but the
+    /// agent is never shared across threads the same way).
+    parallel_tool_execution_enabled: std::sync::atomic::AtomicBool,
     /// MCP duplex adapter — owns the mcp sink / prompt config / AsyncMcpTool
     /// cache and the whole MCP tool-dispatch branch (mirrors Java composition of
     /// a `DuplexMcpToolAdapter` inside `DuplexAbilityManager`).
     mcp_tool_adapter: DuplexMcpToolAdapter,
     /// Late-registered tool cards (schema only) added via the JNI `&self` path
     /// (2c-β-4: `add_tool_shared`). Same `Arc::get_mut` impedance as
-    /// [`crate::duplexagent::react::react_controller_agent::DuplexReActAgent::register_rail_shared`]
+    /// [`crate::duplexagent::duplex_react_agent::DuplexReActAgent::register_rail_shared`]
     /// — the `init()`-stashed `Weak` back-refs block `&mut self.add`, so a
     /// shared inbox under a `Mutex` is the only reachable write path. Drained as
     /// a snapshot by [`list_tool_info`] (merged with `base`). Tool *instances*
@@ -160,16 +112,13 @@ impl DuplexAbilityManager {
     pub fn new() -> Self {
         Self {
             base: BaseAbilityManager::new(),
-            parallel_tool_execution_enabled: false,
+            parallel_tool_execution_enabled: std::sync::atomic::AtomicBool::new(false),
             mcp_tool_adapter: DuplexMcpToolAdapter::new(),
             shared_tool_cards: Mutex::new(HashMap::new()),
         }
     }
 
-    pub fn set_mcp_async_task_result_sink(
-        &self,
-        sink: Option<Arc<dyn McpAsyncTaskResultSink>>,
-    ) {
+    pub fn set_mcp_async_task_result_sink(&self, sink: Option<Arc<dyn McpAsyncTaskResultSink>>) {
         self.mcp_tool_adapter.set_mcp_async_task_result_sink(sink);
     }
 
@@ -185,25 +134,24 @@ impl DuplexAbilityManager {
         self.mcp_tool_adapter.get_mcp_async_task_result_sink()
     }
 
-    pub fn set_mcp_async_task_prompt_config(&mut self, prompt_config: McpAsyncTaskPromptConfig) {
-        self.mcp_tool_adapter.set_mcp_async_task_prompt_config(prompt_config);
+    pub fn set_mcp_async_task_prompt_config(&self, prompt_config: McpAsyncTaskPromptConfig) {
+        self.mcp_tool_adapter
+            .set_mcp_async_task_prompt_config(prompt_config);
     }
 
-    pub fn get_mcp_async_task_prompt_config(&self) -> &McpAsyncTaskPromptConfig {
+    pub fn get_mcp_async_task_prompt_config(&self) -> McpAsyncTaskPromptConfig {
         self.mcp_tool_adapter.get_mcp_async_task_prompt_config()
     }
 
     /// Mirror Java `setDelegateResumeHintTemplate`: only touches the DA resume
     /// hint on the MCP async-task prompt config (delegates to
-    /// `set_mcp_async_task_prompt_config` like the Java setter does).
+    /// `set_mcp_async_task_prompt_config` like the Java setter does). `&self`
+    /// because the config lives under the internal `Mutex`.
     pub fn set_delegate_resume_hint_template(
-        &mut self,
+        &self,
         template: impl Into<String>,
     ) -> Result<(), String> {
-        let mut config = self
-            .mcp_tool_adapter
-            .get_mcp_async_task_prompt_config()
-            .clone();
+        let mut config = self.mcp_tool_adapter.get_mcp_async_task_prompt_config();
         config
             .set_delegate_resume_hint_template(template)
             .map_err(|e| e.message().to_string())?;
@@ -214,10 +162,16 @@ impl DuplexAbilityManager {
 
     pub fn is_parallel_tool_execution_enabled(&self) -> bool {
         self.parallel_tool_execution_enabled
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    pub fn set_parallel_tool_execution_enabled(&mut self, enabled: bool) {
-        self.parallel_tool_execution_enabled = enabled;
+    /// Shared (`&self`) install path for the parallel-execution flag - mirrors
+    /// Java `setParallelToolExecutionEnabled(bool)` but reachable after the
+    /// agent is `Arc`-shared. The flag is an `AtomicBool` so execute path reads
+    /// it without a lock.
+    pub fn set_parallel_tool_execution_enabled(&self, enabled: bool) {
+        self.parallel_tool_execution_enabled
+            .store(enabled, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Read-only access to the base registry (for hosts that compose a duplex
@@ -319,71 +273,45 @@ impl DuplexAbilityManager {
         session: Option<&Session>,
         tag: Option<&str>,
     ) -> ToolExecutionEntry {
-        let invoke_kwargs = self.mcp_tool_adapter.assemble_tool_kwargs(session, Some(&*tool_ctx)).await;
+        let invoke_kwargs = self
+            .mcp_tool_adapter
+            .assemble_tool_kwargs(session, Some(&*tool_ctx))
+            .await;
         let response_sink = invoke_kwargs.response_meta_sink.clone();
-        // JNI BeforeToolCall rails (DemoRemoteAgentArgsRail / RemoteAgentDelegationRail)
-        // mutate a Java-side ToolCallInputs copy that is not written back into
-        // `tool_ctx.inputs`, and the body below cannot re-read mutated args.
-        // Apply the same sticky-conversation + subtask→query defaults here so
-        // multi-turn remote DA resume (e.g. navi 「第一个」) keeps working on
-        // the rust thin-shell path.
-        let mut effective_call = single_tool_call.clone();
-        crate::duplexagent::ability::remote_a2a_tool_executor::apply_remote_agent_arg_defaults(&mut effective_call, tool_ctx.session);
-        // Delegation rail parity on the rust side (beforeToolCall), gated by
-        // the rail role: HOST runs RemoteAgentDelegationRail (remote `*-agent`
-        // tools), WORKER runs InFlightLocalToolInterruptRail (local tools).
-        // Unresolved role falls back to the host logic (previous behaviour).
-        let rail_role = tool_ctx
-            .agent
-            .and_then(|a| a.as_duplex_host_agent())
-            .and_then(|h| h.get_duplex_controller())
-            .map(|c| c.config().rail_role());
-        let is_host_path = matches!(rail_role, None | Some(RailRole::Host));
-        // Mirrors gold `InFlightDelegationRailSupport.resolveControllerConfig(ctx)`
-        // → `BackgroundDelegationEventPublisher.isEnabled(config)`: the demo host
-        // sets `enable_background_completion_event` on its DuplexControllerConfig.
-        let bg_completion_enabled = tool_ctx
-            .agent
-            .and_then(|a| a.as_duplex_host_agent())
-            .and_then(|h| h.get_duplex_controller())
-            .map(|c| c.config().enable_background_completion_event)
-            .unwrap_or(false);
-        if let Some(agent_session) = tool_ctx.session.and_then(|s| s.as_agent_session_api()) {
-            if is_host_path {
-                if let Some(args_json) = RemoteAgentDelegationRail::before_tool_call(
-                    agent_session,
-                    &effective_call.name,
-                    &effective_call.arguments,
-                    effective_call.id.as_deref(),
-                ) {
-                    effective_call.arguments = args_json;
+        // Seed the effective call with the sticky-conversation + subtask→query
+        // defaults (AbilityManager responsibility, not rail — mirrors Java
+        // `DuplexAbilityManager` applying remote-agent arg defaults before the
+        // railed body). The before delegation rail (HOST `HostDelegationRail` /
+        // WORKER `WorkerInterruptRail`) additionally rewrites `ctx.inputs[
+        // tool_args]`; the railed body below re-reads args from `ctx.inputs`
+        // after the before fire, so the rail's `conversation_id` injection etc.
+        // reach the dispatch (Java reads the same `ToolCallInputs` object).
+        // Seed the default-filled args into ctx.inputs so both the before rail
+        // and the railed body read the same sticky-conversation defaults.
+        let mut defaults_call = single_tool_call.clone();
+        crate::duplexagent::ability::remote_a2a_tool_executor::apply_remote_agent_arg_defaults(
+            &mut defaults_call,
+            tool_ctx.session,
+        );
+        if let Ok(mut inputs) =
+            serde_json::from_value::<ToolCallInputsWithMeta>(tool_ctx.inputs.clone())
+        {
+            inputs.base.tool_args = Value::String(defaults_call.arguments.clone());
+            if let Some(Value::Object(call)) = inputs.base.tool_call.as_mut() {
+                if let Some(args) = call.get_mut("arguments") {
+                    *args = Value::String(defaults_call.arguments.clone());
                 }
-            } else {
-                InFlightLocalToolInterruptRail::before_tool_call_da(
-                    agent_session,
-                    &effective_call.name,
-                    &effective_call.arguments,
-                    effective_call.id.as_deref(),
-                );
             }
-            // Mirror the registration to the JVM live store so JVM demo rails
-            // keep reading current data after the JVM rails are unregistered.
-            if let Some(call_id) = effective_call.id.as_deref() {
-                barge_jvm_mirror::mirror_rail(
-                    "delegation_registered",
-                    agent_session.session_id(),
-                    call_id,
-                    &effective_call.name,
-                    "",
-                );
-            }
+            tool_ctx.inputs = serde_json::to_value(&inputs).unwrap_or(Value::Null);
         }
 
         // Railed body: BEFORE_TOOL_CALL + ON_TOOL_EXCEPTION around dispatch.
-        // AFTER_TOOL_CALL is fired *after* writeback so Java rails
-        // (`RemoteAgentDelegationRail`) see `inputs.toolResult` (Map) — matching
-        // Java `railedExecuteSingleToolCall` which sets toolResult before after.
-        // The body cannot borrow `tool_ctx` while `RailExecutor` holds `&mut`.
+        // AFTER_TOOL_CALL is fired *after* writeback so rails
+        // (`RemoteAgentDelegationRail` / `WorkerInterruptRail`) see
+        // `inputs.toolResult` (Map) — matching Java `railedExecuteSingleToolCall`
+        // which sets toolResult before after. The before rail's args rewrite on
+        // `ctx.inputs` is visible to the body because `body_factory` receives
+        // `&ctx` (mirrors Java body reading the same `ToolCallInputs`).
         // B5b: bind the host agent's callback manager as the RailExecutor firer.
         let firer: Option<&dyn AgentCallbackFirer> = tool_ctx
             .agent
@@ -395,9 +323,21 @@ impl DuplexAbilityManager {
             None, // AfterToolCall deferred until tool_result is on inputs
             Some(AgentCallbackEvent::OnToolException),
             firer,
-            || {
-                let call = effective_call.clone();
+            |ctx| {
                 let kwargs = invoke_kwargs.clone();
+                // Rebuild the tool call from `ctx.inputs` so a before rail's
+                // `tool_args` rewrite (HOST conversation_id / subtask defaults)
+                // reaches dispatch — Java body reads `inputs.getToolArgs()`.
+                let call: ToolCall =
+                    serde_json::from_value::<ToolCallInputsWithMeta>(ctx.inputs.clone())
+                        .ok()
+                        .and_then(|i| {
+                            i.base
+                                .tool_call
+                                .as_ref()
+                                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                        })
+                        .unwrap_or_else(|| single_tool_call.clone());
                 async move {
                     let entry = self
                         .dispatch_with_kwargs(&call, session, tag, &kwargs)
@@ -418,21 +358,22 @@ impl DuplexAbilityManager {
                 // MCP Path C `submit_mcp_input_resp`): the synthetic tool result
                 // + msg were staged on `tool_ctx.inputs`. Still fire after so
                 // rails see the skip.
-                let synthetic = serde_json::from_value::<crate::single_agent::rail::ToolCallInputs>(
-                    tool_ctx.inputs.clone(),
-                )
-                .map(|i| ToolExecutionEntry {
-                    result: i.tool_result.unwrap_or(Value::Null),
-                    tool_message: i.tool_msg.map(|m| {
-                        serde_json::from_value::<ToolMessage>(m).unwrap_or_else(|_| {
-                            ToolMessage::new(single_tool_call.id.as_deref().unwrap_or(""), "")
-                        })
-                    }),
-                })
-                .unwrap_or_else(|_| ToolExecutionEntry {
-                    result: Value::Null,
-                    tool_message: None,
-                });
+                let synthetic =
+                    serde_json::from_value::<crate::single_agent::rail::ToolCallInputs>(
+                        tool_ctx.inputs.clone(),
+                    )
+                    .map(|i| ToolExecutionEntry {
+                        result: i.tool_result.unwrap_or(Value::Null),
+                        tool_message: i.tool_msg.map(|m| {
+                            serde_json::from_value::<ToolMessage>(m).unwrap_or_else(|_| {
+                                ToolMessage::new(single_tool_call.id.as_deref().unwrap_or(""), "")
+                            })
+                        }),
+                    })
+                    .unwrap_or_else(|_| ToolExecutionEntry {
+                        result: Value::Null,
+                        tool_message: None,
+                    });
                 tool_ctx
                     .fire(AgentCallbackEvent::AfterToolCall, firer)
                     .await;
@@ -496,256 +437,6 @@ impl DuplexAbilityManager {
             call_id
         };
         crate::single_agent::rail_writeback::apply_to_tool_ctx(&call_id, tool_ctx);
-
-        // RemoteAgentDelegationRail parity on the rust side (afterToolCall):
-        // settle the in-flight row (complete / save pending / clear pending /
-        // placeholder settle decisions). Side effects that need the duplex
-        // controller (background-completion publish, force-finish suppress)
-        // are still executed by the JVM rails during the dual-execution
-        // transition; this side owns registry + pending stores.
-        if let Some(agent_session) = tool_ctx.session.and_then(|s| s.as_agent_session_api()) {
-            let had_placeholder = InFlightDelegationRegistry::get(agent_session, &call_id)
-                .is_some_and(|d| d.is_placeholder_committed());
-            let inputs_now =
-                serde_json::from_value::<ToolCallInputsWithMeta>(tool_ctx.inputs.clone()).ok();
-            let tool_result_ref = inputs_now.as_ref().and_then(|i| i.base.tool_result.as_ref());
-            let outcome = if is_host_path {
-                RemoteAgentDelegationRail::after_tool_call(
-                    agent_session,
-                    &effective_call.name,
-                    Some(&call_id),
-                    tool_result_ref,
-                    had_placeholder,
-                    bg_completion_enabled,
-                )
-            } else {
-                InFlightLocalToolInterruptRail::after_tool_call_da(
-                    agent_session,
-                    &effective_call.name,
-                    Some(&call_id),
-                    tool_result_ref,
-                    had_placeholder,
-                    bg_completion_enabled,
-                )
-            };
-            if !matches!(outcome, AfterToolCallOutcome::Settled) {
-                log::debug!(
-                    "[RAIL-RUST] after_tool_call callId={} tool={} outcome={:?}",
-                    call_id,
-                    effective_call.name,
-                    outcome
-                );
-            }
-            // Mirror the rail writes to the JVM live store (dual-execution
-            // transition: JVM demo rails read JVM-side data).
-            let session_id = agent_session.session_id();
-            match &outcome {
-                AfterToolCallOutcome::Settled => {}
-                AfterToolCallOutcome::Completed => {
-                    // DA 路径:工具在占位前完成——把真实 T 存 completed store
-                    // (gold InFlightLocalToolInterruptRail 无占位分支),供后续
-                    // barge 用真实结果而非假占位。
-                    if !is_host_path {
-                        if let Some(tm) = &entry.tool_message {
-                            let base = BaseMessage {
-                                role: "tool".to_string(),
-                                content: tm.content.clone(),
-                                name: tm.name.clone(),
-                                tool_call_id: Some(tm.tool_call_id.clone()),
-                                tool_calls: None,
-                                reasoning_content: None,
-                                metadata: None,
-                            };
-                            InFlightCompletedToolStore::put_tool(
-                                agent_session.session_id(),
-                                base,
-                            );
-                        }
-                    }
-                    barge_jvm_mirror::mirror_rail(
-                        "delegation_completed",
-                        session_id,
-                        &call_id,
-                        &effective_call.name,
-                        "",
-                    );
-                }
-                AfterToolCallOutcome::PendingSaved { a2a_task_id } => {
-                    barge_jvm_mirror::mirror_rail(
-                        "delegation_completed",
-                        session_id,
-                        &call_id,
-                        &effective_call.name,
-                        "",
-                    );
-                    barge_jvm_mirror::mirror_rail(
-                        "pending_saved",
-                        session_id,
-                        "",
-                        &effective_call.name,
-                        a2a_task_id.as_deref().unwrap_or(""),
-                    );
-                }
-                AfterToolCallOutcome::PendingCleared => {
-                    barge_jvm_mirror::mirror_rail(
-                        "delegation_completed",
-                        session_id,
-                        &call_id,
-                        &effective_call.name,
-                        "",
-                    );
-                    barge_jvm_mirror::mirror_rail(
-                        "pending_cleared",
-                        session_id,
-                        "",
-                        &effective_call.name,
-                        "",
-                    );
-                }
-                AfterToolCallOutcome::DispatchBackgroundCompletion {
-                    delegation,
-                    tool_result,
-                    result_type,
-                } => {
-                    // DA 路径:gold dispatchBackgroundCompletion 先注册
-                    // DeferredA2aHandoffSettle,再由 U*d 的 A*d 结算 A2A。
-                    //
-                    // a2a_task_id 必须带进 payload:U*d 事件经
-                    // METADATA_EVENT_DEFERRED_A2A_TASK_ID 路由回原 A2A 流
-                    // (task_executor::read_deferred_a2a_task_id /
-                    // settle_deferred_a2a_handoff)。漏填时后台任务的
-                    // notify_sa_msg 会落到并发活跃的 A2A 桥——插话场景里
-                    // 旧任务的陆家嘴结果被当成北大任务的结果返回。
-                    let a2a_task_id = if !is_host_path {
-                        resolve_a2a_task_id_for_dispatch(
-                            agent_session,
-                            delegation.host_task_id().as_deref(),
-                        )
-                    } else {
-                        None
-                    };
-                    if let Some(a2a) = a2a_task_id.as_deref() {
-                        deferred_a2a_handoff_settle::register(a2a);
-                    }
-                    // Take over the JVM rail's dispatchBackgroundCompletion:
-                    // publish the background U* (with the real result), then
-                    // complete the registry row.
-                    let published = match (
-                        tool_ctx.agent.and_then(|a| a.as_duplex_host_agent()),
-                        invoke_kwargs.session.clone(),
-                    ) {
-                        (Some(host), Some(session_arc)) => {
-                            if let Some(controller) = host.get_duplex_controller() {
-                                let payload = BackgroundDelegationCompletionPayload {
-                                    call_id: delegation.call_id().to_string(),
-                                    tool_name: delegation.tool_name().to_string(),
-                                    user_query: delegation.user_query().map(|s| s.to_string()),
-                                    host_task_id: delegation.host_task_id().map(|s| s.to_string()),
-                                    a2a_task_id,
-                                    tool_result: tool_result.clone(),
-                                    result_type: result_type.clone(),
-                                    had_placeholder: true,
-                                };
-                                controller.publish_background_delegation_complete(
-                                    &session_arc, &payload, None,
-                                );
-                                true
-                            } else {
-                                log::warn!(
-                                    "[RAIL-RUST] dispatch background completion: host has no duplex controller"
-                                );
-                                false
-                            }
-                        }
-                        _ => {
-                            log::warn!(
-                                "[RAIL-RUST] dispatch background completion: host agent / session unavailable"
-                            );
-                            false
-                        }
-                    };
-                    if !published {
-                        // Fallback: suppress the tool result so the host does
-                        // not surface the late DA result as a foreground step.
-                        tool_ctx.extra.insert(
-                            InFlightDelegationKeys::SUPPRESS_TOOL_RESULT.to_string(),
-                            Value::Bool(true),
-                        );
-                    }
-                    barge_jvm_mirror::mirror_rail(
-                        "delegation_completed",
-                        session_id,
-                        &call_id,
-                        &effective_call.name,
-                        "",
-                    );
-                }
-                AfterToolCallOutcome::HandoffWithoutBackgroundEvent => {
-                    // Take over the JVM rail's handoffWithoutBackgroundEvent:
-                    // suppress the tool result (no U*), registry completed by
-                    // the rail already.
-                    tool_ctx.extra.insert(
-                        InFlightDelegationKeys::SUPPRESS_TOOL_RESULT.to_string(),
-                        Value::Bool(true),
-                    );
-                    barge_jvm_mirror::mirror_rail(
-                        "delegation_completed",
-                        session_id,
-                        &call_id,
-                        &effective_call.name,
-                        "",
-                    );
-                }
-                AfterToolCallOutcome::McpCancelledProgress {
-                    tool_name: mcp_tool_name,
-                    call_id: mcp_call_id,
-                    tool_result,
-                } => {
-                    // Take over the JVM rails' MCP-cancelled commit
-                    // (RemoteA2aProgressSpeakBridge.handleTerminalMcpCancelledFromToolResult):
-                    // async CANCELLED progress + lifecycle terminal + pending
-                    // cleanup. The shared U/A commit part is skipped (the
-                    // deferred A2A settles via the progress speak path).
-                    if let Some(host) = tool_ctx.agent.and_then(|a| a.as_duplex_host_agent()) {
-                        if let Some(sink) = host.get_mcp_async_task_result_sink() {
-                            BackgroundDelegationResultPublisher::publish_mcp_cancelled_from_tool_result(
-                                Some(sink.as_ref()),
-                                agent_session,
-                                tool_result,
-                                Some(mcp_tool_name),
-                                Some(mcp_call_id),
-                            );
-                        }
-                    }
-                    if let Some(Value::Object(meta)) = tool_result.get("_meta") {
-                        if let Some(mcp_task_id) = meta
-                            .get("mcp_task_id")
-                            .and_then(|v| v.as_str())
-                            .filter(|s| !s.trim().is_empty())
-                        {
-                            mark_mcp_task_terminal(
-                                mcp_task_id,
-                                RemoteDelegationProgressPayload::STAGE_CANCELLED,
-                            );
-                            let pending = PendingRemoteDelegationStore::get(agent_session);
-                            if pending
-                                .as_ref()
-                                .is_some_and(|p| p.mcp_task_id() == Some(mcp_task_id))
-                            {
-                                PendingRemoteDelegationStore::clear(agent_session);
-                            }
-                        }
-                    }
-                    barge_jvm_mirror::mirror_rail(
-                        "delegation_completed",
-                        session_id,
-                        &call_id,
-                        &effective_call.name,
-                        "",
-                    );
-                }
-            }
-        }
 
         // Read back preferring `inputs` (mirrors java
         // `inputs.getToolResult() != null ? ... : result.getResult()`).
@@ -892,7 +583,7 @@ impl AbilityManager for DuplexAbilityManager {
         if tool_calls.is_empty() {
             return Vec::new();
         }
-        if self.parallel_tool_execution_enabled && tool_calls.len() > 1 {
+        if self.is_parallel_tool_execution_enabled() && tool_calls.len() > 1 {
             // Java `CachedThreadPool` + `Future.get()` -> rust `join_all` over
             // async blocks (cooperative; no separate threads). `join_all`
             // preserves index order (java fills `finalResults.set(slot, ...)`).
@@ -920,7 +611,10 @@ impl AbilityManager for DuplexAbilityManager {
         // to the 4-arg with null ctx. Without ctx there is no `request_meta`,
         // but `response_meta_sink` is still created; dispatch resolves tools by
         // name as usual.
-        let kwargs = self.mcp_tool_adapter.assemble_tool_kwargs(session, None).await;
+        let kwargs = self
+            .mcp_tool_adapter
+            .assemble_tool_kwargs(session, None)
+            .await;
         Ok(self
             .dispatch_with_kwargs(tool_call, session, tag, &kwargs)
             .await)
@@ -989,11 +683,11 @@ mod tests {
     use crate::common::exception::BaseError;
     use crate::foundation::tool::function::LocalFunction;
     use crate::foundation::tool::mcp::{McpClient, McpTool, McpToolCard, McpToolResult};
+    use crate::runner::runner::Runner;
     use crate::session::agent_session::{AgentCard as SessionAgentCard, AgentSessionApi};
     use crate::single_agent::rail::AgentRef;
     use async_trait::async_trait;
     use serde_json::json;
-    use crate::runner::runner::Runner;
 
     #[test]
     fn remote_agent_defaults_mirror_subtask_and_per_call_conversation_id() {
@@ -1002,7 +696,10 @@ mod tests {
         // (the rails normally inject the sticky delegate id first).
         let session = AgentSessionApi::create(Some("sess-host"), None, SessionAgentCard::None);
         let mut call = ToolCall::new("c1", "navi-agent", r#"{"subtask":"第一个"}"#);
-        crate::duplexagent::ability::remote_a2a_tool_executor::apply_remote_agent_arg_defaults(&mut call, Some(&session as &dyn SessionRef));
+        crate::duplexagent::ability::remote_a2a_tool_executor::apply_remote_agent_arg_defaults(
+            &mut call,
+            Some(&session as &dyn SessionRef),
+        );
         let args = delegation_tool_args_util::parse_args(&call.arguments);
         assert_eq!(args.get("query").and_then(|v| v.as_str()), Some("第一个"));
         assert_eq!(
@@ -1018,7 +715,9 @@ mod tests {
             "navi-agent",
             r#"{"subtask":"第一个","query":"保留","conversation_id":"sticky"}"#,
         );
-        crate::duplexagent::ability::remote_a2a_tool_executor::apply_remote_agent_arg_defaults(&mut call, None);
+        crate::duplexagent::ability::remote_a2a_tool_executor::apply_remote_agent_arg_defaults(
+            &mut call, None,
+        );
         let args = delegation_tool_args_util::parse_args(&call.arguments);
         assert_eq!(args.get("query").and_then(|v| v.as_str()), Some("保留"));
         assert_eq!(
@@ -1034,7 +733,10 @@ mod tests {
         let session =
             AgentSessionApi::create(Some("sess-host"), Some(&envs), SessionAgentCard::None);
         let mut call = ToolCall::new("c1", "navi-agent", r#"{"query":"导航去陆家嘴"}"#);
-        crate::duplexagent::ability::remote_a2a_tool_executor::apply_remote_agent_arg_defaults(&mut call, Some(&session as &dyn SessionRef));
+        crate::duplexagent::ability::remote_a2a_tool_executor::apply_remote_agent_arg_defaults(
+            &mut call,
+            Some(&session as &dyn SessionRef),
+        );
         let args = delegation_tool_args_util::parse_args(&call.arguments);
         assert_eq!(
             args.get("deviceId").and_then(|v| v.as_str()),
@@ -1053,7 +755,10 @@ mod tests {
             "navi-agent",
             r#"{"query":"导航去陆家嘴","deviceId":"explicit-device"}"#,
         );
-        crate::duplexagent::ability::remote_a2a_tool_executor::apply_remote_agent_arg_defaults(&mut call, Some(&session as &dyn SessionRef));
+        crate::duplexagent::ability::remote_a2a_tool_executor::apply_remote_agent_arg_defaults(
+            &mut call,
+            Some(&session as &dyn SessionRef),
+        );
         let args = delegation_tool_args_util::parse_args(&call.arguments);
         assert_eq!(
             args.get("deviceId").and_then(|v| v.as_str()),
@@ -1195,7 +900,11 @@ mod tests {
         let resolved2 = dup.mcp_tool_adapter.resolve_duplex_mcp_tool(&tool);
         assert!(resolved2.as_async_mcp_tool().is_some());
         assert_eq!(
-            dup.mcp_tool_adapter.duplex_mcp_tool_cache.lock().unwrap().len(),
+            dup.mcp_tool_adapter
+                .duplex_mcp_tool_cache
+                .lock()
+                .unwrap()
+                .len(),
             1,
             "cache should hold exactly one entry"
         );
@@ -1211,7 +920,12 @@ mod tests {
         let resolved = dup.mcp_tool_adapter.resolve_duplex_mcp_tool(&tool);
         assert!(resolved.as_async_mcp_tool().is_none());
         assert!(resolved.as_mcp_tool().is_none());
-        assert!(dup.mcp_tool_adapter.duplex_mcp_tool_cache.lock().unwrap().is_empty());
+        assert!(dup
+            .mcp_tool_adapter
+            .duplex_mcp_tool_cache
+            .lock()
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
@@ -1363,7 +1077,7 @@ mod tests {
 
     // --- assemble_tool_kwargs controller/session wiring (mcp.task direct) ----
 
-    use crate::duplexagent::react::react_controller_agent::DuplexReActAgent;
+    use crate::duplexagent::duplex_react_agent::DuplexReActAgent;
     use crate::duplexagent::react::ReactRuntimeConfig;
     use crate::session::agent_session::TaskScopedAgentSessionApi;
     use crate::single_agent::react_agent_config::ReActAgentConfig;

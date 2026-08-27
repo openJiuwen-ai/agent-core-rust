@@ -30,7 +30,10 @@ impl Default for ProviderHistorySanitizeRail {
 /// Whether two tool-call lists carry identical arguments — mirrors Java
 /// `sameToolCallArgs` (which compares **only** `arguments`; id/name may
 /// legitimately differ between the original and normalized copies).
-fn same_tool_call_args(left: &[crate::foundation::llm::tool_call::ToolCall], right: &[crate::foundation::llm::tool_call::ToolCall]) -> bool {
+fn same_tool_call_args(
+    left: &[crate::foundation::llm::tool_call::ToolCall],
+    right: &[crate::foundation::llm::tool_call::ToolCall],
+) -> bool {
     if left.len() != right.len() {
         return false;
     }
@@ -73,8 +76,13 @@ fn rewrite(messages: &[Value]) -> Vec<Value> {
     let mut changed = false;
     let mut out = Vec::with_capacity(messages.len() + 2);
     for (i, message) in messages.iter().enumerate() {
-        let normalized = normalize_assistant_tool_args(message.clone()).unwrap_or_else(|| message.clone());
-        if !changed && !serde_json::to_string(&normalized).map(|n| n == serde_json::to_string(message).unwrap_or_default()).unwrap_or(true) {
+        let normalized =
+            normalize_assistant_tool_args(message.clone()).unwrap_or_else(|| message.clone());
+        if !changed
+            && !serde_json::to_string(&normalized)
+                .map(|n| n == serde_json::to_string(message).unwrap_or_default())
+                .unwrap_or(true)
+        {
             changed = true;
         }
         out.push(normalized);

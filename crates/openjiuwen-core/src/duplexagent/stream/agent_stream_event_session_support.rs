@@ -58,12 +58,16 @@ pub fn set_agent_stream_live_drain_handler(handler: Option<AgentStreamLiveDrainH
 
 /// Install a process-wide reply_id→streamCb bind hook (called from JNI OnLoad).
 pub fn set_reply_id_bind_handler(handler: Option<ReplyIdBindHandler>) {
-    *reply_id_bind_slot().lock().unwrap_or_else(|e| e.into_inner()) = handler;
+    *reply_id_bind_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = handler;
 }
 
 /// Install stream_task_id→streamCb ownership hook (JNI OnLoad).
 pub fn set_stream_task_bind_handler(handler: Option<StreamTaskBindHandler>) {
-    *stream_task_bind_slot().lock().unwrap_or_else(|e| e.into_inner()) = handler;
+    *stream_task_bind_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = handler;
 }
 
 /// Notify the host that a new emitter `reply_id` belongs to the active streamCb.

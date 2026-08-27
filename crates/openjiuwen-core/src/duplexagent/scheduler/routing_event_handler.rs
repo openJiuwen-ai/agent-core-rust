@@ -51,6 +51,7 @@ use crate::duplexagent::delegation::in_flight_placeholder_service::{
     CommitResult, InFlightPlaceholderService,
 };
 use crate::duplexagent::matcher::coordinator::llm_pending_result::LlmPendingResult;
+use crate::duplexagent::matcher::coordinator::llm_pending_task_registry;
 use crate::duplexagent::matcher::coordinator::parallel_coordination;
 use crate::duplexagent::matcher::coordinator::parallel_coordinator::ParallelCoordinator;
 use crate::duplexagent::matcher::coordinator::react_llm_runner::PlanInvoker;
@@ -210,6 +211,10 @@ impl RoutingEventHandler {
         ua_turn_seq: i32,
         config: &DuplexControllerConfig,
     ) -> Option<Value> {
+        // Java's `extractQuery` cannot fail on this path (an InputEvent always
+        // carries a valid single-text query); rust surfaces the only real
+        // failure mode (multi-text / file frames) as `Err` and logs it as a
+        // defensive early-return.
         let query = match MatcherQueryUtils::extract_query(event) {
             Ok(q) => q,
             Err(e) => {
@@ -355,13 +360,15 @@ impl RoutingEventHandler {
         let task_id = parallel_support::resolve_stream_task_id(&event.base)
             .unwrap_or_else(|| Uuid::new_v4().to_string());
         let mut task = Task::new(session.session_id(), &task_id, ReActTaskExecutor::TASK_TYPE);
-        // Inputs: `[userInput]` always. Java appends the `LlmPendingResult` when
-        // present, but it is dead via the TaskManager JSON round-trip (degrades
-        // to a Map, never recovered - see `ReActTaskExecutor::extract_task_inputs`)
-        // and `LlmPendingResult` is not `Serialize`, so it is dropped here;
-        // execution always re-invokes the model regardless. `pending` is kept
-        // only for the log line (mirrors Java `pending != null`).
+        // Inputs: `[userInput]` only — `LlmPendingResult` is not `Serialize` and
+        // cannot live in `task.inputs` after the TaskManager JSON round-trip.
+        // When concurrent plan produced a pending result, stash it in
+        // `llm_pending_task_registry` keyed by `task_id` so `ReActTaskExecutor`
+        // can call `run_from_pending` (mirrors Java in-memory `Task.inputs`).
         task.inputs = vec![DataFrame::json(user_input.clone())];
+        if let Some(pending) = pending {
+            llm_pending_task_registry::store(task_id.clone(), pending.clone()).await;
+        }
         stamp_ua_turn_seq_task(&mut task, ua_turn_seq);
         BackgroundDelegationCompletionPayload::copy_completion_metadata(&event.base, &mut task);
         RemoteDelegationProgressPayload::copy_progress_metadata(&event.base, &mut task);
@@ -440,12 +447,7 @@ impl RoutingEventHandler {
         let Some(handler) = owner_agent.get_gated_barge_cancel_handler() else {
             return;
         };
-        let query = user_input
-            .get("query")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .trim()
-            .to_string();
+        let query = first_non_blank_query(user_input);
         let mut engine = self.context_engine.lock().await;
         let cancelled = handler.on_new_user_turn(&mut engine, session.get_inner(), &query);
         drop(engine);
@@ -703,6 +705,36 @@ fn extract_user_input(event: &InputEvent) -> Value {
     json!({})
 }
 
+/// Mirrors Java static `firstNonBlankQuery(userInput)`: the first non-blank of
+/// `query` / `text` / `content` in the user-input map, stringified + trimmed.
+/// Java `String.valueOf` stringifies non-string values (number → decimal,
+/// boolean → `"true"`/`"false"`, null → `"null"`); rust mirrors that by keeping
+/// `Value::String` verbatim and `to_string()`-widening everything else (the
+/// JSON quoting that adds round-trips through users of this value does not
+/// matter - this is only a query heuristic for the gated-barge hook).
+fn first_non_blank_query(user_input: &Value) -> String {
+    let Some(obj) = user_input.as_object() else {
+        return String::new();
+    };
+    if obj.is_empty() {
+        return String::new();
+    }
+    for key in ["query", "text", "content"] {
+        let Some(value) = obj.get(key) else {
+            continue;
+        };
+        let s = match value {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+        let trimmed = s.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    String::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -808,12 +840,16 @@ mod tests {
         let cfg = make_config();
         let tm = Arc::new(AsyncTaskManager::new(cfg.base.clone()));
         let eq = Arc::new(ParallelEventQueue::new(cfg.base.clone()));
+        let context_engine = Arc::new(Mutex::new(ContextEngine::new(
+            ContextEngineConfig::default(),
+        )));
         let scheduler = Arc::new(DuplexTaskScheduler::new(
             cfg.clone(),
             Arc::clone(&tm),
             eq,
             AgentCard::new("h1", "host", "test"),
             Arc::new(DuplexAbilityManager::new()),
+            Arc::clone(&context_engine),
         ));
         // Register a session so resolve_session succeeds.
         let session = Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(
@@ -826,9 +862,7 @@ mod tests {
             react_loop,
             owner_agent,
             Arc::new(std::sync::RwLock::new(cfg)),
-            Arc::new(Mutex::new(ContextEngine::new(
-                ContextEngineConfig::default(),
-            ))),
+            context_engine,
             Arc::clone(&tm),
             Arc::clone(&scheduler),
         );
@@ -889,6 +923,34 @@ mod tests {
         let mut task = Task::new("s1", "t1", "react");
         RoutingEventHandler::copy_deferred_a2a_task_id(&event, &mut task);
         assert!(task.metadata.is_none());
+    }
+
+    // ---- first_non_blank_query ----
+
+    #[test]
+    fn first_non_blank_query_prefers_query_then_text_then_content() {
+        assert_eq!(first_non_blank_query(&json!({})), "");
+        // Blank query falls through to text.
+        assert_eq!(first_non_blank_query(&json!({"query": "  ", "text": "hi"})), "hi");
+        // Blank query + blank text falls through to content.
+        assert_eq!(
+            first_non_blank_query(&json!({"query": "", "text": "", "content": "hello"})),
+            "hello"
+        );
+        // Trim applied.
+        assert_eq!(first_non_blank_query(&json!({"query": "  hi  "})), "hi");
+        // Non-string value stringified (mirrors String.valueOf).
+        assert_eq!(first_non_blank_query(&json!({"query": 42})), "42");
+        assert_eq!(first_non_blank_query(&json!({"query": true})), "true");
+        assert_eq!(first_non_blank_query(&json!({"text": 0})), "0");
+        // First non-blank wins even when a later key has a value.
+        assert_eq!(
+            first_non_blank_query(&json!({"query": "", "content": "c", "text": "t"})),
+            "t"
+        );
+        // Non-object input -> empty.
+        assert_eq!(first_non_blank_query(&json!("string")), "");
+        assert_eq!(first_non_blank_query(&Value::Null), "");
     }
 
     // ---- handle_input routing ----

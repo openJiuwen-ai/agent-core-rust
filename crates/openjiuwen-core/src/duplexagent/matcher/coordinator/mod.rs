@@ -16,6 +16,7 @@
 pub mod coordinator_result;
 pub mod llm_async_runner;
 pub mod llm_pending_result;
+pub mod llm_pending_task_registry;
 pub mod matcher_run_result;
 pub mod matcher_runner;
 pub mod parallel_coordination;
@@ -26,6 +27,7 @@ pub mod timeline_tracker;
 pub use coordinator_result::{CoordinatorResult, ResultSource};
 pub use llm_async_runner::LlmAsyncRunner;
 pub use llm_pending_result::LlmPendingResult;
+pub use llm_pending_task_registry::{contains as llm_pending_contains, store as store_llm_pending, take as take_llm_pending};
 pub use matcher_run_result::MatcherRunResult;
 pub use matcher_runner::MatcherRunner;
 pub use parallel_coordinator::ParallelCoordinator;

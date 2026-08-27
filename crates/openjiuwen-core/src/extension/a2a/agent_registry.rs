@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::duplexagent::react::react_controller_agent::DuplexReActAgent;
+use crate::duplexagent::duplex_react_agent::DuplexReActAgent;
 use crate::single_agent::controller_agent::ControllerAgent;
 use crate::single_agent::react_agent::ReActAgent;
 
@@ -20,7 +20,8 @@ fn react_registry() -> &'static Mutex<HashMap<String, Arc<tokio::sync::Mutex<ReA
     REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn controller_registry() -> &'static Mutex<HashMap<String, Arc<tokio::sync::Mutex<ControllerAgent>>>> {
+fn controller_registry() -> &'static Mutex<HashMap<String, Arc<tokio::sync::Mutex<ControllerAgent>>>>
+{
     static REGISTRY: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<ControllerAgent>>>>> =
         OnceLock::new();
     REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
