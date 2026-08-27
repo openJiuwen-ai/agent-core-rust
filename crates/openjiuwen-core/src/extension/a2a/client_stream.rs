@@ -13,8 +13,8 @@ use futures::{future, StreamExt};
 use tokio::time::{self, Instant, MissedTickBehavior};
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::duplexagent::remote_a2a_stream_bridge;
 use crate::duplexagent::schema::gated::GatedToolCallKeys;
-use crate::duplexagent::stream::remote_tool_column_bridge;
 
 use super::host_event::to_host_event;
 
@@ -76,7 +76,9 @@ async fn send_streaming_with_poll_interval(
         }
         _ => request.clone(),
     };
-    let source = client.send_streaming(&wire_request, timeout_seconds).await?;
+    let source = client
+        .send_streaming(&wire_request, timeout_seconds)
+        .await?;
     let deadline = timeout_duration(timeout_seconds).map(|duration| Instant::now() + duration);
     let get_task_timeout = timeout_seconds;
 
@@ -187,7 +189,7 @@ fn forward_to_tool_column(item: &Result<A2aEvent, BaseError>, host_tool_call_id:
         A2aEvent::ArtifactUpdate { event } => serde_json::json!({ "artifact_update": event }),
     };
     if let Some(host) = to_host_event(&wire) {
-        remote_tool_column_bridge::forward_host_event_for_call(&host, "", host_tool_call_id);
+        remote_a2a_stream_bridge::forward_host_event_for_call(&host, "", host_tool_call_id);
     }
 }
 

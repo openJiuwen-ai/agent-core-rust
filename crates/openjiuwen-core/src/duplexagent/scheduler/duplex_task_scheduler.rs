@@ -57,6 +57,7 @@ use tokio::sync::{Mutex, RwLock};
 use tokio::task::JoinHandle;
 
 use crate::common::exception::BaseError;
+use crate::context_engine::engine::ContextEngine;
 use crate::controller::modules::task_manager::AsyncTaskManager;
 use crate::controller::schema::controller_output::ControllerOutputChunk;
 use crate::controller::task::{Task, TaskFilter, TaskStatus};
@@ -119,16 +120,21 @@ pub struct DuplexTaskScheduler {
 
 impl DuplexTaskScheduler {
     /// Mirrors Java `DuplexTaskScheduler(config, taskManager, contextEngine,
-    /// abilityManager, eventQueue, card)`. `contextEngine` is dropped
-    /// (pre-built executors — see module doc); `abilityManager` is kept and
-    /// shared with the controller-side agent (the async-task result sink lives
-    /// there, used by the execute pipeline on background-completion failure).
+    /// abilityManager, eventQueue, card)`. `contextEngine` is threaded to the
+    /// execute pipeline so a background checkpoint round can persist its message
+    /// snapshot (Java's `postRunBackgroundCheckpoint` runs `session.postRun()`
+    /// whose checkpointer saves the session's messages; the rust
+    /// `snapshot_builder` closure must capture those messages, which live in the
+    /// engine). `abilityManager` is kept and shared with the controller-side
+    /// agent (the async-task result sink lives there, used by the execute
+    /// pipeline on background-completion failure).
     pub fn new(
         config: DuplexControllerConfig,
         task_manager: Arc<AsyncTaskManager>,
         event_queue: Arc<ParallelEventQueue>,
         card: AgentCard,
         ability_manager: Arc<DuplexAbilityManager>,
+        context_engine: Arc<Mutex<ContextEngine>>,
     ) -> Self {
         let config = Arc::new(RwLock::new(config));
         let executor_registry = Arc::new(DuplexTaskExecutorRegistry::new());
@@ -152,6 +158,7 @@ impl DuplexTaskScheduler {
             Arc::clone(&task_manager),
             Arc::clone(&executor_registry),
             Arc::clone(&ability_manager),
+            Arc::clone(&context_engine),
             Arc::clone(&lifecycle_publisher),
             Arc::clone(&running_tasks),
             Arc::clone(&pin_policy),
@@ -789,6 +796,7 @@ impl DuplexTaskScheduler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::context_engine::context_engine_config::ContextEngineConfig;
     use crate::controller::config::ControllerConfig;
     use crate::controller::modules::{EventHandler, EventHandlerInput};
     use crate::controller::schema::controller_output::ControllerOutputPayload;
@@ -849,7 +857,17 @@ mod tests {
         let cfg = make_config(parallel, max_concurrent);
         let tm = Arc::new(AsyncTaskManager::new(cfg.base.clone()));
         let eq = Arc::new(ParallelEventQueue::new(cfg.base.clone()));
-        DuplexTaskScheduler::new(cfg, tm, eq, make_card(), Arc::new(DuplexAbilityManager::new()))
+        let context_engine = Arc::new(Mutex::new(ContextEngine::new(
+            ContextEngineConfig::default(),
+        )));
+        DuplexTaskScheduler::new(
+            cfg,
+            tm,
+            eq,
+            make_card(),
+            Arc::new(DuplexAbilityManager::new()),
+            context_engine,
+        )
     }
 
     fn cockpit(session_id: &str) -> Arc<TaskScopedAgentSessionApi> {

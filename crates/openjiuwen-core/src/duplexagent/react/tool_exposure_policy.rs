@@ -77,7 +77,8 @@ impl ToolExposurePolicy {
         background: &crate::duplexagent::react::background_completion_policy::BackgroundCompletionPolicy,
     ) -> Self {
         use crate::duplexagent::react::background_completion_policy::ToolExposureMode as BgMode;
-        if background.tool_exposure_mode() != BgMode::AllowList || background.tool_allow_list().is_empty()
+        if background.tool_exposure_mode() != BgMode::AllowList
+            || background.tool_allow_list().is_empty()
         {
             return Self::all();
         }
@@ -170,8 +171,10 @@ mod tests {
 
     #[test]
     fn from_map_reads_exposure_block() {
-        let p = ToolExposurePolicy::from_map(&json!({"tool_exposure": {"mode": "allow_list", "tools": ["search"]}}))
-            .unwrap();
+        let p = ToolExposurePolicy::from_map(
+            &json!({"tool_exposure": {"mode": "allow_list", "tools": ["search"]}}),
+        )
+        .unwrap();
         assert_eq!(p.mode(), ToolExposureMode::AllowList);
     }
 }

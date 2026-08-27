@@ -3,14 +3,14 @@ use std::sync::{Arc, Mutex};
 
 use libloading::Library;
 
-use super::config::ContextResult;
-use super::error::PluginError;
-use super::external::{call_context_io, call_string_io, dispose_external};
 use super::super::builtin::{BuiltinContextEngine, BuiltinToolSearch};
 use super::super::plugin_sdk::{
     ContextEngineVTable, ModelPolicySnapshot, PluginHandle, PluginKind, PluginStatus,
     ToolSearchVTable,
 };
+use super::config::ContextResult;
+use super::error::PluginError;
+use super::external::{call_context_io, call_string_io, dispose_external};
 use std::ffi::CString;
 use std::os::raw::c_int;
 
@@ -159,10 +159,12 @@ impl LoadedPlugin {
                     call_lock,
                 })
             }
-            LoadedPluginInner::BuiltinToolSearch { search, session_id } => Some(ToolSearchRef::Builtin {
-                search: Arc::clone(search),
-                session_id: session_id.clone(),
-            }),
+            LoadedPluginInner::BuiltinToolSearch { search, session_id } => {
+                Some(ToolSearchRef::Builtin {
+                    search: Arc::clone(search),
+                    session_id: session_id.clone(),
+                })
+            }
             _ => None,
         }
     }

@@ -1,6 +1,11 @@
-//! Cross-thread bridge so A2A streaming frames can reach the SA tool column
-//! while the remote invoke runs on a nested `block_on` / Java callback path
-//! where the React `task_local` emitter is not visible.
+//! Cross-thread bridge for A2A streaming frames into the SA tool column.
+//! Rust counterpart of the Java facade
+//! `com.openjiuwen.core.duplexagent.RemoteA2aStreamBridge` (moved from
+//! `duplexagent/stream` to the package root to mirror the Java file layout).
+//!
+//! Differs from the Java facade where the remote invoke runs on a nested
+//! `block_on` / Java callback path where the React `task_local` emitter is not
+//! visible.
 //!
 //! Bind from the React tool-invoke site. Forward from the A2A client poll loop
 //! (often a different OS thread after `TOKIO_RUNTIME.block_on` / work-stealing).
@@ -574,5 +579,4 @@ mod tests {
             "output": "【导航已发起】\n"
         })));
     }
-
 }

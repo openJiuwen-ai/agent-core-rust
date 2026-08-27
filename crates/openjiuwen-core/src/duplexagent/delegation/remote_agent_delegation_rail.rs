@@ -10,9 +10,12 @@
 //! (rewriting tool args, publishing background events, force-finish) so the
 //! behaviour is testable without a JVM / emitter.
 
+use std::sync::Arc;
+
 use serde_json::{Map, Value};
 
 use crate::session::agent_session::AgentSessionApi;
+use crate::single_agent::rail::{AgentCallbackContext, AgentRail, ToolCallInputsWithMeta};
 
 use super::background_delegation_event_publisher::BackgroundDelegationEventPublisher;
 use super::delegation_tool_args_util::{is_remote_agent_tool, parse_args, to_json};
@@ -21,7 +24,7 @@ use super::in_flight_delegation_registry::InFlightDelegationRegistry;
 use super::in_flight_delegation_tool_call_filter::InFlightDelegationToolCallFilter;
 use super::pending_remote_delegation::PendingRemoteDelegation;
 use super::pending_remote_delegation_store::PendingRemoteDelegationStore;
-use crate::duplexagent::schema::keys::PendingRemoteDelegationKeys;
+use crate::duplexagent::schema::keys::{InFlightDelegationKeys, PendingRemoteDelegationKeys};
 use crate::duplexagent::schema::react_round_context as rrc;
 
 /// Result-type protocol constants — mirrors gold `ResultTypeKeys`.
@@ -88,6 +91,140 @@ pub struct RemoteAgentDelegationRail {
     _private: (),
 }
 
+/// HOST-side delegation rail (SA). Mirrors Java
+/// `RemoteAgentDelegationRail extends AgentRail` (priority 22). Wraps the
+/// static decision logic in [`RemoteAgentDelegationRail`] and executes the
+/// side effects (args rewrite, registry/pending, background publish, suppress)
+/// from the `AgentCallbackContext` — the structural counterpart of Java
+/// `registerRail(DuplexDelegationRails.forHost())`.
+pub struct HostDelegationRail;
+
+/// WORKER-side in-flight tool interrupt rail (DA). Mirrors Java
+/// `InFlightLocalToolInterruptRail extends AgentRail` (priority 21). Wraps the
+/// static `before_tool_call_da` / `after_tool_call_da` decision logic.
+pub struct WorkerInterruptRail;
+
+#[async_trait::async_trait]
+impl AgentRail for HostDelegationRail {
+    fn priority(&self) -> i32 {
+        22
+    }
+
+    async fn before_tool_call(&self, ctx: &AgentCallbackContext<'_>) {
+        let Some(inputs) = parse_tool_inputs(ctx) else {
+            return;
+        };
+        let Some(session) = ctx.session.and_then(|s| s.as_agent_session_api()) else {
+            return;
+        };
+        let tool_name = &inputs.base.tool_name;
+        let tool_args = inputs.base.tool_args.to_string();
+        let call_id = call_id_from_inputs(&inputs);
+        if let Some(rewritten) =
+            RemoteAgentDelegationRail::before_tool_call(session, tool_name, &tool_args, call_id)
+        {
+            write_tool_args(ctx, rewritten);
+        }
+    }
+
+    async fn after_tool_call(&self, ctx: &AgentCallbackContext<'_>) {
+        let Some(inputs) = parse_tool_inputs(ctx) else {
+            return;
+        };
+        let Some(session) = ctx.session.and_then(|s| s.as_agent_session_api()) else {
+            return;
+        };
+        let tool_name = &inputs.base.tool_name;
+        let call_id = call_id_from_inputs(&inputs);
+        let Some(call_id) = call_id else {
+            return;
+        };
+        let had_placeholder = InFlightDelegationRegistry::get(session, &call_id)
+            .is_some_and(|d| d.is_placeholder_committed());
+        let outcome = RemoteAgentDelegationRail::after_tool_call(
+            session,
+            tool_name,
+            Some(&call_id),
+            inputs.base.tool_result.as_ref(),
+            had_placeholder,
+            bg_completion_enabled(ctx),
+        );
+        apply_outcome(ctx, session, tool_name, &call_id, outcome);
+    }
+}
+
+#[async_trait::async_trait]
+impl AgentRail for WorkerInterruptRail {
+    fn priority(&self) -> i32 {
+        21
+    }
+
+    async fn before_tool_call(&self, ctx: &AgentCallbackContext<'_>) {
+        let Some(inputs) = parse_tool_inputs(ctx) else {
+            return;
+        };
+        let Some(session) = ctx.session.and_then(|s| s.as_agent_session_api()) else {
+            return;
+        };
+        let tool_name = &inputs.base.tool_name;
+        let tool_args = inputs.base.tool_args.to_string();
+        let call_id = call_id_from_inputs(&inputs);
+        RemoteAgentDelegationRail::before_tool_call_da(session, tool_name, &tool_args, call_id);
+    }
+
+    async fn after_tool_call(&self, ctx: &AgentCallbackContext<'_>) {
+        let Some(inputs) = parse_tool_inputs(ctx) else {
+            return;
+        };
+        let Some(session) = ctx.session.and_then(|s| s.as_agent_session_api()) else {
+            return;
+        };
+        let tool_name = &inputs.base.tool_name;
+        let call_id = call_id_from_inputs(&inputs);
+        let Some(call_id) = call_id else {
+            return;
+        };
+        let had_placeholder = InFlightDelegationRegistry::get(session, &call_id)
+            .is_some_and(|d| d.is_placeholder_committed());
+        let outcome = RemoteAgentDelegationRail::after_tool_call_da(
+            session,
+            tool_name,
+            Some(&call_id),
+            inputs.base.tool_result.as_ref(),
+            had_placeholder,
+            bg_completion_enabled(ctx),
+        );
+        // DA / worker: when the tool finished before any barge placeholder (no
+        // placeholder committed), stash the real ToolMessage so a later barge
+        // uses the real result instead of a synthetic placeholder. Mirrors the
+        // inline `AfterToolCallOutcome::Completed` branch (non-host path) the
+        // refactor removed.
+        if matches!(outcome, AfterToolCallOutcome::Completed) && !had_placeholder {
+            if let Some(tm) = inputs.base.tool_msg.as_ref() {
+                if let Ok(tool_message) = serde_json::from_value::<
+                    crate::foundation::llm::message::ToolMessage,
+                >(tm.clone())
+                {
+                    let base = crate::foundation::llm::message::BaseMessage {
+                        role: "tool".to_string(),
+                        content: tool_message.content.clone(),
+                        name: tool_message.name.clone(),
+                        tool_call_id: Some(tool_message.tool_call_id.clone()),
+                        tool_calls: None,
+                        reasoning_content: None,
+                        metadata: tool_message.metadata.clone(),
+                    };
+                    super::in_flight_completed_tool_store::InFlightCompletedToolStore::put_tool(
+                        session.session_id(),
+                        base,
+                    );
+                }
+            }
+        }
+        apply_outcome(ctx, session, tool_name, &call_id, outcome);
+    }
+}
+
 impl RemoteAgentDelegationRail {
     /// Mirrors Java `beforeToolCall`. Returns the rewritten tool-args JSON when
     /// the args were modified (remote-agent tool only), else `None`.
@@ -115,16 +252,20 @@ impl RemoteAgentDelegationRail {
             Value::String(child_conversation_id),
         );
 
-        let continuing = call_id
-            .and_then(|cid| InFlightDelegationRegistry::get(session, cid));
-        let continuing_after_placeholder =
-            continuing.as_ref().is_some_and(|d| d.is_placeholder_committed());
+        let continuing = call_id.and_then(|cid| InFlightDelegationRegistry::get(session, cid));
+        let continuing_after_placeholder = continuing
+            .as_ref()
+            .is_some_and(|d| d.is_placeholder_committed());
         // Release other same-agent live rows, but keep this call's placeholder
         // entry so afterToolCall can still open U* after the barge handoff.
         abandon_other_live_for_agent(
             session,
             tool_name,
-            if continuing_after_placeholder { call_id } else { None },
+            if continuing_after_placeholder {
+                call_id
+            } else {
+                None
+            },
         );
 
         // Cross-agent pending: cancel + clear. Same-agent: sticky child
@@ -136,7 +277,10 @@ impl RemoteAgentDelegationRail {
                 PendingRemoteDelegationStore::clear(session);
             } else if let Some(sticky) = pending.child_conversation_id() {
                 if !sticky.trim().is_empty() {
-                    args.insert("conversation_id".to_string(), Value::String(sticky.to_string()));
+                    args.insert(
+                        "conversation_id".to_string(),
+                        Value::String(sticky.to_string()),
+                    );
                 }
             }
         }
@@ -200,6 +344,84 @@ impl RemoteAgentDelegationRail {
         )
     }
 
+    /// Mirrors Java `InFlightLocalToolInterruptRail.beforeToolCall` (DA /
+    /// worker side): register a local (non-remote) tool call in the in-flight
+    /// registry so a later barge can placeholder it. Args are NOT rewritten.
+    pub fn before_tool_call_da(
+        session: &AgentSessionApi,
+        tool_name: &str,
+        tool_args: &str,
+        call_id: Option<&str>,
+    ) -> Option<String> {
+        if is_remote_agent_tool(tool_name) || rrc::is_background_completion_round() {
+            return None;
+        }
+        register_in_flight_delegation(session, tool_name, &parse_args(tool_args), call_id, false);
+        None
+    }
+
+    /// Mirrors Java `InFlightLocalToolInterruptRail.afterToolCall` (DA /
+    /// worker side).
+    ///
+    /// - No placeholder: the tool finished before any barge — the caller
+    ///   stashes the real `ToolMessage` (`InFlightCompletedToolStore::put_tool`)
+    ///   and the row is completed (`Completed`).
+    /// - Placeholder committed: dispatch background completion (U*d) with the
+    ///   real mid-flight result (`DispatchBackgroundCompletion`), or handoff
+    ///   when the publisher is off (`HandoffWithoutBackgroundEvent`).
+    pub fn after_tool_call_da(
+        session: &AgentSessionApi,
+        tool_name: &str,
+        call_id: Option<&str>,
+        tool_result: Option<&Value>,
+        had_placeholder: bool,
+        bg_completion_enabled: bool,
+    ) -> AfterToolCallOutcome {
+        if is_remote_agent_tool(tool_name) || rrc::is_background_completion_round() {
+            return AfterToolCallOutcome::Settled;
+        }
+        let Some(call_id) = call_id else {
+            return AfterToolCallOutcome::Settled;
+        };
+        if !had_placeholder {
+            complete_in_flight_delegation(session, call_id);
+            return AfterToolCallOutcome::Completed;
+        }
+        let Some(delegation) = InFlightDelegationRegistry::get(session, call_id) else {
+            return AfterToolCallOutcome::Settled;
+        };
+        let normalized = match tool_result {
+            Some(Value::Object(obj)) => {
+                let mut m = obj.clone();
+                if !m.contains_key("output") {
+                    m.insert("output".to_string(), Value::String(String::new()));
+                }
+                m
+            }
+            Some(other) => {
+                let mut m = Map::new();
+                m.insert("output".to_string(), Value::String(other.to_string()));
+                m
+            }
+            None => {
+                let mut m = Map::new();
+                m.insert("output".to_string(), Value::String(String::new()));
+                m
+            }
+        };
+        let result_type = string_or_none(normalized.get("result_type"));
+        if bg_completion_enabled {
+            AfterToolCallOutcome::DispatchBackgroundCompletion {
+                delegation,
+                tool_result: Value::Object(normalized),
+                result_type,
+            }
+        } else {
+            complete_in_flight_delegation(session, call_id);
+            AfterToolCallOutcome::HandoffWithoutBackgroundEvent
+        }
+    }
+
     /// Mirrors Java `probePlaceholder` + the registry flag check: true when the
     /// delegation row is placeholder-committed. Callers with a synthetic
     /// in-flight ToolMessage should pass `message_proves_placeholder` to
@@ -225,6 +447,234 @@ impl RemoteAgentDelegationRail {
 }
 
 // -------------------------------------------------------------------------
+// AgentRail wrapper helpers (HostDelegationRail / WorkerInterruptRail)
+// -------------------------------------------------------------------------
+
+fn parse_tool_inputs(ctx: &AgentCallbackContext<'_>) -> Option<ToolCallInputsWithMeta> {
+    serde_json::from_value::<ToolCallInputsWithMeta>(ctx.inputs.clone()).ok()
+}
+
+fn call_id_from_inputs(inputs: &ToolCallInputsWithMeta) -> Option<&str> {
+    let from_call = inputs
+        .base
+        .tool_call
+        .as_ref()
+        .and_then(|v| v.get("id"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty());
+    if from_call.is_some() {
+        return from_call;
+    }
+    inputs
+        .base
+        .tool_msg
+        .as_ref()
+        .and_then(|v| v.get("tool_call_id"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+}
+
+fn write_tool_args(ctx: &AgentCallbackContext<'_>, rewritten: String) {
+    if let Ok(mut inputs) = serde_json::from_value::<ToolCallInputsWithMeta>(ctx.inputs.clone()) {
+        inputs.base.tool_args = Value::String(rewritten);
+        crate::single_agent::rail_writeback::stash_inputs(
+            serde_json::to_value(&inputs).unwrap_or(Value::Null),
+        );
+    }
+}
+
+fn bg_completion_enabled(ctx: &AgentCallbackContext<'_>) -> bool {
+    ctx.agent
+        .and_then(|a| a.as_duplex_host_agent())
+        .and_then(|h| h.get_duplex_controller())
+        .map(|c| c.config().enable_background_completion_event)
+        .unwrap_or(false)
+}
+
+/// Execute the side effects an [`AfterToolCallOutcome`] requests. Mirrors the
+/// inline after block in `DuplexAbilityManager::run_single_tool_call` that this
+/// refactor removes — moved here so the rail owns the full delegation close.
+fn apply_outcome(
+    ctx: &AgentCallbackContext<'_>,
+    session: &AgentSessionApi,
+    tool_name: &str,
+    call_id: &str,
+    outcome: AfterToolCallOutcome,
+) {
+    if matches!(outcome, AfterToolCallOutcome::Settled) {
+        return;
+    }
+    log::debug!(
+        "[RAIL-RUST] after_tool_call callId={} tool={} outcome={:?}",
+        call_id,
+        tool_name,
+        outcome
+    );
+    let session_id = session.session_id();
+    match &outcome {
+        AfterToolCallOutcome::Settled => {}
+        AfterToolCallOutcome::Completed => {
+            mirror_rail("delegation_completed", session_id, call_id, tool_name, "");
+        }
+        AfterToolCallOutcome::PendingSaved { a2a_task_id } => {
+            mirror_rail("delegation_completed", session_id, call_id, tool_name, "");
+            mirror_rail(
+                "pending_saved",
+                session_id,
+                "",
+                tool_name,
+                a2a_task_id.as_deref().unwrap_or(""),
+            );
+        }
+        AfterToolCallOutcome::PendingCleared => {
+            mirror_rail("delegation_completed", session_id, call_id, tool_name, "");
+            mirror_rail("pending_cleared", session_id, "", tool_name, "");
+        }
+        AfterToolCallOutcome::DispatchBackgroundCompletion {
+            delegation,
+            tool_result,
+            result_type,
+        } => {
+            let a2a_task_id =
+                resolve_a2a_for_dispatch(session, delegation.host_task_id().as_deref());
+            if let Some(a2a) = a2a_task_id.as_deref() {
+                crate::duplexagent::schema::deferred_a2a_handoff_settle::register(a2a);
+            }
+            let published = publish_background_complete(
+                ctx,
+                session,
+                delegation,
+                tool_result,
+                result_type,
+                a2a_task_id,
+            );
+            if !published {
+                ctx_extra_bool(ctx, InFlightDelegationKeys::SUPPRESS_TOOL_RESULT);
+            }
+            mirror_rail("delegation_completed", session_id, call_id, tool_name, "");
+        }
+        AfterToolCallOutcome::HandoffWithoutBackgroundEvent => {
+            ctx_extra_bool(ctx, InFlightDelegationKeys::SUPPRESS_TOOL_RESULT);
+            mirror_rail("delegation_completed", session_id, call_id, tool_name, "");
+        }
+        AfterToolCallOutcome::McpCancelledProgress {
+            tool_name: mcp_tool_name,
+            call_id: mcp_call_id,
+            tool_result: mcp_tool_result,
+        } => {
+            if let Some(host) = ctx.agent.and_then(|a| a.as_duplex_host_agent()) {
+                if let Some(sink) = host.get_mcp_async_task_result_sink() {
+                    super::background_delegation_result_publisher::BackgroundDelegationResultPublisher::publish_mcp_cancelled_from_tool_result(
+                        Some(sink.as_ref()),
+                        session,
+                        mcp_tool_result,
+                        Some(mcp_tool_name),
+                        Some(mcp_call_id),
+                    );
+                }
+            }
+            if let Some(Value::Object(meta)) = mcp_tool_result.get("_meta") {
+                if let Some(mcp_task_id) = meta
+                    .get("mcp_task_id")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                {
+                    super::remote_delegation_mcp_task_lifecycle_registry::mark_terminal(
+                        mcp_task_id,
+                        crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload::STAGE_CANCELLED,
+                    );
+                    let pending = PendingRemoteDelegationStore::get(session);
+                    if pending
+                        .as_ref()
+                        .is_some_and(|p| p.mcp_task_id() == Some(mcp_task_id))
+                    {
+                        PendingRemoteDelegationStore::clear(session);
+                    }
+                }
+            }
+            mirror_rail("delegation_completed", session_id, call_id, tool_name, "");
+        }
+    }
+}
+
+fn publish_background_complete(
+    ctx: &AgentCallbackContext<'_>,
+    session: &AgentSessionApi,
+    delegation: &InFlightDelegation,
+    tool_result: &Value,
+    result_type: &Option<String>,
+    a2a_task_id: Option<String>,
+) -> bool {
+    let Some(host) = ctx.agent.and_then(|a| a.as_duplex_host_agent()) else {
+        log::warn!("[RAIL-RUST] dispatch background completion: host agent unavailable");
+        return false;
+    };
+    // Resolve the TaskScoped session for publish. Prefer the task-bound one the
+    // react loop registered; fall back to a fresh one from the session id.
+    let tss = match crate::duplexagent::schema::react_round_context::current_task_scoped_session() {
+        Some(tss) => tss,
+        None => Arc::new(
+            crate::session::agent_session::TaskScopedAgentSessionApi::from_inner(Arc::new(
+                crate::session::agent_session::AgentSessionApi::new(
+                    Some(session.session_id()),
+                    None,
+                    crate::session::agent_session::AgentCard::Base(host.get_card().base.clone()),
+                ),
+            )),
+        ),
+    };
+    let payload =
+        super::super::schema::background_completion::BackgroundDelegationCompletionPayload {
+            call_id: delegation.call_id().to_string(),
+            tool_name: delegation.tool_name().to_string(),
+            user_query: delegation.user_query().map(|s| s.to_string()),
+            host_task_id: delegation.host_task_id().map(|s| s.to_string()),
+            a2a_task_id,
+            tool_result: tool_result.clone(),
+            result_type: result_type.clone(),
+            had_placeholder: true,
+        };
+    BackgroundDelegationEventPublisher::publish(Some(host), &tss, Some(&payload));
+    true
+}
+
+fn ctx_extra_bool(ctx: &AgentCallbackContext<'_>, key: &str) {
+    // Side effects that reach back into the ability manager must go through
+    // the writeback slot (the rail hook receives `&AgentCallbackContext`, not
+    // `&mut`) — stash an extra key the manager drains via `apply_pending_extra`.
+    let mut extra = std::collections::HashMap::new();
+    extra.insert(key.to_string(), Value::Bool(true));
+    crate::single_agent::rail_writeback::stash_extra(extra);
+}
+
+fn mirror_rail(op: &str, session: &str, call_id: &str, tool_name: &str, value: &str) {
+    super::barge_jvm_mirror::mirror_rail(op, session, call_id, tool_name, value);
+}
+
+fn resolve_a2a_for_dispatch(
+    session: &AgentSessionApi,
+    host_task_id: Option<&str>,
+) -> Option<String> {
+    if let Some(host_task_id) = host_task_id.filter(|s| !s.trim().is_empty()) {
+        if let Some(Value::Object(map)) = session
+            .get_state(InFlightDelegationKeys::STATE_HOST_A2A_TASK_MAP)
+            .as_ref()
+        {
+            if let Some(value) = map.get(host_task_id) {
+                let s = match value {
+                    Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                };
+                if !s.trim().is_empty() {
+                    return Some(s);
+                }
+            }
+        }
+    }
+    crate::duplexagent::schema::deferred_a2a_handoff_settle::current_a2a_task_id()
+}
+
+// -------------------------------------------------------------------------
 // beforeToolCall helpers
 // -------------------------------------------------------------------------
 
@@ -246,7 +696,11 @@ fn apply_background_remote_delegation_args(
 /// Same-agent live entries other than `keep_call_id` are released so a new
 /// dispatch can run. The call being handed off after T*A* must not clear its
 /// own placeholder registry row.
-fn abandon_other_live_for_agent(session: &AgentSessionApi, tool_name: &str, keep_call_id: Option<&str>) {
+fn abandon_other_live_for_agent(
+    session: &AgentSessionApi,
+    tool_name: &str,
+    keep_call_id: Option<&str>,
+) {
     for delegation in InFlightDelegationRegistry::list_live_open_for_agent(session, tool_name) {
         if let Some(keep) = keep_call_id {
             if keep == delegation.call_id() {
@@ -257,7 +711,7 @@ fn abandon_other_live_for_agent(session: &AgentSessionApi, tool_name: &str, keep
     }
 }
 
-pub(crate) fn register_in_flight_delegation(
+fn register_in_flight_delegation(
     session: &AgentSessionApi,
     tool_name: &str,
     args: &Map<String, Value>,
@@ -401,7 +855,11 @@ fn settle_foreground(
 
 /// Mirrors Java `savePending` — MergedA2AResult contract: output + sessionId.
 /// Returns the persisted A2A task id (may be `None`).
-fn save_pending(session: &AgentSessionApi, tool_name: &str, result: &Map<String, Value>) -> Option<String> {
+fn save_pending(
+    session: &AgentSessionApi,
+    tool_name: &str,
+    result: &Map<String, Value>,
+) -> Option<String> {
     let task_id = string_or_none(result.get("task_id"));
     let mcp_task_id = extract_mcp_task_id(result);
     let prompt = string_or_none(result.get("output"));
@@ -411,7 +869,9 @@ fn save_pending(session: &AgentSessionApi, tool_name: &str, result: &Map<String,
         .a2a_task_id(task_id)
         .child_conversation_id(child_conversation_id)
         .pending_prompt(prompt)
-        .remote_base_url(string_or_none(result.get(PendingRemoteDelegationKeys::REMOTE_BASE_URL)))
+        .remote_base_url(string_or_none(
+            result.get(PendingRemoteDelegationKeys::REMOTE_BASE_URL),
+        ))
         .mcp_task_id(mcp_task_id)
         .build()
     else {
@@ -445,7 +905,7 @@ fn is_mcp_cancelled_tool_result(normalized: &Map<String, Value>) -> bool {
         .is_some_and(|t| t.eq_ignore_ascii_case("mcp_cancelled"))
 }
 
-pub(crate) fn complete_in_flight_delegation(session: &AgentSessionApi, call_id: &str) {
+fn complete_in_flight_delegation(session: &AgentSessionApi, call_id: &str) {
     InFlightDelegationRegistry::complete(session, call_id);
 }
 
@@ -453,7 +913,7 @@ pub(crate) fn complete_in_flight_delegation(session: &AgentSessionApi, call_id: 
 // Shared utilities
 // -------------------------------------------------------------------------
 
-pub(crate) fn string_or_none(value: Option<&Value>) -> Option<String> {
+fn string_or_none(value: Option<&Value>) -> Option<String> {
     let text = match value {
         Some(Value::String(s)) => s.clone(),
         Some(other) => other.to_string(),
@@ -479,15 +939,25 @@ mod tests {
     #[test]
     fn non_remote_tool_is_untouched() {
         let s = session("t-skip");
-        let out = RemoteAgentDelegationRail::before_tool_call(&s, "poi_search", r#"{"query":"x"}"#, Some("c1"));
+        let out = RemoteAgentDelegationRail::before_tool_call(
+            &s,
+            "poi_search",
+            r#"{"query":"x"}"#,
+            Some("c1"),
+        );
         assert!(out.is_none());
     }
 
     #[test]
     fn remote_tool_injects_conversation_id_and_registers() {
         let s = session("t-reg");
-        let out = RemoteAgentDelegationRail::before_tool_call(&s, "navi-agent", r#"{"query":"导航去陆家嘴"}"#, Some("c1"))
-            .expect("remote tool args rewritten");
+        let out = RemoteAgentDelegationRail::before_tool_call(
+            &s,
+            "navi-agent",
+            r#"{"query":"导航去陆家嘴"}"#,
+            Some("c1"),
+        )
+        .expect("remote tool args rewritten");
         let args = parse_args(&out);
         assert_eq!(
             args.get("conversation_id").and_then(|v| v.as_str()),
@@ -504,7 +974,10 @@ mod tests {
         let out = RemoteAgentDelegationRail::before_tool_call(
             &s,
             "navi-agent",
-            &format!(r#"{{"query":"x","{}":"RESUME"}}"#, PendingRemoteDelegationKeys::RESUME_ARG),
+            &format!(
+                r#"{{"query":"x","{}":"RESUME"}}"#,
+                PendingRemoteDelegationKeys::RESUME_ARG
+            ),
             Some("c1"),
         )
         .expect("rewritten");
@@ -577,7 +1050,10 @@ mod tests {
             false,
         );
         assert_eq!(out, AfterToolCallOutcome::PendingCleared);
-        assert!(PendingRemoteDelegationStore::get(&s).is_none(), "pending cleared on terminal");
+        assert!(
+            PendingRemoteDelegationStore::get(&s).is_none(),
+            "pending cleared on terminal"
+        );
     }
 
     #[test]
@@ -593,8 +1069,8 @@ mod tests {
             .unwrap();
         InFlightDelegationRegistry::register(&s, d);
         InFlightDelegationRegistry::mark_placeholder_committed(&s, "c1");
-        let had = InFlightDelegationRegistry::get(&s, "c1")
-            .is_some_and(|d| d.is_placeholder_committed());
+        let had =
+            InFlightDelegationRegistry::get(&s, "c1").is_some_and(|d| d.is_placeholder_committed());
         let out = RemoteAgentDelegationRail::after_tool_call(
             &s,
             "navi-agent",
@@ -604,7 +1080,9 @@ mod tests {
             false,
         );
         match out {
-            AfterToolCallOutcome::McpCancelledProgress { tool_name, call_id, .. } => {
+            AfterToolCallOutcome::McpCancelledProgress {
+                tool_name, call_id, ..
+            } => {
                 assert_eq!(tool_name, "navi-agent");
                 assert_eq!(call_id, "c1");
             }
@@ -624,8 +1102,8 @@ mod tests {
             .unwrap();
         InFlightDelegationRegistry::register(&s, d);
         InFlightDelegationRegistry::mark_placeholder_committed(&s, "c1");
-        let had = InFlightDelegationRegistry::get(&s, "c1")
-            .is_some_and(|d| d.is_placeholder_committed());
+        let had =
+            InFlightDelegationRegistry::get(&s, "c1").is_some_and(|d| d.is_placeholder_committed());
         let out = RemoteAgentDelegationRail::after_tool_call(
             &s,
             "navi-agent",
@@ -649,8 +1127,8 @@ mod tests {
             .unwrap();
         InFlightDelegationRegistry::register(&s, d);
         InFlightDelegationRegistry::mark_placeholder_committed(&s, "c1");
-        let had = InFlightDelegationRegistry::get(&s, "c1")
-            .is_some_and(|d| d.is_placeholder_committed());
+        let had =
+            InFlightDelegationRegistry::get(&s, "c1").is_some_and(|d| d.is_placeholder_committed());
         let out = RemoteAgentDelegationRail::after_tool_call(
             &s,
             "navi-agent",
@@ -667,8 +1145,55 @@ mod tests {
         assert!(result_type_keys::is_terminal(Some("answer")));
         assert!(result_type_keys::is_terminal(Some("COMPLETED")));
         assert!(result_type_keys::is_terminal(Some("error")));
-        assert!(!result_type_keys::is_terminal(Some("background_delegation_handoff")));
+        assert!(!result_type_keys::is_terminal(Some(
+            "background_delegation_handoff"
+        )));
         assert!(result_type_keys::is_input_required(Some("input_required")));
         assert!(!result_type_keys::is_input_required(Some("answer")));
+    }
+
+    #[tokio::test]
+    async fn host_rail_before_injects_conversation_id_and_registers() {
+        use crate::foundation::llm::tool_call::ToolCall;
+        // Build a ctx whose inputs is a remote `*-agent` ToolCallInputs.
+        let s = session("sa-host");
+        let tool_call = crate::foundation::llm::tool_call::ToolCall {
+            id: Some("c1".into()),
+            type_: "function".into(),
+            name: "navi-agent".into(),
+            arguments: r#"{"query":"导航"}"#.into(),
+            index: None,
+        };
+        let inputs = ToolCallInputsWithMeta::from_tool_call(&tool_call);
+        let mut ctx = AgentCallbackContext::default();
+        ctx.session = Some(&s);
+        ctx.inputs = serde_json::to_value(&inputs).unwrap_or(Value::Null);
+
+        HostDelegationRail.before_tool_call(&ctx).await;
+        // The rail registered the delegation (args rewrite is stashed via
+        // writeback, drained by the manager; registry row proves the hook ran).
+        let reg = InFlightDelegationRegistry::get(&s, "c1").expect("host registered");
+        assert_eq!(reg.tool_name(), "navi-agent");
+    }
+
+    #[tokio::test]
+    async fn worker_rail_before_registers_local_tool() {
+        use crate::foundation::llm::tool_call::ToolCall;
+        let s = session("da-worker");
+        let tool_call = ToolCall {
+            id: Some("wc1".into()),
+            type_: "function".into(),
+            name: "poi_search".into(),
+            arguments: r#"{"query":"附近"}"#.into(),
+            index: None,
+        };
+        let inputs = ToolCallInputsWithMeta::from_tool_call(&tool_call);
+        let mut ctx = AgentCallbackContext::default();
+        ctx.session = Some(&s);
+        ctx.inputs = serde_json::to_value(&inputs).unwrap_or(Value::Null);
+
+        WorkerInterruptRail.before_tool_call(&ctx).await;
+        let reg = InFlightDelegationRegistry::get(&s, "wc1").expect("worker registered");
+        assert_eq!(reg.tool_name(), "poi_search");
     }
 }

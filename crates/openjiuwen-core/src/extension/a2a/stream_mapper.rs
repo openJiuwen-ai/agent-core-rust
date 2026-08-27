@@ -116,10 +116,7 @@ pub fn complete_responses(
                     "display_style".to_string(),
                     Value::String("result".to_string()),
                 ),
-                (
-                    A2A_ARTIFACT_STATUS_KEY.to_string(),
-                    Value::from(status),
-                ),
+                (A2A_ARTIFACT_STATUS_KEY.to_string(), Value::from(status)),
             ])),
         ),
         task_state(TaskState::Completed, task_id, context_id),

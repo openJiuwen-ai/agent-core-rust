@@ -20,8 +20,7 @@
 //! [`init`]) because the back-ref needs `Arc<Self>`.
 
 use std::pin::Pin;
-use std::sync::Arc;
-use std::sync::RwLock;
+use std::sync::{Arc, Mutex, RwLock};
 
 use async_trait::async_trait;
 use futures::Stream;
@@ -34,14 +33,12 @@ use crate::controller::modules::task_executor::TaskExecutorDependencies;
 use crate::controller::schema::controller_output::ControllerOutput;
 use crate::controller::schema::controller_output_converter::ControllerOutputConverter;
 use crate::controller::schema::event::InputEvent;
-use crate::duplexagent::async_tasks::rails::mcp_input_resp_rail::McpInputRespRail;
 use crate::duplexagent::base::{
     DuplexControllerApi, DuplexControllerConfig, DuplexHostAgent, RailRole, WorkerBgHistoryMode,
 };
-use crate::duplexagent::react::background_history_rail::{BackgroundHistoryMode, BackgroundHistoryRail};
-use crate::duplexagent::react::task_scoped_model_filter_rail::TaskScopedModelFilterRail;
 use crate::duplexagent::duplex_ability_manager::DuplexAbilityManager;
 use crate::duplexagent::duplex_controller::{DuplexController, ParallelControllerStream};
+use crate::duplexagent::duplex_delegation_rails::DuplexDelegationRails;
 use crate::duplexagent::react::background_completion_policy::ResultDelivery;
 use crate::duplexagent::react::react_loop::ReactLoop;
 use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
@@ -63,8 +60,7 @@ use crate::single_agent::agent_callback_manager::AgentCallbackManager;
 use crate::single_agent::agent_card::AgentCard;
 use crate::single_agent::base::BaseAgent;
 use crate::single_agent::prompt_builder::SystemPromptBuilder;
-use crate::single_agent::rail::AgentCallbackEvent;
-use crate::single_agent::rail::AgentRef;
+use crate::single_agent::rail::{AgentCallbackEvent, AgentRail, AgentRef};
 
 /// ReAct controller agent - Matcher-routed, [`ReactLoop`]-executed host.
 ///
@@ -102,6 +98,12 @@ pub struct DuplexReActAgent {
     controller: Arc<DuplexController>,
     runtime_config: ReactRuntimeConfig,
     react_loop: Arc<ReactLoop>,
+    /// Built-in delegation rails installed by [`DuplexDelegationRails::apply_to`]
+    /// (mirrors Java `autoDelegationRails`). Raw data-pointer keys into the
+    /// callback manager's `shared_rails` store; unregistered + cleared on
+    /// reconfigure for idempotency. Held under a `Mutex` because
+    /// `configure_shared`/`apply_to` write through `&self`.
+    auto_delegation_rails: Mutex<Vec<usize>>,
 }
 
 impl DuplexReActAgent {
@@ -143,6 +145,7 @@ impl DuplexReActAgent {
             controller: Arc::new(controller),
             runtime_config,
             react_loop,
+            auto_delegation_rails: Mutex::new(Vec::new()),
         })
     }
 
@@ -330,7 +333,7 @@ impl DuplexReActAgent {
         // * `None` — the SA-side JNI entries (`duplex_native_stream` /
         //   `duplex_native_stream_cb`). This is the frontend SSE path, Java's
         //   only `prepareStreamingSession` caller (`SystemAgentService`), and it
-        //   REQUIRES agent-events: `remote_tool_column_bridge::bind` takes its
+        //   REQUIRES agent-events: `remote_a2a_stream_bridge::bind` takes its
         //   emitter from this session, so with the flag off `nativeHasEmitter`
         //   returns false and every DA→SA delta is dropped with
         //   `forwardHostEvent skip reason=no_emitter` — the navi-agent tool
@@ -553,12 +556,57 @@ impl DuplexReActAgent {
         mut rail: Box<dyn crate::single_agent::rail::AgentRail>,
     ) -> Result<(), BaseError> {
         rail.init(self as &dyn crate::single_agent::rail::AgentRef);
-        // TODO(2c-β): fold rail.tools() into duplex_ability_manager once that
-        // manager gains an internal-Mutex add path (currently &mut only).
-        // Late-registered rails with tools will register the rail (so its
-        // lifecycle hooks fire) but not their tools (tool dispatch misses them).
+        // Fold the rail's tools into the ability manager via the `&self`
+        // shared inbox (the `&mut` `add` path is unreachable at late
+        // registration — `init()`'s `Weak` back-refs block `Arc::get_mut`).
+        // Tool *instances* stay on the java `Runner.resourceMgr()`; the card
+        // schema reaches `list_tool_info` so the LLM sees the tool.
+        for tool in rail.tools() {
+            self.duplex_ability_manager.add_tool_shared(tool);
+        }
         self.callback_manager.register_rail_shared(rail).await;
         Ok(())
+    }
+
+    /// Tracked variant of [`Self::register_rail_shared`] for built-in delegation
+    /// rails: registers AND records the rail's raw key in `auto_delegation_rails`
+    /// so [`Self::clear_auto_delegation_rails`] can drop it on reconfigure
+    /// (mirrors Java `applyStandardDelegationRails` appending to
+    /// `autoDelegationRails`). Used by [`DuplexDelegationRails::apply_to`].
+    pub async fn auto_register_rail_shared(
+        &self,
+        mut rail: Box<dyn AgentRail>,
+    ) -> Result<(), BaseError> {
+        rail.init(self as &dyn crate::single_agent::rail::AgentRef);
+        // Fold the rail's tools into the shared inbox too (mirrors
+        // `register_rail_shared`).
+        for tool in rail.tools() {
+            self.duplex_ability_manager.add_tool_shared(tool);
+        }
+        // register_rail_shared returns the stored `Arc`'s data pointer (not the
+        // Box's - `Arc::from(Box)` reallocates) - the only identity that later
+        // `clear_auto_delegation_rails`'s unregister can match.
+        let key = self.callback_manager.register_rail_shared(rail).await;
+        self.auto_delegation_rails.lock().unwrap().push(key);
+        Ok(())
+    }
+
+    /// Unregister + clear the built-in delegation rails installed by a previous
+    /// configure (mirrors Java `applyStandardDelegationRails`'s leading
+    /// unregister loop). Called at the top of `configure_shared` so reconfigure
+    /// is idempotent and does not accumulate duplicate auto rails.
+    pub async fn clear_auto_delegation_rails(&self) {
+        let keys = std::mem::take(&mut *self.auto_delegation_rails.lock().unwrap());
+        for key in &keys {
+            self.callback_manager
+                .unregister_rail_shared_by_key(*key)
+                .await;
+        }
+        log::debug!(
+            "[duplex-runtime] cleared {} auto delegation rail(s) agent={}",
+            keys.len(),
+            self.card().id()
+        );
     }
 
     /// `&self` variant of [`BaseAgent::ability_manager_mut().add`] for the
@@ -584,54 +632,73 @@ impl DuplexReActAgent {
     /// controller already uses an internal `Arc<RwLock<…>>` for its live config.
     pub async fn configure_shared(&self, config: Value) -> Result<(), BaseError> {
         // java: `instanceof ControllerConfig` -> replace; `instanceof Map` ->
-        // merge. Rust `configure` receives a `Value`; treat an object as a
-        // partial merge (the typed-replace branch is java-only).
+        // merge. Rust `configure` receives a `Value`; an object is treated as a
+        // partial merge (the typed-replace branch is provided by the dedicated
+        // [`Self::configure_with_config`] — java chooses via `instanceof`, rust
+        // provides two entry points since it has no runtime type dispatch).
         if let Value::Object(map) = &config {
             let merged = self.merge_controller_config(map);
-            let enable_mcp_input_resp = merged.enable_mcp_input_resp();
-            *self
-                .config
-                .write()
-                .expect("DuplexReActAgent config lock poisoned") = merged.clone();
-            self.controller.set_config(merged.clone()).await;
-            self.apply_shared_buffer_lock_flag();
-            self.controller
-                .wire_ua_atomicity(Some(self.react_loop.as_ref()))
-                .await;
-            // Path C: install `McpInputRespRail` (submit_mcp_input_resp resume)
-            // when the config enables MCP input_resp. Logic lives in the rust
-            // core rail; the JNI shell only forwards the flag.
-            if enable_mcp_input_resp {
-                self.register_rail_shared(Box::new(McpInputRespRail::default()))
-                    .await?;
-            }
-            // Mirrors extension `DuplexReActAgent.applyStandardDelegationRails`
-            // (WORKER + UA atomicity -> `DuplexDelegationRails.forWorkerUaAtomicity`
-            // = worker interrupt + BackgroundHistoryRail only; parallel session
-            // queries -> `forParallelSessionQueries` = TaskScopedModelFilterRail).
-            // AbandonedCallHistoryFilterRail is **not** installed — extension
-            // gold removed it (keep barge timeline; rust module stays optional).
-            // ProviderHistorySanitizeRail stays opt-in (not default-installed).
-            // JNI shell must NOT install Java twins (double history merge /
-            // double filter).
-            if merged.rail_role() == RailRole::Worker && merged.enable_session_ua_atomicity() {
-                let mode = match merged.worker_bg_history_mode() {
-                    WorkerBgHistoryMode::Isolated => BackgroundHistoryMode::Isolated,
-                    WorkerBgHistoryMode::FullSession => BackgroundHistoryMode::FullSession,
-                    WorkerBgHistoryMode::SincePlaceholder => BackgroundHistoryMode::SincePlaceholder,
-                };
-                self.register_rail_shared(Box::new(BackgroundHistoryRail::new(
-                    mode,
-                    self.context_engine(),
-                )))
-                .await?;
-            }
-            if merged.allow_parallel_session_queries() {
-                self.register_rail_shared(Box::new(TaskScopedModelFilterRail::new()))
-                    .await?;
-            }
+            self.apply_configured_config(merged).await?;
         }
         Ok(())
+    }
+
+    /// Full-replace configure with an already-built `DuplexControllerConfig` —
+    /// the rust counterpart of java's `instanceof ControllerConfig` branch
+    /// (which replaces the config wholesale instead of merging a Map).
+    pub async fn configure_with_config(
+        &self,
+        config: DuplexControllerConfig,
+    ) -> Result<(), BaseError> {
+        self.apply_configured_config(config).await
+    }
+
+    /// Full-replace configure from a JSON object — serializes the whole snapshot
+    /// (defaults + all duplex fields included), deserializes into
+    /// `DuplexControllerConfig`, then applies. Closest rust analogue to java's
+    /// transform-less `instanceof ControllerConfig` replace without a typed
+    /// local.
+    pub async fn configure_from_json(&self, config: &Value) -> Result<(), BaseError> {
+        let parsed =
+            serde_json::from_value::<DuplexControllerConfig>(config.clone()).map_err(|e| {
+                build_error(
+                    StatusCode::Error,
+                    format!("invalid DuplexControllerConfig: {e}"),
+                )
+            })?;
+        self.apply_configured_config(parsed).await
+    }
+
+    /// Shared tail of all configure entries: idempotent rail reset, store the
+    /// snapshot, propagate to the controller, install the built-in delegation
+    /// rails (mirrors java `configure` body + `applyStandardDelegationRails`).
+    async fn apply_configured_config(
+        &self,
+        merged: DuplexControllerConfig,
+    ) -> Result<(), BaseError> {
+        // Idempotent reconfigure: drop the auto rails from any previous
+        // configure before installing fresh ones (mirrors Java
+        // `applyStandardDelegationRails`'s unregister-then-clear).
+        self.clear_auto_delegation_rails().await;
+        *self
+            .config
+            .write()
+            .expect("DuplexReActAgent config lock poisoned") = merged.clone();
+        self.controller.set_config(merged.clone()).await;
+        self.apply_shared_buffer_lock_flag();
+        self.controller
+            .wire_ua_atomicity(Some(self.react_loop.as_ref()))
+            .await;
+        // Install the built-in delegation rails from the merged config
+        // (McpInputRespRail / BackgroundHistoryRail / TaskScopedModelFilterRail)
+        // — mirrors extension `applyStandardDelegationRails` (de-scattered from
+        // this method into `DuplexDelegationRails`, including the rail install
+        // order: worker UA history first, then MCP, then parallel —
+        // the platform priority-12 tie between history and MCP is resolved by
+        // registration order, matching gold's `registerRail` sequence).
+        // Host/worker delegation rails are sunk into the core tool path (see
+        // `duplex_delegation_rails.rs` module doc).
+        DuplexDelegationRails::apply_to(self, &merged).await
     }
 }
 
@@ -832,6 +899,103 @@ impl DuplexReActAgent {
         self.duplex_ability_manager
             .set_mcp_async_task_result_sink_shared(sink);
     }
+
+    /// Ability facade - mirrors Java `DuplexReActAgent.setParallelToolExecutionEnabled(bool)`.
+    /// `&self` reachable after the agent is `Arc`-shared (the flag is an
+    /// `AtomicBool` inside the ability manager).
+    pub fn set_parallel_tool_execution_enabled_shared(&self, enabled: bool) {
+        self.duplex_ability_manager
+            .set_parallel_tool_execution_enabled(enabled);
+    }
+
+    /// Ability facade - mirrors Java `DuplexReActAgent.isParallelToolExecutionEnabled()`.
+    pub fn is_parallel_tool_execution_enabled_shared(&self) -> bool {
+        self.duplex_ability_manager
+            .is_parallel_tool_execution_enabled()
+    }
+
+    /// Ability facade - mirrors Java `DuplexReActAgent.setDelegateResumeHintTemplate(String)`.
+    /// `&self` reachable after the agent is `Arc`-shared (the prompt config is
+    /// an internal `Mutex` in the MCP tool adapter).
+    pub fn set_delegate_resume_hint_template_shared(
+        &self,
+        template: impl Into<String>,
+    ) -> Result<(), String> {
+        self.duplex_ability_manager
+            .set_delegate_resume_hint_template(template)
+    }
+
+    /// Direct tool-batch execute (benchmark / demos) - mirrors Java
+    /// `DuplexReActAgent.executeTools(AgentCallbackContext, Object, Session,
+    /// String) -> List<AbilityManager.ToolExecutionEntry>`. Rust `execute` is
+    /// async (Java is synchronous); `session` is optional (Java `Session`); the
+    /// call routes through the same `AbilityManager::execute` JNI
+    /// `duplex_native_execute_tools` calls.
+    pub async fn execute_tools(
+        &self,
+        ctx: &crate::single_agent::rail::AgentCallbackContext<'_>,
+        tool_calls: &[crate::foundation::llm::tool_call::ToolCall],
+        session: Option<&Session>,
+        tag: Option<&str>,
+    ) -> Vec<crate::single_agent::ability::ToolExecutionEntry> {
+        crate::single_agent::ability::AbilityManager::execute(
+            self.duplex_ability_manager(),
+            ctx,
+            tool_calls,
+            session,
+            tag,
+        )
+        .await
+    }
+
+    /// Register a matcher on the controller - mirrors Java
+    /// `protected final addMatcher(TaskMatcher)` (Java is `protected` for
+    /// demo-subclass use; rust exposes it as a public inherent method — rust has
+    /// no protected surface, so demo subclasses route matcher registration
+    /// through the JNI `duplex_native_add_matcher` or this `&self` entry).
+    pub fn add_matcher(&self, matcher: Arc<dyn crate::duplexagent::matcher::TaskMatcher>) -> &Self {
+        self.controller.add_matcher(matcher);
+        self
+    }
+
+    /// Register a matcher with a priority - mirrors Java
+    /// `protected final addMatcher(TaskMatcher, int priority)`.
+    pub fn add_matcher_with_priority(
+        &self,
+        matcher: Arc<dyn crate::duplexagent::matcher::TaskMatcher>,
+        priority: i32,
+    ) -> &Self {
+        self.controller.add_matcher_with_priority(matcher, priority);
+        self
+    }
+
+    /// Build a native rust [`ReActTaskExecutor`] wired like [`Self::init`]. The
+    /// JNI composite executor uses this to run `run_from_pending` when a
+    /// concurrent-plan pending is stashed in `llm_pending_task_registry`.
+    pub fn make_react_task_executor(self: &Arc<Self>) -> Arc<ReActTaskExecutor> {
+        let owner: Arc<dyn DuplexHostAgent> = Arc::clone(self) as Arc<dyn DuplexHostAgent>;
+        let deps = TaskExecutorDependencies {
+            config: self.controller.config().base.clone(),
+            ability_manager: Arc::new(tokio::sync::Mutex::new(BaseAbilityManager::new())),
+            context_engine: Arc::clone(self.controller.context_engine()),
+            task_manager: self.controller.task_manager(),
+            event_queue: Arc::new(EventQueue::new(self.controller.config().base.clone())),
+        };
+        Arc::new(ReActTaskExecutor::new(
+            deps,
+            Arc::clone(&self.react_loop),
+            owner,
+        ))
+    }
+
+    /// Register a task executor on the controller - mirrors Java
+    /// `protected final addTaskExecutor(String, Function<TaskExecutorDependencies,
+    /// TaskExecutor>)`. Rust takes the built `Arc<dyn DuplexTaskExecutor>`
+    /// (the java builder-function seam is replaced by an already-constructed
+    /// executor; the JNI bridge passes executors directly).
+    pub async fn add_task_executor(&self, task_type: &str, executor: Arc<dyn DuplexTaskExecutor>) {
+        self.controller.add_task_executor(task_type, executor).await;
+    }
 }
 
 impl AgentRef for DuplexReActAgent {
@@ -954,7 +1118,7 @@ mod tests {
     /// The mirror case: `stream_modes == None` is the SA-side JNI entry
     /// (`duplex_native_stream` / `_cb`), i.e. the frontend SSE path — Java's only
     /// `prepareStreamingSession` caller. Agent-events MUST be on here, because
-    /// `remote_tool_column_bridge::bind` takes its emitter from this session.
+    /// `remote_a2a_stream_bridge::bind` takes its emitter from this session.
     /// With the flag off, `nativeHasEmitter` returns false and every DA→SA delta
     /// is dropped as `forwardHostEvent skip reason=no_emitter`, so the
     /// navi-agent tool column never renders.
@@ -1191,7 +1355,7 @@ mod tests {
             Some(AgentCallbackEvent::AfterToolCall),
             Some(AgentCallbackEvent::OnToolException),
             Some(firer),
-            || {
+            |_ctx| {
                 Box::pin(async {
                     Ok::<serde_json::Value, RailError>(serde_json::json!({ "ok": true }))
                 })
@@ -1220,5 +1384,163 @@ mod tests {
         );
         // result stamped onto ctx.inputs for AFTER_INVOKE rails.
         assert_eq!(ctx.inputs.get("result"), Some(&result));
+    }
+
+    #[tokio::test]
+    async fn ability_facade_parallel_and_resume_hint() {
+        let agent = build_agent().await;
+        assert!(!agent.is_parallel_tool_execution_enabled_shared());
+        agent.set_parallel_tool_execution_enabled_shared(true);
+        assert!(agent.is_parallel_tool_execution_enabled_shared());
+        agent.set_parallel_tool_execution_enabled_shared(false);
+        assert!(!agent.is_parallel_tool_execution_enabled_shared());
+
+        // Blank template is rejected (mirrors Java IllegalArgumentException).
+        assert!(agent.set_delegate_resume_hint_template_shared(" ").is_err());
+        assert!(agent
+            .set_delegate_resume_hint_template_shared("e {mcp_task_id}")
+            .is_ok());
+        let config = agent
+            .duplex_ability_manager()
+            .get_mcp_async_task_prompt_config();
+        assert_eq!(config.delegate_resume_hint_template(), "e {mcp_task_id}");
+    }
+
+    #[tokio::test]
+    async fn ability_facade_execute_tools_empty_returns_empty() {
+        let agent = build_agent().await;
+        let ctx = crate::single_agent::rail::AgentCallbackContext::default();
+        let entries = agent.execute_tools(&ctx, &[], None, Some("test-tag")).await;
+        assert!(entries.is_empty());
+    }
+
+    #[tokio::test]
+    async fn register_rail_shared_folds_tools_into_ability_manager() {
+        use crate::foundation::tool::tool_card::ToolCard;
+        use crate::single_agent::rail::{AgentCallbackContext, AgentRail};
+        use async_trait::async_trait;
+
+        struct ToolsRail {
+            cards: Vec<ToolCard>,
+        }
+        #[async_trait]
+        impl AgentRail for ToolsRail {
+            fn tools(&self) -> Vec<ToolCard> {
+                self.cards.clone()
+            }
+        }
+
+        let agent = build_agent().await;
+        let card = ToolCard::new("card-1", "rail_tool", "rail-provided tool");
+        agent
+            .register_rail_shared(Box::new(ToolsRail { cards: vec![card] }))
+            .await
+            .expect("register_rail_shared ok");
+
+        // The tool card reaches `list_tool_info` (the shared inbox is drained
+        // there) — this was the 2c-β gap: `register_rail_shared` previously
+        // registered the rail but not its tools.
+        let infos = agent.get_ability_manager().list_tool_info();
+        assert!(infos.iter().any(|i| i.name == "rail_tool"));
+    }
+
+    #[tokio::test]
+    async fn add_matcher_and_task_executor_reach_controller() {
+        use crate::controller::schema::controller_output::{
+            ControllerOutputChunk, ControllerOutputPayload,
+        };
+        use crate::controller::task::Task;
+        use crate::duplexagent::matcher::{
+            AbstractTaskMatcher, MatchContext, MatchResult, TaskMatcher,
+        };
+        use crate::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor;
+        use crate::foundation::llm::tool_call::ToolCall;
+        use crate::session::agent_session::TaskScopedAgentSessionApi;
+        use async_trait::async_trait;
+        use std::sync::Arc;
+
+        struct DummyMatcher {
+            base: AbstractTaskMatcher,
+        }
+        impl TaskMatcher for DummyMatcher {
+            fn get_priority(&self) -> i32 {
+                self.base.priority()
+            }
+            fn get_matcher_id(&self) -> &str {
+                self.base.matcher_id()
+            }
+            fn match_query(&self, _query: &str, _context: &MatchContext) -> MatchResult {
+                self.base.no_match()
+            }
+            fn build_tool_calls(
+                &self,
+                _result: &MatchResult,
+                _context: &MatchContext,
+                _task: &Task,
+            ) -> Vec<ToolCall> {
+                Vec::new()
+            }
+        }
+
+        struct EchoExecutor;
+        #[async_trait]
+        impl DuplexTaskExecutor for EchoExecutor {
+            async fn execute_ability(
+                &self,
+                _task_id: &str,
+                _session: Arc<TaskScopedAgentSessionApi>,
+            ) -> Result<Vec<ControllerOutputChunk>, String> {
+                Ok(vec![ControllerOutputChunk::new(
+                    0,
+                    ControllerOutputPayload::task_completion(vec![]),
+                )
+                .with_last_chunk()])
+            }
+        }
+
+        let agent = build_agent().await;
+        let m: Arc<dyn TaskMatcher> = Arc::new(DummyMatcher {
+            base: AbstractTaskMatcher::new("dummy-matcher", 5),
+        });
+        agent.add_matcher(m);
+        agent
+            .add_task_executor("dummy-type", Arc::new(EchoExecutor))
+            .await;
+
+        // The controller's task scheduler now resolves both registrations.
+        assert!(
+            agent
+                .controller()
+                .task_scheduler()
+                .executor_registry()
+                .has_executor("dummy-type")
+                .await
+        );
+        assert!(agent.controller().config().base.event_queue_size > 0);
+    }
+
+    #[tokio::test]
+    async fn configure_with_config_replaces_wholesale() {
+        let agent = build_agent().await;
+        let mut cfg = DuplexControllerConfig::default();
+        cfg.set_enable_mcp_input_resp(true);
+        cfg.set_allow_parallel_session_queries(false);
+        agent
+            .configure_with_config(cfg)
+            .await
+            .expect("full replace ok");
+
+        let snapshot = agent.get_config();
+        assert_eq!(snapshot["enable_mcp_input_resp"], true);
+        assert_eq!(snapshot["allow_parallel_session_queries"], false);
+
+        // Reconfigure is idempotent (auto rails reset) and the second replace sticks.
+        let mut cfg2 = DuplexControllerConfig::default();
+        cfg2.set_enable_mcp_input_resp(false);
+        agent
+            .configure_with_config(cfg2)
+            .await
+            .expect("2nd replace ok");
+        assert_eq!(agent.get_config()["enable_mcp_input_resp"], false);
     }
 }

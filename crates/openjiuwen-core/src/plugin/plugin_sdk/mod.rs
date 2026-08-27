@@ -133,11 +133,8 @@ pub struct ContextEngineVTable {
 /// Tool-Search 插件的 vtable。
 #[repr(C)]
 pub struct ToolSearchVTable {
-    pub tool_search: extern "C" fn(
-        instance: *mut c_void,
-        input: *const c_char,
-        out: *mut *mut c_char,
-    ) -> c_int,
+    pub tool_search:
+        extern "C" fn(instance: *mut c_void, input: *const c_char, out: *mut *mut c_char) -> c_int,
 }
 
 /// 插件顶层句柄（`plugin_entry` 的返回值）。

@@ -24,7 +24,9 @@ use crate::duplexagent::async_tasks::tool::async_mcp_tool::{AsyncMcpTool, AsyncT
 use crate::duplexagent::base::duplex_host_agent::DuplexHostAgent;
 use crate::foundation::llm::message::ToolMessage;
 use crate::foundation::llm::tool_call::ToolCall;
-use crate::foundation::tool::mcp::task::{mcp_task_tool_card::upgrade, McpTaskClient, McpTaskClientCapabilities};
+use crate::foundation::tool::mcp::task::{
+    mcp_task_tool_card::upgrade, McpTaskClient, McpTaskClientCapabilities,
+};
 use crate::foundation::tool::tool_card::{Tool, ToolCard};
 use crate::foundation::tool::tool_info::ToolInfo;
 use crate::runner::base::TagMatchStrategy;
@@ -47,7 +49,7 @@ pub struct DuplexMcpToolAdapter {
     /// `ConcurrentHashMap<String, AsyncMcpTool> duplexMcpToolCache`).
     pub(crate) duplex_mcp_tool_cache: Mutex<HashMap<String, Arc<AsyncMcpTool>>>,
     mcp_async_task_result_sink: Mutex<Option<Arc<dyn McpAsyncTaskResultSink>>>,
-    mcp_async_task_prompt_config: McpAsyncTaskPromptConfig,
+    mcp_async_task_prompt_config: Mutex<McpAsyncTaskPromptConfig>,
 }
 
 impl DuplexMcpToolAdapter {
@@ -55,7 +57,7 @@ impl DuplexMcpToolAdapter {
         Self {
             duplex_mcp_tool_cache: Mutex::new(HashMap::new()),
             mcp_async_task_result_sink: Mutex::new(None),
-            mcp_async_task_prompt_config: McpAsyncTaskPromptConfig::default(),
+            mcp_async_task_prompt_config: Mutex::new(McpAsyncTaskPromptConfig::default()),
         }
     }
 
@@ -75,12 +77,22 @@ impl DuplexMcpToolAdapter {
             .clone()
     }
 
-    pub fn set_mcp_async_task_prompt_config(&mut self, prompt_config: McpAsyncTaskPromptConfig) {
-        self.mcp_async_task_prompt_config = prompt_config;
+    /// Shared (`&self`) install path for the MCP async-task prompt config -
+    /// mirrors Java `setMcpAsyncTaskPromptConfig` but reachable after the agent
+    /// is `Arc`-shared (the sink setter above has the same `Arc::get_mut`
+    /// impedance; this one is `&self` because the config is under a `Mutex`).
+    pub fn set_mcp_async_task_prompt_config(&self, prompt_config: McpAsyncTaskPromptConfig) {
+        *self
+            .mcp_async_task_prompt_config
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = prompt_config;
     }
 
-    pub fn get_mcp_async_task_prompt_config(&self) -> &McpAsyncTaskPromptConfig {
-        &self.mcp_async_task_prompt_config
+    pub fn get_mcp_async_task_prompt_config(&self) -> McpAsyncTaskPromptConfig {
+        self.mcp_async_task_prompt_config
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Build the `AsyncTaskKwargs` for the mcp.task direct chain. Mirrors Java
@@ -94,10 +106,9 @@ impl DuplexMcpToolAdapter {
         let mut kwargs = AsyncTaskKwargs::default();
         kwargs.response_meta_sink = Some(Arc::new(Mutex::new(Map::new())));
         if let Some(ctx) = ctx {
-            if let Ok(inputs) =
-                serde_json::from_value::<crate::single_agent::rail::ToolCallInputsWithMeta>(
-                    ctx.inputs.clone(),
-                )
+            if let Ok(inputs) = serde_json::from_value::<
+                crate::single_agent::rail::ToolCallInputsWithMeta,
+            >(ctx.inputs.clone())
             {
                 if let Some(req) = inputs.tool_request_meta {
                     if !req.is_empty() {
@@ -121,7 +132,7 @@ impl DuplexMcpToolAdapter {
             }
         }
         kwargs.sink = self.get_mcp_async_task_result_sink();
-        kwargs.prompts = Some(self.mcp_async_task_prompt_config.clone());
+        kwargs.prompts = Some(self.get_mcp_async_task_prompt_config());
         kwargs
     }
 
@@ -136,8 +147,13 @@ impl DuplexMcpToolAdapter {
         tool: Arc<dyn Tool>,
     ) -> ToolExecutionEntry {
         let executable = self.resolve_duplex_mcp_tool(&tool);
-        let result = match invoke_tool_direct(&executable, tool_args, session, invoke_kwargs.clone())
-            .await
+        let result = match invoke_tool_direct(
+            &executable,
+            tool_args,
+            session,
+            invoke_kwargs.clone(),
+        )
+        .await
         {
             Ok(v) => v,
             Err(e) => {
@@ -270,7 +286,9 @@ impl DuplexMcpToolAdapter {
         if tool_name.trim().is_empty() {
             return None;
         }
-        let tool = self.resolve_mcp_tool_by_name(base, tool_name, agent_tag).await?;
+        let tool = self
+            .resolve_mcp_tool_by_name(base, tool_name, agent_tag)
+            .await?;
         let mcp_tool = tool.as_mcp_tool()?;
         let client = mcp_tool.client().clone();
         Some(Arc::new(McpTaskClient::new(client)))

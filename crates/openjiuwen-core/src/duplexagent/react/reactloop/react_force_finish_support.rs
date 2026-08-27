@@ -15,7 +15,8 @@ use crate::single_agent::rail::AgentCallbackContext;
 /// Mirror Java `ReactLoop.tryConsumeForceFinish(ctx)`.
 pub(crate) fn try_consume_force_finish(ctx: &mut AgentCallbackContext<'_>) -> Option<Value> {
     if !ctx.has_force_finish_request() {
-        return None;    }
+        return None;
+    }
     ctx.consume_force_finish().map(|req| req.result)
 }
 
@@ -237,7 +238,10 @@ pub(crate) fn resolve_force_finish_assistant(
             return AssistantMessage::new(&text);
         }
     }
-    if let Some(override_text) = ctx.extra.get(super::super::react_loop::FORCE_FINISH_TA_ASSISTANT) {
+    if let Some(override_text) = ctx
+        .extra
+        .get(super::super::react_loop::FORCE_FINISH_TA_ASSISTANT)
+    {
         let s = match override_text {
             Value::String(s) => s.clone(),
             other => other.to_string(),
@@ -307,7 +311,8 @@ pub(crate) async fn maybe_commit_background_progress_before_force_finish(
         return;
     }
     let assistant = resolve_force_finish_assistant(ctx, ai_message, Some(forced));
-    let assistant_base = super::react_context_write_support::assistant_base(&assistant.content_str());
+    let assistant_base =
+        super::react_context_write_support::assistant_base(&assistant.content_str());
     super::react_context_write_support::commit_background_ua_pair_if_enabled(
         ua_commit_target,
         query,
@@ -320,11 +325,11 @@ pub(crate) async fn maybe_commit_background_progress_before_force_finish(
 mod tests_moved {
     use super::*;
     use crate::duplexagent::react::react_loop::ReactLoop;
+    use crate::duplexagent::react::react_loop::FORCE_FINISH_TA_ASSISTANT;
+    use crate::duplexagent::schema::keys::InFlightDelegationKeys;
     use crate::foundation::llm::message::{AssistantMessage, BaseMessage, ToolMessage};
     use crate::foundation::llm::tool_call::ToolCall;
     use crate::foundation::tool::tool_info::ToolInfo;
-    use crate::duplexagent::react::react_loop::FORCE_FINISH_TA_ASSISTANT;
-    use crate::duplexagent::schema::keys::InFlightDelegationKeys;
     use ::serde_json::Value;
 
     /// Build a `BaseMessage` literal for tests (all roles are one struct).
@@ -340,20 +345,34 @@ mod tests_moved {
         }
     }
 
-        #[test]
+    #[test]
     fn try_consume_force_finish_none_when_not_requested() {
         let mut ctx = AgentCallbackContext::new();
-        assert!(super::super::super::reactloop::react_force_finish_support::try_consume_force_finish(&mut ctx).is_none());
+        assert!(
+            super::super::super::reactloop::react_force_finish_support::try_consume_force_finish(
+                &mut ctx
+            )
+            .is_none()
+        );
     }
 
     #[test]
     fn try_consume_force_finish_returns_result_when_requested() {
         let mut ctx = AgentCallbackContext::new();
         ctx.request_force_finish(serde_json::json!({"output": "done", "result_type": "answer"}));
-        let result = super::super::super::reactloop::react_force_finish_support::try_consume_force_finish(&mut ctx).unwrap();
+        let result =
+            super::super::super::reactloop::react_force_finish_support::try_consume_force_finish(
+                &mut ctx,
+            )
+            .unwrap();
         assert_eq!(result.get("output").unwrap(), "done");
         // consumed — second call returns None
-        assert!(super::super::super::reactloop::react_force_finish_support::try_consume_force_finish(&mut ctx).is_none());
+        assert!(
+            super::super::super::reactloop::react_force_finish_support::try_consume_force_finish(
+                &mut ctx
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -361,7 +380,11 @@ mod tests_moved {
         // Outside a bound task scope, current_task_id → None → false.
         use crate::session::agent_session::AgentSessionApi;
         let session = AgentSessionApi::with_id(Some("sid"));
-        assert!(!super::super::super::reactloop::react_force_finish_support::is_current_host_superseded(&session));
+        assert!(
+            !super::super::super::reactloop::react_force_finish_support::is_current_host_superseded(
+                &session
+            )
+        );
     }
 
     #[test]
@@ -419,7 +442,9 @@ mod tests_moved {
         use crate::foundation::llm::message::ToolMessage;
         let tm = ToolMessage::new("call_1", "some result");
         assert_eq!(
-            super::super::super::reactloop::react_force_finish_support::resolve_tool_name_for_call(None, "call_1", &tm),
+            super::super::super::reactloop::react_force_finish_support::resolve_tool_name_for_call(
+                None, "call_1", &tm
+            ),
             "unknown-agent"
         );
     }
@@ -433,7 +458,9 @@ mod tests_moved {
             InFlightDelegationKeys::METADATA_TOOL_NAME: "search_poi"
         }));
         assert_eq!(
-            super::super::super::reactloop::react_force_finish_support::resolve_tool_name_for_call(None, "call_1", &tm),
+            super::super::super::reactloop::react_force_finish_support::resolve_tool_name_for_call(
+                None, "call_1", &tm
+            ),
             "search_poi"
         );
     }

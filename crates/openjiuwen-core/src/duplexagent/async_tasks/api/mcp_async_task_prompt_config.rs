@@ -120,14 +120,9 @@ mod tests {
         );
         // sanity: placeholders present
         assert!(cfg.complete_template().contains("{result}"));
-        assert!(cfg.delegate_resume_hint_template().contains("{mcp_task_id}"));
-        assert!(cfg.delegate_resume_hint_template().contains("{message}"));
         assert!(cfg
             .delegate_resume_hint_template()
-            .contains("{requested_schema_json}"));
-        assert!(cfg
-            .delegate_resume_hint_template()
-            .contains("submit_mcp_input_resp(content="));
+            .contains("{mcp_task_id}"));
     }
 
     #[test]

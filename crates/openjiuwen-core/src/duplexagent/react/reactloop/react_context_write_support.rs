@@ -48,7 +48,8 @@ pub(crate) async fn commit_loop_context_with(
     if !commit_policy.should_persist() {
         return;
     }
-    if !rrc::is_background_completion_round() && !utils::has_persisted_context(Some(model_context)) {
+    if !rrc::is_background_completion_round() && !utils::has_persisted_context(Some(model_context))
+    {
         let history = runtime_config.history_messages();
         if !history.is_empty() {
             add_messages_to_context_with(
@@ -333,7 +334,10 @@ fn hydrate_model_context_from_shared_checkpoint(
     use crate::duplexagent::ua::session_shared_context_buffer;
     let (load_session, load_ctx) = match context_id_override.filter(|s| !s.is_empty()) {
         Some(bg_ctx) => (model_context.session_id().to_string(), bg_ctx.to_string()),
-        None => (real_session_id.to_string(), "default_context_id".to_string()),
+        None => (
+            real_session_id.to_string(),
+            "default_context_id".to_string(),
+        ),
     };
     if let Some(messages) = session_shared_context_buffer::load_messages(&load_session, &load_ctx) {
         model_context.set_messages(messages);
@@ -437,11 +441,11 @@ pub(crate) async fn commit_background_ta_pair_if_enabled(
 #[cfg(test)]
 mod tests_moved {
     use super::*;
+    use crate::duplexagent::react::react_loop::assistant_persist_base;
     use crate::duplexagent::react::react_loop::ReactLoop;
+    use crate::duplexagent::react::react_loop::FORCE_FINISH_TA_ASSISTANT;
     use crate::foundation::llm::message::{AssistantMessage, BaseMessage};
     use crate::foundation::llm::tool_call::ToolCall;
-    use crate::duplexagent::react::react_loop::assistant_persist_base;
-    use crate::duplexagent::react::react_loop::FORCE_FINISH_TA_ASSISTANT;
     use ::serde_json::Value;
 
     /// Build a `BaseMessage` literal for tests (all roles are one struct).
@@ -457,7 +461,7 @@ mod tests_moved {
         }
     }
 
-        #[tokio::test]
+    #[tokio::test]
     async fn add_messages_to_context_stamps_and_appends() {
         // Without a constructed ReactLoop, exercise the path via a minimal
         // loop built WITHOUT a model — we can't, so test `add_messages` +
@@ -567,5 +571,4 @@ mod tests_moved {
         let closing = super::super::super::reactloop::react_context_write_support::resolve_ta_closing_assistant(&ctx, None);
         assert_eq!(closing.content_str(), "");
     }
-
 }

@@ -4,12 +4,12 @@ use std::sync::{Arc, Mutex};
 
 use libloading::{Library, Symbol};
 
-use super::config::ContextResult;
-use super::error::PluginError;
 use super::super::plugin_sdk::{
     ContextEngineVTable, ContextOutput, PluginEntryFn, PluginHandle, PluginKind, PluginStatus,
     PLUGIN_ABI_VERSION, PLUGIN_ENTRY_SYMBOL,
 };
+use super::config::ContextResult;
+use super::error::PluginError;
 
 /// Loaded external library for one slot (no live instance yet).
 #[derive(Clone)]
@@ -41,12 +41,12 @@ impl LoadedPluginLibrary {
             .lock()
             .map_err(|e| PluginError::Internal(e.to_string()))?;
         let handle_ptr = unsafe {
-            let entry: Symbol<PluginEntryFn> = self
-                .library
-                .get(PLUGIN_ENTRY_SYMBOL)
-                .map_err(|source| PluginError::MissingEntry {
-                    name: self.alias.clone(),
-                    source,
+            let entry: Symbol<PluginEntryFn> =
+                self.library.get(PLUGIN_ENTRY_SYMBOL).map_err(|source| {
+                    PluginError::MissingEntry {
+                        name: self.alias.clone(),
+                        source,
+                    }
                 })?;
             entry()
         };
@@ -75,14 +75,18 @@ pub(crate) fn plugin_kind_from_u32(raw: u32) -> Option<PluginKind> {
     }
 }
 
-pub(crate) fn probe_library(alias: &str, library: &Library) -> Result<(PluginKind, String), PluginError> {
+pub(crate) fn probe_library(
+    alias: &str,
+    library: &Library,
+) -> Result<(PluginKind, String), PluginError> {
     let handle_ptr = unsafe {
-        let entry: Symbol<PluginEntryFn> = library
-            .get(PLUGIN_ENTRY_SYMBOL)
-            .map_err(|source| PluginError::MissingEntry {
-                name: alias.to_string(),
-                source,
-            })?;
+        let entry: Symbol<PluginEntryFn> =
+            library
+                .get(PLUGIN_ENTRY_SYMBOL)
+                .map_err(|source| PluginError::MissingEntry {
+                    name: alias.to_string(),
+                    source,
+                })?;
         entry()
     };
     if handle_ptr.is_null() {

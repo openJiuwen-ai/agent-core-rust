@@ -226,7 +226,8 @@ impl ReactLoop {
     /// LLM inference so the model never sees dangling in-flight
     /// `A(tool_calls)` from the main ReAct loop. Returns `None` on FG rounds.
     pub fn resolve_background_context_id_for_round(&self) -> Option<String> {
-        self.round_policy().resolve_background_context_id_for_round()
+        self.round_policy()
+            .resolve_background_context_id_for_round()
     }
 
     /// Mirror Java `ReactLoop.resolveIterationLimit(ReActAgentConfig)`.
@@ -459,7 +460,8 @@ impl ReactLoop {
         // `firstAiMessage` is moved into `ai_message`, so capture the pre-move
         // flag for the `fromPendingReplay` predicate below.
         let had_first_ai_message = first_ai_message.is_some();
-        let event_emitter = super::reactloop::react_loop_stream_support::resolve_stream_event_emitter(ctx);
+        let event_emitter =
+            super::reactloop::react_loop_stream_support::resolve_stream_event_emitter(ctx);
         let mut carry = super::reactloop::react_loop_stages::Carry {
             query,
             ai_message: first_ai_message,
@@ -494,17 +496,28 @@ impl ReactLoop {
             // Force-finish on host supersession at iteration start.
             let staging_ref: &[ToolMessage] = &carry.staging_t;
             if let Some(superseded) =
-                super::reactloop::react_force_finish_support::force_finish_if_host_superseded(ctx, session, staging_ref, "iteration_start")
+                super::reactloop::react_force_finish_support::force_finish_if_host_superseded(
+                    ctx,
+                    session,
+                    staging_ref,
+                    "iteration_start",
+                )
             {
-                super::reactloop::react_loop_stream_support::emit_terminal_outcome(ctx, event_emitter.as_deref(), superseded.clone());
+                super::reactloop::react_loop_stream_support::emit_terminal_outcome(
+                    ctx,
+                    event_emitter.as_deref(),
+                    superseded.clone(),
+                );
                 return Ok(superseded);
             }
             let all_tools = ability_manager.list_tool_info();
             let tools = self.resolve_tools_for_round(&all_tools);
             super::reactloop::react_tool_invoke::log_tools(iteration, &tools);
             log::info!("ReactLoop iteration {}/{}", iteration + 1, iteration_limit);
-            ctx.extra
-                .insert("react_user_query".to_string(), Value::String(carry.query.clone()));
+            ctx.extra.insert(
+                "react_user_query".to_string(),
+                Value::String(carry.query.clone()),
+            );
 
             // Stage: obtain assistant (gated resume / railed model / pending AFTER_MODEL).
             if let Some(result) = stages
@@ -532,9 +545,14 @@ impl ReactLoop {
                 .as_ref()
                 .and_then(|a| a.tool_calls.clone())
                 .unwrap_or_default();
-            let mut valid_tool_calls = super::reactloop::react_loop_utils::filter_valid_tool_calls(&raw_calls);
+            let mut valid_tool_calls =
+                super::reactloop::react_loop_utils::filter_valid_tool_calls(&raw_calls);
             valid_tool_calls =
-                super::reactloop::react_tool_invoke::refine_tool_calls_before_execution(valid_tool_calls, ctx, &carry.query);
+                super::reactloop::react_tool_invoke::refine_tool_calls_before_execution(
+                    valid_tool_calls,
+                    ctx,
+                    &carry.query,
+                );
             // Before log / UA persist / preregister / early-barge T*A*: empty ids
             // are invisible to find_dangling_tool_calls and barge mirror.
             super::reactloop::react_loop_utils::ensure_tool_call_ids(&mut valid_tool_calls);
@@ -548,8 +566,10 @@ impl ReactLoop {
                 );
                 valid_tool_calls = Vec::new();
             }
-            ctx.extra
-                .insert("react_user_query".to_string(), Value::String(carry.query.clone()));
+            ctx.extra.insert(
+                "react_user_query".to_string(),
+                Value::String(carry.query.clone()),
+            );
 
             // java: `fromPendingReplay = firstAiMessage != null && iteration == startIteration`.
             let from_pending_replay = had_first_ai_message && iteration == start_iteration;
@@ -574,14 +594,21 @@ impl ReactLoop {
                 .map(|a| assistant_base(&a.content_str()));
 
             let host_superseded = session
-                .map(|s| super::reactloop::react_force_finish_support::is_current_host_superseded(s))
+                .map(|s| {
+                    super::reactloop::react_force_finish_support::is_current_host_superseded(s)
+                })
                 .unwrap_or(false);
             // Planned toolCalls must still run when a newer UA turn committed T*A*.
             // Handoff: invoke first, then retire this FG host (do not abort A2A).
             if host_superseded && valid_tool_calls.is_empty() {
                 let staging_ref: &[ToolMessage] = &carry.staging_t;
                 if let Some(superseded_after_model) =
-                    super::reactloop::react_force_finish_support::force_finish_if_host_superseded(ctx, session, staging_ref, "after_model")
+                    super::reactloop::react_force_finish_support::force_finish_if_host_superseded(
+                        ctx,
+                        session,
+                        staging_ref,
+                        "after_model",
+                    )
                 {
                     super::reactloop::react_loop_stream_support::emit_terminal_outcome(
                         ctx,
@@ -670,8 +697,15 @@ impl ReactLoop {
             session.map(|s| s.session_id()).unwrap_or_default(),
         )
         .await;
-        let error_result = super::reactloop::react_loop_utils::build_result("error", "Max iterations reached without completion");
-        super::reactloop::react_loop_stream_support::emit_terminal_outcome(ctx, event_emitter.as_deref(), error_result.clone());
+        let error_result = super::reactloop::react_loop_utils::build_result(
+            "error",
+            "Max iterations reached without completion",
+        );
+        super::reactloop::react_loop_stream_support::emit_terminal_outcome(
+            ctx,
+            event_emitter.as_deref(),
+            error_result.clone(),
+        );
         Ok(error_result)
     }
 
@@ -750,9 +784,12 @@ impl ReactLoop {
             // closeNonUaToolResults branch:
             // `resolveForceFinishAssistant(ctx, null, forced)` +
             // `addReactMessages(ASSISTANT)`.
-            let closing = super::reactloop::react_force_finish_support::resolve_force_finish_assistant(
-                ctx, None, Some(&forced),
-            );
+            let closing =
+                super::reactloop::react_force_finish_support::resolve_force_finish_assistant(
+                    ctx,
+                    None,
+                    Some(&forced),
+                );
             let closing_base = assistant_base(&closing.content_str());
             super::reactloop::react_context_write_support::add_messages_to_context_with(
                 model_context,
@@ -995,7 +1032,12 @@ impl ReactLoop {
         // loop method that mutates the context takes `model_context` as a direct
         // `&mut` param, so the snapshot is never read for live state).
         let ctx_snapshot = model_context.clone();
-        let mut ctx = super::reactloop::react_loop_utils::build_callback_context(agent_owner, config, session, &ctx_snapshot);
+        let mut ctx = super::reactloop::react_loop_utils::build_callback_context(
+            agent_owner,
+            config,
+            session,
+            &ctx_snapshot,
+        );
         // rust `extra` is JSON-only; a ContextEngine cannot be stashed, so the
         // key is a placeholder null (java stashes the engine instance).
         ctx.extra
@@ -1011,7 +1053,8 @@ impl ReactLoop {
             self.background_completion_policy(),
         );
 
-        let event_emitter = super::reactloop::react_loop_stream_support::resolve_stream_event_emitter(&ctx);
+        let event_emitter =
+            super::reactloop::react_loop_stream_support::resolve_stream_event_emitter(&ctx);
         let before_invoke_result = Self::fire_before_invoke(
             agent_owner.and_then(|a| a.as_base_agent()),
             &mut ctx,
@@ -1020,7 +1063,11 @@ impl ReactLoop {
         )
         .await;
         if let Some(result) = before_invoke_result {
-            super::reactloop::react_loop_stream_support::emit_terminal_outcome(&ctx, event_emitter.as_deref(), result.clone());
+            super::reactloop::react_loop_stream_support::emit_terminal_outcome(
+                &ctx,
+                event_emitter.as_deref(),
+                result.clone(),
+            );
             // finally: write the loop's context back, then save (2c-β-10).
             {
                 let mut ce = context_engine.lock().await;
@@ -1087,6 +1134,20 @@ impl ReactLoop {
     ) -> Result<Value, String> {
         let config = self.runtime_config.react_config();
         let ua_atomicity = self.is_session_ua_atomicity_enabled();
+        // Mirror Java `runFromPending`: `ModelContext live =
+        // contextEngine.getContext(null, session.getSessionId()); modelContext =
+        // live != null ? live : pending.getContext();` — prefer the live shared
+        // buffer (a later barge / placeholder commit / UA writeback may have
+        // superseded the snapshot the pending result captured at
+        // `invoke_plan_model_only` time), falling back to the pending copy when
+        // the engine has no entry yet. Pure read (`get_context`), no side
+        // effects — Java's `getContext` is likewise a plain pool lookup.
+        {
+            let ce = context_engine.lock().await;
+            if let Some(live) = ce.get_context(session.session_id()) {
+                model_context = live.clone();
+            }
+        }
         let mut ua_pair_pre_committed = false;
         if ua_atomicity {
             super::reactloop::react_context_write_support::commit_loop_context_with(
@@ -1152,7 +1213,12 @@ impl ReactLoop {
         // Clone a snapshot for the ctx (see `run`); execute_loop mutates the
         // live `model_context` directly.
         let ctx_snapshot = model_context.clone();
-        let mut ctx = super::reactloop::react_loop_utils::build_callback_context(agent_owner, config, session, &ctx_snapshot);
+        let mut ctx = super::reactloop::react_loop_utils::build_callback_context(
+            agent_owner,
+            config,
+            session,
+            &ctx_snapshot,
+        );
         ctx.extra
             .insert(rrc::CONTEXT_ENGINE_EXTRA_KEY.to_string(), Value::Null);
         super::reactloop::react_loop_stream_support::prepare_llm_streaming_session(
@@ -1165,7 +1231,8 @@ impl ReactLoop {
             self.background_completion_policy(),
         );
 
-        let event_emitter = super::reactloop::react_loop_stream_support::resolve_stream_event_emitter(&ctx);
+        let event_emitter =
+            super::reactloop::react_loop_stream_support::resolve_stream_event_emitter(&ctx);
         let before_invoke_result = Self::fire_before_invoke(
             agent_owner.and_then(|a| a.as_base_agent()),
             &mut ctx,
@@ -1174,7 +1241,11 @@ impl ReactLoop {
         )
         .await;
         if let Some(result) = before_invoke_result {
-            super::reactloop::react_loop_stream_support::emit_terminal_outcome(&ctx, event_emitter.as_deref(), result.clone());
+            super::reactloop::react_loop_stream_support::emit_terminal_outcome(
+                &ctx,
+                event_emitter.as_deref(),
+                result.clone(),
+            );
             // finally: write the loop's context back, then save (2c-β-10).
             {
                 let mut ce = context_engine.lock().await;

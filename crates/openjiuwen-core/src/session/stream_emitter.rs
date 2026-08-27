@@ -25,7 +25,7 @@ use std::time::Duration;
 use serde_json::{Map, Value};
 use tokio::sync::mpsc;
 
-use crate::common::exception::{BaseError, StatusCode, build_error, build_error_with_kv};
+use crate::common::exception::{build_error, build_error_with_kv, BaseError, StatusCode};
 use crate::session::stream::{CustomSchema, OutputSchema, StreamMode, TraceSchema};
 
 /// Sentinel emitted on close — marks end-of-stream for consumers.
@@ -95,10 +95,12 @@ impl AsyncStreamQueue {
                 "Cannot send data after the stream queue is closed.",
             ));
         }
-        self.sender
-            .send(data)
-            .await
-            .map_err(|_| build_error(StatusCode::SessionError, "Stream queue closed (receiver dropped)."))
+        self.sender.send(data).await.map_err(|_| {
+            build_error(
+                StatusCode::SessionError,
+                "Stream queue closed (receiver dropped).",
+            )
+        })
     }
 
     /// Try to send without awaiting — succeeds only if the channel has room
@@ -111,18 +113,15 @@ impl AsyncStreamQueue {
                 "Cannot send data after the stream queue is closed.",
             ));
         }
-        self.sender
-            .try_send(data)
-            .map_err(|e| match e {
-                mpsc::error::TrySendError::Full(_) => build_error(
-                    StatusCode::SessionError,
-                    "Stream queue is full.",
-                ),
-                mpsc::error::TrySendError::Closed(_) => build_error(
-                    StatusCode::SessionError,
-                    "Stream queue closed (receiver dropped).",
-                ),
-            })
+        self.sender.try_send(data).map_err(|e| match e {
+            mpsc::error::TrySendError::Full(_) => {
+                build_error(StatusCode::SessionError, "Stream queue is full.")
+            }
+            mpsc::error::TrySendError::Closed(_) => build_error(
+                StatusCode::SessionError,
+                "Stream queue closed (receiver dropped).",
+            ),
+        })
     }
 
     /// Synchronous retry-with-timeout send (Java `send(data, attemptTimeout,
@@ -249,7 +248,11 @@ impl StreamEmitter {
             if !self.stream_queue.is_closed() {
                 let _ = self
                     .stream_queue
-                    .send(OutputSchema::new("end_frame", 0, serde_json::json!(END_FRAME)))
+                    .send(OutputSchema::new(
+                        "end_frame",
+                        0,
+                        serde_json::json!(END_FRAME),
+                    ))
                     .await;
             }
             log::debug!("StreamEmitter closed");
@@ -292,7 +295,8 @@ pub struct StreamWriter {
     emitter: Arc<StreamEmitter>,
     /// Optional validator coercing a `Map` into the typed frame (Java
     /// `Function<Map, S> validator`). `Arc` so the writer stays `Clone`.
-    validator: Option<Arc<dyn Fn(&Map<String, Value>) -> Result<OutputSchema, BaseError> + Send + Sync>>,
+    validator:
+        Option<Arc<dyn Fn(&Map<String, Value>) -> Result<OutputSchema, BaseError> + Send + Sync>>,
     schema_type_name: &'static str,
 }
 
@@ -334,7 +338,10 @@ impl StreamWriter {
         mode: StreamMode,
         emitter: Arc<StreamEmitter>,
         schema_type_name: &'static str,
-        validator: impl Fn(&Map<String, Value>) -> Result<OutputSchema, BaseError> + Send + Sync + 'static,
+        validator: impl Fn(&Map<String, Value>) -> Result<OutputSchema, BaseError>
+            + Send
+            + Sync
+            + 'static,
     ) -> Self {
         Self {
             mode,
@@ -376,7 +383,10 @@ impl StreamWriter {
                 StatusCode::StreamWriterWriteStreamValidationError,
                 "",
                 &[
-                    ("schema_type", Value::String(self.schema_type_name.to_string())),
+                    (
+                        "schema_type",
+                        Value::String(self.schema_type_name.to_string()),
+                    ),
                     ("stream_data", Value::Null),
                     ("reason", Value::String("stream data is null".into())),
                 ],
@@ -399,7 +409,10 @@ impl StreamWriter {
                             StatusCode::StreamWriterWriteStreamValidationError,
                             "",
                             &[
-                                ("schema_type", Value::String(self.schema_type_name.to_string())),
+                                (
+                                    "schema_type",
+                                    Value::String(self.schema_type_name.to_string()),
+                                ),
                                 ("stream_data", Value::Object(map)),
                                 ("reason", Value::String(format!("{e}"))),
                             ],
@@ -453,9 +466,8 @@ impl StreamWriterManager {
         modes: Option<Vec<StreamMode>>,
     ) -> Self {
         let emitter = Arc::new(emitter);
-        let default_modes = modes.unwrap_or_else(|| {
-            vec![StreamMode::Output, StreamMode::Trace, StreamMode::Custom]
-        });
+        let default_modes = modes
+            .unwrap_or_else(|| vec![StreamMode::Output, StreamMode::Trace, StreamMode::Custom]);
         let mut writers = HashMap::new();
         for m in &default_modes {
             writers.insert(*m, default_writer(*m, emitter.clone()));
@@ -491,7 +503,10 @@ impl StreamWriterManager {
 
     /// Add (or replace) a writer for a mode.
     pub fn add_writer(&self, mode: StreamMode, writer: StreamWriter) {
-        self.writers.lock().expect("writers mutex poisoned").insert(mode, writer);
+        self.writers
+            .lock()
+            .expect("writers mutex poisoned")
+            .insert(mode, writer);
     }
 
     /// Remove a writer for a mode. Default modes (Output/Trace/Custom) cannot be
@@ -552,7 +567,10 @@ impl StreamWriterManager {
 
     /// Take the channel receiver (once — matching Java's single-consumer model).
     pub fn take_receiver(&self) -> Option<mpsc::Receiver<OutputSchema>> {
-        self.receiver.lock().expect("receiver mutex poisoned").take()
+        self.receiver
+            .lock()
+            .expect("receiver mutex poisoned")
+            .take()
     }
 
     /// Collect all currently-buffered frames into a Vec, blocking until the
@@ -667,7 +685,11 @@ impl StreamWriterManager {
         timeout_ms: i64,
         need_close: bool,
     ) -> StreamIterator {
-        let rx = self.receiver.lock().expect("receiver mutex poisoned").take();
+        let rx = self
+            .receiver
+            .lock()
+            .expect("receiver mutex poisoned")
+            .take();
         StreamIterator {
             rx,
             first_frame: true,
@@ -754,24 +776,15 @@ impl StreamIterator {
 /// (Java `StreamWriterManager.addDefaultWriters`).
 pub(crate) fn default_writer(mode: StreamMode, emitter: Arc<StreamEmitter>) -> StreamWriter {
     match mode {
-        StreamMode::Output => StreamWriter::with_validator(
-            mode,
-            emitter,
-            "OutputSchema",
-            |m| Ok(OutputSchema::from_map(m)),
-        ),
-        StreamMode::Trace => StreamWriter::with_validator(
-            mode,
-            emitter,
-            "TraceSchema",
-            |m| TraceSchema::from_map(m).map(|t| t.into_output()),
-        ),
-        StreamMode::Custom => StreamWriter::with_validator(
-            mode,
-            emitter,
-            "CustomSchema",
-            |m| Ok(CustomSchema::from_map(m.clone()).into_output()),
-        ),
+        StreamMode::Output => StreamWriter::with_validator(mode, emitter, "OutputSchema", |m| {
+            Ok(OutputSchema::from_map(m))
+        }),
+        StreamMode::Trace => StreamWriter::with_validator(mode, emitter, "TraceSchema", |m| {
+            TraceSchema::from_map(m).map(|t| t.into_output())
+        }),
+        StreamMode::Custom => StreamWriter::with_validator(mode, emitter, "CustomSchema", |m| {
+            Ok(CustomSchema::from_map(m.clone()).into_output())
+        }),
     }
 }
 
@@ -882,7 +895,10 @@ mod tests {
         // Manager with NO default modes -> every added writer is removable.
         let mgr = StreamWriterManager::new(Some(vec![]));
         let emitter = mgr.get_stream_emitter();
-        mgr.add_writer(StreamMode::Output, StreamWriter::new(StreamMode::Output, emitter));
+        mgr.add_writer(
+            StreamMode::Output,
+            StreamWriter::new(StreamMode::Output, emitter),
+        );
         assert!(mgr.get_writer(StreamMode::Output).is_some());
         let removed = mgr.remove_writer(StreamMode::Output);
         assert!(removed.is_ok());
@@ -938,7 +954,9 @@ mod tests {
         w.write(OutputSchema::answer("b")).await.unwrap();
         mgr.get_stream_emitter().close().await; // pushes end_frame
         let mut collected = Vec::new();
-        mgr.stream_output_simple(|f| collected.push(f)).await.unwrap();
+        mgr.stream_output_simple(|f| collected.push(f))
+            .await
+            .unwrap();
         assert_eq!(collected.len(), 2);
         assert_eq!(collected[0].payload["output"], "a");
         assert_eq!(collected[1].payload["output"], "b");

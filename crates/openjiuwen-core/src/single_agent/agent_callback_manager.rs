@@ -151,9 +151,42 @@ impl AgentCallbackManager {
     /// return, unlike the trait `register_rail` identity-test path). Mirrors the
     /// storage-only contract of [`register_rail`]; the caller is responsible
     /// for `rail.init(agent)` + `rail.tools()` side-effects.
-    pub async fn register_rail_shared(&self, rail: Box<dyn AgentRail>) {
+    pub async fn register_rail_shared(&self, rail: Box<dyn AgentRail>) -> usize {
         let mut shared = self.shared_rails.lock().await;
-        shared.push(Arc::from(rail));
+        let arc: Arc<dyn AgentRail> = Arc::from(rail);
+        // `Arc::from(Box)` allocates a NEW Arc allocation (the refcount header
+        // precedes the value), so the data pointer differs from the Box's. The
+        // returned key is the stored Arc's data pointer - the only correct
+        // identity to later [`Self::unregister_rail_shared_by_key`] against.
+        let key = {
+            let raw: &dyn AgentRail = arc.as_ref();
+            raw as *const dyn AgentRail as *const () as usize
+        };
+        shared.push(arc);
+        key
+    }
+
+    /// Unregister a late-registered rail by pointer identity - the `shared_rails`
+    /// (duplex JNI late-registration) store's counterpart of `unregister_rail`.
+    /// Needed for reconfigure idempotency: the auto-rail install path must drop
+    /// the rails a previous configure installed before installing fresh ones
+    /// (mirrors Java `autoDelegationRails` unregister-then-clear). Returns the
+    /// removed rail, or `None` when the identity is not present.
+    pub async fn unregister_rail_shared(&self, rail: &dyn AgentRail) -> Option<Arc<dyn AgentRail>> {
+        let key = rail as *const dyn AgentRail as *const () as usize;
+        self.unregister_rail_shared_by_key(key).await
+    }
+
+    /// [`Self::unregister_rail_shared`] by raw data-pointer key (the escape hatch
+    /// for callers that must drop the `&self` borrow from registration before
+    /// unregistering). The key is used purely for identity comparison.
+    pub async fn unregister_rail_shared_by_key(&self, key: usize) -> Option<Arc<dyn AgentRail>> {
+        let mut shared = self.shared_rails.lock().await;
+        let pos = shared.iter().position(|r| {
+            let stored: &dyn AgentRail = r.as_ref();
+            (stored as *const dyn AgentRail as *const () as usize) == key
+        })?;
+        Some(shared.remove(pos))
     }
 
     /// Unregister a rail by pointer identity. Returns the removed rail (so
@@ -617,6 +650,33 @@ mod tests {
         mgr.execute(AgentCallbackEvent::BeforeToolCall, &mut ctx)
             .await;
         assert!(events.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn unregister_rail_shared_by_key_removes_it() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let mgr = AgentCallbackManager::new("agent-1");
+        // register_rail_shared returns the stored `Arc`'s data pointer (the
+        // `Arc::from(Box)` reallocation means the Box data pointer is NOT the
+        // stored identity) - use that key to unregister.
+        let rail: Box<dyn AgentRail> = Box::new(RecordingRail::new(events.clone(), 50));
+        let key = mgr.register_rail_shared(rail).await;
+
+        // Reconfigure semantics: unregister the previously installed rail.
+        let removed = mgr.unregister_rail_shared_by_key(key).await;
+        assert!(removed.is_some());
+        // After removal, execute must not fire anything.
+        let mut ctx = make_ctx(AgentCallbackEvent::BeforeToolCall);
+        mgr.execute(AgentCallbackEvent::BeforeToolCall, &mut ctx)
+            .await;
+        assert!(events.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn unregister_rail_shared_missing_key_is_none() {
+        let mgr = AgentCallbackManager::new("agent-1");
+        let removed = mgr.unregister_rail_shared_by_key(0xDEAD_BEEF).await;
+        assert!(removed.is_none());
     }
 
     #[tokio::test]

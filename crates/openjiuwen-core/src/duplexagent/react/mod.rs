@@ -7,21 +7,20 @@
 
 pub mod background_completion_async_event_emitter;
 pub mod background_completion_policy;
+pub mod background_history_rail;
 pub mod cockpit_xml_aligner;
 pub mod context_commit_policy;
 pub mod context_write_phase;
-pub mod react_controller_agent;
+pub mod provider_history_sanitize_rail;
 pub mod react_loop;
-pub(crate) mod reactloop;
 pub mod react_runtime_config;
 pub mod react_task_executor;
+pub(crate) mod reactloop;
 pub mod session_history_loader;
-pub mod background_history_rail;
-pub mod provider_history_sanitize_rail;
 pub mod task_scoped_model_filter_rail;
 pub mod tool_exposure_policy;
 
-pub use react_controller_agent::DuplexReActAgent;
+pub use crate::duplexagent::duplex_react_agent::DuplexReActAgent;
 
 pub use background_completion_policy::{
     BackgroundCompletionPolicy, BackgroundCompletionPolicyBuilder, ResultDelivery, ToolExposureMode,

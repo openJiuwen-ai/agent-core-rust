@@ -1,7 +1,7 @@
 //! `plugin` — OpenJiuwen 插件运行时（SDK + Manager + Builtin traits）。
 
-pub mod plugin_sdk;
 pub mod plugin_mgr;
+pub mod plugin_sdk;
 
 mod builtin;
 

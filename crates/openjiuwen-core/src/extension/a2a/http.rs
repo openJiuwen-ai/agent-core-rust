@@ -66,14 +66,17 @@ pub fn build_http_client(
     if scheme == "https" {
         if !config.verify_ssl {
             builder = builder.danger_accept_invalid_certs(true);
-        } else if let Some(cert_path) = config.ssl_cert.as_deref().filter(|s| !s.trim().is_empty()) {
+        } else if let Some(cert_path) = config.ssl_cert.as_deref().filter(|s| !s.trim().is_empty())
+        {
             match validate_cert_path(cert_path)
-                .and_then(|p| std::fs::read(&p).map_err(|e| {
-                    build_error(
-                        StatusCode::CommonSslContextInitFailed,
-                        format!("failed to read CA certificate {}: {e}", p.display()),
-                    )
-                }))
+                .and_then(|p| {
+                    std::fs::read(&p).map_err(|e| {
+                        build_error(
+                            StatusCode::CommonSslContextInitFailed,
+                            format!("failed to read CA certificate {}: {e}", p.display()),
+                        )
+                    })
+                })
                 .and_then(|pem| {
                     Certificate::from_pem(&pem).map_err(|e| {
                         build_error(
@@ -81,8 +84,7 @@ pub fn build_http_client(
                             format!("invalid CA certificate {cert_path}: {e}"),
                         )
                     })
-                })
-            {
+                }) {
                 Ok(cert) => builder = builder.add_root_certificate(cert),
                 Err(e) => log::warn!(
                     "a2a client: ignoring ssl_cert {cert_path} ({}); falling back to system roots",
@@ -126,10 +128,7 @@ impl CallInterceptor for AuthHeaderInterceptor {
             }
             // Same shape as the SDK's own AuthInterceptor: append to the
             // multi-value entry rather than replacing it.
-            params
-                .entry(name.clone())
-                .or_default()
-                .push(value.clone());
+            params.entry(name.clone()).or_default().push(value.clone());
         }
         Ok(())
     }
@@ -147,10 +146,11 @@ pub fn build_client_factory(
     timeout: Duration,
 ) -> Result<A2AClientFactory, BaseError> {
     let http = build_http_client(config, timeout)?;
-    let mut builder = A2AClientFactory::builder()
-        .register(Arc::new(JsonRpcTransportFactory::new(Some(http))));
+    let mut builder =
+        A2AClientFactory::builder().register(Arc::new(JsonRpcTransportFactory::new(Some(http))));
     if !config.auth_headers.is_empty() {
-        builder = builder.with_interceptor(Arc::new(AuthHeaderInterceptor::new(Arc::clone(config))));
+        builder =
+            builder.with_interceptor(Arc::new(AuthHeaderInterceptor::new(Arc::clone(config))));
     }
     Ok(builder.build())
 }

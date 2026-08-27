@@ -47,14 +47,16 @@ use crate::extension::a2a::stream_mapper::{
     artifact_update, artifact_update_with_meta, attach_terminal_message, chunk_is_agent_end,
     complete_responses, extract_payload_text, is_terminal_task_response, llm_delta_text,
     map_controller_chunk, map_react_schema, settle_text_from_accumulated, status_update,
-    task_state, with_deferred_a2a_task_id, SUPERSEDED_HANDOFF_FALLBACK_OUTPUT,
-    A2A_ARTIFACT_STATUS_DELEGATION_PROGRESS, A2A_ARTIFACT_STATUS_KEY,
+    task_state, with_deferred_a2a_task_id, A2A_ARTIFACT_STATUS_DELEGATION_PROGRESS,
+    A2A_ARTIFACT_STATUS_KEY, SUPERSEDED_HANDOFF_FALLBACK_OUTPUT,
 };
 use crate::extension::a2a::transformer::from_a2a_message;
 use crate::session::session::create_agent_session;
 use crate::session::stream::StreamMode;
 
-use crate::extension::a2a::agent_registry::{get_controller_agent, get_duplex_react_agent, get_react_agent};
+use crate::extension::a2a::agent_registry::{
+    get_controller_agent, get_duplex_react_agent, get_react_agent,
+};
 
 /// After DA emits AGENT_END (e.g. barge handoff_close) without a following
 /// `task_completion`, wait this long for a terminal controller chunk before
@@ -270,9 +272,7 @@ async fn drive_agent(
 /// - map mid-flight `agent_stream_event` frames to ArtifactUpdates (SA-A2A tab)
 /// - after AGENT_END without task_completion, grace-settle so SA does not hang
 async fn drive_duplex_react_agent(
-    arc: std::sync::Arc<
-        crate::duplexagent::react::react_controller_agent::DuplexReActAgent,
-    >,
+    arc: std::sync::Arc<crate::duplexagent::duplex_react_agent::DuplexReActAgent>,
     inputs: Value,
     agent_id: &str,
     task_id: &str,
@@ -551,7 +551,10 @@ async fn settle_duplex_stream_end(
             // DA→SA code — 8 (answer) vs 9 (error/cancelled). Without this the
             // error payload (deferred_a2a_handoff_settle::fail writes
             // {"error": true, ...}) would surface as a normal completion.
-            let is_error = settled.get("error").and_then(|v| v.as_bool()).unwrap_or(false);
+            let is_error = settled
+                .get("error")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             for resp in complete_responses(settle_body, task_id, context_id, is_error) {
                 if tx.send(Ok(resp)).await.is_err() {
                     return;
@@ -612,9 +615,11 @@ mod tests {
     /// model call, but never with the not-found error).
     #[tokio::test]
     async fn drive_agent_finds_duplex_registry_agents() {
-        use crate::extension::a2a::agent_registry::{register_duplex_react_agent, remove_duplex_react_agent};
-        use crate::duplexagent::react::react_controller_agent::DuplexReActAgent;
+        use crate::duplexagent::duplex_react_agent::DuplexReActAgent;
         use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
+        use crate::extension::a2a::agent_registry::{
+            register_duplex_react_agent, remove_duplex_react_agent,
+        };
         use crate::single_agent::agent_card::AgentCard;
         use crate::single_agent::react_agent_config::ReActAgentConfig;
         use std::sync::Arc;

@@ -619,7 +619,7 @@ impl RailExecutor {
         after: Option<AgentCallbackEvent>,
         on_exception: Option<AgentCallbackEvent>,
         firer: Option<&'a dyn AgentCallbackFirer>,
-        body_factory: impl Fn() -> Fut,
+        body_factory: impl Fn(&AgentCallbackContext<'a>) -> Fut,
     ) -> Result<RailOutcome<T>, RailError>
     where
         Fut: std::future::Future<Output = Result<T, RailError>>,
@@ -655,7 +655,7 @@ impl RailExecutor {
                 return Ok(RailOutcome::Skipped);
             }
 
-            match body_factory().await {
+            match body_factory(&*ctx).await {
                 Ok(value) => {
                     // finally: after
                     fire_after_safely(ctx, after, firer).await;
@@ -776,7 +776,7 @@ mod tests {
             Some(AgentCallbackEvent::AfterInvoke),
             None,
             Some(&firer),
-            || async { Ok::<_, RailError>(42) },
+            |_ctx| async { Ok::<_, RailError>(42) },
         )
         .await
         .unwrap();
@@ -828,7 +828,7 @@ mod tests {
             Some(AgentCallbackEvent::AfterInvoke),
             None,
             Some(&firer),
-            || async { Ok::<_, RailError>(99) },
+            |_ctx| async { Ok::<_, RailError>(99) },
         )
         .await
         .unwrap();
@@ -884,7 +884,7 @@ mod tests {
             None,
             Some(AgentCallbackEvent::OnModelException),
             Some(&firer),
-            move || {
+            move |_ctx| {
                 let cc = cc.clone();
                 async move {
                     let mut c = cc.lock().unwrap();
@@ -928,7 +928,7 @@ mod tests {
             Some(AgentCallbackEvent::AfterInvoke),
             Some(AgentCallbackEvent::OnModelException),
             Some(&firer),
-            || async { Err::<(), _>(RailError::new("fatal")) },
+            |_ctx| async { Err::<(), _>(RailError::new("fatal")) },
         )
         .await;
         assert!(res.is_err());

@@ -61,8 +61,9 @@ use crate::duplexagent::schema::async_delegation_bridge::{
 };
 use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
 use crate::duplexagent::async_tasks::input::mcp_pending_input_resume_guard;
+use crate::foundation::llm::message::BaseMessage;
 use crate::session::agent_session::{SessionStreamRefRegistry, TaskScopedAgentSessionApi};
-use crate::session::checkpointer::CheckpointSession;
+use crate::session::checkpointer::SessionSnapshot;
 
 /// Metadata key carrying the correlation id on continuation `InputEvent`s.
 pub const META_MCP_TASK_CORRELATION: &str = "mcp_task_correlation";
@@ -378,13 +379,25 @@ impl McpAsyncTaskContext {
             );
             return;
         }
-        let inner = self.session.get_inner().get_inner();
-        let emitter = inner.stream_writer_manager().get_stream_emitter();
-        if !emitter.is_closed() {
-            emitter.close().await;
-        }
-        let session_ref: &dyn CheckpointSession = inner.as_ref();
-        if let Err(e) = inner.checkpointer_typed().post_agent_execute(session_ref) {
+        // Mirror Java `McpAsyncTaskContext`: `if (remaining == 0)
+        // taskSession.flushCheckpointIfIdle()`. Rust's task-scoped
+        // `flush_checkpoint_if_idle` needs the message snapshot builder (duplex
+        // checkpoints persist the ContextEngine message buffers — the
+        // session-state `post_agent_execute` channel is single-agent only and
+        // errors without a prior `pre_agent_execute` store). Reuse the same
+        // fg+bg aggregation the execute pipeline / controller cleanup use.
+        let context_engine = Arc::clone(self.controller.context_engine());
+        let snapshot = {
+            let ce = context_engine.lock().await;
+            let mut messages: Vec<BaseMessage> = Vec::new();
+            if let Some(fg) = ce.get_context(&session_id) {
+                messages.extend_from_slice(fg.get_messages());
+            }
+            SessionSnapshot::from_messages(&messages)
+        };
+        let builder: Arc<dyn Fn() -> SessionSnapshot + Send + Sync> =
+            Arc::new(move || snapshot.clone());
+        if let Err(e) = self.session.flush_checkpoint_if_idle(builder).await {
             log::debug!(
                 "[MCP-ASYNC-TASK] flushCheckpointIfIdle failed sessionId={}: {}",
                 session_id,

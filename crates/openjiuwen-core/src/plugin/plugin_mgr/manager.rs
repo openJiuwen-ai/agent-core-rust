@@ -26,12 +26,12 @@ use std::sync::{Arc, Mutex};
 
 use libloading::Library;
 
+use super::super::builtin::{BuiltinContextEngine, BuiltinToolSearch};
+use super::super::plugin_sdk::{ModelPolicySnapshot, PluginKind};
 use super::config::{PluginConfig, PluginHostServices, PluginInstall};
 use super::error::PluginError;
 use super::external::{plugin_kind_from_u32, probe_library, slot_to_kind, LoadedPluginLibrary};
 use super::instance::{LoadedPlugin, LoadedPluginInner};
-use super::super::builtin::{BuiltinContextEngine, BuiltinToolSearch};
-use super::super::plugin_sdk::{ModelPolicySnapshot, PluginKind};
 
 /// 阶段 2 注册的 builtin 插件条目。
 ///
@@ -208,12 +208,12 @@ impl PluginManager {
         alias: &str,
         expected: PluginKind,
     ) -> Result<(), PluginError> {
-        let registered = self
-            .builtins
-            .get(alias)
-            .ok_or_else(|| PluginError::UnregisteredBuiltin {
-                name: alias.to_string(),
-            })?;
+        let registered =
+            self.builtins
+                .get(alias)
+                .ok_or_else(|| PluginError::UnregisteredBuiltin {
+                    name: alias.to_string(),
+                })?;
         let actual = match registered {
             RegisteredBuiltin::ContextEngine(_) => PluginKind::ContextEngine,
             RegisteredBuiltin::ToolSearch(_) => PluginKind::ToolSearch,
@@ -237,7 +237,8 @@ impl PluginManager {
                 .bind_host_services(&self.host_services)
                 .map_err(PluginError::Internal)?;
         }
-        self.active_slots.insert(slot.to_string(), alias.to_string());
+        self.active_slots
+            .insert(slot.to_string(), alias.to_string());
         self.slot_kinds.insert(slot.to_string(), expected);
         Ok(())
     }
@@ -285,7 +286,8 @@ impl PluginManager {
                 call_lock: Arc::new(Mutex::new(())),
             },
         );
-        self.active_slots.insert(slot.to_string(), alias.to_string());
+        self.active_slots
+            .insert(slot.to_string(), alias.to_string());
         self.slot_kinds.insert(slot.to_string(), kind);
         Ok(())
     }
@@ -305,12 +307,12 @@ impl PluginManager {
     ///
     /// [Java 类比] `PluginFactory.create(PluginContext)` — 每个 session 调一次。
     pub fn create_plugin_instance(&self, slot: &str) -> Result<LoadedPlugin, PluginError> {
-        let library = self
-            .external_libraries
-            .get(slot)
-            .ok_or_else(|| PluginError::ExternalSlot {
-                slot: slot.to_string(),
-            })?;
+        let library =
+            self.external_libraries
+                .get(slot)
+                .ok_or_else(|| PluginError::ExternalSlot {
+                    slot: slot.to_string(),
+                })?;
         let handle = library.create_handle()?;
         let meta = unsafe { &(*handle).meta };
         let kind = plugin_kind_from_u32(meta.kind).ok_or_else(|| PluginError::UnknownKind {
@@ -354,19 +356,19 @@ impl PluginManager {
                 slot: slot.to_string(),
             });
         }
-        let expected = self
-            .slot_kinds
-            .get(slot)
-            .copied()
-            .ok_or_else(|| PluginError::SlotNotActive {
-                slot: slot.to_string(),
-            })?;
-        let registered = self
-            .builtins
-            .get(alias)
-            .ok_or_else(|| PluginError::UnregisteredBuiltin {
-                name: alias.clone(),
-            })?;
+        let expected =
+            self.slot_kinds
+                .get(slot)
+                .copied()
+                .ok_or_else(|| PluginError::SlotNotActive {
+                    slot: slot.to_string(),
+                })?;
+        let registered =
+            self.builtins
+                .get(alias)
+                .ok_or_else(|| PluginError::UnregisteredBuiltin {
+                    name: alias.clone(),
+                })?;
         match (expected, registered) {
             (PluginKind::ContextEngine, RegisteredBuiltin::ContextEngine(engine)) => {
                 engine

@@ -12,7 +12,7 @@
 
 use std::time::Duration;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::common::security::configure_http_client_ssl;
 
 /// The default well-known card path (mirrors Java's

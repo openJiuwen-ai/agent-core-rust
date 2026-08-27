@@ -47,7 +47,10 @@ impl CancelTaFormatter for DefaultCancelTaFormatter {
         };
         match side {
             GatedCancelSide::Delegate => SyntheticTaContent::new(
-                &format!("[synthetic/gated_cancel] {}{} 已取消，未执行。", name, query_part),
+                &format!(
+                    "[synthetic/gated_cancel] {}{} 已取消，未执行。",
+                    name, query_part
+                ),
                 &format!("上一轮门控工具 {} 已因用户新请求取消。", name),
             ),
             GatedCancelSide::Host => SyntheticTaContent::new(

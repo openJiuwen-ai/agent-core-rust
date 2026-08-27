@@ -36,8 +36,7 @@ pub struct ReactRuntimeConfig {
     remote_delegation_progress_system_prompt: Option<String>,
     background_completion_query_formatter: Arc<dyn BackgroundCompletionQueryFormatter>,
     in_flight_placeholder_formatter: Arc<dyn InFlightPlaceholderFormatter>,
-    remote_delegation_progress_query_formatter:
-        Arc<dyn RemoteDelegationProgressQueryFormatter>,
+    remote_delegation_progress_query_formatter: Arc<dyn RemoteDelegationProgressQueryFormatter>,
     mcp_async_task_progress_query_formatter: Arc<dyn McpAsyncTaskProgressQueryFormatter>,
     /// Optional demo hook cancelling stale gated parks on a new user turn —
     /// mirrors Java `gatedBargeCancelHandler` (null when the demo does not
@@ -294,8 +293,9 @@ impl ReactRuntimeConfigBuilder {
             Some(Arc::clone(&other.background_completion_query_formatter));
         self.in_flight_placeholder_formatter =
             Some(Arc::clone(&other.in_flight_placeholder_formatter));
-        self.remote_delegation_progress_query_formatter =
-            Some(Arc::clone(&other.remote_delegation_progress_query_formatter));
+        self.remote_delegation_progress_query_formatter = Some(Arc::clone(
+            &other.remote_delegation_progress_query_formatter,
+        ));
         self.mcp_async_task_progress_query_formatter =
             Some(Arc::clone(&other.mcp_async_task_progress_query_formatter));
         self.background_completion_policy = Some(other.background_completion_policy.clone());

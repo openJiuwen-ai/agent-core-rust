@@ -18,8 +18,8 @@ use crate::duplexagent::schema::react_round_context as rrc;
 use crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter;
 use crate::duplexagent::stream::agent_stream_event_session_support as stream_support;
 use crate::foundation::llm::chunk::AssistantMessageChunk;
-use crate::session::stream::StreamMode;
 use crate::session::agent_session::AgentSessionApi;
+use crate::session::stream::StreamMode;
 use crate::single_agent::ability::AbilityManager;
 use crate::single_agent::rail::AgentCallbackContext;
 
@@ -217,11 +217,8 @@ pub(crate) fn write_stream_chunk(
                 "content": delta,
                 "result_type": "answer",
             });
-            let schema = crate::session::stream::OutputSchema::new(
-                "llm_output",
-                *chunk_index_ref,
-                payload,
-            );
+            let schema =
+                crate::session::stream::OutputSchema::new("llm_output", *chunk_index_ref, payload);
             if let Some(task_scoped) = rrc::current_task_scoped_session() {
                 let _ = task_scoped.write_stream_sync(schema);
             } else {
@@ -293,9 +290,9 @@ mod tests {
         rrc::bind_task_scope(Some("t-register-async".into()), async {
             rrc::bind_background_completion_round(true);
             let session = Arc::new(AgentSessionApi::with_id(Some("bg-session")));
-            rrc::set_task_scoped_session(Arc::new(
-                TaskScopedAgentSessionApi::from_inner(Arc::clone(&session)),
-            ));
+            rrc::set_task_scoped_session(Arc::new(TaskScopedAgentSessionApi::from_inner(
+                Arc::clone(&session),
+            )));
             let am = DuplexAbilityManager::new();
             am.set_mcp_async_task_result_sink(Some(recording_sink()));
 
@@ -319,9 +316,9 @@ mod tests {
         rrc::bind_task_scope(Some("t-register-summary".into()), async {
             rrc::bind_background_completion_round(true);
             let session = Arc::new(AgentSessionApi::with_id(Some("bg-session")));
-            rrc::set_task_scoped_session(Arc::new(
-                TaskScopedAgentSessionApi::from_inner(Arc::clone(&session)),
-            ));
+            rrc::set_task_scoped_session(Arc::new(TaskScopedAgentSessionApi::from_inner(
+                Arc::clone(&session),
+            )));
             let am = DuplexAbilityManager::new();
             am.set_mcp_async_task_result_sink(Some(recording_sink()));
 
@@ -342,9 +339,9 @@ mod tests {
         rrc::bind_task_scope(Some("t-register-nosink".into()), async {
             rrc::bind_background_completion_round(true);
             let session = Arc::new(AgentSessionApi::with_id(Some("bg-session")));
-            rrc::set_task_scoped_session(Arc::new(
-                TaskScopedAgentSessionApi::from_inner(Arc::clone(&session)),
-            ));
+            rrc::set_task_scoped_session(Arc::new(TaskScopedAgentSessionApi::from_inner(
+                Arc::clone(&session),
+            )));
             let am = DuplexAbilityManager::new(); // no sink installed
 
             let policy = BackgroundCompletionPolicyBuilder::default()

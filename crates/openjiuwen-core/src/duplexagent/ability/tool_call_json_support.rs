@@ -38,9 +38,7 @@ fn unwrap_tool_args_json(raw_args: &str) -> Option<Value> {
         }
         let trimmed = text.trim();
         if trimmed.is_empty()
-            || !(trimmed.starts_with('{')
-                || trimmed.starts_with('[')
-                || trimmed.starts_with('"'))
+            || !(trimmed.starts_with('{') || trimmed.starts_with('[') || trimmed.starts_with('"'))
         {
             break;
         }

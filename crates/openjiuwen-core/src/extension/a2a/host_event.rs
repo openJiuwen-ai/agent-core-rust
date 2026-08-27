@@ -1,12 +1,12 @@
 //! Wire A2A event → host-shaped tool-column event.
 //!
-//! The SA tool column (`remote_tool_column_bridge`) consumes host-shaped
+//! The SA tool column (`remote_a2a_stream_bridge`) consumes host-shaped
 //! events with `metadata.display_style` (status / result) and `output` /
 //! `response` text. This module converts raw wire events (artifact_update /
 //! status_update / task / message shapes) into that shape on the rust side —
 //! the rust client path no longer needs the JVM `A2ATransformer` round-trip.
 //!
-//! Format contract: [`remote_tool_column_bridge::forward_host_event`] is the
+//! Format contract: [`remote_a2a_stream_bridge::forward_host_event`] is the
 //! only consumer; `should_forward_to_tool_column` filters on
 //! `metadata.display_style`, `extract_artifact_text` reads `output` /
 //! `response` / `artifacts`.
@@ -80,7 +80,11 @@ fn task_text(task: &Map<String, Value>) -> Option<Value> {
                 joined.push_str(&t);
             }
         }
-        if joined.is_empty() { None } else { Some(joined) }
+        if joined.is_empty() {
+            None
+        } else {
+            Some(joined)
+        }
     } else {
         status_message_text(task.get("status"))
     }?;
@@ -105,7 +109,11 @@ fn parts_text(parts: Option<&Value>) -> Option<String> {
             text.push_str(t);
         }
     }
-    if text.trim().is_empty() { None } else { Some(text) }
+    if text.trim().is_empty() {
+        None
+    } else {
+        Some(text)
+    }
 }
 
 #[cfg(test)]

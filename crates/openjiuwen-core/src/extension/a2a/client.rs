@@ -31,10 +31,13 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use tokio::sync::Mutex;
 
-use crate::common::exception::{BaseError, StatusCode, build_error};
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::extension::a2a::http::build_client_factory;
 use crate::extension::a2a::transformer;
-use crate::extension::a2a::{A2aClient, A2aClientConfig, A2aEvent, A2aEventStream, DEFAULT_INPUT_MODES, DEFAULT_OUTPUT_MODES, DEFAULT_TIMEOUT};
+use crate::extension::a2a::{
+    A2aClient, A2aClientConfig, A2aEvent, A2aEventStream, DEFAULT_INPUT_MODES,
+    DEFAULT_OUTPUT_MODES, DEFAULT_TIMEOUT,
+};
 
 /// A2A client backed by `a2a_client_lf`.
 pub struct LfA2aClient {
@@ -59,13 +62,12 @@ impl LfA2aClient {
         // it folds the local agent's description / input-output params into the
         // advertised A2A card so the remote knows what this agent supports.
         let card = match self.config.card.as_ref() {
-            Some(card_json) => match transformer::openjiuwen_agent_card_to_a2a(
-                card_json,
-                &self.config.endpoint,
-            ) {
-                Some(card) => card,
-                None => placeholder_agent_card(&self.config.endpoint),
-            },
+            Some(card_json) => {
+                match transformer::openjiuwen_agent_card_to_a2a(card_json, &self.config.endpoint) {
+                    Some(card) => card,
+                    None => placeholder_agent_card(&self.config.endpoint),
+                }
+            }
             None => placeholder_agent_card(&self.config.endpoint),
         };
         // Factory carries our TLS-configured transport + auth-header interceptor

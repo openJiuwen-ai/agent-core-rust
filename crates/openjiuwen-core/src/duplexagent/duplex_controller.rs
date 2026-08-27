@@ -66,9 +66,11 @@ use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProg
 use crate::duplexagent::ua::{
     NoOpUaCommitListener, SessionUaGate, UaCommitListener, UaGateListener,
 };
+use crate::foundation::llm::message::BaseMessage;
 use crate::session::agent_session::{
     AgentSessionApi, SessionStreamRefRegistry, TaskScopedAgentSessionApi,
 };
+use crate::session::checkpointer::SessionSnapshot;
 use crate::session::stream::OutputSchema;
 use crate::single_agent::ability::BaseAbilityManager;
 use crate::single_agent::agent_card::AgentCard;
@@ -117,12 +119,17 @@ impl DuplexController {
     ) -> Self {
         let task_manager = Arc::new(AsyncTaskManager::new(config.base.clone()));
         let event_queue = Arc::new(ParallelEventQueue::new(config.base.clone()));
+        // Wrap the engine once; the scheduler thread it into the execute
+        // pipeline (background checkpoint postRun needs the live messages) and
+        // the controller keeps the same `Arc` for its own context surface.
+        let context_engine = Arc::new(Mutex::new(context_engine));
         let task_scheduler = Arc::new(DuplexTaskScheduler::new(
             config.clone(),
             Arc::clone(&task_manager),
             Arc::clone(&event_queue),
             card.clone(),
             Arc::clone(&ability_manager),
+            Arc::clone(&context_engine),
         ));
         let session_ua_gate = Arc::new(SessionUaGate::new());
         // Java: `taskScheduler.setSessionUaGate(sessionUaGate)`.
@@ -148,6 +155,7 @@ impl DuplexController {
         let releaser_task_scheduler = Arc::clone(&task_scheduler);
         let releaser_task_manager = Arc::clone(&task_manager);
         let releaser_session_ua_gate = Arc::clone(&session_ua_gate);
+        let releaser_context_engine = Arc::clone(&context_engine);
         let releaser: Arc<dyn Fn(&TaskScopedAgentSessionApi) + Send + Sync> =
             Arc::new(move |session| {
                 Self::release_background_completion_pin(
@@ -158,6 +166,7 @@ impl DuplexController {
                     &releaser_task_scheduler,
                     &releaser_task_manager,
                     &releaser_session_ua_gate,
+                    &releaser_context_engine,
                 );
             });
         task_scheduler
@@ -168,7 +177,7 @@ impl DuplexController {
             card,
             config: Arc::new(std::sync::RwLock::new(config)),
             ability_manager,
-            context_engine: Arc::new(Mutex::new(context_engine)),
+            context_engine,
             task_manager,
             event_queue,
             task_scheduler,
@@ -548,6 +557,7 @@ impl DuplexController {
             // ref release + cleanup_session/cleanup_task).
             let agent_session = session.inner_arc();
             let cfg = self.config.read().unwrap().clone();
+            let context_engine = Arc::clone(&self.context_engine);
             Self::release_stream_ref(
                 agent_id,
                 session_id,
@@ -559,6 +569,7 @@ impl DuplexController {
                 &self.task_scheduler,
                 &self.task_manager,
                 &self.session_ua_gate,
+                &context_engine,
             )
             .await;
             return;
@@ -925,6 +936,7 @@ impl DuplexController {
         task_scheduler: &Arc<DuplexTaskScheduler>,
         task_manager: &Arc<AsyncTaskManager>,
         session_ua_gate: &Arc<SessionUaGate>,
+        context_engine: &Arc<Mutex<ContextEngine>>,
     ) {
         if !config_support::is_parallel_session_queries_enabled(Some(config)) {
             return;
@@ -933,25 +945,36 @@ impl DuplexController {
         let card_id = card_id.to_string();
         // The cleanup save (`saveTaskManagerStateWithUaGate`) needs the
         // `AgentSessionApi` (for `get_state`/`update_state`); thread the inner
-        // session + a config clone into the spawned cleanup.
+        // session + a config clone into the spawned cleanup. The task-scoped
+        // session itself is threaded too so a deferred checkpoint can be
+        // flushed once the last stream ref drops.
+        // Capture the task-scoped wrapper state needed by the async cleanup:
+        // the inner `Arc<AgentSessionApi>` (post-run/checkpoint state lives
+        // there) is enough to rebuild a task-scoped session inside the spawn
+        // for the deferred-checkpoint flush (task-writer routing is not used on
+        // the release path).
         let agent_session = session.inner_arc();
         let config = config.clone();
         let event_queue = Arc::clone(event_queue);
         let task_scheduler = Arc::clone(task_scheduler);
         let task_manager = Arc::clone(task_manager);
         let session_ua_gate = Arc::clone(session_ua_gate);
+        let context_engine = Arc::clone(context_engine);
         tokio::spawn(async move {
+            let task_scoped =
+                TaskScopedAgentSessionApi::from_inner(Arc::clone(&agent_session));
             Self::release_stream_ref(
                 &card_id,
                 &session_id,
                 None,
                 &agent_session,
-                None,
+                Some(&task_scoped),
                 &config,
                 &event_queue,
                 &task_scheduler,
                 &task_manager,
                 &session_ua_gate,
+                &context_engine,
             )
             .await;
             log::info!(
@@ -982,6 +1005,7 @@ impl DuplexController {
         task_scheduler: &Arc<DuplexTaskScheduler>,
         task_manager: &Arc<AsyncTaskManager>,
         session_ua_gate: &Arc<SessionUaGate>,
+        context_engine: &Arc<Mutex<ContextEngine>>,
     ) {
         if let Some(tid) = task_id.filter(|s| !s.is_empty()) {
             // Java `releaseStreamRef` unbinds the stream task writer FIRST, then
@@ -1000,11 +1024,13 @@ impl DuplexController {
                 agent_id,
                 session_id,
                 session,
+                task_scoped_session,
                 config,
                 event_queue,
                 task_scheduler,
                 task_manager,
                 session_ua_gate,
+                context_engine,
             )
             .await;
             return;
@@ -1014,11 +1040,13 @@ impl DuplexController {
             session_id,
             task_id,
             session,
+            task_scoped_session,
             config,
             event_queue,
             task_scheduler,
             task_manager,
             session_ua_gate,
+            context_engine,
         )
         .await;
     }
@@ -1031,11 +1059,13 @@ impl DuplexController {
         agent_id: &str,
         session_id: &str,
         session: &AgentSessionApi,
+        task_scoped_session: Option<&TaskScopedAgentSessionApi>,
         config: &DuplexControllerConfig,
         event_queue: &Arc<ParallelEventQueue>,
         task_scheduler: &Arc<DuplexTaskScheduler>,
         task_manager: &Arc<AsyncTaskManager>,
         session_ua_gate: &Arc<SessionUaGate>,
+        context_engine: &Arc<Mutex<ContextEngine>>,
     ) {
         // removeTask(TaskFilter.bySessionId(sessionId)).
         let _ = task_manager
@@ -1062,9 +1092,13 @@ impl DuplexController {
         // lock utility is not sunk (no rust consumer of the lock);
         // removeSession only clears an unused map entry, so it is a no-op here.
         InFlightDelegationRegistry::clear_live_session(session_id);
-        // flushCheckpointIfIdle(session) - needs a snapshot_builder (session-
-        // internal); deferred - see
-        // DuplexTaskScheduler::post_run_background_checkpoint.
+        // flushCheckpointIfIdle(session) - mirrors Java `cleanupSession`. A
+        // deferred checkpoint (post_run with refs > 0) is completed here once
+        // the last stream ref is gone; the snapshot builder aggregates the
+        // session's fg + bg buffers from the shared ContextEngine (same helper
+        // the execute pipeline uses). No-op when refs > 0 / not post-done /
+        // no task-scoped session.
+        Self::flush_checkpoint_if_idle(session_id, task_scoped_session, context_engine).await;
         log::info!(
             "Session {} completed, {} scheduler sessions remaining",
             session_id,
@@ -1079,11 +1113,13 @@ impl DuplexController {
         session_id: &str,
         task_id: Option<&str>,
         session: &AgentSessionApi,
+        task_scoped_session: Option<&TaskScopedAgentSessionApi>,
         config: &DuplexControllerConfig,
         event_queue: &Arc<ParallelEventQueue>,
         task_scheduler: &Arc<DuplexTaskScheduler>,
         task_manager: &Arc<AsyncTaskManager>,
         session_ua_gate: &Arc<SessionUaGate>,
+        context_engine: &Arc<Mutex<ContextEngine>>,
     ) {
         if let Some(tid) = task_id.filter(|s| !s.is_empty()) {
             // removeTask(TaskFilter.byTaskId(taskId)).
@@ -1098,13 +1134,52 @@ impl DuplexController {
         )
         .await;
         event_queue.unsubscribe(agent_id, session_id).await;
-        // flushCheckpointIfIdle - snapshot_builder gap (deferred).
+        // flushCheckpointIfIdle - mirrors Java `cleanupTask`. Completes a
+        // deferred checkpoint (refs > 0 at post_run) now that this task's
+        // stream ref is released, if the stream was the last one. No-op when
+        // sibling refs remain / session not task-scoped.
+        Self::flush_checkpoint_if_idle(session_id, task_scoped_session, context_engine).await;
         log::info!(
             "Task {} stream released for session {}, {} scheduler sessions remaining",
             task_id.unwrap_or("none"),
             session_id,
             task_scheduler.get_sessions().await.len()
         );
+    }
+
+    /// Mirrors Java `flushCheckpointIfIdle(session)` (the `TaskScopedAgentSessionApi`
+    /// branch): when the last stream ref has been released (refs == 0) and a
+    /// post_run already ran (post-done), persist the session's message snapshot
+    /// — the deferred half of the background-checkpoint `postRun` split. The
+    /// snapshot aggregates the session's foreground + background-task buffers
+    /// from the shared [`ContextEngine`] (same builder the execute pipeline's
+    /// `postRunBackgroundCheckpoint` uses). No-op when the session is not
+    /// task-scoped or the flush guard fails.
+    async fn flush_checkpoint_if_idle(
+        session_id: &str,
+        task_scoped_session: Option<&TaskScopedAgentSessionApi>,
+        context_engine: &Arc<Mutex<ContextEngine>>,
+    ) {
+        let Some(task_session) = task_scoped_session else {
+            return;
+        };
+        let snapshot = {
+            let ce = context_engine.lock().await;
+            let mut messages: Vec<BaseMessage> = Vec::new();
+            if let Some(fg) = ce.get_context(session_id) {
+                messages.extend_from_slice(fg.get_messages());
+            }
+            SessionSnapshot::from_messages(&messages)
+        };
+        let builder: Arc<dyn Fn() -> SessionSnapshot + Send + Sync> =
+            Arc::new(move || snapshot.clone());
+        if let Err(e) = task_session.flush_checkpoint_if_idle(builder).await {
+            log::error!(
+                "flush_checkpoint_if_idle failed sessionId={}: {}",
+                session_id,
+                e
+            );
+        }
     }
 }
 
@@ -1405,6 +1480,7 @@ impl ParallelControllerStream {
             }
         };
         let config = controller.config().clone();
+        let context_engine = Arc::clone(controller.context_engine());
         if parallel {
             DuplexController::release_stream_ref(
                 agent_id,
@@ -1417,6 +1493,7 @@ impl ParallelControllerStream {
                 &controller.task_scheduler(),
                 &controller.task_manager(),
                 &controller.session_ua_gate(),
+                &context_engine,
             )
             .await;
         } else {
@@ -1429,11 +1506,13 @@ impl ParallelControllerStream {
                 agent_id,
                 session_id,
                 &agent_session,
+                task_scoped.as_deref(),
                 &config,
                 &controller.event_queue(),
                 &controller.task_scheduler(),
                 &controller.task_manager(),
                 &controller.session_ua_gate(),
+                &context_engine,
             )
             .await;
         }
@@ -1779,11 +1858,13 @@ mod tests {
         let tm = ctrl.task_manager();
         let gate = ctrl.session_ua_gate();
         let config = ctrl.config().clone();
+        let context_engine = Arc::clone(ctrl.context_engine());
         let session = AgentSessionApi::with_id(Some(session_id));
 
         // First release: remaining=1 -> cleanup_task (session stays pinned).
         DuplexController::release_stream_ref(
             &agent_id, session_id, None, &session, None, &config, &eq, &ts, &tm, &gate,
+            &context_engine,
         )
         .await;
         assert_eq!(SessionStreamRefRegistry::get_ref_count(session_id), 1);
@@ -1792,6 +1873,7 @@ mod tests {
         // Second release: remaining=0 -> cleanup_session (session removed).
         DuplexController::release_stream_ref(
             &agent_id, session_id, None, &session, None, &config, &eq, &ts, &tm, &gate,
+            &context_engine,
         )
         .await;
         assert_eq!(SessionStreamRefRegistry::get_ref_count(session_id), 0);
@@ -1814,6 +1896,7 @@ mod tests {
         let ts = ctrl.task_scheduler();
         let tm = ctrl.task_manager();
         let gate = ctrl.session_ua_gate();
+        let context_engine = Arc::clone(ctrl.context_engine());
 
         // The releaser is a sync closure that spawns the async cleanup.
         DuplexController::release_background_completion_pin(
@@ -1824,6 +1907,7 @@ mod tests {
             &ts,
             &tm,
             &gate,
+            &context_engine,
         );
 
         // The cleanup is fire-and-forget; poll for the pin release + session
@@ -1859,6 +1943,7 @@ mod tests {
         let ts = ctrl.task_scheduler();
         let tm = ctrl.task_manager();
         let gate = ctrl.session_ua_gate();
+        let context_engine = Arc::clone(ctrl.context_engine());
         DuplexController::release_background_completion_pin(
             &*task_scoped_session(session_id),
             "duplex-np",
@@ -1867,6 +1952,7 @@ mod tests {
             &ts,
             &tm,
             &gate,
+            &context_engine,
         );
         // Parallel disabled -> guard returns before spawning; ref unchanged.
         assert_eq!(SessionStreamRefRegistry::get_ref_count(session_id), 1);

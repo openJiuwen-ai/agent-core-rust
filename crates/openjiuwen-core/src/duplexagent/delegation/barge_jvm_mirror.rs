@@ -55,9 +55,7 @@ static RAIL_MIRROR: RwLock<Option<RailMirrorFn>> = RwLock::new(None);
 
 /// Install (or clear with `None`) the rail-write mirror callback.
 pub fn set_rail_mirror(hook: Option<RailMirrorFn>) {
-    *RAIL_MIRROR
-        .write()
-        .expect("rail mirror lock poisoned") = hook;
+    *RAIL_MIRROR.write().expect("rail mirror lock poisoned") = hook;
 }
 
 /// Notify the JVM host of a rust-side rail write. No-op when the hook is unset
@@ -66,9 +64,7 @@ pub fn mirror_rail(kind: &str, session_id: &str, call_id: &str, tool_name: &str,
     if session_id.trim().is_empty() {
         return;
     }
-    let hook = *RAIL_MIRROR
-        .read()
-        .expect("rail mirror lock poisoned");
+    let hook = *RAIL_MIRROR.read().expect("rail mirror lock poisoned");
     if let Some(f) = hook {
         f(kind, session_id, call_id, tool_name, extra);
     }

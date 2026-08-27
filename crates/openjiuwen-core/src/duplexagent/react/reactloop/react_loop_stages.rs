@@ -87,8 +87,10 @@ impl<'a> ReactLoopStages<'a> {
                 let restored = gated::resolve_gated_resume_user_query(session, &carry.query);
                 if let Some(r) = restored.as_ref().filter(|r| !r.trim().is_empty()) {
                     carry.query = r.clone();
-                    ctx.extra
-                        .insert("react_user_query".to_string(), Value::String(carry.query.clone()));
+                    ctx.extra.insert(
+                        "react_user_query".to_string(),
+                        Value::String(carry.query.clone()),
+                    );
                 }
                 carry.ai_message = Some(gated);
                 carry.pending_model_rails_fired = true;
@@ -107,7 +109,8 @@ impl<'a> ReactLoopStages<'a> {
                 );
             } else {
                 model_invoke::stamp_model_call_iteration(ctx, iteration + 1);
-                let deferred_query = if self.loop_.should_defer_user_query(carry.ua_pair_committed) {
+                let deferred_query = if self.loop_.should_defer_user_query(carry.ua_pair_committed)
+                {
                     Some(carry.query.as_str())
                 } else {
                     None
@@ -134,20 +137,19 @@ impl<'a> ReactLoopStages<'a> {
                 if carry.ai_message.is_none() {
                     let forced = force_finish::try_consume_force_finish(ctx);
                     if let Some(forced) = forced {
-                        let is_progress = self
-                            .loop_
-                            .is_remote_delegation_progress_round();
+                        let is_progress = self.loop_.is_remote_delegation_progress_round();
                         let sid = session
                             .map(|s| s.session_id().to_string())
                             .unwrap_or_default();
-                        let mut ua_target = super::react_context_write_support::resolve_background_commit_target(
-                            model_context,
-                            is_progress,
-                            self.loop_.background_completion_policy(),
-                            context_engine,
-                            &sid,
-                        )
-                        .await;
+                        let mut ua_target =
+                            super::react_context_write_support::resolve_background_commit_target(
+                                model_context,
+                                is_progress,
+                                self.loop_.background_completion_policy(),
+                                context_engine,
+                                &sid,
+                            )
+                            .await;
                         force_finish::maybe_commit_background_progress_before_force_finish(
                             self.loop_.is_session_ua_atomicity_enabled(),
                             ctx,
@@ -169,17 +171,17 @@ impl<'a> ReactLoopStages<'a> {
                             .map(tool_invoke::tool_message_to_base)
                             .collect();
                         super::react_context_write_support::flush_staging_ta_pair(
-                                ctx,
-                                model_context,
-                                &staging_base,
-                                iteration,
-                                None,
-                                self.loop_.is_session_ua_atomicity_enabled(),
-                                self.loop_.background_completion_policy(),
-                                context_engine,
-                                session.map(|s| s.session_id()).unwrap_or_default(),
-                            )
-                            .await;
+                            ctx,
+                            model_context,
+                            &staging_base,
+                            iteration,
+                            None,
+                            self.loop_.is_session_ua_atomicity_enabled(),
+                            self.loop_.background_completion_policy(),
+                            context_engine,
+                            session.map(|s| s.session_id()).unwrap_or_default(),
+                        )
+                        .await;
                         stream::emit_terminal_outcome(ctx, event_emitter, forced.clone());
                         return Ok(Some(forced));
                     }
@@ -255,7 +257,8 @@ impl<'a> ReactLoopStages<'a> {
         // Java persists `assistantToPersist` with toolCalls intact; the
         // content-only `assistant_base` projection would drop them and orphan
         // the following tool-result messages (DeepSeek 400).
-        let assistant_persist_base = super::super::react_loop::assistant_persist_base(&assistant_to_persist);
+        let assistant_persist_base =
+            super::super::react_loop::assistant_persist_base(&assistant_to_persist);
         // Newer UA already committed T*A* for dangling tool_calls — do not rewrite shared history.
         let skip_persist_for_handoff = host_superseded && !valid_tool_calls.is_empty();
         if skip_persist_for_handoff {
@@ -269,26 +272,25 @@ impl<'a> ReactLoopStages<'a> {
             carry.skip_assistant_persist = false;
         } else if ua_atomicity && !carry.ua_pair_committed {
             if rrc::is_background_completion_round() {
-                let is_progress = self
-                    .loop_
-                    .is_remote_delegation_progress_round();
+                let is_progress = self.loop_.is_remote_delegation_progress_round();
                 let sid = session
                     .map(|s| s.session_id().to_string())
                     .unwrap_or_else(|| model_context.session_id().to_string());
-                let mut target = super::react_context_write_support::resolve_background_commit_target(
-                    model_context,
-                    is_progress,
-                    self.loop_.background_completion_policy(),
-                    context_engine,
-                    &sid,
-                )
-                .await;
-                super::react_context_write_support::commit_background_ua_pair_if_enabled(
-                        &mut target,
-                        &carry.query,
-                        &assistant_persist_base,
+                let mut target =
+                    super::react_context_write_support::resolve_background_commit_target(
+                        model_context,
+                        is_progress,
+                        self.loop_.background_completion_policy(),
+                        context_engine,
+                        &sid,
                     )
                     .await;
+                super::react_context_write_support::commit_background_ua_pair_if_enabled(
+                    &mut target,
+                    &carry.query,
+                    &assistant_persist_base,
+                )
+                .await;
                 if let Some(engine) = context_engine {
                     let mut ce = engine.lock().await;
                     ce.update_context(target.session_id(), target.clone());
@@ -298,7 +300,12 @@ impl<'a> ReactLoopStages<'a> {
                 // immediately). Shared (MAIN_SHARED / remote-progress) writes go
                 // to the shared session buffer and must NOT replace the loop's
                 // isolated `background-*` buffer.
-                if !is_progress && !self.loop_.background_completion_policy().writes_to_main_shared() {
+                if !is_progress
+                    && !self
+                        .loop_
+                        .background_completion_policy()
+                        .writes_to_main_shared()
+                {
                     *model_context = target;
                 }
             } else {
@@ -321,18 +328,22 @@ impl<'a> ReactLoopStages<'a> {
                     None,
                 )
                 .await;
-                super::super::react_loop::ReactLoop::sync_engine_after_commit(context_engine, engine_context_key, model_context)
-                    .await;
+                super::super::react_loop::ReactLoop::sync_engine_after_commit(
+                    context_engine,
+                    engine_context_key,
+                    model_context,
+                )
+                .await;
                 // Pre-register planned remote toolCalls so barge placeholder
                 // can list_needing_placeholder before beforeTool runs
                 // (U2 awaits first A, then scans while U1 still pre-tool).
                 if let Some(session) = session {
                     super::super::react_loop::ReactLoop::preregister_planned_remote_delegations(
-                            session,
-                            valid_tool_calls,
-                            &carry.query,
-                            ua_turn_seq,
-                        );
+                        session,
+                        valid_tool_calls,
+                        &carry.query,
+                        ua_turn_seq,
+                    );
                     // Early barge: U2 may already be waiting. Commit T*A*
                     // from this host's buffer (has tool_calls) before
                     // mark_first_a — peer engine clones may still be empty.
@@ -354,56 +365,68 @@ impl<'a> ReactLoopStages<'a> {
             carry.ua_pair_committed = true;
         } else if ua_atomicity && !carry.staging_t.is_empty() {
             if rrc::is_background_completion_round() {
-                let is_progress = self
-                    .loop_
-                    .is_remote_delegation_progress_round();
+                let is_progress = self.loop_.is_remote_delegation_progress_round();
                 let sid = session
                     .map(|s| s.session_id().to_string())
                     .unwrap_or_else(|| model_context.session_id().to_string());
-                let mut target = super::react_context_write_support::resolve_background_commit_target(
-                    model_context,
-                    is_progress,
-                    self.loop_.background_completion_policy(),
-                    context_engine,
-                    &sid,
-                )
-                .await;
-                super::react_context_write_support::commit_background_ta_pair_if_enabled(
-                        &mut target,
-                        &carry.staging_t,
-                        &assistant_persist_base,
-                        iteration,
+                let mut target =
+                    super::react_context_write_support::resolve_background_commit_target(
+                        model_context,
+                        is_progress,
+                        self.loop_.background_completion_policy(),
+                        context_engine,
+                        &sid,
                     )
                     .await;
+                super::react_context_write_support::commit_background_ta_pair_if_enabled(
+                    &mut target,
+                    &carry.staging_t,
+                    &assistant_persist_base,
+                    iteration,
+                )
+                .await;
                 if let Some(engine) = context_engine {
                     let mut ce = engine.lock().await;
                     ce.update_context(target.session_id(), target.clone());
                 }
-                if !is_progress && !self.loop_.background_completion_policy().writes_to_main_shared() {
+                if !is_progress
+                    && !self
+                        .loop_
+                        .background_completion_policy()
+                        .writes_to_main_shared()
+                {
                     *model_context = target;
                 }
             } else {
                 super::react_context_write_support::commit_ta_pair(
-                        model_context,
-                        &carry.staging_t,
-                        &assistant_persist_base,
-                        iteration,
-                    )
-                    .await;
-                super::super::react_loop::ReactLoop::sync_engine_after_commit(context_engine, engine_context_key, model_context)
-                    .await;
+                    model_context,
+                    &carry.staging_t,
+                    &assistant_persist_base,
+                    iteration,
+                )
+                .await;
+                super::super::react_loop::ReactLoop::sync_engine_after_commit(
+                    context_engine,
+                    engine_context_key,
+                    model_context,
+                )
+                .await;
             }
             carry.staging_t = Vec::new();
         } else {
             super::react_context_write_support::add_messages_to_context_with(
-                    model_context,
-                    vec![assistant_persist_base.clone()],
-                    ContextWritePhase::Assistant,
-                    ContextCommitPolicy::Loop,
-                )
-                .await;
-            super::super::react_loop::ReactLoop::sync_engine_after_commit(context_engine, engine_context_key, model_context)
-                .await;
+                model_context,
+                vec![assistant_persist_base.clone()],
+                ContextWritePhase::Assistant,
+                ContextCommitPolicy::Loop,
+            )
+            .await;
+            super::super::react_loop::ReactLoop::sync_engine_after_commit(
+                context_engine,
+                engine_context_key,
+                model_context,
+            )
+            .await;
         }
     }
 
@@ -464,7 +487,8 @@ impl<'a> ReactLoopStages<'a> {
             || session
                 .map(|s| {
                     super::super::react_loop::ReactLoop::should_cooperative_finish_after_tools(
-                        s, &tool_messages,
+                        s,
+                        &tool_messages,
                     )
                 })
                 .unwrap_or(false);
@@ -501,8 +525,12 @@ impl<'a> ReactLoopStages<'a> {
                 );
             } else {
                 let tm_ref: &[ToolMessage] = &tool_messages;
-                handoff_finish =
-                    force_finish::force_finish_if_host_superseded(ctx, session, tm_ref, "after_tool_handoff");
+                handoff_finish = force_finish::force_finish_if_host_superseded(
+                    ctx,
+                    session,
+                    tm_ref,
+                    "after_tool_handoff",
+                );
             }
             let handoff_finish =
                 handoff_finish.unwrap_or_else(force_finish::background_staging_handoff_finish);
@@ -599,8 +627,8 @@ mod tests_moved {
     use super::*;
     use crate::duplexagent::react::react_loop::ReactLoop;
     use crate::foundation::llm::message::BaseMessage;
-    use crate::single_agent::react_agent_config::ReActAgentConfig;
     use crate::single_agent::rail::AgentCallbackContext;
+    use crate::single_agent::react_agent_config::ReActAgentConfig;
     use ::serde_json::Value;
 
     /// Build a `BaseMessage` literal for tests (all roles are one struct).
@@ -615,5 +643,4 @@ mod tests_moved {
             metadata: None,
         }
     }
-
 }
