@@ -199,7 +199,8 @@ async fn handle_input_required(
             "input_required without elicitation entry",
         );
         ctx.fail(Some(&err)).await;
-        return Err(err);
+        // Mirror Java: return the same task so the poll loop continues.
+        return Ok(task);
     }
 
     let elicit_request = rpc_steps::build_elicit_request(&task);
@@ -213,6 +214,7 @@ async fn handle_input_required(
         correlation_id.clone(),
         task.task_id.clone(),
         session_id,
+        tool_name.clone(),
         elicitation_key.unwrap_or_default(),
         elicit_request.clone(),
         Some(response_tx),
@@ -261,7 +263,7 @@ async fn handle_input_required(
             DELEGATED_INPUT_TIMEOUT_MS,
         )
         .await?;
-        McpPendingInputRegistry::instance().remove(&correlation_id);
+        McpPendingInputRegistry::instance().remove(Some(&correlation_id));
         let content = match content_opt {
             Some(content) => content,
             None => {
@@ -271,14 +273,13 @@ async fn handle_input_required(
                 }
                 let err = build_error(
                     StatusCode::Error,
-                    &format!("No input_resp from SA resume for MCP task {}", task.task_id),
+                    &format!("No input_resp for MCP task {}", task.task_id),
                 );
                 ctx.fail(Some(&err)).await;
                 return Err(err);
             }
         };
-        let elicit_content = build_elicit_content(content, &elicit_request);
-        let result = elicit_accept(elicit_content);
+        let result = elicit_accept(content);
         let input_responses = rpc_steps::input_responses_for_elicit_result(&task, &result);
         return mcp_client
             .submit_task_result(&task.task_id, &input_responses)
@@ -288,6 +289,11 @@ async fn handle_input_required(
     // Non-delegated: the DA delegate session owns input_resp routing (Path C:
     // `submit_mcp_input_resp` via McpPendingInputRegistry), so we only await
     // the pending entry being completed — no internal LLM round.
+    log::info!(
+        "[ASYNC-MCP] taskId={} input_required, awaiting input_resp, correlationId={}",
+        task.task_id,
+        correlation_id
+    );
     let content_opt = await_input_content(
         mcp_client,
         &task.task_id,
@@ -297,7 +303,7 @@ async fn handle_input_required(
     )
     .await?;
 
-    McpPendingInputRegistry::instance().remove(&correlation_id);
+    McpPendingInputRegistry::instance().remove(Some(&correlation_id));
 
     let content = match content_opt {
         Some(content) => content,
@@ -306,31 +312,23 @@ async fn handle_input_required(
             if latest.status.is_terminal() {
                 return Ok(latest);
             }
-            log::warn!(
-                "[ASYNC-MCP] taskId={} no input_resp from Path A or Path B",
-                task.task_id
-            );
             let err = build_error(
                 StatusCode::Error,
-                &format!(
-                    "LLM did not produce input_resp for MCP task {}",
-                    task.task_id
-                ),
+                &format!("No input_resp for MCP task {}", task.task_id),
             );
             ctx.fail(Some(&err)).await;
             return Err(err);
         }
     };
 
-    let elicit_content = build_elicit_content(content, &elicit_request);
     log::info!(
         "[ASYNC-MCP] taskId={} input via input_resp, key={:?}, contentKeys={}",
         task.task_id,
         rpc_steps::first_elicitation_key(&task),
-        content_keys(&elicit_content)
+        content_keys(&content)
     );
 
-    let result = elicit_accept(elicit_content);
+    let result = elicit_accept(content);
     let input_responses = rpc_steps::input_responses_for_elicit_result(&task, &result);
     mcp_client
         .submit_task_result(&task.task_id, &input_responses)
@@ -494,28 +492,6 @@ async fn publish_working_notification(ctx: &Arc<McpAsyncTaskContext>, task: &Mcp
     ctx.report_progress(Value::Object(payload)).await;
 }
 
-/// Build the elicitation content map for an `input_resp`, ensuring a `text`
-/// entry mirroring the first value. Mirrors Java `buildElicitContent`.
-fn build_elicit_content(content: Value, _elicit_request: &ElicitFormRequest) -> Value {
-    let Value::Object(map) = content else {
-        return Value::Object(Map::new());
-    };
-    if map.is_empty() {
-        return Value::Object(Map::new());
-    }
-    let mut result = map;
-    // putIfAbsent "text" = first value's string form.
-    if !result.contains_key("text") {
-        let first = result
-            .values()
-            .next()
-            .map(value_to_string)
-            .unwrap_or_default();
-        result.insert("text".into(), Value::String(first));
-    }
-    Value::Object(result)
-}
-
 /// Drive the terminal state to its context event. Mirrors Java `onTerminal`.
 async fn on_terminal(
     mcp_client: &dyn McpTaskClientCapabilities,
@@ -525,6 +501,19 @@ async fn on_terminal(
     if task.status == McpTaskStatus::Completed {
         match mcp_client.fetch_final_result(&task.task_id).await {
             Ok(final_result) => {
+                if call_tool_result_is_error(&final_result) {
+                    let mut message = extract_result_text(&final_result);
+                    if message.trim().is_empty() {
+                        message = "MCP task completed with error".to_string();
+                    }
+                    log::info!(
+                        "[ASYNC-MCP] taskId={} completed with isError, firing fail event",
+                        task.task_id
+                    );
+                    let err = build_error(StatusCode::Error, &message);
+                    ctx.fail(Some(&err)).await;
+                    return;
+                }
                 let text = extract_result_text(&final_result);
                 log::info!(
                     "[ASYNC-MCP] taskId={} completed, firing terminal event",
@@ -532,7 +521,7 @@ async fn on_terminal(
                 );
                 // complete() fires one last LLM round (the "end event") and
                 // publishes the reply via the async SSE channel.
-                ctx.complete(Some(&text)).await;
+                ctx.complete(Some(&text), task.pending_user_choice).await;
             }
             Err(err) => {
                 log::error!(
@@ -572,6 +561,15 @@ async fn on_terminal(
         let err = build_error(StatusCode::Error, &message);
         ctx.fail(Some(&err)).await;
     }
+}
+
+/// Whether a `tasks/result` JSON payload carries MCP `isError=true`.
+fn call_tool_result_is_error(result: &Value) -> bool {
+    result
+        .get("isError")
+        .or_else(|| result.get("is_error"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
 }
 
 /// Extract the concatenated text payload of a `tasks/result` JSON response.
@@ -639,15 +637,6 @@ fn value_is_empty(value: &Value) -> bool {
     }
 }
 
-/// String form of a JSON value (mirrors java `String.valueOf`).
-fn value_to_string(value: &Value) -> String {
-    match value {
-        Value::String(s) => s.clone(),
-        Value::Null => String::new(),
-        other => other.to_string(),
-    }
-}
-
 /// Comma-joined keys of an object content (mirrors java
 /// `safeContent.keySet()`); for non-object content, a placeholder.
 fn content_keys(content: &Value) -> String {
@@ -702,33 +691,6 @@ mod tests {
     fn extract_result_text_missing_content_empty() {
         assert_eq!(extract_result_text(&serde_json::json!({})), "");
         assert_eq!(extract_result_text(&serde_json::json!({"content": []})), "");
-    }
-
-    #[test]
-    fn build_elicit_content_adds_text_from_first_value() {
-        let req =
-            crate::foundation::tool::mcp::task::elicit::form_request("m", serde_json::json!({}));
-        let content = serde_json::json!({"answer": "42"});
-        let built = build_elicit_content(content, &req);
-        let map = built.as_object().unwrap();
-        assert_eq!(map.get("answer").and_then(|v| v.as_str()), Some("42"));
-        assert_eq!(map.get("text").and_then(|v| v.as_str()), Some("42"));
-    }
-
-    #[test]
-    fn build_elicit_content_empty_in_empty_out() {
-        let req =
-            crate::foundation::tool::mcp::task::elicit::form_request("m", serde_json::json!({}));
-        let built = build_elicit_content(serde_json::json!({}), &req);
-        assert!(built.as_object().unwrap().is_empty());
-    }
-
-    #[test]
-    fn build_elicit_content_non_object_yields_empty() {
-        let req =
-            crate::foundation::tool::mcp::task::elicit::form_request("m", serde_json::json!({}));
-        let built = build_elicit_content(serde_json::json!("scalar"), &req);
-        assert!(built.as_object().unwrap().is_empty());
     }
 
     #[test]

@@ -20,6 +20,7 @@
 //! into the ability manager by the host (see jiuwen_sa_java's McpToolRegistrar).
 
 pub mod abstract_http_client;
+pub mod mcp_transport_failures;
 pub mod mcp_server_config;
 pub mod mcp_tool_card;
 pub mod normalizer;

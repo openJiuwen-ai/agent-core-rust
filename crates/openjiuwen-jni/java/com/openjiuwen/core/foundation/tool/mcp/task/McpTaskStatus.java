@@ -4,6 +4,9 @@
 
 package com.openjiuwen.core.foundation.tool.mcp.task;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonValue;
+
 import java.util.Locale;
 
 /**
@@ -22,6 +25,7 @@ public enum McpTaskStatus {
         this.value = value;
     }
 
+    @JsonValue
     public String value() {
         return value;
     }
@@ -30,6 +34,7 @@ public enum McpTaskStatus {
         return this == COMPLETED || this == FAILED || this == CANCELLED;
     }
 
+    @JsonCreator
     public static McpTaskStatus fromValue(String raw) {
         if (raw == null || raw.isBlank()) {
             throw new IllegalArgumentException("Task status is required");

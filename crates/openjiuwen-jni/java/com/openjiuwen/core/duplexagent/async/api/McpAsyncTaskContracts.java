@@ -26,6 +26,9 @@ public final class McpAsyncTaskContracts {
     public static final String RESULT_TYPE_HANDOFF = "background_delegation_handoff";
     public static final String MCP_RESUME_HINT_INJECTED = "_mcp_resume_hint_injected";
     public static final String TASK_LOST_MESSAGE = "MCP 服务重启导致任务丢失，请重新发起";
+    public static final String CONNECTION_LOST_MESSAGE = "MCP 服务连接中断，请检查服务是否正常运行后重试";
+    /** Shown when resume targets a terminal or unreachable MCP task. */
+    public static final String TASK_UNAVAILABLE_MESSAGE = "MCP 任务已结束或不可用，请重新发起";
 
     private McpAsyncTaskContracts() {
     }

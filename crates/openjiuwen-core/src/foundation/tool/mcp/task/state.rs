@@ -24,6 +24,10 @@ pub struct McpTaskState {
     pub input_requests: serde_json::Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub final_result: Option<serde_json::Value>,
+    /// When true, completed progress should settle as `input_required`.
+    /// Mirrors Java `McpTaskState.pendingUserChoice`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_user_choice: Option<bool>,
 }
 
 impl McpTaskState {
@@ -60,6 +64,7 @@ impl McpTaskState {
             ttl_ms,
             input_requests,
             final_result,
+            pending_user_choice: None,
         }
     }
 }

@@ -16,6 +16,10 @@ impl McpAsyncTaskContracts {
     pub const RESULT_TYPE_HANDOFF: &'static str = "background_delegation_handoff";
     pub const MCP_RESUME_HINT_INJECTED: &'static str = "_mcp_resume_hint_injected";
     pub const TASK_LOST_MESSAGE: &'static str = "MCP 服务重启导致任务丢失，请重新发起";
+    pub const CONNECTION_LOST_MESSAGE: &'static str =
+        "MCP 服务连接中断，请检查服务是否正常运行后重试";
+    /// Shown when resume targets a terminal or unreachable MCP task.
+    pub const TASK_UNAVAILABLE_MESSAGE: &'static str = "MCP 任务已结束或不可用，请重新发起";
 }
 
 #[cfg(test)]
@@ -44,6 +48,14 @@ mod tests {
         assert_eq!(
             McpAsyncTaskContracts::TASK_LOST_MESSAGE,
             "MCP 服务重启导致任务丢失，请重新发起"
+        );
+        assert_eq!(
+            McpAsyncTaskContracts::CONNECTION_LOST_MESSAGE,
+            "MCP 服务连接中断，请检查服务是否正常运行后重试"
+        );
+        assert_eq!(
+            McpAsyncTaskContracts::TASK_UNAVAILABLE_MESSAGE,
+            "MCP 任务已结束或不可用，请重新发起"
         );
     }
 }

@@ -24,4 +24,14 @@ public final class JniMcpAsyncTaskOps {
      * Refresh the delegation A2A task id on a live MCP async context.
      */
     public static native void refreshDelegationA2aTaskId(String mcpTaskId, String a2aTaskId);
+
+    /**
+     * Resolve progress payload as notify-map JSON (null when absent).
+     */
+    public static native String resolveProgressPayloadJson(String mcpTaskId);
+
+    /**
+     * Holder cleanup + input_required delivery latch release after A2A settle.
+     */
+    public static native void afterProgressSettled(String mcpTaskId, String stage);
 }
