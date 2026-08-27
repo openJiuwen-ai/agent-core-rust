@@ -42,8 +42,10 @@ use openjiuwen_core::duplexagent::async_tasks::api::mcp_async_task_progress_payl
 use openjiuwen_core::duplexagent::base::{DuplexControllerApi, DuplexHostAgent};
 use openjiuwen_core::duplexagent::duplex_controller::StreamFrame;
 use openjiuwen_core::duplexagent::react::background_completion_policy::BackgroundCompletionPolicy;
-use openjiuwen_core::duplexagent::react::react_controller_agent::DuplexReActAgent;
+use openjiuwen_core::duplexagent::duplex_react_agent::DuplexReActAgent;
 use openjiuwen_core::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
+use openjiuwen_core::duplexagent::react::react_task_executor::ReActTaskExecutor;
+use openjiuwen_core::duplexagent::scheduler::duplex_task_executor::PendingFirstDuplexTaskExecutor;
 use openjiuwen_core::duplexagent::schema::background_completion::BackgroundDelegationCompletionPayload;
 use openjiuwen_core::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
 use openjiuwen_core::foundation::llm::tool_call::ToolCall;
@@ -1010,10 +1012,17 @@ pub extern "system" fn duplex_native_add_task_executor(
     };
     let task_manager = agent_arc.controller().task_manager();
     let bridge = Arc::new(JniDuplexTaskExecutorBridge::new(global_ref, task_manager));
+    let executor: Arc<dyn openjiuwen_core::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor> =
+        if tt_str == ReActTaskExecutor::TASK_TYPE {
+            let native = agent_arc.make_react_task_executor();
+            Arc::new(PendingFirstDuplexTaskExecutor::new(native, bridge))
+        } else {
+            bridge
+        };
     crate::TOKIO_RUNTIME.block_on(async {
         agent_arc
             .controller()
-            .add_task_executor(&tt_str, bridge)
+            .add_task_executor(&tt_str, executor)
             .await;
     });
     log::info!(
@@ -1148,7 +1157,7 @@ mod tests {
         AgentCard::new("duplex-jni-test", "DuplexJniTestAgent", "test host")
     }
 
-    /// Offline `ReactRuntimeConfig` (mirrors `react_controller_agent.rs:590`'s
+    /// Offline `ReactRuntimeConfig` (mirrors `duplex_react_agent.rs`'s
     /// `test_runtime_config`): `configure_model_client` builds a reqwest
     /// client that does NOT touch the network at construction — only when the
     /// ReactLoop later invokes the model. So `DuplexReActAgent::new` + the
@@ -1174,7 +1183,7 @@ mod tests {
     /// verifies the lookup yields the same shared `Arc` the ctor built (the
     /// registry stores the exact `Arc`, not a copy) and the unregister/remove
     /// path clears it. The "single strong owner" invariant (strong_count==1)
-    /// belongs to the core layer's `react_controller_agent.rs` tests — there
+    /// belongs to the core layer's `duplex_react_agent.rs` tests — there
     /// the agent is never registered, so no extra strong clones exist; here
     /// the registry itself legitimately holds one, so we don't re-assert it.
     #[tokio::test]
