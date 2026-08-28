@@ -114,4 +114,15 @@ public final class JniRunner {
      * @return "added_callback_<name>" on success, or an error JSON string
      */
     public static native String nativeAddCallbackTool(JniToolCallback callback, String toolCardJson, String tag);
+
+    /**
+     * Register MCP tool cards as native Rust {@code McpTool} instances sharing
+     * the live {@code JniMcpClient} handle (enables rust {@code AsyncMcpTool}).
+     *
+     * @param clientHandle {@link com.openjiuwen.jni.JniMcpClient#getHandle()}
+     * @param toolsJson    snake_case JSON array of {@code McpToolCard}
+     * @param tag          optional owner tag (e.g. agent card id)
+     * @return {@code "registered_mcp_tools_N"} on success, or error JSON
+     */
+    public static native String nativeRegisterMcpTools(long clientHandle, String toolsJson, String tag);
 }
