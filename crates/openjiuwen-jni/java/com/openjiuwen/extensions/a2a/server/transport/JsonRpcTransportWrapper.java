@@ -30,7 +30,7 @@ import java.util.Map;
  *
  * <p>The transport dispatch (method table → {@code RequestHandler} →
  * {@code JsonRpcResponse} / SSE stream-assembly) is sunk to Rust
- * ({@code openjiuwen_core::extension::a2a::dispatch::handle_jsonrpc_request}),
+ * ({@code openjiuwen_core::extension::a2a::json_rpc_dispatch::handle_jsonrpc_request}),
  * driven over JNI via {@link JniA2aServer#handleRequest(String, String, String)}.
  * This class keeps the host-facing contract the SDK {@code JsonRpcTransportWrapper}
  * had — {@link #handleRequest} returns an {@link A2AResponse} for unary methods

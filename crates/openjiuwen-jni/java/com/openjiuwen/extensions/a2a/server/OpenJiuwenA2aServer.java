@@ -4,23 +4,27 @@
 
 package com.openjiuwen.extensions.a2a.server;
 
+import com.openjiuwen.extensions.a2a.common.A2aConstants;
 import com.openjiuwen.extensions.a2a.server.registry.AgentRegistry;
 import com.openjiuwen.extensions.a2a.server.registry.AgentRegistryService;
+import com.openjiuwen.extensions.a2a.server.tasks.A2aTaskStore;
 import com.openjiuwen.extensions.a2a.server.transport.JsonRpcTransportWrapper;
 import com.openjiuwen.extensions.a2a.server.transport.TransportProperties;
+import org.a2aproject.sdk.spec.AgentCapabilities;
 import org.a2aproject.sdk.spec.AgentCard;
+import org.a2aproject.sdk.spec.AgentSkill;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
-
-import com.openjiuwen.extensions.a2a.server.tasks.A2aTaskStore;
 
 /**
  * openJiuwen A2A server assembly entry — **thin shell**.
@@ -28,7 +32,7 @@ import com.openjiuwen.extensions.a2a.server.tasks.A2aTaskStore;
  * <p>The SDK {@code JSONRPCHandler} + {@code OpenJiuwenA2aRequestHandler} +
  * {@code OpenJiuwenA2aAgentExecutor} assembly (the legacy Java transport
  * dispatch + settle path) is sunk to Rust
- * ({@code openjiuwen_core::extension::a2a::dispatch::handle_jsonrpc_request}
+ * ({@code openjiuwen_core::extension::a2a::json_rpc_dispatch::handle_jsonrpc_request}
  * backed by a cached {@code DefaultRequestHandler<RustA2aExecutor,
  * InMemoryTaskStore>}). The Rust dispatch is driven over JNI by the thin
  * {@link JsonRpcTransportWrapper} (built here with the agent id resolved from
@@ -55,7 +59,7 @@ public class OpenJiuwenA2aServer {
     private final JsonRpcTransportWrapper jsonRpcTransportWrapper;
     private final AgentRegistryService agentRegistryService;
     private final Set<TransportProperties> transportProperties;
-    private volatile boolean endpointReady;
+    private final AtomicBoolean endpointReady = new AtomicBoolean();
 
     private OpenJiuwenA2aServer(Builder builder) {
         this.handler = builder.handler;
@@ -78,19 +82,20 @@ public class OpenJiuwenA2aServer {
     }
 
     public void postEndpointReady() {
-        endpointReady = true;
+        if (!endpointReady.compareAndSet(false, true)) {
+            return;
+        }
         LOG.info("openJiuwen A2A server endpoint is ready at {}", resolveEndpoint(agentCard));
         agentRegistryService.register(agentCard, transportProperties);
     }
 
     public void shutdown() {
         // Rust dispatch handler is cached per agent id and torn down with the JNI
-        // runtime; nothing to stop here. (nativeServe/Shutdown remain available
-        // for the axum-embedded variant that does not use the Spring controller.)
+        // runtime; nothing extra to stop for the Spring + nativeHandleRequest path.
     }
 
     public boolean isEndpointReady() {
-        return endpointReady;
+        return endpointReady.get();
     }
 
     public static Builder builder(A2aAgentHandler handler) {
@@ -102,22 +107,23 @@ public class OpenJiuwenA2aServer {
     }
 
     /**
-     * Immutable card spec — a pre-assembled bundle of the agent card fields the
-     * Spring auto-config reads from {@code A2aAgentCardProperties}. Faithful
-     * port of the cockpit {@code OpenJiuwenA2aServer.CardSpec} record; the
-     * auto-config's {@code toCardSpec} builds this from properties and hands
-     * it to {@link #create}, which applies it to the card builder via
-     * {@link #applyTo(A2aAgentCardBuilder)} (each non-null field calls the
-     * matching builder setter, exactly the cockpit behaviour).
+     * Plain card fields for {@link #create} without exposing {@link A2aAgentCardBuilder}.
+     * Aligned with Java gold {@code CardSpec}.
      */
-    public static record CardSpec(
+    public record CardSpec(
             String name,
             String description,
             String version,
             List<String> defaultInputModes,
             List<String> defaultOutputModes,
-            org.a2aproject.sdk.spec.AgentCapabilities capabilities,
-            List<org.a2aproject.sdk.spec.AgentSkill> skills) {
+            AgentCapabilities capabilities,
+            List<AgentSkill> skills) {
+
+        public CardSpec {
+            defaultInputModes = defaultInputModes == null ? null : List.copyOf(defaultInputModes);
+            defaultOutputModes = defaultOutputModes == null ? null : List.copyOf(defaultOutputModes);
+            skills = skills == null ? List.of() : List.copyOf(skills);
+        }
 
         void applyTo(A2aAgentCardBuilder cardBuilder) {
             if (name != null) {
@@ -138,16 +144,13 @@ public class OpenJiuwenA2aServer {
             if (capabilities != null) {
                 cardBuilder.capabilities(capabilities);
             }
-            if (skills != null) {
-                cardBuilder.skills(skills);
-            }
+            cardBuilder.skills(skills);
         }
     }
 
     /**
-     * Convenience factory: resolve agent id → {@link RunnerA2aAgentHandler}
-     * then delegate to {@link #create(A2aAgentHandler, int, String, String,
-     * CardSpec, A2aTaskStore, Iterable)}.
+     * Default Spring / demo path: builds a {@link RunnerA2aAgentHandler} for {@code agentId}
+     * so callers need not touch {@link A2aAgentHandler}.
      */
     public static OpenJiuwenA2aServer create(
             String agentId,
@@ -157,6 +160,9 @@ public class OpenJiuwenA2aServer {
             CardSpec cardSpec,
             A2aTaskStore taskStore,
             Iterable<? extends AgentRegistry> registries) {
+        if (agentId == null || agentId.isBlank()) {
+            throw new IllegalArgumentException("agentId is required");
+        }
         return create(new RunnerA2aAgentHandler(agentId), port, address,
                 contextPath, cardSpec, taskStore, registries);
     }
@@ -251,7 +257,7 @@ public class OpenJiuwenA2aServer {
         private com.openjiuwen.extensions.a2a.server.tasks.A2aTaskStore taskStore;
 
         private Builder(A2aAgentHandler handler) {
-            this.handler = handler;
+            this.handler = Objects.requireNonNull(handler, "handler");
         }
 
         public Builder deploymentProperties(DeploymentProperties deploymentProperties) {
@@ -260,26 +266,26 @@ public class OpenJiuwenA2aServer {
         }
 
         public Builder cardBuilder(A2aAgentCardBuilder cardBuilder) {
-            this.cardBuilder = cardBuilder;
+            this.cardBuilder = Objects.requireNonNull(cardBuilder, "cardBuilder");
             return this;
         }
 
         public Builder executor(Executor executor) {
-            this.executor = executor;
+            this.executor = Objects.requireNonNull(executor, "executor");
             return this;
         }
 
         public Builder withTransport(TransportProperties transportProperties) {
-            this.supportedTransports.add(transportProperties);
+            this.supportedTransports.add(Objects.requireNonNull(transportProperties, "transportProperties"));
             return this;
         }
 
         public Builder withAgentRegistry(AgentRegistry agentRegistry) {
-            this.agentRegistries.add(agentRegistry);
+            this.agentRegistries.add(Objects.requireNonNull(agentRegistry, "agentRegistry"));
             return this;
         }
 
-        public Builder taskStore(com.openjiuwen.extensions.a2a.server.tasks.A2aTaskStore taskStore) {
+        public Builder taskStore(A2aTaskStore taskStore) {
             this.taskStore = taskStore;
             return this;
         }
@@ -291,10 +297,11 @@ public class OpenJiuwenA2aServer {
             if (supportedTransports.isEmpty()) {
                 LOG.warn("No supported transports configured, using default JSONRPC transport");
                 supportedTransports.add(
-                        TransportProperties.builder("JSONRPC")
+                        TransportProperties.builder(A2aConstants.TRANSPORT_JSONRPC)
                                 .host(deploymentProperties.resolveTransportHost())
                                 .port(deploymentProperties.port())
                                 .path(deploymentProperties.resolveTransportPath())
+                                .supportTls(deploymentProperties.secure())
                                 .build());
             }
             transportProperties = Set.copyOf(supportedTransports);

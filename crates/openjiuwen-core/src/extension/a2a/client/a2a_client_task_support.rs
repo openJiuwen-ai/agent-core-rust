@@ -16,13 +16,12 @@ use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::duplexagent::remote_a2a_stream_bridge;
 use crate::duplexagent::schema::gated::GatedToolCallKeys;
 
-use super::host_event::to_host_event;
-
-use super::transformer::{
-    client_event_to_map, extract_task_id, is_input_required_client_event,
-    is_releasable_client_event, is_releasable_task, merge_raw_events,
+use crate::extension::a2a::common::a2a_transformer_host_event::to_host_event;
+use crate::extension::a2a::common::a2a_transformer::{
+    extract_task_id, is_input_required_client_event, is_releasable_client_event, is_releasable_task,
 };
-use super::{A2aClient, A2aEvent, A2aEventStream};
+use crate::extension::a2a::event_merger::{client_event_to_map, merge_raw_events};
+use crate::extension::a2a::{A2aClient, A2aEvent, A2aEventStream};
 
 /// Java's A2A client checks TaskStore every 500 ms while waiting for SSE.
 pub const DEFAULT_GET_TASK_POLL_INTERVAL: Duration = Duration::from_millis(500);

@@ -31,18 +31,61 @@
 //! JSON is the boundary format at both edges (config JSON in, event/result
 //! JSON out), matching the MCP bridge.
 
-pub mod agent_registry;
+pub mod common;
 pub mod client;
-pub mod client_stream;
-pub mod discovery;
-pub mod dispatch;
-pub mod executor;
-pub mod host_event;
-pub mod http;
 pub mod server;
-pub mod stream_mapper;
-pub mod task_store;
-pub mod transformer;
+
+// Flat re-exports: gold-aligned module names + short aliases for older paths.
+pub use common::a2a_agent_card_adapter;
+pub use common::a2a_agent_card_adapter as agent_card_adapter;
+pub use common::a2a_artifact_status;
+pub use common::a2a_artifact_status as artifact_status;
+pub use common::a2a_constants;
+pub use common::a2a_constants as constants;
+pub use common::a2a_map_utils;
+pub use common::a2a_map_utils as map_utils;
+pub use common::a2a_task_state;
+pub use common::a2a_transformer;
+/// Compatibility facade: gold `A2ATransformer` + historical `transformer::merge_*` re-exports.
+///
+/// Merge helpers live in [`event_merger`]; they are re-exported here so JNI/NAPI
+/// `transformer::merge_raw_events` / `client_event_to_map` keep working without
+/// creating a `a2a_transformer` ↔ `merge` module cycle.
+pub mod transformer {
+    pub use crate::extension::a2a::common::a2a_transformer::*;
+    pub use crate::extension::a2a::client::merge::a2a_event_result_merger::{
+        client_event_to_map, merge_events, merge_raw_events,
+    };
+}
+pub use common::a2a_transformer_host_event;
+pub use common::a2a_transformer_host_event as host_event;
+pub use common::a2a_url_utils;
+pub use common::a2a_url_utils as url_utils;
+pub use client::a2a_client_spec_mapper;
+pub use client::a2a_client_spec_mapper as spec_mapper;
+pub use client::a2a_client_task_support;
+pub use client::a2a_client_task_support as client_stream;
+pub use client::a2a_remote_client;
+pub use client::discovery as discovery;
+pub use client::http as http;
+pub use client::merge::a2a_event_result_merger;
+pub use client::merge::a2a_event_result_merger as event_merger;
+pub use server::a2a_agent_card_builder;
+pub use server::a2a_agent_card_builder as agent_card_builder;
+pub use server::a2a_task_store;
+pub use server::a2a_task_store as task_store;
+pub use server::agent_registry;
+pub use server::json_rpc_dispatch;
+/// Backward-compatible alias — prefer [`json_rpc_dispatch`].
+pub use server::json_rpc_dispatch as dispatch;
+pub use server::a2a_agent_executor;
+pub use server::a2a_agent_executor as executor;
+pub use server::runner_a2a_agent_handler;
+pub use server::runner_a2a_agent_handler as duplex_agent_handler;
+pub use server::stream::a2a_agent_executor_mapper;
+pub use server::stream::a2a_agent_executor_mapper as stream_mapper;
+pub use server::stream::a2a_agent_executor_settle;
+pub use server::stream::a2a_agent_executor_settle as stream_settle;
 
 use std::pin::Pin;
 use std::sync::Arc;
@@ -59,17 +102,13 @@ use crate::common::exception::BaseError;
 pub type A2aEventStream = Pin<Box<dyn Stream<Item = Result<A2aEvent, BaseError>> + Send>>;
 
 /// Default call timeout in seconds (mirrors Python `A2ASSECallTool` 180s default).
-pub const DEFAULT_TIMEOUT: f32 = 180.0;
+pub use constants::DEFAULT_TIMEOUT;
 /// No-timeout sentinel (mirrors Python `NO_TIMEOUT` / MCP `NO_TIMEOUT`).
-pub const NO_TIMEOUT: f32 = -1.0;
-
-/// Default agent-card input modes. Mirrors Java
-/// `com.openjiuwen.extensions.a2a.common.A2aConstants.DEFAULT_INPUT_MODES`
-/// (`text/plain` + `application/json`) — not bare `"text"`. The SDK uses these
-/// verbatim as the AgentCard's claimed media types.
-pub const DEFAULT_INPUT_MODES: [&str; 2] = ["text/plain", "application/json"];
-/// Default agent-card output modes (see [`DEFAULT_INPUT_MODES`]).
-pub const DEFAULT_OUTPUT_MODES: [&str; 2] = ["text/plain", "application/json"];
+pub use constants::NO_TIMEOUT;
+/// Default agent-card input modes.
+pub use constants::DEFAULT_INPUT_MODES;
+/// Default agent-card output modes.
+pub use constants::DEFAULT_OUTPUT_MODES;
 
 /// A2A client configuration — passed across the PyO3/JNI boundary as JSON.
 ///

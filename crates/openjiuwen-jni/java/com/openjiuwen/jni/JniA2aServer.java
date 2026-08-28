@@ -89,7 +89,7 @@ public class JniA2aServer {
 
     /**
      * Dispatch a JSON-RPC body to the Rust transport dispatch
-     * ({@code openjiuwen_core::extension::a2a::dispatch::handle_jsonrpc_request})
+     * ({@code openjiuwen_core::extension::a2a::json_rpc_dispatch::handle_jsonrpc_request})
      * over JNI. Returns a wire envelope the thin {@code JsonRpcTransportWrapper}
      * shell branches on:
      * {@code {"kind":"unary","response":<JsonRpcResponse>}} /
