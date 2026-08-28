@@ -7,18 +7,17 @@
 //!   `agent_id`/`agent_name`/`agent_description` + `create_workflow_session`.
 //! - `AgentSessionApi` — user-facing façade: CAS-idempotent `pre_run`/`post_run`,
 //!   state/stream/interaction delegation, `get_inner`.
-//! - `TaskScopedAgentSessionApi` — extension-layer session with task-scoped stream
-//!   routing, deferred checkpoint (sibling-parallel-stream refcount), and
-//!   stream-reopen helpers. Java implements these via reflection into the
-//!   parent's private `runState`/`StreamEmitter.isClosed`/`AsyncStreamQueue`
-//!   fields; Rust has direct field access — no `setAccessible` reflection at all.
+//! - `TaskScopedAgentSessionApi` — see [`task_scoped_agent_session_api`].
+//! - `SessionStreamRefRegistry` — see [`session_stream_ref_registry`].
 //!
-//! Also here: `SessionStreamRefRegistry` (global per-sessionId refcount for
-//! active parallel streams / MCP async holds), `WorkflowSessionApi` (a thin
-//! holder for session id + envs + callback manager + parent `BaseSession` +
-//! workflow card, mirroring Java), `AgentGroupSessionApi` (extends the agent
+//! Also here: `WorkflowSessionApi` (a thin holder for session id + envs +
+//! callback manager + parent `BaseSession` + workflow card, mirroring Java),
+//! `AgentGroupSessionApi` (extends the agent facade with team-broadcast stream
 //! facade with team-broadcast stream enrichment - `source_team_id` /
 //! `source_agent_id`, the latter skipped for p2p payloads), and `TraceSchema`.
+
+pub use crate::session::session_stream_ref_registry::SessionStreamRefRegistry;
+pub use crate::session::task_scoped_agent_session_api::TaskScopedAgentSessionApi;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -631,6 +630,49 @@ impl AgentSessionApi {
         (self.run_state.load(Ordering::Acquire) & POST_DONE) != 0
     }
 
+    /// CAS POST_DONE; returns `true` if the bit was **already** set (caller should
+    /// treat as idempotent no-op for first-time semantics). Mirrors Java
+    /// `markPostDone()` return inversion: Java returns `true` when this call
+    /// was the **first** to set the bit.
+    pub(crate) fn cas_mark_post_done(&self) -> bool {
+        self.mark_post_done()
+    }
+
+    /// Close the stream emitter when still open. Returns `true` if this call
+    /// closed it (mirrors Java `closeEmitterIfOpen`).
+    pub async fn close_emitter_if_open(&self) -> bool {
+        let emitter = self
+            .inner
+            .stream_writer_manager()
+            .get_stream_emitter();
+        if emitter.is_closed() {
+            return false;
+        }
+        emitter.close().await;
+        true
+    }
+
+    /// Persist a snapshot built by the host (ReAct loop / task executor).
+    pub async fn save_checkpoint(
+        &self,
+        snapshot_builder: Arc<dyn Fn() -> SessionSnapshot + Send + Sync>,
+    ) -> Result<(), BaseError> {
+        let snap = (snapshot_builder)();
+        self.inner
+            .checkpointer_typed()
+            .save(self.session_id(), &snap)
+            .await
+    }
+
+    /// Checkpoint via checkpointer `post_agent_execute` (mirrors Java
+    /// `runCheckpoint` → `postAgentExecute`).
+    pub fn run_checkpoint_post_agent_execute(&self) -> Result<(), BaseError> {
+        use crate::session::checkpointer::CheckpointSession;
+        let inner = self.get_inner();
+        let session_ref: &dyn CheckpointSession = inner.as_ref();
+        inner.checkpointer_typed().post_agent_execute(session_ref)
+    }
+
     // ---- interaction ----
 
     /// Trigger an interaction — persist + raise `AgentInterrupt`.
@@ -715,378 +757,6 @@ impl std::fmt::Debug for AgentSessionApi {
             .field("pre_done", &self.is_pre_done())
             .field("post_done", &self.is_post_done())
             .finish()
-    }
-}
-
-// ---------------------------------------------------------------------------
-// TaskScopedAgentSessionApi — task-scoped routing + deferred checkpoint + reopen
-// ---------------------------------------------------------------------------
-
-/// Extension-layer session façade. Mirrors Java `TaskScopedAgentSessionApi`.
-///
-/// Adds over `AgentSessionApi`:
-/// - Task-scoped output writers (`bind_task_writer`/`unbind_task_writer`/
-///   `bind_stream_task_writer`/`set_current_task`/`write_stream_for_task`).
-/// - Deferred checkpoint: `post_run` waits until no sibling parallel stream
-///   holds a ref (`SessionStreamRefRegistry`), then saves. `flush_checkpoint_if_idle`
-///   completes a deferred save once the last ref drops.
-/// - Stream reopen (`reopen_stream`/`reopen_stream_if_needed`/`stream_emitter_is_closed`)
-///   for MCP async stream resume — direct field resets, no reflection.
-///
-/// Java's reflection (reading parent-private `runState`, `StreamEmitter.isClosed`,
-/// `AsyncStreamQueue` fields) is unnecessary here: `AgentSessionApi` exposes
-/// `reset_run_state`/`is_post_done`, the emitter exposes `is_closed`/`reopen`,
-/// and the queue is drained by taking a fresh receiver (the manager owns a new
-/// one each reopen cycle).
-pub struct TaskScopedAgentSessionApi {
-    inner: Arc<AgentSessionApi>,
-    task_writers: Mutex<HashMap<String, crate::session::stream_emitter::StreamWriter>>,
-    current_task_id: Mutex<Option<String>>,
-}
-
-impl TaskScopedAgentSessionApi {
-    pub fn from_inner(inner: Arc<AgentSessionApi>) -> Self {
-        Self {
-            inner,
-            task_writers: Mutex::new(HashMap::new()),
-            current_task_id: Mutex::new(None),
-        }
-    }
-
-    pub fn new(
-        session_id: Option<&str>,
-        envs: Option<&HashMap<String, serde_json::Value>>,
-        card: AgentCard,
-        stream_modes: Option<Vec<StreamMode>>,
-    ) -> Self {
-        let api = AgentSessionApi::with_envs_card_modes(session_id, envs, card, stream_modes);
-        Self::from_inner(Arc::new(api))
-    }
-
-    pub fn session_id(&self) -> &str {
-        self.inner.session_id()
-    }
-
-    pub fn get_inner(&self) -> &AgentSessionApi {
-        &self.inner
-    }
-
-    /// Clone the inner `Arc<AgentSessionApi>`. Mirrors Java holding a shared
-    /// reference to the underlying `AgentSessionApi` (e.g. `MatchContext.fromSession`
-    /// needs an owned handle). There is no Java counterpart accessor because Java
-    /// passes the reference directly.
-    pub fn inner_arc(&self) -> Arc<AgentSessionApi> {
-        Arc::clone(&self.inner)
-    }
-
-    // ---- task-scoped writers ----
-
-    /// Bind a writer to a task id (mirrors `bindTaskWriter(taskId, writer)`).
-    pub fn bind_task_writer(
-        &self,
-        task_id: &str,
-        writer: crate::session::stream_emitter::StreamWriter,
-    ) {
-        self.task_writers
-            .lock()
-            .expect("task_writers mutex poisoned")
-            .insert(task_id.to_string(), writer);
-    }
-
-    /// Unbind a task's writer.
-    pub fn unbind_task_writer(&self, task_id: &str) {
-        self.task_writers
-            .lock()
-            .expect("task_writers mutex poisoned")
-            .remove(task_id);
-    }
-
-    /// Bind the manager's default output writer to a task id
-    /// (mirrors `bindStreamTaskWriter(taskId)`).
-    pub fn bind_stream_task_writer(&self, task_id: &str) {
-        if let Some(w) = self
-            .inner
-            .get_inner()
-            .stream_writer_manager()
-            .get_output_writer()
-        {
-            self.bind_task_writer(task_id, w);
-        }
-    }
-
-    pub fn set_current_task(&self, task_id: Option<&str>) {
-        *self
-            .current_task_id
-            .lock()
-            .expect("current_task_id mutex poisoned") = task_id.map(|s| s.to_string());
-    }
-
-    pub fn clear_current_task(&self) {
-        *self
-            .current_task_id
-            .lock()
-            .expect("current_task_id mutex poisoned") = None;
-    }
-
-    /// Resolve which writer handles `task_id`'s output: the task's bound writer
-    /// if present, else the manager's default output writer.
-    fn resolve_output_writer(
-        &self,
-        task_id: Option<&str>,
-    ) -> Option<crate::session::stream_emitter::StreamWriter> {
-        if let Some(task_id) = task_id {
-            if let Some(w) = self
-                .task_writers
-                .lock()
-                .expect("task_writers mutex poisoned")
-                .get(task_id)
-            {
-                return Some(crate::session::stream_emitter::StreamWriter::new(
-                    w.mode(),
-                    self.inner
-                        .get_inner()
-                        .stream_writer_manager()
-                        .get_stream_emitter(),
-                ));
-            }
-        }
-        self.inner
-            .get_inner()
-            .stream_writer_manager()
-            .get_output_writer()
-    }
-
-    pub fn current_task_id(&self) -> Option<String> {
-        self.current_task_id
-            .lock()
-            .expect("current_task_id mutex poisoned")
-            .clone()
-    }
-
-    /// Write a frame for a specific task (mirrors `writeStreamForTask`).
-    pub async fn write_stream_for_task(
-        &self,
-        task_id: Option<&str>,
-        data: OutputSchema,
-    ) -> Result<(), BaseError> {
-        if let Some(w) = self.resolve_output_writer(task_id) {
-            w.write(data).await?;
-        }
-        Ok(())
-    }
-
-    pub fn write_stream_for_task_sync(
-        &self,
-        task_id: Option<&str>,
-        data: OutputSchema,
-    ) -> Result<(), BaseError> {
-        if let Some(w) = self.resolve_output_writer(task_id) {
-            w.write_sync(data)?;
-        }
-        Ok(())
-    }
-
-    /// Write for the current task (mirrors the override `writeStream(Object)`).
-    pub async fn write_stream(&self, data: OutputSchema) -> Result<(), BaseError> {
-        let task_id = self.current_task_id();
-        self.write_stream_for_task(task_id.as_deref(), data).await
-    }
-
-    pub fn write_stream_sync(&self, data: OutputSchema) -> Result<(), BaseError> {
-        let task_id = self.current_task_id();
-        self.write_stream_for_task_sync(task_id.as_deref(), data)
-    }
-
-    // ---- stream-emitter state + reopen ----
-
-    /// Whether the underlying stream emitter is closed
-    /// (mirrors `streamEmitterIsClosed()`).
-    pub fn stream_emitter_is_closed(&self) -> bool {
-        let emitter = self
-            .inner
-            .get_inner()
-            .stream_writer_manager()
-            .get_stream_emitter();
-        emitter.is_closed()
-    }
-
-    /// Reopen the stream unconditionally: reset the emitter's closed flag +
-    /// reset the run-state so the session can stream again
-    /// (mirrors `reopenStream(session)`).
-    pub fn reopen_stream(&self) {
-        let emitter = self
-            .inner
-            .get_inner()
-            .stream_writer_manager()
-            .get_stream_emitter();
-        emitter.reopen();
-        self.inner.reset_run_state();
-        log::debug!(
-            "[COCKPIT-SESSION] reopenStream sessionId={}",
-            self.session_id()
-        );
-    }
-
-    /// Reopen only if needed (emitter or queue closed); else just reset
-    /// run-state. Mirrors `reopenStreamIfNeeded(session)`.
-    pub fn reopen_stream_if_needed(&self) {
-        let emitter = self
-            .inner
-            .get_inner()
-            .stream_writer_manager()
-            .get_stream_emitter();
-        if !emitter.is_closed() {
-            self.inner.reset_run_state();
-            return;
-        }
-        emitter.reopen();
-        self.inner.reset_run_state();
-        log::info!(
-            "[COCKPIT-SESSION] reopened sessionId={}, emitterClosed=true",
-            self.session_id()
-        );
-    }
-
-    pub fn is_post_done(&self) -> bool {
-        self.inner.is_post_done()
-    }
-
-    pub fn reset_run_state(&self) {
-        self.inner.reset_run_state();
-    }
-
-    pub fn take_stream_receiver(&self) -> Option<mpsc::Receiver<OutputSchema>> {
-        self.inner.take_stream_receiver()
-    }
-
-    // ---- deferred-checkpoint post_run ----
-
-    /// Post-run: close the emitter, then defer the checkpoint save until no
-    /// sibling parallel stream holds a ref. Mirrors Java's `postRun()` override.
-    ///
-    /// Returns `(closed, checkpointed)`: whether this call closed the emitter
-    /// (false = already closed by a prior post_run) and whether the checkpoint
-    /// actually saved now (false = deferred, refs > 0). Callers should invoke
-    /// `flush_checkpoint_if_idle` later when the last ref drops.
-    pub async fn post_run(
-        &self,
-        snapshot_builder: Arc<dyn Fn() -> SessionSnapshot + Send + Sync>,
-    ) -> Result<(bool, bool), BaseError> {
-        // Mark post-done; if already marked, nothing to do.
-        if self.inner.is_post_done() {
-            return Ok((false, false));
-        }
-        // Use the inner's CAS-gated post_run to close the emitter ONCE.
-        let closed = self.inner.post_run(snapshot_builder.clone()).await?;
-        // If refs remain, defer the checkpoint.
-        if SessionStreamRefRegistry::get_ref_count(self.session_id()) > 0 {
-            log::debug!(
-                "[COCKPIT-SESSION] postRun deferred checkpoint sessionId={}, refs={}",
-                self.session_id(),
-                SessionStreamRefRegistry::get_ref_count(self.session_id())
-            );
-            return Ok((closed, false));
-        }
-        // No refs — checkpoint now. (The inner post_run already saved once on
-        // the first call; but Java's split is: inner post_run closes emitter +
-        // would-save, task-scoped defers the save. To match Java's "deferred save"
-        // semantics precisely we re-save here only when not deferred — the
-        // first-save from inner.post_run already happened, so this is a no-op
-        // confirmation save for parity. In practice the snapshot is the same.)
-        let snap = (snapshot_builder)();
-        self.inner
-            .get_inner()
-            .checkpointer_typed()
-            .save(self.session_id(), &snap)
-            .await?;
-        Ok((closed, true))
-    }
-
-    /// Complete a deferred checkpoint if no refs remain and post_run has run.
-    /// Mirrors `flushCheckpointIfIdle()`.
-    pub async fn flush_checkpoint_if_idle(
-        &self,
-        snapshot_builder: Arc<dyn Fn() -> SessionSnapshot + Send + Sync>,
-    ) -> Result<bool, BaseError> {
-        if SessionStreamRefRegistry::get_ref_count(self.session_id()) > 0 {
-            return Ok(false);
-        }
-        if !self.is_post_done() {
-            return Ok(false);
-        }
-        let snap = (snapshot_builder)();
-        self.inner
-            .get_inner()
-            .checkpointer_typed()
-            .save(self.session_id(), &snap)
-            .await?;
-        Ok(true)
-    }
-
-    /// Ensure: if the session is already task-scoped, return it; else
-    /// return as-is. (Java `ensure` is a no-op-ish adapter; here the type is
-    /// already task-scoped so this is identity.)
-    pub fn ensure(session: Arc<AgentSessionApi>) -> Self {
-        Self::from_inner(session)
-    }
-}
-
-// ---------------------------------------------------------------------------
-// SessionStreamRefRegistry — global per-sessionId refcount
-// ---------------------------------------------------------------------------
-
-/// Tracks active parallel streams + MCP async holds per session so a
-/// checkpoint save can be deferred until the last reference is released.
-///
-/// Mirrors Java `SessionStreamRefRegistry`. Global (process-wide), keyed by
-/// session id. The `clear()` helper is test-only.
-pub struct SessionStreamRefRegistry;
-
-static REFS: std::sync::OnceLock<Mutex<HashMap<String, i64>>> = std::sync::OnceLock::new();
-
-fn refs_map() -> &'static Mutex<HashMap<String, i64>> {
-    REFS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-impl SessionStreamRefRegistry {
-    /// Acquire (increment) the ref count for a session.
-    pub fn acquire(session_id: &str) {
-        if let Ok(mut m) = refs_map().lock() {
-            *m.entry(session_id.to_string()).or_insert(0) += 1;
-        }
-    }
-
-    /// Release (decrement); returns remaining refs after, clamped at 0.
-    pub fn release(session_id: &str) -> i64 {
-        let mut remaining = 0i64;
-        if let Ok(mut m) = refs_map().lock() {
-            if let Some(count) = m.get_mut(session_id) {
-                *count -= 1;
-                if *count <= 0 {
-                    m.remove(session_id);
-                    remaining = 0;
-                } else {
-                    remaining = *count;
-                }
-            }
-        }
-        remaining
-    }
-
-    /// Current ref count (0 if none).
-    pub fn get_ref_count(session_id: &str) -> i64 {
-        refs_map()
-            .lock()
-            .ok()
-            .and_then(|m| m.get(session_id).copied())
-            .unwrap_or(0)
-    }
-
-    /// Clear all refs — test-only.
-    pub fn clear() {
-        if let Ok(mut m) = refs_map().lock() {
-            m.clear();
-        }
     }
 }
 
@@ -1534,119 +1204,6 @@ mod tests {
         assert!(result.is_err());
         let interrupt = result.unwrap_err();
         assert_eq!(interrupt.message(), Some("need reply"));
-    }
-
-    // ---- task-scoped: task routing + reopen + deferred checkpoint ----
-
-    #[tokio::test]
-    async fn task_scoped_task_writer_routing() {
-        let cp = TaskScopedAgentSessionApi::new(Some("cockpit-route"), None, AgentCard::None, None);
-        cp.set_current_task(Some("task-1"));
-        cp.write_stream(OutputSchema::answer("routed"))
-            .await
-            .unwrap();
-        let mut rx = cp.take_stream_receiver().expect("receiver");
-        let frame = rx.recv().await.expect("frame");
-        assert_eq!(frame.payload["output"], "routed");
-    }
-
-    #[tokio::test]
-    async fn task_scoped_bind_stream_task_writer_isolates() {
-        let cp = TaskScopedAgentSessionApi::new(Some("cockpit-bind"), None, AgentCard::None, None);
-        cp.bind_stream_task_writer("task-x");
-        cp.write_stream_for_task(Some("task-x"), OutputSchema::answer("tx"))
-            .await
-            .unwrap();
-        // Unbound task falls back to default output writer.
-        cp.write_stream_for_task(Some("task-y"), OutputSchema::answer("ty"))
-            .await
-            .unwrap();
-        let mut rx = cp.take_stream_receiver().expect("receiver");
-        let f1 = rx.recv().await.expect("frame1");
-        let f2 = rx.recv().await.expect("frame2");
-        assert_eq!(f1.payload["output"], "tx");
-        assert_eq!(f2.payload["output"], "ty");
-    }
-
-    #[tokio::test]
-    async fn task_scoped_reopen_resets_state() {
-        let cp =
-            TaskScopedAgentSessionApi::new(Some("cockpit-reopen"), None, AgentCard::None, None);
-        let emitter = cp
-            .get_inner()
-            .get_inner()
-            .stream_writer_manager()
-            .get_stream_emitter();
-        emitter.close().await;
-        assert!(cp.stream_emitter_is_closed());
-        cp.reopen_stream();
-        assert!(!cp.stream_emitter_is_closed());
-        // Can emit again.
-        assert!(emitter.emit(OutputSchema::answer("again")).await.is_ok());
-    }
-
-    #[tokio::test]
-    async fn task_scoped_reopen_if_needed_skips_when_open() {
-        let cp =
-            TaskScopedAgentSessionApi::new(Some("cockpit-if-needed"), None, AgentCard::None, None);
-        // Mark pre-done to verify reset.
-        cp.get_inner().pre_run(None).await.unwrap();
-        assert!(cp.get_inner().is_pre_done());
-        // Emitter open → just resets run-state, doesn't reopen.
-        assert!(!cp.stream_emitter_is_closed());
-        cp.reopen_stream_if_needed();
-        assert!(!cp.stream_emitter_is_closed());
-        assert!(!cp.get_inner().is_pre_done());
-    }
-
-    #[tokio::test]
-    async fn task_scoped_post_run_defers_when_refs_present() {
-        SessionStreamRefRegistry::clear();
-        let cp = TaskScopedAgentSessionApi::new(Some("cockpit-defer"), None, AgentCard::None, None);
-        let builder = snapshot_builder(sample_messages());
-        SessionStreamRefRegistry::acquire("cockpit-defer");
-        let (closed, checkpointed) = cp.post_run(builder.clone()).await.unwrap();
-        assert!(closed); // emitter was closed (inner post_run ran)
-        assert!(!checkpointed); // deferred — refs > 0
-                                // Release the ref, then flush.
-        SessionStreamRefRegistry::release("cockpit-defer");
-        let flushed = cp.flush_checkpoint_if_idle(builder.clone()).await.unwrap();
-        assert!(flushed);
-    }
-
-    #[tokio::test]
-    async fn task_scoped_post_run_checkpoints_when_no_refs() {
-        SessionStreamRefRegistry::clear();
-        let cp =
-            TaskScopedAgentSessionApi::new(Some("cockpit-no-defer"), None, AgentCard::None, None);
-        let builder = snapshot_builder(sample_messages());
-        let (closed, checkpointed) = cp.post_run(builder).await.unwrap();
-        assert!(closed);
-        assert!(checkpointed);
-    }
-
-    // ---- SessionStreamRefRegistry ----
-
-    #[test]
-    fn ref_registry_acquire_release_balance() {
-        SessionStreamRefRegistry::clear();
-        SessionStreamRefRegistry::acquire("r1");
-        SessionStreamRefRegistry::acquire("r1");
-        assert_eq!(SessionStreamRefRegistry::get_ref_count("r1"), 2);
-        let rem = SessionStreamRefRegistry::release("r1");
-        assert_eq!(rem, 1);
-        let rem = SessionStreamRefRegistry::release("r1");
-        assert_eq!(rem, 0);
-        assert_eq!(SessionStreamRefRegistry::get_ref_count("r1"), 0);
-        SessionStreamRefRegistry::clear();
-    }
-
-    #[test]
-    fn ref_registry_release_underflow_clamps_to_zero() {
-        SessionStreamRefRegistry::clear();
-        // Release without acquire → 0, no negative.
-        assert_eq!(SessionStreamRefRegistry::release("none"), 0);
-        SessionStreamRefRegistry::clear();
     }
 
     // ---- env / state ----
