@@ -5,9 +5,6 @@ import com.openjiuwen.core.common.schema.BridgeMappers;
 import com.openjiuwen.core.foundation.tool.mcp.McpClient;
 import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
 import com.openjiuwen.core.foundation.tool.mcp.McpToolCard;
-import com.openjiuwen.core.foundation.tool.mcp.task.McpTaskClientCapabilities;
-import com.openjiuwen.core.foundation.tool.mcp.task.McpTaskState;
-import io.modelcontextprotocol.spec.McpSchema;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -16,26 +13,15 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * JNI-backed MCP client — bridges to the Rust {@code StdioMcpClient}
- * (rmcp-based stdio transport) via native methods on {@code com.openjiuwen.jni}.
+ * JNI-backed MCP transport client — one handle per MCP server into the Rust
+ * rmcp kernel ({@code MCP_REGISTRY}).
  *
- * <p>Replaces {@code StubMcpClient} on the rust backend: each {@link McpClient}
- * method delegates to a native call that {@code block_on}s the matching async
- * Rust method on the shared tokio runtime. The Rust side owns the child
- * process (npx/uvx/binary) and the rmcp session; Java only holds the
- * {@code long handle} into the Rust registry.
- *
- * <p>JSON at the boundary:
- * <ul>
- *   <li>{@code nativeCreate(configJson)} — config serialized from {@link McpServerConfig}</li>
- *   <li>{@code nativeListTools} → JSON array of {@link McpToolCard}-shaped objects</li>
- *   <li>{@code nativeCallTool} → JSON-encoded result (text string or placeholder)</li>
- * </ul>
- *
- * <p>Lifecycle: {@link #destroy()} (or JVM shutdown hook) must drop the handle
- * so Rust kills the child subprocess.
+ * <p>Tool execution for the duplex rust path is registered separately via
+ * {@link JniRunner#nativeRegisterMcpTools(long, String, String)} so Rust
+ * {@code DuplexAbilityManager} can wrap native {@code McpTool} →
+ * {@code AsyncMcpTool}. This class only owns connect/list/call lifecycle.
  */
-public class JniMcpClient implements McpClient, McpTaskClientCapabilities {
+public class JniMcpClient implements McpClient {
 
     private static final Logger log = LoggerFactory.getLogger(JniMcpClient.class);
 
@@ -67,24 +53,17 @@ public class JniMcpClient implements McpClient, McpTaskClientCapabilities {
         log.debug("JniMcpClient created: server='{}' handle={}", serverName, handle);
     }
 
-    // --- native methods (registered by Rust JNI_OnLoad) ---
+    /** Rust {@code MCP_REGISTRY} handle — used by {@link JniRunner#nativeRegisterMcpTools}. */
+    public long getHandle() {
+        return handle;
+    }
 
     private native long nativeCreate(String configJson);
     private native boolean nativeConnect(long handle, int retryTimes, float timeout);
     private native boolean nativeDisconnect(long handle, float timeout);
     private native String nativeListTools(long handle, float timeout);
     private native String nativeCallTool(long handle, String toolName, String argsJson, float timeout);
-    private native String nativeSendCustomRequest(long handle, String method, String paramsJson, float timeout);
-    private native String nativeTaskCall(long handle, String toolName, String argsJson,
-                                           String metaJson, float timeout);
-    private native String nativeTaskCreate(long handle, String toolName, String argsJson,
-                                           String metaJson, float timeout);
-    private native String nativeTaskGet(long handle, String taskId);
-    private native String nativeTaskSubmit(long handle, String taskId, String payloadJson);
-    private native String nativeTaskFetchFinal(long handle, String taskId);
     private native void nativeDestroy(long handle);
-
-    // --- McpClient implementation ---
 
     @Override
     public boolean connect(int retryTimes, float timeout) throws Exception {
@@ -104,15 +83,11 @@ public class JniMcpClient implements McpClient, McpTaskClientCapabilities {
         if (json == null || json.isEmpty()) {
             return List.of();
         }
-        // Rust returns either a JSON array of McpToolCard, or a JSON string
-        // error message. Detect array vs string.
         String trimmed = json.trim();
         if (trimmed.startsWith("[")) {
             List<McpToolCard> cards = BridgeMappers.SNAKE.readValue(trimmed, new TypeReference<List<McpToolCard>>() {});
-            // Return as List<Object> per the interface contract (callers cast).
             return List.copyOf(cards);
         }
-        // Error string from Rust — surface as exception.
         String errMsg = BridgeMappers.SNAKE.readValue(trimmed, String.class);
         throw new RuntimeException("MCP listTools failed for server '" + serverName + "': " + errMsg);
     }
@@ -126,8 +101,6 @@ public class JniMcpClient implements McpClient, McpTaskClientCapabilities {
             return null;
         }
         String trimmed = json.trim();
-        // Rust returns either a JSON-encoded McpToolResult (string value) or
-        // a JSON string error. Parse: a JSON string scalar → extract the text.
         Object parsed = BridgeMappers.SNAKE.readValue(trimmed, Object.class);
         if (parsed instanceof String s) {
             return s;
@@ -149,99 +122,6 @@ public class JniMcpClient implements McpClient, McpTaskClientCapabilities {
     @Override
     public String getServerPath() {
         return serverPath != null ? serverPath : "";
-    }
-
-    /**
-     * Send an arbitrary MCP JSON-RPC request and return the raw parsed response.
-     *
-     * <p>Used by MCP extension methods (e.g. {@code tasks/get}, {@code tasks/update},
-     * {@code tasks/result}, or a task-augmented {@code tools/call} carrying
-     * {@code _meta} and a {@code task} field). The core does NOT interpret task
-     * semantics — an extension adapter builds the {@code params} payload per the
-     * MCP spec and parses the returned JSON itself. This keeps core free of any
-     * extension types (no dependency on CockpitMcpClientCapabilities), while still
-     * letting the host route task RPC through the Rust rmcp kernel.
-     *
-     * @param method the JSON-RPC method name (e.g. {@code "tasks/get"})
-     * @param params the request params as a Map (serialized to JSON); {@code null} → no-params request
-     * @param timeout seconds ({@code -1} = no timeout)
-     * @return the raw response parsed to a Java Object (Map / List / scalar), or {@code null}
-     * @throws Exception on serialization or Rust-side transport error
-     */
-    public Object sendCustomRequest(String method, Map<String, Object> params, float timeout) throws Exception {
-        String paramsJson = params != null ? BridgeMappers.SNAKE.writeValueAsString(params) : "{}";
-        String json = nativeSendCustomRequest(handle, method, paramsJson, timeout);
-        if (json == null) {
-            return null;
-        }
-        return BridgeMappers.SNAKE.readValue(json.trim(), Object.class);
-    }
-
-    // --- McpTaskClientCapabilities implementation (mcp.task direct connection) ---
-    //
-    // Replaces the former RustTaskMcpClient reflection wrapper. This client
-    // already exposes sendCustomRequest (routing through the Rust rmcp kernel),
-    // so it implements the task-RPC capabilities directly - no reflective shim,
-    // no ResourceMgr.MCP_TOOL_WRAPPER wrapping. Task payload construction and
-    // Task payload construction + state parsing are sunk to the Rust
-    // McpTaskClient (openjiuwen-core mcp/task), so the wire shape stays
-    // identical to the Java gold kernel's SdkMcpClient.
-
-    @Override
-    public Object callTool(String toolName, Map<String, Object> arguments,
-                           Map<String, Object> meta, float timeout) throws Exception {
-        String result = nativeTaskCall(handle, toolName,
-                toJson(arguments), toJson(meta), timeout);
-        return parseResponse(result);
-    }
-
-    @Override
-    public McpTaskState createTask(String toolName, Map<String, Object> arguments,
-                                   Map<String, Object> meta, float timeout) throws Exception {
-        String result = nativeTaskCreate(handle, toolName,
-                toJson(arguments), toJson(meta), timeout);
-        return parseState(result);
-    }
-
-    @Override
-    public McpTaskState getTask(String taskId) throws Exception {
-        return parseState(nativeTaskGet(handle, taskId));
-    }
-
-    @Override
-    public McpTaskState submitTaskResult(String taskId, Map<String, Object> responsePayload) throws Exception {
-        return parseState(nativeTaskSubmit(handle, taskId, toJson(responsePayload)));
-    }
-
-    @Override
-    public McpSchema.CallToolResult fetchFinalResult(String taskId) throws Exception {
-        String result = nativeTaskFetchFinal(handle, taskId);
-        return BridgeMappers.SNAKE.readValue(result, McpSchema.CallToolResult.class);
-    }
-
-    private static String toJson(Object value) {
-        if (value == null) {
-            return "{}";
-        }
-        try {
-            return BridgeMappers.SNAKE.writeValueAsString(value);
-        } catch (Exception e) {
-            return "{}";
-        }
-    }
-
-    private Object parseResponse(String json) throws Exception {
-        if (json == null || json.isBlank()) {
-            return null;
-        }
-        return BridgeMappers.SNAKE.readValue(json, Object.class);
-    }
-
-    private McpTaskState parseState(String json) throws Exception {
-        if (json == null || json.isBlank()) {
-            throw new IllegalStateException("native task method returned empty result");
-        }
-        return BridgeMappers.SNAKE.readValue(json, McpTaskState.class);
     }
 
     /** Drop the Rust handle — kills the child subprocess. Idempotent. */

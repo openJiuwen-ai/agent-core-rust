@@ -255,6 +255,46 @@ pub fn get_remote_delegation_progress_payload() -> Option<RemoteDelegationProgre
         .flatten()
 }
 
+/// Stage from bound payload (if non-blank), else thread/task-local stage string.
+/// Mirrors Java `remoteProgressStage()`.
+pub fn remote_progress_stage() -> Option<String> {
+    if let Some(payload) = get_remote_delegation_progress_payload() {
+        let stage = payload.stage.trim();
+        if !stage.is_empty() {
+            return Some(stage.to_string());
+        }
+    }
+    get_remote_delegation_progress_stage()
+}
+
+/// Mirrors Java `remoteProgressMessage()`.
+pub fn remote_progress_message() -> Option<String> {
+    get_remote_delegation_progress_payload()
+        .and_then(|p| p.message)
+        .filter(|s| !s.trim().is_empty())
+}
+
+/// Mirrors Java `remoteProgressMcpTaskId()`.
+pub fn remote_progress_mcp_task_id() -> Option<String> {
+    get_remote_delegation_progress_payload()
+        .and_then(|p| p.mcp_task_id)
+        .filter(|s| !s.trim().is_empty())
+}
+
+/// Mirrors Java `remoteProgressA2aTaskId()`.
+pub fn remote_progress_a2a_task_id() -> Option<String> {
+    get_remote_delegation_progress_payload()
+        .and_then(|p| p.a2a_task_id)
+        .filter(|s| !s.trim().is_empty())
+}
+
+/// Mirrors Java `remoteProgressToolName()`.
+pub fn remote_progress_tool_name() -> Option<String> {
+    get_remote_delegation_progress_payload()
+        .and_then(|p| p.tool_name)
+        .filter(|s| !s.trim().is_empty())
+}
+
 pub fn bind_mcp_async_task_progress_payload(payload: Option<McpAsyncTaskProgressPayload>) {
     let _ = with_state(|s| s.mcp_async_payload = payload);
 }
@@ -385,6 +425,28 @@ mod tests {
             bind_mcp_async_task_progress_payload(Some(payload));
             let v = get_mcp_async_task_progress_payload().unwrap();
             assert_eq!(v.stage(), "working");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn remote_progress_convenience_readers() {
+        bind_task_scope(Some("t".into()), async {
+            bind_remote_delegation_progress_stage(Some("tl-stage"));
+            assert_eq!(remote_progress_stage().as_deref(), Some("tl-stage"));
+            assert!(remote_progress_message().is_none());
+
+            let p = RemoteDelegationProgressPayload::new("sa", "payload-stage")
+                .with_message("hello")
+                .with_mcp_task_id("m1")
+                .with_a2a_task_id("a1")
+                .with_tool_name("navi-agent");
+            bind_remote_delegation_progress_payload(Some(p));
+            assert_eq!(remote_progress_stage().as_deref(), Some("payload-stage"));
+            assert_eq!(remote_progress_message().as_deref(), Some("hello"));
+            assert_eq!(remote_progress_mcp_task_id().as_deref(), Some("m1"));
+            assert_eq!(remote_progress_a2a_task_id().as_deref(), Some("a1"));
+            assert_eq!(remote_progress_tool_name().as_deref(), Some("navi-agent"));
         })
         .await;
     }

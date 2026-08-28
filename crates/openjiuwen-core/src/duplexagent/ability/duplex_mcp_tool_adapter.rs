@@ -25,7 +25,7 @@ use crate::duplexagent::base::duplex_host_agent::DuplexHostAgent;
 use crate::foundation::llm::message::ToolMessage;
 use crate::foundation::llm::tool_call::ToolCall;
 use crate::foundation::tool::mcp::task::{
-    mcp_task_tool_card::upgrade, McpTaskClient, McpTaskClientCapabilities,
+    upgrade, McpTaskClient, McpTaskClientCapabilities,
 };
 use crate::foundation::tool::tool_card::{Tool, ToolCard};
 use crate::foundation::tool::tool_info::ToolInfo;

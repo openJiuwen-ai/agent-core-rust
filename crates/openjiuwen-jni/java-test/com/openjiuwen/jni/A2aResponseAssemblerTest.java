@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 2c-β-7 A2A transport sink regression — CI-safe (no model endpoint, no Spring,
  * runs in the default {@code mvn test}). Verifies the sealed-hierarchy entry
  * point {@link A2aResponseAssembler}: a Rust {@code JsonRpcResponse} JSON value
- * (the wire shape {@code openjiuwen_core::extension::a2a::dispatch} produces) is
+ * (the wire shape {@code openjiuwen_core::extension::a2a::json_rpc_dispatch} produces) is
  * re-armed as an SDK {@link A2AResponse} such that {@link JsonUtil#toJson}
  * reproduces the same A2A-spec wire shape (jsonrpc/id/result|error) the Rust
  * dispatch emitted — so the demo SSE controller's {@code JsonUtil.toJson}

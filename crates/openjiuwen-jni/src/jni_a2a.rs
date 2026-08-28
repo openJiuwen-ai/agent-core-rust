@@ -33,7 +33,7 @@ use tokio::sync::oneshot;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
-use openjiuwen_core::extension::a2a::dispatch::{handle_jsonrpc_request, DispatchResult};
+use openjiuwen_core::extension::a2a::json_rpc_dispatch::{handle_jsonrpc_request, DispatchResult};
 use openjiuwen_core::extension::a2a::server::{
     build_card_from_json, serve_with_shutdown, DefaultRequestHandler, InMemoryTaskStore,
 };
@@ -74,7 +74,7 @@ struct StreamSlot {
 /// Per-stream slot for the **server transport** pull-mode bridge (Chunk C).
 /// Each item is one serialized `JsonRpcResponse` JSON value (the SSE `data:`
 /// payload). Same pull-mode shape as the client `StreamSlot`, but carries the
-/// wire-format `serde_json::Value`s that `dispatch::handle_jsonrpc_request`
+/// wire-format `serde_json::Value`s that `json_rpc_dispatch::handle_jsonrpc_request`
 /// produces for `DispatchResult::Stream`.
 struct ServerStreamSlot {
     rx: Mutex<Option<mpsc::Receiver<Result<serde_json::Value, String>>>>,

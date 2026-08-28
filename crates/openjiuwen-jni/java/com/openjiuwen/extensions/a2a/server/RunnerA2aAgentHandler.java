@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit;
  * <p><b>Execution is sunk to Rust.</b> This shell has no A2A agent executor:
  * inbound JSON-RPC goes {@code A2aJsonRpcController} → {@link
  * com.openjiuwen.extensions.a2a.server.transport.JsonRpcTransportWrapper} →
- * {@code JniA2aServer.nativeHandleRequest} → Rust {@code dispatch::handle_jsonrpc_request}
+ * {@code JniA2aServer.nativeHandleRequest} → Rust {@code json_rpc_dispatch::handle_jsonrpc_request}
  * → {@code DefaultRequestHandler<RustA2aExecutor>}. The Rust executor
  * ({@code a2a_server_executor.rs}) owns what the Java gold kernel put in this
  * class: {@code drive_agent} / {@code drive_duplex_react_agent} mirror

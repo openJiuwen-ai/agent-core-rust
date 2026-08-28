@@ -18,10 +18,9 @@ package com.openjiuwen.core.foundation.tool.mcp.client;
  * {@code foundation/tool/mcp/}: {@code streamable_http_client.rs},
  * {@code sse_client.rs}, {@code stdio_client.rs}).
  *
- * <p>Task-RPC capability ({@link
- * com.openjiuwen.core.foundation.tool.mcp.task.McpTaskClientCapabilities}) is
- * implemented directly by {@code JniMcpClient}, so no wrapper indirection is
- * needed either.
+ * <p>Task-RPC capability is implemented in Rust ({@code McpTaskClient} +
+ * {@code AsyncMcpTool}) after {@code JniRunner.nativeRegisterMcpTools} registers
+ * native tool instances. {@code JniMcpClient} is transport-only.
  *
  * <p>The class and {@link #ensureRegistered()} remain because callers in this
  * shell ({@code DuplexAbilityManager} static init, {@code

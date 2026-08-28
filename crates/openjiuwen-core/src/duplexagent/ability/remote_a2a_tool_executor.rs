@@ -83,6 +83,9 @@ pub fn apply_remote_agent_arg_defaults(tool_call: &mut ToolCall, session: Option
         // `RemoteA2aToolExecutor.execute`'s
         // `putIfAbsent("conversation_id", sessionId + ":" + callId)` — a
         // per-call unique id, NOT the sticky delegate format.
+        // Sticky multi-turn resume depends on HostDelegationRail rewriting
+        // tool_args and the ability-manager body preferring those args
+        // (Java `inputs.getToolArgs()` → `toolCall.setArguments`).
         if let Some(session_id) = session
             .and_then(|s| s.as_agent_session_api())
             .map(|s| s.session_id().to_string())

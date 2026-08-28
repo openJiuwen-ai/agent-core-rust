@@ -22,7 +22,12 @@ use openjiuwen_core::controller::schema::controller_output::{
 };
 use openjiuwen_core::controller::schema::data_frame::DataFrame;
 use openjiuwen_core::controller::schema::event::InputEvent;
+use openjiuwen_core::foundation::tool::mcp::task::metadata::task_support_from_tool_map;
+use openjiuwen_core::foundation::tool::mcp::task::mcp_task_tool_cards::register_task_support;
+use openjiuwen_core::foundation::tool::mcp::task::support_mode::McpTaskSupportMode;
+use openjiuwen_core::foundation::tool::mcp::{McpTool, McpToolCard};
 use openjiuwen_core::foundation::tool::tool_card::{Tool, ToolCard};
+use openjiuwen_core::runner::resource::ResourceMgr as RustResourceMgr;
 use openjiuwen_core::runner::runner::Runner;
 use openjiuwen_core::runner::runner_config::RunnerConfig as RustRunnerConfig;
 use openjiuwen_core::session::session::create_agent_session;
@@ -89,6 +94,11 @@ pub fn register_runner_methods(env: &mut JNIEnv) {
                 "(Lcom/openjiuwen/jni/JniToolCallback;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
             ),
             fn_ptr: runner_native_add_callback_tool as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeRegisterMcpTools"),
+            sig: jni::strings::JNIString::from("(JLjava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
+            fn_ptr: runner_native_register_mcp_tools as *mut std::ffi::c_void,
         },
     ];
 
@@ -413,6 +423,100 @@ pub extern "system" fn runner_native_add_callback_tool(
     new_jstring(&mut env, &format!("added_callback_{}", tool_name))
 }
 
+/// Register MCP tool instances as native Rust [`McpTool`] in `Runner::global()`,
+/// sharing the live [`JniMcpClient`] handle from `MCP_REGISTRY`. Enables the
+/// duplex rust path to wrap tools as [`AsyncMcpTool`] instead of routing
+/// through [`JniCallbackTool`].
+#[no_mangle]
+pub extern "system" fn runner_native_register_mcp_tools(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jni::sys::jlong,
+    tools_json: JString,
+    tag: JString,
+) -> jstring {
+    let tools_str = extract_jstring(&mut env, tools_json);
+    let tag_str = extract_jstring(&mut env, tag);
+    let result = crate::TOKIO_RUNTIME.block_on(async {
+        register_mcp_tools_from_handle(handle, &tools_str, &tag_str).await
+    });
+    match result {
+        Ok(count) => new_jstring(
+            &mut env,
+            &format!("registered_mcp_tools_{}", count),
+        ),
+        Err(e) => jni_error_json(&mut env, &e, 182101),
+    }
+}
+
+/// Register native [`McpTool`] instances for each card JSON entry.
+pub(crate) async fn register_mcp_tools_for_client(
+    client: std::sync::Arc<dyn openjiuwen_core::foundation::tool::mcp::McpClient>,
+    tools_json: &str,
+    tag: &str,
+) -> Result<usize, String> {
+    let items: Vec<serde_json::Value> =
+        serde_json::from_str(tools_json).map_err(|e| format!("parse tools json: {}", e))?;
+    let mut count = 0usize;
+    for raw in items {
+        let mut card: McpToolCard = serde_json::from_value(raw.clone())
+            .map_err(|e| format!("parse mcp tool card: {}", e))?;
+        if card.name.trim().is_empty() {
+            continue;
+        }
+        let support = task_support_from_tool_map(&raw);
+        if !card.id.is_empty() && support != McpTaskSupportMode::Forbidden {
+            register_task_support(&card.id, support.as_str());
+        }
+        if card.id.is_empty() {
+            card.id = RustResourceMgr::generate_mcp_tool_id(
+                &card.server_id,
+                &card.server_name,
+                &card.name,
+            );
+        }
+        let tool_id = card.id.clone();
+        let tool_name = card.name.clone();
+        let mcp_tool: std::sync::Arc<dyn Tool> =
+            std::sync::Arc::new(McpTool::new(client.clone(), card, tool_id.clone()));
+        register_mcp_tool_instance(mcp_tool, &tool_id, &tool_name, tag).await;
+        count += 1;
+    }
+    Ok(count)
+}
+
+async fn register_mcp_tools_from_handle(
+    handle: jni::sys::jlong,
+    tools_json: &str,
+    tag: &str,
+) -> Result<usize, String> {
+    let client = crate::jni_mcp::mcp_client_by_handle(handle)
+        .await
+        .ok_or_else(|| "MCP client handle not found".to_string())?;
+    register_mcp_tools_for_client(client, tools_json, tag).await
+}
+
+async fn register_mcp_tool_instance(
+    tool: std::sync::Arc<dyn Tool>,
+    tool_id: &str,
+    tool_name: &str,
+    tag: &str,
+) {
+    let mgr = Runner::global();
+    let mut guard = mgr.write().await;
+    guard.add_tool_with_id(tool_id, tool.clone(), tag);
+    if tool_name != tool_id {
+        guard.add_tool_with_id(tool_name, tool, tag);
+    }
+    log::info!(
+        "register_mcp_tool: registered id={} name={} tag={} (total={})",
+        tool_id,
+        tool_name,
+        tag,
+        guard.list_tools().len()
+    );
+}
+
 /// Register a callback tool into `Runner::global()` under both its card id
 /// and card name with `tag` (mirrors Java `ResourceMgr.addTool`, which keys
 /// the instance by id, by name, and by `tag:id`). Factored out of the JNI
@@ -517,5 +621,68 @@ mod tests {
         let mgr = Runner::global();
         let guard = mgr.read().await;
         assert!(guard.get_tool("b6_test_tool_2").is_some());
+    }
+
+    struct MockMcpClient;
+
+    #[async_trait::async_trait]
+    impl openjiuwen_core::foundation::tool::mcp::McpClient for MockMcpClient {
+        async fn connect(&self, _retry_times: u32, _timeout: f32) -> Result<bool, BaseError> {
+            Ok(true)
+        }
+        async fn disconnect(&self, _timeout: f32) -> Result<bool, BaseError> {
+            Ok(true)
+        }
+        async fn list_tools(
+            &self,
+            _timeout: f32,
+        ) -> Result<Vec<McpToolCard>, BaseError> {
+            Ok(vec![])
+        }
+        async fn call_tool(
+            &self,
+            _tool_name: &str,
+            _arguments: &serde_json::Value,
+            _timeout: f32,
+        ) -> Result<openjiuwen_core::foundation::tool::mcp::McpToolResult, BaseError> {
+            Ok(openjiuwen_core::foundation::tool::mcp::McpToolResult::Text(
+                "ok".into(),
+            ))
+        }
+        fn server_path(&self) -> &str {
+            "mock://mcp"
+        }
+    }
+
+    #[tokio::test]
+    async fn register_mcp_tools_exposes_as_mcp_tool_for_duplex_wrap() {
+        let tag = "mcp-bridge-tag";
+        let tools_json = serde_json::json!([{
+            "id": "srv.mock.echo",
+            "name": "echo",
+            "server_id": "srv",
+            "server_name": "mock",
+            "description": "echo tool",
+            "input_params": {"type": "object"},
+            "execution": {"taskSupport": "required"}
+        }])
+        .to_string();
+        let client: std::sync::Arc<dyn openjiuwen_core::foundation::tool::mcp::McpClient> =
+            std::sync::Arc::new(MockMcpClient);
+
+        let count = register_mcp_tools_for_client(client, &tools_json, tag)
+            .await
+            .expect("register");
+        assert_eq!(count, 1);
+
+        let mgr = Runner::global();
+        let guard = mgr.read().await;
+        let tool = guard
+            .get_tool_with_tag("echo", &[tag.to_string()], TagMatchStrategy::All)
+            .expect("tool registered by name+tag");
+        assert!(
+            tool.as_mcp_tool().is_some(),
+            "duplex resolve_duplex_mcp_tool requires as_mcp_tool()"
+        );
     }
 }

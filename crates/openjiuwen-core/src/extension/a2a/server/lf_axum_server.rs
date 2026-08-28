@@ -1,0 +1,212 @@
+//! LF SDK **axum** A2A HTTP server (`nativeServe` path).
+//!
+//! **Naming:** not a twin of Java gold `OpenJiuwenA2aServer` — gold’s default
+//! path is Spring `A2aJsonRpcController` + `JsonRpcTransportWrapper`. This
+//! module owns listen/bind itself via `a2a_server_lf` axum routers
+//! (`jsonrpc_router` / `agent_card_router`) for rust-native serve and
+//! round-trip tests (echo executor, SSE, `*_chunk` filtering).
+//!
+//! ## Wire compatibility
+//! The LF server speaks A2A v1 spec method names (`message/send` /
+//! `message/stream`), the same as the LF client. (The Python nav/pc servers
+//! additionally accept legacy Google names via `enable_v0_3_compat`; the LF
+//! server doesn't, which is fine since LF clients use v1 names.)
+//!
+//! ## Demo echo handler (stage 4 round-trip)
+//! [`EchoExecutor`] streams back `echo_chunk` artifacts (one per character of
+//! the reply) and a terminal `echo_result` artifact, then a `Task(Completed)`.
+//! This mirrors nav/pc's `_chunk` / `_result` convention exactly, so the
+//! stage-1 client's `collect_final_text` filter can be validated end-to-end
+//! without depending on the (separately buggy) nav server.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use a2a_server::agent_card::agent_card_router;
+use a2a_server::jsonrpc::jsonrpc_router;
+
+use crate::extension::a2a::{DEFAULT_INPUT_MODES, DEFAULT_OUTPUT_MODES};
+
+// Re-export the LF SDK types the JNI server bridge (`openjiuwen-jni`) needs to
+// impl `AgentExecutor` and build `StreamResponse`s, so the jni crate doesn't
+// depend on a2a-lf / a2a-server-lf directly (mirrors the MCP bridge pattern of
+// going through openjiuwen-core's public surface).
+pub use a2a::{
+    A2AError, AgentCapabilities, AgentCard, AgentInterface, AgentProvider, AgentSkill, Artifact,
+    Message, Part, PartContent, Role, StreamResponse, Task, TaskArtifactUpdateEvent, TaskId,
+    TaskState, TaskStatus, TaskStatusUpdateEvent, TRANSPORT_PROTOCOL_JSONRPC,
+};
+pub use a2a_server::{
+    AgentExecutor, DefaultRequestHandler, ExecutorContext, InMemoryTaskStore, StaticAgentCard,
+};
+// Re-export from agent_card_builder so existing `server::build_card_from_json` /
+// `server::serve_echo` callers (JNI, Py) keep working after the split.
+pub use crate::extension::a2a::agent_card_builder::{build_card_from_json, serve_echo};
+use futures::stream::{BoxStream, StreamExt};
+use tokio::net::TcpListener;
+
+use crate::common::exception::{build_error, BaseError, StatusCode};
+
+/// Serve an A2A agent on `addr`. Generic over the executor so the concrete
+/// `impl AgentExecutor` is threaded all the way to `DefaultRequestHandler::new`
+/// (which takes an owned `impl AgentExecutor`, not a trait object).
+///
+/// Mounts:
+/// - `POST /a2a/jsonrpc/` — JSON-RPC (`message/send`, `message/stream`, ...)
+/// - `GET /.well-known/agent-card.json` — the agent card
+///
+/// The JSON-RPC path matches the nav/pc convention (and what the client's
+/// `endpoint` URL points at). The agent card's `supported_interfaces[0].url`
+/// should be `http://<host>:<port>/a2a/jsonrpc/`.
+///
+/// Returns when the server stops (listener/bind error or graceful shutdown).
+pub async fn serve<E: AgentExecutor>(
+    card: AgentCard,
+    executor: E,
+    addr: SocketAddr,
+) -> Result<(), BaseError> {
+    // No graceful shutdown - runs until the process exits or the listener
+    // errors. Callers that need a shutdown handle (e.g. JNI `nativeShutdown`)
+    // use [`serve_with_shutdown`] instead. No /health route (use
+    // `serve_with_shutdown` directly to mount one).
+    serve_with_shutdown(card, executor, addr, std::future::pending(), None).await
+}
+
+/// Like [`serve`], but stops accepting new connections and drains when
+/// `shutdown` completes (axum `with_graceful_shutdown`). Used by the JNI
+/// server surface: `nativeServe` spawns this on the tokio runtime with a
+/// oneshot receiver as `shutdown`; `nativeShutdown` sends on it.
+///
+/// `health_json`: when `Some`, additionally mounts `GET /health` returning that
+/// JSON (see [`serve_with_listener`]); `None` mounts no health route.
+pub async fn serve_with_shutdown<E, F>(
+    card: AgentCard,
+    executor: E,
+    addr: SocketAddr,
+    shutdown: F,
+    health_json: Option<serde_json::Value>,
+) -> Result<(), BaseError>
+where
+    E: AgentExecutor,
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    let listener = TcpListener::bind(addr)
+        .await
+        .map_err(|e| build_error(StatusCode::SysOperationError, format!("bind {addr}: {e}")))?;
+    serve_with_listener(card, executor, listener, shutdown, health_json).await
+}
+
+/// Like [`serve_with_shutdown`] but accepts a pre-bound [`TcpListener`].
+/// Tests bind on `127.0.0.1:0` (OS-assigned port) so they don't collide;
+/// callers that already hold a listener (e.g. sharing a port with a Java
+/// sidecar) can also use this directly. The handler/router wiring is identical
+/// to [`serve_with_shutdown`].
+///
+/// `health_json`: when `Some(body)`, additionally mounts
+/// `GET /health` returning `body` as JSON (used by the PyO3 nav/pc A2A server
+/// so the WebUI can probe which core — python/rust — the server runs on, mirroring
+/// the jiuwen_sa `/health` probe). `None` mounts no health route.
+pub async fn serve_with_listener<E, F>(
+    card: AgentCard,
+    executor: E,
+    listener: TcpListener,
+    shutdown: F,
+    health_json: Option<serde_json::Value>,
+) -> Result<(), BaseError>
+where
+    E: AgentExecutor,
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    let handler = Arc::new(DefaultRequestHandler::new(
+        executor,
+        InMemoryTaskStore::default(),
+    ));
+    // jsonrpc_router mounts its route at "/"; nest it under /a2a/jsonrpc so the
+    // POST endpoint is /a2a/jsonrpc/ (trailing slash, matching the nav/pc
+    // convention and the client's endpoint URL). axum's nest matches both
+    // /a2a/jsonrpc and /a2a/jsonrpc/ when the inner router has route "/".
+    let jsonrpc = axum::Router::new().nest("/a2a/jsonrpc/", jsonrpc_router(handler));
+    let card_router = agent_card_router(Arc::new(StaticAgentCard::new(card)));
+    let mut app = jsonrpc.merge(card_router);
+    if let Some(body) = health_json {
+        // GET /health — mirrors jiuwen_sa's /health (returns core_backend + model).
+        // Wrapped in `axum::Json` so the response Content-Type is application/json.
+        app = app.route(
+            "/health",
+            axum::routing::get(move || async move { axum::Json(body) }),
+        );
+    }
+
+    let addr = listener
+        .local_addr()
+        .map(|a| a.to_string())
+        .unwrap_or_else(|_| "unknown".to_string());
+    log::info!("a2a server listening on {addr}");
+    axum::serve(listener, app.into_make_service())
+        .with_graceful_shutdown(shutdown)
+        .await
+        .map_err(|e| build_error(StatusCode::SysOperationError, format!("axum serve: {e}")))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extension::a2a::agent_card_builder::{echo_agent_card, EchoExecutor};
+
+    #[test]
+    fn echo_agent_card_has_jsonrpc_interface() {
+        let card = echo_agent_card("http://127.0.0.1:9999/a2a/jsonrpc/");
+        assert_eq!(card.name, "rust-echo");
+        assert_eq!(card.supported_interfaces.len(), 1);
+        assert_eq!(card.supported_interfaces[0].protocol_binding, "JSONRPC");
+        assert_eq!(card.capabilities.streaming, Some(true));
+    }
+
+    /// End-to-end round-trip: bind a server on an OS-assigned port, send a
+    /// `message/send` via the real LF client, and assert the echo reply. This
+    /// exercises the whole server transport stack (axum router → jsonrpc_router
+    /// → DefaultRequestHandler → EchoExecutor → SSE stream back to the client)
+    /// that `nativeServe` will hand Java in B-2.
+    #[tokio::test]
+    async fn serve_with_listener_echo_round_trip() {
+        use crate::extension::a2a::client::LfA2aClient;
+        use crate::extension::a2a::{A2aClient, A2aClientConfig};
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let endpoint = format!("http://{addr}/a2a/jsonrpc/");
+        let card = echo_agent_card(&endpoint);
+
+        let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            serve_with_listener(
+                card,
+                EchoExecutor,
+                listener,
+                async move {
+                    let _ = shutdown_rx.await;
+                },
+                None,
+            )
+            .await
+        });
+
+        // Let the server start accepting connections before we send.
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+
+        let client = LfA2aClient::new(A2aClientConfig::new(endpoint.clone()));
+        let reply = client
+            .send_message(&serde_json::json!({"query": "hello"}), 30.0)
+            .await
+            .expect("send_message should succeed");
+
+        assert!(
+            reply.contains("echo: hello"),
+            "expected echo reply containing 'echo: hello', got: {reply}"
+        );
+
+        let _ = shutdown_tx.send(());
+        let _ = server.await;
+    }
+}

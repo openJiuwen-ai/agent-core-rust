@@ -1,10 +1,14 @@
-//! JSON-RPC dispatch for the A2A server transport — **transport-layer sink**.
+//! JSON-RPC method-table dispatch for the A2A server — **transport-layer sink**.
 //!
-//! Mirrors `a2a_server_lf::jsonrpc` (the SDK's axum dispatch) but returns pure
-//! [`DispatchResult`] values instead of `axum::response::Response`, so a
-//! non-axum host (the JNI bridge called from a Spring MVC controller) can drive
-//! the same dispatch + `RequestHandler` + SSE stream-assembly logic that the
-//! SDK's axum router uses.
+//! **Naming:** no same-named file under Java gold `extensions/a2a`. Gold keeps
+//! this capability inside the a2a-java-sdk (`JSONRPCHandler`), invoked via
+//! `JsonRpcTransportWrapper`. This module is the rust sink of that SDK
+//! dispatch (from `a2a_server_lf::jsonrpc`), lifted out of axum so Spring/JNI
+//! can call it.
+//!
+//! Mirrors `a2a_server_lf::jsonrpc` but returns pure [`DispatchResult`] values
+//! instead of `axum::response::Response`, so a non-axum host (JNI from Spring
+//! MVC) can drive the same dispatch + `RequestHandler` + SSE stream-assembly.
 //!
 //! This is **not new capability** — it is the existing SDK dispatch (method
 //! table → `RequestHandler` trait → `JsonRpcResponse` / SSE stream) lifted out

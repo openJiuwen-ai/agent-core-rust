@@ -23,7 +23,7 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Re-arms a Rust {@code JsonRpcResponse} JSON value (the A2A wire shape
- * produced by {@code openjiuwen_core::extension::a2a::dispatch}) as an SDK
+ * produced by {@code openjiuwen_core::extension::a2a::json_rpc_dispatch}) as an SDK
  * {@link A2AResponse} the Spring demo controller can serialize — **the only
  * place the sealed {@code A2AResponse} hierarchy is entered.**
  *

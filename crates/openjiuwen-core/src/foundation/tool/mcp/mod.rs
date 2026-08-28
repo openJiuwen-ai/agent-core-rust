@@ -18,7 +18,24 @@
 //! and exposes `list_tools` / `call_tool` to the host language. The Rust ReAct
 //! loop does not directly reference MCP — tools surfaced from MCP are wrapped
 //! into the ability manager by the host (see jiuwen_sa_java's McpToolRegistrar).
-
+//!
+//! # Java gold (`openjiuwen_extension` …/foundation/tool/mcp) mapping
+//!
+//! Task/contract types under [`task`] are near 1:1 with Java. Official MCP SDK
+//! adapter classes from Java extension have **no same-named modules** here —
+//! rust uses rmcp / native HTTP instead:
+//!
+//! | Java gold | Rust equivalent |
+//! |-----------|-----------------|
+//! | `client/SdkMcpClient` | `stdio_client` / `streamable_http_client` / `sse_client` / `abstract_http_client` + `build_client` |
+//! | `client/SdkTransportSupport` | `normalize_client_type` + HTTP client setup (inlined) |
+//! | `client/SdkMcpToolResultMapper` | `normalizer` + client `call_tool` result path |
+//! | `client/McpDynamicAuthRequestCustomizer` | `McpServerConfig.auth_headers` applied in `abstract_http_client` |
+//! | `client/McpTransportHttpClientSupport` | reqwest build inlined in `abstract_http_client` |
+//! | `client/McpTaskClientRegistrar` | `register_provider` / `build_client` (no SPI registrar class) |
+//! | `task/McpSdkRpcSupport` | `McpClient::send_custom_request` / peer `send_request` (see `task::rpc_steps`) |
+//! | `McpInvokeResultNormalizer` | `normalizer` |
+//! | `McpTransportFailures` | `mcp_transport_failures` |
 pub mod abstract_http_client;
 pub mod mcp_transport_failures;
 pub mod mcp_server_config;

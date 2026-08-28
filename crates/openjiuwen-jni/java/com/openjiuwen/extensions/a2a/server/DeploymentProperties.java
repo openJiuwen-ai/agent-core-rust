@@ -4,19 +4,37 @@
 
 package com.openjiuwen.extensions.a2a.server;
 
+import com.openjiuwen.extensions.a2a.common.A2aConstants;
 import com.openjiuwen.extensions.a2a.common.A2aUrlUtils;
 
 /**
  * Deployment properties for exposing the A2A HTTP endpoint.
+ *
+ * <p>Aligned with Java gold {@code openjiuwen_extension} {@code DeploymentProperties}
+ * so demo agent-card URLs and transport registration match when switching jars.
  */
-public record DeploymentProperties(String host, int port, String contextPath) {
+public record DeploymentProperties(String host, int port, String contextPath, boolean secure) {
 
     private static final String DEFAULT_HOST = "localhost";
 
+    public DeploymentProperties(String host, int port, String contextPath) {
+        this(host, port, contextPath, false);
+    }
+
     public String resolveBaseUrl() {
-        String normalizedHost = host != null && !host.isBlank() ? host : DEFAULT_HOST;
+        String normalizedHost = resolveAdvertisedHost();
         String normalizedPath = normalizePath(contextPath);
-        return "http://" + normalizedHost + ":" + port + normalizedPath;
+        String scheme = secure ? "https" : "http";
+        return scheme + "://" + normalizedHost + ":" + port + normalizedPath;
+    }
+
+    /** Host clients should use; {@code 0.0.0.0} bind address is not reachable externally. */
+    public String resolveAdvertisedHost() {
+        String normalizedHost = host != null && !host.isBlank() ? host.trim() : DEFAULT_HOST;
+        if ("0.0.0.0".equals(normalizedHost) || "::".equals(normalizedHost) || "*".equals(normalizedHost)) {
+            return DEFAULT_HOST;
+        }
+        return normalizedHost;
     }
 
     public String resolveJsonRpcUrl() {
@@ -26,20 +44,29 @@ public record DeploymentProperties(String host, int port, String contextPath) {
     public String resolveTransportPath() {
         String normalizedPath = normalizePath(contextPath);
         if (normalizedPath.isEmpty()) {
-            return A2aServerConstants.JSON_RPC_PATH;
+            return A2aConstants.JSON_RPC_PATH;
         }
-        return normalizedPath + A2aServerConstants.JSON_RPC_PATH;
+        return normalizedPath + A2aConstants.JSON_RPC_PATH;
     }
 
     public String resolveTransportHost() {
-        return host != null && !host.isBlank() ? host : DEFAULT_HOST;
+        return resolveAdvertisedHost();
     }
 
     private static String normalizePath(String path) {
-        if (path == null || path.isBlank() || "/".equals(path)) {
+        if (path == null || path.isBlank()) {
             return "";
         }
-        return path.startsWith("/") ? path : "/" + path;
+        String trimmed = path.trim();
+        int start = 0;
+        int end = trimmed.length();
+        while (start < end && trimmed.charAt(start) == '/') {
+            start++;
+        }
+        while (end > start && trimmed.charAt(end - 1) == '/') {
+            end--;
+        }
+        return start == end ? "" : "/" + trimmed.substring(start, end);
     }
 
     public static Builder builder() {
@@ -50,6 +77,7 @@ public record DeploymentProperties(String host, int port, String contextPath) {
         private String host;
         private Integer port;
         private String contextPath;
+        private boolean secure;
 
         public Builder host(String host) {
             this.host = host;
@@ -66,11 +94,16 @@ public record DeploymentProperties(String host, int port, String contextPath) {
             return this;
         }
 
+        public Builder secure(boolean secure) {
+            this.secure = secure;
+            return this;
+        }
+
         public DeploymentProperties build() {
             if (port == null) {
                 throw new IllegalArgumentException("port must be configured");
             }
-            return new DeploymentProperties(host, port, contextPath);
+            return new DeploymentProperties(host, port, contextPath, secure);
         }
     }
 }

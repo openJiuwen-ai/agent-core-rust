@@ -24,7 +24,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -44,21 +43,6 @@ public class ResourceMgr {
 
     /** MCP server registrations keyed by serverId, holding the live client and discovered tools. */
     private final ConcurrentHashMap<String, McpServerResource> mcpServerResources = new ConcurrentHashMap<>();
-
-    /**
-     * Wrapper applied to every MCP client before it's bound into an {@link McpTool}.
-     * <p>
-     * Default is identity. A host extension layer (e.g. cockpit) that needs the
-     * client to also implement task-RPC capabilities sets this to a wrapper that
-     * returns an adapter backed by the underlying {@link McpClient} (so task RPC
-     * is routed through the Rust rmcp kernel via {@code sendCustomRequest}).
-     * <p>
-     * Core keeps this injection point as a plain {@code Function&lt;McpClient, McpClient&gt;}
-     * (both type params are core types) so core stays free of any extension
-     * types. A host that has no extension layer leaves this as identity and MCP
-     * tools call {@code McpClient.callTool} directly.
-     */
-    public static volatile Function<McpClient, McpClient> MCP_TOOL_WRAPPER = Function.identity();
 
     /** A registered MCP server: its config, live client, and the tools discovered from it. */
     private static final class McpServerResource {
@@ -108,17 +92,17 @@ public class ResourceMgr {
     // ========== 2c-β-6 tool dispatch bridge (java instance -> rust Runner::global) ==========
 
     /**
-     * 2c-β-6 tool dispatch bridge: forward the registered tool instance to the
-     * Rust {@code Runner::global()} resource manager (wrapped as a JNI
-     * callback tool) so the Rust duplex {@code ReactLoop}'s
-     * {@code get_tool_from_resource_mgr} — which reads the Rust global
-     * registry, not this Java one — can resolve and really execute it.
-     * Mirrors singleagent {@code ReActAgent.registerTool}'s sink, but keyed
-     * process-globally (the duplex dispatch is not per-agent). A sink failure
-     * (native lib absent, agent-free JVM) must never break the Java-side add —
-     * swallow and warn, mirroring the {@code registerCallback} contract.
+     * Sink a Java tool instance into the Rust {@code Runner::global()} resource
+     * manager. MCP tools backed by {@link com.openjiuwen.jni.JniMcpClient} are
+     * registered as native Rust {@code McpTool} via
+     * {@link #sinkMcpToolsToRust} instead — skip the callback bridge so duplex
+     * {@code AsyncMcpTool} can attach.
      */
     private void sinkToolInstanceToRust(Tool tool, String tag) {
+        if (tool instanceof McpTool mcpTool
+                && mcpTool.getMcpClient() instanceof com.openjiuwen.jni.JniMcpClient) {
+            return;
+        }
         try {
             com.openjiuwen.jni.JniRunner.nativeAddCallbackTool(
                     toJniCallback(tool), toolCardJson(tool), tag == null ? "" : tag);
@@ -126,6 +110,27 @@ public class ResourceMgr {
             com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
                     "addTool (rust dispatch bridge) failed for tool "
                             + tool.getCard().getName() + ": " + t);
+        }
+    }
+
+    /**
+     * Register discovered MCP tool cards as native Rust {@code McpTool}
+     * instances sharing the live {@link com.openjiuwen.jni.JniMcpClient} handle.
+     */
+    private void sinkMcpToolsToRust(
+            com.openjiuwen.jni.JniMcpClient client,
+            List<McpToolCard> cards,
+            String tag) {
+        if (cards == null || cards.isEmpty()) {
+            return;
+        }
+        try {
+            String json = com.openjiuwen.core.common.schema.BridgeMappers.SNAKE.writeValueAsString(cards);
+            com.openjiuwen.jni.JniRunner.nativeRegisterMcpTools(
+                    client.getHandle(), json, tag == null ? "" : tag);
+        } catch (Throwable t) {
+            com.openjiuwen.core.common.logging.Loggers.AGENT.warning(
+                    "addMcpServer (rust McpTool bridge) failed: " + t.getMessage());
         }
     }
 
@@ -411,6 +416,7 @@ public class ResourceMgr {
         }
 
         List<Tool> tools = new ArrayList<>();
+        List<McpToolCard> cardsForRust = new ArrayList<>();
         for (Object raw : rawCards) {
             McpToolCard card = toMcpToolCard(raw);
             if (card == null || card.getName() == null || card.getName().isBlank()) {
@@ -420,12 +426,14 @@ public class ResourceMgr {
             card.setId(compositeId);
             card.setServerId(serverId);
             card.setServerName(serverName);
-            // Apply the host extension wrapper (default identity) so an extension
-            // layer can surface capabilities (task RPC) without core depending
-            // on extension types.
-            McpTool tool = new McpTool(MCP_TOOL_WRAPPER.apply(client), card);
+            cardsForRust.add(card);
+            McpTool tool = new McpTool(client, card);
             addTool(tool, tagStr);
             tools.add(tool);
+        }
+
+        if (client instanceof com.openjiuwen.jni.JniMcpClient jniClient) {
+            sinkMcpToolsToRust(jniClient, cardsForRust, tagStr);
         }
 
         if (serverId != null) {

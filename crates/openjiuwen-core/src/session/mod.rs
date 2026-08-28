@@ -1,4 +1,9 @@
 pub mod agent_session;
+pub mod session_stream_ref_registry;
+pub mod task_scoped_agent_session_api;
+
+pub use session_stream_ref_registry::SessionStreamRefRegistry;
+pub use task_scoped_agent_session_api::TaskScopedAgentSessionApi;
 
 // First-class re-export: `SessionApi` is the minimal session interface consumed
 // by the operator framework and controllers. Mirrors the pattern other modules

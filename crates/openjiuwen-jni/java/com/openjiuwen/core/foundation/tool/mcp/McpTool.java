@@ -35,6 +35,11 @@ public class McpTool extends Tool {
         this.mcpClient = mcpClient;
     }
 
+    /** Underlying MCP transport client (shared per server). */
+    public McpClient getMcpClient() {
+        return mcpClient;
+    }
+
     @Override
     public Object invoke(Map<String, Object> inputs, Map<String, Object> kwargs) throws Exception {
         Map<String, Object> arguments = inputs != null ? inputs : Map.of();
