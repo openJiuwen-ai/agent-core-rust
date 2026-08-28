@@ -325,19 +325,17 @@ impl DuplexAbilityManager {
             firer,
             |ctx| {
                 let kwargs = invoke_kwargs.clone();
-                // Rebuild the tool call from `ctx.inputs` so a before rail's
-                // `tool_args` rewrite (HOST conversation_id / subtask defaults)
-                // reaches dispatch — Java body reads `inputs.getToolArgs()`.
-                let call: ToolCall =
-                    serde_json::from_value::<ToolCallInputsWithMeta>(ctx.inputs.clone())
-                        .ok()
-                        .and_then(|i| {
-                            i.base
-                                .tool_call
-                                .as_ref()
-                                .and_then(|v| serde_json::from_value(v.clone()).ok())
-                        })
-                        .unwrap_or_else(|| single_tool_call.clone());
+                // Mirror Java `railedExecuteSingleToolCall` body:
+                //   if (inputs.getToolArgs() != null) toolCall.setArguments(...)
+                // Prefer `tool_args` over nested `tool_call.arguments` so HOST
+                // `HostDelegationRail`'s sticky `conversation_id`
+                // (`session:delegate:navi-agent`) reaches A2A. Reading only
+                // `tool_call` dropped the rewrite and fell back to per-call
+                // `session:callId` / bare `navi-agent`, breaking 「第N个」resume.
+                let call: ToolCall = rebuild_tool_call_preferring_tool_args(
+                    &ctx.inputs,
+                    single_tool_call,
+                );
                 async move {
                     let entry = self
                         .dispatch_with_kwargs(&call, session, tag, &kwargs)
@@ -537,6 +535,38 @@ impl DuplexAbilityManager {
     }
 }
 
+/// Rebuild the dispatch [`ToolCall`] the way Java does after BeforeToolCall:
+/// prefer `inputs.tool_args` (rail rewrite) over nested `tool_call.arguments`.
+fn rebuild_tool_call_preferring_tool_args(
+    inputs_value: &Value,
+    fallback: &ToolCall,
+) -> ToolCall {
+    let Ok(inputs) = serde_json::from_value::<ToolCallInputsWithMeta>(inputs_value.clone()) else {
+        return fallback.clone();
+    };
+    let mut call = inputs
+        .base
+        .tool_call
+        .as_ref()
+        .and_then(|v| serde_json::from_value::<ToolCall>(v.clone()).ok())
+        .unwrap_or_else(|| fallback.clone());
+    if !inputs.base.tool_name.trim().is_empty() {
+        call.name = inputs.base.tool_name.clone();
+    }
+    match &inputs.base.tool_args {
+        Value::String(s) if !s.trim().is_empty() => {
+            call.arguments = s.clone();
+        }
+        Value::Object(_) | Value::Array(_) => {
+            if let Ok(s) = serde_json::to_string(&inputs.base.tool_args) {
+                call.arguments = s;
+            }
+        }
+        _ => {}
+    }
+    call
+}
+
 impl Default for DuplexAbilityManager {
     fn default() -> Self {
         Self::new()
@@ -705,6 +735,31 @@ mod tests {
         assert_eq!(
             args.get("conversation_id").and_then(|v| v.as_str()),
             Some("sess-host:c1")
+        );
+    }
+
+    #[test]
+    fn rebuild_prefers_tool_args_sticky_over_nested_tool_call() {
+        let original = ToolCall::new(
+            "c1",
+            "navi-agent",
+            r#"{"subtask":"第3个","conversation_id":"sess:c1"}"#,
+        );
+        let inputs = json!({
+            "tool_call": {
+                "id": "c1",
+                "type": "function",
+                "name": "navi-agent",
+                "arguments": "{\"subtask\":\"第3个\",\"conversation_id\":\"sess:c1\"}"
+            },
+            "tool_name": "navi-agent",
+            "tool_args": "{\"subtask\":\"第3个\",\"conversation_id\":\"sess:delegate:navi-agent\"}"
+        });
+        let rebuilt = rebuild_tool_call_preferring_tool_args(&inputs, &original);
+        let args = delegation_tool_args_util::parse_args(&rebuilt.arguments);
+        assert_eq!(
+            args.get("conversation_id").and_then(|v| v.as_str()),
+            Some("sess:delegate:navi-agent")
         );
     }
 

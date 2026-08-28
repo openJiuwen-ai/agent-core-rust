@@ -118,7 +118,7 @@ impl AgentRail for HostDelegationRail {
             return;
         };
         let tool_name = &inputs.base.tool_name;
-        let tool_args = inputs.base.tool_args.to_string();
+        let tool_args = tool_args_json(&inputs.base.tool_args);
         let call_id = call_id_from_inputs(&inputs);
         if let Some(rewritten) =
             RemoteAgentDelegationRail::before_tool_call(session, tool_name, &tool_args, call_id)
@@ -167,7 +167,7 @@ impl AgentRail for WorkerInterruptRail {
             return;
         };
         let tool_name = &inputs.base.tool_name;
-        let tool_args = inputs.base.tool_args.to_string();
+        let tool_args = tool_args_json(&inputs.base.tool_args);
         let call_id = call_id_from_inputs(&inputs);
         RemoteAgentDelegationRail::before_tool_call_da(session, tool_name, &tool_args, call_id);
     }
@@ -454,6 +454,22 @@ fn parse_tool_inputs(ctx: &AgentCallbackContext<'_>) -> Option<ToolCallInputsWit
     serde_json::from_value::<ToolCallInputsWithMeta>(ctx.inputs.clone()).ok()
 }
 
+/// Mirror Java `DelegationToolArgsUtil.parseArgs(Object)` input shaping:
+/// `tool_args` may be a JSON object string (`Value::String`) or an already-
+/// parsed object. `Value::to_string()` on a String value double-encodes and
+/// makes `parse_args` return `{}`, wiping `query`/`subtask` when the rail
+/// rewrites sticky `conversation_id`.
+fn tool_args_json(tool_args: &Value) -> String {
+    match tool_args {
+        Value::String(s) => s.clone(),
+        Value::Object(_) | Value::Array(_) => {
+            serde_json::to_string(tool_args).unwrap_or_else(|_| "{}".to_string())
+        }
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
 fn call_id_from_inputs(inputs: &ToolCallInputsWithMeta) -> Option<&str> {
     let from_call = inputs
         .base
@@ -476,7 +492,12 @@ fn call_id_from_inputs(inputs: &ToolCallInputsWithMeta) -> Option<&str> {
 
 fn write_tool_args(ctx: &AgentCallbackContext<'_>, rewritten: String) {
     if let Ok(mut inputs) = serde_json::from_value::<ToolCallInputsWithMeta>(ctx.inputs.clone()) {
-        inputs.base.tool_args = Value::String(rewritten);
+        inputs.base.tool_args = Value::String(rewritten.clone());
+        // Keep nested tool_call.arguments in sync — some dispatch paths still
+        // read it; sticky conversation_id must not live only on tool_args.
+        if let Some(Value::Object(call)) = inputs.base.tool_call.as_mut() {
+            call.insert("arguments".to_string(), Value::String(rewritten));
+        }
         crate::single_agent::rail_writeback::stash_inputs(
             serde_json::to_value(&inputs).unwrap_or(Value::Null),
         );
@@ -1170,10 +1191,35 @@ mod tests {
         ctx.inputs = serde_json::to_value(&inputs).unwrap_or(Value::Null);
 
         HostDelegationRail.before_tool_call(&ctx).await;
+        crate::single_agent::rail_writeback::apply_pending_inputs(&mut ctx);
         // The rail registered the delegation (args rewrite is stashed via
         // writeback, drained by the manager; registry row proves the hook ran).
         let reg = InFlightDelegationRegistry::get(&s, "c1").expect("host registered");
         assert_eq!(reg.tool_name(), "navi-agent");
+        // Sticky rewrite must keep query — Value::to_string() on a String
+        // tool_args used to double-encode and wipe it (A2A missing 'query').
+        let rewritten: ToolCallInputsWithMeta =
+            serde_json::from_value(ctx.inputs.clone()).expect("inputs");
+        let args = parse_args(&tool_args_json(&rewritten.base.tool_args));
+        assert_eq!(args.get("query").and_then(|v| v.as_str()), Some("导航"));
+        assert_eq!(
+            args.get("conversation_id").and_then(|v| v.as_str()),
+            Some("sa-host:delegate:navi-agent")
+        );
+    }
+
+    #[test]
+    fn tool_args_json_does_not_double_encode_string_value() {
+        let raw = r#"{"query":"导航去陆家嘴","conversation_id":"sess:c1"}"#;
+        let as_string = Value::String(raw.to_string());
+        assert_eq!(tool_args_json(&as_string), raw);
+        let as_object: Value = serde_json::from_str(raw).unwrap();
+        let from_object = tool_args_json(&as_object);
+        let map = parse_args(&from_object);
+        assert_eq!(
+            map.get("query").and_then(|v| v.as_str()),
+            Some("导航去陆家嘴")
+        );
     }
 
     #[tokio::test]
