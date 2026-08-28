@@ -475,7 +475,7 @@ async fn executor_normal_fires_before_and_after() {
         Some(AgentCallbackEvent::AfterModelCall),
         Some(AgentCallbackEvent::OnModelException),
         Some(&firer),
-        || async { Ok::<_, RailError>("success") },
+        |_ctx| async { Ok::<_, RailError>("success") },
     )
     .await
     .expect("execute ok");
@@ -500,7 +500,7 @@ async fn executor_exception_fires_on_exception_and_after() {
         Some(AgentCallbackEvent::AfterModelCall),
         Some(AgentCallbackEvent::OnModelException),
         Some(&firer),
-        || async { Err::<(), _>(RailError::new("boom")) },
+        |_ctx| async { Err::<(), _>(RailError::new("boom")) },
     )
     .await;
     assert!(res.is_err());
@@ -533,7 +533,7 @@ async fn executor_retries_until_success() {
         None,
         Some(AgentCallbackEvent::OnModelException),
         Some(&firer),
-        move || {
+        move |_ctx| {
             let cc = cc.clone();
             async move {
                 let mut c = cc.lock().unwrap();
@@ -570,7 +570,7 @@ async fn executor_retry_attempt_increments() {
         None,
         Some(AgentCallbackEvent::OnModelException),
         Some(&firer),
-        move || {
+        move |_ctx| {
             let cc = cc.clone();
             async move {
                 let mut n = cc.lock().unwrap();
@@ -604,7 +604,7 @@ async fn executor_propagates_when_no_retry_requested() {
         Some(AgentCallbackEvent::AfterInvoke),
         Some(AgentCallbackEvent::OnModelException),
         Some(&firer),
-        || async { Err::<(), _>(RailError::new("direct")) },
+        |_ctx| async { Err::<(), _>(RailError::new("direct")) },
     )
     .await;
     assert!(res.is_err());
@@ -624,7 +624,7 @@ async fn executor_null_events_skipped() {
         None,
         None,
         Some(&firer),
-        || async { Ok::<_, RailError>("no_events") },
+        |_ctx| async { Ok::<_, RailError>("no_events") },
     )
     .await
     .expect("execute ok");
