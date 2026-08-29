@@ -134,7 +134,7 @@ pub struct BackgroundDelegationHandoff;
 impl BackgroundDelegationHandoff {
     pub const RESULT_TYPE: &str = "background_delegation_handoff";
 
-    /// Single-entry map `{result_type: "background_delegation_handoff"}` -
+    /// Map `{result_type: "background_delegation_handoff", _force_finish: true}` -
     /// mirrors Java `forceFinishResult`.
     pub fn force_finish_result() -> Map<String, Value> {
         let mut m = Map::new();
@@ -142,6 +142,7 @@ impl BackgroundDelegationHandoff {
             "result_type".into(),
             Value::String(Self::RESULT_TYPE.to_string()),
         );
+        m.insert("_force_finish".into(), Value::Bool(true));
         m
     }
 }

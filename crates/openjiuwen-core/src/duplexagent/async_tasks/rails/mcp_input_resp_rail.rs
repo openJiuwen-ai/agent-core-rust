@@ -6,6 +6,12 @@
 //! `rail_writeback` (`stash_inputs` / `stash_extra`), which the
 //! `AgentCallbackManager` applies after each rail fires. `run_single_tool_call`
 //! honors the staged `_skip_tool` to short-circuit the (virtual) tool dispatch.
+//!
+//! `after_tool_call` fires after a *successful* resume and mirrors Java's
+//! post-resume handoff: register a deferred A2A settle slot, re-point the
+//! MCP↔A2A bridge + live task context at the current A2A task id, and
+//! force-finish the host turn with the handoff payload — so barge /
+//! multi-window routing keeps following the resumed stream.
 
 use async_trait::async_trait;
 use serde_json::{Map, Value};
@@ -16,13 +22,16 @@ use crate::duplexagent::async_tasks::input::{
     mcp_input_resp_json_util, mcp_pending_input_registry::McpPendingInputRegistry,
     mcp_pending_input_snapshot::McpPendingInputSnapshot,
 };
+use crate::duplexagent::async_tasks::runner::mcp_async_task_context::McpAsyncTaskContext;
 use crate::duplexagent::async_tasks::runner::mcp_async_task_prompt_builder as prompt_builder;
-use crate::duplexagent::base::duplex_host_agent::DuplexHostAgent;
+use crate::duplexagent::duplex_async_delegation_handoff::DuplexAsyncDelegationHandoff;
+use crate::duplexagent::duplex_delegation_session::DuplexDelegationSession;
 use crate::duplexagent::schema::keys::PendingRemoteDelegationKeys;
 use crate::foundation::tool::mcp::task::elicit::requested_schema;
 use crate::foundation::tool::tool_card::ToolCard;
 use crate::session::agent_session::AgentSessionApi;
 use crate::single_agent::rail::{AgentCallbackContext, AgentRail, ModelCallInputs, ToolCallInputs};
+use crate::single_agent::rail_writeback as writeback;
 
 /// Priority 12 (matches Java `setPriority(12)`).
 pub struct McpInputRespRail;
@@ -255,6 +264,114 @@ impl AgentRail for McpInputRespRail {
             }
         }
     }
+
+    async fn after_tool_call(&self, ctx: &AgentCallbackContext<'_>) {
+        let Ok(inputs) = serde_json::from_value::<ToolCallInputs>(ctx.inputs.clone()) else {
+            return;
+        };
+        if inputs.tool_name != McpAsyncTaskContracts::SUBMIT_MCP_INPUT_RESP_TOOL {
+            return;
+        }
+        let Some(session) = Self::as_agent_session(ctx) else {
+            return;
+        };
+        let session_id = session.session_id();
+        if session_id.is_empty() || !Self::is_delegate_session(&session_id) {
+            return;
+        }
+        // Only act on a *successful* route: `before_tool_call` builds the
+        // `output == "已将用户回复送回 MCP 任务 ..."` tool result for a
+        // completed resume. Rejections / missing fields never reach here.
+        let Some(tool_result) = inputs.tool_result.as_ref() else {
+            return;
+        };
+        let output = tool_result
+            .get("output")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if !output.contains("已将用户回复送回 MCP 任务") {
+            return;
+        }
+        let Some(mcp_task_id) = tool_result
+            .get("mcp_task_id")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+        else {
+            return;
+        };
+        // Mirrors Java afterToolCall: resolve the current A2A task id (task-
+        // local + host-task fallback); without one there is nothing to settle.
+        let Some(a2a_task_id) = DuplexAsyncDelegationHandoff::current_a2a_task_id() else {
+            return;
+        };
+        if a2a_task_id.trim().is_empty() {
+            return;
+        }
+
+        // 1) DeferredA2aHandoffSettle.register(a2aTaskId) — a deferred settle
+        //    slot keeps the stream open until the MCP task completes.
+        DuplexAsyncDelegationHandoff::register_deferred_settle(&a2a_task_id);
+
+        // 2) refreshDelegationBridgeA2aTaskId(mcpTaskId, delegateSessionId,
+        //    a2aTaskId) — re-point the MCP↔A2A bridge at the current task so
+        //    barge / multi-window routing follows this stream.
+        DuplexAsyncDelegationHandoff::refresh_bridge_a2a_task_id(
+            mcp_task_id,
+            &session_id,
+            &a2a_task_id,
+        );
+
+        // 3) McpAsyncTaskOperations.refreshDelegationA2aTaskId — rebound the
+        //    live task context's delegation bridge to the current A2A id.
+        if let Some(live) = McpAsyncTaskContext::find_live_context(Some(mcp_task_id)) {
+            live.refresh_delegation_a2a_task_id(Some(a2a_task_id.clone()))
+                .await;
+        }
+
+        // 4) ctx.requestForceFinish(handoff) — the host turn must exit now
+        //    with a handoff payload (deferred settle waits for U*).
+        //
+        // Rust rail hooks receive `&ctx` (not `&mut`), so the force-finish is
+        // staged on the rail-writeback channel for `apply_to_tool_ctx` /
+        // `take_parent_force_finish` to consume. A non-blank call id keeps the
+        // writeback in the per-call slot (`by_call`) — it then also lands in
+        // `parent_force_finish`, never in the model-call slot (an empty id
+        // would mirror there and risk a stale re-fire on the next model call).
+        let mut handoff = DuplexDelegationSession::handoff_force_finish_result();
+        handoff.insert(
+            "output".to_string(),
+            Value::String("已提交用户选择，任务继续执行中。".to_string()),
+        );
+        handoff.insert("_force_finish".to_string(), Value::Bool(true));
+        let mut call_id = writeback::call_id_from_inputs(&ctx.inputs);
+        if call_id.is_empty() {
+            // `apply_skip_tool` nulls `tool_call` on the staged inputs; the
+            // original id survives only on `tool_msg.tool_call_id`.
+            call_id = ctx
+                .inputs
+                .get("tool_msg")
+                .and_then(|tm| tm.get("tool_call_id"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+        }
+        writeback::stash_for_call(
+            call_id,
+            writeback::RailWriteback {
+                force_finish: Some(Value::Object(handoff)),
+                suppress_tool_result: false,
+                extra: std::collections::HashMap::new(),
+                tool_result: None,
+                tool_msg: None,
+                inputs: None,
+            },
+        );
+        log::info!(
+            "[MCP-RESUME-A2A-HANDOFF] registered deferred settle a2aTaskId={}, mcpTaskId={}",
+            a2a_task_id,
+            mcp_task_id
+        );
+    }
 }
 
 impl McpInputRespRail {
@@ -302,4 +419,175 @@ fn resume_rejected_tool_result(reason: &str) -> Value {
     m.insert("output".into(), Value::String(reason.to_string()));
     m.insert("result_type".into(), Value::String("answer".into()));
     Value::Object(m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::duplexagent::schema::async_delegation_bridge::{
+        self, AsyncDelegationBridge,
+    };
+    use crate::duplexagent::schema::deferred_a2a_handoff_settle as settle;
+
+    const DELEGATE_SID: &str = "sa-1:delegate:agent-9";
+
+    /// Build a context whose session reference is `Some` for the duration of
+    /// the caller's scope. The rail reads session via `ctx.session`; the
+    /// returned session guard must outlive the ctx.
+    fn delegate_session() -> AgentSessionApi {
+        AgentSessionApi::with_id(Some(DELEGATE_SID))
+    }
+
+    fn success_inputs() -> Value {
+        serde_json::json!({
+            "tool_name": McpAsyncTaskContracts::SUBMIT_MCP_INPUT_RESP_TOOL,
+            "tool_args": {"content": {"text": "hi"}},
+            "tool_call": {"id": "call-1", "name": McpAsyncTaskContracts::SUBMIT_MCP_INPUT_RESP_TOOL, "arguments": "{}"},
+            "tool_result": {
+                "output": "已将用户回复送回 MCP 任务 t1",
+                "result_type": "answer",
+                "mcp_task_id": "t1"
+            },
+            "tool_msg": {"tool_call_id": "call-1", "content": "已将用户回复送回 MCP 任务 t1"}
+        })
+    }
+
+    fn register_test_bridge(mcp_task_id: &str, a2a_task_id: &str) {
+        let registry = async_delegation_bridge::default_registry();
+        let bridge = AsyncDelegationBridge {
+            sa_session_id: Some("sa-1".to_string()),
+            delegate_session_id: Some(DELEGATE_SID.to_string()),
+            remote_agent_id: Some("agent-9".to_string()),
+            a2a_task_id: Some(a2a_task_id.to_string()),
+            mcp_task_id: Some(mcp_task_id.to_string()),
+            delegate_call_id: Some("call-1".to_string()),
+        };
+        registry.register(&bridge);
+    }
+
+    #[tokio::test]
+    async fn after_tool_call_empty_tools_is_noop() {
+        // A rail firing for an unrelated tool / no tool result must not touch
+        // the settle registry, bridge, or force-finish channel.
+        let mut ctx = AgentCallbackContext::new();
+        ctx.inputs = serde_json::json!({
+            "tool_name": "unrelated_tool",
+            "tool_args": {},
+        });
+        settle::clear_all();
+        McpInputRespRail.after_tool_call(&ctx).await;
+        assert!(
+            writeback::take_parent_force_finish().is_none(),
+            "no force-finish for a non-resume tool"
+        );
+    }
+
+    #[tokio::test]
+    async fn after_tool_call_rejected_result_is_noop() {
+        // A *rejected* resume (missing fields / rejected) carries a plain
+        // `output` without the "已将用户回复送回" marker — no handoff.
+        let session = delegate_session();
+        let mut ctx = AgentCallbackContext::new();
+        ctx.inputs = serde_json::json!({
+            "tool_name": McpAsyncTaskContracts::SUBMIT_MCP_INPUT_RESP_TOOL,
+            "tool_args": {},
+            "tool_call": {"id": "call-1"},
+            "tool_result": {
+                "output": "content 缺少 requestedSchema 必填字段: name",
+                "result_type": "answer"
+            }
+        });
+        ctx.session = Some(&session);
+        settle::clear_all();
+        McpInputRespRail.after_tool_call(&ctx).await;
+        assert!(
+            writeback::take_parent_force_finish().is_none(),
+            "a rejected resume must not force-finish into handoff"
+        );
+    }
+
+    #[tokio::test]
+    async fn after_tool_call_success_registers_settle_bridge_and_force_finish() {
+        settle::clear_all();
+        async_delegation_bridge::default_registry().clear_for_tests();
+        register_test_bridge("t1", "a2a-old");
+
+        // Bind the "current A2A stream" the way the A2A handler scope would.
+        // (`set_current_a2a_task_id` only mutates the task_local *inside* a
+        // bind scope — outside one, `try_with` returns Err and the set
+        // silently no-ops, so the rail must run inside the scope.)
+        settle::bind_a2a_task_id(Some("a2a-current".to_string()), async {
+            let session = delegate_session();
+            let mut ctx = AgentCallbackContext::new();
+            ctx.inputs = success_inputs();
+            ctx.session = Some(&session);
+            McpInputRespRail.after_tool_call(&ctx).await;
+
+            // 1) deferred settle slot registered for the current A2A task id.
+            assert!(
+                DuplexAsyncDelegationHandoff::has_pending_settle("a2a-current"),
+                "resume must register a deferred settle slot for the current A2A task"
+            );
+
+            // 2) MCP↔A2A bridge re-pointed at the current A2A task id.
+            assert_eq!(
+                DuplexAsyncDelegationHandoff::a2a_task_id_for_mcp("t1").as_deref(),
+                Some("a2a-current"),
+                "resume must re-point the bridge to the live A2A task"
+            );
+
+            // 3) find_live_context("t1") is None in the unit-test env (no live
+            //    McpAsyncTaskContext), so the refresh is a safe no-op — verify
+            //    no panic.
+            assert!(McpAsyncTaskContext::find_live_context(Some("t1")).is_none());
+
+            // 4) force-finish staged with the handoff payload + `_force_finish`.
+            let ff = writeback::take_parent_force_finish()
+                .expect("resume must force-finish the host turn");
+            assert_eq!(
+                ff.get("result_type").and_then(|v| v.as_str()),
+                Some("background_delegation_handoff")
+            );
+            assert_eq!(
+                ff.get("_force_finish").and_then(|v| v.as_bool()),
+                Some(true)
+            );
+            assert_eq!(
+                ff.get("output").and_then(|v| v.as_str()),
+                Some("已提交用户选择，任务继续执行中。")
+            );
+        })
+        .await;
+
+        // Cleanup process-wide slots (the task_local clears on scope exit).
+        settle::clear_all();
+        async_delegation_bridge::default_registry().clear_for_tests();
+    }
+
+    #[tokio::test]
+    async fn after_tool_call_blank_a2a_id_is_noop() {
+        let session = delegate_session();
+        let mut ctx = AgentCallbackContext::new();
+        ctx.inputs = success_inputs();
+        ctx.session = Some(&session);
+        settle::clear_all();
+        settle::clear_current_a2a_task_id();
+        McpInputRespRail.after_tool_call(&ctx).await;
+        assert!(
+            writeback::take_parent_force_finish().is_none(),
+            "no current A2A task id → no handoff"
+        );
+    }
+
+    #[tokio::test]
+    async fn after_tool_call_non_delegate_session_is_noop() {
+        // Host (SA) sessions must skip the delegate-only handoff entirely.
+        let session = AgentSessionApi::with_id(Some("sa-1"));
+        let mut ctx = AgentCallbackContext::new();
+        ctx.inputs = success_inputs();
+        ctx.session = Some(&session);
+        settle::clear_all();
+        McpInputRespRail.after_tool_call(&ctx).await;
+        assert!(writeback::take_parent_force_finish().is_none());
+    }
 }
