@@ -10,7 +10,7 @@
 //! (rewriting tool args, publishing background events, force-finish) so the
 //! behaviour is testable without a JVM / emitter.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{Map, Value};
 
@@ -758,9 +758,33 @@ fn register_in_flight_delegation(
     InFlightDelegationRegistry::register(session, delegation);
 }
 
-/// Cross-agent pending cancellation. The Rust side has `a2a::cancel_task`,
-/// but agent-instance lookup (gold `Runner.resourceMgr().getAgent`) is not
-/// ported yet; log-only until a cancellation sink exists.
+/// Cross-agent pending cancellation sink. Mirrors gold
+/// `RemoteAgentDelegationRail.cancelRemoteTaskQuietly`: look up the remote
+/// agent instance by id (`Runner.resourceMgr().getAgent(remoteAgentId)`) and
+/// call `cancelRemoteTask(a2aTaskId)` on it. The JNI bridge installs an impl
+/// that forwards to Java (the real A2A client lives on the Java side); core
+/// keeps a log-only fallback so a non-JNI host degrades gracefully.
+pub type RemoteA2aCancelHandler =
+    Arc<dyn Fn(&str, &str) + Send + Sync + 'static>; // (remote_agent_id, a2a_task_id)
+
+fn cancel_handler_slot() -> &'static Mutex<Option<RemoteA2aCancelHandler>> {
+    static CELL: OnceLock<Mutex<Option<RemoteA2aCancelHandler>>> = OnceLock::new();
+    CELL.get_or_init(|| Mutex::new(None))
+}
+
+/// Install a process-wide cross-DA cancel handler (called from JNI OnLoad).
+pub fn set_remote_a2a_cancel_handler(handler: Option<RemoteA2aCancelHandler>) {
+    *cancel_handler_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = handler;
+}
+
+/// Cross-agent pending cancellation. The Rust side has `a2a::cancel_task`, but
+/// agent-instance lookup (gold `Runner.resourceMgr().getAgent`) only exists on
+/// the Java side; the JNI bridge injects a [`RemoteA2aCancelHandler`] so the
+/// real A2A cancel reaches the remote agent. Without a handler (non-JNI host)
+/// this stays log-only — the old task is dropped from the pending store either
+/// way, but the remote stream is left to time out rather than cancelled.
 fn cancel_remote_task_quietly(pending: &PendingRemoteDelegation) {
     let Some(task_id) = pending.a2a_task_id() else {
         return;
@@ -768,11 +792,19 @@ fn cancel_remote_task_quietly(pending: &PendingRemoteDelegation) {
     if task_id.trim().is_empty() {
         return;
     }
-    log::info!(
-        "[REMOTE-A2A] would cancel remote task agentId={} taskId={} (cancel sink not ported)",
-        pending.remote_agent_id(),
-        task_id
-    );
+    let remote_agent_id = pending.remote_agent_id();
+    let handler = cancel_handler_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    match handler {
+        Some(h) => h(remote_agent_id, task_id),
+        None => log::info!(
+            "[REMOTE-A2A] would cancel remote task agentId={} taskId={} (cancel sink not ported)",
+            remote_agent_id,
+            task_id
+        ),
+    }
 }
 
 // -------------------------------------------------------------------------
@@ -1241,5 +1273,60 @@ mod tests {
         WorkerInterruptRail.before_tool_call(&ctx).await;
         let reg = InFlightDelegationRegistry::get(&s, "wc1").expect("worker registered");
         assert_eq!(reg.tool_name(), "poi_search");
+    }
+
+    #[test]
+    fn cancel_quietly_no_handler_logs_only() {
+        // Without an injected handler the cancellation degrades to a log line
+        // (non-JNI host). Must not panic, and must not invoke anything.
+        set_remote_a2a_cancel_handler(None);
+        let d = PendingRemoteDelegation::builder()
+            .remote_agent_id("navi-agent")
+            .a2a_task_id(Some("t-1".to_string()))
+            .build()
+            .unwrap();
+        cancel_remote_task_quietly(&d); // no panic
+    }
+
+    #[test]
+    fn cancel_quietly_forwards_to_injected_handler() {
+        // The JNI bridge injects a handler that forwards to Java
+        // `Runner.resourceMgr().getAgent(remoteAgentId).cancelRemoteTask`.
+        // Verify the handler receives (remote_agent_id, a2a_task_id).
+        let hits = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let hits2 = Arc::clone(&hits);
+        set_remote_a2a_cancel_handler(Some(Arc::new(move |agent_id, task_id| {
+            hits2
+                .lock()
+                .unwrap()
+                .push((agent_id.to_string(), task_id.to_string()));
+        })));
+
+        let d = PendingRemoteDelegation::builder()
+            .remote_agent_id("navi-agent")
+            .a2a_task_id(Some("t-7".to_string()))
+            .build()
+            .unwrap();
+        cancel_remote_task_quietly(&d);
+        assert_eq!(
+            hits.lock().unwrap().clone(),
+            vec![("navi-agent".to_string(), "t-7".to_string())]
+        );
+
+        // Blank a2a_task_id is a no-op even with a handler installed — the
+        // handler must not be invoked (no additional hit recorded).
+        let blank = PendingRemoteDelegation::builder()
+            .remote_agent_id("navi-agent")
+            .a2a_task_id(Some("   ".to_string()))
+            .build()
+            .unwrap();
+        cancel_remote_task_quietly(&blank);
+        assert_eq!(
+            hits.lock().unwrap().clone(),
+            vec![("navi-agent".to_string(), "t-7".to_string())],
+            "blank a2a_task_id must not reach the handler"
+        );
+
+        set_remote_a2a_cancel_handler(None); // restore
     }
 }

@@ -200,6 +200,34 @@ public class JniDuplexReActAgent {
     }
 
     /**
+     * Cancel a remote A2A task by id, mirroring gold
+     * {@code RemoteAgentDelegationRail.cancelRemoteTaskQuietly}: look up the
+     * remote agent instance by {@code remoteAgentId} on
+     * {@code Runner.resourceMgr()} and call {@code cancelRemoteTask(taskId)}
+     * on it. Invoked from Rust over JNI when a cross-agent pending switches
+     * (old DA's stream is cancelled so it does not hang until timeout).
+     * <p>
+     * Best-effort: never throws into Rust (a failing cancel is logged and the
+     * pending row is cleared either way).
+     */
+    public static void cancelRemoteTask(String remoteAgentId, String taskId) {
+        if (remoteAgentId == null || remoteAgentId.isBlank()
+                || taskId == null || taskId.isBlank()) {
+            return;
+        }
+        try {
+            Object agent = com.openjiuwen.core.runner.Runner.resourceMgr().getAgent(remoteAgentId);
+            if (agent instanceof com.openjiuwen.core.runner.drunner.remoteclient
+                    .A2aCapableRemoteAgent remote) {
+                remote.cancelRemoteTask(taskId);
+            }
+        } catch (RuntimeException e) {
+            System.err.println("cancelRemoteTask(agentId=" + remoteAgentId
+                    + ", taskId=" + taskId + "): " + e.getMessage());
+        }
+    }
+
+    /**
      * Get the agent config as JSON (the merged {@code ControllerConfig}).
      */
     public native String getConfig();
