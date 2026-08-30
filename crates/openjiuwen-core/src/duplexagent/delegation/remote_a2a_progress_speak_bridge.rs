@@ -1,15 +1,19 @@
 //! Mid-flight remote-delegation progress speak / commit bridge.
 //!
-//! Mirrors Java `RemoteA2aProgressSpeakBridge` + `RemoteA2aProgressEventParser`
-//! (extension): A2A stream events carrying `delegation_progress` metadata are
-//! forwarded to the SA speak / context-commit path so mid-flight progress U*
-//! reaches the user + shared history (Java `RemoteA2aToolExecutor.execute`'s
-//! event callback calls this; the rust side exposes the same entry for the
-//! A2A event seam).
+//! Mirrors Java `RemoteA2aProgressSpeakBridge` (extension): A2A stream events
+//! carrying `delegation_progress` metadata are forwarded to the SA speak /
+//! context-commit path so mid-flight progress U* reaches the user + shared
+//! history (Java `RemoteA2aToolExecutor.execute`'s event callback calls this;
+//! the rust side exposes the same entry for the A2A event seam).
+//!
+//! The event parser / sink publisher are kept as their own modules mirroring
+//! the Java split — [`remote_a2a_progress_event_parser`] and
+//! [`remote_delegation_progress_event_publisher`] — so the file tree stays
+//! one rust file per Java class.
 
 use std::sync::Arc;
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 use tokio::sync::Mutex;
 
 use crate::context_engine::engine::ContextEngine;
@@ -17,162 +21,18 @@ use crate::duplexagent::base::DuplexHostAgent;
 use crate::duplexagent::delegation::delegation_tool_args_util;
 use crate::duplexagent::delegation::pending_remote_delegation::PendingRemoteDelegation;
 use crate::duplexagent::delegation::pending_remote_delegation_store::PendingRemoteDelegationStore;
+use crate::duplexagent::delegation::remote_a2a_progress_event_parser::{
+    parse_progress_payload, should_handle_in_flight_progress,
+};
 use crate::duplexagent::delegation::remote_delegation_mcp_task_lifecycle_registry as lifecycle;
+use crate::duplexagent::delegation::remote_delegation_progress_event_publisher::{
+    progress_task_ref, publish_async_progress,
+};
 use crate::duplexagent::schema::progress_query_formatter_source::resolve_remote_formatter;
 use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
 use crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter;
 use crate::foundation::llm::message::BaseMessage;
 use crate::session::agent_session::AgentSessionApi;
-
-/// Whether an A2A event should be handled as in-flight progress — mirrors
-/// Java `RemoteA2aProgressEventParser.shouldHandleInFlightProgress`
-/// (working / cancelled only; completed/failed answer via tool return).
-fn should_handle_in_flight_progress(stage: &str) -> bool {
-    RemoteDelegationProgressPayload::STAGE_WORKING.eq_ignore_ascii_case(stage)
-        || RemoteDelegationProgressPayload::STAGE_CANCELLED.eq_ignore_ascii_case(stage)
-}
-
-/// Collect progress metadata from event `metadata` / `_meta` / artifacts —
-/// mirrors Java `RemoteA2aProgressEventParser.collectProgressMetadata`.
-fn collect_progress_metadata(event: &Value) -> Map<String, Value> {
-    let mut metadata = Map::new();
-    if let Some(m) = event.get("metadata").and_then(|v| v.as_object()) {
-        for (k, v) in m {
-            metadata.entry(k.clone()).or_insert_with(|| v.clone());
-        }
-    }
-    if let Some(meta) = event.get("_meta").and_then(|v| v.as_object()) {
-        for (k, v) in meta {
-            metadata.entry(k.clone()).or_insert_with(|| v.clone());
-        }
-    }
-    if let Some(artifacts) = event.get("artifacts").and_then(|v| v.as_array()) {
-        for artifact in artifacts {
-            if let Some(meta) = artifact.get("metadata").and_then(|v| v.as_object()) {
-                for (k, v) in meta {
-                    metadata.entry(k.clone()).or_insert_with(|| v.clone());
-                }
-            }
-        }
-    }
-    metadata
-}
-
-/// Extract concatenated artifact text — mirrors Java
-/// `RemoteA2aProgressEventParser.extractArtifactText`.
-fn extract_artifact_text(event: &Value) -> Option<String> {
-    let artifacts = event.get("artifacts").and_then(|v| v.as_array())?;
-    if artifacts.is_empty() {
-        return None;
-    }
-    let mut text = String::new();
-    for artifact in artifacts {
-        let parts = artifact.get("parts").and_then(|v| v.as_array());
-        if let Some(parts) = parts {
-            for part in parts {
-                if let Some(t) = part.get("text").and_then(|v| v.as_str()) {
-                    if !t.trim().is_empty() {
-                        text.push_str(t);
-                    }
-                }
-            }
-        }
-    }
-    if text.is_empty() {
-        None
-    } else {
-        Some(text)
-    }
-}
-
-fn string_or_none(v: Option<&Value>) -> Option<String> {
-    v.and_then(|v| match v {
-        Value::String(s) if !s.trim().is_empty() => Some(s.clone()),
-        other => other.as_str().map(|s| s.to_string()),
-    })
-    .filter(|s| !s.trim().is_empty())
-}
-
-/// Whether the event is a delegation-progress event — mirrors Java
-/// `RemoteA2aProgressEventParser.isDelegationProgress` (result_type in
-/// metadata or event == `delegation_progress`).
-fn is_delegation_progress(metadata: &Map<String, Value>, event: &Value) -> bool {
-    let result_type = metadata
-        .get("result_type")
-        .or_else(|| event.get("result_type"));
-    result_type
-        .and_then(|v| v.as_str())
-        .map(|s| s.eq_ignore_ascii_case("delegation_progress"))
-        .unwrap_or(false)
-}
-
-/// Parse a progress payload from an A2A event — mirrors Java
-/// `RemoteA2aProgressEventParser.parseProgressPayload`.
-fn parse_progress_payload(
-    event: &Value,
-    tool_name: &str,
-    sa_session_id: Option<&str>,
-) -> Option<RemoteDelegationProgressPayload> {
-    let metadata = collect_progress_metadata(event);
-    if !is_delegation_progress(&metadata, event) {
-        return None;
-    }
-    let stage = string_or_none(metadata.get("stage"))?;
-    let mcp_task_id = string_or_none(metadata.get("mcp_task_id"));
-    let a2a_task_id = string_or_none(metadata.get("a2a_task_id"));
-    // Progress body: event output, then artifact parts, then metadata.message.
-    let message = string_or_none(event.get("output"))
-        .or_else(|| extract_artifact_text(event))
-        .or_else(|| string_or_none(metadata.get("message")))
-        .unwrap_or_else(|| "（无正文）".to_string());
-    Some(RemoteDelegationProgressPayload {
-        sa_session_id: sa_session_id.unwrap_or("").to_string(),
-        stage,
-        message: Some(message),
-        tool_name: Some(tool_name.to_string()),
-        mcp_task_id,
-        correlation_id: string_or_none(metadata.get("correlation_id")),
-        a2a_task_id,
-        call_id: string_or_none(metadata.get("call_id")),
-    })
-}
-
-/// Resolve the MCP async-task result sink from the host — mirrors Java
-/// `RemoteA2aProgressSpeakBridge.resolveAsyncTaskSink`.
-fn resolve_async_task_sink(
-    agent: Option<&dyn DuplexHostAgent>,
-) -> Option<Arc<dyn crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink>>
-{
-    agent.and_then(|host| host.get_mcp_async_task_result_sink())
-}
-
-/// Publish progress to the async sink — mirrors Java `publishAsyncProgress`.
-fn publish_async_progress(
-    agent: Option<&dyn DuplexHostAgent>,
-    payload: &RemoteDelegationProgressPayload,
-) {
-    let Some(sink) = resolve_async_task_sink(agent) else {
-        return;
-    };
-    if payload.sa_session_id.trim().is_empty() {
-        return;
-    }
-    sink.publish(
-        &payload.sa_session_id,
-        Value::Object(payload.to_progress_map()),
-    );
-}
-
-fn progress_task_ref(payload: &RemoteDelegationProgressPayload) -> String {
-    match payload
-        .mcp_task_id
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-    {
-        Some(id) => format!("progress-{}", id),
-        None => format!("progress-{}", payload.stage),
-    }
-}
 
 /// Commit the progress U*A* pair into the shared context — mirrors Java
 /// `commitProgressContext` (resolve shared buffer → formatted synthetic user →

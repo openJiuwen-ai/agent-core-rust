@@ -32,11 +32,12 @@ use crate::single_agent::rail::{AgentCallbackContext, AgentRef};
 /// for `call_id`. Mirrors Java
 /// `InFlightDelegationRailSupport.hasCommittedSyntheticPlaceholder`.
 ///
-/// Java scans `ModelContext.messages` for a `ToolMessage` whose metadata carries
-/// both `METADATA_SYNTHETIC` and `METADATA_IN_FLIGHT`. Rust resolves the same
-/// semantic via the live registry's `placeholder_committed` flag (the registry
-/// is the source of truth for placeholder state on the rust side — the
-/// `ToolMessage` metadata scan is the Java mirror of the same flag).
+/// A registry flag OR (fallback) a transcript scan: the placeholder may have
+/// been committed into the model context (synthetic `ToolMessage` carrying
+/// `METADATA_SYNTHETIC` + `METADATA_IN_FLIGHT`) while the registry row was
+/// subsequently completed / never visible in this rail's snapshot. Java scans
+/// `ModelContext.messages` for that marker; rust mirrors both so the promote-
+/// after-message case (host rail `probePlaceholder`) works like the gold.
 pub fn has_committed_synthetic_placeholder(
     ctx: &AgentCallbackContext,
     session: Option<&AgentSessionApi>,
@@ -45,11 +46,34 @@ pub fn has_committed_synthetic_placeholder(
     if call_id.is_empty() {
         return false;
     }
-    let Some(session) = session else {
+    if let Some(session) = session {
+        if InFlightDelegationRegistry::get(session, call_id)
+            .is_some_and(|d| d.is_placeholder_committed())
+        {
+            return true;
+        }
+    }
+    // Registry miss / flag cleared — fall back to the message-metadata probe
+    // (Java's only source; rust treats the registry as authoritative when it
+    // still has the row, and the transcript as the tie-breaker when it does
+    // not). A synthetic in-flight ToolMessage with this call_id proves the
+    // placeholder was committed even after `complete()` dropped the row.
+    let Some(model_context) = ctx.context.and_then(|c| c.as_model_context()) else {
         return false;
     };
-    InFlightDelegationRegistry::get(session, call_id)
-        .is_some_and(|d| d.is_placeholder_committed())
+    model_context.get_messages().iter().any(|m| {
+        m.role == "tool" && m.tool_call_id.as_deref() == Some(call_id) && {
+            let meta = m.metadata.as_ref().and_then(|v| v.as_object());
+            meta.is_some_and(|mm| {
+                mm.get(InFlightDelegationKeys::METADATA_SYNTHETIC)
+                    .and_then(|v| v.as_bool())
+                    == Some(true)
+                    && mm.get(InFlightDelegationKeys::METADATA_IN_FLIGHT)
+                        .and_then(|v| v.as_bool())
+                        == Some(true)
+            })
+        }
+    })
 }
 
 /// Resolve the effective in-flight delegation row for settle-after-placeholder:
