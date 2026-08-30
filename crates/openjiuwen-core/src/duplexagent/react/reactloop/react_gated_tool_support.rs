@@ -86,7 +86,21 @@ pub(crate) fn resolve_gated_resume_user_query(
     None
 }
 
-/// Mirror Java `ReactLoop.completeGatedToolCalls(...)`.
+/// Mirror Java `ReactGatedToolSupport.toolCallIdsOf(AssistantMessage)`: the
+/// non-blank tool-call ids of an assistant turn (preserving first-seen order).
+pub(crate) fn tool_call_ids_of(assistant: &crate::foundation::llm::message::AssistantMessage) -> HashSet<String> {
+    let mut ids = HashSet::new();
+    if let Some(calls) = &assistant.tool_calls {
+        for tc in calls {
+            if let Some(id) = tc.id.as_deref() {
+                if !id.trim().is_empty() {
+                    ids.insert(id.trim().to_string());
+                }
+            }
+        }
+    }
+    ids
+}
 pub(crate) fn complete_gated_tool_calls(
     session: Option<&AgentSessionApi>,
     gated_resume_call_ids: &HashSet<String>,

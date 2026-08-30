@@ -9,6 +9,8 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
+use crate::duplexagent::ability::tool_call_json_support::normalize_tool_calls_for_history;
+
 use crate::context_engine::context::ModelContext;
 use crate::context_engine::engine::ContextEngine;
 use crate::duplexagent::base::remote_tool_stream_tracker::RemoteToolStreamTracker;
@@ -92,16 +94,11 @@ impl<'a> ReactLoopStages<'a> {
                         Value::String(carry.query.clone()),
                     );
                 }
+                // Mirror Java `obtainAssistant`: `gatedResumeCallIds =
+                // ReactGatedToolSupport.toolCallIdsOf(gatedResume)`.
+                carry.gated_resume_call_ids = gated::tool_call_ids_of(&gated);
                 carry.ai_message = Some(gated);
                 carry.pending_model_rails_fired = true;
-                carry.gated_resume_call_ids = carry
-                    .ai_message
-                    .as_ref()
-                    .and_then(|a| a.tool_calls.as_ref())
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|tc| tc.id.clone().filter(|id| !id.trim().is_empty()))
-                    .collect();
                 log::info!(
                     "Gated tool resume: skip LLM, execute callIds={:?}, uaQuery={}",
                     carry.gated_resume_call_ids,
@@ -137,53 +134,31 @@ impl<'a> ReactLoopStages<'a> {
                 if carry.ai_message.is_none() {
                     let forced = force_finish::try_consume_force_finish(ctx);
                     if let Some(forced) = forced {
-                        let is_progress = self.loop_.is_remote_delegation_progress_round();
-                        let sid = session
-                            .map(|s| s.session_id().to_string())
-                            .unwrap_or_default();
-                        let mut ua_target =
-                            super::react_context_write_support::resolve_background_commit_target(
+                        // Mirror Java `obtainAssistant`: delegate the whole
+                        // force-finish exit to `finishForced.finish(...)` (BG
+                        // progress UA, flush staging TA, emit terminal outcome).
+                        // Java passes progressAssistant=null, flushAssistant=null
+                        // and closeNonUaToolResults=false here.
+                        let result = self
+                            .loop_
+                            .finish_forced(
+                                ctx,
                                 model_context,
-                                is_progress,
-                                self.loop_.background_completion_policy(),
+                                session,
+                                event_emitter,
+                                &carry.query,
+                                None,
+                                None,
+                                forced,
+                                carry.ua_pair_committed,
+                                &carry.staging_t,
+                                iteration,
                                 context_engine,
-                                &sid,
+                                self.loop_.is_session_ua_atomicity_enabled(),
+                                false,
                             )
                             .await;
-                        force_finish::maybe_commit_background_progress_before_force_finish(
-                            self.loop_.is_session_ua_atomicity_enabled(),
-                            ctx,
-                            &mut ua_target,
-                            &carry.query,
-                            None,
-                            Some(&forced),
-                            carry.ua_pair_committed,
-                            session,
-                        )
-                        .await;
-                        if let Some(engine) = context_engine {
-                            let mut ce = engine.lock().await;
-                            ce.update_context(ua_target.session_id(), ua_target.clone());
-                        }
-                        let staging_base: Vec<BaseMessage> = carry
-                            .staging_t
-                            .iter()
-                            .map(tool_invoke::tool_message_to_base)
-                            .collect();
-                        super::react_context_write_support::flush_staging_ta_pair(
-                            ctx,
-                            model_context,
-                            &staging_base,
-                            iteration,
-                            None,
-                            self.loop_.is_session_ua_atomicity_enabled(),
-                            self.loop_.background_completion_policy(),
-                            context_engine,
-                            session.map(|s| s.session_id()).unwrap_or_default(),
-                        )
-                        .await;
-                        stream::emit_terminal_outcome(ctx, event_emitter, forced.clone());
-                        return Ok(Some(forced));
+                        return Ok(Some(result));
                     }
                     let error_result =
                         utils::build_result("error", "Model call skipped without result");
@@ -245,10 +220,16 @@ impl<'a> ReactLoopStages<'a> {
         let _ = ctx;
         let assistant_to_persist = {
             let ai = carry.ai_message.as_ref().unwrap();
+            // Java `persistAssistantTurn` normalizes the planned tool calls for
+            // history (`ToolCallJsonSupport.normalizeToolCallsForHistory`) so
+            // the persisted assistant carries canonicalized `arguments`. The
+            // raw `valid_tool_calls.to_vec()` would persist double-encoded or
+            // non-canonical args into the shared buffer.
             let tcs = if valid_tool_calls.is_empty() {
                 None
             } else {
-                Some(valid_tool_calls.to_vec())
+                let normalized = normalize_tool_calls_for_history(valid_tool_calls);
+                (!normalized.is_empty()).then_some(normalized)
             };
             let mut am = AssistantMessage::new(&ai.content_str());
             am.tool_calls = tcs;
