@@ -1,7 +1,7 @@
 //! Deduplicate `ToolInfo` by name (prefer richer JSON schema) for LLM tool lists.
 //! Mirrors Java `com.openjiuwen.core.duplexagent.ability.ToolInfoListSupport`.
 
-use std::collections::HashMap;
+use indexmap::IndexMap;
 
 use crate::foundation::tool::tool_info::ToolInfo;
 
@@ -20,11 +20,12 @@ pub fn tool_info_schema_richness(tool: &ToolInfo) -> usize {
     obj.len()
 }
 
-/// Deduplicate tools by name, keeping the richer schema, and return in a stable
-/// (name-sorted) order. The upstream tool list is HashMap-derived and not
-/// insertion-ordered in Rust, so a name sort is the only deterministic output.
+/// Deduplicate tools by name, keeping the richer schema, preserving first-seen
+/// order. Mirrors Java `dedupeByName` (backed by `LinkedHashMap`, insertion
+/// order preserved); the first occurrence of a name wins the slot, a later
+/// richer schema replaces the held value without moving the slot.
 pub fn dedupe_tool_infos_by_name(tools: Vec<ToolInfo>) -> Vec<ToolInfo> {
-    let mut unique: HashMap<String, ToolInfo> = HashMap::new();
+    let mut unique: IndexMap<String, ToolInfo> = IndexMap::new();
     for tool in tools {
         if tool.name.trim().is_empty() {
             continue;
@@ -39,9 +40,7 @@ pub fn dedupe_tool_infos_by_name(tools: Vec<ToolInfo>) -> Vec<ToolInfo> {
             unique.insert(tool.name.clone(), tool);
         }
     }
-    let mut out: Vec<ToolInfo> = unique.into_values().collect();
-    out.sort_by(|a, b| a.name.cmp(&b.name));
-    out
+    unique.into_values().collect()
 }
 
 #[cfg(test)]
@@ -71,11 +70,27 @@ mod tests {
     }
 
     #[test]
-    fn dedupe_returns_name_sorted_order() {
+    fn dedupe_preserves_first_seen_order() {
+        // Java `LinkedHashMap` keeps insertion order; the first-seen name
+        // controls the slot even when a later entry has a richer schema.
         let a = tool("b", 1);
         let b = tool("a", 1);
         let out = dedupe_tool_infos_by_name(vec![a, b]);
-        assert_eq!(out[0].name, "a");
-        assert_eq!(out[1].name, "b");
+        assert_eq!(out[0].name, "b");
+        assert_eq!(out[1].name, "a");
+    }
+
+    #[test]
+    fn dedupe_rich_replacement_keeps_first_slot() {
+        // Replacing a held name with a richer schema must not move the slot
+        // (LinkedHashMap.put into an existing key keeps the key's position).
+        let thin = tool("navi-agent", 1);
+        let unrelated = tool("z-tool", 1);
+        let rich = tool("navi-agent", 3);
+        let out = dedupe_tool_infos_by_name(vec![thin, unrelated, rich]);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].name, "navi-agent");
+        assert_eq!(out[1].name, "z-tool");
+        assert_eq!(tool_info_schema_richness(&out[0]), 3);
     }
 }

@@ -835,10 +835,13 @@ mod tests {
         dup.add(ToolCard::new("t2", "zebra", "z").with_params(json!({})));
         dup.add(ToolCard::new("t1", "alpha", "a").with_params(json!({})));
         let infos = dup.list_tool_info();
-        let names: Vec<&str> = infos.iter().map(|i| i.name.as_str()).collect();
-        // `dedupeToolInfosByName` returns a deterministic (name-sorted) distinct
-        // list; Rust's upstream tool order is HashMap-derived, so this is the
-        // only stable output.
+        let mut names: Vec<&str> = infos.iter().map(|i| i.name.as_str()).collect();
+        // Test intent is dedup (distinct names), not order: the upstream base
+        // registry is a HashMap, so `values()` iteration order is
+        // hash-seed-dependent here. `dedupeToolInfosByName` preserves first-seen
+        // order (Java `LinkedHashMap`), which for this manager is the HashMap
+        // iteration order — so only the distinct set is asserted, deterministically.
+        names.sort_unstable();
         assert_eq!(names, vec!["alpha", "zebra"]);
     }
 

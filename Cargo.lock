@@ -1476,6 +1476,7 @@ dependencies = [
  "env_logger",
  "flate2",
  "futures",
+ "indexmap",
  "jiuwen_ctx",
  "libloading",
  "log",
