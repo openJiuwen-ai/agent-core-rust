@@ -772,35 +772,6 @@ impl DuplexController {
 
     // ---- synthetic-event publish (DuplexControllerApi backing) ----
 
-    /// Fire-and-forget enqueue of a synthetic `InputEvent`. Used by progress
-    /// publishers that do not need the enqueue to complete before the caller
-    /// continues. The spawn captures `Arc` clones of the controller's fields
-    /// (not `self`, which is only `&Self` here), all `Send + 'static`.
-    fn spawn_publish(&self, session: &Arc<TaskScopedAgentSessionApi>, event: InputEvent) {
-        let agent_id = self.card.id().to_string();
-        let session_id = session.session_id().to_string();
-        let task_scoped_session = Arc::clone(session);
-        let event_queue = Arc::clone(&self.event_queue);
-        let task_scheduler = Arc::clone(&self.task_scheduler);
-        let event_handler = Arc::clone(&self.event_handler);
-        let started = Arc::clone(&self.started);
-        let config = self.config.read().unwrap().clone();
-        tokio::spawn(async move {
-            Self::publish_synthetic_event(
-                event_queue,
-                task_scheduler,
-                event_handler,
-                started,
-                config,
-                agent_id,
-                session_id,
-                task_scoped_session,
-                event,
-            )
-            .await;
-        });
-    }
-
     /// Synchronously await enqueue of a synthetic `InputEvent`, mirroring Java
     /// `publishBackgroundDelegationComplete` (enqueue completes before return
     /// to Interrupt rail so host `handoff_close` cannot race past routing).
@@ -1580,7 +1551,12 @@ impl DuplexControllerApi for DuplexController {
             payload,
             query_formatter,
         );
-        self.spawn_publish(session, event);
+        // Java `publishRemoteDelegationProgress` enqueues synchronously (pin +
+        // subscribe + register inside the enqueue). Await it here so a late
+        // synthetic progress event is pinned/subscribed before the caller
+        // continues — a fire-and-forget spawn opened a race where the session
+        // could be torn down before pin/register ran.
+        self.sync_publish(session, event);
     }
 
     fn publish_mcp_async_task_progress(
@@ -1591,7 +1567,9 @@ impl DuplexControllerApi for DuplexController {
     ) {
         let event =
             McpAsyncTaskProgressPayload::to_input_event_with_formatter(payload, query_formatter);
-        self.spawn_publish(session, event);
+        // Same synchronous-enqueue contract as `publishBackgroundDelegationComplete`
+        // / `publishRemoteDelegationProgress` (Java enqueues before returning).
+        self.sync_publish(session, event);
     }
 }
 

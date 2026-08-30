@@ -70,8 +70,10 @@ pub const REACT_TOOL_RESULTS_PERSISTED: &str = "react_tool_results_persisted";
 /// Optional assistant text for `UaCommitHelper::commit_ta_pair` when
 /// force-finish flushes `stagingT` without a model assistant message (e.g.
 /// navi pending-speak rail). Mirrors Java
-/// `ReactLoop.FORCE_FINISH_TA_ASSISTANT`.
-pub const FORCE_FINISH_TA_ASSISTANT: &str = "force_finish_ta_assistant";
+/// `ReactLoop.FORCE_FINISH_TA_ASSISTANT`. Single source is the
+/// `ReactRoundContext` const (Java defines both, the loop one aliases it).
+pub const FORCE_FINISH_TA_ASSISTANT: &str =
+    crate::duplexagent::schema::react_round_context::FORCE_FINISH_TA_ASSISTANT;
 
 /// Explicit ReAct loop with visible `ModelContext` message-append sequence.
 ///
