@@ -331,14 +331,21 @@ pub extern "system" fn gb_native_close_call_with_cancel_mock(
     let handle = extract_jstring(&mut env, context_handle);
     let sid = extract_jstring(&mut env, session_id);
     let cid = extract_jstring(&mut env, call_id);
-    let _tool_name = extract_jstring(&mut env, tool_name);
-    let _host_task_id = extract_jstring(&mut env, host_task_id);
+    let tool_name = extract_jstring(&mut env, tool_name);
+    let host_task_id = extract_jstring(&mut env, host_task_id);
     let _parked = extract_jstring(&mut env, parked_user_query);
     let _delegate = delegate != 0;
     let tool_content = extract_jstring(&mut env, tool_content);
     let assistant_content = extract_jstring(&mut env, assistant_content);
-    close_call_with_cancel_mock(&handle, &sid, &cid, &tool_content, &assistant_content)
-        as jni::sys::jboolean
+    close_call_with_cancel_mock(
+        &handle,
+        &sid,
+        &cid,
+        &tool_name,
+        &host_task_id,
+        &tool_content,
+        &assistant_content,
+    ) as jni::sys::jboolean
 }
 
 /// Register native methods on `JNI_OnLoad`.
@@ -462,6 +469,8 @@ fn close_call_with_cancel_mock(
     context_handle: &str,
     session_id: &str,
     call_id: &str,
+    tool_name: &str,
+    host_task_id: &str,
     tool_content: &str,
     assistant_content: &str,
 ) -> bool {
@@ -469,8 +478,39 @@ fn close_call_with_cancel_mock(
         Some(e) => e,
         None => return false,
     };
+    use openjiuwen_core::duplexagent::schema::keys::InFlightDelegationKeys;
     use openjiuwen_core::duplexagent::ua::ua_commit_helper::commit_ta_pair;
     use openjiuwen_core::foundation::llm::message::BaseMessage;
+    // Mirror Java `GatedToolBargeCancelSupport.GATED_CANCEL_METADATA_KEY`.
+    const GATED_CANCEL_METADATA_KEY: &str = "gated_cancel";
+
+    // The synthetic cancel T*A* is a rail-produced mock: it must carry the
+    // synthetic/gated_cancel (+ tool_name on the T) metadata so downstream
+    // UA matching / anti-duplicate logic treats it as a placeholder close,
+    // not a real tool result. Mirrors Java `closeCallWithCancelMock`.
+    let mut tool_metadata = serde_json::Map::new();
+    tool_metadata.insert(
+        InFlightDelegationKeys::METADATA_SYNTHETIC.to_string(),
+        serde_json::Value::Bool(true),
+    );
+    tool_metadata.insert(
+        InFlightDelegationKeys::METADATA_TOOL_NAME.to_string(),
+        serde_json::Value::String(tool_name.to_string()),
+    );
+    tool_metadata.insert(
+        GATED_CANCEL_METADATA_KEY.to_string(),
+        serde_json::Value::Bool(true),
+    );
+    let mut assistant_metadata = serde_json::Map::new();
+    assistant_metadata.insert(
+        InFlightDelegationKeys::METADATA_SYNTHETIC.to_string(),
+        serde_json::Value::Bool(true),
+    );
+    assistant_metadata.insert(
+        GATED_CANCEL_METADATA_KEY.to_string(),
+        serde_json::Value::Bool(true),
+    );
+
     let tool_msg = BaseMessage {
         role: "tool".to_string(),
         content: serde_json::Value::String(tool_content.to_string()),
@@ -478,7 +518,7 @@ fn close_call_with_cancel_mock(
         tool_call_id: Some(call_id.to_string()),
         tool_calls: None,
         reasoning_content: None,
-        metadata: None,
+        metadata: Some(serde_json::Value::Object(tool_metadata)),
     };
     let assistant_msg = BaseMessage {
         role: "assistant".to_string(),
@@ -487,14 +527,26 @@ fn close_call_with_cancel_mock(
         tool_call_id: None,
         tool_calls: None,
         reasoning_content: None,
-        metadata: None,
+        metadata: Some(serde_json::Value::Object(assistant_metadata)),
+    };
+    // Task ref = host task id when present, else the gated-cancel fallback —
+    // mirrors Java `taskRef = hostTaskId != null ? hostTaskId : "gated-cancel"`.
+    let task_ref = if host_task_id.trim().is_empty() {
+        "gated-cancel".to_string()
+    } else {
+        host_task_id.to_string()
     };
     let mut ctx = entry.context.lock().unwrap();
+    // Only write the mock when the real tool response has NOT landed yet —
+    // mirrors Java `!hasToolResponse(modelContext, callId)` guard.
+    if ctx.has_tool_response(call_id) {
+        return false;
+    }
     crate::TOKIO_RUNTIME.block_on(commit_ta_pair(
         &mut ctx,
         std::slice::from_ref(&tool_msg),
         &assistant_msg,
-        "gated-cancel",
+        &task_ref,
         0,
     ));
     default_registry().complete(session_id, call_id);
