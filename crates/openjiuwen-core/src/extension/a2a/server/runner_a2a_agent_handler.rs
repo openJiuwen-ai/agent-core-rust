@@ -256,11 +256,20 @@ pub(crate) async fn settle_duplex_stream_end(
                 continue;
             }
             if is_deferred_input_required_type(&result_type) {
-                let prompt = if text.trim().is_empty() {
-                    "请补充所需信息后继续"
-                } else {
-                    text
-                };
+                // Mirrors Java `resolveInputRequiredPromptText`: the settle's
+                // `_meta.message` wins (the handoff carries the original
+                // input_required prompt there), then `output`/`response`,
+                // then a generic fallback.
+                let prompt = meta_message_of(&settled)
+                    .or_else(|| {
+                        let t = text.trim();
+                        if t.is_empty() {
+                            None
+                        } else {
+                            Some(t.to_string())
+                        }
+                    })
+                    .unwrap_or_else(|| "请补充所需信息后继续".to_string());
                 log::info!(
                     "[DEFERRED-SETTLE] da emit requiresInput taskId={} resultType={} promptLen={}",
                     task_id,
@@ -269,7 +278,7 @@ pub(crate) async fn settle_duplex_stream_end(
                 );
                 if !prompt.is_empty() {
                     if tx
-                        .send(Ok(artifact_update(prompt, task_id, context_id, false)))
+                        .send(Ok(artifact_update(&prompt, task_id, context_id, false)))
                         .await
                         .is_err()
                     {
@@ -358,3 +367,52 @@ pub(crate) fn is_deferred_input_required_type(result_type: &Value) -> bool {
         .unwrap_or(false)
 }
 
+/// Extract the settle payload's `_meta.message` (trimmed, non-blank) — mirrors
+/// Java `resolveInputRequiredPromptText`'s `extractSettledMetaMessage`. The
+/// deferred handoff carries the original input_required prompt under
+/// `_meta.message`; it wins over `output`/`response` when choosing what to
+/// present to the user.
+fn meta_message_of(settled: &Value) -> Option<String> {
+    let message = settled
+        .get("_meta")
+        .and_then(|v| v.get("message"))
+        .and_then(|v| v.as_str())?;
+    let trimmed = message.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `_meta.message` (trimmed, non-blank) is extracted for the input_required
+    /// prompt — mirrors Java `resolveInputRequiredPromptText` →
+    /// `extractSettledMetaMessage`.
+    #[test]
+    fn meta_message_of_extracts_settled_meta_message() {
+        let settled = serde_json::json!({
+            "result_type": "input_required",
+            "output": "fallback output",
+            "_meta": {"message": "  请补充屏幕序号  "}
+        });
+        assert_eq!(
+            meta_message_of(&settled).as_deref(),
+            Some("请补充屏幕序号")
+        );
+    }
+
+    #[test]
+    fn meta_message_of_missing_or_blank_returns_none() {
+        // No _meta, no message, or blank message → None (falls through to
+        // output/response).
+        assert!(meta_message_of(&serde_json::json!({"output": "x"})).is_none());
+        assert!(meta_message_of(&serde_json::json!({"_meta": {}})).is_none());
+        assert!(meta_message_of(&serde_json::json!({"_meta": {"message": "   "}})).is_none());
+        assert!(meta_message_of(&serde_json::json!({"_meta": {"message": 123}})).is_none());
+    }
+}
