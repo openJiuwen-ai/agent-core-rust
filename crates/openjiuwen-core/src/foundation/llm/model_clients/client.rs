@@ -609,6 +609,8 @@ impl OpenAIModelClient {
                 })
                 .collect();
             body["tools"] = serde_json::Value::Array(tools_json);
+            // Tool_choice auto with tools — mirrors Java ModelCallIdBuildRequestParams.
+            body["tool_choice"] = serde_json::Value::String("auto".to_string());
         }
 
         // Log LLM request params (mirrors java `BaseModelClient.buildRequestParams`
@@ -1324,5 +1326,47 @@ mod tests {
         let mc = ModelRequestConfig::new("gpt-4");
         let client = OpenAIModelClient::new(mc, cc).expect("valid OpenAIModelClient");
         assert_eq!(client.get_client_name(), "OpenAIModelClient");
+    }
+
+    /// With tools present the request body must carry `tool_choice:"auto"`
+    /// (mirrors Java `ModelCallIdBuildRequestParams.build`: when the tools dict
+    /// is non-empty it sets `tools` + `tool_choice:"auto"`).
+    #[test]
+    fn build_request_body_sets_tool_choice_with_tools() {
+        let cc = ModelClientConfig::new("OpenAI", "key", "https://x/v1");
+        let mc = ModelRequestConfig::new("gpt-4");
+        let client = OpenAIModelClient::new(mc, cc).expect("valid OpenAIModelClient");
+        let tools = vec![ToolInfo {
+            type_: "function".to_string(),
+            name: "poi_search".to_string(),
+            description: "search poi".to_string(),
+            parameters: serde_json::json!({"type": "object"}),
+        }];
+        let body = client.build_request_body_with_config(
+            "gpt-4",
+            &[],
+            Some(&tools),
+            false,
+            &ModelRequestConfig::new("gpt-4"),
+        );
+        assert_eq!(body["tool_choice"], "auto");
+        assert!(body.get("tools").is_some(), "tools must be present");
+    }
+
+    /// Without tools the body must NOT carry `tool_choice` (Java only adds it
+    /// inside the non-empty-tools branch).
+    #[test]
+    fn build_request_body_omits_tool_choice_without_tools() {
+        let cc = ModelClientConfig::new("OpenAI", "key", "https://x/v1");
+        let mc = ModelRequestConfig::new("gpt-4");
+        let client = OpenAIModelClient::new(mc, cc).expect("valid OpenAIModelClient");
+        let body = client.build_request_body_with_config(
+            "gpt-4",
+            &[],
+            None,
+            false,
+            &ModelRequestConfig::new("gpt-4"),
+        );
+        assert!(body.get("tool_choice").is_none(), "no tool_choice without tools");
     }
 }

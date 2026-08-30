@@ -338,6 +338,8 @@ impl InferenceAffinityModelClient {
                 })
                 .collect();
             params["tools"] = serde_json::Value::Array(tools_json);
+            // Tool_choice auto with tools — mirrors Java ModelCallIdBuildRequestParams.
+            params["tool_choice"] = serde_json::Value::String("auto".to_string());
         }
 
         // Sanitize assistant tool_calls into the vLLM-expected shape.
