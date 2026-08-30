@@ -50,6 +50,12 @@ pub trait DuplexHostAgent: Send + Sync {
     /// Optional demo hook cancelling stale gated parks on a new user turn —
     /// mirrors Java `DuplexHostAgent.getGatedBargeCancelHandler()` (null when
     /// the demo does not register one; rust defaults to `None`).
+    ///
+    /// Not mirrored (deliberate, review-extension-a DuplexHostAgent 复评): the
+    /// two Java `@Deprecated` getters `getGatedToolCancelTaFormatter()` /
+    /// `getBargeGatedCancelHook()` have no call sites anywhere in extension and
+    /// both funnel into this handler (`CancelTaFormatter` + the hook), so rust
+    /// keeps only the modern surface instead of the legacy deprecation shims.
     fn get_gated_barge_cancel_handler(&self) -> Option<&dyn GatedBargeCancelHandler> {
         None
     }

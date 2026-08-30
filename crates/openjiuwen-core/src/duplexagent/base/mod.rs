@@ -2,10 +2,11 @@
 //! support utilities. Mirrors Java `com.openjiuwen.core.duplexagent.base`.
 //!
 //! The two narrow interfaces (`DuplexControllerApi`, `DuplexHostAgent`) are
-//! ported here; they reference root-assembly types only through trait surface
-//! (`&dyn DuplexControllerApi`, `&AbilityManager`, `&AgentCard`,
-//! `&dyn InFlightPlaceholderFormatter`) so the module compiles without the
-//! concrete `DuplexController`/`DuplexReActAgent` (sunk in later phases).
+//! ported here; they keep the concrete root-assembly types behind trait
+//! surface (`&dyn DuplexControllerApi`, `&AbilityManager`, `&AgentCard`,
+//! `&dyn InFlightPlaceholderFormatter`) so orchestration/capability packages
+//! can depend on this module without wiring the full assembly
+//! (`DuplexController` / `DuplexReActAgent`) into their call graph.
 
 pub mod duplex_controller_api;
 pub mod duplex_controller_config;
