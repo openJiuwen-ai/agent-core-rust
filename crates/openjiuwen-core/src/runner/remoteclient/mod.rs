@@ -9,10 +9,14 @@
 //! and `A2aRemoteClient`.
 
 mod a2a_capable_remote_agent;
+mod remote_agent_registry;
 mod streaming_remote_agent;
 
 pub use a2a_capable_remote_agent::A2aCapableRemoteAgent;
-pub use streaming_remote_agent::StreamingRemoteAgent;
+pub use remote_agent_registry::{
+    get_remote_agent, register_remote_agent, unregister_remote_agent,
+};
+pub use streaming_remote_agent::{A2aTransportProvider, ResolvedTransport, StreamingRemoteAgent};
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -21,8 +25,13 @@ use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::duplexagent::remote_a2a_stream_bridge;
+use crate::duplexagent::schema::keys::PendingRemoteDelegationKeys;
 use crate::extension::a2a::client::LfA2aClient;
-use crate::extension::a2a::{A2aClient, A2aClientConfig, DEFAULT_TIMEOUT as A2A_DEFAULT_TIMEOUT};
+use crate::extension::a2a::{
+    client_stream, event_merger, spec_mapper, A2aClient, A2aClientConfig,
+    DEFAULT_TIMEOUT as A2A_DEFAULT_TIMEOUT,
+};
 use crate::runner::base::{tags_match, TagMatchStrategy};
 
 // ---------------------------------------------------------------------------
@@ -245,9 +254,10 @@ pub struct RemoteStreamFrame {
 ///
 /// Mirrors Java `RemoteClient` interface: synchronous `invoke`/`stream` plus
 /// reactive async defaults. The Rust trait exposes `invoke`/`stream` as
-/// `async fn` (the Java reactive variants become the async counterparts);
-/// concrete providers (`MqRemoteClient`, `A2aRemoteClient`) land in step 2
-/// together with the live dispatch path.
+/// `async fn` (the Java reactive variants become the async counterparts).
+/// Concrete impls: `MqRemoteClient` and `A2aRemoteClient` (the pure-Rust A2A
+/// transport — the JNI bridge keeps Java to a thin data pipe: per-invoke
+/// endpoint resolution + config, everything else runs here).
 #[async_trait::async_trait]
 pub trait RemoteClient: Send + Sync {
     fn protocol(&self) -> ProtocolEnum;
@@ -296,7 +306,8 @@ pub trait RemoteClientProvider: Send + Sync {
 ///
 /// Mirrors Java `RemoteClientFactory.REGISTRY` (ConcurrentHashMap) + ServiceLoader
 /// discovery. Rust uses an explicit `register` API instead of classpath
-/// ServiceLoader; the JNI host wires providers at startup.
+/// ServiceLoader; the bundled A2A provider is pre-registered and hosts may
+/// register more.
 pub struct RemoteClientFactory {
     providers: Mutex<HashMap<String, Arc<dyn RemoteClientProvider>>>,
 }
@@ -385,16 +396,22 @@ impl RemoteClientFactory {
 /// [`LfA2aClient`] (JSON-RPC over HTTP with SSE streaming).
 ///
 /// Mirrors Java `A2ARemoteClient implements RemoteClient`: `start`/`stop` flip
-/// a started flag; `invoke` sends a non-streaming `message/send` and returns
-/// the final text under `"result"`; `stream` sends a streaming
-/// `message/stream` and collects the A2A events into frames. The Java
-/// extension's richer `JiuwenA2aRemoteClient` (with `invokeStreaming` /
-/// `cancelTask`) stays in Java and registers its own provider over the JNI
-/// boundary (step 3); this Rust default is the fallback when no Java provider
-/// is registered.
+/// a started flag; `invoke` mirrors Java `invoke` = `invokeStreaming(inputs,
+/// null)` — it drives the native streaming poll loop
+/// ([`client_stream::send_streaming`], the same driver the JNI poll loop used),
+/// merges the raw events ([`event_merger`]), injects `task_id` /
+/// `remote_base_url`, and flushes the final output to the tool column (the
+/// no-onEvent path); `stream` yields the raw A2A events as frames (the caller
+/// merges). This client is the pure-Rust transport — the JNI host resolves the
+/// per-invoke endpoint (dynamic `agentCardResolver` discovery) and supplies it
+/// via the config, so no Java client object is wrapped on the hot path.
 pub struct A2aRemoteClient {
     config: RemoteClientConfig,
-    client: LfA2aClient,
+    client: Arc<LfA2aClient>,
+    /// The resolved service base url (java `A2aClientSpecMapper.resolveServiceBaseUrl`),
+    /// injected into merged results under `remote_base_url` so the sticky-url
+    /// delegation chain can re-resolve on resume.
+    base_url: Option<String>,
     started: Mutex<bool>,
 }
 
@@ -429,9 +446,17 @@ impl A2aRemoteClient {
         };
         Ok(Self {
             config,
-            client: LfA2aClient::new(a2a_cfg),
+            client: Arc::new(LfA2aClient::new(a2a_cfg)),
+            base_url: None,
             started: Mutex::new(false),
         })
+    }
+
+    /// Attach the resolved service base url (mirrors java
+    /// `resolveServiceBaseUrl` → merged `remote_base_url` injection).
+    pub fn with_base_url(mut self, base_url: String) -> Self {
+        self.base_url = Some(base_url);
+        self
     }
 
     fn ensure_started(&self) {
@@ -479,6 +504,10 @@ impl RemoteClient for A2aRemoteClient {
         inputs: HashMap<String, serde_json::Value>,
         timeout: f64,
     ) -> Result<RemoteInvokeResult, BaseError> {
+        // Mirrors Java `A2ARemoteClient.invoke` = `invokeStreaming(inputs,
+        // null)`: stream all events, merge the raw events, inject `task_id` +
+        // `remote_base_url`, and flush the final output to the tool column (the
+        // no-onEvent path). A mid-stream error throws, like Java's poll loop.
         self.ensure_started();
         let request = serde_json::to_value(&inputs)
             .unwrap_or_else(|_| serde_json::Value::Object(serde_json::Map::new()));
@@ -487,10 +516,45 @@ impl RemoteClient for A2aRemoteClient {
         } else {
             A2A_DEFAULT_TIMEOUT
         };
-        let text = self.client.send_message(&request, to).await?;
-        let mut result = HashMap::new();
-        result.insert("result".to_string(), serde_json::Value::String(text));
-        Ok(result)
+        let mut event_stream = client_stream::send_streaming(self.client.clone(), &request, to).await?;
+        let mut raw_events: Vec<serde_json::Value> = Vec::new();
+        let mut task_id: Option<String> = None;
+        while let Some(item) = event_stream.next().await {
+            let event = item?;
+            let value = serde_json::to_value(&event).unwrap_or(serde_json::Value::Null);
+            if let Some(t) = spec_mapper::extract_task_id_from_map(&value) {
+                task_id = Some(t);
+            }
+            raw_events.push(value);
+        }
+        let merged = event_merger::merge_raw_events(&raw_events);
+        let mut map = value_to_invoke_result(merged);
+        if map
+            .get("task_id")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().is_empty())
+            .unwrap_or(true)
+        {
+            if let Some(t) = task_id {
+                map.insert("task_id".to_string(), serde_json::Value::String(t));
+            }
+        }
+        map.insert(
+            PendingRemoteDelegationKeys::REMOTE_BASE_URL.to_string(),
+            self.base_url
+                .clone()
+                .map(serde_json::Value::String)
+                .unwrap_or(serde_json::Value::Null),
+        );
+        // Final output flush (mirrors Java `JniRemoteToolColumn.flushFinalOutput`
+        // on the no-onEvent path).
+        let host_tool_call_id = request
+            .as_object()
+            .and_then(|o| o.get(client_stream::HOST_TOOL_CALL_ID_KEY))
+            .and_then(serde_json::Value::as_str);
+        let merged_value = serde_json::Value::Object(map.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
+        remote_a2a_stream_bridge::flush_final_output_for_call(&merged_value, "", host_tool_call_id);
+        Ok(map)
     }
 
     async fn stream(
@@ -506,27 +570,18 @@ impl RemoteClient for A2aRemoteClient {
         } else {
             A2A_DEFAULT_TIMEOUT
         };
-        let mut event_stream = self.client.send_streaming(&request, to).await?;
+        let mut event_stream = client_stream::send_streaming(self.client.clone(), &request, to).await?;
         let mut frames = Vec::new();
         while let Some(item) = event_stream.next().await {
-            match item {
-                Ok(event) => {
-                    let payload = serde_json::to_value(&event).ok();
-                    frames.push(RemoteStreamFrame {
-                        payload,
-                        done: Some(false),
-                        error: None,
-                    });
-                }
-                Err(err) => {
-                    frames.push(RemoteStreamFrame {
-                        payload: None,
-                        done: Some(true),
-                        error: Some(err.to_string()),
-                    });
-                    return Ok(frames);
-                }
-            }
+            // Raw wire events (the caller merges + host-transforms). A
+            // mid-stream error throws, like Java's poll loop.
+            let event = item?;
+            let payload = serde_json::to_value(&event).ok();
+            frames.push(RemoteStreamFrame {
+                payload,
+                done: Some(false),
+                error: None,
+            });
         }
         // Mark the final frame as done (empty stream -> single synthetic done).
         if let Some(last) = frames.last_mut() {
@@ -539,6 +594,23 @@ impl RemoteClient for A2aRemoteClient {
             });
         }
         Ok(frames)
+    }
+
+    async fn cancel_task(&self, task_id: &str) -> Result<bool, BaseError> {
+        self.ensure_started();
+        self.client
+            .cancel_task(task_id, A2A_DEFAULT_TIMEOUT)
+            .await
+            .map(|_| true)
+    }
+}
+
+/// Convert a merged event `Value` into an invoke result map. A non-object
+/// merged value degrades to an empty map (Java `merge(List.of())` → `Map`).
+fn value_to_invoke_result(value: serde_json::Value) -> RemoteInvokeResult {
+    match value {
+        serde_json::Value::Object(obj) => obj.into_iter().collect(),
+        _ => HashMap::new(),
     }
 }
 
@@ -628,8 +700,8 @@ impl RemoteAgentDescriptor {
 /// A bound remote agent: descriptor + (optionally) a live client.
 ///
 /// Mirrors Java `RemoteAgent`. The client is built lazily via
-/// `RemoteClientFactory::create`. In the pure-foundation slice the client is
-/// optional; step-2 dispatch attaches the live client.
+/// `RemoteClientFactory::create`. The client is optional; the host attaches
+/// the live client via [`RemoteAgent::build_client`].
 pub struct RemoteAgent {
     pub descriptor: RemoteAgentDescriptor,
     pub client: Option<Arc<dyn RemoteClient>>,

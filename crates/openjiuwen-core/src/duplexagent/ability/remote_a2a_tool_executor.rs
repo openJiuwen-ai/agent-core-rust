@@ -5,36 +5,35 @@
 //! agent, run the A2A streaming invoke; otherwise delegate to a local
 //! fallback.
 //!
-//! **Rust deferral — equivalence note**: the streaming A2A execute
-//! (`lookup → invoke → forward/flush`) is already fully wired across the
-//! rust-core / JNI-thin-shell seam, so no separate in-core
-//! `RemoteA2aToolExecutor.execute` is needed:
+//! Direct-drive dispatch ([`execute_remote_a2a_streaming`]) is the pure-Rust
+//! `Ability::Agent` path: lookup the facade in the process-wide remote-agent
+//! registry (mirrored by the JNI host at `nativeCreate`), drive
+//! `invoke_streaming` (pure-Rust transport + tool-column forwarding via
+//! `client_stream::send_streaming`), forward progress speak best-effort,
+//! flush the terminal output, and build the `ToolMessage`. A registry miss or
+//! non-streaming agent falls back to the Java dispatch path, which
+//! materializes the lazy `ResourceMgr` supplier and mirrors the facade into
+//! the registry.
 //!
-//! - **lookup** (`AgentCard` → `A2aCapableRemoteAgent` + `isStreamingEnabled`):
-//!   Java thin-shell `DuplexAbilityManager.executeSingleToolCallWithA2a`
-//!   (inlined copy of `RemoteA2aToolExecutor.execute`) resolves via
-//!   `Runner.resourceMgr().getAgent`.
-//! - **invoke**: rust core `StreamingRemoteAgent::invoke_streaming`
-//!   (`runner/remoteclient.rs`) drives `client.stream(...)` and merges the
-//!   terminal result — `jni_streaming_remote_agent.rs` bridges it as the Java
-//!   `invokeStreaming` native.
-//! - **forward**: mid-flight `RemoteStreamFrame`s drain to the Java
-//!   `Consumer` (forwarder task awaited before native return, so the terminal
-//!   frame cannot race the COMPLETED event) and land in the SA tool column via
-//!   `RemoteA2aStreamBridge.forward` / `JniRemoteToolColumn`.
-//! - **flush**: Java thin-shell `flushFinalOutput` (bridge + JniRemoteToolColumn)
-//!   runs right after invoke returns, so a barged navi COMPLETE that only lands
-//!   on the merged map still reaches SSE.
-//!
-//! The rust core side owns the *arg defaults* (subtask→query / conversation_id
-//! / deviceId — Java `DemoRemoteAgentArgsRail` + the
-//! `putIfAbsent("conversation_id", sessionId:callId)` inside
-//! `RemoteA2aToolExecutor.execute`) and the remote error builder.
+//! The arg defaults (subtask→query / conversation_id / deviceId — Java
+//! `DemoRemoteAgentArgsRail` + the `putIfAbsent("conversation_id",
+//! sessionId:callId)` inside `RemoteA2aToolExecutor.execute`) and the remote
+//! error builder live here too.
 
+use std::collections::HashMap;
+
+use futures::StreamExt;
 use serde_json::{Map, Value};
 
 use crate::duplexagent::delegation::delegation_tool_args_util;
+use crate::duplexagent::delegation::remote_a2a_progress_speak_bridge;
+use crate::duplexagent::remote_a2a_stream_bridge;
+use crate::foundation::llm::message::ToolMessage;
 use crate::foundation::llm::tool_call::ToolCall;
+use crate::runner::remoteclient::{get_remote_agent, A2aCapableRemoteAgent, RemoteStreamFrame};
+use crate::session::session::Session;
+use crate::session::session_api::SessionApi;
+use crate::single_agent::ability::{parse_tool_args, ToolExecutionEntry};
 use crate::single_agent::ability_execution_error::AbilityExecutionError;
 use crate::single_agent::rail::SessionRef;
 
@@ -150,6 +149,117 @@ pub fn build_remote_execution_error(tool_call: &ToolCall, message: &str) -> Abil
         message,
         super::tool_call_json_support::build_error_tool_message(tool_call, message),
     )
+}
+
+/// Direct-drive streaming A2A execution for `Ability::Agent` — the Rust port of
+/// Java `DuplexAbilityManager.executeSingleToolCallWithA2a` (lookup → defaults
+/// → invokeStreaming → flush → ToolMessage) without the `JniCallbackTool`
+/// round-trip.
+///
+/// Returns `Ok(None)` when the Rust-direct path cannot run: the agent is not
+/// in the remote-agent registry (the demo's lazy `ResourceMgr.addAgent`
+/// supplier has not been materialized yet) or streaming is disabled. The
+/// caller falls back to the Java dispatch path, which materializes the agent
+/// and mirrors the facade into the registry (`nativeCreate`), so a later call
+/// hits this path directly.
+pub async fn execute_remote_a2a_streaming(
+    tool_call: &ToolCall,
+    session: Option<&Session>,
+    agent_id: &str,
+) -> Result<Option<ToolExecutionEntry>, AbilityExecutionError> {
+    let Some(agent) = get_remote_agent(agent_id) else {
+        return Ok(None);
+    };
+    if !agent.is_streaming_enabled() {
+        return Ok(None);
+    }
+
+    // Java `executeSingleToolCallWithA2a`: parseToolArgs + putIfAbsent
+    // `conversation_id` (the rail defaults — subtask→query / deviceId — were
+    // already applied at the manager level before dispatch), then streaming
+    // invoke.
+    let mut tc = tool_call.clone();
+    let mut args = parse_tool_args(&tc.arguments);
+    if let Some(obj) = args.as_object_mut() {
+        if !obj
+            .get("conversation_id")
+            .and_then(|v| v.as_str())
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false)
+        {
+            if let Some(session_id) = session
+                .map(|s| s.get_session_id().to_string())
+                .filter(|s| !s.trim().is_empty())
+            {
+                let call_id = tc.id.as_deref().unwrap_or("");
+                obj.insert(
+                    "conversation_id".to_string(),
+                    Value::String(format!("{session_id}:{call_id}")),
+                );
+            }
+        }
+    }
+    if let Some(id) = tc.id.as_deref().filter(|s| !s.trim().is_empty()) {
+        // Host tool_call_id for A2A mid-flight tool-column routing (the Java
+        // AbilityManager wrapper injects it; the duplex direct path may not
+        // have it yet — inject defensively).
+        if let Some(obj) = args.as_object_mut() {
+            obj.entry("_ojw_host_tool_call_id".to_string())
+                .or_insert_with(|| Value::String(id.to_string()));
+        }
+    }
+    let inputs: HashMap<String, Value> = args
+        .as_object()
+        .map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        .unwrap_or_default();
+    let tool_name = tc.name.clone();
+
+    // Bounded channel drained inline on the SAME task: the transport provider
+    // resolves the per-invoke endpoint on the calling thread (the Java session
+    // thread drives the react loop via block_on — the agentCardResolver reads
+    // thread-local session state), so frame handling must not hop onto a
+    // spawned worker. `tokio::join!` interleaves the drain with the invoke, so
+    // the bounded channel cannot deadlock.
+    let (tx, mut rx) = futures::channel::mpsc::channel::<RemoteStreamFrame>(64);
+    let invoke = agent.invoke_streaming(inputs, tx);
+    let drain = async {
+        while let Some(frame) = rx.next().await {
+            // Best-effort progress speak, mirroring the Java thin shell's
+            // `forwardRemoteProgress` (which degrades to the None branches —
+            // the Java-side ctx/emitter/engine are not crossable here).
+            if let Some(payload) = &frame.payload {
+                remote_a2a_progress_speak_bridge::forward(
+                    payload,
+                    None,
+                    None,
+                    None,
+                    &tool_name,
+                    None,
+                )
+                .await;
+            }
+        }
+    };
+    let (merged, ()) = tokio::join!(invoke, drain);
+    let merged = merged.map_err(|e| {
+        let detail = e.message();
+        build_remote_execution_error(tool_call, &format!("Agent execution error: {detail}"))
+    })?;
+    let merged_value = serde_json::to_value(&merged).unwrap_or(Value::Null);
+    // Mirrors Java: bridge flush right after invoke returns (a barged navi
+    // COMPLETE that only lands on the merged map still reaches SSE).
+    remote_a2a_stream_bridge::flush_final_output_for_call(
+        &merged_value,
+        &tool_name,
+        tc.id.as_deref(),
+    );
+    // Java `formatToolResultContent(result)` → ToolMessage.
+    let content = super::tool_call_json_support::format_tool_result_content(&merged_value);
+    let tool_message = ToolMessage::new(tc.id.as_deref().unwrap_or(""), &content);
+    Ok(Some(ToolExecutionEntry {
+        result: merged_value,
+        tool_message: Some(tool_message),
+    }))
 }
 
 /// Mirror Java `ToolExecutionEntry(result, toolMessage)` helper used by the

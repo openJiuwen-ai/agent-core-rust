@@ -327,8 +327,8 @@ impl DuplexMcpToolAdapter {
                 self.invoke_registered_tool(tool_call, tool_args, session, tag, invoke_kwargs, card)
                     .await
             }
-            Some(Ability::Workflow(_)) | Some(Ability::Agent(_)) => {
-                // super wrapper handles workflow/agent non-streaming.
+            Some(Ability::Workflow(_)) => {
+                // super wrapper handles workflow non-streaming.
                 AbilityManager::execute_single_tool_call(base, tool_call, session, tag)
                     .await
                     .unwrap_or_else(|e| {
@@ -342,6 +342,36 @@ impl DuplexMcpToolAdapter {
                             None => error_entry(tool_call, e.inner().message()),
                         }
                     })
+            }
+            Some(Ability::Agent(card)) => {
+                // Direct-drive streaming A2A (Java `executeSingleToolCallWithA2a`)
+                // when the agent is in the Rust remote-agent registry; otherwise
+                // fall back to the Java dispatch path (which materializes the
+                // lazy ResourceMgr supplier and mirrors the facade into the
+                // registry for the next call).
+                let agent_id = if !card.id().trim().is_empty() {
+                    card.id()
+                } else {
+                    card.name()
+                };
+                match super::remote_a2a_tool_executor::execute_remote_a2a_streaming(
+                    tool_call,
+                    session,
+                    agent_id,
+                )
+                .await
+                {
+                    Ok(Some(entry)) => entry,
+                    Ok(None) => AbilityManager::execute_single_tool_call(
+                        base, tool_call, session, tag,
+                    )
+                    .await
+                    .unwrap_or_else(|e| match unwrap_tool_interrupt(&e) {
+                        Some(interrupt) => interrupt_entry(tool_call, interrupt),
+                        None => error_entry(tool_call, e.inner().message()),
+                    }),
+                    Err(e) => error_entry(tool_call, e.inner().message()),
+                }
             }
             Some(Ability::Mcp(_)) => error_entry(
                 tool_call,

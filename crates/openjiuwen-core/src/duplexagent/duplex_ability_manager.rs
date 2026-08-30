@@ -15,14 +15,17 @@
 //! step-wise task RPC runs against the same rust MCP kernel.
 //!
 //! ## Faithful deferrals (documented)
-//! - **a2a streaming branch** (`executeSingleToolCallWithA2a` -> `A2aCapableRemoteAgent`
-//!   streaming): remote AgentCard abilities are sunk as `JniCallbackTool` /
-//!   `LocalFunction` wrappers that call `invokeStreaming` on the Java
-//!   `StreamingRemoteAgent` (direct `A2ARemoteClient` poll). Mid-flight frames
-//!   reach the SA tool column via `remote_a2a_stream_bridge` (process-scoped
-//!   mutex bound in `ReactLoop.invoke_tools`) + `JniRemoteToolColumn`. The
-//!   Java thin-shell `DuplexAbilityManager.executeSingleToolCallWithA2a` covers
-//!   the java-legacy execute path.
+//! - **a2a streaming branch** (`executeSingleToolCallWithA2a` ->
+//!   `A2aCapableRemoteAgent` streaming) is direct-driven from rust: the
+//!   adapter's `Ability::Agent` branch runs
+//!   `remote_a2a_tool_executor::execute_remote_a2a_streaming` (registry lookup
+//!   → pure-Rust `invoke_streaming` → progress speak + tool-column flush →
+//!   ToolMessage). A registry miss falls back to the `JniCallbackTool` / Java
+//!   thin-shell path, which materializes the lazy `ResourceMgr` supplier and
+//!   mirrors the facade into the registry. Mid-flight frames reach the SA tool
+//!   column via `remote_a2a_stream_bridge` (process-scoped mutex bound in
+//!   `ReactLoop.invoke_tools`) — the tool-column forwarder lives in
+//!   `client_stream::send_streaming`.
 //! - **controller / session kwargs**: `AsyncTaskKwargs.controller`
 //!   (`Arc<DuplexController>`) and `session` (`Arc<TaskScopedAgentSessionApi>`)
 //!   cannot be obtained from the `&dyn AgentRef` / `&Session` the execute surface
