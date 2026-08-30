@@ -854,7 +854,7 @@ pub extern "system" fn duplex_native_publish_remote_progress(
     let session = duplex_session_for_publish(&agent_arc, &session_id_str);
     agent_arc
         .controller()
-        .publish_remote_delegation_progress(&session, &payload);
+        .publish_remote_delegation_progress(&session, &payload, None);
     jni_ok_json(
         &mut env,
         &serde_json::json!({ "published": true, "kind": "remote_progress" }),
@@ -904,7 +904,7 @@ pub extern "system" fn duplex_native_publish_mcp_progress(
     let session = duplex_session_for_publish(&agent_arc, &session_id_str);
     agent_arc
         .controller()
-        .publish_mcp_async_task_progress(&session, &payload);
+        .publish_mcp_async_task_progress(&session, &payload, None);
     jni_ok_json(
         &mut env,
         &serde_json::json!({ "published": true, "kind": "mcp_progress" }),

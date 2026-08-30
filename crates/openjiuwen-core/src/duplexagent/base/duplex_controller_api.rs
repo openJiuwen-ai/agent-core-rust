@@ -12,12 +12,16 @@
 //! controller-resolution step (the publisher's `resolve_duplex_controller`
 //! returns `None` when there is no duplex controller), not here.
 
-use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
+use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::{
+    McpAsyncTaskProgressPayload, McpAsyncTaskProgressQueryFormatter,
+};
 use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
 use crate::duplexagent::schema::background_completion::{
     BackgroundCompletionQueryFormatter, BackgroundDelegationCompletionPayload,
 };
-use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
+use crate::duplexagent::schema::remote_delegation_progress::{
+    RemoteDelegationProgressPayload, RemoteDelegationProgressQueryFormatter,
+};
 use crate::session::agent_session::TaskScopedAgentSessionApi;
 use std::sync::Arc;
 
@@ -50,17 +54,25 @@ pub trait DuplexControllerApi: Send + Sync {
         query_formatter: Option<&dyn BackgroundCompletionQueryFormatter>,
     );
 
-    /// Publish incremental remote-delegation progress.
+    /// Publish incremental remote-delegation progress. `query_formatter` is
+    /// `None` when the host supplied no formatter (the controller falls back
+    /// to `DefaultRemoteDelegationProgressQueryFormatter`, mirroring java's
+    /// single-arg overload). Unifies java's two-arg overloads.
     fn publish_remote_delegation_progress(
         &self,
         session: &Arc<TaskScopedAgentSessionApi>,
         payload: &RemoteDelegationProgressPayload,
+        query_formatter: Option<&dyn RemoteDelegationProgressQueryFormatter>,
     );
 
-    /// Publish MCP async-task progress.
+    /// Publish MCP async-task progress. `query_formatter` is `None` when the
+    /// host supplied no formatter (the controller falls back to
+    /// `DefaultMcpAsyncTaskProgressQueryFormatter`, mirroring java's single-arg
+    /// overload). Unifies java's two-arg overloads.
     fn publish_mcp_async_task_progress(
         &self,
         session: &Arc<TaskScopedAgentSessionApi>,
         payload: &McpAsyncTaskProgressPayload,
+        query_formatter: Option<&dyn McpAsyncTaskProgressQueryFormatter>,
     );
 }

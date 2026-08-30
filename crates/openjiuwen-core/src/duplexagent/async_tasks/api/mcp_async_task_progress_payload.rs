@@ -200,9 +200,23 @@ impl McpAsyncTaskProgressPayload {
     }
 
     /// Build the input event carrying the progress notification - mirrors Java
-    /// `toInputEvent`.
+    /// `toInputEvent` (uses the default query formatter).
     pub fn to_input_event(payload: &Self) -> InputEvent {
-        let mut event = InputEvent::from_text(&Self::build_synthetic_user_query(Some(payload)));
+        Self::to_input_event_with_formatter(payload, None)
+    }
+
+    /// Build the input event with an explicit query formatter - mirrors Java
+    /// `toInputEvent(payload, queryFormatter)`. `None` falls back to the default
+    /// formatter (Java `McpAsyncTaskProgressQueryFormatter.DEFAULT`).
+    pub fn to_input_event_with_formatter(
+        payload: &Self,
+        query_formatter: Option<&dyn McpAsyncTaskProgressQueryFormatter>,
+    ) -> InputEvent {
+        let query = match query_formatter {
+            Some(f) => f.format(payload),
+            None => Self::build_synthetic_user_query(Some(payload)),
+        };
+        let mut event = InputEvent::from_text(&query);
         let mut map = Map::new();
         map.insert(
             InFlightDelegationKeys::METADATA_EVENT_MCP_ASYNC_TASK_PROGRESS.to_string(),

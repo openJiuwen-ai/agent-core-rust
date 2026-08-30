@@ -195,7 +195,14 @@ async fn handle_synthetic_speak(
     else {
         return;
     };
-    controller.publish_remote_delegation_progress(&task_scoped, payload);
+    // Resolve the custom query formatter from the host (if any) and thread it
+    // through the publish — mirrors Java `RemoteDelegationProgressEventPublisher`
+    // calling `ProgressQueryFormatterResolver.resolveRemote(agent)`.
+    let source = host.get_progress_query_formatter_source();
+    let formatter = crate::duplexagent::schema::progress_query_formatter_source::resolve_remote_formatter(
+        source,
+    );
+    controller.publish_remote_delegation_progress(&task_scoped, payload, Some(formatter));
 }
 
 /// Mirror Java `RemoteA2aProgressSpeakBridge.forward`: parse the A2A event,

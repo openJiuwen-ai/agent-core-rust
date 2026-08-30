@@ -91,12 +91,16 @@ impl RemoteDelegationProgressPayload {
 
     /// Insertion-ordered progress map; `message` null-coerces to `""`,
     /// optional fields included only when non-null - mirrors Java `toProgressMap`.
+    ///
+    /// Session id is written under BOTH the Java wire key `sessionId` and the
+    /// rust key `sa_session_id` (mirrors the MCP progress payload dual-key
+    /// convention): Java consumers read `sessionId`, rust consumers read
+    /// `sa_session_id`, and a parser that only knows one key never loses the id.
     pub fn to_progress_map(&self) -> Map<String, Value> {
         let mut m = Map::new();
-        m.insert(
-            "sa_session_id".into(),
-            Value::String(self.sa_session_id.clone()),
-        );
+        let session = self.sa_session_id.clone();
+        m.insert("sessionId".into(), Value::String(session.clone()));
+        m.insert("sa_session_id".into(), Value::String(session));
         m.insert("stage".into(), Value::String(self.stage.clone()));
         m.insert(
             "message".into(),
@@ -121,10 +125,13 @@ impl RemoteDelegationProgressPayload {
     }
 
     /// Parse from a progress map; returns `None` unless `sessionId` and `stage`
-    /// are both present - mirrors Java `fromProgressMap`.
+    /// are both present - mirrors Java `fromProgressMap`. Session id is read
+    /// from BBP `sessionId` first, then rust `sa_session_id` (dual-key, mirrors
+    /// `McpAsyncTaskProgressPayload.resolve_sa_session_id`).
     pub fn from_progress_map(raw: &Value) -> Option<Self> {
         let map = raw.as_object()?;
-        let sa_session_id = string_or_none(map.get("sa_session_id"))?;
+        let sa_session_id = string_or_none(map.get("sessionId"))
+            .or_else(|| string_or_none(map.get("sa_session_id")))?;
         let stage = string_or_none(map.get("stage"))?;
         Some(Self {
             sa_session_id,
@@ -175,9 +182,22 @@ impl RemoteDelegationProgressPayload {
     }
 
     /// Build an `InputEvent` carrying the synthetic query + progress metadata
-    /// - mirrors Java `toInputEvent`.
+    /// - mirrors Java `toInputEvent` (uses the default query formatter).
     pub fn to_input_event(payload: &RemoteDelegationProgressPayload) -> InputEvent {
-        let query = Self::build_synthetic_user_query(Some(payload));
+        Self::to_input_event_with_formatter(payload, None)
+    }
+
+    /// Build an `InputEvent` with an explicit query formatter - mirrors Java
+    /// `toInputEvent(payload, queryFormatter)`. `None` falls back to the default
+    /// formatter (Java `RemoteDelegationProgressQueryFormatter.DEFAULT`).
+    pub fn to_input_event_with_formatter(
+        payload: &RemoteDelegationProgressPayload,
+        query_formatter: Option<&dyn RemoteDelegationProgressQueryFormatter>,
+    ) -> InputEvent {
+        let query = match query_formatter {
+            Some(f) => f.format(payload),
+            None => Self::build_synthetic_user_query(Some(payload)),
+        };
         let mut event = InputEvent::from_text(&query);
         let mut meta = metadata_map_owned(&event.base.metadata);
         meta.insert(
@@ -400,6 +420,63 @@ mod tests {
         let mut task = Task::new("s1", "t1", "nav");
         RemoteDelegationProgressPayload::copy_progress_metadata(&src, &mut task);
         assert!(task.metadata.is_none());
+    }
+
+    /// Session id must be written under BOTH `sessionId` (Java wire key) and
+    /// `sa_session_id` (rust key), and read back from either — mirrors the MCP
+    /// progress payload dual-key convention so a consumer that only knows one
+    /// key never loses the id.
+    #[test]
+    fn progress_map_dual_key_session_id() {
+        let p = RemoteDelegationProgressPayload::new("sa-7", "working").with_mcp_task_id("mcp-1");
+        let map = p.to_progress_map();
+        assert_eq!(map.get("sessionId"), Some(&Value::String("sa-7".into())));
+        assert_eq!(map.get("sa_session_id"), Some(&Value::String("sa-7".into())));
+
+        // Round-trip via the Java-only key.
+        let from_java_key =
+            RemoteDelegationProgressPayload::from_progress_map(&Value::Object(map)).unwrap();
+        assert_eq!(from_java_key.sa_session_id, "sa-7");
+
+        // Round-trip via the rust-only key (drop `sessionId`).
+        let mut rust_only = serde_json::Map::new();
+        rust_only.insert(
+            "sa_session_id".into(),
+            Value::String("sa-8".into()),
+        );
+        rust_only.insert("stage".into(), Value::String("working".into()));
+        let from_rust_key =
+            RemoteDelegationProgressPayload::from_progress_map(&Value::Object(rust_only)).unwrap();
+        assert_eq!(from_rust_key.sa_session_id, "sa-8");
+    }
+
+    /// A custom query formatter is threaded through `to_input_event_with_formatter`
+    /// (mirrors Java `toInputEvent(payload, queryFormatter)`); `to_input_event`
+    /// with `None` keeps the default query.
+    #[test]
+    fn to_input_event_with_formatter_threads_custom_query() {
+        struct CustomFormatter;
+        impl RemoteDelegationProgressQueryFormatter for CustomFormatter {
+            fn format(&self, _payload: &RemoteDelegationProgressPayload) -> String {
+                "自定义进度：请选择屏幕".to_string()
+            }
+        }
+        let p = RemoteDelegationProgressPayload::new("sa", "input_required");
+        let ev =
+            RemoteDelegationProgressPayload::to_input_event_with_formatter(&p, Some(&CustomFormatter));
+        let text = match ev.input_data.first() {
+            Some(crate::controller::schema::data_frame::DataFrame::Text { text }) => text.clone(),
+            _ => String::new(),
+        };
+        assert!(
+            text.contains("自定义进度"),
+            "custom formatter must drive the event query text, got: {text}"
+        );
+        // Metadata routing still intact.
+        assert!(
+            RemoteDelegationProgressPayload::is_remote_delegation_progress_input(&ev.base),
+            "progress metadata must be stamped regardless of formatter"
+        );
     }
 }
 

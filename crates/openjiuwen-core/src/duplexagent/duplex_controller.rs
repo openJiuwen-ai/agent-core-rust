@@ -46,7 +46,9 @@ use crate::controller::modules::task_manager::AsyncTaskManager;
 use crate::controller::schema::controller_output::{ControllerOutput, ControllerOutputChunk};
 use crate::controller::schema::event::{ControllerEvent, InputEvent};
 use crate::controller::task::TaskFilter;
-use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
+use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::{
+    McpAsyncTaskProgressPayload, McpAsyncTaskProgressQueryFormatter,
+};
 use crate::duplexagent::base::duplex_controller_api::DuplexControllerApi;
 use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
 use crate::duplexagent::base::duplex_controller_config_support as config_support;
@@ -62,7 +64,9 @@ use crate::duplexagent::scheduler::routing_event_handler::RoutingEventHandler;
 use crate::duplexagent::schema::background_completion::{
     BackgroundCompletionQueryFormatter, BackgroundDelegationCompletionPayload,
 };
-use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
+use crate::duplexagent::schema::remote_delegation_progress::{
+    RemoteDelegationProgressPayload, RemoteDelegationProgressQueryFormatter,
+};
 use crate::duplexagent::ua::{
     NoOpUaCommitListener, SessionUaGate, UaCommitListener, UaGateListener,
 };
@@ -1570,8 +1574,12 @@ impl DuplexControllerApi for DuplexController {
         &self,
         session: &Arc<TaskScopedAgentSessionApi>,
         payload: &RemoteDelegationProgressPayload,
+        query_formatter: Option<&dyn RemoteDelegationProgressQueryFormatter>,
     ) {
-        let event = RemoteDelegationProgressPayload::to_input_event(payload);
+        let event = RemoteDelegationProgressPayload::to_input_event_with_formatter(
+            payload,
+            query_formatter,
+        );
         self.spawn_publish(session, event);
     }
 
@@ -1579,8 +1587,10 @@ impl DuplexControllerApi for DuplexController {
         &self,
         session: &Arc<TaskScopedAgentSessionApi>,
         payload: &McpAsyncTaskProgressPayload,
+        query_formatter: Option<&dyn McpAsyncTaskProgressQueryFormatter>,
     ) {
-        let event = McpAsyncTaskProgressPayload::to_input_event(payload);
+        let event =
+            McpAsyncTaskProgressPayload::to_input_event_with_formatter(payload, query_formatter);
         self.spawn_publish(session, event);
     }
 }
