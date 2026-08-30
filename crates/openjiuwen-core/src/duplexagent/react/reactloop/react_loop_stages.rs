@@ -450,16 +450,19 @@ impl<'a> ReactLoopStages<'a> {
         event_emitter: Option<&AgentStreamEventEmitter>,
         context_engine: Option<&std::sync::Arc<tokio::sync::Mutex<ContextEngine>>>,
     ) -> Result<Option<Value>, String> {
-        if valid_tool_calls.is_empty() {
-            let content = carry
-                .ai_message
-                .as_ref()
-                .map(|a| a.content_str())
-                .unwrap_or_default();
-            let result = utils::build_result("answer", &content);
-            stream::emit_terminal_outcome(ctx, event_emitter, result.clone());
-            return Ok(Some(result));
-        }
+        // Mirror Java `ReactLoopStages.executeToolPhase`: no answer early-return
+        // here. Java decides the final-answer case in `ReactLoop.executeLoop`
+        // (`validToolCalls.isEmpty()` -> buildResult("answer", ...)) before
+        // calling `executeToolPhase`. The rust call site (react_loop.rs) mirrors
+        // that split. An empty list reaching this stage is a rust-only
+        // defensive echo of the loop shell's answer branch — do NOT build a
+        // terminal here, or the same answer could be emitted twice (once in the
+        // loop, once here) when iterating.
+        assert!(
+            !valid_tool_calls.is_empty(),
+            "execute_tool_phase must not run with empty tool calls; \
+             the loop shell answers before this stage."
+        );
 
         let mut tool_messages = tool_invoke::invoke_tools(
             ctx,

@@ -48,6 +48,7 @@ use async_trait::async_trait;
 
 use crate::context_engine::engine::ContextEngine;
 use crate::controller::modules::task_executor::CancelCheckResult;
+use crate::controller::modules::task_executor::PauseCheckResult;
 use crate::controller::modules::task_executor::TaskExecutorDependencies;
 use crate::controller::modules::task_manager::AsyncTaskManager;
 use crate::controller::schema::controller_output::{
@@ -700,6 +701,14 @@ impl DuplexTaskExecutor for ReActTaskExecutor {
 
     // Mirror Java `ReActTaskExecutor`: react tasks cannot be paused but are
     // always cancellable (`canCancel -> true`, `cancel -> true`).
+    async fn can_pause(&self, _task_id: &str, _session_id: &str) -> PauseCheckResult {
+        PauseCheckResult::new(false, "react task cannot be paused")
+    }
+
+    async fn pause(&self, _task_id: &str, _session_id: &str) -> bool {
+        false
+    }
+
     async fn can_cancel(&self, _task_id: &str, _session_id: &str) -> CancelCheckResult {
         CancelCheckResult::new(true, "")
     }

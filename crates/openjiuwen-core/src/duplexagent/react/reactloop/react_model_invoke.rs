@@ -281,6 +281,10 @@ pub(crate) fn log_llm_output(
     valid_tool_calls: &[ToolCall],
     ctx: Option<&AgentCallbackContext<'_>>,
 ) {
+    // Note: Java guards `aiMessage == null` inside `logLlmOutput`; the rust
+    // call site (react_loop.rs) already does `if let Some(ai) = ...` so the
+    // null case never reaches here. A non-null empty assistant message is still
+    // logged (matches Java, which only early-returns on null).
     let model_call_id = ctx
         .and_then(|c| c.extra.get("model_call_id"))
         .map(|v| match v {

@@ -102,7 +102,7 @@ pub(crate) fn resolve_deferred_a2a_task_id(session: Option<&AgentSessionApi>) ->
     crate::duplexagent::schema::deferred_a2a_handoff_settle::current_a2a_task_id()
 }
 
-/// Mirror Java `ReactLoop.resolveToolNameForCall(session, callId, toolMessage)`.
+/// Mirror Java `ReactForceFinishSupport.resolveToolNameForCall(session, callId, toolMessage)`.
 pub(crate) fn resolve_tool_name_for_call(
     session: Option<&AgentSessionApi>,
     call_id: &str,
@@ -117,9 +117,6 @@ pub(crate) fn resolve_tool_name_for_call(
                 return name.to_string();
             }
         }
-        if let Some(name) = tool_name_from_session_history(session, call_id) {
-            return name;
-        }
     }
     if let Some(Value::Object(meta)) = &tool_message.metadata {
         if let Some(name) = meta.get(InFlightDelegationKeys::METADATA_TOOL_NAME) {
@@ -127,31 +124,12 @@ pub(crate) fn resolve_tool_name_for_call(
                 Value::String(s) => s.clone(),
                 other => other.to_string(),
             };
-            if !s.trim().is_empty() && s != "tool" {
+            if !s.trim().is_empty() {
                 return s;
             }
         }
     }
-    "unknown-agent".to_string()
-}
-
-fn tool_name_from_session_history(session: &AgentSessionApi, call_id: &str) -> Option<String> {
-    use crate::duplexagent::ua::session_shared_context_buffer;
-    let msgs = session_shared_context_buffer::load_any_messages(session.session_id())?;
-    for message in &msgs {
-        if message.role != "assistant" {
-            continue;
-        }
-        let Some(tool_calls) = message.tool_calls.as_ref() else {
-            continue;
-        };
-        for tc in tool_calls {
-            if tc.id.as_deref() == Some(call_id) && !tc.name.trim().is_empty() {
-                return Some(tc.name.clone());
-            }
-        }
-    }
-    None
+    "tool".to_string()
 }
 
 /// Mirror Java `ReactLoop.publishStagingAsBackgroundCompletion(ctx, session, stagingT)`.
@@ -211,7 +189,9 @@ pub(crate) fn publish_staging_as_background_completion(
             .with_tool_result(Value::Object(normalized));
         payload = payload
             .with_user_query(user_query.unwrap_or_default())
-            .with_host_task_id(rrc::current_task_id().unwrap_or_default());
+            .with_host_task_id(rrc::current_task_id().unwrap_or_default())
+            .with_result_type("answer")
+            .with_had_placeholder(true);
         if let Some(ref a2a) = a2a_task_id {
             payload = payload.with_a2a_task_id(a2a.clone());
         }
@@ -438,14 +418,14 @@ mod tests_moved {
     }
 
     #[test]
-    fn resolve_tool_name_for_call_falls_back_to_unknown_agent() {
+    fn resolve_tool_name_for_call_falls_back_to_tool() {
         use crate::foundation::llm::message::ToolMessage;
         let tm = ToolMessage::new("call_1", "some result");
         assert_eq!(
             super::super::super::reactloop::react_force_finish_support::resolve_tool_name_for_call(
                 None, "call_1", &tm
             ),
-            "unknown-agent"
+            "tool"
         );
     }
 

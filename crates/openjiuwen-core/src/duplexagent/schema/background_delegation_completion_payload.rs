@@ -58,6 +58,14 @@ impl BackgroundDelegationCompletionPayload {
         self.tool_result = v;
         self
     }
+    pub fn with_result_type(mut self, v: impl Into<String>) -> Self {
+        self.result_type = Some(v.into());
+        self
+    }
+    pub fn with_had_placeholder(mut self, v: bool) -> Self {
+        self.had_placeholder = v;
+        self
+    }
 
     /// Insertion-ordered snake_case map; `a2a_task_id` is included only when
     /// non-blank - mirrors Java `toMap`.
