@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use crate::session::agent_session::{AgentSession, AgentSessionApi};
 
 use super::agent_stream_event::AgentStreamEvent;
-use super::agent_stream_event_session_support::{
+use super::agent_stream_session_support::{
     has_agent_events, notify_reply_id_bound, write_agent_stream_event_inner,
 };
 
@@ -292,7 +292,7 @@ mod tests {
 
     fn enabled_session() -> Arc<AgentSessionApi> {
         let s = Arc::new(AgentSessionApi::empty());
-        super::super::agent_stream_event_session_support::enable_agent_events(&s);
+        super::super::agent_stream_session_support::enable_agent_events(&s);
         s
     }
 

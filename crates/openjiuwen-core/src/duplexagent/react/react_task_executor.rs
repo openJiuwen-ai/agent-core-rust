@@ -71,7 +71,7 @@ use crate::duplexagent::schema::deferred_a2a_handoff_settle as deferred_a2a_sett
 use crate::duplexagent::schema::keys::InFlightDelegationKeys;
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
-use crate::duplexagent::stream::agent_stream_event_session_support as stream_support;
+use crate::duplexagent::stream::agent_stream_session_support as stream_support;
 use crate::session::agent_session::{AgentSessionApi, TaskScopedAgentSessionApi};
 use crate::single_agent::ability::AbilityManager;
 

@@ -14,7 +14,7 @@ use crate::duplexagent::base::remote_tool_stream_tracker::RemoteToolStreamTracke
 use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
 use crate::duplexagent::schema::message_stamper as stamper;
 use crate::duplexagent::schema::react_round_context as rrc;
-use crate::duplexagent::stream::agent_stream_event_session_support as stream_support;
+use crate::duplexagent::stream::agent_stream_session_support as stream_support;
 use crate::foundation::llm::chunk::AssistantMessageChunk;
 use crate::foundation::llm::message::{AssistantMessage, BaseMessage, ToolMessage};
 use crate::foundation::llm::model::Model;

@@ -187,6 +187,13 @@ pub fn has_output_stream(session: &AgentSessionApi) -> bool {
         .is_some()
 }
 
+/// Whether the session can stream model tokens (OUTPUT writer and/or
+/// agent-events) - mirrors Java `AgentStreamSessionSupport.shouldStreamModel`
+/// (`hasOutputStream(session) || hasAgentEvents(session)`).
+pub fn should_stream_model(session: &AgentSessionApi) -> bool {
+    has_output_stream(session) || has_agent_events(session)
+}
+
 /// Write an `AgentStreamEvent` to the session stream as a folded `OutputSchema`
 /// frame via a transient writer - mirrors Java `writeAgentStreamEvent`. No-op
 /// when the session is null or agent events are disabled.

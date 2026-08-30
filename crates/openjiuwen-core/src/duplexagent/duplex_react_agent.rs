@@ -347,7 +347,7 @@ impl DuplexReActAgent {
         seed_session_scope_from_inputs(agent_session.get_inner(), &inputs);
         match stream_modes.as_deref() {
             Some(modes) if !modes.is_empty() => {
-                crate::duplexagent::stream::agent_stream_event_session_support::ensure_stream_modes(
+                crate::duplexagent::stream::agent_stream_session_support::ensure_stream_modes(
                     agent_session.get_inner(),
                     modes,
                 );
@@ -358,7 +358,7 @@ impl DuplexReActAgent {
                 );
             }
             _ => {
-                crate::duplexagent::stream::agent_stream_event_session_support::prepare_streaming_session(
+                crate::duplexagent::stream::agent_stream_session_support::prepare_streaming_session(
                     agent_session.get_inner(),
                 );
                 log::info!(
@@ -1093,7 +1093,7 @@ mod tests {
     /// agents.
     #[tokio::test]
     async fn remote_da_session_gets_output_writer_but_not_agent_events() {
-        use crate::duplexagent::stream::agent_stream_event_session_support::{
+        use crate::duplexagent::stream::agent_stream_session_support::{
             ensure_stream_modes, has_agent_events, has_output_stream,
         };
         let agent = build_agent().await;
@@ -1124,7 +1124,7 @@ mod tests {
     /// navi-agent tool column never renders.
     #[tokio::test]
     async fn sa_frontend_session_gets_agent_events_for_the_tool_column() {
-        use crate::duplexagent::stream::agent_stream_event_session_support::{
+        use crate::duplexagent::stream::agent_stream_session_support::{
             has_agent_events, has_output_stream, prepare_streaming_session,
         };
         let agent = build_agent().await;

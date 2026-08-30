@@ -88,7 +88,7 @@ pub extern "system" fn native_write_stream_by_session_id(
     // Rails (StreamNaviToolStatusRail) write llm_output with display_style; if the
     // live session never got an OUTPUT writer, write_stream_sync is a silent no-op
     // and SA never sees gray status / bold result segments.
-    openjiuwen_core::duplexagent::stream::agent_stream_event_session_support::ensure_stream_modes(
+    openjiuwen_core::duplexagent::stream::agent_stream_session_support::ensure_stream_modes(
         session.get_inner(),
         &[openjiuwen_core::session::stream::StreamMode::Output],
     );

@@ -3,7 +3,7 @@
 
 pub mod agent_stream_event;
 pub mod agent_stream_event_emitter;
-pub mod agent_stream_event_session_support;
+pub mod agent_stream_session_support;
 pub mod agent_stream_event_type;
 
 pub use agent_stream_event::AgentStreamEvent;

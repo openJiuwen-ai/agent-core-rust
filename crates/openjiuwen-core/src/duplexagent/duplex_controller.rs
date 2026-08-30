@@ -322,7 +322,7 @@ impl DuplexController {
     ) -> Result<ParallelControllerStream, BaseError> {
         if let Some(ref modes) = stream_modes {
             if !modes.is_empty() {
-                crate::duplexagent::stream::agent_stream_event_session_support::ensure_stream_modes(
+                crate::duplexagent::stream::agent_stream_session_support::ensure_stream_modes(
                     session.get_inner(),
                     modes,
                 );
@@ -497,7 +497,7 @@ impl DuplexController {
 
             // Bind stream_task_id → JNI streamCb while ACTIVE_STREAM_CB_ID is
             // still scoped (React worker later uses this for reply_id bind).
-            crate::duplexagent::stream::agent_stream_event_session_support::notify_stream_task_bound(
+            crate::duplexagent::stream::agent_stream_session_support::notify_stream_task_bound(
                 &stream_task_id,
             );
 
