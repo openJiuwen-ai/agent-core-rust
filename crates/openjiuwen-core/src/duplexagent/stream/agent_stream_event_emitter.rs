@@ -6,7 +6,7 @@
 //! used from a single driving task; `Mutex` suffices and stays `Send + Sync`).
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::session::agent_session::{AgentSession, AgentSessionApi};
@@ -24,8 +24,11 @@ pub const CONTEXT_KEY: &str = "_agent_stream_event_emitter";
 const TEXT_BLOCK_ID: &str = "text";
 
 fn next_reply_id() -> String {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    format!("reply-{:x}", COUNTER.fetch_add(1, Ordering::Relaxed))
+    // Mirrors Java `AgentStreamEventEmitter.maybeCreate`:
+    // `UUID.randomUUID().toString().replace("-", "")` — a full 32-hex, no-dash
+    // UUID. (`new_v4().to_string().replace('-', "")` rather than `.simple()`
+    // so compression behavior can never shorten it like the Java replace does.)
+    uuid::Uuid::new_v4().to_string().replace('-', "")
 }
 
 /// Stateful emitter tracking open agent/model/text/tool blocks for one reply.
@@ -153,6 +156,9 @@ impl AgentStreamEventEmitter {
 
     pub fn tool_call_start(&self, tool_call_id: &str, tool_name: &str) {
         self.agent_start();
+        if tool_call_id.trim().is_empty() {
+            return;
+        }
         if self
             .open_tool_calls
             .lock()
@@ -168,6 +174,9 @@ impl AgentStreamEventEmitter {
     }
 
     pub fn tool_call_end(&self, tool_call_id: &str, tool_name: &str) {
+        if tool_call_id.trim().is_empty() {
+            return;
+        }
         if self.open_tool_calls.lock().unwrap().remove(tool_call_id) {
             self.write(AgentStreamEvent::tool_call_end(
                 &self.reply_id,
@@ -179,6 +188,9 @@ impl AgentStreamEventEmitter {
 
     pub fn tool_result_start(&self, tool_call_id: &str, tool_name: &str) {
         self.agent_start();
+        if tool_call_id.trim().is_empty() {
+            return;
+        }
         if self
             .open_tool_results
             .lock()
@@ -207,6 +219,9 @@ impl AgentStreamEventEmitter {
             return;
         }
         self.tool_result_start(tool_call_id, tool_name);
+        if tool_call_id.trim().is_empty() {
+            return;
+        }
         self.streamed_tool_result_ids
             .lock()
             .unwrap()
@@ -226,6 +241,9 @@ impl AgentStreamEventEmitter {
     }
 
     pub fn tool_result_end(&self, tool_call_id: &str, tool_name: &str, state: &str) {
+        if tool_call_id.trim().is_empty() {
+            return;
+        }
         if !self.open_tool_results.lock().unwrap().remove(tool_call_id) {
             return;
         }
@@ -240,6 +258,9 @@ impl AgentStreamEventEmitter {
     /// Emit fallback text only if this tool result has not already streamed -
     /// mirrors Java `toolResultFallbackText`.
     pub fn tool_result_fallback_text(&self, tool_call_id: &str, tool_name: &str, text: &str) {
+        if tool_call_id.trim().is_empty() {
+            return;
+        }
         if self
             .streamed_tool_result_ids
             .lock()
@@ -304,6 +325,25 @@ mod tests {
         assert!(AgentStreamEventEmitter::maybe_create(&on).is_some());
     }
 
+    /// reply_id mirrors Java `UUID.randomUUID().toString().replace("-", "")`:
+    /// a 32-hex string with no dashes (SSE consumers must not depend on a
+    /// `reply-...` prefix).
+    #[test]
+    fn reply_id_is_uuid_without_dashes() {
+        let s = enabled_session();
+        let e = AgentStreamEventEmitter::maybe_create(&s).unwrap();
+        let rid = e.reply_id();
+        assert_eq!(rid.len(), 32, "UUID minus dashes is 32 chars, got: {rid}");
+        assert!(
+            rid.chars().all(|c| c.is_ascii_hexdigit()),
+            "reply_id must be hex-only, got: {rid}"
+        );
+        assert!(
+            !rid.contains('-'),
+            "reply_id must contain no dashes, got: {rid}"
+        );
+    }
+
     #[test]
     fn emits_lifecycle_sequence() {
         let s = enabled_session();
@@ -319,5 +359,25 @@ mod tests {
         // second agent_start is a no-op (already started) - just ensure no panic
         e.agent_start();
         e.close();
+    }
+
+    /// Blank tool_call_id is a no-op across the tool lifecycle methods — mirrors
+    /// Java `toolCallId != null` guards on `toolCallStart/End`,
+    /// `toolResultStart/End`, `toolResultTextDelta` and `toolResultFallbackText`.
+    #[test]
+    fn blank_tool_call_id_is_noop() {
+        let s = enabled_session();
+        let e = AgentStreamEventEmitter::maybe_create(&s).unwrap();
+        e.tool_call_start("", "search");
+        e.tool_call_end("", "search");
+        e.tool_result_start("", "search");
+        e.tool_result_text_delta_simple("", "search", "text");
+        e.tool_result_end("", "search", "completed");
+        e.tool_result_fallback_text("", "search", "fallback");
+        // No panic, no registry pollution: blank ids must not enter the open/
+        // streamed sets (a later real id is not affected).
+        assert_eq!(e.open_tool_calls.lock().unwrap().len(), 0);
+        assert_eq!(e.open_tool_results.lock().unwrap().len(), 0);
+        assert_eq!(e.streamed_tool_result_ids.lock().unwrap().len(), 0);
     }
 }
