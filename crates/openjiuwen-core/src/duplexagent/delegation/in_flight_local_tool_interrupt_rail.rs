@@ -16,7 +16,6 @@ use async_trait::async_trait;
 use serde_json::{Map, Value};
 
 use crate::duplexagent::delegation::delegation_tool_args_util::{is_remote_agent_tool, parse_args};
-use crate::duplexagent::delegation::in_flight_delegation::InFlightDelegation;
 use crate::duplexagent::delegation::in_flight_delegation_registry::InFlightDelegationRegistry;
 use crate::duplexagent::delegation::remote_agent_delegation_rail::{
     self, complete_in_flight_delegation, register_in_flight_delegation, string_or_none,
@@ -64,9 +63,15 @@ impl AgentRail for InFlightLocalToolInterruptRail {
         };
         // Registry flag OR transcript probe — mirrors Java `probePlaceholder`
         // (a synthetic in-flight ToolMessage in the model context promotes the
-        // row even when the registry entry was completed earlier).
+        // row even when the registry entry was completed earlier). Shared with
+        // the host rail via `RemoteAgentDelegationRail::probe_placeholder`.
         let delegation = InFlightDelegationRegistry::get(session, &call_id);
-        let had_placeholder = Self::probe_placeholder(ctx, session, Some(&call_id), delegation.as_ref());
+        let had_placeholder = remote_agent_delegation_rail::RemoteAgentDelegationRail::probe_placeholder(
+            ctx,
+            session,
+            Some(&call_id),
+            delegation.as_ref(),
+        );
         let outcome = Self::after_tool_call_da(
             session,
             tool_name,
@@ -193,33 +198,4 @@ impl InFlightLocalToolInterruptRail {
         }
     }
 
-    /// Mirrors Java `probePlaceholder`: true when the delegation row is
-    /// placeholder-committed, or when the transcript carries a synthetic
-    /// in-flight `ToolMessage` for this call id (in which case the row is
-    /// promoted so the settle path sees the placeholder). The message probe
-    /// covers the case where the registry row was completed / never visible in
-    /// this rail's snapshot while the synthetic placeholder already landed in
-    /// the model context.
-    pub fn probe_placeholder(
-        ctx: &AgentCallbackContext<'_>,
-        session: &AgentSessionApi,
-        call_id: Option<&str>,
-        delegation: Option<&InFlightDelegation>,
-    ) -> bool {
-        if delegation.is_some_and(|d| d.is_placeholder_committed()) {
-            return true;
-        }
-        let Some(cid) = call_id else {
-            return false;
-        };
-        if !super::in_flight_delegation_rail_support::has_committed_synthetic_placeholder(
-            ctx,
-            Some(session),
-            cid,
-        ) {
-            return false;
-        }
-        InFlightDelegationRegistry::mark_placeholder_committed(session, cid);
-        true
     }
-}

@@ -134,8 +134,18 @@ impl AgentRail for HostDelegationRail {
         let Some(call_id) = call_id else {
             return;
         };
-        let had_placeholder = InFlightDelegationRegistry::get(session, &call_id)
-            .is_some_and(|d| d.is_placeholder_committed());
+        // Registry flag OR transcript probe — mirrors Java
+        // `RemoteAgentDelegationRail.afterToolCall` calling `probePlaceholder`
+        // (same promotion as the Worker/DA side; a synthetic in-flight
+        // ToolMessage in the model context proves the placeholder even when
+        // the registry row was completed / never visible in this snapshot).
+        let delegation = InFlightDelegationRegistry::get(session, &call_id);
+        let had_placeholder = RemoteAgentDelegationRail::probe_placeholder(
+            ctx,
+            session,
+            Some(&call_id),
+            delegation.as_ref(),
+        );
         let outcome = RemoteAgentDelegationRail::after_tool_call(
             session,
             tool_name,
@@ -265,6 +275,39 @@ impl RemoteAgentDelegationRail {
             &normalized,
             bg_completion_enabled,
         )
+    }
+
+    /// Mirrors Java `RemoteAgentDelegationRail.probePlaceholder`: true when the
+    /// delegation row is placeholder-committed, or when the transcript carries
+    /// a synthetic in-flight `ToolMessage` for this call id (in which case the
+    /// row is promoted so the settle path sees the placeholder). The message
+    /// probe covers the case where the registry row was completed / never
+    /// visible in this rail's snapshot while the synthetic placeholder already
+    /// landed in the model context. Shared by the host rail (`after_tool_call`)
+    /// and the worker rail (`InFlightLocalToolInterruptRail`) — Java keeps the
+    /// same method on `RemoteAgentDelegationRail` and the identical inline
+    /// logic on `InFlightLocalToolInterruptRail`.
+    pub fn probe_placeholder(
+        ctx: &AgentCallbackContext<'_>,
+        session: &AgentSessionApi,
+        call_id: Option<&str>,
+        delegation: Option<&InFlightDelegation>,
+    ) -> bool {
+        if delegation.is_some_and(|d| d.is_placeholder_committed()) {
+            return true;
+        }
+        let Some(cid) = call_id else {
+            return false;
+        };
+        if !super::in_flight_delegation_rail_support::has_committed_synthetic_placeholder(
+            ctx,
+            Some(session),
+            cid,
+        ) {
+            return false;
+        }
+        InFlightDelegationRegistry::mark_placeholder_committed(session, cid);
+        true
     }
 }
 
@@ -1184,7 +1227,7 @@ mod tests {
         // Row missing from the registry → probe must discover via metadata.
         assert!(InFlightDelegationRegistry::get(&s, "c-probe").is_none());
         assert!(
-            crate::duplexagent::delegation::in_flight_local_tool_interrupt_rail::InFlightLocalToolInterruptRail::probe_placeholder(&ctx, &s, Some("c-probe"), None),
+            RemoteAgentDelegationRail::probe_placeholder(&ctx, &s, Some("c-probe"), None),
             "synthetic in-flight ToolMessage must prove the placeholder"
         );
         // Java `probePlaceholder` marks the live store but does not CREATE the
@@ -1224,7 +1267,7 @@ mod tests {
         ctx.session = Some(&s);
         ctx.context = Some(&mc);
         assert!(
-            !crate::duplexagent::delegation::in_flight_local_tool_interrupt_rail::InFlightLocalToolInterruptRail::probe_placeholder(&ctx, &s, Some("c-plain"), None),
+            !RemoteAgentDelegationRail::probe_placeholder(&ctx, &s, Some("c-plain"), None),
             "a plain tool result is not a placeholder"
         );
     }
