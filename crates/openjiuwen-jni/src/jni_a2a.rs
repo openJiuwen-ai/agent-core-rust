@@ -12,6 +12,12 @@
 //! result JSON out (nativeSendMessage returns `{"output": <text>}`,
 //! nativeGetTask returns the raw Task JSON).
 //!
+//! Usage today: the streaming hot path is pure Rust — the remote-agent facade
+//! resolves the per-invoke endpoint via `A2ARemoteClient.resolveEndpointPair()`
+//! and drives `LfA2aClient` in rust core (see `jni_streaming_remote_agent`).
+//! This bridge remains for `A2ARemoteClient.cancelTask` (Java-first cancel)
+//! and the Java-legacy `invokeStreamingViaNative` poll loop.
+//!
 //! Java's `A2ACallTool` only needs the merged final text (it calls
 //! `invokeStreaming(inputs, null)` and reads `result.get("output")`), so we
 //! expose `nativeSendMessage` (runs the stream to completion, filters `*_chunk`

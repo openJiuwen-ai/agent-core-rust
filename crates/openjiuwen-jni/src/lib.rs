@@ -8,7 +8,6 @@ mod controller_agent;
 mod duplex_react_agent;
 mod helpers;
 mod jni_a2a;
-mod jni_a2a_remote_client;
 mod jni_agent_session;
 mod jni_barge_mirror;
 mod jni_bg_completion_formatter;

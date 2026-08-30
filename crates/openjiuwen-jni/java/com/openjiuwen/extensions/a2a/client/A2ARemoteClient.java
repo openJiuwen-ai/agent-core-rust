@@ -31,10 +31,15 @@ import java.util.function.Consumer;
 /**
  * A2A remote client backed by the native Rust a2a client (via {@link JniA2aClient}).
  *
- * <p>Streaming invokes use the pull-mode JNI bridge: a Rust tokio task drives the remote
- * JSON-RPC stream into an mpsc channel, and the Java side polls normalized wire-map events
- * ({"task"|"message"|"status_update"|"artifact_update"}) one at a time.
- * {@link #cancelTask} is also native (Rust {@code tasks/cancel} via {@link JniA2aClient}).
+ * <p>On the streaming hot path this class is now a thin data source: the rust
+ * remote-agent facade calls {@link #resolveEndpointPair()} once per invoke (on
+ * the session thread — the {@code agentCardResolver} reads thread-local session
+ * state) and drives the pure-Rust {@code A2aRemoteClient}/{@code LfA2aClient}
+ * itself. The pull-mode poll loop below
+ * ({@link #invokeStreamingViaNative}, {"task"|"message"|"status_update"|
+ * "artifact_update"} events one at a time) remains for the Java-legacy invoke
+ * surface. {@link #cancelTask} is native (Rust {@code tasks/cancel} via
+ * {@link JniA2aClient}).
  *
  * <p>Instantiate via {@link com.openjiuwen.core.runner.drunner.remoteclient.RemoteClientFactory#createA2a}
  * or the {@link RemoteClientConfig} constructors. Connections are opened per invoke; there is no
@@ -177,6 +182,27 @@ public class A2ARemoteClient implements RemoteClient {
                 LOG.debug("A2ARemoteClient.cancelTask: native destroy ignored: {}", t.toString());
             }
         }
+    }
+
+    /**
+     * Resolve the per-invoke endpoint pair on the CALLING thread:
+     * {@code {jsonRpcUrl, serviceBaseUrl}}. The rust transport provider calls
+     * this once per invoke — the {@code agentCardResolver} reads thread-local
+     * session state, so it must run on the Java session thread. Both elements
+     * are {@code null} when the card has no resolvable url.
+     */
+    public String[] resolveEndpointPair() {
+        Map<String, Object> effectiveCard = resolveEffectiveCard();
+        if (!A2aClientSpecMapper.hasResolvableUrl(effectiveCard)) {
+            return new String[]{null, null};
+        }
+        String baseUrl = A2aClientSpecMapper.resolveServiceBaseUrl(effectiveCard);
+        return new String[]{A2aClientSpecMapper.normalizeJsonRpcUrl(baseUrl), baseUrl};
+    }
+
+    /** The resolved A2A-spec card map (shipped to rust as transport config data). */
+    public Map<String, Object> a2aCardMap() {
+        return this.card;
     }
 
     @Override
