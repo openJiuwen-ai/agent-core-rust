@@ -32,6 +32,7 @@ use crate::foundation::tool::tool_info::ToolInfo;
 use crate::runner::base::TagMatchStrategy;
 use crate::runner::resource::ResourceMgr;
 use crate::runner::runner::Runner;
+use crate::session::agent_session::TaskScopedAgentSessionApi;
 use crate::session::session::Session;
 use crate::single_agent::ability::{
     parse_tool_args, Ability, AbilityManager, BaseAbilityManager, ToolExecutionEntry,
@@ -100,11 +101,24 @@ impl DuplexMcpToolAdapter {
     /// sink/prompt state stays here.
     pub async fn assemble_tool_kwargs(
         &self,
-        _session: Option<&Session>,
+        session: Option<&Session>,
         ctx: Option<&AgentCallbackContext<'_>>,
     ) -> AsyncTaskKwargs {
         let mut kwargs = AsyncTaskKwargs::default();
         kwargs.response_meta_sink = Some(Arc::new(Mutex::new(Map::new())));
+        // Mirror Java `assembleToolKwargs`: `if (session != null) kwargs.put("session", session)`.
+        // The mcp.task direct chain requires a session — without one
+        // `maybe_invoke_async_task` fail-fasts. This unconditional inject covers
+        // the `ctx == None` direct-chain path the old code dropped (it only
+        // resolved the session via `ctx` + controller `lookup_session`).
+        if let Some(session) = session {
+            let scoped = Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(
+                crate::session::agent_session::AgentSessionApi::with_id(Some(
+                    session.get_session_id(),
+                )),
+            )));
+            kwargs.session = Some(scoped);
+        }
         if let Some(ctx) = ctx {
             if let Ok(inputs) = serde_json::from_value::<
                 crate::single_agent::rail::ToolCallInputsWithMeta,

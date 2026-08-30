@@ -1212,4 +1212,26 @@ mod tests {
         // manager (only a demo-layer subclass implements the sink source).
         assert!(kwargs.prompts.is_some());
     }
+
+    /// Java `assembleToolKwargs` injects the session unconditionally
+    /// (`if (session != null) kwargs.put("session", session)`). The ctx-less
+    /// mcp.task direct chain previously lost the session completely; it must
+    /// now carry it so `maybe_invoke_async_task` does not fail-fast on a
+    /// missing session.
+    #[tokio::test]
+    async fn assemble_tool_kwargs_injects_session_without_ctx() {
+        let agent = sink_build_agent().await;
+        let session = Session::new(Some("direct-sid"));
+        let kwargs = agent
+            .duplex_ability_manager()
+            .mcp_tool_adapter
+            .assemble_tool_kwargs(Some(&session), None)
+            .await;
+        assert!(kwargs.controller.is_none(), "no ctx -> no controller");
+        assert_eq!(
+            kwargs.session.as_ref().map(|s| s.session_id()),
+            Some("direct-sid"),
+            "session must be injected from the param even with ctx==None"
+        );
+    }
 }
