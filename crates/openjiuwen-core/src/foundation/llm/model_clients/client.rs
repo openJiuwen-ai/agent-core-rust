@@ -15,6 +15,8 @@ use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelReque
 use crate::foundation::llm::tool_call::ToolCall;
 use crate::foundation::tool::tool_info::ToolInfo;
 
+use super::model_call_id_build_request_params::format_wire_in;
+
 /// Serialize `BaseMessage`s into the OpenAI request shape with Java's field
 /// order (`role` → `content` → `tool_calls` → `tool_call_id` → `name` →
 /// `reasoning_content`), as a JSON **string**.
@@ -629,6 +631,23 @@ impl OpenAIModelClient {
             request_config.max_tokens.map(|m| m.to_string()).unwrap_or_else(|| "null".to_string()),
             stream,
         );
+        // Stable parser tag: provider payload after all BEFORE_MODEL rails
+        // (mirrors java `ModelCallIdBuildRequestParams` emitting `[LLM-WIRE-IN]`
+        // right after the Before-request log).
+        let wire_call_id = crate::foundation::llm::model_call_id::ensure_bound();
+        log::info!(
+            target: "openjiuwen.llm",
+            "{}",
+            format_wire_in(
+                !crate::duplexagent::schema::react_round_context::is_background_completion_round(),
+                model,
+                &self.model_client_config.client_provider,
+                if wire_call_id.trim().is_empty() { "-" } else { &wire_call_id },
+                &task_id,
+                &messages_to_log_json(messages),
+                &body.get("tools").map(|v| v.to_string()).unwrap_or_default(),
+            )
+        );
 
         body
     }
@@ -1067,6 +1086,59 @@ mod tests {
             text.contains(r#""role":"tool","content":"done","tool_call_id":"call-1""#),
             "role/content/tool_call_id order must match Java, got: {text}"
         );
+    }
+
+    /// Mirrors java `ModelCallIdBuildRequestParamsWireInTest.formatWireInIncludesFgModelNameAndCallId`.
+    #[test]
+    fn format_wire_in_includes_all_fields() {
+        let line = format_wire_in(
+            true,
+            "media_agent",
+            "OpenAI",
+            "mid-fg-1",
+            "task-1",
+            r#"[{"role":"user","content":"hello"}]"#,
+            r#"[{"type":"function","function":{"name":"poi_search"}}]"#,
+        );
+        assert!(line.starts_with("[LLM-WIRE-IN] "));
+        assert!(line.contains("fg=true"));
+        assert!(line.contains("model_name=media_agent"));
+        assert!(line.contains("model_provider=OpenAI"));
+        assert!(line.contains("model_call_id=mid-fg-1"));
+        assert!(line.contains("taskId=task-1"));
+        assert!(line.contains(r#"messages=[{"role":"user","content":"hello"}]"#));
+        assert!(line.contains(
+            r#"tools=[{"type":"function","function":{"name":"poi_search"}}]"#
+        ));
+    }
+
+    /// Mirrors java
+    /// `ModelCallIdBuildRequestParamsWireInTest.formatWireInUsesDashForBlankIds`.
+    #[test]
+    fn format_wire_in_uses_dash_and_empty_list_fallbacks() {
+        let line = format_wire_in(true, "", "", "", "", "", "");
+        assert!(line.contains("model_name=-"));
+        assert!(line.contains("model_provider=-"));
+        assert!(line.contains("model_call_id=-"));
+        assert!(line.contains("taskId=-"));
+        assert!(line.contains("messages=[]"));
+        assert!(line.contains("tools=[]"));
+    }
+
+    #[test]
+    fn format_wire_in_background_round_sets_fg_false() {
+        let line = format_wire_in(
+            false,
+            "bg_model",
+            "OpenAI",
+            "mid-bg",
+            "task-bg",
+            "[]",
+            "[]",
+        );
+        assert!(line.contains("fg=false"));
+        assert!(line.contains("model_name=bg_model"));
+        assert!(line.contains("model_call_id=mid-bg"));
     }
 
     #[test]

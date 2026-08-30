@@ -371,6 +371,23 @@ impl InferenceAffinityModelClient {
             request_config.max_tokens.map(|m| m.to_string()).unwrap_or_else(|| "null".to_string()),
             stream,
         );
+        // Stable parser tag: provider payload after all BEFORE_MODEL rails
+        // (mirrors java `ModelCallIdBuildRequestParams` emitting `[LLM-WIRE-IN]`
+        // right after the Before-request log).
+        let wire_call_id = crate::foundation::llm::model_call_id::ensure_bound();
+        log::info!(
+            target: "openjiuwen.llm",
+            "{}",
+            super::model_call_id_build_request_params::format_wire_in(
+                !crate::duplexagent::schema::react_round_context::is_background_completion_round(),
+                model,
+                &self.model_client_config.client_provider,
+                if wire_call_id.trim().is_empty() { "-" } else { &wire_call_id },
+                &task_id,
+                &super::client::messages_to_log_json(messages),
+                &params.get("tools").map(|v| v.to_string()).unwrap_or_default(),
+            )
+        );
 
         params
     }
