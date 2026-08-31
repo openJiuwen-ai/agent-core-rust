@@ -1,12 +1,14 @@
 //! Bridges `AgentStreamEvent` streaming onto the session stream. Mirrors Java
 //! `AgentStreamSessionSupport`.
 //!
-//! The Java class exists mainly to paper over BBP 0.1.12 lacking
-//! `StreamMode.AGENT_EVENTS`; the rust `StreamMode` likewise has no
-//! `AgentEvents` variant, so agent events are folded into `OutputSchema`
-//! frames (see [`super::agent_stream_event::AgentStreamEvent::to_output_schema`])
-//! and written via a transient `StreamWriter`, matching the Java transient
-//! writer semantics.
+//! The Java class exists mainly to paper over `openjiuwen_src`'s
+//! `StreamMode` lacking an `AGENT_EVENTS` variant (only OUTPUT / TRACE /
+//! CUSTOM — mirrors the Java `AgentStreamSessionSupport` javadoc); the rust
+//! `StreamMode` likewise has no `AgentEvents` variant, so agent events are
+//! folded into `OutputSchema` frames (see
+//! [`super::agent_stream_event::AgentStreamEvent::to_output_schema`]) and
+//! written via a transient `StreamWriter`, matching the Java transient writer
+//! semantics.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};

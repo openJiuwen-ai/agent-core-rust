@@ -39,7 +39,7 @@ public class DuplexControllerConfig extends ControllerConfig {
     private boolean enableImmediateMatcherToolDispatch;
     /** When true, multiple queries may run concurrently within the same session. */
     private boolean allowParallelSessionQueries = true;
-    /** When true, User+Assistant pairs commit atomically with turn ordering via {@link com.openjiuwen.core.duplexagent.ua.SessionUaGate}. */
+    /** When true, User+Assistant pairs commit atomically with turn ordering (rust {@code session_ua_gate}). */
     private boolean enableSessionUaAtomicity;
     /** When true, commit synthetic TA placeholders for remote delegations still in-flight on new user turns. */
     private boolean enableInFlightDelegationPlaceholder;

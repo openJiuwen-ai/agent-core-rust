@@ -1,5 +1,5 @@
 //! JNI bridge for gated-tool barge-cancel. All behaviour lives in `openjiuwen_core`
-//! (the gated registry + `UaCommitHelper`); this module only marshals data across
+//! (the gated registry + `ua_commit_helper`); this module only marshals data across
 //! the JNI boundary and registers the `com/openjiuwen/jni/JniGatedBargeCancel`
 //! native methods.
 //!

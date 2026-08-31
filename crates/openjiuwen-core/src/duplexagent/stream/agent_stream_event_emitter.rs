@@ -16,9 +16,12 @@ use super::agent_stream_session_support::{
     has_agent_events, notify_reply_id_bound, write_agent_stream_event_inner,
 };
 
-/// Session-context key under which a Java emitter was stashed. Retained for
-/// parity; the rust binding stores the emitter by `Arc` reference rather than
-/// in session state (which is JSON-valued).
+/// Session-context key under which the Java emitter is stashed in `ctx.extra`
+/// (mirrors Java `AgentStreamEventEmitter.CONTEXT_KEY`; `fromCallbackContext`
+/// reads it back). Retained for parity; the rust binding cannot store an
+/// `Arc<AgentStreamEventEmitter>` in the JSON-valued `ctx.extra`, so the
+/// emitter lives in the `react_round_context` task-local instead (see the
+/// `duplex_agent_stream` module doc).
 pub const CONTEXT_KEY: &str = "_agent_stream_event_emitter";
 
 const TEXT_BLOCK_ID: &str = "text";

@@ -15,16 +15,11 @@ import com.openjiuwen.core.controller.modules.EventQueue;
 import com.openjiuwen.core.controller.modules.TaskManager;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskProgressPayload;
 import com.openjiuwen.core.duplexagent.base.DuplexControllerApi;
-import com.openjiuwen.core.duplexagent.base.DuplexControllerConfigSupport;
 import com.openjiuwen.core.duplexagent.matcher.MatcherRegistry;
 import com.openjiuwen.core.duplexagent.matcher.TaskMatcher;
-import com.openjiuwen.core.duplexagent.react.ReactLoop;
 import com.openjiuwen.core.duplexagent.schema.BackgroundCompletionQueryFormatter;
 import com.openjiuwen.core.duplexagent.schema.BackgroundDelegationCompletionPayload;
 import com.openjiuwen.core.duplexagent.schema.RemoteDelegationProgressPayload;
-import com.openjiuwen.core.duplexagent.ua.NoOpUaCommitListener;
-import com.openjiuwen.core.duplexagent.ua.SessionUaGate;
-import com.openjiuwen.core.duplexagent.ua.UaCommitListener;
 import com.openjiuwen.core.session.AgentSessionApi;
 
 /**
@@ -36,8 +31,6 @@ import com.openjiuwen.core.session.AgentSessionApi;
 public class DuplexController extends Controller implements DuplexControllerApi {
 
     private final MatcherRegistry matcherRegistry = new MatcherRegistry();
-    private final SessionUaGate sessionUaGate = new SessionUaGate();
-    private UaCommitListener uaCommitListener = new NoOpUaCommitListener();
 
     public MatcherRegistry getMatcherRegistry() {
         return matcherRegistry;
@@ -68,27 +61,6 @@ public class DuplexController extends Controller implements DuplexControllerApi 
         TaskManager taskManager = new TaskManager(config);
         ControllerAccess.initParallelComponents(
                 this, card, config, abilityManager, contextEngine, taskManager, null, null);
-    }
-
-    public SessionUaGate getSessionUaGate() {
-        return sessionUaGate;
-    }
-
-    public UaCommitListener getUaCommitListener() {
-        return uaCommitListener;
-    }
-
-    public void wireUaAtomicity(ReactLoop reactLoop) {
-        ControllerConfig config = ControllerAccess.config(this);
-        uaCommitListener = DuplexControllerConfigSupport.isSessionUaAtomicityEnabled(config)
-                ? new com.openjiuwen.core.duplexagent.ua.UaGateListener(sessionUaGate, config)
-                : new NoOpUaCommitListener();
-        if (reactLoop != null) {
-            reactLoop.configureUaAtomicity(
-                    DuplexControllerConfigSupport.isSessionUaAtomicityEnabled(config),
-                    uaCommitListener);
-        }
-        // RoutingEventHandler wiring removed with Java scheduler.
     }
 
     @Override

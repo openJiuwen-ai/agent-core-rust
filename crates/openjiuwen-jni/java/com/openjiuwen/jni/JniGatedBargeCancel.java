@@ -6,7 +6,7 @@ package com.openjiuwen.jni;
 
 /**
  * JNI bridge for gated-tool barge-cancel. All behaviour lives in the Rust core
- * (`GatedToolCallRegistry` + `UaCommitHelper`); this class only carries data
+ * (`GatedToolCallRegistry` + `ua_commit_helper`); this class only carries data
  * across the boundary.
  */
 public final class JniGatedBargeCancel {

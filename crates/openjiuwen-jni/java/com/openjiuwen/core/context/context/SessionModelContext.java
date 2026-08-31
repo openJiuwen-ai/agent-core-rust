@@ -64,7 +64,7 @@ public class SessionModelContext extends ModelContext implements StatefulContext
     private final String sessionId;
     // The owning Session reference. agent-core-java's SessionModelContext is
     // constructed with a Session and exposes it via sessionRef(); the duplex
-    // layer (UaCommitHelper.maybePersistCheckpoint) reads it to persist UA/TA
+    // layer (rust ua_commit_helper maybe_persist_checkpoint) reads it to persist UA/TA
     // checkpoint state. This Rust-backed shell is built via JniContextEngine
     // (no Session crosses the boundary), so the field stays null and
     // sessionRef() returns null — the duplex consumer short-circuits on null
@@ -209,7 +209,7 @@ public class SessionModelContext extends ModelContext implements StatefulContext
      * <p>Agent-core-java constructs this context with a Session; the
      * Rust-backed shell does not (the Session never crosses the JNI
      * boundary), so this returns {@code null}. Consumers must null-check
-     * (the duplex {@code UaCommitHelper} does — it skips checkpoint persist
+     * (rust {@code ua_commit_helper} does — it skips checkpoint persist
      * on null). Mirrors {@code com.openjiuwen.core.context.context.SessionModelContext#sessionRef()}.
      */
     public Session sessionRef() {
