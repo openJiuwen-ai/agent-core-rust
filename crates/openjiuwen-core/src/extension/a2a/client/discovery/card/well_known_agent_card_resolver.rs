@@ -12,8 +12,11 @@
 
 use std::time::Duration;
 
+use async_trait::async_trait;
+
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::common::security::configure_http_client_ssl;
+use crate::extension::a2a::client::discovery::card::agent_card_resolver::AgentCardResolver;
 
 /// The default well-known card path (mirrors Java's
 /// `WellKnownAgentCardResolver.DEFAULT_AGENT_CARD_PATH`).
@@ -21,6 +24,108 @@ pub const DEFAULT_AGENT_CARD_PATH: &str = "/.well-known/agent-card.json";
 
 /// Default fetch timeout in seconds (mirrors Java's `Duration.ofSeconds(30)`).
 pub const DEFAULT_TIMEOUT_SECS: u64 = 30;
+
+/// Mirrors Java `WellKnownAgentCardResolver` — the well-known URI
+/// [`AgentCardResolver`]. The rust twin of Java's `remoteClientConfig` branch
+/// is the `verify_ssl` / `ssl_cert` TLS pair (Java routes the card fetch
+/// through `A2aHttpClients.create(config)`; rust applies
+/// [`configure_http_client_ssl`]).
+pub struct WellKnownAgentCardResolver {
+    base_url: String,
+    agent_card_path: Option<String>,
+    auth_headers: Option<serde_json::Value>,
+    verify_ssl: bool,
+    ssl_cert: Option<String>,
+}
+
+impl WellKnownAgentCardResolver {
+    /// Mirrors Java `WellKnownAgentCardResolver.builder()`.
+    pub fn builder() -> Builder {
+        Builder::default()
+    }
+}
+
+#[async_trait]
+impl AgentCardResolver for WellKnownAgentCardResolver {
+    async fn get_agent_card(&self, agent_name: &str) -> Result<String, BaseError> {
+        // Java's well-known impl ignores `agentName` — resolution is by base
+        // URL only (the SDK A2ACardResolver takes no agent name).
+        let _ = agent_name;
+        fetch_well_known_agent_card_with_tls(
+            &self.base_url,
+            self.agent_card_path.as_deref(),
+            self.auth_headers.as_ref(),
+            0, // 0 → DEFAULT_TIMEOUT_SECS
+            self.verify_ssl,
+            self.ssl_cert.as_deref(),
+        )
+        .await
+    }
+}
+
+/// Mirrors Java `WellKnownAgentCardResolver.Builder`.
+pub struct Builder {
+    base_url: String,
+    agent_card_path: Option<String>,
+    auth_headers: Option<serde_json::Value>,
+    verify_ssl: bool,
+    ssl_cert: Option<String>,
+}
+
+impl Default for Builder {
+    fn default() -> Self {
+        Self {
+            base_url: String::new(),
+            agent_card_path: None,
+            auth_headers: None,
+            // Java default (no remoteClientConfig) verifies TLS.
+            verify_ssl: true,
+            ssl_cert: None,
+        }
+    }
+}
+
+impl Builder {
+    pub fn base_url(mut self, base_url: impl Into<String>) -> Self {
+        self.base_url = base_url.into();
+        self
+    }
+
+    /// Mirrors Java `relativeCardPath` — None/blank falls back to the default
+    /// well-known path at fetch time.
+    pub fn relative_card_path(mut self, agent_card_path: Option<String>) -> Self {
+        self.agent_card_path = agent_card_path;
+        self
+    }
+
+    /// Mirrors Java `authHeaders` (Map&lt;String,String&gt; over the wire as a
+    /// JSON object).
+    pub fn auth_headers(mut self, auth_headers: Option<serde_json::Value>) -> Self {
+        self.auth_headers = auth_headers;
+        self
+    }
+
+    /// Rust twin of the Java `remoteClientConfig` TLS branch.
+    pub fn verify_ssl(mut self, verify_ssl: bool) -> Self {
+        self.verify_ssl = verify_ssl;
+        self
+    }
+
+    pub fn ssl_cert(mut self, ssl_cert: Option<String>) -> Self {
+        self.ssl_cert = ssl_cert;
+        self
+    }
+
+    pub fn build(self) -> WellKnownAgentCardResolver {
+        WellKnownAgentCardResolver {
+            base_url: self.base_url,
+            agent_card_path: self.agent_card_path,
+            auth_headers: self.auth_headers,
+            verify_ssl: self.verify_ssl,
+            ssl_cert: self.ssl_cert,
+        }
+    }
+}
 
 /// Fetch an A2A agent card from the Well-Known URI.
 ///
@@ -231,5 +336,57 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.to_string().contains("HTTP 404"));
+    }
+
+    #[test]
+    fn builder_mirrors_java_defaults() {
+        let r = WellKnownAgentCardResolver::builder()
+            .base_url("http://h:80")
+            .build();
+        assert_eq!(r.base_url, "http://h:80");
+        assert!(r.agent_card_path.is_none());
+        assert!(r.auth_headers.is_none());
+        // Java default (no remoteClientConfig) verifies TLS.
+        assert!(r.verify_ssl);
+        assert!(r.ssl_cert.is_none());
+    }
+
+    #[test]
+    fn trait_static_well_known_factory_mirrors_java() {
+        // The trait static returns a concrete type (not `Self`), so the call
+        // needs the impl-type qualifier — Java `AgentCardResolver.wellKnown(baseUrl)`.
+        let r = <WellKnownAgentCardResolver as AgentCardResolver>::well_known("http://h:80");
+        assert_eq!(r.base_url, "http://h:80");
+    }
+
+    /// The resolver fetches by base URL regardless of the logical agent name
+    /// (Java's well-known impl ignores `agentName`).
+    #[tokio::test]
+    async fn get_agent_card_ignores_agent_name_and_fetches_card() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let base = format!("http://127.0.0.1:{port}");
+
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = sock.read(&mut buf).await.unwrap();
+            let body = r#"{"name":"test-agent","version":"1.0"}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+            let _ = sock.flush().await;
+        });
+
+        let resolver = WellKnownAgentCardResolver::builder().base_url(base).build();
+        let card = resolver.get_agent_card("any-logical-name").await.unwrap();
+        assert!(card.contains("test-agent"));
+        assert!(card.contains("1.0"));
     }
 }

@@ -70,6 +70,7 @@ pub use client::a2a_client_task_support;
 pub use client::a2a_client_task_support as client_stream;
 pub use client::a2a_remote_client;
 pub use client::discovery as discovery;
+pub use client::discovery::card::agent_card_resolver;
 pub use client::http as http;
 pub use client::merge::a2a_event_result_merger;
 pub use client::merge::a2a_event_result_merger as event_merger;
