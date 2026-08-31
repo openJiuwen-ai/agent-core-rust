@@ -15,19 +15,23 @@
 
 use async_trait::async_trait;
 use serde_json::{Map, Value};
+use std::sync::Arc;
 
 use crate::duplexagent::async_tasks::api::mcp_async_task_contracts::McpAsyncTaskContracts;
 use crate::duplexagent::async_tasks::api::mcp_async_task_prompt_config::McpAsyncTaskPromptConfig;
+use crate::duplexagent::async_tasks::input::mcp_input_resp_completion::McpInputRespCompletion;
 use crate::duplexagent::async_tasks::input::{
     mcp_input_resp_json_util, mcp_pending_input_registry::McpPendingInputRegistry,
     mcp_pending_input_snapshot::McpPendingInputSnapshot,
 };
 use crate::duplexagent::async_tasks::runner::mcp_async_task_context::McpAsyncTaskContext;
 use crate::duplexagent::async_tasks::runner::mcp_async_task_prompt_builder as prompt_builder;
+use crate::duplexagent::duplex_ability_manager::DuplexAbilityManager;
 use crate::duplexagent::duplex_async_delegation_handoff::DuplexAsyncDelegationHandoff;
 use crate::duplexagent::duplex_delegation_session::DuplexDelegationSession;
 use crate::duplexagent::schema::keys::PendingRemoteDelegationKeys;
 use crate::foundation::tool::mcp::task::elicit::requested_schema;
+use crate::foundation::tool::mcp::task::McpTaskClientCapabilities;
 use crate::foundation::tool::tool_card::ToolCard;
 use crate::session::agent_session::AgentSessionApi;
 use crate::single_agent::rail::{AgentCallbackContext, AgentRail, ModelCallInputs, ToolCallInputs};
@@ -49,6 +53,29 @@ impl McpInputRespRail {
 
     fn as_agent_session<'a>(ctx: &'a AgentCallbackContext<'a>) -> Option<&'a AgentSessionApi> {
         ctx.session.and_then(|s| s.as_agent_session_api())
+    }
+
+    /// Mirrors Java `McpInputRespRail.resolveTaskClient` — resolves the MCP
+    /// Tasks client from the duplex ability manager by the pending tool name.
+    async fn resolve_task_client(
+        ctx: &AgentCallbackContext<'_>,
+        tool_name: &str,
+    ) -> Option<Arc<dyn McpTaskClientCapabilities>> {
+        let host = ctx.agent?.as_duplex_host_agent()?;
+        let manager = host
+            .get_ability_manager()
+            .as_any()
+            .downcast_ref::<DuplexAbilityManager>()?;
+        let agent_tag = host.get_card().name();
+        // Java: toolName null/blank → "uiagent_action".
+        let resolved_tool = if tool_name.trim().is_empty() {
+            "uiagent_action"
+        } else {
+            tool_name
+        };
+        manager
+            .resolve_task_client_capabilities(resolved_tool, Some(agent_tag))
+            .await
     }
 
     fn submit_mcp_input_resp_tool_card() -> ToolCard {
@@ -204,11 +231,33 @@ impl AgentRail for McpInputRespRail {
                             Value::String(pending.correlation_id().to_string()),
                         );
                         input_resp.insert("content".to_string(), Value::Object(content));
+                        let client =
+                            Self::resolve_task_client(ctx, pending.originating_tool_name()).await;
                         match mcp_input_resp_json_util::try_complete_pending(
                             &Value::Object(input_resp),
                             session_id,
-                        ) {
-                            Some(_) => {
+                            client.as_deref(),
+                        )
+                        .await
+                        {
+                            McpInputRespCompletion::Rejected(reason) => {
+                                log::warn!(
+                                    "[MCP-INPUT-RESP] rejected taskId={}, reason={}",
+                                    pending.mcp_task_id(),
+                                    reason
+                                );
+                                Self::apply_skip_tool(
+                                    ctx,
+                                    inputs,
+                                    &resume_rejected_tool_result(&reason),
+                                );
+                            }
+                            McpInputRespCompletion::NoMatch => {
+                                // Java returns silently on no-match (pending
+                                // vanished / mismatched — a rare race); the
+                                // virtual tool call proceeds normally.
+                            }
+                            McpInputRespCompletion::Success(_) => {
                                 let mut result = Map::new();
                                 result.insert(
                                     "output".to_string(),
@@ -232,11 +281,6 @@ impl AgentRail for McpInputRespRail {
                                     pending.correlation_id()
                                 );
                             }
-                            None => Self::apply_skip_tool(
-                                ctx,
-                                inputs,
-                                &resume_rejected_tool_result("续答任务不存在或已完成"),
-                            ),
                         }
                     }
                     None => Self::apply_skip_tool(
