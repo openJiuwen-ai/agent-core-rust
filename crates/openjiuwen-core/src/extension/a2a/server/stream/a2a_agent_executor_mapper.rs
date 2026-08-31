@@ -17,6 +17,7 @@ use crate::duplexagent::schema::gated::GatedToolCallKeys;
 use crate::duplexagent::schema::keys::InFlightDelegationKeys;
 use crate::duplexagent::stream::agent_stream_event::AgentStreamEvent;
 use crate::duplexagent::stream::agent_stream_event_type::AgentStreamEventType;
+use crate::extension::a2a::server::server_message_convert_util;
 use crate::extension::a2a::server::{
     Artifact, Message, Part, Role, StreamResponse, Task, TaskArtifactUpdateEvent, TaskState,
     TaskStatus, TaskStatusUpdateEvent,
@@ -169,8 +170,9 @@ pub fn map_agent_stream_event_payload(
     let Some(text) = text.filter(|t| !t.trim().is_empty()) else {
         return Vec::new();
     };
-    // Skip Java-style internal dumps.
-    if text.starts_with("AgentStreamEvent{") {
+    // Skip Java-style internal dumps (mirrors Java
+    // ServerMessageConvertUtil.isInternalAgentStreamEventText).
+    if server_message_convert_util::is_internal_agent_stream_event_text(&text) {
         return Vec::new();
     }
     let meta = {

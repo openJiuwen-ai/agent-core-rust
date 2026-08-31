@@ -46,6 +46,7 @@ pub use common::a2a_map_utils;
 pub use common::a2a_map_utils as map_utils;
 pub use common::a2a_sdk_agent_card_factory;
 pub use common::a2a_sdk_agent_card_factory as sdk_agent_card_factory;
+pub use server::server_message_convert_util;
 pub use common::a2a_task_state;
 pub use common::a2a_transformer;
 /// Compatibility facade: gold `A2ATransformer` + historical `transformer::merge_*` re-exports.
@@ -74,6 +75,8 @@ pub use client::merge::a2a_event_result_merger;
 pub use client::merge::a2a_event_result_merger as event_merger;
 pub use server::a2a_agent_card_builder;
 pub use server::a2a_agent_card_builder as agent_card_builder;
+pub use server::a2a_agent_handler;
+pub use server::a2a_request_context;
 pub use server::a2a_task_store;
 pub use server::a2a_task_store as task_store;
 pub use server::agent_registry;

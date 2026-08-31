@@ -4,16 +4,20 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use async_trait::async_trait;
 use futures::stream::StreamExt;
 use serde_json::{json, Map, Value};
 use tokio::sync::mpsc;
 use tokio::time::{sleep_until, Instant};
 
-use crate::common::exception::BaseError;
+use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::duplexagent::schema::deferred_a2a_handoff_settle as deferred_a2a_settle;
 use crate::extension::a2a::agent_registry::get_duplex_react_agent;
 use crate::extension::a2a::executor::AGENT_END_SETTLE_GRACE;
-use crate::extension::a2a::server::{A2AError, StreamResponse, TaskState};
+use crate::extension::a2a::server::{
+    a2a_task_execution_registry, A2AError, A2aAgentHandler, A2aRequestContext, StreamResponse,
+    TaskState,
+};
 use crate::extension::a2a::stream_mapper::{
     artifact_update, artifact_update_with_meta, llm_delta_text, map_controller_chunk, task_state,
 };
@@ -26,6 +30,115 @@ use crate::extension::a2a::stream_settle::{
 use crate::session::session::create_agent_session;
 use crate::session::stream::StreamMode;
 
+/// Mirrors Java `RunnerA2aAgentHandler` — the default [`A2aAgentHandler`] that
+/// delegates to the duplex registry drive chain (the rust twin of the Java
+/// `Runner.runAgentStreaming` delegation).
+pub struct RunnerA2aAgentHandler {
+    agent_id: String,
+    agent_name: String,
+    agent_description: String,
+}
+
+impl RunnerA2aAgentHandler {
+    /// Mirrors Java `RunnerA2aAgentHandler(String agentId)` (name defaults to
+    /// the agent id, description to empty).
+    pub fn new(agent_id: impl Into<String>) -> Self {
+        let agent_id = agent_id.into();
+        Self {
+            agent_name: agent_id.clone(),
+            agent_id,
+            agent_description: String::new(),
+        }
+    }
+
+    /// Mirrors Java `RunnerA2aAgentHandler(agentId, agentName, agentDescription)`
+    /// with nulls mapped to `None` (name falls back to the agent id).
+    pub fn new_with_card(
+        agent_id: impl Into<String>,
+        agent_name: Option<String>,
+        agent_description: Option<String>,
+    ) -> Self {
+        let agent_id = agent_id.into();
+        let agent_name = agent_name.unwrap_or_else(|| agent_id.clone());
+        Self {
+            agent_id,
+            agent_name,
+            agent_description: agent_description.unwrap_or_default(),
+        }
+    }
+}
+
+#[async_trait]
+impl A2aAgentHandler for RunnerA2aAgentHandler {
+    fn get_agent_name(&self) -> String {
+        self.agent_name.clone()
+    }
+
+    fn get_agent_description(&self) -> String {
+        self.agent_description.clone()
+    }
+
+    async fn invoke(&self, inputs: Value, context: &A2aRequestContext) -> Result<Value, BaseError> {
+        // Java `Runner.runAgent` (blocking) has no rust twin — drive the same
+        // duplex stream to completion and return the terminal text under
+        // Java's non-map fallback key.
+        let (tx, mut rx) = mpsc::channel(8);
+        self.stream(inputs, context, tx).await?;
+        let mut terminal = String::new();
+        while let Some(Ok(resp)) = rx.recv().await {
+            if let StreamResponse::Task(task) = resp {
+                if let Some(msg) = task.status.message {
+                    for part in msg.parts {
+                        if let Some(text) = part.as_text() {
+                            terminal.push_str(text);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(json!({ "response": terminal }))
+    }
+
+    async fn stream(
+        &self,
+        inputs: Value,
+        context: &A2aRequestContext,
+        tx: mpsc::Sender<Result<StreamResponse, A2AError>>,
+    ) -> Result<(), BaseError> {
+        let Some(arc) = get_duplex_react_agent(&self.agent_id) else {
+            return Err(build_error(
+                StatusCode::SysOperationError,
+                format!("Agent {} not found in duplex registry", self.agent_id),
+            ));
+        };
+        drive_duplex_react_agent(arc, inputs, &self.agent_id, context, tx).await
+    }
+
+    fn cancel(&self, task_id: &str) {
+        // Java delegates to `A2aTaskExecutionRegistry.global().cancel(taskId)`
+        // (taskId → worker-thread interrupt). Rust aborts the registered
+        // drive task.
+        let _ = a2a_task_execution_registry::cancel(task_id);
+    }
+
+    fn has_pending_deferred_handoff(&self, a2a_task_id: &str) -> bool {
+        deferred_a2a_settle::has_pending(a2a_task_id)
+    }
+
+    async fn await_deferred_handoff(
+        &self,
+        a2a_task_id: &str,
+        timeout: Duration,
+    ) -> Option<Value> {
+        deferred_a2a_settle::await_result(a2a_task_id, timeout).await
+    }
+
+    fn rearm_deferred_handoff(&self, a2a_task_id: &str) {
+        // Java `rearmDeferredHandoff` → DeferredA2aHandoffSettle.register; the
+        // returned receiver is dropped (`await_result` subscribes fresh).
+        let _ = deferred_a2a_settle::register(a2a_task_id);
+    }
+}
 
 pub(crate) async fn drive_duplex_react_agent(
     arc: std::sync::Arc<
@@ -33,10 +146,11 @@ pub(crate) async fn drive_duplex_react_agent(
     >,
     inputs: Value,
     agent_id: &str,
-    task_id: &str,
-    context_id: &str,
+    request_ctx: &A2aRequestContext,
     tx: mpsc::Sender<Result<StreamResponse, A2AError>>,
 ) -> Result<(), BaseError> {
+    let task_id = request_ctx.task_id();
+    let context_id = request_ctx.session_id();
     if arc.runtime_config().is_llm_streaming() {
         log::info!(
             "RustA2aExecutor: duplex agent {} llm_streaming=true (mid-flight llm_output → artifacts)",
@@ -414,5 +528,83 @@ mod tests {
         assert!(meta_message_of(&serde_json::json!({"_meta": {}})).is_none());
         assert!(meta_message_of(&serde_json::json!({"_meta": {"message": "   "}})).is_none());
         assert!(meta_message_of(&serde_json::json!({"_meta": {"message": 123}})).is_none());
+    }
+
+    #[test]
+    fn runner_handler_constructor_mirrors_java_defaults() {
+        let h = RunnerA2aAgentHandler::new("navi");
+        assert_eq!(h.get_agent_name(), "navi");
+        assert_eq!(h.get_agent_description(), "");
+
+        let h2 = RunnerA2aAgentHandler::new_with_card(
+            "navi",
+            Some("NaviAgent".to_string()),
+            Some("desc".to_string()),
+        );
+        assert_eq!(h2.get_agent_name(), "NaviAgent");
+        assert_eq!(h2.get_agent_description(), "desc");
+
+        // Java null name/description → name falls back to the agent id.
+        let h3 = RunnerA2aAgentHandler::new_with_card("navi", None, None);
+        assert_eq!(h3.get_agent_name(), "navi");
+        assert_eq!(h3.get_agent_description(), "");
+    }
+
+    #[tokio::test]
+    async fn runner_handler_stream_errors_when_agent_not_registered() {
+        let handler = RunnerA2aAgentHandler::new("no-such-agent");
+        let (tx, _rx) = mpsc::channel(1);
+        let ctx = A2aRequestContext::builder().task_id("t").session_id("c").build();
+        let err = handler
+            .stream(serde_json::json!({"query": "hi"}), &ctx, tx)
+            .await
+            .unwrap_err();
+        assert!(
+            err.message().contains("not found in duplex registry"),
+            "got: {}",
+            err.message()
+        );
+    }
+
+    #[tokio::test]
+    async fn runner_handler_invoke_errors_when_agent_not_registered() {
+        let handler = RunnerA2aAgentHandler::new("no-such-agent");
+        let ctx = A2aRequestContext::builder().task_id("t").session_id("c").build();
+        let err = handler
+            .invoke(serde_json::json!({"query": "hi"}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(
+            err.message().contains("not found in duplex registry"),
+            "got: {}",
+            err.message()
+        );
+    }
+
+    #[tokio::test]
+    async fn runner_handler_deferred_handoff_trio_mirrors_java() {
+        let handler = RunnerA2aAgentHandler::new("navi");
+        let id = "handler-deferred-test";
+        assert!(!handler.has_pending_deferred_handoff(id));
+
+        let _rx = deferred_a2a_settle::register(id);
+        assert!(handler.has_pending_deferred_handoff(id));
+
+        // rearm keeps the slot alive (Java rearmDeferredHandoff → register).
+        handler.rearm_deferred_handoff(id);
+        assert!(handler.has_pending_deferred_handoff(id));
+
+        deferred_a2a_settle::complete(id, Some(serde_json::json!({"output": "poi"})));
+        let settled = handler
+            .await_deferred_handoff(id, Duration::from_secs(1))
+            .await;
+        assert_eq!(
+            settled
+                .as_ref()
+                .and_then(|v| v.get("output"))
+                .and_then(|v| v.as_str()),
+            Some("poi")
+        );
+        deferred_a2a_settle::clear_all();
     }
 }
