@@ -39,6 +39,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::controller::schema::event::InputEvent;
 use crate::duplexagent::schema::deferred_a2a_handoff_settle as deferred_a2a_settle;
+use crate::extension::a2a::common::{a2a_json_trace_log, a2a_timing_log};
 use crate::extension::a2a::server::{
     A2AError, AgentExecutor, ExecutorContext, Message, Part, Role, StreamResponse, Task, TaskState,
     TaskStatus,
@@ -93,13 +94,49 @@ impl AgentExecutor for RustA2aExecutor {
     ) -> BoxStream<'static, Result<StreamResponse, A2AError>> {
         let task_id: String = ctx.task_id.clone();
         let context_id: String = ctx.context_id.clone();
+        // Guard against library-internal executor callers (sdk server tests) that
+        // never touch a real session/context — mirror Java OpenJiuwenA2aAgentExecutor
+        // only when a request message is actually present.
+        let message = ctx.message.clone();
+        let message_id = message
+            .as_ref()
+            .map(|m| m.message_id.clone())
+            .unwrap_or_default();
+
         // Mirror Java OpenJiuwenA2aAgentExecutor → ServerMessageConvertUtil.messageToInputs:
         // full metadata (incl. deviceId) must reach the DA session / CmsFactScope.
-        let inputs = ctx
-            .message
+        let inputs = message
             .as_ref()
             .map(|m| message_to_agent_inputs(m, &task_id, &context_id))
             .unwrap_or_else(|| Value::Object(Map::new()));
+
+        // DA view of SA→DA: assembled message + inputs — mirrors Java executor
+        // logAssembledSaToDa (A2A-MSG prefix consumed by the HTML A2A tab).
+        if let Some(msg) = message.as_ref() {
+            if let Some(wire) = message_to_wire_map(msg) {
+                a2a_json_trace_log::log_assembled_sa_to_da(
+                    Some(&task_id),
+                    Some(&context_id),
+                    Some(&wire),
+                    inputs.as_object(),
+                );
+            }
+        }
+        // Timing span for the executor surface — mirrors Java `serverSpan(taskId)`
+        // + executor_start / executor_complete marks.
+        let mut timing = a2a_timing_log::server_span(&task_id);
+        let executor_started = inputs.as_object().map(|o| !o.is_empty()).unwrap_or(false);
+        if executor_started {
+            timing.mark_with(
+                "executor_start",
+                &a2a_timing_log::message_correlation(
+                    Some(&task_id),
+                    Some(&context_id),
+                    if message_id.trim().is_empty() { None } else { Some(&message_id) },
+                ),
+            );
+        }
+
         let agent_id = self.agent_id.clone();
 
         let (tx, rx) = mpsc::channel::<Result<StreamResponse, A2AError>>(64);
@@ -107,12 +144,18 @@ impl AgentExecutor for RustA2aExecutor {
         // emitter.startWork() shape (eventKind=status_update), not bare Task.
         let _ = tx.try_send(Ok(status_update(TaskState::Working, &task_id, &context_id)));
         tokio::spawn(async move {
-            if let Err(e) = drive_agent(&agent_id, inputs, &task_id, &context_id, tx).await {
+            let drive_result = drive_agent(&agent_id, inputs, &task_id, &context_id, tx).await;
+            if let Err(e) = drive_result {
                 log::error!(
                     "RustA2aExecutor: agent {} drive failed: {}",
                     agent_id,
                     e.message()
                 );
+                if executor_started {
+                    timing.mark("executor_failed");
+                }
+            } else if executor_started {
+                timing.complete("executor_complete");
             }
         });
         Box::pin(ReceiverStream::new(rx))
@@ -132,6 +175,43 @@ impl AgentExecutor for RustA2aExecutor {
             metadata: None,
         };
         Box::pin(stream::once(async move { Ok(StreamResponse::Task(task)) }))
+    }
+}
+
+/// Wire-map an inbound LF [`Message`] into the canonical A2A message JSON —
+/// `message_id` / `context_id` / `task_id` / `metadata` / `parts` — mirroring
+/// Java `ServerMessageConvertUtil.messageToWireMap` for the DA-assembled trace.
+fn message_to_wire_map(message: &Message) -> Option<Map<String, Value>> {
+    let mut wire = Map::new();
+    if !message.message_id.is_empty() {
+        wire.insert(
+            "message_id".to_string(),
+            Value::String(message.message_id.clone()),
+        );
+    }
+    if let Some(cid) = message.context_id.as_deref().filter(|s| !s.is_empty()) {
+        wire.insert("context_id".to_string(), Value::String(cid.to_string()));
+    }
+    if let Some(tid) = message.task_id.as_deref().filter(|s| !s.is_empty()) {
+        wire.insert("task_id".to_string(), Value::String(tid.to_string()));
+    }
+    if let Some(meta) = message.metadata.as_ref() {
+        let meta_obj: Map<String, Value> =
+            meta.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        wire.insert("metadata".to_string(), Value::Object(meta_obj));
+    }
+    let parts: Vec<Value> = message
+        .parts
+        .iter()
+        .filter_map(|p| p.as_text().map(|t| serde_json::json!({ "text": t })))
+        .collect();
+    if !parts.is_empty() {
+        wire.insert("parts".to_string(), Value::Array(parts));
+    }
+    if wire.is_empty() {
+        None
+    } else {
+        Some(wire)
     }
 }
 

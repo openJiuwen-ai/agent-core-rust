@@ -18,7 +18,7 @@ pub use remote_agent_registry::{
 };
 pub use streaming_remote_agent::{A2aTransportProvider, ResolvedTransport, StreamingRemoteAgent};
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use futures::StreamExt;
@@ -28,8 +28,10 @@ use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::duplexagent::remote_a2a_stream_bridge;
 use crate::duplexagent::schema::keys::PendingRemoteDelegationKeys;
 use crate::extension::a2a::client::LfA2aClient;
+use crate::extension::a2a::common::a2a_json_trace_log;
+use crate::extension::a2a::common::a2a_timing_log;
 use crate::extension::a2a::{
-    client_stream, event_merger, spec_mapper, A2aClient, A2aClientConfig,
+    client_stream, event_merger, spec_mapper, transformer, A2aClient, A2aClientConfig,
     DEFAULT_TIMEOUT as A2A_DEFAULT_TIMEOUT,
 };
 use crate::runner::base::{tags_match, TagMatchStrategy};
@@ -469,6 +471,69 @@ impl A2aRemoteClient {
     pub fn config(&self) -> &RemoteClientConfig {
         &self.config
     }
+
+    /// Agent name for A2A trace logs — mirrors Java
+    /// `A2ARemoteClient.resolveAgentName(effectiveCard)` (card name; falls back
+    /// to the config id and finally a diagnostics placeholder).
+    fn agent_name(&self) -> String {
+        if !self.config.name.trim().is_empty() {
+            self.config.name.clone()
+        } else if !self.config.id.trim().is_empty() {
+            self.config.id.clone()
+        } else {
+            "a2a-remote-agent".to_string()
+        }
+    }
+}
+
+/// Build the client timing correlation extras from the outbound request —
+/// mirrors Java `A2aTimingLog.messageCorrelation(taskId, contextId, messageId)`
+/// resolved from the assembled outbound message.
+fn outbound_message_correlation(request: &serde_json::Value) -> BTreeMap<String, serde_json::Value> {
+    a2a_timing_log::message_correlation(
+        outbound_task_id(request).as_deref(),
+        outbound_context_id(request).as_deref(),
+        outbound_message_id(request).as_deref(),
+    )
+}
+
+fn outbound_task_id(request: &serde_json::Value) -> Option<String> {
+    request
+        .as_object()?
+        .get("task_id")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(String::from)
+}
+
+fn outbound_context_id(request: &serde_json::Value) -> Option<String> {
+    request
+        .as_object()?
+        .get("context_id")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(String::from)
+}
+
+fn outbound_message_id(request: &serde_json::Value) -> Option<String> {
+    request
+        .as_object()?
+        .get("message_id")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(String::from)
+}
+
+fn event_count_fields(
+    task_id: Option<&str>,
+    event_count: usize,
+) -> BTreeMap<String, serde_json::Value> {
+    let mut fields = a2a_timing_log::extra_kv("taskId", task_id.map(|s| serde_json::json!(s)));
+    fields.insert(
+        "eventCount".to_string(),
+        serde_json::Value::from(event_count as u64),
+    );
+    fields
 }
 
 #[async_trait::async_trait]
@@ -516,27 +581,72 @@ impl RemoteClient for A2aRemoteClient {
         } else {
             A2A_DEFAULT_TIMEOUT
         };
+        let agent_name = self.agent_name();
+        let outbound_ids = outbound_message_correlation(&request);
+        let mut timing = a2a_timing_log::client_span(&agent_name);
+        timing.mark_with("invoke_start", &outbound_ids);
         let mut event_stream = client_stream::send_streaming(self.client.clone(), &request, to).await?;
+        timing.mark_with("message_sent", &outbound_ids);
+        a2a_json_trace_log::log_assembled_sa_to_da_outbound(
+            Some(&agent_name),
+            outbound_task_id(&request).as_deref(),
+            outbound_context_id(&request).as_deref(),
+            outbound_message_id(&request).as_deref(),
+            &request,
+        );
+
         let mut raw_events: Vec<serde_json::Value> = Vec::new();
         let mut task_id: Option<String> = None;
+        let mut event_counter = 0usize;
         while let Some(item) = event_stream.next().await {
             let event = item?;
-            let value = serde_json::to_value(&event).unwrap_or(serde_json::Value::Null);
+            let value = event_merger::client_event_to_map(&event);
             if let Some(t) = spec_mapper::extract_task_id_from_map(&value) {
                 task_id = Some(t);
             }
+            // Mid-stream progress/status delta — mirrors Java handleSdkEvent →
+            // maybeLogSaReceivedDelta (skips input-required + terminal settle).
+            let input_required = spec_mapper::is_input_required_client_event(&event);
+            let terminal = spec_mapper::is_terminal_client_event(&event);
+            if !input_required && !terminal {
+                let transformed = transformer::from_a2a_response(&value);
+                if let Some(delta) = transformed.as_object() {
+                    a2a_json_trace_log::log_assembled_da_to_sa_delta(
+                        Some(&agent_name),
+                        task_id.as_deref(),
+                        delta,
+                    );
+                }
+            }
+            event_counter += 1;
+            if terminal {
+                timing.mark_with(
+                    "terminal_event",
+                    &event_count_fields(task_id.as_deref(), event_counter),
+                );
+            }
             raw_events.push(value);
         }
+        timing.complete_with(
+            "invoke_complete",
+            &event_count_fields(task_id.as_deref(), event_counter),
+        );
+
+        a2a_json_trace_log::log_merge_input(
+            Some(&agent_name),
+            task_id.as_deref(),
+            &raw_events,
+        );
         let merged = event_merger::merge_raw_events(&raw_events);
-        let mut map = value_to_invoke_result(merged);
+        let mut map = value_to_invoke_result(merged.clone());
         if map
             .get("task_id")
             .and_then(|v| v.as_str())
             .map(|s| s.trim().is_empty())
             .unwrap_or(true)
         {
-            if let Some(t) = task_id {
-                map.insert("task_id".to_string(), serde_json::Value::String(t));
+            if let Some(ref t) = task_id {
+                map.insert("task_id".to_string(), serde_json::Value::String(t.clone()));
             }
         }
         map.insert(
@@ -545,6 +655,16 @@ impl RemoteClient for A2aRemoteClient {
                 .clone()
                 .map(serde_json::Value::String)
                 .unwrap_or(serde_json::Value::Null),
+        );
+        let merged_task_id = merged
+            .get("task_id")
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .or(task_id.as_deref());
+        a2a_json_trace_log::log_assembled_da_to_sa(
+            Some(&agent_name),
+            merged_task_id,
+            &merged,
         );
         // Final output flush (mirrors Java `JniRemoteToolColumn.flushFinalOutput`
         // on the no-onEvent path).
@@ -570,19 +690,77 @@ impl RemoteClient for A2aRemoteClient {
         } else {
             A2A_DEFAULT_TIMEOUT
         };
+        let agent_name = self.agent_name();
+        let outbound_ids = outbound_message_correlation(&request);
+        let mut timing = a2a_timing_log::client_span(&agent_name);
+        timing.mark_with("invoke_start", &outbound_ids);
         let mut event_stream = client_stream::send_streaming(self.client.clone(), &request, to).await?;
+        timing.mark_with("message_sent", &outbound_ids);
+        a2a_json_trace_log::log_assembled_sa_to_da_outbound(
+            Some(&agent_name),
+            outbound_task_id(&request).as_deref(),
+            outbound_context_id(&request).as_deref(),
+            outbound_message_id(&request).as_deref(),
+            &request,
+        );
+
         let mut frames = Vec::new();
+        let mut task_id: Option<String> = None;
+        let mut event_counter = 0usize;
         while let Some(item) = event_stream.next().await {
             // Raw wire events (the caller merges + host-transforms). A
             // mid-stream error throws, like Java's poll loop.
             let event = item?;
-            let payload = serde_json::to_value(&event).ok();
+            let value = event_merger::client_event_to_map(&event);
+            if let Some(t) = spec_mapper::extract_task_id_from_map(&value) {
+                task_id = Some(t);
+            }
+            let input_required = spec_mapper::is_input_required_client_event(&event);
+            let terminal = spec_mapper::is_terminal_client_event(&event);
+            if !input_required && !terminal {
+                let transformed = transformer::from_a2a_response(&value);
+                if let Some(delta) = transformed.as_object() {
+                    a2a_json_trace_log::log_assembled_da_to_sa_delta(
+                        Some(&agent_name),
+                        task_id.as_deref(),
+                        delta,
+                    );
+                }
+            }
+            event_counter += 1;
+            if terminal {
+                timing.mark_with(
+                    "terminal_event",
+                    &event_count_fields(task_id.as_deref(), event_counter),
+                );
+            }
+            let payload = Some(value);
             frames.push(RemoteStreamFrame {
                 payload,
                 done: Some(false),
                 error: None,
             });
         }
+        timing.complete_with(
+            "invoke_complete",
+            &event_count_fields(task_id.as_deref(), event_counter),
+        );
+        // Mirrors Java `A2ARemoteClient.invokeStreaming` → logMergeInput +
+        // logAssembledDaToSa after the caller merges; here raw frames carry the
+        // events for the caller's merge (StreamingRemoteAgent), so log the merge
+        // inputs + merged snapshot at collection end.
+        let raw_values: Vec<serde_json::Value> = frames
+            .iter()
+            .filter_map(|f| f.payload.clone())
+            .collect();
+        a2a_json_trace_log::log_merge_input(Some(&agent_name), task_id.as_deref(), &raw_values);
+        let merged = event_merger::merge_raw_events(&raw_values);
+        let merged_task_id = merged
+            .get("task_id")
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .or(task_id.as_deref());
+        a2a_json_trace_log::log_assembled_da_to_sa(Some(&agent_name), merged_task_id, &merged);
         // Mark the final frame as done (empty stream -> single synthetic done).
         if let Some(last) = frames.last_mut() {
             last.done = Some(true);

@@ -4,8 +4,12 @@
 //! Log prefix `[A2A-TIMING]` is grep-friendly for latency analysis alongside
 //! `[A2A-JSON]` protocol traces.
 //!
-//! Call sites are not wired yet — module is ready for later hook-up on rust
-//! client/server paths.
+//! Call sites (2026-08-31): client `A2aRemoteClient::{invoke,stream}`
+//! (`runner/remoteclient/mod.rs` client_span + invoke/message_sent/
+//! terminal_event/invoke_complete marks) and server dispatch `json_rpc_dispatch`
+//! (`request_received` / `request_complete` / `stream_first_event` /
+//! `stream_complete` phases) plus executor `RustA2aExecutor::execute`
+//! (`executor_start` / `executor_complete` / `executor_failed`).
 
 use std::collections::BTreeMap;
 use std::time::Instant;
