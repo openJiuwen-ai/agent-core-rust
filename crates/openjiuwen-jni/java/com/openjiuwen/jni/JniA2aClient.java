@@ -98,6 +98,7 @@ public class JniA2aClient {
     private static native String nativeResolveServiceBaseUrl(String cardJson);
     private static native String nativeNormalizeJsonRpcUrl(String url);
     private static native String nativeFromAgentCard(String cardJson);
+    private static native String nativeToA2aAgentCardMap(String cardJson, String endpoint);
     private static native String nativeBuildSendMessageRequest(String inputsJson);
     private static native String nativeFromA2aMessage(String messageJson);
     private static native String nativeExtractTextFromParts(String valueJson);
@@ -400,6 +401,40 @@ public class JniA2aClient {
             }
         } catch (Exception e) {
             log.error("JniA2aClient.fromAgentCard parse failed: {}", e.toString());
+        }
+        return new LinkedHashMap<>();
+    }
+
+    /**
+     * Convert a native openjiuwen AgentCard (camelCase {@code inputParams} /
+     * {@code outputParams}) into the A2A agent card map the wire client
+     * consumes. Sinks the Java-gold {@code A2AAgentCardAdapter.toA2aAgentCard}
+     * path — rust
+     * {@code openjiuwen_agent_card_to_a2a} is the single conversion point.
+     *
+     * @param cardJson the openjiuwen AgentCard as a JSON object string
+     * @param endpoint the JSON-RPC endpoint URL for the advertised interface
+     * @return the A2A agent card as a JSON object string, or {@code null} on failure
+     */
+    @SuppressWarnings("unchecked")
+    public static Map<String, Object> toA2aAgentCardMap(String cardJson, String endpoint) {
+        String json;
+        try {
+            json = nativeToA2aAgentCardMap(cardJson, endpoint);
+        } catch (Throwable t) {
+            log.error("JniA2aClient.toA2aAgentCardMap native error: {}", t.toString(), t);
+            return new LinkedHashMap<>();
+        }
+        if (json == null || json.isEmpty()) {
+            return new LinkedHashMap<>();
+        }
+        try {
+            Object parsed = MAPPER.readValue(json.trim(), Object.class);
+            if (parsed instanceof Map) {
+                return (Map<String, Object>) parsed;
+            }
+        } catch (Exception e) {
+            log.error("JniA2aClient.toA2aAgentCardMap parse failed: {}", e.toString());
         }
         return new LinkedHashMap<>();
     }

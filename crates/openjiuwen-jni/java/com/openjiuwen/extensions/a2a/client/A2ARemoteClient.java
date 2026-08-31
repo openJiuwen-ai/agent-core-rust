@@ -9,7 +9,6 @@ import com.openjiuwen.core.runner.drunner.remoteclient.RemoteClientConfig;
 import com.openjiuwen.core.duplexagent.JniRemoteToolColumn;
 import com.openjiuwen.core.duplexagent.schema.DeferredA2aHandoffSettle;
 import com.openjiuwen.core.duplexagent.schema.PendingRemoteDelegationKeys;
-import com.openjiuwen.extensions.a2a.common.A2AAgentCardAdapter;
 import com.openjiuwen.extensions.a2a.client.discovery.card.AgentCardResolver;
 import com.openjiuwen.extensions.a2a.common.A2ATransformer;
 import com.openjiuwen.extensions.a2a.common.A2aJsonTraceLog;
@@ -79,11 +78,11 @@ public class A2ARemoteClient implements RemoteClient {
             throw new IllegalArgumentException("card is not openjiuwen agent card");
         }
         this.endpoint = config != null ? config.getUrl() : null;
-        A2AAgentCardAdapter.A2aAgentCard a2aCard = convertToA2aCard(card, endpoint);
-        if (a2aCard == null) {
+        Map<String, Object> a2aCardMap = convertToA2aCardMap(card, endpoint);
+        if (a2aCardMap.isEmpty()) {
             throw new IllegalArgumentException("failed to convert openjiuwen agent card to a2a agent card");
         }
-        this.card = a2aCard.toMap();
+        this.card = a2aCardMap;
     }
 
     private A2ARemoteClient(
@@ -95,11 +94,11 @@ public class A2ARemoteClient implements RemoteClient {
             throw new IllegalArgumentException("card is not openjiuwen agent card");
         }
         this.endpoint = config != null ? config.getUrl() : null;
-        A2AAgentCardAdapter.A2aAgentCard a2aCard = convertToA2aCard(card, endpoint);
-        if (a2aCard == null) {
+        Map<String, Object> a2aCardMap = convertToA2aCardMap(card, endpoint);
+        if (a2aCardMap.isEmpty()) {
             throw new IllegalArgumentException("failed to convert openjiuwen agent card to a2a agent card");
         }
-        this.card = a2aCard.toMap();
+        this.card = a2aCardMap;
     }
 
     @Override
@@ -198,11 +197,6 @@ public class A2ARemoteClient implements RemoteClient {
         }
         String baseUrl = A2aClientSpecMapper.resolveServiceBaseUrl(effectiveCard);
         return new String[]{A2aClientSpecMapper.normalizeJsonRpcUrl(baseUrl), baseUrl};
-    }
-
-    /** The resolved A2A-spec card map (shipped to rust as transport config data). */
-    public Map<String, Object> a2aCardMap() {
-        return this.card;
     }
 
     @Override
@@ -504,21 +498,21 @@ public class A2ARemoteClient implements RemoteClient {
                 discoveryRequest.resolver().getAgentCard(discoveryRequest.agentName()));
     }
 
-    private static A2AAgentCardAdapter.A2aAgentCard convertToA2aCard(
+    /**
+     * Convert a native openjiuwen AgentCard to the A2A agent card map by
+     * delegating to Rust ({@link JniA2aClient#toA2aAgentCardMap}) — the JNI
+     * layer only marshals data; the conversion logic lives in
+     * {@code openjiuwen_agent_card_to_a2a} (rust core).
+     */
+    private static Map<String, Object> convertToA2aCardMap(
             com.openjiuwen.core.singleagent.schema.AgentCard card, String endpoint) {
-        String interfaceUrl = null;
-        if (endpoint != null && !endpoint.isBlank()) {
-            String normalized = endpoint.endsWith("/") ? endpoint.substring(0, endpoint.length() - 1) : endpoint;
-            interfaceUrl = normalized.endsWith("/a2a/jsonrpc")
-                    ? normalized + "/"
-                    : normalized + "/a2a/jsonrpc/";
+        String cardJson;
+        try {
+            cardJson = MAPPER.writeValueAsString(card);
+        } catch (Exception e) {
+            LOG.warn("A2ARemoteClient: serialize openjiuwen agent card failed: {}", e.toString());
+            return new java.util.LinkedHashMap<>();
         }
-        return A2AAgentCardAdapter.toA2aAgentCard(
-                card,
-                List.of(),
-                interfaceUrl,
-                "JSONRPC",
-                "1.0",
-                null);
+        return JniA2aClient.toA2aAgentCardMap(cardJson, endpoint == null ? "" : endpoint);
     }
 }

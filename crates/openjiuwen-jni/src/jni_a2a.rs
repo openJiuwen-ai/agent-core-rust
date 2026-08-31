@@ -1018,6 +1018,11 @@ pub fn register_a2a_methods(env: &mut JNIEnv) {
             fn_ptr: a2a_native_from_agent_card as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeToA2aAgentCardMap"),
+            sig: jni::strings::JNIString::from("(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
+            fn_ptr: a2a_native_to_a2a_agent_card_map as *mut std::ffi::c_void,
+        },
+        jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeBuildSendMessageRequest"),
             sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
             fn_ptr: a2a_native_build_send_message_request as *mut std::ffi::c_void,
@@ -1273,6 +1278,56 @@ pub extern "system" fn a2a_native_from_agent_card(
         Ok(s) => s,
         Err(e) => {
             return jni_error_string(&mut env, &format!("from_agent_card serialize failed: {e}"))
+        }
+    };
+    match env.new_string(&out) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// JniA2aClient.nativeToA2aAgentCardMap(cardJson, endpoint) -> String
+///
+/// Sinks the Java-gold `A2AAgentCardAdapter.toA2aAgentCard` path: convert a
+/// native openjiuwen
+/// AgentCard (camelCase `inputParams`/`outputParams`) into the A2A agent card
+/// JSON the wire client consumes. Rust `openjiuwen_agent_card_to_a2a` is the
+/// single conversion point — JNI only passes data through. Returns the serialized
+/// A2A card JSON, or a JSON-encoded error string on failure.
+#[no_mangle]
+pub extern "system" fn a2a_native_to_a2a_agent_card_map(
+    mut env: JNIEnv,
+    _class: JClass,
+    card_json: JString,
+    endpoint: JString,
+) -> jstring {
+    let raw: String = match env.get_string(&card_json) {
+        Ok(s) => s.into(),
+        Err(_) => return jni_error_string(&mut env, "cardJson get_string failed"),
+    };
+    let endpoint: String = match env.get_string(&endpoint) {
+        Ok(s) => s.into(),
+        Err(_) => return jni_error_string(&mut env, "endpoint get_string failed"),
+    };
+    let card: serde_json::Value = if raw.trim().is_empty() {
+        return jni_error_string(&mut env, "agent card must not be empty");
+    } else {
+        match serde_json::from_str(&raw) {
+            Ok(v) => v,
+            Err(e) => return jni_error_string(&mut env, &format!("cardJson parse failed: {e}")),
+        }
+    };
+    let a2a_card =
+        match openjiuwen_core::extension::a2a::transformer::openjiuwen_agent_card_to_a2a(
+            &card, &endpoint,
+        ) {
+            Some(c) => c,
+            None => return jni_error_string(&mut env, "toA2aAgentCard: no agent card built"),
+        };
+    let out = match serde_json::to_string(&a2a_card) {
+        Ok(s) => s,
+        Err(e) => {
+            return jni_error_string(&mut env, &format!("toA2aAgentCard serialize failed: {e}"))
         }
     };
     match env.new_string(&out) {

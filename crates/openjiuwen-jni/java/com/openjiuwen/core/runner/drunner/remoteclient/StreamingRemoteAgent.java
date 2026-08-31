@@ -62,11 +62,12 @@ public final class StreamingRemoteAgent implements A2aCapableRemoteAgent {
                 .kwargs(kwargs)
                 .build();
         Object card = kwargs.get("card");
+        AgentCard openjiuwenCard = card instanceof AgentCard agentCard
+                ? agentCard
+                : AgentCard.builder().id(agentId).name(agentId).description(description).build();
         RemoteClient client = JiuwenA2aRemoteClientFactory.createA2a(
                 clientConfig,
-                card instanceof AgentCard agentCard
-                        ? agentCard
-                        : AgentCard.builder().id(agentId).name(agentId).description(description).build());
+                openjiuwenCard);
         if (!(client instanceof A2ARemoteClient a2a)) {
             throw new IllegalStateException(
                     "JiuwenA2aRemoteClientFactory.createA2a must return A2ARemoteClient, got "
@@ -79,7 +80,15 @@ public final class StreamingRemoteAgent implements A2aCapableRemoteAgent {
         // this a2aClient (thin data) and drives the pure-Rust transport;
         // cancel falls back to it, and stop/destroy complete the lifecycle.
         Map<String, Object> transportConfig = new LinkedHashMap<>();
-        transportConfig.put("card", a2a.a2aCardMap() != null ? a2a.a2aCardMap() : Map.of());
+        // Ship the native openjiuwen AgentCard (camelCase inputParams/outputParams)
+        // as data; rust openjiuwen_agent_card_to_a2a is the single A2A converter.
+        try {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> cardMap = MAPPER.convertValue(openjiuwenCard, Map.class);
+            transportConfig.put("card", cardMap);
+        } catch (Exception e) {
+            transportConfig.put("card", Map.of());
+        }
         if (kwargs.get("auth_headers") instanceof Map<?, ?> authHeaders) {
             transportConfig.put("auth_headers", authHeaders);
         }
