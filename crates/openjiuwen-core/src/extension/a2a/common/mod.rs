@@ -5,6 +5,7 @@ pub mod a2a_artifact_status;
 pub mod a2a_constants;
 pub mod a2a_json_trace_log;
 pub mod a2a_map_utils;
+pub mod a2a_sdk_agent_card_factory;
 pub mod a2a_task_state;
 pub mod a2a_timing_log;
 pub mod a2a_transformer;

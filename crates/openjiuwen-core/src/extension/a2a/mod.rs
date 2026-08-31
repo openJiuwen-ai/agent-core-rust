@@ -44,6 +44,8 @@ pub use common::a2a_constants;
 pub use common::a2a_constants as constants;
 pub use common::a2a_map_utils;
 pub use common::a2a_map_utils as map_utils;
+pub use common::a2a_sdk_agent_card_factory;
+pub use common::a2a_sdk_agent_card_factory as sdk_agent_card_factory;
 pub use common::a2a_task_state;
 pub use common::a2a_transformer;
 /// Compatibility facade: gold `A2ATransformer` + historical `transformer::merge_*` re-exports.

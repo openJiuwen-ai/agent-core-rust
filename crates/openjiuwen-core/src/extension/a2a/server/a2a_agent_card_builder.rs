@@ -12,6 +12,7 @@ use a2a_server::{AgentExecutor, ExecutorContext};
 use futures::stream::{BoxStream, StreamExt};
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::extension::a2a::sdk_agent_card_factory::default_capabilities;
 use crate::extension::a2a::{DEFAULT_INPUT_MODES, DEFAULT_OUTPUT_MODES};
 use crate::extension::a2a::server::serve;
 
@@ -74,8 +75,10 @@ pub fn build_card_from_json(json: &serde_json::Value) -> Result<AgentCard, BaseE
             vec![AgentInterface::new(endpoint, TRANSPORT_PROTOCOL_JSONRPC)]
         };
 
-    // capabilities: streaming / pushNotifications / extendedAgentCard. Stage B-1
-    // ignores extensions (no AgentExtension wire parsing yet).
+    // capabilities: streaming / pushNotifications / extendedAgentCard. When the
+    // caller omits them, fall back to the shared SDK factory defaults (mirrors
+    // Java `A2aSdkAgentCardFactory.defaultCapabilities`, so the published card
+    // advertises `extendedAgentCard:false` exactly like the Java gold).
     let capabilities = if let Some(c) = json.get("capabilities") {
         AgentCapabilities {
             streaming: c.get("streaming").and_then(|v| v.as_bool()).or(Some(true)),
@@ -87,12 +90,7 @@ pub fn build_card_from_json(json: &serde_json::Value) -> Result<AgentCard, BaseE
             extended_agent_card: c.get("extendedAgentCard").and_then(|v| v.as_bool()),
         }
     } else {
-        AgentCapabilities {
-            streaming: Some(true),
-            push_notifications: Some(false),
-            extensions: None,
-            extended_agent_card: None,
-        }
+        default_capabilities()
     };
 
     let default_input_modes = json
