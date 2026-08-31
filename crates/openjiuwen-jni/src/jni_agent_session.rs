@@ -1,8 +1,14 @@
-//! Minimal JNI bridge: forward Java rail `writeStream` into the live Rust
-//! duplex session (scheduler-registered `TaskScopedAgentSessionApi`).
+//! JNI bridge: forward Java rail `writeStream` / env / state / supersede into
+//! the live Rust duplex session (scheduler-registered
+//! `TaskScopedAgentSessionApi`).
 //!
-//! Only `nativeWriteStreamBySessionId` is registered — the rest of
-//! `JniAgentSessionApi` remains unwired (legacy handle-based reserve).
+//! Registered via `JNI_OnLoad` (`register_agent_session_methods`):
+//! `nativeWriteStreamBySessionId` / `nativeGetEnvBySessionId` /
+//! `nativeGetStateBySessionId` / `nativeUpdateStateBySessionId` /
+//! `nativeMarkSuperseded`. The legacy handle-based methods
+//! (`nativeCreate` / `nativeDispose` / `nativeWriteStream` / `nativeGetInner` /
+//! `nativeResetRunState` / `nativeStreamIterator` / `nativePreRun`) remain
+//! unwired reserve.
 
 use std::sync::Arc;
 
@@ -88,7 +94,7 @@ pub extern "system" fn native_write_stream_by_session_id(
     // Rails (StreamNaviToolStatusRail) write llm_output with display_style; if the
     // live session never got an OUTPUT writer, write_stream_sync is a silent no-op
     // and SA never sees gray status / bold result segments.
-    openjiuwen_core::duplexagent::stream::agent_stream_event_session_support::ensure_stream_modes(
+    openjiuwen_core::duplexagent::stream::agent_stream_session_support::ensure_stream_modes(
         session.get_inner(),
         &[openjiuwen_core::session::stream::StreamMode::Output],
     );

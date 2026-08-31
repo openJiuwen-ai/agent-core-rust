@@ -26,7 +26,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 use serde_json::Value;
 
 use crate::duplexagent::base::remote_tool_stream_tracker::RemoteToolStreamTracker;
-use crate::duplexagent::schema::keys::ResultTypeKeys;
 use crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter;
 
 /// `(session_id, tool_call_id, tool_name, delta, display_style) -> accepted`
@@ -316,40 +315,49 @@ fn invoke_live_push(
 
 fn should_forward_to_tool_column(event: &Value) -> bool {
     let metadata = collect_metadata(event);
-    // DA UI segments (gray status / bold result) must reach the SA tool column
-    // even when A2A also stamps a non-answer result_type on the envelope.
-    if let Some(style) = metadata
-        .get("display_style")
-        .map(|s| s.as_str())
-        .filter(|s| !s.trim().is_empty())
-    {
-        if style.eq_ignore_ascii_case("status") || style.eq_ignore_ascii_case("result") {
-            return true;
-        }
-    }
-    let result_type = metadata.get("result_type").cloned().or_else(|| {
-        event
-            .get("result_type")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
-    });
-    let Some(result_type) = result_type.filter(|s| !s.trim().is_empty()) else {
+    let result_type = metadata
+        .get("result_type")
+        .cloned()
+        .or_else(|| {
+            event
+                .get("result_type")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+        })
+        .filter(|s| !s.trim().is_empty());
+    // Mirrors Java `shouldForwardToToolColumn`: no result_type → forward.
+    let Some(result_type) = result_type else {
         return true;
     };
-    let result_type_value = Value::String(result_type.clone());
+    // delegation_progress: only working / cancelled surface in the tool column
+    // (input_required / completed progress is spoken from the SA column).
     if crate::duplexagent::schema::deferred_a2a_handoff_settle::is_delegation_progress_type(Some(
-        &result_type_value,
+        &Value::String(result_type.clone()),
     )) {
         let stage = metadata.get("stage").map(|s| s.as_str()).unwrap_or("");
         return stage.eq_ignore_ascii_case("working") || stage.eq_ignore_ascii_case("cancelled");
     }
-    // Terminal settle types (answer / completed / error) — mirrors Java
-    // `ResultTypeKeys.isTerminal`. The old `complete` (singular) branch was a
-    // rust-only extension not present in Java gold; dropped to align.
-    if ResultTypeKeys::is_terminal(Some(&result_type)) {
+    // Deferred / terminal navi COMPLETE carries POI (or navistart) as answer —
+    // push to the tool column. Mirrors Java `isAnswerCompleteType`, which
+    // includes `complete` (the singular form; `isTerminal` alone would miss it).
+    if is_answer_complete_type(&result_type) {
         return true;
     }
-    false
+    // Deferred complete artifact marker when result_type was omitted from
+    // metadata — Java `"result".equalsIgnoreCase(display_style)` fallback.
+    metadata
+        .get("display_style")
+        .map(|s| s.as_str())
+        .map(|s| s.eq_ignore_ascii_case("result"))
+        .unwrap_or(false)
+}
+
+/// Mirrors Java `RemoteA2aStreamBridge.isAnswerCompleteType`: `answer` /
+/// `complete` / `completed` (case-insensitive).
+fn is_answer_complete_type(result_type: &str) -> bool {
+    result_type.eq_ignore_ascii_case("answer")
+        || result_type.eq_ignore_ascii_case("complete")
+        || result_type.eq_ignore_ascii_case("completed")
 }
 
 fn collect_metadata(event: &Value) -> std::collections::HashMap<String, String> {
@@ -569,11 +577,45 @@ mod tests {
     }
 
     #[test]
-    fn should_forward_status_display_style() {
+    fn should_forward_matches_java_gold() {
+        // No result_type → forward.
         assert!(should_forward_to_tool_column(&serde_json::json!({
+            "metadata": {"display_style": "status"},
+            "output": "▶ 调用 poi_search\n\n"
+        })));
+
+        // delegation_progress: only working / cancelled; other stages blocked.
+        assert!(should_forward_to_tool_column(&serde_json::json!({
+            "metadata": {"result_type": "delegation_progress", "stage": "working"}
+        })));
+        assert!(should_forward_to_tool_column(&serde_json::json!({
+            "metadata": {"result_type": "delegation_progress", "stage": "cancelled"}
+        })));
+        assert!(!should_forward_to_tool_column(&serde_json::json!({
+            "metadata": {"result_type": "delegation_progress", "stage": "completed"}
+        })));
+        assert!(!should_forward_to_tool_column(&serde_json::json!({
+            "metadata": {"result_type": "delegation_progress"}
+        })));
+
+        // answer / complete / completed (Java isAnswerCompleteType) → forward.
+        for rt in ["answer", "complete", "COMPLETED"] {
+            assert!(
+                should_forward_to_tool_column(&serde_json::json!({
+                    "metadata": {"result_type": rt}
+                })),
+                "result_type={rt} must forward"
+            );
+        }
+
+        // Unknown result_type with display_style=status → blocked (no early
+        // display_style pass-through; Java only falls back to `result`).
+        assert!(!should_forward_to_tool_column(&serde_json::json!({
             "metadata": {"display_style": "status", "result_type": "noise"},
             "output": "▶ 调用 poi_search\n\n"
         })));
+
+        // display_style=result is the fallback when result_type is absent.
         assert!(should_forward_to_tool_column(&serde_json::json!({
             "metadata": {"display_style": "result"},
             "output": "【导航已发起】\n"

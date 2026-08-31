@@ -12,22 +12,18 @@ import java.util.Map;
  * (a2a_client_lf-backed, JSON-RPC over HTTP + SSE streaming) via native
  * methods on {@code com.openjiuwen.jni}.
  *
- * <p>Used by jiuwen_sa_java on the <b>rust</b> core backend in place of the
- * pure-Java {@code A2ARemoteClient} (which wraps the a2a-java-sdk). The Rust
- * client speaks the A2A v1 spec method names ({@code message/send} /
- * {@code message/stream}); the nav/pc servers accept these via their
- * {@code enable_v0_3_compat=True} flag, so wire interop is transparent.
- *
- * <p>API parity with {@code A2ARemoteClient.invokeStreaming(inputs, null)}:
- * the caller passes {@code {query, conversation_id}} and reads
- * {@code result.get("output")} (the merged final text, with {@code *_chunk}
- * intermediate artifacts filtered out by Rust).
+ * <p>The invoke/stream hot path is pure Rust: the remote-agent facade drives
+ * {@code LfA2aClient} in rust core (per-invoke endpoint resolved via
+ * {@code A2ARemoteClient.resolveEndpointPair}). This class carries the
+ * remaining cross-language data operations: client lifecycle
+ * ({@code nativeCreate}/{@code destroy}), task cancel, well-known agent-card
+ * discovery, and the card/URL wire-map conversions (each sinks a rust-core
+ * function).
  *
  * <p>JSON at the boundary:
  * <ul>
  *   <li>{@code nativeCreate(configJson)} — {@code {"endpoint":"...","streaming":true}}</li>
- *   <li>{@code nativeSendMessage} → {@code {"output":"<text>"}} (or JSON string error)</li>
- *   <li>{@code nativeGetTask} → JSON Task object</li>
+ *   <li>{@code nativeCancelTask} → cancelled Task JSON (or JSON string error)</li>
  * </ul>
  *
  * <p>Lifecycle: {@link #destroy()} (or JVM shutdown hook) drops the Rust
@@ -37,9 +33,6 @@ public class JniA2aClient {
 
     private static final Logger log = LoggerFactory.getLogger(JniA2aClient.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
-
-    /** Default send timeout in seconds (mirrors A2ASSECallTool 180s / Rust DEFAULT_TIMEOUT). */
-    public static final float DEFAULT_TIMEOUT = 180.0f;
 
     static {
         NativeLibLoader.load();
@@ -74,88 +67,22 @@ public class JniA2aClient {
     // --- native methods (registered by Rust JNI_OnLoad) ---
 
     private native long nativeCreate(String configJson);
-    private native String nativeSendMessage(long handle, String requestJson, float timeout);
-    private native String nativeGetTask(long handle, String taskId, float timeout);
     private native String nativeCancelTask(long handle, String taskId, float timeout);
     private native void nativeDestroy(long handle);
-    // Streaming (pull-mode poll loop, task 1.4; Rust side spike 2 in jni_a2a.rs).
-    // nativePollEvent returns each event already normalized to the wire-map form
-    // ({"task"|"message"|"status_update"|"artifact_update"}) by Rust
-    // transformer::client_event_to_map (task 1.5), so callers do NOT need
-    // A2aClientSpecMapper.clientEventToMap on a SDK ClientEvent.
-    private native long nativeSendStreamingStart(long handle, String requestJson, float timeout);
-    private native String nativePollEvent(long streamHandle, long timeoutMs);
-    private native void nativeSendStreamingStop(long streamHandle);
     // Chunk G: well-known agent-card discovery (Rust owns the HTTP fetch via
     // reqwest; Java rehydrates the body into the SDK AgentCard via JsonUtil).
     private static native String nativeFetchAgentCard(
             String baseUrl, String path, String authHeadersJson, long timeoutSecs);
-    // Chunk H: raw wire-map event merge + response transform (Rust owns the
-    // merger/transformer logic; Java thin shell serializes the wire maps to
-    // JSON and rehydrates the result map back).
-    private static native String nativeMergeEvents(String eventsJson);
-    private static native String nativeFromA2aResponse(String responseJson);
+    // Chunk H: card/URL wire-map conversions (Rust owns the logic; Java thin
+    // shell serializes inputs to JSON and rehydrates the result map back).
     private static native String nativeResolveServiceBaseUrl(String cardJson);
     private static native String nativeNormalizeJsonRpcUrl(String url);
     private static native String nativeFromAgentCard(String cardJson);
-    private static native String nativeBuildSendMessageRequest(String inputsJson);
-    private static native String nativeFromA2aMessage(String messageJson);
-    private static native String nativeExtractTextFromParts(String valueJson);
+    private static native String nativeToA2aAgentCardMap(String cardJson, String endpoint);
     private static native String nativeAppendJsonRpcPath(String baseUrl);
+    private static native String nativeBuildJsonRpcCard(String inputsJson);
 
     // --- A2A client API ---
-
-    /**
-     * Send a message and return the merged final text (runs the SSE stream to
-     * completion, filters {@code *_chunk} artifacts). Matches
-     * {@code A2ARemoteClient.invokeStreaming(inputs, null)}'s output field.
-     *
-     * @param inputs  {@code {"query":"...","conversation_id":"..."}}
-     * @param timeout seconds (≤0 = no timeout; use {@link #DEFAULT_TIMEOUT})
-     * @return a map with an {@code "output"} String key (the final text), or
-     *         an {@code "error"} key on failure — the same shape
-     *         {@code A2aEventResultMerger.merge} produces and
-     *         {@code A2ACallTool} reads.
-     */
-    @SuppressWarnings("unchecked")
-    public Map<String, Object> sendMessage(Map<String, Object> inputs, float timeout) {
-        String reqJson;
-        try {
-            reqJson = MAPPER.writeValueAsString(inputs);
-        } catch (Exception e) {
-            log.error("JniA2aClient.sendMessage: serialize inputs failed: {}", e.toString());
-            return Map.of("error", "serialize inputs failed: " + e.getMessage());
-        }
-        String json;
-        try {
-            json = nativeSendMessage(handle, reqJson, timeout);
-        } catch (Throwable t) {
-            log.error("JniA2aClient.sendMessage native error (endpoint={}): {}", endpoint, t.toString(), t);
-            return Map.of("error", "native call failed: " + t.getMessage());
-        }
-        if (json == null || json.isEmpty()) {
-            return Map.of("output", "");
-        }
-        String trimmed = json.trim();
-        try {
-            Object parsed = MAPPER.readValue(trimmed, Object.class);
-            if (parsed instanceof Map) {
-                return (Map<String, Object>) parsed;
-            }
-            if (parsed instanceof String s) {
-                // Rust returned a JSON string error (jni_error_string convention).
-                return Map.of("error", s);
-            }
-            return Map.of("error", "unexpected result type: " + parsed.getClass());
-        } catch (Exception e) {
-            return Map.of("error", "parse result failed: " + e.getMessage());
-        }
-    }
-
-    /** Convenience: send with the default timeout. */
-    public Map<String, Object> sendMessage(Map<String, Object> inputs) {
-        return sendMessage(inputs, DEFAULT_TIMEOUT);
-    }
 
     /**
      * Cancel a task by id ({@code tasks/cancel}). Returns {@code true} if the
@@ -164,7 +91,7 @@ public class JniA2aClient {
      * other failures.
      *
      * @param taskId  the A2A task id to cancel
-     * @param timeout seconds (≤0 = no timeout; use {@link #DEFAULT_TIMEOUT})
+     * @param timeout seconds (≤0 = no timeout)
      */
     public boolean cancelTask(String taskId, float timeout) {
         String json;
@@ -203,43 +130,6 @@ public class JniA2aClient {
         return false;
     }
 
-    // --- streaming API (pull-mode poll loop; task 1.4) ---
-    // Rust side (jni_a2a.rs) drives the A2aEventStream on a tokio task and feeds
-    // events through an mpsc channel; Java polls. The poll loop itself (terminal
-    // / input-required detection, onEvent dispatch, merge) lives in the caller
-    // (A2ARemoteClient.invokeStreaming) -- these are thin low-level wrappers.
-
-    /**
-     * Start a streaming send. Returns a stream handle ({@code >0}), or {@code 0}
-     * on error. Pair with {@link #pollEvent} / {@link #sendStreamingStop}.
-     *
-     * @param requestJson {@code {"query":"...","conversation_id":"..."}} (same
-     *                    shape as {@link #sendMessage}'s inputs, serialized)
-     * @param timeout     seconds (≤0 = no timeout; use {@link #DEFAULT_TIMEOUT})
-     */
-    public long sendStreamingStart(String requestJson, float timeout) {
-        return nativeSendStreamingStart(handle, requestJson, timeout);
-    }
-
-    /**
-     * Poll the next normalized event map as JSON. Returns {@code null} when the
-     * stream ended, the poll timed out, or the handle is unknown.
-     *
-     * @param streamHandle handle from {@link #sendStreamingStart}
-     * @param timeoutMs    max wait for the next event (≤0 = 30s default)
-     */
-    public String pollEvent(long streamHandle, long timeoutMs) {
-        return nativePollEvent(streamHandle, timeoutMs);
-    }
-
-    /**
-     * Abort the stream driver and drop the receiver. Safe to call after
-     * {@link #pollEvent} returned {@code null}.
-     */
-    public void sendStreamingStop(long streamHandle) {
-        nativeSendStreamingStop(streamHandle);
-    }
-
     /**
      * Fetch an A2A agent card from the Well-Known URI
      * ({@code /.well-known/agent-card.json}) via the Rust {@code reqwest}-backed
@@ -265,85 +155,6 @@ public class JniA2aClient {
     }
 
     /**
-     * Merge a batch of raw A2A wire-map events into a single openjiuwen result
-     * map. Sinks {@code A2aEventResultMerger.merge(List<Map>)}: each event is a
-     * {@code {"task"|"message"|"status_update"|"artifact_update"}} wire map;
-     * Rust dispatches (artifact-aware → input-required-only → generic text →
-     * fallback) and returns {@code {output, status, result_type, task_id,
-     * sessionId, artifacts, metadata}}.
-     *
-     * @param events the raw event wire-maps (may be empty)
-     * @return the merged result map, or an empty map on failure
-     */
-    @SuppressWarnings("unchecked")
-    public static Map<String, Object> mergeEvents(java.util.List<Map<String, Object>> events) {
-        String eventsJson;
-        try {
-            eventsJson = MAPPER.writeValueAsString(events == null ? java.util.Collections.emptyList() : events);
-        } catch (Exception e) {
-            log.error("JniA2aClient.mergeEvents: serialize events failed: {}", e.toString());
-            return new LinkedHashMap<>();
-        }
-        String json;
-        try {
-            json = nativeMergeEvents(eventsJson);
-        } catch (Throwable t) {
-            log.error("JniA2aClient.mergeEvents native error: {}", t.toString(), t);
-            return new LinkedHashMap<>();
-        }
-        if (json == null || json.isEmpty()) {
-            return new LinkedHashMap<>();
-        }
-        try {
-            Object parsed = MAPPER.readValue(json.trim(), Object.class);
-            if (parsed instanceof Map) {
-                return (Map<String, Object>) parsed;
-            }
-        } catch (Exception e) {
-            log.error("JniA2aClient.mergeEvents parse failed: {}", e.toString());
-        }
-        return new LinkedHashMap<>();
-    }
-
-    /**
-     * Convert a raw A2A response wire-map (task / message / status_update /
-     * artifact_update, or a {@code List[0] + fallback} array) into the
-     * openjiuwen result format. Sinks {@code A2ATransformer.fromA2aResponse}.
-     *
-     * @param response the raw response wire-map (Map or List)
-     * @return the result map, or an empty map on failure
-     */
-    @SuppressWarnings("unchecked")
-    public static Map<String, Object> fromA2aResponse(Object response) {
-        String responseJson;
-        try {
-            responseJson = MAPPER.writeValueAsString(response == null ? "" : response);
-        } catch (Exception e) {
-            log.error("JniA2aClient.fromA2aResponse: serialize response failed: {}", e.toString());
-            return new LinkedHashMap<>();
-        }
-        String json;
-        try {
-            json = nativeFromA2aResponse(responseJson);
-        } catch (Throwable t) {
-            log.error("JniA2aClient.fromA2aResponse native error: {}", t.toString(), t);
-            return new LinkedHashMap<>();
-        }
-        if (json == null || json.isEmpty()) {
-            return new LinkedHashMap<>();
-        }
-        try {
-            Object parsed = MAPPER.readValue(json.trim(), Object.class);
-            if (parsed instanceof Map) {
-                return (Map<String, Object>) parsed;
-            }
-        } catch (Exception e) {
-            log.error("JniA2aClient.fromA2aResponse parse failed: {}", e.toString());
-        }
-        return new LinkedHashMap<>();
-    }
-
-    /**
      * Resolve the service base URL (scheme + host + port, JSON-RPC path
      * stripped) from the resolved JSON-RPC endpoint in the card. Sinks
      * {@code A2aClientSpecMapper.resolveServiceBaseUrl}.
@@ -361,8 +172,8 @@ public class JniA2aClient {
     }
 
     /**
-     * Normalize a raw JSON-RPC endpoint URL. Sinks
-     * {@code A2aUrlUtils.normalizeJsonRpcUrl}. Always returns a non-null string.
+     * Normalize a raw JSON-RPC endpoint URL. Sinks the rust
+     * {@code normalize_json_rpc_url}. Always returns a non-null string.
      */
     public static String normalizeJsonRpcUrl(String url) {
         try {
@@ -405,27 +216,23 @@ public class JniA2aClient {
     }
 
     /**
-     * Build the A2A {@code message/send} request wire-map from openjiuwen
-     * inputs. Sinks {@code A2ATransformer.toA2aRequest}.
+     * Convert a native openjiuwen AgentCard (camelCase {@code inputParams} /
+     * {@code outputParams}) into the A2A agent card map the wire client
+     * consumes. Sinks the Java-gold {@code A2AAgentCardAdapter.toA2aAgentCard}
+     * path — rust
+     * {@code openjiuwen_agent_card_to_a2a} is the single conversion point.
      *
-     * @param inputsJson {@code {"query":"...","sessionId":"..."}} (serialized)
-     * @return {@code {"message":{message_id, role:"ROLE_USER", context_id?,
-     *         task_id?, parts:[{text}], metadata?}}}, or an empty map on failure
+     * @param cardJson the openjiuwen AgentCard as a JSON object string
+     * @param endpoint the JSON-RPC endpoint URL for the advertised interface
+     * @return the A2A agent card as a JSON object string, or {@code null} on failure
      */
     @SuppressWarnings("unchecked")
-    public static Map<String, Object> buildSendMessageRequest(Map<String, Object> inputs) {
-        String inputsJson;
-        try {
-            inputsJson = MAPPER.writeValueAsString(inputs == null ? Map.of() : inputs);
-        } catch (Exception e) {
-            log.error("JniA2aClient.buildSendMessageRequest: serialize inputs failed: {}", e.toString());
-            return new LinkedHashMap<>();
-        }
+    public static Map<String, Object> toA2aAgentCardMap(String cardJson, String endpoint) {
         String json;
         try {
-            json = nativeBuildSendMessageRequest(inputsJson);
+            json = nativeToA2aAgentCardMap(cardJson, endpoint);
         } catch (Throwable t) {
-            log.error("JniA2aClient.buildSendMessageRequest native error: {}", t.toString(), t);
+            log.error("JniA2aClient.toA2aAgentCardMap native error: {}", t.toString(), t);
             return new LinkedHashMap<>();
         }
         if (json == null || json.isEmpty()) {
@@ -437,87 +244,14 @@ public class JniA2aClient {
                 return (Map<String, Object>) parsed;
             }
         } catch (Exception e) {
-            log.error("JniA2aClient.buildSendMessageRequest parse failed: {}", e.toString());
+            log.error("JniA2aClient.toA2aAgentCardMap parse failed: {}", e.toString());
         }
         return new LinkedHashMap<>();
     }
 
     /**
-     * Convert an inbound A2A message wire-map to openjiuwen agent inputs. Sinks
-     * {@code A2ATransformer.fromA2aMessage}.
-     *
-     * @param messageJson the A2A message wire-map (serialized)
-     * @return {@code {query?, sessionId?, conversation_id?, task_id?,
-     *         ...metadata}}, or an empty map on failure
-     */
-    @SuppressWarnings("unchecked")
-    public static Map<String, Object> fromA2aMessage(Map<String, Object> message) {
-        String messageJson;
-        try {
-            messageJson = MAPPER.writeValueAsString(message == null ? Map.of() : message);
-        } catch (Exception e) {
-            log.error("JniA2aClient.fromA2aMessage: serialize message failed: {}", e.toString());
-            return new LinkedHashMap<>();
-        }
-        String json;
-        try {
-            json = nativeFromA2aMessage(messageJson);
-        } catch (Throwable t) {
-            log.error("JniA2aClient.fromA2aMessage native error: {}", t.toString(), t);
-            return new LinkedHashMap<>();
-        }
-        if (json == null || json.isEmpty()) {
-            return new LinkedHashMap<>();
-        }
-        try {
-            Object parsed = MAPPER.readValue(json.trim(), Object.class);
-            if (parsed instanceof Map) {
-                return (Map<String, Object>) parsed;
-            }
-        } catch (Exception e) {
-            log.error("JniA2aClient.fromA2aMessage parse failed: {}", e.toString());
-        }
-        return new LinkedHashMap<>();
-    }
-
-    /**
-     * Extract text from a parts value (bare string → itself; array of
-     * {@code {text|TEXT|content}} parts joined by {@code \n}). Sinks
-     * {@code A2aMapUtils.extractTextFromParts}. Returns {@code null} when the
-     * parts hold no non-blank text.
-     */
-    public static String extractTextFromParts(Object rawParts) {
-        String valueJson;
-        try {
-            valueJson = MAPPER.writeValueAsString(rawParts == null ? "" : rawParts);
-        } catch (Exception e) {
-            log.error("JniA2aClient.extractTextFromParts: serialize failed: {}", e.toString());
-            return null;
-        }
-        try {
-            String out = nativeExtractTextFromParts(valueJson);
-            if (out == null) {
-                return null;
-            }
-            return out.isEmpty() ? null : out;
-        } catch (Throwable t) {
-            log.error("JniA2aClient.extractTextFromParts native error: {}", t.toString(), t);
-            return null;
-        }
-    }
-
-    /**
-     * Does the parts value carry non-blank text? Sinks
-     * {@code A2aMapUtils.hasTextParts}.
-     */
-    public static boolean hasTextParts(Object rawParts) {
-        String text = extractTextFromParts(rawParts);
-        return text != null && !text.isBlank();
-    }
-
-    /**
-     * Append the {@code /a2a/jsonrpc} path to a base URL if missing. Sinks
-     * {@code A2aUrlUtils.appendJsonRpcPath}.
+     * Append the {@code /a2a/jsonrpc} path to a base URL if missing. Sinks the
+     * rust {@code append_json_rpc_path}.
      */
     public static String appendJsonRpcPath(String baseUrl) {
         try {
@@ -527,6 +261,47 @@ public class JniA2aClient {
             log.error("JniA2aClient.appendJsonRpcPath native error: {}", t.toString(), t);
             return baseUrl;
         }
+    }
+
+    /**
+     * Build the SDK JSON-RPC {@code AgentCard} wire map from the 8-key input
+     * map ({@code name/description/version/jsonRpcUrl/inputModes/outputModes/
+     * skills/capabilities}). Sinks rust
+     * {@code sdk_agent_card_factory::build_json_rpc_card_from_json} — JNI only
+     * passes data through; the returned map rehydrates into the SDK
+     * {@code AgentCard} (see {@code A2aAgentCardBuilder}).
+     *
+     * @param inputs the 8-key card input map
+     * @return the full card wire map, or an empty map on failure
+     */
+    @SuppressWarnings("unchecked")
+    public static Map<String, Object> buildJsonRpcCard(Map<String, Object> inputs) {
+        String inputsJson;
+        try {
+            inputsJson = MAPPER.writeValueAsString(inputs == null ? Map.of() : inputs);
+        } catch (Exception e) {
+            log.error("JniA2aClient.buildJsonRpcCard: serialize inputs failed: {}", e.toString());
+            return new LinkedHashMap<>();
+        }
+        String json;
+        try {
+            json = nativeBuildJsonRpcCard(inputsJson);
+        } catch (Throwable t) {
+            log.error("JniA2aClient.buildJsonRpcCard native error: {}", t.toString(), t);
+            return new LinkedHashMap<>();
+        }
+        if (json == null || json.isEmpty()) {
+            return new LinkedHashMap<>();
+        }
+        try {
+            Object parsed = MAPPER.readValue(json.trim(), Object.class);
+            if (parsed instanceof Map) {
+                return (Map<String, Object>) parsed;
+            }
+        } catch (Exception e) {
+            log.error("JniA2aClient.buildJsonRpcCard parse failed: {}", e.toString());
+        }
+        return new LinkedHashMap<>();
     }
 
     /** The configured endpoint URL. */

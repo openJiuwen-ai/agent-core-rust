@@ -30,7 +30,7 @@
 //! error) are returned as a `JsonRpcResponse::error` unary result, matching the
 //! SDK's `error_response`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use a2a::methods;
@@ -61,6 +61,8 @@ use a2a_server::middleware::ServiceParams;
 use a2a_server::RequestHandler;
 use axum::http::HeaderMap;
 use futures::stream::{BoxStream, StreamExt};
+
+use crate::extension::a2a::common::{a2a_json_trace_log, a2a_timing_log};
 
 /// Result of dispatching one JSON-RPC request: either a single response
 /// (unary methods) or a stream of responses (streaming methods).
@@ -97,30 +99,104 @@ pub async fn handle_jsonrpc_request<H>(
 where
     H: RequestHandler,
 {
+    // Wire-level trace — mirrors Java `JsonRpcTransportWrapper.handleRequest`
+    // (`A2aJsonTraceLog.logServerRequest(body)`).
+    a2a_json_trace_log::log_server_request(body);
+    let request_start = std::time::Instant::now();
+
     // Parse the JSON-RPC envelope. The SDK uses axum's `Json<JsonRpcRequest>`
     // extractor; we parse manually so we control the error shape.
     let request: JsonRpcRequest = match serde_json::from_str(body) {
         Ok(r) => r,
         Err(e) => {
             // SDK uses `parse_error` for invalid-JSON / struct-shape failures.
-            return DispatchResult::Unary(error_value(JsonRpcId::Null, parse_error(&e)));
+            let error = error_value(JsonRpcId::Null, parse_error(&e));
+            a2a_json_trace_log::log_server_error(&error);
+            return DispatchResult::Unary(error);
         }
     };
 
     let id = request.id.clone();
     if request.jsonrpc != "2.0" {
-        return DispatchResult::Unary(error_value(
-            id,
-            A2AError::invalid_request("invalid jsonrpc version"),
-        ));
+        let error = error_value(id, A2AError::invalid_request("invalid jsonrpc version"));
+        a2a_json_trace_log::log_server_error(&error);
+        return DispatchResult::Unary(error);
     }
 
     let params = extract_service_params(headers);
-    if methods::is_streaming(request.method.as_str()) {
-        handle_streaming_request(&params, &request, &handler).await
+    let streaming = methods::is_streaming(request.method.as_str());
+    // request_received — mirrors Java `JsonRpcTransportWrapper.handleRequest`
+    // timing phase emitted before branching into streaming / non-streaming.
+    a2a_timing_log::log_server_phase(
+        method_task_id(&request).as_deref().unwrap_or(""),
+        "request_received",
+        0,
+        None,
+        &request_phase_extras(&request, streaming),
+    );
+    if streaming {
+        handle_streaming_request(&params, &request, &handler, request_start).await
     } else {
-        DispatchResult::Unary(handle_unary_request(&params, &request, &handler).await)
+        let response = handle_unary_request(&params, &request, &handler).await;
+        if response.get("error").is_some() {
+            // Mirrors Java `JsonRpcTransportWrapper.traceError`: unary failures
+            // are logged as jsonrpc-error (warn level), without a completion phase.
+            a2a_json_trace_log::log_server_error(&response);
+        } else {
+            // Mirrors Java: `logServerResponse(false)` + `request_complete` phase.
+            a2a_json_trace_log::log_server_response(false, 0, &response);
+            let elapsed = request_start.elapsed().as_millis() as u64;
+            a2a_timing_log::log_server_phase(
+                method_task_id(&request).as_deref().unwrap_or(""),
+                "request_complete",
+                elapsed,
+                Some(elapsed),
+                &request_phase_extras(&request, false),
+            );
+        }
+        DispatchResult::Unary(response)
     }
+}
+
+/// Resolve a task id from the request envelope for timing correlation — mirrors
+/// Java `JsonRpcTransportWrapper.requestCorrelationExtras` (weak best-effort:
+/// unary `GetTask`/`SendMessage` carry `task_id` on the params).
+fn method_task_id(request: &JsonRpcRequest) -> Option<String> {
+    let params = request.params.as_ref()?.as_object()?;
+    // Top-level `taskId` (tasks/get, cancel, push-config) first, then the
+    // SendMessage/Streaming `message` field — mirrors Java
+    // `JsonRpcTransportWrapper.extractRequestMessage` (taskId from the message).
+    pick_id_from(params).or_else(|| {
+        params
+            .get("message")
+            .and_then(serde_json::Value::as_object)
+            .and_then(pick_id_from)
+    })
+}
+
+fn pick_id_from(obj: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
+    obj.get("taskId")
+        .or_else(|| obj.get("task_id"))
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(String::from)
+}
+
+/// Extra timing fields for a request phase — mirrors Java
+/// `requestCorrelationExtras` (method + streaming flag).
+fn request_phase_extras(request: &JsonRpcRequest, streaming: bool) -> BTreeMap<String, serde_json::Value> {
+    let mut extras = a2a_timing_log::extra_kv(
+        "method",
+        Some(serde_json::Value::String(request.method.clone())),
+    );
+    extras.insert(
+        "streaming".to_string(),
+        serde_json::Value::Bool(streaming),
+    );
+    if let Some(task) = method_task_id(request) {
+        extras.insert("taskId".to_string(), serde_json::Value::String(task));
+    }
+    extras
 }
 
 /// Mirror of `a2a_server_lf::jsonrpc::handle_unary_request` — returns a single
@@ -226,34 +302,49 @@ async fn handle_streaming_request<H>(
     params: &ServiceParams,
     request: &JsonRpcRequest,
     handler: &Arc<H>,
+    request_start: std::time::Instant,
 ) -> DispatchResult
 where
     H: RequestHandler,
 {
     let id = request.id.clone();
     let raw_params = request.params.clone().unwrap_or(serde_json::Value::Null);
+    let extras = request_phase_extras(request, true);
 
     match request.method.as_str() {
         methods::SEND_STREAMING_MESSAGE => {
             match protojson_conv::from_value::<SendMessageRequest>(raw_params) {
                 Ok(req) => match handler.send_streaming_message(params, req).await {
-                    Ok(stream) => DispatchResult::Stream(protojson_stream(id, stream)),
-                    Err(e) => DispatchResult::Unary(error_value(id, e)),
+                    Ok(stream) => DispatchResult::Stream(protojson_stream_with_trace(
+                        id, stream, request_start, extras,
+                    )),
+                    Err(e) => log_streaming_dispatch_error(id, e),
                 },
-                Err(e) => DispatchResult::Unary(error_value(id, parse_error(e))),
+                Err(e) => log_streaming_dispatch_error(id, parse_error(e)),
             }
         }
         methods::SUBSCRIBE_TO_TASK => {
             match protojson_conv::from_value::<SubscribeToTaskRequest>(raw_params) {
                 Ok(req) => match handler.subscribe_to_task(params, req).await {
-                    Ok(stream) => DispatchResult::Stream(protojson_stream(id, stream)),
-                    Err(e) => DispatchResult::Unary(error_value(id, e)),
+                    Ok(stream) => DispatchResult::Stream(protojson_stream_with_trace(
+                        id, stream, request_start, extras,
+                    )),
+                    Err(e) => log_streaming_dispatch_error(id, e),
                 },
-                Err(e) => DispatchResult::Unary(error_value(id, parse_error(e))),
+                Err(e) => log_streaming_dispatch_error(id, parse_error(e)),
             }
         }
-        other => DispatchResult::Unary(error_value(id, A2AError::method_not_found(other))),
+        other => log_streaming_dispatch_error(id, A2AError::method_not_found(other)),
     }
+}
+
+/// Log a streaming-method dispatch error and return the error envelope — mirrors
+/// Java `JsonRpcTransportWrapper.traceError` (`logServerError` on the thrown
+/// error response before returning it).
+fn log_streaming_dispatch_error(id: JsonRpcId, err: A2AError) -> DispatchResult {
+    let error = error_value(id, err);
+    a2a_json_trace_log::log_server_error(&error);
+    DispatchResult::Unary(error)
 }
 
 // ---------------------------------------------------------------------------
@@ -286,6 +377,63 @@ fn protojson_stream(
         },
         Err(e) => Ok(JsonRpcResponse::error(request_id.clone(), e.to_jsonrpc_error()).to_value()),
     }))
+}
+
+/// [`protojson_stream`] + wire-level trace — mirrors Java
+/// `JsonRpcTransportWrapper.handleStreamRequest`: every `JsonRpcResponse` event
+/// is logged via `logServerResponse(true, eventIndex, ...)` and the
+/// `stream_first_event` / `stream_complete` timing phases are emitted.
+fn protojson_stream_with_trace(
+    request_id: JsonRpcId,
+    stream: BoxStream<'static, Result<a2a::StreamResponse, A2AError>>,
+    request_start: std::time::Instant,
+    extras: BTreeMap<String, serde_json::Value>,
+) -> BoxStream<'static, Result<serde_json::Value, A2AError>> {
+    let task_id = extras
+        .get("taskId")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let mut base = protojson_stream(request_id, stream);
+    // Per-event counting + first-event latch, then a completion phase after the
+    // stream drains (mirrors Java Flux.index() + doOnNext/doOnComplete).
+    Box::pin(async_stream::stream! {
+        let mut event_index = 0u32;
+        let mut first_event_at: Option<std::time::Instant> = None;
+        while let Some(item) = base.next().await {
+            if let Ok(value) = &item {
+                event_index += 1;
+                a2a_json_trace_log::log_server_response(true, event_index as i32, value);
+                if first_event_at.is_none() {
+                    first_event_at = Some(std::time::Instant::now());
+                    let elapsed = request_start.elapsed().as_millis() as u64;
+                    let mut ev = extras.clone();
+                    ev.insert("eventIndex".to_string(), serde_json::Value::from(event_index));
+                    a2a_timing_log::log_server_phase(
+                        &task_id,
+                        "stream_first_event",
+                        elapsed,
+                        Some(elapsed),
+                        &ev,
+                    );
+                }
+            }
+            yield item;
+        }
+        let elapsed = request_start.elapsed().as_millis() as u64;
+        let stream_duration = first_event_at
+            .map(|t| t.elapsed().as_millis() as u64)
+            .unwrap_or(elapsed);
+        let mut ev = extras.clone();
+        ev.insert("eventCount".to_string(), serde_json::Value::from(event_index));
+        a2a_timing_log::log_server_phase(
+            &task_id,
+            "stream_complete",
+            elapsed,
+            Some(stream_duration),
+            &ev,
+        );
+    })
 }
 
 /// Parse a `CreateTaskPushNotificationConfig` request. The SDK's

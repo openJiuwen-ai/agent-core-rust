@@ -8,7 +8,6 @@ mod controller_agent;
 mod duplex_react_agent;
 mod helpers;
 mod jni_a2a;
-mod jni_a2a_remote_client;
 mod jni_agent_session;
 mod jni_barge_mirror;
 mod jni_bg_completion_formatter;
@@ -29,6 +28,7 @@ mod jni_mcp_async_sink;
 mod jni_mcp_async_task_ops;
 mod jni_model;
 mod jni_redis_store;
+mod jni_remote_a2a_cancel;
 mod jni_remote_tool_column;
 mod jni_runner;
 mod jni_stream_callback;
@@ -103,6 +103,7 @@ pub extern "system" fn JNI_OnLoad(
     jni_agent_session::register_agent_session_methods(&mut env);
     jni_barge_mirror::register_barge_mirror(&mut env);
     jni_gated_barge_cancel::register_gated_barge_cancel_methods(&mut env);
+    jni_remote_a2a_cancel::install_remote_a2a_cancel_handler();
 
     log::info!("openjiuwen-jni JNI_OnLoad complete");
 

@@ -50,22 +50,23 @@ fn unwrap_tool_args_json(raw_args: &str) -> Option<Value> {
 
 /// Canonical JSON-object string for history / provider replay. Models sometimes
 /// emit `arguments` as a JSON string wrapping another JSON object
-/// (`"\"{...}\""`); providers reject that shape on the next turn.
+/// (`"\"{...}\""`); providers reject that shape on the next turn. Mirrors Java
+/// `normalizeToolCallArgumentsJson`: only a JSON *object* is reserialized
+/// canonically; any other shape (string / array / number / parse failure)
+/// passes through `raw_args` untouched.
 pub fn normalize_tool_call_arguments_json(raw_args: &str) -> String {
     if raw_args.trim().is_empty() {
         return "{}".to_string();
     }
     match unwrap_tool_args_json(raw_args) {
         Some(Value::Object(map)) => to_json(&Value::Object(map)),
-        other => match other {
-            Some(v) => to_json(&v),
-            None => raw_args.to_string(),
-        },
+        _ => raw_args.to_string(),
     }
 }
 
 /// Copy tool calls with `normalize_tool_call_arguments_json` applied to each
-/// `arguments` field. Mirrors Java `normalizeToolCallsForHistory`.
+/// `arguments` field. Mirrors Java `normalizeToolCallsForHistory`, preserving
+/// `id` / `type` / `name` / `index` on the re-emitted call.
 pub fn normalize_tool_calls_for_history(tool_calls: &[ToolCall]) -> Vec<ToolCall> {
     if tool_calls.is_empty() {
         return tool_calls.to_vec();
@@ -81,11 +82,15 @@ pub fn normalize_tool_calls_for_history(tool_calls: &[ToolCall]) -> Vec<ToolCall
             out.push(call.clone());
             continue;
         }
-        out.push(ToolCall::new(
-            call.id.as_deref().unwrap_or(""),
-            &call.name,
-            &call.arguments,
-        ));
+        // Preserve id/type/name/index — mirrors Java `ToolCall.builder()`
+        // copying those fields onto a new call with the normalized arguments.
+        out.push(ToolCall {
+            id: call.id.clone(),
+            type_: call.type_.clone(),
+            name: call.name.clone(),
+            arguments: args,
+            index: call.index,
+        });
     }
     out
 }
@@ -174,5 +179,50 @@ mod tests {
         m.insert("output".into(), json!("hello"));
         m.insert("result".into(), json!("hidden"));
         assert_eq!(stringify_remote_result(&m), "\"hello\"");
+    }
+
+    /// Non-object shapes pass through raw (Java `normalizeToolCallArgumentsJson`
+    /// only reserializes a JSON object; a wrapped *string* would otherwise be
+    /// re-encoded and pollute history).
+    #[test]
+    fn normalize_non_object_passes_through_raw() {
+        // A JSON string wrapping another string (not an object) must stay raw.
+        assert_eq!(
+            normalize_tool_call_arguments_json("\"\\\"hi\\\"\""),
+            "\"\\\"hi\\\"\""
+        );
+        // Plain string args stay raw.
+        assert_eq!(normalize_tool_call_arguments_json("\"text\""), "\"text\"");
+        // Array args stay raw (Java non-Map branch returns rawArgs).
+        assert_eq!(normalize_tool_call_arguments_json("[1,2]"), "[1,2]");
+    }
+
+    /// The re-emitted call uses the NORMALIZED arguments and preserves
+    /// id/type/index (Java `ToolCall.builder()` copy); previously the fix used
+    /// the original arguments, so normalization never took effect.
+    #[test]
+    fn normalize_tool_calls_for_history_applies_and_preserves_fields() {
+        let raw = ToolCall {
+            id: Some("c1".to_string()),
+            type_: "function".to_string(),
+            name: "search".to_string(),
+            arguments: "\"{\\\"q\\\":1}\"".to_string(),
+            index: Some(2),
+        };
+        let out = normalize_tool_calls_for_history(&[raw]);
+        assert_eq!(out.len(), 1);
+        // Arguments are now the canonical object JSON, not the double-encoded original.
+        let parsed: Value = serde_json::from_str(&out[0].arguments).unwrap();
+        assert_eq!(parsed, json!({"q": 1}), "arguments must be normalized");
+        assert_ne!(out[0].arguments, "\"{\\\"q\\\":1}\"");
+        // Field preservation.
+        assert_eq!(out[0].id.as_deref(), Some("c1"));
+        assert_eq!(out[0].type_, "function");
+        assert_eq!(out[0].name, "search");
+        assert_eq!(out[0].index, Some(2));
+
+        // Unchanged arguments keep the original call identity.
+        let keep = ToolCall::new("c2", "lookup", "{\"a\":1}");
+        assert_eq!(normalize_tool_calls_for_history(&[keep.clone()]), vec![keep]);
     }
 }

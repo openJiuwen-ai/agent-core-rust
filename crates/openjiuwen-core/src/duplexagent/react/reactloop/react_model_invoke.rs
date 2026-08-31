@@ -14,7 +14,7 @@ use crate::duplexagent::base::remote_tool_stream_tracker::RemoteToolStreamTracke
 use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
 use crate::duplexagent::schema::message_stamper as stamper;
 use crate::duplexagent::schema::react_round_context as rrc;
-use crate::duplexagent::stream::agent_stream_event_session_support as stream_support;
+use crate::duplexagent::stream::agent_stream_session_support as stream_support;
 use crate::foundation::llm::chunk::AssistantMessageChunk;
 use crate::foundation::llm::message::{AssistantMessage, BaseMessage, ToolMessage};
 use crate::foundation::llm::model::Model;
@@ -281,6 +281,10 @@ pub(crate) fn log_llm_output(
     valid_tool_calls: &[ToolCall],
     ctx: Option<&AgentCallbackContext<'_>>,
 ) {
+    // Note: Java guards `aiMessage == null` inside `logLlmOutput`; the rust
+    // call site (react_loop.rs) already does `if let Some(ai) = ...` so the
+    // null case never reaches here. A non-null empty assistant message is still
+    // logged (matches Java, which only early-returns on null).
     let model_call_id = ctx
         .and_then(|c| c.extra.get("model_call_id"))
         .map(|v| match v {

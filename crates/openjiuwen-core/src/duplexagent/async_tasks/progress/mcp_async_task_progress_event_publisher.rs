@@ -31,7 +31,12 @@ pub fn publish(
     if payload.is_input_required() {
         latch::register(payload.mcp_task_id(), payload.stage());
     }
-    controller.publish_mcp_async_task_progress(delegate_session, payload);
+    // Java resolves the query formatter via the controller's card → agent →
+// `resolveMcp` and passes it in; the rust `publish` surface has no agent/card
+// reference (only the `&dyn DuplexControllerApi`), so it passes `None` — the
+// controller falls back to `DefaultMcpAsyncTaskProgressQueryFormatter`
+// (equivalent to Java's DEFAULT when the agent lookup fails).
+    controller.publish_mcp_async_task_progress(delegate_session, payload, None);
     log::info!(
         "[MCP-TASK-PROGRESS-DA] published stage={}, mcpTaskId={}, delegateSessionId={}",
         payload.stage(),
@@ -44,8 +49,11 @@ pub fn publish(
 mod tests {
     use super::*;
     use crate::controller::config::ControllerConfig;
+    use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressQueryFormatter;
     use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
-    use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
+    use crate::duplexagent::schema::remote_delegation_progress::{
+        RemoteDelegationProgressPayload, RemoteDelegationProgressQueryFormatter,
+    };
     use crate::session::agent_session::AgentSessionApi;
     use std::sync::{Arc, Mutex};
 
@@ -73,12 +81,16 @@ mod tests {
             &self,
             _session: &Arc<TaskScopedAgentSessionApi>,
             _payload: &RemoteDelegationProgressPayload,
+            _query_formatter: Option<
+                &dyn crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressQueryFormatter,
+            >,
         ) {
         }
         fn publish_mcp_async_task_progress(
             &self,
             session: &Arc<TaskScopedAgentSessionApi>,
             payload: &McpAsyncTaskProgressPayload,
+            _query_formatter: Option<&dyn McpAsyncTaskProgressQueryFormatter>,
         ) {
             self.published.lock().unwrap().push((
                 session.session_id().to_string(),

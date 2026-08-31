@@ -37,8 +37,38 @@ impl ToolExposurePolicy {
         }
     }
 
+    /// Expose no tools. Mirrors Java `ToolExposurePolicy.NONE`.
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    /// Deny-list policy over the given names. Mirrors Java
+    /// `ToolExposurePolicy.denyListOf(Collection<String>)`.
+    pub fn deny_list_of(names: Vec<String>) -> Self {
+        Self {
+            mode: ToolExposureMode::DenyList,
+            deny_list: copy_names(names),
+            ..Self::default()
+        }
+    }
+
     pub fn mode(&self) -> ToolExposureMode {
         self.mode
+    }
+
+    /// Mirror Java `getAllowList`.
+    pub fn allow_list(&self) -> &HashSet<String> {
+        &self.allow_list
+    }
+
+    /// Mirror Java `getDenyList`.
+    pub fn deny_list(&self) -> &HashSet<String> {
+        &self.deny_list
+    }
+
+    /// Mirror Java `allowsToolExecution`.
+    pub fn allows_tool_execution(&self) -> bool {
+        self.mode != ToolExposureMode::None
     }
 
     /// Mirror Java `ToolExposurePolicy.resolveTools(List)`.
@@ -130,6 +160,15 @@ fn matches_any(name: &str, candidates: &HashSet<String>) -> bool {
     candidates.iter().any(|c| c.eq_ignore_ascii_case(name))
 }
 
+/// Copies + trims + drops blanks — mirrors Java `copyNames`.
+fn copy_names(names: Vec<String>) -> HashSet<String> {
+    names
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,5 +215,36 @@ mod tests {
         )
         .unwrap();
         assert_eq!(p.mode(), ToolExposureMode::AllowList);
+    }
+
+    #[test]
+    fn none_exposes_no_tools() {
+        let p = ToolExposurePolicy::none();
+        assert_eq!(p.mode(), ToolExposureMode::None);
+        assert!(!p.allows_tool_execution());
+        assert!(p.resolve_tools(&[tool("a")]).is_empty());
+    }
+
+    #[test]
+    fn all_allows_tool_execution() {
+        let p = ToolExposurePolicy::all();
+        assert!(p.allows_tool_execution());
+        assert_eq!(p.resolve_tools(&[tool("a")]).len(), 1);
+    }
+
+    #[test]
+    fn deny_list_of_builds_deny_policy() {
+        let p = ToolExposurePolicy::deny_list_of(vec!["  navi  ".to_string(), "".to_string()]);
+        assert_eq!(p.mode(), ToolExposureMode::DenyList);
+        assert!(p.deny_list().contains("navi"));
+        // blank names dropped (mirrors Java copyNames)
+        assert_eq!(p.deny_list().len(), 1);
+    }
+
+    #[test]
+    fn accessors_expose_lists() {
+        let p = ToolExposurePolicy::deny_list_of(vec!["navi".to_string()]);
+        assert!(p.deny_list().contains("navi"));
+        assert!(p.allow_list().is_empty());
     }
 }

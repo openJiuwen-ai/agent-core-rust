@@ -17,7 +17,10 @@ use std::sync::OnceLock;
 use regex::Regex;
 use serde_json::{Map, Value};
 
+use crate::duplexagent::async_tasks::input::mcp_input_resp_completion::McpInputRespCompletion;
 use crate::duplexagent::async_tasks::input::mcp_pending_input_registry::McpPendingInputRegistry;
+use crate::duplexagent::async_tasks::input::mcp_pending_input_resume_guard;
+use crate::foundation::tool::mcp::task::McpTaskClientCapabilities;
 
 /// Mirrors Java `INPUT_RESP_KEY`.
 pub const INPUT_RESP_KEY: &str = "input_resp";
@@ -59,28 +62,52 @@ pub fn parse_input_resp_from_tool_args(args: &Value) -> Option<Value> {
 }
 
 /// Validate `input_resp` against a waiting pending entry and complete the
-/// registry. Mirrors Java `tryCompletePending(Map, String)`. Returns the
-/// elicitation content when completion succeeded.
-pub fn try_complete_pending(input_resp: &Value, session_id: &str) -> Option<Value> {
+/// registry — mirrors Java `tryCompletePending(Map, String,
+/// McpTaskClientCapabilities)`. Returns the three-state [`McpInputRespCompletion`]:
+/// no-match on missing/mismatched pending, rejected when the optional client's
+/// resume-target probe fails (Java only probes when `taskClient != null`),
+/// success when the registry slot completed.
+pub async fn try_complete_pending(
+    input_resp: &Value,
+    session_id: &str,
+    task_client: Option<&dyn McpTaskClientCapabilities>,
+) -> McpInputRespCompletion {
     if input_resp.as_object().map_or(true, |m| m.is_empty()) || session_id.is_empty() {
-        return None;
+        return McpInputRespCompletion::no_match();
     }
-    let correlation_id = string_field(input_resp, "correlation_id")?;
-    let mcp_task_id = string_field(input_resp, "mcp_task_id")?;
+    let correlation_id = string_field(input_resp, "correlation_id");
+    let mcp_task_id = string_field(input_resp, "mcp_task_id");
+    let (Some(correlation_id), Some(mcp_task_id)) = (correlation_id, mcp_task_id) else {
+        return McpInputRespCompletion::no_match();
+    };
     let registry = McpPendingInputRegistry::instance();
-    let pending = registry.find_by_correlation(&correlation_id)?;
+    let Some(pending) = registry.find_by_correlation(&correlation_id) else {
+        return McpInputRespCompletion::no_match();
+    };
     if pending.completed() || pending.session_id() != session_id {
-        return None;
+        return McpInputRespCompletion::no_match();
     }
     if pending.mcp_task_id() != mcp_task_id.as_str() {
-        return None;
+        return McpInputRespCompletion::no_match();
     }
-    let content =
-        validate_and_extract_content(input_resp, Some(&correlation_id), Some(&mcp_task_id))?;
+    // Optional resume-target probe (Java `taskClient != null` guard).
+    if let Some(client) = task_client {
+        if let Some(reason) =
+            mcp_pending_input_resume_guard::validate_resume_target(Some(client), &mcp_task_id)
+                .await
+        {
+            return McpInputRespCompletion::rejected(reason);
+        }
+    }
+    let Some(content) =
+        validate_and_extract_content(input_resp, Some(&correlation_id), Some(&mcp_task_id))
+    else {
+        return McpInputRespCompletion::no_match();
+    };
     if registry.complete(&correlation_id, content.clone()) {
-        Some(content)
+        McpInputRespCompletion::success(content)
     } else {
-        None
+        McpInputRespCompletion::no_match()
     }
 }
 
@@ -170,6 +197,23 @@ pub fn build_example_content_json(requested_schema: &Value) -> String {
 /// when absent / JSON-null (java `Map.get` returns null for both).
 pub fn string_field(map: &Value, key: &str) -> Option<String> {
     map.get(key).and_then(value_to_string)
+}
+
+/// Mirrors Java `resumeTextFromUserMessage(String)` - prefers the real
+/// user/subtask reply; skips MCP progress synthetic user messages. The trim
+/// matches Java's `userText.trim()` before both the blank check and the
+/// prefix checks.
+pub fn resume_text_from_user_message(user_text: &str) -> Option<String> {
+    let trimmed = user_text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.starts_with("MCP 异步任务进度通知")
+        || trimmed.starts_with("MCP异步任务进度通知")
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
 }
 
 /// Mirrors Java `parseContentObject(Object)` - the `content` tool arg as a JSON
@@ -295,8 +339,13 @@ fn value_to_string(v: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::exception::{build_error, StatusCode};
+    use crate::duplexagent::async_tasks::api::mcp_async_task_contracts::McpAsyncTaskContracts;
     use crate::duplexagent::async_tasks::input::PendingMcpInput;
+    use crate::foundation::tool::mcp::task::state::McpTaskState;
+    use crate::foundation::tool::mcp::task::McpTaskStatus;
     use crate::foundation::tool::mcp::task::elicit::form_request;
+    use async_trait::async_trait;
     use serde_json::json;
 
     fn parsed_eq(actual: &str, expected: Value) -> bool {
@@ -421,6 +470,30 @@ mod tests {
     }
 
     #[test]
+    fn resume_text_skips_synthetic_progress_and_returns_real_replies() {
+        // Mirrors Java McpInputRespJsonUtilTest.resumeTextFromUserMessage_skipsProgressNotify.
+        assert_eq!(
+            resume_text_from_user_message(
+                "MCP 异步任务进度通知：stage=input_required，mcp_task_id=mock-ui-1。"
+            ),
+            None
+        );
+        // Compact prefix variant (Java checks both spellings).
+        assert_eq!(
+            resume_text_from_user_message("MCP异步任务进度通知：stage=working"),
+            None
+        );
+        assert_eq!(
+            resume_text_from_user_message("打开爱奇艺").as_deref(),
+            Some("打开爱奇艺")
+        );
+        assert_eq!(resume_text_from_user_message("第一个").as_deref(), Some("第一个"));
+        // Blank / whitespace-only input mirrors Java `isBlank()` → null.
+        assert_eq!(resume_text_from_user_message(""), None);
+        assert_eq!(resume_text_from_user_message("   "), None);
+    }
+
+    #[test]
     fn string_field_handles_absent_and_null() {
         let m = json!({"a": "x", "b": 5, "c": null});
         assert_eq!(string_field(&m, "a"), Some("x".to_string()));
@@ -429,8 +502,65 @@ mod tests {
         assert_eq!(string_field(&m, "missing"), None);
     }
 
-    #[test]
-    fn try_complete_pending_completes_registry() {
+    struct StubTaskClient {
+        status: McpTaskStatus,
+    }
+
+    #[async_trait]
+    impl McpTaskClientCapabilities for StubTaskClient {
+        async fn call_tool_with_meta(
+            &self,
+            _tool_name: &str,
+            _arguments: &Value,
+            _meta: Option<&Value>,
+            _timeout: f32,
+        ) -> Result<Value, crate::common::exception::BaseError> {
+            Err(build_error(StatusCode::Error, "unused"))
+        }
+
+        async fn create_task(
+            &self,
+            _tool_name: &str,
+            _arguments: &Value,
+            _meta: Option<&Value>,
+            _timeout: f32,
+        ) -> Result<McpTaskState, crate::common::exception::BaseError> {
+            Err(build_error(StatusCode::Error, "unused"))
+        }
+
+        async fn get_task(
+            &self,
+            _task_id: &str,
+        ) -> Result<McpTaskState, crate::common::exception::BaseError> {
+            Ok(McpTaskState::new(
+                "t-try".into(),
+                self.status,
+                None,
+                0,
+                None,
+                json!({}),
+                None,
+            ))
+        }
+
+        async fn submit_task_result(
+            &self,
+            _task_id: &str,
+            _response_payload: &Value,
+        ) -> Result<McpTaskState, crate::common::exception::BaseError> {
+            Err(build_error(StatusCode::Error, "unused"))
+        }
+
+        async fn fetch_final_result(
+            &self,
+            _task_id: &str,
+        ) -> Result<Value, crate::common::exception::BaseError> {
+            Err(build_error(StatusCode::Error, "unused"))
+        }
+    }
+
+    #[tokio::test]
+    async fn try_complete_pending_completes_registry() {
         // try_complete_pending resolves the process-wide singleton, so test
         // against it and clean up after.
         let singleton = McpPendingInputRegistry::instance();
@@ -449,8 +579,9 @@ mod tests {
             "mcp_task_id": "t-try",
             "content": {"text": "answer"}
         });
-        let content = try_complete_pending(&input_resp, "s-try").expect("completed");
-        assert_eq!(content, json!({"text": "answer"}));
+        let completion = try_complete_pending(&input_resp, "s-try", None).await;
+        assert!(completion.succeeded());
+        assert_eq!(completion.content(), Some(&json!({"text": "answer"})));
         // The singleton entry is now completed.
         let pending = singleton.find_by_correlation("c-try").expect("present");
         assert!(pending.completed());
@@ -458,9 +589,12 @@ mod tests {
             singleton.get_completed_content("c-try"),
             Some(json!({"text": "answer"}))
         );
-        // Second try returns None (already completed).
-        assert!(try_complete_pending(&input_resp, "s-try").is_none());
-        // Wrong session -> None (re-register a fresh open entry).
+        // Second try -> NoMatch (already completed).
+        assert!(matches!(
+            try_complete_pending(&input_resp, "s-try", None).await,
+            McpInputRespCompletion::NoMatch
+        ));
+        // Wrong session -> NoMatch (re-register a fresh open entry).
         singleton.remove(Some("c-try"));
         singleton.register(PendingMcpInput::new(
             "c-try",
@@ -471,7 +605,69 @@ mod tests {
             form_request("msg", Value::Null),
             None,
         ));
-        assert!(try_complete_pending(&input_resp, "wrong-session").is_none());
+        assert!(matches!(
+            try_complete_pending(&input_resp, "wrong-session", None).await,
+            McpInputRespCompletion::NoMatch
+        ));
+        singleton.clear_for_tests();
+    }
+
+    #[tokio::test]
+    async fn try_complete_pending_rejects_when_probe_finds_terminal_task() {
+        let singleton = McpPendingInputRegistry::instance();
+        singleton.clear_for_tests();
+        singleton.register(PendingMcpInput::new(
+            "c-try",
+            "t-try",
+            "s-try",
+            "uiagent_action",
+            "k",
+            form_request("msg", Value::Null),
+            None,
+        ));
+        let input_resp = json!({
+            "correlation_id": "c-try",
+            "mcp_task_id": "t-try",
+            "content": {"text": "answer"}
+        });
+        let terminal = StubTaskClient {
+            status: McpTaskStatus::Completed,
+        };
+        let completion = try_complete_pending(&input_resp, "s-try", Some(&terminal)).await;
+        assert!(completion.is_rejected());
+        assert_eq!(
+            completion.reject_reason(),
+            Some(McpAsyncTaskContracts::TASK_UNAVAILABLE_MESSAGE)
+        );
+        // The pending slot must remain open (rejected ≠ completed).
+        let pending = singleton.find_by_correlation("c-try").expect("present");
+        assert!(!pending.completed());
+        singleton.clear_for_tests();
+    }
+
+    #[tokio::test]
+    async fn try_complete_pending_succeeds_when_probe_sees_input_required() {
+        let singleton = McpPendingInputRegistry::instance();
+        singleton.clear_for_tests();
+        singleton.register(PendingMcpInput::new(
+            "c-try",
+            "t-try",
+            "s-try",
+            "uiagent_action",
+            "k",
+            form_request("msg", Value::Null),
+            None,
+        ));
+        let input_resp = json!({
+            "correlation_id": "c-try",
+            "mcp_task_id": "t-try",
+            "content": {"text": "answer"}
+        });
+        let alive = StubTaskClient {
+            status: McpTaskStatus::InputRequired,
+        };
+        let completion = try_complete_pending(&input_resp, "s-try", Some(&alive)).await;
+        assert!(completion.succeeded());
         singleton.clear_for_tests();
     }
 }

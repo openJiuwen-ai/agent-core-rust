@@ -4,8 +4,7 @@
 
 package com.openjiuwen.extensions.a2a.server;
 
-import com.openjiuwen.extensions.a2a.common.A2aConstants;
-import com.openjiuwen.extensions.a2a.common.A2aUrlUtils;
+import com.openjiuwen.jni.JniA2aClient;
 
 /**
  * Deployment properties for exposing the A2A HTTP endpoint.
@@ -16,6 +15,9 @@ import com.openjiuwen.extensions.a2a.common.A2aUrlUtils;
 public record DeploymentProperties(String host, int port, String contextPath, boolean secure) {
 
     private static final String DEFAULT_HOST = "localhost";
+
+    /** Mirrors the gold {@code A2aConstants.JSON_RPC_PATH}. */
+    private static final String JSON_RPC_PATH = "/a2a/jsonrpc";
 
     public DeploymentProperties(String host, int port, String contextPath) {
         this(host, port, contextPath, false);
@@ -38,15 +40,15 @@ public record DeploymentProperties(String host, int port, String contextPath, bo
     }
 
     public String resolveJsonRpcUrl() {
-        return A2aUrlUtils.appendJsonRpcPath(resolveBaseUrl());
+        return JniA2aClient.appendJsonRpcPath(resolveBaseUrl());
     }
 
     public String resolveTransportPath() {
         String normalizedPath = normalizePath(contextPath);
         if (normalizedPath.isEmpty()) {
-            return A2aConstants.JSON_RPC_PATH;
+            return JSON_RPC_PATH;
         }
-        return normalizedPath + A2aConstants.JSON_RPC_PATH;
+        return normalizedPath + JSON_RPC_PATH;
     }
 
     public String resolveTransportHost() {

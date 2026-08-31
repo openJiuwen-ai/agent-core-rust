@@ -10,7 +10,7 @@
 //! Port mapping:
 //! - `prepareStreamingSession` / `hasOutputStream` / `hasAgentEvents` /
 //!   `shouldStreamModel` / `write` / `writeToolResultTextDelta` ->
-//!   `stream::agent_stream_event_session_support` (+ `AgentStreamEvent`)
+//!   `stream::agent_stream_session_support` (+ `AgentStreamEvent`)
 //! - `replyIdFrom` / `emitterFrom` differ from Java: Java reads the emitter out
 //!   of `ctx.extra[EMITTER_CONTEXT_KEY]`; rust cannot stash an
 //!   `Arc<AgentStreamEventEmitter>` inside the JSON-valued `ctx.extra`, so the
@@ -32,7 +32,7 @@ use crate::duplexagent::schema::react_round_context::{
 };
 use crate::duplexagent::stream::agent_stream_event::AgentStreamEvent;
 use crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter;
-use crate::duplexagent::stream::agent_stream_event_session_support as session_support;
+use crate::duplexagent::stream::agent_stream_session_support as session_support;
 use crate::duplexagent::stream::agent_stream_event_type::AgentStreamEventType;
 use crate::session::agent_session::AgentSessionApi;
 
@@ -60,10 +60,10 @@ impl DuplexAgentStream {
     }
 
     /// Whether model output should stream for the session (output stream OR
-    /// agent events). Mirrors Java `shouldStreamModel` and the rust
-    /// `reactloop::react_loop_stream_support::should_stream_model` definition.
+    /// agent events). Mirrors Java `shouldStreamModel` (the definition lives
+    /// in `stream::agent_stream_session_support`).
     pub fn should_stream_model(session: &AgentSessionApi) -> bool {
-        session_support::has_output_stream(session) || session_support::has_agent_events(session)
+        session_support::should_stream_model(session)
     }
 
     pub fn write(
@@ -132,7 +132,7 @@ impl DuplexAgentStream {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::duplexagent::stream::agent_stream_event_session_support as session_support;
+    use crate::duplexagent::stream::agent_stream_session_support as session_support;
     use std::sync::Arc;
 
     fn enabled_session() -> Arc<AgentSessionApi> {

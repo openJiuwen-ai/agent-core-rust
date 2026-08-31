@@ -1,39 +1,115 @@
 //! Local (non-remote) tool-call interrupt rail — mirrors Java
-//! `InFlightLocalToolInterruptRail` (DA / worker side).
+//! `InFlightLocalToolInterruptRail` (DA / worker side, priority 21).
 //!
-//! Registers a local tool call in the in-flight registry on `beforeToolCall`
-//! (so a later barge can placeholder it) and settles it on `afterToolCall`
-//! (complete / dispatch background completion / handoff). The host-side rail
-//! ([`RemoteAgentDelegationRail`]) handles remote-agent tool calls; this rail
-//! handles *local* (non-remote) tool calls — mirroring the Java split where
-//! `InFlightLocalToolInterruptRail` and `RemoteAgentDelegationRail` are sibling
-//! `AgentRail`s.
-//!
-//! Rust models the rail as a struct with associated functions (the Java
-//! instance rail's `beforeToolCall`/`afterToolCall` are called with explicit
-//! session + tool args by the duplex ability manager, which dispatches both
-//! rails in one `execute` path).
+//! Registers a local (non-remote) tool call in the in-flight registry on
+//! `beforeToolCall` (so a later barge can placeholder it) and settles it on
+//! `afterToolCall` (complete / dispatch background completion / handoff). The
+//! host-side rail ([`RemoteAgentDelegationRail`]) handles remote-agent tool
+//! calls; this rail handles *local* (non-remote) tool calls — mirroring the
+//! Java split where `InFlightLocalToolInterruptRail` and
+//! `RemoteAgentDelegationRail` are sibling `AgentRail`s.
 //!
 //! [`RemoteAgentDelegationRail`]: crate::duplexagent::delegation::remote_agent_delegation_rail::RemoteAgentDelegationRail
+
+use async_trait::async_trait;
 
 use serde_json::{Map, Value};
 
 use crate::duplexagent::delegation::delegation_tool_args_util::{is_remote_agent_tool, parse_args};
 use crate::duplexagent::delegation::in_flight_delegation_registry::InFlightDelegationRegistry;
 use crate::duplexagent::delegation::remote_agent_delegation_rail::{
-    complete_in_flight_delegation, register_in_flight_delegation, string_or_none,
+    self, complete_in_flight_delegation, register_in_flight_delegation, string_or_none,
     AfterToolCallOutcome,
 };
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::session::agent_session::AgentSessionApi;
+use crate::single_agent::rail::{AgentCallbackContext, AgentRail, ToolCallInputsWithMeta};
 
-/// Local tool-call interrupt rail (DA / worker side) — mirrors Java
-/// `InFlightLocalToolInterruptRail` (priority 21 `AgentRail`).
-///
-/// Rust calls its methods via the duplex ability manager's `execute` path (the
-/// Java `AgentRail` lifecycle is driven by `RailExecutor`; rust dispatches
-/// directly), so this is a unit struct — the methods are stateless.
+/// WORKER-side in-flight tool interrupt rail (DA). Mirrors Java
+/// `InFlightLocalToolInterruptRail extends AgentRail` (priority 21). Wraps the
+/// static `before_tool_call_da` / `after_tool_call_da` decision logic.
 pub struct InFlightLocalToolInterruptRail;
+
+#[async_trait]
+impl AgentRail for InFlightLocalToolInterruptRail {
+    fn priority(&self) -> i32 {
+        21
+    }
+
+    async fn before_tool_call(&self, ctx: &AgentCallbackContext<'_>) {
+        let Some(inputs) = remote_agent_delegation_rail::parse_tool_inputs(ctx) else {
+            return;
+        };
+        let Some(session) = ctx.session.and_then(|s| s.as_agent_session_api()) else {
+            return;
+        };
+        let tool_name = &inputs.base.tool_name;
+        let tool_args = remote_agent_delegation_rail::tool_args_json(&inputs.base.tool_args);
+        let call_id = remote_agent_delegation_rail::call_id_from_inputs(&inputs);
+        Self::before_tool_call_da(session, tool_name, &tool_args, call_id);
+    }
+
+    async fn after_tool_call(&self, ctx: &AgentCallbackContext<'_>) {
+        let Some(inputs) = remote_agent_delegation_rail::parse_tool_inputs(ctx) else {
+            return;
+        };
+        let Some(session) = ctx.session.and_then(|s| s.as_agent_session_api()) else {
+            return;
+        };
+        let tool_name = &inputs.base.tool_name;
+        let call_id = remote_agent_delegation_rail::call_id_from_inputs(&inputs);
+        let Some(call_id) = call_id else {
+            return;
+        };
+        // Registry flag OR transcript probe — mirrors Java `probePlaceholder`
+        // (a synthetic in-flight ToolMessage in the model context promotes the
+        // row even when the registry entry was completed earlier). Shared with
+        // the host rail via `RemoteAgentDelegationRail::probe_placeholder`.
+        let delegation = InFlightDelegationRegistry::get(session, &call_id);
+        let had_placeholder = remote_agent_delegation_rail::RemoteAgentDelegationRail::probe_placeholder(
+            ctx,
+            session,
+            Some(&call_id),
+            delegation.as_ref(),
+        );
+        let outcome = Self::after_tool_call_da(
+            session,
+            tool_name,
+            Some(&call_id),
+            inputs.base.tool_result.as_ref(),
+            had_placeholder,
+            remote_agent_delegation_rail::bg_completion_enabled(ctx),
+        );
+        // DA / worker: when the tool finished before any barge placeholder (no
+        // placeholder committed), stash the real ToolMessage so a later barge
+        // uses the real result instead of a synthetic placeholder. Mirrors the
+        // inline `AfterToolCallOutcome::Completed` branch (non-host path) the
+        // refactor removed.
+        if matches!(outcome, AfterToolCallOutcome::Completed) && !had_placeholder {
+            if let Some(tm) = inputs.base.tool_msg.as_ref() {
+                if let Ok(tool_message) = serde_json::from_value::<
+                    crate::foundation::llm::message::ToolMessage,
+                >(tm.clone())
+                {
+                    let base = crate::foundation::llm::message::BaseMessage {
+                        role: "tool".to_string(),
+                        content: tool_message.content.clone(),
+                        name: tool_message.name.clone(),
+                        tool_call_id: Some(tool_message.tool_call_id.clone()),
+                        tool_calls: None,
+                        reasoning_content: None,
+                        metadata: tool_message.metadata.clone(),
+                    };
+                    super::in_flight_completed_tool_store::InFlightCompletedToolStore::put_tool(
+                        session.session_id(),
+                        base,
+                    );
+                }
+            }
+        }
+        remote_agent_delegation_rail::apply_outcome(ctx, session, tool_name, &call_id, outcome);
+    }
+}
 
 impl InFlightLocalToolInterruptRail {
     /// Mirrors Java `InFlightLocalToolInterruptRail.beforeToolCall` (DA /
@@ -79,9 +155,17 @@ impl InFlightLocalToolInterruptRail {
             complete_in_flight_delegation(session, call_id);
             return AfterToolCallOutcome::Completed;
         }
-        let Some(delegation) = InFlightDelegationRegistry::get(session, call_id) else {
-            return AfterToolCallOutcome::Settled;
-        };
+        // Reuse the existing row (mark placeholder-committed if needed) or
+        // synthesize a committed row when the registry entry was completed /
+        // never visible — mirrors Java `InFlightDelegationRailSupport
+        // .resolveEffectiveDelegation` inside `settleAfterPlaceholder`.
+        let delegation = super::in_flight_delegation_rail_support::resolve_effective_delegation(
+            session,
+            InFlightDelegationRegistry::get(session, call_id),
+            call_id,
+            tool_name,
+            None,
+        );
         let normalized = match tool_result {
             Some(Value::Object(obj)) => {
                 let mut m = obj.clone();
@@ -92,10 +176,7 @@ impl InFlightLocalToolInterruptRail {
             }
             Some(other) => {
                 let mut m = Map::new();
-                m.insert(
-                    "output".to_string(),
-                    Value::String(other.to_string()),
-                );
+                m.insert("output".to_string(), Value::String(other.to_string()));
                 m
             }
             None => {
@@ -116,4 +197,5 @@ impl InFlightLocalToolInterruptRail {
             AfterToolCallOutcome::HandoffWithoutBackgroundEvent
         }
     }
-}
+
+    }

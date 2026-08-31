@@ -16,7 +16,7 @@ use crate::duplexagent::react::background_completion_policy::{
 };
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter;
-use crate::duplexagent::stream::agent_stream_event_session_support as stream_support;
+use crate::duplexagent::stream::agent_stream_session_support as stream_support;
 use crate::foundation::llm::chunk::AssistantMessageChunk;
 use crate::session::agent_session::AgentSessionApi;
 use crate::session::stream::StreamMode;
@@ -43,9 +43,10 @@ pub(crate) fn prepare_llm_streaming_session(
     stream_support::ensure_stream_modes(session, &[StreamMode::Output]);
 }
 
-/// Mirror Java `ReactLoop.shouldStreamModel(session)`.
+/// Mirror Java `ReactLoop.shouldStreamModel(session)` (delegates to the
+/// `AgentStreamSessionSupport` definition).
 pub(crate) fn should_stream_model(session: &AgentSessionApi) -> bool {
-    stream_support::has_output_stream(session) || stream_support::has_agent_events(session)
+    stream_support::should_stream_model(session)
 }
 
 /// Mirror Java `ReactLoop.registerStreamEventEmitter(ctx, session, abilityManager,
@@ -116,52 +117,37 @@ pub(crate) fn resolve_background_async_event_emitter(
     rrc::current_background_async_event_emitter()
 }
 
-/// Mirror Java `ReactLoop.emitTerminalOutcome(ctx, eventEmitter, result)`.
+/// Mirror Java `ReactLoopStreamSupport.emitTerminalOutcome(ctx, eventEmitter,
+/// result)`. Java unconditionally emits `agentResult(result)` then `agentEnd()`
+/// for both the FG and the background async emitter — no handoff special-case
+/// (a handoff result map is emitted as the AGENT_RESULT payload just like any
+/// other terminal, including `background_delegation_handoff`).
 pub(crate) fn emit_terminal_outcome(
     ctx: &AgentCallbackContext<'_>,
     event_emitter: Option<&AgentStreamEventEmitter>,
     result: Value,
 ) {
-    let is_handoff = result
-        .get("result_type")
-        .and_then(|v| v.as_str())
-        .map(|s| {
-            crate::duplexagent::schema::background_completion::BackgroundDelegationHandoff::RESULT_TYPE
-                .eq_ignore_ascii_case(s)
-        })
-        .unwrap_or(false);
     if let Some(emitter) = event_emitter {
-        if is_handoff {
-            log::info!(
-                "[BARGE-ATTR] emit_terminal handoff_close replyId={}",
-                emitter.reply_id()
-            );
-            emitter.agent_end();
-        } else if let Some(obj) = result.as_object() {
+        if let Some(obj) = result.as_object() {
             emitter.agent_result(obj.clone());
-            emitter.agent_end();
         } else {
             let mut map = Map::new();
             map.insert("output".to_string(), result.clone());
             emitter.agent_result(map);
-            emitter.agent_end();
         }
+        emitter.agent_end();
     }
     // Background async emitter path — mirror Java `emitTerminalOutcome`
     // forwarding the same result to `resolveBackgroundAsyncEventEmitter(ctx)`.
-    // Same handoff / object / wrap branches as the FG emitter above.
     if let Some(async_emitter) = resolve_background_async_event_emitter(ctx) {
-        if is_handoff {
-            async_emitter.agent_end();
-        } else if let Some(obj) = result.as_object() {
+        if let Some(obj) = result.as_object() {
             async_emitter.agent_result(obj.clone());
-            async_emitter.agent_end();
         } else {
             let mut map = Map::new();
             map.insert("output".to_string(), result.clone());
             async_emitter.agent_result(map);
-            async_emitter.agent_end();
         }
+        async_emitter.agent_end();
     }
 }
 

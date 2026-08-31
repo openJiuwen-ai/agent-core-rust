@@ -480,13 +480,17 @@ mod tests {
     // --- background completion / handoff ---
 
     #[test]
-    fn handoff_force_finish_result_single_key() {
+    fn handoff_force_finish_result_two_keys() {
         let map = DuplexDelegationSession::handoff_force_finish_result();
         assert_eq!(
             map.get("result_type").and_then(|v| v.as_str()),
             Some("background_delegation_handoff")
         );
-        assert_eq!(map.len(), 1);
+        assert_eq!(
+            map.get("_force_finish").and_then(|v| v.as_bool()),
+            Some(true)
+        );
+        assert_eq!(map.len(), 2);
     }
 
     #[test]

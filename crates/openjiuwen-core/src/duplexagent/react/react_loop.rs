@@ -70,8 +70,10 @@ pub const REACT_TOOL_RESULTS_PERSISTED: &str = "react_tool_results_persisted";
 /// Optional assistant text for `UaCommitHelper::commit_ta_pair` when
 /// force-finish flushes `stagingT` without a model assistant message (e.g.
 /// navi pending-speak rail). Mirrors Java
-/// `ReactLoop.FORCE_FINISH_TA_ASSISTANT`.
-pub const FORCE_FINISH_TA_ASSISTANT: &str = "force_finish_ta_assistant";
+/// `ReactLoop.FORCE_FINISH_TA_ASSISTANT`. Single source is the
+/// `ReactRoundContext` const (Java defines both, the loop one aliases it).
+pub const FORCE_FINISH_TA_ASSISTANT: &str =
+    crate::duplexagent::schema::react_round_context::FORCE_FINISH_TA_ASSISTANT;
 
 /// Explicit ReAct loop with visible `ModelContext` message-append sequence.
 ///
@@ -659,6 +661,24 @@ impl ReactLoop {
                 )
                 .await;
 
+            // Mirror Java `ReactLoop.executeLoop` answer split: after persisting the
+            // assistant turn, a run with no planned tool calls is a final text
+            // answer — build it here (loop shell), not inside execute_tool_phase.
+            if valid_tool_calls.is_empty() {
+                let content = carry
+                    .ai_message
+                    .as_ref()
+                    .map(|a| a.content_str())
+                    .unwrap_or_default();
+                let result = super::reactloop::react_loop_utils::build_result("answer", &content);
+                super::reactloop::react_loop_stream_support::emit_terminal_outcome(
+                    ctx,
+                    event_emitter.as_deref(),
+                    result.clone(),
+                );
+                return Ok(result);
+            }
+
             if let Some(result) = stages
                 .execute_tool_phase(
                     ctx,
@@ -976,6 +996,26 @@ impl ReactLoop {
     ) -> Result<Value, String> {
         let query = super::reactloop::react_loop_utils::require_query(inputs)?;
         let config = self.runtime_config.react_config();
+        // Java passes `roundPolicy.resolveProcessorSpecs()` into every
+        // `createContext` (prepareModelContext / resolveSharedModelContext): the
+        // runtime config's processors first, falling back to the react config's.
+        // The rust ContextEngine applies processor specs engine-wide via
+        // `set_processor_specs` (single_agent ReActAgent does this in its
+        // constructor / recover path); the duplex agent has no such hook, so
+        // apply the resolved processors here before any context is created for
+        // this run. Mirrors Java `resolveProcessorSpecs` (runtime wins, else
+        // react config).
+        {
+            let mut ce = context_engine.lock().await;
+            let specs = if !self.runtime_config.context_processors().is_empty() {
+                self.runtime_config.context_processors().to_vec()
+            } else {
+                config.context_processors.clone()
+            };
+            if !specs.is_empty() {
+                ce.set_processor_specs(specs);
+            }
+        }
         // Resolve the context key up front: `prepare_model_context` hands out a
         // CLONE of the engine's context, so the loop's mutations must be written
         // back via `update_context` before the finally-save — otherwise the

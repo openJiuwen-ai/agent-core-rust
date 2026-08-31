@@ -15,14 +15,17 @@
 //! step-wise task RPC runs against the same rust MCP kernel.
 //!
 //! ## Faithful deferrals (documented)
-//! - **a2a streaming branch** (`executeSingleToolCallWithA2a` -> `A2aCapableRemoteAgent`
-//!   streaming): remote AgentCard abilities are sunk as `JniCallbackTool` /
-//!   `LocalFunction` wrappers that call `invokeStreaming` on the Java
-//!   `StreamingRemoteAgent` (direct `A2ARemoteClient` poll). Mid-flight frames
-//!   reach the SA tool column via `remote_a2a_stream_bridge` (process-scoped
-//!   mutex bound in `ReactLoop.invoke_tools`) + `JniRemoteToolColumn`. The
-//!   Java thin-shell `DuplexAbilityManager.executeSingleToolCallWithA2a` covers
-//!   the java-legacy execute path.
+//! - **a2a streaming branch** (`executeSingleToolCallWithA2a` ->
+//!   `A2aCapableRemoteAgent` streaming) is direct-driven from rust: the
+//!   adapter's `Ability::Agent` branch runs
+//!   `remote_a2a_tool_executor::execute_remote_a2a_streaming` (registry lookup
+//!   → pure-Rust `invoke_streaming` → progress speak + tool-column flush →
+//!   ToolMessage). A registry miss falls back to the `JniCallbackTool` / Java
+//!   thin-shell path, which materializes the lazy `ResourceMgr` supplier and
+//!   mirrors the facade into the registry. Mid-flight frames reach the SA tool
+//!   column via `remote_a2a_stream_bridge` (process-scoped mutex bound in
+//!   `ReactLoop.invoke_tools`) — the tool-column forwarder lives in
+//!   `client_stream::send_streaming`.
 //! - **controller / session kwargs**: `AsyncTaskKwargs.controller`
 //!   (`Arc<DuplexController>`) and `session` (`Arc<TaskScopedAgentSessionApi>`)
 //!   cannot be obtained from the `&dyn AgentRef` / `&Session` the execute surface
@@ -835,10 +838,13 @@ mod tests {
         dup.add(ToolCard::new("t2", "zebra", "z").with_params(json!({})));
         dup.add(ToolCard::new("t1", "alpha", "a").with_params(json!({})));
         let infos = dup.list_tool_info();
-        let names: Vec<&str> = infos.iter().map(|i| i.name.as_str()).collect();
-        // `dedupeToolInfosByName` returns a deterministic (name-sorted) distinct
-        // list; Rust's upstream tool order is HashMap-derived, so this is the
-        // only stable output.
+        let mut names: Vec<&str> = infos.iter().map(|i| i.name.as_str()).collect();
+        // Test intent is dedup (distinct names), not order: the upstream base
+        // registry is a HashMap, so `values()` iteration order is
+        // hash-seed-dependent here. `dedupeToolInfosByName` preserves first-seen
+        // order (Java `LinkedHashMap`), which for this manager is the HashMap
+        // iteration order — so only the distinct set is asserted, deterministically.
+        names.sort_unstable();
         assert_eq!(names, vec!["alpha", "zebra"]);
     }
 
@@ -1208,5 +1214,27 @@ mod tests {
         // prompts are always populated; sink is None for the core ability
         // manager (only a demo-layer subclass implements the sink source).
         assert!(kwargs.prompts.is_some());
+    }
+
+    /// Java `assembleToolKwargs` injects the session unconditionally
+    /// (`if (session != null) kwargs.put("session", session)`). The ctx-less
+    /// mcp.task direct chain previously lost the session completely; it must
+    /// now carry it so `maybe_invoke_async_task` does not fail-fast on a
+    /// missing session.
+    #[tokio::test]
+    async fn assemble_tool_kwargs_injects_session_without_ctx() {
+        let agent = sink_build_agent().await;
+        let session = Session::new(Some("direct-sid"));
+        let kwargs = agent
+            .duplex_ability_manager()
+            .mcp_tool_adapter
+            .assemble_tool_kwargs(Some(&session), None)
+            .await;
+        assert!(kwargs.controller.is_none(), "no ctx -> no controller");
+        assert_eq!(
+            kwargs.session.as_ref().map(|s| s.session_id()),
+            Some("direct-sid"),
+            "session must be injected from the param even with ctx==None"
+        );
     }
 }

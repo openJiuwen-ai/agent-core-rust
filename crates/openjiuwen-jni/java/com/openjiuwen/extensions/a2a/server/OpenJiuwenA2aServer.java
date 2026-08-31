@@ -4,7 +4,6 @@
 
 package com.openjiuwen.extensions.a2a.server;
 
-import com.openjiuwen.extensions.a2a.common.A2aConstants;
 import com.openjiuwen.extensions.a2a.server.registry.AgentRegistry;
 import com.openjiuwen.extensions.a2a.server.registry.AgentRegistryService;
 import com.openjiuwen.extensions.a2a.server.tasks.A2aTaskStore;
@@ -297,7 +296,7 @@ public class OpenJiuwenA2aServer {
             if (supportedTransports.isEmpty()) {
                 LOG.warn("No supported transports configured, using default JSONRPC transport");
                 supportedTransports.add(
-                        TransportProperties.builder(A2aConstants.TRANSPORT_JSONRPC)
+                        TransportProperties.builder("JSONRPC")
                                 .host(deploymentProperties.resolveTransportHost())
                                 .port(deploymentProperties.port())
                                 .path(deploymentProperties.resolveTransportPath())

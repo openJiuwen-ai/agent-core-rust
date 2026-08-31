@@ -15,6 +15,7 @@ reqwest = { workspace = true }
 # workspace manifest for why the two versions coexist.
 reqwest-sdk = { workspace = true }
 uuid = { workspace = true }
+indexmap = { workspace = true }
 thiserror = { workspace = true }
 anyhow = { workspace = true }
 futures = { workspace = true }

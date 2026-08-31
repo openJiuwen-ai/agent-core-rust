@@ -445,8 +445,8 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncTask
     /**
      * A2A streaming branch: when the ability is a remote {@link AgentCard} with
      * streaming enabled, drive {@code invokeStreaming} so mid-flight frames reach
-     * the SA tool column ({@link RemoteA2aStreamBridge} / {@link JniRemoteToolColumn})
-     * and progress speak, instead of waiting on a blocking non-streaming invoke.
+     * the SA tool column ({@link JniRemoteToolColumn}) and progress speak, instead
+     * of waiting on a blocking non-streaming invoke.
      */
     private ToolExecutionEntry executeSingleToolCallWithA2a(
             AgentCallbackContext ctx,
@@ -472,26 +472,16 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncTask
                         "conversation_id",
                         session.getSessionId() + ":" + toolCall.getId());
             }
-            com.openjiuwen.core.duplexagent.stream.AgentStreamEventEmitter streamEmitter =
-                    RemoteA2aStreamBridge.resolveEmitter(ctx);
-            com.openjiuwen.core.duplexagent.base.RemoteToolStreamTracker streamTracker =
-                    new com.openjiuwen.core.duplexagent.base.RemoteToolStreamTracker();
             Object result = remoteAgent.invokeStreaming(
                     toolArgs,
                     event -> {
-                        RemoteA2aStreamBridge.forward(
-                                event,
-                                toolCall.getId(),
-                                toolCall.getName(),
-                                streamTracker,
-                                streamEmitter);
-                        // Mirror Java `RemoteA2aToolExecutor.execute`'s event
-                        // callback: mid-flight remote-delegation progress U*
-                        // reaches rust core `remote_a2a_progress_speak_bridge`
-                        // (parse / stale-terminal tracking / async sink
-                        // publish; speak + context commit degrade to the
-                        // None branches — the Java-side ctx/emitter/engine
-                        // are not crossable here).
+                        // Mid-flight remote-delegation progress U* reaches rust
+                        // core `remote_a2a_progress_speak_bridge` (parse /
+                        // stale-terminal tracking / async sink publish; speak +
+                        // context commit degrade to the None branches — the
+                        // Java-side ctx/engine are not crossable here). Tool
+                        // column deltas are owned by rust core
+                        // `remote_a2a_stream_bridge` / `JniRemoteToolColumn`.
                         try {
                             com.openjiuwen.jni.JniDuplexReActAgent.forwardRemoteProgress(
                                     agentId,
@@ -501,12 +491,6 @@ public class DuplexAbilityManager extends AbilityManager implements McpAsyncTask
                             // progress forwarding is best-effort
                         }
                     });
-            RemoteA2aStreamBridge.flushFinalOutput(
-                    result,
-                    toolCall.getId(),
-                    toolCall.getName(),
-                    streamTracker,
-                    streamEmitter);
             if (result instanceof Map<?, ?> map) {
                 @SuppressWarnings("unchecked")
                 Map<String, Object> resultMap = (Map<String, Object>) map;

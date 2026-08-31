@@ -10,8 +10,6 @@ import com.openjiuwen.core.context.ModelContext;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskProgressPayload;
 import com.openjiuwen.core.duplexagent.schema.ReactRoundContext;
 import com.openjiuwen.core.duplexagent.schema.RemoteDelegationProgressPayload;
-import com.openjiuwen.core.duplexagent.ua.NoOpUaCommitListener;
-import com.openjiuwen.core.duplexagent.ua.UaCommitListener;
 import com.openjiuwen.core.foundation.llm.schema.BaseMessage;
 import com.openjiuwen.core.foundation.llm.schema.SystemMessage;
 import com.openjiuwen.core.foundation.llm.schema.UserMessage;
@@ -39,8 +37,6 @@ public class ReactLoop {
     public static final String FORCE_FINISH_TA_ASSISTANT = "force_finish_ta_assistant";
 
     protected final ReactRuntimeConfig runtimeConfig;
-    private volatile boolean sessionUaAtomicityEnabled;
-    private volatile UaCommitListener uaCommitListener = new NoOpUaCommitListener();
 
     public ReactLoop(ReactRuntimeConfig runtimeConfig) {
         this.runtimeConfig = runtimeConfig;
@@ -96,19 +92,6 @@ public class ReactLoop {
 
     static void setStampRoundForTest(int iteration) {
         ReactRoundContext.setStampRound(iteration);
-    }
-
-    public void configureUaAtomicity(boolean enabled, UaCommitListener listener) {
-        this.sessionUaAtomicityEnabled = enabled;
-        this.uaCommitListener = listener != null ? listener : new NoOpUaCommitListener();
-    }
-
-    public boolean isSessionUaAtomicityEnabled() {
-        return sessionUaAtomicityEnabled;
-    }
-
-    public UaCommitListener getUaCommitListener() {
-        return uaCommitListener;
     }
 
     public ReactRuntimeConfig getRuntimeConfig() {

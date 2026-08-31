@@ -16,6 +16,7 @@ use crate::extension::a2a::client::merge::a2a_merge_route_hints::{
     extract_status_from_update, extract_task_status, is_completed_state,
 };
 use crate::extension::a2a::client::merge::a2a_merge_tool_gate::apply_gated_tool_call_metadata;
+use crate::extension::a2a::client::merge::merged_a2a_result::MergedA2aResult;
 use crate::extension::a2a::common::a2a_map_utils::extract_text_from_parts;
 use crate::extension::a2a::common::a2a_task_state::{
     is_input_required_state, is_terminal_state, state_to_status,
@@ -321,7 +322,14 @@ fn read_result_artifact_metadata(event: &Value) -> Option<serde_json::Map<String
 pub fn merge_raw_events(events: &[Value]) -> Value {
     let mut merged = merge_raw_events_inner(events);
     apply_gated_tool_call_metadata(&mut merged, events);
-    merged
+    // Mirror Java A2aEventResultMerger.merge's final `result.toMap()`: the
+    // typed MergedA2aResult pass normalizes the merged map to the Java field
+    // set (blank → omitted, strict bool error, map-only artifacts,
+    // non-empty-only _meta, unknown keys dropped).
+    let Value::Object(map) = merged else {
+        return merged;
+    };
+    Value::Object(MergedA2aResult::from_map(&map).to_map())
 }
 
 fn merge_raw_events_inner(events: &[Value]) -> Value {

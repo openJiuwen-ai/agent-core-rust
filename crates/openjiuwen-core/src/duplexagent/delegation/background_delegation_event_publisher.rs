@@ -111,9 +111,13 @@ impl BackgroundDelegationEventPublisher {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
+    use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::{
+        McpAsyncTaskProgressPayload, McpAsyncTaskProgressQueryFormatter,
+    };
     use crate::duplexagent::schema::background_completion::DefaultBackgroundCompletionQueryFormatter;
-    use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
+    use crate::duplexagent::schema::remote_delegation_progress::{
+        RemoteDelegationProgressPayload, RemoteDelegationProgressQueryFormatter,
+    };
     use crate::duplexagent::schema::synthetic_ta_content::{
         DefaultInFlightPlaceholderFormatter, InFlightPlaceholderFormatter,
     };
@@ -144,12 +148,14 @@ mod tests {
             &self,
             _session: &Arc<TaskScopedAgentSessionApi>,
             _payload: &RemoteDelegationProgressPayload,
+            _query_formatter: Option<&dyn RemoteDelegationProgressQueryFormatter>,
         ) {
         }
         fn publish_mcp_async_task_progress(
             &self,
             _session: &Arc<TaskScopedAgentSessionApi>,
             _payload: &McpAsyncTaskProgressPayload,
+            _query_formatter: Option<&dyn McpAsyncTaskProgressQueryFormatter>,
         ) {
         }
     }

@@ -32,6 +32,11 @@ use crate::session::agent_session::TaskScopedAgentSessionApi;
 /// Extra-map key under which Java stashed the context engine.
 pub const CONTEXT_ENGINE_EXTRA_KEY: &str = "_react_context_engine";
 
+/// Extra key: rail-supplied assistant text that closes the current TA pair
+/// without a second LLM call. Mirrors Java
+/// `ReactRoundContext.FORCE_FINISH_TA_ASSISTANT`.
+pub const FORCE_FINISH_TA_ASSISTANT: &str = "force_finish_ta_assistant";
+
 /// Per-round state carried in the task-local. All slots optional (absent =
 /// default).
 #[derive(Default)]

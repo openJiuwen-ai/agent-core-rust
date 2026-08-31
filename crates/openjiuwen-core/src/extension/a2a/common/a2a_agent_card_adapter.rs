@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::extension::a2a::common::a2a_constants::{DEFAULT_INPUT_MODES, DEFAULT_OUTPUT_MODES};
+use crate::extension::a2a::common::a2a_url_utils::normalize_json_rpc_url;
 
 /// Deserialize a JSON map into an LF SDK `AgentCard`.
 pub fn to_agent_card(card: &Value) -> Result<AgentCard, BaseError> {
@@ -39,15 +40,24 @@ pub fn openjiuwen_agent_card_to_a2a(card: &Value, endpoint: &str) -> Option<Agen
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
+    // Accept both conventions: the openjiuwen AgentCard serializes camelCase
+    // (`inputParams`/`outputParams`), while the wire/A2A-shape map uses
+    // snake_case (`input_params`/`output_params`). Rust is the single
+    // conversion point (JNI is data-only), so it must tolerate either.
     let description = build_description(
         &base_desc,
-        obj.get("input_params"),
-        obj.get("output_params"),
+        field_camel_or_snake(obj, "inputParams", "input_params"),
+        field_camel_or_snake(obj, "outputParams", "output_params"),
     );
+    // Normalize the endpoint to the full JSON-RPC URL (scheme+host+port →
+    // scheme+host+port/a2a/jsonrpc/). Mirrors the Java-gold
+    // `A2AAgentCardAdapter.toA2aAgentCard` interface-url normalization, which
+    // always ends in a trailing slash (`normalized + "/a2a/jsonrpc/"`); the
+    // logic lives in rust, the JNI layer only passes the raw endpoint.
     let interface_url = if endpoint.trim().is_empty() {
         None
     } else {
-        Some(endpoint.to_string())
+        Some(format!("{}/", normalize_json_rpc_url(endpoint)))
     };
     let supported_interfaces = interface_url
         .as_ref()
@@ -75,6 +85,12 @@ pub fn openjiuwen_agent_card_to_a2a(card: &Value, endpoint: &str) -> Option<Agen
         security_requirements: None,
         signatures: None,
     })
+}
+
+/// Read a field by either camelCase or snake_case key, preferring whichever is
+/// present (camel first — the native openjiuwen AgentCard serialization form).
+fn field_camel_or_snake<'a>(obj: &'a serde_json::Map<String, Value>, camel: &str, snake: &str) -> Option<&'a Value> {
+    obj.get(camel).or_else(|| obj.get(snake))
 }
 
 fn build_description(base: &str, input_params: Option<&Value>, output_params: Option<&Value>) -> String {
@@ -151,11 +167,109 @@ mod tests {
     }
 
     #[test]
+    fn openjiuwen_agent_card_to_a2a_reads_camel_param_fields() {
+        // The JNI thin shell now ships the native openjiuwen AgentCard JSON
+        // (camelCase `inputParams`/`outputParams`). The rust converter is the
+        // single conversion point and must assemble the description from these.
+        let card = json!({
+            "id": "navi",
+            "name": "Navi",
+            "description": "点餐助手",
+            "inputParams": {"type": "object"},
+            "outputParams": {"type": "string"}
+        });
+        let a2a = openjiuwen_agent_card_to_a2a(&card, "http://h:1/a2a/jsonrpc/").expect("card");
+        assert_eq!(a2a.name, "Navi");
+        assert!(a2a.description.contains("点餐助手"));
+        assert!(a2a.description.contains("[input_params]"));
+        assert!(a2a.description.contains("[output_params]"));
+        // Only camel present → snake must not be required.
+        let a2b = openjiuwen_agent_card_to_a2a(
+            &json!({"name": "X", "description": "d", "inputParams": {"type": "object"}}),
+            "http://h:1/",
+        )
+        .expect("card");
+        assert!(a2b.description.contains("[input_params]"));
+        assert!(!a2b.description.contains("[output_params]"));
+        // A base url (no jsonrpc suffix) must be normalized to the full
+        // interface url with a trailing slash — mirrors Java convertToA2aCard.
+        assert_eq!(
+            a2b.supported_interfaces[0].url,
+            "http://h:1/a2a/jsonrpc/"
+        );
+    }
+
+    #[test]
+    fn openjiuwen_agent_card_to_a2a_normalizes_interface_url() {
+        // Already a jsonrpc url → just adds trailing slash; base url → appends path.
+        let card = json!({"name": "X", "description": "d"});
+        for (endpoint, expected) in [
+            ("http://h:1/a2a/jsonrpc", "http://h:1/a2a/jsonrpc/"),
+            ("http://h:1/a2a/jsonrpc/", "http://h:1/a2a/jsonrpc/"),
+            ("http://h:1", "http://h:1/a2a/jsonrpc/"),
+        ] {
+            let a2a = openjiuwen_agent_card_to_a2a(&card, endpoint).expect("card");
+            assert_eq!(a2a.supported_interfaces[0].url, expected, "for {endpoint}");
+        }
+    }
+
+    #[test]
     fn serialize_param_payload_wraps_scalar_in_value() {
         let raw = json!({"description": "d"});
         let text = serialize_param_payload(raw.get("description"));
         assert!(text.contains("\"value\""), "scalar must wrap: {text}");
         assert_eq!(serialize_param_payload(None), "");
         assert_eq!(serialize_param_payload(Some(&Value::Null)), "");
+    }
+
+    #[test]
+    fn openjiuwen_agent_card_to_a2a_accepts_a2a_shell_shape() {
+        // The JNI thin shell ships `A2aAgentCard.toMap()` (A2A-spec shape:
+        // camelCase supported_interfaces, no input_params/output_params — the
+        // description is already assembled on the Java side). The rust adapter
+        // must rebuild an SDK AgentCard without losing the pre-assembled
+        // description or defaulting modes.
+        let card = json!({
+            "name": "navi",
+            "description": "点餐助手\n[input_params] {\"type\": \"object\"}",
+            "default_input_modes": ["text/plain", "application/json"],
+            "default_output_modes": ["text/plain", "application/json"],
+            "supported_interfaces": [{
+                "url": "http://h:1/a2a/jsonrpc/",
+                "protocolBinding": "JSONRPC",
+                "protocolVersion": "1.0",
+                "tenant": null
+            }],
+            "input_params": {"type": "object"},
+            "output_params": {"type": "string"}
+        });
+        let a2a = openjiuwen_agent_card_to_a2a(&card, "http://h:1/a2a/jsonrpc/").expect("card");
+        // description keeps the pre-assembled body and re-appends params
+        // sections (idempotent for the shell path since input_params still rides
+        // through on the openjiuwen card keys).
+        assert!(a2a.description.contains("点餐助手"));
+        assert!(a2a.description.contains("[input_params]"));
+        assert!(a2a.description.contains("[output_params]"));
+        assert_eq!(a2a.supported_interfaces.len(), 1);
+        assert_eq!(a2a.supported_interfaces[0].url, "http://h:1/a2a/jsonrpc/");
+        assert_eq!(a2a.supported_interfaces[0].protocol_binding, "JSONRPC");
+        assert_eq!(a2a.default_input_modes, vec!["text/plain", "application/json"]);
+        // The shell map drops input_params when pure-A2A; rust should then keep
+        // the description as-is (no re-append, no double render).
+        let card_no_params = json!({
+            "name": "navi",
+            "description": "点餐助手\n[input_params] {\"type\": \"object\"}",
+            "default_input_modes": ["text/plain"],
+            "default_output_modes": ["text/plain"],
+            "supported_interfaces": [{
+                "url": "http://h:1/a2a/jsonrpc/",
+                "protocolBinding": "JSONRPC",
+                "protocolVersion": "1.0",
+                "tenant": null
+            }]
+        });
+        let a2b = openjiuwen_agent_card_to_a2a(&card_no_params, "http://h:1/a2a/jsonrpc/").expect("card");
+        assert_eq!(a2b.description, "点餐助手\n[input_params] {\"type\": \"object\"}");
+        assert!(!a2b.description.contains("[output_params]"));
     }
 }

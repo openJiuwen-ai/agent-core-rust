@@ -46,7 +46,9 @@ use crate::controller::modules::task_manager::AsyncTaskManager;
 use crate::controller::schema::controller_output::{ControllerOutput, ControllerOutputChunk};
 use crate::controller::schema::event::{ControllerEvent, InputEvent};
 use crate::controller::task::TaskFilter;
-use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
+use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::{
+    McpAsyncTaskProgressPayload, McpAsyncTaskProgressQueryFormatter,
+};
 use crate::duplexagent::base::duplex_controller_api::DuplexControllerApi;
 use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
 use crate::duplexagent::base::duplex_controller_config_support as config_support;
@@ -62,7 +64,9 @@ use crate::duplexagent::scheduler::routing_event_handler::RoutingEventHandler;
 use crate::duplexagent::schema::background_completion::{
     BackgroundCompletionQueryFormatter, BackgroundDelegationCompletionPayload,
 };
-use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
+use crate::duplexagent::schema::remote_delegation_progress::{
+    RemoteDelegationProgressPayload, RemoteDelegationProgressQueryFormatter,
+};
 use crate::duplexagent::ua::{
     NoOpUaCommitListener, SessionUaGate, UaCommitListener, UaGateListener,
 };
@@ -318,7 +322,7 @@ impl DuplexController {
     ) -> Result<ParallelControllerStream, BaseError> {
         if let Some(ref modes) = stream_modes {
             if !modes.is_empty() {
-                crate::duplexagent::stream::agent_stream_event_session_support::ensure_stream_modes(
+                crate::duplexagent::stream::agent_stream_session_support::ensure_stream_modes(
                     session.get_inner(),
                     modes,
                 );
@@ -493,7 +497,7 @@ impl DuplexController {
 
             // Bind stream_task_id → JNI streamCb while ACTIVE_STREAM_CB_ID is
             // still scoped (React worker later uses this for reply_id bind).
-            crate::duplexagent::stream::agent_stream_event_session_support::notify_stream_task_bound(
+            crate::duplexagent::stream::agent_stream_session_support::notify_stream_task_bound(
                 &stream_task_id,
             );
 
@@ -767,35 +771,6 @@ impl DuplexController {
     }
 
     // ---- synthetic-event publish (DuplexControllerApi backing) ----
-
-    /// Fire-and-forget enqueue of a synthetic `InputEvent`. Used by progress
-    /// publishers that do not need the enqueue to complete before the caller
-    /// continues. The spawn captures `Arc` clones of the controller's fields
-    /// (not `self`, which is only `&Self` here), all `Send + 'static`.
-    fn spawn_publish(&self, session: &Arc<TaskScopedAgentSessionApi>, event: InputEvent) {
-        let agent_id = self.card.id().to_string();
-        let session_id = session.session_id().to_string();
-        let task_scoped_session = Arc::clone(session);
-        let event_queue = Arc::clone(&self.event_queue);
-        let task_scheduler = Arc::clone(&self.task_scheduler);
-        let event_handler = Arc::clone(&self.event_handler);
-        let started = Arc::clone(&self.started);
-        let config = self.config.read().unwrap().clone();
-        tokio::spawn(async move {
-            Self::publish_synthetic_event(
-                event_queue,
-                task_scheduler,
-                event_handler,
-                started,
-                config,
-                agent_id,
-                session_id,
-                task_scoped_session,
-                event,
-            )
-            .await;
-        });
-    }
 
     /// Synchronously await enqueue of a synthetic `InputEvent`, mirroring Java
     /// `publishBackgroundDelegationComplete` (enqueue completes before return
@@ -1570,18 +1545,31 @@ impl DuplexControllerApi for DuplexController {
         &self,
         session: &Arc<TaskScopedAgentSessionApi>,
         payload: &RemoteDelegationProgressPayload,
+        query_formatter: Option<&dyn RemoteDelegationProgressQueryFormatter>,
     ) {
-        let event = RemoteDelegationProgressPayload::to_input_event(payload);
-        self.spawn_publish(session, event);
+        let event = RemoteDelegationProgressPayload::to_input_event_with_formatter(
+            payload,
+            query_formatter,
+        );
+        // Java `publishRemoteDelegationProgress` enqueues synchronously (pin +
+        // subscribe + register inside the enqueue). Await it here so a late
+        // synthetic progress event is pinned/subscribed before the caller
+        // continues — a fire-and-forget spawn opened a race where the session
+        // could be torn down before pin/register ran.
+        self.sync_publish(session, event);
     }
 
     fn publish_mcp_async_task_progress(
         &self,
         session: &Arc<TaskScopedAgentSessionApi>,
         payload: &McpAsyncTaskProgressPayload,
+        query_formatter: Option<&dyn McpAsyncTaskProgressQueryFormatter>,
     ) {
-        let event = McpAsyncTaskProgressPayload::to_input_event(payload);
-        self.spawn_publish(session, event);
+        let event =
+            McpAsyncTaskProgressPayload::to_input_event_with_formatter(payload, query_formatter);
+        // Same synchronous-enqueue contract as `publishBackgroundDelegationComplete`
+        // / `publishRemoteDelegationProgress` (Java enqueues before returning).
+        self.sync_publish(session, event);
     }
 }
 

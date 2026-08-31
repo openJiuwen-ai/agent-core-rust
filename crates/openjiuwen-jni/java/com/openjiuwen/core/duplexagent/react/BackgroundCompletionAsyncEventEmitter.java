@@ -7,15 +7,14 @@ package com.openjiuwen.core.duplexagent.react;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSink;
 import com.openjiuwen.core.session.AgentSessionApi;
 import com.openjiuwen.core.duplexagent.stream.AgentStreamEvent;
-import com.openjiuwen.core.duplexagent.stream.AgentStreamEventEmitter;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 
 /**
- * {@link AgentStreamEventEmitter} that forwards agent lifecycle events to the async SSE sink
- * for background delegation completion rounds.
+ * Emitter that forwards agent lifecycle events to the async SSE sink for
+ * background delegation completion rounds.
  */
 public final class BackgroundCompletionAsyncEventEmitter {
 

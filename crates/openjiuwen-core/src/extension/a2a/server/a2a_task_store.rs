@@ -26,9 +26,13 @@
 //! handler calls `create` on new tasks, `update` on existing).
 //!
 //! ## `list` semantics (mirrors Java `RedisA2aTaskStore.list`)
-//! Load all entries under the prefix, filter by `context_id`/`status`, sort by
-//! `status.timestamp` desc (nulls last) then `id` desc, paginate by
-//! `page_token` = previous page's last `id`, apply `history_length` truncation.
+//! Load all entries under the prefix, filter by `context_id` / `status` /
+//! `status_timestamp_after` (strictly after), sort by `status.timestamp` desc
+//! then `id` desc, paginate by `page_token` = previous page's last `id`, and
+//! for each returned task apply `history_length` truncation (defaults to 0 =
+//! empty history, mirroring Java `getEffectiveHistoryLength`) plus
+//! `include_artifacts` pruning (defaults to false = artifacts dropped,
+//! mirroring Java `shouldIncludeArtifacts`).
 
 use std::collections::BTreeMap;
 
@@ -203,9 +207,11 @@ impl TaskStore for RedisA2aTaskStore {
             }
         }
 
-        // Filter by context_id / status (mirrors Java matchesContextId / matchesStatus).
+        // Filter by context_id / status / status_timestamp_after (mirrors Java
+        // matchesContextId / matchesStatus / matchesTimestamp).
         let want_ctx = req.context_id.as_deref();
         let want_status = req.status.as_ref();
+        let want_ts_after = req.status_timestamp_after;
         let mut tasks: Vec<Task> = stored
             .into_iter()
             .filter(|s| {
@@ -217,6 +223,16 @@ impl TaskStore for RedisA2aTaskStore {
                 if let Some(st) = want_status {
                     if s.task.status.state != *st {
                         return false;
+                    }
+                }
+                // Mirror Java `matchesTimestamp`: only tasks whose status
+                // timestamp is strictly *after* the requested instant qualify.
+                // A null timestamp never qualifies when a bound is present
+                // (Java would NPE on `toInstant()`; rust treats it as not-after).
+                if let Some(bound) = want_ts_after {
+                    match s.task.status.timestamp {
+                        Some(ts) if ts > bound => {}
+                        _ => return false,
                     }
                 }
                 true
@@ -272,20 +288,25 @@ impl TaskStore for RedisA2aTaskStore {
             String::new()
         };
 
-        // Apply history_length truncation (mirrors InMemoryTaskStore + Java).
+        // Per-task transform on the page (mirrors Java `transformTask`):
+        // history_length truncation (default 0 → empty, Java
+        // `getEffectiveHistoryLength`) and include_artifacts pruning (default
+        // false → artifacts dropped, Java `shouldIncludeArtifacts`).
+        let want_artifacts = req.include_artifacts == Some(true);
         let page = page
             .into_iter()
             .map(|mut t| {
-                if let Some(hl) = req.history_length {
-                    let hl = hl.max(0) as usize;
-                    if let Some(history) = t.history.as_mut() {
-                        if hl == 0 {
-                            history.clear();
-                        } else if history.len() > hl {
-                            let start = history.len() - hl;
-                            *history = history[start..].to_vec();
-                        }
+                if let Some(history) = t.history.as_mut() {
+                    let hl = req.history_length.unwrap_or(0).max(0) as usize;
+                    if hl == 0 {
+                        history.clear();
+                    } else if history.len() > hl {
+                        let start = history.len() - hl;
+                        *history = history[start..].to_vec();
                     }
+                }
+                if !want_artifacts {
+                    t.artifacts = None;
                 }
                 t
             })
@@ -766,5 +787,117 @@ mod tests {
         let resp = store.list(&req).await.unwrap();
         assert_eq!(resp.tasks.len(), 3);
         assert_eq!(resp.page_size, 50);
+    }
+
+    #[tokio::test]
+    async fn list_filters_by_status_timestamp_after() {
+        let store = RedisA2aTaskStore::in_memory();
+        let now = Utc::now();
+        store
+            .create(make_task_with_ts("old", "c1", TaskState::Working, now - chrono::Duration::seconds(60)))
+            .await
+            .unwrap();
+        store
+            .create(make_task_with_ts("new", "c1", TaskState::Working, now))
+            .await
+            .unwrap();
+        // Tasks with no timestamp (or older than the bound) must be excluded —
+        // mirrors Java `matchesTimestamp` (strictly after).
+        store
+            .create(make_task("untimed", "c1", TaskState::Working))
+            .await
+            .unwrap();
+        let req = ListTasksRequest {
+            context_id: Some("c1".to_string()),
+            status: None,
+            page_size: None,
+            page_token: None,
+            history_length: None,
+            status_timestamp_after: Some(now - chrono::Duration::seconds(30)),
+            include_artifacts: None,
+            tenant: None,
+        };
+        let resp = store.list(&req).await.unwrap();
+        assert_eq!(resp.tasks.len(), 1, "only the strictly-after task qualifies");
+        assert_eq!(resp.tasks[0].id, "new");
+    }
+
+    #[tokio::test]
+    async fn list_prunes_artifacts_unless_include_artifacts() {
+        use a2a::Artifact;
+        let store = RedisA2aTaskStore::in_memory();
+        let mut task = make_task("t1", "c1", TaskState::Completed);
+        task.artifacts = Some(vec![Artifact {
+            artifact_id: "a1".to_string(),
+            name: None,
+            description: None,
+            parts: vec![a2a::Part::text("x")],
+            metadata: None,
+            extensions: None,
+        }]);
+        store.create(task).await.unwrap();
+
+        // Default (None) and Some(false) both drop artifacts (mirrors Java
+        // `shouldIncludeArtifacts` = `includeArtifacts != null && includeArtifacts`).
+        for include_artifacts in [None, Some(false)] {
+            let req = ListTasksRequest {
+                context_id: None,
+                status: None,
+                page_size: None,
+                page_token: None,
+                history_length: None,
+                status_timestamp_after: None,
+                include_artifacts,
+                tenant: None,
+            };
+            let resp = store.list(&req).await.unwrap();
+            assert!(
+                resp.tasks[0].artifacts.is_none(),
+                "artifacts must be pruned for include_artifacts={include_artifacts:?}"
+            );
+        }
+
+        // Some(true) keeps them.
+        let req = ListTasksRequest {
+            context_id: None,
+            status: None,
+            page_size: None,
+            page_token: None,
+            history_length: None,
+            status_timestamp_after: None,
+            include_artifacts: Some(true),
+            tenant: None,
+        };
+        let resp = store.list(&req).await.unwrap();
+        assert_eq!(resp.tasks[0].artifacts.as_ref().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn list_default_history_length_clears_history() {
+        // Java `getEffectiveHistoryLength` defaults to 0 → history emptied when
+        // the request omits history_length. Rust must mirror that (not keep the
+        // full history).
+        let store = RedisA2aTaskStore::in_memory();
+        let mut task = make_task("t1", "c1", TaskState::Working);
+        task.history = Some(vec![
+            Message::new(Role::User, vec![Part::text("1")]),
+            Message::new(Role::Agent, vec![Part::text("2")]),
+        ]);
+        store.create(task).await.unwrap();
+        let req = ListTasksRequest {
+            context_id: None,
+            status: None,
+            page_size: None,
+            page_token: None,
+            history_length: None,
+            status_timestamp_after: None,
+            include_artifacts: None,
+            tenant: None,
+        };
+        let resp = store.list(&req).await.unwrap();
+        assert!(
+            resp.tasks[0].history.as_ref().map(|h| h.is_empty()).unwrap_or(true),
+            "omitted history_length defaults to 0 → history emptied"
+        );
     }
 }

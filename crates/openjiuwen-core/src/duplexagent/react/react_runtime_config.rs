@@ -272,11 +272,13 @@ impl ReactRuntimeConfigBuilder {
     }
     /// Mirror Java `Builder.backgroundCompletion(Object)`: parse a
     /// `BackgroundCompletionPolicy` from a JSON map (demo SPI / config blob).
-    /// Absent or unparsable -> default policy (NONE), same as the Java builder
-    /// falling back to `DEFAULT`.
+    /// Unparsable map -> keep the builder's current policy (explicit value or
+    /// the `DEFAULT` seed), never overwrite with a default (Java keeps the
+    /// current builder default when `fromMap` returns null).
     pub fn background_completion(mut self, value: &serde_json::Value) -> Self {
-        self.background_completion_policy =
-            Some(BackgroundCompletionPolicy::from_map(value).unwrap_or_default());
+        if let Some(policy) = BackgroundCompletionPolicy::from_map(value) {
+            self.background_completion_policy = Some(policy);
+        }
         self
     }
     /// Mirror Java `Builder.mergeFrom(ReactRuntimeConfig)`: copy every field
@@ -408,6 +410,62 @@ mod tests {
     #[should_panic(expected = "reactConfig is required")]
     fn build_without_react_config_panics() {
         ReactRuntimeConfig::builder().system_prompt("p").build();
+    }
+
+    #[test]
+    fn background_completion_parses_valid_map() {
+        use crate::duplexagent::react::background_completion_policy::CommitTarget;
+        let cfg = ReactRuntimeConfig::builder()
+            .react_config(ReActAgentConfig::new())
+            .background_completion(&serde_json::json!({
+                "tool_exposure": {"mode": "all"},
+                "commit_target": "main_shared"
+            }))
+            .build();
+        assert_eq!(
+            cfg.background_completion_policy().commit_target(),
+            CommitTarget::MainShared
+        );
+    }
+
+    #[test]
+    fn background_completion_unparseable_keeps_existing_policy() {
+        use crate::duplexagent::react::background_completion_policy::{
+            CommitTarget, ToolExposureMode,
+        };
+        let explicit = BackgroundCompletionPolicy::builder()
+            .tool_exposure_mode(ToolExposureMode::All)
+            .commit_target(CommitTarget::MainShared)
+            .build();
+        // First set an explicit policy, then an unparseable map must NOT reset
+        // it to NONE/ISOLATED_ONLY (mirrors Java keeping current builder value).
+        let cfg = ReactRuntimeConfig::builder()
+            .react_config(ReActAgentConfig::new())
+            .background_completion_policy(explicit)
+            .background_completion(&serde_json::Value::Null)
+            .build();
+        assert_eq!(
+            cfg.background_completion_policy().tool_exposure_mode(),
+            ToolExposureMode::All
+        );
+        assert_eq!(
+            cfg.background_completion_policy().commit_target(),
+            CommitTarget::MainShared
+        );
+    }
+
+    #[test]
+    fn background_completion_default_seed_when_never_set() {
+        // No explicit policy + unparseable map -> build falls back to DEFAULT.
+        let cfg = ReactRuntimeConfig::builder()
+            .react_config(ReActAgentConfig::new())
+            .background_completion(&serde_json::json!("not-a-map"))
+            .build();
+        use crate::duplexagent::react::background_completion_policy::ToolExposureMode;
+        assert_eq!(
+            cfg.background_completion_policy().tool_exposure_mode(),
+            ToolExposureMode::None
+        );
     }
 
     #[test]

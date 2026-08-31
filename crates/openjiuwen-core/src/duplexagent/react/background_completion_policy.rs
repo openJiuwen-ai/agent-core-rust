@@ -152,7 +152,17 @@ impl BackgroundCompletionPolicy {
             .and_then(|v| v.as_str())
             .map(parse_result_delivery)
             .unwrap_or(ResultDelivery::AsyncSummary);
-        Some(builder.result_delivery(delivery).build())
+        let commit_target = map
+            .get("commit_target")
+            .and_then(|v| v.as_str())
+            .map(parse_commit_target)
+            .unwrap_or(CommitTarget::IsolatedOnly);
+        Some(
+            builder
+                .result_delivery(delivery)
+                .commit_target(commit_target)
+                .build(),
+        )
     }
 }
 
@@ -218,6 +228,13 @@ fn parse_tool_exposure_mode(raw: &str) -> ToolExposureMode {
         "allow_list" => ToolExposureMode::AllowList,
         "deny_list" => ToolExposureMode::DenyList,
         _ => ToolExposureMode::None,
+    }
+}
+
+fn parse_commit_target(raw: &str) -> CommitTarget {
+    match raw.trim().to_uppercase().as_str() {
+        "MAIN_SHARED" => CommitTarget::MainShared,
+        _ => CommitTarget::IsolatedOnly,
     }
 }
 
@@ -323,6 +340,44 @@ mod tests {
         assert!(p.resolve_tools(&[tool("a"), tool("b")]).is_empty());
         assert_eq!(p.max_iterations(), 1);
         assert_eq!(p.result_delivery(), ResultDelivery::AsyncSummary);
+        assert_eq!(p.commit_target(), CommitTarget::IsolatedOnly);
+    }
+
+    #[test]
+    fn commit_target_defaults_isolated_only() {
+        let p = BackgroundCompletionPolicy::builder().build();
+        assert_eq!(p.commit_target(), CommitTarget::IsolatedOnly);
+        assert!(!p.writes_to_main_shared());
+    }
+
+    #[test]
+    fn builder_commit_target_main_shared() {
+        let p = BackgroundCompletionPolicy::builder()
+            .commit_target(CommitTarget::MainShared)
+            .build();
+        assert_eq!(p.commit_target(), CommitTarget::MainShared);
+        assert!(p.writes_to_main_shared());
+    }
+
+    #[test]
+    fn from_map_parses_commit_target() {
+        let raw = json!({
+            "result_delivery": "async_summary",
+            "commit_target": "main_shared"
+        });
+        let p = BackgroundCompletionPolicy::from_map(&raw).unwrap();
+        assert_eq!(p.commit_target(), CommitTarget::MainShared);
+        assert!(p.writes_to_main_shared());
+    }
+
+    #[test]
+    fn from_map_unknown_commit_target_falls_back_isolated() {
+        // Mirrors Java parseEnum: unknown/missing -> default ISOLATED_ONLY.
+        let raw = json!({
+            "commit_target": "bogus"
+        });
+        let p = BackgroundCompletionPolicy::from_map(&raw).unwrap();
+        assert_eq!(p.commit_target(), CommitTarget::IsolatedOnly);
     }
 
     #[test]

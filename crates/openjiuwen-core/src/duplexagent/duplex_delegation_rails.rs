@@ -38,9 +38,8 @@ use crate::common::exception::BaseError;
 use crate::context_engine::engine::ContextEngine;
 use crate::duplexagent::async_tasks::rails::mcp_input_resp_rail::McpInputRespRail;
 use crate::duplexagent::base::{DuplexControllerConfig, RailRole, WorkerBgHistoryMode};
-use crate::duplexagent::delegation::remote_agent_delegation_rail::{
-    HostDelegationRail, WorkerInterruptRail,
-};
+use crate::duplexagent::delegation::in_flight_local_tool_interrupt_rail::InFlightLocalToolInterruptRail;
+use crate::duplexagent::delegation::remote_agent_delegation_rail::HostDelegationRail;
 use crate::duplexagent::duplex_react_agent::DuplexReActAgent;
 use crate::duplexagent::react::background_history_rail::{
     BackgroundHistoryMode, BackgroundHistoryRail,
@@ -155,9 +154,8 @@ impl DuplexDelegationRails {
 
     /// 1:1 static factory for the DA worker interrupt rail - mirrors Java
     /// `forWorker()` (returns `InFlightLocalToolInterruptRail`, priority 21).
-    /// Rust wraps the sunk static decision logic in [`WorkerInterruptRail`].
     pub fn for_worker() -> Box<dyn AgentRail> {
-        Box::new(WorkerInterruptRail)
+        Box::new(InFlightLocalToolInterruptRail)
     }
 
     /// 1:1 static factory for the standard DA UA-atomicity stack: the
