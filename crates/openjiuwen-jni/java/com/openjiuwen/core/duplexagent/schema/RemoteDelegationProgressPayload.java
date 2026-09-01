@@ -4,6 +4,7 @@
 
 package com.openjiuwen.core.duplexagent.schema;
 
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskContracts;
 import com.openjiuwen.core.controller.schema.DataFrame;
 import com.openjiuwen.core.controller.schema.Event;
 import com.openjiuwen.core.controller.schema.InputEvent;
@@ -162,25 +163,25 @@ public final class RemoteDelegationProgressPayload {
             throw new IllegalArgumentException("payload is required");
         }
         InputEvent event = new InputEvent(List.of(new DataFrame.TextDataFrame(buildSyntheticUserQuery(payload))));
-        event.getMetadata().put(InFlightDelegationKeys.METADATA_EVENT_REMOTE_DELEGATION_PROGRESS, true);
-        event.getMetadata().put(InFlightDelegationKeys.METADATA_EVENT_PROGRESS_STAGE, payload.getStage());
+        event.getMetadata().put(McpAsyncTaskContracts.METADATA_EVENT_REMOTE_DELEGATION_PROGRESS, true);
+        event.getMetadata().put(McpAsyncTaskContracts.METADATA_EVENT_PROGRESS_STAGE, payload.getStage());
         if (payload.getMcpTaskId() != null) {
-            event.getMetadata().put(InFlightDelegationKeys.METADATA_EVENT_MCP_TASK_ID, payload.getMcpTaskId());
+            event.getMetadata().put(McpAsyncTaskContracts.METADATA_EVENT_MCP_TASK_ID, payload.getMcpTaskId());
         }
         if (payload.getCorrelationId() != null) {
-            event.getMetadata().put(InFlightDelegationKeys.METADATA_EVENT_CORRELATION_ID, payload.getCorrelationId());
+            event.getMetadata().put(McpAsyncTaskContracts.METADATA_EVENT_CORRELATION_ID, payload.getCorrelationId());
         }
         if (payload.getToolName() != null) {
-            event.getMetadata().put(InFlightDelegationKeys.METADATA_EVENT_TOOL_NAME, payload.getToolName());
+            event.getMetadata().put(McpAsyncTaskContracts.METADATA_EVENT_TOOL_NAME, payload.getToolName());
         }
         if (payload.getCallId() != null) {
-            event.getMetadata().put(InFlightDelegationKeys.METADATA_EVENT_CALL_ID, payload.getCallId());
+            event.getMetadata().put(McpAsyncTaskContracts.METADATA_EVENT_CALL_ID, payload.getCallId());
         }
         if (payload.getA2aTaskId() != null) {
-            event.getMetadata().put(InFlightDelegationKeys.METADATA_EVENT_A2A_TASK_ID, payload.getA2aTaskId());
+            event.getMetadata().put(McpAsyncTaskContracts.METADATA_EVENT_A2A_TASK_ID, payload.getA2aTaskId());
         }
         event.getMetadata().put(
-                InFlightDelegationKeys.METADATA_EVENT_REMOTE_DELEGATION_PAYLOAD,
+                McpAsyncTaskContracts.METADATA_EVENT_REMOTE_DELEGATION_PAYLOAD,
                 new LinkedHashMap<>(payload.toProgressMap()));
         return event;
     }
@@ -190,7 +191,7 @@ public final class RemoteDelegationProgressPayload {
             return false;
         }
         return Boolean.TRUE.equals(
-                event.getMetadata().get(InFlightDelegationKeys.METADATA_EVENT_REMOTE_DELEGATION_PROGRESS));
+                event.getMetadata().get(McpAsyncTaskContracts.METADATA_EVENT_REMOTE_DELEGATION_PROGRESS));
     }
 
     public static boolean isRemoteDelegationProgressTask(Task task) {
@@ -198,14 +199,14 @@ public final class RemoteDelegationProgressPayload {
             return false;
         }
         return Boolean.TRUE.equals(
-                task.getMetadata().get(InFlightDelegationKeys.METADATA_EVENT_REMOTE_DELEGATION_PROGRESS));
+                task.getMetadata().get(McpAsyncTaskContracts.METADATA_EVENT_REMOTE_DELEGATION_PROGRESS));
     }
 
     public static String readProgressStage(Task task) {
         if (task == null || task.getMetadata() == null) {
             return "";
         }
-        Object stage = task.getMetadata().get(InFlightDelegationKeys.METADATA_EVENT_PROGRESS_STAGE);
+        Object stage = task.getMetadata().get(McpAsyncTaskContracts.METADATA_EVENT_PROGRESS_STAGE);
         return stage != null ? String.valueOf(stage) : "";
     }
 
@@ -213,7 +214,7 @@ public final class RemoteDelegationProgressPayload {
         if (task == null || task.getMetadata() == null) {
             return null;
         }
-        Object mcpTaskId = task.getMetadata().get(InFlightDelegationKeys.METADATA_EVENT_MCP_TASK_ID);
+        Object mcpTaskId = task.getMetadata().get(McpAsyncTaskContracts.METADATA_EVENT_MCP_TASK_ID);
         return mcpTaskId != null ? String.valueOf(mcpTaskId) : null;
     }
 
@@ -222,7 +223,7 @@ public final class RemoteDelegationProgressPayload {
         if (task == null || task.getMetadata() == null) {
             return null;
         }
-        Object raw = task.getMetadata().get(InFlightDelegationKeys.METADATA_EVENT_REMOTE_DELEGATION_PAYLOAD);
+        Object raw = task.getMetadata().get(McpAsyncTaskContracts.METADATA_EVENT_REMOTE_DELEGATION_PAYLOAD);
         if (!(raw instanceof Map<?, ?> map) || map.isEmpty()) {
             return null;
         }
@@ -242,18 +243,18 @@ public final class RemoteDelegationProgressPayload {
             target.setMetadata(new HashMap<>());
         }
         target.getMetadata().put(
-                InFlightDelegationKeys.METADATA_EVENT_REMOTE_DELEGATION_PROGRESS, true);
+                McpAsyncTaskContracts.METADATA_EVENT_REMOTE_DELEGATION_PROGRESS, true);
         for (String key : List.of(
-                InFlightDelegationKeys.METADATA_EVENT_PROGRESS_STAGE,
-                InFlightDelegationKeys.METADATA_EVENT_MCP_TASK_ID,
-                InFlightDelegationKeys.METADATA_EVENT_CORRELATION_ID,
-                InFlightDelegationKeys.METADATA_EVENT_TOOL_NAME,
-                InFlightDelegationKeys.METADATA_EVENT_CALL_ID,
-                InFlightDelegationKeys.METADATA_EVENT_A2A_TASK_ID,
-                InFlightDelegationKeys.METADATA_EVENT_REMOTE_DELEGATION_PAYLOAD)) {
+                McpAsyncTaskContracts.METADATA_EVENT_PROGRESS_STAGE,
+                McpAsyncTaskContracts.METADATA_EVENT_MCP_TASK_ID,
+                McpAsyncTaskContracts.METADATA_EVENT_CORRELATION_ID,
+                McpAsyncTaskContracts.METADATA_EVENT_TOOL_NAME,
+                McpAsyncTaskContracts.METADATA_EVENT_CALL_ID,
+                McpAsyncTaskContracts.METADATA_EVENT_A2A_TASK_ID,
+                McpAsyncTaskContracts.METADATA_EVENT_REMOTE_DELEGATION_PAYLOAD)) {
             Object value = source.getMetadata().get(key);
             if (value != null) {
-                if (InFlightDelegationKeys.METADATA_EVENT_REMOTE_DELEGATION_PAYLOAD.equals(key)
+                if (McpAsyncTaskContracts.METADATA_EVENT_REMOTE_DELEGATION_PAYLOAD.equals(key)
                         && value instanceof Map<?, ?> map) {
                     Map<String, Object> copy = new LinkedHashMap<>();
                     map.forEach((entryKey, entryValue) -> copy.put(String.valueOf(entryKey), entryValue));

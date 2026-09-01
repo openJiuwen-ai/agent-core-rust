@@ -24,9 +24,8 @@ import com.openjiuwen.core.common.schema.BridgeMappers;
  * <p>Rail/callback dispatch: the 4-arg {@link #dispatchCallback} is the
  * duplex counterpart of {@link JniReActAgent#dispatchCallback}, the only
  * difference being it sets {@code ctx.agent = agent} (the Java
- * {@code DuplexReActAgent} instance passed at register time, which itself
- * {@code implements DuplexHostAgent}). This lets delegation rails
- * ({@code InFlightLocalToolInterruptRail}) reach
+ * {@code DuplexReActAgent} instance passed at register time). This lets
+ * delegation rails ({@code InFlightLocalToolInterruptRail}) reach
  * {@code ctx.getAgent().getDuplexController().getConfig()} on the rust path.
  * The singleagent 3-arg {@link JniReActAgent#dispatchCallback} is untouched —
  * fully isolated.
@@ -278,6 +277,15 @@ public class JniDuplexReActAgent {
      */
     public native void setMcpAsyncTaskResultSink(Object sink);
 
+    /**
+     * Push the DA MCP resume-hint template into the rust ability-manager prompt
+     * config ({@code McpInputRespRail} builds the resume hint with it). Blank
+     * templates are rejected on the rust side (mirrors the Java setter).
+     *
+     * @param template custom resume-hint template with {@code {mcp_task_id}} etc. placeholders
+     */
+    public native void setDelegateResumeHintTemplate(String template);
+
     public native String publishBackgroundComplete(String sessionId, String payloadJson);
 
     /**
@@ -306,7 +314,7 @@ public class JniDuplexReActAgent {
      * and registers it via {@code register_rail}. The Rust react_loop fires
      * the matching event method; the rail then calls back into Java with an
      * {@code AgentCallbackContext} whose {@code agent} field is set to the
-     * passed {@code agent} (a {@code DuplexHostAgent}).
+     * passed {@code agent} (the Java {@code DuplexReActAgent}).
      *
      * @param eventOrdinal  the {@link com.openjiuwen.core.singleagent.rail.AgentCallbackEvent#ordinal()}
      * @param callback      Java {@code Consumer<AgentCallbackContext>} (opaque Object)
@@ -350,12 +358,11 @@ public class JniDuplexReActAgent {
      * Duplex counterpart of
      * {@link JniReActAgent#dispatchCallback(Object, String, String)}: same
      * parseInputs/GSON logic, but sets {@code ctx.agent = agent} (the Java
-     * {@code DuplexReActAgent} passed at register time, a
-     * {@code DuplexHostAgent}) so delegation rails that depend on
-     * {@code ctx.getAgent()} work on the rust path.
+     * {@code DuplexReActAgent} passed at register time) so delegation rails
+     * that depend on {@code ctx.getAgent()} work on the rust path.
      *
      * <p>Also applies {@code roundContextJson} onto
-     * {@link com.openjiuwen.core.duplexagent.schema.ReactRoundContext} so Java
+     * {@link com.openjiuwen.core.duplexagent.DuplexRoundContext} so Java
      * rails see the same background-completion / progress TLS flags the rust
      * react loop bound (task-local → Java ThreadLocal parity).
      *
@@ -502,7 +509,7 @@ public class JniDuplexReActAgent {
     }
 
     /**
-     * Mirror rust {@code react_round_context} onto Java {@code ReactRoundContext}.
+     * Mirror rust {@code react_round_context} onto Java {@code DuplexRoundContext}.
      * Each dispatch sets flags explicitly (including clearing when false) so a
      * worker thread reused across rounds does not leak stale TLS.
      */
@@ -519,29 +526,29 @@ public class JniDuplexReActAgent {
             java.util.Map<String, Object> map = (java.util.Map<String, Object>) raw;
 
             Object taskId = map.get("task_id");
-            com.openjiuwen.core.duplexagent.schema.ReactRoundContext.bindTaskScope(
+            com.openjiuwen.core.duplexagent.DuplexRoundContext.bindTaskScope(
                     taskId != null ? String.valueOf(taskId) : null);
 
             Object ua = map.get("ua_turn_seq");
             if (ua instanceof Number n) {
-                com.openjiuwen.core.duplexagent.schema.ReactRoundContext.bindUaTurnSeq(n.intValue());
+                com.openjiuwen.core.duplexagent.DuplexRoundContext.bindUaTurnSeq(n.intValue());
             } else {
-                com.openjiuwen.core.duplexagent.schema.ReactRoundContext.bindUaTurnSeq(-1);
+                com.openjiuwen.core.duplexagent.DuplexRoundContext.bindUaTurnSeq(-1);
             }
 
             boolean bg = Boolean.TRUE.equals(map.get("background_completion"))
                     || "true".equalsIgnoreCase(String.valueOf(map.get("background_completion")));
-            com.openjiuwen.core.duplexagent.schema.ReactRoundContext.bindBackgroundCompletionRound(bg);
+            com.openjiuwen.core.duplexagent.DuplexRoundContext.bindBackgroundCompletionRound(bg);
 
             Object stamp = map.get("stamp_round");
             if (stamp instanceof Number n) {
-                com.openjiuwen.core.duplexagent.schema.ReactRoundContext.setStampRound(n.intValue());
+                com.openjiuwen.core.duplexagent.DuplexRoundContext.setStampRound(n.intValue());
             } else {
-                com.openjiuwen.core.duplexagent.schema.ReactRoundContext.clearStampRound();
+                com.openjiuwen.core.duplexagent.DuplexRoundContext.clearStampRound();
             }
 
             Object stage = map.get("progress_stage");
-            com.openjiuwen.core.duplexagent.schema.ReactRoundContext.bindRemoteDelegationProgressStage(
+            com.openjiuwen.core.duplexagent.DuplexRoundContext.bindRemoteDelegationProgressStage(
                     stage != null ? String.valueOf(stage) : null);
 
             Object progressPayload = map.get("progress_payload");
@@ -553,11 +560,11 @@ public class JniDuplexReActAgent {
                 if (!adapted.containsKey("source_agent") && adapted.get("tool_name") != null) {
                     adapted.put("source_agent", adapted.get("tool_name"));
                 }
-                com.openjiuwen.core.duplexagent.schema.ReactRoundContext.bindRemoteDelegationProgressPayload(
+                com.openjiuwen.core.duplexagent.DuplexRoundContext.bindRemoteDelegationProgressPayload(
                         com.openjiuwen.core.duplexagent.schema.RemoteDelegationProgressPayload
                                 .fromProgressMap(adapted));
             } else {
-                com.openjiuwen.core.duplexagent.schema.ReactRoundContext
+                com.openjiuwen.core.duplexagent.DuplexRoundContext
                         .bindRemoteDelegationProgressPayload(null);
             }
 
@@ -565,11 +572,11 @@ public class JniDuplexReActAgent {
             if (mcpProgress instanceof java.util.Map<?, ?> mm) {
                 java.util.Map<String, Object> adapted = new java.util.LinkedHashMap<>();
                 mm.forEach((k, v) -> adapted.put(String.valueOf(k), v));
-                com.openjiuwen.core.duplexagent.schema.ReactRoundContext.bindMcpAsyncTaskProgressPayload(
+                com.openjiuwen.core.duplexagent.DuplexRoundContext.bindMcpAsyncTaskProgressPayload(
                         com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskProgressPayload
                                 .fromProgressMap(adapted));
             } else {
-                com.openjiuwen.core.duplexagent.schema.ReactRoundContext
+                com.openjiuwen.core.duplexagent.DuplexRoundContext
                         .bindMcpAsyncTaskProgressPayload(null);
             }
         } catch (Exception e) {
@@ -661,7 +668,7 @@ public class JniDuplexReActAgent {
         }
         boolean suppress = ctx.getExtra() != null
                 && Boolean.TRUE.equals(ctx.getExtra().get(
-                        com.openjiuwen.core.duplexagent.schema.InFlightDelegationKeys.SUPPRESS_TOOL_RESULT));
+                        com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskContracts.SUPPRESS_TOOL_RESULT));
         out.put("suppress_tool_result", suppress);
         java.util.Map<String, Object> extraOut = wireSafeExtra(ctx.getExtra());
         if (!extraOut.isEmpty()) {

@@ -2,7 +2,7 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
-package com.openjiuwen.core.duplexagent.async;
+package com.openjiuwen.jni;
 
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;

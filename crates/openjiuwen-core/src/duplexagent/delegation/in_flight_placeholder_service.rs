@@ -96,35 +96,11 @@ use super::superseded_host_task_store::SupersededHostTaskStore;
 pub struct CommitResult {
     pub superseded_host_task_ids: HashSet<String>,
     pub abandoned_call_ids: HashSet<String>,
-    /// Placeholders to mirror into the JVM registry *after* the caller releases
-    /// `context_engine` (JNI mirror must not run while that lock is held).
-    pub jvm_mirrors: Vec<JvmPlaceholderMirror>,
-}
-
-/// One T*A* placeholder commit that the JNI host should dual-write into the
-/// JVM `InFlightDelegationRegistry` / `SupersededHostTaskStore`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JvmPlaceholderMirror {
-    pub call_id: String,
-    pub tool_name: String,
-    pub host_task_id: String,
 }
 
 impl CommitResult {
     pub fn empty() -> Self {
         Self::default()
-    }
-
-    /// Fire deferred JVM mirrors (no-op when the JNI hook is unset).
-    pub fn flush_jvm_mirrors(&self, session_id: &str) {
-        for m in &self.jvm_mirrors {
-            super::barge_jvm_mirror::mirror_placeholder_committed(
-                session_id,
-                &m.call_id,
-                &m.tool_name,
-                &m.host_task_id,
-            );
-        }
     }
 }
 
@@ -233,7 +209,6 @@ impl InFlightPlaceholderService {
         log::info!("{scan_msg}");
         let mut superseded_hosts: HashSet<String> = HashSet::new();
         let mut abandoned_calls: HashSet<String> = HashSet::new();
-        let mut jvm_mirrors: Vec<JvmPlaceholderMirror> = Vec::new();
 
         for delegation in InFlightDelegationRegistry::list_needing_placeholder(session) {
             if default_registry().is_gated(&session_id, delegation.call_id()) {
@@ -282,7 +257,6 @@ impl InFlightPlaceholderService {
                 session,
                 &with_host,
                 resolved_formatter,
-                &mut jvm_mirrors,
             )
             .await;
             Self::remember_supersede(
@@ -352,7 +326,6 @@ impl InFlightPlaceholderService {
                 session,
                 &delegation,
                 resolved_formatter,
-                &mut jvm_mirrors,
             )
             .await;
             Self::remember_supersede(
@@ -390,7 +363,6 @@ impl InFlightPlaceholderService {
         CommitResult {
             superseded_host_task_ids: superseded_hosts,
             abandoned_call_ids: abandoned_calls,
-            jvm_mirrors,
         }
     }
 
@@ -567,7 +539,6 @@ impl InFlightPlaceholderService {
         session: &AgentSessionApi,
         delegation: &InFlightDelegation,
         formatter: &dyn InFlightPlaceholderFormatter,
-        jvm_mirrors: &mut Vec<JvmPlaceholderMirror>,
     ) {
         let call_id = delegation.call_id().to_string();
         let tool_name = delegation.tool_name().to_string();
@@ -645,14 +616,6 @@ impl InFlightPlaceholderService {
              A:{},rail=in_flight_a",
             call_id, tool_name, host_task_id, call_id, t_content, a_content
         ));
-        // Defer JVM dual-write until the caller drops `context_engine` — mirroring
-        // inline used ForwardingAgentSessionApi→nativeUpdateState and hung the
-        // streamCb worker before ParallelCoordinator.
-        jvm_mirrors.push(JvmPlaceholderMirror {
-            call_id,
-            tool_name,
-            host_task_id,
-        });
     }
 
     fn one_line(text: &str) -> String {

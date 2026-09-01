@@ -2,7 +2,7 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
-package com.openjiuwen.core.duplexagent;
+package com.openjiuwen.core.duplexagent.stream;
 
 import com.google.gson.Gson;
 import com.openjiuwen.core.common.logging.Loggers;
@@ -19,7 +19,7 @@ import java.util.concurrent.locks.LockSupport;
 /**
  * JNI stream helpers for {@link DuplexReActAgent}: callback iterator + collect-all parse.
  */
-final class DuplexStreamSupport {
+public final class DuplexStreamSupport {
 
     /**
      * Park duration before starting {@code streamCb} on first {@link Iterator#hasNext()}.
@@ -54,7 +54,7 @@ final class DuplexStreamSupport {
      * @return iterator, or {@code null} when {@code jniAgent} is null
      */
     @SuppressWarnings("unchecked")
-    static Iterator<Object> streamViaCallback(
+    public static Iterator<Object> streamViaCallback(
             JniDuplexReActAgent jniAgent,
             Gson gson,
             String inputsJson,
@@ -182,7 +182,7 @@ final class DuplexStreamSupport {
      * @return list of chunks, or {@code null} when unusable
      */
     @SuppressWarnings("unchecked")
-    static List<Object> parseStreamChunks(Gson gson, String chunksJson) {
+    public static List<Object> parseStreamChunks(Gson gson, String chunksJson) {
         if (chunksJson == null || chunksJson.isBlank()) {
             return null;
         }

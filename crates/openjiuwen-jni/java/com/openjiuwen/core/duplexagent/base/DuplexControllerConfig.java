@@ -12,7 +12,7 @@ import com.openjiuwen.core.controller.ControllerConfig;
 public class DuplexControllerConfig extends ControllerConfig {
 
     /**
-     * Which built-in {@link com.openjiuwen.core.duplexagent.DuplexDelegationRails} bundle
+     * Which built-in duplex rail bundle
      * {@link com.openjiuwen.core.duplexagent.DuplexReActAgent#configure} should install.
      */
     public enum RailRole {
@@ -26,7 +26,7 @@ public class DuplexControllerConfig extends ControllerConfig {
 
     /**
      * Background-history mode for {@link RailRole#WORKER} (mirrors
-     * {@link com.openjiuwen.core.duplexagent.DuplexDelegationRails.WorkerBgHistory}).
+     * rust-core background-history mode).
      */
     public enum WorkerBgHistoryMode {
         ISOLATED,
@@ -48,7 +48,7 @@ public class DuplexControllerConfig extends ControllerConfig {
     /** Built-in duplex rail bundle role; applied on {@code DuplexReActAgent.configure}. */
     private RailRole railRole = RailRole.NONE;
     private WorkerBgHistoryMode workerBgHistoryMode = WorkerBgHistoryMode.ISOLATED;
-    /** When true, install {@code DuplexDelegationRails.forMcpInputResp()}. */
+    /** When true, install the rust-core mcp_input_resp rail (JVM twin removed). */
     private boolean enableMcpInputResp;
 
     public String getDefaultTaskType() {

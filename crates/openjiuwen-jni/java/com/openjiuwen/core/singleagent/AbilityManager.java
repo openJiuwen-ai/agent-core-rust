@@ -188,7 +188,7 @@ public class AbilityManager {
                                 @SuppressWarnings("unchecked")
                                 java.util.Map<String, Object> resultMap =
                                         (java.util.Map<String, Object>) map;
-                                com.openjiuwen.core.duplexagent.JniRemoteToolColumn.flushFinalOutput(
+                                com.openjiuwen.jni.JniRemoteToolColumn.flushFinalOutput(
                                         resultMap, agentName, hostCallId);
                             }
                             Loggers.AGENT.info(

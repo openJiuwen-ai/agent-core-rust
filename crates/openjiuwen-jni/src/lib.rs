@@ -24,6 +24,7 @@ mod jni_gated_barge_cancel;
 mod jni_inmemory_checkpointer;
 mod jni_jul_log;
 mod jni_mcp;
+mod jni_mcp_async_prompt;
 mod jni_mcp_async_sink;
 mod jni_mcp_async_task_ops;
 mod jni_model;
@@ -100,6 +101,7 @@ pub extern "system" fn JNI_OnLoad(
     jni_remote_tool_column::register_methods(&mut env);
     jni_mcp_async_task_ops::register_mcp_async_task_ops_methods(&mut env);
     jni_mcp_async_sink::register_mcp_async_sink_methods(&mut env);
+    jni_mcp_async_prompt::register_mcp_async_prompt_methods(&mut env);
     jni_agent_session::register_agent_session_methods(&mut env);
     jni_barge_mirror::register_barge_mirror(&mut env);
     jni_gated_barge_cancel::register_gated_barge_cancel_methods(&mut env);

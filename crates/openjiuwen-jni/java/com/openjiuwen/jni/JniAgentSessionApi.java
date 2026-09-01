@@ -93,6 +93,46 @@ public final class JniAgentSessionApi {
      */
     public static native String nativeGetStateBySessionId(String sessionId, String key);
 
+    // --- rust-backed thin shells for DuplexDelegationSession (rust core owns the stores) ---
+
+    public static native void nativeUpsertPending(
+            String sessionId,
+            String remoteAgentId,
+            String childConversationId,
+            String a2aTaskId,
+            String mcpTaskId,
+            String pendingPrompt,
+            String remoteBaseUrl,
+            boolean asyncMcpInFlight);
+
+    public static native void nativeClearPending(String sessionId);
+
+    public static native void nativeParkGatedTool(
+            String sessionId,
+            String callId,
+            String toolName,
+            String argumentsJson,
+            String hostTaskId,
+            String originalUserQuery);
+
+    public static native boolean nativeHasLiveOpen(String sessionId, String agentId);
+
+    /** JSON array of other live {@code *-agent} tool names (empty on no live session). */
+    public static native String nativeOtherLiveRemoteAgentIds(String sessionId, String excludeAgentId);
+
+    public static native void nativeRegisterLiveOpenForTests(
+            String sessionId,
+            String callId,
+            String toolName,
+            String userQuery,
+            String hostTaskId,
+            int uaTurnSeq);
+
+    public static native void nativeClearLiveOpenForTests(String sessionId);
+
+    /** JSON of the handoff force-finish result map (rust-authoritative). */
+    public static native String nativeHandoffForceFinishResult();
+
     /**
      * Merge global state into the live Rust duplex session (DemoA2aScopeRail writeback).
      */

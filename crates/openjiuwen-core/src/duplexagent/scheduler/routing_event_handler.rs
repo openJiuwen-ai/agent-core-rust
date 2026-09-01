@@ -427,9 +427,6 @@ impl RoutingEventHandler {
             )
             .await
         };
-        // JNI mirror must run *after* context_engine is released (see
-        // JniBargeMirrorBridge / CommitResult::flush_jvm_mirrors).
-        commit_result.flush_jvm_mirrors(session.session_id());
         Self::cancel_superseded_host_tasks(&commit_result);
     }
 

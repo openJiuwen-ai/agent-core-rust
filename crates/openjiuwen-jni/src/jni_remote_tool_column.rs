@@ -9,8 +9,8 @@ use jni::sys::jboolean;
 use jni::JNIEnv;
 use openjiuwen_core::duplexagent::remote_a2a_stream_bridge;
 
-const CLASS_PATH: &str = "com/openjiuwen/core/duplexagent/JniRemoteToolColumn";
-const LIVE_PUSH_CLASS: &str = "com/openjiuwen/core/duplexagent/LiveToolColumnLivePush";
+const CLASS_PATH: &str = "com/openjiuwen/jni/JniRemoteToolColumn";
+const LIVE_PUSH_CLASS: &str = "com/openjiuwen/jni/LiveToolColumnLivePush";
 
 pub fn register_methods(env: &mut JNIEnv) {
     let methods = [

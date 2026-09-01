@@ -6,66 +6,179 @@ package com.openjiuwen.core.duplexagent;
 
 import com.openjiuwen.core.context.ContextEngine;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskProgressPayload;
-import com.openjiuwen.core.duplexagent.schema.ReactRoundContext;
+import com.openjiuwen.core.duplexagent.schema.RemoteDelegationProgressPayload;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
 
 /**
- * Public round-context API for application rails. Prefer this over
- * {@link ReactRoundContext} under {@code duplexagent.schema}.
+ * Thread-local host React round context shared by orchestration (rust core via the JNI mirror in
+ * {@code JniDuplexReActAgent}) and capability rails ({@code delegation}/{@code mcp}).
+ * <p>
+ * Mirrors rust {@code duplex_round_context.rs} / {@code react_round_context.rs}: the rust react
+ * loop binds state, {@code JniDuplexReActAgent.applyRoundContext} mirrors it onto these
+ * ThreadLocals on every rail dispatch, and JVM-side demo rails read it.
+ * <p>
+ * Formerly split between this facade and {@code schema.ReactRoundContext}; merged here so the
+ * JVM schema package only carries the cross-JNI interface types.
  */
 public final class DuplexRoundContext {
 
-    public static final String FORCE_FINISH_TA_ASSISTANT = ReactRoundContext.FORCE_FINISH_TA_ASSISTANT;
-    public static final String CONTEXT_ENGINE_EXTRA_KEY = ReactRoundContext.CONTEXT_ENGINE_EXTRA_KEY;
+    public static final String FORCE_FINISH_TA_ASSISTANT = "force_finish_ta_assistant";
+
+    public static final String CONTEXT_ENGINE_EXTRA_KEY = "_react_context_engine";
+
+    private static final ThreadLocal<String> CURRENT_TASK_ID = new ThreadLocal<>();
+    private static final ThreadLocal<Integer> CURRENT_STAMP_ROUND = new ThreadLocal<>();
+    private static final ThreadLocal<Integer> CURRENT_UA_TURN_SEQ = new ThreadLocal<>();
+    private static final ThreadLocal<Boolean> CURRENT_BACKGROUND_COMPLETION_ROUND = new ThreadLocal<>();
+    private static final ThreadLocal<String> CURRENT_REMOTE_DELEGATION_PROGRESS_STAGE = new ThreadLocal<>();
+    private static final ThreadLocal<RemoteDelegationProgressPayload> CURRENT_REMOTE_DELEGATION_PROGRESS_PAYLOAD =
+            new ThreadLocal<>();
+    private static final ThreadLocal<McpAsyncTaskProgressPayload> CURRENT_MCP_ASYNC_TASK_PROGRESS_PAYLOAD =
+            new ThreadLocal<>();
 
     private DuplexRoundContext() {
     }
 
     public static void bindTaskScope(String taskId) {
-        ReactRoundContext.bindTaskScope(taskId);
+        if (taskId == null || taskId.isBlank()) {
+            CURRENT_TASK_ID.remove();
+        } else {
+            CURRENT_TASK_ID.set(taskId);
+        }
+        CURRENT_STAMP_ROUND.remove();
+    }
+
+    public static void bindUaTurnSeq(int uaTurnSeq) {
+        if (uaTurnSeq >= 0) {
+            CURRENT_UA_TURN_SEQ.set(uaTurnSeq);
+        } else {
+            CURRENT_UA_TURN_SEQ.remove();
+        }
     }
 
     public static void bindBackgroundCompletionRound(boolean enabled) {
-        ReactRoundContext.bindBackgroundCompletionRound(enabled);
+        if (enabled) {
+            CURRENT_BACKGROUND_COMPLETION_ROUND.set(Boolean.TRUE);
+        } else {
+            CURRENT_BACKGROUND_COMPLETION_ROUND.remove();
+        }
     }
 
     public static boolean isBackgroundCompletionRound() {
-        return ReactRoundContext.isBackgroundCompletionRound();
+        return Boolean.TRUE.equals(CURRENT_BACKGROUND_COMPLETION_ROUND.get());
     }
 
-    public static void clearTaskScope() {
-        ReactRoundContext.clearTaskScope();
+    public static void bindRemoteDelegationProgressStage(String stage) {
+        if (stage != null && !stage.isBlank()) {
+            CURRENT_REMOTE_DELEGATION_PROGRESS_STAGE.set(stage);
+        } else {
+            CURRENT_REMOTE_DELEGATION_PROGRESS_STAGE.remove();
+        }
     }
 
     public static String getRemoteDelegationProgressStage() {
-        return ReactRoundContext.getRemoteDelegationProgressStage();
+        return CURRENT_REMOTE_DELEGATION_PROGRESS_STAGE.get();
     }
 
+    public static void bindRemoteDelegationProgressPayload(RemoteDelegationProgressPayload payload) {
+        if (payload != null) {
+            CURRENT_REMOTE_DELEGATION_PROGRESS_PAYLOAD.set(payload);
+        } else {
+            CURRENT_REMOTE_DELEGATION_PROGRESS_PAYLOAD.remove();
+        }
+    }
+
+    public static RemoteDelegationProgressPayload getRemoteDelegationProgressPayload() {
+        return CURRENT_REMOTE_DELEGATION_PROGRESS_PAYLOAD.get();
+    }
+
+    /** Stage from bound payload, else thread-local stage string. */
     public static String remoteProgressStage() {
-        return ReactRoundContext.remoteProgressStage();
+        RemoteDelegationProgressPayload payload = getRemoteDelegationProgressPayload();
+        if (payload != null && payload.getStage() != null && !payload.getStage().isBlank()) {
+            return payload.getStage();
+        }
+        return getRemoteDelegationProgressStage();
     }
 
     public static String remoteProgressMessage() {
-        return ReactRoundContext.remoteProgressMessage();
+        RemoteDelegationProgressPayload payload = getRemoteDelegationProgressPayload();
+        return payload != null ? payload.getMessage() : null;
     }
 
     public static String remoteProgressMcpTaskId() {
-        return ReactRoundContext.remoteProgressMcpTaskId();
+        RemoteDelegationProgressPayload payload = getRemoteDelegationProgressPayload();
+        return payload != null ? payload.getMcpTaskId() : null;
     }
 
     public static String remoteProgressA2aTaskId() {
-        return ReactRoundContext.remoteProgressA2aTaskId();
+        RemoteDelegationProgressPayload payload = getRemoteDelegationProgressPayload();
+        return payload != null ? payload.getA2aTaskId() : null;
     }
 
     public static String remoteProgressToolName() {
-        return ReactRoundContext.remoteProgressToolName();
+        RemoteDelegationProgressPayload payload = getRemoteDelegationProgressPayload();
+        return payload != null ? payload.getToolName() : null;
+    }
+
+    public static void bindMcpAsyncTaskProgressPayload(McpAsyncTaskProgressPayload payload) {
+        if (payload != null) {
+            CURRENT_MCP_ASYNC_TASK_PROGRESS_PAYLOAD.set(payload);
+        } else {
+            CURRENT_MCP_ASYNC_TASK_PROGRESS_PAYLOAD.remove();
+        }
     }
 
     public static McpAsyncTaskProgressPayload getMcpAsyncTaskProgressPayload() {
-        return ReactRoundContext.getMcpAsyncTaskProgressPayload();
+        return CURRENT_MCP_ASYNC_TASK_PROGRESS_PAYLOAD.get();
+    }
+
+    public static void clearTaskScope() {
+        CURRENT_TASK_ID.remove();
+        CURRENT_STAMP_ROUND.remove();
+        CURRENT_UA_TURN_SEQ.remove();
+        CURRENT_BACKGROUND_COMPLETION_ROUND.remove();
+        CURRENT_REMOTE_DELEGATION_PROGRESS_STAGE.remove();
+        CURRENT_REMOTE_DELEGATION_PROGRESS_PAYLOAD.remove();
+        CURRENT_MCP_ASYNC_TASK_PROGRESS_PAYLOAD.remove();
+    }
+
+    public static String currentTaskId() {
+        return CURRENT_TASK_ID.get();
+    }
+
+    /** Host react task id for delegation rails. */
+    public static String currentHostTaskId() {
+        return currentTaskId();
+    }
+
+    public static int currentUaTurnSeq() {
+        Integer seq = CURRENT_UA_TURN_SEQ.get();
+        return seq != null ? seq : 0;
+    }
+
+    /** Host UA turn sequence for delegation rails. */
+    public static int currentHostUaTurnSeq() {
+        return currentUaTurnSeq();
+    }
+
+    public static Integer stampRoundOrNull() {
+        return CURRENT_STAMP_ROUND.get();
+    }
+
+    public static void setStampRound(int iteration) {
+        CURRENT_STAMP_ROUND.set(iteration);
+    }
+
+    public static void clearStampRound() {
+        CURRENT_STAMP_ROUND.remove();
     }
 
     public static ContextEngine resolveContextEngine(AgentCallbackContext ctx) {
-        return ReactRoundContext.resolveContextEngine(ctx);
+        if (ctx == null || ctx.getExtra() == null) {
+            return null;
+        }
+        Object value = ctx.getExtra().get(CONTEXT_ENGINE_EXTRA_KEY);
+        return value instanceof ContextEngine contextEngine ? contextEngine : null;
     }
 }

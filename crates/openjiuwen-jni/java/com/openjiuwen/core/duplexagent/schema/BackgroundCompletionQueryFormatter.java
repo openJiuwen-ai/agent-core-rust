@@ -9,7 +9,7 @@ package com.openjiuwen.core.duplexagent.schema;
  * <p>
  * Register on {@link com.openjiuwen.core.duplexagent.react.ReactRuntimeConfig} so the same
  * formatter is used when building the {@link com.openjiuwen.core.controller.schema.InputEvent}
- * and when {@link com.openjiuwen.core.duplexagent.react.ReactLoop} presents the user turn to the model.
+ * and when the rust react loop presents the user turn to the model.
  */
 @FunctionalInterface
 public interface BackgroundCompletionQueryFormatter {

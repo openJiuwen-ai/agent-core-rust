@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use crate::duplexagent::async_tasks::api::mcp_async_task_prompt_config::McpAsyncTaskPromptConfig;
 use crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink;
 use crate::duplexagent::base::duplex_controller_api::DuplexControllerApi;
 use crate::duplexagent::duplex_controller::DuplexController;
@@ -75,6 +76,14 @@ pub trait DuplexHostAgent: Send + Sync {
     /// duplex ability manager. Default `None` (core hosts without a sink).
     fn get_mcp_async_task_result_sink(&self) -> Option<Arc<dyn McpAsyncTaskResultSink>> {
         None
+    }
+
+    /// MCP async-task prompt config used for lifecycle prompt assembly (resume
+    /// hint, completion prompts). The concrete `DuplexReActAgent` overrides this
+    /// with its ability-manager config (demo `setDelegateResumeHintTemplate`);
+    /// default falls back to [`McpAsyncTaskPromptConfig::default`].
+    fn get_mcp_async_task_prompt_config(&self) -> McpAsyncTaskPromptConfig {
+        McpAsyncTaskPromptConfig::default()
     }
 
     /// Downcast this host agent to an [`AgentRef`] (an agent that can be passed

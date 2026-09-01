@@ -4,6 +4,7 @@
 
 package com.openjiuwen.core.duplexagent.schema;
 
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskContracts;
 import com.openjiuwen.core.controller.schema.DataFrame;
 import com.openjiuwen.core.controller.schema.Event;
 import com.openjiuwen.core.controller.schema.InputEvent;
@@ -158,16 +159,16 @@ public final class BackgroundDelegationCompletionPayload {
         }
         InputEvent event = new InputEvent(List.of(
                 new DataFrame.TextDataFrame(formatUserQuery(payload, formatter))));
-        event.getMetadata().put(InFlightDelegationKeys.METADATA_EVENT_BACKGROUND_COMPLETION, true);
-        event.getMetadata().put(InFlightDelegationKeys.METADATA_EVENT_CALL_ID, payload.getCallId());
+        event.getMetadata().put(McpAsyncTaskContracts.METADATA_EVENT_BACKGROUND_COMPLETION, true);
+        event.getMetadata().put(McpAsyncTaskContracts.METADATA_EVENT_CALL_ID, payload.getCallId());
         if (payload.getHostTaskId() != null && !payload.getHostTaskId().isBlank()) {
-            event.getMetadata().put(InFlightDelegationKeys.METADATA_EVENT_HOST_TASK_ID, payload.getHostTaskId());
+            event.getMetadata().put(McpAsyncTaskContracts.METADATA_EVENT_HOST_TASK_ID, payload.getHostTaskId());
         }
         if (payload.getA2aTaskId() != null && !payload.getA2aTaskId().isBlank()) {
             event.getMetadata().put(
-                    InFlightDelegationKeys.METADATA_EVENT_DEFERRED_A2A_TASK_ID, payload.getA2aTaskId());
+                    McpAsyncTaskContracts.METADATA_EVENT_DEFERRED_A2A_TASK_ID, payload.getA2aTaskId());
         }
-        event.getMetadata().put(InFlightDelegationKeys.METADATA_EVENT_TOOL_NAME, payload.getToolName());
+        event.getMetadata().put(McpAsyncTaskContracts.METADATA_EVENT_TOOL_NAME, payload.getToolName());
         return event;
     }
 
@@ -176,7 +177,7 @@ public final class BackgroundDelegationCompletionPayload {
             return false;
         }
         return Boolean.TRUE.equals(
-                event.getMetadata().get(InFlightDelegationKeys.METADATA_EVENT_BACKGROUND_COMPLETION));
+                event.getMetadata().get(McpAsyncTaskContracts.METADATA_EVENT_BACKGROUND_COMPLETION));
     }
 
     public static boolean isBackgroundCompletionTask(Task task) {
@@ -184,7 +185,7 @@ public final class BackgroundDelegationCompletionPayload {
             return false;
         }
         return Boolean.TRUE.equals(
-                task.getMetadata().get(InFlightDelegationKeys.METADATA_EVENT_BACKGROUND_COMPLETION));
+                task.getMetadata().get(McpAsyncTaskContracts.METADATA_EVENT_BACKGROUND_COMPLETION));
     }
 
     public static void copyCompletionMetadata(Event source, Task target) {
@@ -198,22 +199,22 @@ public final class BackgroundDelegationCompletionPayload {
             target.setMetadata(new HashMap<>());
         }
         target.getMetadata().put(
-                InFlightDelegationKeys.METADATA_EVENT_BACKGROUND_COMPLETION, true);
-        Object callId = source.getMetadata().get(InFlightDelegationKeys.METADATA_EVENT_CALL_ID);
+                McpAsyncTaskContracts.METADATA_EVENT_BACKGROUND_COMPLETION, true);
+        Object callId = source.getMetadata().get(McpAsyncTaskContracts.METADATA_EVENT_CALL_ID);
         if (callId != null) {
-            target.getMetadata().put(InFlightDelegationKeys.METADATA_EVENT_CALL_ID, callId);
+            target.getMetadata().put(McpAsyncTaskContracts.METADATA_EVENT_CALL_ID, callId);
         }
-        Object hostTaskId = source.getMetadata().get(InFlightDelegationKeys.METADATA_EVENT_HOST_TASK_ID);
+        Object hostTaskId = source.getMetadata().get(McpAsyncTaskContracts.METADATA_EVENT_HOST_TASK_ID);
         if (hostTaskId != null) {
-            target.getMetadata().put(InFlightDelegationKeys.METADATA_EVENT_HOST_TASK_ID, hostTaskId);
+            target.getMetadata().put(McpAsyncTaskContracts.METADATA_EVENT_HOST_TASK_ID, hostTaskId);
         }
-        Object toolName = source.getMetadata().get(InFlightDelegationKeys.METADATA_EVENT_TOOL_NAME);
+        Object toolName = source.getMetadata().get(McpAsyncTaskContracts.METADATA_EVENT_TOOL_NAME);
         if (toolName != null) {
-            target.getMetadata().put(InFlightDelegationKeys.METADATA_EVENT_TOOL_NAME, toolName);
+            target.getMetadata().put(McpAsyncTaskContracts.METADATA_EVENT_TOOL_NAME, toolName);
         }
-        Object a2aTaskId = source.getMetadata().get(InFlightDelegationKeys.METADATA_EVENT_DEFERRED_A2A_TASK_ID);
+        Object a2aTaskId = source.getMetadata().get(McpAsyncTaskContracts.METADATA_EVENT_DEFERRED_A2A_TASK_ID);
         if (a2aTaskId != null) {
-            target.getMetadata().put(InFlightDelegationKeys.METADATA_EVENT_DEFERRED_A2A_TASK_ID, a2aTaskId);
+            target.getMetadata().put(McpAsyncTaskContracts.METADATA_EVENT_DEFERRED_A2A_TASK_ID, a2aTaskId);
         }
     }
 

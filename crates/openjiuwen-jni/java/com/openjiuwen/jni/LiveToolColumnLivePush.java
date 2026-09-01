@@ -2,7 +2,7 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
-package com.openjiuwen.core.duplexagent;
+package com.openjiuwen.jni;
 
 /**
  * Process-wide hook so mid-flight A2A tool-column deltas can reach a live SSE

@@ -18,7 +18,6 @@ use serde_json::{Map, Value};
 use std::sync::Arc;
 
 use crate::duplexagent::async_tasks::api::mcp_async_task_contracts::McpAsyncTaskContracts;
-use crate::duplexagent::async_tasks::api::mcp_async_task_prompt_config::McpAsyncTaskPromptConfig;
 use crate::duplexagent::async_tasks::input::mcp_input_resp_completion::McpInputRespCompletion;
 use crate::duplexagent::async_tasks::input::{
     mcp_input_resp_json_util, mcp_pending_input_registry::McpPendingInputRegistry,
@@ -157,10 +156,15 @@ impl AgentRail for McpInputRespRail {
                     message,
                     serde_json::to_string(&schema).unwrap_or_else(|_| "{}".to_string()),
                 );
-                let hint = prompt_builder::build_delegate_resume_hint(
-                    &McpAsyncTaskPromptConfig::default(),
-                    &snapshot,
-                );
+                // Host config when available (demo `setDelegateResumeHintTemplate`
+                // flows through the JNI native into the ability-manager config);
+                // default otherwise.
+                let prompt_config = ctx
+                    .agent
+                    .and_then(|a| a.as_duplex_host_agent())
+                    .map(|host| host.get_mcp_async_task_prompt_config())
+                    .unwrap_or_default();
+                let hint = prompt_builder::build_delegate_resume_hint(&prompt_config, &snapshot);
                 inputs.messages.push(serde_json::json!({
                     "role": "system",
                     "content": hint,

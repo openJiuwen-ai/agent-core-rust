@@ -4,7 +4,6 @@
 
 package com.openjiuwen.core.duplexagent;
 
-import com.openjiuwen.core.common.logging.Loggers;
 import com.openjiuwen.core.common.schema.BaseCard;
 import com.openjiuwen.core.context.ContextEngine;
 import com.openjiuwen.core.controller.Controller;
@@ -13,43 +12,17 @@ import com.openjiuwen.core.controller.ControllerConfig;
 import com.openjiuwen.core.controller.modules.EventHandler;
 import com.openjiuwen.core.controller.modules.EventQueue;
 import com.openjiuwen.core.controller.modules.TaskManager;
-import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskProgressPayload;
-import com.openjiuwen.core.duplexagent.base.DuplexControllerApi;
-import com.openjiuwen.core.duplexagent.matcher.MatcherRegistry;
-import com.openjiuwen.core.duplexagent.matcher.TaskMatcher;
-import com.openjiuwen.core.duplexagent.schema.BackgroundCompletionQueryFormatter;
-import com.openjiuwen.core.duplexagent.schema.BackgroundDelegationCompletionPayload;
-import com.openjiuwen.core.duplexagent.schema.RemoteDelegationProgressPayload;
-import com.openjiuwen.core.session.AgentSessionApi;
 
 /**
- * Hollow thin-shell {@link Controller}: MatcherRegistry + config holders only.
+ * Hollow thin-shell {@link Controller}: config holders only. Matcher
+ * registration lives in the rust {@code matcher_registry} (JVM dual-write goes
+ * through {@code JniDuplexReActAgent.addMatcher}, not a Java registry).
  * <p>
  * Java EQ / {@code DuplexTaskScheduler} / routing were removed; publish* and
- * stream must go through rust JNI ({@link DuplexControllerApiProxy}).
+ * stream go through the rust core (background progress publishers enqueue
+ * synthetic events inside the rust {@code DuplexController}).
  */
-public class DuplexController extends Controller implements DuplexControllerApi {
-
-    private final MatcherRegistry matcherRegistry = new MatcherRegistry();
-
-    public MatcherRegistry getMatcherRegistry() {
-        return matcherRegistry;
-    }
-
-    public DuplexController addMatcher(TaskMatcher matcher) {
-        matcherRegistry.registerMatcher(matcher);
-        return this;
-    }
-
-    public DuplexController addMatcher(TaskMatcher matcher, int priority) {
-        matcherRegistry.registerMatcher(matcher, priority);
-        return this;
-    }
-
-    public DuplexController removeMatcher(String matcherId) {
-        matcherRegistry.removeMatcher(matcherId);
-        return this;
-    }
+public class DuplexController extends Controller {
 
     @Override
     public void init(
@@ -68,43 +41,8 @@ public class DuplexController extends Controller implements DuplexControllerApi 
         super.setEventHandler(eventHandler);
     }
 
-    @Override
-    public void publishBackgroundDelegationComplete(
-            AgentSessionApi session,
-            BackgroundDelegationCompletionPayload payload) {
-        publishBackgroundDelegationComplete(session, payload, BackgroundCompletionQueryFormatter.DEFAULT);
-    }
-
-    @Override
-    public void publishBackgroundDelegationComplete(
-            AgentSessionApi session,
-            BackgroundDelegationCompletionPayload payload,
-            BackgroundCompletionQueryFormatter queryFormatter) {
-        refuseJavaPublish("publishBackgroundDelegationComplete");
-    }
-
-    @Override
-    public void publishRemoteDelegationProgress(
-            AgentSessionApi session,
-            RemoteDelegationProgressPayload payload) {
-        refuseJavaPublish("publishRemoteDelegationProgress");
-    }
-
-    @Override
-    public void publishMcpAsyncTaskProgress(
-            AgentSessionApi session,
-            McpAsyncTaskProgressPayload payload) {
-        refuseJavaPublish("publishMcpAsyncTaskProgress");
-    }
-
-    private static void refuseJavaPublish(String op) {
-        Loggers.CONTROLLER.warning(
-                "[duplex-runtime] runtime=rust op={} refused on hollow DuplexController "
-                        + "(use DuplexControllerApiProxy → JNI)",
-                op);
-    }
-
     /** @deprecated Java EQ removed; no-op. */
+    @Deprecated
     public void releaseBackgroundCompletionPin(String sessionId) {
     }
 

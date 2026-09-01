@@ -2,7 +2,7 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
-package com.openjiuwen.core.duplexagent;
+package com.openjiuwen.core.duplexagent.stream;
 
 import com.openjiuwen.core.common.logging.Loggers;
 import com.openjiuwen.core.common.schema.BridgeMappers;
@@ -19,7 +19,7 @@ import java.util.Map;
 /**
  * Rebuild typed stream chunks from rust serde JSON maps (JNI callback / collect-all).
  */
-final class ControllerStreamHydrator {
+public final class ControllerStreamHydrator {
 
     private ControllerStreamHydrator() {
     }
