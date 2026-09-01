@@ -396,26 +396,11 @@ pub(crate) fn apply_outcome(
         tool_name,
         outcome
     );
-    let session_id = session.session_id();
     match &outcome {
         AfterToolCallOutcome::Settled => {}
-        AfterToolCallOutcome::Completed => {
-            mirror_rail("delegation_completed", session_id, call_id, tool_name, "");
-        }
-        AfterToolCallOutcome::PendingSaved { a2a_task_id } => {
-            mirror_rail("delegation_completed", session_id, call_id, tool_name, "");
-            mirror_rail(
-                "pending_saved",
-                session_id,
-                "",
-                tool_name,
-                a2a_task_id.as_deref().unwrap_or(""),
-            );
-        }
-        AfterToolCallOutcome::PendingCleared => {
-            mirror_rail("delegation_completed", session_id, call_id, tool_name, "");
-            mirror_rail("pending_cleared", session_id, "", tool_name, "");
-        }
+        AfterToolCallOutcome::Completed => {}
+        AfterToolCallOutcome::PendingSaved { a2a_task_id: _ } => {}
+        AfterToolCallOutcome::PendingCleared => {}
         AfterToolCallOutcome::DispatchBackgroundCompletion {
             delegation,
             tool_result,
@@ -437,11 +422,9 @@ pub(crate) fn apply_outcome(
             if !published {
                 ctx_extra_bool(ctx, InFlightDelegationKeys::SUPPRESS_TOOL_RESULT);
             }
-            mirror_rail("delegation_completed", session_id, call_id, tool_name, "");
         }
         AfterToolCallOutcome::HandoffWithoutBackgroundEvent => {
             ctx_extra_bool(ctx, InFlightDelegationKeys::SUPPRESS_TOOL_RESULT);
-            mirror_rail("delegation_completed", session_id, call_id, tool_name, "");
         }
         AfterToolCallOutcome::McpCancelledProgress {
             tool_name: mcp_tool_name,
@@ -478,7 +461,6 @@ pub(crate) fn apply_outcome(
                     }
                 }
             }
-            mirror_rail("delegation_completed", session_id, call_id, tool_name, "");
         }
     }
 }
@@ -531,10 +513,6 @@ fn ctx_extra_bool(ctx: &AgentCallbackContext<'_>, key: &str) {
     let mut extra = std::collections::HashMap::new();
     extra.insert(key.to_string(), Value::Bool(true));
     crate::single_agent::rail_writeback::stash_extra(extra);
-}
-
-fn mirror_rail(op: &str, session: &str, call_id: &str, tool_name: &str, value: &str) {
-    super::barge_jvm_mirror::mirror_rail(op, session, call_id, tool_name, value);
 }
 
 fn resolve_a2a_for_dispatch(

@@ -872,6 +872,13 @@ impl DuplexHostAgent for DuplexReActAgent {
         self.duplex_ability_manager.get_mcp_async_task_result_sink()
     }
 
+    fn get_mcp_async_task_prompt_config(
+        &self,
+    ) -> crate::duplexagent::async_tasks::api::mcp_async_task_prompt_config::McpAsyncTaskPromptConfig
+    {
+        self.duplex_ability_manager.get_mcp_async_task_prompt_config()
+    }
+
     fn as_agent_ref(&self) -> Option<&dyn AgentRef> {
         Some(self)
     }

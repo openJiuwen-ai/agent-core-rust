@@ -23,7 +23,7 @@
 //!   `ctx.agent = agent` and, when `sessionId` is non-blank, a forwarding
 //!   session so rails can `writeStream` back into the live Rust OUTPUT stream.
 //!   `roundContextJson` mirrors rust task-local round flags onto Java
-//!   `ReactRoundContext` ThreadLocals.
+//!   `DuplexRoundContext` ThreadLocals.
 //!
 //! The Java `dispatchCallback` helper rebuilds a Java `AgentCallbackContext`
 //! from the JSON inputs + exception and calls `consumer.accept(ctx)`.
@@ -93,7 +93,7 @@ impl JniCallbackRail {
         }
     }
 
-    /// Snapshot rust task-local round state for Java `ReactRoundContext` bind.
+    /// Snapshot rust task-local round state for Java `DuplexRoundContext` bind.
     fn snapshot_round_context_json() -> String {
         let mut map = Map::new();
         map.insert(
@@ -199,7 +199,7 @@ impl JniCallbackRail {
             })?;
 
             // Mirror Java RunnerA2aAgentHandler / ReActTaskExecutor:
-            // bind DeferredA2aHandoffSettle ThreadLocal from rust task-local so
+            // bind DuplexAsyncDelegationHandoff ThreadLocal from rust task-local so
             // Interrupt rail resolveA2aTaskId sees currentA2aTaskId().
             let a2a_for_tls = deferred_a2a_handoff_settle::current_a2a_task_id();
             bind_java_deferred_a2a_task_id(&mut env, a2a_for_tls.as_deref());
@@ -319,13 +319,13 @@ impl JniCallbackRail {
     }
 }
 
-/// Bind (or clear) Java `DeferredA2aHandoffSettle` ThreadLocal from the rust
+/// Bind (or clear) Java `DuplexAsyncDelegationHandoff` ThreadLocal from the rust
 /// task-local A2A task id. `None` / blank clears, matching
-/// `DeferredA2aHandoffSettle.bindA2aTaskId`.
+/// `DuplexAsyncDelegationHandoff.bindA2aTaskId`.
 fn bind_java_deferred_a2a_task_id(env: &mut jni::JNIEnv, a2a_task_id: Option<&str>) {
     let ok = (|| -> jni::errors::Result<()> {
         let class =
-            env.find_class("com/openjiuwen/core/duplexagent/schema/DeferredA2aHandoffSettle")?;
+            env.find_class("com/openjiuwen/core/duplexagent/DuplexAsyncDelegationHandoff")?;
         let arg = match a2a_task_id {
             Some(id) if !id.trim().is_empty() => {
                 let jstr = env.new_string(id)?;
@@ -342,7 +342,7 @@ fn bind_java_deferred_a2a_task_id(env: &mut jni::JNIEnv, a2a_task_id: Option<&st
         Ok(())
     })();
     if let Err(e) = ok {
-        eprintln!("DeferredA2aHandoffSettle.bindA2aTaskId failed: {e}");
+        eprintln!("DuplexAsyncDelegationHandoff.bindA2aTaskId failed: {e}");
     }
 }
 

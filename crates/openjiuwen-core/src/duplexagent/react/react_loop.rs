@@ -879,7 +879,6 @@ impl ReactLoop {
             )
             .await
         };
-        commit_result.flush_jvm_mirrors(session_id);
         {
             let ce = engine.lock().await;
             if let Some(mc) = ce.get_context(engine_context_key) {

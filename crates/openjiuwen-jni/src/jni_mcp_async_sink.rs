@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use openjiuwen_core::extension::a2a::agent_registry::get_duplex_react_agent;
 
-const BRIDGE_CLASS: &str = "com/openjiuwen/core/duplexagent/async/JniMcpAsyncTaskResultSinkBridge";
+const BRIDGE_CLASS: &str = "com/openjiuwen/jni/JniMcpAsyncTaskResultSinkBridge";
 
 struct JniMcpAsyncTaskResultSink {
     sink_ref: GlobalRef,

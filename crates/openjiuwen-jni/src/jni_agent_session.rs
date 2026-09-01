@@ -28,7 +28,7 @@ const CLASS_PATH: &str = "com/openjiuwen/jni/JniAgentSessionApi";
 
 /// Avoid nested `Runtime::block_on` when called from a rail on a tokio worker
 /// (`JniCallbackRail` uses `block_in_place` → Java → this native).
-fn runtime_spawn_join<T: Send + 'static>(
+pub(crate) fn runtime_spawn_join<T: Send + 'static>(
     fut: impl std::future::Future<Output = T> + Send + 'static,
 ) -> T {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -41,7 +41,7 @@ fn runtime_spawn_join<T: Send + 'static>(
     }
 }
 
-async fn find_live_session(session_id: &str) -> Option<Arc<TaskScopedAgentSessionApi>> {
+pub(crate) async fn find_live_session(session_id: &str) -> Option<Arc<TaskScopedAgentSessionApi>> {
     for agent in list_duplex_react_agents() {
         if let Some(session) = agent
             .controller()
