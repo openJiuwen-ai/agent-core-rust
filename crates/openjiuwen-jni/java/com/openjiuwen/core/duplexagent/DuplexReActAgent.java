@@ -20,15 +20,12 @@ import com.openjiuwen.core.common.logging.Loggers;
 import com.openjiuwen.core.context.ConcurrentContextEngine;
 import com.openjiuwen.core.context.ContextEngine;
 import com.openjiuwen.core.context.schema.ContextEngineConfig;
-import com.openjiuwen.core.duplexagent.base.DuplexControllerApi;
-import com.openjiuwen.core.duplexagent.base.DuplexControllerApiProxy;
 import com.openjiuwen.core.duplexagent.base.DuplexControllerConfig;
-import com.openjiuwen.core.duplexagent.base.DuplexHostAgent;
 import com.openjiuwen.core.controller.ControllerConfig;
-import com.openjiuwen.core.duplexagent.react.BackgroundCompletionPolicy;
-import com.openjiuwen.core.duplexagent.react.ReactLoop;
 import com.openjiuwen.core.duplexagent.react.ReactRuntimeConfig;
 import com.openjiuwen.core.duplexagent.schema.InFlightSyntheticTaFormatter;
+import com.openjiuwen.core.duplexagent.stream.ControllerStreamHydrator;
+import com.openjiuwen.core.duplexagent.stream.DuplexStreamSupport;
 import com.openjiuwen.core.controller.schema.ControllerOutput;
 import com.openjiuwen.core.controller.schema.ControllerOutputConverter;
 import com.openjiuwen.core.controller.schema.InputEvent;
@@ -38,7 +35,7 @@ import com.openjiuwen.core.session.TaskScopedAgentSessionApi;
 import com.openjiuwen.core.session.Session;
 import com.openjiuwen.core.session.stream.StreamMode;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
-import com.openjiuwen.core.duplexagent.schema.InFlightDelegationKeys;
+import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskContracts;
 
 import java.beans.Introspector;
 import java.beans.PropertyDescriptor;
@@ -52,7 +49,6 @@ import com.openjiuwen.core.singleagent.BaseAgent;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackEvent;
 import com.openjiuwen.core.singleagent.rail.AgentRail;
-import com.openjiuwen.core.duplexagent.base.DuplexControllerConfigSupport;
 import com.openjiuwen.jni.JniDuplexReActAgent;
 
 import com.google.gson.Gson;
@@ -63,9 +59,9 @@ import java.util.function.Function;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskResultSink;
 
 /**
- * ReAct controller agent with Matcher routing and {@link ReactLoop} task execution.
+ * ReAct controller agent with Matcher routing and rust react-loop task execution.
  */
-public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
+public class DuplexReActAgent extends BaseAgent {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -76,19 +72,11 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
     // list_tool_info sees the tool (the LLM queries the rust manager, not this
     // java one). jniAgent is injected after construction (setJniAgentSink) since
     // the field initializer runs before the ctor body assigns jniAgent.
-    private final BridgingDuplexAbilityManager duplexAbilityManager = new BridgingDuplexAbilityManager();
+    private final DuplexAbilityManager duplexAbilityManager = new DuplexAbilityManager();
     private ControllerConfig config;
     private final DuplexController controller;
-    /** Phase-2 seam: rails/publishers use this instead of the concrete controller. */
-    private final DuplexControllerApiProxy duplexControllerApi;
     private final ConcurrentContextEngine contextEngine;
     private final ReactRuntimeConfig runtimeConfig;
-    /**
-     * Thin-shell Phase-3c: type + TLS/subclass surface. Rust-live invoke/stream
-     * does not call {@link ReactLoop#run}; the Java engine body was removed.
-     */
-    private final ReactLoop reactLoop;
-
     /**
      * Rust-native agent handle. {@code null} only if {@code nativeCreate} failed
      * (invoke/stream then fail closed — no Java EQ fallback).
@@ -118,13 +106,10 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
         applySharedBufferLockFlag();
         this.controller = new DuplexController();
         this.runtimeConfig = runtimeConfig;
-        this.reactLoop = createReactLoop(runtimeConfig);
-
         // Build the rust-native agent handle first so we can hollow the Java
         // orchestration stack when rust is live, and so configureMatchers /
         // addMatcher can double-write into the rust MatcherRegistry.
         this.jniAgent = buildRustAgent(card, runtimeConfig, contextEngineConfig);
-        this.duplexControllerApi = new DuplexControllerApiProxy(() -> this.config, this.jniAgent);
         // Hollow controller: MatcherRegistry only (no Java EQ/scheduler).
         this.controller.init(getCard(), config, getAbilityManager(), contextEngine);
         if (this.jniAgent != null) {
@@ -174,11 +159,10 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
                         runtimeConfig.getContextProcessors(), Object.class));
             }
             if (runtimeConfig.getBackgroundCompletionPolicy() != null) {
-                // Nested shape matching BackgroundCompletionPolicy.fromMap /
-                // system-agent.json (not flat Jackson POJO field names).
+                // Raw map passthrough — rust runtime_config parses the same nested
+                // shape ({tool_exposure, max_iterations, result_delivery}).
                 blob.put("background_completion_policy",
-                        toBackgroundCompletionPolicyMap(
-                                runtimeConfig.getBackgroundCompletionPolicy()));
+                        runtimeConfig.getBackgroundCompletionPolicy());
             }
             if (contextEngineConfig != null) {
                 blob.put("context_engine_config", BridgeMappers.SNAKE.convertValue(
@@ -204,40 +188,6 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
     }
 
     /**
-     * Nested map for rust {@code BackgroundCompletionPolicy::from_map}
-     * (same keys as agent JSON {@code background_completion}).
-     */
-    private static Map<String, Object> toBackgroundCompletionPolicyMap(
-            BackgroundCompletionPolicy policy) {
-        Map<String, Object> exposure = new LinkedHashMap<>();
-        BackgroundCompletionPolicy.ToolExposureMode mode = policy.getToolExposureMode();
-        exposure.put("mode", mode == null
-                ? "none"
-                : mode.name().toLowerCase(java.util.Locale.ROOT));
-        if (mode == BackgroundCompletionPolicy.ToolExposureMode.ALLOW_LIST) {
-            exposure.put("tools", new ArrayList<>(policy.getToolAllowList()));
-        } else if (mode == BackgroundCompletionPolicy.ToolExposureMode.DENY_LIST) {
-            exposure.put("tools", new ArrayList<>(policy.getToolDenyList()));
-        }
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("tool_exposure", exposure);
-        map.put("max_iterations", policy.getMaxIterations());
-        BackgroundCompletionPolicy.ResultDelivery delivery = policy.getResultDelivery();
-        map.put("result_delivery", delivery == null
-                ? "async_summary"
-                : delivery.name().toLowerCase(java.util.Locale.ROOT));
-        return map;
-    }
-
-    /**
-     * Factory for the Java ReAct shell. Override in subclasses for custom
-     * context hooks; on the rust-live path the instance is not the invoke engine.
-     */
-    protected ReactLoop createReactLoop(ReactRuntimeConfig runtimeConfig) {
-        return new ReactLoop(runtimeConfig);
-    }
-
-    /**
      * Register matchers / task executors without touching {@link DuplexController}.
      * Prefer this over {@link #configureMatchers(DuplexController)}.
      */
@@ -253,7 +203,8 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
     }
 
     protected final void addMatcher(TaskMatcher matcher) {
-        controller.addMatcher(matcher);
+        // Java matcher registry removed — the rust MatcherRegistry is the sole
+        // authority (JniTaskMatcherAdapter bridges back into this Java matcher).
         if (jniAgent != null && matcher != null) {
             try {
                 jniAgent.addMatcher(new JniTaskMatcherAdapter(matcher));
@@ -309,7 +260,12 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
     }
 
     public void setDelegateResumeHintTemplate(String template) {
-        duplexAbilityManager.setDelegateResumeHintTemplate(template);
+        // The prompt config now lives in the rust ability manager (Java DTO removed);
+        // the native pushes the template so McpInputRespRail builds the resume hint
+        // with the demo-customized text.
+        if (jniAgent != null) {
+            jniAgent.setDelegateResumeHintTemplate(template);
+        }
     }
 
     /**
@@ -335,8 +291,9 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
         return runtimeConfig;
     }
 
-    public ReactLoop getReactLoop() {
-        return reactLoop;
+    /** Package-private handle for duplexagent shells (publish thin shells). */
+    JniDuplexReActAgent jniAgentHandle() {
+        return jniAgent;
     }
 
     @Override
@@ -377,13 +334,15 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
 
     /** Resolve controller config and push the lock flag into context (no config object leak). */
     private void applySharedBufferLockFlag() {
-        contextEngine.setSharedBufferLockEnabled(
-                DuplexControllerConfigSupport.isSessionSharedBufferLockEnabled(this.config));
+        boolean lock = (this.config instanceof DuplexControllerConfig duplex)
+                && duplex.isAllowParallelSessionQueries();
+        contextEngine.setSharedBufferLockEnabled(lock);
     }
 
     /**
-     * Install built-in {@link DuplexDelegationRails} from {@link DuplexControllerConfig}
-     * (host/worker role, parallel session queries). Idempotent on reconfigure.
+     * Reconcile built-in rails on {@link DuplexControllerConfig} changes.
+     * All built-in rails live in the rust core; the JVM only unregisters its
+     * own auto-registered (now always empty) set. Idempotent on reconfigure.
      * <p>
      * The host rail ({@code RemoteAgentDelegationRail}) is now sunk into the rust core
      * (before/after tool call run inside {@code run_single_tool_call}); rust mirrors its
@@ -392,58 +351,13 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
      * double-execute the same logic.
      */
     private void applyStandardDelegationRails() {
+        // All built-in delegation rails (RemoteAgentDelegationRail,
+        // BackgroundHistoryRail, TaskScopedModelFilterRail, McpInputRespRail)
+        // are installed by the rust core; the JVM registers nothing here.
         for (AgentRail rail : autoDelegationRails) {
             unregisterRail(rail);
         }
         autoDelegationRails.clear();
-        if (!(this.config instanceof DuplexControllerConfig duplex)) {
-            return;
-        }
-        List<AgentRail> next = new ArrayList<>();
-        switch (duplex.getRailRole()) {
-            case HOST -> {
-                // RemoteAgentDelegationRail lives in the rust core now; no JVM host rail.
-            }
-            case WORKER -> {
-                if (duplex.isEnableSessionUaAtomicity()) {
-                    // BackgroundHistoryRail is installed by the rust core
-                    // under WORKER + UA atomicity (AbandonedCall is not —
-                    // extension gold does not scrub). JVM must not
-                    // double-install. (forWorkerUaAtomicity returns empty.)
-                    next.addAll(DuplexDelegationRails.forWorkerUaAtomicity(
-                            toWorkerBgHistory(duplex.getWorkerBgHistoryMode())));
-                }
-            }
-            case NONE -> {
-            }
-        }
-        if (duplex.isAllowParallelSessionQueries()) {
-            // TaskScopedModelFilterRail is installed by the rust core; the
-            // JVM twin is suppressed (returns null) to avoid double filtering.
-            AgentRail parallelRail = DuplexDelegationRails.forParallelSessionQueries();
-            if (parallelRail != null) {
-                next.add(parallelRail);
-            }
-        }
-        for (AgentRail rail : next) {
-            registerRail(rail);
-            autoDelegationRails.add(rail);
-        }
-        if (!next.isEmpty()) {
-            Loggers.AGENT.info(
-                    "DuplexReActAgent installed {} built-in delegation rail(s) railRole={}",
-                    next.size(),
-                    duplex.getRailRole());
-        }
-    }
-
-    private static DuplexDelegationRails.WorkerBgHistory toWorkerBgHistory(
-            DuplexControllerConfig.WorkerBgHistoryMode mode) {
-        return switch (mode) {
-            case FULL_SESSION -> DuplexDelegationRails.WorkerBgHistory.FULL_SESSION;
-            case SINCE_PLACEHOLDER -> DuplexDelegationRails.WorkerBgHistory.SINCE_PLACEHOLDER;
-            case ISOLATED -> DuplexDelegationRails.WorkerBgHistory.ISOLATED;
-        };
     }
 
     @Override
@@ -459,8 +373,8 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
      * Each Java {@code Consumer<AgentCallbackContext>} reflected out of the
      * rail is wrapped as a Rust {@code AgentRail} bound to one event; the Rust
      * rail dispatches back into the Java consumer with {@code ctx.agent = this}
-     * (this Java {@code DuplexReActAgent}, a {@link DuplexHostAgent}), so
-     * delegation rails reach {@code ctx.getAgent().getDuplexController()}.
+     * (this Java {@code DuplexReActAgent}), so delegation rails reach
+     * {@code ctx.getAgent().getDuplexController()}.
      *
      * <p>Dual-track (Java store + Rust register) keeps the same rail object on
      * both paths. When {@code jniAgent} is null (rust construction failed, 2a
@@ -500,27 +414,15 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
         return controller;
     }
 
-    @Override
-    public DuplexControllerApi getDuplexController() {
-        return duplexControllerApi;
+    public DuplexController getDuplexController() {
+        return controller;
     }
 
-    @Override
     public InFlightSyntheticTaFormatter getInFlightSyntheticTaFormatter() {
         if (runtimeConfig != null && runtimeConfig.getInFlightSyntheticTaFormatter() != null) {
             return runtimeConfig.getInFlightSyntheticTaFormatter();
         }
         return InFlightSyntheticTaFormatter.DEFAULT;
-    }
-
-    @Override
-    public boolean publishBackgroundCompletionAsAsyncSummary() {
-        BackgroundCompletionPolicy.ResultDelivery delivery =
-                BackgroundCompletionPolicy.DEFAULT.getResultDelivery();
-        if (runtimeConfig != null && runtimeConfig.getBackgroundCompletionPolicy() != null) {
-            delivery = runtimeConfig.getBackgroundCompletionPolicy().getResultDelivery();
-        }
-        return delivery == BackgroundCompletionPolicy.ResultDelivery.ASYNC_SUMMARY;
     }
 
     public ContextEngine getContextEngine() {
@@ -654,7 +556,7 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
      *
      * @param rustLive true when a rust agent handle is present
      */
-    static boolean isJavaLegacyFallbackEnabled(boolean rustLive) {
+    public static boolean isJavaLegacyFallbackEnabled(boolean rustLive) {
         if (!rustLive) {
             return true;
         }
@@ -760,9 +662,9 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
                 // side stamps it onto the input-event metadata itself, so a
                 // plain query/conversation_id blob is enough).
                 if (inputs instanceof Map<?, ?> rawMap) {
-                    Object deferred = rawMap.get(InFlightDelegationKeys.METADATA_EVENT_DEFERRED_A2A_TASK_ID);
+                    Object deferred = rawMap.get(McpAsyncTaskContracts.METADATA_EVENT_DEFERRED_A2A_TASK_ID);
                     if (deferred != null && !String.valueOf(deferred).isBlank()) {
-                        inputsMap.put(InFlightDelegationKeys.METADATA_EVENT_DEFERRED_A2A_TASK_ID,
+                        inputsMap.put(McpAsyncTaskContracts.METADATA_EVENT_DEFERRED_A2A_TASK_ID,
                                 String.valueOf(deferred));
                     }
                 }
@@ -803,13 +705,13 @@ public class DuplexReActAgent extends BaseAgent implements DuplexHostAgent {
 
         InputEvent inputEvent = InputEvent.fromUserInput(inputs);
         if (inputs instanceof Map<?, ?> inputMap) {
-            Object deferredA2aTaskId = inputMap.get(InFlightDelegationKeys.METADATA_EVENT_DEFERRED_A2A_TASK_ID);
+            Object deferredA2aTaskId = inputMap.get(McpAsyncTaskContracts.METADATA_EVENT_DEFERRED_A2A_TASK_ID);
             if (deferredA2aTaskId != null && !String.valueOf(deferredA2aTaskId).isBlank()) {
                 if (inputEvent.getMetadata() == null) {
                     inputEvent.setMetadata(new java.util.HashMap<>());
                 }
                 inputEvent.getMetadata().put(
-                        InFlightDelegationKeys.METADATA_EVENT_DEFERRED_A2A_TASK_ID,
+                        McpAsyncTaskContracts.METADATA_EVENT_DEFERRED_A2A_TASK_ID,
                         String.valueOf(deferredA2aTaskId));
             }
         }

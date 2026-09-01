@@ -244,7 +244,7 @@ public class JniReActAgent {
         }
         boolean suppress = ctx.getExtra() != null
                 && Boolean.TRUE.equals(ctx.getExtra().get(
-                        com.openjiuwen.core.duplexagent.schema.InFlightDelegationKeys.SUPPRESS_TOOL_RESULT));
+                        com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskContracts.SUPPRESS_TOOL_RESULT));
         out.put("suppress_tool_result", suppress);
         java.util.Map<String, Object> extraOut = wireSafeExtra(ctx.getExtra());
         if (!extraOut.isEmpty()) {

@@ -4,6 +4,8 @@
 
 package com.openjiuwen.core.duplexagent.schema;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.core.context.ContextEngine;
 import com.openjiuwen.core.context.JniModelContext;
 import com.openjiuwen.core.context.ModelContext;
@@ -27,6 +29,7 @@ import java.util.Map;
 public final class GatedToolBargeCancelSupport {
 
     private static final String GATED_CANCEL_METADATA_KEY = "gated_cancel";
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private GatedToolBargeCancelSupport() {
     }
@@ -34,18 +37,7 @@ public final class GatedToolBargeCancelSupport {
     /** Which session buffer receives gated-cancel synthetic T*A* (SA host vs DA child). */
     public enum Side {
         HOST,
-        DELEGATE;
-
-        public static Side fromLegacy(GatedCancelSide side) {
-            if (side == GatedCancelSide.DELEGATE) {
-                return DELEGATE;
-            }
-            return HOST;
-        }
-
-        public GatedCancelSide toLegacy() {
-            return this == DELEGATE ? GatedCancelSide.DELEGATE : GatedCancelSide.HOST;
-        }
+        DELEGATE
     }
 
     /**
@@ -84,6 +76,10 @@ public final class GatedToolBargeCancelSupport {
 
     /** Planned toolCall row when registry is empty (demo sticky fallback). */
     public record ExplicitCancelCall(String callId, String toolName, String hostTaskId) {
+    }
+
+    /** Lightweight resumable row parsed from the rust registry JSON (snake_case). */
+    private record ResumableRow(String callId, String toolName, String hostTaskId, String originalUserQuery) {
     }
 
     public static boolean hasToolResponse(ModelContext modelContext, String callId) {
@@ -128,7 +124,7 @@ public final class GatedToolBargeCancelSupport {
         if (sessionId == null || sessionId.isBlank()) {
             return 0;
         }
-        List<GatedToolCall> resumable = GatedToolCallRegistry.listResumableBySessionId(sessionId);
+        List<ResumableRow> resumable = listResumableRows(sessionId);
         if (resumable.isEmpty()) {
             return 0;
         }
@@ -137,17 +133,17 @@ public final class GatedToolBargeCancelSupport {
             return 0;
         }
         int closed = 0;
-        for (GatedToolCall gated : resumable) {
-            if (gated == null || gated.getCallId() == null || gated.getCallId().isBlank()) {
+        for (ResumableRow gated : resumable) {
+            if (gated == null || gated.callId() == null || gated.callId().isBlank()) {
                 continue;
             }
-            String parked = firstNonBlank(gated.getOriginalUserQuery(), defaultParkedUserQuery);
+            String parked = firstNonBlank(gated.originalUserQuery(), defaultParkedUserQuery);
             if (closeCallWithCancelMock(
                     modelContext,
                     sessionId,
-                    gated.getCallId(),
-                    gated.getToolName(),
-                    gated.getHostTaskId(),
+                    gated.callId(),
+                    gated.toolName(),
+                    gated.hostTaskId(),
                     parked,
                     side,
                     formatter)) {
@@ -193,38 +189,8 @@ public final class GatedToolBargeCancelSupport {
     }
 
     /**
-     * Wrap legacy hook + formatter as a single {@link Handler} (extension builder compat).
-     */
-    public static Handler handlerFromLegacy(
-            BargeGatedCancelHook hook,
-            GatedToolCancelTaFormatter legacyFormatter) {
-        if (hook == null) {
-            return null;
-        }
-        GatedToolCancelTaFormatter resolvedFormatter =
-                legacyFormatter != null ? legacyFormatter : GatedToolCancelTaFormatter.DEFAULT;
-        CancelTaFormatter nestedFormatter = (toolName, parkedUserQuery, side) ->
-                toSynthetic(resolvedFormatter.format(toolName, parkedUserQuery, side.toLegacy()));
-        return new Handler() {
-            @Override
-            public boolean onNewUserTurn(
-                    ContextEngine contextEngine,
-                    AgentSessionApi hostSession,
-                    String newUserQuery) {
-                return hook.onNewUserTurn(
-                        contextEngine, hostSession, newUserQuery, resolvedFormatter);
-            }
-
-            @Override
-            public CancelTaFormatter cancelTaFormatter() {
-                return nestedFormatter;
-            }
-        };
-    }
-
-    /**
-     * Commit cancel T*A* when this callId has no ToolMessage yet; always
-     * {@link GatedToolCallRegistry#complete} when {@code sessionId} + callId are valid.
+     * Commit cancel T*A* when this callId has no ToolMessage yet; always completes the
+     * rust gated row when {@code sessionId} + callId are valid.
      *
      * @return true when a synthetic T*A* pair was written
      */
@@ -257,7 +223,7 @@ public final class GatedToolBargeCancelSupport {
                     content.assistantMessageContent());
         }
         if (sessionId != null && callId != null && !callId.isBlank()) {
-            GatedToolCallRegistry.completeBySessionId(sessionId, callId);
+            JniGatedBargeCancel.nativeGatedComplete(sessionId, callId);
         }
         return wrote;
     }
@@ -283,14 +249,45 @@ public final class GatedToolBargeCancelSupport {
         return out;
     }
 
+    private static List<ResumableRow> listResumableRows(String sessionId) {
+        String json = JniGatedBargeCancel.nativeGatedListResumable(sessionId);
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            JsonNode array = MAPPER.readTree(json);
+            if (array == null || !array.isArray()) {
+                return List.of();
+            }
+            List<ResumableRow> out = new ArrayList<>();
+            for (JsonNode node : array) {
+                if (node == null || !node.isObject()) {
+                    continue;
+                }
+                String callId = textOrEmpty(node.get("call_id"));
+                if (callId.isBlank()) {
+                    continue;
+                }
+                out.add(new ResumableRow(
+                        callId,
+                        textOrEmpty(node.get("tool_name")),
+                        textOrEmpty(node.get("host_task_id")),
+                        textOrEmpty(node.get("original_user_query"))));
+            }
+            return out;
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
     private static SyntheticTaContent parseTa(String json) {
         if (json == null || json.isBlank()) {
             return new SyntheticTaContent("", "");
         }
         try {
-            var node = com.fasterxml.jackson.databind.json.JsonMapper.builder().build().readTree(json);
-            String t = node.path("t").asText("");
-            String a = node.path("a").asText("");
+            JsonNode node = MAPPER.readTree(json);
+            String t = textOrEmpty(node.get("t"));
+            String a = textOrEmpty(node.get("a"));
             return new SyntheticTaContent(t, a);
         } catch (Exception e) {
             return new SyntheticTaContent("", "");
@@ -306,10 +303,6 @@ public final class GatedToolBargeCancelSupport {
             return jni.getContextHandle();
         }
         return null;
-    }
-
-    private static SyntheticTaContent toSynthetic(SyntheticTaContent content) {
-        return content != null ? content : new SyntheticTaContent("", "");
     }
 
     private static String firstNonBlank(String a, String b) {
@@ -328,5 +321,12 @@ public final class GatedToolBargeCancelSupport {
         }
         String text = String.valueOf(value).trim();
         return text.isEmpty() ? null : text;
+    }
+
+    private static String textOrEmpty(JsonNode node) {
+        if (node == null || node.isNull()) {
+            return "";
+        }
+        return node.asText();
     }
 }

@@ -9,18 +9,18 @@ import com.openjiuwen.core.context.SessionHistoryLoader;
 import com.openjiuwen.core.foundation.llm.schema.BaseMessage;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskProgressQueryFormatter;
 import com.openjiuwen.core.duplexagent.schema.BackgroundCompletionQueryFormatter;
-import com.openjiuwen.core.duplexagent.schema.BackgroundCompletionQueryFormatterSource;
 import com.openjiuwen.core.duplexagent.schema.GatedToolBargeCancelSupport;
 import com.openjiuwen.core.duplexagent.schema.InFlightSyntheticTaFormatter;
 import com.openjiuwen.core.duplexagent.schema.RemoteDelegationProgressQueryFormatter;
 import com.openjiuwen.core.singleagent.agents.ReActAgentConfig;
 
 import java.util.List;
+import java.util.Map;
 
 /**
- * Runtime configuration for {@link ReactLoop} (model, prompt, iterations, context).
+ * Runtime configuration for the rust react loop (model, prompt, iterations, context).
  */
-public final class ReactRuntimeConfig implements BackgroundCompletionQueryFormatterSource {
+public final class ReactRuntimeConfig {
 
     private final ReActAgentConfig reactConfig;
     private final String systemPrompt;
@@ -31,7 +31,7 @@ public final class ReactRuntimeConfig implements BackgroundCompletionQueryFormat
     private final GatedToolBargeCancelSupport.Handler gatedBargeCancelHandler;
     private final RemoteDelegationProgressQueryFormatter remoteDelegationProgressQueryFormatter;
     private final McpAsyncTaskProgressQueryFormatter mcpAsyncTaskProgressQueryFormatter;
-    private final BackgroundCompletionPolicy backgroundCompletionPolicy;
+    private final Map<String, Object> backgroundCompletionPolicy;
     private final List<ContextEngine.ProcessorSpec> contextProcessors;
     private final List<BaseMessage> historyMessages;
     private final String agentId;
@@ -68,9 +68,7 @@ public final class ReactRuntimeConfig implements BackgroundCompletionQueryFormat
         this.mcpAsyncTaskProgressQueryFormatter = builder.mcpAsyncTaskProgressQueryFormatter != null
                 ? builder.mcpAsyncTaskProgressQueryFormatter
                 : McpAsyncTaskProgressQueryFormatter.DEFAULT;
-        this.backgroundCompletionPolicy = builder.backgroundCompletionPolicy != null
-                ? builder.backgroundCompletionPolicy
-                : BackgroundCompletionPolicy.DEFAULT;
+        this.backgroundCompletionPolicy = builder.backgroundCompletionPolicy;
         this.contextProcessors = builder.contextProcessors;
         this.historyMessages = builder.historyMessages;
         this.agentId = builder.agentId;
@@ -119,7 +117,8 @@ public final class ReactRuntimeConfig implements BackgroundCompletionQueryFormat
         return mcpAsyncTaskProgressQueryFormatter;
     }
 
-    public BackgroundCompletionPolicy getBackgroundCompletionPolicy() {
+    /** Raw nested map ({@code tool_exposure}/{@code max_iterations}/{@code result_delivery}) for rust. */
+    public Map<String, Object> getBackgroundCompletionPolicy() {
         return backgroundCompletionPolicy;
     }
 
@@ -158,7 +157,7 @@ public final class ReactRuntimeConfig implements BackgroundCompletionQueryFormat
         private GatedToolBargeCancelSupport.Handler gatedBargeCancelHandler;
         private RemoteDelegationProgressQueryFormatter remoteDelegationProgressQueryFormatter;
         private McpAsyncTaskProgressQueryFormatter mcpAsyncTaskProgressQueryFormatter;
-        private BackgroundCompletionPolicy backgroundCompletionPolicy = BackgroundCompletionPolicy.DEFAULT;
+        private Map<String, Object> backgroundCompletionPolicy;
         private List<ContextEngine.ProcessorSpec> contextProcessors;
         private List<BaseMessage> historyMessages;
         private String agentId;
@@ -228,19 +227,22 @@ public final class ReactRuntimeConfig implements BackgroundCompletionQueryFormat
             return this;
         }
 
-        public Builder backgroundCompletionPolicy(BackgroundCompletionPolicy backgroundCompletionPolicy) {
+        public Builder backgroundCompletionPolicy(Map<String, Object> backgroundCompletionPolicy) {
             this.backgroundCompletionPolicy = backgroundCompletionPolicy;
             return this;
         }
 
         /**
-         * Apply JSON / map policy (same as {@link BackgroundCompletionPolicy#fromMap}).
-         * {@code null} or unparseable maps keep the current builder default.
+         * Apply a JSON / map policy ({@code tool_exposure}/{@code max_iterations}/
+         * {@code result_delivery}); stored raw and passed through to rust, which
+         * parses and validates it. {@code null} or non-map values keep the
+         * current builder state.
          */
         public Builder backgroundCompletion(Object policyMap) {
-            BackgroundCompletionPolicy parsed = BackgroundCompletionPolicy.fromMap(policyMap);
-            if (parsed != null) {
-                this.backgroundCompletionPolicy = parsed;
+            if (policyMap instanceof Map<?, ?> rawMap) {
+                Map<String, Object> map = new java.util.LinkedHashMap<>();
+                rawMap.forEach((key, value) -> map.put(String.valueOf(key), value));
+                this.backgroundCompletionPolicy = map;
             }
             return this;
         }

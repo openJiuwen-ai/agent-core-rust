@@ -6,7 +6,7 @@ package com.openjiuwen.extensions.a2a.client;
 
 import com.openjiuwen.core.runner.drunner.remoteclient.RemoteClient;
 import com.openjiuwen.core.runner.drunner.remoteclient.RemoteClientConfig;
-import com.openjiuwen.core.duplexagent.schema.DeferredA2aHandoffSettle;
+import com.openjiuwen.core.duplexagent.DuplexAsyncDelegationHandoff;
 import com.openjiuwen.extensions.a2a.client.discovery.card.AgentCardResolver;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.jni.JniA2aClient;
@@ -172,7 +172,7 @@ public class A2ARemoteClient implements RemoteClient {
     }
 
     static long resolveStreamingWaitTimeoutSeconds() {
-        return DeferredA2aHandoffSettle.resolveDeferredHandoffTimeoutSeconds();
+        return DuplexAsyncDelegationHandoff.resolveDeferredHandoffTimeoutSeconds();
     }
 
     private static com.openjiuwen.core.singleagent.schema.AgentCard resolveCard(
