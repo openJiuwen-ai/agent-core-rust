@@ -251,24 +251,13 @@ public final class TaskScopedAgentSessionApi extends AgentSessionApi {
 
     @Override
     public void postRun() {
-        AgentSession inner = getInner();
-        int refs = SessionStreamRefRegistry.getRefCount(getSessionId());
-        if (refs > 0) {
-            markPostDone();
-            Loggers.SESSION.debug(
-                    "[TASK-SESSION] postRun deferred emitter-close/checkpoint sessionId={}, refs={}",
-                    getSessionId(), refs);
-            return;
-        }
         markPostDone();
+        AgentSession inner = getInner();
         closeEmitterIfOpen(inner);
         runCheckpoint(inner);
     }
 
     public void flushCheckpointIfIdle() {
-        if (SessionStreamRefRegistry.getRefCount(getSessionId()) > 0) {
-            return;
-        }
         if (!isPostDone()) {
             return;
         }

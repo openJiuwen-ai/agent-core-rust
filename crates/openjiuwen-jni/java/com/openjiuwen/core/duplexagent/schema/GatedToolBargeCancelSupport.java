@@ -9,7 +9,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.core.context.ContextEngine;
 import com.openjiuwen.core.context.JniModelContext;
 import com.openjiuwen.core.context.ModelContext;
-import com.openjiuwen.core.context.SessionLockedModelContext;
 import com.openjiuwen.core.session.AgentSessionApi;
 import com.openjiuwen.jni.JniGatedBargeCancel;
 
@@ -295,11 +294,10 @@ public final class GatedToolBargeCancelSupport {
     }
 
     private static String contextHandle(ModelContext modelContext) {
-        ModelContext current = modelContext;
-        while (current instanceof SessionLockedModelContext locked) {
-            current = locked.unwrap();
-        }
-        if (current instanceof JniModelContext jni) {
+        // No SessionLockedModelContext wrapper: the rust ContextEngine's always-on
+        // Mutex replaced the Java per-session decorator (dead MatchContext.fromSession
+        // path), so any context reaching here is already the native JNI context.
+        if (modelContext instanceof JniModelContext jni) {
             return jni.getContextHandle();
         }
         return null;
