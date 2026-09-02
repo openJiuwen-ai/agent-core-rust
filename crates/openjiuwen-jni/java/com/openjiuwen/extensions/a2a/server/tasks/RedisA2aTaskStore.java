@@ -4,7 +4,6 @@
 
 package com.openjiuwen.extensions.a2a.server.tasks;
 
-import com.openjiuwen.extensions.store.kv.RedisKvTextUtil;
 import com.openjiuwen.extensions.store.kv.RedisStore;
 import org.a2aproject.sdk.jsonrpc.common.json.JsonProcessingException;
 import org.a2aproject.sdk.jsonrpc.common.json.JsonUtil;
@@ -106,7 +105,7 @@ public final class RedisA2aTaskStore implements A2aTaskStore, TaskStateProvider 
             return null;
         }
         try {
-            Task task = JsonUtil.fromJson(RedisKvTextUtil.decodeUtf8Text(raw), Task.class);
+            Task task = JsonUtil.fromJson(String.valueOf(raw), Task.class);
             LOG.debug("[A2A-TASKSTORE] get taskId={} hit=true get_ms={}", taskId, getMs);
             return task;
         } catch (JsonProcessingException e) {
@@ -172,7 +171,7 @@ public final class RedisA2aTaskStore implements A2aTaskStore, TaskStateProvider 
                 continue;
             }
             try {
-                tasks.add(JsonUtil.fromJson(RedisKvTextUtil.decodeUtf8Text(raw), Task.class));
+                tasks.add(JsonUtil.fromJson(String.valueOf(raw), Task.class));
             } catch (JsonProcessingException e) {
                 LOG.warn("Skipping invalid A2A task payload in Redis: {}", e.getMessage());
             }

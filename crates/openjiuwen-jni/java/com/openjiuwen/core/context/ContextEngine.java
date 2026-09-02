@@ -161,8 +161,7 @@ public class ContextEngine {
 
     /**
      * Normalise a context id the way agent-core-java does: a null id collapses
-     * to the shared-buffer sentinel {@code "default_context_id"} (which
-     * {@code SessionSharedBufferLock.isSharedSessionBuffer} recognises) and dots
+     * to the shared-buffer sentinel {@code "default_context_id"} and dots
      * are replaced with underscores. This MUST stay in sync with the Rust
      * {@code context_key} sentinel in {@code jni_context_engine.rs}.
      */

@@ -22,16 +22,25 @@ use crate::single_agent::agent_card::AgentCard;
 /// Controller — manages task lifecycle, event handling, and streaming output.
 ///
 /// Coordinates TaskManager, EventQueue, TaskScheduler, and EventHandler.
+///
+/// Field visibility is `pub(crate)` because the Java object it mirrors —
+/// [`ControllerAccess`](crate::controller::controller_access) — is a
+/// cross-package reflection utility that reaches package-private fields of the
+/// base `Controller` from the duplexagent overlay. Rust has no reflection, so
+/// the accessors are ordinary methods gathered in
+/// [`controller_access.rs`](crate::controller::controller_access) (same
+/// file layout as the Java package); making the fields `pub(crate)` lets that
+/// sibling module read/write them directly.
 pub struct Controller {
-    card: AgentCard,
-    config: ControllerConfig,
-    ability_manager: Arc<Mutex<BaseAbilityManager>>,
-    context_engine: Arc<Mutex<ContextEngine>>,
-    task_manager: Arc<AsyncTaskManager>,
-    event_queue: Arc<EventQueue>,
-    task_scheduler: Arc<TaskScheduler>,
-    event_handler: Arc<Mutex<Option<Arc<dyn EventHandler>>>>,
-    started: Arc<Mutex<bool>>,
+    pub(crate) card: AgentCard,
+    pub(crate) config: ControllerConfig,
+    pub(crate) ability_manager: Arc<Mutex<BaseAbilityManager>>,
+    pub(crate) context_engine: Arc<Mutex<ContextEngine>>,
+    pub(crate) task_manager: Arc<AsyncTaskManager>,
+    pub(crate) event_queue: Arc<EventQueue>,
+    pub(crate) task_scheduler: Arc<TaskScheduler>,
+    pub(crate) event_handler: Arc<Mutex<Option<Arc<dyn EventHandler>>>>,
+    pub(crate) started: Arc<Mutex<bool>>,
 }
 
 impl Controller {
@@ -349,31 +358,6 @@ impl Controller {
             EventType::TaskCompletion.as_str(),
             chunks,
         ))
-    }
-
-    pub fn card(&self) -> &AgentCard {
-        &self.card
-    }
-    pub fn config(&self) -> &ControllerConfig {
-        &self.config
-    }
-    pub fn ability_manager(&self) -> &Arc<Mutex<BaseAbilityManager>> {
-        &self.ability_manager
-    }
-    pub fn context_engine(&self) -> &Arc<Mutex<ContextEngine>> {
-        &self.context_engine
-    }
-    pub fn task_manager(&self) -> &Arc<AsyncTaskManager> {
-        &self.task_manager
-    }
-    pub fn task_scheduler(&self) -> &Arc<TaskScheduler> {
-        &self.task_scheduler
-    }
-    pub fn event_queue(&self) -> &Arc<EventQueue> {
-        &self.event_queue
-    }
-    pub fn event_handler(&self) -> &Arc<Mutex<Option<Arc<dyn EventHandler>>>> {
-        &self.event_handler
     }
 }
 

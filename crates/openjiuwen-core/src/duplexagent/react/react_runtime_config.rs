@@ -24,7 +24,7 @@ use crate::foundation::llm::BaseMessage;
 use crate::single_agent::react_agent_config::ReActAgentConfig;
 
 use super::background_completion_policy::BackgroundCompletionPolicyBuilder;
-use super::session_history_loader::SessionHistoryLoader;
+use crate::context_engine::session_history_loader::SessionHistoryLoader;
 use super::tool_exposure_policy::ToolExposurePolicy;
 use std::sync::Arc;
 

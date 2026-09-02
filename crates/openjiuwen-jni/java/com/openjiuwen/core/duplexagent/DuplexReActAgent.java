@@ -17,7 +17,6 @@ import com.openjiuwen.core.common.exception.BaseError;
 import com.openjiuwen.core.common.exception.ErrorHelper;
 import com.openjiuwen.core.common.exception.StatusCode;
 import com.openjiuwen.core.common.logging.Loggers;
-import com.openjiuwen.core.context.ConcurrentContextEngine;
 import com.openjiuwen.core.context.ContextEngine;
 import com.openjiuwen.core.context.schema.ContextEngineConfig;
 import com.openjiuwen.core.duplexagent.base.DuplexControllerConfig;
@@ -75,7 +74,7 @@ public class DuplexReActAgent extends BaseAgent {
     private final DuplexAbilityManager duplexAbilityManager = new DuplexAbilityManager();
     private ControllerConfig config;
     private final DuplexController controller;
-    private final ConcurrentContextEngine contextEngine;
+    private final ContextEngine contextEngine;
     private final ReactRuntimeConfig runtimeConfig;
     /**
      * Rust-native agent handle. {@code null} only if {@code nativeCreate} failed
@@ -102,7 +101,7 @@ public class DuplexReActAgent extends BaseAgent {
         ContextEngineConfig engineConfig = contextEngineConfig != null
                 ? contextEngineConfig
                 : ContextEngineConfig.builder().build();
-        this.contextEngine = new ConcurrentContextEngine(engineConfig);
+        this.contextEngine = new ContextEngine(engineConfig);
         applySharedBufferLockFlag();
         this.controller = new DuplexController();
         this.runtimeConfig = runtimeConfig;
@@ -334,9 +333,10 @@ public class DuplexReActAgent extends BaseAgent {
 
     /** Resolve controller config and push the lock flag into context (no config object leak). */
     private void applySharedBufferLockFlag() {
-        boolean lock = (this.config instanceof DuplexControllerConfig duplex)
-                && duplex.isAllowParallelSessionQueries();
-        contextEngine.setSharedBufferLockEnabled(lock);
+        // No-op: the rust ContextEngine serializes the shared buffer with its
+        // own engine Mutex (always locked). The Java flag + SessionLockedModelContext
+        // wrapper were only reachable from the dead MatchContext.fromSession path;
+        // ConcurrentContextEngine (deleted) was the only setter — nothing to set now.
     }
 
     /**

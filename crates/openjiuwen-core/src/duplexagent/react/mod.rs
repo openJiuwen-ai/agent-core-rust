@@ -2,8 +2,8 @@
 //! `com.openjiuwen.core.duplexagent.react`.
 //!
 //! `ReactLoop` (Phase 7) and `ReActTaskExecutor` (Phase 8) are sunk;
-//! `ReactRuntimeConfig`/`SessionHistoryLoader`/policy types are sunk here (they
-//! depend only on sunk data carriers + `context_engine` `ProcessorSpec`).
+//! `ReactRuntimeConfig`/policy types are sunk here (they depend only on sunk
+//! data carriers + `context_engine` `ProcessorSpec`).
 
 pub mod background_completion_async_event_emitter;
 pub mod background_completion_policy;
@@ -16,7 +16,6 @@ pub mod react_loop;
 pub mod react_runtime_config;
 pub mod react_task_executor;
 pub(crate) mod reactloop;
-pub mod session_history_loader;
 pub mod task_scoped_model_filter_rail;
 pub mod tool_exposure_policy;
 
@@ -28,5 +27,8 @@ pub use background_completion_policy::{
 pub use context_commit_policy::ContextCommitPolicy;
 pub use context_write_phase::ContextWritePhase;
 pub use react_runtime_config::{ReactRuntimeConfig, ReactRuntimeConfigBuilder};
-pub use session_history_loader::SessionHistoryLoader;
+// `SessionHistoryLoader` lives in `context_engine/` (Java `core/context/`
+// package mirror); re-exported here so `crate::duplexagent::react::*`
+// consumers keep working unchanged.
+pub use crate::context_engine::session_history_loader::SessionHistoryLoader;
 pub use tool_exposure_policy::{ToolExposureMode as FgToolExposureMode, ToolExposurePolicy};

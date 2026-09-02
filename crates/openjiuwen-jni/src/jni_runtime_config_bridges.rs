@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use jni::objects::{JObject, JString, JValue};
 use jni::JNIEnv;
-use openjiuwen_core::duplexagent::react::session_history_loader::SessionHistoryLoader;
+use openjiuwen_core::context_engine::session_history_loader::SessionHistoryLoader;
 use openjiuwen_core::duplexagent::schema::synthetic_ta_content::{
     DefaultInFlightPlaceholderFormatter, InFlightPlaceholderContent, InFlightPlaceholderFormatter,
 };
