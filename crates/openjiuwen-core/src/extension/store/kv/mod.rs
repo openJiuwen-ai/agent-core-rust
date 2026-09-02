@@ -35,7 +35,10 @@
 pub mod base;
 pub mod client;
 pub mod in_process;
+pub mod jedis_standalone_redis_client;
 pub mod pipeline;
+pub mod redis_client_factory;
+pub mod redis_kv_text_util;
 pub mod redis_store;
 pub mod sqlite;
 pub mod value;
