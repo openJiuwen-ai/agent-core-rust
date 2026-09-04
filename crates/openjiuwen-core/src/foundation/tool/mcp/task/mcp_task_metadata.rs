@@ -1,10 +1,11 @@
 //! Helpers for reading task metadata from MCP tool listings.
 //!
 //! Mirrors Java `com.openjiuwen.core.foundation.tool.mcp.task.McpTaskMetadata`.
+//! File name mirrors Java `McpTaskMetadata.java` (snake_case).
 
 use serde_json::Value;
 
-use super::support_mode::McpTaskSupportMode;
+use super::mcp_task_support_mode::McpTaskSupportMode;
 
 /// Read `execution.taskSupport` (or `task_support`, incl. under `_meta.execution`)
 /// from a tool listing map - mirrors Java `taskSupportFromToolMap`.
@@ -17,7 +18,8 @@ pub fn task_support_from_tool_map(tool_map: &Value) -> McpTaskSupportMode {
     if let Some(execution) = obj.get("execution").and_then(|v| v.as_object()) {
         let raw = execution
             .get("taskSupport")
-            .or_else(|| execution.get("task_support"));
+            .filter(|v| !v.is_null())
+            .or_else(|| execution.get("task_support").filter(|v| !v.is_null()));
         if let Some(raw) = raw {
             return McpTaskSupportMode::from_value(&value_to_string(raw));
         }
@@ -25,26 +27,13 @@ pub fn task_support_from_tool_map(tool_map: &Value) -> McpTaskSupportMode {
 
     if let Some(meta) = obj.get("_meta").and_then(|v| v.as_object()) {
         if let Some(execution) = meta.get("execution").and_then(|v| v.as_object()) {
-            if let Some(raw) = execution.get("taskSupport") {
+            if let Some(raw) = execution.get("taskSupport").filter(|v| !v.is_null()) {
                 return McpTaskSupportMode::from_value(&value_to_string(raw));
             }
         }
     }
 
     McpTaskSupportMode::Forbidden
-}
-
-/// Build the `tasks` client-capabilities declaration
-/// (`{tasks:{list,cancel,requests:{tools:{call}}}}`) - mirrors Java
-/// `buildTaskClientCapabilities`.
-pub fn build_task_client_capabilities() -> Value {
-    serde_json::json!({
-        "tasks": {
-            "list": {},
-            "cancel": {},
-            "requests": { "tools": { "call": {} } }
-        }
-    })
 }
 
 /// Stringify a JSON value the way Java `String.valueOf(Object)` does for the
@@ -74,6 +63,16 @@ mod tests {
             task_support_from_tool_map(&map),
             McpTaskSupportMode::Optional
         );
+
+        // Java treats a null `taskSupport` as absent and falls through to
+        // `task_support`; rust must not stringify null into Forbidden.
+        let map = serde_json::json!({
+            "execution": { "taskSupport": null, "task_support": "optional" }
+        });
+        assert_eq!(
+            task_support_from_tool_map(&map),
+            McpTaskSupportMode::Optional
+        );
     }
 
     #[test]
@@ -97,14 +96,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn capabilities_shape() {
-        let caps = build_task_client_capabilities();
-        assert_eq!(caps["tasks"]["list"], serde_json::json!({}));
-        assert_eq!(caps["tasks"]["cancel"], serde_json::json!({}));
-        assert_eq!(
-            caps["tasks"]["requests"]["tools"]["call"],
-            serde_json::json!({})
-        );
-    }
 }

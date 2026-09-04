@@ -6,7 +6,7 @@ use async_trait::async_trait;
 
 use crate::common::exception::BaseError;
 
-use super::state::McpTaskState;
+use super::mcp_task_state::McpTaskState;
 
 /// Optional MCP client extension for step-wise task RPC - mirrors Java
 /// `McpTaskClientCapabilities`.

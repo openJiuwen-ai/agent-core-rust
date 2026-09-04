@@ -22,9 +22,9 @@ use openjiuwen_core::controller::schema::controller_output::{
 };
 use openjiuwen_core::controller::schema::data_frame::DataFrame;
 use openjiuwen_core::controller::schema::event::InputEvent;
-use openjiuwen_core::foundation::tool::mcp::task::metadata::task_support_from_tool_map;
+use openjiuwen_core::foundation::tool::mcp::task::mcp_task_metadata::task_support_from_tool_map;
 use openjiuwen_core::foundation::tool::mcp::task::mcp_task_tool_cards::register_task_support;
-use openjiuwen_core::foundation::tool::mcp::task::support_mode::McpTaskSupportMode;
+use openjiuwen_core::foundation::tool::mcp::task::mcp_task_support_mode::McpTaskSupportMode;
 use openjiuwen_core::foundation::tool::mcp::{McpTool, McpToolCard};
 use openjiuwen_core::foundation::tool::tool_card::{Tool, ToolCard};
 use openjiuwen_core::runner::resource::ResourceMgr as RustResourceMgr;

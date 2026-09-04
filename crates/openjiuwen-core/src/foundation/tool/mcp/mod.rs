@@ -27,23 +27,28 @@
 //!
 //! | Java gold | Rust equivalent |
 //! |-----------|-----------------|
-//! | `client/SdkMcpClient` | `stdio_client` / `streamable_http_client` / `sse_client` / `abstract_http_client` + `build_client` |
-//! | `client/SdkTransportSupport` | `normalize_client_type` + HTTP client setup (inlined) |
-//! | `client/SdkMcpToolResultMapper` | `normalizer` + client `call_tool` result path |
-//! | `client/McpDynamicAuthRequestCustomizer` | `McpServerConfig.auth_headers` applied in `abstract_http_client` |
-//! | `client/McpTransportHttpClientSupport` | reqwest build inlined in `abstract_http_client` |
+//! | `client/SdkMcpClient` | `sdk_mcp_client` (facade over stdio/streamable/sse/openapi/playwright + task client) |
+//! | `client/SdkTransportSupport` | `sdk_transport_support` (normalize / parse target / auth query) |
+//! | `client/SdkMcpToolResultMapper` | `mcp_invoke_result_normalizer` + client `call_tool` result path |
+//! | `client/McpDynamicAuthRequestCustomizer` | `mcp_dynamic_auth_request_customizer` |
+//! | `client/McpTransportHttpClientSupport` | `mcp_transport_http_client_support` |
 //! | `client/McpTaskClientRegistrar` | `register_provider` / `build_client` (no SPI registrar class) |
-//! | `task/McpSdkRpcSupport` | `McpClient::send_custom_request` / peer `send_request` (see `task::rpc_steps`) |
-//! | `McpInvokeResultNormalizer` | `normalizer` |
+//! | `task/McpSdkRpcSupport` | `McpClient::send_custom_request` / peer `send_request` (see `task::mcp_task_rpc_steps`) |
+//! | `McpInvokeResultNormalizer` | `mcp_invoke_result_normalizer` |
 //! | `McpTransportFailures` | `mcp_transport_failures` |
 pub mod abstract_http_client;
 pub mod mcp_transport_failures;
 pub mod mcp_server_config;
+pub mod mcp_server_config_utils;
 pub mod mcp_tool_card;
-pub mod normalizer;
+pub mod mcp_dynamic_auth_request_customizer;
+pub mod mcp_transport_http_client_support;
+pub mod mcp_invoke_result_normalizer;
 pub mod openapi_client;
 pub mod playwright_client;
 pub mod provider;
+pub mod sdk_transport_support;
+pub mod sdk_mcp_client;
 pub mod sse_client;
 pub mod stdio_client;
 pub mod streamable_http_client;
@@ -166,57 +171,20 @@ pub trait McpClient: Send + Sync {
     }
 }
 
-/// Construct a concrete [`McpClient`] from a server config, dispatching on
-/// `client_type`:
-/// - `"stdio"` → [`stdio_client::StdioMcpClient`] (rmcp `TokioChildProcess`).
-/// - `"streamable_http"` →
-///   [`streamable_http_client::StreamableHttpMcpClient`] (rmcp
-///   `StreamableHttpClientTransport::from_uri`, reads `params["url"]`).
+/// Construct an [`sdk_mcp_client::SdkMcpClient`] facade from a server config.
 ///
-/// Unknown client types fall back to stdio (the historical default) with a
-/// warning, so a misconfigured SSE/Legacy entry degrades to a stdio attempt
-/// rather than crashing the agent — the connect will then fail loudly per
-/// server, which `McpToolRegistrar` skips fault-tolerantly.
+/// The facade dispatches on `client_type` to the concrete transport
+/// (stdio/streamable_http/sse/openapi/playwright) and additionally exposes
+/// the MCP Tasks capability trait over the same transport, mirroring Java
+/// `SdkMcpClient`.
 ///
-/// Used by the JNI binding (`JniMcpClient.nativeCreate`) so one Java factory
-/// (`OfficialMcpClientFactory`) can serve both stdio and streamable_http
-/// servers through the same `McpClient` handle.
+/// Unknown client types fall back to stdio with a warning (historical native
+/// behavior), so a misconfigured entry fails loudly at connect rather than
+/// crashing the agent.
+///
+/// Used by the JNI binding (`JniMcpClient.nativeCreate`).
 pub fn build_client(config: McpServerConfig) -> Arc<dyn McpClient> {
-    let ct = config.client_type.as_str();
-    match ct {
-        "streamable_http" => {
-            log::debug!(
-                "build_client: streamable_http — server='{}'",
-                config.server_name
-            );
-            Arc::new(streamable_http_client::StreamableHttpMcpClient::new(config))
-        }
-        "stdio" | "" => {
-            log::debug!("build_client: stdio — server='{}'", config.server_name);
-            Arc::new(stdio_client::StdioMcpClient::new(config))
-        }
-        "sse" => {
-            log::debug!("build_client: sse — server='{}'", config.server_name);
-            Arc::new(sse_client::SseClient::new(config))
-        }
-        "openapi" => {
-            log::debug!("build_client: openapi — server='{}'", config.server_name);
-            Arc::new(openapi_client::OpenApiClient::new(config))
-        }
-        "playwright" => {
-            log::debug!("build_client: playwright — server='{}'", config.server_name);
-            Arc::new(playwright_client::PlaywrightClient::new(config))
-        }
-        other => {
-            log::warn!(
-                "build_client: client_type='{}' on server '{}' not supported on rust backend \
-                 (supported: stdio, streamable_http, sse, openapi, playwright) — falling back to stdio",
-                other,
-                config.server_name
-            );
-            Arc::new(stdio_client::StdioMcpClient::new(config))
-        }
-    }
+    sdk_mcp_client::SdkMcpClient::from_config(config)
 }
 
 // ---------------------------------------------------------------------------

@@ -51,7 +51,7 @@ pub async fn validate_resume_target(
 mod tests {
     use super::*;
     use crate::common::exception::{build_error, StatusCode};
-    use crate::foundation::tool::mcp::task::state::McpTaskState;
+    use crate::foundation::tool::mcp::task::mcp_task_state::McpTaskState;
     use async_trait::async_trait;
 
     struct StubClient {

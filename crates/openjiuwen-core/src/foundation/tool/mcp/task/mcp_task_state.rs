@@ -1,13 +1,14 @@
-//! Snapshot of an MCP task returned by `tasks/get` or task creation.
+//! McpTaskState - snapshot of an MCP task returned by `tasks/get` or task creation.
 //!
 //! Mirrors Java `record McpTaskState`. Field names follow the MCP Tasks
 //! extension specification (`io.modelcontextprotocol/tasks`); legacy server
 //! payloads without the `Ms` suffix are tolerated by
-//! [`super::json_rpc::McpTaskJsonRpc`].
+//! [`super::mcp_task_json_rpc::McpTaskJsonRpc`].
+//! File name mirrors Java `McpTaskState.java` (snake_case).
 
 use serde::{Deserialize, Serialize};
 
-use super::status::McpTaskStatus;
+use super::mcp_task_status::McpTaskStatus;
 
 /// MCP task snapshot - mirrors Java `record McpTaskState`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -35,7 +36,7 @@ impl McpTaskState {
     /// `poll_interval_ms == 0` -> 1000, `input_requests` null -> empty object.
     ///
     /// Callers must ensure `task_id` is non-empty (mirrors the Java record's
-    /// `IllegalArgumentException` guard); [`super::json_rpc::McpTaskJsonRpc`]
+    /// `IllegalArgumentException` guard); [`super::mcp_task_json_rpc::McpTaskJsonRpc`]
     /// enforces this when parsing.
     pub fn new(
         task_id: String,
@@ -46,6 +47,9 @@ impl McpTaskState {
         input_requests: serde_json::Value,
         final_result: Option<serde_json::Value>,
     ) -> Self {
+        if task_id.trim().is_empty() {
+            panic!("taskId is required");
+        }
         let poll_interval_ms = if poll_interval_ms == 0 {
             1_000
         } else {

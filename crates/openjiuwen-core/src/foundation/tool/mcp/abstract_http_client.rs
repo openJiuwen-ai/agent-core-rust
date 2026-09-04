@@ -21,6 +21,9 @@ use async_trait::async_trait;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::foundation::tool::mcp::{McpClient, McpServerConfig, McpToolCard, NO_TIMEOUT};
+use super::sdk_transport_support::with_auth_query;
+use super::mcp_transport_http_client_support::build_http_client;
+use super::mcp_dynamic_auth_request_customizer::McpDynamicAuthRequestCustomizer;
 
 /// HTTP-based MCP client base — mirrors Java `AbstractHttpMcpClient`.
 ///
@@ -40,9 +43,11 @@ impl AbstractHttpMcpClient {
     /// `AbstractHttpMcpClient(McpServerConfig)` (which builds a default
     /// `HttpClient.newBuilder().build()`).
     pub fn new(config: McpServerConfig) -> Self {
-        let http_client = reqwest::Client::builder()
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
+        // Mirror Java's fail-fast configureHttpClientSsl behavior: invalid TLS
+        // config (e.g. bad CA path / missing SAFE_CERT_DIR) must not silently
+        // fall back to trusting system CAs.
+        let http_client = build_http_client(&config)
+            .expect("failed to build MCP HTTP client from server config");
         Self {
             config,
             http_client,
@@ -67,7 +72,7 @@ impl AbstractHttpMcpClient {
             "method": method,
             "params": if params.is_null() { serde_json::json!({}) } else { params.clone() },
         });
-        let url = self.with_auth_query(&self.config.server_path);
+        let url = with_auth_query(&self.config.server_path, &self.config.auth_query_params);
         let mut req = self
             .http_client
             .post(&url)
@@ -76,9 +81,7 @@ impl AbstractHttpMcpClient {
         if timeout != NO_TIMEOUT && timeout > 0.0 {
             req = req.timeout(Duration::from_millis((timeout * 1000.0) as u64));
         }
-        for (k, v) in &self.config.auth_headers {
-            req = req.header(k, v);
-        }
+        req = McpDynamicAuthRequestCustomizer::new(&self.config).customize(req);
         let resp = req.send().await.map_err(|e| {
             build_error(
                 StatusCode::ToolMcpExecutionError,
@@ -102,26 +105,6 @@ impl AbstractHttpMcpClient {
             .cloned()
             .unwrap_or(serde_json::Value::Null);
         Ok(result)
-    }
-
-    /// Append `auth_query_params` to the URL. Mirrors Java `withAuthQuery`.
-    fn with_auth_query(&self, url: &str) -> String {
-        if self.config.auth_query_params.is_empty() {
-            return url.to_string();
-        }
-        let pairs: Vec<String> = self
-            .config
-            .auth_query_params
-            .iter()
-            .map(|(k, v)| format!("{}={}", urlencoding::encode(k), urlencoding::encode(v)))
-            .collect();
-        let joiner = pairs.join("&");
-        format!(
-            "{}{}{}",
-            url,
-            if url.contains('?') { "&" } else { "?" },
-            joiner
-        )
     }
 
     fn ensure_connected(&self) -> Result<(), BaseError> {
@@ -277,8 +260,10 @@ mod tests {
             verify_ssl: true,
             ssl_cert: None,
         };
-        let c = AbstractHttpMcpClient::new(cfg);
-        assert_eq!(c.with_auth_query("http://x/mcp"), "http://x/mcp");
+        assert_eq!(
+            with_auth_query("http://x/mcp", &cfg.auth_query_params),
+            "http://x/mcp"
+        );
     }
 
     #[test]
@@ -296,8 +281,7 @@ mod tests {
         };
         cfg.auth_query_params.insert("token".into(), "a b".into());
         cfg.auth_query_params.insert("k".into(), "v".into());
-        let c = AbstractHttpMcpClient::new(cfg);
-        let url = c.with_auth_query("http://x/mcp");
+        let url = with_auth_query("http://x/mcp", &cfg.auth_query_params);
         assert!(url.contains("?"), "must append ?: {}", url);
         assert!(url.contains("token="), "token present: {}", url);
         assert!(url.contains("k=v"), "k=v present: {}", url);
@@ -320,8 +304,7 @@ mod tests {
             verify_ssl: true,
             ssl_cert: None,
         };
-        let c = AbstractHttpMcpClient::new(cfg);
-        let url = c.with_auth_query("http://x/mcp?existing=1");
+        let url = with_auth_query("http://x/mcp?existing=1", &cfg.auth_query_params);
         assert!(
             url.contains("&k=v"),
             "must use & for existing query: {}",

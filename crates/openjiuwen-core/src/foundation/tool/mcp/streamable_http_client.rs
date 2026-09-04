@@ -33,12 +33,19 @@
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use rmcp::model::{CallToolRequestParams, Tool};
+use reqwest::header::{HeaderName, HeaderValue};
+use rmcp::model::{CallToolRequestParams, TaskSupport, Tool};
 use rmcp::service::{RoleClient, RunningService};
-use rmcp::transport::StreamableHttpClientTransport;
+use rmcp::transport::streamable_http_client::{
+    StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
+};
 use rmcp::{serve_client, Peer, ServiceError};
+use std::collections::HashMap;
 
 use super::stdio_client::extract_result_content;
+use super::task::mcp_task_tool_cards::register_task_support;
+use super::mcp_transport_http_client_support::build_rmcp_http_client;
+use super::sdk_transport_support::with_auth_query;
 use super::{McpClient, McpServerConfig, McpToolCard, McpToolResult};
 use crate::common::exception::{build_error, BaseError, StatusCode};
 
@@ -77,6 +84,29 @@ impl StreamableHttpMcpClient {
             .and_then(|v| v.as_str())
             .unwrap_or(&self.config.server_path)
             .to_string()
+    }
+
+    /// Convert `config.auth_headers` into rmcp custom headers. The auth
+    /// header map mirrors Java `McpDynamicAuthRequestCustomizer`, which adds
+    /// every configured header on each request.
+    fn custom_headers(&self) -> Result<HashMap<HeaderName, HeaderValue>, BaseError> {
+        let mut headers = HashMap::new();
+        for (key, value) in &self.config.auth_headers {
+            let name = HeaderName::from_bytes(key.as_bytes()).map_err(|e| {
+                build_error(
+                    StatusCode::ConfigError,
+                    format!("Invalid MCP auth header name '{}': {e}", key),
+                )
+            })?;
+            let value = HeaderValue::from_str(value).map_err(|e| {
+                build_error(
+                    StatusCode::ConfigError,
+                    format!("Invalid MCP auth header value for '{key}': {e}"),
+                )
+            })?;
+            headers.insert(name, value);
+        }
+        Ok(headers)
     }
 }
 
@@ -202,14 +232,23 @@ impl McpClient for StreamableHttpMcpClient {
         };
         let cards = tools
             .into_iter()
-            .map(|t: Tool| McpToolCard {
-                id: String::new(),
-                name: t.name.to_string(),
-                server_name: self.config.server_name.clone(),
-                server_id: self.config.server_id.clone(),
-                description: t.description.unwrap_or_default().to_string(),
-                input_params: serde_json::to_value(&*t.input_schema)
-                    .unwrap_or(serde_json::Value::Null),
+            .map(|t: Tool| {
+                let name = t.name.to_string();
+                register_native_task_support(
+                    &self.config.server_id,
+                    &self.config.server_name,
+                    &name,
+                    resolve_tool_task_support(&t),
+                );
+                McpToolCard {
+                    id: String::new(),
+                    name,
+                    server_name: self.config.server_name.clone(),
+                    server_id: self.config.server_id.clone(),
+                    description: t.description.unwrap_or_default().to_string(),
+                    input_params: serde_json::to_value(&*t.input_schema)
+                        .unwrap_or(serde_json::Value::Null),
+                }
             })
             .collect();
         Ok(cards)
@@ -380,14 +419,51 @@ impl McpClient for StreamableHttpMcpClient {
     }
 }
 
+/// Register `execution.taskSupport` from an rmcp tool listing under the
+/// composite tool id used by `ResourceMgr` / `McpTaskToolCards.upgrade`.
+fn register_native_task_support(
+    server_id: &str,
+    server_name: &str,
+    tool_name: &str,
+    task_support: Option<TaskSupport>,
+) {
+    let Some(task_support) = task_support else {
+        return;
+    };
+    let support = match task_support {
+        TaskSupport::Required => "required",
+        TaskSupport::Optional => "optional",
+        TaskSupport::Forbidden => return,
+    };
+    let tool_id = format!("{server_id}.{server_name}.{tool_name}");
+    register_task_support(&tool_id, support);
+}
+
+/// Resolve task support from a tool listing, mirroring Java
+/// `McpTaskMetadata`: top-level `execution.taskSupport` wins, then the
+/// `_meta.execution.taskSupport` fallback that some servers/Java SDKs emit.
+fn resolve_tool_task_support(tool: &Tool) -> Option<TaskSupport> {
+    if let Some(task_support) = tool
+        .execution
+        .as_ref()
+        .and_then(|execution| execution.task_support)
+    {
+        return Some(task_support);
+    }
+    let meta = tool.meta.as_ref()?;
+    let execution = meta.0.get("execution")?;
+    let raw = execution.get("taskSupport")?;
+    serde_json::from_value(raw.clone()).ok()
+}
+
 impl StreamableHttpMcpClient {
     /// One connect attempt: build the streamable-http transport from the URL,
-    /// serve, store session. rmcp's `StreamableHttpClientTransport::from_uri`
-    /// owns the reqwest client + SSE stream + POST channel internally; the
-    /// `RunningService` owns the transport.
+    /// serve, store session. Unlike `from_uri`, the transport is created with
+    /// our own reqwest client (TLS/CA from `McpServerConfig`) and custom
+    /// headers (dynamic auth), mirroring Java's official-SDK wiring.
     async fn try_connect_once(&self) -> Result<(), BaseError> {
-        let url = self.url();
-        if url.is_empty() {
+        let base_url = self.url();
+        if base_url.is_empty() {
             return Err(build_error(
                 StatusCode::ConfigError,
                 format!(
@@ -396,7 +472,20 @@ impl StreamableHttpMcpClient {
                 ),
             ));
         }
-        let transport = StreamableHttpClientTransport::from_uri(url.as_str());
+        let url = with_auth_query(&base_url, &self.config.auth_query_params);
+        let http_client = build_rmcp_http_client(&self.config).map_err(|e| {
+            build_error(
+                StatusCode::ConfigError,
+                format!(
+                    "MCP streamable_http client build failed for server '{}': {}",
+                    self.config.server_name, e
+                ),
+            )
+        })?;
+        let headers = self.custom_headers()?;
+        let config = StreamableHttpClientTransportConfig::with_uri(url.as_str())
+            .custom_headers(headers);
+        let transport = StreamableHttpClientTransport::with_client(http_client, config);
         let service = serve_client((), transport).await.map_err(|e| {
             build_error(
                 StatusCode::ToolExecutionError,

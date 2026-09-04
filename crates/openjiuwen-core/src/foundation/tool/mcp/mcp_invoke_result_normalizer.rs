@@ -1,5 +1,5 @@
-//! Normalizes raw MCP client tool results into compact invoke content plus an
-//! optional response `_meta`.
+//! McpInvokeResultNormalizer - normalizes raw MCP client tool results into
+//! compact invoke content plus an optional response `_meta`.
 //!
 //! Mirrors Java `com.openjiuwen.core.foundation.tool.mcp.McpInvokeResultNormalizer`.
 //! The raw `CallToolResult` from a client is `{content: [...], _meta?: {...},
@@ -11,6 +11,7 @@
 //!
 //! Non-object responses (e.g. a bare string from a misbehaving client) pass
 //! through unchanged as the content.
+//! File name mirrors Java `McpInvokeResultNormalizer.java` (snake_case).
 
 use serde_json::{Map, Value};
 

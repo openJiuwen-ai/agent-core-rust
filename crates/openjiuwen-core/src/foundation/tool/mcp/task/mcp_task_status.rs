@@ -1,6 +1,7 @@
 //! MCP task lifecycle status values (Tasks extension).
 //!
 //! Mirrors Java `com.openjiuwen.core.foundation.tool.mcp.task.McpTaskStatus`.
+//! File name mirrors Java `McpTaskStatus.java` (snake_case).
 
 use std::fmt;
 

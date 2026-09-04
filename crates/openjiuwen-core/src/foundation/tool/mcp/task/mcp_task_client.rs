@@ -12,8 +12,8 @@
 //! `McpTaskClient` holds an `Arc<dyn McpClient>` and implements **both**
 //! [`McpClient`] (delegating every method to the underlying client) and
 //! [`McpTaskClientCapabilities`] (driving the task RPCs via
-//! `send_custom_request`, reusing [`json_rpc`]'s wire-codec builders and
-//! [`rpc_steps`]'s state helpers). The wire shape is identical to the Java
+//! `send_custom_request`, reusing [`mcp_task_json_rpc`]'s wire-codec builders and
+//! [`mcp_task_rpc_steps`]'s state helpers). The wire shape is identical to the Java
 //! SDK path (`SdkMcpClient`).
 //!
 //! This is the **direct-connection** piece for the duplex mcp.task sink: a
@@ -24,12 +24,12 @@
 use async_trait::async_trait;
 use serde_json::Value;
 
-use super::json_rpc::{
+use super::mcp_task_json_rpc::{
     build_get_task_params, build_task_result_params, build_task_tool_call_params,
     build_task_update_params, is_direct_tool_result, parse_task_state, to_call_tool_result,
 };
-use super::rpc_steps::direct_as_completed_state;
-use super::state::McpTaskState;
+use super::mcp_task_rpc_steps::direct_as_completed_state;
+use super::mcp_task_state::McpTaskState;
 use super::DEFAULT_TASK_TTL_MS;
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::foundation::tool::mcp::{McpClient, McpToolCard, McpToolResult, NO_TIMEOUT};
@@ -215,7 +215,7 @@ impl super::McpTaskClientCapabilities for McpTaskClient {
 
 #[cfg(test)]
 mod tests {
-    use super::super::status::McpTaskStatus;
+    use super::super::mcp_task_status::McpTaskStatus;
     use super::super::McpTaskClientCapabilities;
     use super::*;
     use async_trait::async_trait;

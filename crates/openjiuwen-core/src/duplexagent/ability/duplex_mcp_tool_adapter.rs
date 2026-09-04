@@ -232,7 +232,7 @@ impl DuplexMcpToolAdapter {
                 return Arc::clone(cached) as Arc<dyn Tool>;
             }
         }
-        let duplex_card = upgrade(base_card, None);
+        let duplex_card = upgrade(base_card);
         let client = mcp_tool.client().clone();
         let task_client: Arc<dyn McpTaskClientCapabilities> =
             Arc::new(McpTaskClient::new(client.clone()));
