@@ -29,7 +29,7 @@ use crate::duplexagent::duplex_ability_manager::DuplexAbilityManager;
 use crate::duplexagent::duplex_async_delegation_handoff::DuplexAsyncDelegationHandoff;
 use crate::duplexagent::duplex_delegation_session::DuplexDelegationSession;
 use crate::duplexagent::schema::keys::PendingRemoteDelegationKeys;
-use crate::foundation::tool::mcp::task::elicit::requested_schema;
+use crate::foundation::tool::mcp::task::mcp_elicit_support::requested_schema;
 use crate::foundation::tool::mcp::task::McpTaskClientCapabilities;
 use crate::foundation::tool::tool_card::ToolCard;
 use crate::session::agent_session::AgentSessionApi;

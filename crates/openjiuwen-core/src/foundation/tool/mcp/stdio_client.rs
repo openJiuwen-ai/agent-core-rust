@@ -13,7 +13,7 @@
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use rmcp::model::{CallToolRequestParams, Tool};
+use rmcp::model::{CallToolRequestParams, TaskSupport, Tool};
 use rmcp::serve_client;
 use rmcp::service::{RoleClient, RunningService};
 use rmcp::transport::TokioChildProcess;
@@ -21,6 +21,7 @@ use rmcp::Peer;
 use tokio::process::Command;
 
 use super::{McpClient, McpServerConfig, McpToolCard, McpToolResult};
+use super::task::mcp_task_tool_cards::register_task_support;
 use crate::common::exception::{build_error, BaseError, StatusCode};
 
 /// Stdio-transport MCP client.
@@ -208,14 +209,23 @@ impl McpClient for StdioMcpClient {
         })?;
         let cards = tools
             .into_iter()
-            .map(|t: Tool| McpToolCard {
-                id: String::new(),
-                name: t.name.to_string(),
-                server_name: self.config.server_name.clone(),
-                server_id: self.config.server_id.clone(),
-                description: t.description.unwrap_or_default().to_string(),
-                input_params: serde_json::to_value(&*t.input_schema)
-                    .unwrap_or(serde_json::Value::Null),
+            .map(|t: Tool| {
+                let name = t.name.to_string();
+                register_native_task_support(
+                    &self.config.server_id,
+                    &self.config.server_name,
+                    &name,
+                    resolve_tool_task_support(&t),
+                );
+                McpToolCard {
+                    id: String::new(),
+                    name,
+                    server_name: self.config.server_name.clone(),
+                    server_id: self.config.server_id.clone(),
+                    description: t.description.unwrap_or_default().to_string(),
+                    input_params: serde_json::to_value(&*t.input_schema)
+                        .unwrap_or(serde_json::Value::Null),
+                }
             })
             .collect();
         Ok(cards)
@@ -293,6 +303,43 @@ impl McpClient for StdioMcpClient {
             other => Ok(serde_json::to_value(other).unwrap_or(serde_json::Value::Null)),
         }
     }
+}
+
+/// Register `execution.taskSupport` from an rmcp tool listing under the
+/// composite tool id used by `ResourceMgr` / `McpTaskToolCards.upgrade`.
+fn register_native_task_support(
+    server_id: &str,
+    server_name: &str,
+    tool_name: &str,
+    task_support: Option<TaskSupport>,
+) {
+    let Some(task_support) = task_support else {
+        return;
+    };
+    let support = match task_support {
+        TaskSupport::Required => "required",
+        TaskSupport::Optional => "optional",
+        TaskSupport::Forbidden => return,
+    };
+    let tool_id = format!("{server_id}.{server_name}.{tool_name}");
+    register_task_support(&tool_id, support);
+}
+
+/// Resolve task support from a tool listing, mirroring Java
+/// `McpTaskMetadata`: top-level `execution.taskSupport` wins, then the
+/// `_meta.execution.taskSupport` fallback that some servers/Java SDKs emit.
+fn resolve_tool_task_support(tool: &Tool) -> Option<TaskSupport> {
+    if let Some(task_support) = tool
+        .execution
+        .as_ref()
+        .and_then(|execution| execution.task_support)
+    {
+        return Some(task_support);
+    }
+    let meta = tool.meta.as_ref()?;
+    let execution = meta.0.get("execution")?;
+    let raw = execution.get("taskSupport")?;
+    serde_json::from_value(raw.clone()).ok()
 }
 
 impl StdioMcpClient {
@@ -387,6 +434,7 @@ pub fn extract_result_content(result: rmcp::model::CallToolResult) -> McpToolRes
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rmcp::model::{TaskSupport, Tool};
     use crate::foundation::tool::mcp::NO_TIMEOUT;
     use std::collections::HashMap;
 
@@ -426,6 +474,22 @@ mod tests {
         // should not error. The real test is the connect round-trip below
         // (skipped unless a real MCP server is on PATH).
         let _ = cmd;
+    }
+
+    #[test]
+    fn resolve_tool_task_support_reads_meta_execution_fallback() {
+        let raw = r#"{
+            "name": "ui_agent",
+            "description": "exec ui",
+            "inputSchema": { "type": "object" },
+            "_meta": { "execution": { "taskSupport": "required" } }
+        }"#;
+        let tool: Tool = serde_json::from_str(raw).expect("tool should parse");
+        assert!(tool.execution.is_none());
+        assert_eq!(
+            resolve_tool_task_support(&tool),
+            Some(TaskSupport::Required)
+        );
     }
 
     #[test]

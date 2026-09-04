@@ -1,4 +1,5 @@
-//! MCP task wire codec - builds JSON-RPC params and parses task state.
+//! McpTaskJsonRpc - MCP task wire codec: builds JSON-RPC params and parses
+//! task state.
 //!
 //! Mirrors Java `com.openjiuwen.core.foundation.tool.mcp.task.McpTaskJsonRpc`.
 //! Honors the MCP Tasks extension specification: `pollIntervalMs`/`ttlMs` field
@@ -7,12 +8,13 @@
 //! Legacy payloads using the unsuffixed `pollInterval`/`ttl` names are still
 //! accepted. User request `_meta` is merged with the task client-capability
 //! declaration ("user intent wins").
+//! File name mirrors Java `McpTaskJsonRpc.java` (snake_case).
 
 use serde_json::{Map, Value};
 
-use super::elicit::ElicitResult;
-use super::state::McpTaskState;
-use super::status::McpTaskStatus;
+use super::mcp_elicit_support::ElicitResult;
+use super::mcp_task_state::McpTaskState;
+use super::mcp_task_status::McpTaskStatus;
 
 /// Capability declaration key placed under `_meta` for the tasks extension.
 pub const CLIENT_CAPABILITIES_META_KEY: &str = "io.modelcontextprotocol/clientCapabilities";
@@ -132,7 +134,12 @@ pub fn parse_task_state(response: &Value) -> Result<McpTaskState, String> {
         .or_else(|| obj.get("ttl"))
         .and_then(long_value);
     let status_message = obj.get("statusMessage").and_then(value_to_string);
-    let input_requests = obj.get("inputRequests").cloned().unwrap_or(Value::Null);
+    // Java `mapValue`: null / missing / non-map values all become an empty
+    // map, so normalize here before constructing the state.
+    let input_requests = match obj.get("inputRequests") {
+        Some(v) if v.is_object() => v.clone(),
+        _ => serde_json::json!({}),
+    };
     let final_result = obj.get("result").or_else(|| obj.get("error")).cloned();
     let pending_user_choice = boolean_or_none(obj.get("pending_user_choice"));
 

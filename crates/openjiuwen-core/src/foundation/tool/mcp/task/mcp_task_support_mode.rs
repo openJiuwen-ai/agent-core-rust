@@ -1,6 +1,7 @@
-//! Tool-level task support mode declared by MCP servers via `execution.taskSupport`.
+//! McpTaskSupportMode - tool-level task support declared by MCP servers via
+//! `execution.taskSupport`.
 //!
-//! Mirrors Java `com.openjiuwen.core.foundation.tool.mcp.task.McpTaskSupportMode`.
+//! File name mirrors Java `McpTaskSupportMode.java` (snake_case).
 
 /// Task support mode - mirrors Java `McpTaskSupportMode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -13,11 +14,13 @@ pub enum McpTaskSupportMode {
 impl McpTaskSupportMode {
     /// Parse from a wire string - mirrors Java `fromValue`: blank -> Forbidden.
     pub fn from_value(raw: &str) -> Self {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
+        // Java: null/`isBlank()` -> FORBIDDEN, then `trim()` removes only
+        // chars <= U+0020, then `toLowerCase(Locale.ROOT)`.
+        if raw.is_empty() || raw.chars().all(char::is_whitespace) {
             return Self::Forbidden;
         }
-        match trimmed.to_ascii_lowercase().as_str() {
+        let trimmed = raw.trim_matches(|c| c <= '\u{0020}');
+        match trimmed.to_lowercase().as_str() {
             "required" => Self::Required,
             "optional" => Self::Optional,
             _ => Self::Forbidden,
@@ -53,6 +56,12 @@ mod tests {
         );
         assert_eq!(
             McpTaskSupportMode::from_value("nonsense"),
+            McpTaskSupportMode::Forbidden
+        );
+        // Java trim() does not strip Unicode whitespace, so an em-space
+        // prefixed value must NOT parse as "required" (parity check).
+        assert_eq!(
+            McpTaskSupportMode::from_value("\u{2003}required"),
             McpTaskSupportMode::Forbidden
         );
     }

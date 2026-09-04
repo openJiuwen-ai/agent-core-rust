@@ -61,21 +61,18 @@ impl McpTaskStatusMessages {
     ) {
         let mut m = messages().write().unwrap();
         if let Some(q) = queued {
-            let q = q.trim();
-            if !q.is_empty() {
-                m.queued = q.to_string();
+            if !is_java_blank(q) {
+                m.queued = java_trim(q).to_string();
             }
         }
         if let Some(r) = active_running {
-            let r = r.trim();
-            if !r.is_empty() {
-                m.active_running = r.to_string();
+            if !is_java_blank(r) {
+                m.active_running = java_trim(r).to_string();
             }
         }
         if let Some(r) = active_resumed {
-            let r = r.trim();
-            if !r.is_empty() {
-                m.active_resumed = r.to_string();
+            if !is_java_blank(r) {
+                m.active_resumed = java_trim(r).to_string();
             }
         }
     }
@@ -99,6 +96,17 @@ impl McpTaskStatusMessages {
     pub fn should_publish_working_progress(status_message: &str) -> bool {
         !Self::is_queued(status_message)
     }
+}
+
+/// Java `String.isBlank()` semantics: empty, or all chars are Unicode
+/// whitespace (`Character.isWhitespace`).
+fn is_java_blank(s: &str) -> bool {
+    s.is_empty() || s.chars().all(char::is_whitespace)
+}
+
+/// Java `String.trim()` semantics: strip leading/trailing chars <= U+0020.
+fn java_trim(s: &str) -> &str {
+    s.trim_matches(|c| c <= '\u{0020}')
 }
 
 #[cfg(test)]
@@ -132,6 +140,28 @@ mod tests {
         assert!(!McpTaskStatusMessages::should_publish_working_progress(
             "queued-custom"
         ));
+        McpTaskStatusMessages::reset_to_defaults();
+    }
+
+    #[test]
+    fn configure_uses_java_trim_semantics() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        McpTaskStatusMessages::reset_to_defaults();
+        // ASCII space is trimmed by Java trim().
+        McpTaskStatusMessages::configure(Some("  queued-custom  "), None, None);
+        assert_eq!(McpTaskStatusMessages::queued_message(), "queued-custom");
+
+        // Unicode whitespace is NOT trimmed by Java trim() (only <= U+0020 is),
+        // so the stored value must keep it for exact parity.
+        McpTaskStatusMessages::configure(
+            Some("\u{2003}queued-unicode\u{2003}"),
+            None,
+            None,
+        );
+        assert_eq!(
+            McpTaskStatusMessages::queued_message(),
+            "\u{2003}queued-unicode\u{2003}"
+        );
         McpTaskStatusMessages::reset_to_defaults();
     }
 }

@@ -42,9 +42,27 @@ pub struct McpServerConfig {
 }
 
 fn default_client_type() -> String {
-    "stdio".to_string()
+    "streamable_http".to_string()
 }
 
 fn default_verify_ssl() -> bool {
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_client_type_defaults_to_streamable_http() {
+        let config: McpServerConfig = serde_json::from_str(
+            r#"{
+                "server_id": "srv",
+                "server_name": "srv",
+                "server_path": "http://127.0.0.1:8099/mcp/general"
+            }"#,
+        )
+        .expect("config should deserialize");
+        assert_eq!(config.client_type, "streamable_http");
+    }
 }

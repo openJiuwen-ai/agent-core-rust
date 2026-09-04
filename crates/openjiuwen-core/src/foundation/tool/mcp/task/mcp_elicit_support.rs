@@ -3,6 +3,7 @@
 //! Mirrors Java `com.openjiuwen.core.foundation.tool.mcp.task.McpElicitSupport`.
 //! Rust defines lightweight elicitation structs instead of binding to the MCP
 //! SDK's `McpSchema` types.
+//! File name mirrors Java `McpElicitSupport.java` (snake_case).
 
 use serde_json::Value;
 
@@ -49,14 +50,6 @@ pub fn form_request(message: &str, requested_schema: Value) -> ElicitFormRequest
 /// `McpElicitSupport.requestedSchema` (returns empty for non-form requests).
 pub fn requested_schema(request: &ElicitFormRequest) -> Value {
     request.requested_schema.clone()
-}
-
-/// Decline elicitation - mirrors Java `McpElicitSupport.decline`.
-pub fn decline() -> ElicitResult {
-    ElicitResult {
-        action: ElicitAction::Decline,
-        content: None,
-    }
 }
 
 /// Accept elicitation with content - mirrors Java `McpElicitSupport.accept`.

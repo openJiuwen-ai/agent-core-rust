@@ -54,7 +54,7 @@ use crate::duplexagent::duplex_controller::DuplexController;
 use crate::duplexagent::schema::async_delegation_bridge::AsyncDelegationBridge;
 use crate::duplexagent::schema::deferred_a2a_handoff_settle;
 use crate::duplexagent::schema::keys::{PendingRemoteDelegationKeys, ResultTypeKeys};
-use crate::foundation::tool::mcp::normalizer;
+use crate::foundation::tool::mcp::mcp_invoke_result_normalizer as normalizer;
 use crate::foundation::tool::mcp::task::{
     McpTaskClientCapabilities, McpTaskSupportMode, McpTaskToolCard,
 };

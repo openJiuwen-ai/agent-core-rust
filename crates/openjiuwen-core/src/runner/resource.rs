@@ -8,6 +8,9 @@ use crate::foundation::prompt::PromptTemplate;
 use crate::foundation::tool::mcp::{
     create_client, McpClient, McpServerConfig, McpTool, NO_TIMEOUT,
 };
+use crate::foundation::tool::mcp::mcp_server_config_utils::{
+    normalize_identity, same_connection_config,
+};
 use crate::foundation::tool::tool_card::Tool;
 use crate::foundation::tool::tool_info::ToolInfo;
 use crate::runner::base::{
@@ -236,6 +239,9 @@ pub struct McpServerResource {
     pub last_update_time: u64,
     /// Optional refresh expiry in seconds (None = never expire).
     pub expiry_time: Option<f64>,
+    /// Set when the transport reconnects so the host knows tool listing may
+    /// have changed (mirrors Java `markMcpToolServerNeedsRefresh`).
+    pub needs_refresh: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -686,6 +692,10 @@ impl ResourceMgr {
         tag: &str,
         expiry_time: Option<f64>,
     ) -> Vec<Arc<dyn RResult<String>>> {
+        let config = match normalize_identity(config) {
+            Ok(config) => config,
+            Err(e) => return vec![Arc::new(RError::new(e))],
+        };
         let ct = config.client_type.as_str();
         if !matches!(ct, "sse" | "stdio" | "streamable_http")
             && !crate::foundation::tool::mcp::has_provider(ct)
@@ -704,11 +714,17 @@ impl ResourceMgr {
                 "param=expire_time, reason=expire time <= 0",
             )))];
         }
-        if self.mcp_server_resources.contains_key(&config.server_id) {
+        if let Some(existing) = self.mcp_server_resources.get(&config.server_id) {
+            if same_connection_config(&existing.config, &config) {
+                log::info!(
+                    "MCP server {} already registered with same config (idempotent add)",
+                    config.server_id
+                );
+            }
             return vec![Arc::new(RError::new(build_error(
                 StatusCode::ResourceMcpServerAddError,
                 format!(
-                    "server_config={}, reason=server_id is already exist",
+                    "server_config={}, reason=server_id is already exist with a different config",
                     config.server_id
                 ),
             )))];
@@ -775,6 +791,7 @@ impl ResourceMgr {
                 tool_ids,
                 last_update_time: now,
                 expiry_time,
+                needs_refresh: false,
             },
         );
         Ok(server_id)
@@ -796,14 +813,35 @@ impl ResourceMgr {
             )
         })?;
         let mut tool_ids = Vec::with_capacity(cards.len());
-        for card in cards {
+        for mut card in cards {
             let tool_id =
                 Self::generate_mcp_tool_id(&config.server_id, &config.server_name, &card.name);
+            // Java `ToolMgr.innerRefreshMcpTools` sets the composite id on the
+            // card before wrapping; registry-backed taskSupport lookup in
+            // `McpTaskToolCards.upgrade` depends on it.
+            card.id = tool_id.clone();
             let mcp_tool = McpTool::new(client.clone(), card, tool_id.clone());
             self.add_tool_with_id(&tool_id, Arc::new(mcp_tool), tag);
             tool_ids.push(tool_id);
         }
         Ok(tool_ids)
+    }
+
+    /// Mark an MCP server as needing a tool-list refresh after a transport
+    /// reconnect (mirrors Java `ResourceMgr.markMcpToolServerNeedsRefresh`).
+    pub fn mark_mcp_tool_server_needs_refresh(&mut self, server_id: &str) {
+        if let Some(resource) = self.mcp_server_resources.get_mut(server_id) {
+            resource.needs_refresh = true;
+            log::debug!("MCP server needs refresh: serverId={server_id}");
+        }
+    }
+
+    /// Whether an MCP server is flagged for refresh (consumed by callers).
+    pub fn mcp_tool_server_needs_refresh(&self, server_id: &str) -> bool {
+        self.mcp_server_resources
+            .get(server_id)
+            .map(|r| r.needs_refresh)
+            .unwrap_or(false)
     }
 
     /// Resolve server ids to operate on: prefer an explicit `server_id`, else

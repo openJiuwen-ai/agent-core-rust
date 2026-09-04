@@ -53,11 +53,11 @@ use crate::duplexagent::async_tasks::progress::mcp_async_task_progress_delivery_
 use crate::duplexagent::async_tasks::runner::mcp_async_task_context::McpAsyncTaskContext;
 use crate::duplexagent::async_tasks::runner::mcp_async_task_prompt_builder as prompt_builder;
 use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
-use crate::foundation::tool::mcp::task::elicit::{
+use crate::foundation::tool::mcp::task::mcp_elicit_support::{
     accept as elicit_accept, requested_schema, ElicitFormRequest,
 };
-use crate::foundation::tool::mcp::task::rpc_steps;
-use crate::foundation::tool::mcp::task::status::McpTaskStatus;
+use crate::foundation::tool::mcp::task::mcp_task_rpc_steps as rpc_steps;
+use crate::foundation::tool::mcp::task::mcp_task_status::McpTaskStatus;
 use crate::foundation::tool::mcp::task::McpTaskStatusMessages;
 use crate::foundation::tool::mcp::task::{McpTaskClientCapabilities, McpTaskState};
 

@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use tokio::sync::watch;
 
-use crate::foundation::tool::mcp::task::elicit::ElicitFormRequest;
+use crate::foundation::tool::mcp::task::mcp_elicit_support::ElicitFormRequest;
 use crate::foundation::tool::mcp::task::DEFAULT_TASK_TTL_MS;
 
 /// Process-wide singleton registry instance. Mirrors Java `INSTANCE`.
@@ -418,7 +418,7 @@ fn content_keys(content: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foundation::tool::mcp::task::elicit::form_request;
+    use crate::foundation::tool::mcp::task::mcp_elicit_support::form_request;
     use serde_json::json;
     use std::thread;
 

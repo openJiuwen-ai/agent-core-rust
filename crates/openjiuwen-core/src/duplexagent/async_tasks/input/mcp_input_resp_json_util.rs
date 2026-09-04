@@ -342,9 +342,9 @@ mod tests {
     use crate::common::exception::{build_error, StatusCode};
     use crate::duplexagent::async_tasks::api::mcp_async_task_contracts::McpAsyncTaskContracts;
     use crate::duplexagent::async_tasks::input::PendingMcpInput;
-    use crate::foundation::tool::mcp::task::state::McpTaskState;
+    use crate::foundation::tool::mcp::task::mcp_task_state::McpTaskState;
     use crate::foundation::tool::mcp::task::McpTaskStatus;
-    use crate::foundation::tool::mcp::task::elicit::form_request;
+    use crate::foundation::tool::mcp::task::mcp_elicit_support::form_request;
     use async_trait::async_trait;
     use serde_json::json;
 

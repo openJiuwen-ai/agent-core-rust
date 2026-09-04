@@ -1,10 +1,11 @@
-//! Step-wise MCP task RPC primitives for async task runners.
+//! McpTaskRpcSteps - step-wise MCP task RPC primitives for async task runners.
 //!
 //! Mirrors Java `com.openjiuwen.core.foundation.tool.mcp.task.McpTaskRpcSteps`,
 //! but drives every RPC via [`McpClient::send_custom_request`] instead of the
 //! Java SDK's `McpSyncClient` + reflection (`McpSdkRpcSupport`). This keeps the
 //! core transport-agnostic: any client that opts into `send_custom_request`
 //! (stdio / streamable_http) gains full task support with no SDK coupling.
+//! File name mirrors Java `McpTaskRpcSteps.java` (snake_case).
 //!
 //! Lifecycle:
 //! - [`create_task`] issues a task-augmented `tools/call`. A direct
@@ -31,10 +32,10 @@ use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::foundation::tool::mcp::McpClient;
 use crate::foundation::tool::mcp::NO_TIMEOUT;
 
-use super::elicit::{form_request, ElicitFormRequest, ElicitResult};
-use super::json_rpc;
-use super::state::McpTaskState;
-use super::status::McpTaskStatus;
+use super::mcp_elicit_support::{form_request, ElicitFormRequest, ElicitResult};
+use super::mcp_task_json_rpc as json_rpc;
+use super::mcp_task_state::McpTaskState;
+use super::mcp_task_status::McpTaskStatus;
 use super::DEFAULT_TASK_TTL_MS;
 
 /// Send a task-augmented `tools/call` and return the initial task state.
@@ -105,7 +106,7 @@ pub async fn fetch_final_result(
         let message = task
             .status_message
             .as_deref()
-            .filter(|m| !m.trim().is_empty())
+            .filter(|m| !is_java_blank(m))
             .map(|m| m.to_string())
             .unwrap_or_else(|| format!("MCP task {}", task.status.value()));
         return Ok(serde_json::json!({
@@ -113,16 +114,15 @@ pub async fn fetch_final_result(
             "content": [{ "type": "text", "text": message }]
         }));
     }
-    if let Some(final_result) = &task.final_result {
+    if let Some(final_result) = task.final_result.as_ref().filter(|v| !v.is_null()) {
         if let Some(map) = final_result.as_object() {
             if !map.is_empty() {
                 return Ok(json_rpc::to_call_tool_result(final_result));
             }
         }
-        // non-object finalResult (string/number/...) -> text content
         return Ok(serde_json::json!({
             "isError": false,
-            "content": [{ "type": "text", "text": final_result.to_string() }]
+            "content": [{ "type": "text", "text": scalar_text_content(final_result) }]
         }));
     }
     let params = json_rpc::build_task_result_params(&task.task_id);
@@ -150,7 +150,7 @@ pub fn build_elicit_request(task: &McpTaskState) -> ElicitFormRequest {
             let message = params
                 .get("message")
                 .and_then(|v| v.as_str())
-                .filter(|m| !m.is_empty())
+                .filter(|m| !is_java_blank(m))
                 .map(|m| m.to_string())
                 .unwrap_or_else(|| format!("MCP task {} requires input", task.task_id));
             let requested_schema = params
@@ -239,6 +239,20 @@ fn deterministic_hash(s: &str) -> u64 {
     hasher.finish()
 }
 
+/// Java `String.isBlank()` semantics for the message guard.
+fn is_java_blank(s: &str) -> bool {
+    s.is_empty() || s.chars().all(char::is_whitespace)
+}
+
+/// Java `String.valueOf(Object)` for the scalar `finalResult` text: a JSON
+/// string is unwrapped (no quotes), everything else is stringified.
+fn scalar_text_content(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,7 +285,7 @@ mod tests {
             params: serde_json::json!({}),
         };
         let result = ElicitResult {
-            action: super::super::elicit::ElicitAction::Accept,
+            action: super::super::mcp_elicit_support::ElicitAction::Accept,
             content: Some(serde_json::json!({"answer": 42})),
         };
         let payload = elicit_response_for_key(&entry, &result);
@@ -293,5 +307,33 @@ mod tests {
         let req = build_elicit_request(&task);
         assert!(req.message.contains("t1"));
         assert!(req.requested_schema.is_object());
+    }
+
+    #[test]
+    fn build_elicit_request_treats_blank_message_as_missing() {
+        let task = McpTaskState::new(
+            "t1".to_string(),
+            McpTaskStatus::InputRequired,
+            None,
+            0,
+            None,
+            serde_json::json!({
+                "k1": {
+                    "method": "elicitation/create",
+                    "params": { "message": "   " }
+                }
+            }),
+            None,
+        );
+        let req = build_elicit_request(&task);
+        assert_eq!(req.message, "MCP task t1 requires input");
+    }
+
+    #[test]
+    fn scalar_text_content_matches_java_string_value_of() {
+        assert_eq!(scalar_text_content(&serde_json::json!("done")), "done");
+        assert_eq!(scalar_text_content(&serde_json::json!(42)), "42");
+        assert_eq!(scalar_text_content(&serde_json::json!(true)), "true");
+        assert_eq!(scalar_text_content(&serde_json::json!(null)), "null");
     }
 }
