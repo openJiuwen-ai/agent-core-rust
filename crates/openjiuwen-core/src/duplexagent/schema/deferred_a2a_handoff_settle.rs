@@ -23,8 +23,19 @@ use tokio::sync::watch;
 use tokio::task_local;
 
 const RESULT_TYPE_DELEGATION_PROGRESS: &str = "delegation_progress";
-const _DEFERRED_HANDOFF_TIMEOUT_PROPERTY: &str = "openjiuwen.a2a.deferred-handoff-timeout-seconds";
+/// Java system-property key (`-Dopenjiuwen.a2a.deferred-handoff-timeout-seconds=…`).
+/// The property itself is consumed by the JNI Java shell
+/// (`DuplexAsyncDelegationHandoff.resolveDeferredHandoffTimeoutSeconds`), which
+/// pushes the value into rust via
+/// [`set_deferred_handoff_timeout_override`] — core has no JVM property
+/// access, so the JNI bridge is the property channel (mirrors the
+/// gated-tool release-timeout dual-channel split).
+pub const DEFERRED_HANDOFF_TIMEOUT_PROPERTY: &str =
+    "openjiuwen.a2a.deferred-handoff-timeout-seconds";
+/// Env-var override for non-JVM deployments (upper-snake of the property key).
 const DEFERRED_HANDOFF_TIMEOUT_ENV: &str = "OPENJIUWEN_A2A_DEFERRED_HANDOFF_TIMEOUT_SECONDS";
+/// Runtime override injected by the JNI bridge from the Java system property.
+static TIMEOUT_OVERRIDE: OnceLock<u64> = OnceLock::new();
 const DEFAULT_DEFERRED_HANDOFF_SETTLE_TIMEOUT_SECONDS: u64 = 600;
 
 task_local! {
@@ -193,12 +204,11 @@ pub async fn await_result(a2a_task_id: &str, timeout: Duration) -> Option<Value>
     if a2a_task_id.trim().is_empty() {
         return None;
     }
-    let rx = {
+    let mut rx = {
         let map = pending().read().unwrap();
         map.get(a2a_task_id)?.subscribe()
     };
-    let outcome = tokio::time::timeout(timeout, async move {
-        let mut rx = rx;
+    let outcome = tokio::time::timeout(timeout, async {
         loop {
             if let Some(v) = rx.borrow().clone() {
                 return Some(v);
@@ -209,8 +219,23 @@ pub async fn await_result(a2a_task_id: &str, timeout: Duration) -> Option<Value>
         }
     })
     .await;
-    // removal mirrors java's conditional remove (simplified to unconditional)
-    pending().write().unwrap().remove(a2a_task_id);
+    // Mirrors Java's conditional remove (`PENDING.remove(a2aTaskId, future)`
+    // two-arg form): drop the slot only when it still holds the channel this
+    // awaiter watched. A concurrent re-register under the same task id (new
+    // sender) survives a stale awaiter's completion/timeout — the new slot's
+    // channel differs, so the probe subscribe is not the same channel as our
+    // `rx` and the slot is left alone.
+    {
+        let map = pending().read().unwrap();
+        let still_ours = map
+            .get(a2a_task_id)
+            .map(|tx| tx.subscribe().same_channel(&rx))
+            .unwrap_or(false);
+        drop(map);
+        if still_ours {
+            pending().write().unwrap().remove(a2a_task_id);
+        }
+    }
     match outcome {
         Ok(v) => v,
         Err(_) => {
@@ -242,10 +267,23 @@ pub fn is_delegation_progress_type(result_type: Option<&Value>) -> bool {
         .unwrap_or(false)
 }
 
-/// Resolve the deferred-handoff settle timeout (seconds) from the env
-/// override, defaulting to 600 - mirrors Java
-/// `resolveDeferredHandoffTimeoutSeconds`.
+/// Inject the timeout override from the JNI shell (Java system property
+/// `openjiuwen.a2a.deferred-handoff-timeout-seconds`). First call wins —
+/// mirrors a property read at class-load time; later property changes are not
+/// observed (Java `resolveDeferredHandoffTimeoutSeconds` reads once per call,
+/// but rust only sees the value the shell pushed at registration).
+pub fn set_deferred_handoff_timeout_override(seconds: u64) {
+    let _ = TIMEOUT_OVERRIDE.set(seconds);
+}
+
+/// Resolve the deferred-handoff settle timeout (seconds). Precedence mirrors
+/// the Java property-then-default chain across the two channels rust can see:
+/// JNI-injected override (Java `-D` property) → env override → 600 default.
+/// Mirrors Java `resolveDeferredHandoffTimeoutSeconds`.
 pub fn resolve_deferred_handoff_timeout_seconds() -> u64 {
+    if let Some(seconds) = TIMEOUT_OVERRIDE.get() {
+        return *seconds;
+    }
     std::env::var(DEFERRED_HANDOFF_TIMEOUT_ENV)
         .ok()
         .and_then(|s| s.trim().parse::<u64>().ok())
@@ -338,5 +376,13 @@ mod tests {
         )
         .await;
         bind_for_host_task("host-bind-test-1", None);
+    }
+
+    /// JNI-injected override wins over env/default (mirrors Java property
+    /// channel). Keep LAST: `set_…` is one-shot on a process-wide OnceLock.
+    #[test]
+    fn jni_override_takes_precedence() {
+        set_deferred_handoff_timeout_override(777);
+        assert_eq!(resolve_deferred_handoff_timeout_seconds(), 777);
     }
 }

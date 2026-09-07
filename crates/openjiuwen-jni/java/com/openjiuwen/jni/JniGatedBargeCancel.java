@@ -4,12 +4,27 @@
 
 package com.openjiuwen.jni;
 
+import com.openjiuwen.core.duplexagent.DuplexGatedToolKeys;
+
 /**
  * JNI bridge for gated-tool barge-cancel. All behaviour lives in the Rust core
  * (`GatedToolCallRegistry` + `ua_commit_helper`); this class only carries data
  * across the boundary.
  */
 public final class JniGatedBargeCancel {
+
+    static {
+        // Push the -D system property override into the rust core release
+        // timeout (the env fallback stays for non-JVM deployments). Guarded so
+        // a pure-Java classpath never fails to load.
+        try {
+            nativeSetGatedReleaseTimeoutMs(DuplexGatedToolKeys.resolveReleaseTimeoutMs());
+        } catch (UnsatisfiedLinkError ignored) {
+            // Pure-Java / non-JNI embedding.
+        }
+    }
+
+    private static native void nativeSetGatedReleaseTimeoutMs(long timeoutMs);
 
     private JniGatedBargeCancel() {
     }

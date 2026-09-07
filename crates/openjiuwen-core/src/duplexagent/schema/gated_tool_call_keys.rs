@@ -4,7 +4,14 @@
 //! (`resolveReleaseTimeoutMs` / `isResumeQuery` / `formatGatedOutput` /
 //! `looksLikeGatedOutput` / `isTaskTrue` / `isGatedResult`).
 
+use std::sync::OnceLock;
+
 use serde_json::{Map, Value};
+
+/// Runtime override injected by the JNI shell from the Java system property
+/// `openjiuwen.gated-tool.release-timeout-ms` (core has no JVM property
+/// access). Mirrors the deferred-settle timeout bridge.
+static RELEASE_TIMEOUT_OVERRIDE_MS: OnceLock<u64> = OnceLock::new();
 
 /// Key constants + helpers for gated tool calls - mirrors Java
 /// `GatedToolCallKeys`.
@@ -22,9 +29,20 @@ impl GatedToolCallKeys {
     pub const RELEASE_TIMEOUT_MS_PROPERTY: &str = "openjiuwen.gated-tool.release-timeout-ms";
     const DEFAULT_RELEASE_TIMEOUT_MS: u64 = 5_000;
 
-    /// Read the release timeout from the env override (ms), clamped to >= 0,
-    /// defaulting to 5000ms - mirrors Java `resolveReleaseTimeoutMs`.
+    /// Inject the release-timeout override (ms) from the JNI shell (Java
+    /// system property `openjiuwen.gated-tool.release-timeout-ms`). First call
+    /// wins.
+    pub fn set_release_timeout_override_ms(timeout_ms: u64) {
+        let _ = RELEASE_TIMEOUT_OVERRIDE_MS.set(timeout_ms);
+    }
+
+    /// Read the release timeout (ms): JNI-injected override (Java `-D`
+    /// property) → env override → 5000ms default, clamped to >= 0 - mirrors
+    /// Java `resolveReleaseTimeoutMs`.
     pub fn resolve_release_timeout_ms() -> u64 {
+        if let Some(ms) = RELEASE_TIMEOUT_OVERRIDE_MS.get() {
+            return *ms;
+        }
         std::env::var("OPENJIUWEN_GATED_TOOL_RELEASE_TIMEOUT_MS")
             .ok()
             .and_then(|s| s.trim().parse::<u64>().ok())

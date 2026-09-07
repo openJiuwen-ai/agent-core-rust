@@ -6,7 +6,8 @@
 //! Java side is a thin delegation shell: `GatedToolCallRegistry` /
 //! `GatedToolBargeCancelSupport` keep their public signatures but forward here.
 
-use jni::objects::{JClass, JString};
+use jni::objects::{JClass, JObject, JString};
+use jni::sys::jlong;
 use jni::sys::jstring;
 use jni::JNIEnv;
 use serde_json::Value;
@@ -354,8 +355,20 @@ pub extern "system" fn gb_native_close_call_with_cancel_mock(
 }
 
 /// Register native methods on `JNI_OnLoad`.
+fn gb_native_set_release_timeout_ms(_env: &mut JNIEnv, _obj: JObject, timeout_ms: jlong) {
+    if timeout_ms >= 0 {
+        openjiuwen_core::duplexagent::schema::gated_tool_call_keys::GatedToolCallKeys::set_release_timeout_override_ms(timeout_ms as u64);
+    }
+}
+
+/// Register native methods on `JNI_OnLoad`.
 pub fn register_gated_barge_cancel_methods(env: &mut JNIEnv) {
     let methods = [
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeSetGatedReleaseTimeoutMs"),
+            sig: jni::strings::JNIString::from("(J)V"),
+            fn_ptr: gb_native_set_release_timeout_ms as *mut std::ffi::c_void,
+        },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeGatedPark"),
             sig: jni::strings::JNIString::from("(Ljava/lang/String;Ljava/lang/String;)V"),
