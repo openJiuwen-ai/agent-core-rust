@@ -137,7 +137,7 @@ mod tests {
                 Some("tl-stage")
             );
 
-            let p = crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload::new(
+            let p = crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload::new(
                 "sa",
                 "payload-stage",
             )

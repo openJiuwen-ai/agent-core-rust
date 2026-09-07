@@ -5,7 +5,7 @@
 
 use serde_json::Value;
 
-use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
+use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
 use crate::extension::a2a::client::merge::a2a_merge_event_walk::{
     artifact_text_from_event, extract_envelope_text, is_display_status_noise,
     prefer_completed_settle_body, prefer_input_required_output, prefer_longer_text,

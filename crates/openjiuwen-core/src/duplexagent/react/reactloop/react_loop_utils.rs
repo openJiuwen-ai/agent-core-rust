@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{Map, Value};
 
 use crate::context_engine::context::ModelContext;
-use crate::duplexagent::schema::keys::MessageMetadataKeys;
+use crate::duplexagent::schema::message_metadata_keys::MessageMetadataKeys;
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::foundation::llm::chunk::AssistantMessageChunk;
 use crate::foundation::llm::message::BaseMessage;
@@ -220,7 +220,7 @@ mod tests {
 mod tests_moved {
     use super::*;
     use crate::duplexagent::react::react_loop::ReactLoop;
-    use crate::duplexagent::schema::gated::GatedToolCallKeys;
+    use crate::duplexagent::schema::gated_tool_call_keys::GatedToolCallKeys;
     use crate::foundation::llm::chunk::AssistantMessageChunk;
     use crate::foundation::llm::message::BaseMessage;
     use crate::foundation::llm::tool_call::ToolCall;

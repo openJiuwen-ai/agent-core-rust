@@ -1,5 +1,7 @@
 //! Matcher abstraction for routing user input to task types and tool calls.
-//! Mirrors Java `TaskMatcher` (interface) and `AbstractTaskMatcher`.
+//! Mirrors Java `TaskMatcher` (1:1 file mirror, interface). The shared-identity
+//! base class lives in the sibling [`super::abstract_task_matcher`] (Java
+//! `AbstractTaskMatcher`).
 //!
 //! Rust `build_assistant_message` returns a unified [`BaseMessage``] with
 //! `role="assistant"` (Java returns the `AssistantMessage` subclass). This
@@ -73,42 +75,6 @@ pub trait TaskMatcher: Send + Sync {
     }
 }
 
-/// Base for `TaskMatcher` implementations with shared identity fields.
-/// Mirrors Java `AbstractTaskMatcher`.
-pub struct AbstractTaskMatcher {
-    matcher_id: String,
-    priority: i32,
-}
-
-impl AbstractTaskMatcher {
-    /// Mirror Java `AbstractTaskMatcher(matcherId, priority)` — blank id panics
-    /// (java throws `IllegalArgumentException`).
-    pub fn new(matcher_id: &str, priority: i32) -> Self {
-        let id = matcher_id.trim();
-        if id.is_empty() {
-            panic!("matcherId is required");
-        }
-        Self {
-            matcher_id: id.to_string(),
-            priority,
-        }
-    }
-
-    pub fn matcher_id(&self) -> &str {
-        &self.matcher_id
-    }
-
-    pub fn priority(&self) -> i32 {
-        self.priority
-    }
-
-    /// Non-match result carrying this matcher's identity - mirrors Java
-    /// `noMatch()`.
-    pub fn no_match(&self) -> MatchResult {
-        MatchResult::no_match(&self.matcher_id, self.priority)
-    }
-}
-
 /// Stringify a value the way Java `String.valueOf(Object)` does: strings pass
 /// through; null → `Value::Null` (so the caller's `None` branch already
 /// handles null); booleans/numbers stringify.
@@ -123,6 +89,7 @@ fn value_to_string(v: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::duplexagent::matcher::abstract_task_matcher::AbstractTaskMatcher;
 
     /// A minimal concrete matcher to exercise the default method + base class.
     struct DummyMatcher {
@@ -153,28 +120,6 @@ mod tests {
         DummyMatcher {
             base: AbstractTaskMatcher::new("dummy", 5),
         }
-    }
-
-    #[test]
-    fn abstract_matcher_strips_id_and_rejects_blank() {
-        let m = AbstractTaskMatcher::new("  m1  ", 1);
-        assert_eq!(m.matcher_id(), "m1");
-        assert_eq!(m.priority(), 1);
-    }
-
-    #[test]
-    #[should_panic(expected = "matcherId is required")]
-    fn abstract_matcher_blank_panics() {
-        let _ = AbstractTaskMatcher::new("   ", 0);
-    }
-
-    #[test]
-    fn no_match_carries_identity() {
-        let m = dummy();
-        let r = m.base.no_match();
-        assert!(!r.matched());
-        assert_eq!(r.matcher_id(), "dummy");
-        assert_eq!(r.priority(), 5);
     }
 
     #[test]

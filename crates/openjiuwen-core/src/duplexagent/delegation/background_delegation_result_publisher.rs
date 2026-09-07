@@ -27,8 +27,8 @@ use serde_json::{Map, Value};
 
 use crate::controller::task::Task;
 use crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink;
-use crate::duplexagent::schema::keys::InFlightDelegationKeys;
-use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
+use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
+use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
 use crate::session::agent_session::AgentSessionApi;
 
 /// Rust port of Java `BackgroundDelegationResultPublisher` (final class of

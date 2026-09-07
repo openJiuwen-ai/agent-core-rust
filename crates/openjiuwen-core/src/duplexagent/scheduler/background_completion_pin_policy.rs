@@ -17,8 +17,8 @@ use crate::controller::modules::task_manager::AsyncTaskManager;
 use crate::controller::task::{Task, TaskFilter, TaskStatus};
 use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
 use crate::duplexagent::scheduler::duplex_task_scheduler::RunningTaskEntry;
-use crate::duplexagent::schema::background_completion::BackgroundDelegationCompletionPayload;
-use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
+use crate::duplexagent::schema::background_delegation_completion_payload::BackgroundDelegationCompletionPayload;
+use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
 use crate::session::agent_session::TaskScopedAgentSessionApi;
 
 /// The shared running-tasks map (mirrors Java `runningTasks`).

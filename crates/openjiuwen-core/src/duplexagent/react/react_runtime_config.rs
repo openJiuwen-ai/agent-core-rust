@@ -6,17 +6,15 @@
 //! `Vec<BaseMessage>`. Implements `BackgroundCompletionQueryFormatterSource`.
 
 use crate::context_engine::schema::ProcessorSpec;
-use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::{
-    DefaultMcpAsyncTaskProgressQueryFormatter, McpAsyncTaskProgressQueryFormatter,
-};
+use crate::duplexagent::async_tasks::api::mcp_async_task_progress_query_formatter::DefaultMcpAsyncTaskProgressQueryFormatter;
+use crate::duplexagent::async_tasks::api::mcp_async_task_progress_query_formatter::McpAsyncTaskProgressQueryFormatter;
 use crate::duplexagent::react::background_completion_policy::BackgroundCompletionPolicy;
-use crate::duplexagent::schema::background_completion::{
+use crate::duplexagent::schema::background_completion_query_formatter::{
     BackgroundCompletionQueryFormatter, DefaultBackgroundCompletionQueryFormatter,
 };
-use crate::duplexagent::schema::gated_tool_barge_cancel::GatedBargeCancelHandler;
-use crate::duplexagent::schema::remote_delegation_progress::{
-    DefaultRemoteDelegationProgressQueryFormatter, RemoteDelegationProgressQueryFormatter,
-};
+use crate::duplexagent::schema::gated_tool_barge_cancel_support::GatedBargeCancelHandler;
+use crate::duplexagent::schema::remote_delegation_progress_query_formatter::DefaultRemoteDelegationProgressQueryFormatter;
+use crate::duplexagent::schema::remote_delegation_progress_query_formatter::RemoteDelegationProgressQueryFormatter;
 use crate::duplexagent::schema::synthetic_ta_content::{
     DefaultInFlightPlaceholderFormatter, InFlightPlaceholderFormatter,
 };
@@ -24,8 +22,8 @@ use crate::foundation::llm::BaseMessage;
 use crate::single_agent::react_agent_config::ReActAgentConfig;
 
 use super::background_completion_policy::BackgroundCompletionPolicyBuilder;
-use crate::context_engine::session_history_loader::SessionHistoryLoader;
 use super::tool_exposure_policy::ToolExposurePolicy;
+use crate::context_engine::session_history_loader::SessionHistoryLoader;
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -140,7 +138,7 @@ impl ReactRuntimeConfig {
 
 /// `ReactRuntimeConfig` resolves a query formatter without depending on the
 /// react runtime config - mirrors Java `BackgroundCompletionQueryFormatterSource`.
-impl crate::duplexagent::schema::background_completion::BackgroundCompletionQueryFormatterSource
+impl crate::duplexagent::schema::background_completion_query_formatter_source::BackgroundCompletionQueryFormatterSource
     for ReactRuntimeConfig
 {
     fn background_completion_query_formatter(&self) -> &dyn BackgroundCompletionQueryFormatter {
@@ -470,7 +468,7 @@ mod tests {
 
     #[test]
     fn implements_query_formatter_source() {
-        use crate::duplexagent::schema::background_completion::BackgroundCompletionQueryFormatterSource;
+        use crate::duplexagent::schema::background_completion_query_formatter_source::BackgroundCompletionQueryFormatterSource;
         let cfg = ReactRuntimeConfig::new(ReActAgentConfig::new(), "sys");
         // the trait method returns the same formatter as the direct accessor
         let via_trait: &dyn BackgroundCompletionQueryFormatter =

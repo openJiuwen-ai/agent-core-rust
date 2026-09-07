@@ -51,16 +51,15 @@ use crate::controller::schema::event::{Event, EventType, InputEvent};
 use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
 use crate::duplexagent::async_tasks::api::mcp_async_task_prompt_config::McpAsyncTaskPromptConfig;
 use crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink;
+use crate::duplexagent::async_tasks::input::mcp_pending_input_resume_guard;
 use crate::duplexagent::async_tasks::progress::mcp_async_task_poll_failures;
 use crate::duplexagent::async_tasks::progress::mcp_async_task_progress_event_publisher as progress_publisher;
 use crate::duplexagent::async_tasks::runner::mcp_async_task_prompt_builder as prompt_builder;
 use crate::duplexagent::base::duplex_controller_api::DuplexControllerApi;
 use crate::duplexagent::duplex_controller::{DuplexController, ParallelControllerStream};
-use crate::duplexagent::schema::async_delegation_bridge::{
-    default_registry as delegation_default_registry, AsyncDelegationBridge,
-};
-use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
-use crate::duplexagent::async_tasks::input::mcp_pending_input_resume_guard;
+use crate::duplexagent::schema::async_delegation_bridge::AsyncDelegationBridge;
+use crate::duplexagent::schema::async_delegation_bridge_registry::default_registry as delegation_default_registry;
+use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
 use crate::foundation::llm::message::BaseMessage;
 use crate::session::agent_session::{SessionStreamRefRegistry, TaskScopedAgentSessionApi};
 use crate::session::checkpointer::SessionSnapshot;

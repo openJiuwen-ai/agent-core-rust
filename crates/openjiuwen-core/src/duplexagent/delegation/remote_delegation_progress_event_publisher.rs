@@ -11,7 +11,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use crate::duplexagent::base::DuplexHostAgent;
-use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
+use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
 
 /// Resolve the MCP async-task result sink from the host — mirrors Java
 /// `RemoteA2aProgressSpeakBridge.resolveAsyncTaskSink`

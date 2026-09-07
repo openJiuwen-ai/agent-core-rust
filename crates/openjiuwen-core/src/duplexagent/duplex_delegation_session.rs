@@ -23,10 +23,12 @@ use crate::duplexagent::delegation::in_flight_delegation::InFlightDelegation;
 use crate::duplexagent::delegation::in_flight_delegation_registry::InFlightDelegationRegistry;
 use crate::duplexagent::delegation::pending_remote_delegation::PendingRemoteDelegation;
 use crate::duplexagent::delegation::pending_remote_delegation_store::PendingRemoteDelegationStore;
-use crate::duplexagent::schema::background_completion::BackgroundDelegationHandoff;
 use crate::duplexagent::schema::background_delegation_completion_payload::BackgroundDelegationCompletionPayload;
-use crate::duplexagent::schema::gated::{GatedToolCall, GatedToolCallStatus};
-use crate::duplexagent::schema::keys::{MessageMetadataKeys, PendingRemoteDelegationKeys};
+use crate::duplexagent::schema::background_delegation_handoff::BackgroundDelegationHandoff;
+use crate::duplexagent::schema::gated_tool_call::GatedToolCall;
+use crate::duplexagent::schema::gated_tool_call_status::GatedToolCallStatus;
+use crate::duplexagent::schema::message_metadata_keys::MessageMetadataKeys;
+use crate::duplexagent::schema::pending_remote_delegation_keys::PendingRemoteDelegationKeys;
 use crate::duplexagent::schema::pending_remote_view::PendingRemoteView;
 use crate::extension::a2a::agent_registry;
 use crate::session::agent_session::{AgentSessionApi, TaskScopedAgentSessionApi};
@@ -112,7 +114,7 @@ impl DuplexDelegationSession {
         host_task_id: Option<&str>,
         original_user_query: Option<&str>,
     ) {
-        crate::duplexagent::schema::gated::default_registry().park(
+        crate::duplexagent::schema::gated_tool_call_registry::default_registry().park(
             session.session_id(),
             GatedToolCall {
                 call_id: call_id.to_string(),
@@ -349,7 +351,7 @@ mod tests {
             Some("host-task-1"),
             None,
         );
-        let reg = crate::duplexagent::schema::gated::default_registry();
+        let reg = crate::duplexagent::schema::gated_tool_call_registry::default_registry();
         let parked = reg.get(session.session_id(), "call-1").expect("parked");
         assert_eq!(parked.call_id, "call-1");
         assert_eq!(parked.tool_name.as_deref(), Some("approve_mcp"));

@@ -52,7 +52,7 @@ use crate::duplexagent::async_tasks::input::mcp_pending_input_registry::{
 use crate::duplexagent::async_tasks::progress::mcp_async_task_progress_delivery_latch as latch;
 use crate::duplexagent::async_tasks::runner::mcp_async_task_context::McpAsyncTaskContext;
 use crate::duplexagent::async_tasks::runner::mcp_async_task_prompt_builder as prompt_builder;
-use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
+use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
 use crate::foundation::tool::mcp::task::mcp_elicit_support::{
     accept as elicit_accept, requested_schema, ElicitFormRequest,
 };

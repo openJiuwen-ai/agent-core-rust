@@ -67,11 +67,12 @@ use crate::duplexagent::matcher::coordinator::llm_pending_task_registry;
 use crate::duplexagent::react::react_loop::{ReactLoop, REACT_LLM_OUTPUT_STREAMED};
 use crate::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor;
 use crate::duplexagent::schema::async_delegation_bridge;
-use crate::duplexagent::schema::background_completion::BackgroundDelegationCompletionPayload;
+use crate::duplexagent::schema::async_delegation_bridge_registry;
+use crate::duplexagent::schema::background_delegation_completion_payload::BackgroundDelegationCompletionPayload;
 use crate::duplexagent::schema::deferred_a2a_handoff_settle as deferred_a2a_settle;
-use crate::duplexagent::schema::keys::InFlightDelegationKeys;
+use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
 use crate::duplexagent::schema::react_round_context as rrc;
-use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
+use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
 use crate::duplexagent::stream::agent_stream_session_support as stream_support;
 use crate::session::agent_session::{AgentSessionApi, TaskScopedAgentSessionApi};
 use crate::single_agent::ability::AbilityManager;
@@ -617,7 +618,8 @@ fn settle_deferred_a2a_handoff(task: &Task, result: &Value) {
         .get("result_type")
         .and_then(Value::as_str)
         .unwrap_or("");
-    if async_delegation_bridge::default_registry().has_bridge_for_a2a_task_id(&a2a_task_id_str)
+    if async_delegation_bridge_registry::default_registry()
+        .has_bridge_for_a2a_task_id(&a2a_task_id_str)
         && !is_input_required_type(rt_str)
         && !"error".eq_ignore_ascii_case(rt_str)
     {

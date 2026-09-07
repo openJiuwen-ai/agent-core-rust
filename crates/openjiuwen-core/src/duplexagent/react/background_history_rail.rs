@@ -18,7 +18,7 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use crate::context_engine::engine::ContextEngine;
-use crate::duplexagent::schema::keys::InFlightDelegationKeys;
+use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::foundation::llm::message::BaseMessage;
 use crate::single_agent::rail::{AgentCallbackContext, AgentRail};

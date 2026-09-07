@@ -44,8 +44,9 @@ use serde_json::{Map, Value};
 use crate::common::logging::Loggers;
 use crate::context_engine::context::ModelContext;
 use crate::context_engine::engine::ContextEngine;
-use crate::duplexagent::schema::gated::default_registry;
-use crate::duplexagent::schema::keys::{InFlightDelegationKeys, MessageMetadataKeys};
+use crate::duplexagent::schema::gated_tool_call_registry::default_registry;
+use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
+use crate::duplexagent::schema::message_metadata_keys::MessageMetadataKeys;
 use crate::duplexagent::schema::synthetic_ta_content::{
     DefaultInFlightPlaceholderFormatter, InFlightPlaceholderFormatter,
 };
@@ -252,13 +253,8 @@ impl InFlightPlaceholderService {
                 );
                 continue;
             }
-            Self::commit_placeholder(
-                &mut model_context,
-                session,
-                &with_host,
-                resolved_formatter,
-            )
-            .await;
+            Self::commit_placeholder(&mut model_context, session, &with_host, resolved_formatter)
+                .await;
             Self::remember_supersede(
                 session,
                 &mut superseded_hosts,
@@ -321,13 +317,8 @@ impl InFlightPlaceholderService {
                 }
                 _ => {}
             }
-            Self::commit_placeholder(
-                &mut model_context,
-                session,
-                &delegation,
-                resolved_formatter,
-            )
-            .await;
+            Self::commit_placeholder(&mut model_context, session, &delegation, resolved_formatter)
+                .await;
             Self::remember_supersede(
                 session,
                 &mut superseded_hosts,

@@ -17,7 +17,7 @@ use serde_json::Value;
 use crate::session::agent_session::AgentSessionApi;
 
 use super::pending_remote_delegation::PendingRemoteDelegation;
-use crate::duplexagent::schema::keys::PendingRemoteDelegationKeys;
+use crate::duplexagent::schema::pending_remote_delegation_keys::PendingRemoteDelegationKeys;
 
 /// Process-wide store; all access is via associated functions.
 pub struct PendingRemoteDelegationStore {

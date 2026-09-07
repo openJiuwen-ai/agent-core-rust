@@ -49,11 +49,10 @@ pub fn publish(
 mod tests {
     use super::*;
     use crate::controller::config::ControllerConfig;
-    use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressQueryFormatter;
+    use crate::duplexagent::async_tasks::api::mcp_async_task_progress_query_formatter::McpAsyncTaskProgressQueryFormatter;
     use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
-    use crate::duplexagent::schema::remote_delegation_progress::{
-        RemoteDelegationProgressPayload, RemoteDelegationProgressQueryFormatter,
-    };
+    use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
+use crate::duplexagent::schema::remote_delegation_progress_query_formatter::RemoteDelegationProgressQueryFormatter;
     use crate::session::agent_session::AgentSessionApi;
     use std::sync::{Arc, Mutex};
 
@@ -71,9 +70,9 @@ mod tests {
         fn publish_background_delegation_complete(
             &self,
             _session: &Arc<TaskScopedAgentSessionApi>,
-            _payload: &crate::duplexagent::schema::background_completion::BackgroundDelegationCompletionPayload,
+            _payload: &crate::duplexagent::schema::background_delegation_completion_payload::BackgroundDelegationCompletionPayload,
             _query_formatter: Option<
-                &dyn crate::duplexagent::schema::background_completion::BackgroundCompletionQueryFormatter,
+                &dyn crate::duplexagent::schema::background_completion_query_formatter::BackgroundCompletionQueryFormatter,
             >,
         ) {
         }
@@ -82,7 +81,7 @@ mod tests {
             _session: &Arc<TaskScopedAgentSessionApi>,
             _payload: &RemoteDelegationProgressPayload,
             _query_formatter: Option<
-                &dyn crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressQueryFormatter,
+                &dyn crate::duplexagent::schema::remote_delegation_progress_query_formatter::RemoteDelegationProgressQueryFormatter,
             >,
         ) {
         }

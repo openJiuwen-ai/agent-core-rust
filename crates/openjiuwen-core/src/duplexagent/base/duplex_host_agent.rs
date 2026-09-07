@@ -8,8 +8,8 @@ use crate::duplexagent::async_tasks::api::mcp_async_task_prompt_config::McpAsync
 use crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink;
 use crate::duplexagent::base::duplex_controller_api::DuplexControllerApi;
 use crate::duplexagent::duplex_controller::DuplexController;
-use crate::duplexagent::schema::background_completion::BackgroundCompletionQueryFormatter;
-use crate::duplexagent::schema::gated_tool_barge_cancel::GatedBargeCancelHandler;
+use crate::duplexagent::schema::background_completion_query_formatter::BackgroundCompletionQueryFormatter;
+use crate::duplexagent::schema::gated_tool_barge_cancel_support::GatedBargeCancelHandler;
 use crate::duplexagent::schema::synthetic_ta_content::InFlightPlaceholderFormatter;
 use crate::single_agent::ability::AbilityManager;
 use crate::single_agent::agent_card::AgentCard;

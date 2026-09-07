@@ -7,7 +7,7 @@
 
 use serde_json::{Map, Value};
 
-use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
+use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
 
 /// Whether an A2A event should be handled as in-flight progress — mirrors
 /// Java `RemoteA2aProgressEventParser.shouldHandleInFlightProgress`

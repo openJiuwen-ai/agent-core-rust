@@ -7,7 +7,8 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use crate::duplexagent::schema::gated::{default_registry as gated_registry, GatedToolCallKeys};
+use crate::duplexagent::schema::gated_tool_call_keys::GatedToolCallKeys;
+use crate::duplexagent::schema::gated_tool_call_registry::default_registry as gated_registry;
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::foundation::llm::message::{AssistantMessage, ToolMessage};
 use crate::foundation::llm::tool_call::ToolCall;
@@ -88,7 +89,9 @@ pub(crate) fn resolve_gated_resume_user_query(
 
 /// Mirror Java `ReactGatedToolSupport.toolCallIdsOf(AssistantMessage)`: the
 /// non-blank tool-call ids of an assistant turn (preserving first-seen order).
-pub(crate) fn tool_call_ids_of(assistant: &crate::foundation::llm::message::AssistantMessage) -> HashSet<String> {
+pub(crate) fn tool_call_ids_of(
+    assistant: &crate::foundation::llm::message::AssistantMessage,
+) -> HashSet<String> {
     let mut ids = HashSet::new();
     if let Some(calls) = &assistant.tool_calls {
         for tc in calls {
@@ -244,7 +247,7 @@ pub(crate) fn copy_gate_meta_from_inputs(ctx: &mut AgentCallbackContext<'_>, inp
 mod tests_moved {
     use super::*;
     use crate::duplexagent::react::react_loop::ReactLoop;
-    use crate::duplexagent::schema::gated::GatedToolCallKeys;
+    use crate::duplexagent::schema::gated_tool_call_keys::GatedToolCallKeys;
     use crate::foundation::llm::message::{AssistantMessage, ToolMessage};
     use crate::foundation::llm::tool_call::ToolCall;
     use ::serde_json::Value;

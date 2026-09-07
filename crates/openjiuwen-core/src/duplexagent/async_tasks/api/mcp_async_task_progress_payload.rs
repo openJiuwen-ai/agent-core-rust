@@ -1,6 +1,8 @@
 //! Payload for delegated MCP async task progress delivered to the domain agent
 //! (DA) delegate session before A2A handoff settles to SA. Mirrors Java
-//! `McpAsyncTaskProgressPayload`.
+//! `McpAsyncTaskProgressPayload` (1:1 file mirror). The query-text SPI it
+//! consumes lives in the sibling
+//! [`super::mcp_async_task_progress_query_formatter`].
 //!
 //! Java `requestedSchema` is `Map<String,Object>` and the notify map uses
 //! `Map<String,Object>`; Rust uses `serde_json::Value`/`Map<String,Value>`.
@@ -10,8 +12,9 @@ use serde_json::{Map, Value};
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::controller::schema::event::{Event, InputEvent};
 use crate::controller::task::Task;
-use crate::duplexagent::schema::keys::InFlightDelegationKeys;
-use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
+use crate::duplexagent::async_tasks::api::mcp_async_task_progress_query_formatter::McpAsyncTaskProgressQueryFormatter;
+use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
+use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
 
 pub const SYNTHETIC_USER_QUERY_PREFIX: &str = "MCP 异步任务进度通知：";
 
@@ -615,19 +618,3 @@ mod tests {
     }
 }
 
-/// Mirrors Java `McpAsyncTaskProgressQueryFormatter` — injectable U* query
-/// text for MCP async-task progress rounds. Resolved via
-/// `ProgressQueryFormatterSource` (ReactRuntimeConfig implements it); the
-/// default matches Java's `DEFAULT` (legacy `buildSyntheticUserQuery`).
-pub trait McpAsyncTaskProgressQueryFormatter: Send + Sync {
-    fn format(&self, payload: &McpAsyncTaskProgressPayload) -> String;
-}
-
-/// Default formatter — mirrors Java `McpAsyncTaskProgressQueryFormatter.DEFAULT`.
-pub struct DefaultMcpAsyncTaskProgressQueryFormatter;
-
-impl McpAsyncTaskProgressQueryFormatter for DefaultMcpAsyncTaskProgressQueryFormatter {
-    fn format(&self, payload: &McpAsyncTaskProgressPayload) -> String {
-        McpAsyncTaskProgressPayload::build_synthetic_user_query(Some(payload))
-    }
-}

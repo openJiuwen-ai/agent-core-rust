@@ -57,7 +57,7 @@ use crate::duplexagent::async_tasks::tool::async_mcp_tool::AsyncTaskKwargs;
 use crate::duplexagent::delegation::delegation_tool_args_util;
 #[cfg(test)]
 use crate::duplexagent::delegation::PendingRemoteDelegation;
-use crate::duplexagent::schema::keys::InFlightDelegationKeys;
+use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
 #[cfg(test)]
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::foundation::llm::message::ToolMessage;
@@ -335,10 +335,8 @@ impl DuplexAbilityManager {
                 // (`session:delegate:navi-agent`) reaches A2A. Reading only
                 // `tool_call` dropped the rewrite and fell back to per-call
                 // `session:callId` / bare `navi-agent`, breaking 「第N个」resume.
-                let call: ToolCall = rebuild_tool_call_preferring_tool_args(
-                    &ctx.inputs,
-                    single_tool_call,
-                );
+                let call: ToolCall =
+                    rebuild_tool_call_preferring_tool_args(&ctx.inputs, single_tool_call);
                 async move {
                     let entry = self
                         .dispatch_with_kwargs(&call, session, tag, &kwargs)
@@ -540,10 +538,7 @@ impl DuplexAbilityManager {
 
 /// Rebuild the dispatch [`ToolCall`] the way Java does after BeforeToolCall:
 /// prefer `inputs.tool_args` (rail rewrite) over nested `tool_call.arguments`.
-fn rebuild_tool_call_preferring_tool_args(
-    inputs_value: &Value,
-    fallback: &ToolCall,
-) -> ToolCall {
+fn rebuild_tool_call_preferring_tool_args(inputs_value: &Value, fallback: &ToolCall) -> ToolCall {
     let Ok(inputs) = serde_json::from_value::<ToolCallInputsWithMeta>(inputs_value.clone()) else {
         return fallback.clone();
     };

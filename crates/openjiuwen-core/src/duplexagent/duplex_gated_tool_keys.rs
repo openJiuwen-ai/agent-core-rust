@@ -7,7 +7,7 @@
 
 use serde_json::{Map, Value};
 
-use crate::duplexagent::schema::gated::GatedToolCallKeys;
+use crate::duplexagent::schema::gated_tool_call_keys::GatedToolCallKeys;
 
 /// Public facade - mirrors Java `DuplexGatedToolKeys`.
 pub struct DuplexGatedToolKeys;

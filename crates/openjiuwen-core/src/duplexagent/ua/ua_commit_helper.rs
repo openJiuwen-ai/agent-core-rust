@@ -341,7 +341,7 @@ fn preview(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::duplexagent::schema::keys::MessageMetadataKeys;
+    use crate::duplexagent::schema::message_metadata_keys::MessageMetadataKeys;
 
     fn assistant(content: &str) -> BaseMessage {
         BaseMessage {

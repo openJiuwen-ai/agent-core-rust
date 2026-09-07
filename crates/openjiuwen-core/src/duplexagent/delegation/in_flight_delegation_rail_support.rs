@@ -23,8 +23,8 @@ use crate::duplexagent::base::{DuplexControllerApi, DuplexHostAgent};
 use crate::duplexagent::delegation::in_flight_delegation::InFlightDelegation;
 use crate::duplexagent::delegation::in_flight_delegation_live_store::InFlightDelegationLiveStore;
 use crate::duplexagent::delegation::in_flight_delegation_registry::InFlightDelegationRegistry;
-use crate::duplexagent::schema::background_completion::BackgroundDelegationHandoff;
-use crate::duplexagent::schema::keys::InFlightDelegationKeys;
+use crate::duplexagent::schema::background_delegation_handoff::BackgroundDelegationHandoff;
+use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
 use crate::session::agent_session::AgentSessionApi;
 use crate::single_agent::rail::{AgentCallbackContext, AgentRef};
 

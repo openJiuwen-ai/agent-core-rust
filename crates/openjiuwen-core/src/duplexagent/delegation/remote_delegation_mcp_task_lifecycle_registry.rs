@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock};
 
-use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
+use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
 
 fn registry() -> &'static RwLock<HashMap<String, String>> {
     static R: OnceLock<RwLock<HashMap<String, String>>> = OnceLock::new();

@@ -11,7 +11,8 @@ use jni::sys::jstring;
 use jni::JNIEnv;
 use serde_json::Value;
 
-use openjiuwen_core::duplexagent::schema::gated::{default_registry, GatedToolCall};
+use openjiuwen_core::duplexagent::schema::gated_tool_call::GatedToolCall;
+use openjiuwen_core::duplexagent::schema::gated_tool_call_registry::default_registry;
 
 use crate::helpers::*;
 use crate::jni_context_engine::lookup_context;
@@ -106,7 +107,10 @@ pub extern "system" fn gb_native_list_resumable(
 ) -> jstring {
     let sid = extract_jstring(&mut env, session_id);
     let list = default_registry().list_resumable(&sid);
-    jni_ok_json(&mut env, &serde_json::to_value(&list).unwrap_or(Value::Array(vec![])))
+    jni_ok_json(
+        &mut env,
+        &serde_json::to_value(&list).unwrap_or(Value::Array(vec![])),
+    )
 }
 
 /// `nativeGatedIsGated(sessionId, callId) -> boolean`.
@@ -185,7 +189,10 @@ pub extern "system" fn gb_native_list_waiting_for_host(
     let sid = extract_jstring(&mut env, session_id);
     let htid = extract_jstring(&mut env, host_task_id);
     let list = default_registry().list_waiting_for_host(&sid, &htid);
-    jni_ok_json(&mut env, &serde_json::to_value(&list).unwrap_or(Value::Array(vec![])))
+    jni_ok_json(
+        &mut env,
+        &serde_json::to_value(&list).unwrap_or(Value::Array(vec![])),
+    )
 }
 
 /// `nativeGatedListApprovedForHost(sessionId, hostTaskId) -> JSON array`.
@@ -199,7 +206,10 @@ pub extern "system" fn gb_native_list_approved_for_host(
     let sid = extract_jstring(&mut env, session_id);
     let htid = extract_jstring(&mut env, host_task_id);
     let list = default_registry().list_approved_for_host(&sid, &htid);
-    jni_ok_json(&mut env, &serde_json::to_value(&list).unwrap_or(Value::Array(vec![])))
+    jni_ok_json(
+        &mut env,
+        &serde_json::to_value(&list).unwrap_or(Value::Array(vec![])),
+    )
 }
 
 /// `nativeGatedClearSession(sessionId)`.
@@ -251,10 +261,7 @@ pub extern "system" fn gb_native_default_cancel_text(
     let parked = extract_jstring(&mut env, parked_user_query);
     let delegate_side = delegate != 0;
     let (t, a) = default_cancel_text(&name, &parked, delegate_side);
-    jni_ok_json(
-        &mut env,
-        &serde_json::json!({ "t": t, "a": a }),
-    )
+    jni_ok_json(&mut env, &serde_json::json!({ "t": t, "a": a }))
 }
 
 /// `nativeRemoteDelegationProgressQuery(toolName, message, stage, mcpTaskId) ->
@@ -268,9 +275,7 @@ pub extern "system" fn gb_native_remote_delegation_progress_query(
     stage: JString,
     mcp_task_id: JString,
 ) -> jstring {
-    use openjiuwen_core::duplexagent::schema::remote_delegation_progress::{
-        RemoteDelegationProgressPayload,
-    };
+    use openjiuwen_core::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
     let tool_name = extract_jstring(&mut env, tool_name);
     let message = extract_jstring(&mut env, message);
     let stage = extract_jstring(&mut env, stage);
@@ -455,10 +460,7 @@ pub fn register_gated_barge_cancel_methods(env: &mut JNIEnv) {
             fn_ptr: gb_native_close_call_with_cancel_mock as *mut std::ffi::c_void,
         },
     ];
-    let _ = env.register_native_methods(
-        CLASS_PATH,
-        &methods,
-    );
+    let _ = env.register_native_methods(CLASS_PATH, &methods);
 }
 
 // ---------------------------------------------------------------------------
@@ -478,7 +480,7 @@ fn close_call_with_cancel_mock(
         Some(e) => e,
         None => return false,
     };
-    use openjiuwen_core::duplexagent::schema::keys::InFlightDelegationKeys;
+    use openjiuwen_core::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
     use openjiuwen_core::duplexagent::ua::ua_commit_helper::commit_ta_pair;
     use openjiuwen_core::foundation::llm::message::BaseMessage;
     // Mirror Java `GatedToolBargeCancelSupport.GATED_CANCEL_METADATA_KEY`.
@@ -554,7 +556,11 @@ fn close_call_with_cancel_mock(
 }
 
 /// Default cancel copy - mirrors Java `GatedToolCancelTaFormatter.DEFAULT`.
-fn default_cancel_text(tool_name: &str, parked_user_query: &str, delegate: bool) -> (String, String) {
+fn default_cancel_text(
+    tool_name: &str,
+    parked_user_query: &str,
+    delegate: bool,
+) -> (String, String) {
     let name = tool_name;
     let query_part = if parked_user_query.trim().is_empty() {
         String::new()
@@ -563,12 +569,18 @@ fn default_cancel_text(tool_name: &str, parked_user_query: &str, delegate: bool)
     };
     if delegate {
         (
-            format!("[synthetic/gated_cancel] {}{} 已取消，未执行。", name, query_part),
+            format!(
+                "[synthetic/gated_cancel] {}{} 已取消，未执行。",
+                name, query_part
+            ),
             format!("上一轮门控工具 {} 已因用户新请求取消。", name),
         )
     } else {
         (
-            format!("[synthetic/gated_cancel] {}{} 已因用户新请求取消，不再等待批准执行。", name, query_part),
+            format!(
+                "[synthetic/gated_cancel] {}{} 已因用户新请求取消，不再等待批准执行。",
+                name, query_part
+            ),
             format!("已取消上一轮待执行的 {}，先处理您的新问题。", name),
         )
     }

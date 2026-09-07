@@ -14,7 +14,7 @@ use tokio::time::{self, Instant, MissedTickBehavior};
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::duplexagent::remote_a2a_stream_bridge;
-use crate::duplexagent::schema::gated::GatedToolCallKeys;
+use crate::duplexagent::schema::gated_tool_call_keys::GatedToolCallKeys;
 
 use crate::extension::a2a::common::a2a_transformer_host_event::to_host_event;
 use crate::extension::a2a::common::a2a_transformer::{

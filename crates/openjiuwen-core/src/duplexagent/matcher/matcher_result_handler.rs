@@ -35,7 +35,7 @@ use crate::duplexagent::matcher::match_context::MatchContext;
 use crate::duplexagent::matcher::match_result::MatchResult;
 use crate::duplexagent::matcher::matcher_query_utils::MatcherQueryUtils;
 use crate::duplexagent::matcher::matcher_registry::MatcherRegistry;
-use crate::duplexagent::schema::keys::ResultTypeKeys;
+use crate::duplexagent::schema::result_type_keys::ResultTypeKeys;
 use crate::duplexagent::schema::message_stamper as stamper;
 use crate::duplexagent::ua::ua_commit_helper::{
     commit_ta_pair, commit_ua_pair, commit_ua_pair_text,

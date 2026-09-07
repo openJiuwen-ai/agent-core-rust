@@ -2,7 +2,7 @@
 
 use serde_json::{Map, Value};
 
-use crate::duplexagent::schema::gated::GatedToolCallKeys;
+use crate::duplexagent::schema::gated_tool_call_keys::GatedToolCallKeys;
 use crate::extension::a2a::common::a2a_artifact_status::{
     A2A_ARTIFACT_STATUS_KEY, A2A_ARTIFACT_STATUS_TOOL_CALL_GATED,
 };

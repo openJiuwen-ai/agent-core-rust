@@ -46,9 +46,8 @@ use crate::controller::modules::task_manager::AsyncTaskManager;
 use crate::controller::schema::controller_output::{ControllerOutput, ControllerOutputChunk};
 use crate::controller::schema::event::{ControllerEvent, InputEvent};
 use crate::controller::task::TaskFilter;
-use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::{
-    McpAsyncTaskProgressPayload, McpAsyncTaskProgressQueryFormatter,
-};
+use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
+use crate::duplexagent::async_tasks::api::mcp_async_task_progress_query_formatter::McpAsyncTaskProgressQueryFormatter;
 use crate::duplexagent::base::duplex_controller_api::DuplexControllerApi;
 use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
 use crate::duplexagent::base::duplex_controller_config_support as config_support;
@@ -61,12 +60,10 @@ use crate::duplexagent::react::react_loop::ReactLoop;
 use crate::duplexagent::scheduler::duplex_task_scheduler::DuplexTaskScheduler;
 use crate::duplexagent::scheduler::parallel_event_queue::ParallelEventQueue;
 use crate::duplexagent::scheduler::routing_event_handler::RoutingEventHandler;
-use crate::duplexagent::schema::background_completion::{
-    BackgroundCompletionQueryFormatter, BackgroundDelegationCompletionPayload,
-};
-use crate::duplexagent::schema::remote_delegation_progress::{
-    RemoteDelegationProgressPayload, RemoteDelegationProgressQueryFormatter,
-};
+use crate::duplexagent::schema::background_completion_query_formatter::BackgroundCompletionQueryFormatter;
+use crate::duplexagent::schema::background_delegation_completion_payload::BackgroundDelegationCompletionPayload;
+use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
+use crate::duplexagent::schema::remote_delegation_progress_query_formatter::RemoteDelegationProgressQueryFormatter;
 use crate::duplexagent::ua::{
     NoOpUaCommitListener, SessionUaGate, UaCommitListener, UaGateListener,
 };
@@ -509,13 +506,20 @@ impl DuplexController {
 
             // eventQueue.publishEvent(agentId, session, inputs).
             self.event_queue
-                .publish_event(&agent_id, &session_id, ControllerEvent::Input(inputs.clone()))
+                .publish_event(
+                    &agent_id,
+                    &session_id,
+                    ControllerEvent::Input(inputs.clone()),
+                )
                 .await?;
 
             // session.streamIterator() — take the single-consumer receiver.
-            let rx = session
-                .take_stream_receiver()
-                .ok_or_else(|| build_error(StatusCode::AgentControllerRuntimeError, "session stream receiver already taken"))?;
+            let rx = session.take_stream_receiver().ok_or_else(|| {
+                build_error(
+                    StatusCode::AgentControllerRuntimeError,
+                    "session stream receiver already taken",
+                )
+            })?;
 
             Ok(ParallelControllerStream::new(
                 rx,
@@ -936,8 +940,7 @@ impl DuplexController {
         let session_ua_gate = Arc::clone(session_ua_gate);
         let context_engine = Arc::clone(context_engine);
         tokio::spawn(async move {
-            let task_scoped =
-                TaskScopedAgentSessionApi::from_inner(Arc::clone(&agent_session));
+            let task_scoped = TaskScopedAgentSessionApi::from_inner(Arc::clone(&agent_session));
             Self::release_stream_ref(
                 &card_id,
                 &session_id,
@@ -1851,7 +1854,16 @@ mod tests {
 
         // First release: remaining=1 -> cleanup_task (session stays pinned).
         DuplexController::release_stream_ref(
-            &agent_id, session_id, None, &session, None, &config, &eq, &ts, &tm, &gate,
+            &agent_id,
+            session_id,
+            None,
+            &session,
+            None,
+            &config,
+            &eq,
+            &ts,
+            &tm,
+            &gate,
             &context_engine,
         )
         .await;
@@ -1860,7 +1872,16 @@ mod tests {
 
         // Second release: remaining=0 -> cleanup_session (session removed).
         DuplexController::release_stream_ref(
-            &agent_id, session_id, None, &session, None, &config, &eq, &ts, &tm, &gate,
+            &agent_id,
+            session_id,
+            None,
+            &session,
+            None,
+            &config,
+            &eq,
+            &ts,
+            &tm,
+            &gate,
             &context_engine,
         )
         .await;
