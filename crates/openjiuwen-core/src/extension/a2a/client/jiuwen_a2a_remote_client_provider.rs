@@ -18,7 +18,7 @@
 //! (report: JiuwenA2aRemoteClientProvider card, java-only/done).
 
 pub use crate::extension::a2a::client::a2a_remote_client::LfA2aClient;
-pub use crate::runner::remoteclient::{
+pub use crate::runner::drunner::remoteclient::{
     A2aRemoteClient, A2aRemoteClientProvider, RemoteClientConfig, RemoteClientFactory,
 };
 
@@ -30,6 +30,6 @@ pub const TYPE_NAME: &str = "a2a";
 /// Java: kwargs-card → factory, else bare `A2ARemoteClient`.
 /// Rust: the bundled provider always builds the pure-Rust `A2aRemoteClient`
 /// (direct-connect; no ServiceLoader dispatch).
-pub fn create(config: RemoteClientConfig) -> Result<Box<dyn crate::runner::remoteclient::RemoteClient>, crate::common::exception::BaseError> {
+pub fn create(config: RemoteClientConfig) -> Result<Box<dyn crate::runner::drunner::remoteclient::RemoteClient>, crate::common::exception::BaseError> {
     Ok(Box::new(A2aRemoteClient::new(config)?))
 }

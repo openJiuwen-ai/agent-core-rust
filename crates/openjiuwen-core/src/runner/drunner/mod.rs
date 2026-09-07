@@ -8,10 +8,11 @@
 //! - [`dmessage_queue`] — the distributed MQ abstraction (`DmqMessage` /
 //!   `MessageSerializer` / `MessageQueueFactory` / `FakeMessageQueue` /
 //!   `dsubscription`).
-//! - [`remoteclient`] — the MQ-side remote client (`MqRemoteClient` +
-//!   `MqRemoteClientProvider`). (The A2A side and the shared
-//!   `RemoteClient` / `RemoteClientFactory` abstractions already live in
-//!   [`crate::runner::remoteclient`].)
+//! - [`remoteclient`] — the full remote-client package mirroring Java
+//!   `drunner.remoteclient`: shared `RemoteClient` /
+//!   `RemoteClientFactory` abstractions, `A2aCapableRemoteAgent` /
+//!   `StreamingRemoteAgent`, and the MQ-side `MqRemoteClient` +
+//!   `MqRemoteClientProvider`.
 //! - [`server_adapter`] — exposes local agents over the MQ bus
 //!   (`AgentAdapter` / `MessageTask` / `MqMessageUtils` / `MqServerAdapter`).
 //! - `distributed_runner` — the static holder `DistributedRunner` that wires
