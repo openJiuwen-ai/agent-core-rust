@@ -42,10 +42,10 @@ use rmcp::transport::streamable_http_client::{
 use rmcp::{serve_client, Peer, ServiceError};
 use std::collections::HashMap;
 
-use super::stdio_client::extract_result_content;
-use super::task::mcp_task_tool_cards::register_task_support;
 use super::client::mcp_transport_http_client_support::build_rmcp_http_client;
 use super::client::sdk_transport_support::with_auth_query;
+use super::stdio_client::extract_result_content;
+use super::task::mcp_task_tool_cards::register_task_support;
 use super::{McpClient, McpServerConfig, McpToolCard, McpToolResult};
 use crate::common::exception::{build_error, BaseError, StatusCode};
 
@@ -433,7 +433,11 @@ fn register_native_task_support(
     let support = match task_support {
         TaskSupport::Required => "required",
         TaskSupport::Optional => "optional",
-        TaskSupport::Forbidden => return,
+        // Java SdkMcpClient registers whatever `resolveTaskSupport` resolves
+        // (unconditionally, `forbidden` string included); rust mirrors that
+        // instead of pre-filtering - the registry keeps the Java-identical
+        // intermediate state and consumers resolve `forbidden` downstream.
+        TaskSupport::Forbidden => "forbidden",
     };
     let tool_id = format!("{server_id}.{server_name}.{tool_name}");
     register_task_support(&tool_id, support);
@@ -483,8 +487,8 @@ impl StreamableHttpMcpClient {
             )
         })?;
         let headers = self.custom_headers()?;
-        let config = StreamableHttpClientTransportConfig::with_uri(url.as_str())
-            .custom_headers(headers);
+        let config =
+            StreamableHttpClientTransportConfig::with_uri(url.as_str()).custom_headers(headers);
         let transport = StreamableHttpClientTransport::with_client(http_client, config);
         let service = serve_client((), transport).await.map_err(|e| {
             build_error(

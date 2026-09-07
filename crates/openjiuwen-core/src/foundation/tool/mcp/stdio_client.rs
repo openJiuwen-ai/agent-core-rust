@@ -20,8 +20,8 @@ use rmcp::transport::TokioChildProcess;
 use rmcp::Peer;
 use tokio::process::Command;
 
-use super::{McpClient, McpServerConfig, McpToolCard, McpToolResult};
 use super::task::mcp_task_tool_cards::register_task_support;
+use super::{McpClient, McpServerConfig, McpToolCard, McpToolResult};
 use crate::common::exception::{build_error, BaseError, StatusCode};
 
 /// Stdio-transport MCP client.
@@ -319,7 +319,11 @@ fn register_native_task_support(
     let support = match task_support {
         TaskSupport::Required => "required",
         TaskSupport::Optional => "optional",
-        TaskSupport::Forbidden => return,
+        // Java SdkMcpClient registers whatever `resolveTaskSupport` resolves
+        // (unconditionally, `forbidden` string included); rust mirrors that
+        // instead of pre-filtering - the registry keeps the Java-identical
+        // intermediate state and consumers resolve `forbidden` downstream.
+        TaskSupport::Forbidden => "forbidden",
     };
     let tool_id = format!("{server_id}.{server_name}.{tool_name}");
     register_task_support(&tool_id, support);
@@ -434,8 +438,8 @@ pub fn extract_result_content(result: rmcp::model::CallToolResult) -> McpToolRes
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rmcp::model::{TaskSupport, Tool};
     use crate::foundation::tool::mcp::NO_TIMEOUT;
+    use rmcp::model::{TaskSupport, Tool};
     use std::collections::HashMap;
 
     fn make_config(command: &str, args: &[&str]) -> McpServerConfig {

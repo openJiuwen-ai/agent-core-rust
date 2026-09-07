@@ -1,8 +1,6 @@
 //! openjiuwen AgentCard ↔ A2A AgentCard — mirrors Java `A2AAgentCardAdapter`.
 
-use a2a::{
-    AgentCapabilities, AgentInterface, AgentCard, TRANSPORT_PROTOCOL_JSONRPC,
-};
+use a2a::{AgentCapabilities, AgentCard, AgentInterface, TRANSPORT_PROTOCOL_JSONRPC};
 use serde_json::Value;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
@@ -61,13 +59,18 @@ pub fn openjiuwen_agent_card_to_a2a(card: &Value, endpoint: &str) -> Option<Agen
     };
     let supported_interfaces = interface_url
         .as_ref()
-        .map(|url| vec![AgentInterface::new(url.clone(), TRANSPORT_PROTOCOL_JSONRPC)])
+        .map(|url| {
+            vec![AgentInterface::new(
+                url.clone(),
+                crate::extension::a2a::common::a2a_constants::DEFAULT_PROTOCOL_BINDING,
+            )]
+        })
         .unwrap_or_default();
 
     Some(AgentCard {
         name,
         description,
-        version: a2a::VERSION.to_string(),
+        version: crate::extension::a2a::common::a2a_constants::DEFAULT_VERSION.to_string(),
         supported_interfaces,
         capabilities: AgentCapabilities {
             streaming: Some(true),
@@ -89,11 +92,19 @@ pub fn openjiuwen_agent_card_to_a2a(card: &Value, endpoint: &str) -> Option<Agen
 
 /// Read a field by either camelCase or snake_case key, preferring whichever is
 /// present (camel first — the native openjiuwen AgentCard serialization form).
-fn field_camel_or_snake<'a>(obj: &'a serde_json::Map<String, Value>, camel: &str, snake: &str) -> Option<&'a Value> {
+fn field_camel_or_snake<'a>(
+    obj: &'a serde_json::Map<String, Value>,
+    camel: &str,
+    snake: &str,
+) -> Option<&'a Value> {
     obj.get(camel).or_else(|| obj.get(snake))
 }
 
-fn build_description(base: &str, input_params: Option<&Value>, output_params: Option<&Value>) -> String {
+fn build_description(
+    base: &str,
+    input_params: Option<&Value>,
+    output_params: Option<&Value>,
+) -> String {
     let mut sections: Vec<String> = Vec::new();
     if !base.is_empty() {
         sections.push(base.to_string());
@@ -147,8 +158,11 @@ mod tests {
         assert!(a2a.description.contains("[output_params]"));
         assert_eq!(a2a.supported_interfaces.len(), 1);
         assert_eq!(a2a.supported_interfaces[0].url, "http://h:1/a2a/jsonrpc/");
-        assert_eq!(a2a.supported_interfaces[0].protocol_binding, "JSONRPC");
-        assert_eq!(a2a.default_input_modes, vec!["text/plain", "application/json"]);
+        assert_eq!(a2a.supported_interfaces[0].protocol_binding, "HTTP+JSON");
+        assert_eq!(
+            a2a.default_input_modes,
+            vec!["text/plain", "application/json"]
+        );
     }
 
     #[test]
@@ -193,10 +207,7 @@ mod tests {
         assert!(!a2b.description.contains("[output_params]"));
         // A base url (no jsonrpc suffix) must be normalized to the full
         // interface url with a trailing slash — mirrors Java convertToA2aCard.
-        assert_eq!(
-            a2b.supported_interfaces[0].url,
-            "http://h:1/a2a/jsonrpc/"
-        );
+        assert_eq!(a2b.supported_interfaces[0].url, "http://h:1/a2a/jsonrpc/");
     }
 
     #[test]
@@ -252,8 +263,11 @@ mod tests {
         assert!(a2a.description.contains("[output_params]"));
         assert_eq!(a2a.supported_interfaces.len(), 1);
         assert_eq!(a2a.supported_interfaces[0].url, "http://h:1/a2a/jsonrpc/");
-        assert_eq!(a2a.supported_interfaces[0].protocol_binding, "JSONRPC");
-        assert_eq!(a2a.default_input_modes, vec!["text/plain", "application/json"]);
+        assert_eq!(a2a.supported_interfaces[0].protocol_binding, "HTTP+JSON");
+        assert_eq!(
+            a2a.default_input_modes,
+            vec!["text/plain", "application/json"]
+        );
         // The shell map drops input_params when pure-A2A; rust should then keep
         // the description as-is (no re-append, no double render).
         let card_no_params = json!({
@@ -268,8 +282,12 @@ mod tests {
                 "tenant": null
             }]
         });
-        let a2b = openjiuwen_agent_card_to_a2a(&card_no_params, "http://h:1/a2a/jsonrpc/").expect("card");
-        assert_eq!(a2b.description, "点餐助手\n[input_params] {\"type\": \"object\"}");
+        let a2b =
+            openjiuwen_agent_card_to_a2a(&card_no_params, "http://h:1/a2a/jsonrpc/").expect("card");
+        assert_eq!(
+            a2b.description,
+            "点餐助手\n[input_params] {\"type\": \"object\"}"
+        );
         assert!(!a2b.description.contains("[output_params]"));
     }
 }
