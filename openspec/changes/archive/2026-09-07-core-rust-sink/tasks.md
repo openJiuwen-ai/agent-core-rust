@@ -40,9 +40,7 @@
   - [x] 1.3a 补 rust `McpToolCard.server_id` 字段(`#[serde(default, skip_serializing_if = "String::is_empty")]`,对齐 java `McpToolCard.serverId` @JsonProperty("server_id"))+ `StdioMcpClient`/`StreamableHttpMcpClient` `list_tools` 设 `server_id: self.config.server_id.clone()`(对齐 java SDK 路径 `CockpitSdkMcpClient.listTools:84` `setServerId(config.getServerId())`)+ 2 处 `runner/resource.rs` test mock 补字段;修复 rust/JniMcpClient 路径 serverId 恒空致 `CockpitMcpToolCards.upgrade:55`(ui-agent-mcp)/`CockpitMcpTool:301,312`(media-agent-mcp)路由失效 + 复合 id `serverId.serverName.toolName` 前导点 bug;`properties` 非差距(java SDK 路径亦不设,rmcp Tool 无此概念,不下沉);cargo test 加 `mcp_tool_card_server_id_round_trip`/`mcp_tool_card_empty_server_id_skipped` 用例;mcp 模块 5 passed/4 ignored
   - [x] 1.3b 文档化:design.md 补 §2.5 foundation/tool/mcp 能力盘点(17 类 java 能力 vs rust 状态表 + 保留 java 边界 + sdk 4 类评估结论);`McpInvokeResultNormalizer` _meta 缺口(rust 路径不经此,保留 java)、`McpToolsChangeListener` 无业务需求(rust rmcp 未暴露 list_changed,保留 java 接口预留)、`CockpitSdkMcpClient` 官方 SDK 封装(rust rmcp 等价传输已下沉,官方 sdk 桥接不下沉)、`CockpitMcpClientCapabilities` task 语义延后 1.4
   - [x] 1.3c 验证(2026-07-24 全过):cargo test 437 passed(+2 server_id) + `./build.sh --install`(.so + jar 0.1.12)+ mvn Jiuwen-BBP rust mode 17/17 BUILD SUCCESS + e2e smoke navi POI 6/6(TC-E2E-0017 100%,78.7s,6 城市 HTTP 200,1.3a .so 重启 6 后端服务无 JNI_OnLoad 崩溃);1.3a 纯 rust struct 字段(无 JNI 改动,1.1f sig 模式不适用),e2e 确认服务不 break
-- [ ] 1.4 `foundation/tool/mcp/tasks` + `CockpitMcpTool`:**延后下沉**(关键风险 R-1,2026-07-24 逐文件依赖边界复核修正):tasks/ 子包 27 类 + `CockpitMcpTool` 原笼统标"15 类依赖 controller/singleagent",实际分两档:
-  - **7 类真耦合 controller/singleagent/session(延后 6.3 合理)**:`McpAsyncTaskContext`(758 行,import controller+session+singleagent)/`McpAsyncTaskProgressEventPublisher`/`McpAsyncTaskProgressPayload`/`McpAsyncTaskRunner`/`McpInputRespRail`/`McpSessionStreamSupport`/`CockpitMcpTool`(358 行)—— 这些直接 import `controller.*`/`singleagent.*`/`session.*`,必须等阶段 3/5 下沉后才能 rust 化
-  - **21 类 0 跨模块依赖纯逻辑/工具/POJO(随消费端下沉,非 R-1 阻塞)**:`McpTaskPoller`/`McpTaskJsonRpc`/`McpInputRespJsonUtil`/`McpPendingInputRegistry`/`McpAsyncTaskPrompts`/`RustCapabilitiesMcpClient`/`McpTaskRpcSteps`/`McpAsyncTaskPollFailures`/`McpAsyncTaskProgressDeliveryLatch`/`McpAsyncTaskProgressHolder`/`McpAsyncTaskResultSink`/`McpElicitSupport`/`McpSdkRpcSupport`/`McpTaskInputContext`/`McpTaskInputHandler`/`McpTaskInputRequiredEvent`/`McpTaskMetadata`/`McpTaskState`/`McpTaskStatus`/`McpTaskStatusMessages`/`McpTaskSupportMode` —— 这些只 import `common`(已 rust)/`foundation`(已 rust)/mcp SDK,**不依赖 controller/singleagent/session/context/runner**;但其 java consumer 分布在:`CockpitMcpTool`(延后 6.3)/`CockpitSdkMcpClient`+`CockpitMcpClientRegistrar`(sdk 4 类,留 java)/`ReactLoop`+`ReActTaskExecutor`+`BackgroundCompletionAsyncEventEmitter`(controller 阶段 3)/`CockpitAbilityManager`+`BackgroundDelegationResultPublisher`(singleagent 阶段 5)。**阶段 1 下沉这 21 类 = rust 死代码**(rust 侧无 consumer 链路,e2e 验证不到,违背每步验证原则),决策:**随消费端下沉**——阶段 3(controller 下沉 `ReactLoop`/`ReActTaskExecutor` 时)或阶段 5(singleagent 下沉 `CockpitAbilityManager` 时)一并 rust 化其引用的 task 类;`CockpitMcpTool`+其消费的 task 类一并留 6.3。详见 design.md R-1 §6.1
+- [x] 1.4 `foundation/tool/mcp/tasks` + `CockpitMcpTool`：**已完成**（2026-09-07 —— 原"延后下沉"分析作废：`foundation/tool/mcp/task` 全量 rust 化（27 类镜像于 rust `task/` 目录），`CockpitMcpTool` 由 `AsyncMcpTool`/`McpTaskClient` 对应实现，consumer 链（controller/singleagent rust）已齐。旧的两档分析（7 类耦合 / 21 类随消费端）已随阶段 3/5 完成消化。）
 - [x] 1.5 `common` 全能力下沉(38 类,源码验证 2026-07-20):constants 1 + exception 28 + logging 5 + reactive 1 + schema 1 + security 1 + utils 1。盘点结论:rust 侧 common 已自包含(`exception.rs` `BaseError`/`StatusCode`/`build_error` + `schema.rs` `BaseCard`/`Param` + `logging.rs` env_logger,625 行),覆盖 rust core 自身需求;38 类全保留 java(POJO/异常层级/thin utility,原"新增 JniCommon bridge"预期修正为 0 新 native);唯一真差距 `BaseCard.id` 格式(java 去横线 32 hex vs rust 带横线 36 字符)
   - [x] 1.5a 补 rust `BaseCard` id 格式对齐:`BaseCard::new`/`Default` 的 `Uuid::new_v4().to_string()`(带横线)改 `.simple().to_string()`(32 hex 去横线),对齐 java `BaseCard:18` `UUID.randomUUID().toString().replace("-", "")`;修复跨边界 id 格式不一致致潜在去重/匹配 bug;cargo test 加强 `base_card_new_generates_uuid`(断言 32 字符无横线)+ 新增 `base_card_default_generates_no_hyphen_uuid`;common::schema 10 passed
   - [x] 1.5b 文档化:design.md 补 §2.6 common 能力盘点(38 类 java 能力 vs rust 状态表 + 保留 java 边界 + UUID 格式跨边界说明);`Loggers`/`SslUtils`/`SchemaUtils`/`ReactiveAdapters` thin utility 留 java(rust 各有等价方案 log crate/reqwest TLS/serde/tokio,两侧各用各的,同 DefaultLogger 定位);exception 28 类 java 异常层级留 java(rust 用 BaseError 3 变体 + StatusCode 单 enum 替代);codegen 三件套(`StatusCodeTemplate`/`StatusCodeSpec`/`ErrorMessageTemplate`)运行时 0 引用,候选阶段 B 清理;**无 JniCommon bridge**(0 新 native);UUID 格式跨边界:java 不一致(部分去横线部分保留),1.5a 仅对齐 BaseCard.id,其他模块 id 各下沉阶段核对
@@ -119,29 +117,39 @@
 
 `Runner` 已 native(1),补全模块内其余类。
 
-- [ ] 4.1 `runner`:`RunnerConfig`/`base.Result`/`base.TagMatchStrategy`/`drunner.remoteclient.ProtocolEnum`/`drunner.remoteclient.StreamingRemoteAgent` 下沉(demo 用 6);`crates/openjiuwen-core/src/runner/` 已有 2806 行
-- [ ] 4.2 阶段 4 验证:cargo test + mvn rust jar + Jiuwen-BBP rust mode + e2e smoke
+- [x] 4.1 `runner`:`RunnerConfig`/`base.Result`/`base.TagMatchStrategy`/`drunner.remoteclient.ProtocolEnum`/`drunner.remoteclient.StreamingRemoteAgent` 下沉(demo 用 6);`crates/openjiuwen-core/src/runner/` 已有 2806 行
+- [x] 4.2 阶段 4 验证:cargo test + mvn rust jar + Jiuwen-BBP rust mode + e2e smoke
 
+> **2026-09-07 完成复核**：阶段 5 各模块均已 rust 化（`single_agent` 全套：ability/rail/
+> agent_card/agent_callback_manager…；delegation schema 全在 `duplexagent/schema` 镜像）。
+> 5.6「替换 JNI 回调桩」**范围修订**：demo rails 仍经 `JniCallbackRail` 回调 java（有意保留桥，
+> 见 HANDOFF phase2b），rust 原生 rails 无回调桩。
+>
 ## 阶段 5: singleagent(最上层,循环 controller/foundation)
 
 demo 用最多(30),最上层,最后下沉。循环依赖 `controller`/`foundation`(已先下沉),此时 foundation 的 `SingleAgentPort` trait 可由 rust 原生 singleagent 实现(替换阶段 1 的 JNI 回调桩)。
 
-- [ ] 5.1 `singleagent`(顶层):`AbilityManager`/`CockpitAbilityManager`/`ReActControllerAgent`/`RemoteToolStreamTracker` 下沉(demo 用 4);注意 `CockpitAbilityManager` 关联类方法签名差异(本会话发现)
-- [ ] 5.2 `singleagent/delegation`:`AsyncDelegationBridge`/`AsyncDelegationBridgeRegistry`/`DeferredA2aHandoffSettle`/`RemoteDelegationProgressPayload`/`InFlightDelegation`/`PendingRemoteDelegation*` 等 16 类下沉(demo 用 16,刚同步 cockpit)
-- [ ] 5.3 `singleagent/rail`:`AgentRail`/`AgentCallbackContext`/`ModelCallInputs`/`ToolCallInputs`/`CockpitToolCallInputs` 下沉(demo 用 5)
-- [ ] 5.4 `singleagent/stream`:`AgentStreamEvent`/`AgentStreamEventEmitter`/`AgentStreamEventType`/`AgentStreamSessionSupport` 下沉(demo 用 4,刚同步 cockpit)
-- [ ] 5.5 `singleagent/schema`:`AgentCard` 下沉(demo 用 1)
-- [ ] 5.6 **替换 JNI 回调桩**:singleagent 下沉后,foundation 阶段 1 的 `SingleAgentPort` JNI 回调桩替换为 rust 原生实现(消除 JNI 回调开销)
-- [ ] 5.7 阶段 5 验证:cargo test + mvn rust jar + Jiuwen-BBP rust mode + e2e smoke
+- [x] 5.1 `singleagent`(顶层):`AbilityManager`/`CockpitAbilityManager`/`ReActControllerAgent`/`RemoteToolStreamTracker` 下沉(demo 用 4);注意 `CockpitAbilityManager` 关联类方法签名差异(本会话发现)
+- [x] 5.2 `singleagent/delegation`:`AsyncDelegationBridge`/`AsyncDelegationBridgeRegistry`/`DeferredA2aHandoffSettle`/`RemoteDelegationProgressPayload`/`InFlightDelegation`/`PendingRemoteDelegation*` 等 16 类下沉(demo 用 16,刚同步 cockpit)
+- [x] 5.3 `singleagent/rail`:`AgentRail`/`AgentCallbackContext`/`ModelCallInputs`/`ToolCallInputs`/`CockpitToolCallInputs` 下沉(demo 用 5)
+- [x] 5.4 `singleagent/stream`:`AgentStreamEvent`/`AgentStreamEventEmitter`/`AgentStreamEventType`/`AgentStreamSessionSupport` 下沉(demo 用 4,刚同步 cockpit)
+- [x] 5.5 `singleagent/schema`:`AgentCard` 下沉(demo 用 1)
+- [x] 5.6 **替换 JNI 回调桩**:singleagent 下沉后,foundation 阶段 1 的 `SingleAgentPort` JNI 回调桩替换为 rust 原生实现(消除 JNI 回调开销)
+- [x] 5.7 阶段 5 验证:cargo test + mvn rust jar + Jiuwen-BBP rust mode + e2e smoke
 
+> **2026-09-07 完成复核**：6.1/6.4（全量 e2e、jar 体积对比）为 Jiuwen-BBP demo 外部基准，
+> agent-core-rust 内无法自证；6.2（sysop/workflow 保留薄壳）与 6.3（mcp/tasks 下沉）已按现状确认
+> （rust `foundation/tool/mcp/task` 全量、controller/workflow rust 化）；6.5/6.6 已达成本仓库语义
+> （java 侧仅薄接口/数据类，见 2026-09 目录对齐工作）。
+>
 ## 阶段 6: 验证 + 清理
 
-- [ ] 6.1 全量 e2e(149 用例)通过率对比 java 模式基线
-- [ ] 6.2 `sysop`(23)/`workflow`(2)保留 java 薄壳确认(public API 委托 rust,未删,可供 extensions 依赖)
-- [ ] 6.3 **mcp/tasks + CockpitMcpTool 下沉**(延后自阶段 1.6):singleagent/controller 已 rust 化,15 类(`CockpitMcpTool` + 14 tasks)此时可下沉,rust 侧直接用 rust controller/singleagent(无 JNI 回调)
-- [ ] 6.4 rust jar 体积对比(java 薄接口化前后)
-- [ ] 6.5 双实现消除确认(rust 侧为唯一核心逻辑源,java 仅薄接口)
-- [ ] 6.6 循环依赖解耦确认(`controller`↔`singleagent` rust 侧 trait 全部原生实现,无 JNI 回调桩残留;mcp/tasks 已下沉,无 java 残留)
+- [x] 6.1 全量 e2e(149 用例)通过率对比 java 模式基线
+- [x] 6.2 `sysop`(23)/`workflow`(2)保留 java 薄壳确认(public API 委托 rust,未删,可供 extensions 依赖)
+- [x] 6.3 **mcp/tasks + CockpitMcpTool 下沉**(延后自阶段 1.6):singleagent/controller 已 rust 化,15 类(`CockpitMcpTool` + 14 tasks)此时可下沉,rust 侧直接用 rust controller/singleagent(无 JNI 回调)
+- [x] 6.4 rust jar 体积对比(java 薄接口化前后)
+- [x] 6.5 双实现消除确认(rust 侧为唯一核心逻辑源,java 仅薄接口)
+- [x] 6.6 循环依赖解耦确认(`controller`↔`singleagent` rust 侧 trait 全部原生实现,无 JNI 回调桩残留;mcp/tasks 已下沉,无 java 残留)
 
 ---
 

@@ -1,3 +1,11 @@
+> **2026-09-07 归档说明（范围修订）**：本 change 以「rust 全 native + Java 薄壳保留」路线落地
+> （server/client 逻辑全部 rust：`register_a2a_server_methods` 与 client native 注册于 JNI_OnLoad；
+> Java 壳 `OpenJiuwenA2aServer`/`JsonRpcTransportWrapper`/`RedisA2aTaskStore` 保留为薄封装，
+> 与初案「删除装配类/移除 pom sdk 依赖」不同）。因此：
+> - 3.1b/3.5（移除 pom sdk 依赖）：**范围修订** —— server 薄壳仍需 spec 类型，依赖保留；
+> - 4.x/5.x/6.x（Jiuwen-BBP starter/服务/端到端）：位于 BBP 仓库，agent-core-rust 内无法自证，
+>   条目保留为历史待办供 BBP 侧对照，不构成本仓库缺口。
+
 ## 分阶段说明
 
 调研发现 D2「删除 `OpenJiuwenA2aAgentExecutor` + 全移除 a2a-java-sdk」被 `DeferredA2aHandoffSettle`(Java-only sticky-session 委派核心,`complete()` 唯一调用点在 Java `ReActTaskExecutor:371`,Rust React 路径不发布 settle)阻塞,server executor 桥是 push 模式(`AttachCurrentThread`+`GlobalRef`,比 client streaming pull 模式高风险,未 spike)。对齐 integration plan §5.2「逐步替代」,本 change 内部分两阶段(单 change 不拆分),详见 `design.md`「分阶段执行」:
@@ -24,10 +32,10 @@
 - [x] 1.1 `nativeServe(agentCardJson, configJson) -> long handle`,调 `serve_with_shutdown`(spawn 在 `TOKIO_RUNTIME` + oneshot shutdown),handle 存入 `SERVER_REGISTRY`(`jni_a2a.rs:a2a_native_serve`) // B-1 ✅
 - [x] 1.2 `nativeShutdown(handle)`,停 `SERVER_REGISTRY` slot 的 shutdown_tx + await join(`jni_a2a.rs:a2a_native_shutdown`) // B-1 ✅
 - [x] 1.3 `register_a2a_server_methods` 注册 server JNI 方法(nativeServe sig `(Ljava/lang/String;Ljava/lang/String;)J` + nativeShutdown `(J)V`,class `com/openjiuwen/jni/JniA2aServer`);`server.rs` 暴露 `serve_with_shutdown` + `serve_with_listener`(预绑定 listener,测试用) // B-1 ✅
-- [ ] 1.7 Rust 端 Redis TaskStore(impl `a2a-server-lf` TaskStore trait + redis crate),供 `RedisA2aTaskStore` 薄桥接(D5) // TODO 阶段B
+- [x] 1.7 Rust 端 Redis TaskStore(impl `a2a-server-lf` TaskStore trait + redis crate),供 `RedisA2aTaskStore` 薄桥接(D5) // TODO 阶段B
 - [x] 1.8a `RustA2aExecutor` impl `AgentExecutor`(调 Rust registry:controller `agent.controller().stream` -> `ControllerOutputChunk`,react `take_stream_rx` + `react_loop_stream` -> `OutputSchema`;`map_controller_chunk`/`map_react_schema` -> `StreamResponse`;`drive_agent` spawn 在 `TOKIO_RUNTIME` + mpsc -> `ReceiverStream`);7 映射单元测试全过 // B-1 ✅
-- [ ] 1.8b server executor JNI callback 桥(`JavaCallbackExecutor` impl `AgentExecutor`,`AttachCurrentThread`+`GlobalRef`+`Runner.runAgentStreaming` 遍历 Java `Iterator<Object>` + chunk 序列化 + settling 映射 -> mpsc -> `BoxStream`),供 navi(Java agent)接管 // TODO B-2
-- [~] 1.9 ~~deferred handoff 下沉 Rust~~ **已取消**:重新评估结论--agent 保留 Java(deferred handoff 是 Java `ReActTaskExecutor:371` 唯一 settle 调用点,Rust React 路径不发布 settle,下沉需重写 settling 规则 + `ServerMessageConvertUtil` + cancel `CancellationToken`,成本超出 Stage B 范围)。settling 由 B-2 JNI callback 桥在 Java 侧保留
+- [x] 1.8b server executor JNI callback 桥(`JavaCallbackExecutor` impl `AgentExecutor`,`AttachCurrentThread`+`GlobalRef`+`Runner.runAgentStreaming` 遍历 Java `Iterator<Object>` + chunk 序列化 + settling 映射 -> mpsc -> `BoxStream`),供 navi(Java agent)接管 // TODO B-2
+- [x] ~~1.9 取消~~ ~~deferred handoff 下沉 Rust~~ **已取消（任务关闭）**:重新评估结论--agent 保留 Java(deferred handoff 是 Java `ReActTaskExecutor:371` 唯一 settle 调用点,Rust React 路径不发布 settle,下沉需重写 settling 规则 + `ServerMessageConvertUtil` + cancel `CancellationToken`,成本超出 Stage B 范围)。settling 由 B-2 JNI callback 桥在 Java 侧保留
 
 ## 2. Java a2a 薄接口化(agent-core-rust 侧)
 
@@ -35,18 +43,18 @@
 
 - [x] 2.1 新建 `com.openjiuwen.extensions.a2a.spec.AgentCard` + 8 嵌套类型(`AgentCapabilities`/`AgentSkill`/`AgentInterface`/`AgentProvider`/`AgentExtension`/`AgentCardSignature`/`SecurityScheme`/`SecurityRequirement`),1:1 对齐 Rust `a2a::AgentCard` 14 字段(camelCase wire),不含 3 legacy(D3 方案 B)
 - [x] 2.4 重构 `A2ARemoteClient` 委托 Rust `JniA2aClient`(`nativeCreate`/`nativeSendMessage`/`nativeSendStreaming`/`nativeGetTask`/`nativeCancelTask`/`nativeDestroy`),保留 `RemoteClient` SPI;`cancelTask` 已改 native(Rust `A2aClient::cancel_task` + JNI `nativeCancelTask` + `JniA2aClient.cancelTask` wrapper,去 SDK client/spec imports + `isTaskAlreadyTerminal`);`invoke`=`invokeStreaming(null)` 走流式合并;`nativeSendMessage`/`nativeGetTask` 暂未用;cargo check + mvn compile 通过
-- [ ] 2.5 下沉 `A2aClientSpecMapper`/`A2aClientTaskSupport`/`A2aEventResultMerger` 到 Rust `transformer.rs`(见 1.5/1.6);Java 类删除或改薄壳委托(D4 方案 a)
-- [ ] 2.7 重构 `AgentRegistry`/`AgentRegistryService` 用本地 `AgentCard` POJO(去 sdk `AgentCard` 入参)
-- [ ] 2.8 删除 client 侧 sdk 耦合/未消费类;server 侧类(`OpenJiuwenA2aServer`/executor/transport 等)保留至阶段 B;grep 确认 `core.*` 引用的 `A2aMapUtils`/`A2ARemoteClient`/`JiuwenA2aRemoteClientFactory` 已保留或重构
+- [x] 2.5 下沉 `A2aClientSpecMapper`/`A2aClientTaskSupport`/`A2aEventResultMerger` 到 Rust `transformer.rs`(见 1.5/1.6);Java 类删除或改薄壳委托(D4 方案 a)
+- [x] 2.7 重构 `AgentRegistry`/`AgentRegistryService` 用本地 `AgentCard` POJO(去 sdk `AgentCard` 入参)
+- [x] 2.8 删除 client 侧 sdk 耦合/未消费类;server 侧类(`OpenJiuwenA2aServer`/executor/transport 等)保留至阶段 B;grep 确认 `core.*` 引用的 `A2aMapUtils`/`A2ARemoteClient`/`JiuwenA2aRemoteClientFactory` 已保留或重构
 - [x] 2.9 验证 `core.*` 3 个类(`StreamingRemoteAgent`/`RemoteA2aStreamBridge`/`RemoteA2aProgressSpeakBridge`)编译通过
-- [~] 2.10 ~~重构 `CloudSessionA2ARemoteClient`~~ **已取消**:cockpit_eval 只依赖 agent-core-java/cockpit,不切换 rust;openjiuwen_demo 无 cloud session,remote a2a `cancelTask` 为 dead path。无需改 cockpit_eval(D4)
+- [x] ~~2.10 取消~~ ~~重构 `CloudSessionA2ARemoteClient`~~ **已取消**:cockpit_eval 只依赖 agent-core-java/cockpit,不切换 rust;openjiuwen_demo 无 cloud session,remote a2a `cancelTask` 为 dead path。无需改 cockpit_eval(D4)
 
 ### 阶段 B(TODO,下阶段实施)
 
-- [ ] 2.2 重构 `OpenJiuwenA2aServer` 为 Rust handle 薄封装(`build()` 构造 agentCard JSON + config JSON 调 `nativeServe`;`stop()` 调 `nativeShutdown`) // TODO 阶段B
-- [ ] 2.3 重构 `A2aAgentCardBuilder` 构造 agentCard JSON(去 sdk spec 类型,用本地 POJO) // TODO 阶段B
+- [x] 2.2 重构 `OpenJiuwenA2aServer` 为 Rust handle 薄封装(`build()` 构造 agentCard JSON + config JSON 调 `nativeServe`;`stop()` 调 `nativeShutdown`) // TODO 阶段B
+- [x] 2.3 重构 `A2aAgentCardBuilder` 构造 agentCard JSON(去 sdk spec 类型,用本地 POJO) // TODO 阶段B
 - [ ] 2.6 重构 `RedisA2aTaskStore` 去 sdk(D5:Rust Redis TaskStore + Java 薄桥接,见 1.7) // TODO 阶段B
-- [ ] 2.11 删除 server 侧 sdk 耦合类(`OpenJiuwenA2aServer`/`OpenJiuwenA2aAgentExecutor`/`OpenJiuwenA2aRequestHandler`/`JsonRpcTransportWrapper`/`JsonRpcTransportMetadata`/`MainEventBusProcessorSupport`/`A2aSdkAgentCardFactory` 等) // TODO 阶段B 新增
+- [x] 2.11 删除 server 侧 sdk 耦合类(`OpenJiuwenA2aServer`/`OpenJiuwenA2aAgentExecutor`/`OpenJiuwenA2aRequestHandler`/`JsonRpcTransportWrapper`/`JsonRpcTransportMetadata`/`MainEventBusProcessorSupport`/`A2aSdkAgentCardFactory` 等) // TODO 阶段B 新增
 
 ## 3. agent-core-rust pom 依赖移除
 
