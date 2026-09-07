@@ -30,7 +30,14 @@ fn progress_agent_re() -> &'static Regex {
 }
 
 /// Stamp `event_id` onto a message if absent - mirrors Java `ensureEventId`.
-/// No-op when `event_id` is blank or the message already carries one.
+/// No-op when `event_id` is blank or the message already carries a non-blank
+/// one.
+///
+/// Reads the existing value the way Java does (`String.valueOf(existing)` then
+/// `isBlank`): a non-string existing value (`42`, `true`, …) counts as
+/// present, and a whitespace-only existing value counts as absent (so the new
+/// id overwrites it) - both are spots where a plain `as_str` + `is_empty`
+/// read would drift.
 pub fn ensure_event_id(msg: &mut BaseMessage, event_id: &str) {
     if event_id.trim().is_empty() {
         return;
@@ -40,8 +47,8 @@ pub fn ensure_event_id(msg: &mut BaseMessage, event_id: &str) {
         .as_ref()
         .and_then(|m| m.as_object())
         .and_then(|o| o.get(MessageMetadataKeys::METADATA_EVENT_ID))
-        .and_then(|v| v.as_str())
-        .map_or(false, |s| !s.is_empty());
+        .map(any_value_text)
+        .map_or(false, |s| !s.trim().is_empty());
     if exists {
         return;
     }
@@ -51,6 +58,17 @@ pub fn ensure_event_id(msg: &mut BaseMessage, event_id: &str) {
         Value::String(event_id.to_string()),
     );
     msg.metadata = some_or_none(meta);
+}
+
+/// `String.valueOf`-equivalent for a metadata value: strings pass through,
+/// JSON null → `"null"`, anything else stringifies (serde) — mirrors the Java
+/// existing-value probe in `ensureEventId`.
+fn any_value_text(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Null => "null".to_string(),
+        other => other.to_string(),
+    }
 }
 
 /// Derive the progress event base `progress:{agent}:{stage}:{mcp}` from a
@@ -316,6 +334,42 @@ mod tests {
         assert_eq!(
             msg.metadata.as_ref().unwrap()[MessageMetadataKeys::METADATA_EVENT_ID],
             "e1"
+        );
+    }
+
+    #[test]
+    fn ensure_event_id_non_string_existing_counts_as_present() {
+        // Java `String.valueOf(existing).isBlank()`: a numeric existing id
+        // ("42") is non-blank -> no overwrite (as_str-only reads would miss it).
+        let mut msg = base_message("user", Value::String("x".into()));
+        let mut meta = metadata_map_owned(&msg.metadata);
+        meta.insert(
+            MessageMetadataKeys::METADATA_EVENT_ID.to_string(),
+            Value::Number(42.into()),
+        );
+        msg.metadata = some_or_none(meta);
+        ensure_event_id(&mut msg, "e-new");
+        assert_eq!(
+            msg.metadata.as_ref().unwrap()[MessageMetadataKeys::METADATA_EVENT_ID],
+            42
+        );
+    }
+
+    #[test]
+    fn ensure_event_id_whitespace_existing_is_overwritten() {
+        // Java `isBlank` treats whitespace-only as absent -> the new id wins
+        // (rust's old `is_empty` check would have kept the whitespace).
+        let mut msg = base_message("user", Value::String("x".into()));
+        let mut meta = metadata_map_owned(&msg.metadata);
+        meta.insert(
+            MessageMetadataKeys::METADATA_EVENT_ID.to_string(),
+            Value::String("   ".to_string()),
+        );
+        msg.metadata = some_or_none(meta);
+        ensure_event_id(&mut msg, "e-real");
+        assert_eq!(
+            msg.metadata.as_ref().unwrap()[MessageMetadataKeys::METADATA_EVENT_ID],
+            "e-real"
         );
     }
 

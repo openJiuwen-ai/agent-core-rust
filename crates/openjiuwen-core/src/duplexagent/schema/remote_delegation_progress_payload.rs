@@ -109,19 +109,22 @@ impl RemoteDelegationProgressPayload {
             "message".into(),
             Value::String(self.message.clone().unwrap_or_default()),
         );
-        if let Some(v) = self.tool_name.as_deref().filter(|s| !s.is_empty()) {
+        // Java only null-checks these fields (`if (toolName != null)`): an
+        // empty-string value is put on the wire too. Rust mirrors that — no
+        // blank filtering here (Option::None is the only absent case).
+        if let Some(v) = self.tool_name.as_deref() {
             m.insert("source_agent".into(), Value::String(v.to_string()));
         }
-        if let Some(v) = self.mcp_task_id.as_deref().filter(|s| !s.is_empty()) {
+        if let Some(v) = self.mcp_task_id.as_deref() {
             m.insert("mcp_task_id".into(), Value::String(v.to_string()));
         }
-        if let Some(v) = self.correlation_id.as_deref().filter(|s| !s.is_empty()) {
+        if let Some(v) = self.correlation_id.as_deref() {
             m.insert("correlation_id".into(), Value::String(v.to_string()));
         }
-        if let Some(v) = self.a2a_task_id.as_deref().filter(|s| !s.is_empty()) {
+        if let Some(v) = self.a2a_task_id.as_deref() {
             m.insert("a2a_task_id".into(), Value::String(v.to_string()));
         }
-        if let Some(v) = self.call_id.as_deref().filter(|s| !s.is_empty()) {
+        if let Some(v) = self.call_id.as_deref() {
             m.insert("call_id".into(), Value::String(v.to_string()));
         }
         m
@@ -451,6 +454,30 @@ mod tests {
         let from_rust_key =
             RemoteDelegationProgressPayload::from_progress_map(&Value::Object(rust_only)).unwrap();
         assert_eq!(from_rust_key.sa_session_id, "sa-8");
+    }
+
+    /// Mirrors Java `toProgressMap` null-only checks: empty-string optional
+    /// fields are put on the wire (only `None` is absent).
+    #[test]
+    fn progress_map_keeps_empty_string_fields() {
+        let p = RemoteDelegationProgressPayload::new("sa-1", "working")
+            .with_tool_name("")
+            .with_mcp_task_id("")
+            .with_correlation_id("")
+            .with_a2a_task_id("")
+            .with_call_id("");
+        let map = p.to_progress_map();
+        assert_eq!(map.get("source_agent"), Some(&Value::String("".into())));
+        assert_eq!(map.get("mcp_task_id"), Some(&Value::String("".into())));
+        assert_eq!(map.get("correlation_id"), Some(&Value::String("".into())));
+        assert_eq!(map.get("a2a_task_id"), Some(&Value::String("".into())));
+        assert_eq!(map.get("call_id"), Some(&Value::String("".into())));
+        assert_eq!(map.get("message"), Some(&Value::String("".into())));
+        // Absent optionals stay absent (Java null-check).
+        let p2 = RemoteDelegationProgressPayload::new("sa-2", "working");
+        let map2 = p2.to_progress_map();
+        assert!(map2.get("source_agent").is_none());
+        assert!(map2.get("mcp_task_id").is_none());
     }
 
     /// A custom query formatter is threaded through `to_input_event_with_formatter`

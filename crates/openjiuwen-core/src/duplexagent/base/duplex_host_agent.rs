@@ -9,7 +9,11 @@ use crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTa
 use crate::duplexagent::base::duplex_controller_api::DuplexControllerApi;
 use crate::duplexagent::duplex_controller::DuplexController;
 use crate::duplexagent::schema::background_completion_query_formatter::BackgroundCompletionQueryFormatter;
-use crate::duplexagent::schema::gated_tool_barge_cancel_support::GatedBargeCancelHandler;
+use crate::duplexagent::schema::barge_gated_cancel_hook::BargeGatedCancelHook;
+use crate::duplexagent::schema::gated_tool_barge_cancel_support::{
+    DefaultCancelTaFormatter, GatedBargeCancelHandler,
+};
+use crate::duplexagent::schema::gated_tool_cancel_ta_formatter::GatedToolCancelTaFormatter;
 use crate::duplexagent::schema::synthetic_ta_content::InFlightPlaceholderFormatter;
 use crate::single_agent::ability::AbilityManager;
 use crate::single_agent::agent_card::AgentCard;
@@ -51,13 +55,29 @@ pub trait DuplexHostAgent: Send + Sync {
     /// Optional demo hook cancelling stale gated parks on a new user turn —
     /// mirrors Java `DuplexHostAgent.getGatedBargeCancelHandler()` (null when
     /// the demo does not register one; rust defaults to `None`).
-    ///
-    /// Not mirrored (deliberate, review-extension-a DuplexHostAgent 复评): the
-    /// two Java `@Deprecated` getters `getGatedToolCancelTaFormatter()` /
-    /// `getBargeGatedCancelHook()` have no call sites anywhere in extension and
-    /// both funnel into this handler (`CancelTaFormatter` + the hook), so rust
-    /// keeps only the modern surface instead of the legacy deprecation shims.
     fn get_gated_barge_cancel_handler(&self) -> Option<&dyn GatedBargeCancelHandler> {
+        None
+    }
+
+    /// Deprecated legacy formatter getter — mirrors Java
+    /// `DuplexHostAgent.getGatedToolCancelTaFormatter()` (default returns the
+    /// non-null `GatedToolCancelTaFormatter.DEFAULT`).
+    ///
+    /// **@Deprecated in Java**: use [`Self::get_gated_barge_cancel_handler`] +
+    /// `CancelTaFormatter`. The rust default returns the same legacy copy as
+    /// Java's `DEFAULT` (bridged onto the deprecated contract from
+    /// [`DefaultCancelTaFormatter`]).
+    #[deprecated(note = "use get_gated_barge_cancel_handler()")]
+    fn get_gated_tool_cancel_ta_formatter(&self) -> &dyn GatedToolCancelTaFormatter {
+        &DefaultCancelTaFormatter
+    }
+
+    /// Deprecated legacy hook getter — mirrors Java
+    /// `DuplexHostAgent.getBargeGatedCancelHook()` (default returns `null`).
+    ///
+    /// **@Deprecated in Java**: use [`Self::get_gated_barge_cancel_handler`].
+    #[deprecated(note = "use get_gated_barge_cancel_handler()")]
+    fn get_barge_gated_cancel_hook(&self) -> Option<&dyn BargeGatedCancelHook> {
         None
     }
 

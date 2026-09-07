@@ -153,6 +153,10 @@ impl DuplexReActAgent {
     /// hand the executor/handler an `Arc<dyn DuplexHostAgent>` back-ref.
     async fn init(self: &Arc<Self>) -> Result<(), BaseError> {
         let owner: Arc<dyn DuplexHostAgent> = Arc::clone(self) as Arc<dyn DuplexHostAgent>;
+        // Bind the host back-ref on the controller: progress publishers resolve
+        // custom U* formatters via `controller.host_agent()` (rust equivalent
+        // of Java's `Runner.resourceMgr().getAgent(cardId)` reverse lookup).
+        self.controller.bind_host_agent(Arc::downgrade(&owner));
 
         // ReActTaskExecutor - `new` discards deps.config/ability_manager/event_queue
         // (it reads only task_manager + context_engine from deps; the ability

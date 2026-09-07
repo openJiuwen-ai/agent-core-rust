@@ -35,7 +35,7 @@
 //!   `saveTaskManagerStateWithUaGate` cleanup persistence land with the
 //!   UA-support chunk (see [`duplex_controller_ua_support`]).
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 
 use tokio::sync::{Mutex, RwLock};
 
@@ -52,6 +52,7 @@ use crate::duplexagent::base::duplex_controller_api::DuplexControllerApi;
 use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
 use crate::duplexagent::base::duplex_controller_config_support as config_support;
 use crate::duplexagent::base::duplex_controller_parallel_support as parallel_support;
+use crate::duplexagent::base::duplex_host_agent::DuplexHostAgent;
 use crate::duplexagent::delegation::in_flight_delegation_registry::InFlightDelegationRegistry;
 use crate::duplexagent::duplex_ability_manager::DuplexAbilityManager;
 use crate::duplexagent::duplex_controller_ua_support as ua_support;
@@ -100,6 +101,31 @@ pub struct DuplexController {
     session_ua_gate: Arc<SessionUaGate>,
     ua_commit_listener: Arc<RwLock<Arc<dyn UaCommitListener>>>,
     started: Arc<Mutex<bool>>,
+    /// Weak back-reference to the owning host agent (bound once by
+    /// `DuplexReActAgent::init`). Rust equivalent of Java's
+    /// `ControllerAccess.card(controller)` → `Runner.resourceMgr().getAgent`
+    /// reverse lookup: lets progress publishers resolve the host's
+    /// `ProgressQueryFormatterSource` for custom U* copy. Weak so the
+    /// host→controller ownership cycle stays broken; `None` in embeddings /
+    /// tests that never bind a host.
+    host_agent: OnceLock<Weak<dyn DuplexHostAgent>>,
+}
+
+impl DuplexController {
+    /// Bind the owning host agent. Called once by `DuplexReActAgent::init`
+    /// (which holds the `Arc<dyn DuplexHostAgent>` back-ref the executor /
+    /// handlers share); a later bind is ignored. Mirrors the Java controller
+    /// reverse-lookup through `Runner.resourceMgr()` without a global registry.
+    pub(crate) fn bind_host_agent(&self, host: Weak<dyn DuplexHostAgent>) {
+        let _ = self.host_agent.set(host);
+    }
+
+    /// The owning host agent, or `None` when no host bound this controller
+    /// (tests / embeddings). Mirrors Java
+    /// `ControllerAccess.card(controller)` → `resourceMgr().getAgent(cardId)`.
+    pub fn host_agent(&self) -> Option<Arc<dyn DuplexHostAgent>> {
+        self.host_agent.get().and_then(|w| w.upgrade())
+    }
 }
 
 impl DuplexController {
@@ -189,6 +215,7 @@ impl DuplexController {
             session_ua_gate,
             ua_commit_listener: Arc::new(RwLock::new(Arc::new(NoOpUaCommitListener))),
             started: Arc::new(Mutex::new(false)),
+            host_agent: OnceLock::new(),
         }
     }
 
@@ -1525,6 +1552,10 @@ impl Drop for ParallelControllerStream {
 }
 
 impl DuplexControllerApi for DuplexController {
+    fn host_agent(&self) -> Option<Arc<dyn DuplexHostAgent>> {
+        DuplexController::host_agent(self)
+    }
+
     fn config(&self) -> DuplexControllerConfig {
         DuplexController::config(self)
     }

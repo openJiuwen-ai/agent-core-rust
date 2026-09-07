@@ -32,14 +32,14 @@ impl MatcherQueryUtils {
         }
         if has_files {
             return Err(build_error(
-                StatusCode::Error,
+                StatusCode::AgentControllerRuntimeError,
                 "Inputs with files are not supported for matcher routing.",
             ));
         }
         if !texts.is_empty() {
             if texts.len() > 1 {
                 return Err(build_error(
-                    StatusCode::Error,
+                    StatusCode::AgentControllerRuntimeError,
                     "Multiple text inputs are not supported for matcher routing.",
                 ));
             }
@@ -49,7 +49,7 @@ impl MatcherQueryUtils {
             return extract_query_from_json(&input_event.input_data);
         }
         Err(build_error(
-            StatusCode::Error,
+            StatusCode::AgentControllerRuntimeError,
             "No text input found for matcher routing.",
         ))
     }
@@ -71,7 +71,7 @@ fn extract_query_from_json(frames: &[DataFrame]) -> Result<String, BaseError> {
         if let Some(existing) = &query {
             if existing != &candidate {
                 return Err(build_error(
-                    StatusCode::Error,
+                    StatusCode::AgentControllerRuntimeError,
                     "Multiple text inputs are not supported for matcher routing.",
                 ));
             }
@@ -81,7 +81,7 @@ fn extract_query_from_json(frames: &[DataFrame]) -> Result<String, BaseError> {
     match query {
         Some(q) if !q.trim().is_empty() => Ok(q),
         _ => Err(build_error(
-            StatusCode::Error,
+            StatusCode::AgentControllerRuntimeError,
             "No query field found in json input for matcher routing.",
         )),
     }

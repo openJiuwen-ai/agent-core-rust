@@ -15,6 +15,7 @@
 use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
 use crate::duplexagent::async_tasks::api::mcp_async_task_progress_query_formatter::McpAsyncTaskProgressQueryFormatter;
 use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
+use crate::duplexagent::base::duplex_host_agent::DuplexHostAgent;
 use crate::duplexagent::schema::background_completion_query_formatter::BackgroundCompletionQueryFormatter;
 use crate::duplexagent::schema::background_delegation_completion_payload::BackgroundDelegationCompletionPayload;
 use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
@@ -31,6 +32,15 @@ use std::sync::Arc;
 /// the handler runs later on the scheduler thread), so the trait methods are
 /// synchronous to match that contract.
 pub trait DuplexControllerApi: Send + Sync {
+    /// Rust equivalent of the Java `ControllerAccess.card(controller)` →
+    /// `Runner.resourceMgr().getAgent(cardId)` reverse lookup: the owning host
+    /// agent (bound once by `DuplexReActAgent::init`), or `None` for
+    /// embeddings / mocks that never bound one. Lets publish surfaces resolve
+    /// the host's `ProgressQueryFormatterSource` for custom U* copy.
+    fn host_agent(&self) -> Option<Arc<dyn DuplexHostAgent>> {
+        None
+    }
+
     /// The duplex controller config. See module docs for the downcast collapse.
     ///
     /// Returns an owned clone (the controller config lives behind a sync
