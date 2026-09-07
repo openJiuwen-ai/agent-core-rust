@@ -1,10 +1,17 @@
 //! Agent registry for the A2A server — maps `agent_id` to the Rust agent
 //! instances the demo registers via the JNI bridge.
 //!
+//! Mirrors Java `com.openjiuwen.extensions.a2a.server.registry.AgentRegistry`
+//! by capability equivalence: Java's interface registers the published agent
+//! card into an *external* registry, which rust has no concept of — the rust
+//! registry is the internal lookup table the server resolves agents through
+//! (report: "rust 无外部注册概念…能力等价"). Java `AgentRegistryService`'s
+//! mirror is [`super::agent_registry_service`].
+//!
 //! Sunk from `openjiuwen-jni/src/registry.rs` (path ② of the A2A alignment):
 //! the registry stores core types (`DuplexReActAgent` / `ControllerAgent` /
 //! `ReActAgent`) and the A2A server executor (`RustA2aExecutor`, now in
-//! `server.rs`) resolves agents through it, so the registry belongs in core
+//! `openjiuwen_a2a_agent_executor.rs`) resolves agents through it, so the registry belongs in core
 //! and the JNI layer only forwards native registrations here.
 
 use std::collections::HashMap;

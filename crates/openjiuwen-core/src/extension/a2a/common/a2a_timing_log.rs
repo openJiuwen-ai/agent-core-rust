@@ -6,7 +6,7 @@
 //!
 //! Call sites (2026-08-31): client `A2aRemoteClient::{invoke,stream}`
 //! (`runner/remoteclient/mod.rs` client_span + invoke/message_sent/
-//! terminal_event/invoke_complete marks) and server dispatch `json_rpc_dispatch`
+//! terminal_event/invoke_complete marks) and server dispatch `json_rpc_transport_wrapper`
 //! (`request_received` / `request_complete` / `stream_first_event` /
 //! `stream_complete` phases) plus executor `RustA2aExecutor::execute`
 //! (`executor_start` / `executor_complete` / `executor_failed`).

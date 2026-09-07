@@ -1,6 +1,8 @@
 //! Redis-backed `TaskStore` for A2A — the cross-pod task-resume sink.
 //!
 //! Rust port of Java `com.openjiuwen.extensions.a2a.server.tasks.RedisA2aTaskStore`.
+//! The SPI mirror (Java `A2aTaskStore`) lives in [`super::a2a_task_store`] —
+//! split 2026-09-04 so each Java class has a 1:1 rust file.
 //! Implements the LF SDK's [`a2a_server::TaskStore`] trait (`create` / `update` /
 //! `get` / `list`) over a minimal [`RedisBackend`] SPI so the behavior lives in
 //! Rust and Java is a thin shell (the demo injects `RedisA2aTaskStore.fromRedisUrl`

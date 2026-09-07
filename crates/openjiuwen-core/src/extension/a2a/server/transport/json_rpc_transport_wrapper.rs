@@ -1,10 +1,11 @@
 //! JSON-RPC method-table dispatch for the A2A server — **transport-layer sink**.
 //!
-//! **Naming:** no same-named file under Java gold `extensions/a2a`. Gold keeps
-//! this capability inside the a2a-java-sdk (`JSONRPCHandler`), invoked via
-//! `JsonRpcTransportWrapper`. This module is the rust sink of that SDK
-//! dispatch (from `a2a_server_lf::jsonrpc`), lifted out of axum so Spring/JNI
-//! can call it.
+//! **Naming:** name-mirror of Java `transport/JsonRpcTransportWrapper`
+//! (2026-09-04 renamed from `json_rpc_dispatch` to align with the Java class).
+//! Gold keeps the dispatch capability itself inside the a2a-java-sdk
+//! (`JSONRPCHandler`), invoked via `JsonRpcTransportWrapper`; this module is
+//! the rust sink of that SDK dispatch (from `a2a_server_lf::jsonrpc`), lifted
+//! out of axum so Spring/JNI can call it.
 //!
 //! Mirrors `a2a_server_lf::jsonrpc` but returns pure [`DispatchResult`] values
 //! instead of `axum::response::Response`, so a non-axum host (JNI from Spring

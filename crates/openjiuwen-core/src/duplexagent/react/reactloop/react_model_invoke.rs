@@ -263,7 +263,7 @@ pub(crate) fn read_model_call_response(ctx: &AgentCallbackContext<'_>) -> Option
 
 /// Mirror Java `ReactLoop.bindModelCallId(ctx)`.
 pub(crate) fn bind_model_call_id(ctx: &mut AgentCallbackContext<'_>) {
-    crate::foundation::llm::model_call_id::bind(&mut ctx.extra);
+    crate::foundation::llm::model_call_id_context::bind(&mut ctx.extra);
 }
 
 /// Mirror Java `ReactLoop.stampModelCallIteration(ctx, iteration)`.
@@ -406,7 +406,7 @@ pub(crate) async fn railed_call_model<'a>(
             ctx.inputs = serde_json::to_value(&inputs).unwrap_or(Value::Null);
         }
     }
-    crate::foundation::llm::model_call_id::clear();
+    crate::foundation::llm::model_call_id_context::clear();
     Ok(response)
 }
 
@@ -590,7 +590,7 @@ pub(crate) async fn complete_pending_model_with_after_rail(
     }
     crate::single_agent::rail_writeback::apply_model_call_force_finish(ctx);
     let forced = force_finish::try_consume_force_finish(ctx);
-    crate::foundation::llm::model_call_id::clear();
+    crate::foundation::llm::model_call_id_context::clear();
     forced
 }
 

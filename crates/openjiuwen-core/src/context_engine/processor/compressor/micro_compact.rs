@@ -385,4 +385,34 @@ mod tests {
             .count();
         assert_eq!(cleared, 0);
     }
+    #[test]
+    fn navi_profile_seven_rounds_clears_old_results() {
+        // Mirrors demo WorkerContextPolicy NAVI: threshold=1, keep=5, poi_search.
+        // 7 rounds of U/A(call)/T/A(final); 7 results > 1+5=6 -> clear the first 2.
+        let mut p = MicroCompactProcessor::new(MicroCompactProcessorConfig {
+            trigger_threshold: 1,
+            keep_recent_per_tool: 5,
+            compactable_tool_names: vec!["poi_search".into()],
+            cleared_marker: "[cleared]".into(),
+        })
+        .unwrap();
+        let mut msgs: Vec<BaseMessage> = Vec::new();
+        for round in 1..=7 {
+            let call_id = format!("call-{}", round);
+            msgs.push(user_msg(&format!("user-{}", round)));
+            msgs.push(assistant_call(&call_id, "poi_search"));
+            msgs.push(tool_result(&call_id, &format!("result-{}", round)));
+            msgs.push(assistant_final(&format!("assistant-{}", round)));
+        }
+        let mut ctx = MockCtx { messages: msgs };
+        let _ = futures::executor::block_on(
+            p.on_add_messages(&mut ctx as &mut dyn ProcessorContext, Vec::new()),
+        );
+        let messages = ctx.messages();
+        assert_eq!(28, messages.len());
+        assert_eq!("[cleared]", messages[2].content_str());
+        assert_eq!("[cleared]", messages[6].content_str());
+        assert_eq!("result-3", messages[10].content_str());
+    }
+
 }

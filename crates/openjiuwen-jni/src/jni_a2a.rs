@@ -35,7 +35,7 @@ use tokio::sync::oneshot;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
-use openjiuwen_core::extension::a2a::json_rpc_dispatch::{handle_jsonrpc_request, DispatchResult};
+use openjiuwen_core::extension::a2a::json_rpc_transport_wrapper::{handle_jsonrpc_request, DispatchResult};
 use openjiuwen_core::extension::a2a::server::{
     build_card_from_json, serve_with_shutdown, DefaultRequestHandler, InMemoryTaskStore,
 };
@@ -48,7 +48,7 @@ const CLASS_PATH: &str = "com/openjiuwen/jni/JniA2aClient";
 /// Per-stream slot for the **server transport** pull-mode bridge (Chunk C).
 /// Each item is one serialized `JsonRpcResponse` JSON value (the SSE `data:`
 /// payload). Same pull-mode shape as the client `StreamSlot`, but carries the
-/// wire-format `serde_json::Value`s that `json_rpc_dispatch::handle_jsonrpc_request`
+/// wire-format `serde_json::Value`s that `json_rpc_transport_wrapper::handle_jsonrpc_request`
 /// produces for `DispatchResult::Stream`.
 struct ServerStreamSlot {
     rx: Mutex<Option<mpsc::Receiver<Result<serde_json::Value, String>>>>,
@@ -308,7 +308,7 @@ pub extern "system" fn a2a_native_shutdown(_env: JNIEnv, _class: JClass, handle:
 //
 // This is the Rust counterpart of the Java `JsonRpcTransportWrapper.handleRequest`
 // transport dispatch — the `OpenJiuwenA2aAgentExecutor` settle logic now lives
-// in `RustA2aExecutor::execute` (`a2a_server_executor.rs`), so the host thin
+// in `RustA2aExecutor::execute` (`openjiuwen_a2a_agent_executor.rs`), so the host thin
 // shell only handles wire (unary vs stream) + SSE framing.
 // ---------------------------------------------------------------------------
 
@@ -726,6 +726,11 @@ pub fn register_a2a_methods(env: &mut JNIEnv) {
             sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
             fn_ptr: a2a_native_build_json_rpc_card as *mut std::ffi::c_void,
         },
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeMergeRawEvents"),
+            sig: jni::strings::JNIString::from("(Ljava/lang/String;)Ljava/lang/String;"),
+            fn_ptr: a2a_native_merge_raw_events as *mut std::ffi::c_void,
+        },
     ];
 
     env.register_native_methods(CLASS_PATH, &methods)
@@ -994,6 +999,43 @@ pub extern "system" fn a2a_native_append_json_rpc_path(
         Err(_) => return std::ptr::null_mut(),
     };
     let out = openjiuwen_core::extension::a2a::transformer::append_json_rpc_path(&raw);
+    match env.new_string(&out) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// JniA2aClient.nativeMergeRawEvents(eventsJson) -> String
+///
+/// Sinks the Java-gold `A2aEventResultMerger.merge`: the Java shell serializes
+/// the wire-event list (`{"task":..}` / `{"status_update":..}` /
+/// `{"artifact_update":..}` maps) to a JSON array; Rust runs the full merge
+/// pipeline (route hints → event walk → build → `MergedA2aResult.toMap`) and
+/// returns the merged host result map as a JSON object string. On failure a
+/// JSON-encoded error string is returned.
+#[no_mangle]
+pub extern "system" fn a2a_native_merge_raw_events(
+    mut env: JNIEnv,
+    _class: JClass,
+    events_json: JString,
+) -> jstring {
+    let raw: String = match env.get_string(&events_json) {
+        Ok(s) => s.into(),
+        Err(_) => return jni_error_string(&mut env, "eventsJson get_string failed"),
+    };
+    let events: Vec<serde_json::Value> = if raw.trim().is_empty() {
+        Vec::new()
+    } else {
+        match serde_json::from_str(&raw) {
+            Ok(v) => v,
+            Err(e) => return jni_error_string(&mut env, &format!("eventsJson parse failed: {e}")),
+        }
+    };
+    let merged = openjiuwen_core::extension::a2a::transformer::merge_raw_events(&events);
+    let out = match serde_json::to_string(&merged) {
+        Ok(s) => s,
+        Err(e) => return jni_error_string(&mut env, &format!("merge serialize failed: {e}")),
+    };
     match env.new_string(&out) {
         Ok(s) => s.into_raw(),
         Err(_) => std::ptr::null_mut(),

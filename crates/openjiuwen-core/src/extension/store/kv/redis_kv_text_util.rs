@@ -10,7 +10,7 @@
 //! `CharSequence` dispatch). This file is the name-mirror of the Java
 //! utility so the `extension/store/kv/` package layout stays 1:1; it
 //! re-exports the canonical decode. Host callers in the A2A task store use
-//! `RedisValue::as_str` directly (see `a2a/server/a2a_task_store.rs`).
+//! `RedisValue::as_str` directly (see `a2a/server/tasks/redis_a2a_task_store.rs`).
 
 pub use super::value::RedisValue;
 

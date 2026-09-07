@@ -6,7 +6,6 @@ package com.openjiuwen.core.duplexagent;
 
 import com.openjiuwen.core.context.ContextEngine;
 import com.openjiuwen.core.duplexagent.async.api.McpAsyncTaskProgressPayload;
-import com.openjiuwen.core.duplexagent.schema.RemoteDelegationProgressPayload;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
 
 /**
@@ -18,167 +17,120 @@ import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
  * ThreadLocals on every rail dispatch, and JVM-side demo rails read it.
  * <p>
  * Formerly split between this facade and {@code schema.ReactRoundContext}; merged here so the
- * JVM schema package only carries the cross-JNI interface types.
+ * JVM schema package only carries the cross-JNI interface types. The upstream extension later
+ * renamed the class to {@code schema.ReactRoundContext}, so the ThreadLocal state now lives in
+ * {@link com.openjiuwen.core.duplexagent.schema.ReactRoundContext} and this facade delegates
+ * every accessor there — both class names read/write the same round scope.
  */
 public final class DuplexRoundContext {
 
-    public static final String FORCE_FINISH_TA_ASSISTANT = "force_finish_ta_assistant";
+    public static final String FORCE_FINISH_TA_ASSISTANT =
+            com.openjiuwen.core.duplexagent.schema.ReactRoundContext.FORCE_FINISH_TA_ASSISTANT;
 
-    public static final String CONTEXT_ENGINE_EXTRA_KEY = "_react_context_engine";
-
-    private static final ThreadLocal<String> CURRENT_TASK_ID = new ThreadLocal<>();
-    private static final ThreadLocal<Integer> CURRENT_STAMP_ROUND = new ThreadLocal<>();
-    private static final ThreadLocal<Integer> CURRENT_UA_TURN_SEQ = new ThreadLocal<>();
-    private static final ThreadLocal<Boolean> CURRENT_BACKGROUND_COMPLETION_ROUND = new ThreadLocal<>();
-    private static final ThreadLocal<String> CURRENT_REMOTE_DELEGATION_PROGRESS_STAGE = new ThreadLocal<>();
-    private static final ThreadLocal<RemoteDelegationProgressPayload> CURRENT_REMOTE_DELEGATION_PROGRESS_PAYLOAD =
-            new ThreadLocal<>();
-    private static final ThreadLocal<McpAsyncTaskProgressPayload> CURRENT_MCP_ASYNC_TASK_PROGRESS_PAYLOAD =
-            new ThreadLocal<>();
+    public static final String CONTEXT_ENGINE_EXTRA_KEY =
+            com.openjiuwen.core.duplexagent.schema.ReactRoundContext.CONTEXT_ENGINE_EXTRA_KEY;
 
     private DuplexRoundContext() {
     }
 
     public static void bindTaskScope(String taskId) {
-        if (taskId == null || taskId.isBlank()) {
-            CURRENT_TASK_ID.remove();
-        } else {
-            CURRENT_TASK_ID.set(taskId);
-        }
-        CURRENT_STAMP_ROUND.remove();
+        com.openjiuwen.core.duplexagent.schema.ReactRoundContext.bindTaskScope(taskId);
     }
 
     public static void bindUaTurnSeq(int uaTurnSeq) {
-        if (uaTurnSeq >= 0) {
-            CURRENT_UA_TURN_SEQ.set(uaTurnSeq);
-        } else {
-            CURRENT_UA_TURN_SEQ.remove();
-        }
+        com.openjiuwen.core.duplexagent.schema.ReactRoundContext.bindUaTurnSeq(uaTurnSeq);
     }
 
     public static void bindBackgroundCompletionRound(boolean enabled) {
-        if (enabled) {
-            CURRENT_BACKGROUND_COMPLETION_ROUND.set(Boolean.TRUE);
-        } else {
-            CURRENT_BACKGROUND_COMPLETION_ROUND.remove();
-        }
+        com.openjiuwen.core.duplexagent.schema.ReactRoundContext.bindBackgroundCompletionRound(enabled);
     }
 
     public static boolean isBackgroundCompletionRound() {
-        return Boolean.TRUE.equals(CURRENT_BACKGROUND_COMPLETION_ROUND.get());
+        return com.openjiuwen.core.duplexagent.schema.ReactRoundContext.isBackgroundCompletionRound();
     }
 
     public static void bindRemoteDelegationProgressStage(String stage) {
-        if (stage != null && !stage.isBlank()) {
-            CURRENT_REMOTE_DELEGATION_PROGRESS_STAGE.set(stage);
-        } else {
-            CURRENT_REMOTE_DELEGATION_PROGRESS_STAGE.remove();
-        }
+        com.openjiuwen.core.duplexagent.schema.ReactRoundContext.bindRemoteDelegationProgressStage(stage);
     }
 
     public static String getRemoteDelegationProgressStage() {
-        return CURRENT_REMOTE_DELEGATION_PROGRESS_STAGE.get();
+        return com.openjiuwen.core.duplexagent.schema.ReactRoundContext.getRemoteDelegationProgressStage();
     }
 
-    public static void bindRemoteDelegationProgressPayload(RemoteDelegationProgressPayload payload) {
-        if (payload != null) {
-            CURRENT_REMOTE_DELEGATION_PROGRESS_PAYLOAD.set(payload);
-        } else {
-            CURRENT_REMOTE_DELEGATION_PROGRESS_PAYLOAD.remove();
-        }
+    public static void bindRemoteDelegationProgressPayload(
+            com.openjiuwen.core.duplexagent.schema.RemoteDelegationProgressPayload payload) {
+        com.openjiuwen.core.duplexagent.schema.ReactRoundContext.bindRemoteDelegationProgressPayload(payload);
     }
 
-    public static RemoteDelegationProgressPayload getRemoteDelegationProgressPayload() {
-        return CURRENT_REMOTE_DELEGATION_PROGRESS_PAYLOAD.get();
+    public static com.openjiuwen.core.duplexagent.schema.RemoteDelegationProgressPayload
+    getRemoteDelegationProgressPayload() {
+        return com.openjiuwen.core.duplexagent.schema.ReactRoundContext.getRemoteDelegationProgressPayload();
     }
 
     /** Stage from bound payload, else thread-local stage string. */
     public static String remoteProgressStage() {
-        RemoteDelegationProgressPayload payload = getRemoteDelegationProgressPayload();
-        if (payload != null && payload.getStage() != null && !payload.getStage().isBlank()) {
-            return payload.getStage();
-        }
-        return getRemoteDelegationProgressStage();
+        return com.openjiuwen.core.duplexagent.schema.ReactRoundContext.remoteProgressStage();
     }
 
     public static String remoteProgressMessage() {
-        RemoteDelegationProgressPayload payload = getRemoteDelegationProgressPayload();
-        return payload != null ? payload.getMessage() : null;
+        return com.openjiuwen.core.duplexagent.schema.ReactRoundContext.remoteProgressMessage();
     }
 
     public static String remoteProgressMcpTaskId() {
-        RemoteDelegationProgressPayload payload = getRemoteDelegationProgressPayload();
-        return payload != null ? payload.getMcpTaskId() : null;
+        return com.openjiuwen.core.duplexagent.schema.ReactRoundContext.remoteProgressMcpTaskId();
     }
 
     public static String remoteProgressA2aTaskId() {
-        RemoteDelegationProgressPayload payload = getRemoteDelegationProgressPayload();
-        return payload != null ? payload.getA2aTaskId() : null;
+        return com.openjiuwen.core.duplexagent.schema.ReactRoundContext.remoteProgressA2aTaskId();
     }
 
     public static String remoteProgressToolName() {
-        RemoteDelegationProgressPayload payload = getRemoteDelegationProgressPayload();
-        return payload != null ? payload.getToolName() : null;
+        return com.openjiuwen.core.duplexagent.schema.ReactRoundContext.remoteProgressToolName();
     }
 
     public static void bindMcpAsyncTaskProgressPayload(McpAsyncTaskProgressPayload payload) {
-        if (payload != null) {
-            CURRENT_MCP_ASYNC_TASK_PROGRESS_PAYLOAD.set(payload);
-        } else {
-            CURRENT_MCP_ASYNC_TASK_PROGRESS_PAYLOAD.remove();
-        }
+        com.openjiuwen.core.duplexagent.schema.ReactRoundContext.bindMcpAsyncTaskProgressPayload(payload);
     }
 
     public static McpAsyncTaskProgressPayload getMcpAsyncTaskProgressPayload() {
-        return CURRENT_MCP_ASYNC_TASK_PROGRESS_PAYLOAD.get();
+        return com.openjiuwen.core.duplexagent.schema.ReactRoundContext.getMcpAsyncTaskProgressPayload();
     }
 
     public static void clearTaskScope() {
-        CURRENT_TASK_ID.remove();
-        CURRENT_STAMP_ROUND.remove();
-        CURRENT_UA_TURN_SEQ.remove();
-        CURRENT_BACKGROUND_COMPLETION_ROUND.remove();
-        CURRENT_REMOTE_DELEGATION_PROGRESS_STAGE.remove();
-        CURRENT_REMOTE_DELEGATION_PROGRESS_PAYLOAD.remove();
-        CURRENT_MCP_ASYNC_TASK_PROGRESS_PAYLOAD.remove();
+        com.openjiuwen.core.duplexagent.schema.ReactRoundContext.clearTaskScope();
     }
 
     public static String currentTaskId() {
-        return CURRENT_TASK_ID.get();
+        return com.openjiuwen.core.duplexagent.schema.ReactRoundContext.currentTaskId();
     }
 
     /** Host react task id for delegation rails. */
     public static String currentHostTaskId() {
-        return currentTaskId();
+        return com.openjiuwen.core.duplexagent.schema.ReactRoundContext.currentHostTaskId();
     }
 
     public static int currentUaTurnSeq() {
-        Integer seq = CURRENT_UA_TURN_SEQ.get();
-        return seq != null ? seq : 0;
+        return com.openjiuwen.core.duplexagent.schema.ReactRoundContext.currentUaTurnSeq();
     }
 
     /** Host UA turn sequence for delegation rails. */
     public static int currentHostUaTurnSeq() {
-        return currentUaTurnSeq();
+        return com.openjiuwen.core.duplexagent.schema.ReactRoundContext.currentHostUaTurnSeq();
     }
 
     public static Integer stampRoundOrNull() {
-        return CURRENT_STAMP_ROUND.get();
+        return com.openjiuwen.core.duplexagent.schema.ReactRoundContext.stampRoundOrNull();
     }
 
     public static void setStampRound(int iteration) {
-        CURRENT_STAMP_ROUND.set(iteration);
+        com.openjiuwen.core.duplexagent.schema.ReactRoundContext.setStampRound(iteration);
     }
 
     public static void clearStampRound() {
-        CURRENT_STAMP_ROUND.remove();
+        com.openjiuwen.core.duplexagent.schema.ReactRoundContext.clearStampRound();
     }
 
     public static ContextEngine resolveContextEngine(AgentCallbackContext ctx) {
-        if (ctx == null || ctx.getExtra() == null) {
-            return null;
-        }
-        Object value = ctx.getExtra().get(CONTEXT_ENGINE_EXTRA_KEY);
-        return value instanceof ContextEngine contextEngine ? contextEngine : null;
+        return com.openjiuwen.core.duplexagent.schema.ReactRoundContext.resolveContextEngine(ctx);
     }
 }

@@ -2,7 +2,7 @@
 //! `com.openjiuwen.extensions.a2a.server.ServerMessageConvertUtil`.
 //!
 //! Consolidated from the implementations previously inlined in
-//! `a2a_agent_executor` (message↔wire / message→inputs), `stream_settle`
+//! `openjiuwen_a2a_agent_executor` (message↔wire / message→inputs), `stream_settle`
 //! (result→Message) and `stream_mapper` (`isInternalAgentStreamEventText`), so
 //! the Java-gold server message conversion has a single rust home.
 
