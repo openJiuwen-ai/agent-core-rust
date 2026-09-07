@@ -6,7 +6,7 @@
 use serde_json::{Map, Value};
 
 use crate::duplexagent::delegation::superseded_host_task_store::SupersededHostTaskStore;
-use crate::duplexagent::schema::gated::default_registry as gated_registry;
+use crate::duplexagent::schema::gated_tool_call_registry::default_registry as gated_registry;
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::foundation::llm::message::{AssistantMessage, ToolMessage};
 use crate::session::agent_session::AgentSessionApi;
@@ -69,14 +69,14 @@ pub(crate) fn force_finish_if_host_superseded(
 /// Mirror Java `ReactLoop.backgroundStagingHandoffFinish()`.
 pub(crate) fn background_staging_handoff_finish() -> Value {
     let mut finish =
-        crate::duplexagent::schema::background_completion::BackgroundDelegationHandoff::force_finish_result();
+        crate::duplexagent::schema::background_delegation_handoff::BackgroundDelegationHandoff::force_finish_result();
     finish.insert("_force_finish".to_string(), Value::Bool(true));
     Value::Object(finish)
 }
 
 /// Mirror Java `ReactLoop.resolveDeferredA2aTaskId(session)`.
 pub(crate) fn resolve_deferred_a2a_task_id(session: Option<&AgentSessionApi>) -> Option<String> {
-    use crate::duplexagent::schema::keys::InFlightDelegationKeys;
+    use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
     let host_task_id = rrc::current_task_id()?;
     if host_task_id.is_empty() {
         return None;
@@ -109,7 +109,7 @@ pub(crate) fn resolve_tool_name_for_call(
     tool_message: &ToolMessage,
 ) -> String {
     use crate::duplexagent::delegation::in_flight_delegation_registry::InFlightDelegationRegistry;
-    use crate::duplexagent::schema::keys::InFlightDelegationKeys;
+    use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
     if let Some(session) = session {
         if let Some(existing) = InFlightDelegationRegistry::get(session, call_id) {
             let name = existing.tool_name();
@@ -143,7 +143,7 @@ pub(crate) fn publish_staging_as_background_completion(
     }
     use crate::duplexagent::delegation::background_delegation_event_publisher::BackgroundDelegationEventPublisher;
     use crate::duplexagent::delegation::in_flight_delegation_registry::InFlightDelegationRegistry;
-    use crate::duplexagent::schema::background_completion::BackgroundDelegationCompletionPayload;
+    use crate::duplexagent::schema::background_delegation_completion_payload::BackgroundDelegationCompletionPayload;
     use crate::duplexagent::schema::deferred_a2a_handoff_settle;
     let host = ctx.agent.and_then(|a| a.as_duplex_host_agent());
     let mut last_finish: Option<Value> = None;
@@ -265,7 +265,7 @@ pub(crate) async fn maybe_commit_background_progress_before_force_finish(
     session: Option<&AgentSessionApi>,
 ) {
     use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
-    use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
+    use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
     let Some(forced) = forced else {
         return;
     };
@@ -306,7 +306,7 @@ mod tests_moved {
     use super::*;
     use crate::duplexagent::react::react_loop::ReactLoop;
     use crate::duplexagent::react::react_loop::FORCE_FINISH_TA_ASSISTANT;
-    use crate::duplexagent::schema::keys::InFlightDelegationKeys;
+    use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
     use crate::foundation::llm::message::{AssistantMessage, BaseMessage, ToolMessage};
     use crate::foundation::llm::tool_call::ToolCall;
     use crate::foundation::tool::tool_info::ToolInfo;
@@ -431,7 +431,7 @@ mod tests_moved {
 
     #[test]
     fn resolve_tool_name_for_call_uses_metadata() {
-        use crate::duplexagent::schema::keys::InFlightDelegationKeys;
+        use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
         use crate::foundation::llm::message::ToolMessage;
         let mut tm = ToolMessage::new("call_1", "result");
         tm.metadata = Some(serde_json::json!({

@@ -13,8 +13,8 @@ use crate::controller::schema::controller_output::{
     ControllerOutputChunk, ControllerOutputPayload,
 };
 use crate::controller::schema::data_frame::DataFrame;
-use crate::duplexagent::schema::gated::GatedToolCallKeys;
-use crate::duplexagent::schema::keys::InFlightDelegationKeys;
+use crate::duplexagent::schema::gated_tool_call_keys::GatedToolCallKeys;
+use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
 use crate::duplexagent::stream::agent_stream_event::AgentStreamEvent;
 use crate::duplexagent::stream::agent_stream_event_type::AgentStreamEventType;
 use crate::extension::a2a::server::server_message_convert_util;

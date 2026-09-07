@@ -20,7 +20,7 @@ use openjiuwen_core::common::exception::BaseError;
 use openjiuwen_core::foundation::llm::chunk::AssistantMessageChunk;
 use openjiuwen_core::foundation::llm::message::BaseMessage;
 use openjiuwen_core::foundation::llm::model::Model;
-use openjiuwen_core::foundation::llm::model_call_id;
+use openjiuwen_core::foundation::llm::model_call_id_context;
 use openjiuwen_core::foundation::llm::model_request_config::{
     ModelClientConfig, ModelRequestConfig,
 };
@@ -573,7 +573,7 @@ pub extern "system" fn model_native_generate_video(
 // ---------------------------------------------------------------------------
 // ModelCallIdContext (step 1.1d) - thread-scoped id for one chat-model
 // invocation. The Java `ModelCallIdContext` becomes a thin native shell; the
-// ThreadLocal state lives in the Rust `model_call_id` module (thread_local!).
+// ThreadLocal state lives in the Rust `model_call_id_context` module (thread_local!).
 // JNI native methods execute on the calling Java thread, so the rust
 // thread_local and the java ThreadLocal occupy the same thread.
 // ---------------------------------------------------------------------------
@@ -616,18 +616,18 @@ pub extern "system" fn model_call_id_native_set(
     model_call_id: JString,
 ) {
     let id = extract_jstring(&mut env, model_call_id);
-    model_call_id::set(&id);
+    model_call_id_context::set(&id);
 }
 
 #[no_mangle]
 pub extern "system" fn model_call_id_native_get(mut env: JNIEnv, _class: JClass) -> jstring {
-    let id = model_call_id::get();
+    let id = model_call_id_context::get();
     new_jstring(&mut env, &id)
 }
 
 #[no_mangle]
 pub extern "system" fn model_call_id_native_clear(_env: JNIEnv, _class: JClass) {
-    model_call_id::clear();
+    model_call_id_context::clear();
 }
 
 #[cfg(test)]

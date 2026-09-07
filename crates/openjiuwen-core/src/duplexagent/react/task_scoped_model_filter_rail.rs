@@ -18,7 +18,7 @@
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::duplexagent::schema::keys::MessageMetadataKeys;
+use crate::duplexagent::schema::message_metadata_keys::MessageMetadataKeys;
 use crate::foundation::llm::BaseMessage;
 use crate::single_agent::rail::{AgentCallbackContext, AgentRail};
 

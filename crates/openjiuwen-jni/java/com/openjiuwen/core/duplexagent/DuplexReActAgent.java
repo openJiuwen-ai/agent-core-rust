@@ -157,11 +157,11 @@ public class DuplexReActAgent extends BaseAgent {
                 blob.put("context_processors", BridgeMappers.SNAKE.convertValue(
                         runtimeConfig.getContextProcessors(), Object.class));
             }
-            if (runtimeConfig.getBackgroundCompletionPolicy() != null) {
+            if (runtimeConfig.getBackgroundCompletionPolicyMap() != null) {
                 // Raw map passthrough — rust runtime_config parses the same nested
                 // shape ({tool_exposure, max_iterations, result_delivery}).
                 blob.put("background_completion_policy",
-                        runtimeConfig.getBackgroundCompletionPolicy());
+                        runtimeConfig.getBackgroundCompletionPolicyMap());
             }
             if (contextEngineConfig != null) {
                 blob.put("context_engine_config", BridgeMappers.SNAKE.convertValue(

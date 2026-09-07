@@ -8,7 +8,7 @@ use std::sync::Arc;
 use futures::SinkExt;
 
 use crate::common::exception::{build_error, build_error_with_kv, BaseError, StatusCode};
-use crate::duplexagent::schema::keys::PendingRemoteDelegationKeys;
+use crate::duplexagent::schema::pending_remote_delegation_keys::PendingRemoteDelegationKeys;
 use crate::extension::a2a::{spec_mapper, transformer};
 
 use super::{

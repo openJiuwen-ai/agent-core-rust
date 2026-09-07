@@ -16,11 +16,13 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tokio::sync::{Mutex, RwLock};
 
-use super::mcp_server_config::McpServerConfig;
-use super::mcp_transport_failures::is_connection_failure;
-use super::task::{mcp_task_client::McpTaskClient, McpTaskClientCapabilities, McpTaskState};
-use super::{McpClient, McpToolCard, McpToolResult, NO_TIMEOUT};
 use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::foundation::tool::mcp::mcp_server_config::McpServerConfig;
+use crate::foundation::tool::mcp::mcp_transport_failures::is_connection_failure;
+use crate::foundation::tool::mcp::task::{
+    mcp_task_client::McpTaskClient, McpTaskClientCapabilities, McpTaskState,
+};
+use crate::foundation::tool::mcp::{McpClient, McpToolCard, McpToolResult, NO_TIMEOUT};
 use crate::runner::runner::Runner;
 
 type OnReconnect = Arc<dyn Fn(String) + Send + Sync>;
@@ -46,30 +48,40 @@ impl SdkMcpClient {
                     "sdk_mcp_client: streamable_http — server='{}'",
                     config.server_name
                 );
-                Arc::new(super::streamable_http_client::StreamableHttpMcpClient::new(
-                    config.clone(),
-                ))
+                Arc::new(
+                    crate::foundation::tool::mcp::streamable_http_client::StreamableHttpMcpClient::new(
+                        config.clone(),
+                    ),
+                )
             }
             "stdio" | "" => {
                 log::debug!("sdk_mcp_client: stdio — server='{}'", config.server_name);
-                Arc::new(super::stdio_client::StdioMcpClient::new(config.clone()))
+                Arc::new(crate::foundation::tool::mcp::stdio_client::StdioMcpClient::new(
+                    config.clone(),
+                ))
             }
             "sse" => {
                 log::debug!("sdk_mcp_client: sse — server='{}'", config.server_name);
-                Arc::new(super::sse_client::SseClient::new(config.clone()))
+                Arc::new(crate::foundation::tool::mcp::sse_client::SseClient::new(
+                    config.clone(),
+                ))
             }
             "openapi" => {
                 log::debug!("sdk_mcp_client: openapi — server='{}'", config.server_name);
-                Arc::new(super::openapi_client::OpenApiClient::new(config.clone()))
+                Arc::new(crate::foundation::tool::mcp::openapi_client::OpenApiClient::new(
+                    config.clone(),
+                ))
             }
             "playwright" => {
                 log::debug!(
                     "sdk_mcp_client: playwright — server='{}'",
                     config.server_name
                 );
-                Arc::new(super::playwright_client::PlaywrightClient::new(
-                    config.clone(),
-                ))
+                Arc::new(
+                    crate::foundation::tool::mcp::playwright_client::PlaywrightClient::new(
+                        config.clone(),
+                    ),
+                )
             }
             other => {
                 log::warn!(
@@ -78,7 +90,9 @@ impl SdkMcpClient {
                     other,
                     config.server_name
                 );
-                Arc::new(super::stdio_client::StdioMcpClient::new(config.clone()))
+                Arc::new(crate::foundation::tool::mcp::stdio_client::StdioMcpClient::new(
+                    config.clone(),
+                ))
             }
         };
         let task_client = McpTaskClient::new(Arc::clone(&inner));

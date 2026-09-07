@@ -45,8 +45,8 @@ use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
 use crate::duplexagent::react::react_task_executor::ReActTaskExecutor;
 use crate::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor;
 use crate::duplexagent::scheduler::routing_event_handler::RoutingEventHandler;
-use crate::duplexagent::schema::gated_tool_barge_cancel::GatedBargeCancelHandler;
-use crate::duplexagent::schema::keys::InFlightDelegationKeys;
+use crate::duplexagent::schema::gated_tool_barge_cancel_support::GatedBargeCancelHandler;
+use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
 use crate::duplexagent::schema::synthetic_ta_content::InFlightPlaceholderFormatter;
 use crate::foundation::tool::tool_card::ToolCard;
 use crate::runner::runner::Runner;
@@ -876,7 +876,8 @@ impl DuplexHostAgent for DuplexReActAgent {
         &self,
     ) -> crate::duplexagent::async_tasks::api::mcp_async_task_prompt_config::McpAsyncTaskPromptConfig
     {
-        self.duplex_ability_manager.get_mcp_async_task_prompt_config()
+        self.duplex_ability_manager
+            .get_mcp_async_task_prompt_config()
     }
 
     fn as_agent_ref(&self) -> Option<&dyn AgentRef> {
@@ -886,8 +887,8 @@ impl DuplexHostAgent for DuplexReActAgent {
     fn background_completion_query_formatter(
         &self,
     ) -> Option<
-        &dyn crate::duplexagent::schema::background_completion::BackgroundCompletionQueryFormatter,
-    > {
+        &dyn crate::duplexagent::schema::background_completion_query_formatter::BackgroundCompletionQueryFormatter,
+    >{
         // Java resolves via RuntimeConfig / BackgroundCompletionQueryFormatterSource.
         // Without this override the trait default returns None and publish always
         // uses DefaultBackgroundCompletionQueryFormatter ("后台委派已完成：…").

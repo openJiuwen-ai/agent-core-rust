@@ -1,10 +1,10 @@
-//! In-flight delegation placeholder content + formatter.
+//! In-flight delegation placeholder content.
 //!
-//! Mirrors Java:
-//! - `SyntheticTaContent` / (legacy name) `InFlightPlaceholderContent` — the
-//!   synthetic T*A* pair record used by demo `InFlightSyntheticTaFormatter`
-//! - `InFlightPlaceholderFormatter` (`@FunctionalInterface` with a `DEFAULT`
-//!   lambda)
+//! Mirrors Java `SyntheticTaContent` (1:1 file mirror) — the synthetic T*A*
+//! pair record used by the in-flight formatter SPI (see
+//! [`crate::duplexagent::schema::in_flight_synthetic_ta_formatter`]).
+//! The older rust name `InFlightPlaceholderContent` is kept as the struct
+//! name with `SyntheticTaContent` aliasing it (Java-facing name).
 //!
 //! When a tool call is delegated to the background, a synthetic tool/assistant
 //! message pair is injected so the foreground ReAct round can proceed without
@@ -12,13 +12,20 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Compatibility re-exports — the in-flight T*A* formatter SPI moved to its
+/// Java-named mirror file [`super::in_flight_synthetic_ta_formatter`] so
+/// existing `synthetic_ta_content::…` paths keep working.
+pub use super::in_flight_synthetic_ta_formatter::{
+    default_formatter, DefaultInFlightPlaceholderFormatter, InFlightPlaceholderFormatter,
+    InFlightSyntheticTaFormatter,
+};
+
 /// Synthetic tool/assistant message texts injected while a delegation is
 /// in flight.
 ///
 /// Same shape as Java `record SyntheticTaContent(toolMessageContent,
-/// assistantMessageContent)` (and the older `InFlightPlaceholderContent`
-/// name). Both fields default to `""` (mirrors the Java compact constructor
-/// null-coerce).
+/// assistantMessageContent)`. Both fields default to `""` (mirrors the Java
+/// compact constructor null-coerce).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InFlightPlaceholderContent {
     #[serde(default)]
@@ -45,80 +52,9 @@ impl InFlightPlaceholderContent {
     }
 }
 
-/// Formats a synthetic in-flight placeholder pair - mirrors Java
-/// `InFlightPlaceholderFormatter`.
-pub trait InFlightPlaceholderFormatter: Send + Sync {
-    fn format(
-        &self,
-        tool_name: Option<&str>,
-        user_query: Option<&str>,
-    ) -> InFlightPlaceholderContent;
-}
-
-/// Java demo-facing name — alias of [`InFlightPlaceholderFormatter`].
-///
-/// Mirrors `com.openjiuwen.core.duplexagent.schema.InFlightSyntheticTaFormatter`.
-pub use InFlightPlaceholderFormatter as InFlightSyntheticTaFormatter;
-
-/// Default formatter - mirrors the Java `DEFAULT` lambda.
-pub struct DefaultInFlightPlaceholderFormatter;
-
-impl InFlightPlaceholderFormatter for DefaultInFlightPlaceholderFormatter {
-    fn format(
-        &self,
-        tool_name: Option<&str>,
-        user_query: Option<&str>,
-    ) -> InFlightPlaceholderContent {
-        let user_blank = user_query.map_or(true, |q| q.trim().is_empty());
-        // toolName == null AND (userQuery == null || blank) -> ("", "")
-        if tool_name.map_or(true, |n| n.is_empty()) && user_blank {
-            return InFlightPlaceholderContent::default();
-        }
-        let name = tool_name.unwrap_or("");
-        let query_part = if user_blank {
-            String::new()
-        } else {
-            format!("（{}）", user_query.unwrap_or("").trim())
-        };
-        InFlightPlaceholderContent::new(
-            format!("[synthetic/in_flight] {}{} 正在后台执行…", name, query_part),
-            format!("已知 {} 已在后台执行，我将先处理用户的新请求。", name),
-        )
-    }
-}
-
-/// Convenience accessor for the default formatter instance.
-pub fn default_formatter() -> DefaultInFlightPlaceholderFormatter {
-    DefaultInFlightPlaceholderFormatter
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn empty_when_both_absent() {
-        let c = DefaultInFlightPlaceholderFormatter.format(None, None);
-        assert_eq!(c, InFlightPlaceholderContent::default());
-    }
-
-    #[test]
-    fn builds_synthetic_pair_with_query() {
-        let c = DefaultInFlightPlaceholderFormatter.format(Some("search"), Some("  find x  "));
-        assert!(c
-            .tool_message_content
-            .starts_with("[synthetic/in_flight] search（find x）"));
-        assert!(c.assistant_message_content.contains("search"));
-    }
-
-    #[test]
-    fn query_only_with_no_tool_name() {
-        let c = DefaultInFlightPlaceholderFormatter.format(None, Some("q"));
-        // name="" + query_part="（q）"
-        assert!(c
-            .tool_message_content
-            .starts_with("[synthetic/in_flight] （q）"));
-    }
 
     #[test]
     fn synthetic_ta_content_alias_matches_placeholder() {

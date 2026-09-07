@@ -28,8 +28,8 @@ use crate::duplexagent::delegation::remote_delegation_mcp_task_lifecycle_registr
 use crate::duplexagent::delegation::remote_delegation_progress_event_publisher::{
     progress_task_ref, publish_async_progress,
 };
-use crate::duplexagent::schema::progress_query_formatter_source::resolve_remote_formatter;
-use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
+use crate::duplexagent::schema::progress_query_formatter_resolver::resolve_remote_formatter;
+use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
 use crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter;
 use crate::foundation::llm::message::BaseMessage;
 use crate::session::agent_session::AgentSessionApi;
@@ -199,7 +199,7 @@ async fn handle_synthetic_speak(
     // through the publish — mirrors Java `RemoteDelegationProgressEventPublisher`
     // calling `ProgressQueryFormatterResolver.resolveRemote(agent)`.
     let source = host.get_progress_query_formatter_source();
-    let formatter = crate::duplexagent::schema::progress_query_formatter_source::resolve_remote_formatter(
+    let formatter = crate::duplexagent::schema::progress_query_formatter_resolver::resolve_remote_formatter(
         source,
     );
     controller.publish_remote_delegation_progress(&task_scoped, payload, Some(formatter));

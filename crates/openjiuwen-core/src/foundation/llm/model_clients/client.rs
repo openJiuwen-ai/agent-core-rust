@@ -15,6 +15,9 @@ use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelReque
 use crate::foundation::llm::tool_call::ToolCall;
 use crate::foundation::tool::tool_info::ToolInfo;
 
+// Tests only — production request paths emit the wire tag from the aware layer
+// (see `model_call_id_aware_openai_compatible_model_client`).
+#[cfg(test)]
 use super::model_call_id_build_request_params::format_wire_in;
 
 /// Serialize `BaseMessage`s into the OpenAI request shape with Java's field
@@ -348,42 +351,9 @@ fn factories() -> &'static Mutex<HashMap<String, Arc<dyn ModelClientFactory>>> {
     FACTORIES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Register the built-in OpenAI-compatible factory under the known provider
-/// names. Idempotent. Mirrors Java's `DefaultModelClientFactories.ensureRegistered()`.
-/// DashScope is registered here as OpenAI-compatible because jiuwen-bbp uses it
-/// for text chat (DashScope exposes an OpenAI-compatible endpoint); the
-/// multimodal DashScope client is registered separately under
-/// `"DashScopeMultimodal"` so callers that need image/speech/video resolve to
-/// the multimodal-capable client. InferenceAffinity is registered under both
-/// `"InferenceAffinity"` and `"inference_affinity"` (PascalCase + snake_case
-/// alias) so vLLM callers using either form resolve.
-fn ensure_default_factories(map: &mut HashMap<String, Arc<dyn ModelClientFactory>>) {
-    if map.contains_key("OpenAI") {
-        return;
-    }
-    let openai_compat: Arc<dyn ModelClientFactory> = Arc::new(OpenAICompatibleFactory);
-    for name in [
-        "OpenAI",
-        "OpenRouter",
-        "SiliconFlow",
-        "DeepSeek",
-        "DashScope",
-        "intelli_router",
-    ] {
-        map.insert(name.to_string(), openai_compat.clone());
-    }
-    // InferenceAffinity (vLLM) — registered under PascalCase + snake_case alias.
-    let inference_affinity: Arc<dyn ModelClientFactory> =
-        Arc::new(crate::foundation::llm::inference_affinity_client::InferenceAffinityFactory::default_factory());
-    for name in ["InferenceAffinity", "inference_affinity"] {
-        map.insert(name.to_string(), inference_affinity.clone());
-    }
-    // DashScope multimodal (image/speech/video) — distinct from the chat
-    // registration above.
-    let dashscope_multimodal: Arc<dyn ModelClientFactory> =
-        Arc::new(crate::foundation::llm::dash_scope_client::DashScopeMultimodalFactory);
-    map.insert("DashScopeMultimodal".to_string(), dashscope_multimodal);
-}
+// Built-in factory registration (incl. the call-id-aware variants) now lives
+// in `model_call_id_observability_registrar` — mirrors Java's
+// `ModelCallIdObservabilityRegistrar` + `DefaultModelClientFactories` pair.
 
 /// Register a model client factory under its `provider_name`
 /// (mirrors Java `Model.registerFactory`).
@@ -391,7 +361,7 @@ pub fn register_factory(factory: Arc<dyn ModelClientFactory>) {
     let mut map = factories()
         .lock()
         .expect("model factory registry lock poisoned");
-    ensure_default_factories(&mut map);
+    super::model_call_id_observability_registrar::ensure_default_factories(&mut map);
     map.insert(factory.provider_name().to_string(), factory);
 }
 
@@ -405,7 +375,7 @@ pub fn get_factory(provider: &str) -> Option<Arc<dyn ModelClientFactory>> {
     let mut map = factories()
         .lock()
         .expect("model factory registry lock poisoned");
-    ensure_default_factories(&mut map);
+    super::model_call_id_observability_registrar::ensure_default_factories(&mut map);
     if let Some(f) = map.get(provider) {
         return Some(f.clone());
     }
@@ -613,42 +583,17 @@ impl OpenAIModelClient {
             body["tool_choice"] = serde_json::Value::String("auto".to_string());
         }
 
-        // Log LLM request params (mirrors java `BaseModelClient.buildRequestParams`
-        // "Before request chat model, LLM request params ready..." info log).
-        let model_call_id = crate::foundation::llm::model_call_id::ensure_bound();
-        let task_id = crate::duplexagent::schema::react_round_context::current_task_id()
-            .filter(|t| !t.trim().is_empty())
-            .unwrap_or_else(|| "-".to_string());
-        log::info!(
-            target: "openjiuwen.llm",
-            "Before request chat model, LLM request params ready. model_name={}, model_provider={}, model_call_id={}, taskId={}, messages={}, tools={}, temperature={}, top_p={}, max_tokens={}, is_stream={}",
+        // Call-id aware layer (mirrors Java extension
+        // `ModelCallIdAwareOpenAiCompatibleModelClient` overriding
+        // `buildRequestParams` to route through `ModelCallIdBuildRequestParams.build`):
+        // framework Before-request log + `[LLM-WIRE-IN]` parser tag.
+        super::model_call_id_aware_openai_compatible_model_client::log_before_request_ready(
             model,
-            self.model_client_config.client_provider,
-            if model_call_id.trim().is_empty() { "-".to_string() } else { model_call_id },
-            task_id,
-            messages_to_log_json(messages),
-            body.get("tools").map(|v| v.to_string()).unwrap_or_default(),
-            request_config.temperature,
-            request_config.top_p,
-            request_config.max_tokens.map(|m| m.to_string()).unwrap_or_else(|| "null".to_string()),
+            &self.model_client_config.client_provider,
+            messages,
+            &body,
+            request_config,
             stream,
-        );
-        // Stable parser tag: provider payload after all BEFORE_MODEL rails
-        // (mirrors java `ModelCallIdBuildRequestParams` emitting `[LLM-WIRE-IN]`
-        // right after the Before-request log).
-        let wire_call_id = crate::foundation::llm::model_call_id::ensure_bound();
-        log::info!(
-            target: "openjiuwen.llm",
-            "{}",
-            format_wire_in(
-                !crate::duplexagent::schema::react_round_context::is_background_completion_round(),
-                model,
-                &self.model_client_config.client_provider,
-                if wire_call_id.trim().is_empty() { "-" } else { &wire_call_id },
-                &task_id,
-                &messages_to_log_json(messages),
-                &body.get("tools").map(|v| v.to_string()).unwrap_or_default(),
-            )
         );
 
         body
@@ -1009,8 +954,9 @@ impl BaseModelClient for OpenAIModelClient {
 
 /// OpenAI-compatible factory - covers OpenAI/OpenRouter/SiliconFlow/DeepSeek/
 /// DashScope(text)/intelli_router, all of which speak the OpenAI chat-completions
-/// wire format. Registered under each provider name by `ensure_default_factories`.
-struct OpenAICompatibleFactory;
+/// wire format. Registered under each provider name by the call-id observability
+/// registrar (see `model_call_id_observability_registrar`).
+pub(crate) struct OpenAICompatibleFactory;
 
 impl ModelClientFactory for OpenAICompatibleFactory {
     fn provider_name(&self) -> &str {

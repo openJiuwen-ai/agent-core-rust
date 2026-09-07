@@ -1,19 +1,18 @@
-//! Mirrors Java `GatedToolBargeCancelSupport` (schema): SPI for cancelling a
-//! stale gated / sticky park when a new user turn arrives. The demo registers
-//! a `GatedBargeCancelHandler` on `ReactRuntimeConfig`; `RoutingEventHandler`
+//! Gated-tool barge-cancel support (schema): SPI for cancelling a stale
+//! gated / sticky park when a new user turn arrives. The demo registers a
+//! `GatedBargeCancelHandler` on `ReactRuntimeConfig`; `RoutingEventHandler`
 //! invokes it on new user turns.
+//!
+//! Mirrors Java `GatedToolBargeCancelSupport` (1:1 file mirror) — the file
+//! carries the nested `CancelTaFormatter` / `Handler` contracts and the
+//! `CancelTaFormatter.DEFAULT` copy. `Side` maps to the standalone (Java
+//! deprecated) [`GatedCancelSide`] enum — rust keeps a single side type for
+//! both.
 
 use crate::context_engine::engine::ContextEngine;
+use crate::duplexagent::schema::gated_cancel_side::GatedCancelSide;
 use crate::duplexagent::schema::synthetic_ta_content::SyntheticTaContent;
 use crate::session::agent_session::AgentSessionApi;
-
-/// Which session buffer receives gated-cancel synthetic T*A* (SA host vs DA
-/// child). Mirrors Java `GatedToolBargeCancelSupport.Side`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GatedCancelSide {
-    Host,
-    Delegate,
-}
 
 /// SPI for synthetic T*A* when a barge cancels a stale gated / sticky park.
 /// Mirrors Java `GatedToolBargeCancelSupport.CancelTaFormatter`.

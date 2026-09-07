@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{Map, Value};
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::duplexagent::schema::keys::PendingRemoteDelegationKeys;
+use crate::duplexagent::schema::pending_remote_delegation_keys::PendingRemoteDelegationKeys;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PendingRemoteDelegation {

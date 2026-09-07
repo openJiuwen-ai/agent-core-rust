@@ -29,13 +29,12 @@ use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAs
 use crate::duplexagent::async_tasks::progress::mcp_async_task_progress_delivery_latch as delivery_latch;
 use crate::duplexagent::async_tasks::progress::mcp_async_task_progress_holder::McpAsyncTaskProgressHolder;
 use crate::duplexagent::async_tasks::runner::mcp_async_task_context::McpAsyncTaskContext;
-use crate::duplexagent::schema::async_delegation_bridge::{
-    default_registry as bridge_registry, AsyncDelegationBridge,
-};
+use crate::duplexagent::schema::async_delegation_bridge::AsyncDelegationBridge;
+use crate::duplexagent::schema::async_delegation_bridge_registry::default_registry as bridge_registry;
 use crate::duplexagent::schema::deferred_a2a_handoff_settle as settle;
-use crate::duplexagent::schema::keys::PendingRemoteDelegationKeys;
+use crate::duplexagent::schema::pending_remote_delegation_keys::PendingRemoteDelegationKeys;
 use crate::duplexagent::schema::react_round_context;
-use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
+use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
 
 /// Public facade - mirrors Java `DuplexAsyncDelegationHandoff`.
 pub struct DuplexAsyncDelegationHandoff;

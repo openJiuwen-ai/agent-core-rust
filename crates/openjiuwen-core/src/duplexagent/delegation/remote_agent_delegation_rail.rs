@@ -24,7 +24,8 @@ use super::in_flight_delegation_registry::InFlightDelegationRegistry;
 use super::in_flight_delegation_tool_call_filter::InFlightDelegationToolCallFilter;
 use super::pending_remote_delegation::PendingRemoteDelegation;
 use super::pending_remote_delegation_store::PendingRemoteDelegationStore;
-use crate::duplexagent::schema::keys::{InFlightDelegationKeys, PendingRemoteDelegationKeys};
+use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
+use crate::duplexagent::schema::pending_remote_delegation_keys::PendingRemoteDelegationKeys;
 use crate::duplexagent::schema::react_round_context as rrc;
 
 /// Result-type protocol constants — mirrors gold `ResultTypeKeys`.
@@ -450,7 +451,7 @@ pub(crate) fn apply_outcome(
                 {
                     super::remote_delegation_mcp_task_lifecycle_registry::mark_terminal(
                         mcp_task_id,
-                        crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload::STAGE_CANCELLED,
+                        crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload::STAGE_CANCELLED,
                     );
                     let pending = PendingRemoteDelegationStore::get(session);
                     if pending
@@ -492,7 +493,7 @@ fn publish_background_complete(
         ),
     };
     let payload =
-        super::super::schema::background_completion::BackgroundDelegationCompletionPayload {
+        super::super::schema::background_delegation_completion_payload::BackgroundDelegationCompletionPayload {
             call_id: delegation.call_id().to_string(),
             tool_name: delegation.tool_name().to_string(),
             user_query: delegation.user_query().map(|s| s.to_string()),
@@ -607,8 +608,7 @@ pub(crate) fn register_in_flight_delegation(
 /// call `cancelRemoteTask(a2aTaskId)` on it. The JNI bridge installs an impl
 /// that forwards to Java (the real A2A client lives on the Java side); core
 /// keeps a log-only fallback so a non-JNI host degrades gracefully.
-pub type RemoteA2aCancelHandler =
-    Arc<dyn Fn(&str, &str) + Send + Sync + 'static>; // (remote_agent_id, a2a_task_id)
+pub type RemoteA2aCancelHandler = Arc<dyn Fn(&str, &str) + Send + Sync + 'static>; // (remote_agent_id, a2a_task_id)
 
 fn cancel_handler_slot() -> &'static Mutex<Option<RemoteA2aCancelHandler>> {
     static CELL: OnceLock<Mutex<Option<RemoteA2aCancelHandler>>> = OnceLock::new();
@@ -826,7 +826,7 @@ pub(crate) fn string_or_none(value: Option<&Value>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::duplexagent::schema::keys::PendingRemoteDelegationKeys;
+    use crate::duplexagent::schema::pending_remote_delegation_keys::PendingRemoteDelegationKeys;
     use crate::foundation::llm::BaseMessage;
 
     fn session(id: &str) -> AgentSessionApi {

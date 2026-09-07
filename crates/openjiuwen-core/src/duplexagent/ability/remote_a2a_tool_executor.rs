@@ -30,7 +30,9 @@ use crate::duplexagent::delegation::remote_a2a_progress_speak_bridge;
 use crate::duplexagent::remote_a2a_stream_bridge;
 use crate::foundation::llm::message::ToolMessage;
 use crate::foundation::llm::tool_call::ToolCall;
-use crate::runner::remoteclient::{get_remote_agent, A2aCapableRemoteAgent, RemoteStreamFrame};
+use crate::runner::drunner::remoteclient::{
+    get_remote_agent, A2aCapableRemoteAgent, RemoteStreamFrame,
+};
 use crate::session::session::Session;
 use crate::session::session_api::SessionApi;
 use crate::single_agent::ability::{parse_tool_args, ToolExecutionEntry};

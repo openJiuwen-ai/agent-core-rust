@@ -6,7 +6,7 @@ use crate::duplexagent::async_tasks::progress::{
     mcp_async_task_progress_delivery_latch, McpAsyncTaskProgressHolder,
 };
 use crate::duplexagent::schema::react_round_context;
-use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
+use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
 
 /// Resolves the progress payload for a background completion round.
 /// Prefers the task-bound payload on [`react_round_context`]; falls back to the

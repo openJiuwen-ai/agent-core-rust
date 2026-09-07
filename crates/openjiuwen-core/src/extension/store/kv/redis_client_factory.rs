@@ -10,7 +10,7 @@
 //! is the [`RedisClient`] trait (`client.rs`), the in-memory reference impl
 //! is [`InProcessRedisClient`] (`in_process.rs`), and real connections live
 //! in the A2A task store's [`RealRedisBackend`]
-//! (`crate::extension::a2a::server::a2a_task_store`, wrapping the `redis`
+//! (`crate::extension::a2a::server::tasks::redis_a2a_task_store`, wrapping the `redis`
 //! crate) — driven by `JniA2aServer::setTaskStore(agent_id, redis_url)`, not
 //! through this factory. The Java select/create/normalize-URL logic has no
 //! in-crate caller on the rust path (report: "create*/normalizeUrl 刻意不
@@ -27,7 +27,7 @@ use super::in_process::InProcessRedisClient;
 /// standalone → Jedis pool. Rust in-memory stands alone (`new()`) or as
 /// cluster via `as_cluster()`. Java's standalone-real-Redis branch has no
 /// `impl RedisClient` in `store/kv` (deferred 3e); real connections go
-/// through `a2a_task_store::RealRedisBackend` when a store needs persistence
+/// through `redis_a2a_task_store::RealRedisBackend` when a store needs persistence
 /// (`JniA2aServer::setTaskStore`).
 pub fn create_in_process_client() -> InProcessRedisClient {
     InProcessRedisClient::new()
@@ -43,7 +43,7 @@ pub fn create_in_memory_client() -> InProcessRedisClient {
 ///
 /// Java's `createStandaloneClient(url)` opens a Jedis pool; the rust core has
 /// no `store/kv` Jedis adapter. Real-redis persistence is owned by
-/// [`RealRedisBackend`](crate::extension::a2a::server::a2a_task_store::RealRedisBackend)
+/// [`RealRedisBackend`](crate::extension::a2a::server::tasks::redis_a2a_task_store::RealRedisBackend)
 /// (per-agent store from `JniA2aServer::setTaskStore`). A generic
 /// `RedisStore` ↔ real-redis `impl RedisClient` is a deferred gap (3e).
 pub fn create_standalone_client(_url: &str) -> Result<(), StoreError> {

@@ -14,7 +14,7 @@ use std::sync::{Mutex, OnceLock};
 use serde_json::Value;
 
 use super::rail::AgentCallbackContext;
-use crate::duplexagent::schema::keys::InFlightDelegationKeys;
+use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
 
 #[derive(Debug, Clone, Default)]
 pub struct RailWriteback {

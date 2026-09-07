@@ -1,8 +1,10 @@
 //! Remote (A2A) delegation progress payload + event metadata helpers.
 //!
-//! Mirrors Java `RemoteDelegationProgressPayload`. A progress notification
-//! from a remote delegated agent is folded into a synthetic `InputEvent`
-//! (query text + metadata) so the host ReAct loop can resume the delegation.
+//! Mirrors Java `RemoteDelegationProgressPayload` (1:1 file mirror). A
+//! progress notification from a remote delegated agent is folded into a
+//! synthetic `InputEvent` (query text + metadata) so the host ReAct loop can
+//! resume the delegation. The query-text SPI it consumes lives in the sibling
+//! [`super::remote_delegation_progress_query_formatter`].
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -10,7 +12,8 @@ use serde_json::{Map, Value};
 use crate::controller::schema::event::{Event, InputEvent};
 use crate::controller::task::Task;
 
-use super::keys::InFlightDelegationKeys;
+use super::in_flight_delegation_keys::InFlightDelegationKeys;
+use super::remote_delegation_progress_query_formatter::RemoteDelegationProgressQueryFormatter;
 
 /// Snapshot of a remote delegation progress notification - mirrors Java
 /// `RemoteDelegationProgressPayload`. `sa_session_id` and `stage` are required
@@ -431,7 +434,10 @@ mod tests {
         let p = RemoteDelegationProgressPayload::new("sa-7", "working").with_mcp_task_id("mcp-1");
         let map = p.to_progress_map();
         assert_eq!(map.get("sessionId"), Some(&Value::String("sa-7".into())));
-        assert_eq!(map.get("sa_session_id"), Some(&Value::String("sa-7".into())));
+        assert_eq!(
+            map.get("sa_session_id"),
+            Some(&Value::String("sa-7".into()))
+        );
 
         // Round-trip via the Java-only key.
         let from_java_key =
@@ -440,10 +446,7 @@ mod tests {
 
         // Round-trip via the rust-only key (drop `sessionId`).
         let mut rust_only = serde_json::Map::new();
-        rust_only.insert(
-            "sa_session_id".into(),
-            Value::String("sa-8".into()),
-        );
+        rust_only.insert("sa_session_id".into(), Value::String("sa-8".into()));
         rust_only.insert("stage".into(), Value::String("working".into()));
         let from_rust_key =
             RemoteDelegationProgressPayload::from_progress_map(&Value::Object(rust_only)).unwrap();
@@ -462,8 +465,10 @@ mod tests {
             }
         }
         let p = RemoteDelegationProgressPayload::new("sa", "input_required");
-        let ev =
-            RemoteDelegationProgressPayload::to_input_event_with_formatter(&p, Some(&CustomFormatter));
+        let ev = RemoteDelegationProgressPayload::to_input_event_with_formatter(
+            &p,
+            Some(&CustomFormatter),
+        );
         let text = match ev.input_data.first() {
             Some(crate::controller::schema::data_frame::DataFrame::Text { text }) => text.clone(),
             _ => String::new(),
@@ -477,22 +482,5 @@ mod tests {
             RemoteDelegationProgressPayload::is_remote_delegation_progress_input(&ev.base),
             "progress metadata must be stamped regardless of formatter"
         );
-    }
-}
-
-/// Mirrors Java `RemoteDelegationProgressQueryFormatter` — injectable U*
-/// query text for remote-delegation progress rounds. Resolved via
-/// `ProgressQueryFormatterSource` (ReactRuntimeConfig implements it); the
-/// default matches Java's `DEFAULT` (legacy `buildSyntheticUserQuery`).
-pub trait RemoteDelegationProgressQueryFormatter: Send + Sync {
-    fn format(&self, payload: &RemoteDelegationProgressPayload) -> String;
-}
-
-/// Default formatter — mirrors Java `RemoteDelegationProgressQueryFormatter.DEFAULT`.
-pub struct DefaultRemoteDelegationProgressQueryFormatter;
-
-impl RemoteDelegationProgressQueryFormatter for DefaultRemoteDelegationProgressQueryFormatter {
-    fn format(&self, payload: &RemoteDelegationProgressPayload) -> String {
-        RemoteDelegationProgressPayload::build_synthetic_user_query(Some(payload))
     }
 }

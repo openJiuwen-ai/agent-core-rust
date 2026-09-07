@@ -10,7 +10,12 @@ use std::collections::HashMap;
 /// `default_window_round_num` is likewise `Option` (null = no round-based slice).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ContextEngineConfig {
-    #[serde(default = "default_max_messages")]
+    /// Java `ContextEngineConfig` uses `Integer` (nullable "no cap"); an explicit
+    /// JSON `null` therefore means "use the default cap", not a parse error.
+    #[serde(
+        default = "default_max_messages",
+        deserialize_with = "null_to_max_messages_default"
+    )]
     pub max_context_message_num: u32,
     #[serde(default = "default_window_rounds_opt")]
     pub default_window_round_num: Option<u32>,
@@ -42,6 +47,19 @@ pub struct ContextEngineConfig {
 
 fn default_max_messages() -> u32 {
     200
+}
+
+/// Tolerate an explicit JSON `null` for `max_context_message_num` — Java's
+/// Jackson serializes the unset `Integer` builder field as null, and a parse
+/// error here would silently drop the whole config (including
+/// `default_window_round_num`). Null falls back to the default cap, NOT 0
+/// (a 0 cap would drain the whole message buffer).
+fn null_to_max_messages_default<'de, D>(deserializer: D) -> Result<u32, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<u32>::deserialize(deserializer)?;
+    Ok(value.unwrap_or_else(default_max_messages))
 }
 fn default_window_rounds_opt() -> Option<u32> {
     Some(10)

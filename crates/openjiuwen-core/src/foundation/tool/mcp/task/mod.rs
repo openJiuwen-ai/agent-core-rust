@@ -17,6 +17,7 @@ pub mod mcp_task_support_mode;
 pub mod mcp_task_status_messages;
 pub mod mcp_task_tool_card;
 pub mod mcp_task_tool_cards;
+pub mod mcp_sdk_rpc_support;
 pub mod mcp_task_rpc_steps;
 
 pub use mcp_elicit_support::{ElicitAction, ElicitFormRequest, ElicitResult};

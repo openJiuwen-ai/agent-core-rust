@@ -8,7 +8,7 @@
 //! The `extensions` package is a separate proposal (not sunk yet), and rust
 //! does not do runtime class loading — so the Pulsar route here uses a
 //! trait-provider registry (the same shape as
-//! [`crate::runner::remoteclient::RemoteClientFactory`]): an extension crate
+//! [`crate::runner::drunner::remoteclient::RemoteClientFactory`]): an extension crate
 //! registers a [`PulsarMessageQueueProvider`] when it sinks, and the factory
 //! looks it up. Until then, requesting Pulsar errors with
 //! `MessageQueueInitiationError` ("pulsar extension not registered"),

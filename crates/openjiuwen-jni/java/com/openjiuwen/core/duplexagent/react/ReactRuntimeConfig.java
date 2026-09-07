@@ -117,8 +117,22 @@ public final class ReactRuntimeConfig {
         return mcpAsyncTaskProgressQueryFormatter;
     }
 
-    /** Raw nested map ({@code tool_exposure}/{@code max_iterations}/{@code result_delivery}) for rust. */
-    public Map<String, Object> getBackgroundCompletionPolicy() {
+    /**
+     * Typed view over the raw {@code background_completion} map — parses
+     * {@code tool_exposure}/{@code max_iterations}/{@code result_delivery}/
+     * {@code commit_target}/{@code mcp_terminal_mode}/{@code ignore_working_progress}.
+     * Mirrors the extension {@code BackgroundCompletionPolicy} surface so demo
+     * code can query round capabilities. Never null (DEFAULT when unset).
+     */
+    public BackgroundCompletionPolicy getBackgroundCompletionPolicy() {
+        return BackgroundCompletionPolicy.fromMap(backgroundCompletionPolicy);
+    }
+
+    /**
+     * Raw nested map ({@code tool_exposure}/{@code max_iterations}/{@code result_delivery})
+     * for the JNI wire blob — Rust parses it itself; do not use in new Java code.
+     */
+    public Map<String, Object> getBackgroundCompletionPolicyMap() {
         return backgroundCompletionPolicy;
     }
 

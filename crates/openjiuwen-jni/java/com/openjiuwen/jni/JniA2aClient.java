@@ -81,6 +81,9 @@ public class JniA2aClient {
     private static native String nativeToA2aAgentCardMap(String cardJson, String endpoint);
     private static native String nativeAppendJsonRpcPath(String baseUrl);
     private static native String nativeBuildJsonRpcCard(String inputsJson);
+    // Sinks the Java-gold A2aEventResultMerger.merge: Rust owns the full
+    // merge pipeline; Java only serializes the wire-event list to JSON.
+    private static native String nativeMergeRawEvents(String eventsJson);
 
     // --- A2A client API ---
 
@@ -300,6 +303,44 @@ public class JniA2aClient {
             }
         } catch (Exception e) {
             log.error("JniA2aClient.buildJsonRpcCard parse failed: {}", e.toString());
+        }
+        return new LinkedHashMap<>();
+    }
+
+    /**
+     * Merge raw A2A wire events into the host result map via the Rust merger
+     * (sinks the Java-gold {@code A2aEventResultMerger.merge}). The full
+     * pipeline — route hints (IR → COMPLETE → failed → cancelled →
+     * in-progress), event walk, typed {@code MergedA2aResult.toMap()} — runs
+     * in Rust; Java only serializes the event list to JSON and rehydrates the
+     * merged map.
+     *
+     * @param events wire-event maps ({@code task} / {@code status_update} /
+     *               {@code artifact_update} envelopes)
+     * @return the merged host result map (empty map for null/empty input)
+     */
+    @SuppressWarnings("unchecked")
+    public static Map<String, Object> mergeRawEvents(java.util.List<Map<String, Object>> events) {
+        if (events == null || events.isEmpty()) {
+            return new LinkedHashMap<>();
+        }
+        String json;
+        try {
+            json = nativeMergeRawEvents(MAPPER.writeValueAsString(events));
+        } catch (Throwable t) {
+            log.error("JniA2aClient.mergeRawEvents native error: {}", t.toString(), t);
+            return new LinkedHashMap<>();
+        }
+        if (json == null || json.isEmpty()) {
+            return new LinkedHashMap<>();
+        }
+        try {
+            Object parsed = MAPPER.readValue(json.trim(), Object.class);
+            if (parsed instanceof Map) {
+                return (Map<String, Object>) parsed;
+            }
+        } catch (Exception e) {
+            log.error("JniA2aClient.mergeRawEvents parse failed: {}", e.toString());
         }
         return new LinkedHashMap<>();
     }

@@ -28,7 +28,7 @@ use crate::duplexagent::async_tasks::runner::mcp_async_task_prompt_builder as pr
 use crate::duplexagent::duplex_ability_manager::DuplexAbilityManager;
 use crate::duplexagent::duplex_async_delegation_handoff::DuplexAsyncDelegationHandoff;
 use crate::duplexagent::duplex_delegation_session::DuplexDelegationSession;
-use crate::duplexagent::schema::keys::PendingRemoteDelegationKeys;
+use crate::duplexagent::schema::pending_remote_delegation_keys::PendingRemoteDelegationKeys;
 use crate::foundation::tool::mcp::task::mcp_elicit_support::requested_schema;
 use crate::foundation::tool::mcp::task::McpTaskClientCapabilities;
 use crate::foundation::tool::tool_card::ToolCard;
@@ -472,9 +472,8 @@ fn resume_rejected_tool_result(reason: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::duplexagent::schema::async_delegation_bridge::{
-        self, AsyncDelegationBridge,
-    };
+    use crate::duplexagent::schema::async_delegation_bridge::AsyncDelegationBridge;
+    use crate::duplexagent::schema::async_delegation_bridge_registry;
     use crate::duplexagent::schema::deferred_a2a_handoff_settle as settle;
 
     const DELEGATE_SID: &str = "sa-1:delegate:agent-9";
@@ -501,7 +500,7 @@ mod tests {
     }
 
     fn register_test_bridge(mcp_task_id: &str, a2a_task_id: &str) {
-        let registry = async_delegation_bridge::default_registry();
+        let registry = async_delegation_bridge_registry::default_registry();
         let bridge = AsyncDelegationBridge {
             sa_session_id: Some("sa-1".to_string()),
             delegate_session_id: Some(DELEGATE_SID.to_string()),
@@ -557,7 +556,7 @@ mod tests {
     #[tokio::test]
     async fn after_tool_call_success_registers_settle_bridge_and_force_finish() {
         settle::clear_all();
-        async_delegation_bridge::default_registry().clear_for_tests();
+        async_delegation_bridge_registry::default_registry().clear_for_tests();
         register_test_bridge("t1", "a2a-old");
 
         // Bind the "current A2A stream" the way the A2A handler scope would.
@@ -609,7 +608,7 @@ mod tests {
 
         // Cleanup process-wide slots (the task_local clears on scope exit).
         settle::clear_all();
-        async_delegation_bridge::default_registry().clear_for_tests();
+        async_delegation_bridge_registry::default_registry().clear_for_tests();
     }
 
     #[tokio::test]

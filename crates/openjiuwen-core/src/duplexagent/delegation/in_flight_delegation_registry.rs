@@ -27,7 +27,7 @@ use super::in_flight_completed_tool_store::InFlightCompletedToolStore;
 use super::in_flight_delegation::{InFlightDelegation, InFlightDelegationBuilder};
 use super::in_flight_delegation_live_store::InFlightDelegationLiveStore;
 use super::superseded_host_task_store::SupersededHostTaskStore;
-use crate::duplexagent::schema::keys::InFlightDelegationKeys;
+use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
 
 /// Process-wide registry; all access is via associated functions.
 pub struct InFlightDelegationRegistry {

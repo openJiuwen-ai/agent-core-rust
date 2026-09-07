@@ -2,6 +2,8 @@ package com.openjiuwen.jni;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import com.openjiuwen.core.common.schema.BridgeMappers;
+
 import java.util.List;
 import java.util.Map;
 
@@ -30,7 +32,14 @@ import java.util.Map;
  */
 public final class JniContextEngine {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    /**
+     * SNAKE_CASE mapper (shared bridge config): rust {@code ContextEngineConfig}
+     * and {@code ProcessorSpec.config} payloads (e.g.
+     * {@code MicroCompactProcessorConfig}) deserialize from snake_case wire keys —
+     * a camelCase mapper silently fails rust-side parsing and falls back to
+     * defaults (no round window, no compact thresholds).
+     */
+    private static final ObjectMapper MAPPER = BridgeMappers.SNAKE;
 
     static {
         NativeLibLoader.load();

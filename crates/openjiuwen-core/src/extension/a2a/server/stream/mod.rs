@@ -1,4 +1,4 @@
-//! Streaming settle/map helpers for [`super::a2a_agent_executor`].
+//! Streaming settle/map helpers for [`super::openjiuwen_a2a_agent_executor`].
 
-pub mod a2a_agent_executor_mapper;
-pub mod a2a_agent_executor_settle;
+pub mod openjiuwen_a2a_agent_executor_mapper;
+pub mod openjiuwen_a2a_agent_executor_settle;

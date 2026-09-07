@@ -39,7 +39,6 @@ use crate::controller::schema::data_frame::DataFrame;
 use crate::controller::schema::event::{ControllerEvent, Event, InputEvent};
 use crate::controller::task::{Task, TaskStatus};
 use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
-use crate::duplexagent::duplex_ability_manager::DuplexAbilityManager;
 use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
 use crate::duplexagent::base::duplex_controller_config_support as config_support;
 use crate::duplexagent::base::duplex_controller_parallel_support as parallel_support;
@@ -50,6 +49,7 @@ use crate::duplexagent::base::DuplexHostAgent;
 use crate::duplexagent::delegation::in_flight_placeholder_service::{
     CommitResult, InFlightPlaceholderService,
 };
+use crate::duplexagent::duplex_ability_manager::DuplexAbilityManager;
 use crate::duplexagent::matcher::coordinator::llm_pending_result::LlmPendingResult;
 use crate::duplexagent::matcher::coordinator::llm_pending_task_registry;
 use crate::duplexagent::matcher::coordinator::parallel_coordination;
@@ -62,9 +62,9 @@ use crate::duplexagent::matcher::matcher_result_handler::MatcherResultHandler;
 use crate::duplexagent::react::react_loop::ReactLoop;
 use crate::duplexagent::react::react_task_executor::ReActTaskExecutor;
 use crate::duplexagent::scheduler::duplex_task_scheduler::DuplexTaskScheduler;
-use crate::duplexagent::schema::background_completion::BackgroundDelegationCompletionPayload;
-use crate::duplexagent::schema::keys::InFlightDelegationKeys;
-use crate::duplexagent::schema::remote_delegation_progress::RemoteDelegationProgressPayload;
+use crate::duplexagent::schema::background_delegation_completion_payload::BackgroundDelegationCompletionPayload;
+use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
+use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
 use crate::duplexagent::schema::synthetic_ta_content::{
     DefaultInFlightPlaceholderFormatter, InFlightPlaceholderFormatter,
 };
@@ -741,7 +741,7 @@ mod tests {
     use crate::controller::schema::event::{EventType, TaskCompletionEvent};
     use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
     use crate::duplexagent::scheduler::parallel_event_queue::ParallelEventQueue;
-    use crate::duplexagent::schema::gated_tool_barge_cancel::GatedBargeCancelHandler;
+    use crate::duplexagent::schema::gated_tool_barge_cancel_support::GatedBargeCancelHandler;
     use crate::duplexagent::schema::synthetic_ta_content::DefaultInFlightPlaceholderFormatter;
     use crate::foundation::llm::{
         AssistantMessage, AssistantMessageChunk, BaseModelClient, Model, ModelClientConfig,
@@ -928,7 +928,10 @@ mod tests {
     fn first_non_blank_query_prefers_query_then_text_then_content() {
         assert_eq!(first_non_blank_query(&json!({})), "");
         // Blank query falls through to text.
-        assert_eq!(first_non_blank_query(&json!({"query": "  ", "text": "hi"})), "hi");
+        assert_eq!(
+            first_non_blank_query(&json!({"query": "  ", "text": "hi"})),
+            "hi"
+        );
         // Blank query + blank text falls through to content.
         assert_eq!(
             first_non_blank_query(&json!({"query": "", "text": "", "content": "hello"})),

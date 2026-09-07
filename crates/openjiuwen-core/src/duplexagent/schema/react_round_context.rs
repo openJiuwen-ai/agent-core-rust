@@ -23,7 +23,7 @@ use std::sync::Arc;
 
 use tokio::task_local;
 
-use super::remote_delegation_progress::RemoteDelegationProgressPayload;
+use super::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
 use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
 use crate::duplexagent::react::background_completion_async_event_emitter::BackgroundCompletionAsyncEventEmitter;
 use crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter;

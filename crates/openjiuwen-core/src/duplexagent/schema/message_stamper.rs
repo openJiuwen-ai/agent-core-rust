@@ -14,7 +14,7 @@ use serde_json::{Map, Value};
 
 use crate::foundation::llm::message::BaseMessage;
 
-use super::keys::MessageMetadataKeys;
+use super::message_metadata_keys::MessageMetadataKeys;
 
 fn progress_stage_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();

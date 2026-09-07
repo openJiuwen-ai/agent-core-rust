@@ -21,7 +21,7 @@ use openjiuwen_core::foundation::llm::chunk::AssistantMessageChunk;
 use openjiuwen_core::foundation::llm::message::BaseMessage;
 use openjiuwen_core::foundation::llm::model::Model;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::foundation::llm::model_call_id;
+use openjiuwen_core::foundation::llm::model_call_id_context;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use openjiuwen_core::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
@@ -318,7 +318,7 @@ pub unsafe extern "C" fn model_call_id_set_cb(env: napi_env, info: napi_callback
     let argc = read_args(env, info, &mut argv);
     if argc >= 1 {
         let id = extract_string(env, argv[0]);
-        model_call_id::set(&id);
+        model_call_id_context::set(&id);
     }
     let mut undef: napi_value = std::ptr::null_mut();
     let _ = crate::napi_get_undefined(env, &mut undef);
@@ -327,13 +327,13 @@ pub unsafe extern "C" fn model_call_id_set_cb(env: napi_env, info: napi_callback
 
 /// `modelCallIdGet() -> id`.
 pub unsafe extern "C" fn model_call_id_get_cb(env: napi_env, _info: napi_callback_info) -> napi_value {
-    let id = model_call_id::get();
+    let id = model_call_id_context::get();
     new_string(env, &id)
 }
 
 /// `modelCallIdClear() -> void`.
 pub unsafe extern "C" fn model_call_id_clear_cb(env: napi_env, _info: napi_callback_info) -> napi_value {
-    model_call_id::clear();
+    model_call_id_context::clear();
     let mut undef: napi_value = std::ptr::null_mut();
     let _ = crate::napi_get_undefined(env, &mut undef);
     undef

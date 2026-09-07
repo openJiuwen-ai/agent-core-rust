@@ -21,9 +21,9 @@ use async_trait::async_trait;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::foundation::tool::mcp::{McpClient, McpServerConfig, McpToolCard, NO_TIMEOUT};
-use super::sdk_transport_support::with_auth_query;
-use super::mcp_transport_http_client_support::build_http_client;
-use super::mcp_dynamic_auth_request_customizer::McpDynamicAuthRequestCustomizer;
+use super::client::sdk_transport_support::with_auth_query;
+use super::client::mcp_transport_http_client_support::build_http_client;
+use super::client::mcp_dynamic_auth_request_customizer::McpDynamicAuthRequestCustomizer;
 
 /// HTTP-based MCP client base — mirrors Java `AbstractHttpMcpClient`.
 ///

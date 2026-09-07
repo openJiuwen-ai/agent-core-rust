@@ -19,10 +19,9 @@ use crate::duplexagent::base::duplex_controller_api::DuplexControllerApi;
 use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
 use crate::duplexagent::base::duplex_controller_config_support;
 use crate::duplexagent::base::duplex_host_agent::DuplexHostAgent;
-use crate::duplexagent::schema::background_completion::{
-    BackgroundCompletionQueryFormatter, BackgroundDelegationCompletionPayload,
-    BackgroundDelegationHandoff,
-};
+use crate::duplexagent::schema::background_completion_query_formatter::BackgroundCompletionQueryFormatter;
+use crate::duplexagent::schema::background_delegation_completion_payload::BackgroundDelegationCompletionPayload;
+use crate::duplexagent::schema::background_delegation_handoff::BackgroundDelegationHandoff;
 use crate::session::agent_session::{AgentSessionApi, TaskScopedAgentSessionApi};
 use std::sync::Arc;
 
@@ -111,13 +110,11 @@ impl BackgroundDelegationEventPublisher {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::{
-        McpAsyncTaskProgressPayload, McpAsyncTaskProgressQueryFormatter,
-    };
-    use crate::duplexagent::schema::background_completion::DefaultBackgroundCompletionQueryFormatter;
-    use crate::duplexagent::schema::remote_delegation_progress::{
-        RemoteDelegationProgressPayload, RemoteDelegationProgressQueryFormatter,
-    };
+    use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
+    use crate::duplexagent::async_tasks::api::mcp_async_task_progress_query_formatter::McpAsyncTaskProgressQueryFormatter;
+    use crate::duplexagent::schema::background_completion_query_formatter::DefaultBackgroundCompletionQueryFormatter;
+    use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
+    use crate::duplexagent::schema::remote_delegation_progress_query_formatter::RemoteDelegationProgressQueryFormatter;
     use crate::duplexagent::schema::synthetic_ta_content::{
         DefaultInFlightPlaceholderFormatter, InFlightPlaceholderFormatter,
     };

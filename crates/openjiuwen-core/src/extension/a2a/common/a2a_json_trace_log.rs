@@ -5,9 +5,9 @@
 //! for wire/stream diagnostics.
 //!
 //! Call sites (2026-08-31): client `A2aRemoteClient::{invoke,stream}`
-//! (`runner/remoteclient/mod.rs`), server dispatch `json_rpc_dispatch`
+//! (`runner/remoteclient/mod.rs`), server dispatch `json_rpc_transport_wrapper`
 //! (`handle_jsonrpc_request` + `protojson_stream_with_trace`), and server
-//! executor `RustA2aExecutor::execute` (`a2a_agent_executor.rs`). Log markers
+//! executor `RustA2aExecutor::execute` (`openjiuwen_a2a_agent_executor.rs`). Log markers
 //! are first-class for the HTML A2A tab (see memory note on `[A2A-` JUL tags).
 
 use serde_json::{Map, Value};

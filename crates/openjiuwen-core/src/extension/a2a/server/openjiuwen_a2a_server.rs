@@ -11,15 +11,15 @@
 //! [`serve`](crate::extension::a2a::server::lf_axum_server::serve)
 //! (`lf_axum_server.rs`), and the per-method dispatch it hosts is
 //! [`handle_jsonrpc_request`]
-//! (crate::extension::a2a::server::json_rpc_dispatch::handle_jsonrpc_request).
+//! (crate::extension::a2a::server::transport::json_rpc_transport_wrapper::handle_jsonrpc_request).
 //! This file is the name-mirror of the Java assembly entry documenting that
 //! mapping (report: OpenJiuwenA2aServer card, keep/java-only).
 
 /// Re-export the rust native-serving entry that mirrors Java `nativeServe`
-/// (the axum A2A server over `a2a_agent_executor`).
+/// (the axum A2A server over `openjiuwen_a2a_agent_executor`).
 pub use crate::extension::a2a::server::lf_axum_server::serve;
 
 /// The dispatch `RequestHandler` equivalent rust hosts inside the axum server
 /// (Java `OpenJiuwenA2aRequestHandler`'s SDK `DefaultRequestHandler` assembly
 /// is sunk here).
-pub use crate::extension::a2a::server::json_rpc_dispatch::handle_jsonrpc_request;
+pub use crate::extension::a2a::server::transport::json_rpc_transport_wrapper::handle_jsonrpc_request;

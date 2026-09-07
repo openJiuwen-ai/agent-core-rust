@@ -6,8 +6,8 @@
 //! The rest of the `remoteclient` package (protocol enum, config, the
 //! `RemoteClient` / `RemoteClientProvider` traits, `RemoteClientFactory`,
 //! the A2A client + provider, `RemoteAgent` / `A2aCapableRemoteAgent`)
-//! already lives in [`crate::runner::remoteclient`]. This file adds the
-//! MQ-side pieces only.
+//! lives in this module's siblings ([`super`], [`super::a2a_capable_remote_agent`],
+//! [`super::streaming_remote_agent`]). This file adds the MQ-side pieces only.
 //!
 //! ## Rust vs java
 //!
@@ -41,7 +41,7 @@ use crate::runner::drunner::distributed_runner;
 use crate::runner::drunner::dmessage_queue::message::{
     DMessageType, DmqMessage, DmqRequestMessage,
 };
-use crate::runner::remoteclient::{
+use super::{
     ProtocolEnum, RemoteClient, RemoteClientConfig, RemoteClientProvider, RemoteInvokeResult,
     RemoteStreamFrame,
 };
@@ -370,7 +370,7 @@ mod tests {
     use super::*;
     use crate::runner::drunner::distributed_runner;
     use crate::runner::drunner::dmessage_queue::message::{DmqMessage, DmqResponseMessage};
-    use crate::runner::remoteclient::{
+    use crate::runner::drunner::remoteclient::{
         ProtocolEnum, RemoteClient, RemoteClientConfig, RemoteClientProvider,
     };
     use serde_json::json;
