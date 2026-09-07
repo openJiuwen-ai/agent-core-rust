@@ -69,7 +69,10 @@ fn call_java_cancel(remote_agent_id: &str, task_id: &str) {
         class,
         CANCEL_METHOD,
         CANCEL_SIG,
-        &[jni::objects::JValue::Object(&j_agent), jni::objects::JValue::Object(&j_task)],
+        &[
+            jni::objects::JValue::Object(&j_agent),
+            jni::objects::JValue::Object(&j_task),
+        ],
     ) {
         Ok(_) => log::info!(
             "[REMOTE-A2A] cancelled remote task agentId={} taskId={}",

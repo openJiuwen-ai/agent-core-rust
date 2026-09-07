@@ -56,8 +56,9 @@ fn call_java_format_in_flight(
     user_query: Option<&str>,
 ) -> Option<InFlightPlaceholderContent> {
     let host = crate::jni_bg_completion_formatter::get_java_host(agent_id)?;
-    let vm = unsafe { jni::JavaVM::from_raw(crate::JVM_RAW.load(std::sync::atomic::Ordering::SeqCst)) }
-        .ok()?;
+    let vm =
+        unsafe { jni::JavaVM::from_raw(crate::JVM_RAW.load(std::sync::atomic::Ordering::SeqCst)) }
+            .ok()?;
     let mut env = vm.attach_current_thread_permanently().ok()?;
     let class = env
         .find_class("com/openjiuwen/jni/JniDuplexReActAgent")
@@ -115,8 +116,9 @@ fn call_java_load_history(
     session_id: &str,
 ) -> Option<Vec<BaseMessage>> {
     let host = crate::jni_bg_completion_formatter::get_java_host(host_agent_id)?;
-    let vm = unsafe { jni::JavaVM::from_raw(crate::JVM_RAW.load(std::sync::atomic::Ordering::SeqCst)) }
-        .ok()?;
+    let vm =
+        unsafe { jni::JavaVM::from_raw(crate::JVM_RAW.load(std::sync::atomic::Ordering::SeqCst)) }
+            .ok()?;
     let mut env = vm.attach_current_thread_permanently().ok()?;
     let class = env
         .find_class("com/openjiuwen/jni/JniDuplexReActAgent")

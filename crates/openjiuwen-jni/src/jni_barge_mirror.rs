@@ -118,9 +118,8 @@ pub extern "system" fn native_upsert_pending(
         return;
     }
     let sid = session_id.clone();
-    let session = crate::jni_agent_session::runtime_spawn_join(async move {
-        find_live_session(&sid).await
-    });
+    let session =
+        crate::jni_agent_session::runtime_spawn_join(async move { find_live_session(&sid).await });
     let Some(session) = session else {
         return;
     };
@@ -138,19 +137,14 @@ pub extern "system" fn native_upsert_pending(
 
 /// Rust-backed thin shell for Java `DuplexDelegationSession.clearPending`.
 #[no_mangle]
-pub extern "system" fn native_clear_pending(
-    mut env: JNIEnv,
-    _class: JClass,
-    session_id: JString,
-) {
+pub extern "system" fn native_clear_pending(mut env: JNIEnv, _class: JClass, session_id: JString) {
     let session_id = extract_jstring(&mut env, session_id);
     if session_id.trim().is_empty() {
         return;
     }
     let sid = session_id.clone();
-    let session = crate::jni_agent_session::runtime_spawn_join(async move {
-        find_live_session(&sid).await
-    });
+    let session =
+        crate::jni_agent_session::runtime_spawn_join(async move { find_live_session(&sid).await });
     if let Some(session) = session {
         DuplexDelegationSession::clear_pending(session.get_inner());
     }
@@ -173,9 +167,8 @@ pub extern "system" fn native_park_gated_tool(
         return;
     }
     let sid = session_id.clone();
-    let session = crate::jni_agent_session::runtime_spawn_join(async move {
-        find_live_session(&sid).await
-    });
+    let session =
+        crate::jni_agent_session::runtime_spawn_join(async move { find_live_session(&sid).await });
     let Some(session) = session else {
         return;
     };
@@ -204,11 +197,12 @@ pub extern "system" fn native_has_live_open(
     }
     let sid = session_id.clone();
     let aid = agent_id.clone();
-    let session = crate::jni_agent_session::runtime_spawn_join(async move {
-        find_live_session(&sid).await
-    });
+    let session =
+        crate::jni_agent_session::runtime_spawn_join(async move { find_live_session(&sid).await });
     match session {
-        Some(session) if DuplexDelegationSession::has_live_open(session.get_inner(), &aid) => JNI_TRUE,
+        Some(session) if DuplexDelegationSession::has_live_open(session.get_inner(), &aid) => {
+            JNI_TRUE
+        }
         _ => JNI_FALSE,
     }
 }
@@ -227,14 +221,19 @@ pub extern "system" fn native_other_live_remote_agent_ids(
     }
     let sid = session_id.clone();
     let exclude = optional_string(&mut env, exclude_agent_id);
-    let session = crate::jni_agent_session::runtime_spawn_join(async move {
-        find_live_session(&sid).await
-    });
+    let session =
+        crate::jni_agent_session::runtime_spawn_join(async move { find_live_session(&sid).await });
     let Some(session) = session else {
         return new_jstring(&mut env, "[]");
     };
-    let ids = DuplexDelegationSession::other_live_remote_agent_ids(session.get_inner(), exclude.as_deref());
-    new_jstring(&mut env, &serde_json::to_string(&ids).unwrap_or_else(|_| "[]".to_string()))
+    let ids = DuplexDelegationSession::other_live_remote_agent_ids(
+        session.get_inner(),
+        exclude.as_deref(),
+    );
+    new_jstring(
+        &mut env,
+        &serde_json::to_string(&ids).unwrap_or_else(|_| "[]".to_string()),
+    )
 }
 
 /// Rust-backed thin shell for Java `DuplexDelegationSession.registerLiveOpenForTests`.
@@ -254,9 +253,8 @@ pub extern "system" fn native_register_live_open_for_tests(
         return;
     }
     let sid = session_id.clone();
-    let session = crate::jni_agent_session::runtime_spawn_join(async move {
-        find_live_session(&sid).await
-    });
+    let session =
+        crate::jni_agent_session::runtime_spawn_join(async move { find_live_session(&sid).await });
     let Some(session) = session else {
         return;
     };
@@ -277,7 +275,10 @@ pub extern "system" fn native_handoff_force_finish_result(
     _class: JClass,
 ) -> jstring {
     let map = DuplexDelegationSession::handoff_force_finish_result();
-    new_jstring(&mut env, &serde_json::to_string(&map).unwrap_or_else(|_| "{}".to_string()))
+    new_jstring(
+        &mut env,
+        &serde_json::to_string(&map).unwrap_or_else(|_| "{}".to_string()),
+    )
 }
 
 /// Rust-backed thin shell for Java `DuplexDelegationSession.clearLiveOpenForTests`.

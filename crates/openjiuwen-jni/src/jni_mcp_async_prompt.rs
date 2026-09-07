@@ -21,7 +21,10 @@ pub fn register_mcp_async_prompt_methods(env: &mut JNIEnv) {
     }];
     if let Err(e) = env.register_native_methods("com/openjiuwen/jni/JniDuplexReActAgent", &methods)
     {
-        log::error!("Failed to register setDelegateResumeHintTemplate native: {}", e);
+        log::error!(
+            "Failed to register setDelegateResumeHintTemplate native: {}",
+            e
+        );
     }
 }
 
