@@ -44,8 +44,8 @@ use std::collections::HashMap;
 
 use super::stdio_client::extract_result_content;
 use super::task::mcp_task_tool_cards::register_task_support;
-use super::mcp_transport_http_client_support::build_rmcp_http_client;
-use super::sdk_transport_support::with_auth_query;
+use super::client::mcp_transport_http_client_support::build_rmcp_http_client;
+use super::client::sdk_transport_support::with_auth_query;
 use super::{McpClient, McpServerConfig, McpToolCard, McpToolResult};
 use crate::common::exception::{build_error, BaseError, StatusCode};
 

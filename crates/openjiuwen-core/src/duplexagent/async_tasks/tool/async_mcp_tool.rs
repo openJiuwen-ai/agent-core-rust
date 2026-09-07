@@ -53,14 +53,16 @@ use crate::duplexagent::async_tasks::runner::mcp_async_task_runner;
 use crate::duplexagent::duplex_controller::DuplexController;
 use crate::duplexagent::schema::async_delegation_bridge::AsyncDelegationBridge;
 use crate::duplexagent::schema::deferred_a2a_handoff_settle;
-use crate::duplexagent::schema::keys::{PendingRemoteDelegationKeys, ResultTypeKeys};
+use crate::duplexagent::schema::pending_remote_delegation_keys::PendingRemoteDelegationKeys;
+use crate::duplexagent::schema::result_type_keys::ResultTypeKeys;
+use crate::foundation::tool::mcp::client::sdk_mcp_tool_result_mapper as result_mapper;
 use crate::foundation::tool::mcp::mcp_invoke_result_normalizer as normalizer;
 use crate::foundation::tool::mcp::task::{
     McpTaskClientCapabilities, McpTaskSupportMode, McpTaskToolCard,
 };
-use crate::foundation::tool::tool_card::ToolCard;
 use crate::foundation::tool::mcp::McpClient;
 use crate::foundation::tool::tool_card::Tool;
+use crate::foundation::tool::tool_card::ToolCard;
 use crate::session::agent_session::TaskScopedAgentSessionApi;
 
 /// Typed kwargs for [`AsyncMcpTool::invoke_with_kwargs`]. Mirrors the Java
@@ -255,6 +257,14 @@ impl AsyncMcpTool {
                 .await?
         };
 
+        // Mirrors java AsyncMcpTool: the SDK `CallToolResult` is first mapped
+        // into the normalized-map contract (`tool_name`/`text`/`content`/
+        // `structured_content`/`is_error`/`_meta`) and only then fed to
+        // `McpInvokeResultNormalizer`; the added aggregate `text` makes
+        // multi-block results resolve to the java-joined text, not a raw array.
+        // Non-`CallToolResult` shapes (task envelopes / bare values) pass
+        // through unchanged.
+        let raw_result = result_mapper::map(&self.card.base.name, &raw_result);
         let normalized = normalizer::normalize(&raw_result);
         self.resolve_normalized_invoke_result(normalized, &kwargs)
     }

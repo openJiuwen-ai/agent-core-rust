@@ -27,28 +27,25 @@
 //!
 //! | Java gold | Rust equivalent |
 //! |-----------|-----------------|
-//! | `client/SdkMcpClient` | `sdk_mcp_client` (facade over stdio/streamable/sse/openapi/playwright + task client) |
-//! | `client/SdkTransportSupport` | `sdk_transport_support` (normalize / parse target / auth query) |
-//! | `client/SdkMcpToolResultMapper` | `mcp_invoke_result_normalizer` + client `call_tool` result path |
-//! | `client/McpDynamicAuthRequestCustomizer` | `mcp_dynamic_auth_request_customizer` |
-//! | `client/McpTransportHttpClientSupport` | `mcp_transport_http_client_support` |
+//! | `client/SdkMcpClient` | `client/sdk_mcp_client` (facade over stdio/streamable/sse/openapi/playwright + task client) |
+//! | `client/SdkTransportSupport` | `client/sdk_transport_support` (normalize / parse target / auth query) |
+//! | `client/SdkMcpToolResultMapper` | `client/sdk_mcp_tool_result_mapper` (SDK result → normalized map; consumed by `mcp_invoke_result_normalizer` via the async-mcp-tool invoke path) |
+//! | `client/McpDynamicAuthRequestCustomizer` | `client/mcp_dynamic_auth_request_customizer` |
+//! | `client/McpTransportHttpClientSupport` | `client/mcp_transport_http_client_support` |
 //! | `client/McpTaskClientRegistrar` | `register_provider` / `build_client` (no SPI registrar class) |
 //! | `task/McpSdkRpcSupport` | `McpClient::send_custom_request` / peer `send_request` (see `task::mcp_task_rpc_steps`) |
 //! | `McpInvokeResultNormalizer` | `mcp_invoke_result_normalizer` |
 //! | `McpTransportFailures` | `mcp_transport_failures` |
 pub mod abstract_http_client;
+pub mod client;
 pub mod mcp_transport_failures;
 pub mod mcp_server_config;
 pub mod mcp_server_config_utils;
 pub mod mcp_tool_card;
-pub mod mcp_dynamic_auth_request_customizer;
-pub mod mcp_transport_http_client_support;
 pub mod mcp_invoke_result_normalizer;
 pub mod openapi_client;
 pub mod playwright_client;
 pub mod provider;
-pub mod sdk_transport_support;
-pub mod sdk_mcp_client;
 pub mod sse_client;
 pub mod stdio_client;
 pub mod streamable_http_client;
@@ -171,7 +168,7 @@ pub trait McpClient: Send + Sync {
     }
 }
 
-/// Construct an [`sdk_mcp_client::SdkMcpClient`] facade from a server config.
+/// Construct an [`client::sdk_mcp_client::SdkMcpClient`] facade from a server config.
 ///
 /// The facade dispatches on `client_type` to the concrete transport
 /// (stdio/streamable_http/sse/openapi/playwright) and additionally exposes
@@ -184,7 +181,7 @@ pub trait McpClient: Send + Sync {
 ///
 /// Used by the JNI binding (`JniMcpClient.nativeCreate`).
 pub fn build_client(config: McpServerConfig) -> Arc<dyn McpClient> {
-    sdk_mcp_client::SdkMcpClient::from_config(config)
+    client::sdk_mcp_client::SdkMcpClient::from_config(config)
 }
 
 // ---------------------------------------------------------------------------

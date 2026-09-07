@@ -356,39 +356,17 @@ impl InferenceAffinityModelClient {
             }
         }
 
-        let model_call_id = crate::foundation::llm::model_call_id::ensure_bound();
-        let task_id = crate::duplexagent::schema::react_round_context::current_task_id()
-            .filter(|t| !t.trim().is_empty())
-            .unwrap_or_else(|| "-".to_string());
-        log::info!(
-            target: "openjiuwen.llm",
-            "Before request chat model (InferenceAffinity), LLM request params ready. model_name={}, model_call_id={}, taskId={}, messages={}, tools={}, temperature={}, top_p={}, max_tokens={}, is_stream={}",
+        // Call-id aware layer (mirrors Java extension
+        // `ModelCallIdAwareInferenceAffinityModelClient` overriding
+        // `buildRequestParams` to route through `ModelCallIdBuildRequestParams.build`):
+        // framework Before-request log + `[LLM-WIRE-IN]` parser tag.
+        super::model_call_id_aware_inference_affinity_model_client::log_before_request_ready(
             model,
-            if model_call_id.trim().is_empty() { "-".to_string() } else { model_call_id },
-            task_id,
-            super::client::messages_to_log_json(messages),
-            params.get("tools").map(|v| v.to_string()).unwrap_or_default(),
-            request_config.temperature,
-            request_config.top_p,
-            request_config.max_tokens.map(|m| m.to_string()).unwrap_or_else(|| "null".to_string()),
+            &self.model_client_config.client_provider,
+            messages,
+            &params,
+            &request_config,
             stream,
-        );
-        // Stable parser tag: provider payload after all BEFORE_MODEL rails
-        // (mirrors java `ModelCallIdBuildRequestParams` emitting `[LLM-WIRE-IN]`
-        // right after the Before-request log).
-        let wire_call_id = crate::foundation::llm::model_call_id::ensure_bound();
-        log::info!(
-            target: "openjiuwen.llm",
-            "{}",
-            super::model_call_id_build_request_params::format_wire_in(
-                !crate::duplexagent::schema::react_round_context::is_background_completion_round(),
-                model,
-                &self.model_client_config.client_provider,
-                if wire_call_id.trim().is_empty() { "-" } else { &wire_call_id },
-                &task_id,
-                &super::client::messages_to_log_json(messages),
-                &params.get("tools").map(|v| v.to_string()).unwrap_or_default(),
-            )
         );
 
         params
