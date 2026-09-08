@@ -14,6 +14,7 @@
 
 | commit | 内容 |
 |---|---|
+| 951e71e | T5：JsonRpcTransportWrapper 三细节（correlation 三键 + 解析错误码 -32700/-32600 + A2A-Version 头解析） |
 | 43ed387 | T4：AgentStreamEvent/双 emitter seq/apply 重载（textDelta(String,Long,String) + toolResultTextDelta 全参 + 简写默认 APPLY_DELTA），delta 帧落 seq/apply 键 |
 | f3a8968 | T3：A2ARemoteClient 两项（discovery 模式接线 LfA2aClient::new_with_agent_card_resolver + WORKING 快照 artifact 转发） |
 | db1002a | T1：A2A merge 三件整件移植（RouteHints/EventWalk/EventResultMerger 全链重写 + ToolGate 随迁），4 差异点各配单测 |
@@ -74,17 +75,16 @@ resolve → seed（history/loader，commit 路径复用同一 seed fn）→ buil
 
 ---
 
-## T5（中）：JsonRpcTransportWrapper 细节
+## T5（中）✅ 951e71e：JsonRpcTransportWrapper 细节
 
 **java**：`extensions/a2a/server/transport/JsonRpcTransportWrapper.java`（283 行）。
-**rust 宿主**：`extension/a2a/server/transport/json_rpc_transport_wrapper.rs`（702 行）。
+**rust 宿主**：`extension/a2a/server/transport/json_rpc_transport_wrapper.rs`。
 
-**缺口（verify_result_g5.md item 8）**：
-1. A2A_VERSION 头解析缺失（java resolveRequestedProtocolVersion；rust 头部由 a2a-server-lf SDK 承载——先确认 SDK 是否已处理，若承载受限则记录不移植）。
-2. correlation extras 缺 contextId/messageId（java 208-217 把 message.taskId/contextId/messageId 写入 extras 供 SA↔DA 时序配对）；rust `request_phase_extras`（188-200）只落 taskId——可从 params.message 读 context_id/message_id 补两键（小改）。
-3. 3 处错误码映射差异（java JSONParseError/InvalidRequestError/InternalError 码 vs rust 现映射，G4 给了行号 -32700→-32602 等）；逐对照 java catch 链修 rust error_value 映射。
-
-**做法**：先做 2（小）；1/3 按 SDK 承载边界处理并 doc 记录。
+**状态（951e71e 已交）**：
+1. A2A-Version 解析——`resolve_requested_protocol_version`（大小写不敏感、trim、blank 回落 CURRENT_PROTOCOL_VERSION="1.0"）；已核 SDK 承载边界：a2a-server-lf 0.4.0 无版本头处理、RequestHandler 无 ServerCallContext 载体 → server 恒答自身版本，解析函数供 wire 可见性不分支（doc 记录不移植）。
+2. correlation 三键——request_phase_extras 对 params.message 请求（Send/StreamingMessage）带 taskId+contextId+messageId（java messageCorrelation）；无 message 的 unary 保留顶层 taskId 最佳努力；镜像重写为 request_correlation_ids（message 分支优先）。
+3. 错误码——body 语法/截断 → JSONParseError(-32700)（java JsonSyntaxException 分支），结构失败 → InvalidRequestError(-32600)（java JsonMappingException 分支）；java IdJsonMapping 被 serde 吸收（缺失 id 默认 Null、畸形 id 走结构失败）、RuntimeException→InternalError 兜底无 rust 对应（dispatch 返错误不 unwind）——均模块 doc 记录。
+验证：新增 4 单测（-32700/-32600 两分支、版本头解析含 blank 回落、message 三键、unary 顶层 taskId）；全 lib 2819 passed；jni/napi 0 error。
 
 ---
 
