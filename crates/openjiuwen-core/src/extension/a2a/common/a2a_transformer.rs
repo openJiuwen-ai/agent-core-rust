@@ -834,21 +834,31 @@ mod raw_merge_tests {
 
     /// A `stage=cancelled` terminal artifact carries `_meta.stage` but no `error`
     /// flag — SA rails route superseded MCP cancel differently from a failure.
+    /// The cancelled metadata is only lifted on a terminal route (java
+    /// `applyFailure` runs from `buildCompleted`/`buildUnsuccessful`), so the
+    /// fixture ends with the completed task snapshot like a deferred settle.
     #[test]
     fn merge_raw_events_cancelled_stage_does_not_set_error() {
-        let events = vec![json!({
-            "artifact_update": {
-                "task_id": "t1",
-                "artifact": {
-                    "artifact_id": "nav_result",
-                    "parts": [ { "text": "已取消" } ],
-                    "metadata": { "stage": "cancelled" }
+        let events = vec![
+            json!({
+                "artifact_update": {
+                    "task_id": "t1",
+                    "artifact": {
+                        "artifact_id": "nav_result",
+                        "parts": [ { "text": "已取消" } ],
+                        "metadata": { "stage": "cancelled" }
+                    }
                 }
-            }
-        })];
+            }),
+            json!({
+                "task": { "id": "t1", "status": { "state": "TASK_STATE_COMPLETED" } }
+            }),
+        ];
         let m = merge_raw_events(&events);
+        assert_eq!(m["status"].as_str(), Some("completed"));
         assert!(m.get("error").is_none(), "cancelled is not a failure");
         assert_eq!(m["_meta"]["stage"].as_str(), Some("cancelled"));
+        assert_eq!(m["output"].as_str(), Some("已取消"));
     }
 
     #[test]
@@ -868,23 +878,26 @@ mod raw_merge_tests {
         assert!(m["output"].as_str().unwrap_or("").contains("pick a city"));
     }
 
+    /// Message-only frames are non-routing: java's merger never reads
+    /// `message` frames (body lives on status.message / artifact parts), so
+    /// they merge onto the in-progress route without output text.
     #[test]
-    fn merge_raw_events_generic_text_emits_answer() {
+    fn merge_raw_events_message_only_emits_answer_without_text() {
         let events = vec![
             json!({ "message": { "parts": [ { "text": "line one" } ] } }),
             json!({ "message": { "parts": [ { "text": "line two" } ] } }),
         ];
         let m = merge_raw_events(&events);
         assert_eq!(m["result_type"].as_str(), Some("answer"));
-        let out = m["output"].as_str().unwrap();
-        assert!(out.contains("line one"));
-        assert!(out.contains("line two"));
+        assert!(m.get("output").is_none(), "message frames carry no merger text");
     }
 
+    /// Java merge(null/empty) returns an empty map — the entry guard sits
+    /// before any build (no completed shell).
     #[test]
-    fn merge_raw_events_empty_returns_completed_shell() {
+    fn merge_raw_events_empty_returns_empty_map() {
         let m = merge_raw_events(&[]);
-        assert_eq!(m["status"].as_str(), Some("completed"));
+        assert!(m.as_object().is_some_and(|o| o.is_empty()));
     }
 
     #[test]
@@ -1018,20 +1031,32 @@ mod tests {
 
     #[test]
     fn merge_raw_events_lifts_gate_metadata_and_body() {
-        let events = vec![json!({
-            "artifact_update": {
-                "task_id": "t1",
-                "artifact": {
-                    "artifact_id": "park",
-                    "parts": [{"text": "等待批准"}],
-                    "metadata": {
-                        "status": 5,
-                        "planned_tool_calls": [{"name": "search"}]
+        // java lifts the gate only on the INPUT_REQUIRED route
+        // (A2aMergeToolGate.apply is called from buildInputRequired), so the
+        // batch needs the IR status frame alongside the gated park artifact.
+        let events = vec![
+            json!({
+                "artifact_update": {
+                    "task_id": "t1",
+                    "artifact": {
+                        "artifact_id": "park",
+                        "parts": [{"text": "等待批准"}],
+                        "metadata": {
+                            "status": 5,
+                            "planned_tool_calls": [{"name": "search"}]
+                        }
                     }
                 }
-            }
-        })];
+            }),
+            json!({
+                "status_update": {
+                    "task_id": "t1",
+                    "status": { "state": "TASK_STATE_INPUT_REQUIRED" }
+                }
+            }),
+        ];
         let result = merge_raw_events(&events);
+        assert_eq!(result["status"], json!("input-required"));
         assert_eq!(result["result_type"], json!("tool_call_gated"));
         assert_eq!(result["_meta"]["gate_kind"], json!("tool_call_gated"));
         assert_eq!(result["planned_tool_calls"][0]["name"], json!("search"));

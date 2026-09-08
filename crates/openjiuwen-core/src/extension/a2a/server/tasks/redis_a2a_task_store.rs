@@ -148,6 +148,10 @@ impl RedisA2aTaskStore {
 impl TaskStore for RedisA2aTaskStore {
     async fn create(&self, task: Task) -> Result<u64, A2AError> {
         let id = task.id.clone();
+        if id.trim().is_empty() {
+            // Mirrors java save(): blank id is a caller error, not a store one.
+            return Err(A2AError::invalid_request("task id is required"));
+        }
         let key = Self::key(&id);
         let stored = StoredTask { task, version: 1 };
         let value = serde_json::to_string(&stored).map_err(BackendError::from_serde)?;
@@ -249,7 +253,8 @@ impl TaskStore for RedisA2aTaskStore {
             if ord != std::cmp::Ordering::Equal {
                 return ord;
             }
-            b.id.cmp(&a.id)
+            // Java `thenComparing(Task::id)` — natural ascending id order.
+            a.id.cmp(&b.id)
         });
 
         let total_size = tasks.len();
@@ -669,7 +674,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn list_sorts_by_timestamp_desc_then_id_desc() {
+    async fn list_sorts_by_timestamp_desc_then_id_asc() {
         let store = RedisA2aTaskStore::in_memory();
         let now = Utc::now();
         store
@@ -700,9 +705,10 @@ mod tests {
             tenant: None,
         };
         let resp = store.list(&req).await.unwrap();
-        // now-tied (a, c) sorted by id desc → c, a; then b (older ts).
-        assert_eq!(resp.tasks[0].id, "c");
-        assert_eq!(resp.tasks[1].id, "a");
+        // now-tied (a, c) sorted by id asc (java thenComparing(Task::id));
+        // then b (older ts).
+        assert_eq!(resp.tasks[0].id, "a");
+        assert_eq!(resp.tasks[1].id, "c");
         assert_eq!(resp.tasks[2].id, "b");
     }
 
@@ -715,7 +721,7 @@ mod tests {
                 .await
                 .unwrap();
         }
-        // No timestamp → all sort by id desc: t4,t3,t2,t1,t0
+        // No timestamp → all sort by id asc (java natural order).
         let req = ListTasksRequest {
             context_id: Some("c1".to_string()),
             status: None,
@@ -730,9 +736,9 @@ mod tests {
         assert_eq!(resp.tasks.len(), 2);
         assert_eq!(resp.total_size, 5);
         assert!(!resp.next_page_token.is_empty());
-        assert_eq!(resp.tasks[0].id, "t4");
-        assert_eq!(resp.tasks[1].id, "t3");
-        // next page token = "t3" → offset past t3 → t2, t1
+        assert_eq!(resp.tasks[0].id, "t0");
+        assert_eq!(resp.tasks[1].id, "t1");
+        // next page token = "t1" → offset past t1 → t2, t3
         let req2 = ListTasksRequest {
             page_token: Some(resp.next_page_token),
             ..req
@@ -740,7 +746,7 @@ mod tests {
         let resp2 = store.list(&req2).await.unwrap();
         assert_eq!(resp2.tasks.len(), 2);
         assert_eq!(resp2.tasks[0].id, "t2");
-        assert_eq!(resp2.tasks[1].id, "t1");
+        assert_eq!(resp2.tasks[1].id, "t3");
     }
 
     #[tokio::test]
@@ -796,7 +802,12 @@ mod tests {
         let store = RedisA2aTaskStore::in_memory();
         let now = Utc::now();
         store
-            .create(make_task_with_ts("old", "c1", TaskState::Working, now - chrono::Duration::seconds(60)))
+            .create(make_task_with_ts(
+                "old",
+                "c1",
+                TaskState::Working,
+                now - chrono::Duration::seconds(60),
+            ))
             .await
             .unwrap();
         store
@@ -820,7 +831,11 @@ mod tests {
             tenant: None,
         };
         let resp = store.list(&req).await.unwrap();
-        assert_eq!(resp.tasks.len(), 1, "only the strictly-after task qualifies");
+        assert_eq!(
+            resp.tasks.len(),
+            1,
+            "only the strictly-after task qualifies"
+        );
         assert_eq!(resp.tasks[0].id, "new");
     }
 
@@ -898,7 +913,11 @@ mod tests {
         };
         let resp = store.list(&req).await.unwrap();
         assert!(
-            resp.tasks[0].history.as_ref().map(|h| h.is_empty()).unwrap_or(true),
+            resp.tasks[0]
+                .history
+                .as_ref()
+                .map(|h| h.is_empty())
+                .unwrap_or(true),
             "omitted history_length defaults to 0 → history emptied"
         );
     }

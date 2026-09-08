@@ -23,6 +23,16 @@ pub struct AgentStreamEvent {
 }
 
 impl AgentStreamEvent {
+    /// Default `apply` wire value for deltas without an explicit stream
+    /// identity — mirrors Java `AgentStreamEvent.APPLY_DELTA`.
+    pub const APPLY_DELTA: &'static str = "delta";
+    /// Payload key for the stream sequence — mirrors Java
+    /// `AgentStreamEvent.PAYLOAD_SEQ`.
+    pub const PAYLOAD_SEQ: &'static str = "seq";
+    /// Payload key for the apply mode — mirrors Java
+    /// `AgentStreamEvent.PAYLOAD_APPLY`.
+    pub const PAYLOAD_APPLY: &'static str = "apply";
+
     pub fn new(
         event_type: AgentStreamEventType,
         reply_id: Option<String>,
@@ -32,6 +42,18 @@ impl AgentStreamEvent {
             event_type,
             reply_id,
             payload,
+        }
+    }
+
+    /// Write the stream identity keys onto a delta payload — mirrors Java
+    /// `putStreamIdentity(payload, seq, apply)`: `seq` only when non-null,
+    /// `apply` only when non-blank.
+    fn put_stream_identity(payload: &mut Map<String, Value>, seq: Option<i64>, apply: Option<&str>) {
+        if let Some(seq) = seq {
+            payload.insert(Self::PAYLOAD_SEQ.into(), Value::from(seq));
+        }
+        if let Some(apply) = apply.filter(|a| !a.trim().is_empty()) {
+            payload.insert(Self::PAYLOAD_APPLY.into(), Value::String(apply.to_string()));
         }
     }
 
@@ -118,12 +140,26 @@ impl AgentStreamEvent {
     }
 
     pub fn text_block_delta(reply_id: &str, block_id: Option<&str>, text: &str) -> Self {
+        Self::text_block_delta_with_seq(reply_id, block_id, text, None, Some(Self::APPLY_DELTA))
+    }
+
+    /// Full-arity text delta with stream identity (`seq` / `apply`) — mirrors
+    /// Java `textBlockDelta(replyId, blockId, text, seq, apply)`; the 3-arity
+    /// overload delegates here with `seq=null, apply=APPLY_DELTA`.
+    pub fn text_block_delta_with_seq(
+        reply_id: &str,
+        block_id: Option<&str>,
+        text: &str,
+        seq: Option<i64>,
+        apply: Option<&str>,
+    ) -> Self {
         let mut payload = Map::new();
         payload.insert(
             "block_id".into(),
             Value::String(block_id.unwrap_or("text").to_string()),
         );
         payload.insert("text".into(), Value::String(text.to_string()));
+        Self::put_stream_identity(&mut payload, seq, apply);
         Self::new(
             AgentStreamEventType::TextBlockDelta,
             Some(reply_id.into()),
@@ -178,7 +214,7 @@ impl AgentStreamEvent {
     }
 
     /// Tool-result text delta with optional display style / status - mirrors
-    /// Java's full-arity overload (the 2/3-arg overloads delegate here).
+    /// Java's overload chain (which ends in `seq=null, apply=APPLY_DELTA`).
     pub fn tool_result_text_delta(
         reply_id: &str,
         tool_call_id: &str,
@@ -186,6 +222,32 @@ impl AgentStreamEvent {
         text: &str,
         display_style: Option<&str>,
         status: Option<i64>,
+    ) -> Self {
+        Self::tool_result_text_delta_with_seq(
+            reply_id,
+            tool_call_id,
+            tool_name,
+            text,
+            display_style,
+            status,
+            None,
+            Some(Self::APPLY_DELTA),
+        )
+    }
+
+    /// Full-arity tool-result text delta with stream identity (`seq` /
+    /// `apply`) — mirrors Java
+    /// `toolResultTextDelta(replyId, toolCallId, toolName, text, displayStyle,
+    /// status, seq, apply)`.
+    pub fn tool_result_text_delta_with_seq(
+        reply_id: &str,
+        tool_call_id: &str,
+        tool_name: &str,
+        text: &str,
+        display_style: Option<&str>,
+        status: Option<i64>,
+        seq: Option<i64>,
+        apply: Option<&str>,
     ) -> Self {
         let mut payload = Map::new();
         payload.insert("tool_call_id".into(), Value::String(tool_call_id.into()));
@@ -197,6 +259,7 @@ impl AgentStreamEvent {
         if let Some(st) = status {
             payload.insert("status".into(), Value::from(st));
         }
+        Self::put_stream_identity(&mut payload, seq, apply);
         Self::new(
             AgentStreamEventType::ToolResultTextDelta,
             Some(reply_id.into()),
@@ -304,6 +367,54 @@ mod tests {
     #[test]
     fn from_map_requires_type() {
         assert!(AgentStreamEvent::from_map(&Map::new()).is_err());
+    }
+
+    #[test]
+    fn text_delta_defaults_apply_delta_without_seq() {
+        // Java `textBlockDelta(replyId, blockId, text)` →
+        // `(…, null, APPLY_DELTA)`: apply=delta, no seq key.
+        let e = AgentStreamEvent::text_block_delta("r1", None, "hi");
+        assert_eq!(e.payload()[AgentStreamEvent::PAYLOAD_APPLY], "delta");
+        assert!(!e.payload().contains_key(AgentStreamEvent::PAYLOAD_SEQ));
+    }
+
+    #[test]
+    fn text_delta_with_seq_writes_seq_and_apply_keys() {
+        let e = AgentStreamEvent::text_block_delta_with_seq("r1", None, "hi", Some(7), Some("replace"));
+        assert_eq!(e.payload()[AgentStreamEvent::PAYLOAD_SEQ], 7);
+        assert_eq!(e.payload()[AgentStreamEvent::PAYLOAD_APPLY], "replace");
+        // seq alone (blank apply omitted).
+        let e2 = AgentStreamEvent::text_block_delta_with_seq("r1", None, "hi", Some(8), None);
+        assert_eq!(e2.payload()[AgentStreamEvent::PAYLOAD_SEQ], 8);
+        assert!(!e2.payload().contains_key(AgentStreamEvent::PAYLOAD_APPLY));
+        // Blank apply string omitted (java `!apply.isBlank()`).
+        let e3 = AgentStreamEvent::text_block_delta_with_seq("r1", None, "hi", None, Some("  "));
+        assert!(!e3.payload().contains_key(AgentStreamEvent::PAYLOAD_APPLY));
+        assert!(!e3.payload().contains_key(AgentStreamEvent::PAYLOAD_SEQ));
+    }
+
+    #[test]
+    fn tool_result_text_delta_default_and_full_identity() {
+        // Default overload chain ends in apply=delta (java).
+        let e = AgentStreamEvent::tool_result_text_delta("r1", "tc1", "search", "hit", None, None);
+        assert_eq!(e.payload()[AgentStreamEvent::PAYLOAD_APPLY], "delta");
+        assert!(!e.payload().contains_key(AgentStreamEvent::PAYLOAD_SEQ));
+        // Full arity carries both keys next to the text/display/status keys.
+        let full = AgentStreamEvent::tool_result_text_delta_with_seq(
+            "r1",
+            "tc1",
+            "search",
+            "hit",
+            Some("markdown"),
+            Some(200),
+            Some(9),
+            Some("replace"),
+        );
+        assert_eq!(full.payload()["tool_call_id"], "tc1");
+        assert_eq!(full.payload()["display_style"], "markdown");
+        assert_eq!(full.payload()["status"], 200);
+        assert_eq!(full.payload()[AgentStreamEvent::PAYLOAD_SEQ], 9);
+        assert_eq!(full.payload()[AgentStreamEvent::PAYLOAD_APPLY], "replace");
     }
 
     #[test]

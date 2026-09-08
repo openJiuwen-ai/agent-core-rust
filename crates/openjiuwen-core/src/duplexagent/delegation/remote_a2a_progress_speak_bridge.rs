@@ -199,9 +199,10 @@ async fn handle_synthetic_speak(
     // through the publish — mirrors Java `RemoteDelegationProgressEventPublisher`
     // calling `ProgressQueryFormatterResolver.resolveRemote(agent)`.
     let source = host.get_progress_query_formatter_source();
-    let formatter = crate::duplexagent::schema::progress_query_formatter_resolver::resolve_remote_formatter(
-        source,
-    );
+    let formatter =
+        crate::duplexagent::schema::progress_query_formatter_resolver::resolve_remote_formatter(
+            source,
+        );
     controller.publish_remote_delegation_progress(&task_scoped, payload, Some(formatter));
 }
 
@@ -243,6 +244,25 @@ pub async fn forward(
         return;
     }
     if payload.is_mcp_task_progress() {
+        // Mirrors Java `forward` lines 104-113: a `working` MCP-task round is
+        // dropped when the policy sets `ignore_working_progress` (java resolves
+        // the policy by the remote agent id via the resource manager; rust
+        // resolves the host's policy — the demo config source in both modes).
+        if crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload::STAGE_WORKING
+            .eq_ignore_ascii_case(&payload.stage)
+            && agent
+                .and_then(|h| h.background_completion_policy())
+                .map(|policy| policy.ignores_working_progress())
+                .unwrap_or(false)
+        {
+            log::info!(
+                "[REMOTE-A2A-PROGRESS] skip working (ignore_working_progress), sessionId={}, mcpTaskId={}, toolName={}",
+                payload.sa_session_id,
+                payload.mcp_task_id.as_deref().unwrap_or("null"),
+                payload.tool_name.as_deref().unwrap_or("")
+            );
+            return;
+        }
         handle_mcp_task_commit(agent, session, &payload, emitter, context_engine).await;
     } else {
         handle_synthetic_speak(agent, &payload).await;

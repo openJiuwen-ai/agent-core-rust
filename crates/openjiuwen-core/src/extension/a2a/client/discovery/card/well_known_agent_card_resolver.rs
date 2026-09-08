@@ -39,6 +39,14 @@ pub struct WellKnownAgentCardResolver {
 }
 
 impl WellKnownAgentCardResolver {
+    /// Mirrors Java `AgentCardResolver.wellKnown(baseUrl)` — the A2A
+    /// Well-Known URI resolver at `base_url`.
+    pub fn well_known(base_url: impl Into<String>) -> WellKnownAgentCardResolver {
+        WellKnownAgentCardResolver::builder()
+            .base_url(base_url)
+            .build()
+    }
+
     /// Mirrors Java `WellKnownAgentCardResolver.builder()`.
     pub fn builder() -> Builder {
         Builder::default()
@@ -352,10 +360,11 @@ mod tests {
     }
 
     #[test]
-    fn trait_static_well_known_factory_mirrors_java() {
-        // The trait static returns a concrete type (not `Self`), so the call
-        // needs the impl-type qualifier — Java `AgentCardResolver.wellKnown(baseUrl)`.
-        let r = <WellKnownAgentCardResolver as AgentCardResolver>::well_known("http://h:80");
+    fn well_known_factory_mirrors_java() {
+        // Java `AgentCardResolver.wellKnown(baseUrl)` delegates to the
+        // well-known builder; rust hosts the factory on the concrete
+        // implementor so the trait stays object-safe.
+        let r = WellKnownAgentCardResolver::well_known("http://h:80");
         assert_eq!(r.base_url, "http://h:80");
     }
 

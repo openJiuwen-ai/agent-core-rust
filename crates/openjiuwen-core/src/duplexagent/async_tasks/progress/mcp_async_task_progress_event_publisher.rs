@@ -28,6 +28,26 @@ pub fn publish(
     delegate_session: &Arc<TaskScopedAgentSessionApi>,
     payload: &McpAsyncTaskProgressPayload,
 ) {
+    // Mirrors Java `shouldSkipWorkingProgress`: an intermediate `working`
+    // progress round is dropped entirely (no capture / latch / publish) when
+    // the host's policy sets `ignore_working_progress`.
+    if crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload::STAGE_WORKING
+        .eq_ignore_ascii_case(payload.stage())
+    {
+        let skip = controller
+            .host_agent()
+            .and_then(|h| h.background_completion_policy())
+            .map(|policy| policy.ignores_working_progress())
+            .unwrap_or(false);
+        if skip {
+            log::info!(
+                "[MCP-TASK-PROGRESS-DA] skipped working progress (ignore_working_progress), mcpTaskId={}, delegateSessionId={}",
+                payload.mcp_task_id().unwrap_or("null"),
+                delegate_session.session_id()
+            );
+            return;
+        }
+    }
     McpAsyncTaskProgressHolder::capture(payload);
     if payload.is_input_required() {
         latch::register(payload.mcp_task_id(), payload.stage());
@@ -214,6 +234,9 @@ mod tests {
         card: crate::single_agent::agent_card::AgentCard,
         formatter: crate::duplexagent::schema::in_flight_synthetic_ta_formatter::DefaultInFlightPlaceholderFormatter,
         source: HostSource,
+        policy: Option<
+            crate::duplexagent::react::background_completion_policy::BackgroundCompletionPolicy,
+        >,
     }
 
     impl crate::duplexagent::base::duplex_host_agent::DuplexHostAgent for HostWithSource {
@@ -235,6 +258,13 @@ mod tests {
         fn publish_background_completion_as_async_summary(&self) -> bool {
             false
         }
+        fn background_completion_policy(
+            &self,
+        ) -> Option<
+            crate::duplexagent::react::background_completion_policy::BackgroundCompletionPolicy,
+        > {
+            self.policy.clone()
+        }
         fn get_progress_query_formatter_source(
             &self,
         ) -> Option<
@@ -253,6 +283,7 @@ mod tests {
             card: crate::single_agent::agent_card::AgentCard::new("host-1", "host", ""),
             formatter: crate::duplexagent::schema::in_flight_synthetic_ta_formatter::DefaultInFlightPlaceholderFormatter,
             source: HostSource,
+            policy: None,
         });
         let ctrl = RecordingController {
             published: published.clone(),
@@ -276,5 +307,40 @@ mod tests {
         assert_eq!(texts[0], "CUSTOM-MCP-PROGRESS");
         drop(texts);
         McpAsyncTaskProgressHolder::clear("mcp-3");
+    }
+
+    /// `ignore_working_progress` policy on the bound host drops a `working`
+    /// round before capture/latch/publish (mirrors Java shouldSkipWorkingProgress).
+    #[tokio::test]
+    async fn publish_skips_working_when_host_policy_ignores_it() {
+        let published: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(vec![]));
+        let query_texts: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(vec![]));
+        let ignore_policy = crate::duplexagent::react::background_completion_policy::BackgroundCompletionPolicy::builder()
+            .ignore_working_progress(true)
+            .build();
+        let host: Arc<dyn DuplexHostAgent> = Arc::new(HostWithSource {
+            ability: crate::single_agent::ability::BaseAbilityManager::new(),
+            card: crate::single_agent::agent_card::AgentCard::new("host-2", "host", ""),
+            formatter: crate::duplexagent::schema::in_flight_synthetic_ta_formatter::DefaultInFlightPlaceholderFormatter,
+            source: HostSource,
+            policy: Some(ignore_policy),
+        });
+        let ctrl = RecordingController {
+            published: published.clone(),
+            host: Some(host),
+            query_texts: query_texts.clone(),
+        };
+        let session = Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(
+            AgentSessionApi::with_id(Some("delegate-sid-w")),
+        )));
+        let payload = McpAsyncTaskProgressPayload::builder()
+            .stage(RemoteDelegationProgressPayload::STAGE_WORKING)
+            .mcp_task_id(Some("mcp-w".to_string()))
+            .build()
+            .unwrap();
+        publish(&ctrl, &session, &payload);
+        assert!(published.lock().unwrap().is_empty());
+        assert!(query_texts.lock().unwrap().is_empty());
+        assert!(McpAsyncTaskProgressHolder::peek("mcp-w").is_none());
     }
 }

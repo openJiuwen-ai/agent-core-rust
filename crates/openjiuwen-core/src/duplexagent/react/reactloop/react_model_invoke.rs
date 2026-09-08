@@ -46,11 +46,6 @@ impl<'r> ModelInvoke<'r> {
         }
     }
 
-    /// Mirror Java `ReactLoop.buildDeferredUserMessage(String)`.
-    pub(crate) fn build_deferred_user_message(&self, deferred_query: &str) -> BaseMessage {
-        build_deferred_user_message(deferred_query)
-    }
-
     /// Mirror Java `ReactLoop.buildPreviewMessages(ModelContext, String, AgentCallbackContext)`.
     pub(crate) fn build_preview_messages(
         &self,
@@ -148,22 +143,6 @@ impl<'r> ModelInvoke<'r> {
             )
         };
         ctx.inputs = serde_json::to_value(&inputs).unwrap_or(Value::Null);
-    }
-
-    /// Mirror Java `ReactLoop.callModelSpeculative`.
-    pub(crate) async fn call_model_speculative(
-        &self,
-        model_context: &ModelContext,
-        query: &str,
-        tools: &[ToolInfo],
-        config: &ReActAgentConfig,
-    ) -> Result<AssistantMessage, String> {
-        let messages = self.build_preview_messages(model_context, Some(query));
-        let tool_list: Option<&[ToolInfo]> = if tools.is_empty() { None } else { Some(tools) };
-        self.model
-            .invoke(&config.model_name, &messages, tool_list)
-            .await
-            .map_err(|e| e.to_string())
     }
 }
 
@@ -305,6 +284,12 @@ pub(crate) fn log_llm_output(
 }
 
 /// Mirror Java `ReactLoop.railedCallModel`. Prepare → finalize → railed invoke.
+///
+/// `speculative` selects the model body like Java's `ModelBodyInvoker`
+/// argument: `false` = the loop body (streaming when the runtime/session
+/// enables it, mirrors Java `this::invokeModelBody`); `true` = the plan-only
+/// body (never streams, mirrors Java `this::invokeSpeculativeModelBody` used
+/// by `invokePlanModelOnly`).
 pub(crate) async fn railed_call_model<'a>(
     model: &Model,
     runtime_config: &ReactRuntimeConfig,
@@ -322,6 +307,7 @@ pub(crate) async fn railed_call_model<'a>(
     staging_t: &[ToolMessage],
     ta_commit_round: i32,
     session_ua_atomicity_enabled: bool,
+    speculative: bool,
 ) -> Result<Option<AssistantMessage>, String> {
     let mi = ModelInvoke::new(model, runtime_config);
     mi.prepare_model_call_inputs_query(ctx, model_context, tools, deferred_query);
@@ -348,19 +334,27 @@ pub(crate) async fn railed_call_model<'a>(
     let response = if ctx.has_force_finish_request() {
         None
     } else {
-        let response = match invoke_model_body(
-            model,
-            runtime_config,
-            model_context,
-            tools,
-            config,
-            session,
-            event_emitter.as_deref(),
-            stream_tracker,
-            ctx,
-        )
-        .await
-        {
+        let response = if speculative {
+            // Plan-only path: java passes `this::invokeSpeculativeModelBody` —
+            // no streaming session setup, no event emitter / usage payload,
+            // always the plain `model.invoke`.
+            invoke_speculative_model_body(model, runtime_config, model_context, tools, config, ctx)
+                .await
+        } else {
+            invoke_model_body(
+                model,
+                runtime_config,
+                model_context,
+                tools,
+                config,
+                session,
+                event_emitter.as_deref(),
+                stream_tracker,
+                ctx,
+            )
+            .await
+        };
+        let response = match response {
             Ok(response) => response,
             Err(e) => {
                 let message = e.to_string();
@@ -410,6 +404,66 @@ pub(crate) async fn railed_call_model<'a>(
     Ok(response)
 }
 
+/// Resolve the effective messages/tools for a model body invocation: prefer
+/// the `ModelCallInputs` prepared by prepare/finalize (`ctx.inputs`); fall
+/// back to preview messages built from the live context. Shared by the loop
+/// and speculative model bodies — mirrors the Java `ReactLoop.invokeModelBody`
+/// head, which both `invokeModelBody` / `invokeSpeculativeModelBody` run
+/// through.
+fn resolve_body_inputs(
+    model: &Model,
+    runtime_config: &ReactRuntimeConfig,
+    model_context: &ModelContext,
+    tools: &[ToolInfo],
+    ctx: &AgentCallbackContext<'_>,
+) -> (Vec<BaseMessage>, Vec<ToolInfo>) {
+    if let Ok(inputs) =
+        serde_json::from_value::<crate::single_agent::rail::ModelCallInputs>(ctx.inputs.clone())
+    {
+        if !inputs.messages.is_empty() {
+            let msgs = inputs
+                .messages
+                .into_iter()
+                .filter_map(|v| serde_json::from_value::<BaseMessage>(v).ok())
+                .collect::<Vec<_>>();
+            let tool_vec = inputs
+                .tools
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|v| serde_json::from_value::<ToolInfo>(v).ok())
+                .collect::<Vec<_>>();
+            return (msgs, tool_vec);
+        }
+    }
+    let mi = ModelInvoke::new(model, runtime_config);
+    let msgs = mi.build_preview_messages(model_context, None);
+    (msgs, tools.to_vec())
+}
+
+/// Mirror Java `ReactLoop.invokeSpeculativeModelBody`: the non-streaming model
+/// body for the speculative plan-model path (`invokePlanModelOnly`). Java
+/// passes `shouldStream=false, llmStreaming=false` into the shared body, so
+/// this always uses the plain `model.invoke` — regardless of the runtime
+/// streaming flag / session stream modes — and never touches the event
+/// emitter or usage payload.
+async fn invoke_speculative_model_body(
+    model: &Model,
+    runtime_config: &ReactRuntimeConfig,
+    model_context: &ModelContext,
+    tools: &[ToolInfo],
+    config: &ReActAgentConfig,
+    ctx: &AgentCallbackContext<'_>,
+) -> Result<AssistantMessage, crate::common::exception::BaseError> {
+    let (messages, tool_list_owned) =
+        resolve_body_inputs(model, runtime_config, model_context, tools, ctx);
+    let tool_list: Option<&[ToolInfo]> = if tool_list_owned.is_empty() {
+        None
+    } else {
+        Some(&tool_list_owned)
+    };
+    model.invoke(&config.model_name, &messages, tool_list).await
+}
+
 /// Mirror Java `ReactLoop.invokeModelBody`. The actual model call — streaming
 /// when the runtime enables it, sync otherwise.
 pub(crate) async fn invoke_model_body(
@@ -427,31 +481,8 @@ pub(crate) async fn invoke_model_body(
 ) -> Result<AssistantMessage, crate::common::exception::BaseError> {
     use crate::foundation::llm::message::AssistantMessage;
     use futures::StreamExt;
-    let mi = ModelInvoke::new(model, runtime_config);
-    let (messages, tool_list_owned): (Vec<BaseMessage>, Vec<ToolInfo>) = if let Ok(inputs) =
-        serde_json::from_value::<crate::single_agent::rail::ModelCallInputs>(ctx.inputs.clone())
-    {
-        if !inputs.messages.is_empty() {
-            let msgs = inputs
-                .messages
-                .into_iter()
-                .filter_map(|v| serde_json::from_value::<BaseMessage>(v).ok())
-                .collect::<Vec<_>>();
-            let tools = inputs
-                .tools
-                .unwrap_or_default()
-                .into_iter()
-                .filter_map(|v| serde_json::from_value::<ToolInfo>(v).ok())
-                .collect::<Vec<_>>();
-            (msgs, tools)
-        } else {
-            let msgs = mi.build_preview_messages(model_context, None);
-            (msgs, tools.to_vec())
-        }
-    } else {
-        let msgs = mi.build_preview_messages(model_context, None);
-        (msgs, tools.to_vec())
-    };
+    let (messages, tool_list_owned) =
+        resolve_body_inputs(model, runtime_config, model_context, tools, ctx);
     let tool_list: Option<&[ToolInfo]> = if tool_list_owned.is_empty() {
         None
     } else {

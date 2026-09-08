@@ -658,7 +658,7 @@ impl EventHandler for RoutingEventHandler {
 
 /// Mirrors Java `ReactLlmRunner.PlanInvoker` lambda
 /// `(inputEvent, inputSession) -> reactLoop.invokePlanModelOnly(inputEvent,
-/// inputSession, contextEngine, abilityManager)`.
+/// inputSession, contextEngine, abilityManager, asBaseAgent(ownerAgent))`.
 ///
 /// The coordinator calls `invoke(event: Event, session)` with only the base
 /// `Event`, but `invoke_plan_model_only` needs the full `InputEvent` (for
@@ -682,8 +682,20 @@ impl PlanInvoker for ReactPlanInvoker {
     ) -> Result<LlmPendingResult, String> {
         let ability_manager = self.owner_agent.get_ability_manager();
         let mut engine = self.context_engine.lock().await;
+        // Mirrors java `invokePlanModelOnly(..., asBaseAgent(ownerAgent))`:
+        // the routing handler casts its DuplexHostAgent to the BaseAgent
+        // (throwing when the cast fails); rust resolves the same downcast
+        // through `AgentRef::as_base_agent` — `None` when the host is not an
+        // `AgentRef`, in which case no model rails fire.
+        let agent_owner = self.owner_agent.as_agent_ref();
         self.react_loop
-            .invoke_plan_model_only(&self.input_event, &session, &mut engine, ability_manager)
+            .invoke_plan_model_only(
+                &self.input_event,
+                &session,
+                &mut engine,
+                ability_manager,
+                agent_owner,
+            )
             .await
     }
 }

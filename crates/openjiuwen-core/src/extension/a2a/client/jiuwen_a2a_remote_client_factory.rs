@@ -6,23 +6,25 @@
 //! construction failures in `REMOTE_AGENT_EXECUTION_ERROR`.
 //!
 //! Rust has the same assembly intent expressed directly: [`LfA2aClient::new`]
-//! (`a2a_remote_client.rs`) takes an [`A2aClientConfig`] and is always
+//! (`a2a_remote_client.rs`) takes an [`A2aClientConfig`] and is
 //! direct-connect (builds a LOCAL `AgentCard` from the config — Java's
-//! fixed-card mode). Network card fetch — Java's discovery mode — lives in
-//! `discovery/agent_card_resolver.rs` / `discovery/card/` and is not wired into
-//! the create chain (report: java-only / sink deferred).
+//! fixed-card mode). Network card fetch — Java's discovery mode — is wired as
+//! [`LfA2aClient::new_with_agent_card_resolver`] (resolver +
+//! `agentName`, mirroring Java's `resolveDiscoveryRequest`; per-invoke card
+//! resolution, see `a2a_remote_client.rs`).
 //!
-//! This file is the name-mirror documenting that mapping
-//! (report: JiuwenA2aRemoteClientFactory card, java-only/done).
+//! This file is the name-mirror documenting that mapping.
 
 pub use crate::extension::a2a::A2aClientConfig;
 pub use crate::extension::a2a::client::a2a_remote_client::LfA2aClient;
 
-/// Mirror of Java `createA2a(config, card)`.
+/// Mirror of Java `createA2a(config, card)` — the fixed-card branch.
 ///
 /// Rust: direct-connect client from a config carrying an optional
-/// `card`/`endpoint` (Java fixed-card branch). The discovery branch has no
-/// rust create-chain wiring (see module doc).
+/// `card`/`endpoint`. The discovery branch is
+/// [`LfA2aClient::new_with_agent_card_resolver`]
+/// (Java `hasAgentCardResolver(config)` → `A2ARemoteClient(config)` discovery
+/// mode).
 pub fn create_a2a(config: A2aClientConfig) -> LfA2aClient {
     LfA2aClient::new(config)
 }

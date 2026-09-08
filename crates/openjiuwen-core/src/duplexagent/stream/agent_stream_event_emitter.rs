@@ -135,7 +135,16 @@ impl AgentStreamEventEmitter {
         }
     }
 
+    /// Java `textDelta(String)`: delegates with `seq=null, apply=APPLY_DELTA`.
     pub fn text_delta(&self, text: &str) {
+        self.text_delta_with_seq(text, None, Some(AgentStreamEvent::APPLY_DELTA));
+    }
+
+    /// Full-arity text delta with stream identity (`seq` / `apply`) — mirrors
+    /// Java `textDelta(String, Long, String)`. The `seq`/`apply` keys land on
+    /// the delta frame payload (out-of-repo wire contract); no rust consumer
+    /// reads them back.
+    pub fn text_delta_with_seq(&self, text: &str, seq: Option<i64>, apply: Option<&str>) {
         if text.trim().is_empty() {
             return;
         }
@@ -150,10 +159,12 @@ impl AgentStreamEventEmitter {
                 Some(TEXT_BLOCK_ID),
             ));
         }
-        self.write(AgentStreamEvent::text_block_delta(
+        self.write(AgentStreamEvent::text_block_delta_with_seq(
             &self.reply_id,
             Some(TEXT_BLOCK_ID),
             text,
+            seq,
+            apply,
         ));
     }
 
@@ -208,8 +219,8 @@ impl AgentStreamEventEmitter {
         }
     }
 
-    /// Full-arity tool-result text delta; the shorter overloads delegate here -
-    /// mirrors Java.
+    /// Full-arity tool-result text delta; the shorter overloads delegate here
+    /// with `seq=null, apply=APPLY_DELTA` (mirrors Java's overload chain).
     pub fn tool_result_text_delta(
         &self,
         tool_call_id: &str,
@@ -217,6 +228,31 @@ impl AgentStreamEventEmitter {
         text: &str,
         display_style: Option<&str>,
         status: Option<i64>,
+    ) {
+        self.tool_result_text_delta_with_seq(
+            tool_call_id,
+            tool_name,
+            text,
+            display_style,
+            status,
+            None,
+            Some(AgentStreamEvent::APPLY_DELTA),
+        );
+    }
+
+    /// Full-arity tool-result text delta with stream identity (`seq` /
+    /// `apply`) — mirrors Java `toolResultTextDelta(..., displayStyle, status,
+    /// seq, apply)`. The `seq`/`apply` keys land on the delta frame payload
+    /// (out-of-repo wire contract); no rust consumer reads them back.
+    pub fn tool_result_text_delta_with_seq(
+        &self,
+        tool_call_id: &str,
+        tool_name: &str,
+        text: &str,
+        display_style: Option<&str>,
+        status: Option<i64>,
+        seq: Option<i64>,
+        apply: Option<&str>,
     ) {
         if text.trim().is_empty() {
             return;
@@ -229,13 +265,15 @@ impl AgentStreamEventEmitter {
             .lock()
             .unwrap()
             .insert(tool_call_id.to_string());
-        self.write(AgentStreamEvent::tool_result_text_delta(
+        self.write(AgentStreamEvent::tool_result_text_delta_with_seq(
             &self.reply_id,
             tool_call_id,
             tool_name,
             text,
             display_style,
             status,
+            seq,
+            apply,
         ));
     }
 

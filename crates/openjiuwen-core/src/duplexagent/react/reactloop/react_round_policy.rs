@@ -65,24 +65,74 @@ impl<'r> RoundPolicy<'r> {
         }
     }
 
+    /// Mirror Java `shouldContinueReactOnMcpTerminal`: MCP async-task terminal
+    /// progress round with `mcp_terminal_mode=continue_react`. Does not apply
+    /// to pure 3a remote progress or non-terminal MCP stages.
+    pub(crate) fn should_continue_react_on_mcp_terminal(&self) -> bool {
+        if !rrc::is_background_completion_round() {
+            return false;
+        }
+        if !self
+            .background_completion_policy()
+            .continues_react_on_mcp_terminal()
+        {
+            return false;
+        }
+        let Some(payload) = rrc::get_mcp_async_task_progress_payload() else {
+            return false;
+        };
+        Self::is_terminal_progress_stage(&payload.stage())
+    }
+
+    /// Mirror Java `appliesBackgroundCompletionPolicy`: true background
+    /// completion OR MCP terminal continue_react use the BG policy for tools /
+    /// iterations / BG system prompt.
+    pub(crate) fn applies_background_completion_policy(&self) -> bool {
+        self.is_true_background_completion_round() || self.should_continue_react_on_mcp_terminal()
+    }
+
+    /// Mirror Java `commitsAsRemoteProgressRound`: stage-bound speak-only
+    /// rounds (not MCP terminal continue_react) that still commit UA pairs
+    /// into the shared session buffer.
+    pub(crate) fn commits_as_remote_progress_round(&self) -> bool {
+        self.is_remote_delegation_progress_round() && !self.should_continue_react_on_mcp_terminal()
+    }
+
+    /// Mirror Java static `isTerminalProgressStage`.
+    pub(crate) fn is_terminal_progress_stage(stage: &str) -> bool {
+        if stage.trim().is_empty() {
+            return false;
+        }
+        crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload::STAGE_COMPLETED
+            .eq_ignore_ascii_case(stage)
+            || crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload::STAGE_CANCELLED
+                .eq_ignore_ascii_case(stage)
+            || crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload::STAGE_FAILED
+                .eq_ignore_ascii_case(stage)
+    }
+
     /// Mirror Java `ReactLoop.resolveIterationLimit(ReActAgentConfig)`.
     pub(crate) fn resolve_iteration_limit(&self, config: &ReActAgentConfig) -> i32 {
-        if self.is_true_background_completion_round() {
+        if self.applies_background_completion_policy() {
             self.background_completion_policy().max_iterations()
         } else {
             config.max_iterations as i32
         }
     }
 
-    /// Mirror Java `ReactLoop.resolveToolsForRound(AbilityManager)`.
+    /// Mirror Java `ReactRoundPolicy.resolveToolsForRound(AbilityManager)`:
+    /// FG rounds use the FG policy; BG-policy rounds (true background
+    /// completion or MCP terminal continue_react) use the BG policy; every
+    /// other background round (speak-only 3a / MCP working|input_required)
+    /// resolves to no tools.
     pub(crate) fn resolve_tools_for_round(&self, all_tools: &[ToolInfo]) -> Vec<ToolInfo> {
         if !rrc::is_background_completion_round() {
             return self.foreground_tool_policy().resolve_tools(all_tools);
         }
-        if self.is_remote_delegation_progress_round() {
-            return Vec::new();
+        if self.applies_background_completion_policy() {
+            return self.background_completion_policy().resolve_tools(all_tools);
         }
-        self.background_completion_policy().resolve_tools(all_tools)
+        Vec::new()
     }
 
     /// Mirror Java `ReactRoundPolicy.foregroundToolPolicy()`. Falls back to

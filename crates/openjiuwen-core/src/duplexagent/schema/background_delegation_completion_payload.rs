@@ -139,6 +139,31 @@ impl BackgroundDelegationCompletionPayload {
         }
     }
 
+    /// `_meta.async_task_id` on an MCP async handoff tool result — identifies
+    /// a long-hang MCP task whose deferred A2A must not be answer-closed by
+    /// this background round. Mirrors Java `extractMcpAsyncTaskId`.
+    pub fn extract_mcp_async_task_id(
+        payload: Option<&BackgroundDelegationCompletionPayload>,
+    ) -> Option<String> {
+        let payload = payload?;
+        let result_map = payload.tool_result.as_object()?;
+        let meta = result_map.get("_meta")?.as_object()?;
+        let value = meta
+            .get(crate::duplexagent::async_tasks::api::mcp_async_task_contracts::McpAsyncTaskContracts::ASYNC_TASK_ID_KEY)?;
+        match value {
+            Value::String(s) if !s.trim().is_empty() => Some(s.clone()),
+            Value::Null => None,
+            other => {
+                let s = other.to_string();
+                if s.trim().is_empty() {
+                    None
+                } else {
+                    Some(s)
+                }
+            }
+        }
+    }
+
     /// Whether an event carries the background-completion marker - mirrors
     /// Java `isBackgroundCompletionInput`.
     pub fn is_background_completion_input(event: &Event) -> bool {
@@ -174,6 +199,7 @@ impl BackgroundDelegationCompletionPayload {
             InFlightDelegationKeys::METADATA_EVENT_HOST_TASK_ID,
             InFlightDelegationKeys::METADATA_EVENT_TOOL_NAME,
             InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID,
+            InFlightDelegationKeys::METADATA_EVENT_MCP_TASK_ID,
         ] {
             if let Some(v) = src.and_then(|m| m.get(key)) {
                 if !v.is_null() {
@@ -242,6 +268,15 @@ impl BackgroundDelegationCompletionPayload {
             InFlightDelegationKeys::METADATA_EVENT_TOOL_NAME.to_string(),
             Value::String(payload.tool_name.clone()),
         );
+        // MCP async handoff: stamp the mcp task id so background settle can
+        // skip and leave the deferred A2A slot for MCP progress (mirrors java
+        // toInputEvent 172-177).
+        if let Some(mcp_async_task_id) = Self::extract_mcp_async_task_id(Some(payload)) {
+            meta.insert(
+                InFlightDelegationKeys::METADATA_EVENT_MCP_TASK_ID.to_string(),
+                Value::String(mcp_async_task_id),
+            );
+        }
         event.base.metadata = Some(Value::Object(meta));
         event
     }

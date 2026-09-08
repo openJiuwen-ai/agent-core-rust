@@ -2,9 +2,12 @@
 //!
 //! The wire client only exposes SSE items. This layer owns the framework
 //! lifecycle shared by every host binding: exact releasable-state detection,
-//! periodic `tasks/get` fallback, timeout/error recovery, and enrichment of a
-//! thin `input_required` event from the remote TaskStore.
+//! periodic `tasks/get` fallback (forwarding new artifacts seen on WORKING
+//! snapshots as mid-stream deltas, mirroring Java's
+//! `forwardNewWorkingArtifactsFromTask`), timeout/error recovery, and
+//! enrichment of a thin `input_required` event from the remote TaskStore.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,15 +19,32 @@ use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::duplexagent::remote_a2a_stream_bridge;
 use crate::duplexagent::schema::gated_tool_call_keys::GatedToolCallKeys;
 
-use crate::extension::a2a::common::a2a_transformer_host_event::to_host_event;
 use crate::extension::a2a::common::a2a_transformer::{
     extract_task_id, is_input_required_client_event, is_releasable_client_event, is_releasable_task,
 };
+use crate::extension::a2a::common::a2a_transformer_host_event::to_host_event;
 use crate::extension::a2a::event_merger::{client_event_to_map, merge_raw_events};
 use crate::extension::a2a::{A2aClient, A2aEvent, A2aEventStream};
 
 /// Java's A2A client checks TaskStore every 500 ms while waiting for SSE.
 pub const DEFAULT_GET_TASK_POLL_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Lower bound mirroring Java `MIN_GET_TASK_POLL_INTERVAL_MILLIS = 100`.
+pub const MIN_GET_TASK_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Resolve the GetTask poll interval — mirrors Java
+/// `resolveGetTaskPollIntervalMillis` reading the system property
+/// `openjiuwen.a2a.get-task-poll-interval-seconds` (fraction seconds, default
+/// 0.5, clamped to ≥ 100 ms). Core has no JVM property access, so the
+/// non-JVM channel reads the upper-snake env var instead.
+pub fn resolve_get_task_poll_interval() -> Duration {
+    let millis = std::env::var("OPENJIUWEN_A2A_GET_TASK_POLL_INTERVAL_SECONDS")
+        .ok()
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .map(|secs| (secs * 1000.0).round() as u64)
+        .unwrap_or(500);
+    Duration::from_millis(millis.max(MIN_GET_TASK_POLL_INTERVAL.as_millis() as u64))
+}
 
 /// Reserved request key carrying the SA tool_call_id for tool-column routing.
 ///
@@ -49,9 +69,30 @@ pub async fn send_streaming(
         client,
         request,
         timeout_seconds,
-        DEFAULT_GET_TASK_POLL_INTERVAL,
+        resolve_get_task_poll_interval(),
     )
     .await
+}
+
+#[cfg(test)]
+mod poll_interval_tests {
+    use super::*;
+
+    #[test]
+    fn poll_interval_default_and_clamp() {
+        // Default 500ms when env unset; env value in fraction seconds; never
+        // below the 100ms floor (mirrors java resolveGetTaskPollIntervalMillis).
+        std::env::remove_var("OPENJIUWEN_A2A_GET_TASK_POLL_INTERVAL_SECONDS");
+        assert_eq!(resolve_get_task_poll_interval(), Duration::from_millis(500));
+        std::env::set_var("OPENJIUWEN_A2A_GET_TASK_POLL_INTERVAL_SECONDS", "0.05");
+        assert_eq!(resolve_get_task_poll_interval(), Duration::from_millis(100));
+        std::env::set_var("OPENJIUWEN_A2A_GET_TASK_POLL_INTERVAL_SECONDS", "1.25");
+        assert_eq!(
+            resolve_get_task_poll_interval(),
+            Duration::from_millis(1250)
+        );
+        std::env::remove_var("OPENJIUWEN_A2A_GET_TASK_POLL_INTERVAL_SECONDS");
+    }
 }
 
 async fn send_streaming_with_poll_interval(
@@ -85,6 +126,7 @@ async fn send_streaming_with_poll_interval(
         let mut source = source;
         let mut task_id: Option<String> = None;
         let mut observed_events = Vec::new();
+        let mut seen_artifact_ids: HashSet<String> = HashSet::new();
         let mut source_ended = false;
         let mut poll = time::interval_at(Instant::now() + poll_interval, poll_interval);
         poll.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -99,7 +141,9 @@ async fn send_streaming_with_poll_interval(
                             }
                             let input_required = is_input_required_client_event(&event);
                             let releasable = is_releasable_client_event(&event);
-                            observed_events.push(client_event_to_map(&event));
+                            let wire = client_event_to_map(&event);
+                            extend_seen_artifact_ids(&wire, &mut seen_artifact_ids);
+                            observed_events.push(wire);
                             yield Ok(event);
                             if releasable {
                                 if input_required && needs_input_required_enrichment(&observed_events) {
@@ -130,23 +174,48 @@ async fn send_streaming_with_poll_interval(
                     }
                 }
                 _ = poll.tick(), if task_id.is_some() => {
-                    if let Some(task) = fetch_releasable_task(
-                        client.as_ref(),
-                        task_id.as_deref(),
-                        get_task_timeout,
-                    ).await {
-                        yield Ok(A2aEvent::Task { task });
-                        break;
+                    match poll_task_snapshot(client.as_ref(), task_id.as_deref(), get_task_timeout).await {
+                        TaskSnapshot::Releasable(task) => {
+                            yield Ok(A2aEvent::Task { task });
+                            break;
+                        }
+                        TaskSnapshot::Working(task) => {
+                            // New artifacts on a WORKING snapshot are replayed
+                            // as mid-stream deltas (mirrors java
+                            // `pollGetTaskWhileWaiting` →
+                            // `forwardNewWorkingArtifactsFromTask`), so
+                            // deferred delegation_progress is not held until a
+                            // terminal frame arrives.
+                            let updates = working_artifact_update_events(&task, &seen_artifact_ids);
+                            for event in updates {
+                                let wire = client_event_to_map(&event);
+                                extend_seen_artifact_ids(&wire, &mut seen_artifact_ids);
+                                observed_events.push(wire);
+                                yield Ok(event);
+                            }
+                        }
+                        TaskSnapshot::Miss => {}
                     }
                 }
                 _ = wait_for_deadline(deadline) => {
-                    if let Some(task) = fetch_releasable_task(
-                        client.as_ref(),
-                        task_id.as_deref(),
-                        get_task_timeout,
-                    ).await {
-                        yield Ok(A2aEvent::Task { task });
-                        break;
+                    // Same final poll java does right before reporting the
+                    // timeout: working artifacts are still forwarded, a
+                    // releasable snapshot settles instead of failing.
+                    match poll_task_snapshot(client.as_ref(), task_id.as_deref(), get_task_timeout).await {
+                        TaskSnapshot::Releasable(task) => {
+                            yield Ok(A2aEvent::Task { task });
+                            break;
+                        }
+                        TaskSnapshot::Working(task) => {
+                            let updates = working_artifact_update_events(&task, &seen_artifact_ids);
+                            for event in updates {
+                                let wire = client_event_to_map(&event);
+                                extend_seen_artifact_ids(&wire, &mut seen_artifact_ids);
+                                observed_events.push(wire);
+                                yield Ok(event);
+                            }
+                        }
+                        TaskSnapshot::Miss => {}
                     }
                     yield Err(build_error(
                         StatusCode::RemoteAgentExecutionTimeout,
@@ -223,6 +292,139 @@ async fn fetch_releasable_task(
             );
             None
         }
+    }
+}
+
+/// Outcome of one `tasks/get` poll — mirrors Java's `pollGetTaskWhileWaiting`
+/// split between releasing a releasable snapshot and replaying new artifacts
+/// from a WORKING one.
+enum TaskSnapshot {
+    /// The snapshot is releasable (terminal / input-required): the wait is
+    /// over and the caller yields it as a `Task` event.
+    Releasable(serde_json::Value),
+    /// The task is still working: [`working_artifact_update_events`] decides
+    /// whether it carries anything new worth forwarding.
+    Working(serde_json::Value),
+    /// No task id / the remote call failed: nothing to do this round.
+    Miss,
+}
+
+async fn poll_task_snapshot(
+    client: &dyn A2aClient,
+    task_id: Option<&str>,
+    timeout_seconds: f32,
+) -> TaskSnapshot {
+    let Some(task_id) = task_id.map(str::trim).filter(|t| !t.is_empty()) else {
+        return TaskSnapshot::Miss;
+    };
+    match client.get_task(task_id, timeout_seconds).await {
+        Ok(task) if is_releasable_task(&task) => TaskSnapshot::Releasable(task),
+        Ok(task) => TaskSnapshot::Working(task),
+        Err(error) => {
+            log::debug!(
+                "A2A tasks/get poll miss for task {task_id}: {}",
+                error.message()
+            );
+            TaskSnapshot::Miss
+        }
+    }
+}
+
+/// Newest artifacts of a task snapshot that were not seen on any earlier
+/// event, converted to `artifact_update` events — mirrors Java
+/// `workingArtifactUpdatesFromTask` + `artifactToMappedUpdateEvent`
+/// (each new artifact is replayed as an SSE-shaped artifact frame; the wire
+/// mapping keeps `final=false`).
+fn working_artifact_update_events(
+    task: &serde_json::Value,
+    seen_artifact_ids: &HashSet<String>,
+) -> Vec<A2aEvent> {
+    let Some(task_obj) = task.as_object() else {
+        return Vec::new();
+    };
+    let Some(artifacts) = task_obj.get("artifacts").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    if artifacts.is_empty() {
+        return Vec::new();
+    }
+    let task_id = task_obj
+        .get("id")
+        .or_else(|| task_obj.get("task_id"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("");
+    if task_id.is_empty() {
+        return Vec::new();
+    }
+    let context_id = task_obj
+        .get("contextId")
+        .or_else(|| task_obj.get("context_id"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty());
+    let mut updates = Vec::new();
+    for artifact in artifacts {
+        let Some(artifact_obj) = artifact.as_object() else {
+            continue;
+        };
+        let artifact_id = artifact_obj
+            .get("artifactId")
+            .or_else(|| artifact_obj.get("artifact_id"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("");
+        if artifact_id.is_empty() || seen_artifact_ids.contains(artifact_id) {
+            continue;
+        }
+        let mut event = serde_json::Map::new();
+        event.insert("taskId".to_string(), serde_json::json!(task_id));
+        if let Some(ctx) = context_id {
+            event.insert("contextId".to_string(), serde_json::json!(ctx));
+        }
+        event.insert("artifact".to_string(), artifact.clone());
+        updates.push(A2aEvent::ArtifactUpdate {
+            event: serde_json::Value::Object(event),
+        });
+    }
+    updates
+}
+
+/// Collect the artifact ids carried by one mapped wire event (`task` /
+/// `artifact_update` / bare artifact lists) — mirrors Java
+/// `collectArtifactIdsFromMappedEvent`.
+fn extend_seen_artifact_ids(wire: &serde_json::Value, seen: &mut HashSet<String>) {
+    let Some(map) = wire.as_object() else {
+        return;
+    };
+    for key in ["artifact", "artifacts"] {
+        collect_artifact_ids(map.get(key), seen);
+    }
+    if let Some(artifact_update) = map.get("artifact_update").and_then(|v| v.as_object()) {
+        collect_artifact_ids(artifact_update.get("artifact"), seen);
+    }
+    if let Some(task) = map.get("task").and_then(|v| v.as_object()) {
+        collect_artifact_ids(task.get("artifacts"), seen);
+    }
+}
+
+fn collect_artifact_ids(value: Option<&serde_json::Value>, seen: &mut HashSet<String>) {
+    match value {
+        Some(serde_json::Value::Object(artifact)) => {
+            let id = artifact
+                .get("artifactId")
+                .or_else(|| artifact.get("artifact_id"))
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty());
+            if let Some(id) = id {
+                seen.insert(id.to_string());
+            }
+        }
+        Some(serde_json::Value::Array(artifacts)) => {
+            for artifact in artifacts {
+                collect_artifact_ids(Some(artifact), seen);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -497,5 +699,136 @@ mod tests {
 
         let error = stream.next().await.unwrap().unwrap_err();
         assert_eq!(error.status(), StatusCode::RemoteAgentExecutionTimeout);
+    }
+
+    // ---- WORKING-snapshot artifact replay (java forwardNewWorkingArtifacts) ----
+
+    fn working_task_with_artifacts(artifacts: Value) -> Value {
+        json!({
+            "id": "task-1",
+            "contextId": "ctx-1",
+            "status": {"state": "TASK_STATE_WORKING"},
+            "artifacts": artifacts
+        })
+    }
+
+    #[tokio::test]
+    async fn working_snapshot_new_artifacts_forwarded_mid_stream() {
+        // SSE stays silent after the initial WORKING status; the poller sees a
+        // WORKING snapshot carrying a new artifact, then a releasable one.
+        let source = stream! {
+            yield Ok(status_event("TASK_STATE_WORKING"));
+            future::pending::<()>().await;
+        };
+        let client = Arc::new(MockClient::new(
+            Box::pin(source),
+            vec![
+                working_task_with_artifacts(json!([
+                    {"artifactId": "progress", "parts": [{"text": "正在执行"}]}
+                ])),
+                task("TASK_STATE_COMPLETED"),
+            ],
+        ));
+
+        let stream = send_streaming_with_poll_interval(
+            client.clone(),
+            &json!({}),
+            5.0,
+            Duration::from_millis(10),
+        )
+        .await
+        .unwrap();
+        let events: Vec<_> = stream.collect::<Vec<_>>().await;
+
+        assert_eq!(events.len(), 3);
+        assert!(matches!(&events[0], Ok(A2aEvent::StatusUpdate { .. })));
+        // The new artifact is replayed as an artifact_update delta.
+        match &events[1] {
+            Ok(A2aEvent::ArtifactUpdate { event }) => {
+                assert_eq!(event["taskId"].as_str(), Some("task-1"));
+                assert_eq!(event["artifact"]["artifactId"].as_str(), Some("progress"));
+                assert_eq!(event["artifact"]["parts"][0]["text"].as_str(), Some("正在执行"));
+            }
+            other => panic!("expected artifact delta, got {other:?}"),
+        }
+        match &events[2] {
+            Ok(A2aEvent::Task { task }) => assert!(is_releasable_task(task)),
+            other => panic!("expected the releasable task, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn working_snapshot_artifacts_already_seen_are_not_reforwarded() {
+        // The artifact already streamed over SSE must not be replayed when it
+        // shows up on the polled snapshot; only unseen ids are forwarded.
+        let source = stream! {
+            yield Ok(A2aEvent::ArtifactUpdate {
+                event: json!({
+                    "taskId": "task-1",
+                    "artifact": {"artifactId": "seen", "parts": [{"text": "旧"}]}
+                }),
+            });
+            future::pending::<()>().await;
+        };
+        let client = Arc::new(MockClient::new(
+            Box::pin(source),
+            vec![
+                working_task_with_artifacts(json!([
+                    {"artifactId": "seen", "parts": [{"text": "旧"}]},
+                    {"artifactId": "fresh", "parts": [{"text": "新"}]}
+                ])),
+                task("TASK_STATE_COMPLETED"),
+            ],
+        ));
+
+        let stream = send_streaming_with_poll_interval(
+            client.clone(),
+            &json!({}),
+            5.0,
+            Duration::from_millis(10),
+        )
+        .await
+        .unwrap();
+        let events: Vec<_> = stream.collect::<Vec<_>>().await;
+
+        // SSE artifact + only the unseen snapshot artifact + releasable task.
+        assert_eq!(events.len(), 3);
+        match &events[1] {
+            Ok(A2aEvent::ArtifactUpdate { event }) => {
+                assert_eq!(event["artifact"]["artifactId"].as_str(), Some("fresh"));
+            }
+            other => panic!("expected the unseen artifact delta, got {other:?}"),
+        }
+        assert!(matches!(&events[2], Ok(A2aEvent::Task { .. })));
+    }
+
+    #[tokio::test]
+    async fn working_snapshot_without_new_artifacts_stays_quiet_until_releasable() {
+        let source = stream! {
+            yield Ok(status_event("TASK_STATE_WORKING"));
+            future::pending::<()>().await;
+        };
+        let client = Arc::new(MockClient::new(
+            Box::pin(source),
+            vec![
+                // WORKING snapshot without artifacts: nothing forwarded.
+                working_task_with_artifacts(json!([])),
+                task("TASK_STATE_COMPLETED"),
+            ],
+        ));
+
+        let stream = send_streaming_with_poll_interval(
+            client.clone(),
+            &json!({}),
+            5.0,
+            Duration::from_millis(10),
+        )
+        .await
+        .unwrap();
+        let events: Vec<_> = stream.collect::<Vec<_>>().await;
+
+        assert_eq!(events.len(), 2);
+        assert!(matches!(&events[0], Ok(A2aEvent::StatusUpdate { .. })));
+        assert!(matches!(&events[1], Ok(A2aEvent::Task { .. })));
     }
 }

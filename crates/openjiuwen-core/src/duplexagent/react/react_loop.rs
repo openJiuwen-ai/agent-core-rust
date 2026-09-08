@@ -126,8 +126,8 @@ impl ReactLoop {
 
     /// Test-only constructor that injects a pre-built [`Model`] (built via
     /// [`Model::with_client`]) so the model-invoke paths
-    /// (`invoke_plan_model_only`, `call_model_speculative`, ...) are unit-
-    /// testable without a live HTTP endpoint.
+    /// (`invoke_plan_model_only`, ...) are unit-testable without a live HTTP
+    /// endpoint.
     #[cfg(test)]
     pub fn with_model(runtime_config: ReactRuntimeConfig, model: Model) -> Self {
         Self {
@@ -381,43 +381,111 @@ impl ReactLoop {
         super::reactloop::react_force_finish_support::try_consume_force_finish(ctx)
     }
 
-    /// Mirror Java `invokePlanModelOnly`. Speculative, unrailed plan-model
-    /// invoke used by `RoutingEventHandler`'s parallel-coordination branch to
-    /// feed a [`LlmPendingResult`] into the coordinator (and onward to
+    /// Mirror Java `invokePlanModelOnly`. Speculative plan-model invoke used
+    /// by `RoutingEventHandler`'s parallel-coordination branch to feed a
+    /// [`LlmPendingResult`] into the coordinator (and onward to
     /// `run_from_pending`).
     ///
-    /// Resolves the shared session buffer (not a fresh context, to preserve
-    /// in-memory UA/TA commits), invokes the model without rails/streaming,
-    /// and wraps the response as a pending result carrying the original event
-    /// base (so `run_from_pending` can continue from iteration 1).
+    /// Goes through the same railed chain java does (107-155):
+    /// resolve shared buffer → seed initial context (history/loader) →
+    /// build callback ctx with `react_user_query` → stamp iteration 1 →
+    /// `railed_call_model` with the *speculative* (never-streaming) body
+    /// (java `invokeSpeculativeModelBody`), so BEFORE/AFTER_MODEL_CALL rails
+    /// fire. The user query is deferred (ephemeral preview) — never committed
+    /// into the buffer.
     ///
-    /// **Rust deviation**: Java takes `Event event` (base class with
+    /// **Rust deviations**: Java takes `Event event` (base class with
     /// `inputData`); rust's base [`Event`](crate::controller::schema::event::Event)
     /// has no `input_data` field, so this takes [`InputEvent`] (the concrete
     /// subclass) for [`MatcherQueryUtils::extract_query`], and forwards
     /// `event.base` (the base `Event`) into [`LlmPendingResult::new`] - the
-    /// same base java passes through.
+    /// same base java passes through. Java's engine hands out its live
+    /// `ModelContext`, so the seed + rail writeback are immediately visible to
+    /// a later `run_from_pending` `getContext`; rust's clone-based engine needs
+    /// explicit `update_context` write-backs to mirror that.
+    ///
+    /// `agent_owner` mirrors java's `BaseAgent agentOwner` (java's
+    /// `RoutingEventHandler` casts its `DuplexHostAgent` via `asBaseAgent`);
+    /// rust resolves it through [`AgentRef`], so `None` when the host agent is
+    /// not an `AgentRef` (java would throw the cast) — no rails fire.
     pub async fn invoke_plan_model_only(
         &self,
         event: &InputEvent,
         session: &crate::session::agent_session::AgentSessionApi,
         context_engine: &mut ContextEngine,
         ability_manager: &dyn crate::single_agent::ability::AbilityManager,
+        agent_owner: Option<&dyn crate::single_agent::rail::AgentRef>,
     ) -> Result<LlmPendingResult, String> {
         let query = MatcherQueryUtils::extract_query(event)
             .map_err(|e| format!("invoke_plan_model_only failed: {}", e))?;
         let config = self.runtime_config().react_config();
-        let model_context =
+        // Prefer the shared buffer: `createContext` would reload the session
+        // checkpoint and wipe in-memory UA/TA commits not yet saveContexts'd
+        // (java comment on `resolveSharedModelContext`).
+        let mut model_context =
             crate::duplexagent::react::reactloop::react_context_write_support::resolve_shared_model_context(
                 context_engine, session,
             );
+        // Java `seedInitialReactContext(session, modelContext,
+        // roundPolicy.resolveHistoryMessages())`: the speculative routing call
+        // must see the static history + loader seed without committing U.
+        let history = self.round_policy().resolve_history_messages();
+        crate::duplexagent::react::reactloop::react_context_write_support::seed_initial_react_context(
+            &self.runtime_config,
+            session,
+            &mut model_context,
+            history,
+        )
+        .await;
+        // Java's engine hands out the live object, so the seed above is
+        // immediately visible to a concurrent `run_from_pending`/barge that
+        // re-fetches `getContext`; write the clone back to mirror that.
+        context_engine.update_context(model_context.session_id(), model_context.clone());
         let tools = ability_manager.list_tool_info();
-        let ai_message = super::reactloop::react_model_invoke::ModelInvoke::new(
+        // Same ctx-snapshot pattern as `run`: the callback context borrows a
+        // clone while `model_context` is owned mutably for the railed call
+        // (rails publish/apply the real context through the writeback channel).
+        let ctx_snapshot = model_context.clone();
+        let mut ctx = super::reactloop::react_loop_utils::build_callback_context(
+            agent_owner,
+            config,
+            session,
+            &ctx_snapshot,
+        );
+        ctx.extra.insert(
+            "react_user_query".to_string(),
+            Value::String(query.clone()),
+        );
+        super::reactloop::react_model_invoke::stamp_model_call_iteration(&mut ctx, 1);
+        // Java passes a null event emitter + null stream tracker: the
+        // speculative body never streams, so both are inert placeholders.
+        let mut stream_tracker =
+            crate::duplexagent::base::remote_tool_stream_tracker::RemoteToolStreamTracker::new();
+        let railed = super::reactloop::react_model_invoke::railed_call_model(
             &self.model,
             &self.runtime_config,
+            agent_owner.and_then(|a| a.as_base_agent()),
+            &mut ctx,
+            &mut model_context,
+            &tools,
+            config,
+            Some(session),
+            None,
+            &mut stream_tracker,
+            Some(&query),
+            &[], // no staging tool messages in the plan round
+            0,   // no TA commit round
+            self.is_session_ua_atomicity_enabled(),
+            true, // speculative body (java `this::invokeSpeculativeModelBody`)
         )
-        .call_model_speculative(&model_context, &query, &tools, config)
-        .await?;
+        .await
+        .map_err(|e| format!("invoke_plan_model_only failed: {}", e))?;
+        // Write back again so rail writeback (apply_rail_context) on the clone
+        // reaches the engine entry for the pending hand-off.
+        context_engine.update_context(model_context.session_id(), model_context.clone());
+        let ai_message = railed.ok_or_else(|| {
+            "invoke_plan_model_only failed: model call skipped by rail (force finish)".to_string()
+        })?;
         Ok(LlmPendingResult::new(
             ai_message,
             UserMessage::new(&query),
@@ -495,22 +563,37 @@ impl ReactLoop {
         };
         let mut iteration = start_iteration;
         while iteration < iteration_limit {
-            // Force-finish on host supersession at iteration start.
-            let staging_ref: &[ToolMessage] = &carry.staging_t;
-            if let Some(superseded) =
-                super::reactloop::react_force_finish_support::force_finish_if_host_superseded(
-                    ctx,
-                    session,
-                    staging_ref,
-                    "iteration_start",
-                )
-            {
-                super::reactloop::react_loop_stream_support::emit_terminal_outcome(
-                    ctx,
-                    event_emitter.as_deref(),
-                    superseded.clone(),
-                );
-                return Ok(superseded);
+            // Same gate as after_model (mirrors Java `plannedAtStart`): tool
+            // calls planned by the previous model response must still run after
+            // a barge T*A*, so force-finish on host supersession only when no
+            // valid planned calls exist at iteration start.
+            let planned_at_start: Vec<ToolCall> = match carry.ai_message.as_ref() {
+                Some(ai) => match ai.tool_calls.as_deref() {
+                    Some(calls) => {
+                        super::reactloop::react_loop_utils::filter_valid_tool_calls(calls)
+                    }
+                    None => Vec::new(),
+                },
+                None => Vec::new(),
+            };
+            if planned_at_start.is_empty() {
+                // Force-finish on host supersession at iteration start.
+                let staging_ref: &[ToolMessage] = &carry.staging_t;
+                if let Some(superseded) =
+                    super::reactloop::react_force_finish_support::force_finish_if_host_superseded(
+                        ctx,
+                        session,
+                        staging_ref,
+                        "iteration_start",
+                    )
+                {
+                    super::reactloop::react_loop_stream_support::emit_terminal_outcome(
+                        ctx,
+                        event_emitter.as_deref(),
+                        superseded.clone(),
+                    );
+                    return Ok(superseded);
+                }
             }
             let all_tools = ability_manager.list_tool_info();
             let tools = self.resolve_tools_for_round(&all_tools);
@@ -558,9 +641,13 @@ impl ReactLoop {
             // Before log / UA persist / preregister / early-barge T*A*: empty ids
             // are invisible to find_dangling_tool_calls and barge mirror.
             super::reactloop::react_loop_utils::ensure_tool_call_ids(&mut valid_tool_calls);
+            // Mirrors Java ReactLoop 390-393: a background round clears
+            // unexpected tool calls when it is NOT a BG-policy round
+            // (speak-only progress) OR the policy forbids tool execution.
             if rrc::is_background_completion_round()
-                && !self.background_completion_policy().allows_tool_execution()
                 && !valid_tool_calls.is_empty()
+                && (!self.round_policy().applies_background_completion_policy()
+                    || !self.background_completion_policy().allows_tool_execution())
             {
                 log::warn!(
                     "Background completion round ignoring unexpected tool calls: {}",
@@ -765,6 +852,22 @@ impl ReactLoop {
                 &sid,
             )
             .await;
+        // FG UA-atomicity rounds commit U+A before persist (mirrors Java
+        // ReactLoop:501 maybeCommitForegroundUaBeforeForceFinish; guards inside
+        // are no-ops for background rounds).
+        let ua_listener = self.ua_commit_listener();
+        super::reactloop::react_force_finish_support::maybe_commit_foreground_ua_before_force_finish(
+            model_context,
+            ctx,
+            query,
+            progress_assistant,
+            Some(&forced),
+            ua_pair_committed,
+            &sid,
+            ua_atomicity,
+            ua_listener.as_ref(),
+        )
+        .await;
         super::reactloop::react_force_finish_support::maybe_commit_background_progress_before_force_finish(
             self.is_session_ua_atomicity_enabled(),
             ctx,
@@ -1497,7 +1600,7 @@ mod tests {
         let ability = BaseAbilityManager::new();
         let event = InputEvent::from_text("hello");
         let pending = loop_
-            .invoke_plan_model_only(&event, &session, &mut engine, &ability)
+            .invoke_plan_model_only(&event, &session, &mut engine, &ability, None)
             .await
             .expect("invoke_plan_model_only should succeed with stub model");
         assert_eq!(
@@ -1526,7 +1629,7 @@ mod tests {
         // `LlmPendingResult` doesn't impl `Debug`, so match instead of
         // `expect_err` (which would require `T: Debug`).
         match loop_
-            .invoke_plan_model_only(&event, &session, &mut engine, &ability)
+            .invoke_plan_model_only(&event, &session, &mut engine, &ability, None)
             .await
         {
             Ok(_) => panic!("file input must fail extract_query"),
@@ -1610,6 +1713,266 @@ mod tests {
         assert!(
             contents.iter().any(|c| c.contains("turn-2")),
             "turn-2 query committed, got {contents:?}"
+        );
+    }
+
+    // ---- invoke_plan_model_only railed chain (T2) ----
+
+    use std::collections::HashMap;
+    use std::future::Future;
+    use std::sync::Arc as StdArc;
+    use std::sync::Mutex as StdMutex;
+
+    use crate::session::stream::OutputSchema;
+    use crate::single_agent::agent_card::AgentCard;
+    use crate::single_agent::prompt_builder::SystemPromptBuilder;
+    use crate::single_agent::rail::AgentRail;
+
+    /// `StubPlanClient` variant that records every model-input message batch,
+    /// so tests can assert what the plan model actually saw (seed history /
+    /// deferred query).
+    struct RecordingPlanClient {
+        response: AssistantMessage,
+        seen: StdArc<StdMutex<Vec<BaseMessage>>>,
+    }
+
+    #[async_trait]
+    impl BaseModelClient for RecordingPlanClient {
+        async fn invoke(
+            &self,
+            _model: &str,
+            messages: &[BaseMessage],
+            _tools: Option<&[ToolInfo]>,
+        ) -> Result<AssistantMessage, BaseError> {
+            self.seen
+                .lock()
+                .unwrap()
+                .extend(messages.iter().cloned());
+            Ok(self.response.clone())
+        }
+
+        fn stream(
+            &self,
+            _model: &str,
+            _messages: &[BaseMessage],
+            _tools: Option<&[ToolInfo]>,
+        ) -> Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>> {
+            Box::pin(futures::stream::empty())
+        }
+    }
+
+    fn loop_with_recording_model(
+        history: Vec<BaseMessage>,
+        seen: StdArc<StdMutex<Vec<BaseMessage>>>,
+    ) -> ReactLoop {
+        let cfg = ReactRuntimeConfig::builder()
+            .react_config(ReActAgentConfig::new())
+            .system_prompt("system prompt")
+            .history_messages(history)
+            .build();
+        let model = Model::with_client(
+            Box::new(RecordingPlanClient {
+                response: AssistantMessage::new("plan-answer"),
+                seen,
+            }),
+            ModelClientConfig::new("OpenAI", "stub", "https://stub/v1"),
+            None,
+        );
+        ReactLoop::with_model(cfg, model)
+    }
+
+    #[tokio::test]
+    async fn invoke_plan_model_only_seeds_history_and_defers_query() {
+        let seen: StdArc<StdMutex<Vec<BaseMessage>>> = StdArc::new(StdMutex::new(Vec::new()));
+        let history = vec![msg("user", "历史用户消息"), msg("assistant", "历史助手消息")];
+        let loop_ = loop_with_recording_model(history, StdArc::clone(&seen));
+        let mut engine = ContextEngine::new(ContextEngineConfig::default());
+        let session = AgentSessionApi::with_id(Some("sess-seed"));
+        let ability = BaseAbilityManager::new();
+        let event = InputEvent::from_text("hello");
+        let pending = loop_
+            .invoke_plan_model_only(&event, &session, &mut engine, &ability, None)
+            .await
+            .expect("plan invoke should succeed with stub model");
+        assert_eq!(
+            pending.response().content,
+            Value::String("plan-answer".to_string())
+        );
+
+        // 1) The seed must reach the model inputs — history first, deferred
+        // query last (java `seedInitialReactContext` + `deferredQuery=query`).
+        let captured = seen.lock().unwrap().clone();
+        let contents: Vec<String> = captured
+            .iter()
+            .map(|m| m.content_str().to_string())
+            .collect();
+        assert!(
+            contents.iter().any(|c| c.contains("历史")),
+            "static history must reach the plan model, got {contents:?}"
+        );
+        assert!(
+            captured
+                .last()
+                .map(|m| m.content_str().contains("hello"))
+                .unwrap_or(false),
+            "deferred query must be the last preview message, got {contents:?}"
+        );
+
+        // 2) The engine entry mirrors java's live-object seeding: the static
+        // history is persisted for the later `run_from_pending` getContext,
+        // while the deferred U is NOT committed by the plan call.
+        let stored = engine
+            .get_context("sess-seed")
+            .expect("plan context must be written back to the engine");
+        let stored_contents: Vec<String> = stored
+            .get_messages()
+            .iter()
+            .map(|m| m.content_str().to_string())
+            .collect();
+        assert!(
+            stored_contents.iter().any(|c| c.contains("历史")),
+            "seed must persist in the shared buffer, got {stored_contents:?}"
+        );
+        assert!(
+            !stored_contents.iter().any(|c| c.contains("hello")),
+            "deferred query must not be committed by the plan call, got {stored_contents:?}"
+        );
+    }
+
+    /// Minimal `BaseAgent` + `AgentRef` probe that records every callback
+    /// event fired on it (with snapshots of `ctx.extra` + `ctx.inputs`). Java
+    /// rails observe the ctx through the agent's callback manager, so a fired
+    /// BEFORE/AFTER_MODEL_CALL pair carrying the right extras is the
+    /// rail-equivalent assertion for the plan path.
+    struct PlanRailProbe {
+        card: AgentCard,
+        ability: BaseAbilityManager,
+        prompt: SystemPromptBuilder,
+        seen: StdArc<
+            StdMutex<Vec<(AgentCallbackEvent, HashMap<String, Value>, serde_json::Value)>>,
+        >,
+    }
+
+    impl PlanRailProbe {
+        fn new(
+            seen: StdArc<
+                StdMutex<Vec<(AgentCallbackEvent, HashMap<String, Value>, serde_json::Value)>>,
+            >,
+        ) -> Self {
+            Self {
+                card: AgentCard::new("probe", "probe", "plan rail probe"),
+                ability: BaseAbilityManager::new(),
+                prompt: SystemPromptBuilder::new(),
+                seen,
+            }
+        }
+    }
+
+    #[async_trait]
+    impl BaseAgent for PlanRailProbe {
+        fn card(&self) -> &AgentCard {
+            &self.card
+        }
+        fn ability_manager(&self) -> &BaseAbilityManager {
+            &self.ability
+        }
+        fn ability_manager_mut(&mut self) -> &mut BaseAbilityManager {
+            &mut self.ability
+        }
+        fn prompt_builder(&self) -> &SystemPromptBuilder {
+            &self.prompt
+        }
+        fn prompt_builder_mut(&mut self) -> &mut SystemPromptBuilder {
+            &mut self.prompt
+        }
+        async fn register_rail(&mut self, _rail: Box<dyn AgentRail>) -> Result<(), BaseError> {
+            Ok(())
+        }
+        async fn invoke(
+            &mut self,
+            inputs: serde_json::Value,
+            _session: Option<crate::session::session::Session>,
+        ) -> Result<serde_json::Value, BaseError> {
+            Ok(inputs)
+        }
+        fn stream(
+            self: Box<Self>,
+            _inputs: serde_json::Value,
+            _session: Option<crate::session::session::Session>,
+        ) -> Pin<Box<dyn Stream<Item = OutputSchema> + Send>> {
+            Box::pin(futures::stream::empty::<OutputSchema>())
+        }
+        fn fire_callback_event<'a, 'b>(
+            &'b self,
+            event: AgentCallbackEvent,
+            ctx: &'b mut AgentCallbackContext<'a>,
+        ) -> Pin<Box<dyn Future<Output = ()> + Send + 'b>>
+        where
+            'a: 'b,
+        {
+            let seen = StdArc::clone(&self.seen);
+            let extra = ctx.extra.clone();
+            let inputs = ctx.inputs.clone();
+            Box::pin(async move {
+                seen.lock().unwrap().push((event, extra, inputs));
+            })
+        }
+    }
+
+    impl crate::single_agent::rail::AgentRef for PlanRailProbe {
+        fn as_base_agent(&self) -> Option<&dyn BaseAgent> {
+            Some(self)
+        }
+    }
+
+    #[tokio::test]
+    async fn invoke_plan_model_only_fires_model_rails_with_iteration_stamp() {
+        let seen = StdArc::new(StdMutex::new(Vec::new()));
+        let probe = PlanRailProbe::new(StdArc::clone(&seen));
+        let loop_ = loop_with_stub_model(AssistantMessage::new("plan-answer"));
+        let mut engine = ContextEngine::new(ContextEngineConfig::default());
+        let session = AgentSessionApi::with_id(Some("sess-rail"));
+        let ability = BaseAbilityManager::new();
+        let event = InputEvent::from_text("hello");
+        let pending = loop_
+            .invoke_plan_model_only(&event, &session, &mut engine, &ability, Some(&probe))
+            .await
+            .expect("plan invoke should succeed with stub model");
+        assert_eq!(
+            pending.response().content,
+            Value::String("plan-answer".to_string())
+        );
+
+        let fired = seen.lock().unwrap().clone();
+        assert_eq!(fired.len(), 2, "BEFORE + AFTER_MODEL_CALL must both fire");
+        let event_types: Vec<AgentCallbackEvent> = fired.iter().map(|(e, _, _)| *e).collect();
+        assert_eq!(
+            event_types,
+            vec![
+                AgentCallbackEvent::BeforeModelCall,
+                AgentCallbackEvent::AfterModelCall
+            ]
+        );
+        // `react_user_query` set before the call (java puts it on `extra`),
+        // iteration stamped 1 before rails (java `stampModelCallIteration(ctx, 1)`).
+        let (_, before_extra, before_inputs) = &fired[0];
+        assert_eq!(
+            before_extra.get("react_user_query"),
+            Some(&Value::String("hello".to_string()))
+        );
+        assert_eq!(before_extra.get("llm_iteration"), Some(&Value::from(1)));
+        // Prepare/finalize ran before rails: BEFORE_MODEL_CALL sees the
+        // ModelCallInputs messages (rails may rewrite them).
+        assert!(
+            before_inputs.get("messages").is_some(),
+            "BEFORE_MODEL_CALL must see prepared ModelCallInputs"
+        );
+        // AFTER_MODEL_CALL sees the response on ctx.inputs.
+        let (_, after_extra, after_inputs) = &fired[1];
+        assert_eq!(after_extra.get("llm_iteration"), Some(&Value::from(1)));
+        assert_eq!(
+            after_inputs.pointer("/response/content"),
+            Some(&Value::String("plan-answer".to_string()))
         );
     }
 }

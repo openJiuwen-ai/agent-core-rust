@@ -888,6 +888,13 @@ impl DuplexHostAgent for DuplexReActAgent {
         Some(self)
     }
 
+    fn background_completion_policy(
+        &self,
+    ) -> Option<crate::duplexagent::react::background_completion_policy::BackgroundCompletionPolicy>
+    {
+        Some(self.runtime_config.background_completion_policy().clone())
+    }
+
     fn background_completion_query_formatter(
         &self,
     ) -> Option<

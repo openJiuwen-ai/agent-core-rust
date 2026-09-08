@@ -36,7 +36,10 @@ pub(crate) async fn add_messages_to_context_with(
     let _ = model_context.add_messages(stamped).await;
 }
 
-/// Mirror Java `ReactLoop.commitLoopContext(...)`.
+/// Mirror Java `ReactLoop.commitLoopContext(...)`. The static-history /
+/// session-history-loader seed is delegated to [`seed_initial_react_context`]
+/// (java `commitLoopContext` calls `seedInitialContext`), then the non-deferred
+/// query U is appended.
 pub(crate) async fn commit_loop_context_with(
     runtime_config: &ReactRuntimeConfig,
     session: &AgentSessionApi,
@@ -48,32 +51,13 @@ pub(crate) async fn commit_loop_context_with(
     if !commit_policy.should_persist() {
         return;
     }
-    if !rrc::is_background_completion_round() && !utils::has_persisted_context(Some(model_context))
-    {
-        let history = runtime_config.history_messages();
-        if !history.is_empty() {
-            add_messages_to_context_with(
-                model_context,
-                history.to_vec(),
-                ContextWritePhase::Initial,
-                ContextCommitPolicy::Loop,
-            )
-            .await;
-        }
-        if let Some(loader) = runtime_config.session_history_loader() {
-            let agent_id = runtime_config.agent_id().unwrap_or("");
-            let loaded = loader.load(agent_id, session.session_id());
-            if !loaded.is_empty() {
-                add_messages_to_context_with(
-                    model_context,
-                    loaded,
-                    ContextWritePhase::Initial,
-                    ContextCommitPolicy::Loop,
-                )
-                .await;
-            }
-        }
-    }
+    let history = runtime_config.history_messages();
+    let static_history = if history.is_empty() {
+        None
+    } else {
+        Some(history.to_vec())
+    };
+    seed_initial_react_context(runtime_config, session, model_context, static_history).await;
     if let Some(q) = query.filter(|q| !q.trim().is_empty()) {
         if !session_ua_atomicity_enabled {
             let user_message = if rrc::is_background_completion_round() {
@@ -93,6 +77,50 @@ pub(crate) async fn commit_loop_context_with(
             add_messages_to_context_with(
                 model_context,
                 vec![user_message],
+                ContextWritePhase::Initial,
+                ContextCommitPolicy::Loop,
+            )
+            .await;
+        }
+    }
+}
+
+/// Mirror Java `ReactContextWriteSupport.seedInitialReactContext(session,
+/// modelContext, staticHistory)` (which delegates to the private
+/// `seedInitialContext`): seeds a newly created shared context before any
+/// model call — including the speculative Controller routing call — with the
+/// static history (java `roundPolicy.resolveHistoryMessages()`) followed by
+/// the session-history-loader seed.
+///
+/// Skipped on background-completion rounds and when the context already has
+/// persisted messages (`hasPersistedContext`). Writes go through
+/// `addMessagesToContext` with `ContextCommitPolicy.LOOP` +
+/// `ContextWritePhase.INITIAL` stamping (java `addReactMessages`).
+pub(crate) async fn seed_initial_react_context(
+    runtime_config: &ReactRuntimeConfig,
+    session: &AgentSessionApi,
+    model_context: &mut ModelContext,
+    static_history: Option<Vec<BaseMessage>>,
+) {
+    if rrc::is_background_completion_round() || utils::has_persisted_context(Some(model_context)) {
+        return;
+    }
+    if let Some(history) = static_history.filter(|h| !h.is_empty()) {
+        add_messages_to_context_with(
+            model_context,
+            history,
+            ContextWritePhase::Initial,
+            ContextCommitPolicy::Loop,
+        )
+        .await;
+    }
+    if let Some(loader) = runtime_config.session_history_loader() {
+        let agent_id = runtime_config.agent_id().unwrap_or("");
+        let loaded = loader.load(agent_id, session.session_id());
+        if !loaded.is_empty() {
+            add_messages_to_context_with(
+                model_context,
+                loaded,
                 ContextWritePhase::Initial,
                 ContextCommitPolicy::Loop,
             )

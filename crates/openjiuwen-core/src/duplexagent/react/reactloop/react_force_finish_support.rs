@@ -206,6 +206,45 @@ pub(crate) fn publish_staging_as_background_completion(
     last_finish
 }
 
+/// Mirror Java
+/// `ReactForceFinishSupport.maybeCommitForegroundUaBeforeForceFinish`: FG
+/// UA-atomicity rounds force-finish before `persistAssistantTurn`; commit U+A
+/// here so the user turn is not dropped and the UaCommitListener can release
+/// `SessionUaGate`.
+pub(crate) async fn maybe_commit_foreground_ua_before_force_finish(
+    context: &mut crate::context_engine::context::ModelContext,
+    ctx: &crate::single_agent::rail::AgentCallbackContext<'_>,
+    query: &str,
+    ai_message: Option<&crate::foundation::llm::message::AssistantMessage>,
+    forced: Option<&serde_json::Value>,
+    ua_pair_committed: bool,
+    session_id: &str,
+    ua_atomicity: bool,
+    listener: &dyn crate::duplexagent::ua::UaCommitListener,
+) {
+    if !ua_atomicity
+        || ua_pair_committed
+        || crate::duplexagent::schema::react_round_context::is_background_completion_round()
+        || query.trim().is_empty()
+    {
+        return;
+    }
+    let ai = resolve_force_finish_assistant(ctx, ai_message, forced);
+    let assistant = super::super::react_loop::assistant_persist_base(&ai);
+    crate::duplexagent::ua::ua_commit_helper::commit_ua_pair(
+        context,
+        query,
+        &assistant,
+        crate::duplexagent::schema::react_round_context::current_task_id()
+            .as_deref()
+            .unwrap_or(""),
+        crate::duplexagent::schema::react_round_context::current_ua_turn_seq(),
+        session_id,
+        Some(listener),
+    )
+    .await;
+}
+
 /// Mirror Java `ReactLoop.resolveForceFinishAssistant(ctx, aiMessage, forced)`.
 pub(crate) fn resolve_force_finish_assistant(
     ctx: &AgentCallbackContext<'_>,

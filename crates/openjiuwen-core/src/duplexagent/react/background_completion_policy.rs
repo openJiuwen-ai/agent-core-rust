@@ -56,6 +56,9 @@ pub struct BackgroundCompletionPolicy {
     result_delivery: ResultDelivery,
     commit_target: CommitTarget,
     mcp_terminal_mode: McpTerminalMode,
+    /// When true, intermediate `working` MCP progress is not published to the
+    /// DA speak-only React round. Mirrors Java `ignoreWorkingProgress`.
+    ignore_working_progress: bool,
 }
 
 impl Default for BackgroundCompletionPolicy {
@@ -124,6 +127,12 @@ impl BackgroundCompletionPolicy {
         self.mcp_terminal_mode == McpTerminalMode::ContinueReact
     }
 
+    /// True when intermediate `working` MCP progress should be dropped (no
+    /// LLM / context / A2A settle). Mirrors Java `ignoresWorkingProgress`.
+    pub fn ignores_working_progress(&self) -> bool {
+        self.ignore_working_progress
+    }
+
     /// Mirror Java `resolveTools`.
     pub fn resolve_tools(&self, all_tools: &[ToolInfo]) -> Vec<ToolInfo> {
         if all_tools.is_empty() || self.tool_exposure_mode == ToolExposureMode::None {
@@ -187,11 +196,16 @@ impl BackgroundCompletionPolicy {
             .and_then(|v| v.as_str())
             .map(parse_mcp_terminal_mode)
             .unwrap_or(McpTerminalMode::SpeakOnly);
+        let ignore_working_progress = map
+            .get("ignore_working_progress")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         Some(
             builder
                 .result_delivery(delivery)
                 .commit_target(commit_target)
                 .mcp_terminal_mode(mcp_terminal_mode)
+                .ignore_working_progress(ignore_working_progress)
                 .build(),
         )
     }
@@ -306,6 +320,7 @@ pub struct BackgroundCompletionPolicyBuilder {
     result_delivery: ResultDelivery,
     commit_target: CommitTarget,
     mcp_terminal_mode: McpTerminalMode,
+    ignore_working_progress: bool,
 }
 
 impl Default for BackgroundCompletionPolicyBuilder {
@@ -318,6 +333,7 @@ impl Default for BackgroundCompletionPolicyBuilder {
             result_delivery: ResultDelivery::AsyncSummary,
             commit_target: CommitTarget::IsolatedOnly,
             mcp_terminal_mode: McpTerminalMode::SpeakOnly,
+            ignore_working_progress: false,
         }
     }
 }
@@ -351,6 +367,10 @@ impl BackgroundCompletionPolicyBuilder {
         self.mcp_terminal_mode = mode;
         self
     }
+    pub fn ignore_working_progress(mut self, flag: bool) -> Self {
+        self.ignore_working_progress = flag;
+        self
+    }
     pub fn build(self) -> BackgroundCompletionPolicy {
         BackgroundCompletionPolicy {
             tool_exposure_mode: self.tool_exposure_mode,
@@ -364,6 +384,7 @@ impl BackgroundCompletionPolicyBuilder {
             result_delivery: self.result_delivery,
             commit_target: self.commit_target,
             mcp_terminal_mode: self.mcp_terminal_mode,
+            ignore_working_progress: self.ignore_working_progress,
         }
     }
 }
