@@ -6,6 +6,7 @@
 //! by the loop via callbacks so Stream support can move without changing this seam.
 
 use std::collections::HashMap;
+use std::pin::Pin;
 
 use serde_json::{Map, Value};
 
@@ -404,6 +405,28 @@ pub(crate) async fn railed_call_model<'a>(
     Ok(response)
 }
 
+/// Mirror java `ReactModelInvoke.toSingleChunk`: fold a non-streaming
+/// `AssistantMessage` into ONE `AssistantMessageChunk` so the session OUTPUT /
+/// A2A stream stays stream-shaped when the runtime does not stream.
+fn to_single_chunk(message: &AssistantMessage) -> AssistantMessageChunk {
+    AssistantMessageChunk {
+        content: match &message.content {
+            Value::String(s) => Some(s.clone()),
+            Value::Null => None,
+            other => Some(other.to_string()),
+        },
+        reasoning_content: message.reasoning_content.clone(),
+        tool_calls: message.tool_calls.clone(),
+        usage_metadata: message.usage_metadata.clone(),
+        finish_reason: message.finish_reason.clone(),
+        prompt_token_ids: message.prompt_token_ids.clone(),
+        completion_token_ids: message.completion_token_ids.clone(),
+        role: Some(message.role.clone()),
+        name: None,
+        ..AssistantMessageChunk::empty()
+    }
+}
+
 /// Resolve the effective messages/tools for a model body invocation: prefer
 /// the `ModelCallInputs` prepared by prepare/finalize (`ctx.inputs`); fall
 /// back to preview messages built from the live context. Shared by the loop
@@ -488,17 +511,23 @@ pub(crate) async fn invoke_model_body(
     } else {
         Some(&tool_list_owned)
     };
-    if runtime_config.is_llm_streaming() {
+    // Session stream-shaped gate (java `shouldStreamModel(session)`): without
+    // it the model is invoked synchronously and no chunk frames are emitted.
+    let should_stream = session
+        .map(|s| stream::should_stream_model(s))
+        .unwrap_or(false);
+    if !should_stream {
+        return model.invoke(&config.model_name, &messages, tool_list).await;
+    }
+    // Runtime `llmStreaming` gate (java 4a754ace): when the session wants a
+    // stream shape but the runtime does NOT stream (react.streaming=false),
+    // issue a single non-streaming `model.invoke` (HTTP is_stream=false) and
+    // synthesize ONE chunk so the OUTPUT / A2A stream stays stream-shaped.
+    let llm_streaming = runtime_config.is_llm_streaming();
+    if llm_streaming {
         if let Some(s) = session {
             stream_support::ensure_stream_modes(s, &[StreamMode::Output]);
         }
-    }
-    let should_stream = runtime_config.is_llm_streaming()
-        || session
-            .map(|s| stream::should_stream_model(s))
-            .unwrap_or(false);
-    if !should_stream {
-        return model.invoke(&config.model_name, &messages, tool_list).await;
     }
     let async_emitter = stream::resolve_background_async_event_emitter(ctx);
     if let Some(emitter) = event_emitter {
@@ -508,7 +537,18 @@ pub(crate) async fn invoke_model_body(
         emitter.model_call_start();
     }
     let mut chunk_index_ref: u32 = 0;
-    let mut stream = model.stream(&config.model_name, &messages, tool_list);
+    // Mirrors java `ReactModelInvoke.invokeModelBody`: real `model.stream`
+    // when llmStreaming, else one synthesized chunk from `model.invoke`.
+    let mut stream: Pin<Box<dyn futures::Stream<Item = Result<AssistantMessageChunk, crate::common::exception::BaseError>> + Send>> =
+        if llm_streaming {
+            model.stream(&config.model_name, &messages, tool_list)
+        } else {
+            let message = model.invoke(&config.model_name, &messages, tool_list).await?;
+            let single = to_single_chunk(&message);
+            Box::pin(futures::stream::iter(vec![
+                Ok::<_, crate::common::exception::BaseError>(single),
+            ]))
+        };
     let mut merged_chunk: Option<AssistantMessageChunk> = None;
     let mut stream_error: Option<crate::common::exception::BaseError> = None;
     while let Some(chunk_result) = stream.next().await {
