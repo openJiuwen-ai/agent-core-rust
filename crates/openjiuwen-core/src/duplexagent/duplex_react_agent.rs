@@ -1244,7 +1244,7 @@ mod tests {
     /// B5b (Phase 1a): `register_rail` stores into the agent's callback manager
     /// and `fire_callback_event` dispatches through it - the path the ReactLoop
     /// takes at `fire_before_invoke` (BEFORE_INVOKE) and
-    /// `complete_pending_model_with_after_rail` (BEFORE/AFTER_MODEL_CALL).
+    /// `railed_call_model` (BEFORE/AFTER_MODEL_CALL).
     /// Previously `register_rail` was a no-op and the loop fired with
     /// `firer=None`, so registered rails were inert.
     #[tokio::test]

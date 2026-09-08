@@ -614,57 +614,6 @@ pub(crate) async fn invoke_model_body(
     })
 }
 
-/// Mirror Java `ReactLoop.completePendingModelWithAfterRail`.
-pub(crate) async fn complete_pending_model_with_after_rail(
-    model: &Model,
-    runtime_config: &ReactRuntimeConfig,
-    agent: Option<&'_ dyn BaseAgent>,
-    ctx: &mut AgentCallbackContext<'_>,
-    model_context: &mut ModelContext,
-    tools: &[ToolInfo],
-    response: &AssistantMessage,
-    iteration: i32,
-    deferred_query: Option<&str>,
-    staging_t: &[ToolMessage],
-    session_ua_atomicity_enabled: bool,
-) -> Option<Value> {
-    let mi = ModelInvoke::new(model, runtime_config);
-    stamp_model_call_iteration(ctx, iteration + 1);
-    mi.prepare_model_call_inputs_query(ctx, model_context, tools, deferred_query);
-    mi.finalize_model_call_inputs(
-        ctx,
-        model_context,
-        deferred_query,
-        staging_t,
-        iteration,
-        session_ua_atomicity_enabled,
-    )
-    .await;
-    if let Ok(mut inputs) =
-        serde_json::from_value::<crate::single_agent::rail::ModelCallInputs>(ctx.inputs.clone())
-    {
-        inputs.response = serde_json::to_value(response).ok();
-        ctx.inputs = serde_json::to_value(&inputs).unwrap_or(Value::Null);
-    }
-    bind_model_call_id(ctx);
-    match agent {
-        Some(a) => {
-            a.fire_callback_event(AgentCallbackEvent::BeforeModelCall, ctx)
-                .await;
-            a.fire_callback_event(AgentCallbackEvent::AfterModelCall, ctx)
-                .await;
-        }
-        None => {
-            ctx.fire(AgentCallbackEvent::BeforeModelCall, None).await;
-            ctx.fire(AgentCallbackEvent::AfterModelCall, None).await;
-        }
-    }
-    crate::single_agent::rail_writeback::apply_model_call_force_finish(ctx);
-    let forced = force_finish::try_consume_force_finish(ctx);
-    crate::foundation::llm::model_call_id_context::clear();
-    forced
-}
-
 /// Publish the live transcript so a JNI rail sees a non-null `ctx.getContext()`.
 pub(crate) fn publish_rail_context(model_context: &ModelContext) {
     let json = serde_json::to_string(model_context.get_messages()).unwrap_or_default();

@@ -36,11 +36,11 @@ use super::react_tool_invoke as tool_invoke;
 
 /// Mutable state carried across `obtain_assistant` / `persist_assistant_turn` /
 /// `execute_tool_phase` within one `execute_loop` run. Mirrors Java
-/// `ReactLoopStages.Carry`.
+/// `ReactLoopStages.Carry` (e1bcdeb8 dropped `pendingModelRailsFired` — the
+/// pending-A AFTER_MODEL replay is gone; the plan call already fired the rails).
 pub(crate) struct Carry {
     pub query: String,
     pub ai_message: Option<AssistantMessage>,
-    pub pending_model_rails_fired: bool,
     pub ua_pair_committed: bool,
     pub skip_assistant_persist: bool,
     pub staging_t: Vec<ToolMessage>,
@@ -61,8 +61,9 @@ impl<'a> ReactLoopStages<'a> {
         Self { loop_ }
     }
 
-    /// Stage: obtain assistant for this iteration (gated resume / railed model
-    /// / pending AFTER_MODEL).
+    /// Stage: obtain assistant for this iteration (gated resume / railed
+    /// model). Mirrors Java `obtainAssistant` (e1bcdeb8: no pending-A
+    /// AFTER_MODEL replay — a resumed pending message is not re-railed here).
     ///
     /// Returns `Ok(Some(value))` for an early terminal result (force-finish or
     /// model-call skipped), `Ok(None)` to continue the loop shell.
@@ -98,7 +99,6 @@ impl<'a> ReactLoopStages<'a> {
                 // ReactGatedToolSupport.toolCallIdsOf(gatedResume)`.
                 carry.gated_resume_call_ids = gated::tool_call_ids_of(&gated);
                 carry.ai_message = Some(gated);
-                carry.pending_model_rails_fired = true;
                 log::info!(
                     "Gated tool resume: skip LLM, execute callIds={:?}, uaQuery={}",
                     carry.gated_resume_call_ids,
@@ -168,35 +168,6 @@ impl<'a> ReactLoopStages<'a> {
                     return Ok(Some(error_result));
                 }
                 carry.forced_after_model = force_finish::try_consume_force_finish(ctx);
-            }
-        } else if !carry.pending_model_rails_fired {
-            carry.pending_model_rails_fired = true;
-            let ai_ref = carry.ai_message.as_ref().unwrap();
-            let deferred_query = if self.loop_.should_defer_user_query(carry.ua_pair_committed) {
-                Some(carry.query.as_str())
-            } else {
-                None
-            };
-            let staging_ref: &[ToolMessage] = &carry.staging_t;
-            carry.forced_after_model = model_invoke::complete_pending_model_with_after_rail(
-                self.loop_.model(),
-                self.loop_.runtime_config(),
-                agent,
-                ctx,
-                model_context,
-                tools,
-                ai_ref,
-                iteration,
-                deferred_query,
-                staging_ref,
-                self.loop_.is_session_ua_atomicity_enabled(),
-            )
-            .await;
-            // AFTER_MODEL may have rewritten response via JNI writeback
-            // (demo AlignCockpitXmlToolCallsRail); prefer ctx over pending.
-            if let Some(mut updated) = model_invoke::read_model_call_response(ctx) {
-                super::super::cockpit_xml_aligner::align_assistant_message(&mut updated);
-                carry.ai_message = Some(updated);
             }
         }
         Ok(None)
@@ -532,8 +503,37 @@ impl<'a> ReactLoopStages<'a> {
                 rrc::current_task_id().as_deref().unwrap_or("-"),
                 session.map(|s| s.session_id()).unwrap_or("-"),
             ));
-            stream::emit_terminal_outcome(ctx, event_emitter, handoff_finish.clone());
-            return Ok(Some(handoff_finish));
+            // Mirrors Java e1bcdeb8: the superseded handoff exit delegates to
+            // `finishForced.finish` (NOT a bare emit) — java passes
+            // progressAssistant=carry.aiMessage, stagingT=null,
+            // flushAssistant=carry.aiMessage, closeNonUaToolResults=false so
+            // the deferred-FG UA / BG progress commit still runs before the
+            // terminal outcome. Staging is NOT flushed into the shared buffer
+            // (the newer turn already wrote T*A*).
+            let flush_assistant: Option<BaseMessage> = carry
+                .ai_message
+                .as_ref()
+                .map(super::super::react_loop::assistant_persist_base);
+            return Ok(Some(
+                self.loop_
+                    .finish_forced(
+                        ctx,
+                        model_context,
+                        session,
+                        event_emitter,
+                        &carry.query,
+                        carry.ai_message.as_ref(),
+                        flush_assistant.as_ref(),
+                        handoff_finish,
+                        carry.ua_pair_committed,
+                        &[],
+                        iteration,
+                        context_engine,
+                        self.loop_.is_session_ua_atomicity_enabled(),
+                        false,
+                    )
+                    .await,
+            ));
         }
         let tool_results_already_persisted = ctx
             .extra
