@@ -10,6 +10,11 @@
 //! JSON extra); the merged messages are written back via `rail_writeback`
 //! (same channel as `TaskScopedModelFilterRail`), since
 //! `before_model_call` receives `&AgentCallbackContext`.
+//!
+//! The splice replaces isolated persisted rows with the shared buffer —
+//! `[leading system] + [shared] + [ephemeral tail]` (java 2ccd1bc6
+//! "splice shared history without duplicating isolated UA") — so
+//! `MAIN_SHARED`-mirrored UA/TA pairs are not duplicated at the model call.
 
 use std::sync::Arc;
 
@@ -19,6 +24,7 @@ use tokio::sync::Mutex;
 
 use crate::context_engine::engine::ContextEngine;
 use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
+use crate::duplexagent::schema::message_metadata_keys::MessageMetadataKeys;
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::foundation::llm::message::BaseMessage;
 use crate::single_agent::rail::{AgentCallbackContext, AgentRail};
@@ -175,31 +181,61 @@ impl AgentRail for BackgroundHistoryRail {
         if shared_history.is_empty() {
             return;
         }
-        // Insert shared history after the last system message (mirrors Java
-        // iterating `messages` and tracking `insertIndex`).
-        let mut merged = Vec::with_capacity(messages.len() + shared_history.len());
-        let mut insert_index = 0;
-        for message in messages {
-            let is_system = message
-                .get("role")
-                .and_then(|r| r.as_str())
-                .map(|r| r == "system")
-                .unwrap_or(false);
-            merged.push(message);
-            if is_system {
-                insert_index = merged.len();
-            }
-        }
-        let mut history_values: Vec<Value> = shared_history
-            .into_iter()
-            .map(|m| serde_json::to_value(m).unwrap_or(Value::Null))
-            .filter(|v| !v.is_null())
-            .collect();
-        merged.splice(insert_index..insert_index, history_values.drain(..));
+        // Mirrors Java `spliceSharedHistory`: `[leading system] + [shared] +
+        // [ephemeral tail]`. Isolated persisted UA/TA rows are omitted so
+        // `MAIN_SHARED` mirrors are not duplicated at the splice — only the
+        // model-call scratch (deferred U*, staging T) survives from the
+        // isolated inputs.
+        let merged = splice_shared_history(&messages, &shared_history);
         let mut inputs = ctx.inputs.clone();
         inputs["messages"] = Value::Array(merged);
         crate::single_agent::rail_writeback::stash_inputs(inputs);
     }
+}
+
+/// Java `BackgroundHistoryRail.spliceSharedHistory`: leading system messages
+/// are kept, the shared history is spliced in, and only
+/// `model_call_ephemeral` rows are carried over from the isolated tail.
+fn splice_shared_history(messages: &[Value], shared_history: &[BaseMessage]) -> Vec<Value> {
+    let mut systems: Vec<Value> = Vec::new();
+    let mut ephemeral: Vec<Value> = Vec::new();
+    let mut in_leading_systems = true;
+    for message in messages {
+        let is_system = message
+            .get("role")
+            .and_then(|r| r.as_str())
+            .map(|r| r == "system")
+            .unwrap_or(false);
+        if in_leading_systems && is_system {
+            systems.push(message.clone());
+            continue;
+        }
+        in_leading_systems = false;
+        if is_ephemeral_value(message) {
+            ephemeral.push(message.clone());
+        }
+    }
+    let mut merged = Vec::with_capacity(systems.len() + shared_history.len() + ephemeral.len());
+    merged.extend(systems);
+    merged.extend(
+        shared_history
+            .iter()
+            .map(|m| serde_json::to_value(m).unwrap_or(Value::Null))
+            .filter(|v| !v.is_null()),
+    );
+    merged.extend(ephemeral);
+    merged
+}
+
+/// Java `BackgroundHistoryRail.isEphemeral`: metadata
+/// `model_call_ephemeral == true` (deferred U* / staging T rows).
+fn is_ephemeral_value(message: &Value) -> bool {
+    message
+        .get("metadata")
+        .and_then(|m| m.as_object())
+        .and_then(|meta| meta.get(MessageMetadataKeys::MODEL_CALL_EPHEMERAL_KEY))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -326,5 +362,87 @@ mod tests {
             out[0].tool_calls.as_ref().unwrap()[0].id.as_deref(),
             Some("keep")
         );
+    }
+
+    fn json_message(role: &str, content: &str, ephemeral: bool) -> serde_json::Value {
+        let mut m = serde_json::Map::new();
+        m.insert("role".to_string(), serde_json::json!(role));
+        m.insert("content".to_string(), serde_json::json!(content));
+        if ephemeral {
+            m.insert(
+                "metadata".to_string(),
+                serde_json::json!({
+                    MessageMetadataKeys::MODEL_CALL_EPHEMERAL_KEY: true
+                }),
+            );
+        }
+        serde_json::Value::Object(m)
+    }
+
+    /// Mirrors java `fullSessionDropsDuplicatedIsolatedPersistedPairs`:
+    /// `[system] + [shared rows] + [ephemeral staging T + deferred U]` — the
+    /// non-ephemeral isolated middle rows (mirrored UA/TA) are dropped.
+    #[test]
+    fn splice_drops_isolated_middle_and_keeps_ephemeral_tail() {
+        let shared = vec![
+            msg_of("user", "打开QQ音乐"),
+            msg_of("assistant", "已提交"),
+            msg_of("user", "MCP 异步任务进度通知：stage=completed"),
+            msg_of("assistant", ""),
+        ];
+        let system = json_message("system", "bg rules", false);
+        let isolated_user = json_message("user", "MCP 异步任务进度通知：stage=completed", false);
+        let isolated_assistant = json_message("assistant", "", false);
+        let staging_t = json_message("tool", "pending choice", true);
+        let deferred_u = json_message("user", "progress next=notify", true);
+        let inputs = vec![
+            system.clone(),
+            isolated_user,
+            isolated_assistant,
+            staging_t.clone(),
+            deferred_u.clone(),
+        ];
+
+        let merged = splice_shared_history(&inputs, &shared);
+        assert_eq!(merged.len(), 7);
+        assert_eq!(merged[0], system);
+        // shared rows 1-4 spliced in after the system.
+        assert_eq!(merged[1]["content"], "打开QQ音乐");
+        assert_eq!(merged[2]["content"], "已提交");
+        assert_eq!(merged[3]["content"], "MCP 异步任务进度通知：stage=completed");
+        assert_eq!(merged[4]["content"], "");
+        // ephemeral tail preserved (staging T then deferred U).
+        assert_eq!(merged[5], staging_t);
+        assert_eq!(merged[6], deferred_u);
+    }
+
+    /// Leading systems only: a system message after non-system content is not
+    /// part of the leading run (and is not ephemeral → dropped).
+    #[test]
+    fn splice_only_keeps_leading_systems() {
+        let shared = vec![msg_of("user", "Q1")];
+        let inputs = vec![
+            json_message("system", "rules", false),
+            json_message("user", "U1", false),
+            json_message("system", "late system", false),
+            json_message("user", "U2", true),
+        ];
+        let merged = splice_shared_history(&inputs, &shared);
+        assert_eq!(merged.len(), 3);
+        assert_eq!(merged[0]["content"], "rules");
+        assert_eq!(merged[1]["content"], "Q1");
+        assert_eq!(merged[2]["content"], "U2");
+    }
+
+    fn msg_of(role: &str, content: &str) -> BaseMessage {
+        BaseMessage {
+            role: role.to_string(),
+            content: serde_json::Value::String(content.to_string()),
+            name: None,
+            tool_call_id: None,
+            tool_calls: None,
+            reasoning_content: None,
+            metadata: None,
+        }
     }
 }
