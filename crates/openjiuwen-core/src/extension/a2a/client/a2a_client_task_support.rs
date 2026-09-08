@@ -16,15 +16,32 @@ use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::duplexagent::remote_a2a_stream_bridge;
 use crate::duplexagent::schema::gated_tool_call_keys::GatedToolCallKeys;
 
-use crate::extension::a2a::common::a2a_transformer_host_event::to_host_event;
 use crate::extension::a2a::common::a2a_transformer::{
     extract_task_id, is_input_required_client_event, is_releasable_client_event, is_releasable_task,
 };
+use crate::extension::a2a::common::a2a_transformer_host_event::to_host_event;
 use crate::extension::a2a::event_merger::{client_event_to_map, merge_raw_events};
 use crate::extension::a2a::{A2aClient, A2aEvent, A2aEventStream};
 
 /// Java's A2A client checks TaskStore every 500 ms while waiting for SSE.
 pub const DEFAULT_GET_TASK_POLL_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Lower bound mirroring Java `MIN_GET_TASK_POLL_INTERVAL_MILLIS = 100`.
+pub const MIN_GET_TASK_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Resolve the GetTask poll interval — mirrors Java
+/// `resolveGetTaskPollIntervalMillis` reading the system property
+/// `openjiuwen.a2a.get-task-poll-interval-seconds` (fraction seconds, default
+/// 0.5, clamped to ≥ 100 ms). Core has no JVM property access, so the
+/// non-JVM channel reads the upper-snake env var instead.
+pub fn resolve_get_task_poll_interval() -> Duration {
+    let millis = std::env::var("OPENJIUWEN_A2A_GET_TASK_POLL_INTERVAL_SECONDS")
+        .ok()
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .map(|secs| (secs * 1000.0).round() as u64)
+        .unwrap_or(500);
+    Duration::from_millis(millis.max(MIN_GET_TASK_POLL_INTERVAL.as_millis() as u64))
+}
 
 /// Reserved request key carrying the SA tool_call_id for tool-column routing.
 ///
@@ -49,9 +66,30 @@ pub async fn send_streaming(
         client,
         request,
         timeout_seconds,
-        DEFAULT_GET_TASK_POLL_INTERVAL,
+        resolve_get_task_poll_interval(),
     )
     .await
+}
+
+#[cfg(test)]
+mod poll_interval_tests {
+    use super::*;
+
+    #[test]
+    fn poll_interval_default_and_clamp() {
+        // Default 500ms when env unset; env value in fraction seconds; never
+        // below the 100ms floor (mirrors java resolveGetTaskPollIntervalMillis).
+        std::env::remove_var("OPENJIUWEN_A2A_GET_TASK_POLL_INTERVAL_SECONDS");
+        assert_eq!(resolve_get_task_poll_interval(), Duration::from_millis(500));
+        std::env::set_var("OPENJIUWEN_A2A_GET_TASK_POLL_INTERVAL_SECONDS", "0.05");
+        assert_eq!(resolve_get_task_poll_interval(), Duration::from_millis(100));
+        std::env::set_var("OPENJIUWEN_A2A_GET_TASK_POLL_INTERVAL_SECONDS", "1.25");
+        assert_eq!(
+            resolve_get_task_poll_interval(),
+            Duration::from_millis(1250)
+        );
+        std::env::remove_var("OPENJIUWEN_A2A_GET_TASK_POLL_INTERVAL_SECONDS");
+    }
 }
 
 async fn send_streaming_with_poll_interval(
