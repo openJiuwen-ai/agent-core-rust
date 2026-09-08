@@ -14,6 +14,7 @@
 
 | commit | 内容 |
 |---|---|
+| f3a8968 | T3：A2ARemoteClient 两项（discovery 模式接线 LfA2aClient::new_with_agent_card_resolver + WORKING 快照 artifact 转发） |
 | db1002a | T1：A2A merge 三件整件移植（RouteHints/EventWalk/EventResultMerger 全链重写 + ToolGate 随迁），4 差异点各配单测 |
 | 88cc94a | T2：invoke_plan_model_only 走 railedCallModel 全链（seed_initial_react_context + react_user_query + stamp iteration 1 + BEFORE/AFTER_MODEL rails + speculative 非流式 body） |
 | e9c8630 | ignore_working_progress 链（BackgroundCompletionPolicy/McpAsyncTaskProgressEventPublisher/RemoteA2aProgressSpeakBridge）；merge-shared-history 链（ReactRoundContext/ReActTaskExecutor/BackgroundHistoryRail）；ReactRoundPolicy 4 判定；前台 UA force-finish commit；ReactLoop plannedAtStart 门；拒工具 !appliesBG |
@@ -49,18 +50,17 @@ resolve → seed（history/loader，commit 路径复用同一 seed fn）→ buil
 
 ---
 
-## T3（中-大）：A2ARemoteClient 剩余两项
+## T3（中-大）✅ f3a8968：A2ARemoteClient 剩余两项
 
 **java**：`extensions/a2a/client/A2ARemoteClient.java`（937 行）。
 **rust 宿主**：`extension/a2a/client/a2a_remote_client.rs`（LfA2aClient 线级）+ `extension/a2a/client/a2a_client_task_support.rs`（协调流）+ remoteclient facade。
 
 **已完成**：轮询间隔（3eb37fe）。cancelTask 终态吞错留观察（lf cancel 对终态不报错，两侧一致）。
 
-**剩余**：
-1. **discovery 模式未接线**：java invoke 前 `resolveAgentCard`/DiscoveryRequest（agentName 校验、per-invoke 卡片获取、hasAgentCardResolver 分支）；rust 创建链只实现固定 card 直连（AgentCardResolver/well-known resolver 类型存在但悬空——`extension/a2a/client/discovery/` 现状先读）。
-2. **WORKING 快照新 artifact 转发缺**：轮询得到 `tasks/get` WORKING 快照时，新 artifact 应走 onEvent 回调；rust 轮询只收 releasable 终态。
-
-**做法**：读 java invokeStreamingViaSdk 编排（145-310 区间）+ rust 协调流，补两分支。证据：verify_result_g5.md item 6。
+**状态（f3a8968 已交）**：
+1. discovery 接线——`LfA2aClient::new_with_agent_card_resolver`（DiscoveryRequest 等价：blank agentName 拒绝 + per-invoke 重解析卡片，send_streaming 前丢缓存 SDK client）；AgentCardResolver 去默认静态 well_known 保 dyn 兼容（工厂移至 WellKnownAgentCardResolver::well_known）；工厂镜像文档同步。JNI 壳侧 per-invoke 仍走 java resolver → resolveEndpointPair 数据路径，本项补齐 rust 原生创建链等价分支。
+2. WORKING 快照转发——协调流轮询/截止前终扫改三态 poll_task_snapshot：Working 快照按 artifactId 去重后以 artifact_update delta 转发（镜像 forwardNewWorkingArtifactsFromTask + artifactToMappedUpdateEvent），SSE 错误分支保持 releasable-only。
+验证：discovery 4 单测 + task support 3 单测；a2a 系 274 + remoteclient 28 全绿；全 lib 2811 passed。
 
 ---
 
