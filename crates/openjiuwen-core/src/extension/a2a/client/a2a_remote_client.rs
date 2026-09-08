@@ -13,6 +13,17 @@
 //! card from the network — it only reads `supported_interfaces` and negotiates
 //! a transport, which is exactly the direct-connect behavior we want.
 //!
+//! ## Discovery mode (per-invoke card fetch)
+//! [`LfA2aClient::new_with_agent_card_resolver`] mirrors Java
+//! `A2ARemoteClient`'s `agentCardResolver` discovery branch
+//! (`resolveDiscoveryRequest` → `resolveEffectiveCard`): the remote agent
+//! card is resolved through an [`AgentCardResolver`]
+//! (`WellKnownAgentCardResolver` for the well-known URI) by agent name every
+//! time an SDK client is built (per invoke — the cached client is dropped
+//! before each `send_streaming`, like Java building a fresh client per
+//! invoke), instead of a fixed card. The wire endpoint comes from the
+//! resolved card's interfaces.
+//!
 //! ## Lifecycle
 //! The LF client is constructed lazily on the first call (so a freshly-created
 //! `LfA2aClient` that's never used doesn't open a connection). Held behind a
@@ -32,6 +43,7 @@ use futures::StreamExt;
 use tokio::sync::Mutex;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::extension::a2a::client::discovery::card::AgentCardResolver;
 use crate::extension::a2a::http::build_client_factory;
 use crate::extension::a2a::transformer;
 use crate::extension::a2a::{
@@ -39,11 +51,23 @@ use crate::extension::a2a::{
     DEFAULT_OUTPUT_MODES, DEFAULT_TIMEOUT,
 };
 
+/// Java `A2ARemoteClient.DiscoveryRequest` — the per-invoke card discovery
+/// mode: instead of a fixed card the client resolves the remote agent card
+/// (well-known URI or a host resolver) by agent name every time an SDK client
+/// is built.
+struct DiscoveryRequest {
+    agent_name: String,
+    resolver: Arc<dyn AgentCardResolver>,
+}
+
 /// A2A client backed by `a2a_client_lf`.
 pub struct LfA2aClient {
     config: Arc<A2aClientConfig>,
     /// Lazily-constructed LF client. `None` until first use / after destroy.
     inner: Mutex<Option<A2AClient<Box<dyn Transport>>>>,
+    /// Java `A2ARemoteClient.discoveryRequest` — `None` = fixed-card
+    /// direct-connect mode.
+    discovery: Option<DiscoveryRequest>,
 }
 
 impl LfA2aClient {
@@ -51,24 +75,97 @@ impl LfA2aClient {
         Self {
             config: Arc::new(config),
             inner: Mutex::new(None),
+            discovery: None,
         }
     }
 
-    /// Build the LF client: local `AgentCard` + `create_from_card`.
+    /// Discovery-mode constructor — mirrors Java `A2ARemoteClient(config)`
+    /// entering the `resolveDiscoveryRequest` branch: the remote agent card is
+    /// resolved by `agent_name` through `resolver` when the SDK client is
+    /// built (per invoke, like Java's per-invoke `resolveEffectiveCard`),
+    /// instead of using a fixed card.
+    ///
+    /// A blank `agent_name` is rejected like Java's
+    /// `"agentName or config.id is required when using agentCardResolver"`.
+    /// `config.endpoint` is only used for the local TLS/auth decision — the
+    /// wire endpoint comes from the resolved card's interface.
+    pub fn new_with_agent_card_resolver(
+        config: A2aClientConfig,
+        agent_name: impl Into<String>,
+        resolver: Arc<dyn AgentCardResolver>,
+    ) -> Result<Self, BaseError> {
+        let agent_name = agent_name.into();
+        if agent_name.trim().is_empty() {
+            return Err(build_error(
+                StatusCode::RemoteAgentExecutionError,
+                "agentName or config.id is required when using agentCardResolver",
+            ));
+        }
+        Ok(Self {
+            config: Arc::new(config),
+            inner: Mutex::new(None),
+            discovery: Some(DiscoveryRequest {
+                agent_name: agent_name.trim().to_string(),
+                resolver,
+            }),
+        })
+    }
+
+    /// Whether this client resolves its card through discovery per invoke.
+    pub fn is_discovery_mode(&self) -> bool {
+        self.discovery.is_some()
+    }
+
+    /// Build the LF client. Fixed-card mode uses the configured/local card;
+    /// discovery mode resolves the remote agent card first (Java
+    /// `resolveEffectiveCard` → `A2aClientSpecMapper.toAgentCard`).
     async fn build_client(&self) -> Result<A2AClient<Box<dyn Transport>>, BaseError> {
-        // Prefer a real card from the config (java `config.kwargs.card` →
-        // `A2AAgentCardAdapter.toA2aAgentCard`); fall back to a placeholder only
-        // when none was supplied. Java gold never advertises a hard-coded card:
-        // it folds the local agent's description / input-output params into the
-        // advertised A2A card so the remote knows what this agent supports.
-        let card = match self.config.card.as_ref() {
-            Some(card_json) => {
-                match transformer::openjiuwen_agent_card_to_a2a(card_json, &self.config.endpoint) {
-                    Some(card) => card,
+        let card = match &self.discovery {
+            Some(discovery) => {
+                let raw = discovery
+                    .resolver
+                    .get_agent_card(&discovery.agent_name)
+                    .await
+                    .map_err(|e| {
+                        build_error(
+                            StatusCode::RemoteAgentExecutionError,
+                            format!(
+                                "a2a discovery failed for agent '{}': {}",
+                                discovery.agent_name,
+                                e.message()
+                            ),
+                        )
+                    })?;
+                serde_json::from_str::<AgentCard>(&raw).map_err(|e| {
+                    build_error(
+                        StatusCode::RemoteAgentExecutionError,
+                        format!(
+                            "a2a discovery card parse failed for agent '{}': {}",
+                            discovery.agent_name, e
+                        ),
+                    )
+                })?
+            }
+            None => {
+                // Prefer a real card from the config (java `config.kwargs.card` →
+                // `A2AAgentCardAdapter.toA2aAgentCard`); fall back to a placeholder
+                // only when none was supplied. Java gold never advertises a
+                // hard-coded card: it folds the local agent's description /
+                // input-output params into the advertised A2A card so the remote
+                // knows what this agent supports.
+                match self.config.card.as_ref() {
+                    Some(card_json) => {
+                        match transformer::openjiuwen_agent_card_to_a2a(
+                            card_json,
+                            &self.config.endpoint,
+                        ) {
+                            Some(card) => card,
+                            None => placeholder_agent_card(&self.config.endpoint),
+                        }
+                    }
                     None => placeholder_agent_card(&self.config.endpoint),
                 }
             }
-            None => placeholder_agent_card(&self.config.endpoint),
         };
         // Factory carries our TLS-configured transport + auth-header interceptor
         // (java: A2aHttpClients.create → A2aTransportHttpClientSupport +
@@ -130,6 +227,12 @@ impl A2aClient for LfA2aClient {
         // contend briefly here, matching the MCP client's locking pattern.
         let stream = {
             let mut guard = self.inner.lock().await;
+            // Discovery mode: every invoke resolves the card afresh (java
+            // builds a new SDK client per invoke with a freshly resolved
+            // effective card), so drop the cached client before building.
+            if self.discovery.is_some() {
+                guard.take();
+            }
             if guard.is_none() {
                 let client = self.build_client().await?;
                 *guard = Some(client);
@@ -320,3 +423,124 @@ fn timeout_secs(secs: f32) -> Option<std::time::Duration> {
 }
 
 const _DEFAULT_TIMEOUT: f32 = DEFAULT_TIMEOUT;
+
+#[cfg(test)]
+mod discovery_mode_tests {
+    use super::*;
+    use crate::extension::a2a::client::discovery::card::AgentCardResolver;
+    use std::sync::Mutex as StdMutex;
+
+    /// Resolver recording every `get_agent_card` invocation (agent name) and
+    /// returning a canned payload — proves discovery-mode plumbing without
+    /// network access.
+    struct RecordingResolver {
+        calls: Arc<StdMutex<Vec<String>>>,
+        payload: String,
+    }
+
+    #[async_trait]
+    impl AgentCardResolver for RecordingResolver {
+        async fn get_agent_card(&self, agent_name: &str) -> Result<String, BaseError> {
+            self.calls.lock().unwrap().push(agent_name.to_string());
+            Ok(self.payload.clone())
+        }
+    }
+
+    fn recording(payload: &str) -> (Arc<StdMutex<Vec<String>>>, Arc<dyn AgentCardResolver>) {
+        let calls = Arc::new(StdMutex::new(Vec::new()));
+        let resolver = Arc::new(RecordingResolver {
+            calls: Arc::clone(&calls),
+            payload: payload.to_string(),
+        });
+        (calls, resolver as Arc<dyn AgentCardResolver>)
+    }
+
+    #[test]
+    fn discovery_constructor_rejects_blank_agent_name() {
+        let (_calls, resolver) = recording("{}");
+        // Mirrors java `IllegalArgumentException("agentName or config.id is
+        // required when using agentCardResolver")`.
+        let err = match LfA2aClient::new_with_agent_card_resolver(
+            A2aClientConfig::new(""),
+            "   ",
+            resolver,
+        ) {
+            Ok(_) => panic!("blank agent name must be rejected"),
+            Err(e) => e,
+        };
+        assert!(
+            err.message().contains("agentName or config.id is required"),
+            "got: {}",
+            err.message()
+        );
+        assert!(LfA2aClient::new_with_agent_card_resolver(
+            A2aClientConfig::new(""),
+            "nav-agent",
+            recording("{}").1,
+        )
+        .is_ok());
+    }
+
+    #[tokio::test]
+    async fn discovery_mode_resolves_card_through_resolver_before_use() {
+        // The resolver returns a non-card payload: the client must fail on
+        // card parse (before any wire call) and surface the agent name.
+        let (calls, resolver) = recording("{not-an-agent-card");
+        let client =
+            LfA2aClient::new_with_agent_card_resolver(A2aClientConfig::new(""), "remote-a", resolver)
+                .unwrap();
+        assert!(client.is_discovery_mode());
+
+        let err = match client
+            .send_streaming(&serde_json::json!({}), 0.05)
+            .await
+        {
+            Ok(_) => panic!("non-card payload must fail the discovery build"),
+            Err(e) => e,
+        };
+        assert!(
+            err.message()
+                .contains("discovery card parse failed for agent 'remote-a'"),
+            "got: {}",
+            err.message()
+        );
+        assert_eq!(calls.lock().unwrap().as_slice(), &["remote-a".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn discovery_mode_re_resolves_card_per_invoke() {
+        // Mirrors java building a fresh SDK client with a freshly resolved
+        // effective card for every invoke: the resolver is consulted again on
+        // the second send_streaming even after the first client was built.
+        let (calls, resolver) = recording("{bad");
+        let client =
+            LfA2aClient::new_with_agent_card_resolver(A2aClientConfig::new(""), "remote-b", resolver)
+                .unwrap();
+
+        let _ = client.send_streaming(&serde_json::json!({}), 0.05).await;
+        let _ = client.send_streaming(&serde_json::json!({}), 0.05).await;
+        assert_eq!(
+            calls.lock().unwrap().as_slice(),
+            &["remote-b".to_string(), "remote-b".to_string()]
+        );
+    }
+
+    /// Fixed-card mode must not consult any resolver (no discovery overhead).
+    #[tokio::test]
+    async fn fixed_card_mode_skips_resolution() {
+        let (calls, resolver) = recording("{}");
+        let client = LfA2aClient::new(A2aClientConfig::with_streaming("http://127.0.0.1:1", false));
+        assert!(!client.is_discovery_mode());
+        // Connection refused on port 1 — build path must never parse the card.
+        let err = match client
+            .send_message(&serde_json::json!({}), 0.1)
+            .await
+        {
+            Ok(_) => panic!("no server on port 1; send must fail"),
+            Err(e) => e,
+        };
+        assert!(calls.lock().unwrap().is_empty());
+        assert!(!err.message().contains("discovery"), "got: {}", err.message());
+        let _ = resolver;
+    }
+}
