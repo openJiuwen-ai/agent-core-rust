@@ -27,6 +27,7 @@ use serde_json::Value;
 
 use crate::duplexagent::base::remote_tool_stream_tracker::RemoteToolStreamTracker;
 use crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter;
+use crate::extension::a2a::common::a2a_map_utils;
 
 /// `(session_id, tool_call_id, tool_name, delta, display_style) -> accepted`
 pub type LivePushHandler =
@@ -227,8 +228,11 @@ pub fn forward_host_event_for_call(
     if tool_name.trim().is_empty() {
         return;
     }
-    let delta = state.tracker.to_incremental_delta(&call_id, &text);
-    if delta.trim().is_empty() {
+    // Mirrors Java `RemoteA2aStreamBridge.forward`: apply the delta under the
+    // tracker's `(stream, seq, apply)` identity and skip when it produced no
+    // visible chunk.
+    let applied = state.tracker.apply_delta(&call_id, &text);
+    if applied.is_blank() {
         return;
     }
     let display_style = resolve_display_style(event);
@@ -243,7 +247,7 @@ pub fn forward_host_event_for_call(
         &session_id,
         &call_id,
         &tool_name,
-        &delta,
+        &applied.text,
         display_style.as_deref(),
     );
     log::info!(
@@ -253,21 +257,27 @@ pub fn forward_host_event_for_call(
         tool_name,
         display_style,
         if live { "live_push" } else { "emitter" },
-        delta.len()
+        applied.text.len()
     );
     if !live {
-        emitter.tool_result_text_delta(
+        // Java passes `applied.seq()` + `applied.apply().wireName()` into the
+        // emitter so delta frames carry the `seq` / `apply` stream identity.
+        emitter.tool_result_text_delta_with_seq(
             &call_id,
             &tool_name,
-            &delta,
+            &applied.text,
             display_style.as_deref(),
             status,
+            Some(applied.seq),
+            Some(applied.apply.wire_name()),
         );
     }
 }
 
-/// After streaming ends, emit any final `output`/`response` not already pushed.
-/// (Former Java `RemoteA2aStreamBridge.flushFinalOutput`; Java bridge deleted.)
+/// After streaming ends, emit any final merged `output`/`response` not already
+/// pushed as deltas — mirrors Java `RemoteA2aStreamBridge.flushFinalOutput`
+/// (`tracker.applySnapshot` semantics: the snapshot chunk is emitted once per
+/// stream, and is blank when the same text already streamed).
 pub fn flush_final_output(result: &Value, fallback_tool_name: &str) {
     flush_final_output_for_call(result, fallback_tool_name, None);
 }
@@ -278,19 +288,94 @@ pub fn flush_final_output_for_call(
     fallback_tool_name: &str,
     tool_call_id: Option<&str>,
 ) {
-    let mut event = serde_json::Map::new();
-    if let Some(output) = result.get("output") {
-        event.insert("output".to_string(), output.clone());
-    } else if let Some(response) = result.get("response") {
-        event.insert("output".to_string(), response.clone());
-    } else {
+    let output = match result.as_object() {
+        Some(map) => map.get("output").or_else(|| map.get("response")),
+        None => None,
+    };
+    let Some(output) = output.filter(|v| !v.is_null()) else {
+        return;
+    };
+    let text = match output {
+        Value::String(s) if !s.trim().is_empty() => s.clone(),
+        Value::String(_) => return,
+        other => {
+            let s = other.to_string();
+            if s.trim().is_empty() {
+                return;
+            }
+            s
+        }
+    };
+
+    let mut guard = bridges().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(key) = resolve_slot_key(&guard, tool_call_id, fallback_tool_name) else {
+        log::info!(
+            "[BARGE-ATTR] bridge_flush miss reason=no_slot preferredCallId={:?} toolName={} slotCount={}",
+            tool_call_id,
+            fallback_tool_name,
+            guard.len()
+        );
+        return;
+    };
+    let Some(state) = guard.get_mut(&key) else {
+        return;
+    };
+    let emitter = match state.emitter.clone() {
+        Some(e) => e,
+        None => {
+            log::info!(
+                "[BARGE-ATTR] bridge_flush miss reason=no_emitter toolCallId={} toolName={}",
+                key,
+                fallback_tool_name
+            );
+            return;
+        }
+    };
+    let session_id = state.session_id.clone();
+    let call_id = state.tool_call_id.clone();
+    let mut tool_name = state.tool_name.clone();
+    if tool_name.trim().is_empty() {
+        tool_name = fallback_tool_name.to_string();
+    }
+    if tool_name.trim().is_empty() {
         return;
     }
-    event.insert(
-        "metadata".to_string(),
-        serde_json::json!({"display_style": "result"}),
+    // Java `flushFinalOutput`: `applied = tracker.applySnapshot(callId, text)`;
+    // a blank chunk (same text already streamed, or snapshot already emitted)
+    // means nothing new to push.
+    let applied = state.tracker.apply_snapshot(&call_id, &text);
+    if applied.is_blank() {
+        return;
+    }
+    drop(guard);
+    let live = invoke_live_push(
+        &session_id,
+        &call_id,
+        &tool_name,
+        &applied.text,
+        Some("result"),
     );
-    forward_host_event_for_call(&Value::Object(event), fallback_tool_name, tool_call_id);
+    log::info!(
+        "[BARGE-ATTR] bridge_flush hit sessionId={} toolCallId={} toolName={} path={} textLen={}",
+        session_id,
+        call_id,
+        tool_name,
+        if live { "live_push" } else { "emitter" },
+        applied.text.len()
+    );
+    if !live {
+        // Java emits with display_style="result", status=null, plus the
+        // snapshot chunk's seq + apply wire name.
+        emitter.tool_result_text_delta_with_seq(
+            &call_id,
+            &tool_name,
+            &applied.text,
+            Some("result"),
+            None,
+            Some(applied.seq),
+            Some(applied.apply.wire_name()),
+        );
+    }
 }
 
 fn invoke_live_push(
@@ -434,21 +519,11 @@ fn extract_artifact_text(event: &Value) -> Option<String> {
     }
 }
 
+/// `A2aMapUtils.extractTextFromParts` — delegates to the shared java mirror
+/// (parts joined with `\n`, `text`/`TEXT`/`content` keys + nested text maps,
+/// string parts) so multi-part artifact text matches the java bridge exactly.
 fn extract_text_from_parts(parts: &Value) -> Option<String> {
-    let arr = parts.as_array()?;
-    let mut out = String::new();
-    for part in arr {
-        if let Some(t) = part.get("text").and_then(|v| v.as_str()) {
-            out.push_str(t);
-        } else if let Some(t) = part.as_str() {
-            out.push_str(t);
-        }
-    }
-    if out.is_empty() {
-        None
-    } else {
-        Some(out)
-    }
+    a2a_map_utils::extract_text_from_parts(parts)
 }
 
 fn resolve_display_style(event: &Value) -> Option<String> {

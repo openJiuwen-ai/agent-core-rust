@@ -164,16 +164,19 @@ pub(crate) fn write_stream_chunk(
     if chunk_text.is_empty() {
         return;
     }
-    if let Some(session) = session {
-        if super::react_force_finish_support::is_current_host_superseded(session) {
-            log::info!(
-                "[BARGE-ATTR] write_stream_chunk skip host_superseded sessionId={}",
-                session.session_id()
-            );
-            return;
-        }
-    }
-    let delta = stream_tracker.to_incremental_delta("llm-output", &chunk_text);
+    // Java `writeStreamChunk` increments the chunk counter BEFORE any use and
+    // applies the delta under that explicit seq — the same seq feeds the
+    // emitter frames and the OUTPUT schema (java d6e22fb9).
+    let seq = *chunk_index_ref;
+    *chunk_index_ref = seq.wrapping_add(1);
+    let delta = stream_tracker
+        .apply(
+            "llm-output",
+            seq as i64,
+            Some(crate::duplexagent::base::remote_tool_stream_tracker::ApplyMode::Delta),
+            &chunk_text,
+        )
+        .text;
     if delta.trim().is_empty() {
         return;
     }
@@ -188,11 +191,13 @@ pub(crate) fn write_stream_chunk(
             }
         }
     }
-    if let Some(emitter) = async_emitter {
-        emitter.text_delta(&delta);
-    }
+    // Mirrors Java emitter order: FG `AgentStreamEventEmitter` first, then the
+    // background async emitter — both receive `(delta, seq, APPLY_DELTA)`.
     if let Some(emitter) = event_emitter {
-        emitter.text_delta(&delta);
+        emitter.text_delta_with_seq(&delta, Some(seq as i64), Some(crate::duplexagent::stream::agent_stream_event::AgentStreamEvent::APPLY_DELTA));
+    }
+    if let Some(emitter) = async_emitter {
+        emitter.text_delta_with_seq(&delta, Some(seq as i64), Some(crate::duplexagent::stream::agent_stream_event::AgentStreamEvent::APPLY_DELTA));
     }
     if let Some(session) = session {
         if stream_support::has_output_stream(session) {
@@ -203,14 +208,12 @@ pub(crate) fn write_stream_chunk(
                 "content": delta,
                 "result_type": "answer",
             });
-            let schema =
-                crate::session::stream::OutputSchema::new("llm_output", *chunk_index_ref, payload);
+            let schema = crate::session::stream::OutputSchema::new("llm_output", seq, payload);
             if let Some(task_scoped) = rrc::current_task_scoped_session() {
                 let _ = task_scoped.write_stream_sync(schema);
             } else {
                 let _ = session.write_stream_sync(schema);
             }
-            *chunk_index_ref += 1;
         }
     }
 }

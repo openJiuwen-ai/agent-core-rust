@@ -522,20 +522,18 @@ impl ReactLoop {
         let agent: Option<&dyn BaseAgent> = agent_owner.and_then(|a| a.as_base_agent());
         let mut stream_tracker =
             crate::duplexagent::base::remote_tool_stream_tracker::RemoteToolStreamTracker::new();
-        // java `pendingModelRailsFired = firstAiMessage == null` (ReactLoop:
-        // "When starting with a pending A, AFTER_MODEL still needs to run
-        // once"): false when resuming from a pending message, so the first
-        // iteration completes it with the AFTER_MODEL rail; true on the fresh
-        // path, where the railed model call already fired AFTER_MODEL.
+        // Java e1bcdeb8 removed the pending-A AFTER_MODEL replay entirely:
+        // the plan/speculative call already fired AFTER_MODEL inside
+        // `railedCallModel`, so a resumed pending message is NOT railed a
+        // second time here (`obtain_assistant` skips non-null aiMessage).
         // `firstAiMessage` is moved into `ai_message`, so capture the pre-move
-        // flag for the `fromPendingReplay` predicate below.
+        // flag for the `fromPendingReplay` log predicate below.
         let had_first_ai_message = first_ai_message.is_some();
         let event_emitter =
             super::reactloop::react_loop_stream_support::resolve_stream_event_emitter(ctx);
         let mut carry = super::reactloop::react_loop_stages::Carry {
             query,
             ai_message: first_ai_message,
-            pending_model_rails_fired: !had_first_ai_message,
             ua_pair_committed: ua_pair_pre_committed,
             skip_assistant_persist: ua_pair_pre_committed,
             staging_t: Vec::new(),
