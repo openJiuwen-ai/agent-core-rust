@@ -14,6 +14,7 @@
 
 | commit | 内容 |
 |---|---|
+| 88cc94a | T2：invoke_plan_model_only 走 railedCallModel 全链（seed_initial_react_context + react_user_query + stamp iteration 1 + BEFORE/AFTER_MODEL rails + speculative 非流式 body） |
 | e9c8630 | ignore_working_progress 链（BackgroundCompletionPolicy/McpAsyncTaskProgressEventPublisher/RemoteA2aProgressSpeakBridge）；merge-shared-history 链（ReactRoundContext/ReActTaskExecutor/BackgroundHistoryRail）；ReactRoundPolicy 4 判定；前台 UA force-finish commit；ReactLoop plannedAtStart 门；拒工具 !appliesBG |
 | eba2327 | RemoteToolStreamTracker 重写为 Java seq/apply 身份跟踪（ApplyMode/AppliedChunk/apply/applyDelta/applySnapshot/seenSeq） |
 | b938e1d | RedisA2aTaskStore id 升序 tie-break + create blank-id 校验 |
@@ -47,23 +48,15 @@
 
 ---
 
-## T2（大）：ReactLoop.invoke_plan_model_only 全链
+## T2（大）✅ 88cc94a：ReactLoop.invoke_plan_model_only 全链
 
 **java**：`core/duplexagent/react/ReactLoop.java` `invokePlanModelOnly`（107-155 行）。
 
-**rust 宿主**：`react/react_loop.rs` `invoke_plan_model_only`（400-427 行，当前直连 `call_model_speculative` 裸调）。
+**rust 宿主**：`react/react_loop.rs` `invoke_plan_model_only` + `reactloop/react_context_write_support.rs::seed_initial_react_context`（新增）+ `react_model_invoke.rs`（railed 增 speculative body）。
 
-**缺口**：java 走 `railedCallModel` 全链：
-1. `contextWrite.resolveSharedModelContext(engine, session, roundPolicy.resolveProcessorSpecs())`
-2. `contextWrite.seedInitialReactContext(session, modelContext, roundPolicy.resolveHistoryMessages())`
-3. `ReactLoopUtils.buildCallbackContext(agentOwner, config, session, modelContext)` → extra 设 react_user_query
-4. `ReactModelInvoke.stampModelCallIteration(ctx, 1)`
-5. `modelInvoke.railedCallModel(...)`（rails BEFORE_MODEL/AFTER + model body）
-rust 现直接 `ModelInvoke::call_model_speculative`（无 rails/ctx seed/history/iteration stamp）。
-
-**rust 已有材料**：`react_model_invoke.rs::railed_call_model`（308）、`build_callback_context`（react_loop_utils.rs:153）、`stamp_model_call_iteration`（react_model_invoke.rs:270）。缺：rust 的 seed-initial-context / history 组装与 railed 参数接线。参照 react_loop 其它 run 路径如何 seed。
-
-**验证**：`invoke_plan_model_only` 单测（rails 被 fire、iteration=1 写入 extra、history seed 生效）。附带 log-only 项：`[LLM-WIRE-OUT]`/`[DUPLEX-CONFIG]` 日志标签缺失（可同批或后置）。
+**状态（88cc94a 已交）**：原 5 项缺口全收——
+resolve → seed（history/loader，commit 路径复用同一 seed fn）→ build_callback_context（react_user_query extra）→ stamp iteration 1 → railed_call_model（agent 经 AgentRef::as_base_agent，speculative=true 走新 invoke_speculative_model_body 永不流式）→ engine 双次 update_context 回写（seed 后 + rail writeback 后，对齐 java 活对象）；删零消费 call_model_speculative。验证：新增 2 单测（seed/query-defer、rails 触发 + llm_iteration=1）+ 全 lib 2770 passed。
+**后置（未做）**：log-only 项 `[LLM-WIRE-OUT]`（loop body 处，java invokeModelBody wrapper 内）`/`[DUPLEX-CONFIG]`（run/runFromPending，需 agentOwner 的 DuplexControllerConfig，rust run 尚无该配置线）。
 
 ---
 
