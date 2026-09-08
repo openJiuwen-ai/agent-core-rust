@@ -66,8 +66,6 @@ use crate::duplexagent::delegation::remote_delegation_mcp_task_lifecycle_registr
 use crate::duplexagent::matcher::coordinator::llm_pending_task_registry;
 use crate::duplexagent::react::react_loop::{ReactLoop, REACT_LLM_OUTPUT_STREAMED};
 use crate::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor;
-use crate::duplexagent::schema::async_delegation_bridge;
-use crate::duplexagent::schema::async_delegation_bridge_registry;
 use crate::duplexagent::schema::background_delegation_completion_payload::BackgroundDelegationCompletionPayload;
 use crate::duplexagent::schema::deferred_a2a_handoff_settle as deferred_a2a_settle;
 use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
@@ -76,12 +74,6 @@ use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelega
 use crate::duplexagent::stream::agent_stream_session_support as stream_support;
 use crate::session::agent_session::{AgentSessionApi, TaskScopedAgentSessionApi};
 use crate::single_agent::ability::AbilityManager;
-
-/// Deferred A2A handoff settle result-type literal. The rust
-/// `RESULT_TYPE_DELEGATION_PROGRESS` const in `deferred_a2a_handoff_settle` is
-/// private; mirror its value here (mirrors Java
-/// `DeferredA2aHandoffSettle.RESULT_TYPE_DELEGATION_PROGRESS`).
-const RESULT_TYPE_DELEGATION_PROGRESS: &str = "delegation_progress";
 
 /// Executes `react` tasks via [`ReactLoop`]. Mirrors Java
 /// `ReActTaskExecutor extends TaskExecutor`.
@@ -294,10 +286,14 @@ impl ReActTaskExecutor {
                             }
                             settle_deferred_a2a_handoff(&task, result);
                         } else if mcp_async_progress {
-                            // Terminal `continue_react` rounds skip the
-                            // speak-only settle path; close the deferred A2A
-                            // slot when the background chain exits (mirrors
-                            // Java ReActTaskExecutor → McpContinueReactA2aSettleSupport).
+                            // Mark the MCP lifecycle terminal, then close the
+                            // deferred A2A slot when the background chain exits
+                            // (mirrors Java ReActTaskExecutor success branch:
+                            // `markMcpProgressTerminalIfNeeded` →
+                            // `maybeSettleAfterProgressReact`).
+                            mark_mcp_progress_terminal_if_needed(
+                                mcp_progress_payload.as_ref(),
+                            );
                             crate::duplexagent::react::mcp_continue_react_a2a_settle_support::maybe_settle_after_progress_react(
                                 react_loop.background_completion_policy(),
                                 mcp_progress_payload.as_ref(),
@@ -636,6 +632,21 @@ fn settle_deferred_a2a_handoff(task: &Task, result: &Value) {
         }
     }
 
+    // MCP async-handoff background round: UI-only for the terminal answer —
+    // but mid-flight `delegation_progress` must still reach SA (then rearm the
+    // slot). Mirrors Java `shouldSkipMcpLongHangBackgroundSettle` (1ac14fd6).
+    if should_skip_mcp_long_hang_background_settle(
+        task,
+        &a2a_task_id_str,
+        settle.get("result_type"),
+    ) {
+        log::info!(
+            "[DEFERRED-SETTLE] skip background complete; MCP long-hang owns a2aTaskId={}",
+            a2a_task_id_str
+        );
+        return;
+    }
+
     // Ensure a result_type (default "answer").
     let rt_blank = settle
         .get("result_type")
@@ -682,47 +693,54 @@ fn settle_deferred_a2a_handoff(task: &Task, result: &Value) {
         }
     }
 
-    // MCP long-hang still owns this A2A task: publish startup text as progress
-    // and keep the stream open for working / input_required / cancelled /
-    // completed.
-    let rt_str = settle
-        .get("result_type")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    if async_delegation_bridge_registry::default_registry()
-        .has_bridge_for_a2a_task_id(&a2a_task_id_str)
-        && !is_input_required_type(rt_str)
-        && !"error".eq_ignore_ascii_case(rt_str)
-    {
-        settle.insert(
-            "result_type".to_string(),
-            Value::String(RESULT_TYPE_DELEGATION_PROGRESS.to_string()),
-        );
-        let mut meta = match settle.get("_meta") {
-            Some(Value::Object(m)) => stringify_meta(m),
-            _ => Map::new(),
-        };
-        meta.entry("stage".to_string())
-            .or_insert(Value::String("working".to_string()));
-        settle.insert("_meta".to_string(), Value::Object(meta));
-    }
-
     deferred_a2a_settle::complete(&a2a_task_id_str, Some(Value::Object(settle)));
 }
 
-/// Whether a result-type value denotes `input_required` (case-insensitive,
-/// trimmed). Mirrors Java `isInputRequiredType`.
-fn is_input_required_type(result_type: &str) -> bool {
-    "input_required".eq_ignore_ascii_case(result_type.trim())
+/// Whether the MCP long-hang BG complete should skip deferred settle —
+/// mirrors Java `shouldSkipMcpLongHangBackgroundSettle`: skip only when the
+/// round came from an MCP async handoff (`_meta.mcp_task_id` stamped), the
+/// deferred slot is still open, and the result is NOT mid-flight
+/// `delegation_progress` (that still settles so a barge-superseded notify can
+/// reach SA, then the slot is rearmed).
+fn should_skip_mcp_long_hang_background_settle(
+    task: &Task,
+    a2a_task_id: &str,
+    result_type: Option<&Value>,
+) -> bool {
+    is_mcp_async_handoff_background_task(task)
+        && deferred_a2a_settle::has_pending(a2a_task_id)
+        && !deferred_a2a_settle::is_delegation_progress_type(result_type)
 }
 
-/// Stringify metadata map keys (values kept as-is). Mirrors Java
-/// `stringifyMeta` (java stringifies `Map<?,?>` keys; rust keys are already
-/// `String`, so this is a structural clone for parity).
-fn stringify_meta(raw: &Map<String, Value>) -> Map<String, Value> {
-    raw.iter()
-        .map(|(k, v)| (k.to_string(), v.clone()))
-        .collect()
+/// True when this background completion was spawned from an MCP async handoff
+/// (`_meta.mcp_task_id` stamped on the task) — the MCP progress settles the
+/// slot; this round only publishes UI. Mirrors Java
+/// `isMcpAsyncHandoffBackgroundTask`.
+fn is_mcp_async_handoff_background_task(task: &Task) -> bool {
+    let Some(metadata) = task.metadata.as_ref().and_then(Value::as_object) else {
+        return false;
+    };
+    metadata
+        .get(InFlightDelegationKeys::METADATA_EVENT_MCP_TASK_ID)
+        .and_then(value_to_string)
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false)
+}
+
+/// Mark the MCP task lifecycle terminal after a terminal continue_react round
+/// — mirrors Java `markMcpProgressTerminalIfNeeded` (called right before
+/// `maybeSettleAfterProgressReact` in the mcp-async success branch).
+fn mark_mcp_progress_terminal_if_needed(payload: Option<&McpAsyncTaskProgressPayload>) {
+    let Some(payload) = payload else {
+        return;
+    };
+    let Some(mcp_task_id) = payload.mcp_task_id() else {
+        return;
+    };
+    let stage = payload.stage();
+    if is_terminal_mcp_progress_stage(&stage) {
+        remote_mcp_lifecycle::mark_terminal(&mcp_task_id, &stage);
+    }
 }
 
 /// Fail the deferred A2A handoff with an error. Mirrors Java
@@ -931,16 +949,6 @@ mod tests {
         assert_eq!(value_to_string(&json!("abc")), Some("abc".to_string()));
         assert_eq!(value_to_string(&json!(42)), Some("42".to_string()));
         assert_eq!(value_to_string(&json!(true)), Some("true".to_string()));
-    }
-
-    // ---- is_input_required_type ----
-
-    #[test]
-    fn is_input_required_case_insensitive_trimmed() {
-        assert!(is_input_required_type("input_required"));
-        assert!(is_input_required_type("  INPUT_REQUIRED  "));
-        assert!(!is_input_required_type("answer"));
-        assert!(!is_input_required_type(""));
     }
 
     // ---- read_deferred_a2a_task_id ----
@@ -1172,6 +1180,80 @@ mod tests {
         // No metadata -> settle is a no-op (no slot registered, no panic).
         settle_deferred_a2a_handoff(&task, &json!({"result_type": "answer"}));
         assert!(!deferred_a2a_settle::has_pending("rte-noop-none"));
+    }
+
+    // ---- MCP long-hang deferred settle skip (mirrors java 1ac14fd6 tests) ----
+
+    fn mcp_handoff_background_task(a2a_task_id: &str, mcp_task_id: &str) -> Task {
+        let mut task = Task::new("session-1", "bg-mcp-1", "react");
+        let mut metadata = Map::new();
+        metadata.insert(
+            InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID.to_string(),
+            json!(a2a_task_id),
+        );
+        metadata.insert(
+            InFlightDelegationKeys::METADATA_EVENT_MCP_TASK_ID.to_string(),
+            json!(mcp_task_id),
+        );
+        task.metadata = Some(Value::Object(metadata));
+        task
+    }
+
+    #[test]
+    fn mcp_long_hang_answer_still_skips_deferred_settle() {
+        let a2a = "a2a-mcp-long-hang-1";
+        deferred_a2a_settle::register(a2a);
+        let task = mcp_handoff_background_task(a2a, "mcp-ui-1");
+        assert!(
+            should_skip_mcp_long_hang_background_settle(&task, a2a, Some(&json!("answer")))
+        );
+        // … and the settle path itself leaves the slot open.
+        settle_deferred_a2a_handoff(&task, &json!({"result_type": "answer", "output": "x"}));
+        assert!(deferred_a2a_settle::has_pending(a2a));
+    }
+
+    #[tokio::test]
+    async fn mcp_long_hang_delegation_progress_is_not_skipped() {
+        let a2a = "a2a-mcp-long-hang-2";
+        let _rx = deferred_a2a_settle::register(a2a);
+        let task = mcp_handoff_background_task(a2a, "mcp-ui-1");
+        assert!(
+            !should_skip_mcp_long_hang_background_settle(
+                &task,
+                a2a,
+                Some(&json!("delegation_progress"))
+            )
+        );
+        // Mid-flight progress still settles (slot fulfilled as-is).
+        settle_deferred_a2a_handoff(
+            &task,
+            &json!({"result_type": "delegation_progress", "output": "通知"}),
+        );
+        let settled = deferred_a2a_settle::await_result(a2a, Duration::from_secs(1))
+            .await
+            .expect("progress settle must fulfill the slot");
+        assert_eq!(
+            settled.get("result_type").and_then(Value::as_str),
+            Some("delegation_progress")
+        );
+    }
+
+    #[test]
+    fn non_mcp_background_is_never_skipped_by_this_gate() {
+        let a2a = "a2a-non-mcp-1";
+        deferred_a2a_settle::register(a2a);
+        let mut task = Task::new("session-1", "bg-1", "react");
+        let mut metadata = Map::new();
+        metadata.insert(
+            InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID.to_string(),
+            json!(a2a),
+        );
+        task.metadata = Some(Value::Object(metadata));
+        assert!(
+            !should_skip_mcp_long_hang_background_settle(&task, a2a, Some(&json!("answer")))
+        );
+        assert!(!is_mcp_async_handoff_background_task(&task));
+        assert!(is_mcp_async_handoff_background_task(&mcp_handoff_background_task(a2a, "mcp")));
     }
 
     // ---- task_type sanity ----
