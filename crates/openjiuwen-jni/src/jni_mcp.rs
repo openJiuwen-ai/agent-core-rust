@@ -16,7 +16,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use jni::objects::{JClass, JString};
+use jni::objects::{JClass, JObject, JString};
 use jni::sys::jstring;
 use jni::JNIEnv;
 use lazy_static::lazy_static;
@@ -223,8 +223,20 @@ pub extern "system" fn nativeDestroy(mut _env: JNIEnv, _class: JClass, handle: j
 }
 
 /// Register JniMcpClient native methods — called from JNI_OnLoad.
+fn mcp_native_set_request_timeout_seconds(_env: &mut JNIEnv, _obj: JObject, seconds: jlong) {
+    if seconds > 0 {
+        openjiuwen_core::foundation::tool::mcp::client::sdk_mcp_client::set_request_timeout_override_seconds(seconds as u64);
+    }
+}
+
+/// Register native methods on `JNI_OnLoad`.
 pub fn register_mcp_methods(env: &mut JNIEnv) {
     let methods = [
+        jni::NativeMethod {
+            name: jni::strings::JNIString::from("nativeSetMcpRequestTimeoutSeconds"),
+            sig: jni::strings::JNIString::from("(J)V"),
+            fn_ptr: mcp_native_set_request_timeout_seconds as *mut std::ffi::c_void,
+        },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeCreate"),
             sig: jni::strings::JNIString::from("(Ljava/lang/String;)J"),

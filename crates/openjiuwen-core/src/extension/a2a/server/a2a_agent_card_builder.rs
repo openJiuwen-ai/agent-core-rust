@@ -13,9 +13,8 @@ use futures::stream::{BoxStream, StreamExt};
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::extension::a2a::sdk_agent_card_factory::default_capabilities;
-use crate::extension::a2a::{DEFAULT_INPUT_MODES, DEFAULT_OUTPUT_MODES};
 use crate::extension::a2a::server::serve;
-
+use crate::extension::a2a::{DEFAULT_INPUT_MODES, DEFAULT_OUTPUT_MODES};
 
 /// Build an [`AgentCard`] from a JSON value passed across JNI (from the Java
 /// `OpenJiuwenA2aServer`). Recognized fields:
@@ -31,7 +30,7 @@ pub fn build_card_from_json(json: &serde_json::Value) -> Result<AgentCard, BaseE
     let name = json
         .get("name")
         .and_then(|v| v.as_str())
-        .unwrap_or("agent")
+        .unwrap_or(crate::extension::a2a::common::a2a_constants::DEFAULT_AGENT_NAME)
         .to_string();
     let description = json
         .get("description")
@@ -41,7 +40,7 @@ pub fn build_card_from_json(json: &serde_json::Value) -> Result<AgentCard, BaseE
     let version = json
         .get("version")
         .and_then(|v| v.as_str())
-        .unwrap_or(a2a::VERSION)
+        .unwrap_or(crate::extension::a2a::common::a2a_constants::DEFAULT_VERSION)
         .to_string();
 
     // supportedInterfaces (camelCase, local spec POJO) preferred; fall back to a
@@ -56,7 +55,9 @@ pub fn build_card_from_json(json: &serde_json::Value) -> Result<AgentCard, BaseE
                     let protocol = iface
                         .get("protocolBinding")
                         .and_then(|v| v.as_str())
-                        .unwrap_or(TRANSPORT_PROTOCOL_JSONRPC)
+                        .unwrap_or(
+                            crate::extension::a2a::common::a2a_constants::DEFAULT_PROTOCOL_BINDING,
+                        )
                         .to_string();
                     Some(AgentInterface::new(url, protocol))
                 })
@@ -72,7 +73,10 @@ pub fn build_card_from_json(json: &serde_json::Value) -> Result<AgentCard, BaseE
                     )
                 })?
                 .to_string();
-            vec![AgentInterface::new(endpoint, TRANSPORT_PROTOCOL_JSONRPC)]
+            vec![AgentInterface::new(
+                endpoint,
+                crate::extension::a2a::common::a2a_constants::DEFAULT_PROTOCOL_BINDING,
+            )]
         };
 
     // capabilities: streaming / pushNotifications / extendedAgentCard. When the
@@ -347,4 +351,3 @@ impl AgentExecutor for EchoExecutor {
         }))
     }
 }
-

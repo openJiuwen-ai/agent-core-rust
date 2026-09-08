@@ -207,7 +207,10 @@ async fn handle_input_required(
     let elicitation_key = rpc_steps::first_elicitation_key(&task);
     let correlation_id = new_correlation_id();
     let (response_tx, response_rx) = watch::channel(None);
-    let session_id = ctx.session().session_id().to_string();
+    let session_id = ctx
+        .session()
+        .map(|s| s.session_id().to_string())
+        .unwrap_or_default();
     let tool_name = ctx.agent_id().to_string();
 
     McpPendingInputRegistry::instance().register(PendingMcpInput::new(

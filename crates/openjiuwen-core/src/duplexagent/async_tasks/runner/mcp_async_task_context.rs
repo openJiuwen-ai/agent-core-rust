@@ -82,7 +82,10 @@ fn live_contexts() -> &'static RwLock<HashMap<String, Arc<McpAsyncTaskContext>>>
 /// Mirrors Java `McpAsyncTaskContext`.
 pub struct McpAsyncTaskContext {
     agent_id: String,
-    session: Arc<TaskScopedAgentSessionApi>,
+    /// The delegate session the task publishes to. `None` mirrors Java's
+    /// null-session contexts (a task launched without a session runs, but
+    /// every publish / stream surface no-ops - see the null guards below).
+    session: Option<Arc<TaskScopedAgentSessionApi>>,
     controller: Arc<DuplexController>,
     sink: Option<Arc<dyn McpAsyncTaskResultSink>>,
     prompt_config: McpAsyncTaskPromptConfig,
@@ -106,7 +109,7 @@ impl McpAsyncTaskContext {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         agent_id: String,
-        session: Arc<TaskScopedAgentSessionApi>,
+        session: Option<Arc<TaskScopedAgentSessionApi>>,
         controller: Arc<DuplexController>,
         task_id: Option<String>,
         sink: Option<Arc<dyn McpAsyncTaskResultSink>>,
@@ -135,14 +138,16 @@ impl McpAsyncTaskContext {
     }
 
     fn acquire_async_session_hold(&self) {
-        SessionStreamRefRegistry::acquire(self.session.session_id());
+        if let Some(session) = self.session.as_ref() {
+            SessionStreamRefRegistry::acquire(session.session_id());
+        }
     }
 
     pub fn agent_id(&self) -> &str {
         &self.agent_id
     }
-    pub fn session(&self) -> &Arc<TaskScopedAgentSessionApi> {
-        &self.session
+    pub fn session(&self) -> Option<&Arc<TaskScopedAgentSessionApi>> {
+        self.session.as_ref()
     }
     pub fn controller(&self) -> &Arc<DuplexController> {
         &self.controller
@@ -293,6 +298,34 @@ impl McpAsyncTaskContext {
         }
     }
 
+    /// Whether any live, non-cancelled delegated context still points at
+    /// `a2a_task_id` — used to defer A2A settle until nested handoffs from
+    /// `continue_react` finish. Mirrors Java
+    /// `McpAsyncTaskContext.hasLiveDelegatedTaskForA2a`.
+    pub async fn has_live_delegated_task_for_a2a(a2a_task_id: &str) -> bool {
+        let id = a2a_task_id.trim();
+        if id.is_empty() {
+            return false;
+        }
+        let snapshot: Vec<Arc<McpAsyncTaskContext>> = live_contexts()
+            .read()
+            .expect("LIVE_CONTEXTS poisoned")
+            .values()
+            .cloned()
+            .collect();
+        for ctx in snapshot {
+            if ctx.is_cancelled() {
+                continue;
+            }
+            if let Some(bridge) = ctx.delegation_bridge().await {
+                if bridge.a2a_task_id.as_deref() == Some(id) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     // ==================== Cancellation ====================
 
     /// Bind the currently-running background task handle so
@@ -323,7 +356,7 @@ impl McpAsyncTaskContext {
             log::info!(
                 "[MCP-ASYNC-TASK] cancel taskId={}, sessionId={}",
                 task_id.as_deref().unwrap_or("?"),
-                self.session.session_id()
+                self.session.as_ref().map(|s| s.session_id()).unwrap_or("?")
             );
             if let Some(handle) = self.executor_handle.lock().await.take() {
                 handle.abort();
@@ -366,12 +399,17 @@ impl McpAsyncTaskContext {
     }
 
     async fn release_async_session_hold(&self) {
-        let session_id = self.session.session_id();
+        // No session was ever acquired -> nothing to release (java null-session
+        // context; every session surface no-ops).
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        let session_id = session.session_id();
         let remaining = SessionStreamRefRegistry::release(session_id);
         if remaining > 0 {
             return;
         }
-        if !self.session.is_post_done() {
+        if !session.is_post_done() {
             log::debug!(
                 "[MCP-ASYNC-TASK] last async session hold released sessionId={} (checkpoint flush deferred: post_run not done)",
                 session_id
@@ -396,7 +434,7 @@ impl McpAsyncTaskContext {
         };
         let builder: Arc<dyn Fn() -> SessionSnapshot + Send + Sync> =
             Arc::new(move || snapshot.clone());
-        if let Err(e) = self.session.flush_checkpoint_if_idle(builder).await {
+        if let Err(e) = session.flush_checkpoint_if_idle(builder).await {
             log::debug!(
                 "[MCP-ASYNC-TASK] flushCheckpointIfIdle failed sessionId={}: {}",
                 session_id,
@@ -422,8 +460,15 @@ impl McpAsyncTaskContext {
         prompt: &str,
         correlation_id: &str,
     ) -> Result<String, BaseError> {
-        let stream_was_closed = self.session.stream_emitter_is_closed();
-        self.session.reopen_stream_if_needed();
+        // Java null-session context cannot run an LLM continuation round.
+        let Some(session) = self.session.as_ref() else {
+            return Err(build_error(
+                StatusCode::ToolMcpExecutionError,
+                "reason=async MCP task has no session, method=requestLlmRound",
+            ));
+        };
+        let stream_was_closed = session.stream_emitter_is_closed();
+        session.reopen_stream_if_needed();
 
         let input_data = vec![DataFrame::text(if prompt.is_empty() { "" } else { prompt })];
         let mut input_event = InputEvent {
@@ -449,13 +494,13 @@ impl McpAsyncTaskContext {
 
         log::info!(
             "[MCP-ASYNC-TASK] requestLlmRound sessionId={}, taskId={}, correlationId={}, streamWasClosed={}",
-            self.session.session_id(),
+            session.session_id(),
             task_id.as_deref().unwrap_or("?"),
             correlation_id,
             stream_was_closed
         );
         let stream = Arc::clone(&self.controller)
-            .stream(input_event, Arc::clone(&self.session), None)
+            .stream(input_event, Arc::clone(session), None)
             .await?;
         self.drain_stream_for_answer(stream).await
     }
@@ -489,6 +534,10 @@ impl McpAsyncTaskContext {
         // Forbid tool calls in the final phrasing round (the prompt template
         // instructs the LLM to reply directly); on any LLM-round error fall
         // back to the raw result text (java try/catch on RuntimeException).
+        let Some(session_id) = self.session.as_ref().map(|s| s.session_id().to_string()) else {
+            // Java null-session context: no frontend to deliver to.
+            return;
+        };
         let reply = self
             .request_llm_round(&prompt_builder::build_complete_prompt(
                 &self.prompt_config,
@@ -500,7 +549,7 @@ impl McpAsyncTaskContext {
         if let Some(sink) = &self.sink {
             let to_publish = reply.unwrap_or_else(|| result_text.clone());
             sink.publish(
-                self.session.session_id(),
+                &session_id,
                 serde_json::json!({
                     "stage": "completed",
                     "message": to_publish,
@@ -530,6 +579,9 @@ impl McpAsyncTaskContext {
             // A2A settle (scheme 2).
             return;
         }
+        let Some(session_id) = self.session.as_ref().map(|s| s.session_id().to_string()) else {
+            return;
+        };
         let reply = self
             .request_llm_round(&prompt_builder::build_cancelled_prompt(
                 &self.prompt_config,
@@ -541,7 +593,7 @@ impl McpAsyncTaskContext {
         if let Some(sink) = &self.sink {
             let to_publish = reply.unwrap_or_else(|| reason_text.clone());
             sink.publish(
-                self.session.session_id(),
+                &session_id,
                 serde_json::json!({
                     "stage": "cancelled",
                     "message": to_publish,
@@ -572,6 +624,9 @@ impl McpAsyncTaskContext {
             }
             return;
         }
+        let Some(session_id) = self.session.as_ref().map(|s| s.session_id().to_string()) else {
+            return;
+        };
         let reply = self
             .request_llm_round(&prompt_builder::build_failed_prompt(
                 &self.prompt_config,
@@ -583,7 +638,7 @@ impl McpAsyncTaskContext {
         if let Some(sink) = &self.sink {
             let to_publish = reply.unwrap_or_else(|| reason_text.clone());
             sink.publish(
-                self.session.session_id(),
+                &session_id,
                 serde_json::json!({
                     "stage": "failed",
                     "message": to_publish,
@@ -602,10 +657,16 @@ impl McpAsyncTaskContext {
             return;
         }
         let Some(sink) = &self.sink else { return };
-        sink.publish(self.session.session_id(), progress);
+        let Some(session_id) = self.session.as_ref().map(|s| s.session_id()) else {
+            return;
+        };
+        sink.publish(session_id, progress);
     }
 
     async fn publish_delegated_progress(self: &Arc<Self>, raw_map: Map<String, Value>) {
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
         let bridge = self.delegation_bridge().await;
         let Some(bridge) = bridge.as_ref() else {
             return;
@@ -657,7 +718,7 @@ impl McpAsyncTaskContext {
         };
         progress_publisher::publish(
             self.controller.as_ref() as &dyn DuplexControllerApi,
-            &self.session,
+            session,
             &payload,
         );
     }
@@ -710,7 +771,10 @@ impl McpAsyncTaskContext {
             .map(|e| build_error(StatusCode::Error, &e.to_string()))
             .unwrap_or_else(|| build_error(StatusCode::Error, "MCP async task failed"));
         let Some(sink) = &self.sink else { return };
-        sink.publish_error(self.session.session_id(), &err);
+        let Some(session_id) = self.session.as_ref().map(|s| s.session_id()) else {
+            return;
+        };
+        sink.publish_error(session_id, &err);
     }
 
     // ==================== Internal: stream drain ====================
@@ -927,7 +991,10 @@ impl std::fmt::Debug for McpAsyncTaskContext {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("McpAsyncTaskContext")
             .field("agentId", &self.agent_id)
-            .field("sessionId", &self.session.session_id())
+            .field(
+                "sessionId",
+                &self.session.as_ref().map(|s| s.session_id().to_string()),
+            )
             .finish_non_exhaustive()
     }
 }
@@ -973,7 +1040,7 @@ mod tests {
 
         let ctx = McpAsyncTaskContext::new(
             "agent-1".into(),
-            session,
+            Some(session),
             ctrl,
             Some(task_id.into()),
             None,
@@ -1006,7 +1073,7 @@ mod tests {
         let task_id = "task-002";
         let ctx = McpAsyncTaskContext::new(
             "agent-2".into(),
-            session,
+            Some(session),
             ctrl,
             Some(task_id.into()),
             None,
@@ -1028,7 +1095,7 @@ mod tests {
         let task_id = "task-003";
         let ctx = McpAsyncTaskContext::new(
             "agent-3".into(),
-            session,
+            Some(session),
             ctrl,
             Some(task_id.into()),
             None,
@@ -1056,7 +1123,7 @@ mod tests {
         let placeholder = "task-placeholder-4";
         let ctx = McpAsyncTaskContext::new(
             "agent-4".into(),
-            session,
+            Some(session),
             ctrl,
             Some(placeholder.into()),
             None,
@@ -1113,7 +1180,7 @@ mod tests {
         let task_id = "task-005";
         let ctx = McpAsyncTaskContext::new(
             "agent-5".into(),
-            session,
+            Some(session),
             ctrl,
             Some(task_id.into()),
             None,

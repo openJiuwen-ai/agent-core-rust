@@ -27,6 +27,8 @@ use super::pending_remote_delegation_store::PendingRemoteDelegationStore;
 use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
 use crate::duplexagent::schema::pending_remote_delegation_keys::PendingRemoteDelegationKeys;
 use crate::duplexagent::schema::react_round_context as rrc;
+use crate::extension::a2a::client::a2a_remote_client::LfA2aClient;
+use crate::extension::a2a::{A2aClient, A2aClientConfig};
 
 /// Result-type protocol constants — mirrors gold `ResultTypeKeys`.
 pub mod result_type_keys {
@@ -642,12 +644,67 @@ fn cancel_remote_task_quietly(pending: &PendingRemoteDelegation) {
         .clone();
     match handler {
         Some(h) => h(remote_agent_id, task_id),
-        None => log::info!(
-            "[REMOTE-A2A] would cancel remote task agentId={} taskId={} (cancel sink not ported)",
+        // Fire-and-forget on the ambient runtime: this decision fn is sync
+        // (mirrors the gold static helper), the one-shot HTTP cancel is async.
+        None => match tokio::runtime::Handle::try_current() {
+            Ok(_) => {
+                let agent = remote_agent_id.to_string();
+                let task = task_id.to_string();
+                let url = pending.remote_base_url().map(str::to_string);
+                tokio::spawn(async move {
+                    rust_direct_cancel(&agent, &task, url.as_deref()).await;
+                });
+            }
+            // No ambient runtime (sync embedding / unit tests): nothing can be
+            // awaited — degrade to the original log line instead of panicking.
+            Err(_) => log::info!(
+                "[REMOTE-A2A] would cancel remote task agentId={} taskId={} (no runtime for rust-native cancel)",
+                remote_agent_id,
+                task_id
+            ),
+        },
+    }
+}
+
+/// Rust-native cancel when no JNI handler is installed: gold reaches the
+/// remote agent object via `Runner.resourceMgr().getAgent(remoteAgentId)`;
+/// core reaches the same remote by URL instead — the delegation row carries
+/// the remote agent's `remote_base_url`, so a one-shot A2A `tasks/cancel`
+/// goes straight over the protocol. Without a base URL the old log-only
+/// degradation stays (nothing addressable to cancel).
+async fn rust_direct_cancel(
+    remote_agent_id: &str,
+    a2a_task_id: &str,
+    remote_base_url: Option<&str>,
+) {
+    let Some(url) = remote_base_url.map(str::trim).filter(|u| !u.is_empty()) else {
+        log::info!(
+            "[REMOTE-A2A] cannot cancel remote task agentId={} taskId={} (no remote_base_url; JNI handler absent)",
             remote_agent_id,
-            task_id
+            a2a_task_id
+        );
+        return;
+    };
+    let client = LfA2aClient::new(A2aClientConfig::new(url));
+    match client.cancel_task(a2a_task_id, 10.0).await {
+        Ok(task) => log::info!(
+            "[REMOTE-A2A] cancelled remote task agentId={} taskId={} via {} (taskState={})",
+            remote_agent_id,
+            a2a_task_id,
+            url,
+            task.get("status")
+                .and_then(|s| s.get("state"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("?")
+        ),
+        Err(e) => log::warn!(
+            "[REMOTE-A2A] cancel failed agentId={} taskId={}: {}",
+            remote_agent_id,
+            a2a_task_id,
+            e
         ),
     }
+    let _ = client.destroy().await;
 }
 
 // -------------------------------------------------------------------------
@@ -825,6 +882,16 @@ pub(crate) fn string_or_none(value: Option<&Value>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// No JNI handler + no `remote_base_url` → addressable-nothing branch:
+    /// rust-native cancel returns immediately without a network attempt.
+    #[tokio::test]
+    async fn rust_direct_cancel_without_url_is_a_noop() {
+        rust_direct_cancel("agent-x", "task-1", None).await;
+        rust_direct_cancel("agent-x", "task-1", Some("  ")).await;
+    }
+
     use super::*;
     use crate::duplexagent::schema::pending_remote_delegation_keys::PendingRemoteDelegationKeys;
     use crate::foundation::llm::BaseMessage;

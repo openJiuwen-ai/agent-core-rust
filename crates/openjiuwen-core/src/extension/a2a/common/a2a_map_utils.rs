@@ -11,6 +11,37 @@ pub(crate) fn string_or_none(value: &Value) -> Option<String> {
     }
 }
 
+/// `A2aMapUtils.stringOrDefault`: value → its string form, or `default` when
+/// the value is null/blank (`String.valueOf` + `isBlank` in Java; `None`
+/// mirrors a missing map key).
+pub(crate) fn string_or_default(value: Option<&Value>, default: &str) -> String {
+    match value {
+        None => default.to_string(),
+        Some(Value::Null) => default.to_string(),
+        Some(v) => {
+            let text = string_or_none(v).unwrap_or_default();
+            if text.trim().is_empty() {
+                default.to_string()
+            } else {
+                text
+            }
+        }
+    }
+}
+
+/// `A2aMapUtils.stringList`: the array items as strings (`String.valueOf`),
+/// null items skipped; non-list / null / missing → empty list.
+pub(crate) fn string_list(value: Option<&Value>) -> Vec<String> {
+    match value.and_then(Value::as_array) {
+        None => Vec::new(),
+        Some(items) => items
+            .iter()
+            .filter(|item| !item.is_null())
+            .map(|item| string_or_none(item).unwrap_or_default())
+            .collect(),
+    }
+}
+
 /// `A2aMapUtils.firstNonBlank`: first non-blank string in `values`.
 pub(crate) fn first_non_blank(values: &[Option<String>]) -> Option<String> {
     for v in values {
@@ -163,5 +194,25 @@ mod tests {
     fn extract_text_joins_parts_with_newline() {
         let parts = json!([{ "text": "a" }, { "text": "b" }]);
         assert_eq!(extract_text_from_parts(&parts).as_deref(), Some("a\nb"));
+    }
+
+    #[test]
+    fn string_or_default_value_forms_and_fallbacks() {
+        assert_eq!(string_or_default(None, "d"), "d");
+        assert_eq!(string_or_default(Some(&Value::Null), "d"), "d");
+        assert_eq!(string_or_default(Some(&serde_json::json!("hi")), "d"), "hi");
+        assert_eq!(string_or_default(Some(&serde_json::json!("  ")), "d"), "d");
+        assert_eq!(string_or_default(Some(&serde_json::json!(42)), "d"), "42");
+    }
+
+    #[test]
+    fn string_list_items_and_guards() {
+        assert!(string_list(None).is_empty());
+        assert!(string_list(Some(&serde_json::json!("not-a-list"))).is_empty());
+        let list = string_list(Some(&serde_json::json!(["a", 2, null, true])));
+        assert_eq!(
+            list,
+            vec!["a".to_string(), "2".to_string(), "true".to_string()]
+        );
     }
 }

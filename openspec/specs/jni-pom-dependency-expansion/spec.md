@@ -38,3 +38,7 @@ All newly added dependency versions in the jni pom SHALL match the versions used
 
 - **WHEN** `./build.sh --clean --install` runs the maven leg after the pom is expanded
 - **THEN** the build SHALL not fail due to dependency mediation conflicts among a2a-sdk / mcp transitive artifacts
+
+> **2026-09-07 修订注**：`a2a-native-rust-drop-sdk`（已归档）曾以 REMOVED delta 要求移除
+> a2a-java-sdk/protobuf 依赖；后按「rust 全 native + Java 薄壳保留」路线**范围修订**——server
+> 薄壳仍需 spec 类型，依赖保留。本条主 spec 保留早期「添加依赖」阶段的语义，不再有移除要求。

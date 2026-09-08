@@ -15,6 +15,7 @@ use crate::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAs
 use crate::duplexagent::async_tasks::progress::mcp_async_task_progress_delivery_latch as latch;
 use crate::duplexagent::async_tasks::progress::mcp_async_task_progress_holder::McpAsyncTaskProgressHolder;
 use crate::duplexagent::base::duplex_controller_api::DuplexControllerApi;
+use crate::duplexagent::schema::progress_query_formatter_resolver::resolve_mcp_formatter;
 use crate::session::agent_session::TaskScopedAgentSessionApi;
 use std::sync::Arc;
 
@@ -31,12 +32,18 @@ pub fn publish(
     if payload.is_input_required() {
         latch::register(payload.mcp_task_id(), payload.stage());
     }
-    // Java resolves the query formatter via the controller's card → agent →
-// `resolveMcp` and passes it in; the rust `publish` surface has no agent/card
-// reference (only the `&dyn DuplexControllerApi`), so it passes `None` — the
-// controller falls back to `DefaultMcpAsyncTaskProgressQueryFormatter`
-// (equivalent to Java's DEFAULT when the agent lookup fails).
-    controller.publish_mcp_async_task_progress(delegate_session, payload, None);
+    // Resolve the query formatter through the controller's owning host agent
+    // (mirrors Java `resolveQueryFormatter(controller)`: card → agent →
+    // `ProgressQueryFormatterResolver.resolveMcp`). Rust reaches the host via
+    // the weak back-ref the agent binds on init (`DuplexControllerApi::host_agent`);
+    // no host (embeddings / mocks) falls back to the Java DEFAULT-equivalent
+    // `DefaultMcpAsyncTaskProgressQueryFormatter` inside the resolver.
+    let host_arc = controller.host_agent();
+    let source = host_arc
+        .as_deref()
+        .and_then(|host| host.get_progress_query_formatter_source());
+    let query_formatter = resolve_mcp_formatter(source);
+    controller.publish_mcp_async_task_progress(delegate_session, payload, Some(query_formatter));
     log::info!(
         "[MCP-TASK-PROGRESS-DA] published stage={}, mcpTaskId={}, delegateSessionId={}",
         payload.stage(),
@@ -51,17 +58,25 @@ mod tests {
     use crate::controller::config::ControllerConfig;
     use crate::duplexagent::async_tasks::api::mcp_async_task_progress_query_formatter::McpAsyncTaskProgressQueryFormatter;
     use crate::duplexagent::base::duplex_controller_config::DuplexControllerConfig;
+    use crate::duplexagent::base::duplex_host_agent::DuplexHostAgent;
     use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
-use crate::duplexagent::schema::remote_delegation_progress_query_formatter::RemoteDelegationProgressQueryFormatter;
+    use crate::duplexagent::schema::remote_delegation_progress_query_formatter::RemoteDelegationProgressQueryFormatter;
     use crate::session::agent_session::AgentSessionApi;
     use std::sync::{Arc, Mutex};
 
     /// Recording `DuplexControllerApi` that captures the published payload.
     struct RecordingController {
         published: Arc<Mutex<Vec<(String, String)>>>, // (session_id, stage)
+        /// Host bound by the mock (mirrors `DuplexReActAgent::init`).
+        host: Option<Arc<dyn DuplexHostAgent>>,
+        /// Recorded formatter query text when a formatter was injected.
+        query_texts: Arc<Mutex<Vec<String>>>,
     }
 
     impl DuplexControllerApi for RecordingController {
+        fn host_agent(&self) -> Option<Arc<dyn DuplexHostAgent>> {
+            self.host.clone()
+        }
         fn config(&self) -> DuplexControllerConfig {
             static C: std::sync::OnceLock<DuplexControllerConfig> = std::sync::OnceLock::new();
             C.get_or_init(|| DuplexControllerConfig::new(ControllerConfig::default()))
@@ -89,12 +104,17 @@ use crate::duplexagent::schema::remote_delegation_progress_query_formatter::Remo
             &self,
             session: &Arc<TaskScopedAgentSessionApi>,
             payload: &McpAsyncTaskProgressPayload,
-            _query_formatter: Option<&dyn McpAsyncTaskProgressQueryFormatter>,
+            query_formatter: Option<&dyn McpAsyncTaskProgressQueryFormatter>,
         ) {
             self.published.lock().unwrap().push((
                 session.session_id().to_string(),
                 payload.stage().to_string(),
             ));
+            let text = match query_formatter {
+                Some(f) => f.format(payload),
+                None => "(default)".to_string(),
+            };
+            self.query_texts.lock().unwrap().push(text);
         }
     }
 
@@ -103,6 +123,8 @@ use crate::duplexagent::schema::remote_delegation_progress_query_formatter::Remo
         let published: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(vec![]));
         let ctrl = RecordingController {
             published: published.clone(),
+            host: None,
+            query_texts: Arc::new(Mutex::new(vec![])),
         };
         let session = Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(
             AgentSessionApi::with_id(Some("delegate-sid")),
@@ -129,6 +151,8 @@ use crate::duplexagent::schema::remote_delegation_progress_query_formatter::Remo
         let published: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(vec![]));
         let ctrl = RecordingController {
             published: published.clone(),
+            host: None,
+            query_texts: Arc::new(Mutex::new(vec![])),
         };
         let session = Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(
             AgentSessionApi::with_id(Some("delegate-sid-2")),
@@ -157,5 +181,100 @@ use crate::duplexagent::schema::remote_delegation_progress_query_formatter::Remo
         .await;
         assert!(released);
         McpAsyncTaskProgressHolder::clear("mcp-2");
+    }
+
+    /// Custom MCP progress U* copy — proves the host-injected SPI reaches the
+    /// controller instead of `DefaultMcpAsyncTaskProgressQueryFormatter`.
+    struct CustomMcpFormatter;
+    impl McpAsyncTaskProgressQueryFormatter for CustomMcpFormatter {
+        fn format(&self, _payload: &McpAsyncTaskProgressPayload) -> String {
+            "CUSTOM-MCP-PROGRESS".to_string()
+        }
+    }
+
+    struct HostSource;
+    impl crate::duplexagent::schema::progress_query_formatter_source::ProgressQueryFormatterSource
+        for HostSource
+    {
+        fn remote_delegation_progress_query_formatter(
+            &self,
+        ) -> &dyn crate::duplexagent::schema::remote_delegation_progress_query_formatter::RemoteDelegationProgressQueryFormatter
+        {
+            &crate::duplexagent::schema::remote_delegation_progress_query_formatter::DefaultRemoteDelegationProgressQueryFormatter
+        }
+        fn mcp_async_task_progress_query_formatter(
+            &self,
+        ) -> &dyn McpAsyncTaskProgressQueryFormatter {
+            &CustomMcpFormatter
+        }
+    }
+
+    struct HostWithSource {
+        ability: crate::single_agent::ability::BaseAbilityManager,
+        card: crate::single_agent::agent_card::AgentCard,
+        formatter: crate::duplexagent::schema::in_flight_synthetic_ta_formatter::DefaultInFlightPlaceholderFormatter,
+        source: HostSource,
+    }
+
+    impl crate::duplexagent::base::duplex_host_agent::DuplexHostAgent for HostWithSource {
+        fn get_duplex_controller(&self) -> Option<&dyn DuplexControllerApi> {
+            None
+        }
+        fn get_ability_manager(&self) -> &dyn crate::single_agent::ability::AbilityManager {
+            &self.ability
+        }
+        fn get_card(&self) -> &crate::single_agent::agent_card::AgentCard {
+            &self.card
+        }
+        fn get_in_flight_placeholder_formatter(
+            &self,
+        ) -> &dyn crate::duplexagent::schema::in_flight_synthetic_ta_formatter::InFlightPlaceholderFormatter
+        {
+            &self.formatter
+        }
+        fn publish_background_completion_as_async_summary(&self) -> bool {
+            false
+        }
+        fn get_progress_query_formatter_source(
+            &self,
+        ) -> Option<
+            &dyn crate::duplexagent::schema::progress_query_formatter_source::ProgressQueryFormatterSource,
+        >{
+            Some(&self.source)
+        }
+    }
+
+    #[tokio::test]
+    async fn publish_resolves_custom_formatter_from_bound_host() {
+        let published: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(vec![]));
+        let query_texts: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(vec![]));
+        let host: Arc<dyn DuplexHostAgent> = Arc::new(HostWithSource {
+            ability: crate::single_agent::ability::BaseAbilityManager::new(),
+            card: crate::single_agent::agent_card::AgentCard::new("host-1", "host", ""),
+            formatter: crate::duplexagent::schema::in_flight_synthetic_ta_formatter::DefaultInFlightPlaceholderFormatter,
+            source: HostSource,
+        });
+        let ctrl = RecordingController {
+            published: published.clone(),
+            host: Some(host),
+            query_texts: query_texts.clone(),
+        };
+        let session = Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(
+            AgentSessionApi::with_id(Some("delegate-sid-3")),
+        )));
+        let payload = McpAsyncTaskProgressPayload::builder()
+            .stage("working")
+            .mcp_task_id(Some("mcp-3".to_string()))
+            .build()
+            .unwrap();
+        publish(&ctrl, &session, &payload);
+
+        // The host-injected custom formatter drove the query text (not the
+        // default MCP progress copy).
+        let texts = query_texts.lock().unwrap();
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0], "CUSTOM-MCP-PROGRESS");
+        drop(texts);
+        McpAsyncTaskProgressHolder::clear("mcp-3");
     }
 }

@@ -28,8 +28,36 @@ public class JniMcpClient implements McpClient {
     /** Default no-timeout sentinel mirroring {@link McpServerConfig#NO_TIMEOUT}. */
     private static final float NO_TIMEOUT = -1.0f;
 
+    private static final String REQUEST_TIMEOUT_PROPERTY = "openjiuwen.mcp.request-timeout-seconds";
+    private static final long DEFAULT_REQUEST_TIMEOUT_SECONDS = 45L;
+
     static {
         NativeLibLoader.load();
+        // Push the -D system property override into the rust core request
+        // timeout (env fallback stays for non-JVM deployments). Guarded so a
+        // pure-Java classpath never fails to load.
+        try {
+            nativeSetMcpRequestTimeoutSeconds(resolveRequestTimeoutSeconds());
+        } catch (UnsatisfiedLinkError ignored) {
+            // Pure-Java / non-JNI embedding.
+        }
+    }
+
+    private static native void nativeSetMcpRequestTimeoutSeconds(long seconds);
+
+    private static long resolveRequestTimeoutSeconds() {
+        String configured = System.getProperty(REQUEST_TIMEOUT_PROPERTY);
+        if (configured != null && !configured.isBlank()) {
+            try {
+                long seconds = Long.parseLong(configured.trim());
+                if (seconds > 0) {
+                    return seconds;
+                }
+            } catch (NumberFormatException ignored) {
+                // fall through
+            }
+        }
+        return DEFAULT_REQUEST_TIMEOUT_SECONDS;
     }
 
     private final long handle;

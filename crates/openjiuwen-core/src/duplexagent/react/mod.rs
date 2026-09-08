@@ -8,6 +8,7 @@
 pub mod background_completion_async_event_emitter;
 pub mod background_completion_policy;
 pub mod background_history_rail;
+pub mod mcp_continue_react_a2a_settle_support;
 pub mod cockpit_xml_aligner;
 pub mod context_commit_policy;
 pub mod context_write_phase;

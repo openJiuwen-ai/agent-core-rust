@@ -35,7 +35,9 @@ use tokio::sync::oneshot;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
-use openjiuwen_core::extension::a2a::json_rpc_transport_wrapper::{handle_jsonrpc_request, DispatchResult};
+use openjiuwen_core::extension::a2a::json_rpc_transport_wrapper::{
+    handle_jsonrpc_request, DispatchResult,
+};
 use openjiuwen_core::extension::a2a::server::{
     build_card_from_json, serve_with_shutdown, DefaultRequestHandler, InMemoryTaskStore,
 };
@@ -713,7 +715,9 @@ pub fn register_a2a_methods(env: &mut JNIEnv) {
         },
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeToA2aAgentCardMap"),
-            sig: jni::strings::JNIString::from("(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
+            sig: jni::strings::JNIString::from(
+                "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+            ),
             fn_ptr: a2a_native_to_a2a_agent_card_map as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
@@ -928,13 +932,12 @@ pub extern "system" fn a2a_native_to_a2a_agent_card_map(
             Err(e) => return jni_error_string(&mut env, &format!("cardJson parse failed: {e}")),
         }
     };
-    let a2a_card =
-        match openjiuwen_core::extension::a2a::transformer::openjiuwen_agent_card_to_a2a(
-            &card, &endpoint,
-        ) {
-            Some(c) => c,
-            None => return jni_error_string(&mut env, "toA2aAgentCard: no agent card built"),
-        };
+    let a2a_card = match openjiuwen_core::extension::a2a::transformer::openjiuwen_agent_card_to_a2a(
+        &card, &endpoint,
+    ) {
+        Some(c) => c,
+        None => return jni_error_string(&mut env, "toA2aAgentCard: no agent card built"),
+    };
     let out = match serde_json::to_string(&a2a_card) {
         Ok(s) => s,
         Err(e) => {

@@ -282,6 +282,17 @@ impl ReActTaskExecutor {
                                 );
                             }
                             settle_deferred_a2a_handoff(&task, result);
+                        } else if mcp_async_progress {
+                            // Terminal `continue_react` rounds skip the
+                            // speak-only settle path; close the deferred A2A
+                            // slot when the background chain exits (mirrors
+                            // Java ReActTaskExecutor → McpContinueReactA2aSettleSupport).
+                            crate::duplexagent::react::mcp_continue_react_a2a_settle_support::maybe_settle_after_progress_react(
+                                react_loop.background_completion_policy(),
+                                mcp_progress_payload.as_ref(),
+                                result.as_object(),
+                            )
+                            .await;
                         } else if remote_progress {
                             let stage = RemoteDelegationProgressPayload::read_progress_stage(&task);
                             if RemoteDelegationProgressPayload::STAGE_CANCELLED
@@ -303,6 +314,15 @@ impl ReActTaskExecutor {
                     Err(ref e) => {
                         if background_completion {
                             fail_deferred_a2a_handoff(&task, Some(e.as_str()));
+                        } else if mcp_async_progress {
+                            // Mirrors Java ReActTaskExecutor catch-branch →
+                            // `maybeFailAfterProgressReact`.
+                            crate::duplexagent::react::mcp_continue_react_a2a_settle_support::maybe_fail_after_progress_react(
+                                react_loop.background_completion_policy(),
+                                mcp_progress_payload.as_ref(),
+                                Some(e.as_str()),
+                            )
+                            .await;
                         }
                         run_result
                     }

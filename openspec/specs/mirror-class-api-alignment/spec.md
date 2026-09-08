@@ -28,3 +28,7 @@ When a signature mismatch is found between a mirrored class and the correspondin
 
 - **WHEN** a signature mismatch is found between a mirrored class and the corresponding `openjiuwen_src` class
 - **THEN** the mirrored class SHALL be changed to match the src signature, and the src class SHALL NOT be changed to match the mirror
+
+> **2026-09-07 修订注**：core-rust-sink（已归档）内含同 capability 的 delta 更新版
+> （26 行差异：细化 mirror-to-src 场景），主 spec 保留早期版语义；差异见 archive 中
+> `changes/archive/2026-09-07-core-rust-sink/specs/mirror-class-api-alignment/spec.md`。

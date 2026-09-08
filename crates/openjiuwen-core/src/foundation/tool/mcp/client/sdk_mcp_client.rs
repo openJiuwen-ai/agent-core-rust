@@ -10,7 +10,7 @@
 //! File name mirrors Java `SdkMcpClient.java` (snake_case).
 
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -56,9 +56,9 @@ impl SdkMcpClient {
             }
             "stdio" | "" => {
                 log::debug!("sdk_mcp_client: stdio — server='{}'", config.server_name);
-                Arc::new(crate::foundation::tool::mcp::stdio_client::StdioMcpClient::new(
-                    config.clone(),
-                ))
+                Arc::new(
+                    crate::foundation::tool::mcp::stdio_client::StdioMcpClient::new(config.clone()),
+                )
             }
             "sse" => {
                 log::debug!("sdk_mcp_client: sse — server='{}'", config.server_name);
@@ -68,9 +68,11 @@ impl SdkMcpClient {
             }
             "openapi" => {
                 log::debug!("sdk_mcp_client: openapi — server='{}'", config.server_name);
-                Arc::new(crate::foundation::tool::mcp::openapi_client::OpenApiClient::new(
-                    config.clone(),
-                ))
+                Arc::new(
+                    crate::foundation::tool::mcp::openapi_client::OpenApiClient::new(
+                        config.clone(),
+                    ),
+                )
             }
             "playwright" => {
                 log::debug!(
@@ -90,9 +92,9 @@ impl SdkMcpClient {
                     other,
                     config.server_name
                 );
-                Arc::new(crate::foundation::tool::mcp::stdio_client::StdioMcpClient::new(
-                    config.clone(),
-                ))
+                Arc::new(
+                    crate::foundation::tool::mcp::stdio_client::StdioMcpClient::new(config.clone()),
+                )
             }
         };
         let task_client = McpTaskClient::new(Arc::clone(&inner));
@@ -130,15 +132,13 @@ impl SdkMcpClient {
 
     /// Resolve the SDK request timeout the way Java `SdkMcpClient` does:
     /// config param `request_timeout_seconds` wins, then the
-    /// `openjiuwen.mcp.request-timeout-seconds` property, then 45s.
+    /// `openjiuwen.mcp.request-timeout-seconds` property (JNI-injected
+    /// override, then env), then 45s.
     pub fn request_timeout(&self) -> Duration {
         if let Some(seconds) = param_seconds(&self.config) {
             return Duration::from_secs(seconds);
         }
-        if let Some(seconds) = std::env::var("openjiuwen.mcp.request-timeout-seconds")
-            .ok()
-            .and_then(|v| parse_seconds(&v))
-        {
+        if let Some(seconds) = property_timeout_seconds() {
             return Duration::from_secs(seconds);
         }
         Duration::from_secs(45)
@@ -192,6 +192,30 @@ impl SdkMcpClient {
         }
         Ok(())
     }
+}
+
+/// Runtime override injected by the JNI shell from the Java system property
+/// `openjiuwen.mcp.request-timeout-seconds` (per-client config param still
+/// wins inside [`SdkMcpClient::request_timeout`]). Core has no JVM property
+/// access, so the JNI bridge is the property channel; env stays for non-JVM
+/// deployments.
+static REQUEST_TIMEOUT_OVERRIDE_SECONDS: OnceLock<u64> = OnceLock::new();
+
+/// Inject the SDK request-timeout override (seconds) from the JNI shell.
+/// First call wins.
+pub fn set_request_timeout_override_seconds(seconds: u64) {
+    let _ = REQUEST_TIMEOUT_OVERRIDE_SECONDS.set(seconds);
+}
+
+/// The property-channel timeout (JNI override → env), or `None` to fall back
+/// to the 45s default.
+fn property_timeout_seconds() -> Option<u64> {
+    if let Some(seconds) = REQUEST_TIMEOUT_OVERRIDE_SECONDS.get() {
+        return (*seconds > 0).then_some(*seconds);
+    }
+    std::env::var("openjiuwen.mcp.request-timeout-seconds")
+        .ok()
+        .and_then(|v| parse_seconds(&v))
 }
 
 fn param_seconds(config: &McpServerConfig) -> Option<u64> {
@@ -268,10 +292,7 @@ impl McpClient for SdkMcpClient {
         Ok(tools.into_iter().find(|card| card.name == tool_name))
     }
 
-    async fn list_resources(
-        &self,
-        timeout: f32,
-    ) -> Result<Vec<serde_json::Value>, BaseError> {
+    async fn list_resources(&self, timeout: f32) -> Result<Vec<serde_json::Value>, BaseError> {
         let _guard = self.lock.lock().await;
         let timeout = self.effective_timeout(timeout);
         match self

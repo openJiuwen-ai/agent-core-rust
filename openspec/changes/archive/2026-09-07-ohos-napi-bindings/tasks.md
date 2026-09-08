@@ -42,7 +42,7 @@
 ## 6. 补面 port(M4,逐模块)
 
 - [x] 6.1 `src/controller_agent.rs`:对齐 `crates/openjiuwen-jni/src/controller_agent.rs`(ControllerAgent registry + register chain)
-- [ ] ~~6.2 `src/duplex_react_agent.rs`~~ **后置** — duplex / `openjiuwen-core` 下 `duplexagent` 目录本里程碑不移植(用户 2026-08-25 决定)。
+- [x] ~~6.2 `src/duplex_react_agent.rs`~~ **决策：不移植** — duplex / `openjiuwen-core` 下 `duplexagent` 目录本里程碑不移植(用户 2026-08-25 决定；任务关闭)。
 - [x] 6.3 `src/napi_model.rs`:对齐 `crates/openjiuwen-jni/src/jni_model.rs`(Model/ModelCallId;modelCreate/modelInvoke/modelStream/modelDestroy/modelGenerateImage/Speech/Video + modelCallIdSet/Get/Clear)
 - [x] 6.4 `src/napi_mcp.rs`:对齐 `crates/openjiuwen-jni/src/jni_mcp.rs`(MCP client)
 - [x] 6.5 `src/napi_a2a.rs`(client):对齐 `crates/openjiuwen-jni/src/jni_a2a.rs` 的 client 部分 — 8 client 方法(a2aCreate/Destroy/SendMessage/GetTask/CancelTask/SendStreamingStart/PollEvent/SendStreamingStop)+ 10 transformer/URL helper(FetchAgentCard/MergeEvents/FromA2aResponse/ResolveServiceBaseUrl/NormalizeJsonRpcUrl/FromAgentCard/BuildSendMessageRequest/FromA2aMessage/ExtractTextFromParts/AppendJsonRpcPath)。streaming 走 **pull-mode**(mpsc+timeout 轮询,非 M3 tsfn)——ArkTS 调用方是主动 poller;idle 用空串/结束用 null 区分(防 SA→DA 首 token 30s 空档误判结束)。**A2A server(serve/shutdown/handleRequest/setTaskStore)后置 M5**(依赖 RustA2aExecutor + axum + redis 交叉编译验证 7.2)。host 纯逻辑测试(registry + pull-mode 通道桥)2 项 + ohos .so 通过

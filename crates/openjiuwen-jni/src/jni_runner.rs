@@ -23,8 +23,8 @@ use openjiuwen_core::controller::schema::controller_output::{
 use openjiuwen_core::controller::schema::data_frame::DataFrame;
 use openjiuwen_core::controller::schema::event::InputEvent;
 use openjiuwen_core::foundation::tool::mcp::task::mcp_task_metadata::task_support_from_tool_map;
-use openjiuwen_core::foundation::tool::mcp::task::mcp_task_tool_cards::register_task_support;
 use openjiuwen_core::foundation::tool::mcp::task::mcp_task_support_mode::McpTaskSupportMode;
+use openjiuwen_core::foundation::tool::mcp::task::mcp_task_tool_cards::register_task_support;
 use openjiuwen_core::foundation::tool::mcp::{McpTool, McpToolCard};
 use openjiuwen_core::foundation::tool::tool_card::{Tool, ToolCard};
 use openjiuwen_core::runner::resource::ResourceMgr as RustResourceMgr;
@@ -437,14 +437,10 @@ pub extern "system" fn runner_native_register_mcp_tools(
 ) -> jstring {
     let tools_str = extract_jstring(&mut env, tools_json);
     let tag_str = extract_jstring(&mut env, tag);
-    let result = crate::TOKIO_RUNTIME.block_on(async {
-        register_mcp_tools_from_handle(handle, &tools_str, &tag_str).await
-    });
+    let result = crate::TOKIO_RUNTIME
+        .block_on(async { register_mcp_tools_from_handle(handle, &tools_str, &tag_str).await });
     match result {
-        Ok(count) => new_jstring(
-            &mut env,
-            &format!("registered_mcp_tools_{}", count),
-        ),
+        Ok(count) => new_jstring(&mut env, &format!("registered_mcp_tools_{}", count)),
         Err(e) => jni_error_json(&mut env, &e, 182101),
     }
 }
@@ -633,10 +629,7 @@ mod tests {
         async fn disconnect(&self, _timeout: f32) -> Result<bool, BaseError> {
             Ok(true)
         }
-        async fn list_tools(
-            &self,
-            _timeout: f32,
-        ) -> Result<Vec<McpToolCard>, BaseError> {
+        async fn list_tools(&self, _timeout: f32) -> Result<Vec<McpToolCard>, BaseError> {
             Ok(vec![])
         }
         async fn call_tool(

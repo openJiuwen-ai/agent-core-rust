@@ -41,8 +41,8 @@ use openjiuwen_core::controller::schema::controller_output_converter::Controller
 use openjiuwen_core::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
 use openjiuwen_core::duplexagent::base::{DuplexControllerApi, DuplexHostAgent};
 use openjiuwen_core::duplexagent::duplex_controller::StreamFrame;
-use openjiuwen_core::duplexagent::react::background_completion_policy::BackgroundCompletionPolicy;
 use openjiuwen_core::duplexagent::duplex_react_agent::DuplexReActAgent;
+use openjiuwen_core::duplexagent::react::background_completion_policy::BackgroundCompletionPolicy;
 use openjiuwen_core::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
 use openjiuwen_core::duplexagent::react::react_task_executor::ReActTaskExecutor;
 use openjiuwen_core::duplexagent::scheduler::duplex_task_executor::PendingFirstDuplexTaskExecutor;
@@ -1012,13 +1012,14 @@ pub extern "system" fn duplex_native_add_task_executor(
     };
     let task_manager = agent_arc.controller().task_manager();
     let bridge = Arc::new(JniDuplexTaskExecutorBridge::new(global_ref, task_manager));
-    let executor: Arc<dyn openjiuwen_core::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor> =
-        if tt_str == ReActTaskExecutor::TASK_TYPE {
-            let native = agent_arc.make_react_task_executor();
-            Arc::new(PendingFirstDuplexTaskExecutor::new(native, bridge))
-        } else {
-            bridge
-        };
+    let executor: Arc<
+        dyn openjiuwen_core::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor,
+    > = if tt_str == ReActTaskExecutor::TASK_TYPE {
+        let native = agent_arc.make_react_task_executor();
+        Arc::new(PendingFirstDuplexTaskExecutor::new(native, bridge))
+    } else {
+        bridge
+    };
     crate::TOKIO_RUNTIME.block_on(async {
         agent_arc
             .controller()
@@ -1151,7 +1152,9 @@ pub extern "system" fn duplex_native_register_callback(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use openjiuwen_core::extension::a2a::agent_registry::{get_duplex_react_agent, register_duplex_react_agent};
+    use openjiuwen_core::extension::a2a::agent_registry::{
+        get_duplex_react_agent, register_duplex_react_agent,
+    };
 
     fn test_card() -> AgentCard {
         AgentCard::new("duplex-jni-test", "DuplexJniTestAgent", "test host")

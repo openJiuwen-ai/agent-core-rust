@@ -12,7 +12,9 @@ use a2a::{AgentCapabilities, AgentCard, AgentInterface, AgentSkill, TRANSPORT_PR
 use serde_json::{Map, Value};
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::extension::a2a::common::a2a_constants::{DEFAULT_INPUT_MODES, DEFAULT_OUTPUT_MODES};
+use crate::extension::a2a::common::a2a_constants::{
+    DEFAULT_INPUT_MODES, DEFAULT_OUTPUT_MODES, DEFAULT_PROTOCOL_BINDING,
+};
 
 /// Default agent-card capabilities — mirrors Java
 /// `A2aSdkAgentCardFactory.defaultCapabilities()` (streaming, no push, no
@@ -58,10 +60,7 @@ pub fn build_json_rpc_card(
         name,
         description,
         version,
-        supported_interfaces: vec![AgentInterface::new(
-            json_rpc_url,
-            TRANSPORT_PROTOCOL_JSONRPC,
-        )],
+        supported_interfaces: vec![AgentInterface::new(json_rpc_url, DEFAULT_PROTOCOL_BINDING)],
         capabilities: resolved_capabilities,
         default_input_modes: resolved_input_modes,
         default_output_modes: resolved_output_modes,
@@ -86,16 +85,13 @@ pub fn agent_card_to_map(card: &AgentCard) -> Map<String, Value> {
         "description".to_string(),
         Value::String(card.description.clone()),
     );
-    result.insert(
-        "version".to_string(),
-        Value::String(card.version.clone()),
-    );
+    result.insert("version".to_string(), Value::String(card.version.clone()));
     let (url, preferred_transport) = match card.supported_interfaces.first() {
-        Some(iface) => (
-            iface.url.clone(),
-            iface.protocol_binding.clone(),
+        Some(iface) => (iface.url.clone(), iface.protocol_binding.clone()),
+        None => (
+            String::new(),
+            crate::extension::a2a::common::a2a_constants::DEFAULT_PROTOCOL_BINDING.to_string(),
         ),
-        None => (String::new(), TRANSPORT_PROTOCOL_JSONRPC.to_string()),
     };
     result.insert("url".to_string(), Value::String(url));
     result.insert(
@@ -177,7 +173,10 @@ pub fn agent_card_to_full_map(card: &AgentCard) -> Map<String, Value> {
 /// Java SDK-record rehydration ([`agent_card_to_full_map`]).
 pub fn build_json_rpc_card_from_json(inputs: &Value) -> Result<Map<String, Value>, BaseError> {
     let obj = inputs.as_object().ok_or_else(|| {
-        build_error(StatusCode::SysOperationError, "card inputs must be an object")
+        build_error(
+            StatusCode::SysOperationError,
+            "card inputs must be an object",
+        )
     })?;
     let str_field = |key: &str| -> Result<String, BaseError> {
         obj.get(key)
@@ -209,14 +208,14 @@ pub fn build_json_rpc_card_from_json(inputs: &Value) -> Result<Map<String, Value
         _ => Vec::new(),
     };
     let capabilities: Option<AgentCapabilities> = match obj.get("capabilities") {
-        Some(v) if !v.is_null() => {
-            Some(serde_json::from_value::<AgentCapabilities>(v.clone()).map_err(|e| {
+        Some(v) if !v.is_null() => Some(
+            serde_json::from_value::<AgentCapabilities>(v.clone()).map_err(|e| {
                 build_error(
                     StatusCode::SysOperationError,
                     &format!("capabilities parse failed: {e}"),
                 )
-            })?)
-        }
+            })?,
+        ),
         _ => None,
     };
     let card = build_json_rpc_card(
@@ -262,14 +261,17 @@ mod tests {
         assert_eq!(card.supported_interfaces.len(), 1);
         assert_eq!(
             card.supported_interfaces[0].protocol_binding,
-            "JSONRPC"
+            crate::extension::a2a::common::a2a_constants::DEFAULT_PROTOCOL_BINDING
+        );
+        assert_eq!(card.supported_interfaces[0].protocol_version, a2a::VERSION);
+        assert_eq!(
+            card.default_input_modes,
+            vec!["text/plain", "application/json"]
         );
         assert_eq!(
-            card.supported_interfaces[0].protocol_version,
-            a2a::VERSION
+            card.default_output_modes,
+            vec!["text/plain", "application/json"]
         );
-        assert_eq!(card.default_input_modes, vec!["text/plain", "application/json"]);
-        assert_eq!(card.default_output_modes, vec!["text/plain", "application/json"]);
         assert_eq!(card.capabilities.streaming, Some(true));
         assert_eq!(card.capabilities.extended_agent_card, Some(false));
         assert!(card.skills.is_empty());
@@ -314,7 +316,7 @@ mod tests {
         let map = agent_card_to_map(&card);
         assert_eq!(map.get("name"), Some(&json!("navi")));
         assert_eq!(map.get("url"), Some(&json!("http://h:1/a2a/jsonrpc/")));
-        assert_eq!(map.get("preferred_transport"), Some(&json!("JSONRPC")));
+        assert_eq!(map.get("preferred_transport"), Some(&json!("HTTP+JSON")));
         assert_eq!(
             map.get("default_input_modes"),
             Some(&json!(["text/plain", "application/json"]))
@@ -323,13 +325,16 @@ mod tests {
         assert_eq!(interfaces.len(), 1);
         let iface = interfaces[0].as_object().unwrap();
         // camelCase keys inside supported_interfaces (Java convention).
-        assert_eq!(iface.get("protocolBinding"), Some(&json!("JSONRPC")));
+        assert_eq!(iface.get("protocolBinding"), Some(&json!("HTTP+JSON")));
         assert_eq!(iface.get("url"), Some(&json!("http://h:1/a2a/jsonrpc/")));
         assert_eq!(iface.get("protocolVersion"), Some(&json!("1.0")));
         // All expected top-level keys present (serde_json::Map is key-sorted,
         // so insertion order is not asserted — JSON object order is not
         // semantically meaningful for consumers).
-        let keys = map.keys().map(|k| k.as_str()).collect::<std::collections::HashSet<_>>();
+        let keys = map
+            .keys()
+            .map(|k| k.as_str())
+            .collect::<std::collections::HashSet<_>>();
         assert_eq!(
             keys,
             [
@@ -394,7 +399,7 @@ mod tests {
         let map = build_json_rpc_card_from_json(&inputs).unwrap();
         assert_eq!(map.get("name"), Some(&json!("navi")));
         assert_eq!(map.get("url"), Some(&json!("http://h:1/a2a/jsonrpc/")));
-        assert_eq!(map.get("preferred_transport"), Some(&json!("JSONRPC")));
+        assert_eq!(map.get("preferred_transport"), Some(&json!("HTTP+JSON")));
         // Empty input modes fall back to the shared defaults.
         assert_eq!(
             map.get("default_input_modes"),

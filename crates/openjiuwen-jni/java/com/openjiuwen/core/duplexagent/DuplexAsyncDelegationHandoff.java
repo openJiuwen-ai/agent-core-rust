@@ -30,6 +30,19 @@ public final class DuplexAsyncDelegationHandoff {
 
     public static final String RESULT_TYPE_DELEGATION_PROGRESS = "delegation_progress";
 
+    static {
+        // Push the -D system property into the rust core timeout override
+        // (core has no JVM property access; non-JNI embeddings keep the env
+        // default). Guarded so a pure-Java classpath never fails to load.
+        try {
+            nativeSetDeferredHandoffTimeoutSeconds(resolveDeferredHandoffTimeoutSeconds());
+        } catch (UnsatisfiedLinkError ignored) {
+            // Pure-Java / non-JNI embedding.
+        }
+    }
+
+    private static native void nativeSetDeferredHandoffTimeoutSeconds(long seconds);
+
     public static final String ASYNC_TASK_ID_KEY = McpAsyncTaskContracts.ASYNC_TASK_ID_KEY;
     public static final String TASK_LOST_MESSAGE = McpAsyncTaskContracts.TASK_LOST_MESSAGE;
 

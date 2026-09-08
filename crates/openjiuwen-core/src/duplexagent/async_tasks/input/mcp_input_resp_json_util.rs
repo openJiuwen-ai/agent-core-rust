@@ -159,38 +159,36 @@ pub fn extract_content(input_resp: &Value) -> Value {
     Value::Object(Map::new())
 }
 
-/// Mirrors Java `buildExampleContentJson(Map)`. Builds an example content object
-/// from the schema's `required` keys (or the first property, or `{text}`).
+/// Mirrors Java `buildExampleContentJson(Map)`. Skeleton JSON for hint
+/// examples: top-level `properties` only, each placeholder derived from the
+/// property's schema `type`; nested `object` fields are `{}`; empty / missing
+/// schema is `{}` (no `required` filtering — Java iterates every property).
 pub fn build_example_content_json(requested_schema: &Value) -> String {
     let mut example = Map::new();
-    let placeholder = Value::String("<填写该字段>".to_string());
-    if let Some(Value::Array(required)) = requested_schema.get("required") {
-        for key_val in required {
-            if let Some(key) = value_to_string(key_val) {
-                example.insert(key, placeholder.clone());
-            }
+    if let Some(Value::Object(properties)) = requested_schema.get("properties") {
+        for (key, schema) in properties {
+            example.insert(key.clone(), placeholder_for_property(schema));
         }
     }
-    if example.is_empty() {
-        if let Some(Value::Object(properties)) = requested_schema.get("properties") {
-            if !properties.is_empty() {
-                // NOTE: java takes the insertion-first property (LinkedHashMap);
-                // rust takes the sorted-first (BTreeMap) without `preserve_order`.
-                // Documented divergence - either yields a valid example.
-                if let Some((first_key, _)) = properties.iter().next() {
-                    example.insert(first_key.clone(), placeholder.clone());
-                }
-            }
-        }
+    serde_json::to_string(&Value::Object(example)).unwrap_or_else(|_| "{}".to_string())
+}
+
+/// Placeholder value for one property schema — mirrors Java
+/// `placeholderForProperty`: `string` → `"<string>"`, `integer`/`number` → `0`,
+/// `boolean` → `false`, `array` → `[]`, `object` → `{}`, anything else
+/// (non-map schema, missing/unknown type) → `"<value>"`.
+fn placeholder_for_property(property_schema: &Value) -> Value {
+    let Some(map) = property_schema.as_object() else {
+        return Value::String("<value>".to_string());
+    };
+    match map.get("type").and_then(Value::as_str).unwrap_or("") {
+        "string" => Value::String("<string>".to_string()),
+        "integer" | "number" => Value::Number(0.into()),
+        "boolean" => Value::Bool(false),
+        "array" => Value::Array(Vec::new()),
+        "object" => Value::Object(Map::new()),
+        _ => Value::String("<value>".to_string()),
     }
-    if example.is_empty() {
-        example.insert(
-            "text".to_string(),
-            Value::String("<填写输入内容>".to_string()),
-        );
-    }
-    serde_json::to_string(&Value::Object(example))
-        .unwrap_or_else(|_| r#"{"text": "<填写输入内容>"}"#.to_string())
 }
 
 /// Mirrors Java `stringField(Map, String)` - the field as a string, or `None`
@@ -446,27 +444,52 @@ mod tests {
     }
 
     #[test]
-    fn build_example_content_json_required_fields() {
-        let schema = json!({"required": ["name", "age"], "properties": {}});
+    fn build_example_content_json_uses_type_placeholders_for_top_level_properties() {
+        // Mirrors Java McpInputRespJsonUtilTest
+        // buildExampleContentJson_usesTypePlaceholdersForTopLevelProperties.
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "confirmation": {"type": "string"},
+                "remember_choice": {"type": "boolean"},
+                "wait_seconds": {"type": "integer"},
+                "tags": {"type": "array"},
+                "meta": {"type": "object", "properties": {"nested": {"type": "string"}}}
+            }
+        });
         let result = build_example_content_json(&schema);
         assert!(parsed_eq(
             &result,
-            json!({"name": "<填写该字段>", "age": "<填写该字段>"})
+            json!({
+                "confirmation": "<string>",
+                "remember_choice": false,
+                "wait_seconds": 0,
+                "tags": [],
+                "meta": {}
+            })
         ));
     }
 
     #[test]
-    fn build_example_content_json_properties_fallback() {
-        // single property -> deterministic regardless of map ordering.
-        let schema = json!({"properties": {"only_field": {"type": "string"}}});
-        let result = build_example_content_json(&schema);
-        assert!(parsed_eq(&result, json!({"only_field": "<填写该字段>"})));
+    fn build_example_content_json_empty_schema_is_empty_object() {
+        // Mirrors Java buildExampleContentJson_emptySchemaIsEmptyObject.
+        assert_eq!(build_example_content_json(&Value::Null), "{}");
+        assert_eq!(build_example_content_json(&json!({})), "{}");
     }
 
     #[test]
-    fn build_example_content_json_empty_falls_back_to_text() {
-        let result = build_example_content_json(&json!({}));
-        assert!(parsed_eq(&result, json!({"text": "<填写输入内容>"})));
+    fn placeholder_falls_back_to_value_marker() {
+        // number alias + unknown/missing type + non-map schema -> "<value>".
+        let schema = json!({"properties": {
+            "count": {"type": "number"},
+            "weird": {"type": "uuid"},
+            "bare": "just-a-string"
+        }});
+        let result = build_example_content_json(&schema);
+        assert!(parsed_eq(
+            &result,
+            json!({"count": 0, "weird": "<value>", "bare": "<value>"})
+        ));
     }
 
     #[test]

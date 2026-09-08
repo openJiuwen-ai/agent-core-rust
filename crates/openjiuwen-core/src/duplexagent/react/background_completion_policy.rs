@@ -35,6 +35,18 @@ pub enum CommitTarget {
     MainShared,
 }
 
+/// How MCP async-task *terminal* progress rounds behave. Mirrors Java
+/// `BackgroundCompletionPolicy.McpTerminalMode`. Intermediate
+/// `working`/`input_required` are always speak-only and ignore this mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpTerminalMode {
+    /// Progress speak round: no tools, progress system prompt (legacy 4a).
+    SpeakOnly,
+    /// Reuse this policy's tool exposure / max iterations / BG system prompt /
+    /// commit target (same as true background completion rounds).
+    ContinueReact,
+}
+
 #[derive(Debug, Clone)]
 pub struct BackgroundCompletionPolicy {
     tool_exposure_mode: ToolExposureMode,
@@ -43,6 +55,7 @@ pub struct BackgroundCompletionPolicy {
     max_iterations: i32,
     result_delivery: ResultDelivery,
     commit_target: CommitTarget,
+    mcp_terminal_mode: McpTerminalMode,
 }
 
 impl Default for BackgroundCompletionPolicy {
@@ -97,6 +110,18 @@ impl BackgroundCompletionPolicy {
     }
     pub fn allows_tool_execution(&self) -> bool {
         self.tool_exposure_mode != ToolExposureMode::None
+    }
+
+    /// How MCP async-task terminal progress rounds behave. Mirrors Java
+    /// `getMcpTerminalMode`.
+    pub fn mcp_terminal_mode(&self) -> McpTerminalMode {
+        self.mcp_terminal_mode
+    }
+
+    /// True when MCP terminal progress rounds should continue React with this
+    /// policy. Mirrors Java `continuesReactOnMcpTerminal`.
+    pub fn continues_react_on_mcp_terminal(&self) -> bool {
+        self.mcp_terminal_mode == McpTerminalMode::ContinueReact
     }
 
     /// Mirror Java `resolveTools`.
@@ -157,10 +182,16 @@ impl BackgroundCompletionPolicy {
             .and_then(|v| v.as_str())
             .map(parse_commit_target)
             .unwrap_or(CommitTarget::IsolatedOnly);
+        let mcp_terminal_mode = map
+            .get("mcp_terminal_mode")
+            .and_then(|v| v.as_str())
+            .map(parse_mcp_terminal_mode)
+            .unwrap_or(McpTerminalMode::SpeakOnly);
         Some(
             builder
                 .result_delivery(delivery)
                 .commit_target(commit_target)
+                .mcp_terminal_mode(mcp_terminal_mode)
                 .build(),
         )
     }
@@ -238,6 +269,13 @@ fn parse_commit_target(raw: &str) -> CommitTarget {
     }
 }
 
+fn parse_mcp_terminal_mode(raw: &str) -> McpTerminalMode {
+    match raw.trim().to_ascii_uppercase().as_str() {
+        "CONTINUE_REACT" => McpTerminalMode::ContinueReact,
+        _ => McpTerminalMode::SpeakOnly,
+    }
+}
+
 fn parse_result_delivery(raw: &str) -> ResultDelivery {
     match raw.trim().to_uppercase().as_str() {
         "ASYNC_AGENT_EVENTS" => ResultDelivery::AsyncAgentEvents,
@@ -267,6 +305,7 @@ pub struct BackgroundCompletionPolicyBuilder {
     max_iterations: i32,
     result_delivery: ResultDelivery,
     commit_target: CommitTarget,
+    mcp_terminal_mode: McpTerminalMode,
 }
 
 impl Default for BackgroundCompletionPolicyBuilder {
@@ -278,6 +317,7 @@ impl Default for BackgroundCompletionPolicyBuilder {
             max_iterations: 1,
             result_delivery: ResultDelivery::AsyncSummary,
             commit_target: CommitTarget::IsolatedOnly,
+            mcp_terminal_mode: McpTerminalMode::SpeakOnly,
         }
     }
 }
@@ -307,6 +347,10 @@ impl BackgroundCompletionPolicyBuilder {
         self.commit_target = target;
         self
     }
+    pub fn mcp_terminal_mode(mut self, mode: McpTerminalMode) -> Self {
+        self.mcp_terminal_mode = mode;
+        self
+    }
     pub fn build(self) -> BackgroundCompletionPolicy {
         BackgroundCompletionPolicy {
             tool_exposure_mode: self.tool_exposure_mode,
@@ -319,6 +363,7 @@ impl BackgroundCompletionPolicyBuilder {
             },
             result_delivery: self.result_delivery,
             commit_target: self.commit_target,
+            mcp_terminal_mode: self.mcp_terminal_mode,
         }
     }
 }

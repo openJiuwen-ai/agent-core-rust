@@ -137,39 +137,57 @@ impl AgentRail for McpInputRespRail {
         }
         inputs.tools = Some(tools);
 
-        // Inject the resume hint on the first non-iteration model call.
-        let iteration = ctx
-            .extra
+        // Inject the resume hint once per resume chain. Mirrors the Java
+        // double guard in `McpInputRespRail`: the `MCP_RESUME_HINT_INJECTED`
+        // extra flag AND `llm_iteration == 1` (the flag survives the first
+        // model call of iteration 1, so a re-entry on the same iteration does
+        // not inject twice). Rails hold `&ctx`, so the flag is written back
+        // through the rail-extra writeback (`stash_extra`), which the react
+        // loop merges onto the next dispatch's `ctx.extra`.
+        let extra = &ctx.extra;
+        if extra
+            .get(McpAsyncTaskContracts::MCP_RESUME_HINT_INJECTED)
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+        {
+            return;
+        }
+        let iteration = extra
             .get("llm_iteration")
-            .and_then(|v| v.as_u64())
+            .and_then(serde_json::Value::as_u64)
             .unwrap_or(1);
-        if iteration == 1 {
-            let opens = registry.list_open_by_session_id(session_id);
-            if opens.len() == 1 {
-                let pending = &opens[0];
-                let schema = requested_schema(pending.elicit());
-                let message = pending.elicit().message.trim();
-                let snapshot = McpPendingInputSnapshot::new(
-                    pending.mcp_task_id(),
-                    pending.correlation_id(),
-                    mcp_input_resp_json_util::build_example_content_json(&schema),
-                    message,
-                    serde_json::to_string(&schema).unwrap_or_else(|_| "{}".to_string()),
-                );
-                // Host config when available (demo `setDelegateResumeHintTemplate`
-                // flows through the JNI native into the ability-manager config);
-                // default otherwise.
-                let prompt_config = ctx
-                    .agent
-                    .and_then(|a| a.as_duplex_host_agent())
-                    .map(|host| host.get_mcp_async_task_prompt_config())
-                    .unwrap_or_default();
-                let hint = prompt_builder::build_delegate_resume_hint(&prompt_config, &snapshot);
-                inputs.messages.push(serde_json::json!({
-                    "role": "system",
-                    "content": hint,
-                }));
-            }
+        if iteration != 1 {
+            return;
+        }
+        let opens = registry.list_open_by_session_id(session_id);
+        if opens.len() == 1 {
+            let pending = &opens[0];
+            let schema = requested_schema(pending.elicit());
+            let message = pending.elicit().message.trim();
+            let snapshot = McpPendingInputSnapshot::new(
+                pending.mcp_task_id(),
+                pending.correlation_id(),
+                mcp_input_resp_json_util::build_example_content_json(&schema),
+                message,
+                serde_json::to_string(&schema).unwrap_or_else(|_| "{}".to_string()),
+            );
+            // Host config when available (demo `setDelegateResumeHintTemplate`
+            // flows through the JNI native into the ability-manager config);
+            // default otherwise.
+            let prompt_config = ctx
+                .agent
+                .and_then(|a| a.as_duplex_host_agent())
+                .map(|host| host.get_mcp_async_task_prompt_config())
+                .unwrap_or_default();
+            let hint = prompt_builder::build_delegate_resume_hint(&prompt_config, &snapshot);
+            inputs.messages.push(serde_json::json!({
+                "role": "system",
+                "content": hint,
+            }));
+            crate::single_agent::rail_writeback::stash_extra(std::collections::HashMap::from([(
+                McpAsyncTaskContracts::MCP_RESUME_HINT_INJECTED.to_string(),
+                serde_json::Value::Bool(true),
+            )]));
         }
         crate::single_agent::rail_writeback::stash_inputs(
             serde_json::to_value(&inputs).unwrap_or(Value::Null),

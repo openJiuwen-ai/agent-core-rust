@@ -78,13 +78,20 @@ pub fn log_assembled_da_to_sa(agent_name: Option<&str>, task_id: Option<&str>, m
 }
 
 /// SA view of events fed into the event-result merger (raw envelope list snapshot).
-pub fn log_merge_input(agent_name: Option<&str>, task_id: Option<&str>, events_for_merge: &[Value]) {
+pub fn log_merge_input(
+    agent_name: Option<&str>,
+    task_id: Option<&str>,
+    events_for_merge: &[Value],
+) {
     log::info!(
         "[A2A-MSG] DA→SA view=SA-merge-input agent={} taskId={} eventCount={} payload={}",
         null_to_empty(agent_name),
         null_to_empty(task_id),
         events_for_merge.len(),
-        to_json_value(&Value::Array(events_for_merge.to_vec()), MAX_ASSEMBLED_LOG_CHARS)
+        to_json_value(
+            &Value::Array(events_for_merge.to_vec()),
+            MAX_ASSEMBLED_LOG_CHARS
+        )
     );
 }
 
@@ -188,6 +195,33 @@ fn extract_text_from_artifacts(raw: Option<&Value>) -> Option<String> {
     }
 }
 
+/// UTF-16 code-unit length of `text` — Java `String.length()` semantics (a
+/// supplementary char / emoji costs 2 units). Rust's `chars().count()` counts
+/// code points, which drifts once non-BMP text appears.
+fn utf16_len(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+/// Cut `text` at a Java-`substring(0, max)`-style UTF-16 code-unit boundary
+/// without splitting a surrogate pair (rust cannot hold a lone surrogate, so
+/// the cut rounds down to the previous char boundary).
+fn truncate_utf16(text: &str, max_units: usize) -> String {
+    if utf16_len(text) <= max_units {
+        return text.to_string();
+    }
+    let mut units = 0usize;
+    let mut cut = 0usize;
+    for (idx, ch) in text.char_indices() {
+        let cost = ch.len_utf16();
+        if units + cost > max_units {
+            break;
+        }
+        units += cost;
+        cut = idx + ch.len_utf8();
+    }
+    text[..cut].to_string()
+}
+
 fn one_line_preview(text: &str, max_chars: usize) -> String {
     if text.trim().is_empty() {
         return String::new();
@@ -199,10 +233,10 @@ fn one_line_preview(text: &str, max_chars: usize) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    if one.chars().count() <= max_chars {
+    if utf16_len(&one) <= max_chars {
         one
     } else {
-        let truncated: String = one.chars().take(max_chars.saturating_sub(1)).collect();
+        let truncated = truncate_utf16(&one, max_chars.saturating_sub(1));
         format!("{truncated}…")
     }
 }
@@ -216,14 +250,14 @@ fn to_json_value(value: &Value, max_chars: usize) -> String {
 }
 
 fn truncate(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
+    if utf16_len(text) <= max_chars {
         return text.to_string();
     }
-    let truncated: String = text.chars().take(max_chars).collect();
+    let truncated = truncate_utf16(text, max_chars);
     format!(
         "{}...(truncated, totalChars={})",
         truncated,
-        text.chars().count()
+        utf16_len(text)
     )
 }
 
@@ -243,6 +277,29 @@ mod tests {
         let out = truncate(&s, 5);
         assert!(out.starts_with("xxxxx"));
         assert!(out.contains("truncated, totalChars=20"));
+    }
+
+    #[test]
+    fn truncate_utf16_counts_supplementary_chars_as_two_units() {
+        // "🙂" costs 2 UTF-16 units but 1 char; a code-point-based cap would
+        // overrun the Java `substring(0, max)` unit budget once emoji appear:
+        assert_eq!(utf16_len("ab🙂c"), 5); // a b 🙂(2) c
+                                           // max 4 units fits exactly up to the emoji pair; "c" would be unit 5.
+        assert_eq!(truncate_utf16("ab🙂c", 4), "ab🙂");
+        // max 3 units: cannot fit the pair -> rounds down to "ab".
+        assert_eq!(truncate_utf16("ab🙂c", 3), "ab");
+        // surrogate pair never split: cut lands on the char before the pair.
+        assert_eq!(truncate_utf16("ab🙂cd", 4), "ab🙂");
+    }
+
+    #[test]
+    fn truncate_bounds_use_utf16_units() {
+        let s = "🙂".repeat(10);
+        let out = truncate(&s, 5);
+        // 5 units = 2 full emoji + cut at 4 units (2 emoji); 5th unit cannot
+        // fit a pair so the marker starts after 2 emoji (4 units).
+        assert!(out.starts_with("🙂🙂..."));
+        assert!(out.contains("totalChars=20"));
     }
 
     #[test]

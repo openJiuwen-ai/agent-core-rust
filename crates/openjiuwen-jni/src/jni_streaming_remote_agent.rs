@@ -44,7 +44,9 @@ pub fn register_streaming_remote_agent_methods(env: &mut JNIEnv) {
     let methods = [
         jni::NativeMethod {
             name: jni::strings::JNIString::from("nativeCreate"),
-            sig: jni::strings::JNIString::from("(Ljava/lang/Object;Ljava/lang/String;ZLjava/lang/String;)J"),
+            sig: jni::strings::JNIString::from(
+                "(Ljava/lang/Object;Ljava/lang/String;ZLjava/lang/String;)J",
+            ),
             fn_ptr: streaming_remote_agent_native_create as *mut std::ffi::c_void,
         },
         jni::NativeMethod {
@@ -131,8 +133,7 @@ pub extern "system" fn streaming_remote_agent_native_create(
         .get_string(&transport_config_json)
         .map(|s| s.into())
         .unwrap_or_default();
-    let template: TransportConfigTemplate =
-        serde_json::from_str(&cfg_str).unwrap_or_default();
+    let template: TransportConfigTemplate = serde_json::from_str(&cfg_str).unwrap_or_default();
     // 3. agent_id JString → Rust String.
     let agent_id_str: String = env
         .get_string(&agent_id)
@@ -140,13 +141,12 @@ pub extern "system" fn streaming_remote_agent_native_create(
         .unwrap_or_default();
     // 4. Build the Rust facade over a per-invoke transport provider.
     let provider = build_transport_provider(client_ref, template, agent_id_str.clone());
-    let agent: Arc<dyn A2aCapableRemoteAgent> = Arc::new(
-        StreamingRemoteAgent::new_with_transport_provider(
+    let agent: Arc<dyn A2aCapableRemoteAgent> =
+        Arc::new(StreamingRemoteAgent::new_with_transport_provider(
             agent_id_str.clone(),
             streaming_enabled == jni::sys::JNI_TRUE,
             provider,
-        ),
-    );
+        ));
     // 5. Mirror the facade into the core remote-agent registry so the
     //    direct-dispatch path (`Ability::Agent`) can drive it from rust core.
     register_remote_agent(&agent_id_str, agent.clone());
@@ -247,14 +247,12 @@ fn resolve_endpoint_pair(
             let arr = jni::objects::JObjectArray::from(arr_obj);
             let mut parts = Vec::with_capacity(2);
             for idx in 0..2 {
-                let el = env
-                    .get_object_array_element(&arr, idx)
-                    .map_err(|e| {
-                        build_error(
-                            StatusCode::RemoteAgentResponseProcessError,
-                            format!("read resolveEndpointPair[{idx}]: {e}"),
-                        )
-                    })?;
+                let el = env.get_object_array_element(&arr, idx).map_err(|e| {
+                    build_error(
+                        StatusCode::RemoteAgentResponseProcessError,
+                        format!("read resolveEndpointPair[{idx}]: {e}"),
+                    )
+                })?;
                 if el.is_null() {
                     parts.push(String::new());
                 } else {
@@ -615,7 +613,10 @@ fn serde_to_java_map<'local>(
             &j_map,
             "put",
             "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
-            &[jni::objects::JValue::Object(&j_key), jni::objects::JValue::Object(&j_val)],
+            &[
+                jni::objects::JValue::Object(&j_key),
+                jni::objects::JValue::Object(&j_val),
+            ],
         )
         .map_err(|e| {
             build_error(
@@ -741,7 +742,10 @@ fn serde_value_to_java_object<'local>(
                     &j_map,
                     "put",
                     "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
-                    &[jni::objects::JValue::Object(&j_key), jni::objects::JValue::Object(&j_val)],
+                    &[
+                        jni::objects::JValue::Object(&j_key),
+                        jni::objects::JValue::Object(&j_val),
+                    ],
                 )
                 .map_err(|e| {
                     build_error(

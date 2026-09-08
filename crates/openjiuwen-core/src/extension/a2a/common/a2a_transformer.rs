@@ -24,7 +24,9 @@ use crate::extension::a2a::client::merge::a2a_merge_tool_gate::has_gated_metadat
 use crate::extension::a2a::common::a2a_map_utils::{
     extract_text_from_parts, first_non_blank, map_or_empty, string_or_none,
 };
-use crate::extension::a2a::common::a2a_task_state::{extract_state, is_terminal_state, to_ojw_status};
+use crate::extension::a2a::common::a2a_task_state::{
+    extract_state, is_terminal_state, to_ojw_status,
+};
 use crate::extension::a2a::A2aEvent;
 
 /// Build an A2A [`SendMessageRequest`] from host-side inputs.
@@ -42,30 +44,27 @@ pub fn build_send_message_request(inputs: &Value) -> Result<SendMessageRequest, 
         )
     })?;
 
-    // Demo remote agents often emit native tool_calls with only `subtask`
-    // (cockpit XML align mirrors it to `query`; native OpenAI-style calls do
-    // not). Accept the same aliases the demo rails / host layer use.
-    let query = obj
+    // Java `A2ATransformer.toA2aRequest`: `text = firstNonNull(query,
+    // message)` — when neither is present the message still goes out with an
+    // EMPTY parts list (legal per protocol); it never errors on a missing
+    // query. Rust keeps the pre-existing `subtask` / `question` aliases the
+    // demo rails emit (native OpenAI-style tool_calls carry `subtask` only)
+    // and mirrors the empty-parts fallback instead of the old ParamError.
+    let text = obj
         .get("query")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| {
-            obj.get("subtask")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.trim().is_empty())
-        })
-        .or_else(|| {
-            obj.get("question")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.trim().is_empty())
-        })
-        .ok_or_else(|| build_error(StatusCode::ParamError, "a2a request missing 'query'"))?;
+        .or_else(|| obj.get("message"))
+        .or_else(|| obj.get("subtask"))
+        .or_else(|| obj.get("question"))
+        .and_then(|v| scalar_to_string(Some(v))); // null → absent (Java map.get → null)
 
     let context_id = resolve_outbound_context_id(obj);
 
     // Message::new generates a fresh message_id (uuid) — matches Python's
     // uuid4().hex.
-    let mut message = Message::new(Role::User, vec![Part::text(query)]);
+    let mut message = match text {
+        Some(t) => Message::new(Role::User, vec![Part::text(t)]),
+        None => Message::new(Role::User, Vec::new()),
+    };
     if let Some(cid) = context_id {
         message.context_id = Some(cid.to_string());
     }
@@ -110,6 +109,18 @@ fn resolve_outbound_context_id(obj: &serde_json::Map<String, Value>) -> Option<S
 
 fn contains_delegate_infix(value: Option<&str>) -> bool {
     value.is_some_and(|text| text.contains(PendingRemoteDelegationKeys::DELEGATE_SESSION_INFIX))
+}
+
+/// `String.valueOf` for a wire value: strings pass through (blank kept —
+/// Java's `firstNonNull` does not blank-filter), JSON null → absent, other
+/// scalars stringify. Mirrors Java `String.valueOf(Object)` on the text
+/// probe.
+fn scalar_to_string(value: Option<&Value>) -> Option<String> {
+    match value {
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(Value::Null) | None => None,
+        Some(other) => Some(other.to_string()),
+    }
 }
 
 /// Convert a JSON scalar to the string form Java's `String.valueOf` exposes
@@ -643,7 +654,6 @@ fn from_a2a_response_obj(response: &Value) -> Value {
     )
 }
 
-
 #[cfg(test)]
 mod raw_merge_tests {
     use super::*;
@@ -960,9 +970,20 @@ mod tests {
     }
 
     #[test]
-    fn build_request_missing_query_errors() {
+    fn build_request_missing_query_sends_empty_parts() {
+        // Mirrors Java A2ATransformer: no query/message -> message still sent
+        // with an empty parts list (never a ParamError).
         let inputs = json!({ "conversation_id": "ctx-1" });
-        assert!(build_send_message_request(&inputs).is_err());
+        let req = build_send_message_request(&inputs).unwrap();
+        assert!(req.message.parts.is_empty());
+        assert_eq!(req.message.context_id.as_deref(), Some("ctx-1"));
+    }
+
+    #[test]
+    fn build_request_json_null_query_is_treated_as_absent() {
+        let inputs = json!({ "query": Value::Null });
+        let req = build_send_message_request(&inputs).unwrap();
+        assert!(req.message.parts.is_empty());
     }
 
     #[test]
@@ -1204,17 +1225,16 @@ mod tests {
 }
 
 // Re-export split modules for path compatibility (JNI/NAPI use `transformer::` paths).
-pub use crate::extension::a2a::common::a2a_agent_card_adapter::{
-    from_agent_card, openjiuwen_agent_card_to_a2a, to_agent_card,
-};
-pub use crate::extension::a2a::common::a2a_map_utils::extract_text_from_parts_pub;
-pub use crate::extension::a2a::common::a2a_url_utils::{
-    append_json_rpc_path, normalize_json_rpc_url, resolve_service_base_url,
-    strip_json_rpc_path,
-};
-pub use crate::extension::a2a::common::a2a_constants::{JSON_RPC_PATH, WELL_KNOWN_AGENT_CARD_PATH};
 pub use crate::extension::a2a::client::a2a_client_spec_mapper::{
     describe_event_kind, describe_mapped_event_kind, extract_task_id, extract_task_id_from_map,
     is_input_required_client_event, is_releasable_client_event, is_releasable_task,
     is_terminal_client_event, is_terminal_task, to_message,
+};
+pub use crate::extension::a2a::common::a2a_agent_card_adapter::{
+    from_agent_card, openjiuwen_agent_card_to_a2a, to_agent_card,
+};
+pub use crate::extension::a2a::common::a2a_constants::{JSON_RPC_PATH, WELL_KNOWN_AGENT_CARD_PATH};
+pub use crate::extension::a2a::common::a2a_map_utils::extract_text_from_parts_pub;
+pub use crate::extension::a2a::common::a2a_url_utils::{
+    append_json_rpc_path, normalize_json_rpc_url, resolve_service_base_url, strip_json_rpc_path,
 };

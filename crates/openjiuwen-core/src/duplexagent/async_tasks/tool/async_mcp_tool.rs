@@ -286,26 +286,12 @@ impl AsyncMcpTool {
         let session = kwargs.session.clone();
 
         let placeholder_task_id = format!("pending-{}", new_placeholder_id());
-        let session_for_ctx = match session {
-            Some(s) => s,
-            None => {
-                // Mirrors java `session == null` -> `sessionId == null`, then
-                // ctx constructed with a null session. The rust context ctor
-                // requires a session; a task without a session cannot publish
-                // progress, so fail fast (java proceeds but every sink publish
-                // no-ops; the observable outcome is the same — no async delivery).
-                return Err(build_error(
-                    StatusCode::ToolMcpExecutionError,
-                    format!(
-                        "reason=async MCP task requires a session, method=invoke, card={}",
-                        self.card.base.name
-                    ),
-                ));
-            }
-        };
+        // Java allows a null session: `session == null` reaches the ctx
+        // constructor and every publish/stream surface inside no-ops (the ctx
+        // keeps an `Option` mirroring that). No fail-fast here.
         let ctx = McpAsyncTaskContext::new(
             self.card.base.name.clone(),
-            session_for_ctx,
+            session,
             controller,
             Some(placeholder_task_id.clone()),
             sink,
