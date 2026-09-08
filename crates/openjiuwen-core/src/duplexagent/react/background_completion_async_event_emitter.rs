@@ -70,15 +70,26 @@ impl BackgroundCompletionAsyncEventEmitter {
         self.publish(AgentStreamEvent::model_call_end(&self.reply_id, usage));
     }
 
+    /// Java `textDelta(String)`: delegates with `seq=null, apply=APPLY_DELTA`.
     pub fn text_delta(&self, text: &str) {
+        self.text_delta_with_seq(text, None, Some(AgentStreamEvent::APPLY_DELTA));
+    }
+
+    /// Full-arity text delta with stream identity (`seq` / `apply`) — mirrors
+    /// Java `textDelta(String, Long, String)`. The `seq`/`apply` keys land on
+    /// the delta frame payload (`event_payload.seq` / `.apply`, out-of-repo
+    /// wire contract); no rust consumer reads them back.
+    pub fn text_delta_with_seq(&self, text: &str, seq: Option<i64>, apply: Option<&str>) {
         if text.trim().is_empty() {
             return;
         }
         self.model_call_start();
-        self.publish(AgentStreamEvent::text_block_delta(
+        self.publish(AgentStreamEvent::text_block_delta_with_seq(
             &self.reply_id,
             Some("text"),
             text,
+            seq,
+            apply,
         ));
     }
 
@@ -250,6 +261,27 @@ mod tests {
         assert_eq!(published[0].1["event_type"], "model_call_start");
         assert_eq!(published[1].1["event_type"], "text_block_delta");
         assert_eq!(published[1].1["event_payload"]["text"], "hello");
+        // Shortcut path carries the java default stream identity: apply=delta.
+        assert_eq!(published[1].1["event_payload"]["apply"], "delta");
+        assert!(published[1].1["event_payload"].get("seq").is_none());
+    }
+
+    #[test]
+    fn text_delta_with_seq_writes_seq_and_apply_frame_keys() {
+        let (emitter, sink) = make_emitter();
+        emitter.text_delta_with_seq("hello", Some(3), Some("replace"));
+        let published = sink.published.lock().unwrap();
+        assert_eq!(published.len(), 2);
+        assert_eq!(published[0].1["event_type"], "model_call_start");
+        assert_eq!(published[1].1["event_type"], "text_block_delta");
+        let payload = published[1].1["event_payload"].clone();
+        assert_eq!(payload["text"], "hello");
+        assert_eq!(payload["seq"], 3);
+        assert_eq!(payload["apply"], "replace");
+        // Blank text still no-ops even with identity args.
+        emitter.text_delta_with_seq("   ", Some(4), Some("replace"));
+        drop(published);
+        assert_eq!(sink.published.lock().unwrap().len(), 2);
     }
 
     #[test]
