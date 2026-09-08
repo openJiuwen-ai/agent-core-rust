@@ -118,16 +118,16 @@ impl DuplexDelegationRails {
             }
             RailRole::Worker => {
                 if Self::worker_ua_gate(config) {
-                    // Worker interrupt rail first, then background-history —
-                    // mirrors Java `forWorkerUaAtomicity` (List.of(forWorker(),
-                    // new BackgroundHistoryRail(mode))).
-                    agent.auto_register_rail_shared(Self::for_worker()).await?;
-                    agent
-                        .auto_register_rail_shared(Self::for_worker_ua_atomicity(
-                            to_worker_bg_history(config.worker_bg_history_mode()),
-                            agent.context_engine(),
-                        ))
-                        .await?;
+                    // Mirrors java gold `applyStandardDelegationRails`: WORKER +
+                    // UA-atomicity installs `forWorkerUaAtomicity(...)` = the
+                    // worker interrupt rail first, then background-history
+                    // (registration order preserved).
+                    for rail in Self::for_worker_ua_atomicity(
+                        Some(to_worker_bg_history(config.worker_bg_history_mode())),
+                        agent.context_engine(),
+                    ) {
+                        agent.auto_register_rail_shared(rail).await?;
+                    }
                 }
             }
             RailRole::None => {}
@@ -158,19 +158,21 @@ impl DuplexDelegationRails {
         Box::new(InFlightLocalToolInterruptRail)
     }
 
-    /// 1:1 static factory for the standard DA UA-atomicity stack: the
-    /// background-history rail. Mirrors Java
-    /// `forWorkerUaAtomicity(WorkerBgHistory)`'s history half (gold: exactly
-    /// `BackgroundHistoryRail` with the mapped mode - no AbandonedCall; the
-    /// worker interrupt rail is installed separately by the worker role gate).
+    /// Standard DA UA-atomicity stack — mirrors Java
+    /// `forWorkerUaAtomicity(WorkerBgHistory)` exactly: the worker interrupt
+    /// rail first, then the background-history rail with the mapped mode
+    /// (gold: exactly these two - no AbandonedCall). `None` history defaults
+    /// to `ISOLATED`, mirroring java's `history != null ? history :
+    /// WorkerBgHistory.ISOLATED` guard.
     pub fn for_worker_ua_atomicity(
-        history: WorkerBgHistory,
+        history: Option<WorkerBgHistory>,
         context_engine: Arc<tokio::sync::Mutex<ContextEngine>>,
-    ) -> Box<dyn AgentRail> {
-        Box::new(BackgroundHistoryRail::new(
-            history.to_rail_mode(),
-            context_engine,
-        ))
+    ) -> Vec<Box<dyn AgentRail>> {
+        let mode = history.unwrap_or(WorkerBgHistory::Isolated);
+        vec![
+            Self::for_worker(),
+            Box::new(BackgroundHistoryRail::new(mode.to_rail_mode(), context_engine)),
+        ]
     }
 
     /// 1:1 static factory for the parallel session-query isolation rail -
@@ -256,11 +258,24 @@ mod tests {
         ));
         assert_eq!(DuplexDelegationRails::for_host().priority(), 22);
         assert_eq!(DuplexDelegationRails::for_worker().priority(), 21);
-        assert_eq!(
-            DuplexDelegationRails::for_worker_ua_atomicity(WorkerBgHistory::Isolated, engine)
-                .priority(),
-            12
+        // java `forWorkerUaAtomicity` returns the pair [forWorker,
+        // BackgroundHistoryRail(mode)] in registration order.
+        let stack = DuplexDelegationRails::for_worker_ua_atomicity(
+            Some(WorkerBgHistory::Isolated),
+            engine,
         );
+        assert_eq!(stack.len(), 2);
+        assert_eq!(stack[0].priority(), 21, "worker interrupt rail first");
+        assert_eq!(stack[1].priority(), 12, "background-history rail second");
+        // None history defaults to ISOLATED (java `history != null ? …` guard).
+        let default_stack = DuplexDelegationRails::for_worker_ua_atomicity(None, Arc::new(
+            tokio::sync::Mutex::new(
+                crate::context_engine::engine::ContextEngine::new(
+                    crate::context_engine::context_engine_config::ContextEngineConfig::default(),
+                ),
+            ),
+        ));
+        assert_eq!(default_stack.len(), 2);
         assert_eq!(DuplexDelegationRails::for_mcp_input_resp().priority(), 12);
         assert_eq!(
             DuplexDelegationRails::for_parallel_session_queries().priority(),
