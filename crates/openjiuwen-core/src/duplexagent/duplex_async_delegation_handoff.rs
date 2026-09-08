@@ -114,6 +114,17 @@ impl DuplexAsyncDelegationHandoff {
             .map(str::to_string)
     }
 
+    /// MCP async task id still bridged for this DA delegate session, if any —
+    /// mirrors Java `mcpTaskIdForDelegateSession` (blank MCP id → `None`).
+    pub fn mcp_task_id_for_delegate_session(delegate_session_id: &str) -> Option<String> {
+        let bridge = bridge_registry().get_by_delegate_session_id(delegate_session_id)?;
+        bridge
+            .mcp_task_id
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_string)
+    }
+
     pub fn live_a2a_task_id(
         delegate_session_id: &str,
         superseded_mcp_task_id: Option<&str>,
@@ -224,11 +235,19 @@ impl DuplexAsyncDelegationHandoff {
         }
     }
 
+    /// True when a delegated async MCP task is still running for
+    /// `a2a_task_id` — mirrors Java `hasLiveMcpTaskForA2a`
+    /// (`McpAsyncTaskContext.hasLiveDelegatedTaskForA2a`).
+    pub async fn has_live_mcp_task_for_a2a(a2a_task_id: &str) -> bool {
+        McpAsyncTaskContext::has_live_delegated_task_for_a2a(a2a_task_id).await
+    }
+
     // --- test helpers ---
 
     pub fn clear_for_tests() {
         bridge_registry().clear_for_tests();
         settle::clear_all();
+        McpAsyncTaskContext::clear_live_contexts_for_tests();
     }
 
     pub fn register_bridge_for_tests(
@@ -315,6 +334,34 @@ mod tests {
         DuplexAsyncDelegationHandoff::register_bridge_for_tests("sa-1", "ds-1", "ag", "   ", &mcp);
         assert!(DuplexAsyncDelegationHandoff::a2a_task_id_for_mcp(&mcp).is_none());
         bridge_registry().remove(&mcp);
+    }
+
+    #[test]
+    fn mcp_task_id_for_delegate_session_returns_bridged_mcp() {
+        let mcp = unique("mcp");
+        let ds = unique("ds");
+        DuplexAsyncDelegationHandoff::register_bridge_for_tests("sa-1", &ds, "agent-x", "a2a", &mcp);
+        // Mirrors java `mcpTaskIdForDelegateSession`: bridged MCP id wins …
+        assert_eq!(
+            DuplexAsyncDelegationHandoff::mcp_task_id_for_delegate_session(&ds),
+            Some(mcp.clone())
+        );
+        bridge_registry().remove(&mcp);
+        // … a blank MCP id or a missing row yields None.
+        let ds_blank = unique("ds-blank");
+        DuplexAsyncDelegationHandoff::register_bridge_for_tests("sa-2", &ds_blank, "ag", "a2a", "   ");
+        assert!(DuplexAsyncDelegationHandoff::mcp_task_id_for_delegate_session(&ds_blank).is_none());
+        bridge_registry().remove("   ");
+        assert!(DuplexAsyncDelegationHandoff::mcp_task_id_for_delegate_session("no-such-ds").is_none());
+    }
+
+    /// `has_live_mcp_task_for_a2a` routes to the context backend (blank id
+    /// short-circuits false — the backend's live-bridge scan needs a real
+    /// task context, covered by the context-layer tests).
+    #[tokio::test]
+    async fn has_live_mcp_task_for_a2a_blank_returns_false() {
+        assert!(!DuplexAsyncDelegationHandoff::has_live_mcp_task_for_a2a("   ").await);
+        assert!(!DuplexAsyncDelegationHandoff::has_live_mcp_task_for_a2a("no-such-a2a").await);
     }
 
     #[test]

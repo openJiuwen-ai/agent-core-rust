@@ -298,6 +298,15 @@ impl McpAsyncTaskContext {
         }
     }
 
+    /// Test helper — removes all live async MCP contexts. Mirrors Java
+    /// `McpAsyncTaskContext.clearLiveContextsForTests` (`LIVE_CONTEXTS.clear()`).
+    pub fn clear_live_contexts_for_tests() {
+        live_contexts()
+            .write()
+            .expect("LIVE_CONTEXTS poisoned")
+            .clear();
+    }
+
     /// Whether any live, non-cancelled delegated context still points at
     /// `a2a_task_id` — used to defer A2A settle until nested handoffs from
     /// `continue_react` finish. Mirrors Java
