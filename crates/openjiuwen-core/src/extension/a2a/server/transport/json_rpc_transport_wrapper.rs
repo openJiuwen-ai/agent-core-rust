@@ -30,6 +30,25 @@
 //! Errors at the dispatch layer (bad jsonrpc version, unknown method, parse
 //! error) are returned as a `JsonRpcResponse::error` unary result, matching the
 //! SDK's `error_response`.
+//!
+//! # Parity notes (java `JsonRpcTransportWrapper`, T5)
+//!
+//! - **A2A-Version header** (java `resolveRequestedProtocolVersion`):
+//!   [`resolve_requested_protocol_version`] parses it; the LF SDK carries no
+//!   version-negotiation surface, so the server never branches on it (see the
+//!   helper doc).
+//! - **Correlation extras**: request phases carry `taskId` + (for
+//!   `params.message` requests) `contextId` / `messageId`, mirroring java
+//!   `requestCorrelationExtras` → `A2aTimingLog.messageCorrelation`.
+//! - **Parse-error codes**: body syntax/truncation failures → JSONParseError
+//!   (-32700); structural envelope failures → InvalidRequestError (-32600) —
+//!   mirroring the java catch chain (`JsonSyntaxException` /
+//!   `JsonMappingException` branches). The java `IdJsonMappingException`
+//!   branch is folded into the structural case (serde default-absorbs a
+//!   missing `id` into `JsonRpcId::Null`, and a malformed present `id` fails
+//!   the envelope parse); java's catch-all `RuntimeException` →
+//!   `InternalError` has no rust analogue (rust dispatch returns errors, it
+//!   does not unwind).
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -110,8 +129,26 @@ where
     let request: JsonRpcRequest = match serde_json::from_str(body) {
         Ok(r) => r,
         Err(e) => {
-            // SDK uses `parse_error` for invalid-JSON / struct-shape failures.
-            let error = error_value(JsonRpcId::Null, parse_error(&e));
+            // Mirrors the Java `handleRequest` catch chain (107-120):
+            // non-JSON syntax → JSONParseError (-32700); a structurally valid
+            // JSON body that fails to map onto the envelope (e.g. a
+            // malformed `id`) → InvalidRequestError (-32600, the generic
+            // `JsonMappingException` / `IdJsonMappingException` branches).
+            // Note: java's finer `InvalidParamsJsonMappingException` /
+            // `MethodNotFoundJsonMappingException` split happens inside
+            // `JSONRPCUtils.parseRequestBody`; the rust single-shot serde
+            // parse folds those into the two cases above.
+            let error = error_value(
+                JsonRpcId::Null,
+                if e.is_syntax() || e.is_eof() || e.is_io() {
+                    // Java `JsonSyntaxException | JsonProcessingException` →
+                    // JSONParseError (-32700): malformed / truncated body.
+                    A2AError::parse_error(format!("invalid json: {e}"))
+                } else {
+                    // Structural failure on a valid JSON body.
+                    A2AError::invalid_request(format!("invalid request: {e}"))
+                },
+            );
             a2a_json_trace_log::log_server_error(&error);
             return DispatchResult::Unary(error);
         }
@@ -159,32 +196,54 @@ where
     }
 }
 
-/// Resolve a task id from the request envelope for timing correlation — mirrors
-/// Java `JsonRpcTransportWrapper.requestCorrelationExtras` (weak best-effort:
-/// unary `GetTask`/`SendMessage` carry `task_id` on the params).
+/// Resolve a task id from the request envelope for timing phases — mirrors
+/// Java `JsonRpcTransportWrapper.requestCorrelationExtras` +
+/// `extractRequestMessage` (weak best-effort: unary `GetTask`/`CancelTask`
+/// carry `task_id` on the params).
 fn method_task_id(request: &JsonRpcRequest) -> Option<String> {
-    let params = request.params.as_ref()?.as_object()?;
-    // Top-level `taskId` (tasks/get, cancel, push-config) first, then the
-    // SendMessage/Streaming `message` field — mirrors Java
-    // `JsonRpcTransportWrapper.extractRequestMessage` (taskId from the message).
-    pick_id_from(params).or_else(|| {
-        params
-            .get("message")
-            .and_then(serde_json::Value::as_object)
-            .and_then(pick_id_from)
-    })
+    request_correlation_ids(request).0
 }
 
-fn pick_id_from(obj: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
-    obj.get("taskId")
-        .or_else(|| obj.get("task_id"))
+/// Controllable ids for SA↔DA timing pairing — mirrors Java
+/// `requestCorrelationExtras` (210-220): when the request carries a
+/// `params.message` (SendMessage / SendStreamingMessage), the correlation ids
+/// come from the message (`taskId` / `contextId` / `messageId`, mirroring
+/// Java `A2aTimingLog.messageCorrelation(message.taskId(), …)`); other unary
+/// methods keep the rust best-effort top-level `taskId`.
+fn request_correlation_ids(
+    request: &JsonRpcRequest,
+) -> (Option<String>, Option<String>, Option<String>) {
+    let params = match request.params.as_ref().and_then(serde_json::Value::as_object) {
+        Some(p) => p,
+        None => return (None, None, None),
+    };
+    if let Some(message) = params
+        .get("message")
+        .and_then(serde_json::Value::as_object)
+    {
+        (
+            pick_id_from(message, &["taskId", "task_id"]),
+            pick_id_from(message, &["contextId", "context_id"]),
+            pick_id_from(message, &["messageId", "message_id"]),
+        )
+    } else {
+        (pick_id_from(params, &["taskId", "task_id"]), None, None)
+    }
+}
+
+fn pick_id_from(
+    obj: &serde_json::Map<String, serde_json::Value>,
+    keys: &[&str],
+) -> Option<String> {
+    keys.iter()
+        .find_map(|key| obj.get(*key))
         .and_then(serde_json::Value::as_str)
         .filter(|s| !s.trim().is_empty())
         .map(String::from)
 }
 
 /// Extra timing fields for a request phase — mirrors Java
-/// `requestCorrelationExtras` (method + streaming flag).
+/// `requestCorrelationExtras` (method + streaming flag + correlation ids).
 fn request_phase_extras(request: &JsonRpcRequest, streaming: bool) -> BTreeMap<String, serde_json::Value> {
     let mut extras = a2a_timing_log::extra_kv(
         "method",
@@ -194,7 +253,21 @@ fn request_phase_extras(request: &JsonRpcRequest, streaming: bool) -> BTreeMap<S
         "streaming".to_string(),
         serde_json::Value::Bool(streaming),
     );
-    if let Some(task) = method_task_id(request) {
+    let (task_id, context_id, message_id) = request_correlation_ids(request);
+    let message_based = request
+        .params
+        .as_ref()
+        .and_then(serde_json::Value::as_object)
+        .is_some_and(|p| p.get("message").is_some());
+    if message_based {
+        // Java `requestCorrelationExtras`: `putAll(messageCorrelation(...))`.
+        extras.extend(a2a_timing_log::message_correlation(
+            task_id.as_deref(),
+            context_id.as_deref(),
+            message_id.as_deref(),
+        ));
+    } else if let Some(task) = task_id {
+        // Best-effort rust enrichment for unary methods (tasks/get, cancel…).
         extras.insert("taskId".to_string(), serde_json::Value::String(task));
     }
     extras
@@ -458,6 +531,40 @@ fn parse_error(e: impl std::fmt::Display) -> A2AError {
     A2AError::invalid_params(format!("invalid params: {e}"))
 }
 
+/// Requested A2A protocol version — mirrors Java
+/// `JsonRpcTransportWrapper.resolveRequestedProtocolVersion` (138-151): scans
+/// the headers case-insensitively for `A2A-Version`
+/// (`org.a2aproject.sdk.common.A2AHeaders.A2A_VERSION`); a blank value falls
+/// back to `AgentInterface.CURRENT_PROTOCOL_VERSION`.
+///
+/// **SDK boundary note (parity task T5 item 1)**: the `a2a-server-lf` SDK
+/// (0.4.0) has no A2A-Version header handling anywhere, and its
+/// `RequestHandler` surface carries no `ServerCallContext`-style version
+/// carrier — java resolves the header into the SDK `ServerCallContext`, which
+/// the LF SDK does not have. The rust server always answers with its own
+/// version (1.0), same as the Java SDK 1.0 server. The resolver is therefore
+/// exposed for wire visibility (log parsers / a future negotiation host);
+/// `handle_jsonrpc_request` never branches on it.
+pub const A2A_VERSION_HEADER: &str = "A2A-Version";
+/// Fallback protocol version — mirrors `AgentInterface.CURRENT_PROTOCOL_VERSION`
+/// (SDK 1.0; java comment: "avoid spec default of 0.3 when the header is absent").
+pub const CURRENT_PROTOCOL_VERSION: &str = "1.0";
+
+/// Java `resolveRequestedProtocolVersion(headers)`.
+pub fn resolve_requested_protocol_version(headers: &HeaderMap) -> String {
+    for (name, value) in headers {
+        if name.as_str().eq_ignore_ascii_case(A2A_VERSION_HEADER) {
+            if let Ok(v) = value.to_str() {
+                let trimmed = v.trim();
+                if !trimmed.is_empty() {
+                    return trimmed.to_string();
+                }
+            }
+        }
+    }
+    CURRENT_PROTOCOL_VERSION.to_string()
+}
+
 /// Mirror of `a2a_server_lf::middleware::extract_service_params` (which is
 /// `pub(crate)` and thus unreachable from outside the crate). Builds the same
 /// header→multimap `ServiceParams` the SDK axum handler feeds its
@@ -588,10 +695,89 @@ mod tests {
         match res {
             DispatchResult::Unary(v) => {
                 assert!(v.get("error").is_some(), "expected error: {v}");
-                assert!(v["error"]["code"].as_i64().is_some());
+                // Java JsonSyntaxException branch → JSONParseError = -32700.
+                assert_eq!(
+                    v["error"]["code"].as_i64(),
+                    Some(-32700),
+                    "syntax failure must be a JSON parse error: {v}"
+                );
             }
             _ => panic!("expected Unary for invalid json"),
         }
+    }
+
+    #[tokio::test]
+    async fn structurally_invalid_body_returns_invalid_request() {
+        let h = handler();
+        // Valid JSON that cannot map onto the envelope (java
+        // JsonMappingException branch → InvalidRequestError = -32600).
+        let res = handle_jsonrpc_request("[1,2,3]", &HeaderMap::new(), h).await;
+        match res {
+            DispatchResult::Unary(v) => {
+                assert!(v.get("error").is_some(), "expected error: {v}");
+                assert_eq!(
+                    v["error"]["code"].as_i64(),
+                    Some(-32600),
+                    "structural failure must be an invalid request: {v}"
+                );
+            }
+            _ => panic!("expected Unary for structurally invalid body"),
+        }
+    }
+
+    #[test]
+    fn resolves_requested_protocol_version_from_header() {
+        // Mirrors java resolveRequestedProtocolVersion: case-insensitive
+        // A2A-Version header, trimmed, CURRENT_PROTOCOL_VERSION fallback.
+        let mut headers = HeaderMap::new();
+        assert_eq!(resolve_requested_protocol_version(&headers), "1.0");
+        headers.insert("a2a-version", " 1.0 ".parse().unwrap());
+        assert_eq!(resolve_requested_protocol_version(&headers), "1.0");
+        headers.insert("a2a-version", "0.5".parse().unwrap());
+        assert_eq!(resolve_requested_protocol_version(&headers), "0.5");
+        // Blank header falls back to the SDK 1.0 default.
+        let mut blank = HeaderMap::new();
+        blank.insert("a2a-version", "  ".parse().unwrap());
+        assert_eq!(resolve_requested_protocol_version(&blank), "1.0");
+    }
+
+    /// request_phase_extras carries the full SA↔DA correlation for
+    /// `params.message` requests (java requestCorrelationExtras → putAll of
+    /// messageCorrelation): taskId + contextId + messageId.
+    #[test]
+    fn message_request_phase_extras_include_context_and_message_ids() {
+        let body = serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "SendStreamingMessage",
+            "id": "s1",
+            "params": {"message": {
+                "taskId": "task-1",
+                "contextId": "ctx-1",
+                "messageId": "msg-1"
+            }}
+        });
+        let request: JsonRpcRequest = serde_json::from_value(body).unwrap();
+        let extras = request_phase_extras(&request, true);
+        assert_eq!(extras.get("taskId"), Some(&serde_json::json!("task-1")));
+        assert_eq!(extras.get("contextId"), Some(&serde_json::json!("ctx-1")));
+        assert_eq!(extras.get("messageId"), Some(&serde_json::json!("msg-1")));
+    }
+
+    /// Unary methods without a message keep the best-effort top-level taskId
+    /// (tasks/get shape), without context/message keys (no message carrier).
+    #[test]
+    fn unary_request_phase_extras_keep_top_level_task_id() {
+        let body = serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "GetTask",
+            "id": 1,
+            "params": {"taskId": "task-9"}
+        });
+        let request: JsonRpcRequest = serde_json::from_value(body).unwrap();
+        let extras = request_phase_extras(&request, false);
+        assert_eq!(extras.get("taskId"), Some(&serde_json::json!("task-9")));
+        assert!(extras.get("contextId").is_none());
+        assert!(extras.get("messageId").is_none());
     }
 
     #[tokio::test]
