@@ -224,6 +224,17 @@ impl ReActTaskExecutor {
                     session_for_scope.reopen_stream_if_needed();
                 }
                 bind_deferred_a2a_task_id_for_execution(&task, mcp_progress_payload.as_ref());
+                // Per-round shared-FG-history gate (mirrors Java
+                // ReActTaskExecutor.bindMergeSharedSessionHistory): only true
+                // background completion / MCP terminal continue_react merge;
+                // speak-only progress rounds stay isolated.
+                rrc::bind_merge_shared_session_history(resolve_merge_shared_session_history(
+                    background_completion,
+                    remote_progress,
+                    mcp_async_progress,
+                    mcp_progress_payload.as_ref(),
+                    react_loop.background_completion_policy(),
+                ));
 
                 let mut streamed = HashMap::new();
                 streamed.insert(REACT_LLM_OUTPUT_STREAMED.to_string(), Value::Bool(false));
@@ -512,6 +523,46 @@ fn remember_host_a2a_task_binding(session: &AgentSessionApi, host_task_id: &str,
 /// Re-bind the inbound A2A task id on the react worker task-local (the A2A
 /// handler binds it on its own thread; tool rails and MCP handoff run here).
 /// Mirrors Java `bindDeferredA2aTaskIdForExecution`.
+/// Mirror Java `ReActTaskExecutor.resolveMergeSharedSessionHistory`: only true
+/// background completion (not remote/mcp progress) or MCP terminal
+/// `continue_react` rounds merge shared FG history; speak-only progress rounds
+/// stay isolated.
+fn resolve_merge_shared_session_history(
+    background_completion: bool,
+    remote_progress: bool,
+    mcp_async_progress: bool,
+    mcp_progress_payload: Option<&McpAsyncTaskProgressPayload>,
+    policy: &crate::duplexagent::react::background_completion_policy::BackgroundCompletionPolicy,
+) -> bool {
+    if background_completion && !remote_progress && !mcp_async_progress {
+        return true;
+    }
+    if remote_progress && !mcp_async_progress {
+        return false;
+    }
+    if !mcp_async_progress {
+        return false;
+    }
+    let Some(stage) = mcp_progress_payload
+        .map(|p| p.stage().to_string())
+        .filter(|s| !s.trim().is_empty())
+        .or_else(rrc::get_remote_delegation_progress_stage)
+    else {
+        return false;
+    };
+    if !is_terminal_mcp_progress_stage(&stage) {
+        return false;
+    }
+    policy.continues_react_on_mcp_terminal()
+}
+
+/// Mirror Java `isTerminalMcpProgressStage`.
+fn is_terminal_mcp_progress_stage(stage: &str) -> bool {
+    RemoteDelegationProgressPayload::STAGE_COMPLETED.eq_ignore_ascii_case(stage)
+        || RemoteDelegationProgressPayload::STAGE_CANCELLED.eq_ignore_ascii_case(stage)
+        || RemoteDelegationProgressPayload::STAGE_FAILED.eq_ignore_ascii_case(stage)
+}
+
 fn bind_deferred_a2a_task_id_for_execution(
     task: &Task,
     mcp_progress_payload: Option<&McpAsyncTaskProgressPayload>,
@@ -947,6 +998,61 @@ mod tests {
             );
         })
         .await;
+    }
+
+    #[test]
+    fn resolve_merge_shared_session_history_round_types() {
+        use crate::duplexagent::react::background_completion_policy::{
+            BackgroundCompletionPolicy, McpTerminalMode,
+        };
+        let bg_policy = BackgroundCompletionPolicy::builder().build();
+        // True background completion (not remote/mcp) merges.
+        assert!(resolve_merge_shared_session_history(
+            true, false, false, None, &bg_policy
+        ));
+        // Remote progress never merges.
+        assert!(!resolve_merge_shared_session_history(
+            false, true, false, None, &bg_policy
+        ));
+        assert!(!resolve_merge_shared_session_history(
+            true, true, false, None, &bg_policy
+        ));
+        // MCP working / input_required speak-only rounds stay isolated.
+        let working = McpAsyncTaskProgressPayload::builder()
+            .stage("working")
+            .mcp_task_id(Some("mcp-1".to_string()))
+            .build()
+            .unwrap();
+        assert!(!resolve_merge_shared_session_history(
+            false,
+            false,
+            true,
+            Some(&working),
+            &bg_policy
+        ));
+        // MCP terminal merges only under a continue_react policy.
+        let terminal = McpAsyncTaskProgressPayload::builder()
+            .stage(RemoteDelegationProgressPayload::STAGE_COMPLETED)
+            .mcp_task_id(Some("mcp-1".to_string()))
+            .build()
+            .unwrap();
+        assert!(!resolve_merge_shared_session_history(
+            false,
+            false,
+            true,
+            Some(&terminal),
+            &bg_policy
+        ));
+        let cr_policy = BackgroundCompletionPolicy::builder()
+            .mcp_terminal_mode(McpTerminalMode::ContinueReact)
+            .build();
+        assert!(resolve_merge_shared_session_history(
+            false,
+            false,
+            true,
+            Some(&terminal),
+            &cr_policy
+        ));
     }
 
     #[tokio::test]

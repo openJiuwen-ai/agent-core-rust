@@ -27,7 +27,7 @@ use crate::common::logging::Loggers;
 use crate::context_engine::context::ModelContext;
 use crate::duplexagent::schema::message_stamper::{
     stamp_assistant, stamp_background_completion_assistant, stamp_background_completion_list,
-    stamp_background_completion_user, stamp_progress_event_ids, stamp_user,
+    stamp_background_completion_user, stamp_list, stamp_progress_event_ids, stamp_user,
 };
 use crate::foundation::llm::BaseMessage;
 
@@ -208,8 +208,11 @@ pub async fn commit_ta_pair(
     if tool_messages.is_empty() {
         return;
     }
-    let mut pair: Vec<BaseMessage> =
-        stamp_background_completion_list(tool_messages, task_id, round);
+    // Plain stamp (task-ref + round tag only) — mirrors Java `commitTaPair`
+    // using `MessageStamper.stamp(list, taskId, round)`. The
+    // `background_completion` metadata flag belongs to the bg-specific
+    // `commit_background_completion_ta_pair`, not to FG/UA-atomicity TA pairs.
+    let mut pair: Vec<BaseMessage> = stamp_list(tool_messages, task_id, round);
     pair.push(stamp_assistant(assistant, task_id, -1));
     let first_tool_content = first_tool_content(tool_messages);
     let tool_call_ids = tool_call_ids(tool_messages);

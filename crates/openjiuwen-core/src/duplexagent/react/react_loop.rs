@@ -495,22 +495,37 @@ impl ReactLoop {
         };
         let mut iteration = start_iteration;
         while iteration < iteration_limit {
-            // Force-finish on host supersession at iteration start.
-            let staging_ref: &[ToolMessage] = &carry.staging_t;
-            if let Some(superseded) =
-                super::reactloop::react_force_finish_support::force_finish_if_host_superseded(
-                    ctx,
-                    session,
-                    staging_ref,
-                    "iteration_start",
-                )
-            {
-                super::reactloop::react_loop_stream_support::emit_terminal_outcome(
-                    ctx,
-                    event_emitter.as_deref(),
-                    superseded.clone(),
-                );
-                return Ok(superseded);
+            // Same gate as after_model (mirrors Java `plannedAtStart`): tool
+            // calls planned by the previous model response must still run after
+            // a barge T*A*, so force-finish on host supersession only when no
+            // valid planned calls exist at iteration start.
+            let planned_at_start: Vec<ToolCall> = match carry.ai_message.as_ref() {
+                Some(ai) => match ai.tool_calls.as_deref() {
+                    Some(calls) => {
+                        super::reactloop::react_loop_utils::filter_valid_tool_calls(calls)
+                    }
+                    None => Vec::new(),
+                },
+                None => Vec::new(),
+            };
+            if planned_at_start.is_empty() {
+                // Force-finish on host supersession at iteration start.
+                let staging_ref: &[ToolMessage] = &carry.staging_t;
+                if let Some(superseded) =
+                    super::reactloop::react_force_finish_support::force_finish_if_host_superseded(
+                        ctx,
+                        session,
+                        staging_ref,
+                        "iteration_start",
+                    )
+                {
+                    super::reactloop::react_loop_stream_support::emit_terminal_outcome(
+                        ctx,
+                        event_emitter.as_deref(),
+                        superseded.clone(),
+                    );
+                    return Ok(superseded);
+                }
             }
             let all_tools = ability_manager.list_tool_info();
             let tools = self.resolve_tools_for_round(&all_tools);
@@ -558,9 +573,13 @@ impl ReactLoop {
             // Before log / UA persist / preregister / early-barge T*A*: empty ids
             // are invisible to find_dangling_tool_calls and barge mirror.
             super::reactloop::react_loop_utils::ensure_tool_call_ids(&mut valid_tool_calls);
+            // Mirrors Java ReactLoop 390-393: a background round clears
+            // unexpected tool calls when it is NOT a BG-policy round
+            // (speak-only progress) OR the policy forbids tool execution.
             if rrc::is_background_completion_round()
-                && !self.background_completion_policy().allows_tool_execution()
                 && !valid_tool_calls.is_empty()
+                && (!self.round_policy().applies_background_completion_policy()
+                    || !self.background_completion_policy().allows_tool_execution())
             {
                 log::warn!(
                     "Background completion round ignoring unexpected tool calls: {}",
@@ -765,6 +784,22 @@ impl ReactLoop {
                 &sid,
             )
             .await;
+        // FG UA-atomicity rounds commit U+A before persist (mirrors Java
+        // ReactLoop:501 maybeCommitForegroundUaBeforeForceFinish; guards inside
+        // are no-ops for background rounds).
+        let ua_listener = self.ua_commit_listener();
+        super::reactloop::react_force_finish_support::maybe_commit_foreground_ua_before_force_finish(
+            model_context,
+            ctx,
+            query,
+            progress_assistant,
+            Some(&forced),
+            ua_pair_committed,
+            &sid,
+            ua_atomicity,
+            ua_listener.as_ref(),
+        )
+        .await;
         super::reactloop::react_force_finish_support::maybe_commit_background_progress_before_force_finish(
             self.is_session_ua_atomicity_enabled(),
             ctx,

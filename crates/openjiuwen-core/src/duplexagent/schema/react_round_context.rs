@@ -45,6 +45,10 @@ struct ReactRoundState {
     stamp_round: Option<i32>,
     ua_turn_seq: Option<i32>,
     bg_completion: bool,
+    /// Mirrors Java `CURRENT_MERGE_SHARED_SESSION_HISTORY` (per-round slot):
+    /// true only for true background completion or MCP terminal
+    /// `continue_react` rounds; speak-only progress rounds stay isolated.
+    merge_shared_session_history: Option<bool>,
     progress_stage: Option<String>,
     progress_payload: Option<RemoteDelegationProgressPayload>,
     /// MCP async task progress payload (strong type, see
@@ -165,6 +169,25 @@ pub fn bind_ua_turn_seq(ua_turn_seq: i32) {
             None
         }
     });
+}
+
+/// Bind whether this round merges the shared FG session history - mirrors
+/// Java `ReactRoundContext.bindMergeSharedSessionHistory`. Bound by the react
+/// executor per round type (`true` for true background completion / MCP
+/// terminal `continue_react`, `false` for speak-only progress rounds).
+pub fn bind_merge_shared_session_history(enabled: bool) {
+    let _ = with_state(|s| {
+        s.merge_shared_session_history = Some(enabled);
+    });
+}
+
+/// Whether this round merges shared FG history via `BackgroundHistoryRail` -
+/// mirrors Java `shouldMergeSharedSessionHistory` (only `true` when explicitly
+/// bound; unbound rounds default to isolated).
+pub fn should_merge_shared_session_history() -> bool {
+    REACT_ROUND
+        .try_with(|c| c.borrow().merge_shared_session_history == Some(true))
+        .unwrap_or(false)
 }
 
 pub fn bind_background_completion_round(enabled: bool) {

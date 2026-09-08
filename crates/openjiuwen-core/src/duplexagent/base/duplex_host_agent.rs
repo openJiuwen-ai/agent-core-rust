@@ -117,6 +117,16 @@ pub trait DuplexHostAgent: Send + Sync {
         None
     }
 
+    /// The host's background-completion policy (mirrors Java resolving the
+    /// policy from the host's runtime config). Default `None` — callers fall
+    /// back to the default policy (Java `BackgroundCompletionPolicy.DEFAULT`).
+    fn background_completion_policy(
+        &self,
+    ) -> Option<crate::duplexagent::react::background_completion_policy::BackgroundCompletionPolicy>
+    {
+        None
+    }
+
     /// Resolve the background-completion query formatter from the host's runtime
     /// config. Java resolves this reflectively: `agent instanceof
     /// BackgroundCompletionQueryFormatterSource` else `agent.getRuntimeConfig()

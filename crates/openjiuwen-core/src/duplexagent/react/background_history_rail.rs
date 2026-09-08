@@ -138,6 +138,17 @@ impl AgentRail for BackgroundHistoryRail {
         if !rrc::is_background_completion_round() || self.mode == BackgroundHistoryMode::Isolated {
             return;
         }
+        // Speak-only progress rounds stay isolated: only true background
+        // completion / MCP terminal continue_react rounds bind the merge flag
+        // (mirrors Java BackgroundHistoryRail gate on
+        // ReactRoundContext.shouldMergeSharedSessionHistory).
+        if !rrc::should_merge_shared_session_history() {
+            log::info!(
+                "[BG-HISTORY] skip merge: speak-only progress round, mode={:?}",
+                self.mode
+            );
+            return;
+        }
         let messages = match ctx.inputs.get("messages") {
             Some(Value::Array(arr)) if !arr.is_empty() => arr.clone(),
             _ => return,

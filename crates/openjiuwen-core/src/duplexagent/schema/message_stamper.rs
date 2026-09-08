@@ -15,6 +15,7 @@ use serde_json::{Map, Value};
 use crate::foundation::llm::message::BaseMessage;
 
 use super::message_metadata_keys::MessageMetadataKeys;
+use super::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
 
 fn progress_stage_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
@@ -77,7 +78,14 @@ pub fn progress_event_base(query: &str) -> Option<String> {
     if query.trim().is_empty() {
         return None;
     }
-    if !query.contains("stage=") || !query.contains("mcp_task_id=") {
+    // Mirrors Java `progressEventBase`: only genuine remote-delegation
+    // progress queries (prefix-gated) derive a base — ordinary text that
+    // happens to contain `stage=`/`mcp_task_id=` must not be forged into a
+    // progress envelope and stamped with a progress event id.
+    if !RemoteDelegationProgressPayload::is_remote_delegation_progress_query(query)
+        || !query.contains("stage=")
+        || !query.contains("mcp_task_id=")
+    {
         return None;
     }
     let stage = progress_stage_re().captures(query)?.get(1)?.as_str();
@@ -306,6 +314,14 @@ mod tests {
         let meta = msg.metadata.unwrap().as_object().unwrap().clone();
         assert!(meta.contains_key(MessageMetadataKeys::TASK_REF_KEY));
         assert!(!meta.contains_key(MessageMetadataKeys::UA_TURN_SEQ_KEY));
+    }
+
+    #[test]
+    fn progress_event_base_rejects_plain_text_with_markers() {
+        // Ordinary text containing stage=/mcp_task_id= must NOT be forged into
+        // a progress envelope (prefix gate mirrors Java).
+        assert!(progress_event_base("stage=working and mcp_task_id=mcp-9").is_none());
+        assert!(progress_event_base("远程委派进度通知：agent-x").is_none()); // no markers
     }
 
     #[test]

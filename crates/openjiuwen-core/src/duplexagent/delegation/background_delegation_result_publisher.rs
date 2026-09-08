@@ -57,6 +57,14 @@ impl BackgroundDelegationResultPublisher {
             );
             return;
         }
+        if Self::is_internal_failure_message(&message) {
+            log::warn!(
+                "Skip publishing internal background-completion failure to client sessionId={}, message={}",
+                session.session_id(),
+                message
+            );
+            return;
+        }
         let message_len = message.len();
         let mut payload = Map::new();
         payload.insert(
@@ -167,20 +175,24 @@ impl BackgroundDelegationResultPublisher {
         Self::extract_tool_result_message(result)
     }
 
-    /// First non-blank of `output` / `content` / `response` (trimmed). Mirrors
-    /// java `extractToolResultMessage`.
+    /// Only `output` is read — mirrors java `extractToolResultMessage`
+    /// ("Do not guess content/response"); anything else yields `""`.
     fn extract_tool_result_message(result: &Value) -> String {
-        for key in ["output", "content", "response"] {
-            if let Some(v) = result.get(key) {
-                if let Some(s) = value_to_string(v) {
-                    let trimmed = s.trim();
-                    if !trimmed.is_empty() {
-                        return trimmed.to_string();
-                    }
-                }
-            }
+        match result.get("output") {
+            Some(v) => value_to_string(v)
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default(),
+            None => String::new(),
         }
-        String::new()
+    }
+
+    /// Mirrors java `isInternalFailureMessage`: ReactLoop / schema failures
+    /// must not surface as "后台委派·汇总" in the demo UI.
+    fn is_internal_failure_message(message: &str) -> bool {
+        let trimmed = message.trim();
+        trimmed.starts_with("Max iterations reached")
+            || trimmed.contains("validate data with schema failed")
+            || trimmed.starts_with("Tool execution error:")
     }
 
     /// Read `_meta[key]` as a trimmed string, `None` when absent/blank/null.
@@ -329,16 +341,48 @@ mod tests {
     }
 
     #[test]
-    fn publish_completion_falls_back_to_content_then_response() {
+    fn publish_completion_reads_output_only() {
+        // Mirrors java extractToolResultMessage: content/response are never
+        // guessed — only `output` (non-blank) is surfaced.
         let sink = RecordingSink::new();
         BackgroundDelegationResultPublisher::publish_completion(
             Some(&sink),
             &session(),
             &task_with_metadata(json!({})),
-            &json!({"response": "from-response"}),
+            &json!({"response": "from-response", "output": "from-output"}),
         );
         let published = sink.published.lock().unwrap();
-        assert_eq!(published[0].1["message"], "from-response");
+        assert_eq!(published[0].1["message"], "from-output");
+
+        let sink2 = RecordingSink::new();
+        BackgroundDelegationResultPublisher::publish_completion(
+            Some(&sink2),
+            &session(),
+            &task_with_metadata(json!({})),
+            &json!({"content": "from-content"}),
+        );
+        assert!(sink2.published.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn publish_completion_skips_internal_failure_messages() {
+        let sink = RecordingSink::new();
+        BackgroundDelegationResultPublisher::publish_completion(
+            Some(&sink),
+            &session(),
+            &task_with_metadata(json!({})),
+            &json!({"output": "Max iterations reached (limit=5) after tool loop"}),
+        );
+        assert!(sink.published.lock().unwrap().is_empty());
+
+        let sink2 = RecordingSink::new();
+        BackgroundDelegationResultPublisher::publish_completion(
+            Some(&sink2),
+            &session(),
+            &task_with_metadata(json!({})),
+            &json!({"output": "Tool execution error: search failed"}),
+        );
+        assert!(sink2.published.lock().unwrap().is_empty());
     }
 
     #[test]
