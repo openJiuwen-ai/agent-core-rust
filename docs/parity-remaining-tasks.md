@@ -14,6 +14,7 @@
 
 | commit | 内容 |
 |---|---|
+| 43ed387 | T4：AgentStreamEvent/双 emitter seq/apply 重载（textDelta(String,Long,String) + toolResultTextDelta 全参 + 简写默认 APPLY_DELTA），delta 帧落 seq/apply 键 |
 | f3a8968 | T3：A2ARemoteClient 两项（discovery 模式接线 LfA2aClient::new_with_agent_card_resolver + WORKING 快照 artifact 转发） |
 | db1002a | T1：A2A merge 三件整件移植（RouteHints/EventWalk/EventResultMerger 全链重写 + ToolGate 随迁），4 差异点各配单测 |
 | 88cc94a | T2：invoke_plan_model_only 走 railedCallModel 全链（seed_initial_react_context + react_user_query + stamp iteration 1 + BEFORE/AFTER_MODEL rails + speculative 非流式 body） |
@@ -64,12 +65,12 @@ resolve → seed（history/loader，commit 路径复用同一 seed fn）→ buil
 
 ---
 
-## T4（中）：BackgroundCompletionAsyncEventEmitter textDelta seq/apply 重载
+## T4（中）✅ 43ed387：BackgroundCompletionAsyncEventEmitter textDelta seq/apply 重载
 
 **java**：`core/duplexagent/react/BackgroundCompletionAsyncEventEmitter.java`（textDelta(String,Long,String) 3 参 + toolResultTextDelta 7 参 + 简写路径默认 apply=APPLY_DELTA）。
-**rust 宿主**：`react/background_completion_async_event_emitter.rs`（现仅 1 参 text_delta）。
+**rust 宿主**：`react/background_completion_async_event_emitter.rs` + `stream/agent_stream_event.rs` + `stream/agent_stream_event_emitter.rs`（FG 同步补全）。
 
-**缺口**：java 侧调用点（ReactLoopStreamSupport.writeStreamChunk / RemoteA2aStreamBridge）带 seq+apply.wireName 进 emitter 并落 payload `seq`/`apply` 键；rust 事件模型无 seq/apply。注意联动：AgentStreamEvent（rust）无 seq/apply 键，但复核判定该差异"两侧均无读取方"→ 本项只需 emitter API 带 seq/apply 重载 + 写帧键（供仓库外 wire 契约）；rust 内部读取方仍无则行为不漂移。证据：verify_result_g0/g4/g5 中 AgentStreamEvent/emitter 段。
+**状态（43ed387 已交）**：AgentStreamEvent 增 APPLY_DELTA/PAYLOAD_SEQ/PAYLOAD_APPLY + put_stream_identity（seq 非空才写、apply 非空串才写），text_block_delta_with_seq/tool_result_text_delta_with_seq 全参，简写路径委托 seq=null+APPLY_DELTA（java 简写链）；BG emitter 增 text_delta_with_seq、FG emitter 增 text/text_delta_with_seq + tool_result_text_delta_with_seq（java 双 emitter 形状一致）。内部无 seq/apply 读取方（复核判定）——仅补 API + 写帧键供仓库外 wire 契约，行为不漂移。验证：新增 4 单测（事件层默认/全参/blank-apply 省略 + BG emitter 落帧键）；全 lib 2815 passed。
 
 ---
 
