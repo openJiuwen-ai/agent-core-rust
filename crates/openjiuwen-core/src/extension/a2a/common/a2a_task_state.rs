@@ -22,21 +22,6 @@ pub(crate) fn is_input_required_state(state: &str) -> bool {
     state == TASK_STATE_INPUT_REQUIRED
 }
 
-/// Map an LF SDK SCREAMING_SNAKE `TaskState` to a lowercase status string (merge_events).
-pub(crate) fn state_to_status(state: &str) -> &'static str {
-    match state {
-        "TASK_STATE_COMPLETED" => "completed",
-        "TASK_STATE_FAILED" => "failed",
-        "TASK_STATE_CANCELED" => "canceled",
-        "TASK_STATE_REJECTED" => "rejected",
-        "TASK_STATE_INPUT_REQUIRED" => "input_required",
-        "TASK_STATE_AUTH_REQUIRED" => "auth_required",
-        "TASK_STATE_WORKING" => "working",
-        "TASK_STATE_SUBMITTED" => "submitted",
-        _ => "unknown",
-    }
-}
-
 /// Extract the state string from a status value. Mirrors Java `extractState`.
 pub(crate) fn extract_state(status: &Value) -> Option<String> {
     match status {
