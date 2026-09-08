@@ -14,6 +14,7 @@
 
 | commit | 内容 |
 |---|---|
+| db1002a | T1：A2A merge 三件整件移植（RouteHints/EventWalk/EventResultMerger 全链重写 + ToolGate 随迁），4 差异点各配单测 |
 | 88cc94a | T2：invoke_plan_model_only 走 railedCallModel 全链（seed_initial_react_context + react_user_query + stamp iteration 1 + BEFORE/AFTER_MODEL rails + speculative 非流式 body） |
 | e9c8630 | ignore_working_progress 链（BackgroundCompletionPolicy/McpAsyncTaskProgressEventPublisher/RemoteA2aProgressSpeakBridge）；merge-shared-history 链（ReactRoundContext/ReActTaskExecutor/BackgroundHistoryRail）；ReactRoundPolicy 4 判定；前台 UA force-finish commit；ReactLoop plannedAtStart 门；拒工具 !appliesBG |
 | eba2327 | RemoteToolStreamTracker 重写为 Java seq/apply 身份跟踪（ApplyMode/AppliedChunk/apply/applyDelta/applySnapshot/seenSeq） |
@@ -25,26 +26,14 @@
 
 # 剩余任务书
 
-## T1（大）：A2A merge 三件整件移植（EventResultMerger / EventWalk / RouteHints）
+## T1（大）✅ db1002a：A2A merge 三件整件移植（EventResultMerger / EventWalk / RouteHints）
 
-**java**（3 文件）：
-- `extensions/a2a/client/merge/A2aEventResultMerger.java`（264 行）
-- `extensions/a2a/client/merge/A2aMergeEventWalk.java`
-- `extensions/a2a/client/merge/A2aMergeRouteHints.java`
+**java**（3 文件）：`extensions/a2a/client/merge/A2aEventResultMerger.java` / `A2aMergeEventWalk.java` / `A2aMergeRouteHints.java`（+ A2aMergeToolGate 随迁 typed）。
 
-**rust 宿主**：`extension/a2a/client/merge/a2a_event_result_merger.rs`（+ 同级 a2a_merge_event_walk.rs / a2a_merge_route_hints.rs 仅镜像部分 helper）+ `MergedA2aResult`。
+**rust 宿主**：`extension/a2a/client/merge/a2a_event_result_merger.rs` / `a2a_merge_event_walk.rs` / `a2a_merge_route_hints.rs` / `a2a_merge_tool_gate.rs`。
 
-**缺口（二次复核证据：verify_result_g2.md item 4、g4 item 5、g3 item 2）**：
-1. EventResultMerger 路由缺：`hints.hasFailed/hasCanceled → buildUnsuccessful`（result_type=error / error=true / _meta.stage）；rust 纯 task/status_update 终态 failed/cancelled 落 generic 只出 answer。
-2. applyFailure 缺 task 快照 artifacts 元数据第二源（java `terminalArtifactMetadataNewestFirst`，deferred-settle cancelled 场景）。
-3. failed 元数据时 java 把 merged.status 改写 `"failed"`，rust 只写 error+_meta。
-4. 空事件：java 返空 Map，rust 返 `{status:completed}` 壳（有测试钉住，需同步改）。
-5. EventWalk 核心 `scan()` 状态机（latestEnvelope / inputRequiredStatus / completedMessageText 累积、同帧 artifact+status/task 顺序、final==true、firstNonBlank 优先级、status-display 逐 artifact 过滤）rust 无对应，rust merger 是不同规则的替代扫描（差异边界帧可达，remoteclient mod.rs:650/767 消费）。
-6. RouteHints 缺 `classifyStatus` 全分类（UNRECOGNIZED→FAILED、kebab、state Map name/value 展开）+ build/RouteFlags 汇聚 + FAILED/CANCELED 路由。
-
-**做法**：按 java 结构移植——`build(events)` 产 hints → `scan(events)` 产 walk → merge 按 hasInputRequired/hasCompleted/hasFailed/hasCanceled/in-progress 路由 → build* 系列 → toMap。rust 现有 merger 被 a2a_client_task_support / remoteclient facade 消费，替换时保持 `merge_events` 入口签名兼容或同步更新调用方。rust 侧 A2aEventResultMerger/MergedA2aResult 已有大部分 build 材料（tool gate 等），逐方法对照 java 后重写。
-
-**验证**：新增/更新 merger 单测（4 个差异点各一：failed/cancelled 路由、artifact metadata 扫、status=failed 改写、空事件→空 Map）+ 消费方（a2a_client_task_support、remoteclient）测试回归。
+**状态（db1002a 已交）**：6 缺口全收——route_hints 全分类（枚举+kebab case-insensitive、UNRECOGNIZED/REJECTED→FAILED、state Map name/value、RouteFlags 汇聚）+ EventWalk.scan 状态机（素材累积、同帧顺序、final==true、逐 artifact status-display 非 gated 过滤、无分隔拼接）+ merger java pipeline（IR→COMPLETE→FAILED→CANCELED→in-progress → MergedA2aResult.toMap；buildUnsuccessful 路由 + applyFailure 双元数据源 + status=failed 改写 + 空事件→空 Map）；merge_events 收敛为 client_event_to_map→merge_raw_events 单一算法；删零消费 state_to_status。
+**注意**：被替换行为有意的——message-only 帧不再产出 output 正文（java 只认 status.message/artifact parts）；gate 提升只在 IR 路由触发（java buildInputRequired 内 apply）。验证：4 差异点各 1+ 单测 + walk/hints/gate 单测；消费方 4 套件全绿；全 lib 2804 passed。
 
 ---
 
