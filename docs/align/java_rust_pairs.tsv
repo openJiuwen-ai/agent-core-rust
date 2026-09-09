@@ -182,7 +182,7 @@ core/runner/drunner/remoteclient/StreamingRemoteAgent.java	runner/drunner/remote
 core/session/SessionStreamRefRegistry.java	session/session_stream_ref_registry.rs	aligned
 core/session/TaskScopedAgentSessionApi.java	session/task_scoped_agent_session_api.rs	aligned
 core/singleagent/rail/ToolCallInputsWithMeta.java	single_agent/rail/tool_call_inputs_with_meta.rs	aligned
-extensions/a2a/client/A2ARemoteClient.java	extension/a2a/client/a2a_remote_client.rs	unchecked
+extensions/a2a/client/A2ARemoteClient.java	extension/a2a/client/a2a_remote_client.rs	aligned
 extensions/a2a/client/A2aClientSpecMapper.java	extension/a2a/client/a2a_client_spec_mapper.rs	aligned
 extensions/a2a/client/A2aClientTaskSupport.java	extension/a2a/client/a2a_client_task_support.rs	aligned
 extensions/a2a/client/JiuwenA2aRemoteClientFactory.java	extension/a2a/client/jiuwen_a2a_remote_client_factory.rs	aligned

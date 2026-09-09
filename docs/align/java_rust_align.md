@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-10 05:23:12。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 05:29:49。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -274,7 +274,7 @@
 | - | `core/session/TaskScopedAgentSessionApi.java` | `session/task_scoped_agent_session_api.rs` | aligned |
 | - | `core/singleagent/rail/ToolCallInputsWithMeta.java` | `single_agent/rail/tool_call_inputs_with_meta.rs` | aligned |
 | - | `extensions/a2a/JiuwenA2aExtensionBootstrap.java` | - | no-mirror |
-| - | `extensions/a2a/client/A2ARemoteClient.java` | `extension/a2a/client/a2a_remote_client.rs` | unchecked |
+| - | `extensions/a2a/client/A2ARemoteClient.java` | `extension/a2a/client/a2a_remote_client.rs` | aligned |
 | - | `extensions/a2a/client/A2aClientSpecMapper.java` | `extension/a2a/client/a2a_client_spec_mapper.rs` | aligned |
 | - | `extensions/a2a/client/A2aClientTaskSupport.java` | `extension/a2a/client/a2a_client_task_support.rs` | aligned |
 | - | `extensions/a2a/client/JiuwenA2aRemoteClientFactory.java` | `extension/a2a/client/jiuwen_a2a_remote_client_factory.rs` | aligned |
