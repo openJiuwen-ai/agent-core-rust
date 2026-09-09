@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-10 05:45:55。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 05:50:55。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -304,17 +304,17 @@
 | - | `extensions/a2a/server/A2aTaskExecutionRegistry.java` | `extension/a2a/server/a2a_task_execution_registry.rs` | aligned |
 | - | `extensions/a2a/server/DeploymentProperties.java` | - | no-mirror |
 | - | `extensions/a2a/server/MainEventBusProcessorSupport.java` | `extension/a2a/server/main_event_bus_processor_support.rs` | aligned |
-| - | `extensions/a2a/server/OpenJiuwenA2aAgentExecutor.java` | `extension/a2a/server/openjiuwen_a2a_agent_executor.rs` | unchecked |
-| - | `extensions/a2a/server/OpenJiuwenA2aRequestHandler.java` | `extension/a2a/server/openjiuwen_a2a_request_handler.rs` | unchecked |
-| - | `extensions/a2a/server/OpenJiuwenA2aServer.java` | `extension/a2a/server/openjiuwen_a2a_server.rs` | unchecked |
-| - | `extensions/a2a/server/RunnerA2aAgentHandler.java` | `extension/a2a/server/runner_a2a_agent_handler.rs` | unchecked |
+| - | `extensions/a2a/server/OpenJiuwenA2aAgentExecutor.java` | `extension/a2a/server/openjiuwen_a2a_agent_executor.rs` | aligned |
+| - | `extensions/a2a/server/OpenJiuwenA2aRequestHandler.java` | `extension/a2a/server/openjiuwen_a2a_request_handler.rs` | aligned |
+| - | `extensions/a2a/server/OpenJiuwenA2aServer.java` | `extension/a2a/server/openjiuwen_a2a_server.rs` | aligned |
+| - | `extensions/a2a/server/RunnerA2aAgentHandler.java` | `extension/a2a/server/runner_a2a_agent_handler.rs` | aligned |
 | - | `extensions/a2a/server/ServerMessageConvertUtil.java` | `extension/a2a/server/server_message_convert_util.rs` | aligned |
 | - | `extensions/a2a/server/registry/AgentRegistry.java` | `extension/a2a/server/registry/agent_registry.rs` | aligned |
 | - | `extensions/a2a/server/registry/AgentRegistryService.java` | `extension/a2a/server/registry/agent_registry_service.rs` | aligned |
 | - | `extensions/a2a/server/tasks/A2aTaskStore.java` | `extension/a2a/server/tasks/a2a_task_store.rs` | aligned |
 | - | `extensions/a2a/server/tasks/RedisA2aTaskStore.java` | `extension/a2a/server/tasks/redis_a2a_task_store.rs` | aligned |
 | - | `extensions/a2a/server/transport/JsonRpcTransportMetadata.java` | - | no-mirror |
-| - | `extensions/a2a/server/transport/JsonRpcTransportWrapper.java` | `extension/a2a/server/transport/json_rpc_transport_wrapper.rs` | unchecked |
+| - | `extensions/a2a/server/transport/JsonRpcTransportWrapper.java` | `extension/a2a/server/transport/json_rpc_transport_wrapper.rs` | aligned |
 | - | `extensions/a2a/server/transport/TransportProperties.java` | - | no-mirror |
 | - | `extensions/store/kv/JedisStandaloneRedisClient.java` | `extension/store/kv/jedis_standalone_redis_client.rs` | aligned |
 | - | `extensions/store/kv/RedisClientFactory.java` | `extension/store/kv/redis_client_factory.rs` | aligned |
