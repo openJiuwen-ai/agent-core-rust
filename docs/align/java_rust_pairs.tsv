@@ -85,10 +85,10 @@ core/duplexagent/matcher/coordinator/ParallelCoordination.java	duplexagent/match
 core/duplexagent/matcher/coordinator/ParallelCoordinator.java	duplexagent/matcher/coordinator/parallel_coordinator.rs	aligned
 core/duplexagent/matcher/coordinator/ReactLlmRunner.java	duplexagent/matcher/coordinator/react_llm_runner.rs	aligned
 core/duplexagent/matcher/coordinator/TimelineTracker.java	duplexagent/matcher/coordinator/timeline_tracker.rs	aligned
-core/duplexagent/react/BackgroundCompletionAsyncEventEmitter.java	duplexagent/react/background_completion_async_event_emitter.rs	unchecked
+core/duplexagent/react/BackgroundCompletionAsyncEventEmitter.java	duplexagent/react/background_completion_async_event_emitter.rs	aligned
 core/duplexagent/react/BackgroundCompletionPolicy.java	duplexagent/react/background_completion_policy.rs	aligned
-core/duplexagent/react/BackgroundHistoryRail.java	duplexagent/react/background_history_rail.rs	unchecked
-core/duplexagent/react/ContextCommitPolicy.java	duplexagent/react/context_commit_policy.rs	unchecked
+core/duplexagent/react/BackgroundHistoryRail.java	duplexagent/react/background_history_rail.rs	aligned
+core/duplexagent/react/ContextCommitPolicy.java	duplexagent/react/context_commit_policy.rs	aligned
 core/duplexagent/react/ContextWritePhase.java	duplexagent/react/context_write_phase.rs	aligned
 core/duplexagent/react/McpContinueReactA2aSettleSupport.java	duplexagent/react/mcp_continue_react_a2a_settle_support.rs	unchecked
 core/duplexagent/react/ProviderHistorySanitizeRail.java	duplexagent/react/provider_history_sanitize_rail.rs	unchecked

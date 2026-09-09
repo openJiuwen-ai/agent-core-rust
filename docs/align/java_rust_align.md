@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-10 01:12:45。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 01:21:07。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -176,10 +176,10 @@
 | - | `core/duplexagent/matcher/coordinator/ParallelCoordinator.java` | `duplexagent/matcher/coordinator/parallel_coordinator.rs` | aligned |
 | - | `core/duplexagent/matcher/coordinator/ReactLlmRunner.java` | `duplexagent/matcher/coordinator/react_llm_runner.rs` | aligned |
 | - | `core/duplexagent/matcher/coordinator/TimelineTracker.java` | `duplexagent/matcher/coordinator/timeline_tracker.rs` | aligned |
-| - | `core/duplexagent/react/BackgroundCompletionAsyncEventEmitter.java` | `duplexagent/react/background_completion_async_event_emitter.rs` | unchecked |
+| - | `core/duplexagent/react/BackgroundCompletionAsyncEventEmitter.java` | `duplexagent/react/background_completion_async_event_emitter.rs` | aligned |
 | - | `core/duplexagent/react/BackgroundCompletionPolicy.java` | `duplexagent/react/background_completion_policy.rs` | aligned |
-| - | `core/duplexagent/react/BackgroundHistoryRail.java` | `duplexagent/react/background_history_rail.rs` | unchecked |
-| - | `core/duplexagent/react/ContextCommitPolicy.java` | `duplexagent/react/context_commit_policy.rs` | unchecked |
+| - | `core/duplexagent/react/BackgroundHistoryRail.java` | `duplexagent/react/background_history_rail.rs` | aligned |
+| - | `core/duplexagent/react/ContextCommitPolicy.java` | `duplexagent/react/context_commit_policy.rs` | aligned |
 | - | `core/duplexagent/react/ContextWritePhase.java` | `duplexagent/react/context_write_phase.rs` | aligned |
 | - | `core/duplexagent/react/McpContinueReactA2aSettleSupport.java` | `duplexagent/react/mcp_continue_react_a2a_settle_support.rs` | unchecked |
 | - | `core/duplexagent/react/ProviderHistorySanitizeRail.java` | `duplexagent/react/provider_history_sanitize_rail.rs` | unchecked |
