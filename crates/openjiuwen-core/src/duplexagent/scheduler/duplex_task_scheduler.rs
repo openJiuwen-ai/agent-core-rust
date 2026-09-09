@@ -387,9 +387,10 @@ impl DuplexTaskScheduler {
     }
 
     /// Mirrors Java `markUaTurnSkippedIfNeeded(task)`: under UA atomicity, mark
-    /// the task's UA turn skipped (cancelled) so waiters proceed.
+    /// the task's UA turn skipped (cancelled) so waiters proceed. Java has no
+    /// task-id gate — only the UA flag, the gate, and the turn sequence.
     pub async fn mark_ua_turn_skipped_if_needed(&self, task: &Task) {
-        if !self.is_session_ua_atomicity_enabled().await || task.task_id.is_empty() {
+        if !self.is_session_ua_atomicity_enabled().await {
             return;
         }
         let gate = self.session_ua_gate.read().await.clone();
@@ -688,24 +689,31 @@ impl DuplexTaskScheduler {
                 return false;
             }
         };
+        // Java gates on the running ENTRY (`entry == null` → false); an entry
+        // with a not-yet-bound executor still proceeds to the interrupt step
+        // (the executor negotiation is simply skipped).
         let executor = {
             let rt = self.running_tasks.lock().await;
-            rt.get(task_id).and_then(|e| e.executor.clone())
+            match rt.get(task_id) {
+                Some(e) => e.executor.clone(),
+                None => {
+                    log::warn!("Task {} is not running, cannot pause", task_id);
+                    return false;
+                }
+            }
         };
-        let Some(executor) = executor else {
-            log::warn!("Task {} is not running, cannot pause", task_id);
-            return false;
-        };
-        let check = executor.can_pause(task_id, session.session_id()).await;
-        if !check.can_pause {
-            log::warn!(
-                "Task {} cannot be paused, reason: {}",
-                task_id,
-                check.reason
-            );
-            return false;
+        if let Some(executor) = executor {
+            let check = executor.can_pause(task_id, session.session_id()).await;
+            if !check.can_pause {
+                log::warn!(
+                    "Task {} cannot be paused, reason: {}",
+                    task_id,
+                    check.reason
+                );
+                return false;
+            }
+            executor.pause(task_id, session.session_id()).await;
         }
-        executor.pause(task_id, session.session_id()).await;
         {
             let mut rt = self.running_tasks.lock().await;
             match rt.get_mut(task_id) {
@@ -753,20 +761,26 @@ impl DuplexTaskScheduler {
                 return false;
             }
         };
+        // Java gates on the running ENTRY (`entry == null` → false); an entry
+        // with a not-yet-bound executor still proceeds to the interrupt step.
         let executor = {
             let rt = self.running_tasks.lock().await;
-            rt.get(task_id).and_then(|e| e.executor.clone())
+            match rt.get(task_id) {
+                Some(e) => e.executor.clone(),
+                None => {
+                    log::warn!("Task {} is not running, cannot cancel", task_id);
+                    return false;
+                }
+            }
         };
-        let Some(executor) = executor else {
-            log::warn!("Task {} is not running, cannot cancel", task_id);
-            return false;
-        };
-        let check = executor.can_cancel(task_id, session.session_id()).await;
-        if !check.can_cancel {
-            log::warn!("Task {} cannot be cancelled: {}", task_id, check.reason);
-            return false;
+        if let Some(executor) = executor {
+            let check = executor.can_cancel(task_id, session.session_id()).await;
+            if !check.can_cancel {
+                log::warn!("Task {} cannot be cancelled: {}", task_id, check.reason);
+                return false;
+            }
+            executor.cancel(task_id, session.session_id()).await;
         }
-        executor.cancel(task_id, session.session_id()).await;
         {
             let mut rt = self.running_tasks.lock().await;
             match rt.get_mut(task_id) {

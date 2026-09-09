@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-10 04:20:35。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 04:26:03。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -198,7 +198,7 @@
 | - | `core/duplexagent/react/reactloop/ReactRoundPolicy.java` | `duplexagent/react/reactloop/react_round_policy.rs` | aligned |
 | - | `core/duplexagent/react/reactloop/ReactToolInvoke.java` | `duplexagent/react/reactloop/react_tool_invoke.rs` | aligned |
 | - | `core/duplexagent/scheduler/BackgroundCompletionPinPolicy.java` | `duplexagent/scheduler/background_completion_pin_policy.rs` | aligned |
-| - | `core/duplexagent/scheduler/DuplexTaskScheduler.java` | `duplexagent/scheduler/duplex_task_scheduler.rs` | unchecked |
+| - | `core/duplexagent/scheduler/DuplexTaskScheduler.java` | `duplexagent/scheduler/duplex_task_scheduler.rs` | aligned |
 | - | `core/duplexagent/scheduler/ParallelEventQueue.java` | `duplexagent/scheduler/parallel_event_queue.rs` | aligned |
 | - | `core/duplexagent/scheduler/RoutingEventHandler.java` | `duplexagent/scheduler/routing_event_handler.rs` | aligned |
 | - | `core/duplexagent/scheduler/SchedulerSessionRegistry.java` | `duplexagent/scheduler/scheduler_session_registry.rs` | aligned |
