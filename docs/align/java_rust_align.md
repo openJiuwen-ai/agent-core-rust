@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-10 02:52:25。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 02:56:25。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -225,9 +225,9 @@
 | - | `core/duplexagent/schema/MessageMetadataKeys.java` | `duplexagent/schema/message_metadata_keys.rs` | aligned |
 | - | `core/duplexagent/schema/MessageStamper.java` | `duplexagent/schema/message_stamper.rs` | aligned |
 | - | `core/duplexagent/schema/PendingRemoteDelegationKeys.java` | `duplexagent/schema/pending_remote_delegation_keys.rs` | aligned |
-| - | `core/duplexagent/schema/PendingRemoteView.java` | `duplexagent/schema/pending_remote_view.rs` | unchecked |
-| - | `core/duplexagent/schema/ProgressQueryFormatterResolver.java` | `duplexagent/schema/progress_query_formatter_resolver.rs` | unchecked |
-| - | `core/duplexagent/schema/ProgressQueryFormatterSource.java` | `duplexagent/schema/progress_query_formatter_source.rs` | unchecked |
+| - | `core/duplexagent/schema/PendingRemoteView.java` | `duplexagent/schema/pending_remote_view.rs` | aligned |
+| - | `core/duplexagent/schema/ProgressQueryFormatterResolver.java` | `duplexagent/schema/progress_query_formatter_resolver.rs` | aligned |
+| - | `core/duplexagent/schema/ProgressQueryFormatterSource.java` | `duplexagent/schema/progress_query_formatter_source.rs` | aligned |
 | - | `core/duplexagent/schema/ReactRoundContext.java` | `duplexagent/schema/react_round_context.rs` | aligned |
 | - | `core/duplexagent/schema/RemoteDelegationProgressPayload.java` | `duplexagent/schema/remote_delegation_progress_payload.rs` | aligned |
 | - | `core/duplexagent/schema/RemoteDelegationProgressQueryFormatter.java` | `duplexagent/schema/remote_delegation_progress_query_formatter.rs` | aligned |

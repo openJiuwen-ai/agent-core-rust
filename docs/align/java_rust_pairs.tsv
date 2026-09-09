@@ -134,9 +134,9 @@ core/duplexagent/schema/InFlightSyntheticTaFormatter.java	duplexagent/schema/in_
 core/duplexagent/schema/MessageMetadataKeys.java	duplexagent/schema/message_metadata_keys.rs	aligned
 core/duplexagent/schema/MessageStamper.java	duplexagent/schema/message_stamper.rs	aligned
 core/duplexagent/schema/PendingRemoteDelegationKeys.java	duplexagent/schema/pending_remote_delegation_keys.rs	aligned
-core/duplexagent/schema/PendingRemoteView.java	duplexagent/schema/pending_remote_view.rs	unchecked
-core/duplexagent/schema/ProgressQueryFormatterResolver.java	duplexagent/schema/progress_query_formatter_resolver.rs	unchecked
-core/duplexagent/schema/ProgressQueryFormatterSource.java	duplexagent/schema/progress_query_formatter_source.rs	unchecked
+core/duplexagent/schema/PendingRemoteView.java	duplexagent/schema/pending_remote_view.rs	aligned
+core/duplexagent/schema/ProgressQueryFormatterResolver.java	duplexagent/schema/progress_query_formatter_resolver.rs	aligned
+core/duplexagent/schema/ProgressQueryFormatterSource.java	duplexagent/schema/progress_query_formatter_source.rs	aligned
 core/duplexagent/schema/ReactRoundContext.java	duplexagent/schema/react_round_context.rs	aligned
 core/duplexagent/schema/RemoteDelegationProgressPayload.java	duplexagent/schema/remote_delegation_progress_payload.rs	aligned
 core/duplexagent/schema/RemoteDelegationProgressQueryFormatter.java	duplexagent/schema/remote_delegation_progress_query_formatter.rs	aligned
