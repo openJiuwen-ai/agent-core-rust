@@ -17,8 +17,8 @@ core/duplexagent/DuplexRoundContext.java	duplexagent/duplex_round_context.rs	ali
 core/duplexagent/RemoteA2aStreamBridge.java	duplexagent/remote_a2a_stream_bridge.rs	aligned
 core/duplexagent/ability/DuplexMcpToolAdapter.java	duplexagent/ability/duplex_mcp_tool_adapter.rs	unchecked
 core/duplexagent/ability/RemoteA2aToolExecutor.java	duplexagent/ability/remote_a2a_tool_executor.rs	aligned
-core/duplexagent/ability/ToolCallJsonSupport.java	duplexagent/ability/tool_call_json_support.rs	unchecked
-core/duplexagent/ability/ToolInfoListSupport.java	duplexagent/ability/tool_info_list_support.rs	unchecked
+core/duplexagent/ability/ToolCallJsonSupport.java	duplexagent/ability/tool_call_json_support.rs	aligned
+core/duplexagent/ability/ToolInfoListSupport.java	duplexagent/ability/tool_info_list_support.rs	aligned
 core/duplexagent/async/api/McpAsyncTaskContracts.java	duplexagent/async_tasks/api/mcp_async_task_contracts.rs	unchecked
 core/duplexagent/async/api/McpAsyncTaskOperations.java	duplexagent/async_tasks/api/mcp_async_task_operations.rs	unchecked
 core/duplexagent/async/api/McpAsyncTaskProgressPayload.java	duplexagent/async_tasks/api/mcp_async_task_progress_payload.rs	unchecked

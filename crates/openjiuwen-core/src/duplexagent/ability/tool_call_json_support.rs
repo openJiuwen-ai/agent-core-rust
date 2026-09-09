@@ -73,11 +73,10 @@ pub fn normalize_tool_calls_for_history(tool_calls: &[ToolCall]) -> Vec<ToolCall
     }
     let mut out = Vec::with_capacity(tool_calls.len());
     for call in tool_calls {
-        if call.arguments.trim().is_empty() {
-            out.push(call.clone());
-            continue;
-        }
         let args = normalize_tool_call_arguments_json(&call.arguments);
+        // Java compares the normalized args against the original (null
+        // original counts as ""), so a blank original normalizes to "{}" and
+        // rebuilds the call.
         if args == call.arguments {
             out.push(call.clone());
             continue;
@@ -108,7 +107,9 @@ pub fn unwrap_tool_result(result: &Value) -> &Value {
             }
         }
     }
-    if let Some(inner) = map.get("result") {
+    // Java `if (inner != null) return inner;` — a JSON null `result` falls
+    // through to the whole map.
+    if let Some(inner) = map.get("result").filter(|v| !v.is_null()) {
         return inner;
     }
     result
