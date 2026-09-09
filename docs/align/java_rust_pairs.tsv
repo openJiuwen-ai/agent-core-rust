@@ -49,7 +49,7 @@ core/duplexagent/base/DuplexControllerParallelSupport.java	duplexagent/base/dupl
 core/duplexagent/base/DuplexHostAgent.java	duplexagent/base/duplex_host_agent.rs	aligned
 core/duplexagent/base/RemoteToolStreamTracker.java	duplexagent/base/remote_tool_stream_tracker.rs	aligned
 core/duplexagent/base/UaTurnSeqSupport.java	duplexagent/base/ua_turn_seq_support.rs	aligned
-core/duplexagent/delegation/BackgroundDelegationEventPublisher.java	duplexagent/delegation/background_delegation_event_publisher.rs	unchecked
+core/duplexagent/delegation/BackgroundDelegationEventPublisher.java	duplexagent/delegation/background_delegation_event_publisher.rs	aligned
 core/duplexagent/delegation/BackgroundDelegationResultPublisher.java	duplexagent/delegation/background_delegation_result_publisher.rs	aligned
 core/duplexagent/delegation/DelegationToolArgsUtil.java	duplexagent/delegation/delegation_tool_args_util.rs	aligned
 core/duplexagent/delegation/InFlightCompletedToolStore.java	duplexagent/delegation/in_flight_completed_tool_store.rs	aligned
