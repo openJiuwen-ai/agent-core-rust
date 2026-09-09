@@ -15,7 +15,7 @@ core/duplexagent/DuplexGatedToolKeys.java	duplexagent/duplex_gated_tool_keys.rs	
 core/duplexagent/DuplexReActAgent.java	duplexagent/duplex_react_agent.rs	adaptation
 core/duplexagent/DuplexRoundContext.java	duplexagent/duplex_round_context.rs	aligned
 core/duplexagent/RemoteA2aStreamBridge.java	duplexagent/remote_a2a_stream_bridge.rs	aligned
-core/duplexagent/ability/DuplexMcpToolAdapter.java	duplexagent/ability/duplex_mcp_tool_adapter.rs	unchecked
+core/duplexagent/ability/DuplexMcpToolAdapter.java	duplexagent/ability/duplex_mcp_tool_adapter.rs	aligned
 core/duplexagent/ability/RemoteA2aToolExecutor.java	duplexagent/ability/remote_a2a_tool_executor.rs	aligned
 core/duplexagent/ability/ToolCallJsonSupport.java	duplexagent/ability/tool_call_json_support.rs	aligned
 core/duplexagent/ability/ToolInfoListSupport.java	duplexagent/ability/tool_info_list_support.rs	aligned
