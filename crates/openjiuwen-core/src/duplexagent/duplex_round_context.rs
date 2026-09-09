@@ -37,6 +37,16 @@ impl DuplexRoundContext {
     /// `DuplexRoundContext.CONTEXT_ENGINE_EXTRA_KEY`.
     pub const CONTEXT_ENGINE_EXTRA_KEY: &str = rrc::CONTEXT_ENGINE_EXTRA_KEY;
 
+    /// Mirrors Java `bindTaskScope` (async-scoped in rust — the round state
+    /// rides a `task_local!` across `.await` points, so the binding form is the
+    /// async [`rrc::bind_task_scope`]).
+    pub async fn bind_task_scope<R, F>(task_id: Option<String>, future: F) -> R
+    where
+        F: std::future::Future<Output = R>,
+    {
+        rrc::bind_task_scope(task_id, future).await
+    }
+
     /// Bind a background-completion round flag, cleared on `clear_task_scope`.
     /// Mirrors Java `bindBackgroundCompletionRound`.
     pub fn bind_background_completion_round(enabled: bool) {
