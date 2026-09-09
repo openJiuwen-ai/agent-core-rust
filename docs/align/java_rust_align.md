@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-10 02:47:55。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 02:52:25。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -218,11 +218,11 @@
 | - | `core/duplexagent/schema/GatedToolCall.java` | `duplexagent/schema/gated_tool_call.rs` | aligned |
 | - | `core/duplexagent/schema/GatedToolCallKeys.java` | `duplexagent/schema/gated_tool_call_keys.rs` | aligned |
 | - | `core/duplexagent/schema/GatedToolCallRegistry.java` | `duplexagent/schema/gated_tool_call_registry.rs` | aligned |
-| - | `core/duplexagent/schema/GatedToolCallStatus.java` | `duplexagent/schema/gated_tool_call_status.rs` | unchecked |
+| - | `core/duplexagent/schema/GatedToolCallStatus.java` | `duplexagent/schema/gated_tool_call_status.rs` | aligned |
 | - | `core/duplexagent/schema/GatedToolCancelTaFormatter.java` | `duplexagent/schema/gated_tool_cancel_ta_formatter.rs` | aligned |
-| - | `core/duplexagent/schema/InFlightDelegationKeys.java` | `duplexagent/schema/in_flight_delegation_keys.rs` | unchecked |
+| - | `core/duplexagent/schema/InFlightDelegationKeys.java` | `duplexagent/schema/in_flight_delegation_keys.rs` | aligned |
 | - | `core/duplexagent/schema/InFlightSyntheticTaFormatter.java` | `duplexagent/schema/in_flight_synthetic_ta_formatter.rs` | aligned |
-| - | `core/duplexagent/schema/MessageMetadataKeys.java` | `duplexagent/schema/message_metadata_keys.rs` | unchecked |
+| - | `core/duplexagent/schema/MessageMetadataKeys.java` | `duplexagent/schema/message_metadata_keys.rs` | aligned |
 | - | `core/duplexagent/schema/MessageStamper.java` | `duplexagent/schema/message_stamper.rs` | aligned |
 | - | `core/duplexagent/schema/PendingRemoteDelegationKeys.java` | `duplexagent/schema/pending_remote_delegation_keys.rs` | aligned |
 | - | `core/duplexagent/schema/PendingRemoteView.java` | `duplexagent/schema/pending_remote_view.rs` | unchecked |
