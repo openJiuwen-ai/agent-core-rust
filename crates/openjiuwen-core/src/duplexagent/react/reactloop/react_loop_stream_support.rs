@@ -181,8 +181,9 @@ pub(crate) fn write_stream_chunk(
         return;
     }
     if let Some(session) = session {
+        // Java `hostTaskId != null && !hostTaskId.isBlank()` — trim-based blank.
         if let Some(host_task_id) = rrc::current_task_id() {
-            if !host_task_id.is_empty() {
+            if !host_task_id.trim().is_empty() {
                 completed_tool_store::InFlightCompletedToolStore::append_partial_assistant(
                     session.session_id(),
                     &host_task_id,
