@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-10 00:42:02。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 00:49:00。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -158,9 +158,9 @@
 | - | `core/duplexagent/delegation/RemoteDelegationMcpTaskLifecycleRegistry.java` | `duplexagent/delegation/remote_delegation_mcp_task_lifecycle_registry.rs` | aligned |
 | - | `core/duplexagent/delegation/RemoteDelegationProgressEventPublisher.java` | `duplexagent/delegation/remote_delegation_progress_event_publisher.rs` | aligned |
 | - | `core/duplexagent/delegation/SupersededHostTaskStore.java` | `duplexagent/delegation/superseded_host_task_store.rs` | aligned |
-| - | `core/duplexagent/matcher/AbstractTaskMatcher.java` | `duplexagent/matcher/abstract_task_matcher.rs` | unchecked |
-| - | `core/duplexagent/matcher/MatchContext.java` | `duplexagent/matcher/match_context.rs` | unchecked |
-| - | `core/duplexagent/matcher/MatchResult.java` | `duplexagent/matcher/match_result.rs` | unchecked |
+| - | `core/duplexagent/matcher/AbstractTaskMatcher.java` | `duplexagent/matcher/abstract_task_matcher.rs` | aligned |
+| - | `core/duplexagent/matcher/MatchContext.java` | `duplexagent/matcher/match_context.rs` | aligned |
+| - | `core/duplexagent/matcher/MatchResult.java` | `duplexagent/matcher/match_result.rs` | aligned |
 | - | `core/duplexagent/matcher/MatcherQueryUtils.java` | `duplexagent/matcher/matcher_query_utils.rs` | unchecked |
 | - | `core/duplexagent/matcher/MatcherRegistry.java` | `duplexagent/matcher/matcher_registry.rs` | unchecked |
 | - | `core/duplexagent/matcher/MatcherResultHandler.java` | `duplexagent/matcher/matcher_result_handler.rs` | aligned |
