@@ -169,11 +169,11 @@ core/foundation/tool/mcp/task/McpElicitSupport.java	foundation/tool/mcp/task/mcp
 core/foundation/tool/mcp/task/McpSdkRpcSupport.java	foundation/tool/mcp/task/mcp_sdk_rpc_support.rs	aligned
 core/foundation/tool/mcp/task/McpTaskClientCapabilities.java	foundation/tool/mcp/task/mcp_task_client_capabilities.rs	aligned
 core/foundation/tool/mcp/task/McpTaskJsonRpc.java	foundation/tool/mcp/task/mcp_task_json_rpc.rs	aligned
-core/foundation/tool/mcp/task/McpTaskMetadata.java	foundation/tool/mcp/task/mcp_task_metadata.rs	unchecked
-core/foundation/tool/mcp/task/McpTaskRpcSteps.java	foundation/tool/mcp/task/mcp_task_rpc_steps.rs	unchecked
+core/foundation/tool/mcp/task/McpTaskMetadata.java	foundation/tool/mcp/task/mcp_task_metadata.rs	aligned
+core/foundation/tool/mcp/task/McpTaskRpcSteps.java	foundation/tool/mcp/task/mcp_task_rpc_steps.rs	aligned
 core/foundation/tool/mcp/task/McpTaskState.java	foundation/tool/mcp/task/mcp_task_state.rs	aligned
 core/foundation/tool/mcp/task/McpTaskStatus.java	foundation/tool/mcp/task/mcp_task_status.rs	aligned
-core/foundation/tool/mcp/task/McpTaskStatusMessages.java	foundation/tool/mcp/task/mcp_task_status_messages.rs	unchecked
+core/foundation/tool/mcp/task/McpTaskStatusMessages.java	foundation/tool/mcp/task/mcp_task_status_messages.rs	aligned
 core/foundation/tool/mcp/task/McpTaskSupportMode.java	foundation/tool/mcp/task/mcp_task_support_mode.rs	unchecked
 core/foundation/tool/mcp/task/McpTaskToolCard.java	foundation/tool/mcp/task/mcp_task_tool_card.rs	unchecked
 core/foundation/tool/mcp/task/McpTaskToolCards.java	foundation/tool/mcp/task/mcp_task_tool_cards.rs	unchecked

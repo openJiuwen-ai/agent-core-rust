@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-10 04:03:34。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 04:07:50。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -260,11 +260,11 @@
 | - | `core/foundation/tool/mcp/task/McpSdkRpcSupport.java` | `foundation/tool/mcp/task/mcp_sdk_rpc_support.rs` | aligned |
 | - | `core/foundation/tool/mcp/task/McpTaskClientCapabilities.java` | `foundation/tool/mcp/task/mcp_task_client_capabilities.rs` | aligned |
 | - | `core/foundation/tool/mcp/task/McpTaskJsonRpc.java` | `foundation/tool/mcp/task/mcp_task_json_rpc.rs` | aligned |
-| - | `core/foundation/tool/mcp/task/McpTaskMetadata.java` | `foundation/tool/mcp/task/mcp_task_metadata.rs` | unchecked |
-| - | `core/foundation/tool/mcp/task/McpTaskRpcSteps.java` | `foundation/tool/mcp/task/mcp_task_rpc_steps.rs` | unchecked |
+| - | `core/foundation/tool/mcp/task/McpTaskMetadata.java` | `foundation/tool/mcp/task/mcp_task_metadata.rs` | aligned |
+| - | `core/foundation/tool/mcp/task/McpTaskRpcSteps.java` | `foundation/tool/mcp/task/mcp_task_rpc_steps.rs` | aligned |
 | - | `core/foundation/tool/mcp/task/McpTaskState.java` | `foundation/tool/mcp/task/mcp_task_state.rs` | aligned |
 | - | `core/foundation/tool/mcp/task/McpTaskStatus.java` | `foundation/tool/mcp/task/mcp_task_status.rs` | aligned |
-| - | `core/foundation/tool/mcp/task/McpTaskStatusMessages.java` | `foundation/tool/mcp/task/mcp_task_status_messages.rs` | unchecked |
+| - | `core/foundation/tool/mcp/task/McpTaskStatusMessages.java` | `foundation/tool/mcp/task/mcp_task_status_messages.rs` | aligned |
 | - | `core/foundation/tool/mcp/task/McpTaskSupportMode.java` | `foundation/tool/mcp/task/mcp_task_support_mode.rs` | unchecked |
 | - | `core/foundation/tool/mcp/task/McpTaskToolCard.java` | `foundation/tool/mcp/task/mcp_task_tool_card.rs` | unchecked |
 | - | `core/foundation/tool/mcp/task/McpTaskToolCards.java` | `foundation/tool/mcp/task/mcp_task_tool_cards.rs` | unchecked |
