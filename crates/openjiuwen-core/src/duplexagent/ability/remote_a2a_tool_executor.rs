@@ -92,7 +92,9 @@ pub fn apply_remote_agent_arg_defaults(tool_call: &mut ToolCall, session: Option
             .map(|s| s.session_id().to_string())
             .filter(|s| !s.trim().is_empty())
         {
-            let call_id = tool_call.id.as_deref().unwrap_or("");
+            // Java concats `session.getSessionId() + ":" + toolCall.getId()` — a null
+            // call id stringifies to the literal "null".
+            let call_id = tool_call.id.as_deref().unwrap_or("null");
             args.insert(
                 "conversation_id".to_string(),
                 Value::String(format!("{session_id}:{call_id}")),
@@ -193,7 +195,8 @@ pub async fn execute_remote_a2a_streaming(
                 .map(|s| s.get_session_id().to_string())
                 .filter(|s| !s.trim().is_empty())
             {
-                let call_id = tc.id.as_deref().unwrap_or("");
+                // Java null call id concats as the literal "null".
+                let call_id = tc.id.as_deref().unwrap_or("null");
                 obj.insert(
                     "conversation_id".to_string(),
                     Value::String(format!("{session_id}:{call_id}")),
@@ -255,8 +258,14 @@ pub async fn execute_remote_a2a_streaming(
         &tool_name,
         tc.id.as_deref(),
     );
-    // Java `formatToolResultContent(result)` → ToolMessage.
-    let content = super::tool_call_json_support::format_tool_result_content(&merged_value);
+    // Java `formatToolResultContent(stringifyRemoteResult(map))`: prefer the
+    // nested output/response value first (strings stay unquoted), else the
+    // whole map.
+    let unwrapped = merged_value
+        .as_object()
+        .map(|m| super::tool_call_json_support::stringify_remote_result(m))
+        .unwrap_or_else(|| merged_value.clone());
+    let content = super::tool_call_json_support::format_tool_result_content(&unwrapped);
     let tool_message = ToolMessage::new(tc.id.as_deref().unwrap_or(""), &content);
     Ok(Some(ToolExecutionEntry {
         result: merged_value,
@@ -266,6 +275,6 @@ pub async fn execute_remote_a2a_streaming(
 
 /// Mirror Java `ToolExecutionEntry(result, toolMessage)` helper used by the
 /// remote path when the result map carries no `output`/`response`.
-pub fn stringify_remote_result(map: &Map<String, Value>) -> String {
+pub fn stringify_remote_result(map: &Map<String, Value>) -> Value {
     super::tool_call_json_support::stringify_remote_result(map)
 }
