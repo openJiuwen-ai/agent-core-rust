@@ -57,7 +57,8 @@ pub fn map(tool_name: &str, raw: &Value) -> Value {
 
 /// Copy each content item with the SDK shape preserved, adding the item's
 /// `type` only when absent (mirrors Java `convertContent`'s
-/// `putIfAbsent("type", contentItem.type())`).
+/// `putIfAbsent("type", contentItem.type())` — a null SDK type inserts a null
+/// value, `HashMap.putIfAbsent` does insert nulls).
 fn map_content(content_items: &[Value]) -> Vec<Value> {
     content_items
         .iter()
@@ -67,7 +68,7 @@ fn map_content(content_items: &[Value]) -> Vec<Value> {
                 if !cloned.contains_key("type") {
                     cloned.insert(
                         "type".to_string(),
-                        item_type_of(m).unwrap_or_else(|| Value::String("text".to_string())),
+                        item_type_of(m).unwrap_or(Value::Null),
                     );
                 }
                 Value::Object(cloned)
@@ -82,16 +83,27 @@ fn item_type_of(item: &Map<String, Value>) -> Option<Value> {
 }
 
 /// Join non-blank text fields of the content items with `"\n"` — mirrors
-/// Java `extractText` (empty list → `""`).
+/// Java `extractText` (empty list → `""`). Java stringifies any non-null
+/// text value (`String.valueOf`) and joins the RAW value; only null items
+/// are skipped.
 fn extract_text(content_items: &[Value]) -> Value {
     if content_items.is_empty() {
         return Value::String(String::new());
     }
     let mut parts: Vec<String> = Vec::new();
     for item in content_items {
-        if let Some(text) = item.get("text").and_then(Value::as_str) {
-            if !text.trim().is_empty() {
-                parts.push(text.to_string());
+        match item.get("text") {
+            Some(Value::Null) | None => {}
+            Some(Value::String(s)) => {
+                if !s.trim().is_empty() {
+                    parts.push(s.clone());
+                }
+            }
+            Some(other) => {
+                let s = other.to_string();
+                if !s.trim().is_empty() {
+                    parts.push(s);
+                }
             }
         }
     }
@@ -148,7 +160,10 @@ mod tests {
             ]
         });
         let mapped = map("t", &raw);
-        assert_eq!(mapped["content"][0]["type"], "text");
+        // Java `putIfAbsent("type", contentItem.type())` inserts a null value
+        // when the SDK type accessor is null (HashMap.putIfAbsent inserts
+        // nulls) — no "text" fallback.
+        assert_eq!(mapped["content"][0]["type"], Value::Null);
         assert_eq!(mapped["content"][1]["type"], "image");
     }
 
