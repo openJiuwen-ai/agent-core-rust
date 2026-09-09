@@ -310,19 +310,22 @@ pub fn from_a2a_message(message_map: &Value) -> Result<Value, BaseError> {
         inputs.insert("query".to_string(), Value::String(q));
     }
 
-    if let Some(cid) = obj.get("context_id").and_then(|v| v.as_str()) {
-        if !cid.is_empty() {
-            inputs.insert("sessionId".to_string(), Value::String(cid.to_string()));
-            inputs.insert(
-                "conversation_id".to_string(),
-                Value::String(cid.to_string()),
-            );
-        }
+    // Java `if (contextId != null)` — only null skips; an empty-string context
+    // id is still written into both keys (`String.valueOf` raw).
+    if let Some(cid) = obj.get("context_id").filter(|v| !v.is_null()) {
+        let text = match cid {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+        inputs.insert("sessionId".to_string(), Value::String(text.clone()));
+        inputs.insert("conversation_id".to_string(), Value::String(text));
     }
-    if let Some(tid) = obj.get("task_id").and_then(|v| v.as_str()) {
-        if !tid.is_empty() {
-            inputs.insert("task_id".to_string(), Value::String(tid.to_string()));
-        }
+    if let Some(tid) = obj.get("task_id").filter(|v| !v.is_null()) {
+        let text = match tid {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+        inputs.insert("task_id".to_string(), Value::String(text));
     }
     // copy metadata entries (mirrors Java: every metadata key → inputs).
     if let Some(meta) = obj.get("metadata").and_then(|v| v.as_object()) {
