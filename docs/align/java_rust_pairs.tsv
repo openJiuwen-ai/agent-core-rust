@@ -8,8 +8,8 @@ core/duplexagent/DuplexAbilityManager.java	duplexagent/duplex_ability_manager.rs
 core/duplexagent/DuplexAgentStream.java	duplexagent/duplex_agent_stream.rs	adaptation
 core/duplexagent/DuplexAsyncDelegationHandoff.java	duplexagent/duplex_async_delegation_handoff.rs	aligned
 core/duplexagent/DuplexController.java	duplexagent/duplex_controller.rs	unchecked
-core/duplexagent/DuplexControllerUaSupport.java	duplexagent/duplex_controller_ua_support.rs	unchecked
-core/duplexagent/DuplexDelegationRails.java	duplexagent/duplex_delegation_rails.rs	unchecked
+core/duplexagent/DuplexControllerUaSupport.java	duplexagent/duplex_controller_ua_support.rs	aligned
+core/duplexagent/DuplexDelegationRails.java	duplexagent/duplex_delegation_rails.rs	aligned
 core/duplexagent/DuplexDelegationSession.java	duplexagent/duplex_delegation_session.rs	unchecked
 core/duplexagent/DuplexGatedToolKeys.java	duplexagent/duplex_gated_tool_keys.rs	unchecked
 core/duplexagent/DuplexReActAgent.java	duplexagent/duplex_react_agent.rs	unchecked
