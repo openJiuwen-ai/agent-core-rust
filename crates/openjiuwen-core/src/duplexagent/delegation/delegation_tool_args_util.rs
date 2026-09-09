@@ -29,6 +29,11 @@ pub fn parse_args(tool_args: &str) -> Map<String, Value> {
     }
 }
 
+/// Java's package-private `extractUserText` (query → subtask, trimmed) lives
+/// on this class but is mirrored by
+/// [`InFlightDelegationToolCallFilter::extract_query_from_tool_args`] (the
+/// delegation rails' shared caller) — same behavior, relocated.
+///
 /// True when `tool_name` is a remote domain-agent tool (`*-agent`).
 ///
 /// Mirrors Java `DelegationToolArgsUtil.isRemoteAgentTool` (null-safe in Java;

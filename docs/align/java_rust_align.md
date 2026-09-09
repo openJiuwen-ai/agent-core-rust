@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-09 20:35:22。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-09 20:38:52。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -141,8 +141,8 @@
 | - | `core/duplexagent/base/UaTurnSeqSupport.java` | `duplexagent/base/ua_turn_seq_support.rs` | aligned |
 | - | `core/duplexagent/delegation/BackgroundDelegationEventPublisher.java` | `duplexagent/delegation/background_delegation_event_publisher.rs` | unchecked |
 | - | `core/duplexagent/delegation/BackgroundDelegationResultPublisher.java` | `duplexagent/delegation/background_delegation_result_publisher.rs` | unchecked |
-| - | `core/duplexagent/delegation/DelegationToolArgsUtil.java` | `duplexagent/delegation/delegation_tool_args_util.rs` | unchecked |
-| - | `core/duplexagent/delegation/InFlightCompletedToolStore.java` | `duplexagent/delegation/in_flight_completed_tool_store.rs` | unchecked |
+| - | `core/duplexagent/delegation/DelegationToolArgsUtil.java` | `duplexagent/delegation/delegation_tool_args_util.rs` | aligned |
+| - | `core/duplexagent/delegation/InFlightCompletedToolStore.java` | `duplexagent/delegation/in_flight_completed_tool_store.rs` | aligned |
 | - | `core/duplexagent/delegation/InFlightDelegation.java` | `duplexagent/delegation/in_flight_delegation.rs` | unchecked |
 | - | `core/duplexagent/delegation/InFlightDelegationLiveStore.java` | `duplexagent/delegation/in_flight_delegation_live_store.rs` | unchecked |
 | - | `core/duplexagent/delegation/InFlightDelegationRailSupport.java` | `duplexagent/delegation/in_flight_delegation_rail_support.rs` | unchecked |
