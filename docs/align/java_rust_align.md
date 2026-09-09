@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-10 03:48:30。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 03:53:02。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -253,7 +253,7 @@
 | - | `core/foundation/tool/mcp/client/McpDynamicAuthRequestCustomizer.java` | `foundation/tool/mcp/client/mcp_dynamic_auth_request_customizer.rs` | aligned |
 | - | `core/foundation/tool/mcp/client/McpTaskClientRegistrar.java` | `foundation/tool/mcp/client/mcp_task_client_registrar.rs` | aligned |
 | - | `core/foundation/tool/mcp/client/McpTransportHttpClientSupport.java` | `foundation/tool/mcp/client/mcp_transport_http_client_support.rs` | aligned |
-| - | `core/foundation/tool/mcp/client/SdkMcpClient.java` | `foundation/tool/mcp/client/sdk_mcp_client.rs` | unchecked |
+| - | `core/foundation/tool/mcp/client/SdkMcpClient.java` | `foundation/tool/mcp/client/sdk_mcp_client.rs` | adaptation |
 | - | `core/foundation/tool/mcp/client/SdkMcpToolResultMapper.java` | `foundation/tool/mcp/client/sdk_mcp_tool_result_mapper.rs` | unchecked |
 | - | `core/foundation/tool/mcp/client/SdkTransportSupport.java` | `foundation/tool/mcp/client/sdk_transport_support.rs` | unchecked |
 | - | `core/foundation/tool/mcp/task/McpElicitSupport.java` | `foundation/tool/mcp/task/mcp_elicit_support.rs` | unchecked |

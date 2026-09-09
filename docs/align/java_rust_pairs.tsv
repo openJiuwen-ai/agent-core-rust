@@ -162,7 +162,7 @@ core/foundation/tool/mcp/McpTransportFailures.java	foundation/tool/mcp/mcp_trans
 core/foundation/tool/mcp/client/McpDynamicAuthRequestCustomizer.java	foundation/tool/mcp/client/mcp_dynamic_auth_request_customizer.rs	aligned
 core/foundation/tool/mcp/client/McpTaskClientRegistrar.java	foundation/tool/mcp/client/mcp_task_client_registrar.rs	aligned
 core/foundation/tool/mcp/client/McpTransportHttpClientSupport.java	foundation/tool/mcp/client/mcp_transport_http_client_support.rs	aligned
-core/foundation/tool/mcp/client/SdkMcpClient.java	foundation/tool/mcp/client/sdk_mcp_client.rs	unchecked
+core/foundation/tool/mcp/client/SdkMcpClient.java	foundation/tool/mcp/client/sdk_mcp_client.rs	adaptation
 core/foundation/tool/mcp/client/SdkMcpToolResultMapper.java	foundation/tool/mcp/client/sdk_mcp_tool_result_mapper.rs	unchecked
 core/foundation/tool/mcp/client/SdkTransportSupport.java	foundation/tool/mcp/client/sdk_transport_support.rs	unchecked
 core/foundation/tool/mcp/task/McpElicitSupport.java	foundation/tool/mcp/task/mcp_elicit_support.rs	unchecked
