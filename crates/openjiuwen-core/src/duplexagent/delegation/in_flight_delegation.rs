@@ -45,6 +45,11 @@ impl InFlightDelegation {
         self.started_at_ms
     }
 
+    /// True when `host_task_id` is a real React task id (non-null, non-blank).
+    /// Mirrors Java `isUsableHostTaskId`.
+    pub fn is_usable_host_task_id(host_task_id: Option<&str>) -> bool {
+        host_task_id.is_some_and(|s| !s.trim().is_empty())
+    }
     /// Copy with an updated `placeholder_committed` flag - mirrors Java
     /// `withPlaceholderCommitted`.
     pub fn with_placeholder_committed(&self, committed: bool) -> Self {
