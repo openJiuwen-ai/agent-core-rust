@@ -79,12 +79,12 @@ core/duplexagent/matcher/TaskMatcher.java	duplexagent/matcher/task_matcher.rs	al
 core/duplexagent/matcher/coordinator/CoordinatorResult.java	duplexagent/matcher/coordinator/coordinator_result.rs	aligned
 core/duplexagent/matcher/coordinator/LlmAsyncRunner.java	duplexagent/matcher/coordinator/llm_async_runner.rs	aligned
 core/duplexagent/matcher/coordinator/LlmPendingResult.java	duplexagent/matcher/coordinator/llm_pending_result.rs	aligned
-core/duplexagent/matcher/coordinator/MatcherRunResult.java	duplexagent/matcher/coordinator/matcher_run_result.rs	unchecked
-core/duplexagent/matcher/coordinator/MatcherRunner.java	duplexagent/matcher/coordinator/matcher_runner.rs	unchecked
-core/duplexagent/matcher/coordinator/ParallelCoordination.java	duplexagent/matcher/coordinator/parallel_coordination.rs	unchecked
+core/duplexagent/matcher/coordinator/MatcherRunResult.java	duplexagent/matcher/coordinator/matcher_run_result.rs	aligned
+core/duplexagent/matcher/coordinator/MatcherRunner.java	duplexagent/matcher/coordinator/matcher_runner.rs	aligned
+core/duplexagent/matcher/coordinator/ParallelCoordination.java	duplexagent/matcher/coordinator/parallel_coordination.rs	aligned
 core/duplexagent/matcher/coordinator/ParallelCoordinator.java	duplexagent/matcher/coordinator/parallel_coordinator.rs	unchecked
 core/duplexagent/matcher/coordinator/ReactLlmRunner.java	duplexagent/matcher/coordinator/react_llm_runner.rs	unchecked
-core/duplexagent/matcher/coordinator/TimelineTracker.java	duplexagent/matcher/coordinator/timeline_tracker.rs	unchecked
+core/duplexagent/matcher/coordinator/TimelineTracker.java	duplexagent/matcher/coordinator/timeline_tracker.rs	aligned
 core/duplexagent/react/BackgroundCompletionAsyncEventEmitter.java	duplexagent/react/background_completion_async_event_emitter.rs	unchecked
 core/duplexagent/react/BackgroundCompletionPolicy.java	duplexagent/react/background_completion_policy.rs	aligned
 core/duplexagent/react/BackgroundHistoryRail.java	duplexagent/react/background_history_rail.rs	unchecked

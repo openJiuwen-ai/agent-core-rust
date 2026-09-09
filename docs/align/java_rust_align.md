@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-10 00:58:31。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 01:06:46。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -170,12 +170,12 @@
 | - | `core/duplexagent/matcher/coordinator/CoordinatorResult.java` | `duplexagent/matcher/coordinator/coordinator_result.rs` | aligned |
 | - | `core/duplexagent/matcher/coordinator/LlmAsyncRunner.java` | `duplexagent/matcher/coordinator/llm_async_runner.rs` | aligned |
 | - | `core/duplexagent/matcher/coordinator/LlmPendingResult.java` | `duplexagent/matcher/coordinator/llm_pending_result.rs` | aligned |
-| - | `core/duplexagent/matcher/coordinator/MatcherRunResult.java` | `duplexagent/matcher/coordinator/matcher_run_result.rs` | unchecked |
-| - | `core/duplexagent/matcher/coordinator/MatcherRunner.java` | `duplexagent/matcher/coordinator/matcher_runner.rs` | unchecked |
-| - | `core/duplexagent/matcher/coordinator/ParallelCoordination.java` | `duplexagent/matcher/coordinator/parallel_coordination.rs` | unchecked |
+| - | `core/duplexagent/matcher/coordinator/MatcherRunResult.java` | `duplexagent/matcher/coordinator/matcher_run_result.rs` | aligned |
+| - | `core/duplexagent/matcher/coordinator/MatcherRunner.java` | `duplexagent/matcher/coordinator/matcher_runner.rs` | aligned |
+| - | `core/duplexagent/matcher/coordinator/ParallelCoordination.java` | `duplexagent/matcher/coordinator/parallel_coordination.rs` | aligned |
 | - | `core/duplexagent/matcher/coordinator/ParallelCoordinator.java` | `duplexagent/matcher/coordinator/parallel_coordinator.rs` | unchecked |
 | - | `core/duplexagent/matcher/coordinator/ReactLlmRunner.java` | `duplexagent/matcher/coordinator/react_llm_runner.rs` | unchecked |
-| - | `core/duplexagent/matcher/coordinator/TimelineTracker.java` | `duplexagent/matcher/coordinator/timeline_tracker.rs` | unchecked |
+| - | `core/duplexagent/matcher/coordinator/TimelineTracker.java` | `duplexagent/matcher/coordinator/timeline_tracker.rs` | aligned |
 | - | `core/duplexagent/react/BackgroundCompletionAsyncEventEmitter.java` | `duplexagent/react/background_completion_async_event_emitter.rs` | unchecked |
 | - | `core/duplexagent/react/BackgroundCompletionPolicy.java` | `duplexagent/react/background_completion_policy.rs` | aligned |
 | - | `core/duplexagent/react/BackgroundHistoryRail.java` | `duplexagent/react/background_history_rail.rs` | unchecked |
