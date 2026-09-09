@@ -10,8 +10,8 @@ core/duplexagent/DuplexAsyncDelegationHandoff.java	duplexagent/duplex_async_dele
 core/duplexagent/DuplexController.java	duplexagent/duplex_controller.rs	unchecked
 core/duplexagent/DuplexControllerUaSupport.java	duplexagent/duplex_controller_ua_support.rs	aligned
 core/duplexagent/DuplexDelegationRails.java	duplexagent/duplex_delegation_rails.rs	aligned
-core/duplexagent/DuplexDelegationSession.java	duplexagent/duplex_delegation_session.rs	unchecked
-core/duplexagent/DuplexGatedToolKeys.java	duplexagent/duplex_gated_tool_keys.rs	unchecked
+core/duplexagent/DuplexDelegationSession.java	duplexagent/duplex_delegation_session.rs	aligned
+core/duplexagent/DuplexGatedToolKeys.java	duplexagent/duplex_gated_tool_keys.rs	aligned
 core/duplexagent/DuplexReActAgent.java	duplexagent/duplex_react_agent.rs	unchecked
 core/duplexagent/DuplexRoundContext.java	duplexagent/duplex_round_context.rs	unchecked
 core/duplexagent/RemoteA2aStreamBridge.java	duplexagent/remote_a2a_stream_bridge.rs	unchecked

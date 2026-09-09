@@ -130,20 +130,23 @@ impl DuplexDelegationSession {
     /// Host task id stamped on the assistant message, or `None`.
     ///
     /// Mirrors Java `hostTaskRefFromMetadata(Map)`: reads
-    /// `MessageStamper.TASK_REF_KEY`, returns `None` when absent or blank.
+    /// `MessageStamper.TASK_REF_KEY` via `String.valueOf` (any scalar), blank
+    /// -> `None`, non-blank returned UNtrimmed (Java returns the raw string).
     pub fn host_task_ref_from_metadata(
         assistant_metadata: Option<&Map<String, Value>>,
     ) -> Option<String> {
-        let ref_ = assistant_metadata
-            .and_then(|m| m.get(MessageMetadataKeys::TASK_REF_KEY))
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .trim()
-            .to_string();
-        if ref_.is_empty() {
+        let value = assistant_metadata?.get(MessageMetadataKeys::TASK_REF_KEY)?;
+        if value.is_null() {
             return None;
         }
-        Some(ref_)
+        let text = match value {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+        if text.trim().is_empty() {
+            return None;
+        }
+        Some(text)
     }
 
     // -----------------------------------------------------------------
