@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-10 04:12:30。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 04:16:33。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -243,9 +243,9 @@
 | - | `core/duplexagent/ua/UaCommitListener.java` | `duplexagent/ua/ua_commit_listener.rs` | aligned |
 | - | `core/duplexagent/ua/UaGateListener.java` | `duplexagent/ua/ua_gate_listener.rs` | aligned |
 | - | `core/foundation/llm/ModelCallIdContext.java` | `foundation/llm/model_call_id_context.rs` | aligned |
-| - | `core/foundation/llm/model_clients/ModelCallIdAwareDashScopeModelClient.java` | `foundation/llm/model_clients/model_call_id_aware_dash_scope_model_client.rs` | unchecked |
-| - | `core/foundation/llm/model_clients/ModelCallIdAwareInferenceAffinityModelClient.java` | `foundation/llm/model_clients/model_call_id_aware_inference_affinity_model_client.rs` | unchecked |
-| - | `core/foundation/llm/model_clients/ModelCallIdAwareOpenAiCompatibleModelClient.java` | `foundation/llm/model_clients/model_call_id_aware_openai_compatible_model_client.rs` | unchecked |
+| - | `core/foundation/llm/model_clients/ModelCallIdAwareDashScopeModelClient.java` | `foundation/llm/model_clients/model_call_id_aware_dash_scope_model_client.rs` | aligned |
+| - | `core/foundation/llm/model_clients/ModelCallIdAwareInferenceAffinityModelClient.java` | `foundation/llm/model_clients/model_call_id_aware_inference_affinity_model_client.rs` | aligned |
+| - | `core/foundation/llm/model_clients/ModelCallIdAwareOpenAiCompatibleModelClient.java` | `foundation/llm/model_clients/model_call_id_aware_openai_compatible_model_client.rs` | aligned |
 | - | `core/foundation/llm/model_clients/ModelCallIdBuildRequestParams.java` | `foundation/llm/model_clients/model_call_id_build_request_params.rs` | aligned |
 | - | `core/foundation/llm/model_clients/ModelCallIdObservabilityRegistrar.java` | `foundation/llm/model_clients/model_call_id_observability_registrar.rs` | aligned |
 | - | `core/foundation/tool/mcp/McpInvokeResultNormalizer.java` | `foundation/tool/mcp/mcp_invoke_result_normalizer.rs` | aligned |
