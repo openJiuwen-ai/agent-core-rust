@@ -87,10 +87,12 @@ pub fn extract_tool_result_content(tool_result: &Value) -> Value {
     let content_arr = match obj.get("content").and_then(|v| v.as_array()) {
         Some(arr) if !arr.is_empty() => arr,
         _ => {
-            if let Some(text) = obj.get("text") {
-                return text.clone();
+            // Java `return text != null ? text : toolResult;` — an explicit
+            // JSON null falls back to the whole result, not to null.
+            match obj.get("text") {
+                Some(v) if !v.is_null() => return v.clone(),
+                _ => return tool_result.clone(),
             }
-            return tool_result.clone();
         }
     };
     // Java prefers an aggregate top-level text value, then preserves all
@@ -232,5 +234,13 @@ mod tests {
     fn preserves_null_content_item_as_null() {
         let raw = serde_json::json!({"content": [null]});
         assert_eq!(normalize(&raw).content, Value::Null);
+    }
+
+    #[test]
+    fn explicit_null_text_falls_back_to_whole_result() {
+        // Java `text != null ? text : toolResult` — a JSON null text returns
+        // the whole result map, not null.
+        let raw = serde_json::json!({"text": null, "content": []});
+        assert_eq!(normalize(&raw).content, raw);
     }
 }

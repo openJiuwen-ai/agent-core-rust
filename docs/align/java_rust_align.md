@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-10 03:39:14。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 03:44:41。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -248,9 +248,9 @@
 | - | `core/foundation/llm/model_clients/ModelCallIdAwareOpenAiCompatibleModelClient.java` | `foundation/llm/model_clients/model_call_id_aware_openai_compatible_model_client.rs` | unchecked |
 | - | `core/foundation/llm/model_clients/ModelCallIdBuildRequestParams.java` | `foundation/llm/model_clients/model_call_id_build_request_params.rs` | aligned |
 | - | `core/foundation/llm/model_clients/ModelCallIdObservabilityRegistrar.java` | `foundation/llm/model_clients/model_call_id_observability_registrar.rs` | aligned |
-| - | `core/foundation/tool/mcp/McpInvokeResultNormalizer.java` | `foundation/tool/mcp/mcp_invoke_result_normalizer.rs` | unchecked |
-| - | `core/foundation/tool/mcp/McpTransportFailures.java` | `foundation/tool/mcp/mcp_transport_failures.rs` | unchecked |
-| - | `core/foundation/tool/mcp/client/McpDynamicAuthRequestCustomizer.java` | `foundation/tool/mcp/client/mcp_dynamic_auth_request_customizer.rs` | unchecked |
+| - | `core/foundation/tool/mcp/McpInvokeResultNormalizer.java` | `foundation/tool/mcp/mcp_invoke_result_normalizer.rs` | aligned |
+| - | `core/foundation/tool/mcp/McpTransportFailures.java` | `foundation/tool/mcp/mcp_transport_failures.rs` | aligned |
+| - | `core/foundation/tool/mcp/client/McpDynamicAuthRequestCustomizer.java` | `foundation/tool/mcp/client/mcp_dynamic_auth_request_customizer.rs` | aligned |
 | - | `core/foundation/tool/mcp/client/McpTaskClientRegistrar.java` | `foundation/tool/mcp/client/mcp_task_client_registrar.rs` | unchecked |
 | - | `core/foundation/tool/mcp/client/McpTransportHttpClientSupport.java` | `foundation/tool/mcp/client/mcp_transport_http_client_support.rs` | unchecked |
 | - | `core/foundation/tool/mcp/client/SdkMcpClient.java` | `foundation/tool/mcp/client/sdk_mcp_client.rs` | unchecked |
