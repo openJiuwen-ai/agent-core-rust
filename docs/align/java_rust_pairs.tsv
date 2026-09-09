@@ -36,7 +36,7 @@ core/duplexagent/async/input/McpPendingInputSnapshot.java	duplexagent/async_task
 core/duplexagent/async/progress/McpAsyncTaskPollFailures.java	duplexagent/async_tasks/progress/mcp_async_task_poll_failures.rs	aligned
 core/duplexagent/async/progress/McpAsyncTaskProgressDeliveryLatch.java	duplexagent/async_tasks/progress/mcp_async_task_progress_delivery_latch.rs	aligned
 core/duplexagent/async/progress/McpAsyncTaskProgressEventPublisher.java	duplexagent/async_tasks/progress/mcp_async_task_progress_event_publisher.rs	aligned
-core/duplexagent/async/progress/McpAsyncTaskProgressHolder.java	duplexagent/async_tasks/progress/mcp_async_task_progress_holder.rs	unchecked
+core/duplexagent/async/progress/McpAsyncTaskProgressHolder.java	duplexagent/async_tasks/progress/mcp_async_task_progress_holder.rs	aligned
 core/duplexagent/async/rails/McpInputRespRail.java	duplexagent/async_tasks/rails/mcp_input_resp_rail.rs	unchecked
 core/duplexagent/async/runner/McpAsyncTaskContext.java	duplexagent/async_tasks/runner/mcp_async_task_context.rs	unchecked
 core/duplexagent/async/runner/McpAsyncTaskPromptBuilder.java	duplexagent/async_tasks/runner/mcp_async_task_prompt_builder.rs	unchecked

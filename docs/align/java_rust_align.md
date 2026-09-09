@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-09 19:55:06。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-09 19:59:10。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -126,7 +126,7 @@
 | - | `core/duplexagent/async/progress/McpAsyncTaskPollFailures.java` | `duplexagent/async_tasks/progress/mcp_async_task_poll_failures.rs` | aligned |
 | - | `core/duplexagent/async/progress/McpAsyncTaskProgressDeliveryLatch.java` | `duplexagent/async_tasks/progress/mcp_async_task_progress_delivery_latch.rs` | aligned |
 | - | `core/duplexagent/async/progress/McpAsyncTaskProgressEventPublisher.java` | `duplexagent/async_tasks/progress/mcp_async_task_progress_event_publisher.rs` | aligned |
-| - | `core/duplexagent/async/progress/McpAsyncTaskProgressHolder.java` | `duplexagent/async_tasks/progress/mcp_async_task_progress_holder.rs` | unchecked |
+| - | `core/duplexagent/async/progress/McpAsyncTaskProgressHolder.java` | `duplexagent/async_tasks/progress/mcp_async_task_progress_holder.rs` | aligned |
 | - | `core/duplexagent/async/rails/McpInputRespRail.java` | `duplexagent/async_tasks/rails/mcp_input_resp_rail.rs` | unchecked |
 | - | `core/duplexagent/async/runner/McpAsyncTaskContext.java` | `duplexagent/async_tasks/runner/mcp_async_task_context.rs` | unchecked |
 | - | `core/duplexagent/async/runner/McpAsyncTaskPromptBuilder.java` | `duplexagent/async_tasks/runner/mcp_async_task_prompt_builder.rs` | unchecked |
