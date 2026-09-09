@@ -505,7 +505,16 @@ impl AsyncMcpTool {
                 ),
             ));
         }
-        Ok(normalized.content)
+        // Java `content != null ? content : Map.of("output","",
+        // "result_type","answer")`.
+        if normalized.content.is_null() {
+            Ok(serde_json::json!({
+                "output": "",
+                "result_type": ResultTypeKeys::ANSWER,
+            }))
+        } else {
+            Ok(normalized.content)
+        }
     }
 }
 
