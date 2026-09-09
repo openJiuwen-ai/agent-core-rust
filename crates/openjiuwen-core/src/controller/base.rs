@@ -184,7 +184,7 @@ impl Controller {
         }
     }
 
-    async fn restore_task_manager_state(&self, session_id: &str, session: &Session) -> bool {
+    pub(crate) async fn restore_task_manager_state_inner(&self, session_id: &str, session: &Session) -> bool {
         let state_json = session.get_state("controller");
         if state_json.is_none() {
             self.task_manager.clear_state().await;
@@ -205,7 +205,7 @@ impl Controller {
         false
     }
 
-    async fn save_task_manager_state(&self, session: &mut Session) {
+    pub(crate) async fn save_task_manager_state_inner(&self, session: &mut Session) {
         if !self.config.enable_task_persistence {
             return;
         }
@@ -230,7 +230,7 @@ impl Controller {
         let session_id = session.get_session_id().to_string();
 
         // Restore state
-        self.restore_task_manager_state(&session_id, &session).await;
+        self.restore_task_manager_state_inner(&session_id, &session).await;
 
         // Subscribe to events
         self.event_queue
@@ -335,7 +335,7 @@ impl Controller {
         // keeps the chunks), so we return a fresh empty session.
         if let Some(session_arc) = self.task_scheduler.remove_session(&session_id).await {
             let mut s = session_arc.lock().await;
-            self.save_task_manager_state(&mut s).await;
+            self.save_task_manager_state_inner(&mut s).await;
         }
         self.event_queue
             .unsubscribe(self.card.id(), &session_id)

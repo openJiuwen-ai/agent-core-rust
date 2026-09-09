@@ -2,8 +2,8 @@ core/context/ConcurrentContextEngine.java	context_engine/concurrent_context_engi
 core/context/SessionHistoryLoader.java	context_engine/session_history_loader.rs	aligned
 core/context/SessionLockedModelContext.java	context_engine/session_locked_model_context.rs	adaptation
 core/context/SessionSharedBufferLock.java	context_engine/session_shared_buffer_lock.rs	adaptation
-core/controller/ControllerAccess.java	controller/controller_access.rs	unchecked
-core/controller/schema/ControllerOutputConverter.java	controller/schema/controller_output_converter.rs	unchecked
+core/controller/ControllerAccess.java	controller/controller_access.rs	aligned
+core/controller/schema/ControllerOutputConverter.java	controller/schema/controller_output_converter.rs	aligned
 core/duplexagent/DuplexAbilityManager.java	duplexagent/duplex_ability_manager.rs	unchecked
 core/duplexagent/DuplexAgentStream.java	duplexagent/duplex_agent_stream.rs	unchecked
 core/duplexagent/DuplexAsyncDelegationHandoff.java	duplexagent/duplex_async_delegation_handoff.rs	unchecked
