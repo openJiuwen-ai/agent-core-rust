@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-09 20:48:15。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-09 20:51:34。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -146,7 +146,7 @@
 | - | `core/duplexagent/delegation/InFlightDelegation.java` | `duplexagent/delegation/in_flight_delegation.rs` | aligned |
 | - | `core/duplexagent/delegation/InFlightDelegationLiveStore.java` | `duplexagent/delegation/in_flight_delegation_live_store.rs` | aligned |
 | - | `core/duplexagent/delegation/InFlightDelegationRailSupport.java` | `duplexagent/delegation/in_flight_delegation_rail_support.rs` | adaptation |
-| - | `core/duplexagent/delegation/InFlightDelegationRegistry.java` | `duplexagent/delegation/in_flight_delegation_registry.rs` | unchecked |
+| - | `core/duplexagent/delegation/InFlightDelegationRegistry.java` | `duplexagent/delegation/in_flight_delegation_registry.rs` | aligned |
 | - | `core/duplexagent/delegation/InFlightLocalToolInterruptRail.java` | `duplexagent/delegation/in_flight_local_tool_interrupt_rail.rs` | unchecked |
 | - | `core/duplexagent/delegation/InFlightPlaceholderService.java` | `duplexagent/delegation/in_flight_placeholder_service.rs` | unchecked |
 | - | `core/duplexagent/delegation/InterruptedAssistantXmlCloser.java` | `duplexagent/delegation/interrupted_assistant_xml_closer.rs` | unchecked |
