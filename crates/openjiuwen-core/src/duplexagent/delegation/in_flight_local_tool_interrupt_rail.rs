@@ -221,8 +221,14 @@ impl InFlightLocalToolInterruptRail {
                 m
             }
             Some(other) => {
+                // Java `String.valueOf(toolResult)`: a JSON string stays
+                // unquoted.
                 let mut m = Map::new();
-                m.insert("output".to_string(), Value::String(other.to_string()));
+                let content = match other {
+                    Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                };
+                m.insert("output".to_string(), Value::String(content));
                 m
             }
             None => {
