@@ -247,7 +247,7 @@ mod tests {
             "default_output_modes": ["text/plain", "application/json"],
             "supported_interfaces": [{
                 "url": "http://h:1/a2a/jsonrpc/",
-                "protocolBinding": "JSONRPC",
+                "protocolBinding": crate::extension::a2a::common::a2a_constants::TRANSPORT_JSONRPC,
                 "protocolVersion": "1.0",
                 "tenant": null
             }],
@@ -277,7 +277,7 @@ mod tests {
             "default_output_modes": ["text/plain"],
             "supported_interfaces": [{
                 "url": "http://h:1/a2a/jsonrpc/",
-                "protocolBinding": "JSONRPC",
+                "protocolBinding": crate::extension::a2a::common::a2a_constants::TRANSPORT_JSONRPC,
                 "protocolVersion": "1.0",
                 "tenant": null
             }]

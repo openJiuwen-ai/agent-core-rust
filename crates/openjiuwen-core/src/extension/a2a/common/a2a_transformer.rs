@@ -450,7 +450,7 @@ fn message_to_result(message: &Value) -> Value {
         None => Value::Array(Vec::new()),
     };
     let artifact = serde_json::json!({
-        "artifactId": "message",
+        "artifactId": crate::extension::a2a::common::a2a_constants::MESSAGE_ARTIFACT_ID,
         "parts": parts,
         "metadata": Value::Object(serde_json::Map::new()),
     });
@@ -578,8 +578,11 @@ fn from_a2a_response_obj(response: &Value) -> Value {
             let mut result = build_agent_result(task_id, context_id, "working", arts, metadata);
             if let Some(m) = result.as_object_mut() {
                 m.insert(
-                    "event_kind".to_string(),
-                    Value::String("artifact_delta".to_string()),
+                    crate::extension::a2a::common::a2a_constants::AGENT_EVENT_KIND.to_string(),
+                    Value::String(
+                        crate::extension::a2a::common::a2a_constants::AGENT_EVENT_ARTIFACT_DELTA
+                            .to_string(),
+                    ),
                 );
             }
             return result;

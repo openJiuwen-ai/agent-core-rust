@@ -200,7 +200,7 @@ extensions/a2a/client/merge/MergedA2aResult.java	extension/a2a/client/merge/merg
 extensions/a2a/common/A2AAgentCardAdapter.java	extension/a2a/common/a2a_agent_card_adapter.rs	unchecked
 extensions/a2a/common/A2ATransformer.java	extension/a2a/common/a2a_transformer.rs	unchecked
 extensions/a2a/common/A2aArtifactStatus.java	extension/a2a/common/a2a_artifact_status.rs	unchecked
-extensions/a2a/common/A2aConstants.java	extension/a2a/common/a2a_constants.rs	unchecked
+extensions/a2a/common/A2aConstants.java	extension/a2a/common/a2a_constants.rs	aligned
 extensions/a2a/common/A2aJsonTraceLog.java	extension/a2a/common/a2a_json_trace_log.rs	unchecked
 extensions/a2a/common/A2aMapUtils.java	extension/a2a/common/a2a_map_utils.rs	unchecked
 extensions/a2a/common/A2aSdkAgentCardFactory.java	extension/a2a/common/a2a_sdk_agent_card_factory.rs	unchecked
