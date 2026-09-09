@@ -38,8 +38,10 @@ pub fn format_wire_in(
     )
 }
 
+/// Java `nullToDash`: `value == null || value.isBlank() ? "-" : value` —
+/// trim-based blank, not just empty.
 pub(crate) fn null_to_dash(value: &str) -> &str {
-    if value.is_empty() {
+    if value.trim().is_empty() {
         "-"
     } else {
         value
