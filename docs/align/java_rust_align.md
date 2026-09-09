@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-09 19:31:13。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-09 19:34:36。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -117,8 +117,8 @@
 | - | `core/duplexagent/async/api/McpAsyncTaskPromptConfig.java` | `duplexagent/async_tasks/api/mcp_async_task_prompt_config.rs` | aligned |
 | - | `core/duplexagent/async/api/McpAsyncTaskResultSink.java` | `duplexagent/async_tasks/api/mcp_async_task_result_sink.rs` | aligned |
 | - | `core/duplexagent/async/api/McpAsyncTaskResultSinkSource.java` | `duplexagent/async_tasks/api/mcp_async_task_result_sink_source.rs` | aligned |
-| - | `core/duplexagent/async/client/AsyncMcpClients.java` | `duplexagent/async_tasks/client/async_mcp_clients.rs` | unchecked |
-| - | `core/duplexagent/async/input/McpInputRespCompletion.java` | `duplexagent/async_tasks/input/mcp_input_resp_completion.rs` | unchecked |
+| - | `core/duplexagent/async/client/AsyncMcpClients.java` | `duplexagent/async_tasks/client/async_mcp_clients.rs` | aligned |
+| - | `core/duplexagent/async/input/McpInputRespCompletion.java` | `duplexagent/async_tasks/input/mcp_input_resp_completion.rs` | aligned |
 | - | `core/duplexagent/async/input/McpInputRespJsonUtil.java` | `duplexagent/async_tasks/input/mcp_input_resp_json_util.rs` | unchecked |
 | - | `core/duplexagent/async/input/McpPendingInputRegistry.java` | `duplexagent/async_tasks/input/mcp_pending_input_registry.rs` | unchecked |
 | - | `core/duplexagent/async/input/McpPendingInputResumeGuard.java` | `duplexagent/async_tasks/input/mcp_pending_input_resume_guard.rs` | unchecked |
