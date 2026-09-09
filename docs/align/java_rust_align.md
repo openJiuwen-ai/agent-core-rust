@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-09 19:25:50。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-09 19:31:13。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -111,7 +111,7 @@
 | - | `core/duplexagent/ability/ToolInfoListSupport.java` | `duplexagent/ability/tool_info_list_support.rs` | aligned |
 | - | `core/duplexagent/async/api/McpAsyncTaskContracts.java` | `duplexagent/async_tasks/api/mcp_async_task_contracts.rs` | aligned |
 | - | `core/duplexagent/async/api/McpAsyncTaskOperations.java` | `duplexagent/async_tasks/api/mcp_async_task_operations.rs` | aligned |
-| - | `core/duplexagent/async/api/McpAsyncTaskProgressPayload.java` | `duplexagent/async_tasks/api/mcp_async_task_progress_payload.rs` | unchecked |
+| - | `core/duplexagent/async/api/McpAsyncTaskProgressPayload.java` | `duplexagent/async_tasks/api/mcp_async_task_progress_payload.rs` | adaptation |
 | - | `core/duplexagent/async/api/McpAsyncTaskProgressQueryFormatter.java` | `duplexagent/async_tasks/api/mcp_async_task_progress_query_formatter.rs` | aligned |
 | - | `core/duplexagent/async/api/McpAsyncTaskProgressSupport.java` | `duplexagent/async_tasks/api/mcp_async_task_progress_support.rs` | aligned |
 | - | `core/duplexagent/async/api/McpAsyncTaskPromptConfig.java` | `duplexagent/async_tasks/api/mcp_async_task_prompt_config.rs` | aligned |

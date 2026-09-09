@@ -291,25 +291,26 @@ impl McpAsyncTaskProgressPayload {
     }
 
     /// Read the progress stage stamped on a task - mirrors Java
-    /// `readProgressStage`.
+    /// `readProgressStage` (`String.valueOf` on any scalar; absent/null →
+    /// `""`).
     pub fn read_progress_stage(task: &Task) -> String {
         task.metadata
             .as_ref()
             .and_then(|m| m.as_object())
             .and_then(|o| o.get(InFlightDelegationKeys::METADATA_EVENT_PROGRESS_STAGE))
-            .and_then(Value::as_str)
-            .map(str::to_string)
+            .map(stringified)
             .unwrap_or_default()
     }
 
-    /// Read the MCP task id stamped on a task - mirrors Java `readMcpTaskId`.
+    /// Read the MCP task id stamped on a task - mirrors Java `readMcpTaskId`
+    /// (`String.valueOf` on any scalar — a blank value stays `Some("")`;
+    /// only absent/null yields `None`).
     pub fn read_mcp_task_id(task: &Task) -> Option<String> {
-        task.metadata
-            .as_ref()
-            .and_then(|m| m.as_object())
-            .and_then(|o| o.get(InFlightDelegationKeys::METADATA_EVENT_MCP_TASK_ID))
-            .and_then(Value::as_str)
-            .map(str::to_string)
+        let map = task.metadata.as_ref()?.as_object()?;
+        match map.get(InFlightDelegationKeys::METADATA_EVENT_MCP_TASK_ID) {
+            Some(Value::Null) | None => None,
+            Some(v) => Some(stringified(v)),
+        }
     }
 
     /// Read the full progress payload stamped on a task - mirrors Java
@@ -464,6 +465,14 @@ fn string_or_none(v: Option<&Value>) -> Option<String> {
         None
     } else {
         Some(s.to_string())
+    }
+}
+
+/// Java `String.valueOf(value)` for read helpers (strings pass through).
+fn stringified(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
     }
 }
 
