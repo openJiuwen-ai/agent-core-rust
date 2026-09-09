@@ -23,10 +23,10 @@ core/duplexagent/async/api/McpAsyncTaskContracts.java	duplexagent/async_tasks/ap
 core/duplexagent/async/api/McpAsyncTaskOperations.java	duplexagent/async_tasks/api/mcp_async_task_operations.rs	aligned
 core/duplexagent/async/api/McpAsyncTaskProgressPayload.java	duplexagent/async_tasks/api/mcp_async_task_progress_payload.rs	unchecked
 core/duplexagent/async/api/McpAsyncTaskProgressQueryFormatter.java	duplexagent/async_tasks/api/mcp_async_task_progress_query_formatter.rs	aligned
-core/duplexagent/async/api/McpAsyncTaskProgressSupport.java	duplexagent/async_tasks/api/mcp_async_task_progress_support.rs	unchecked
-core/duplexagent/async/api/McpAsyncTaskPromptConfig.java	duplexagent/async_tasks/api/mcp_async_task_prompt_config.rs	unchecked
-core/duplexagent/async/api/McpAsyncTaskResultSink.java	duplexagent/async_tasks/api/mcp_async_task_result_sink.rs	unchecked
-core/duplexagent/async/api/McpAsyncTaskResultSinkSource.java	duplexagent/async_tasks/api/mcp_async_task_result_sink_source.rs	unchecked
+core/duplexagent/async/api/McpAsyncTaskProgressSupport.java	duplexagent/async_tasks/api/mcp_async_task_progress_support.rs	aligned
+core/duplexagent/async/api/McpAsyncTaskPromptConfig.java	duplexagent/async_tasks/api/mcp_async_task_prompt_config.rs	aligned
+core/duplexagent/async/api/McpAsyncTaskResultSink.java	duplexagent/async_tasks/api/mcp_async_task_result_sink.rs	aligned
+core/duplexagent/async/api/McpAsyncTaskResultSinkSource.java	duplexagent/async_tasks/api/mcp_async_task_result_sink_source.rs	aligned
 core/duplexagent/async/client/AsyncMcpClients.java	duplexagent/async_tasks/client/async_mcp_clients.rs	unchecked
 core/duplexagent/async/input/McpInputRespCompletion.java	duplexagent/async_tasks/input/mcp_input_resp_completion.rs	unchecked
 core/duplexagent/async/input/McpInputRespJsonUtil.java	duplexagent/async_tasks/input/mcp_input_resp_json_util.rs	unchecked
