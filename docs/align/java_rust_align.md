@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-09 18:52:23。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-09 18:56:06。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -97,7 +97,7 @@
 | - | `core/duplexagent/DuplexAbilityManager.java` | `duplexagent/duplex_ability_manager.rs` | aligned |
 | - | `core/duplexagent/DuplexAgentStream.java` | `duplexagent/duplex_agent_stream.rs` | adaptation |
 | - | `core/duplexagent/DuplexAsyncDelegationHandoff.java` | `duplexagent/duplex_async_delegation_handoff.rs` | aligned |
-| - | `core/duplexagent/DuplexController.java` | `duplexagent/duplex_controller.rs` | unchecked |
+| - | `core/duplexagent/DuplexController.java` | `duplexagent/duplex_controller.rs` | aligned |
 | - | `core/duplexagent/DuplexControllerUaSupport.java` | `duplexagent/duplex_controller_ua_support.rs` | aligned |
 | - | `core/duplexagent/DuplexDelegationRails.java` | `duplexagent/duplex_delegation_rails.rs` | aligned |
 | - | `core/duplexagent/DuplexDelegationSession.java` | `duplexagent/duplex_delegation_session.rs` | aligned |
