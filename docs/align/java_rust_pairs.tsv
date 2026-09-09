@@ -146,11 +146,11 @@ core/duplexagent/stream/AgentStreamEvent.java	duplexagent/stream/agent_stream_ev
 core/duplexagent/stream/AgentStreamEventEmitter.java	duplexagent/stream/agent_stream_event_emitter.rs	unchecked
 core/duplexagent/stream/AgentStreamEventType.java	duplexagent/stream/agent_stream_event_type.rs	aligned
 core/duplexagent/stream/AgentStreamSessionSupport.java	duplexagent/stream/agent_stream_session_support.rs	unchecked
-core/duplexagent/ua/NoOpUaCommitListener.java	duplexagent/ua/no_op_ua_commit_listener.rs	unchecked
+core/duplexagent/ua/NoOpUaCommitListener.java	duplexagent/ua/no_op_ua_commit_listener.rs	aligned
 core/duplexagent/ua/SessionUaGate.java	duplexagent/ua/session_ua_gate.rs	unchecked
 core/duplexagent/ua/UaCommitHelper.java	duplexagent/ua/ua_commit_helper.rs	unchecked
-core/duplexagent/ua/UaCommitListener.java	duplexagent/ua/ua_commit_listener.rs	unchecked
-core/duplexagent/ua/UaGateListener.java	duplexagent/ua/ua_gate_listener.rs	unchecked
+core/duplexagent/ua/UaCommitListener.java	duplexagent/ua/ua_commit_listener.rs	aligned
+core/duplexagent/ua/UaGateListener.java	duplexagent/ua/ua_gate_listener.rs	aligned
 core/foundation/llm/ModelCallIdContext.java	foundation/llm/model_call_id_context.rs	unchecked
 core/foundation/llm/model_clients/ModelCallIdAwareDashScopeModelClient.java	foundation/llm/model_clients/model_call_id_aware_dash_scope_model_client.rs	unchecked
 core/foundation/llm/model_clients/ModelCallIdAwareInferenceAffinityModelClient.java	foundation/llm/model_clients/model_call_id_aware_inference_affinity_model_client.rs	unchecked
