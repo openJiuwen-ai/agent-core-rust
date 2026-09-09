@@ -207,10 +207,10 @@ extensions/a2a/common/A2aSdkAgentCardFactory.java	extension/a2a/common/a2a_sdk_a
 extensions/a2a/common/A2aTimingLog.java	extension/a2a/common/a2a_timing_log.rs	aligned
 extensions/a2a/common/A2aUrlUtils.java	extension/a2a/common/a2a_url_utils.rs	aligned
 extensions/a2a/server/A2aAgentCardBuilder.java	extension/a2a/server/a2a_agent_card_builder.rs	aligned
-extensions/a2a/server/A2aAgentHandler.java	extension/a2a/server/a2a_agent_handler.rs	unchecked
+extensions/a2a/server/A2aAgentHandler.java	extension/a2a/server/a2a_agent_handler.rs	aligned
 extensions/a2a/server/A2aRequestContext.java	extension/a2a/server/a2a_request_context.rs	aligned
-extensions/a2a/server/A2aTaskExecutionRegistry.java	extension/a2a/server/a2a_task_execution_registry.rs	unchecked
-extensions/a2a/server/MainEventBusProcessorSupport.java	extension/a2a/server/main_event_bus_processor_support.rs	unchecked
+extensions/a2a/server/A2aTaskExecutionRegistry.java	extension/a2a/server/a2a_task_execution_registry.rs	aligned
+extensions/a2a/server/MainEventBusProcessorSupport.java	extension/a2a/server/main_event_bus_processor_support.rs	aligned
 extensions/a2a/server/OpenJiuwenA2aAgentExecutor.java	extension/a2a/server/openjiuwen_a2a_agent_executor.rs	unchecked
 extensions/a2a/server/OpenJiuwenA2aRequestHandler.java	extension/a2a/server/openjiuwen_a2a_request_handler.rs	unchecked
 extensions/a2a/server/OpenJiuwenA2aServer.java	extension/a2a/server/openjiuwen_a2a_server.rs	unchecked

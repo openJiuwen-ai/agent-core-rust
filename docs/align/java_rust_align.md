@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-10 05:35:00。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 05:39:39。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -299,11 +299,11 @@
 | - | `extensions/a2a/common/A2aTimingLog.java` | `extension/a2a/common/a2a_timing_log.rs` | aligned |
 | - | `extensions/a2a/common/A2aUrlUtils.java` | `extension/a2a/common/a2a_url_utils.rs` | aligned |
 | - | `extensions/a2a/server/A2aAgentCardBuilder.java` | `extension/a2a/server/a2a_agent_card_builder.rs` | aligned |
-| - | `extensions/a2a/server/A2aAgentHandler.java` | `extension/a2a/server/a2a_agent_handler.rs` | unchecked |
+| - | `extensions/a2a/server/A2aAgentHandler.java` | `extension/a2a/server/a2a_agent_handler.rs` | aligned |
 | - | `extensions/a2a/server/A2aRequestContext.java` | `extension/a2a/server/a2a_request_context.rs` | aligned |
-| - | `extensions/a2a/server/A2aTaskExecutionRegistry.java` | `extension/a2a/server/a2a_task_execution_registry.rs` | unchecked |
+| - | `extensions/a2a/server/A2aTaskExecutionRegistry.java` | `extension/a2a/server/a2a_task_execution_registry.rs` | aligned |
 | - | `extensions/a2a/server/DeploymentProperties.java` | - | no-mirror |
-| - | `extensions/a2a/server/MainEventBusProcessorSupport.java` | `extension/a2a/server/main_event_bus_processor_support.rs` | unchecked |
+| - | `extensions/a2a/server/MainEventBusProcessorSupport.java` | `extension/a2a/server/main_event_bus_processor_support.rs` | aligned |
 | - | `extensions/a2a/server/OpenJiuwenA2aAgentExecutor.java` | `extension/a2a/server/openjiuwen_a2a_agent_executor.rs` | unchecked |
 | - | `extensions/a2a/server/OpenJiuwenA2aRequestHandler.java` | `extension/a2a/server/openjiuwen_a2a_request_handler.rs` | unchecked |
 | - | `extensions/a2a/server/OpenJiuwenA2aServer.java` | `extension/a2a/server/openjiuwen_a2a_server.rs` | unchecked |
