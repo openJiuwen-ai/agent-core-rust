@@ -93,7 +93,7 @@ core/duplexagent/react/ContextWritePhase.java	duplexagent/react/context_write_ph
 core/duplexagent/react/McpContinueReactA2aSettleSupport.java	duplexagent/react/mcp_continue_react_a2a_settle_support.rs	aligned
 core/duplexagent/react/ProviderHistorySanitizeRail.java	duplexagent/react/provider_history_sanitize_rail.rs	aligned
 core/duplexagent/react/ReActTaskExecutor.java	duplexagent/react/react_task_executor.rs	aligned
-core/duplexagent/react/ReactLoop.java	duplexagent/react/react_loop.rs	unchecked
+core/duplexagent/react/ReactLoop.java	duplexagent/react/react_loop.rs	aligned
 core/duplexagent/react/ReactRuntimeConfig.java	duplexagent/react/react_runtime_config.rs	unchecked
 core/duplexagent/react/TaskScopedModelFilterRail.java	duplexagent/react/task_scoped_model_filter_rail.rs	aligned
 core/duplexagent/react/ToolExposurePolicy.java	duplexagent/react/tool_exposure_policy.rs	unchecked

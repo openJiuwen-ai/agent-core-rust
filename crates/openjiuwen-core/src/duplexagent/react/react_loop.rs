@@ -26,6 +26,11 @@
 //!   [`ReactLoop::resolve_context_engine`].
 //! - `MessageStamper::stamp_user` / `stamp_background_completion_user` take
 //!   `&str` task id (not `Option`); a `None` task id is passed as `""`.
+//! - Java statics `logDuplexConfig` / `formatDuplexConfig` are not sunk: they
+//!   read `agentOwner.getConfig()` (`instanceof DuplexControllerConfig`), and
+//!   the rust `AgentRef` seam exposes no config accessor — the log would be
+//!   permanently all-defaults. `logLlmWireOut` / `formatLlmWireOut` belong to
+//!   `invokeModelBody` and are handled with the `react_model_invoke` mirror.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -581,7 +586,9 @@ impl ReactLoop {
                 None => Vec::new(),
             };
             if planned_at_start.is_empty() {
-                // Force-finish on host supersession at iteration start.
+                // Force-finish on host supersession at iteration start. Java
+                // routes this through `finishForced` (FG-UA commit / BG-progress
+                // commit / staging flush), not a bare terminal emit.
                 let staging_ref: &[ToolMessage] = &carry.staging_t;
                 if let Some(superseded) =
                     super::reactloop::react_force_finish_support::force_finish_if_host_superseded(
@@ -591,12 +598,26 @@ impl ReactLoop {
                         "iteration_start",
                     )
                 {
-                    super::reactloop::react_loop_stream_support::emit_terminal_outcome(
-                        ctx,
-                        event_emitter.as_deref(),
-                        superseded.clone(),
-                    );
-                    return Ok(superseded);
+                    let progress_assistant = carry.ai_message.clone();
+                    let flush_base = carry.ai_message.as_ref().map(assistant_persist_base);
+                    return Ok(self
+                        .finish_forced(
+                            ctx,
+                            model_context,
+                            session,
+                            event_emitter.as_deref(),
+                            &carry.query,
+                            progress_assistant.as_ref(),
+                            flush_base.as_ref(),
+                            superseded,
+                            carry.ua_pair_committed,
+                            &carry.staging_t,
+                            iteration,
+                            context_engine.as_ref(),
+                            ua_atomicity,
+                            false,
+                        )
+                        .await);
                 }
             }
             let all_tools = ability_manager.list_tool_info();
@@ -703,12 +724,28 @@ impl ReactLoop {
                         "after_model",
                     )
                 {
-                    super::reactloop::react_loop_stream_support::emit_terminal_outcome(
-                        ctx,
-                        event_emitter.as_deref(),
-                        superseded_after_model.clone(),
-                    );
-                    return Ok(superseded_after_model);
+                    // Java routes this through `finishForced` too (commit
+                    // steps + terminal emit), closeNonUaToolResults=false.
+                    let progress_assistant = carry.ai_message.clone();
+                    let flush_base = carry.ai_message.as_ref().map(assistant_persist_base);
+                    return Ok(self
+                        .finish_forced(
+                            ctx,
+                            model_context,
+                            session,
+                            event_emitter.as_deref(),
+                            &carry.query,
+                            progress_assistant.as_ref(),
+                            flush_base.as_ref(),
+                            superseded_after_model,
+                            carry.ua_pair_committed,
+                            &carry.staging_t,
+                            iteration,
+                            context_engine.as_ref(),
+                            ua_atomicity,
+                            false,
+                        )
+                        .await);
                 }
             }
 
