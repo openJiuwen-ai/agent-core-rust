@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-09 20:58:54。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 00:42:02。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -148,9 +148,9 @@
 | - | `core/duplexagent/delegation/InFlightDelegationRailSupport.java` | `duplexagent/delegation/in_flight_delegation_rail_support.rs` | adaptation |
 | - | `core/duplexagent/delegation/InFlightDelegationRegistry.java` | `duplexagent/delegation/in_flight_delegation_registry.rs` | aligned |
 | - | `core/duplexagent/delegation/InFlightLocalToolInterruptRail.java` | `duplexagent/delegation/in_flight_local_tool_interrupt_rail.rs` | aligned |
-| - | `core/duplexagent/delegation/InFlightPlaceholderService.java` | `duplexagent/delegation/in_flight_placeholder_service.rs` | unchecked |
-| - | `core/duplexagent/delegation/InterruptedAssistantXmlCloser.java` | `duplexagent/delegation/interrupted_assistant_xml_closer.rs` | unchecked |
-| - | `core/duplexagent/delegation/PendingRemoteDelegation.java` | `duplexagent/delegation/pending_remote_delegation.rs` | unchecked |
+| - | `core/duplexagent/delegation/InFlightPlaceholderService.java` | `duplexagent/delegation/in_flight_placeholder_service.rs` | aligned |
+| - | `core/duplexagent/delegation/InterruptedAssistantXmlCloser.java` | `duplexagent/delegation/interrupted_assistant_xml_closer.rs` | aligned |
+| - | `core/duplexagent/delegation/PendingRemoteDelegation.java` | `duplexagent/delegation/pending_remote_delegation.rs` | aligned |
 | - | `core/duplexagent/delegation/PendingRemoteDelegationStore.java` | `duplexagent/delegation/pending_remote_delegation_store.rs` | aligned |
 | - | `core/duplexagent/delegation/RemoteA2aProgressEventParser.java` | `duplexagent/delegation/remote_a2a_progress_event_parser.rs` | aligned |
 | - | `core/duplexagent/delegation/RemoteA2aProgressSpeakBridge.java` | `duplexagent/delegation/remote_a2a_progress_speak_bridge.rs` | aligned |
@@ -221,7 +221,7 @@
 | - | `core/duplexagent/schema/GatedToolCallStatus.java` | `duplexagent/schema/gated_tool_call_status.rs` | unchecked |
 | - | `core/duplexagent/schema/GatedToolCancelTaFormatter.java` | `duplexagent/schema/gated_tool_cancel_ta_formatter.rs` | aligned |
 | - | `core/duplexagent/schema/InFlightDelegationKeys.java` | `duplexagent/schema/in_flight_delegation_keys.rs` | unchecked |
-| - | `core/duplexagent/schema/InFlightSyntheticTaFormatter.java` | `duplexagent/schema/in_flight_synthetic_ta_formatter.rs` | unchecked |
+| - | `core/duplexagent/schema/InFlightSyntheticTaFormatter.java` | `duplexagent/schema/in_flight_synthetic_ta_formatter.rs` | aligned |
 | - | `core/duplexagent/schema/MessageMetadataKeys.java` | `duplexagent/schema/message_metadata_keys.rs` | unchecked |
 | - | `core/duplexagent/schema/MessageStamper.java` | `duplexagent/schema/message_stamper.rs` | aligned |
 | - | `core/duplexagent/schema/PendingRemoteDelegationKeys.java` | `duplexagent/schema/pending_remote_delegation_keys.rs` | aligned |
@@ -232,7 +232,7 @@
 | - | `core/duplexagent/schema/RemoteDelegationProgressPayload.java` | `duplexagent/schema/remote_delegation_progress_payload.rs` | aligned |
 | - | `core/duplexagent/schema/RemoteDelegationProgressQueryFormatter.java` | `duplexagent/schema/remote_delegation_progress_query_formatter.rs` | aligned |
 | - | `core/duplexagent/schema/ResultTypeKeys.java` | `duplexagent/schema/result_type_keys.rs` | unchecked |
-| - | `core/duplexagent/schema/SyntheticTaContent.java` | `duplexagent/schema/synthetic_ta_content.rs` | unchecked |
+| - | `core/duplexagent/schema/SyntheticTaContent.java` | `duplexagent/schema/synthetic_ta_content.rs` | aligned |
 | - | `core/duplexagent/stream/AgentStreamEvent.java` | `duplexagent/stream/agent_stream_event.rs` | unchecked |
 | - | `core/duplexagent/stream/AgentStreamEventEmitter.java` | `duplexagent/stream/agent_stream_event_emitter.rs` | unchecked |
 | - | `core/duplexagent/stream/AgentStreamEventType.java` | `duplexagent/stream/agent_stream_event_type.rs` | unchecked |

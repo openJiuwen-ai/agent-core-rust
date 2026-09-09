@@ -210,7 +210,9 @@ impl InFlightPlaceholderService {
         let mut superseded_hosts: HashSet<String> = HashSet::new();
         let mut abandoned_calls: HashSet<String> = HashSet::new();
 
-        for delegation in InFlightDelegationRegistry::list_needing_placeholder(session) {
+        // Java calls `listNeedingPlaceholder` once and reuses the snapshot for
+        // both the scan log and the loop — reuse `needing` instead of re-querying.
+        for delegation in needing {
             if default_registry().is_gated(&session_id, delegation.call_id()) {
                 continue;
             }
@@ -305,13 +307,10 @@ impl InFlightPlaceholderService {
                 );
                 continue;
             }
+            // Java: `existing == null || !isUsableHostTaskId(existing.getHostTaskId())`.
             match &existing {
                 None => InFlightDelegationRegistry::register(session, delegation.clone()),
-                Some(e)
-                    if e.host_task_id()
-                        .map(|s| s.trim().is_empty())
-                        .unwrap_or(true) =>
-                {
+                Some(e) if !InFlightDelegation::is_usable_host_task_id(e.host_task_id()) => {
                     InFlightDelegationRegistry::register(session, delegation.clone());
                 }
                 _ => {}
@@ -364,16 +363,20 @@ impl InFlightPlaceholderService {
         abandon_call: bool,
     ) {
         let call_id = delegation.call_id();
-        if !call_id.is_empty() && default_registry().is_gated(session.session_id(), call_id) {
+        // Java `!callId.isBlank()` — a trim-based blank test, not a plain
+        // empty-string test.
+        if !call_id.trim().is_empty() && default_registry().is_gated(session.session_id(), call_id) {
             return;
         }
         // Real-T close must not mark abandoned: otherwise ReactLoop republishes staging as U*.
-        if abandon_call && !call_id.is_empty() {
+        if abandon_call && !call_id.trim().is_empty() {
             abandoned_calls.insert(call_id.to_string());
         }
         if let Some(host_task_id) = delegation.host_task_id() {
-            let host_task_id = host_task_id.trim();
-            if !host_task_id.is_empty()
+            // Java adds the raw host task id (`isUsableHostTaskId` only rejects
+            // blank values, it does not trim) and passes it raw to
+            // `hasWaitingForHost`.
+            if !host_task_id.trim().is_empty()
                 && !default_registry().has_waiting_for_host(session.session_id(), host_task_id)
             {
                 superseded_hosts.insert(host_task_id.to_string());
@@ -405,19 +408,21 @@ impl InFlightPlaceholderService {
         dangling: &DanglingCall,
     ) -> bool {
         let call_id = delegation.call_id();
-        if call_id.is_empty() {
-            return false;
-        }
+        // Java only null-checks (`delegation == null || delegation.getCallId()
+        // == null`): an empty call id still proceeds (and simply misses the
+        // completed-tool store lookup).
         let Some(real_t) = InFlightCompletedToolStore::get_tool(session_id, call_id) else {
             return false;
         };
         // Java: delegation host -> dangling host -> null (unusable). A blank
         // task id is passed as "" so stamping skips TASK_REF (Java passes null
-        // and `MessageStamper.stamp` returns the messages unchanged).
+        // and `MessageStamper.stamp` returns the messages unchanged). Java
+        // keeps the raw (possibly untrimmed) id — `isUsableHostTaskId` only
+        // rejects blanks, it does not trim the value.
         let mut host_task_id = delegation
             .host_task_id()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+            .map(|s| s.to_string())
+            .filter(|s| !s.trim().is_empty());
         if host_task_id.is_none() {
             host_task_id = dangling
                 .host_task_id
@@ -473,11 +478,7 @@ impl InFlightPlaceholderService {
         delegation: InFlightDelegation,
         dangling: &DanglingCall,
     ) -> InFlightDelegation {
-        if delegation
-            .host_task_id()
-            .map(|s| !s.trim().is_empty())
-            .unwrap_or(false)
-        {
+        if InFlightDelegation::is_usable_host_task_id(delegation.host_task_id()) {
             return delegation;
         }
         if dangling
@@ -508,11 +509,12 @@ impl InFlightPlaceholderService {
         let call_id = delegation.call_id().to_string();
         let tool_name = delegation.tool_name().to_string();
         // Java nulls an unusable host task id (MessageStamper then skips
-        // TASK_REF); "" has the same skip effect in rust stamping.
+        // TASK_REF); "" has the same skip effect in rust stamping. The raw
+        // value is kept — Java only tests blankness, it does not trim.
         let host_task_id = delegation
             .host_task_id()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .filter(|s| !s.trim().is_empty())
             .unwrap_or_default();
 
         let mut metadata = Map::new();
@@ -596,9 +598,8 @@ impl InFlightPlaceholderService {
     }
 
     fn has_tool_response_for_call_id(messages: &[BaseMessage], call_id: &str) -> bool {
-        if call_id.is_empty() {
-            return false;
-        }
+        // Java only null-checks `callId` (and `messages`): an empty call id
+        // still scans for a matching (empty-id) tool message.
         for message in messages {
             if message.role == "tool" {
                 if let Some(tc_id) = message.tool_call_id.as_deref() {
@@ -621,12 +622,12 @@ impl InFlightPlaceholderService {
                 if let Some(tool_calls) = message.tool_calls.as_ref() {
                     let host_task_id = Self::task_ref_of(message);
                     for tool_call in tool_calls {
+                        // Java skips only `toolCall.getId() == null`; a blank
+                        // id is collected (and later removed by a matching
+                        // blank tool message, like any other id).
                         let Some(id) = tool_call.id.as_deref() else {
                             continue;
                         };
-                        if id.is_empty() {
-                            continue;
-                        }
                         let query = InFlightDelegationToolCallFilter::extract_query_from_tool_args(
                             &tool_call.arguments,
                         );
@@ -643,10 +644,10 @@ impl InFlightPlaceholderService {
                 }
             }
             if message.role == "tool" {
+                // Java removes for any non-null `toolCallId` (blank ids
+                // included).
                 if let Some(tc_id) = message.tool_call_id.as_deref() {
-                    if !tc_id.is_empty() {
-                        pending.remove(tc_id);
-                    }
+                    pending.remove(tc_id);
                 }
             }
         }
@@ -759,13 +760,22 @@ mod tests {
     }
 
     #[test]
-    fn find_dangling_ignores_blank_ids() {
+    fn find_dangling_keeps_blank_ids_like_java() {
+        // Java skips only null tool-call ids (`toolCall.getId() == null`);
+        // a blank id is collected and removed again by a matching blank tool
+        // response, exactly like any other id.
         let msgs = vec![assistant_with_call(
             "",
             "navi_search",
             r#"{"query":"x"}"#,
             None,
         )];
+        let dangling = InFlightPlaceholderService::find_dangling_tool_calls(&msgs);
+        assert!(dangling.contains_key(""));
+        let msgs = vec![
+            assistant_with_call("", "navi_search", r#"{"query":"x"}"#, None),
+            tool_response("", "done"),
+        ];
         assert!(InFlightPlaceholderService::find_dangling_tool_calls(&msgs).is_empty());
     }
 

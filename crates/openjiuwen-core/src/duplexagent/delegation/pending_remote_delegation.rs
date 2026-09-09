@@ -64,7 +64,8 @@ impl PendingRemoteDelegation {
         )
     }
 
-    /// Mirror Java `toMap`.
+    /// Mirror Java `toMap`. Java `map.put(key, value)` writes `null` for an
+    /// absent optional field — mirror with `Value::Null` (not `""`).
     pub fn to_map(&self) -> Map<String, Value> {
         let mut map = Map::new();
         map.insert(
@@ -73,23 +74,38 @@ impl PendingRemoteDelegation {
         );
         map.insert(
             "a2a_task_id".to_string(),
-            Value::String(self.a2a_task_id.clone().unwrap_or_default()),
+            self.a2a_task_id
+                .clone()
+                .map(Value::String)
+                .unwrap_or(Value::Null),
         );
         map.insert(
             "child_conversation_id".to_string(),
-            Value::String(self.child_conversation_id.clone().unwrap_or_default()),
+            self.child_conversation_id
+                .clone()
+                .map(Value::String)
+                .unwrap_or(Value::Null),
         );
         map.insert(
             "pending_prompt".to_string(),
-            Value::String(self.pending_prompt.clone().unwrap_or_default()),
+            self.pending_prompt
+                .clone()
+                .map(Value::String)
+                .unwrap_or(Value::Null),
         );
         map.insert(
             PendingRemoteDelegationKeys::REMOTE_BASE_URL.to_string(),
-            Value::String(self.remote_base_url.clone().unwrap_or_default()),
+            self.remote_base_url
+                .clone()
+                .map(Value::String)
+                .unwrap_or(Value::Null),
         );
         map.insert(
             "mcp_task_id".to_string(),
-            Value::String(self.mcp_task_id.clone().unwrap_or_default()),
+            self.mcp_task_id
+                .clone()
+                .map(Value::String)
+                .unwrap_or(Value::Null),
         );
         map.insert(
             "async_mcp_in_flight".to_string(),
@@ -227,6 +243,9 @@ fn now_millis() -> i64 {
 fn string_or_none(v: Option<&Value>) -> Option<String> {
     let s = match v? {
         Value::String(s) => s.clone(),
+        // Java `if (value == null) return null;` — a JSON null is null, not
+        // the literal string "null".
+        Value::Null => return None,
         other => other.to_string(),
     };
     if s.trim().is_empty() {
@@ -236,14 +255,26 @@ fn string_or_none(v: Option<&Value>) -> Option<String> {
     }
 }
 
-/// Mirror Java `longValue`.
+/// Mirror Java `longValue`: `value instanceof Number → number.longValue()`
+/// (fractional numbers truncate, out-of-range clamps), null → default, else
+/// `Long.parseLong(String.valueOf(value))` with parse failures → default.
 fn long_value(v: Option<&Value>, default: i64) -> i64 {
-    v.and_then(|x| x.as_i64())
-        .or_else(|| {
-            v.and_then(|x| x.as_str())
-                .and_then(|s| s.parse::<i64>().ok())
-        })
-        .unwrap_or(default)
+    match v {
+        Some(Value::Number(n)) => {
+            if let Some(i) = n.as_i64() {
+                return i;
+            }
+            if let Some(u) = n.as_u64() {
+                return u as i64;
+            }
+            if let Some(f) = n.as_f64() {
+                return f as i64;
+            }
+            default
+        }
+        Some(Value::String(s)) => s.parse::<i64>().unwrap_or(default),
+        _ => default,
+    }
 }
 
 /// Mirror Java `booleanValue`.
@@ -317,5 +348,55 @@ mod tests {
             PendingRemoteDelegation::build_child_conversation_id("sess-1", ""),
             "sess-1"
         );
+    }
+
+    #[test]
+    fn to_map_writes_null_for_missing_optionals() {
+        // Java `map.put(key, value)` stores `null` for absent fields — not "".
+        let d = PendingRemoteDelegation::builder()
+            .remote_agent_id("agent-1")
+            .build()
+            .unwrap();
+        let map = d.to_map();
+        assert_eq!(map.get("remote_agent_id"), Some(&Value::String("agent-1".to_string())));
+        for key in ["a2a_task_id", "child_conversation_id", "pending_prompt", "mcp_task_id"] {
+            assert_eq!(map.get(key), Some(&Value::Null), "key {key}");
+        }
+    }
+
+    #[test]
+    fn from_map_null_optional_stays_none() {
+        // Java `stringOrNull(null)` → null; a JSON null must not become the
+        // literal string "null".
+        let d = PendingRemoteDelegation::from_map(&json!({
+            "remote_agent_id": "agent-1",
+            "a2a_task_id": null,
+            "child_conversation_id": null,
+            "pending_prompt": null,
+            "mcp_task_id": null
+        }))
+        .unwrap();
+        assert_eq!(d.a2a_task_id(), None);
+        assert_eq!(d.child_conversation_id(), None);
+        assert_eq!(d.pending_prompt(), None);
+        assert_eq!(d.mcp_task_id(), None);
+    }
+
+    #[test]
+    fn from_map_fractional_created_at_truncates_like_java() {
+        // Java `Number.longValue()` truncates 3.7 → 3.
+        let d = PendingRemoteDelegation::from_map(&json!({
+            "remote_agent_id": "agent-1",
+            "created_at_ms": 3.7
+        }))
+        .unwrap();
+        assert_eq!(d.created_at_ms(), 3);
+        // Non-number, non-parseable string → default 0.
+        let d = PendingRemoteDelegation::from_map(&json!({
+            "remote_agent_id": "agent-1",
+            "created_at_ms": "3.7"
+        }))
+        .unwrap();
+        assert_eq!(d.created_at_ms(), 0);
     }
 }
