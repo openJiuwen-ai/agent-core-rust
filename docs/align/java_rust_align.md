@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-10 03:59:31。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 04:03:34。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -256,9 +256,9 @@
 | - | `core/foundation/tool/mcp/client/SdkMcpClient.java` | `foundation/tool/mcp/client/sdk_mcp_client.rs` | adaptation |
 | - | `core/foundation/tool/mcp/client/SdkMcpToolResultMapper.java` | `foundation/tool/mcp/client/sdk_mcp_tool_result_mapper.rs` | aligned |
 | - | `core/foundation/tool/mcp/client/SdkTransportSupport.java` | `foundation/tool/mcp/client/sdk_transport_support.rs` | aligned |
-| - | `core/foundation/tool/mcp/task/McpElicitSupport.java` | `foundation/tool/mcp/task/mcp_elicit_support.rs` | unchecked |
-| - | `core/foundation/tool/mcp/task/McpSdkRpcSupport.java` | `foundation/tool/mcp/task/mcp_sdk_rpc_support.rs` | unchecked |
-| - | `core/foundation/tool/mcp/task/McpTaskClientCapabilities.java` | `foundation/tool/mcp/task/mcp_task_client_capabilities.rs` | unchecked |
+| - | `core/foundation/tool/mcp/task/McpElicitSupport.java` | `foundation/tool/mcp/task/mcp_elicit_support.rs` | aligned |
+| - | `core/foundation/tool/mcp/task/McpSdkRpcSupport.java` | `foundation/tool/mcp/task/mcp_sdk_rpc_support.rs` | aligned |
+| - | `core/foundation/tool/mcp/task/McpTaskClientCapabilities.java` | `foundation/tool/mcp/task/mcp_task_client_capabilities.rs` | aligned |
 | - | `core/foundation/tool/mcp/task/McpTaskJsonRpc.java` | `foundation/tool/mcp/task/mcp_task_json_rpc.rs` | aligned |
 | - | `core/foundation/tool/mcp/task/McpTaskMetadata.java` | `foundation/tool/mcp/task/mcp_task_metadata.rs` | unchecked |
 | - | `core/foundation/tool/mcp/task/McpTaskRpcSteps.java` | `foundation/tool/mcp/task/mcp_task_rpc_steps.rs` | unchecked |
