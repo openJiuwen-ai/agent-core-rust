@@ -534,7 +534,7 @@ pub fn from_a2a_response(response: &Value) -> Value {
             build_agent_result(
                 None,
                 None,
-                "completed",
+                "unknown",
                 Value::Array(Vec::new()),
                 Value::Object(serde_json::Map::new()),
             )
@@ -542,7 +542,7 @@ pub fn from_a2a_response(response: &Value) -> Value {
         _ => build_agent_result(
             None,
             None,
-            "completed",
+            "unknown",
             Value::Array(Vec::new()),
             Value::Object(serde_json::Map::new()),
         ),
@@ -556,7 +556,7 @@ fn from_a2a_response_obj(response: &Value) -> Value {
             return build_agent_result(
                 None,
                 None,
-                "completed",
+                "unknown",
                 Value::Array(Vec::new()),
                 Value::Object(serde_json::Map::new()),
             )
@@ -651,7 +651,7 @@ fn from_a2a_response_obj(response: &Value) -> Value {
     build_agent_result(
         None,
         None,
-        "completed",
+        "unknown",
         Value::Array(Vec::new()),
         Value::Object(serde_json::Map::new()),
     )

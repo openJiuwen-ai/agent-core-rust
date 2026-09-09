@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-10 05:16:46。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 05:23:12。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -290,7 +290,7 @@
 | - | `extensions/a2a/client/merge/A2aMergeToolGate.java` | `extension/a2a/client/merge/a2a_merge_tool_gate.rs` | aligned |
 | - | `extensions/a2a/client/merge/MergedA2aResult.java` | `extension/a2a/client/merge/merged_a2a_result.rs` | aligned |
 | - | `extensions/a2a/common/A2AAgentCardAdapter.java` | `extension/a2a/common/a2a_agent_card_adapter.rs` | aligned |
-| - | `extensions/a2a/common/A2ATransformer.java` | `extension/a2a/common/a2a_transformer.rs` | unchecked |
+| - | `extensions/a2a/common/A2ATransformer.java` | `extension/a2a/common/a2a_transformer.rs` | aligned |
 | - | `extensions/a2a/common/A2aArtifactStatus.java` | `extension/a2a/common/a2a_artifact_status.rs` | aligned |
 | - | `extensions/a2a/common/A2aConstants.java` | `extension/a2a/common/a2a_constants.rs` | aligned |
 | - | `extensions/a2a/common/A2aJsonTraceLog.java` | `extension/a2a/common/a2a_json_trace_log.rs` | aligned |
