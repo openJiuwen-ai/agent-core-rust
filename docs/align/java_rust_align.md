@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-09 18:47:45。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-09 18:52:23。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -102,7 +102,7 @@
 | - | `core/duplexagent/DuplexDelegationRails.java` | `duplexagent/duplex_delegation_rails.rs` | aligned |
 | - | `core/duplexagent/DuplexDelegationSession.java` | `duplexagent/duplex_delegation_session.rs` | aligned |
 | - | `core/duplexagent/DuplexGatedToolKeys.java` | `duplexagent/duplex_gated_tool_keys.rs` | aligned |
-| - | `core/duplexagent/DuplexReActAgent.java` | `duplexagent/duplex_react_agent.rs` | unchecked |
+| - | `core/duplexagent/DuplexReActAgent.java` | `duplexagent/duplex_react_agent.rs` | adaptation |
 | - | `core/duplexagent/DuplexRoundContext.java` | `duplexagent/duplex_round_context.rs` | unchecked |
 | - | `core/duplexagent/RemoteA2aStreamBridge.java` | `duplexagent/remote_a2a_stream_bridge.rs` | unchecked |
 | - | `core/duplexagent/ability/DuplexMcpToolAdapter.java` | `duplexagent/ability/duplex_mcp_tool_adapter.rs` | unchecked |
