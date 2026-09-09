@@ -351,10 +351,15 @@ impl ReActTaskExecutor {
             session.session_id(),
             Self::TASK_TYPE,
             task_id,
+            // Java logs `result != null ? result.get("result_type") : null` —
+            // an absent type prints as "null" (String.valueOf semantics).
             result
                 .get("result_type")
-                .and_then(Value::as_str)
-                .unwrap_or(""),
+                .map(|v| match v {
+                    Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                })
+                .unwrap_or_else(|| "null".to_string()),
         );
 
         let inner = session.get_inner();
@@ -672,11 +677,19 @@ fn settle_deferred_a2a_handoff(task: &Task, result: &Value) {
     }
 
     // Prefer notify_sa_msg message already folded into output; keep the settle
-    // payload short - never invent from raw search tool JSON.
+    // payload short - never invent from raw search tool JSON. Java checks
+    // `output == null || String.valueOf(output).isBlank()` first — a BLANK
+    // output also falls through to `response` (not just an absent one).
     let output_val = settle
         .get("output")
         .cloned()
-        .or_else(|| settle.get("response").cloned());
+        .filter(|v| value_to_string(v).map(|s| !s.trim().is_empty()).unwrap_or(false));
+    let output_val = output_val.or_else(|| {
+        settle
+            .get("response")
+            .cloned()
+            .filter(|v| value_to_string(v).map(|s| !s.trim().is_empty()).unwrap_or(false))
+    });
     match output_val
         .as_ref()
         .and_then(value_to_string)
@@ -1149,6 +1162,27 @@ mod tests {
         assert_eq!(
             settled.get("result_type").and_then(Value::as_str),
             Some("answer")
+        );
+    }
+
+    #[tokio::test]
+    async fn settle_blank_output_falls_back_to_response_like_java() {
+        // Java `output == null || String.valueOf(output).isBlank()` — a blank
+        // output falls through to `response`, not just an absent one.
+        let _rx = deferred_a2a_settle::register("a2a-settle-4");
+        let task = task_with_metadata(json!({
+            InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID: "a2a-settle-4"
+        }));
+        settle_deferred_a2a_handoff(
+            &task,
+            &json!({"result_type": "answer", "output": "  ", "response": "from response"}),
+        );
+        let settled = deferred_a2a_settle::await_result("a2a-settle-4", Duration::from_secs(1))
+            .await
+            .unwrap();
+        assert_eq!(
+            settled.get("output").and_then(Value::as_str),
+            Some("from response")
         );
     }
 
