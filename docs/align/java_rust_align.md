@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-10 00:54:23。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 00:58:31。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -167,9 +167,9 @@
 | - | `core/duplexagent/matcher/MatcherToolCallUtils.java` | `duplexagent/matcher/matcher_tool_call_utils.rs` | aligned |
 | - | `core/duplexagent/matcher/TaskMatcher.java` | `duplexagent/matcher/task_matcher.rs` | aligned |
 | - | `core/duplexagent/matcher/coordinator/CoordinatorExecutors.java` | - | no-mirror |
-| - | `core/duplexagent/matcher/coordinator/CoordinatorResult.java` | `duplexagent/matcher/coordinator/coordinator_result.rs` | unchecked |
-| - | `core/duplexagent/matcher/coordinator/LlmAsyncRunner.java` | `duplexagent/matcher/coordinator/llm_async_runner.rs` | unchecked |
-| - | `core/duplexagent/matcher/coordinator/LlmPendingResult.java` | `duplexagent/matcher/coordinator/llm_pending_result.rs` | unchecked |
+| - | `core/duplexagent/matcher/coordinator/CoordinatorResult.java` | `duplexagent/matcher/coordinator/coordinator_result.rs` | aligned |
+| - | `core/duplexagent/matcher/coordinator/LlmAsyncRunner.java` | `duplexagent/matcher/coordinator/llm_async_runner.rs` | aligned |
+| - | `core/duplexagent/matcher/coordinator/LlmPendingResult.java` | `duplexagent/matcher/coordinator/llm_pending_result.rs` | aligned |
 | - | `core/duplexagent/matcher/coordinator/MatcherRunResult.java` | `duplexagent/matcher/coordinator/matcher_run_result.rs` | unchecked |
 | - | `core/duplexagent/matcher/coordinator/MatcherRunner.java` | `duplexagent/matcher/coordinator/matcher_runner.rs` | unchecked |
 | - | `core/duplexagent/matcher/coordinator/ParallelCoordination.java` | `duplexagent/matcher/coordinator/parallel_coordination.rs` | unchecked |

@@ -76,9 +76,9 @@ core/duplexagent/matcher/MatcherRegistry.java	duplexagent/matcher/matcher_regist
 core/duplexagent/matcher/MatcherResultHandler.java	duplexagent/matcher/matcher_result_handler.rs	aligned
 core/duplexagent/matcher/MatcherToolCallUtils.java	duplexagent/matcher/matcher_tool_call_utils.rs	aligned
 core/duplexagent/matcher/TaskMatcher.java	duplexagent/matcher/task_matcher.rs	aligned
-core/duplexagent/matcher/coordinator/CoordinatorResult.java	duplexagent/matcher/coordinator/coordinator_result.rs	unchecked
-core/duplexagent/matcher/coordinator/LlmAsyncRunner.java	duplexagent/matcher/coordinator/llm_async_runner.rs	unchecked
-core/duplexagent/matcher/coordinator/LlmPendingResult.java	duplexagent/matcher/coordinator/llm_pending_result.rs	unchecked
+core/duplexagent/matcher/coordinator/CoordinatorResult.java	duplexagent/matcher/coordinator/coordinator_result.rs	aligned
+core/duplexagent/matcher/coordinator/LlmAsyncRunner.java	duplexagent/matcher/coordinator/llm_async_runner.rs	aligned
+core/duplexagent/matcher/coordinator/LlmPendingResult.java	duplexagent/matcher/coordinator/llm_pending_result.rs	aligned
 core/duplexagent/matcher/coordinator/MatcherRunResult.java	duplexagent/matcher/coordinator/matcher_run_result.rs	unchecked
 core/duplexagent/matcher/coordinator/MatcherRunner.java	duplexagent/matcher/coordinator/matcher_runner.rs	unchecked
 core/duplexagent/matcher/coordinator/ParallelCoordination.java	duplexagent/matcher/coordinator/parallel_coordination.rs	unchecked
