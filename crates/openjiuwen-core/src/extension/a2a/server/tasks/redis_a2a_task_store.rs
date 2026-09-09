@@ -246,8 +246,9 @@ impl TaskStore for RedisA2aTaskStore {
             .map(|s| s.task)
             .collect();
 
-        // Sort by status.timestamp desc (nulls last), then id desc — mirrors
-        // Java taskComparator (Comparator.reverseOrder on both).
+        // Sort by status.timestamp desc (nulls last), then id ASC — mirrors
+        // Java taskComparator (reverseOrder on timestamp,
+        // `thenComparing(Task::id)` natural ascending).
         tasks.sort_by(|a, b| {
             let ord = cmp_opt_desc_nulls_last(&a.status.timestamp, &b.status.timestamp);
             if ord != std::cmp::Ordering::Equal {
@@ -269,7 +270,11 @@ impl TaskStore for RedisA2aTaskStore {
             None => 0,
             Some(token) if token.is_empty() => 0,
             Some(token) => {
-                // Find the id in the sorted list; offset = index+1.
+                // Find the id in the sorted list; offset = index+1. Java
+                // `findPageStart` falls back to `tasks.size()` (an EMPTY page)
+                // when the token task no longer exists — mirror that instead
+                // of restarting from page 1 (a stale token must not re-loop a
+                // paginated drain).
                 let mut found = None;
                 for (i, t) in tasks.iter().enumerate() {
                     if t.id == token {
@@ -277,7 +282,7 @@ impl TaskStore for RedisA2aTaskStore {
                         break;
                     }
                 }
-                found.unwrap_or(0)
+                found.unwrap_or(total_size)
             }
         };
 
