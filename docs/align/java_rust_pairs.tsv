@@ -42,9 +42,9 @@ core/duplexagent/async/runner/McpAsyncTaskContext.java	duplexagent/async_tasks/r
 core/duplexagent/async/runner/McpAsyncTaskPromptBuilder.java	duplexagent/async_tasks/runner/mcp_async_task_prompt_builder.rs	aligned
 core/duplexagent/async/runner/McpAsyncTaskRunner.java	duplexagent/async_tasks/runner/mcp_async_task_runner.rs	aligned
 core/duplexagent/async/tool/AsyncMcpTool.java	duplexagent/async_tasks/tool/async_mcp_tool.rs	aligned
-core/duplexagent/base/DuplexControllerApi.java	duplexagent/base/duplex_controller_api.rs	unchecked
-core/duplexagent/base/DuplexControllerConfig.java	duplexagent/base/duplex_controller_config.rs	unchecked
-core/duplexagent/base/DuplexControllerConfigSupport.java	duplexagent/base/duplex_controller_config_support.rs	unchecked
+core/duplexagent/base/DuplexControllerApi.java	duplexagent/base/duplex_controller_api.rs	aligned
+core/duplexagent/base/DuplexControllerConfig.java	duplexagent/base/duplex_controller_config.rs	aligned
+core/duplexagent/base/DuplexControllerConfigSupport.java	duplexagent/base/duplex_controller_config_support.rs	aligned
 core/duplexagent/base/DuplexControllerParallelSupport.java	duplexagent/base/duplex_controller_parallel_support.rs	unchecked
 core/duplexagent/base/DuplexHostAgent.java	duplexagent/base/duplex_host_agent.rs	unchecked
 core/duplexagent/base/RemoteToolStreamTracker.java	duplexagent/base/remote_tool_stream_tracker.rs	unchecked

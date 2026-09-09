@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-09 20:23:30。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-09 20:26:54。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -132,9 +132,9 @@
 | - | `core/duplexagent/async/runner/McpAsyncTaskPromptBuilder.java` | `duplexagent/async_tasks/runner/mcp_async_task_prompt_builder.rs` | aligned |
 | - | `core/duplexagent/async/runner/McpAsyncTaskRunner.java` | `duplexagent/async_tasks/runner/mcp_async_task_runner.rs` | aligned |
 | - | `core/duplexagent/async/tool/AsyncMcpTool.java` | `duplexagent/async_tasks/tool/async_mcp_tool.rs` | aligned |
-| - | `core/duplexagent/base/DuplexControllerApi.java` | `duplexagent/base/duplex_controller_api.rs` | unchecked |
-| - | `core/duplexagent/base/DuplexControllerConfig.java` | `duplexagent/base/duplex_controller_config.rs` | unchecked |
-| - | `core/duplexagent/base/DuplexControllerConfigSupport.java` | `duplexagent/base/duplex_controller_config_support.rs` | unchecked |
+| - | `core/duplexagent/base/DuplexControllerApi.java` | `duplexagent/base/duplex_controller_api.rs` | aligned |
+| - | `core/duplexagent/base/DuplexControllerConfig.java` | `duplexagent/base/duplex_controller_config.rs` | aligned |
+| - | `core/duplexagent/base/DuplexControllerConfigSupport.java` | `duplexagent/base/duplex_controller_config_support.rs` | aligned |
 | - | `core/duplexagent/base/DuplexControllerParallelSupport.java` | `duplexagent/base/duplex_controller_parallel_support.rs` | unchecked |
 | - | `core/duplexagent/base/DuplexHostAgent.java` | `duplexagent/base/duplex_host_agent.rs` | unchecked |
 | - | `core/duplexagent/base/RemoteToolStreamTracker.java` | `duplexagent/base/remote_tool_stream_tracker.rs` | unchecked |
