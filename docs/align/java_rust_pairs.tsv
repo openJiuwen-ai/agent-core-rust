@@ -45,9 +45,9 @@ core/duplexagent/async/tool/AsyncMcpTool.java	duplexagent/async_tasks/tool/async
 core/duplexagent/base/DuplexControllerApi.java	duplexagent/base/duplex_controller_api.rs	aligned
 core/duplexagent/base/DuplexControllerConfig.java	duplexagent/base/duplex_controller_config.rs	aligned
 core/duplexagent/base/DuplexControllerConfigSupport.java	duplexagent/base/duplex_controller_config_support.rs	aligned
-core/duplexagent/base/DuplexControllerParallelSupport.java	duplexagent/base/duplex_controller_parallel_support.rs	unchecked
+core/duplexagent/base/DuplexControllerParallelSupport.java	duplexagent/base/duplex_controller_parallel_support.rs	aligned
 core/duplexagent/base/DuplexHostAgent.java	duplexagent/base/duplex_host_agent.rs	unchecked
-core/duplexagent/base/RemoteToolStreamTracker.java	duplexagent/base/remote_tool_stream_tracker.rs	unchecked
+core/duplexagent/base/RemoteToolStreamTracker.java	duplexagent/base/remote_tool_stream_tracker.rs	aligned
 core/duplexagent/base/UaTurnSeqSupport.java	duplexagent/base/ua_turn_seq_support.rs	unchecked
 core/duplexagent/delegation/BackgroundDelegationEventPublisher.java	duplexagent/delegation/background_delegation_event_publisher.rs	unchecked
 core/duplexagent/delegation/BackgroundDelegationResultPublisher.java	duplexagent/delegation/background_delegation_result_publisher.rs	unchecked

@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-09 20:26:54。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-09 20:31:10。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -135,9 +135,9 @@
 | - | `core/duplexagent/base/DuplexControllerApi.java` | `duplexagent/base/duplex_controller_api.rs` | aligned |
 | - | `core/duplexagent/base/DuplexControllerConfig.java` | `duplexagent/base/duplex_controller_config.rs` | aligned |
 | - | `core/duplexagent/base/DuplexControllerConfigSupport.java` | `duplexagent/base/duplex_controller_config_support.rs` | aligned |
-| - | `core/duplexagent/base/DuplexControllerParallelSupport.java` | `duplexagent/base/duplex_controller_parallel_support.rs` | unchecked |
+| - | `core/duplexagent/base/DuplexControllerParallelSupport.java` | `duplexagent/base/duplex_controller_parallel_support.rs` | aligned |
 | - | `core/duplexagent/base/DuplexHostAgent.java` | `duplexagent/base/duplex_host_agent.rs` | unchecked |
-| - | `core/duplexagent/base/RemoteToolStreamTracker.java` | `duplexagent/base/remote_tool_stream_tracker.rs` | unchecked |
+| - | `core/duplexagent/base/RemoteToolStreamTracker.java` | `duplexagent/base/remote_tool_stream_tracker.rs` | aligned |
 | - | `core/duplexagent/base/UaTurnSeqSupport.java` | `duplexagent/base/ua_turn_seq_support.rs` | unchecked |
 | - | `core/duplexagent/delegation/BackgroundDelegationEventPublisher.java` | `duplexagent/delegation/background_delegation_event_publisher.rs` | unchecked |
 | - | `core/duplexagent/delegation/BackgroundDelegationResultPublisher.java` | `duplexagent/delegation/background_delegation_result_publisher.rs` | unchecked |
