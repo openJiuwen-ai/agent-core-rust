@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-10 04:16:33。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 04:20:35。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -316,6 +316,6 @@
 | - | `extensions/a2a/server/transport/JsonRpcTransportMetadata.java` | - | no-mirror |
 | - | `extensions/a2a/server/transport/JsonRpcTransportWrapper.java` | `extension/a2a/server/transport/json_rpc_transport_wrapper.rs` | unchecked |
 | - | `extensions/a2a/server/transport/TransportProperties.java` | - | no-mirror |
-| - | `extensions/store/kv/JedisStandaloneRedisClient.java` | `extension/store/kv/jedis_standalone_redis_client.rs` | unchecked |
-| - | `extensions/store/kv/RedisClientFactory.java` | `extension/store/kv/redis_client_factory.rs` | unchecked |
-| - | `extensions/store/kv/RedisKvTextUtil.java` | `extension/store/kv/redis_kv_text_util.rs` | unchecked |
+| - | `extensions/store/kv/JedisStandaloneRedisClient.java` | `extension/store/kv/jedis_standalone_redis_client.rs` | aligned |
+| - | `extensions/store/kv/RedisClientFactory.java` | `extension/store/kv/redis_client_factory.rs` | aligned |
+| - | `extensions/store/kv/RedisKvTextUtil.java` | `extension/store/kv/redis_kv_text_util.rs` | aligned |
