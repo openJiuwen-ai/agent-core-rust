@@ -175,10 +175,7 @@ impl ParallelEventQueue {
         let reg = match reg {
             Some(r) => r,
             None => {
-                log::warn!(
-                    "ParallelEventQueue: no subscription for topic {}, event dropped",
-                    topic
-                );
+                log::warn!("No subscription for topic {}, event dropped", topic);
                 return Ok(());
             }
         };

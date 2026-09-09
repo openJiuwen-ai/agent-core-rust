@@ -103,21 +103,35 @@ impl TaskExecutePipeline {
     pub async fn execute_wrapper(&self, task_id: &str, session: Arc<TaskScopedAgentSessionApi>) {
         let timeout_opt = self.config.read().await.base.task_timeout;
         let exec_result: Result<(), String> = match timeout_opt {
-            Some(secs) if secs > 0.0 => {
-                match tokio::time::timeout(
-                    Duration::from_secs_f64(secs),
-                    self.execute_task(task_id, Arc::clone(&session)),
-                )
-                .await
+            // Java checks `cfg.getTaskTimeout() != null` — ANY value arms the
+            // watchdog; a zero/negative delay fires it immediately (java
+            // `schedule(..., 0/negative ms)` runs at once).
+            Some(secs) => {
+                let dur = if secs > 0.0 {
+                    Duration::from_secs_f64(secs)
+                } else {
+                    Duration::ZERO
+                };
+                match tokio::time::timeout(dur, self.execute_task(task_id, Arc::clone(&session)))
+                    .await
                 {
                     Ok(inner) => inner,
-                    Err(_elapsed) => Err(format!("Task timeout after {} seconds", secs)),
+                    Err(_elapsed) => {
+                        // Java watchdog log.
+                        log::error!("Task {} timed out after {} seconds", task_id, secs);
+                        Err(format!("Task timeout after {} seconds", secs))
+                    }
                 }
             }
-            _ => self.execute_task(task_id, Arc::clone(&session)).await,
+            None => self.execute_task(task_id, Arc::clone(&session)).await,
         };
         if let Err(msg) = &exec_result {
-            log::error!("Task {} execution failed: {}", task_id, msg);
+            if msg.starts_with("Task timeout after") {
+                // Java InterruptedException catch: "Task {} {}".
+                log::error!("Task {} {}", task_id, msg);
+            } else {
+                log::error!("Task {} execution failed: {}", task_id, msg);
+            }
             self.handle_task_execution_failure(task_id, &session, msg.as_str())
                 .await;
         }
@@ -155,10 +169,14 @@ impl TaskExecutePipeline {
             .get_task(&TaskFilter::by_task_id(task_id))
             .await
             .map_err(|e| format!("Task lookup failed for {task_id}: {e}"))?;
-        let task = tasks
-            .into_iter()
-            .next()
-            .ok_or_else(|| format!("task {} not found", task_id))?;
+        let task = match tasks.into_iter().next() {
+            Some(t) => t,
+            None => {
+                // Java logs the not-found line before throwing the buildError.
+                log::error!("Task {} not found", task_id);
+                return Err(format!("task {} not found", task_id));
+            }
+        };
         log::info!("Executing task {} (type: {})", task_id, task.task_type);
         let checkpoint_round = BackgroundCompletionPinPolicy::is_background_checkpoint_round(&task);
         if checkpoint_round {
@@ -343,19 +361,25 @@ impl TaskExecutePipeline {
         if !BackgroundDelegationCompletionPayload::is_background_completion_task(&task) {
             return;
         }
+        // Java `String.valueOf(a2aTaskId).isBlank()` then passes the RAW
+        // stringified value (`String.valueOf`) — non-string values stringify
+        // and the value is NOT trimmed.
         let a2a_task_id = task
             .metadata
             .as_ref()
             .and_then(|m| m.as_object())
             .and_then(|o| o.get(InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID))
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty());
+            .and_then(|v| match v {
+                serde_json::Value::String(s) => Some(s.clone()),
+                serde_json::Value::Null => None,
+                other => Some(other.to_string()),
+            })
+            .filter(|s| !s.trim().is_empty());
         if let Some(a2a) = a2a_task_id {
             // Java passes `new IllegalStateException(errorMessage != null ?
             // errorMessage : "U*d failed")`; rust `&str` is never null so the
             // "U*d failed" fallback is dead here — pass the message through.
-            deferred_a2a_settle::fail(a2a, Some(error_message));
+            deferred_a2a_settle::fail(&a2a, Some(error_message));
         }
         // Java: `if (!(abilityManager instanceof AbilityManager manager)) return;`
         // `backgroundDelegationResultPublisher.publishFailure(manager.getMcpAsyncTaskResultSink(),

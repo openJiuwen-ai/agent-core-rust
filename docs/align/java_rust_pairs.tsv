@@ -108,10 +108,10 @@ core/duplexagent/react/reactloop/ReactRoundPolicy.java	duplexagent/react/reactlo
 core/duplexagent/react/reactloop/ReactToolInvoke.java	duplexagent/react/reactloop/react_tool_invoke.rs	aligned
 core/duplexagent/scheduler/BackgroundCompletionPinPolicy.java	duplexagent/scheduler/background_completion_pin_policy.rs	aligned
 core/duplexagent/scheduler/DuplexTaskScheduler.java	duplexagent/scheduler/duplex_task_scheduler.rs	unchecked
-core/duplexagent/scheduler/ParallelEventQueue.java	duplexagent/scheduler/parallel_event_queue.rs	unchecked
+core/duplexagent/scheduler/ParallelEventQueue.java	duplexagent/scheduler/parallel_event_queue.rs	aligned
 core/duplexagent/scheduler/RoutingEventHandler.java	duplexagent/scheduler/routing_event_handler.rs	unchecked
 core/duplexagent/scheduler/SchedulerSessionRegistry.java	duplexagent/scheduler/scheduler_session_registry.rs	aligned
-core/duplexagent/scheduler/TaskExecutePipeline.java	duplexagent/scheduler/task_execute_pipeline.rs	unchecked
+core/duplexagent/scheduler/TaskExecutePipeline.java	duplexagent/scheduler/task_execute_pipeline.rs	aligned
 core/duplexagent/scheduler/TaskLifecyclePublisher.java	duplexagent/scheduler/task_lifecycle_publisher.rs	aligned
 core/duplexagent/schema/AsyncDelegationBridge.java	duplexagent/schema/async_delegation_bridge.rs	unchecked
 core/duplexagent/schema/AsyncDelegationBridgeRegistry.java	duplexagent/schema/async_delegation_bridge_registry.rs	unchecked
