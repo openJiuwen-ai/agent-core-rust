@@ -16,7 +16,7 @@
 4. **验证**：`cargo check -p openjiuwen-core` + 相关模块测试 `--test-threads=1`（记忆：core 测试并行会 flaky）。
 5. **提交**：每轮结束一个 commit，风格：
    `fix(rust-core): <rust 文件名> 对齐 java——<一句话修正摘要>` + Co-Authored-By。
-6. **更新进度**：把 java_rust_align.md 与 java_rust_pairs.tsv 中该行状态改为 `aligned`（有文档化适配则 `adaptation`），记入当日记忆文件。
+6. **更新进度**：只改 `java_rust_pairs.tsv` 中该行状态（`aligned`/`adaptation`），然后跑 `./docs/align/generate_inventory.sh` 让 md 从 tsv 重生成（状态持久化在 tsv），记入当日记忆文件。
 7. 回到 1，直到 `unchecked` 清空。
 
 ## 注意

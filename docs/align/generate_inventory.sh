@@ -24,9 +24,17 @@ find "$RUST_ROOT" -name '*.rs' -not -path '*/target/*' | while read -r p; do
     printf '%s\t%s\n' "$(norm "$base")" "$rel" >> "$RUST_INDEX"
 done
 
-# 已对齐清单 (本会话 + 早前会话完成的对)
+# 已对齐清单 (本会话 + 早前会话完成的对) — 仅作初始状态; 若 tsv 已有记录则以 tsv 为准.
 ALIGNED_RAW="PendingRemoteDelegationStore RemoteA2aProgressEventParser RemoteA2aProgressSpeakBridge RemoteAgentDelegationRail RemoteDelegationMcpTaskLifecycleRegistry RemoteDelegationProgressEventPublisher SupersededHostTaskStore MatcherResultHandler MatcherToolCallUtils BackgroundCompletionPolicy ContextWritePhase ReactContextWriteSupport ReactRoundPolicy BackgroundDelegationCompletionPayload BackgroundDelegationHandoff GatedToolBargeCancelSupport GatedToolCallKeys GatedToolCallRegistry GatedToolCancelTaFormatter MessageStamper PendingRemoteDelegationKeys ReactRoundContext RemoteDelegationProgressPayload RemoteDelegationProgressQueryFormatter McpTaskJsonRpc McpTaskState A2aHttpClients A2aEventResultMerger SessionHistoryLoader"
 ALIGNED=$(for a in $ALIGNED_RAW; do norm "$a"; done)
+
+# 持久化状态: tsv 里的既有状态优先 (循环期间手工更新 tsv 后重跑生成器不会回退)
+STATUS_MAP=$(mktemp)
+if [ -f "$OUT_TSV" ]; then
+    while IFS=$'\t' read -r j r s; do
+        [ -n "$s" ] && printf '%s\t%s\n' "$(norm "$(basename "$j" .java)")" "$s" >> "$STATUS_MAP"
+    done < "$OUT_TSV"
+fi
 
 {
 echo "# Java ↔ Rust 对齐进度"
@@ -63,10 +71,15 @@ find "$JAVA_ROOT" -name '*.java' | sort | while read -r j; do
         pick=$hits
     fi
     st="unchecked"
-    for a in $ALIGNED; do [ "$a" = "$n" ] && st="aligned" && break; done
+    persisted=$(grep -P "^$n\t" "$STATUS_MAP" | cut -f2 | head -1 || true)
+    if [ -n "$persisted" ]; then
+        st="$persisted"
+    else
+        for a in $ALIGNED; do [ "$a" = "$n" ] && st="aligned" && break; done
+    fi
     printf '| - | `%s` | `%s` | %s |\n' "$rel" "$pick" "$st" >> "$OUT_MD"
     printf '%s\t%s\t%s\n' "$rel" "$pick" "$st" >> "$OUT_TSV"
 done
 
-rm -f "$RUST_INDEX"
+rm -f "$RUST_INDEX" "$STATUS_MAP"
 echo "written: $OUT_MD / $OUT_TSV ($(wc -l < "$OUT_TSV") mirror pairs)"

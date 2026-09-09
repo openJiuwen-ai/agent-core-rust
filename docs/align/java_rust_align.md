@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-09 16:24:17。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-09 18:18:30。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -88,10 +88,10 @@
 | - | `core/awareness/trigger/store/sqlite/SqliteRuntimeLock.java` | - | no-mirror |
 | - | `core/awareness/trigger/store/sqlite/SqliteTriggerStore.java` | - | no-mirror |
 | - | `core/awareness/trigger/validation/TriggerDefinitionValidator.java` | - | no-mirror |
-| - | `core/context/ConcurrentContextEngine.java` | `context_engine/concurrent_context_engine.rs` | unchecked |
+| - | `core/context/ConcurrentContextEngine.java` | `context_engine/concurrent_context_engine.rs` | adaptation |
 | - | `core/context/SessionHistoryLoader.java` | `context_engine/session_history_loader.rs` | aligned |
-| - | `core/context/SessionLockedModelContext.java` | `context_engine/session_locked_model_context.rs` | unchecked |
-| - | `core/context/SessionSharedBufferLock.java` | `context_engine/session_shared_buffer_lock.rs` | unchecked |
+| - | `core/context/SessionLockedModelContext.java` | `context_engine/session_locked_model_context.rs` | adaptation |
+| - | `core/context/SessionSharedBufferLock.java` | `context_engine/session_shared_buffer_lock.rs` | adaptation |
 | - | `core/controller/ControllerAccess.java` | `controller/controller_access.rs` | unchecked |
 | - | `core/controller/schema/ControllerOutputConverter.java` | `controller/schema/controller_output_converter.rs` | unchecked |
 | - | `core/duplexagent/DuplexAbilityManager.java` | `duplexagent/duplex_ability_manager.rs` | unchecked |
