@@ -31,8 +31,8 @@ core/duplexagent/async/client/AsyncMcpClients.java	duplexagent/async_tasks/clien
 core/duplexagent/async/input/McpInputRespCompletion.java	duplexagent/async_tasks/input/mcp_input_resp_completion.rs	aligned
 core/duplexagent/async/input/McpInputRespJsonUtil.java	duplexagent/async_tasks/input/mcp_input_resp_json_util.rs	aligned
 core/duplexagent/async/input/McpPendingInputRegistry.java	duplexagent/async_tasks/input/mcp_pending_input_registry.rs	unchecked
-core/duplexagent/async/input/McpPendingInputResumeGuard.java	duplexagent/async_tasks/input/mcp_pending_input_resume_guard.rs	unchecked
-core/duplexagent/async/input/McpPendingInputSnapshot.java	duplexagent/async_tasks/input/mcp_pending_input_snapshot.rs	unchecked
+core/duplexagent/async/input/McpPendingInputResumeGuard.java	duplexagent/async_tasks/input/mcp_pending_input_resume_guard.rs	aligned
+core/duplexagent/async/input/McpPendingInputSnapshot.java	duplexagent/async_tasks/input/mcp_pending_input_snapshot.rs	aligned
 core/duplexagent/async/progress/McpAsyncTaskPollFailures.java	duplexagent/async_tasks/progress/mcp_async_task_poll_failures.rs	unchecked
 core/duplexagent/async/progress/McpAsyncTaskProgressDeliveryLatch.java	duplexagent/async_tasks/progress/mcp_async_task_progress_delivery_latch.rs	unchecked
 core/duplexagent/async/progress/McpAsyncTaskProgressEventPublisher.java	duplexagent/async_tasks/progress/mcp_async_task_progress_event_publisher.rs	unchecked
