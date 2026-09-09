@@ -66,21 +66,6 @@ impl PendingRemoteDelegationStore {
         }
     }
 
-    /// Render a pending delegation as a Chinese-language reminder block for
-    /// injection into the model prompt. Mirrors Java `formatForPrompt`;
-    /// returns an empty string when `delegation` is `None`.
-    pub fn format_for_prompt(delegation: Option<&PendingRemoteDelegation>) -> String {
-        let Some(delegation) = delegation else {
-            return String::new();
-        };
-        let agent_id = delegation.remote_agent_id();
-        let pending_prompt = delegation.pending_prompt().unwrap_or("").trim();
-        format!(
-            "【挂起的 remote 委派】\n- agent: {agent_id}\n- 待用户回答: {pending_prompt}\n- 规则:\n  - 用户在回答上述问题 → 再次调用 {agent_id}，query 传用户原话\n  - 用户换新目的地或同 agent 新任务 → 再次调用 {agent_id}，query 传新需求\n  - 用户换其它域（如财务）→ 调用相应 agent；旧委派完成后可能通过后台汇总通知"
-        )
-        .trim()
-        .to_string()
-    }
 }
 
 #[cfg(test)]
@@ -147,28 +132,5 @@ mod tests {
         assert!(!PendingRemoteDelegationStore::has_pending_for_agent(
             &session, ""
         ));
-    }
-
-    #[test]
-    fn format_for_prompt_includes_agent_and_prompt() {
-        let session = fresh_session();
-        let d = delegation("navi", Some("您要去哪？"));
-        let text = PendingRemoteDelegationStore::format_for_prompt(Some(&d));
-        assert!(text.contains("navi"));
-        assert!(text.contains("您要去哪？"));
-        assert!(text.contains("【挂起的 remote 委派】"));
-    }
-
-    #[test]
-    fn format_for_prompt_none_is_empty() {
-        assert_eq!(PendingRemoteDelegationStore::format_for_prompt(None), "");
-    }
-
-    #[test]
-    fn format_for_prompt_handles_missing_prompt() {
-        let d = delegation("navi", None);
-        let text = PendingRemoteDelegationStore::format_for_prompt(Some(&d));
-        assert!(text.contains("navi"));
-        assert!(text.contains("待用户回答:")); // empty prompt tolerated
     }
 }

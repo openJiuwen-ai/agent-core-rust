@@ -38,7 +38,9 @@ impl CancelTaFormatter for DefaultCancelTaFormatter {
         parked_user_query: &str,
         side: GatedCancelSide,
     ) -> SyntheticTaContent {
-        let name = tool_name.trim();
+        // Java `GatedToolCancelTaFormatter.DEFAULT` uses the raw name
+        // (`toolName != null ? toolName : ""`, NOT trimmed).
+        let name = tool_name;
         let query_part = if parked_user_query.trim().is_empty() {
             String::new()
         } else {

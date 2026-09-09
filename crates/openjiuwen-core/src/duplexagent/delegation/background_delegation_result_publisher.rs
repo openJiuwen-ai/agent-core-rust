@@ -1,7 +1,12 @@
-//! Pushes background-delegation completion summaries (and MCP-cancelled
-//! notices) to the demo async SSE channel (`McpAsyncTaskResultSink`), since the
-//! originating user SSE may already be closed. Mirrors Java
+//! Pushes background-delegation completion summaries to the demo async SSE
+//! channel (`McpAsyncTaskResultSink`), since the originating user SSE may
+//! already be closed. Mirrors Java
 //! `com.openjiuwen.core.duplexagent.delegation.BackgroundDelegationResultPublisher`.
+//! (The MCP-cancelled notice flow Java once published from here now lives in
+//! `RemoteA2aProgressSpeakBridge.handleTerminalMcpCancelledFromToolResult` —
+//! mirrored by
+//! [`remote_a2a_progress_speak_bridge::handle_terminal_mcp_cancelled_from_tool_result`],
+//! which reuses this module's `_meta` readers.)
 //!
 //! Java `resolveSink(AbilityManager)` does `abilityManager instanceof
 //! McpAsyncTaskResultSinkSource`. The core `AbilityManager` does NOT implement
@@ -39,7 +44,10 @@ impl BackgroundDelegationResultPublisher {
     pub const STAGE_BACKGROUND_DELEGATION_COMPLETE: &'static str = "background_delegation_complete";
 
     /// Publish a background-delegation completion summary to the async sink.
-    /// Mirrors java `publishCompletion(AbilityManager, AgentSessionApi, Task, Map)`.
+    /// Mirrors java `publishCompletion(AbilityManager, AgentSessionApi, Task, Map)`
+    /// (which reads the message via `extractToolResultMessage` directly — the
+    /// older `extractLlmMessage` wrapper was removed in the Java 51634193
+    /// refactor, so rust calls the same extractor inline).
     pub fn publish_completion(
         sink: Option<&dyn McpAsyncTaskResultSink>,
         session: &AgentSessionApi,
@@ -49,7 +57,7 @@ impl BackgroundDelegationResultPublisher {
         let Some(sink) = sink else {
             return;
         };
-        let message = Self::extract_llm_message(result);
+        let message = Self::extract_tool_result_message(result);
         if message.trim().is_empty() {
             log::warn!(
                 "Background delegation completion produced empty client message, sessionId={}",
@@ -77,52 +85,6 @@ impl BackgroundDelegationResultPublisher {
         sink.publish(session.session_id(), Value::Object(payload));
         log::info!(
             "Published background delegation completion to client sessionId={}, messageLen={}",
-            session.session_id(),
-            message_len
-        );
-    }
-
-    /// When a superseded MCP task closes its original deferred A2A with
-    /// `result_type=answer`, the cancelled notice no longer flows through the
-    /// in-flight `delegation_progress` channel. Push it to the demo async SSE
-    /// channel so the UI still shows the MCP cancel. Mirrors java
-    /// `publishMcpCancelledFromToolResult`.
-    pub fn publish_mcp_cancelled_from_tool_result(
-        sink: Option<&dyn McpAsyncTaskResultSink>,
-        session: &AgentSessionApi,
-        tool_result: &Value,
-        tool_name: Option<&str>,
-        call_id: Option<&str>,
-    ) {
-        if !Self::is_mcp_cancelled_tool_result(tool_result) {
-            return;
-        }
-        let Some(sink) = sink else {
-            return;
-        };
-        let message = Self::extract_tool_result_message(tool_result);
-        if message.trim().is_empty() {
-            return;
-        }
-        let message_len = message.len();
-        let mut payload = Map::new();
-        payload.insert(
-            "stage".into(),
-            Value::String(RemoteDelegationProgressPayload::STAGE_CANCELLED.into()),
-        );
-        payload.insert("message".into(), Value::String(message));
-        if let Some(mcp_task_id) = Self::extract_meta_string(tool_result, "mcp_task_id") {
-            payload.insert("mcp_task_id".into(), Value::String(mcp_task_id));
-        }
-        if let Some(name) = tool_name.map(str::trim).filter(|s| !s.is_empty()) {
-            payload.insert("tool_name".into(), Value::String(name.into()));
-        }
-        if let Some(cid) = call_id.map(str::trim).filter(|s| !s.is_empty()) {
-            payload.insert("call_id".into(), Value::String(cid.into()));
-        }
-        sink.publish(session.session_id(), Value::Object(payload));
-        log::info!(
-            "Published MCP cancelled async progress sessionId={}, messageLen={}",
             session.session_id(),
             message_len
         );
@@ -169,15 +131,12 @@ impl BackgroundDelegationResultPublisher {
         );
     }
 
-    /// Extract the LLM message from a react-loop result. Mirrors java
-    /// `extractLlmMessage` (delegates to `extractToolResultMessage`).
-    fn extract_llm_message(result: &Value) -> String {
-        Self::extract_tool_result_message(result)
-    }
-
     /// Only `output` is read — mirrors java `extractToolResultMessage`
     /// ("Do not guess content/response"); anything else yields `""`.
-    fn extract_tool_result_message(result: &Value) -> String {
+    /// Package-private in java (also used by
+    /// `RemoteA2aProgressSpeakBridge.buildCancelledPayloadFromToolResult`),
+    /// hence `pub(crate)` here.
+    pub(crate) fn extract_tool_result_message(result: &Value) -> String {
         match result.get("output") {
             Some(v) => value_to_string(v)
                 .map(|s| s.trim().to_string())
@@ -193,6 +152,14 @@ impl BackgroundDelegationResultPublisher {
         trimmed.starts_with("Max iterations reached")
             || trimmed.contains("validate data with schema failed")
             || trimmed.starts_with("Tool execution error:")
+    }
+
+    /// Read `_meta[key]` as a trimmed string, `None` when absent/blank/null.
+    /// Mirrors java package-private `readMetaString` (which delegates to the
+    /// private `extractMetaString`) — used by
+    /// `RemoteA2aProgressSpeakBridge.buildCancelledPayloadFromToolResult`.
+    pub(crate) fn read_meta_string(tool_result: &Value, key: &str) -> Option<String> {
+        Self::extract_meta_string(tool_result, key)
     }
 
     /// Read `_meta[key]` as a trimmed string, `None` when absent/blank/null.
@@ -441,42 +408,6 @@ mod tests {
                 &json!({"_meta": {"stage": null}})
             )
         );
-    }
-
-    #[test]
-    fn publish_mcp_cancelled_publishes_stage_mcp_task_id_tool_name_call_id() {
-        let sink = RecordingSink::new();
-        BackgroundDelegationResultPublisher::publish_mcp_cancelled_from_tool_result(
-            Some(&sink),
-            &session(),
-            &json!({
-                "output": "mcp cancelled",
-                "_meta": {"stage": "cancelled", "mcp_task_id": "mt-1"}
-            }),
-            Some("search"),
-            Some("c1"),
-        );
-        let published = sink.published.lock().unwrap();
-        assert_eq!(published.len(), 1);
-        let payload = &published[0].1;
-        assert_eq!(payload["stage"], "cancelled");
-        assert_eq!(payload["message"], "mcp cancelled");
-        assert_eq!(payload["mcp_task_id"], "mt-1");
-        assert_eq!(payload["tool_name"], "search");
-        assert_eq!(payload["call_id"], "c1");
-    }
-
-    #[test]
-    fn publish_mcp_cancelled_skips_non_cancelled_stage() {
-        let sink = RecordingSink::new();
-        BackgroundDelegationResultPublisher::publish_mcp_cancelled_from_tool_result(
-            Some(&sink),
-            &session(),
-            &json!({"_meta": {"stage": "completed"}, "output": "x"}),
-            Some("search"),
-            Some("c1"),
-        );
-        assert!(sink.published.lock().unwrap().is_empty());
     }
 
     #[test]

@@ -94,23 +94,6 @@ impl InFlightDelegationRegistry {
             .collect()
     }
 
-    /// Release live in-flight tracking for a remote agent tool so a new
-    /// same-DA dispatch is not blocked by
-    /// [`InFlightDelegationToolCallFilter`]. Does not cancel remote A2A tasks.
-    /// Mirrors Java `abandonLiveForAgent`.
-    pub fn abandon_live_for_agent(session: &AgentSessionApi, tool_name: &str) {
-        if tool_name.trim().is_empty() {
-            return;
-        }
-        let call_ids: Vec<String> = Self::list_live_open_for_agent(session, tool_name)
-            .into_iter()
-            .map(|d| d.call_id().to_string())
-            .collect();
-        for call_id in call_ids {
-            Self::complete(session, &call_id);
-        }
-    }
-
     /// Mark a delegation's placeholder as committed (live + persisted). Mirrors
     /// Java `markPlaceholderCommitted`.
     pub fn mark_placeholder_committed(session: &AgentSessionApi, call_id: &str) {
@@ -141,44 +124,15 @@ impl InFlightDelegationRegistry {
         Self::persist(session, &merged);
     }
 
-    /// Whether the same tool+query is already in-flight from a live dispatch,
-    /// not merely a dangling LLM tool call that received a synthetic
-    /// placeholder on a later user turn. Mirrors Java `hasOpenDuplicate`.
-    pub fn has_open_duplicate(
-        session: &AgentSessionApi,
-        tool_name: &str,
-        user_query: &str,
-    ) -> bool {
-        if tool_name.trim().is_empty() {
-            return false;
-        }
-        let normalized_query = Self::normalize_query(user_query);
-        for delegation in Self::merged_map(session).into_values() {
-            if !Self::is_live_dispatch(&delegation) {
-                continue;
-            }
-            if !delegation.tool_name().eq_ignore_ascii_case(tool_name) {
-                continue;
-            }
-            let theirs = Self::normalize_query(delegation.user_query().unwrap_or(""));
-            if normalized_query.is_none() || normalized_query == theirs {
-                return true;
-            }
-        }
-        false
-    }
-
     /// Whether the delegation was registered at actual tool dispatch time (a
     /// real host task id, not the placeholder marker). Mirrors package-private
-    /// Java `isLiveDispatch`; exposed as a public helper for rails.
+    /// Java `isLiveDispatch` (`InFlightDelegation.isUsableHostTaskId` - non-blank
+    /// only).
     pub fn is_live_dispatch(delegation: &InFlightDelegation) -> bool {
-        match delegation.host_task_id() {
-            Some(host) => {
-                let host = host.trim();
-                !host.is_empty() && host != "in-flight-placeholder"
-            }
-            None => false,
-        }
+        delegation
+            .host_task_id()
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false)
     }
 
     /// Whether the call id ever had a placeholder committed. Mirrors Java
@@ -275,17 +229,6 @@ impl InFlightDelegationRegistry {
             None
         } else {
             Some(id)
-        }
-    }
-
-    /// Normalize a user query: trim, return `None` when empty — mirrors
-    /// package-private Java `normalizeQuery`.
-    fn normalize_query(query: &str) -> Option<String> {
-        let trimmed = query.trim();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_string())
         }
     }
 }
@@ -392,11 +335,12 @@ mod tests {
     }
 
     #[test]
-    fn is_live_dispatch_excludes_placeholder_marker() {
+    fn is_live_dispatch_requires_usable_host_task_id() {
+        // Mirrors Java `isLiveDispatch` = `isUsableHostTaskId` (non-blank).
         let live = delegation("c", "t", Some("host-1"));
         assert!(InFlightDelegationRegistry::is_live_dispatch(&live));
-        let placeholder = delegation("c", "t", Some("in-flight-placeholder"));
-        assert!(!InFlightDelegationRegistry::is_live_dispatch(&placeholder));
+        let blank = delegation("c", "t", Some("   "));
+        assert!(!InFlightDelegationRegistry::is_live_dispatch(&blank));
         let none = delegation("c", "t", None);
         assert!(!InFlightDelegationRegistry::is_live_dispatch(&none));
     }
@@ -409,10 +353,8 @@ mod tests {
             delegation("c1", "navi_search", Some("host-1")),
         );
         // placeholder-only entry excluded
-        InFlightDelegationRegistry::register(
-            &session,
-            delegation("c2", "navi_search", Some("in-flight-placeholder")),
-        );
+        // placeholder-only entry excluded (no usable host task id)
+        InFlightDelegationRegistry::register(&session, delegation("c2", "navi_search", None));
         InFlightDelegationRegistry::register(
             &session,
             delegation("c3", "finance_tool", Some("host-2")),
@@ -433,62 +375,6 @@ mod tests {
             InFlightDelegationRegistry::list_live_open_for_agent(&session, "NAVI_SEARCH").len(),
             1
         );
-    }
-
-    #[test]
-    fn has_open_duplicate_live_same_tool() {
-        let session = fresh_session();
-        InFlightDelegationRegistry::register(
-            &session,
-            delegation("c1", "navi_search", Some("host-1")),
-        );
-        assert!(InFlightDelegationRegistry::has_open_duplicate(
-            &session,
-            "navi_search",
-            ""
-        ));
-    }
-
-    #[test]
-    fn has_open_duplicate_excludes_placeholder_only() {
-        let session = fresh_session();
-        InFlightDelegationRegistry::register(
-            &session,
-            delegation("c1", "navi_search", Some("in-flight-placeholder")),
-        );
-        assert!(!InFlightDelegationRegistry::has_open_duplicate(
-            &session,
-            "navi_search",
-            ""
-        ));
-    }
-
-    #[test]
-    fn has_open_duplicate_empty_tool_false() {
-        let session = fresh_session();
-        InFlightDelegationRegistry::register(
-            &session,
-            delegation("c1", "navi_search", Some("host-1")),
-        );
-        assert!(!InFlightDelegationRegistry::has_open_duplicate(
-            &session, "  ", "q"
-        ));
-    }
-
-    #[test]
-    fn abandon_live_for_agent_completes_them() {
-        let session = fresh_session();
-        InFlightDelegationRegistry::register(
-            &session,
-            delegation("c1", "navi_search", Some("host-1")),
-        );
-        InFlightDelegationRegistry::register(
-            &session,
-            delegation("c2", "navi_search", Some("host-2")),
-        );
-        InFlightDelegationRegistry::abandon_live_for_agent(&session, "navi_search");
-        assert!(InFlightDelegationRegistry::get(&session, "c1").is_none());
-        assert!(InFlightDelegationRegistry::get(&session, "c2").is_none());
     }
 
     #[test]

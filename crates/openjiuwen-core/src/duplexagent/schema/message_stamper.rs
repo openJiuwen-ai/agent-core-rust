@@ -81,11 +81,10 @@ pub fn progress_event_base(query: &str) -> Option<String> {
     // Mirrors Java `progressEventBase`: only genuine remote-delegation
     // progress queries (prefix-gated) derive a base — ordinary text that
     // happens to contain `stage=`/`mcp_task_id=` must not be forged into a
-    // progress envelope and stamped with a progress event id.
-    if !RemoteDelegationProgressPayload::is_remote_delegation_progress_query(query)
-        || !query.contains("stage=")
-        || !query.contains("mcp_task_id=")
-    {
+    // progress envelope and stamped with a progress event id. The regex find
+    // itself is the field extraction (Java's CASE_INSENSITIVE patterns match
+    // e.g. `STAGE=` — a case-sensitive substring pre-gate would drift).
+    if !RemoteDelegationProgressPayload::is_remote_delegation_progress_query(query) {
         return None;
     }
     let stage = progress_stage_re().captures(query)?.get(1)?.as_str();

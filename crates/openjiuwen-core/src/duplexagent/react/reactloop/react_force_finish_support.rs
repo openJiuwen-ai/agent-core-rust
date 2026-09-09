@@ -332,10 +332,18 @@ pub(crate) async fn maybe_commit_background_progress_before_force_finish(
     let assistant = resolve_force_finish_assistant(ctx, ai_message, Some(forced));
     let assistant_base =
         super::react_context_write_support::assistant_base(&assistant.content_str());
-    super::react_context_write_support::commit_background_ua_pair_if_enabled(
+    // Java commits via `UaCommitHelper.commitBackgroundCompletionUaPair`
+    // directly on this path — no MAIN_SHARED mirror here.
+    use crate::duplexagent::ua::ua_commit_helper::commit_background_completion_ua_pair;
+    let sid = session
+        .map(|s| s.session_id().to_string())
+        .unwrap_or_else(|| ua_commit_target.session_id().to_string());
+    commit_background_completion_ua_pair(
         ua_commit_target,
         query,
         &assistant_base,
+        rrc::current_task_id().as_deref().unwrap_or(""),
+        &sid,
     )
     .await;
 }

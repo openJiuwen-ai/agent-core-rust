@@ -116,7 +116,9 @@ pub(crate) async fn seed_initial_react_context(
     }
     if let Some(loader) = runtime_config.session_history_loader() {
         let agent_id = runtime_config.agent_id().unwrap_or("");
-        let loaded = loader.load(agent_id, session.session_id());
+        // Java `seedInitialContext` calls the session-aware 3-arg `load`
+        // (default delegates to the 2-arg).
+        let loaded = loader.load_with_session(agent_id, session.session_id(), session);
         if !loaded.is_empty() {
             add_messages_to_context_with(
                 model_context,
@@ -230,9 +232,9 @@ pub(crate) async fn flush_staging_ta_pair(
     }
     let closing = resolve_ta_closing_assistant(ctx, model_assistant);
     if rrc::is_background_completion_round() {
-        let is_progress = rrc::get_remote_delegation_progress_stage()
-            .map(|s| !s.trim().is_empty())
-            .unwrap_or(false);
+        // Java `commitsAsRemoteProgressRound`: stage-bound speak-only rounds
+        // (not MCP terminal continue_react).
+        let is_progress = commits_as_remote_progress_round(background_policy);
         let mut target = resolve_background_commit_target(
             model_context,
             is_progress,
@@ -250,16 +252,37 @@ pub(crate) async fn flush_staging_ta_pair(
             round,
         )
         .await;
+        // Java `commitBackgroundTaPairIfEnabled`: mirror the same pair into the
+        // shared session buffer when MAIN_SHARED (true BG round only).
+        if let Some(mut shared) = resolve_main_shared_mirror(
+            background_policy,
+            context_engine,
+            session_id,
+            &target,
+        )
+        .await
+        {
+            ua_mod::commit_background_completion_ta_pair(
+                &mut shared,
+                staging_t,
+                &closing,
+                &task_id,
+                round,
+            )
+            .await;
+            let mut ce = context_engine.expect("mirror requires an engine").lock().await;
+            ce.update_context(session_id, shared);
+        }
         // Write the committed target back so shared/isolated engine entries see it.
         if let Some(engine) = context_engine {
             let mut ce = engine.lock().await;
             ce.update_context(target.session_id(), target.clone());
         }
         // Isolated clamp: merge committed target into the live loop buffer so
-        // later iterations read it (Java live ref is immediately visible).
-        // Shared (MAIN_SHARED / remote-progress) stays in the shared session
-        // buffer and must not replace the isolated `background-*` loop buffer.
-        if !is_progress && !background_policy.writes_to_main_shared() {
+        // later iterations read it (Java live ref is immediately visible) —
+        // Java's isolated primary IS the loop buffer for every non-progress
+        // round; remote-progress commits to shared and must not replace it.
+        if !is_progress {
             *model_context = target;
         }
         return;
@@ -289,8 +312,11 @@ pub(crate) async fn flush_staging_ta_pair(
 ///
 /// Resolves the ModelContext to which background-round UA/TA pairs should be
 /// committed: remote-progress rounds always write the shared session buffer;
-/// true background-completion rounds write shared only when the policy targets
-/// MAIN_SHARED; otherwise the given `model_context`.
+/// true background-completion rounds keep the loop `model_context` (isolated
+/// `background-{taskId}`) as the primary. Java's `MAIN_SHARED` commit target
+/// <em>mirrors</em> the pair into shared from the commit helpers
+/// (`commit_background_*_pair_if_enabled`) — it does NOT redirect away from
+/// isolated.
 pub(crate) async fn resolve_background_commit_target(
     model_context: &mut ModelContext,
     remote_delegation_progress_round: bool,
@@ -298,9 +324,8 @@ pub(crate) async fn resolve_background_commit_target(
     context_engine: Option<&std::sync::Arc<tokio::sync::Mutex<ContextEngine>>>,
     session_id: &str,
 ) -> ModelContext {
-    let want_shared = remote_delegation_progress_round
-        || (rrc::is_background_completion_round() && background_policy.writes_to_main_shared());
-    if want_shared {
+    let _ = background_policy;
+    if remote_delegation_progress_round {
         if let Some(engine) = context_engine {
             let ce = engine.lock().await;
             if let Some(shared) = ce.get_context(session_id) {
@@ -340,15 +365,26 @@ pub(crate) fn resolve_ta_closing_assistant(
             return assistant_base(&text);
         }
     }
+    // Java `String.valueOf(override)` stringifies any scalar; structured
+    // values cannot match Java's toString and are skipped.
     if let Some(override_text) = ctx
         .extra
         .get(super::super::react_loop::FORCE_FINISH_TA_ASSISTANT)
-        .and_then(|v| v.as_str())
+        .and_then(scalar_text)
         .filter(|s| !s.trim().is_empty())
     {
         return assistant_base(override_text.trim());
     }
     assistant_base("")
+}
+
+fn scalar_text(value: &Value) -> Option<String> {
+    match value {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
 }
 
 /// Same as the monolith's `hydrate_model_context_from_shared_checkpoint`: the
@@ -423,30 +459,56 @@ pub(crate) async fn commit_ta_pair(
     .await;
 }
 
-/// Mirror Java `ReactLoop.commitBackgroundUaPairIfEnabled`.
+/// Mirror Java `ReactContextWriteSupport.commitBackgroundUaPairIfEnabled`:
+/// commits U*A* into `model_context` (primary) and — for true background
+/// rounds under `MAIN_SHARED` — mirrors the same pair into the shared session
+/// buffer (Java `resolveMainSharedMirror`).
 pub(crate) async fn commit_background_ua_pair_if_enabled(
     model_context: &mut ModelContext,
     query: &str,
     assistant: &BaseMessage,
+    background_policy: &crate::duplexagent::react::background_completion_policy::BackgroundCompletionPolicy,
+    context_engine: Option<&std::sync::Arc<tokio::sync::Mutex<ContextEngine>>>,
+    session_id: &str,
 ) {
     use crate::duplexagent::ua::ua_commit_helper::commit_background_completion_ua_pair;
-    let session_id = model_context.session_id().to_string();
+    let task_id = rrc::current_task_id().unwrap_or_default();
+    let primary_session = model_context.session_id().to_string();
     commit_background_completion_ua_pair(
         model_context,
         query,
         assistant,
-        rrc::current_task_id().as_deref().unwrap_or(""),
-        &session_id,
+        &task_id,
+        &primary_session,
     )
     .await;
+    if let Some(mut shared) = resolve_main_shared_mirror(
+        background_policy,
+        context_engine,
+        session_id,
+        model_context,
+    )
+    .await
+    {
+        commit_background_completion_ua_pair(&mut shared, query, assistant, &task_id, session_id)
+            .await;
+        let mut ce = context_engine.expect("mirror requires an engine").lock().await;
+        ce.update_context(session_id, shared);
+    }
 }
 
-/// Mirror Java `ReactLoop.commitBackgroundTaPairIfEnabled`.
+/// Mirror Java `ReactContextWriteSupport.commitBackgroundTaPairIfEnabled`:
+/// commits T A* into `model_context` (primary) and — for true background
+/// rounds under `MAIN_SHARED` — mirrors the same pair into the shared session
+/// buffer (Java `resolveMainSharedMirror`).
 pub(crate) async fn commit_background_ta_pair_if_enabled(
     model_context: &mut ModelContext,
     staging_t: &[ToolMessage],
     assistant: &BaseMessage,
     round: i32,
+    background_policy: &crate::duplexagent::react::background_completion_policy::BackgroundCompletionPolicy,
+    context_engine: Option<&std::sync::Arc<tokio::sync::Mutex<ContextEngine>>>,
+    session_id: &str,
 ) {
     use crate::duplexagent::ua::ua_commit_helper::commit_background_completion_ta_pair;
     if staging_t.is_empty() {
@@ -456,14 +518,88 @@ pub(crate) async fn commit_background_ta_pair_if_enabled(
         .iter()
         .map(super::react_tool_invoke::tool_message_to_base)
         .collect();
+    let task_id = rrc::current_task_id().unwrap_or_default();
     commit_background_completion_ta_pair(
         model_context,
         &staging_base,
         assistant,
-        rrc::current_task_id().as_deref().unwrap_or(""),
+        &task_id,
         round,
     )
     .await;
+    if let Some(mut shared) = resolve_main_shared_mirror(
+        background_policy,
+        context_engine,
+        session_id,
+        model_context,
+    )
+    .await
+    {
+        commit_background_completion_ta_pair(&mut shared, &staging_base, assistant, &task_id, round)
+            .await;
+        let mut ce = context_engine.expect("mirror requires an engine").lock().await;
+        ce.update_context(session_id, shared);
+    }
+}
+
+/// Mirror Java `ReactContextWriteSupport.resolveMainSharedMirror`: the shared
+/// session buffer to mirror into when `MAIN_SHARED` — `None` when no mirror is
+/// needed (isolated-only, progress round already on shared, shared unavailable,
+/// or the primary is already the shared buffer).
+async fn resolve_main_shared_mirror(
+    background_policy: &crate::duplexagent::react::background_completion_policy::BackgroundCompletionPolicy,
+    context_engine: Option<&std::sync::Arc<tokio::sync::Mutex<ContextEngine>>>,
+    session_id: &str,
+    primary: &ModelContext,
+) -> Option<ModelContext> {
+    if !rrc::is_background_completion_round() {
+        return None;
+    }
+    if commits_as_remote_progress_round(background_policy) {
+        return None;
+    }
+    if !background_policy.writes_to_main_shared() {
+        return None;
+    }
+    let engine = context_engine?;
+    let ce = engine.lock().await;
+    let shared = ce.get_context(session_id)?;
+    if shared.session_id() == primary.session_id() {
+        return None;
+    }
+    Some(shared.clone())
+}
+
+/// Mirror Java `ReactContextWriteSupport.commitsAsRemoteProgressRound`:
+/// stage-bound speak-only rounds (not MCP terminal continue_react) still write
+/// UA/TA pairs into the shared session buffer.
+fn commits_as_remote_progress_round(
+    background_policy: &crate::duplexagent::react::background_completion_policy::BackgroundCompletionPolicy,
+) -> bool {
+    let stage_present = rrc::get_remote_delegation_progress_stage()
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    stage_present && !should_continue_react_on_mcp_terminal(background_policy)
+}
+
+/// Mirror Java `ReactContextWriteSupport.shouldContinueReactOnMcpTerminal`:
+/// MCP async-task terminal progress round with
+/// `mcp_terminal_mode=continue_react`.
+fn should_continue_react_on_mcp_terminal(
+    background_policy: &crate::duplexagent::react::background_completion_policy::BackgroundCompletionPolicy,
+) -> bool {
+    if !rrc::is_background_completion_round() {
+        return false;
+    }
+    if !background_policy.continues_react_on_mcp_terminal() {
+        return false;
+    }
+    match rrc::get_mcp_async_task_progress_payload() {
+        Some(payload) => {
+            super::react_round_policy::RoundPolicy::is_terminal_progress_stage(&payload.stage())
+        }
+        None => false,
+    }
 }
 
 #[cfg(test)]

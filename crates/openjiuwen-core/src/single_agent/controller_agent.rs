@@ -272,6 +272,15 @@ impl BaseAgent for ControllerAgent {
     }
 }
 
+/// Mirrors Java `agent instanceof ControllerAgent` for the rail subsystem
+/// (Java `InFlightDelegationRailSupport.resolveControllerConfig` has a
+/// `ControllerAgent` branch).
+impl crate::single_agent::rail::AgentRef for ControllerAgent {
+    fn as_controller_agent(&self) -> Option<&ControllerAgent> {
+        Some(self)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

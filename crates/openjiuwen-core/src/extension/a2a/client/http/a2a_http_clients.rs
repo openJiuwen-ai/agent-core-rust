@@ -45,9 +45,11 @@ use crate::extension::a2a::A2aClientConfig;
 ///   [`validate_cert_path`] sandbox-checks it against `SAFE_CERT_DIR`
 /// - `verify_ssl == true` + no cert → system roots (reqwest default)
 ///
-/// An unusable cert path (outside `SAFE_CERT_DIR`, unreadable, malformed PEM) is
-/// skipped rather than fatal, matching Java: `configureHttpClientSsl` only
-/// applies a strict context when the cert loads, leaving system roots otherwise.
+/// An unusable cert path (outside `SAFE_CERT_DIR`, unreadable, malformed PEM)
+/// FAILS the build — Java `configureHttpClientSsl` →
+/// `createStrictSslContext` wraps any such failure in
+/// `COMMON_SSL_CONTEXT_INIT_FAILED` and propagates it, so client creation
+/// throws rather than silently degrading to system roots.
 ///
 /// `timeout` applies to the whole request, matching the Java client's per-call
 /// timeout rather than a connect-only bound.
@@ -68,7 +70,7 @@ pub fn build_http_client(
             builder = builder.danger_accept_invalid_certs(true);
         } else if let Some(cert_path) = config.ssl_cert.as_deref().filter(|s| !s.trim().is_empty())
         {
-            match validate_cert_path(cert_path)
+            let cert = validate_cert_path(cert_path)
                 .and_then(|p| {
                     std::fs::read(&p).map_err(|e| {
                         build_error(
@@ -84,13 +86,8 @@ pub fn build_http_client(
                             format!("invalid CA certificate {cert_path}: {e}"),
                         )
                     })
-                }) {
-                Ok(cert) => builder = builder.add_root_certificate(cert),
-                Err(e) => log::warn!(
-                    "a2a client: ignoring ssl_cert {cert_path} ({}); falling back to system roots",
-                    e.message()
-                ),
-            }
+                })?;
+            builder = builder.add_root_certificate(cert);
         }
     }
 
@@ -186,13 +183,13 @@ mod tests {
     }
 
     #[test]
-    fn missing_cert_path_does_not_fail_the_build() {
-        // Java's configureHttpClientSsl swallows an unusable cert path (the
-        // strict-context helper throws, but the builder is left on system roots);
-        // our port mirrors that: no extra root added, client still constructed.
+    fn missing_cert_path_fails_the_build() {
+        // Java's `createStrictSslContext` propagates a wrapped
+        // `COMMON_SSL_CONTEXT_INIT_FAILED` on an unusable cert path — client
+        // creation throws rather than degrading to system roots.
         let mut c = cfg("https://example.invalid/a2a/jsonrpc/");
         c.ssl_cert = Some("/nonexistent/ca.pem".to_string());
-        assert!(build_http_client(&c, Duration::from_secs(5)).is_ok());
+        assert!(build_http_client(&c, Duration::from_secs(5)).is_err());
     }
 
     #[tokio::test]

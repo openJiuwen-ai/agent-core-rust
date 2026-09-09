@@ -17,6 +17,7 @@ use serde_json::{Map, Value};
 
 use crate::duplexagent::delegation::delegation_tool_args_util::{is_remote_agent_tool, parse_args};
 use crate::duplexagent::delegation::in_flight_delegation_registry::InFlightDelegationRegistry;
+use crate::duplexagent::delegation::in_flight_delegation_tool_call_filter::InFlightDelegationToolCallFilter;
 use crate::duplexagent::delegation::remote_agent_delegation_rail::{
     self, complete_in_flight_delegation, register_in_flight_delegation, string_or_none,
     AfterToolCallOutcome,
@@ -72,26 +73,42 @@ impl AgentRail for InFlightLocalToolInterruptRail {
             Some(&call_id),
             delegation.as_ref(),
         );
+        // Extract the user query from the tool args for the synthesize
+        // fallback — mirrors Java passing `inputs` into
+        // `resolveEffectiveDelegation` (`inputs.extractUserText`).
+        let user_query = InFlightDelegationToolCallFilter::extract_query_from_tool_args(
+            &remote_agent_delegation_rail::tool_args_json(&inputs.base.tool_args),
+        );
+        // Mirrors Java `toolResult = inputs.getToolResult(); if (toolResult ==
+        // null && inputs.getToolMsg() != null) toolResult =
+        // inputs.getToolMsg().getContent();` — an explicit JSON null counts as
+        // absent too.
+        let effective_tool_result = inputs
+            .base
+            .tool_result
+            .as_ref()
+            .filter(|v| !v.is_null())
+            .or_else(|| inputs.base.tool_msg.as_ref().and_then(|v| v.get("content")));
         let outcome = Self::after_tool_call_da(
             session,
             tool_name,
             Some(&call_id),
-            inputs.base.tool_result.as_ref(),
+            effective_tool_result,
             had_placeholder,
             remote_agent_delegation_rail::bg_completion_enabled(ctx),
+            user_query.as_deref(),
         );
         // DA / worker: when the tool finished before any barge placeholder (no
         // placeholder committed), stash the real ToolMessage so a later barge
-        // uses the real result instead of a synthetic placeholder. Mirrors the
-        // inline `AfterToolCallOutcome::Completed` branch (non-host path) the
-        // refactor removed.
+        // uses the real result instead of a synthetic placeholder. Mirrors Java
+        // `resolveCompletedToolMessage`: prefer `toolMsg`; fall back to a
+        // ToolMessage built from the raw tool result (Java covers the
+        // tool-result-only shape).
         if matches!(outcome, AfterToolCallOutcome::Completed) && !had_placeholder {
-            if let Some(tm) = inputs.base.tool_msg.as_ref() {
-                if let Ok(tool_message) = serde_json::from_value::<
-                    crate::foundation::llm::message::ToolMessage,
-                >(tm.clone())
-                {
-                    let base = crate::foundation::llm::message::BaseMessage {
+            let stashed = if let Some(tm) = inputs.base.tool_msg.as_ref() {
+                serde_json::from_value::<crate::foundation::llm::message::ToolMessage>(tm.clone())
+                    .ok()
+                    .map(|tool_message| crate::foundation::llm::message::BaseMessage {
                         role: "tool".to_string(),
                         content: tool_message.content.clone(),
                         name: tool_message.name.clone(),
@@ -99,15 +116,43 @@ impl AgentRail for InFlightLocalToolInterruptRail {
                         tool_calls: None,
                         reasoning_content: None,
                         metadata: tool_message.metadata.clone(),
-                    };
-                    super::in_flight_completed_tool_store::InFlightCompletedToolStore::put_tool(
-                        session.session_id(),
-                        base,
-                    );
-                }
+                    })
+            } else {
+                inputs
+                    .base
+                    .tool_result
+                    .as_ref()
+                    .filter(|v| !v.is_null())
+                    .map(|tool_result| crate::foundation::llm::message::BaseMessage {
+                        role: "tool".to_string(),
+                        // Java: `toolResult instanceof String ? (String) toolResult
+                        // : String.valueOf(toolResult)`.
+                        content: Value::String(match tool_result {
+                            Value::String(s) => s.clone(),
+                            other => other.to_string(),
+                        }),
+                        name: None,
+                        tool_call_id: Some(call_id.to_string()),
+                        tool_calls: None,
+                        reasoning_content: None,
+                        metadata: None,
+                    })
+            };
+            if let Some(base) = stashed {
+                super::in_flight_completed_tool_store::InFlightCompletedToolStore::put_tool(
+                    session.session_id(),
+                    base,
+                );
             }
         }
-        remote_agent_delegation_rail::apply_outcome(ctx, session, tool_name, &call_id, outcome);
+        remote_agent_delegation_rail::apply_outcome(
+            ctx,
+            session,
+            tool_name,
+            Some(&call_id),
+            outcome,
+        )
+        .await;
     }
 }
 
@@ -144,6 +189,7 @@ impl InFlightLocalToolInterruptRail {
         tool_result: Option<&Value>,
         had_placeholder: bool,
         bg_completion_enabled: bool,
+        user_query: Option<&str>,
     ) -> AfterToolCallOutcome {
         if is_remote_agent_tool(tool_name) || rrc::is_background_completion_round() {
             return AfterToolCallOutcome::Settled;
@@ -155,16 +201,16 @@ impl InFlightLocalToolInterruptRail {
             complete_in_flight_delegation(session, call_id);
             return AfterToolCallOutcome::Completed;
         }
-        // Reuse the existing row (mark placeholder-committed if needed) or
+        // Reuse the existing row (local copy with the committed flag) or
         // synthesize a committed row when the registry entry was completed /
         // never visible — mirrors Java `InFlightDelegationRailSupport
-        // .resolveEffectiveDelegation` inside `settleAfterPlaceholder`.
+        // .resolveEffectiveDelegation` inside `settleAfterPlaceholder` (Java
+        // does not write the promotion back into the registry).
         let delegation = super::in_flight_delegation_rail_support::resolve_effective_delegation(
-            session,
             InFlightDelegationRegistry::get(session, call_id),
             call_id,
             tool_name,
-            None,
+            user_query,
         );
         let normalized = match tool_result {
             Some(Value::Object(obj)) => {

@@ -38,12 +38,6 @@ pub fn is_terminal(mcp_task_id: &str) -> bool {
     registry().read().unwrap().contains_key(mcp_task_id)
 }
 
-/// Whether stale `working` notifications for `mcp_task_id` should be dropped.
-/// Mirrors Java `shouldSuppressWorking`.
-pub fn should_suppress_working(mcp_task_id: &str) -> bool {
-    is_terminal(mcp_task_id)
-}
-
 /// Forget the terminal marker for `mcp_task_id`. Mirrors Java `clear`.
 pub fn clear(mcp_task_id: &str) {
     if mcp_task_id.trim().is_empty() {
@@ -83,7 +77,6 @@ mod tests {
         assert!(!is_terminal(&id));
         mark_terminal(&id, "completed");
         assert!(is_terminal(&id));
-        assert!(should_suppress_working(&id));
         clear(&id);
         assert!(!is_terminal(&id));
     }

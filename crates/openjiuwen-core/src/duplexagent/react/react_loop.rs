@@ -210,6 +210,12 @@ impl ReactLoop {
         self.round_policy().is_remote_delegation_progress_round()
     }
 
+    /// Mirror Java `ReactRoundPolicy.commitsAsRemoteProgressRound()`:
+    /// stage-bound speak-only rounds (not MCP terminal continue_react).
+    pub fn commits_as_remote_progress_round(&self) -> bool {
+        self.round_policy().commits_as_remote_progress_round()
+    }
+
     /// Mirror Java `ReactLoop.isTrueBackgroundCompletionRound()`.
     pub fn is_true_background_completion_round(&self) -> bool {
         self.round_policy().is_true_background_completion_round()
@@ -837,7 +843,9 @@ impl ReactLoop {
         ua_atomicity: bool,
         close_non_ua_tool_results: bool,
     ) -> Value {
-        let is_progress = self.is_remote_delegation_progress_round();
+        // Java `roundPolicy.commitsAsRemoteProgressRound()` — stage-bound
+        // speak-only rounds (not MCP terminal continue_react).
+        let is_progress = self.commits_as_remote_progress_round();
         let sid = session
             .map(|s| s.session_id().to_string())
             .unwrap_or_default();

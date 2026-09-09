@@ -164,19 +164,20 @@ impl InFlightDelegationBuilder {
     }
 
     /// Build, requiring non-blank `call_id` and `tool_name` - mirrors Java
-    /// `build()` which throws `IllegalArgumentException` otherwise.
+    /// `build()` which throws `IllegalArgumentException` otherwise. Java
+    /// validates with `isBlank()` but stores the *raw* (untrimmed) value.
     pub fn build(self) -> Result<InFlightDelegation, BaseError> {
-        let call_id = self.call_id.as_deref().map(|s| s.trim()).unwrap_or("");
-        if call_id.is_empty() {
+        let call_id = self.call_id.unwrap_or_default();
+        if call_id.trim().is_empty() {
             return Err(build_error(StatusCode::Error, "callId is required"));
         }
-        let tool_name = self.tool_name.as_deref().map(|s| s.trim()).unwrap_or("");
-        if tool_name.is_empty() {
+        let tool_name = self.tool_name.unwrap_or_default();
+        if tool_name.trim().is_empty() {
             return Err(build_error(StatusCode::Error, "toolName is required"));
         }
         Ok(InFlightDelegation {
-            call_id: call_id.to_string(),
-            tool_name: tool_name.to_string(),
+            call_id,
+            tool_name,
             user_query: self.user_query,
             host_task_id: self.host_task_id,
             ua_turn_seq: self.ua_turn_seq,
@@ -207,28 +208,58 @@ fn now_millis() -> i64 {
         .unwrap_or(0)
 }
 
-/// Java `stringOrNull`: `None` when absent/null/blank, else `Some(trimmed?)`.
-/// Java returns the raw (non-trimmed) string but treats blank as null.
+/// Java `stringOrNull`: `None` when absent/null/blank, else `Some` of the raw
+/// (non-trimmed) text. Java runs `String.valueOf(value)` so any scalar type
+/// stringifies (numbers/bools included) - mirror that instead of only
+/// accepting JSON strings.
 fn string_or_none(v: Option<&Value>) -> Option<String> {
-    let s = v.and_then(Value::as_str)?;
+    let v = v?;
+    let s = match v {
+        Value::String(s) => s.clone(),
+        Value::Null => return None,
+        other => other.to_string(),
+    };
     if s.trim().is_empty() {
         None
     } else {
-        Some(s.to_string())
+        Some(s)
     }
 }
 
+/// Java `intValue`: `Number.intValue()` (truncates floats), else parse the
+/// stringified value, else default.
 fn int_value(v: Option<&Value>, default: i32) -> i32 {
-    v.and_then(Value::as_i64)
-        .map(|n| n as i32)
-        .or_else(|| v.and_then(Value::as_str).and_then(|s| s.parse().ok()))
-        .unwrap_or(default)
+    match v {
+        Some(Value::Number(n)) => {
+            if let Some(i) = n.as_i64() {
+                i as i32
+            } else if let Some(f) = n.as_f64() {
+                f as i32
+            } else {
+                default
+            }
+        }
+        Some(Value::String(s)) => s.parse().unwrap_or(default),
+        _ => default,
+    }
 }
 
+/// Java `longValue`: `Number.longValue()` (truncates floats), else parse the
+/// stringified value, else default.
 fn long_value(v: Option<&Value>, default: i64) -> i64 {
-    v.and_then(Value::as_i64)
-        .or_else(|| v.and_then(Value::as_str).and_then(|s| s.parse().ok()))
-        .unwrap_or(default)
+    match v {
+        Some(Value::Number(n)) => {
+            if let Some(i) = n.as_i64() {
+                i
+            } else if let Some(f) = n.as_f64() {
+                f as i64
+            } else {
+                default
+            }
+        }
+        Some(Value::String(s)) => s.parse().unwrap_or(default),
+        _ => default,
+    }
 }
 
 fn bool_value(v: Option<&Value>) -> bool {
