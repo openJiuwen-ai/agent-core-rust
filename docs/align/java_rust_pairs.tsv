@@ -121,10 +121,10 @@ core/duplexagent/schema/BackgroundCompletionQueryFormatterSource.java	duplexagen
 core/duplexagent/schema/BackgroundDelegationCompletionPayload.java	duplexagent/schema/background_delegation_completion_payload.rs	aligned
 core/duplexagent/schema/BackgroundDelegationHandoff.java	duplexagent/schema/background_delegation_handoff.rs	aligned
 core/duplexagent/schema/BargeGatedCancelHook.java	duplexagent/schema/barge_gated_cancel_hook.rs	aligned
-core/duplexagent/schema/DeferredA2aHandoffSettle.java	duplexagent/schema/deferred_a2a_handoff_settle.rs	unchecked
-core/duplexagent/schema/GatedCancelSide.java	duplexagent/schema/gated_cancel_side.rs	unchecked
+core/duplexagent/schema/DeferredA2aHandoffSettle.java	duplexagent/schema/deferred_a2a_handoff_settle.rs	aligned
+core/duplexagent/schema/GatedCancelSide.java	duplexagent/schema/gated_cancel_side.rs	aligned
 core/duplexagent/schema/GatedToolBargeCancelSupport.java	duplexagent/schema/gated_tool_barge_cancel_support.rs	aligned
-core/duplexagent/schema/GatedToolCall.java	duplexagent/schema/gated_tool_call.rs	unchecked
+core/duplexagent/schema/GatedToolCall.java	duplexagent/schema/gated_tool_call.rs	aligned
 core/duplexagent/schema/GatedToolCallKeys.java	duplexagent/schema/gated_tool_call_keys.rs	aligned
 core/duplexagent/schema/GatedToolCallRegistry.java	duplexagent/schema/gated_tool_call_registry.rs	aligned
 core/duplexagent/schema/GatedToolCallStatus.java	duplexagent/schema/gated_tool_call_status.rs	unchecked

@@ -133,6 +133,17 @@ pub fn register(a2a_task_id: &str) -> watch::Receiver<Option<Value>> {
         return rx;
     }
     let mut map = pending().write().unwrap();
+    if map.contains_key(a2a_task_id) {
+        log::info!(
+            "[DEFERRED-SETTLE] register reuse pending slot taskId={}",
+            a2a_task_id
+        );
+    } else {
+        log::info!(
+            "[DEFERRED-SETTLE] register new pending slot taskId={}",
+            a2a_task_id
+        );
+    }
     let tx = map
         .entry(a2a_task_id.to_string())
         .or_insert_with(|| watch::channel(None).0);
@@ -153,16 +164,19 @@ pub fn complete(a2a_task_id: &str, result: Option<Value>) -> bool {
     let map = pending().read().unwrap();
     if let Some(tx) = map.get(a2a_task_id) {
         let payload = result.unwrap_or_else(|| serde_json::json!({}));
-        let result_type = payload
-            .get("result_type")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let output_len = payload
-            .get("output")
-            .and_then(|v| v.as_str())
-            .or_else(|| payload.get("response").and_then(|v| v.as_str()))
-            .map(|s| s.len())
-            .unwrap_or(0);
+        // Java logs the raw Object (`toString`) and counts
+        // `String.valueOf(output).length()` — only the `output` key, no
+        // `response` fallback; null output counts 0.
+        let result_type = match payload.get("result_type") {
+            Some(Value::String(s)) => s.clone(),
+            Some(other) => other.to_string(),
+            None => "null".to_string(),
+        };
+        let output_len = match payload.get("output") {
+            Some(Value::String(s)) => s.len(),
+            Some(other) => other.to_string().len(),
+            None => 0,
+        };
         log::info!(
             "[DEFERRED-SETTLE] complete slot taskId={} resultType={} outputLen={}",
             a2a_task_id,
@@ -173,7 +187,7 @@ pub fn complete(a2a_task_id: &str, result: Option<Value>) -> bool {
         true
     } else {
         log::warn!(
-            "[DeferredA2aHandoffSettle] no pending slot for a2aTaskId={}",
+            "No deferred A2A handoff settle pending for taskId={}",
             a2a_task_id
         );
         false

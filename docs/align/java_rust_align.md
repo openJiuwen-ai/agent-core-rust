@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-10 02:42:15。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 02:47:55。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -212,10 +212,10 @@
 | - | `core/duplexagent/schema/BackgroundDelegationCompletionPayload.java` | `duplexagent/schema/background_delegation_completion_payload.rs` | aligned |
 | - | `core/duplexagent/schema/BackgroundDelegationHandoff.java` | `duplexagent/schema/background_delegation_handoff.rs` | aligned |
 | - | `core/duplexagent/schema/BargeGatedCancelHook.java` | `duplexagent/schema/barge_gated_cancel_hook.rs` | aligned |
-| - | `core/duplexagent/schema/DeferredA2aHandoffSettle.java` | `duplexagent/schema/deferred_a2a_handoff_settle.rs` | unchecked |
-| - | `core/duplexagent/schema/GatedCancelSide.java` | `duplexagent/schema/gated_cancel_side.rs` | unchecked |
+| - | `core/duplexagent/schema/DeferredA2aHandoffSettle.java` | `duplexagent/schema/deferred_a2a_handoff_settle.rs` | aligned |
+| - | `core/duplexagent/schema/GatedCancelSide.java` | `duplexagent/schema/gated_cancel_side.rs` | aligned |
 | - | `core/duplexagent/schema/GatedToolBargeCancelSupport.java` | `duplexagent/schema/gated_tool_barge_cancel_support.rs` | aligned |
-| - | `core/duplexagent/schema/GatedToolCall.java` | `duplexagent/schema/gated_tool_call.rs` | unchecked |
+| - | `core/duplexagent/schema/GatedToolCall.java` | `duplexagent/schema/gated_tool_call.rs` | aligned |
 | - | `core/duplexagent/schema/GatedToolCallKeys.java` | `duplexagent/schema/gated_tool_call_keys.rs` | aligned |
 | - | `core/duplexagent/schema/GatedToolCallRegistry.java` | `duplexagent/schema/gated_tool_call_registry.rs` | aligned |
 | - | `core/duplexagent/schema/GatedToolCallStatus.java` | `duplexagent/schema/gated_tool_call_status.rs` | unchecked |
