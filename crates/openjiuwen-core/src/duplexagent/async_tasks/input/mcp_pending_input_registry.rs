@@ -82,13 +82,10 @@ impl McpPendingInputRegistry {
     }
 
     /// Mirrors Java `findByMcpTaskId(String)` - the first non-completed entry
-    /// matching `mcp_task_id`. A blank `mcp_task_id` matches nothing (java
-    /// `mcpTaskId != null` guard collapses to a blank check).
+    /// matching `mcp_task_id` (java checks `mcpTaskId != null` only — a blank
+    /// id still scans for rows registered with a blank id).
     pub fn find_by_mcp_task_id(&self, mcp_task_id: &str) -> Option<Arc<PendingMcpInput>> {
         self.evict_expired();
-        if mcp_task_id.is_empty() {
-            return None;
-        }
         self.by_correlation
             .read()
             .unwrap()
@@ -97,12 +94,10 @@ impl McpPendingInputRegistry {
             .cloned()
     }
 
-    /// Mirrors Java `hasWaitingForSession(String)`. A blank `session_id` returns
-    /// false (java `sessionId == null` guard collapses to a blank check).
+    /// Mirrors Java `hasWaitingForSession(String)` (java checks
+    /// `sessionId == null` only — a blank id still scans for rows registered
+    /// with a blank id).
     pub fn has_waiting_for_session(&self, session_id: &str) -> bool {
-        if session_id.is_empty() {
-            return false;
-        }
         self.evict_expired();
         self.by_correlation
             .read()
@@ -114,9 +109,6 @@ impl McpPendingInputRegistry {
     /// Mirrors Java `findOpenBySessionId(String)` - the first non-completed
     /// entry for `session_id`.
     pub fn find_open_by_session_id(&self, session_id: &str) -> Option<Arc<PendingMcpInput>> {
-        if session_id.is_empty() {
-            return None;
-        }
         self.evict_expired();
         self.by_correlation
             .read()
@@ -130,9 +122,6 @@ impl McpPendingInputRegistry {
     /// for `session_id`. Used by the Path C rail to reject the 0-open and
     /// >1-open cases, matching `McpInputRespRail.routeSubmitMcpInputResp`.
     pub fn list_open_by_session_id(&self, session_id: &str) -> Vec<Arc<PendingMcpInput>> {
-        if session_id.is_empty() {
-            return Vec::new();
-        }
         self.evict_expired();
         self.by_correlation
             .read()
@@ -206,9 +195,6 @@ impl McpPendingInputRegistry {
     /// delegate resume hints and `input_resp` routing stop targeting a dead task.
     /// Mirrors Java `discardByMcpTaskId(String)`.
     pub fn discard_by_mcp_task_id(&self, mcp_task_id: &str) {
-        if mcp_task_id.is_empty() {
-            return;
-        }
         self.evict_expired();
         for pending in self.by_correlation.read().unwrap().values() {
             if mcp_task_id == pending.mcp_task_id.as_str() && !pending.is_response_done() {
