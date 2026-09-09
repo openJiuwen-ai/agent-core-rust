@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-10 01:42:07。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 01:48:17。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -185,9 +185,9 @@
 | - | `core/duplexagent/react/ProviderHistorySanitizeRail.java` | `duplexagent/react/provider_history_sanitize_rail.rs` | aligned |
 | - | `core/duplexagent/react/ReActTaskExecutor.java` | `duplexagent/react/react_task_executor.rs` | aligned |
 | - | `core/duplexagent/react/ReactLoop.java` | `duplexagent/react/react_loop.rs` | aligned |
-| - | `core/duplexagent/react/ReactRuntimeConfig.java` | `duplexagent/react/react_runtime_config.rs` | unchecked |
+| - | `core/duplexagent/react/ReactRuntimeConfig.java` | `duplexagent/react/react_runtime_config.rs` | aligned |
 | - | `core/duplexagent/react/TaskScopedModelFilterRail.java` | `duplexagent/react/task_scoped_model_filter_rail.rs` | aligned |
-| - | `core/duplexagent/react/ToolExposurePolicy.java` | `duplexagent/react/tool_exposure_policy.rs` | unchecked |
+| - | `core/duplexagent/react/ToolExposurePolicy.java` | `duplexagent/react/tool_exposure_policy.rs` | aligned |
 | - | `core/duplexagent/react/reactloop/ReactContextWriteSupport.java` | `duplexagent/react/reactloop/react_context_write_support.rs` | aligned |
 | - | `core/duplexagent/react/reactloop/ReactForceFinishSupport.java` | `duplexagent/react/reactloop/react_force_finish_support.rs` | unchecked |
 | - | `core/duplexagent/react/reactloop/ReactGatedToolSupport.java` | `duplexagent/react/reactloop/react_gated_tool_support.rs` | unchecked |

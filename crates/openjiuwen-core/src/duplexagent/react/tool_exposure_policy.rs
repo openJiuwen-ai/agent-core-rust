@@ -125,21 +125,58 @@ impl ToolExposurePolicy {
         let map = raw.as_object()?;
         let exposure = map.get("tool_exposure").and_then(|v| v.as_object());
         let src = exposure.unwrap_or(map);
-        let mode_raw = src.get("mode").and_then(|v| v.as_str())?;
+        // Java `stringOrNull` stringifies any non-null value (`String.valueOf`)
+        // and only null/blank yields null; an unparseable non-blank mode falls
+        // to the switch default `Mode.NONE` (not null).
+        let mode_raw = match src.get("mode") {
+            Some(serde_json::Value::String(s)) => {
+                if s.trim().is_empty() {
+                    return None;
+                }
+                s.clone()
+            }
+            Some(serde_json::Value::Null) | None => return None,
+            Some(other) => {
+                let text = other.to_string();
+                if text.trim().is_empty() {
+                    return None;
+                }
+                text
+            }
+        };
         let mode = match mode_raw.to_ascii_lowercase().as_str() {
             "all" => ToolExposureMode::All,
             "allow_list" => ToolExposureMode::AllowList,
             "deny_list" => ToolExposureMode::DenyList,
             _ => ToolExposureMode::None,
         };
+        // Java stringifies every non-null tool-list item (`String.valueOf(item)
+        // .trim()`), so numbers/booleans become names too.
         let tools = src
             .get("tools")
             .and_then(|v| v.as_array())
             .map(|arr| {
                 arr.iter()
-                    .filter_map(|v| v.as_str().map(str::trim))
-                    .filter(|s| !s.is_empty())
-                    .map(|s| s.to_string())
+                    .filter_map(|v| match v {
+                        serde_json::Value::Null => None,
+                        serde_json::Value::String(s) => {
+                            let t = s.trim();
+                            if t.is_empty() {
+                                None
+                            } else {
+                                Some(t.to_string())
+                            }
+                        }
+                        other => {
+                            let t = other.to_string();
+                            let t = t.trim();
+                            if t.is_empty() {
+                                None
+                            } else {
+                                Some(t.to_string())
+                            }
+                        }
+                    })
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
@@ -215,6 +252,31 @@ mod tests {
         )
         .unwrap();
         assert_eq!(p.mode(), ToolExposureMode::AllowList);
+    }
+
+    #[test]
+    fn from_map_non_string_mode_falls_to_none_like_java() {
+        // Java `stringOrNull` + switch default: a non-blank non-string mode
+        // value yields Mode.NONE, not null.
+        let p = ToolExposurePolicy::from_map(&json!({"mode": 123})).unwrap();
+        assert_eq!(p.mode(), ToolExposureMode::None);
+        // Blank string mode -> null.
+        assert!(ToolExposurePolicy::from_map(&json!({"mode": "  "})).is_none());
+        assert!(ToolExposurePolicy::from_map(&json!({"mode": null})).is_none());
+    }
+
+    #[test]
+    fn from_map_stringifies_non_string_tool_items_like_java() {
+        // Java `String.valueOf(item).trim()` — a numeric tool-list item
+        // becomes the name "1".
+        let p = ToolExposurePolicy::from_map(
+            &json!({"mode": "deny_list", "tools": [1, " navi ", null, ""]}),
+        )
+        .unwrap();
+        assert_eq!(p.mode(), ToolExposureMode::DenyList);
+        assert!(p.deny_list().contains("1"));
+        assert!(p.deny_list().contains("navi"));
+        assert_eq!(p.deny_list().len(), 2);
     }
 
     #[test]
