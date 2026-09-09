@@ -452,8 +452,11 @@ impl RoutingEventHandler {
             crate::common::logging::Loggers::controller().info(&format!(
                 "Barge gated cancel applied sessionId={} queryPreview={}",
                 session.session_id(),
-                if query.len() > 48 {
-                    format!("{}…", &query[..48])
+                // Java `query.substring(0, 48) + "…"` cuts at 48 UTF-16 units —
+                // char-safe truncation here (byte slicing would panic inside a
+                // multi-byte CJK run).
+                if query.chars().count() > 48 {
+                    format!("{}…", query.chars().take(48).collect::<String>())
                 } else {
                     query
                 }
@@ -497,6 +500,9 @@ impl RoutingEventHandler {
         };
         let s = match a2a_task_id {
             Value::String(s) => s.clone(),
+            // Java `a2aTaskId == null` — an explicit JSON null is a no-op,
+            // not the literal "null".
+            Value::Null => return,
             v => v.to_string(),
         };
         if s.trim().is_empty() {
@@ -734,6 +740,9 @@ fn first_non_blank_query(user_input: &Value) -> String {
         };
         let s = match value {
             Value::String(s) => s.clone(),
+            // Java `query != null` — an explicit JSON null is skipped, not
+            // stringified into the literal "null".
+            Value::Null => continue,
             other => other.to_string(),
         };
         let trimmed = s.trim();
@@ -959,6 +968,11 @@ mod tests {
         assert_eq!(
             first_non_blank_query(&json!({"query": "", "content": "c", "text": "t"})),
             "t"
+        );
+        // Explicit JSON null is skipped like Java's `query != null`.
+        assert_eq!(
+            first_non_blank_query(&json!({"query": null, "text": "hi"})),
+            "hi"
         );
         // Non-object input -> empty.
         assert_eq!(first_non_blank_query(&json!("string")), "");

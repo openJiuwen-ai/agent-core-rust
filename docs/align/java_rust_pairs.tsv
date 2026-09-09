@@ -109,7 +109,7 @@ core/duplexagent/react/reactloop/ReactToolInvoke.java	duplexagent/react/reactloo
 core/duplexagent/scheduler/BackgroundCompletionPinPolicy.java	duplexagent/scheduler/background_completion_pin_policy.rs	aligned
 core/duplexagent/scheduler/DuplexTaskScheduler.java	duplexagent/scheduler/duplex_task_scheduler.rs	unchecked
 core/duplexagent/scheduler/ParallelEventQueue.java	duplexagent/scheduler/parallel_event_queue.rs	aligned
-core/duplexagent/scheduler/RoutingEventHandler.java	duplexagent/scheduler/routing_event_handler.rs	unchecked
+core/duplexagent/scheduler/RoutingEventHandler.java	duplexagent/scheduler/routing_event_handler.rs	aligned
 core/duplexagent/scheduler/SchedulerSessionRegistry.java	duplexagent/scheduler/scheduler_session_registry.rs	aligned
 core/duplexagent/scheduler/TaskExecutePipeline.java	duplexagent/scheduler/task_execute_pipeline.rs	aligned
 core/duplexagent/scheduler/TaskLifecyclePublisher.java	duplexagent/scheduler/task_lifecycle_publisher.rs	aligned

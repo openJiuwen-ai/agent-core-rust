@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-10 02:26:32。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 02:31:56。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -200,7 +200,7 @@
 | - | `core/duplexagent/scheduler/BackgroundCompletionPinPolicy.java` | `duplexagent/scheduler/background_completion_pin_policy.rs` | aligned |
 | - | `core/duplexagent/scheduler/DuplexTaskScheduler.java` | `duplexagent/scheduler/duplex_task_scheduler.rs` | unchecked |
 | - | `core/duplexagent/scheduler/ParallelEventQueue.java` | `duplexagent/scheduler/parallel_event_queue.rs` | aligned |
-| - | `core/duplexagent/scheduler/RoutingEventHandler.java` | `duplexagent/scheduler/routing_event_handler.rs` | unchecked |
+| - | `core/duplexagent/scheduler/RoutingEventHandler.java` | `duplexagent/scheduler/routing_event_handler.rs` | aligned |
 | - | `core/duplexagent/scheduler/SchedulerSessionRegistry.java` | `duplexagent/scheduler/scheduler_session_registry.rs` | aligned |
 | - | `core/duplexagent/scheduler/TaskExecutePipeline.java` | `duplexagent/scheduler/task_execute_pipeline.rs` | aligned |
 | - | `core/duplexagent/scheduler/TaskLifecyclePublisher.java` | `duplexagent/scheduler/task_lifecycle_publisher.rs` | aligned |
