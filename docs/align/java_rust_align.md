@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-10 04:35:29。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 04:39:43。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -280,10 +280,10 @@
 | - | `extensions/a2a/client/JiuwenA2aRemoteClientFactory.java` | `extension/a2a/client/jiuwen_a2a_remote_client_factory.rs` | aligned |
 | - | `extensions/a2a/client/JiuwenA2aRemoteClientProvider.java` | `extension/a2a/client/jiuwen_a2a_remote_client_provider.rs` | aligned |
 | - | `extensions/a2a/client/discovery/card/AgentCardResolver.java` | `extension/a2a/client/discovery/card/agent_card_resolver.rs` | aligned |
-| - | `extensions/a2a/client/discovery/card/WellKnownAgentCardResolver.java` | `extension/a2a/client/discovery/card/well_known_agent_card_resolver.rs` | unchecked |
-| - | `extensions/a2a/client/http/A2aDynamicAuthHttpClient.java` | `extension/a2a/client/http/a2a_dynamic_auth_http_client.rs` | unchecked |
+| - | `extensions/a2a/client/discovery/card/WellKnownAgentCardResolver.java` | `extension/a2a/client/discovery/card/well_known_agent_card_resolver.rs` | aligned |
+| - | `extensions/a2a/client/http/A2aDynamicAuthHttpClient.java` | `extension/a2a/client/http/a2a_dynamic_auth_http_client.rs` | aligned |
 | - | `extensions/a2a/client/http/A2aHttpClients.java` | `extension/a2a/client/http/a2a_http_clients.rs` | aligned |
-| - | `extensions/a2a/client/http/A2aTransportHttpClientSupport.java` | `extension/a2a/client/http/a2a_transport_http_client_support.rs` | unchecked |
+| - | `extensions/a2a/client/http/A2aTransportHttpClientSupport.java` | `extension/a2a/client/http/a2a_transport_http_client_support.rs` | aligned |
 | - | `extensions/a2a/client/merge/A2aEventResultMerger.java` | `extension/a2a/client/merge/a2a_event_result_merger.rs` | aligned |
 | - | `extensions/a2a/client/merge/A2aMergeEventWalk.java` | `extension/a2a/client/merge/a2a_merge_event_walk.rs` | unchecked |
 | - | `extensions/a2a/client/merge/A2aMergeRouteHints.java` | `extension/a2a/client/merge/a2a_merge_route_hints.rs` | unchecked |
