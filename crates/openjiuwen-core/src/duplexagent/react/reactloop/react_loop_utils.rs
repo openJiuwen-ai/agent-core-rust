@@ -40,7 +40,8 @@ pub(crate) fn format_tool_calls(tool_calls: &[ToolCall]) -> String {
     let inner: Vec<String> = tool_calls
         .iter()
         .map(|tc| {
-            let id = tc.id.as_deref().unwrap_or("");
+            // Java string concatenation prints a null id as "null".
+            let id = tc.id.as_deref().unwrap_or("null");
             format!("{}(id={})", tc.name, id)
         })
         .collect();
@@ -59,13 +60,14 @@ pub(crate) fn build_result(result_type: &str, output: &str) -> Value {
 }
 
 /// Mirror Java `ReactLoop.requireQuery(Map)`. Reads `inputs["query"]`;
-/// blank/absent → `Err` (java throws `IllegalArgumentException`).
+/// blank/absent → `Err` (java throws `IllegalArgumentException`). A JSON null
+/// query is a Java `Map.get(...) == null` — an error, not the literal "null".
 pub(crate) fn require_query(inputs: &Value) -> Result<String, String> {
     let raw = inputs.get("query");
     let query = match raw {
         Some(Value::String(s)) => s.clone(),
+        Some(Value::Null) | None => String::new(),
         Some(v) => v.to_string(),
-        None => String::new(),
     };
     if query.trim().is_empty() {
         return Err("Input map must contain non-blank 'query'".to_string());
@@ -86,6 +88,10 @@ pub(crate) fn filter_valid_tool_calls(tool_calls: &[ToolCall]) -> Vec<ToolCall> 
 /// Fill missing/blank `ToolCall.id` with `call_{uuid}` so history, barge
 /// dangling scan, preregister, and ToolMessage share the same id. Must run
 /// **before** assistant persist / placeholder commit — LLM often omits id.
+///
+/// Documented adaptation: Java has no equivalent (null ids flow through and
+/// are null-skipped downstream); rust's dangling scan / preregister /
+/// ToolMessage pairing all key on a concrete id, so one is synthesized here.
 pub(crate) fn ensure_tool_call_ids(tool_calls: &mut [ToolCall]) {
     for tc in tool_calls.iter_mut() {
         if tc
@@ -324,6 +330,30 @@ mod tests_moved {
         assert_eq!(
             super::super::super::reactloop::react_loop_utils::require_query(&v).unwrap(),
             "42"
+        );
+    }
+
+    #[test]
+    fn require_query_null_is_error_like_java() {
+        // Java `inputs.get("query")` returns null for an explicit JSON null —
+        // it must not become the literal query "null".
+        let v = serde_json::json!({"query": null});
+        assert!(super::super::super::reactloop::react_loop_utils::require_query(&v).is_err());
+    }
+
+    #[test]
+    fn format_tool_calls_prints_null_id_like_java() {
+        // Java `"" + tc.getId()` prints "null" for a null id.
+        let calls = vec![ToolCall {
+            id: None,
+            type_: "function".to_string(),
+            name: "search".to_string(),
+            arguments: "{}".to_string(),
+            index: None,
+        }];
+        assert_eq!(
+            super::super::super::reactloop::react_loop_utils::format_tool_calls(&calls),
+            "[search(id=null)]"
         );
     }
 
