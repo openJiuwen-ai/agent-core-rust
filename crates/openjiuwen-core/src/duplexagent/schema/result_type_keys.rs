@@ -14,9 +14,10 @@ impl ResultTypeKeys {
 
     /// True when `result_type` is an explicit terminal settle type.
     /// Missing / blank is not terminal (do not clear sticky pending on unknown).
-    /// Mirrors Java `ResultTypeKeys.isTerminal`.
+    /// Mirrors Java `ResultTypeKeys.isTerminal`: Java compares the RAW value
+    /// (`equalsIgnoreCase`) — only the blank check applies, no trim.
     pub fn is_terminal(result_type: Option<&str>) -> bool {
-        let Some(rt) = result_type.map(|s| s.trim()).filter(|s| !s.is_empty()) else {
+        let Some(rt) = result_type.filter(|s| !s.trim().is_empty()) else {
             return false;
         };
         rt.eq_ignore_ascii_case(Self::ANSWER)
@@ -24,11 +25,9 @@ impl ResultTypeKeys {
             || rt.eq_ignore_ascii_case(Self::ERROR)
     }
 
-    /// Mirrors Java `ResultTypeKeys.isInputRequired`.
+    /// Mirrors Java `ResultTypeKeys.isInputRequired` — raw comparison, no trim.
     pub fn is_input_required(result_type: Option<&str>) -> bool {
-        result_type
-            .map(|s| s.trim())
-            .is_some_and(|s| s.eq_ignore_ascii_case(Self::INPUT_REQUIRED))
+        result_type.is_some_and(|s| s.eq_ignore_ascii_case(Self::INPUT_REQUIRED))
     }
 }
 

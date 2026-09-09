@@ -26,6 +26,9 @@ impl AgentStreamEvent {
     /// Default `apply` wire value for deltas without an explicit stream
     /// identity — mirrors Java `AgentStreamEvent.APPLY_DELTA`.
     pub const APPLY_DELTA: &'static str = "delta";
+    /// Snapshot apply value used by `agent_result` — mirrors Java
+    /// `AgentStreamEvent.APPLY_SNAPSHOT`.
+    pub const APPLY_SNAPSHOT: &'static str = "snapshot";
     /// Payload key for the stream sequence — mirrors Java
     /// `AgentStreamEvent.PAYLOAD_SEQ`.
     pub const PAYLOAD_SEQ: &'static str = "seq";
@@ -69,15 +72,15 @@ impl AgentStreamEvent {
         &self.payload
     }
 
-    /// The `text` payload entry, or `None` - mirrors Java `getText`.
+    /// The `text` payload entry, or `None` - mirrors Java `getText`: a null
+    /// entry yields `None`, an empty string yields `Some("")`, non-string
+    /// values stringify (`String.valueOf`).
     pub fn text(&self) -> Option<String> {
-        self.payload
-            .get("text")
-            .map(|v| match v {
-                Value::String(s) => s.clone(),
-                _ => v.to_string(),
-            })
-            .filter(|s| !s.is_empty())
+        match self.payload.get("text") {
+            Some(Value::String(s)) => Some(s.clone()),
+            Some(Value::Null) | None => None,
+            Some(other) => Some(other.to_string()),
+        }
     }
 
     pub fn agent_start(reply_id: &str) -> Self {
@@ -99,6 +102,8 @@ impl AgentStreamEvent {
     pub fn agent_result(reply_id: &str, result: Map<String, Value>) -> Self {
         let mut payload = Map::new();
         payload.insert("result".into(), Value::Object(result));
+        // Java `payload.put(PAYLOAD_APPLY, APPLY_SNAPSHOT)`.
+        payload.insert(Self::PAYLOAD_APPLY.into(), Value::String(Self::APPLY_SNAPSHOT.into()));
         Self::new(
             AgentStreamEventType::AgentResult,
             Some(reply_id.into()),
@@ -276,10 +281,9 @@ impl AgentStreamEvent {
         let mut payload = Map::new();
         payload.insert("tool_call_id".into(), Value::String(tool_call_id.into()));
         payload.insert("tool_name".into(), Value::String(tool_name.into()));
-        payload.insert(
-            "state".into(),
-            Value::String(if state.is_empty() { "success" } else { state }.to_string()),
-        );
+        // Java `state != null ? state : "success"` — an empty string stays
+        // empty (only null falls back).
+        payload.insert("state".into(), Value::String(state.to_string()));
         Self::new(
             AgentStreamEventType::ToolResultEnd,
             Some(reply_id.into()),
@@ -297,11 +301,13 @@ impl AgentStreamEvent {
             _ => AgentStreamEventType::from_name(&type_str.to_string()),
         }
         .ok_or_else(|| build_error(StatusCode::Error, "unknown event type"))?;
-        let reply_id = data
-            .get("reply_id")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
-            .filter(|s| !s.is_empty());
+        // Java `data.get("reply_id") != null ? String.valueOf(...) : null` —
+        // non-string values stringify and an empty string stays `Some("")`.
+        let reply_id = match data.get("reply_id") {
+            Some(Value::String(s)) => Some(s.clone()),
+            Some(Value::Null) | None => None,
+            Some(other) => Some(other.to_string()),
+        };
         let payload = match data.get("payload") {
             Some(Value::Object(m)) => m.clone(),
             _ => Map::new(),
@@ -352,8 +358,11 @@ mod tests {
         assert_eq!(e.payload()["display_style"], "markdown");
         assert_eq!(e.payload()["status"], 200);
 
+        // Java `state != null ? state : "success"` — an empty state stays "".
         let e2 = AgentStreamEvent::tool_result_end("r1", "tc1", "search", "");
-        assert_eq!(e2.payload()["state"], "success");
+        assert_eq!(e2.payload()["state"], "");
+        let e3 = AgentStreamEvent::tool_result_end("r1", "tc1", "search", "success");
+        assert_eq!(e3.payload()["state"], "success");
     }
 
     #[test]
@@ -423,5 +432,41 @@ mod tests {
         let frame = e.to_output_schema();
         assert_eq!(frame.type_, "agent_stream_event");
         assert_eq!(frame.payload["type"], "AGENT_START");
+    }
+
+    #[test]
+    fn agent_result_carries_apply_snapshot() {
+        // Java `payload.put(PAYLOAD_APPLY, APPLY_SNAPSHOT)`.
+        let e = AgentStreamEvent::agent_result("r1", Map::new());
+        assert_eq!(e.payload()["apply"], "snapshot");
+    }
+
+    #[test]
+    fn text_keeps_empty_and_skips_null() {
+        // Java getText: empty string stays "", only null yields null.
+        let mut payload = Map::new();
+        payload.insert("text".into(), Value::String(String::new()));
+        let e = AgentStreamEvent::new(AgentStreamEventType::TextBlockDelta, None, payload);
+        assert_eq!(e.text().as_deref(), Some(""));
+        let mut payload = Map::new();
+        payload.insert("text".into(), Value::Null);
+        let e = AgentStreamEvent::new(AgentStreamEventType::TextBlockDelta, None, payload);
+        assert_eq!(e.text(), None);
+    }
+
+    #[test]
+    fn tool_result_end_keeps_empty_state() {
+        // Java `state != null ? state : "success"` — an empty state stays "".
+        let e = AgentStreamEvent::tool_result_end("r1", "tc1", "t", "");
+        assert_eq!(e.payload()["state"], "");
+    }
+
+    #[test]
+    fn from_map_stringifies_non_string_reply_id() {
+        let mut data = Map::new();
+        data.insert("type".into(), Value::String("AGENT_START".into()));
+        data.insert("reply_id".into(), Value::from(123));
+        let e = AgentStreamEvent::from_map(&data).unwrap();
+        assert_eq!(e.reply_id().as_deref(), Some("123"));
     }
 }

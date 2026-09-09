@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-10 02:56:25。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 03:02:37。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -231,11 +231,11 @@
 | - | `core/duplexagent/schema/ReactRoundContext.java` | `duplexagent/schema/react_round_context.rs` | aligned |
 | - | `core/duplexagent/schema/RemoteDelegationProgressPayload.java` | `duplexagent/schema/remote_delegation_progress_payload.rs` | aligned |
 | - | `core/duplexagent/schema/RemoteDelegationProgressQueryFormatter.java` | `duplexagent/schema/remote_delegation_progress_query_formatter.rs` | aligned |
-| - | `core/duplexagent/schema/ResultTypeKeys.java` | `duplexagent/schema/result_type_keys.rs` | unchecked |
+| - | `core/duplexagent/schema/ResultTypeKeys.java` | `duplexagent/schema/result_type_keys.rs` | aligned |
 | - | `core/duplexagent/schema/SyntheticTaContent.java` | `duplexagent/schema/synthetic_ta_content.rs` | aligned |
-| - | `core/duplexagent/stream/AgentStreamEvent.java` | `duplexagent/stream/agent_stream_event.rs` | unchecked |
+| - | `core/duplexagent/stream/AgentStreamEvent.java` | `duplexagent/stream/agent_stream_event.rs` | aligned |
 | - | `core/duplexagent/stream/AgentStreamEventEmitter.java` | `duplexagent/stream/agent_stream_event_emitter.rs` | unchecked |
-| - | `core/duplexagent/stream/AgentStreamEventType.java` | `duplexagent/stream/agent_stream_event_type.rs` | unchecked |
+| - | `core/duplexagent/stream/AgentStreamEventType.java` | `duplexagent/stream/agent_stream_event_type.rs` | aligned |
 | - | `core/duplexagent/stream/AgentStreamSessionSupport.java` | `duplexagent/stream/agent_stream_session_support.rs` | unchecked |
 | - | `core/duplexagent/ua/NoOpUaCommitListener.java` | `duplexagent/ua/no_op_ua_commit_listener.rs` | unchecked |
 | - | `core/duplexagent/ua/SessionUaGate.java` | `duplexagent/ua/session_ua_gate.rs` | unchecked |
