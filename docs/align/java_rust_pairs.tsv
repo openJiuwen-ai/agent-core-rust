@@ -193,9 +193,9 @@ extensions/a2a/client/http/A2aDynamicAuthHttpClient.java	extension/a2a/client/ht
 extensions/a2a/client/http/A2aHttpClients.java	extension/a2a/client/http/a2a_http_clients.rs	aligned
 extensions/a2a/client/http/A2aTransportHttpClientSupport.java	extension/a2a/client/http/a2a_transport_http_client_support.rs	aligned
 extensions/a2a/client/merge/A2aEventResultMerger.java	extension/a2a/client/merge/a2a_event_result_merger.rs	aligned
-extensions/a2a/client/merge/A2aMergeEventWalk.java	extension/a2a/client/merge/a2a_merge_event_walk.rs	unchecked
-extensions/a2a/client/merge/A2aMergeRouteHints.java	extension/a2a/client/merge/a2a_merge_route_hints.rs	unchecked
-extensions/a2a/client/merge/A2aMergeToolGate.java	extension/a2a/client/merge/a2a_merge_tool_gate.rs	unchecked
+extensions/a2a/client/merge/A2aMergeEventWalk.java	extension/a2a/client/merge/a2a_merge_event_walk.rs	aligned
+extensions/a2a/client/merge/A2aMergeRouteHints.java	extension/a2a/client/merge/a2a_merge_route_hints.rs	aligned
+extensions/a2a/client/merge/A2aMergeToolGate.java	extension/a2a/client/merge/a2a_merge_tool_gate.rs	aligned
 extensions/a2a/client/merge/MergedA2aResult.java	extension/a2a/client/merge/merged_a2a_result.rs	unchecked
 extensions/a2a/common/A2AAgentCardAdapter.java	extension/a2a/common/a2a_agent_card_adapter.rs	unchecked
 extensions/a2a/common/A2ATransformer.java	extension/a2a/common/a2a_transformer.rs	unchecked

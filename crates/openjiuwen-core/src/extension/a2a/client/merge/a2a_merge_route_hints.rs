@@ -192,10 +192,13 @@ fn classify_status(status: Option<&Value>) -> RouteState {
 /// (`String.valueOf`), and the result is trimmed.
 fn state_value(status: Option<&Value>) -> Option<String> {
     let state = status?.get("state")?;
+    // Java: `state = get("name"); if (state == null) state = get("value");`
+    // — an explicit JSON null also falls through to `value`.
     let expanded = match state {
         Value::Object(state_map) => state_map
             .get("name")
-            .or_else(|| state_map.get("value"))
+            .filter(|v| !v.is_null())
+            .or_else(|| state_map.get("value").filter(|v| !v.is_null()))
             .map(|v| v),
         other => Some(other),
     };
