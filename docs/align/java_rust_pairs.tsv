@@ -4,7 +4,7 @@ core/context/SessionLockedModelContext.java	context_engine/session_locked_model_
 core/context/SessionSharedBufferLock.java	context_engine/session_shared_buffer_lock.rs	adaptation
 core/controller/ControllerAccess.java	controller/controller_access.rs	aligned
 core/controller/schema/ControllerOutputConverter.java	controller/schema/controller_output_converter.rs	aligned
-core/duplexagent/DuplexAbilityManager.java	duplexagent/duplex_ability_manager.rs	unchecked
+core/duplexagent/DuplexAbilityManager.java	duplexagent/duplex_ability_manager.rs	aligned
 core/duplexagent/DuplexAgentStream.java	duplexagent/duplex_agent_stream.rs	adaptation
 core/duplexagent/DuplexAsyncDelegationHandoff.java	duplexagent/duplex_async_delegation_handoff.rs	aligned
 core/duplexagent/DuplexController.java	duplexagent/duplex_controller.rs	unchecked

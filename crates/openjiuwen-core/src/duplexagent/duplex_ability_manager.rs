@@ -548,19 +548,24 @@ fn rebuild_tool_call_preferring_tool_args(inputs_value: &Value, fallback: &ToolC
         .as_ref()
         .and_then(|v| serde_json::from_value::<ToolCall>(v.clone()).ok())
         .unwrap_or_else(|| fallback.clone());
-    if !inputs.base.tool_name.trim().is_empty() {
+    // Java `!inputs.getToolName().isEmpty()` — null/empty only (a blank name
+    // still wins over the fallback).
+    if !inputs.base.tool_name.is_empty() {
         call.name = inputs.base.tool_name.clone();
     }
+    // Java `if (inputs.getToolArgs() != null)`: a String passes through
+    // verbatim (even blank); any other value serializes via
+    // `ToolCallJsonSupport.mapper().writeValueAsString` (numbers included).
     match &inputs.base.tool_args {
-        Value::String(s) if !s.trim().is_empty() => {
+        Value::String(s) => {
             call.arguments = s.clone();
         }
-        Value::Object(_) | Value::Array(_) => {
-            if let Ok(s) = serde_json::to_string(&inputs.base.tool_args) {
+        Value::Null => {}
+        other => {
+            if let Ok(s) = serde_json::to_string(other) {
                 call.arguments = s;
             }
         }
-        _ => {}
     }
     call
 }

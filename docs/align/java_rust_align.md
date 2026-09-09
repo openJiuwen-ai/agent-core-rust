@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-09 18:32:59。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-09 18:38:11。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -94,7 +94,7 @@
 | - | `core/context/SessionSharedBufferLock.java` | `context_engine/session_shared_buffer_lock.rs` | adaptation |
 | - | `core/controller/ControllerAccess.java` | `controller/controller_access.rs` | aligned |
 | - | `core/controller/schema/ControllerOutputConverter.java` | `controller/schema/controller_output_converter.rs` | aligned |
-| - | `core/duplexagent/DuplexAbilityManager.java` | `duplexagent/duplex_ability_manager.rs` | unchecked |
+| - | `core/duplexagent/DuplexAbilityManager.java` | `duplexagent/duplex_ability_manager.rs` | aligned |
 | - | `core/duplexagent/DuplexAgentStream.java` | `duplexagent/duplex_agent_stream.rs` | adaptation |
 | - | `core/duplexagent/DuplexAsyncDelegationHandoff.java` | `duplexagent/duplex_async_delegation_handoff.rs` | aligned |
 | - | `core/duplexagent/DuplexController.java` | `duplexagent/duplex_controller.rs` | unchecked |
