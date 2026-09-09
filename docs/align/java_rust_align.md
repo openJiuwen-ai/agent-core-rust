@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-10 04:07:50。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 04:12:30。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -265,9 +265,9 @@
 | - | `core/foundation/tool/mcp/task/McpTaskState.java` | `foundation/tool/mcp/task/mcp_task_state.rs` | aligned |
 | - | `core/foundation/tool/mcp/task/McpTaskStatus.java` | `foundation/tool/mcp/task/mcp_task_status.rs` | aligned |
 | - | `core/foundation/tool/mcp/task/McpTaskStatusMessages.java` | `foundation/tool/mcp/task/mcp_task_status_messages.rs` | aligned |
-| - | `core/foundation/tool/mcp/task/McpTaskSupportMode.java` | `foundation/tool/mcp/task/mcp_task_support_mode.rs` | unchecked |
-| - | `core/foundation/tool/mcp/task/McpTaskToolCard.java` | `foundation/tool/mcp/task/mcp_task_tool_card.rs` | unchecked |
-| - | `core/foundation/tool/mcp/task/McpTaskToolCards.java` | `foundation/tool/mcp/task/mcp_task_tool_cards.rs` | unchecked |
+| - | `core/foundation/tool/mcp/task/McpTaskSupportMode.java` | `foundation/tool/mcp/task/mcp_task_support_mode.rs` | aligned |
+| - | `core/foundation/tool/mcp/task/McpTaskToolCard.java` | `foundation/tool/mcp/task/mcp_task_tool_card.rs` | aligned |
+| - | `core/foundation/tool/mcp/task/McpTaskToolCards.java` | `foundation/tool/mcp/task/mcp_task_tool_cards.rs` | aligned |
 | - | `core/runner/drunner/remoteclient/A2aCapableRemoteAgent.java` | `runner/drunner/remoteclient/a2a_capable_remote_agent.rs` | aligned |
 | - | `core/runner/drunner/remoteclient/StreamingRemoteAgent.java` | `runner/drunner/remoteclient/streaming_remote_agent.rs` | aligned |
 | - | `core/session/SessionStreamRefRegistry.java` | `session/session_stream_ref_registry.rs` | aligned |

@@ -174,9 +174,9 @@ core/foundation/tool/mcp/task/McpTaskRpcSteps.java	foundation/tool/mcp/task/mcp_
 core/foundation/tool/mcp/task/McpTaskState.java	foundation/tool/mcp/task/mcp_task_state.rs	aligned
 core/foundation/tool/mcp/task/McpTaskStatus.java	foundation/tool/mcp/task/mcp_task_status.rs	aligned
 core/foundation/tool/mcp/task/McpTaskStatusMessages.java	foundation/tool/mcp/task/mcp_task_status_messages.rs	aligned
-core/foundation/tool/mcp/task/McpTaskSupportMode.java	foundation/tool/mcp/task/mcp_task_support_mode.rs	unchecked
-core/foundation/tool/mcp/task/McpTaskToolCard.java	foundation/tool/mcp/task/mcp_task_tool_card.rs	unchecked
-core/foundation/tool/mcp/task/McpTaskToolCards.java	foundation/tool/mcp/task/mcp_task_tool_cards.rs	unchecked
+core/foundation/tool/mcp/task/McpTaskSupportMode.java	foundation/tool/mcp/task/mcp_task_support_mode.rs	aligned
+core/foundation/tool/mcp/task/McpTaskToolCard.java	foundation/tool/mcp/task/mcp_task_tool_card.rs	aligned
+core/foundation/tool/mcp/task/McpTaskToolCards.java	foundation/tool/mcp/task/mcp_task_tool_cards.rs	aligned
 core/runner/drunner/remoteclient/A2aCapableRemoteAgent.java	runner/drunner/remoteclient/a2a_capable_remote_agent.rs	aligned
 core/runner/drunner/remoteclient/StreamingRemoteAgent.java	runner/drunner/remoteclient/streaming_remote_agent.rs	aligned
 core/session/SessionStreamRefRegistry.java	session/session_stream_ref_registry.rs	aligned
