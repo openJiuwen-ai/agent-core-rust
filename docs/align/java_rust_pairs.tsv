@@ -38,7 +38,7 @@ core/duplexagent/async/progress/McpAsyncTaskProgressDeliveryLatch.java	duplexage
 core/duplexagent/async/progress/McpAsyncTaskProgressEventPublisher.java	duplexagent/async_tasks/progress/mcp_async_task_progress_event_publisher.rs	aligned
 core/duplexagent/async/progress/McpAsyncTaskProgressHolder.java	duplexagent/async_tasks/progress/mcp_async_task_progress_holder.rs	aligned
 core/duplexagent/async/rails/McpInputRespRail.java	duplexagent/async_tasks/rails/mcp_input_resp_rail.rs	aligned
-core/duplexagent/async/runner/McpAsyncTaskContext.java	duplexagent/async_tasks/runner/mcp_async_task_context.rs	unchecked
+core/duplexagent/async/runner/McpAsyncTaskContext.java	duplexagent/async_tasks/runner/mcp_async_task_context.rs	aligned
 core/duplexagent/async/runner/McpAsyncTaskPromptBuilder.java	duplexagent/async_tasks/runner/mcp_async_task_prompt_builder.rs	aligned
 core/duplexagent/async/runner/McpAsyncTaskRunner.java	duplexagent/async_tasks/runner/mcp_async_task_runner.rs	aligned
 core/duplexagent/async/tool/AsyncMcpTool.java	duplexagent/async_tasks/tool/async_mcp_tool.rs	aligned
