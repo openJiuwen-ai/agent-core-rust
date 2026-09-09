@@ -19,10 +19,10 @@ core/duplexagent/ability/DuplexMcpToolAdapter.java	duplexagent/ability/duplex_mc
 core/duplexagent/ability/RemoteA2aToolExecutor.java	duplexagent/ability/remote_a2a_tool_executor.rs	aligned
 core/duplexagent/ability/ToolCallJsonSupport.java	duplexagent/ability/tool_call_json_support.rs	aligned
 core/duplexagent/ability/ToolInfoListSupport.java	duplexagent/ability/tool_info_list_support.rs	aligned
-core/duplexagent/async/api/McpAsyncTaskContracts.java	duplexagent/async_tasks/api/mcp_async_task_contracts.rs	unchecked
-core/duplexagent/async/api/McpAsyncTaskOperations.java	duplexagent/async_tasks/api/mcp_async_task_operations.rs	unchecked
+core/duplexagent/async/api/McpAsyncTaskContracts.java	duplexagent/async_tasks/api/mcp_async_task_contracts.rs	aligned
+core/duplexagent/async/api/McpAsyncTaskOperations.java	duplexagent/async_tasks/api/mcp_async_task_operations.rs	aligned
 core/duplexagent/async/api/McpAsyncTaskProgressPayload.java	duplexagent/async_tasks/api/mcp_async_task_progress_payload.rs	unchecked
-core/duplexagent/async/api/McpAsyncTaskProgressQueryFormatter.java	duplexagent/async_tasks/api/mcp_async_task_progress_query_formatter.rs	unchecked
+core/duplexagent/async/api/McpAsyncTaskProgressQueryFormatter.java	duplexagent/async_tasks/api/mcp_async_task_progress_query_formatter.rs	aligned
 core/duplexagent/async/api/McpAsyncTaskProgressSupport.java	duplexagent/async_tasks/api/mcp_async_task_progress_support.rs	unchecked
 core/duplexagent/async/api/McpAsyncTaskPromptConfig.java	duplexagent/async_tasks/api/mcp_async_task_prompt_config.rs	unchecked
 core/duplexagent/async/api/McpAsyncTaskResultSink.java	duplexagent/async_tasks/api/mcp_async_task_result_sink.rs	unchecked
