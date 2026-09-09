@@ -90,8 +90,8 @@ core/duplexagent/react/BackgroundCompletionPolicy.java	duplexagent/react/backgro
 core/duplexagent/react/BackgroundHistoryRail.java	duplexagent/react/background_history_rail.rs	aligned
 core/duplexagent/react/ContextCommitPolicy.java	duplexagent/react/context_commit_policy.rs	aligned
 core/duplexagent/react/ContextWritePhase.java	duplexagent/react/context_write_phase.rs	aligned
-core/duplexagent/react/McpContinueReactA2aSettleSupport.java	duplexagent/react/mcp_continue_react_a2a_settle_support.rs	unchecked
-core/duplexagent/react/ProviderHistorySanitizeRail.java	duplexagent/react/provider_history_sanitize_rail.rs	unchecked
+core/duplexagent/react/McpContinueReactA2aSettleSupport.java	duplexagent/react/mcp_continue_react_a2a_settle_support.rs	aligned
+core/duplexagent/react/ProviderHistorySanitizeRail.java	duplexagent/react/provider_history_sanitize_rail.rs	aligned
 core/duplexagent/react/ReActTaskExecutor.java	duplexagent/react/react_task_executor.rs	unchecked
 core/duplexagent/react/ReactLoop.java	duplexagent/react/react_loop.rs	unchecked
 core/duplexagent/react/ReactRuntimeConfig.java	duplexagent/react/react_runtime_config.rs	unchecked
