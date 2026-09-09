@@ -166,6 +166,9 @@ impl TaskLifecyclePublisher {
                 e
             );
         }
+        // Java `Loggers.CONTROLLER.info("Published {} for task {}", payloadType,
+        // taskId)`.
+        log::info!("Published {} for task {}", payload_type, task_id);
     }
 
     /// Mirrors Java `handleTerminalChunkIfPresent(taskId, session, chunk)`:
@@ -203,13 +206,21 @@ impl TaskLifecyclePublisher {
     }
 
     /// Mirrors Java `areAllTasksCompleted(sessionId)`. Empty session-task list
-    /// -> `true` (Java logs a warning + returns true).
+    /// -> `true` (Java logs a warning + returns true). A task-manager ERROR
+    /// returns `false` (Java's catch block) — never signals completion on a
+    /// failed lookup.
     pub async fn are_all_tasks_completed(&self, session_id: &str) -> bool {
-        let session_tasks = self
+        let session_tasks = match self
             .task_manager
             .get_task(&TaskFilter::by_session_id(session_id))
             .await
-            .unwrap_or_default();
+        {
+            Ok(tasks) => tasks,
+            Err(e) => {
+                log::error!("Error checking task completion status: {}", e);
+                return false;
+            }
+        };
         if session_tasks.is_empty() {
             log::warn!(
                 "DuplexTaskScheduler: no tasks found for session {} when checking completion",
@@ -230,13 +241,26 @@ impl TaskLifecyclePublisher {
     /// terminal chunk to the session stream.
     pub async fn ensure_session_completion_signal(&self, session_id: &str) {
         if config_support::is_parallel_session_queries_enabled(Some(&*self.config.read().await)) {
+            log::debug!(
+                "Skipping session-level completion signal for session {} in parallel mode",
+                session_id
+            );
             return;
         }
         if !self.are_all_tasks_completed(session_id).await {
+            log::info!("Not all tasks completed, continue");
             return;
         }
+        log::info!(
+            "All tasks completed for session {}, sending completion signal",
+            session_id
+        );
         let session = self.session_registry.get_session(session_id).await;
         let Some(session) = session else {
+            log::warn!(
+                "Session {} not found, cannot send completion signal",
+                session_id
+            );
             return;
         };
         let chunk = ControllerOutputChunk::new(
@@ -257,5 +281,6 @@ impl TaskLifecyclePublisher {
                 e
             );
         }
+        log::info!("Completion signal sent for session {}", session_id);
     }
 }
