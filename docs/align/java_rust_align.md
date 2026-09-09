@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-10 02:31:56。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 02:36:55。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -204,9 +204,9 @@
 | - | `core/duplexagent/scheduler/SchedulerSessionRegistry.java` | `duplexagent/scheduler/scheduler_session_registry.rs` | aligned |
 | - | `core/duplexagent/scheduler/TaskExecutePipeline.java` | `duplexagent/scheduler/task_execute_pipeline.rs` | aligned |
 | - | `core/duplexagent/scheduler/TaskLifecyclePublisher.java` | `duplexagent/scheduler/task_lifecycle_publisher.rs` | aligned |
-| - | `core/duplexagent/schema/AsyncDelegationBridge.java` | `duplexagent/schema/async_delegation_bridge.rs` | unchecked |
-| - | `core/duplexagent/schema/AsyncDelegationBridgeRegistry.java` | `duplexagent/schema/async_delegation_bridge_registry.rs` | unchecked |
-| - | `core/duplexagent/schema/BackgroundCompletionPolicyResolver.java` | `duplexagent/schema/background_completion_policy_resolver.rs` | unchecked |
+| - | `core/duplexagent/schema/AsyncDelegationBridge.java` | `duplexagent/schema/async_delegation_bridge.rs` | aligned |
+| - | `core/duplexagent/schema/AsyncDelegationBridgeRegistry.java` | `duplexagent/schema/async_delegation_bridge_registry.rs` | aligned |
+| - | `core/duplexagent/schema/BackgroundCompletionPolicyResolver.java` | `duplexagent/schema/background_completion_policy_resolver.rs` | aligned |
 | - | `core/duplexagent/schema/BackgroundCompletionQueryFormatter.java` | `duplexagent/schema/background_completion_query_formatter.rs` | unchecked |
 | - | `core/duplexagent/schema/BackgroundCompletionQueryFormatterSource.java` | `duplexagent/schema/background_completion_query_formatter_source.rs` | unchecked |
 | - | `core/duplexagent/schema/BackgroundDelegationCompletionPayload.java` | `duplexagent/schema/background_delegation_completion_payload.rs` | aligned |
