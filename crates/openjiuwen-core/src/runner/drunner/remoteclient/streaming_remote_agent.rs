@@ -147,7 +147,9 @@ impl A2aCapableRemoteAgent for StreamingRemoteAgent {
             .client
             .invoke(inputs, timeout_seconds)
             .await
-            .map_err(|e| translate_remote_runtime(&self.agent_id, e, None))
+            // Java `invoke` catches `TimeoutException` with the invoke's own
+            // timeout — the kv carries `String.valueOf(timeoutSeconds)`.
+            .map_err(|e| translate_remote_runtime(&self.agent_id, e, Some(timeout_seconds)))
     }
 
     async fn invoke_streaming(
@@ -267,17 +269,35 @@ impl A2aCapableRemoteAgent for StreamingRemoteAgent {
     }
 }
 
-/// Translate a `RemoteClient` runtime error into a `BaseError` mirroring Java's
-/// `StreamingRemoteAgent.translateRuntime`: attach the `agent_id` param so the
-/// error context survives across the boundary.
-fn translate_remote_runtime(agent_id: &str, error: BaseError, _timeout: Option<f64>) -> BaseError {
-    let status = error.status();
-    let message = error.message().to_string();
-    build_error_with_kv(
-        status,
-        message,
-        &[("agent_id", serde_json::Value::String(agent_id.to_string()))],
-    )
+/// Translate a `RemoteClient` runtime error mirroring Java's
+/// `StreamingRemoteAgent.translateRuntime`: an existing `BaseError` passes
+/// through unchanged (Java rethrows it as-is). The one exception is a timeout:
+/// Java's client throws a raw `TimeoutException` and the facade wraps it via
+/// `timeoutError` → `REMOTE_AGENT_EXECUTION_TIMEOUT` + kv
+/// `{agent_id, timeout: String.valueOf(timeoutSeconds)}`; the rust client
+/// already encodes the status, so the facade re-attaches the same kv to reach
+/// the identical net shape. Cancellation has no rust analogue
+/// (`CancellationException` cannot cross the client seam) — cancel errors stay
+/// as the client encoded them.
+fn translate_remote_runtime(agent_id: &str, error: BaseError, timeout: Option<f64>) -> BaseError {
+    if error.status() == StatusCode::RemoteAgentExecutionTimeout {
+        return build_error_with_kv(
+            StatusCode::RemoteAgentExecutionTimeout,
+            error.message(),
+            &[
+                ("agent_id", serde_json::Value::String(agent_id.to_string())),
+                (
+                    "timeout",
+                    serde_json::Value::String(
+                        timeout
+                            .map(|t| serde_json::to_string(&t).unwrap_or_else(|_| "null".into()))
+                            .unwrap_or_else(|| "null".to_string()),
+                    ),
+                ),
+            ],
+        );
+    }
+    error
 }
 
 #[cfg(test)]
