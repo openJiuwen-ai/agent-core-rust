@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-10 05:12:09。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 05:16:46。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -275,7 +275,7 @@
 | - | `core/singleagent/rail/ToolCallInputsWithMeta.java` | `single_agent/rail/tool_call_inputs_with_meta.rs` | aligned |
 | - | `extensions/a2a/JiuwenA2aExtensionBootstrap.java` | - | no-mirror |
 | - | `extensions/a2a/client/A2ARemoteClient.java` | `extension/a2a/client/a2a_remote_client.rs` | unchecked |
-| - | `extensions/a2a/client/A2aClientSpecMapper.java` | `extension/a2a/client/a2a_client_spec_mapper.rs` | unchecked |
+| - | `extensions/a2a/client/A2aClientSpecMapper.java` | `extension/a2a/client/a2a_client_spec_mapper.rs` | aligned |
 | - | `extensions/a2a/client/A2aClientTaskSupport.java` | `extension/a2a/client/a2a_client_task_support.rs` | aligned |
 | - | `extensions/a2a/client/JiuwenA2aRemoteClientFactory.java` | `extension/a2a/client/jiuwen_a2a_remote_client_factory.rs` | aligned |
 | - | `extensions/a2a/client/JiuwenA2aRemoteClientProvider.java` | `extension/a2a/client/jiuwen_a2a_remote_client_provider.rs` | aligned |
@@ -288,14 +288,14 @@
 | - | `extensions/a2a/client/merge/A2aMergeEventWalk.java` | `extension/a2a/client/merge/a2a_merge_event_walk.rs` | aligned |
 | - | `extensions/a2a/client/merge/A2aMergeRouteHints.java` | `extension/a2a/client/merge/a2a_merge_route_hints.rs` | aligned |
 | - | `extensions/a2a/client/merge/A2aMergeToolGate.java` | `extension/a2a/client/merge/a2a_merge_tool_gate.rs` | aligned |
-| - | `extensions/a2a/client/merge/MergedA2aResult.java` | `extension/a2a/client/merge/merged_a2a_result.rs` | unchecked |
+| - | `extensions/a2a/client/merge/MergedA2aResult.java` | `extension/a2a/client/merge/merged_a2a_result.rs` | aligned |
 | - | `extensions/a2a/common/A2AAgentCardAdapter.java` | `extension/a2a/common/a2a_agent_card_adapter.rs` | aligned |
 | - | `extensions/a2a/common/A2ATransformer.java` | `extension/a2a/common/a2a_transformer.rs` | unchecked |
 | - | `extensions/a2a/common/A2aArtifactStatus.java` | `extension/a2a/common/a2a_artifact_status.rs` | aligned |
 | - | `extensions/a2a/common/A2aConstants.java` | `extension/a2a/common/a2a_constants.rs` | aligned |
 | - | `extensions/a2a/common/A2aJsonTraceLog.java` | `extension/a2a/common/a2a_json_trace_log.rs` | aligned |
 | - | `extensions/a2a/common/A2aMapUtils.java` | `extension/a2a/common/a2a_map_utils.rs` | aligned |
-| - | `extensions/a2a/common/A2aSdkAgentCardFactory.java` | `extension/a2a/common/a2a_sdk_agent_card_factory.rs` | unchecked |
+| - | `extensions/a2a/common/A2aSdkAgentCardFactory.java` | `extension/a2a/common/a2a_sdk_agent_card_factory.rs` | aligned |
 | - | `extensions/a2a/common/A2aTimingLog.java` | `extension/a2a/common/a2a_timing_log.rs` | aligned |
 | - | `extensions/a2a/common/A2aUrlUtils.java` | `extension/a2a/common/a2a_url_utils.rs` | aligned |
 | - | `extensions/a2a/server/A2aAgentCardBuilder.java` | `extension/a2a/server/a2a_agent_card_builder.rs` | unchecked |
