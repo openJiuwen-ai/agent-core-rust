@@ -167,10 +167,18 @@ impl ParallelCoordinator {
                 CoordinatorResult::from_llm(pending, completed_results)
             }
             // `invoke` returned `Err` (e.g. `invoke_plan_model_only` failed) -
-            // mirrors Java's exceptionally-completed `CompletableFuture`.
+            // mirrors Java's exceptionally-completed `CompletableFuture`: the
+            // result carries the raw cause message (`e.getMessage()`), the log
+            // line carries the prefix.
             Ok(Ok(Err(e))) => {
                 Loggers::controller().error(&format!("LLM fallback failed: {}", e));
-                CoordinatorResult::error(format!("LLM fallback failed: {}", e), completed_results)
+                CoordinatorResult::error(e, completed_results)
+            }
+            // Handle cancelled before being awaited - mirrors Java's
+            // `CancellationException` catch.
+            Ok(Err(e)) if e.is_cancelled() => {
+                Loggers::controller().error("LLM future cancelled unexpectedly during fallback");
+                CoordinatorResult::error("LLM cancelled".to_string(), completed_results)
             }
             Ok(Err(_)) => {
                 Loggers::controller().error("LLM fallback failed");
@@ -361,5 +369,31 @@ mod tests {
             .coordinate("q", &match_ctx(), &Event::new(EventType::Input), session())
             .await;
         assert!(result.is_llm());
+    }
+
+    struct FailingInvoker;
+    #[async_trait::async_trait]
+    impl PlanInvoker for FailingInvoker {
+        async fn invoke(
+            &self,
+            _event: Event,
+            _session: Arc<AgentSessionApi>,
+        ) -> Result<LlmPendingResult, String> {
+            Err("boom".to_string())
+        }
+    }
+
+    #[tokio::test]
+    async fn llm_failure_error_message_is_raw_cause() {
+        // Java `CoordinatorResult.error(e.getMessage(), ...)` — the raw cause
+        // message, no "LLM fallback failed: " prefix on the result.
+        let reg = registry(vec![StubMatcher::new("a", 1, false).with_delay(5)]);
+        let mut coord =
+            ParallelCoordinator::new_with_timeout(&reg, Arc::new(FailingInvoker), 5.0);
+        let result = coord
+            .coordinate("q", &match_ctx(), &Event::new(EventType::Input), session())
+            .await;
+        assert!(result.is_error());
+        assert_eq!(result.error_message(), Some("boom"));
     }
 }
