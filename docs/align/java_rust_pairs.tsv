@@ -29,7 +29,7 @@ core/duplexagent/async/api/McpAsyncTaskResultSink.java	duplexagent/async_tasks/a
 core/duplexagent/async/api/McpAsyncTaskResultSinkSource.java	duplexagent/async_tasks/api/mcp_async_task_result_sink_source.rs	aligned
 core/duplexagent/async/client/AsyncMcpClients.java	duplexagent/async_tasks/client/async_mcp_clients.rs	aligned
 core/duplexagent/async/input/McpInputRespCompletion.java	duplexagent/async_tasks/input/mcp_input_resp_completion.rs	aligned
-core/duplexagent/async/input/McpInputRespJsonUtil.java	duplexagent/async_tasks/input/mcp_input_resp_json_util.rs	unchecked
+core/duplexagent/async/input/McpInputRespJsonUtil.java	duplexagent/async_tasks/input/mcp_input_resp_json_util.rs	aligned
 core/duplexagent/async/input/McpPendingInputRegistry.java	duplexagent/async_tasks/input/mcp_pending_input_registry.rs	unchecked
 core/duplexagent/async/input/McpPendingInputResumeGuard.java	duplexagent/async_tasks/input/mcp_pending_input_resume_guard.rs	unchecked
 core/duplexagent/async/input/McpPendingInputSnapshot.java	duplexagent/async_tasks/input/mcp_pending_input_snapshot.rs	unchecked
