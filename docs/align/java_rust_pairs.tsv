@@ -179,8 +179,8 @@ core/foundation/tool/mcp/task/McpTaskToolCard.java	foundation/tool/mcp/task/mcp_
 core/foundation/tool/mcp/task/McpTaskToolCards.java	foundation/tool/mcp/task/mcp_task_tool_cards.rs	unchecked
 core/runner/drunner/remoteclient/A2aCapableRemoteAgent.java	runner/drunner/remoteclient/a2a_capable_remote_agent.rs	unchecked
 core/runner/drunner/remoteclient/StreamingRemoteAgent.java	runner/drunner/remoteclient/streaming_remote_agent.rs	unchecked
-core/session/SessionStreamRefRegistry.java	session/session_stream_ref_registry.rs	unchecked
-core/session/TaskScopedAgentSessionApi.java	session/task_scoped_agent_session_api.rs	unchecked
+core/session/SessionStreamRefRegistry.java	session/session_stream_ref_registry.rs	aligned
+core/session/TaskScopedAgentSessionApi.java	session/task_scoped_agent_session_api.rs	aligned
 core/singleagent/rail/ToolCallInputsWithMeta.java	single_agent/rail/tool_call_inputs_with_meta.rs	unchecked
 extensions/a2a/client/A2ARemoteClient.java	extension/a2a/client/a2a_remote_client.rs	unchecked
 extensions/a2a/client/A2aClientSpecMapper.java	extension/a2a/client/a2a_client_spec_mapper.rs	unchecked
