@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-09 20:13:16。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-09 20:18:36。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -130,7 +130,7 @@
 | - | `core/duplexagent/async/rails/McpInputRespRail.java` | `duplexagent/async_tasks/rails/mcp_input_resp_rail.rs` | aligned |
 | - | `core/duplexagent/async/runner/McpAsyncTaskContext.java` | `duplexagent/async_tasks/runner/mcp_async_task_context.rs` | unchecked |
 | - | `core/duplexagent/async/runner/McpAsyncTaskPromptBuilder.java` | `duplexagent/async_tasks/runner/mcp_async_task_prompt_builder.rs` | aligned |
-| - | `core/duplexagent/async/runner/McpAsyncTaskRunner.java` | `duplexagent/async_tasks/runner/mcp_async_task_runner.rs` | unchecked |
+| - | `core/duplexagent/async/runner/McpAsyncTaskRunner.java` | `duplexagent/async_tasks/runner/mcp_async_task_runner.rs` | aligned |
 | - | `core/duplexagent/async/tool/AsyncMcpTool.java` | `duplexagent/async_tasks/tool/async_mcp_tool.rs` | aligned |
 | - | `core/duplexagent/base/DuplexControllerApi.java` | `duplexagent/base/duplex_controller_api.rs` | unchecked |
 | - | `core/duplexagent/base/DuplexControllerConfig.java` | `duplexagent/base/duplex_controller_config.rs` | unchecked |

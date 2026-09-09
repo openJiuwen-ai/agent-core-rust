@@ -649,17 +649,11 @@ fn content_keys(content: &Value) -> String {
     }
 }
 
-/// Fresh correlation id (mirrors java `UUID.randomUUID().toString()`).
+/// Fresh correlation id (mirrors java `UUID.randomUUID().toString()` — the
+/// canonical 8-4-4-4-12 form reaches progress payloads / A2A messages, so the
+/// format is observable and must match java).
 fn new_correlation_id() -> String {
-    // Mirror the java canonical 8-4-4-4-12 form. `Math.random` is unavailable
-    // (workflow sandbox); a thread-local counter plus a process start tick is
-    // not needed here — correlation ids only need to be unique within the
-    // pending-input registry for the task lifetime, so a monotonic counter
-    // combined with the task id is sufficient and deterministic.
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!("mcp-input-{}", n)
+    uuid::Uuid::new_v4().to_string()
 }
 
 #[cfg(test)]
@@ -781,6 +775,8 @@ mod tests {
         let a = new_correlation_id();
         let b = new_correlation_id();
         assert_ne!(a, b);
-        assert!(a.starts_with("mcp-input-"));
+        // Mirrors java `UUID.randomUUID().toString()` (8-4-4-4-12 form).
+        assert_eq!(a.len(), 36);
+        assert_eq!(&a[8..9], "-");
     }
 }
