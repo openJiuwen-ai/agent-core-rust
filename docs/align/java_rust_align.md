@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-10 03:13:08。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 03:17:45。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -234,9 +234,9 @@
 | - | `core/duplexagent/schema/ResultTypeKeys.java` | `duplexagent/schema/result_type_keys.rs` | aligned |
 | - | `core/duplexagent/schema/SyntheticTaContent.java` | `duplexagent/schema/synthetic_ta_content.rs` | aligned |
 | - | `core/duplexagent/stream/AgentStreamEvent.java` | `duplexagent/stream/agent_stream_event.rs` | aligned |
-| - | `core/duplexagent/stream/AgentStreamEventEmitter.java` | `duplexagent/stream/agent_stream_event_emitter.rs` | unchecked |
+| - | `core/duplexagent/stream/AgentStreamEventEmitter.java` | `duplexagent/stream/agent_stream_event_emitter.rs` | aligned |
 | - | `core/duplexagent/stream/AgentStreamEventType.java` | `duplexagent/stream/agent_stream_event_type.rs` | aligned |
-| - | `core/duplexagent/stream/AgentStreamSessionSupport.java` | `duplexagent/stream/agent_stream_session_support.rs` | unchecked |
+| - | `core/duplexagent/stream/AgentStreamSessionSupport.java` | `duplexagent/stream/agent_stream_session_support.rs` | aligned |
 | - | `core/duplexagent/ua/NoOpUaCommitListener.java` | `duplexagent/ua/no_op_ua_commit_listener.rs` | aligned |
 | - | `core/duplexagent/ua/SessionUaGate.java` | `duplexagent/ua/session_ua_gate.rs` | aligned |
 | - | `core/duplexagent/ua/UaCommitHelper.java` | `duplexagent/ua/ua_commit_helper.rs` | aligned |
