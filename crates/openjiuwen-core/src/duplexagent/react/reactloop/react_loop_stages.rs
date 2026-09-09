@@ -440,6 +440,11 @@ impl<'a> ReactLoopStages<'a> {
             merged.extend(released_gated);
             tool_messages = merged;
         }
+        // Java gates this on `hostSuperseded || isCurrentHostSuperseded(session)`
+        // only; the abandoned/placeholder extension via
+        // `should_cooperative_finish_after_tools` is the documented clone-engine
+        // adaptation (see react_loop.rs) — Java reaches the same stop through the
+        // placeholder scan's host-superseded mark, which rust peers can miss.
         let barge_finish = host_superseded
             || session
                 .map(|s| {

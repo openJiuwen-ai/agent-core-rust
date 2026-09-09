@@ -289,6 +289,16 @@ impl ReactLoop {
 
     /// Same-agent barge cooperative stop after tools: host superseded, or any
     /// just-finished call was abandoned / closed with T*A* by a newer turn.
+    ///
+    /// **Documented adaptation**: Java `ReactLoopStages.executeToolPhase` gates
+    /// this branch on `hostSuperseded || isCurrentHostSuperseded(session)` only
+    /// (Java's placeholder scan marks the old host superseded, so the
+    /// abandoned/placeholder cases surface through the superseded flag). Rust's
+    /// clone-based engine can hand a stale peer buffer to the barge scan, so
+    /// the host mark can be missed — the extra `is_abandoned_call` /
+    /// `had_placeholder` checks (plus the compensating
+    /// `SupersededHostTaskStore::mark` in `execute_tool_phase`) recover the
+    /// same cooperative stop without the Java shared-buffer visibility.
     pub fn should_cooperative_finish_after_tools(
         session: &crate::session::agent_session::AgentSessionApi,
         tool_messages: &[ToolMessage],

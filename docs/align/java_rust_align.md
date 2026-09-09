@@ -1,6 +1,6 @@
 # Java ↔ Rust 对齐进度
 
-生成时间: 2026-09-10 01:55:37。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
+生成时间: 2026-09-10 02:01:16。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。
 
 | # | java 文件 | rust 文件 | 状态 |
 |---|-----------|-----------|------|
@@ -191,7 +191,7 @@
 | - | `core/duplexagent/react/reactloop/ReactContextWriteSupport.java` | `duplexagent/react/reactloop/react_context_write_support.rs` | aligned |
 | - | `core/duplexagent/react/reactloop/ReactForceFinishSupport.java` | `duplexagent/react/reactloop/react_force_finish_support.rs` | aligned |
 | - | `core/duplexagent/react/reactloop/ReactGatedToolSupport.java` | `duplexagent/react/reactloop/react_gated_tool_support.rs` | aligned |
-| - | `core/duplexagent/react/reactloop/ReactLoopStages.java` | `duplexagent/react/reactloop/react_loop_stages.rs` | unchecked |
+| - | `core/duplexagent/react/reactloop/ReactLoopStages.java` | `duplexagent/react/reactloop/react_loop_stages.rs` | adaptation |
 | - | `core/duplexagent/react/reactloop/ReactLoopStreamSupport.java` | `duplexagent/react/reactloop/react_loop_stream_support.rs` | unchecked |
 | - | `core/duplexagent/react/reactloop/ReactLoopUtils.java` | `duplexagent/react/reactloop/react_loop_utils.rs` | unchecked |
 | - | `core/duplexagent/react/reactloop/ReactModelInvoke.java` | `duplexagent/react/reactloop/react_model_invoke.rs` | unchecked |
