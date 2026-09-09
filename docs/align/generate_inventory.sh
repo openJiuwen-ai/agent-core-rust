@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
-# 生成 java(rust 镜像) 对齐库存清单 docs/align/java_rust_align.md
+# 生成 java(rust 镜像) 对齐库存:
+#   docs/align/java_rust_align.md  — 全量表格(含 no-mirror 行)
+#   docs/align/java_rust_pairs.tsv — 仅镜像对: java<TAB>rust<TAB>status (loop 消费)
 # 匹配策略: java 文件名 CamelCase → 去下划线小写归一化, 与 rust 文件名归一化比对
-# (对 ReAct/A2a/OpenJiuwen 等缩写分词无歧义); 包路径按镜像规则优先, 找不到再全局唯一命中.
+# (对 ReAct/A2a/OpenJiuwen 等缩写分词无歧义); 归一化重名时按包镜像规则优先,
+# 仍无法判定则标记 ambiguous.
 set -euo pipefail
 
 JAVA_ROOT=/home/caoxiya/code/Jiuwen-BBP/openjiuwen_extension/src/main/java/com/openjiuwen
 RUST_ROOT=/home/caoxiya/code/agent-core-rust/crates/openjiuwen-core/src
-OUT=/home/caoxiya/code/agent-core-rust/docs/align/java_rust_align.md
+OUT_MD=/home/caoxiya/code/agent-core-rust/docs/align/java_rust_align.md
+OUT_TSV=/home/caoxiya/code/agent-core-rust/docs/align/java_rust_pairs.tsv
 RUST_INDEX=$(mktemp)
-JAVA_LIST=$(mktemp)
 
 # 归一化: 去掉下划线并小写
 norm() { echo "$1" | tr -d '_' | tr '[:upper:]' '[:lower:]'; }
 
-# rust 文件名归一化索引 (rel-path)
+# rust 文件名归一化索引 (norm<TAB>rel-path)
 find "$RUST_ROOT" -name '*.rs' -not -path '*/target/*' | while read -r p; do
     rel=${p#"$RUST_ROOT"/}
     base=$(basename "$rel" .rs)
@@ -28,11 +31,12 @@ ALIGNED=$(for a in $ALIGNED_RAW; do norm "$a"; done)
 {
 echo "# Java ↔ Rust 对齐进度"
 echo
-echo "生成时间: $(date '+%F %T')。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), no-mirror=rust 无镜像。"
+echo "生成时间: $(date '+%F %T')。unchecked=待逐对对比, aligned=已对齐, adaptation=已对齐(有文档化适配), ambiguous=归一化重名待人工确认, no-mirror=rust 无镜像。"
 echo
 echo "| # | java 文件 | rust 文件 | 状态 |"
 echo "|---|-----------|-----------|------|"
-} > "$OUT"
+} > "$OUT_MD"
+: > "$OUT_TSV"
 
 find "$JAVA_ROOT" -name '*.java' | sort | while read -r j; do
     rel=${j#"$JAVA_ROOT"/}
@@ -40,12 +44,12 @@ find "$JAVA_ROOT" -name '*.java' | sort | while read -r j; do
     n=$(norm "$base")
     hits=$(grep -P "^$n\t" "$RUST_INDEX" | cut -f2 || true)
     if [ -z "$hits" ]; then
-        printf '| - | `%s` | — | no-mirror |\n' "$rel" >> "$OUT"
+        printf '| - | `%s` | - | no-mirror |\n' "$rel" >> "$OUT_MD"
         continue
     fi
     n_hits=$(echo "$hits" | wc -l)
     if [ "$n_hits" -gt 1 ]; then
-        # 包路径镜像规则优先: core/X/... -> X/... (含 context->context_engine 等例外)
+        # 包路径镜像规则优先: core/X/... -> X/... (含例外表)
         dir=$(dirname "$rel")
         case "$dir" in
             core/context/*) want="context_engine";;
@@ -60,8 +64,9 @@ find "$JAVA_ROOT" -name '*.java' | sort | while read -r j; do
     fi
     st="unchecked"
     for a in $ALIGNED; do [ "$a" = "$n" ] && st="aligned" && break; done
-    printf '| - | `%s` | `%s` | %s |\n' "$rel" "$pick" "$st" >> "$OUT"
+    printf '| - | `%s` | `%s` | %s |\n' "$rel" "$pick" "$st" >> "$OUT_MD"
+    printf '%s\t%s\t%s\n' "$rel" "$pick" "$st" >> "$OUT_TSV"
 done
 
-rm -f "$RUST_INDEX" "$JAVA_LIST"
-echo "written: $OUT"
+rm -f "$RUST_INDEX"
+echo "written: $OUT_MD / $OUT_TSV ($(wc -l < "$OUT_TSV") mirror pairs)"
