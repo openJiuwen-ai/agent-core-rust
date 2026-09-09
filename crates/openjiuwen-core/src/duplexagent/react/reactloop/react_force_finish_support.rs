@@ -75,26 +75,26 @@ pub(crate) fn background_staging_handoff_finish() -> Value {
 }
 
 /// Mirror Java `ReactLoop.resolveDeferredA2aTaskId(session)`.
+///
+/// Java guards the state-map lookup on a non-blank host task id but ALWAYS
+/// falls through to `DeferredA2aHandoffSettle.currentA2aTaskId()` at the end —
+/// a missing host id does not short-circuit the fallback.
 pub(crate) fn resolve_deferred_a2a_task_id(session: Option<&AgentSessionApi>) -> Option<String> {
     use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
-    let host_task_id = rrc::current_task_id()?;
-    if host_task_id.is_empty() {
-        return None;
-    }
-    if let Some(session) = session {
-        if let Some(Value::Object(map)) = session
-            .get_state(InFlightDelegationKeys::STATE_HOST_A2A_TASK_MAP)
-            .as_ref()
-            .map(|v| v.clone())
-            .as_ref()
-        {
-            if let Some(value) = map.get(&host_task_id) {
-                let s = match value {
-                    Value::String(s) => s.clone(),
-                    other => other.to_string(),
-                };
-                if !s.trim().is_empty() {
-                    return Some(s);
+    if let (Some(session), Some(host_task_id)) = (session, rrc::current_task_id().as_deref()) {
+        if !host_task_id.trim().is_empty() {
+            if let Some(Value::Object(map)) = session
+                .get_state(InFlightDelegationKeys::STATE_HOST_A2A_TASK_MAP)
+                .as_ref()
+            {
+                if let Some(value) = map.get(host_task_id) {
+                    let s = match value {
+                        Value::String(s) => s.clone(),
+                        other => other.to_string(),
+                    };
+                    if !s.trim().is_empty() {
+                        return Some(s);
+                    }
                 }
             }
         }
@@ -158,8 +158,11 @@ pub(crate) fn publish_staging_as_background_completion(
             continue;
         }
         let tool_name = resolve_tool_name_for_call(Some(session), call_id, tool_message);
+        // Java `toolMessage.getContentAsString()`: a null content yields ""
+        // (not the literal "null").
         let output = match &tool_message.content {
             Value::String(s) => s.clone(),
+            Value::Null => String::new(),
             other => other.to_string(),
         };
         let mut normalized = Map::new();
@@ -167,14 +170,7 @@ pub(crate) fn publish_staging_as_background_completion(
             "result_type".to_string(),
             Value::String("answer".to_string()),
         );
-        normalized.insert(
-            "output".to_string(),
-            if output.is_empty() {
-                Value::String(String::new())
-            } else {
-                Value::String(output)
-            },
-        );
+        normalized.insert("output".to_string(), Value::String(output));
         let existing = InFlightDelegationRegistry::get(session, call_id);
         let user_query = existing
             .as_ref()
@@ -202,6 +198,12 @@ pub(crate) fn publish_staging_as_background_completion(
         }
         InFlightDelegationRegistry::complete(session, call_id);
         last_finish = Some(background_staging_handoff_finish());
+        log::info!(
+            "Published staging U*d with A2A handoff pending settle callId={}, toolName={}, a2aTaskId={}",
+            call_id,
+            tool_name,
+            a2a_task_id.as_deref().unwrap_or("null")
+        );
     }
     last_finish
 }
@@ -320,10 +322,10 @@ pub(crate) async fn maybe_commit_background_progress_before_force_finish(
     if query.trim().is_empty() {
         return;
     }
-    if rrc::get_remote_delegation_progress_stage()
-        .as_deref()
-        .map(|s| s.is_empty())
-        .unwrap_or(true)
+    // Java checks `getRemoteDelegationProgressStage() == null` — only a NULL
+    // stage falls to the query predicates; a bound empty-string stage does
+    // not (and still commits).
+    if rrc::get_remote_delegation_progress_stage().is_none()
         && !RemoteDelegationProgressPayload::is_remote_delegation_progress_query(query)
         && !McpAsyncTaskProgressPayload::is_mcp_async_task_progress_query(query)
     {
@@ -499,5 +501,21 @@ mod tests_moved {
             super::super::super::reactloop::react_force_finish_support::force_finish_if_host_superseded(&mut ctx, None, &[], "test"),
             None
         );
+    }
+
+    #[tokio::test]
+    async fn resolve_deferred_falls_to_current_without_host_task() {
+        // Java: a missing/blank host task id skips only the state-map lookup;
+        // the final `DeferredA2aHandoffSettle.currentA2aTaskId()` still runs.
+        use crate::duplexagent::schema::deferred_a2a_handoff_settle;
+        let session = AgentSessionApi::with_id(Some("ff-sess"));
+        deferred_a2a_handoff_settle::bind_a2a_task_id(Some("a2a-cur".to_string()), async {
+            assert_eq!(
+                super::super::super::reactloop::react_force_finish_support::resolve_deferred_a2a_task_id(Some(&session))
+                    .as_deref(),
+                Some("a2a-cur")
+            );
+        })
+        .await;
     }
 }

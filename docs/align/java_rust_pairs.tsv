@@ -98,8 +98,8 @@ core/duplexagent/react/ReactRuntimeConfig.java	duplexagent/react/react_runtime_c
 core/duplexagent/react/TaskScopedModelFilterRail.java	duplexagent/react/task_scoped_model_filter_rail.rs	aligned
 core/duplexagent/react/ToolExposurePolicy.java	duplexagent/react/tool_exposure_policy.rs	aligned
 core/duplexagent/react/reactloop/ReactContextWriteSupport.java	duplexagent/react/reactloop/react_context_write_support.rs	aligned
-core/duplexagent/react/reactloop/ReactForceFinishSupport.java	duplexagent/react/reactloop/react_force_finish_support.rs	unchecked
-core/duplexagent/react/reactloop/ReactGatedToolSupport.java	duplexagent/react/reactloop/react_gated_tool_support.rs	unchecked
+core/duplexagent/react/reactloop/ReactForceFinishSupport.java	duplexagent/react/reactloop/react_force_finish_support.rs	aligned
+core/duplexagent/react/reactloop/ReactGatedToolSupport.java	duplexagent/react/reactloop/react_gated_tool_support.rs	aligned
 core/duplexagent/react/reactloop/ReactLoopStages.java	duplexagent/react/reactloop/react_loop_stages.rs	unchecked
 core/duplexagent/react/reactloop/ReactLoopStreamSupport.java	duplexagent/react/reactloop/react_loop_stream_support.rs	unchecked
 core/duplexagent/react/reactloop/ReactLoopUtils.java	duplexagent/react/reactloop/react_loop_utils.rs	unchecked

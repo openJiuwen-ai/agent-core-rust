@@ -44,7 +44,12 @@ pub(crate) fn try_prepare_gated_tool_resume(
         if entry.is_resumable() {
             reg.approve(sid, &entry.call_id);
         }
-        let approved = reg.get(sid, &entry.call_id)?;
+        // Java `if (approved == null || !approved.isApproved()) continue;` —
+        // a missing row (e.g. concurrently completed) skips only this entry,
+        // it does not abort the whole resume.
+        let Some(approved) = reg.get(sid, &entry.call_id) else {
+            continue;
+        };
         if !approved.is_approved() {
             continue;
         }
@@ -89,6 +94,7 @@ pub(crate) fn resolve_gated_resume_user_query(
 
 /// Mirror Java `ReactGatedToolSupport.toolCallIdsOf(AssistantMessage)`: the
 /// non-blank tool-call ids of an assistant turn (preserving first-seen order).
+/// Java adds the RAW id — only the blank check applies, no trim.
 pub(crate) fn tool_call_ids_of(
     assistant: &crate::foundation::llm::message::AssistantMessage,
 ) -> HashSet<String> {
@@ -97,7 +103,7 @@ pub(crate) fn tool_call_ids_of(
         for tc in calls {
             if let Some(id) = tc.id.as_deref() {
                 if !id.trim().is_empty() {
-                    ids.insert(id.trim().to_string());
+                    ids.insert(id.to_string());
                 }
             }
         }
@@ -370,6 +376,16 @@ mod tests_moved {
             &ids,
             &[],
         );
+    }
+
+    #[test]
+    fn tool_call_ids_of_keeps_raw_ids_like_java() {
+        // Java adds the raw (untrimmed) id — only the blank check applies.
+        let assistant =
+            AssistantMessage::with_tool_calls("", vec![ToolCall::new(" call-1 ", "fn", "{}")]);
+        let ids =
+            super::super::super::reactloop::react_gated_tool_support::tool_call_ids_of(&assistant);
+        assert!(ids.contains(" call-1 "));
     }
 
     // ---- force-finish helper tests ---------------------------------------
