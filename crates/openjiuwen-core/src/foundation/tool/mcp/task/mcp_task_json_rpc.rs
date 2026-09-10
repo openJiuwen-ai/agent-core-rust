@@ -129,10 +129,10 @@ pub fn parse_task_state(response: &Value) -> Result<McpTaskState, String> {
     let poll_interval = first_present(obj, &["pollIntervalMs", "pollInterval"])
         .and_then(long_value)
         .unwrap_or(1_000);
-    let ttl = obj
-        .get("ttlMs")
-        .or_else(|| obj.get("ttl"))
-        .and_then(long_value);
+    // Java reads `ttlMs` and only falls back to `ttl` when the value is
+    // absent/null (`firstPresent` semantics — a JSON null `ttlMs` falls
+    // through to `ttl`).
+    let ttl = first_present(obj, &["ttlMs", "ttl"]).and_then(long_value);
     let status_message = obj.get("statusMessage").and_then(value_to_string);
     // Java `mapValue`: null / missing / non-map values all become an empty
     // map, so normalize here before constructing the state.
@@ -140,7 +140,11 @@ pub fn parse_task_state(response: &Value) -> Result<McpTaskState, String> {
         Some(v) if v.is_object() => v.clone(),
         _ => serde_json::json!({}),
     };
-    let final_result = obj.get("result").or_else(|| obj.get("error")).cloned();
+    // Java: `result` first; only when result is null does `error` take over.
+    let final_result = match obj.get("result").filter(|v| !v.is_null()) {
+        Some(r) => Some(r.clone()),
+        None => obj.get("error").filter(|v| !v.is_null()).cloned(),
+    };
     let pending_user_choice = boolean_or_none(obj.get("pending_user_choice"));
 
     let mut state = McpTaskState::new(
@@ -206,7 +210,12 @@ pub fn first_elicitation_request(input_requests: &Value) -> Option<InputRequestE
             );
             continue;
         }
-        let params = req.get("params").cloned().unwrap_or(Value::Null);
+        // Java `mapValue(params)`: an object passes through; null / non-map
+        // values coerce to an empty map.
+        let params = match req.get("params") {
+            Some(v) if v.is_object() => v.clone(),
+            _ => serde_json::json!({}),
+        };
         return Some(InputRequestEntry {
             key: key.clone(),
             params,
@@ -223,8 +232,11 @@ pub fn elicit_result_to_input_response(result: &ElicitResult) -> Value {
         "action".to_string(),
         Value::String(result.action.as_str().to_string()),
     );
+    // Java `result.content() != null && !result.content().isEmpty()` — an
+    // empty content list is omitted.
     if let Some(content) = &result.content {
-        if !content.is_null() {
+        let empty_list = content.as_array().map_or(false, |a| a.is_empty());
+        if !content.is_null() && !empty_list {
             response.insert("content".to_string(), content.clone());
         }
     }

@@ -21,6 +21,7 @@ use tokio::sync::Mutex;
 
 use crate::context_engine::engine::ContextEngine;
 use crate::controller::base::Controller;
+use crate::session::session::Session;
 use crate::controller::config::ControllerConfig;
 use crate::controller::modules::event_handler::EventHandler;
 use crate::controller::modules::event_queue::EventQueue;
@@ -108,5 +109,47 @@ impl Controller {
     /// Mirrors Java `ControllerAccess.setStarted(controller, started)`.
     pub fn set_started(&self, started: bool) {
         *self.started.blocking_lock() = started;
+    }
+
+    /// Mirrors Java `ControllerAccess.restoreTaskManagerState(controller, session)`
+    /// (reflectively invokes the base Controller's package-private restore; rust
+    /// exposes it as an ordinary pub method over the `pub(crate)` base fn).
+    pub async fn restore_task_manager_state(&self, session_id: &str, session: &Session) -> bool {
+        self.restore_task_manager_state_inner(session_id, session).await
+    }
+
+    /// Mirrors Java `ControllerAccess.saveTaskManagerState(controller, session)`.
+    /// Java's clear-first-then-set (`updateState(Map.of("controller", null))`
+    /// before the real update) cleans stale nested keys under a merging
+    /// `updateState`; rust `update_global` replaces the whole `controller`
+    /// key in one insert, so a single update is equivalent.
+    pub async fn save_task_manager_state(&self, session: &mut Session) {
+        self.save_task_manager_state_inner(session).await
+    }
+
+    /// Mirrors Java `ControllerAccess.emitCompletionSignalIfIdle(controller,
+    /// session)`: query the session tasks; when no SUBMITTED/WORKING task
+    /// remains, write the all-tasks-processed completion chunk.
+    pub async fn emit_completion_signal_if_idle(&self, session: &Session) {
+        use crate::controller::schema::controller_output::{ControllerOutputChunk, ControllerOutputPayload};
+        use crate::controller::task::{TaskFilter, TaskStatus};
+        let session_id = session.get_session_id().to_string();
+        let tasks = self.task_manager.get_task(&TaskFilter::by_session_id(&session_id)).await.unwrap_or_default();
+        let has_active = tasks
+            .iter()
+            .any(|t| t.status == TaskStatus::Submitted || t.status == TaskStatus::Working);
+        if has_active {
+            return;
+        }
+        let chunk = ControllerOutputChunk::new(
+            0,
+            ControllerOutputPayload::all_tasks_processed("All tasks have been successfully processed"),
+        )
+        .with_last_chunk();
+        let _ = session.write_stream(chunk.to_output_schema()).await;
+        log::info!(
+            "Immediate completion signal sent for idle session {}",
+            session_id
+        );
     }
 }

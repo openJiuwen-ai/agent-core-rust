@@ -284,43 +284,35 @@ pub fn get_remote_delegation_progress_payload() -> Option<RemoteDelegationProgre
 }
 
 /// Stage from bound payload (if non-blank), else thread/task-local stage string.
-/// Mirrors Java `remoteProgressStage()`.
+/// Mirrors Java `remoteProgressStage()` — the raw payload stage is returned
+/// (Java does not trim the value it reads).
 pub fn remote_progress_stage() -> Option<String> {
     if let Some(payload) = get_remote_delegation_progress_payload() {
-        let stage = payload.stage.trim();
-        if !stage.is_empty() {
-            return Some(stage.to_string());
+        if !payload.stage.trim().is_empty() {
+            return Some(payload.stage);
         }
     }
     get_remote_delegation_progress_stage()
 }
 
-/// Mirrors Java `remoteProgressMessage()`.
+/// Mirrors Java `remoteProgressMessage()` (null-check only; blank values pass).
 pub fn remote_progress_message() -> Option<String> {
-    get_remote_delegation_progress_payload()
-        .and_then(|p| p.message)
-        .filter(|s| !s.trim().is_empty())
+    get_remote_delegation_progress_payload().and_then(|p| p.message)
 }
 
-/// Mirrors Java `remoteProgressMcpTaskId()`.
+/// Mirrors Java `remoteProgressMcpTaskId()` (null-check only).
 pub fn remote_progress_mcp_task_id() -> Option<String> {
-    get_remote_delegation_progress_payload()
-        .and_then(|p| p.mcp_task_id)
-        .filter(|s| !s.trim().is_empty())
+    get_remote_delegation_progress_payload().and_then(|p| p.mcp_task_id)
 }
 
-/// Mirrors Java `remoteProgressA2aTaskId()`.
+/// Mirrors Java `remoteProgressA2aTaskId()` (null-check only).
 pub fn remote_progress_a2a_task_id() -> Option<String> {
-    get_remote_delegation_progress_payload()
-        .and_then(|p| p.a2a_task_id)
-        .filter(|s| !s.trim().is_empty())
+    get_remote_delegation_progress_payload().and_then(|p| p.a2a_task_id)
 }
 
-/// Mirrors Java `remoteProgressToolName()`.
+/// Mirrors Java `remoteProgressToolName()` (null-check only).
 pub fn remote_progress_tool_name() -> Option<String> {
-    get_remote_delegation_progress_payload()
-        .and_then(|p| p.tool_name)
-        .filter(|s| !s.trim().is_empty())
+    get_remote_delegation_progress_payload().and_then(|p| p.tool_name)
 }
 
 pub fn bind_mcp_async_task_progress_payload(payload: Option<McpAsyncTaskProgressPayload>) {

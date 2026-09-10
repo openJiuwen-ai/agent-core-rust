@@ -18,12 +18,12 @@
 /// The shared-buffer sentinel context id (Java `SHARED_CONTEXT_ID`).
 pub const SHARED_CONTEXT_ID: &str = "default_context_id";
 
-/// Java `isSharedSessionBuffer(contextId)`: null / blank / the shared sentinel
-/// all count as "shared".
+/// Java `isSharedSessionBuffer(contextId)`: null / blank (whitespace-only
+/// included — Java `isBlank`) / the shared sentinel all count as "shared".
 pub fn is_shared_session_buffer(context_id: Option<&str>) -> bool {
     match context_id {
         None => true,
-        Some(id) => id.is_empty() || id == SHARED_CONTEXT_ID,
+        Some(id) => id.trim().is_empty() || id == SHARED_CONTEXT_ID,
     }
 }
 

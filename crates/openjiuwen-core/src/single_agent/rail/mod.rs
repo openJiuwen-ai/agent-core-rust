@@ -216,6 +216,16 @@ pub trait AgentRef: Send + Sync {
     fn as_base_agent(&self) -> Option<&dyn crate::single_agent::base::BaseAgent> {
         None
     }
+
+    /// Downcast this agent reference to a [`ControllerAgent`], or `None` when
+    /// the underlying agent is not a plain controller agent. Mirrors Java's
+    /// `agent instanceof ControllerAgent` branch in
+    /// `InFlightDelegationRailSupport.resolveControllerConfig`.
+    fn as_controller_agent(
+        &self,
+    ) -> Option<&crate::single_agent::controller_agent::ControllerAgent> {
+        None
+    }
 }
 
 /// Opaque session reference. Java holds `Session session`. Abstracted so

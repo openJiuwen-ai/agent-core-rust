@@ -163,7 +163,8 @@ impl AgentRail for McpInputRespRail {
         if opens.len() == 1 {
             let pending = &opens[0];
             let schema = requested_schema(pending.elicit());
-            let message = pending.elicit().message.trim();
+            // Java snapshot carries the raw elicit message (untrimmed).
+            let message = pending.elicit().message.as_str();
             let snapshot = McpPendingInputSnapshot::new(
                 pending.mcp_task_id(),
                 pending.correlation_id(),
@@ -201,11 +202,13 @@ impl AgentRail for McpInputRespRail {
         if inputs.tool_name != McpAsyncTaskContracts::SUBMIT_MCP_INPUT_RESP_TOOL {
             return;
         }
+        // Java `beforeToolCall` routes the virtual tool for ANY session (only
+        // the pending lookup is session-scoped) — no delegate guard here.
         let Some(session) = Self::as_agent_session(ctx) else {
             return;
         };
         let session_id = session.session_id();
-        if session_id.is_empty() || !Self::is_delegate_session(session_id) {
+        if session_id.is_empty() {
             return;
         }
         let registry = McpPendingInputRegistry::instance();
@@ -220,8 +223,19 @@ impl AgentRail for McpInputRespRail {
             }
             1 => {
                 let pending = &opens[0];
+                // Java `parseToolArgsMap`: the tool args may be a JSON string.
+                let tool_args = match &inputs.tool_args {
+                    Value::Object(m) => m.clone(),
+                    Value::String(raw) if !raw.trim().is_empty() => {
+                        serde_json::from_str::<Value>(raw)
+                            .ok()
+                            .and_then(|v| v.as_object().cloned())
+                            .unwrap_or_default()
+                    }
+                    _ => Map::new(),
+                };
                 match mcp_input_resp_json_util::parse_content_object(
-                    inputs.tool_args.get("content").unwrap_or(&Value::Null),
+                    tool_args.get("content").unwrap_or(&Value::Null),
                 ) {
                     Some(content) => {
                         let schema = requested_schema(pending.elicit());
@@ -358,12 +372,13 @@ impl AgentRail for McpInputRespRail {
         if !output.contains("已将用户回复送回 MCP 任务") {
             return;
         }
-        let Some(mcp_task_id) = tool_result
-            .get("mcp_task_id")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.trim().is_empty())
-        else {
+        // Java `stringField`: null-only check — a blank id still proceeds.
+        let Some(mcp_task_id) = tool_result.get("mcp_task_id") else {
             return;
+        };
+        let mcp_task_id = match mcp_task_id {
+            Value::String(v) => v.clone(),
+            other => other.to_string(),
         };
         // Mirrors Java afterToolCall: resolve the current A2A task id (task-
         // local + host-task fallback); without one there is nothing to settle.
@@ -382,14 +397,14 @@ impl AgentRail for McpInputRespRail {
         //    a2aTaskId) — re-point the MCP↔A2A bridge at the current task so
         //    barge / multi-window routing follows this stream.
         DuplexAsyncDelegationHandoff::refresh_bridge_a2a_task_id(
-            mcp_task_id,
+            &mcp_task_id,
             &session_id,
             &a2a_task_id,
         );
 
         // 3) McpAsyncTaskOperations.refreshDelegationA2aTaskId — rebound the
         //    live task context's delegation bridge to the current A2A id.
-        if let Some(live) = McpAsyncTaskContext::find_live_context(Some(mcp_task_id)) {
+        if let Some(live) = McpAsyncTaskContext::find_live_context(Some(&mcp_task_id)) {
             live.refresh_delegation_a2a_task_id(Some(a2a_task_id.clone()))
                 .await;
         }
@@ -445,7 +460,7 @@ impl McpInputRespRail {
     /// `run_single_tool_call` returns it instead of dispatching.
     fn apply_skip_tool(
         ctx: &AgentCallbackContext<'_>,
-        _inputs: ToolCallInputs,
+        inputs: ToolCallInputs,
         tool_result: &Value,
     ) {
         let output = tool_result
@@ -453,19 +468,24 @@ impl McpInputRespRail {
             .and_then(|m| m.get("output"))
             .and_then(|v| v.as_str())
             .unwrap_or("");
-        let mut tool_msg = Map::new();
-        tool_msg.insert("tool_call_id".into(), serde_json::json!(null));
-        tool_msg.insert("content".into(), Value::String(output.to_string()));
         let mut updated = ToolCallInputs {
             tool_call: None,
             tool_name: McpAsyncTaskContracts::SUBMIT_MCP_INPUT_RESP_TOOL.to_string(),
             tool_args: Value::Object(Map::new()),
             tool_result: Some(tool_result.clone()),
-            tool_msg: Some(Value::Object(tool_msg)),
+            tool_msg: None,
         };
-        if let Some(call) = ctx.inputs.get("tool_call").and_then(|v| v.as_str()) {
+        // Java `applySkipToolWithToolMsg`: the ToolMessage is staged only when
+        // the tool call carries a non-blank id (blank id -> no tool_msg).
+        if let Some(cid) = inputs
+            .tool_call
+            .as_ref()
+            .and_then(|v| v.get("id"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+        {
             updated.tool_msg = Some(serde_json::json!({
-                "tool_call_id": call,
+                "tool_call_id": cid,
                 "content": output,
             }));
         }

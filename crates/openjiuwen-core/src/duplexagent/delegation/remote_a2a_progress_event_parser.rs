@@ -7,7 +7,9 @@
 
 use serde_json::{Map, Value};
 
+use crate::duplexagent::schema::deferred_a2a_handoff_settle::is_delegation_progress_type;
 use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
+use crate::extension::a2a::common::a2a_map_utils::extract_text_from_parts;
 
 /// Whether an A2A event should be handled as in-flight progress — mirrors
 /// Java `RemoteA2aProgressEventParser.shouldHandleInFlightProgress`
@@ -47,7 +49,9 @@ pub(crate) fn collect_progress_metadata(event: &Value) -> Map<String, Value> {
 }
 
 /// Extract concatenated artifact text — mirrors Java
-/// `RemoteA2aProgressEventParser.extractArtifactText`.
+/// `RemoteA2aProgressEventParser.extractArtifactText` (per-artifact
+/// `A2aMapUtils.extractTextFromParts`; blank artifacts skipped, no separator
+/// between artifacts).
 pub(crate) fn extract_artifact_text(event: &Value) -> Option<String> {
     let artifacts = event.get("artifacts").and_then(|v| v.as_array())?;
     if artifacts.is_empty() {
@@ -55,16 +59,11 @@ pub(crate) fn extract_artifact_text(event: &Value) -> Option<String> {
     }
     let mut text = String::new();
     for artifact in artifacts {
-        let parts = artifact.get("parts").and_then(|v| v.as_array());
-        if let Some(parts) = parts {
-            for part in parts {
-                if let Some(t) = part.get("text").and_then(|v| v.as_str()) {
-                    if !t.trim().is_empty() {
-                        text.push_str(t);
-                    }
-                }
-            }
-        }
+        let part_text = extract_text_from_parts(artifact.get("parts").unwrap_or(&Value::Null));
+        let Some(part_text) = part_text else {
+            continue;
+        };
+        text.push_str(&part_text);
     }
     if text.is_empty() {
         None
@@ -73,12 +72,19 @@ pub(crate) fn extract_artifact_text(event: &Value) -> Option<String> {
     }
 }
 
+/// Mirrors Java `stringOrNull`: `String.valueOf(value).trim()`, blank -> null.
 pub(crate) fn string_or_none(v: Option<&Value>) -> Option<String> {
-    v.and_then(|v| match v {
-        Value::String(s) if !s.trim().is_empty() => Some(s.clone()),
-        other => other.as_str().map(|s| s.to_string()),
-    })
-    .filter(|s| !s.trim().is_empty())
+    let s = match v? {
+        Value::Null => return None,
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
 }
 
 /// Whether the event is a delegation-progress event — mirrors Java
@@ -87,11 +93,9 @@ pub(crate) fn string_or_none(v: Option<&Value>) -> Option<String> {
 pub(crate) fn is_delegation_progress(metadata: &Map<String, Value>, event: &Value) -> bool {
     let result_type = metadata
         .get("result_type")
+        .filter(|v| !v.is_null())
         .or_else(|| event.get("result_type"));
-    result_type
-        .and_then(|v| v.as_str())
-        .map(|s| s.eq_ignore_ascii_case("delegation_progress"))
-        .unwrap_or(false)
+    is_delegation_progress_type(result_type)
 }
 
 /// Parse a progress payload from an A2A event — mirrors Java
@@ -119,8 +123,8 @@ pub(crate) fn parse_progress_payload(
         message: Some(message),
         tool_name: Some(tool_name.to_string()),
         mcp_task_id,
-        correlation_id: string_or_none(metadata.get("correlation_id")),
+        correlation_id: None,
         a2a_task_id,
-        call_id: string_or_none(metadata.get("call_id")),
+        call_id: None,
     })
 }

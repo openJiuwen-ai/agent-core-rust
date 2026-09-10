@@ -49,7 +49,8 @@ pub(crate) async fn invoke_tools(
         log::info!(
             "[TOOL-CALL] start tool={}, callId={}, args={}",
             tool_call.name,
-            tool_call.id.as_deref().unwrap_or(""),
+            // Java slf4j prints a null id as "null".
+            tool_call.id.as_deref().unwrap_or("null"),
             tool_call.arguments
         );
     }
@@ -80,17 +81,24 @@ pub(crate) async fn invoke_tools(
             result,
             tool_message,
         } = entry;
+        // Java `preview(entry.toolMessage() != null ?
+        // String.valueOf(toolMessage.getContent()) : String.valueOf(entry.result()))`
+        // — the tool-message CONTENT when present, else the raw result
+        // stringified (null → "null"). Computed before the move below.
+        let preview_text = match &tool_message {
+            Some(tm) => value_text(&tm.content),
+            None => value_text(&result),
+        };
         if let Some(tm) = tool_message {
             tool_messages.push(tm);
         }
         if i < tool_calls.len() {
             let tool_call = &tool_calls[i];
-            let preview_result = format!("{:?}", result);
             log::info!(
                 "[TOOL-CALL] done tool={}, callId={}, result={}",
                 tool_call.name,
-                tool_call.id.as_deref().unwrap_or(""),
-                utils::preview(&preview_result)
+                tool_call.id.as_deref().unwrap_or("null"),
+                utils::preview(&preview_text)
             );
             let id = tool_call.id.as_deref().unwrap_or("");
             let name = &tool_call.name;
@@ -137,6 +145,16 @@ pub(crate) fn refine_tool_calls_before_execution(
     _user_query: &str,
 ) -> Vec<ToolCall> {
     tool_calls
+}
+
+/// Stringify a tool message content / entry result the way Java
+/// `String.valueOf(Object)` does: null → "null", strings pass through.
+fn value_text(v: &serde_json::Value) -> String {
+    match v {
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Null => "null".to_string(),
+        other => other.to_string(),
+    }
 }
 
 /// Convert a `ToolMessage` to a `BaseMessage` (role = "tool") for context

@@ -12,54 +12,12 @@
 //! `Value` regardless of key order. Java null-guards collapse (rust `Value`/`&str`
 //! non-null); JSON-null is treated as absent (java `Map.get` returns null for both).
 
-use std::sync::OnceLock;
-
-use regex::Regex;
 use serde_json::{Map, Value};
 
 use crate::duplexagent::async_tasks::input::mcp_input_resp_completion::McpInputRespCompletion;
 use crate::duplexagent::async_tasks::input::mcp_pending_input_registry::McpPendingInputRegistry;
 use crate::duplexagent::async_tasks::input::mcp_pending_input_resume_guard;
 use crate::foundation::tool::mcp::task::McpTaskClientCapabilities;
-
-/// Mirrors Java `INPUT_RESP_KEY`.
-pub const INPUT_RESP_KEY: &str = "input_resp";
-
-/// Mirrors Java `NESTED_PAYLOAD_FIELDS` - tool-arg payload nesting keys checked
-/// after the direct `input_resp` key.
-const NESTED_PAYLOAD_FIELDS: [&str; 4] = ["actionInfo", "sopInfo", "action_info", "sop_info"];
-
-/// Mirrors Java `parseRootInputResp(String)`. Tries fenced ```json blocks first,
-/// then the whole text; returns the first `input_resp` object found.
-pub fn parse_root_input_resp(assistant_text: &str) -> Option<Value> {
-    if assistant_text.trim().is_empty() {
-        return None;
-    }
-    let trimmed = assistant_text.trim();
-    for candidate in candidate_json_bodies(trimmed) {
-        if let Some(parsed) = parse_json_object(&candidate) {
-            if let Some(input_resp) = extract_input_resp_map(&parsed) {
-                return Some(input_resp);
-            }
-        }
-    }
-    None
-}
-
-/// Mirrors Java `parseInputRespFromToolArgs(Map)`. Extracts `input_resp` from
-/// the direct key, then from the nested payload fields.
-pub fn parse_input_resp_from_tool_args(args: &Value) -> Option<Value> {
-    let obj = args.as_object().filter(|m| !m.is_empty())?;
-    if let Some(r) = obj.get(INPUT_RESP_KEY).and_then(parse_input_resp_value) {
-        return Some(r);
-    }
-    for field in NESTED_PAYLOAD_FIELDS {
-        if let Some(r) = obj.get(field).and_then(parse_input_resp_value) {
-            return Some(r);
-        }
-    }
-    None
-}
 
 /// Validate `input_resp` against a waiting pending entry and complete the
 /// registry — mirrors Java `tryCompletePending(Map, String,
@@ -72,7 +30,8 @@ pub async fn try_complete_pending(
     session_id: &str,
     task_client: Option<&dyn McpTaskClientCapabilities>,
 ) -> McpInputRespCompletion {
-    if input_resp.as_object().map_or(true, |m| m.is_empty()) || session_id.is_empty() {
+    // Java guards `sessionId == null` only (a blank id still runs the lookup).
+    if input_resp.as_object().map_or(true, |m| m.is_empty()) {
         return McpInputRespCompletion::no_match();
     }
     let correlation_id = string_field(input_resp, "correlation_id");
@@ -139,24 +98,17 @@ pub fn validate_and_extract_content(
     }
 }
 
-/// Mirrors Java `extractContent(Map)` - the `content` field as an object, or
-/// `{text: <stringified>}` for a non-blank scalar, or an empty object.
+/// Mirrors Java `extractContent(Map)` =
+/// `parseContentObject(content).orElse(Map.of())` — only a non-empty JSON
+/// object map is returned; a scalar/blank `content` yields an empty object.
 pub fn extract_content(input_resp: &Value) -> Value {
-    if let Some(content) = input_resp.get("content") {
-        if content.is_object() {
-            return content.clone();
-        }
-        if let Some(s) = value_to_string(content) {
-            if !s.trim().is_empty() {
-                return Value::Object({
-                    let mut m = Map::new();
-                    m.insert("text".to_string(), Value::String(s));
-                    m
-                });
-            }
-        }
+    let Some(content) = input_resp.get("content") else {
+        return Value::Object(Map::new());
+    };
+    match parse_content_object(content) {
+        Some(m) => Value::Object(m),
+        None => Value::Object(Map::new()),
     }
-    Value::Object(Map::new())
 }
 
 /// Mirrors Java `buildExampleContentJson(Map)`. Skeleton JSON for hint
@@ -230,98 +182,35 @@ pub fn parse_content_object(content_arg: &Value) -> Option<Map<String, Value>> {
     }
 }
 
-/// Mirrors Java `missingRequiredKeys(Map, Map)` - the required keys of the
-/// `requestedSchema` not present in `content`. When the schema has no `required`
-/// list, falls back to the first property key (matching
-/// [`build_example_content_json`]'s property fallback).
+/// Mirrors Java `missingRequiredKeys(Map, Map)`: the required keys of the
+/// `requestedSchema` that are missing from `content` (a null content value
+/// also counts as missing). Blank required-key entries are skipped. When the
+/// schema carries no `required` list, the result is empty (java returns the
+/// empty list — no property fallback).
 pub fn missing_required_keys(
     requested_schema: &Value,
     content: &Map<String, Value>,
 ) -> Vec<String> {
-    if requested_schema.is_object() {
-        if let Some(Value::Array(required)) = requested_schema.get("required") {
-            let mut missing = Vec::new();
-            for key_val in required {
-                if let Some(key) = value_to_string(key_val) {
-                    if !content.contains_key(&key) {
-                        missing.push(key);
-                    }
-                }
-            }
-            return missing;
+    let Some(schema) = requested_schema.as_object() else {
+        return Vec::new();
+    };
+    let Some(Value::Array(required)) = schema.get("required") else {
+        return Vec::new();
+    };
+    let mut missing = Vec::new();
+    for key_val in required {
+        let Some(key) = value_to_string(key_val) else {
+            continue;
+        };
+        if key.trim().is_empty() {
+            continue;
         }
-        if let Some(Value::Object(properties)) = requested_schema.get("properties") {
-            if let Some((first_key, _)) = properties.iter().next() {
-                if !content.contains_key(first_key) {
-                    return vec![first_key.clone()];
-                }
-            }
-        }
-    }
-    Vec::new()
-}
-
-/// Mirrors Java `parseInputRespValue(Object)` (private). `raw` is an object or a
-/// JSON string.
-fn parse_input_resp_value(raw: &Value) -> Option<Value> {
-    match raw {
-        Value::Object(_) => {
-            if raw.get(INPUT_RESP_KEY).is_some() {
-                return extract_input_resp_map(raw);
-            }
-            if raw.get("mcp_task_id").is_some() && raw.get("correlation_id").is_some() {
-                return Some(raw.clone());
-            }
-            None
-        }
-        Value::String(s) if !s.trim().is_empty() => {
-            let parsed = parse_json_object(s.trim())?;
-            if parsed.get(INPUT_RESP_KEY).is_some() {
-                return extract_input_resp_map(&parsed);
-            }
-            if parsed.get("mcp_task_id").is_some() && parsed.get("correlation_id").is_some() {
-                return Some(parsed);
-            }
-            None
-        }
-        _ => None,
-    }
-}
-
-/// Mirrors Java `extractInputRespMap(Map)` (private) - `root[input_resp]` as an
-/// object.
-fn extract_input_resp_map(root: &Value) -> Option<Value> {
-    root.get(INPUT_RESP_KEY).filter(|v| v.is_object()).cloned()
-}
-
-/// Mirrors Java `candidateJsonBodies(String)` (private) - fenced ```json blocks
-/// (trimmed, non-blank) followed by the whole text.
-fn candidate_json_bodies(text: &str) -> Vec<String> {
-    let mut candidates = Vec::new();
-    let re = fence_regex();
-    for caps in re.captures_iter(text) {
-        if let Some(m) = caps.get(1) {
-            let fenced = m.as_str().trim();
-            if !fenced.is_empty() {
-                candidates.push(fenced.to_string());
-            }
+        match content.get(&key) {
+            Some(v) if !v.is_null() => {}
+            _ => missing.push(key),
         }
     }
-    candidates.push(text.to_string());
-    candidates
-}
-
-fn fence_regex() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)```(?:json)?\s*([\s\S]*?)```").expect("valid fence regex"))
-}
-
-/// Mirrors Java `parseJsonObject(String)` (private) - parse to an object, or
-/// `None` (java `readValue` to `Map` throws for non-objects).
-fn parse_json_object(json: &str) -> Option<Value> {
-    serde_json::from_str::<Value>(json)
-        .ok()
-        .filter(|v| v.is_object())
+    missing
 }
 
 /// Mirrors Java `String.valueOf` (private) - `Value::String` -> raw string,
@@ -336,6 +225,12 @@ fn value_to_string(v: &Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// Compare a serialized JSON string against an expected `Value` (key-order
+    /// insensitive — rust `serde_json::Map` is a `BTreeMap`).
+    fn parsed_eq(actual: &str, expected: Value) -> bool {
+        serde_json::from_str::<Value>(actual).map(|v| v == expected).unwrap_or(false)
+    }
+
     use super::*;
     use crate::common::exception::{build_error, StatusCode};
     use crate::duplexagent::async_tasks::api::mcp_async_task_contracts::McpAsyncTaskContracts;
@@ -345,62 +240,6 @@ mod tests {
     use crate::foundation::tool::mcp::task::mcp_elicit_support::form_request;
     use async_trait::async_trait;
     use serde_json::json;
-
-    fn parsed_eq(actual: &str, expected: Value) -> bool {
-        serde_json::from_str::<Value>(actual).ok() == Some(expected)
-    }
-
-    #[test]
-    fn parse_root_input_resp_from_fenced_block() {
-        let text = "here is the response:\n```json\n{\"input_resp\": {\"mcp_task_id\": \"t1\", \"correlation_id\": \"c1\", \"content\": {\"text\": \"hi\"}}}\n```\n";
-        let r = parse_root_input_resp(text).expect("parsed");
-        assert_eq!(
-            r,
-            json!({"mcp_task_id": "t1", "correlation_id": "c1", "content": {"text": "hi"}})
-        );
-    }
-
-    #[test]
-    fn parse_root_input_resp_from_raw_text() {
-        let text = "{\"input_resp\": {\"correlation_id\": \"c1\"}}";
-        let r = parse_root_input_resp(text).expect("parsed");
-        assert_eq!(r, json!({"correlation_id": "c1"}));
-    }
-
-    #[test]
-    fn parse_root_input_resp_blank_returns_none() {
-        assert!(parse_root_input_resp("   ").is_none());
-        assert!(parse_root_input_resp("not json").is_none());
-    }
-
-    #[test]
-    fn parse_input_resp_from_tool_args_direct_and_nested() {
-        // direct input_resp (inner must carry both ids, mirroring java)
-        let args = json!({"input_resp": {"mcp_task_id": "t1", "correlation_id": "c1"}});
-        assert_eq!(
-            parse_input_resp_from_tool_args(&args),
-            Some(json!({"mcp_task_id": "t1", "correlation_id": "c1"}))
-        );
-        // direct input_resp missing mcp_task_id -> None (java requires both ids)
-        let args = json!({"input_resp": {"correlation_id": "c1"}});
-        assert!(parse_input_resp_from_tool_args(&args).is_none());
-        // nested under actionInfo (stringified JSON)
-        let args = json!({"actionInfo": "{\"input_resp\": {\"correlation_id\": \"c2\"}}"});
-        assert_eq!(
-            parse_input_resp_from_tool_args(&args),
-            Some(json!({"correlation_id": "c2"}))
-        );
-        // nested object already carrying mcp_task_id + correlation_id
-        let args = json!({"sop_info": {"mcp_task_id": "t1", "correlation_id": "c3"}});
-        assert_eq!(
-            parse_input_resp_from_tool_args(&args),
-            Some(json!({"mcp_task_id": "t1", "correlation_id": "c3"}))
-        );
-        // empty args
-        assert!(parse_input_resp_from_tool_args(&json!({})).is_none());
-    }
-
-    #[test]
     fn extract_content_object_scalar_and_empty() {
         assert_eq!(
             extract_content(&json!({"content": {"text": "hi"}})),

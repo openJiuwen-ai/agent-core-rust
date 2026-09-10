@@ -7,6 +7,18 @@
 //! transport from the config, serializes operations on one client lock, and
 //! applies reconnect/retry policies by idempotency. This facade mirrors those
 //! behaviors over the concrete native transports.
+//!
+//! # Documented adaptations
+//!
+//! - Java `createTransport` supports only `sse` / `streamable_http` and throws
+//!   on anything else; rust is the unified factory over the whole rust
+//!   transport set (`streamable_http` / `stdio` / `sse` / `openapi` /
+//!   `playwright`) with a warn-and-stdio fallback for unknown types.
+//! - Java `submitTaskResult` splits submit-update (no-retry) from get-task
+//!   (with retry): an update that succeeded but a get that failed connection-
+//!   wise is retried. Rust's [`McpTaskClient`] bundles update+get into one
+//!   call, so that case returns the error after reconnect instead of retrying
+//!   the get.
 //! File name mirrors Java `SdkMcpClient.java` (snake_case).
 
 use std::future::Future;

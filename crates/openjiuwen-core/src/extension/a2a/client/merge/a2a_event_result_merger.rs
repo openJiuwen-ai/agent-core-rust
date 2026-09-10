@@ -299,18 +299,19 @@ fn merge_terminal_meta(
 }
 
 /// Java `stringOrDefault(meta.get("stage"), null)`: the stringified stage, or
-/// `None` when absent / null / blank.
+/// `None` when absent / null / blank. The value is NOT trimmed (Java's
+/// `stringOrDefault` returns the raw string — `applyFailure` then compares it
+/// with `equalsIgnoreCase`, so a padded stage does not match).
 fn stage_or_none(meta: &Map<String, Value>) -> Option<String> {
     let value = meta.get("stage")?;
     if value.is_null() {
         return None;
     }
     let text = stringified(value);
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
+    if text.trim().is_empty() {
         None
     } else {
-        Some(trimmed.to_string())
+        Some(text)
     }
 }
 

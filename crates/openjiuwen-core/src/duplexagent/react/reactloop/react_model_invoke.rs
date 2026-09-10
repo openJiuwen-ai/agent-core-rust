@@ -274,7 +274,8 @@ pub(crate) fn log_llm_output(
         .unwrap_or_default();
     crate::common::logging::Loggers::llm().info(&format!(
         "[LLM-OUTPUT] sessionId={}, iteration={}, model_call_id={}, from_pending={}, replay={}, content={}, toolCalls={}",
-        session.map(|s| s.session_id()).unwrap_or(""),
+        // Java logs the raw nullable session id (null prints as "null").
+        session.map(|s| s.session_id()).unwrap_or("null"),
         iteration_one_based,
         model_call_id,
         from_pending_replay,
@@ -550,8 +551,11 @@ pub(crate) async fn invoke_model_body(
             ]))
         };
     let mut merged_chunk: Option<AssistantMessageChunk> = None;
-    let mut stream_error: Option<crate::common::exception::BaseError> = None;
     while let Some(chunk_result) = stream.next().await {
+        // Java's stream is a lazy iterator: a mid-stream error throws out of
+        // `next()`, failing the whole model call (ON_MODEL_EXCEPTION) even
+        // when chunks were already merged — fail-fast here too, skipping
+        // `model_call_end` exactly like the thrown path does.
         let chunk = match chunk_result {
             Ok(c) => c,
             Err(e) => {
@@ -561,10 +565,7 @@ pub(crate) async fn invoke_model_body(
                     config.model_name,
                     e
                 );
-                if stream_error.is_none() {
-                    stream_error = Some(e);
-                }
-                continue;
+                return Err(e);
             }
         };
         match merged_chunk.as_mut() {
@@ -579,11 +580,6 @@ pub(crate) async fn invoke_model_body(
             async_emitter.as_deref(),
             stream_tracker,
         );
-    }
-    if merged_chunk.is_none() {
-        if let Some(e) = stream_error {
-            return Err(e);
-        }
     }
     let final_chunk = merged_chunk.unwrap_or_else(AssistantMessageChunk::empty);
     let usage_map = stream::build_usage_payload(Some(&final_chunk));

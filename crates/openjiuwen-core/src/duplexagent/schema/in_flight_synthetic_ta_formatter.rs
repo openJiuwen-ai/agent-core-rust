@@ -40,8 +40,10 @@ impl InFlightPlaceholderFormatter for DefaultInFlightPlaceholderFormatter {
         user_query: Option<&str>,
     ) -> InFlightPlaceholderContent {
         let user_blank = user_query.map_or(true, |q| q.trim().is_empty());
-        // toolName == null AND (userQuery == null || blank) -> ("", "")
-        if tool_name.map_or(true, |n| n.is_empty()) && user_blank {
+        // Java: `toolName == null && (userQuery == null || isBlank)` -> ("","").
+        // Only a *null* tool name triggers the empty result — an empty
+        // (non-null) name formats as `name = ""` and proceeds.
+        if tool_name.is_none() && user_blank {
             return InFlightPlaceholderContent::default();
         }
         let name = tool_name.unwrap_or("");
@@ -88,5 +90,20 @@ mod tests {
         assert!(c
             .tool_message_content
             .starts_with("[synthetic/in_flight] （q）"));
+    }
+
+    #[test]
+    fn empty_non_null_tool_name_does_not_trigger_empty_result() {
+        // Java checks `toolName == null`, not blank: an empty (non-null) name
+        // formats with `name = ""` instead of returning ("","").
+        let c = DefaultInFlightPlaceholderFormatter.format(Some(""), None);
+        assert_eq!(
+            c.tool_message_content,
+            "[synthetic/in_flight]  正在后台执行…"
+        );
+        assert_eq!(
+            c.assistant_message_content,
+            "已知  已在后台执行，我将先处理用户的新请求。"
+        );
     }
 }

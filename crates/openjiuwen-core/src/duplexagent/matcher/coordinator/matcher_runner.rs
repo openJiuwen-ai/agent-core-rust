@@ -143,19 +143,15 @@ impl MatcherRunner {
             }
 
             if let Some(matched) = group_results.iter().find(|r| r.matched()).cloned() {
-                // Abort remaining lower-priority matchers (still in `by_priority`)
-                // and record their cancellation - mirrors `cancelLowerPriorityFutures`.
-                for (lp, lg) in by_priority.iter_mut() {
-                    for (id, handle) in lg.iter_mut() {
+                // Abort remaining lower-priority matchers (still in `by_priority`).
+                // Mirrors Java `cancelLowerPriorityFutures`, which only cancels —
+                // it records no MATCHER_CANCELLED timeline events (that record
+                // exists only on the `CancellationException` path, which never
+                // awaits these groups). `abort()` on an already-finished handle
+                // is a no-op, mirroring Java's `!future.isDone()` guard.
+                for lg in by_priority.values_mut() {
+                    for (_id, handle) in lg.iter_mut() {
                         handle.abort();
-                        if let Some(t) = tracker.as_mut() {
-                            t.record(
-                                EventKind::MatcherCancelled,
-                                Some(format!("{}_cancelled", id)),
-                                *lp,
-                                Some("cancelled by higher priority match".to_string()),
-                            );
-                        }
                     }
                 }
                 Loggers::controller().info(&format!(
@@ -164,7 +160,14 @@ impl MatcherRunner {
                     priority,
                     now_millis() - start
                 ));
-                return MatcherRunResult::matched(matched, group_results, accumulated);
+                // Java `collectCompletedResults(futures, priority)` re-collects
+                // every done group up to and including the matched priority, so
+                // the matched group appears twice in `completedResults`: once
+                // from `priorityResults` and once from the re-collection.
+                // Mirror that: [current..., lower..., current...].
+                let mut all_completed = accumulated.clone();
+                all_completed.extend(group_results.clone());
+                return MatcherRunResult::matched(matched, group_results, all_completed);
             }
             accumulated.extend(group_results);
         }
@@ -342,5 +345,46 @@ mod tests {
         let kinds: Vec<_> = events.iter().map(|e| e.kind()).collect();
         assert!(kinds.contains(&EventKind::MatcherStarted));
         assert!(kinds.contains(&EventKind::MatcherCompleted));
+    }
+
+    #[tokio::test]
+    async fn matched_duplicates_current_group_like_java() {
+        // Java returns `MatcherRunResult.matched(result, priorityResults,
+        // collectCompletedResults(futures, priority))`; the collect re-reads
+        // every done group up to the matched priority, so the matched group
+        // appears twice: [current..., lower..., current...].
+        let runner = MatcherRunner::new(reg(vec![
+            StubMatcher::new("a", 1, true),
+            StubMatcher::new("b", 10, true).with_delay(2000),
+        ]));
+        let result = runner.run_with_priority_wait("q", &ctx(), None).await;
+        assert!(result.has_match());
+        let ids: Vec<_> = result
+            .completed_results()
+            .iter()
+            .map(|r| r.matcher_id())
+            .collect();
+        assert_eq!(ids, vec!["a", "a"]);
+    }
+
+    #[tokio::test]
+    async fn abort_path_records_no_cancellation_events() {
+        // Java `cancelLowerPriorityFutures` only cancels; it never records
+        // MATCHER_CANCELLED timeline events.
+        let runner = MatcherRunner::new(reg(vec![
+            StubMatcher::new("a", 1, true).with_delay(10),
+            StubMatcher::new("b", 10, true).with_delay(2000),
+        ]));
+        let mut tracker = TimelineTracker::new();
+        let result = runner
+            .run_with_priority_wait("q", &ctx(), Some(&mut tracker))
+            .await;
+        assert!(result.has_match());
+        assert!(
+            !tracker
+                .events()
+                .iter()
+                .any(|e| e.kind() == EventKind::MatcherCancelled)
+        );
     }
 }

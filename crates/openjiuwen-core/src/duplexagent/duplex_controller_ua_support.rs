@@ -43,18 +43,16 @@ pub const UA_GATE_STATE_KEY: &str = "ua_gate_state";
 
 /// Persist shared-buffer CHECKPOINT-COMMIT into session state when parallel
 /// same-session (or matcher parallel coordination) can race with
-/// `createContext` reloads. Mirrors Java `wireCheckpointPersist`.
+/// `createContext` reloads. Mirrors Java `wireCheckpointPersist` exactly —
+/// Java's enabled condition is parallel-session-queries OR parallel
+/// coordination (UA atomicity alone does NOT enable it).
 ///
 /// `UaCommitHelper.maybePersistCheckpoint` is a guarded no-op in rust (see
 /// [`ua_commit_helper`] module docs), but the flag is kept for API parity so a
 /// future native checkpoint path can gate on it.
 pub fn wire_checkpoint_persist(config: Option<&DuplexControllerConfig>) {
-    // UA atomicity alone also needs the shared buffer: rust ContextEngine
-    // hands out clones, so barge placeholder can only see mid-loop UA with
-    // tool_calls via persist/hydrate (Java getContext sees the live object).
     let enabled = config_support::is_parallel_session_queries_enabled(config)
-        || config_support::is_parallel_coordination_enabled(config)
-        || config_support::is_session_ua_atomicity_enabled(config);
+        || config_support::is_parallel_coordination_enabled(config);
     set_checkpoint_persist_enabled(enabled);
 }
 

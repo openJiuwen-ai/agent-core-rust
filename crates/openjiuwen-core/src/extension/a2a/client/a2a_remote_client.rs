@@ -278,6 +278,10 @@ impl A2aClient for LfA2aClient {
     }
 
     async fn get_task(&self, task_id: &str, timeout: f32) -> Result<serde_json::Value, BaseError> {
+        // Java `getTask`: a null/blank task id throws IllegalArgumentException.
+        if task_id.trim().is_empty() {
+            return Err(build_error(StatusCode::ParamError, "taskId is required"));
+        }
         let req = GetTaskRequest {
             id: task_id.to_string(),
             history_length: None,
@@ -315,6 +319,11 @@ impl A2aClient for LfA2aClient {
         task_id: &str,
         timeout: f32,
     ) -> Result<serde_json::Value, BaseError> {
+        // Java `cancelTask`: a null/blank task id warns and returns boolean
+        // `false` — mirror with a JSON `false` (hosts read "not cancelled").
+        if task_id.trim().is_empty() {
+            return Ok(serde_json::Value::Bool(false));
+        }
         let req = CancelTaskRequest {
             id: task_id.to_string(),
             metadata: None,

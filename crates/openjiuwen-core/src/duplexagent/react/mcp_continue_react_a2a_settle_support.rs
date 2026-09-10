@@ -30,17 +30,23 @@ pub async fn maybe_settle_after_progress_react(
     let Some(payload) = payload else {
         return;
     };
-    let Some(a2a_task_id) = resolve_a2a_task_id(Some(payload)) else {
-        return;
-    };
-    if !DuplexAsyncDelegationHandoff::has_pending_settle(&a2a_task_id) {
+    // Java logs the skip for a missing a2a id AND a missing pending slot
+    // (`a2aTaskId == null || !hasPendingSettle(a2aTaskId)`); a null id logs
+    // as "null".
+    let a2a_task_id = resolve_a2a_task_id(Some(payload));
+    let log_id = a2a_task_id.as_deref().unwrap_or("null");
+    let pending = a2a_task_id
+        .as_deref()
+        .map_or(false, |id| DuplexAsyncDelegationHandoff::has_pending_settle(id));
+    if !pending {
         log::info!(
             "[MCP-CONTINUE-REACT-A2A] skip settle: no pending slot a2aTaskId={}, mcpTaskId={}",
-            a2a_task_id,
+            log_id,
             payload.mcp_task_id().unwrap_or("null")
         );
         return;
     }
+    let a2a_task_id = a2a_task_id.expect("pending check implies a resolved id");
     let settle = build_settle_payload(Some(payload), react_result);
     let settled = DuplexAsyncDelegationHandoff::complete_settle(
         &a2a_task_id,
@@ -125,7 +131,8 @@ async fn should_settle(
         return false;
     }
     if let Some(result) = react_result {
-        if let Some(result_type) = result.get("result_type").and_then(Value::as_str) {
+        // Java `stringOrNull` trims the value before comparing.
+        if let Some(result_type) = string_or_null(result.get("result_type")) {
             if result_type.eq_ignore_ascii_case(BackgroundDelegationHandoff::RESULT_TYPE) {
                 log::info!(
                     "[MCP-CONTINUE-REACT-A2A] skip settle: nested MCP handoff in flight, mcpTaskId={}",
@@ -135,18 +142,37 @@ async fn should_settle(
             }
         }
     }
-    let Some(a2a_task_id) = resolve_a2a_task_id(Some(payload)) else {
-        return false;
+    // Java passes the possibly-null a2a id to `hasLiveDelegatedTaskForA2a`
+    // (null-safe -> false) and still returns true afterwards.
+    let a2a_task_id = resolve_a2a_task_id(Some(payload)).unwrap_or_default();
+    let log_id = if a2a_task_id.is_empty() {
+        "null"
+    } else {
+        a2a_task_id.as_str()
     };
     if McpAsyncTaskContext::has_live_delegated_task_for_a2a(&a2a_task_id).await {
         log::info!(
             "[MCP-CONTINUE-REACT-A2A] skip settle: in-flight MCP for a2aTaskId={}, completedMcpTaskId={}",
-            a2a_task_id,
+            log_id,
             payload.mcp_task_id().unwrap_or("null")
         );
         return false;
     }
     true
+}
+
+/// Mirror Java `stringOrNull`: `String.valueOf(value).trim()`, empty → null.
+fn string_or_null(v: Option<&Value>) -> Option<String> {
+    let text = match v? {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
 }
 
 /// Resolve the a2a task id: the MCP bridge first, then the payload's own
@@ -177,9 +203,9 @@ pub fn build_settle_payload(
     react_result: Option<&Map<String, Value>>,
 ) -> Map<String, Value> {
     let mut settle = Map::new();
-    let result_type = react_result
-        .and_then(|r| r.get("result_type"))
-        .and_then(Value::as_str);
+    // Java `stringOrNull(reactResult.get("result_type"))` trims (and accepts
+    // non-string values via `String.valueOf`).
+    let result_type = react_result.and_then(|r| string_or_null(r.get("result_type")));
     let is_error = react_result
         .and_then(|r| r.get("error"))
         .and_then(Value::as_bool)
@@ -329,6 +355,21 @@ mod tests {
         assert_eq!(settle["error"], true);
         // no output/response -> payload message fallback
         assert_eq!(settle["output"], "progress body");
+    }
+
+    #[test]
+    fn build_settle_trims_result_type_like_java() {
+        // Java `stringOrNull` trims before the equalsIgnoreCase comparison.
+        let mut result = Map::new();
+        result.insert(
+            "result_type".to_string(),
+            Value::String(" input_required ".to_string()),
+        );
+        let settle = build_settle_payload(
+            Some(&payload("completed", "body")),
+            Some(&result),
+        );
+        assert_eq!(settle["result_type"], "input_required");
     }
 
     #[test]

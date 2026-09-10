@@ -18,6 +18,7 @@ use tokio::sync::Mutex;
 
 use crate::context_engine::engine::ContextEngine;
 use crate::duplexagent::base::DuplexHostAgent;
+use crate::duplexagent::delegation::background_delegation_result_publisher::BackgroundDelegationResultPublisher;
 use crate::duplexagent::delegation::delegation_tool_args_util;
 use crate::duplexagent::delegation::pending_remote_delegation::PendingRemoteDelegation;
 use crate::duplexagent::delegation::pending_remote_delegation_store::PendingRemoteDelegationStore;
@@ -26,7 +27,7 @@ use crate::duplexagent::delegation::remote_a2a_progress_event_parser::{
 };
 use crate::duplexagent::delegation::remote_delegation_mcp_task_lifecycle_registry as lifecycle;
 use crate::duplexagent::delegation::remote_delegation_progress_event_publisher::{
-    progress_task_ref, publish_async_progress,
+    progress_task_ref, publish, publish_async_progress,
 };
 use crate::duplexagent::schema::progress_query_formatter_resolver::resolve_remote_formatter;
 use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
@@ -172,38 +173,116 @@ async fn handle_mcp_task_commit(
     if let Some(session) = session {
         update_pending_delegation(session, payload);
     }
+    log::info!(
+        "[REMOTE-A2A-PROGRESS] committed mcp stage={}, mcpTaskId={}, a2aTaskId={}, toolName={}",
+        payload.stage,
+        payload.mcp_task_id.as_deref().unwrap_or("null"),
+        payload.a2a_task_id.as_deref().unwrap_or("null"),
+        payload.tool_name.as_deref().unwrap_or("")
+    );
 }
 
 /// Publish a synthetic speak progress U* — mirrors Java `handleSyntheticSpeak`
 /// (delegates to `RemoteDelegationProgressEventPublisher.publish`).
-async fn handle_synthetic_speak(
+fn handle_synthetic_speak(
     agent: Option<&dyn DuplexHostAgent>,
+    session: Option<&AgentSessionApi>,
     payload: &RemoteDelegationProgressPayload,
 ) {
-    let Some(host) = agent else {
+    publish(agent, session, payload);
+    log::info!(
+        "[REMOTE-A2A-PROGRESS] published speak stage={}, mcpTaskId={}, toolName={}",
+        payload.stage,
+        payload.mcp_task_id.as_deref().unwrap_or("null"),
+        payload.tool_name.as_deref().unwrap_or("")
+    );
+}
+
+/// Superseded MCP task closes its original deferred A2A with
+/// `result_type=answer`. Mirror in-flight `delegation_progress` handling:
+/// async UI + shared U/A commit + pending cleanup. Mirrors Java
+/// `RemoteA2aProgressSpeakBridge.handleTerminalMcpCancelledFromToolResult`.
+///
+/// Java resolves the sink / context engine from `ctx`; rust takes the
+/// already-collapsed `agent` (sink resolution via the host) and lets the
+/// caller pass the context engine it holds (`None` skips the U/A commit —
+/// matching the existing `forward` seam where the rust thin shell has no
+/// engine to give).
+pub async fn handle_terminal_mcp_cancelled_from_tool_result(
+    agent: Option<&dyn DuplexHostAgent>,
+    session: &AgentSessionApi,
+    tool_result: &Value,
+    tool_name: &str,
+    call_id: &str,
+    context_engine: Option<&Arc<Mutex<ContextEngine>>>,
+) {
+    if !BackgroundDelegationResultPublisher::is_mcp_cancelled_tool_result(tool_result) {
         return;
-    };
-    let Some(controller) = host.get_duplex_controller() else {
-        return;
-    };
-    // The publish surface needs the task-scoped session (mirroring Java
-    // passing the AgentSessionApi); fall back to the round-scoped
-    // TaskScopedAgentSessionApi when available — synthetic progress events
-    // normally arrive inside an executing task scope.
-    let Some(task_scoped) =
-        crate::duplexagent::schema::react_round_context::current_task_scoped_session()
+    }
+    let Some(payload) =
+        build_cancelled_payload_from_tool_result(session, tool_result, tool_name, call_id)
     else {
         return;
     };
-    // Resolve the custom query formatter from the host (if any) and thread it
-    // through the publish — mirrors Java `RemoteDelegationProgressEventPublisher`
-    // calling `ProgressQueryFormatterResolver.resolveRemote(agent)`.
-    let source = host.get_progress_query_formatter_source();
-    let formatter =
-        crate::duplexagent::schema::progress_query_formatter_resolver::resolve_remote_formatter(
-            source,
-        );
-    controller.publish_remote_delegation_progress(&task_scoped, payload, Some(formatter));
+    if let Some(mcp_task_id) = payload.mcp_task_id.as_deref() {
+        lifecycle::mark_terminal(mcp_task_id, &payload.stage);
+    }
+    handle_mcp_task_commit(agent, Some(session), &payload, None, context_engine).await;
+}
+
+/// Build the cancelled `RemoteDelegationProgressPayload` from a merged tool
+/// result. Mirrors Java `buildCancelledPayloadFromToolResult` (`output`
+/// message + `_meta.mcp_task_id` required; `a2a_task_id` from
+/// `_meta.a2a_task_id` or top-level `task_id`).
+fn build_cancelled_payload_from_tool_result(
+    session: &AgentSessionApi,
+    tool_result: &Value,
+    tool_name: &str,
+    call_id: &str,
+) -> Option<RemoteDelegationProgressPayload> {
+    let message = BackgroundDelegationResultPublisher::extract_tool_result_message(tool_result);
+    if message.trim().is_empty() {
+        return None;
+    }
+    let mcp_task_id =
+        BackgroundDelegationResultPublisher::read_meta_string(tool_result, "mcp_task_id")?;
+    let a2a_task_id = first_non_blank(
+        BackgroundDelegationResultPublisher::read_meta_string(tool_result, "a2a_task_id"),
+        string_or_null(tool_result.get("task_id")),
+    );
+    Some(RemoteDelegationProgressPayload {
+        sa_session_id: session.session_id().to_string(),
+        stage: RemoteDelegationProgressPayload::STAGE_CANCELLED.to_string(),
+        message: Some(message),
+        tool_name: Some(tool_name.to_string()),
+        mcp_task_id: Some(mcp_task_id),
+        correlation_id: None,
+        a2a_task_id,
+        call_id: Some(call_id.to_string()),
+    })
+}
+
+/// Mirrors Java `firstNonBlank` (varargs collapsed to the two call-site args).
+fn first_non_blank(a: Option<String>, b: Option<String>) -> Option<String> {
+    a.into_iter()
+        .chain(b)
+        .map(|v| v.trim().to_string())
+        .find(|v| !v.is_empty())
+}
+
+/// Mirrors Java `stringOrNull`: `String.valueOf(value).trim()`, blank -> null.
+fn string_or_null(value: Option<&Value>) -> Option<String> {
+    let s = match value? {
+        Value::Null => return None,
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
 }
 
 /// Mirror Java `RemoteA2aProgressSpeakBridge.forward`: parse the A2A event,
@@ -231,6 +310,11 @@ pub async fn forward(
     if RemoteDelegationProgressPayload::STAGE_WORKING.eq_ignore_ascii_case(&payload.stage) {
         if let Some(mcp_task_id) = payload.mcp_task_id.as_deref() {
             if lifecycle::is_terminal(mcp_task_id) {
+                log::info!(
+                    "[REMOTE-A2A-PROGRESS] skip stale working sessionId={}, mcpTaskId={}",
+                    payload.sa_session_id,
+                    payload.mcp_task_id.as_deref().unwrap_or("null")
+                );
                 return;
             }
         }
@@ -241,8 +325,22 @@ pub async fn forward(
         }
     }
     if !should_handle_in_flight_progress(&payload.stage) {
+        if RemoteDelegationProgressPayload::STAGE_COMPLETED.eq_ignore_ascii_case(&payload.stage)
+            || RemoteDelegationProgressPayload::STAGE_FAILED.eq_ignore_ascii_case(&payload.stage)
+        {
+            log::info!(
+                "[REMOTE-A2A-PROGRESS] skip terminal in-flight; answer via tool return, stage={}, mcpTaskId={}",
+                payload.stage,
+                payload.mcp_task_id.as_deref().unwrap_or("null")
+            );
+        }
         return;
     }
+    // Java `forward`: the SA session must be present before any commit
+    // (lifecycle marking above still ran).
+    let Some(session) = session else {
+        return;
+    };
     if payload.is_mcp_task_progress() {
         // Mirrors Java `forward` lines 104-113: a `working` MCP-task round is
         // dropped when the policy sets `ignore_working_progress` (java resolves
@@ -263,8 +361,8 @@ pub async fn forward(
             );
             return;
         }
-        handle_mcp_task_commit(agent, session, &payload, emitter, context_engine).await;
+        handle_mcp_task_commit(agent, Some(session), &payload, emitter, context_engine).await;
     } else {
-        handle_synthetic_speak(agent, &payload).await;
+        handle_synthetic_speak(agent, Some(session), &payload);
     }
 }

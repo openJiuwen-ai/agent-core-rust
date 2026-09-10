@@ -820,6 +820,15 @@ impl BaseAgent for DuplexReActAgent {
 }
 
 impl DuplexHostAgent for DuplexReActAgent {
+    // Java `DuplexReActAgent` overrides the deprecated
+    // `getGatedToolCancelTaFormatter` / `getBargeGatedCancelHook` to read the
+    // (deprecated) runtime-config fields, defaulting to
+    // `GatedToolCancelTaFormatter.DEFAULT` / `null`. Rust does not port those
+    // two deprecated config fields (the modern `GatedBargeCancelHandler`
+    // surface is what the demo uses), so this impl keeps the trait defaults —
+    // the same values Java produces when the deprecated config fields are
+    // unset.
+
     fn get_duplex_controller(&self) -> Option<&dyn DuplexControllerApi> {
         Some(self.controller.as_ref())
     }

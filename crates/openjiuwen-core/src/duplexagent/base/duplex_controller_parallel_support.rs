@@ -34,25 +34,25 @@ pub fn bind_stream_task_writer(session: &TaskScopedAgentSessionApi, stream_task_
     session.bind_stream_task_writer(stream_task_id);
 }
 
-/// Unbind a task-scoped stream writer (no-op when `stream_task_id` is blank) -
-/// mirrors Java `unbindStreamTaskWriter`.
+/// Unbind a task-scoped stream writer - mirrors Java `unbindStreamTaskWriter`
+/// (java checks `streamTaskId != null` only; a blank id still unbinds).
 pub fn unbind_stream_task_writer(
     session: &TaskScopedAgentSessionApi,
     stream_task_id: Option<&str>,
 ) {
-    if let Some(id) = stream_task_id.filter(|s| !s.is_empty()) {
+    if let Some(id) = stream_task_id {
         session.unbind_task_writer(id);
     }
 }
 
-/// Write a stream chunk for a task (falls back to the plain output writer when
-/// `task_id` is blank) - mirrors Java `writeStreamForTask`.
+/// Write a stream chunk for a task - mirrors Java `writeStreamForTask`
+/// (java checks `taskId != null` only; a blank id still routes task-scoped).
 pub fn write_stream_for_task(
     session: &TaskScopedAgentSessionApi,
     task_id: Option<&str>,
     data: OutputSchema,
 ) -> Result<(), BaseError> {
-    match task_id.filter(|s| !s.is_empty()) {
+    match task_id {
         Some(id) => session.write_stream_for_task_sync(Some(id), data),
         None => session.write_stream_sync(data),
     }

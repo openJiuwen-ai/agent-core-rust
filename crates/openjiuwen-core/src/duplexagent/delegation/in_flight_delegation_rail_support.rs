@@ -21,10 +21,10 @@ use serde_json::Value;
 
 use crate::duplexagent::base::{DuplexControllerApi, DuplexHostAgent};
 use crate::duplexagent::delegation::in_flight_delegation::InFlightDelegation;
-use crate::duplexagent::delegation::in_flight_delegation_live_store::InFlightDelegationLiveStore;
 use crate::duplexagent::delegation::in_flight_delegation_registry::InFlightDelegationRegistry;
 use crate::duplexagent::schema::background_delegation_handoff::BackgroundDelegationHandoff;
 use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
+use crate::duplexagent::schema::react_round_context as rrc;
 use crate::session::agent_session::AgentSessionApi;
 use crate::single_agent::rail::{AgentCallbackContext, AgentRef};
 
@@ -81,13 +81,11 @@ pub fn has_committed_synthetic_placeholder(
 /// a committed row from call id / tool / args when the registry entry is gone.
 /// Mirrors Java `InFlightDelegationRailSupport.resolveEffectiveDelegation`.
 ///
-/// Rust: the live store's `mark_placeholder_committed` promotes an existing row;
-/// when no row exists, one is synthesized via the live-store merge path (the
-/// registry's `get_or_create` equivalent). The Java `inputs.extractUserText`
-/// is resolved by the caller (rust callers pass the already-extracted
-/// `user_query`).
+/// Java returns a local copy / freshly-built row only - it does NOT write the
+/// promotion back into the registry (the caller completes the row right after
+/// dispatch anyway). The Java `inputs.extractUserText` is resolved by the
+/// caller (rust callers pass the already-extracted `user_query`).
 pub fn resolve_effective_delegation(
-    session: &AgentSessionApi,
     delegation: Option<InFlightDelegation>,
     call_id: &str,
     tool_name: &str,
@@ -97,31 +95,28 @@ pub fn resolve_effective_delegation(
         if d.is_placeholder_committed() {
             return d;
         }
-        InFlightDelegationLiveStore::mark_placeholder_committed(session.session_id(), call_id);
-        return InFlightDelegationRegistry::get(session, call_id)
-            .unwrap_or_else(|| d.with_placeholder_committed(true));
+        return d.with_placeholder_committed(true);
     }
-    // Synthesize a committed row (mirrors Java builder fallback).
-    let _ = user_query;
-    InFlightDelegationLiveStore::mark_placeholder_committed(session.session_id(), call_id);
-    InFlightDelegationRegistry::get(session, call_id).unwrap_or_else(|| {
-        // Synthesize a minimal committed row (mirrors Java builder fallback).
-        // build() needs call_id + tool_name; tool_name was already passed but
-        // may be empty here — fall back to a placeholder name.
-        InFlightDelegation::builder()
-            .call_id(call_id)
-            .tool_name(tool_name)
-            .placeholder_committed(true)
-            .build()
-            .unwrap_or_else(|_| {
-                InFlightDelegation::builder()
-                    .call_id(call_id)
-                    .tool_name("__synthesized__")
-                    .placeholder_committed(true)
-                    .build()
-                    .expect("synthesized delegation with non-empty call_id + tool_name builds")
-            })
-    })
+    // Synthesize a committed row (mirrors Java builder fallback: userQuery
+    // from the caller + hostTaskId/uaTurnSeq from the round context). build()
+    // needs non-blank call_id + tool_name; tool_name may be empty here — fall
+    // back to a placeholder name.
+    InFlightDelegation::builder()
+        .call_id(call_id)
+        .tool_name(tool_name)
+        .user_query(user_query.map(|s| s.to_string()))
+        .host_task_id(rrc::current_host_task_id())
+        .ua_turn_seq(rrc::current_host_ua_turn_seq())
+        .placeholder_committed(true)
+        .build()
+        .unwrap_or_else(|_| {
+            InFlightDelegation::builder()
+                .call_id(call_id)
+                .tool_name("__synthesized__")
+                .placeholder_committed(true)
+                .build()
+                .expect("synthesized delegation with non-empty call_id + tool_name builds")
+        })
 }
 
 /// Resolve the host `ControllerConfig` for U* / background-completion gates.
@@ -132,11 +127,17 @@ pub fn resolve_effective_delegation(
 /// callers only need the `enable_background_completion_event` flag, so this
 /// narrows to the boolean the callers actually use — the full config is
 /// reachable via `host.get_duplex_controller().config()`).
+///
+/// Java also tries the `ControllerAgent` branch (`controller.getConfig()` may
+/// be a `DuplexControllerConfig`). Rust's `ControllerAgent` wraps the plain
+/// single-agent `Controller` (never a `DuplexControllerApi`), so that branch
+/// resolves to the non-duplex default — flag off.
 pub fn is_background_completion_enabled(ctx: &AgentCallbackContext) -> bool {
     ctx.agent
         .and_then(|a| a.as_duplex_host_agent())
         .and_then(|h| h.get_duplex_controller())
         .map(|c| c.config().enable_background_completion_event)
+        .or_else(|| ctx.agent.and_then(|a| a.as_controller_agent()).map(|_| false))
         .unwrap_or(false)
 }
 

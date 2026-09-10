@@ -93,11 +93,22 @@ pub fn extract_task_id(event: &A2aEvent) -> Option<String> {
 
 /// Extract the task id from a normalized event map (output of [`crate::extension::a2a::event_merger::client_event_to_map`]).
 pub fn extract_task_id_from_map(mapped: &Value) -> Option<String> {
+    // Java `stringField`: any non-null value stringifies (`String.valueOf`),
+    // a blank result is skipped, the RAW text is returned.
     let pick = |v: &Value, key: &str| -> Option<String> {
-        v.get(key)
-            .and_then(|x| x.as_str())
-            .filter(|s| !s.trim().is_empty())
-            .map(String::from)
+        let value = v.get(key)?;
+        if value.is_null() {
+            return None;
+        }
+        let text = match value {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+        if text.trim().is_empty() {
+            None
+        } else {
+            Some(text)
+        }
     };
     if let Some(task) = mapped.get("task") {
         if let Some(id) = pick(task, "id").or_else(|| pick(task, "task_id")) {
@@ -347,6 +358,15 @@ mod tests {
             None
         );
         assert_eq!(extract_task_id_from_map(&json!({})), None);
+        // Java `stringField` stringifies non-string values (`String.valueOf`).
+        assert_eq!(
+            extract_task_id_from_map(&json!({"task": {"id": 123}})).as_deref(),
+            Some("123")
+        );
+        assert_eq!(
+            extract_task_id_from_map(&json!({"task": {"id": null}})),
+            None
+        );
     }
 
     #[test]

@@ -152,17 +152,17 @@ impl SessionUaGate {
         }
         let state = self.get_or_create(session_id);
         let mut inner = state.inner.lock().expect("session state mutex poisoned");
-        if let Some(v) = blob.get(STATE_NEXT_TURN).and_then(Value::as_i64) {
-            inner.next_turn = v as i32;
+        if let Some(v) = blob.get(STATE_NEXT_TURN).and_then(Self::number_to_i32) {
+            inner.next_turn = v;
         }
-        if let Some(v) = blob.get(STATE_LAST_COMPLETED).and_then(Value::as_i64) {
-            inner.last_completed_turn = v as i32;
+        if let Some(v) = blob.get(STATE_LAST_COMPLETED).and_then(Self::number_to_i32) {
+            inner.last_completed_turn = v;
         }
         if let Some(arr) = blob.get(STATE_SKIPPED).and_then(Value::as_array) {
             inner.skipped_turns.clear();
             for v in arr {
-                if let Some(n) = v.as_i64() {
-                    inner.skipped_turns.insert(n as i32);
+                if let Some(n) = Self::number_to_i32(v) {
+                    inner.skipped_turns.insert(n);
                 }
             }
         }
@@ -192,6 +192,26 @@ impl SessionUaGate {
             ),
         );
         map
+    }
+
+    /// Mirror Java `value instanceof Number → number.intValue()`: fractional
+    /// numbers truncate, `u64` wraps — any JSON number coerces to `i32`.
+    fn number_to_i32(v: &Value) -> Option<i32> {
+        match v {
+            Value::Number(n) => {
+                if let Some(i) = n.as_i64() {
+                    return Some(i as i32);
+                }
+                if let Some(u) = n.as_u64() {
+                    return Some(u as i32);
+                }
+                if let Some(f) = n.as_f64() {
+                    return Some(f as i32);
+                }
+                None
+            }
+            _ => None,
+        }
     }
 
     fn get_or_create(&self, session_id: &str) -> Arc<SessionState> {

@@ -38,10 +38,11 @@ pub fn stamp_ua_turn_seq_task(task: &mut Task, ua_turn_seq: i32) {
 }
 
 fn resolve_from_metadata(metadata: Option<&Value>) -> i32 {
+    // Java `Number.intValue()` truncates floats (3.7 -> 3).
     metadata
         .and_then(|m| m.as_object())
         .and_then(|o| o.get(UA_TURN_SEQ_METADATA_KEY))
-        .and_then(|v| v.as_i64())
+        .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
         .map(|n| n as i32)
         .unwrap_or(-1)
 }

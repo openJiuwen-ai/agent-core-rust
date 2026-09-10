@@ -89,11 +89,14 @@ fn extract_query_from_json(frames: &[DataFrame]) -> Result<String, BaseError> {
 
 /// Mirror Java `firstNonBlankString`: `String.valueOf` per candidate, skip
 /// null/blank. For non-string JSON values, Rust uses `Value::to_string()` (the
-/// closest analogue to `String.valueOf`).
+/// closest analogue to `String.valueOf`). A JSON null maps to Java's map
+/// `get(...) == null` and is skipped — it must NOT become the literal
+/// string `"null"`.
 fn first_non_blank(candidates: &[Option<&Value>]) -> Option<String> {
     for candidate in candidates.iter().flatten() {
         let text = match candidate {
             Value::String(s) => s.clone(),
+            Value::Null => continue,
             other => other.to_string(),
         };
         if !text.trim().is_empty() {
@@ -167,5 +170,15 @@ mod tests {
     fn json_without_query_rejected() {
         let e = input_json(json!({"foo": "bar"}));
         assert!(MatcherQueryUtils::extract_query(&e).is_err());
+    }
+
+    #[test]
+    fn json_null_query_falls_through_like_java() {
+        // Java `data.get("query")` returns null for an explicit JSON null and
+        // `firstNonBlankString` skips it — "null" must not become the query.
+        let e = input_json(json!({"query": null, "message": "hi"}));
+        assert_eq!(MatcherQueryUtils::extract_query(&e).unwrap(), "hi");
+        let e = input_json(json!({"query": null, "message": null, "text": "yo"}));
+        assert_eq!(MatcherQueryUtils::extract_query(&e).unwrap(), "yo");
     }
 }

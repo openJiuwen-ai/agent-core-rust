@@ -178,7 +178,7 @@ impl MatcherResultHandler {
         }
 
         let matcher = matcher_registry.get_matcher_by_id(match_result.matcher_id());
-        let task_id = Self::resolve_task_id(event);
+        let task_id = Self::resolve_task_ref(event);
         let task_type = Self::resolve_task_type(match_result, config);
         let priority = config.map(|c| c.base.default_task_priority).unwrap_or(1);
         let mut task = Task::new(&session_id, &task_id, &task_type)
@@ -266,7 +266,7 @@ impl MatcherResultHandler {
     ) -> Result<(), String> {
         let matcher = matcher_registry.get_matcher_by_id(match_result.matcher_id());
         let session_id = session.session_id().to_string();
-        let task_id = Self::resolve_task_id(event);
+        let task_id = Self::resolve_task_ref(event);
         let task_type = Self::resolve_task_type(match_result, config);
         let query = MatcherQueryUtils::extract_query(event)
             .map_err(|e| format!("handleForTaskScheduler extractQuery failed: {}", e))?;
@@ -303,7 +303,7 @@ impl MatcherResultHandler {
                 .await
                 .map_err(|e| e.to_string())?;
             log::info!(
-                "Matcher {} created task {}, taskType={}",
+                "Matcher {} created task {} with taskType={}",
                 match_result.matcher_id(),
                 task_id,
                 task_type
@@ -390,11 +390,6 @@ impl MatcherResultHandler {
             .map_err(|e| e.to_string())?;
         Self::send_completion_signal(session).await?;
         Ok(())
-    }
-
-    /// Mirrors Java `resolveTaskId`.
-    fn resolve_task_id(event: &InputEvent) -> String {
-        Self::resolve_task_ref(event)
     }
 
     /// Mirrors Java `resolveTaskRef`: prefer the stream task id, else a UUID.

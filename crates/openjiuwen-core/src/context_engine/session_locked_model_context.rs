@@ -25,6 +25,12 @@ pub fn wrap(context: Option<ModelContext>) -> Option<ModelContext> {
     context
 }
 
+/// Mirror of Java `unwrap()` (instance method peeling one wrapper layer).
+/// Rust has no wrapper layers, so the context is returned as-is.
+pub fn unwrap(context: Option<ModelContext>) -> Option<ModelContext> {
+    context
+}
+
 /// Mirror of Java `unwrapFully(ModelContext)`: peel any wrapper layers to the
 /// underlying buffer context. Rust has no nested wrappers, so the context is
 /// returned as-is.

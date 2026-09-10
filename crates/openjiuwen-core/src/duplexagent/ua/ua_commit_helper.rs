@@ -82,17 +82,7 @@ pub async fn commit_ua_pair(
     let stamped_assistant = stamp_assistant(assistant, task_id, ua_turn_seq);
     let pair = vec![user, stamped_assistant.clone()];
     let checkpoint_size = add_messages_pair(context, pair).await;
-    let tc_ids: Vec<String> = assistant
-        .tool_calls
-        .as_ref()
-        .map(|tcs| {
-            tcs.iter()
-                .filter_map(|tc| tc.id.as_ref())
-                .filter(|id| !id.trim().is_empty())
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default();
+    // Java passes `List.of()` — the UA log always shows "-" for toolCallIds.
     log_checkpoint_commit(
         "UA",
         session_id,
@@ -101,7 +91,7 @@ pub async fn commit_ua_pair(
         None,
         query,
         assistant.content_str().as_str(),
-        &tc_ids,
+        &[],
         checkpoint_size,
     );
     maybe_persist_checkpoint(context);

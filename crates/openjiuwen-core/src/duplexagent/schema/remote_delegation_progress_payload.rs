@@ -94,16 +94,12 @@ impl RemoteDelegationProgressPayload {
 
     /// Insertion-ordered progress map; `message` null-coerces to `""`,
     /// optional fields included only when non-null - mirrors Java `toProgressMap`.
-    ///
-    /// Session id is written under BOTH the Java wire key `sessionId` and the
-    /// rust key `sa_session_id` (mirrors the MCP progress payload dual-key
-    /// convention): Java consumers read `sessionId`, rust consumers read
-    /// `sa_session_id`, and a parser that only knows one key never loses the id.
     pub fn to_progress_map(&self) -> Map<String, Value> {
         let mut m = Map::new();
-        let session = self.sa_session_id.clone();
-        m.insert("sessionId".into(), Value::String(session.clone()));
-        m.insert("sa_session_id".into(), Value::String(session));
+        m.insert(
+            "sessionId".into(),
+            Value::String(self.sa_session_id.clone()),
+        );
         m.insert("stage".into(), Value::String(self.stage.clone()));
         m.insert(
             "message".into(),
@@ -161,10 +157,11 @@ impl RemoteDelegationProgressPayload {
             Some(p) => p,
             None => return String::new(),
         };
+        // Java DEFAULT: null checks only — an empty-string tool_name /
+        // mcp_task_id is used verbatim (not replaced by the fallback).
         let agent = payload
             .tool_name
             .as_deref()
-            .filter(|s| !s.is_empty())
             .unwrap_or("remote-agent");
         let body = payload
             .message
@@ -172,11 +169,7 @@ impl RemoteDelegationProgressPayload {
             .filter(|m| !m.trim().is_empty())
             .map(|m| m.trim().to_string())
             .unwrap_or_else(|| "（无正文）".to_string());
-        let mcp = payload
-            .mcp_task_id
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .unwrap_or("?");
+        let mcp = payload.mcp_task_id.as_deref().unwrap_or("?");
         format!(
             "{}{}，stage={}，mcp_task_id={}。\n通知正文：\n{}",
             Self::SYNTHETIC_USER_QUERY_PREFIX,
@@ -214,6 +207,7 @@ impl RemoteDelegationProgressPayload {
             InFlightDelegationKeys::METADATA_EVENT_PROGRESS_STAGE.to_string(),
             Value::String(payload.stage.clone()),
         );
+        // Java null-checks only: empty-string optional fields are put too.
         for (key, val) in [
             (
                 InFlightDelegationKeys::METADATA_EVENT_MCP_TASK_ID,
@@ -236,7 +230,7 @@ impl RemoteDelegationProgressPayload {
                 &payload.a2a_task_id,
             ),
         ] {
-            if let Some(v) = val.as_deref().filter(|s| !s.is_empty()) {
+            if let Some(v) = val.as_deref() {
                 meta.insert(key.to_string(), Value::String(v.to_string()));
             }
         }
@@ -270,9 +264,14 @@ impl RemoteDelegationProgressPayload {
             .unwrap_or_default()
     }
 
+    /// Mirrors Java `readMcpTaskId`: `String.valueOf(value)` — an empty/blank
+    /// value stringifies to `""`/whitespace (only `null` yields `None`).
     pub fn read_mcp_task_id(task: &Task) -> Option<String> {
         let map = task.metadata.as_ref()?.as_object()?;
-        string_or_none(map.get(InFlightDelegationKeys::METADATA_EVENT_MCP_TASK_ID))
+        match map.get(InFlightDelegationKeys::METADATA_EVENT_MCP_TASK_ID) {
+            Some(Value::Null) | None => None,
+            Some(v) => Some(value_to_string(v)),
+        }
     }
 
     pub fn read_progress_payload(task: &Task) -> Option<RemoteDelegationProgressPayload> {
@@ -428,26 +427,25 @@ mod tests {
         assert!(task.metadata.is_none());
     }
 
-    /// Session id must be written under BOTH `sessionId` (Java wire key) and
-    /// `sa_session_id` (rust key), and read back from either — mirrors the MCP
-    /// progress payload dual-key convention so a consumer that only knows one
-    /// key never loses the id.
+    /// The map writes the Java wire key `sessionId` only (mirrors Java
+    /// `toProgressMap`); the parser leniently accepts rust-native serialized
+    /// maps carrying `sa_session_id` (serde field name) as a secondary key.
     #[test]
     fn progress_map_dual_key_session_id() {
         let p = RemoteDelegationProgressPayload::new("sa-7", "working").with_mcp_task_id("mcp-1");
         let map = p.to_progress_map();
         assert_eq!(map.get("sessionId"), Some(&Value::String("sa-7".into())));
-        assert_eq!(
-            map.get("sa_session_id"),
-            Some(&Value::String("sa-7".into()))
+        assert!(
+            !map.contains_key("sa_session_id"),
+            "Java toProgressMap writes `sessionId` only"
         );
 
-        // Round-trip via the Java-only key.
+        // Round-trip via the Java wire key.
         let from_java_key =
             RemoteDelegationProgressPayload::from_progress_map(&Value::Object(map)).unwrap();
         assert_eq!(from_java_key.sa_session_id, "sa-7");
 
-        // Round-trip via the rust-only key (drop `sessionId`).
+        // Lenient parse of a rust-native serde map (secondary key).
         let mut rust_only = serde_json::Map::new();
         rust_only.insert("sa_session_id".into(), Value::String("sa-8".into()));
         rust_only.insert("stage".into(), Value::String("working".into()));

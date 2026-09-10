@@ -146,11 +146,12 @@ fn extract_delta_text_preview(delta: &Map<String, Value>) -> String {
             return s.trim().to_string();
         }
     }
-    extract_text_from_artifacts(delta.get("artifacts")).unwrap_or_default()
+    a2a_map_utils::extract_text_from_artifacts(
+        delta.get("artifacts").unwrap_or(&Value::Null),
+    )
+    .unwrap_or_default()
 }
 
-/// Local port of Java `A2aMapUtils.extractTextFromArtifacts` (not yet on rust map utils):
-/// per-artifact `parts` first, then `metadata.message` when parts are empty.
 fn extract_text_from_artifacts(raw: Option<&Value>) -> Option<String> {
     let artifacts = raw?.as_array()?;
     let mut from_parts = String::new();
@@ -320,12 +321,18 @@ mod tests {
 
     #[test]
     fn extract_delta_falls_back_to_artifacts() {
+        // Java `extractTextFromArtifacts`: the parts-shaped first pass over
+        // the artifact list finds no text, then per-artifact `metadata.message`
+        // is read — artifact `parts` are NOT walked per-artifact.
         let mut delta = Map::new();
         delta.insert(
             "artifacts".to_string(),
-            json!([{ "parts": [{ "text": "poi" }] }]),
+            json!([
+                { "parts": [{ "text": "poi" }] },
+                { "metadata": { "message": "from meta" } }
+            ]),
         );
-        assert_eq!(extract_delta_text_preview(&delta), "poi");
+        assert_eq!(extract_delta_text_preview(&delta), "from meta");
     }
 
     #[test]

@@ -70,8 +70,11 @@ impl BackgroundDelegationEventPublisher {
         duplex_controller_config_support::is_background_completion_event_enabled(config)
     }
 
-    /// Deprecated handoff force-finish result. Mirrors java
-    /// `handoffForceFinishResult()`.
+    /// Deprecated handoff force-finish result. Java's
+    /// `BackgroundDelegationEventPublisher.handoffForceFinishResult()` was
+    /// removed when the canonical result moved to
+    /// `BackgroundDelegationHandoff.forceFinishResult()` — keep this alias for
+    /// older rust call sites.
     #[deprecated(note = "use BackgroundDelegationHandoff::force_finish_result()")]
     pub fn handoff_force_finish_result() -> Map<String, Value> {
         BackgroundDelegationHandoff::force_finish_result()

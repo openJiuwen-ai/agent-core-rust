@@ -78,33 +78,40 @@ impl GatedToolCallKeys {
     }
 
     /// Whether an output value looks like gated output - mirrors Java
-    /// `looksLikeGatedOutput`.
+    /// `looksLikeGatedOutput` (marker substring only).
     pub fn looks_like_gated_output(output: &Value) -> bool {
         let s = value_to_string(output);
         s.contains(Self::OUTPUT_MARKER)
-            || s.contains("等待中控门控批准")
-            || s.contains(Self::RESULT_TYPE_TOOL_CALL_GATED)
     }
 
     /// Whether an `is_task` metadata value is truthy - mirrors Java
-    /// `isTaskTrue`. Accepts `true`/`"true"`(case-insensitive)/`"1"`.
+    /// `isTaskTrue`: `Boolean` -> bool, else
+    /// `String.valueOf(value).trim()` equals `"true"` (case-insensitive) or
+    /// `"1"`.
     pub fn is_task_true(value: &Value) -> bool {
         match value {
             Value::Bool(b) => *b,
-            Value::String(s) => s.trim().eq_ignore_ascii_case("true") || s.trim() == "1",
-            _ => false,
+            Value::Null => false,
+            other => {
+                let text = value_to_string(other).trim().to_string();
+                text.eq_ignore_ascii_case("true") || text == "1"
+            }
         }
     }
 
     /// Whether a result map represents a gated result - mirrors Java
-    /// `isGatedResult`.
+    /// `isGatedResult` (`String.valueOf(resultType).trim()` compared
+    /// case-insensitively).
     pub fn is_gated_result(result_map: &Map<String, Value>) -> bool {
         if result_map.is_empty() {
             return false;
         }
-        if let Some(rt) = result_map.get("result_type").and_then(|v| v.as_str()) {
-            if rt.eq_ignore_ascii_case(Self::RESULT_TYPE_TOOL_CALL_GATED) {
-                return true;
+        if let Some(rt) = result_map.get("result_type") {
+            if !rt.is_null() {
+                let text = value_to_string(rt).trim().to_string();
+                if text.eq_ignore_ascii_case(Self::RESULT_TYPE_TOOL_CALL_GATED) {
+                    return true;
+                }
             }
         }
         if Self::has_gate_kind(result_map.get("_meta"))
@@ -130,9 +137,11 @@ impl GatedToolCallKeys {
                 return true;
             }
         }
+        // Java trims `String.valueOf(nestedType)` before comparing.
         map.get("result_type")
-            .and_then(|v| v.as_str())
-            .map(|s| s.eq_ignore_ascii_case(Self::RESULT_TYPE_TOOL_CALL_GATED))
+            .filter(|v| !v.is_null())
+            .map(value_to_string)
+            .map(|s| s.trim().eq_ignore_ascii_case(Self::RESULT_TYPE_TOOL_CALL_GATED))
             .unwrap_or(false)
     }
 }

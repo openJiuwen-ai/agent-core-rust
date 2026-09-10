@@ -32,8 +32,10 @@ impl BackgroundCompletionQueryFormatter for DefaultBackgroundCompletionQueryForm
             .unwrap_or_default();
         let tool_content =
             BackgroundDelegationCompletionPayload::format_tool_content(Some(payload));
+        // Java `"...。" + "。工具结果：\n" + toolContent` — the period, the
+        // "工具结果：" label and ONE newline (no extra line break after 。).
         format!(
-            "后台委派已完成：{}{}。\n工具结果：\n{}",
+            "后台委派已完成：{}{}。工具结果：\n{}",
             payload.tool_name, query_part, tool_content
         )
     }
@@ -64,5 +66,11 @@ mod tests {
         let q = DefaultBackgroundCompletionQueryFormatter.format(Some(&p));
         assert!(q.starts_with("后台委派已完成：search（原请求：find x）"));
         assert!(q.contains("工具结果：\ndone"));
+        // Java exact shape: "。工具结果：\n" — no extra newline after the
+        // closing period.
+        assert_eq!(
+            q,
+            "后台委派已完成：search（原请求：find x）。工具结果：\ndone"
+        );
     }
 }

@@ -24,6 +24,7 @@ use tokio::sync::Mutex;
 
 use crate::context_engine::engine::ContextEngine;
 use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
+use crate::duplexagent::ua::session_shared_context_buffer;
 use crate::duplexagent::schema::message_metadata_keys::MessageMetadataKeys;
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::foundation::llm::message::BaseMessage;
@@ -163,19 +164,56 @@ impl AgentRail for BackgroundHistoryRail {
             return;
         };
         let shared_history: Vec<BaseMessage> = {
-            let engine = self.context_engine.lock().await;
-            match engine.get_context(session.session_id()) {
+            let mut engine = self.context_engine.lock().await;
+            let raw = match engine.get_context(session.session_id()) {
                 Some(shared) => {
                     let raw = shared.get_messages().to_vec();
-                    if raw.is_empty() {
-                        return;
-                    }
-                    match self.mode {
-                        BackgroundHistoryMode::SincePlaceholder => filter_since_placeholder(&raw),
-                        _ => raw,
-                    }
+                    log::info!(
+                        "[BG-HISTORY] loadSharedHistory sessionId={}, mode={:?}, sharedSize={}, reloadedFromSession=false",
+                        session.session_id(),
+                        self.mode,
+                        raw.len()
+                    );
+                    raw
                 }
-                None => return,
+                None => {
+                    // Java falls back to `createContext(null, session, ...)`:
+                    // a fresh context seeded from `session.getState("context")`
+                    // (the shared checkpoint buffer in rust) and registered in
+                    // the engine pool. Mirror both halves.
+                    let loaded = session_shared_context_buffer::load_messages(
+                        session.session_id(),
+                        "default_context_id",
+                    )
+                    .or_else(|| {
+                        session_shared_context_buffer::load_any_messages(session.session_id())
+                    });
+                    let Some(raw) = loaded.filter(|m| !m.is_empty()) else {
+                        log::info!(
+                            "[BG-HISTORY] skip merge: shared context unavailable sessionId={}, mode={:?}",
+                            session.session_id(),
+                            self.mode
+                        );
+                        return;
+                    };
+                    log::info!(
+                        "[BG-HISTORY] loadSharedHistory sessionId={}, mode={:?}, sharedSize={}, reloadedFromSession=true",
+                        session.session_id(),
+                        self.mode,
+                        raw.len()
+                    );
+                    let mut fresh = engine.create_context(session.session_id());
+                    fresh.set_messages(raw.clone());
+                    engine.update_context(session.session_id(), fresh);
+                    raw
+                }
+            };
+            if raw.is_empty() {
+                return;
+            }
+            match self.mode {
+                BackgroundHistoryMode::SincePlaceholder => filter_since_placeholder(&raw),
+                _ => raw,
             }
         };
         if shared_history.is_empty() {

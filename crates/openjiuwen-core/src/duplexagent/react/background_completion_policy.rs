@@ -173,8 +173,12 @@ impl BackgroundCompletionPolicy {
             builder = parse_flat_tool_exposure(builder, map);
         }
         if let Some(max_iter) = map.get("max_iterations") {
+            // Java `Number.intValue()` truncates floats (3.7 -> 3); a
+            // non-number falls back to `Integer.parseInt(String.valueOf(...))`.
             if let Some(n) = max_iter.as_i64() {
                 builder = builder.max_iterations(n as i32);
+            } else if let Some(f) = max_iter.as_f64() {
+                builder = builder.max_iterations(f as i32);
             } else if let Some(s) = max_iter.as_str() {
                 if let Ok(n) = s.parse::<i32>() {
                     builder = builder.max_iterations(n);
@@ -196,10 +200,13 @@ impl BackgroundCompletionPolicy {
             .and_then(|v| v.as_str())
             .map(parse_mcp_terminal_mode)
             .unwrap_or(McpTerminalMode::SpeakOnly);
-        let ignore_working_progress = map
-            .get("ignore_working_progress")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+        // Java: `Boolean` -> bool, else `Boolean.parseBoolean(String.valueOf)`
+        // (case-insensitive `true`, not trimmed).
+        let ignore_working_progress = match map.get("ignore_working_progress") {
+            Some(Value::Bool(b)) => *b,
+            Some(Value::String(s)) => s.eq_ignore_ascii_case("true"),
+            _ => false,
+        };
         Some(
             builder
                 .result_delivery(delivery)
@@ -257,13 +264,19 @@ fn parse_flat_tool_exposure(
     builder
 }
 
+/// Java `fromExposureMap`: `String.valueOf(item).trim()`, empty dropped —
+/// scalar items (strings / numbers / bools) stringify like Java.
 fn string_list_from_value_array(tools: &[Value]) -> Vec<String> {
     tools
         .iter()
-        .filter_map(|v| v.as_str())
-        .map(|s| s.trim())
+        .filter_map(|v| match v {
+            Value::String(s) => Some(s.clone()),
+            Value::Number(n) => Some(n.to_string()),
+            Value::Bool(b) => Some(b.to_string()),
+            _ => None,
+        })
+        .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .map(str::to_string)
         .collect()
 }
 

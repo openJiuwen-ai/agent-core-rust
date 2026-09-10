@@ -127,7 +127,9 @@ impl McpAsyncTaskContext {
             delegation_bridge: Mutex::new(None),
             pending_input_correlation_id: Mutex::new(None),
         });
-        if let Some(id) = task_id.as_deref().filter(|s| !s.is_empty()) {
+        // Java `if (taskId != null) LIVE_CONTEXTS.put(taskId, this)` — a
+        // blank id still registers.
+        if let Some(id) = task_id.as_deref() {
             live_contexts()
                 .write()
                 .expect("LIVE_CONTEXTS poisoned")
@@ -172,11 +174,8 @@ impl McpAsyncTaskContext {
     /// the delegation bridge's `mcp_task_id` when present. Mirrors Java
     /// `rebindTaskId`.
     pub async fn rebind_task_id(self: &Arc<Self>, new_task_id: Option<String>) {
+        // Java stores the raw id (`newTaskId.equals(this.taskId)` guard only).
         let Some(new_id) = new_task_id else { return };
-        let new_id = new_id.trim().to_string();
-        if new_id.is_empty() {
-            return;
-        }
         let old_id = {
             let mut guard = self.task_id.lock().await;
             let old = guard.clone();
@@ -508,8 +507,14 @@ impl McpAsyncTaskContext {
             correlation_id,
             stream_was_closed
         );
+        // Java `List.of(StreamMode.OUTPUT)` — OUTPUT only (agent-events off
+        // on the LLM continuation round).
         let stream = Arc::clone(&self.controller)
-            .stream(input_event, Arc::clone(session), None)
+            .stream(
+                input_event,
+                Arc::clone(session),
+                Some(vec![crate::session::stream::StreamMode::Output]),
+            )
             .await?;
         self.drain_stream_for_answer(stream).await
     }
@@ -684,11 +689,11 @@ impl McpAsyncTaskContext {
         for (k, v) in raw_map.iter() {
             enriched.insert(k.clone(), v.clone());
         }
-        // putIfAbsent sa_session_id / source_agent from the bridge (snake
-        // wire keys; java fromProgressMap reads the same keys).
-        if !enriched.contains_key("sa_session_id") {
+        // Java `putIfAbsent("sessionId", bridge.getSaSessionId())` — the
+        // SA session id goes under the java `sessionId` wire key.
+        if !enriched.contains_key("sessionId") {
             enriched.insert(
-                "sa_session_id".into(),
+                "sessionId".into(),
                 bridge
                     .sa_session_id
                     .clone()

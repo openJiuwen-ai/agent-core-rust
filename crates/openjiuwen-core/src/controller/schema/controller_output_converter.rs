@@ -18,9 +18,10 @@
 //! non-controller `OutputSchema` frames (`llm_output`, …) into chunks whose
 //! payload keeps the schema's type and JSON payload, so the `llm_output`
 //! aggregation branch *is* expressible and ported here
-//! (`fill_output_from_llm_output_chunks`). The `__interaction__` /
-//! `workflow_final` raw-schema branches remain java-only (the duplex invoke
-//! never produces them as bare schemas).
+//! (`fill_output_from_llm_output_chunks`), and the terminal chunk branches
+//! (`task_completion` / `task_failed` / `task_interaction`) are all ported.
+//! The `__interaction__` / `workflow_final` raw-schema branches remain
+//! java-only (the duplex invoke never produces them as bare schemas).
 
 use serde_json::{Map, Value};
 
@@ -35,35 +36,41 @@ pub struct ControllerOutputConverter;
 
 /// Task-completion payload type (mirrors java `EventType.TASK_COMPLETION`).
 const TASK_COMPLETION: &str = "task_completion";
+/// Task-failed payload type (mirrors java `EventType.TASK_FAILED`).
+const TASK_FAILED: &str = "task_failed";
+/// Task-interaction payload type (mirrors java `EventType.TASK_INTERACTION`).
+const TASK_INTERACTION: &str = "task_interaction";
 
 impl ControllerOutputConverter {
     /// Convert a batch controller output to the standard agent invoke result.
-    /// `None` (java `null` output) -> `{"output":"","result_type":"answer"}`.
+    /// Mirrors Java `toInvokeResult` — a `null` output throws
+    /// `IllegalArgumentException("output must not be null")`.
     pub fn to_invoke_result(output: Option<&ControllerOutput>) -> Value {
         let Some(output) = output else {
-            return empty_answer();
+            panic!("output must not be null");
         };
         match &output.data {
             OutputData::Map(map) => normalize_invoke_map(map.clone()),
             OutputData::Chunks(chunks) => {
-                let candidate = extract_answer_from_chunks(chunks).unwrap_or_else(empty_answer);
+                let candidate = extract_result_from_chunks(chunks).unwrap_or_else(empty_answer);
                 fill_output_from_llm_output_chunks(chunks, candidate)
             }
         }
     }
 }
 
-/// Mirror java `fillOutputFromLlmOutputChunks`: when the completion answer
-/// carries no `output` (it was already streamed as `llm_output` deltas and
-/// deliberately omitted from the completion payload), rebuild the full answer
-/// by concatenating the collected `llm_output` chunk contents. Candidate
-/// untouched when it already has a non-blank output or no `llm_output`
-/// frames were collected.
+/// Mirror java `fillOutputFromLlmOutputChunks`: only for `result_type=answer`
+/// candidates whose `output` is missing/blank (streamed as `llm_output`
+/// deltas and omitted from the completion payload) — rebuild the answer by
+/// concatenating the collected `llm_output` chunk contents. Candidate
+/// untouched otherwise (java returns early on a non-answer result_type).
 fn fill_output_from_llm_output_chunks(chunks: &[ControllerOutputChunk], candidate: Value) -> Value {
+    if candidate.get("result_type").and_then(Value::as_str) != Some("answer") {
+        return candidate;
+    }
     let has_output = candidate
         .get("output")
-        .and_then(Value::as_str)
-        .map(|s| !s.trim().is_empty())
+        .map(|v| !v.is_null() && !stringified(v).trim().is_empty())
         .unwrap_or(false);
     if has_output {
         return candidate;
@@ -87,9 +94,14 @@ fn aggregate_llm_output_content(chunks: &[ControllerOutputChunk]) -> Option<Stri
         }
         for frame in &chunk.controller_payload.data {
             if let DataFrame::Json { data } = frame {
-                if let Some(content) = data.get("content").and_then(Value::as_str) {
-                    if !content.trim().is_empty() {
-                        out.push_str(content);
+                if let Some(content) = data.get("content") {
+                    if content.is_null() {
+                        continue;
+                    }
+                    // Java `builder.append(content)` stringifies any value.
+                    let text = stringified(content);
+                    if !text.trim().is_empty() {
+                        out.push_str(&text);
                     }
                 }
             }
@@ -102,15 +114,22 @@ fn aggregate_llm_output_content(chunks: &[ControllerOutputChunk]) -> Option<Stri
     }
 }
 
-/// Scan chunks for the first `task_completion` payload carrying an answer
-/// (mirrors java `extractAnswerFromChunks` -> `extractAnswerFromChunk`).
-fn extract_answer_from_chunks(chunks: &[ControllerOutputChunk]) -> Option<Value> {
+/// Scan chunks for the first terminal payload — mirrors java
+/// `extractResultFromChunks` -> `extractResultFromChunk`:
+/// - `task_completion` -> answer extraction (may miss -> keep scanning);
+/// - `task_failed` -> failure result (`result_type=error`);
+/// - `task_interaction` -> interaction result (`result_type=interrupt`).
+fn extract_result_from_chunks(chunks: &[ControllerOutputChunk]) -> Option<Value> {
     for chunk in chunks {
-        if chunk.controller_payload.type_ != TASK_COMPLETION {
-            continue;
-        }
-        if let Some(answer) = extract_answer_from_payload(&chunk.controller_payload) {
-            return Some(answer);
+        let payload = &chunk.controller_payload;
+        if payload.type_ == TASK_COMPLETION {
+            if let Some(answer) = extract_answer_from_payload(payload) {
+                return Some(answer);
+            }
+        } else if payload.type_ == TASK_FAILED {
+            return Some(extract_failure_result(payload));
+        } else if payload.type_ == TASK_INTERACTION {
+            return Some(interaction_result(payload));
         }
     }
     None
@@ -146,6 +165,60 @@ fn extract_answer_from_payload(
     None
 }
 
+/// Mirrors java `extractFailureResult`: first `JsonDataFrame`'s data (or the
+/// first non-blank `TextDataFrame` as `output`), then `output` defaulted to
+/// `""` and `result_type` forced to `"error"`.
+fn extract_failure_result(
+    payload: &crate::controller::schema::controller_output::ControllerOutputPayload,
+) -> Value {
+    let mut result = Map::new();
+    for frame in &payload.data {
+        match frame {
+            DataFrame::Json { data } => {
+                if let Some(obj) = data.as_object() {
+                    result.extend(obj.clone());
+                    break;
+                }
+            }
+            DataFrame::Text { text } => {
+                if !text.trim().is_empty() {
+                    result.insert("output".to_string(), Value::String(text.clone()));
+                    break;
+                }
+            }
+            DataFrame::File { .. } => {}
+        }
+    }
+    result
+        .entry("output")
+        .or_insert_with(|| Value::String(String::new()));
+    result.insert(
+        "result_type".to_string(),
+        Value::String("error".to_string()),
+    );
+    Value::Object(result)
+}
+
+/// Mirrors java `interactionResult`:
+/// `{"result_type": "interrupt", "interactions": frames}`.
+fn interaction_result(
+    payload: &crate::controller::schema::controller_output::ControllerOutputPayload,
+) -> Value {
+    serde_json::json!({
+        "result_type": "interrupt",
+        "interactions": payload.data,
+    })
+}
+
+/// Java `String.valueOf(value)` for blank / equality checks.
+fn stringified(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
 /// Coerce a map into the invoke-result shape, defaulting `result_type` to
 /// `"answer"` when absent (mirrors java `normalizeInvokeMap` +
 /// `putIfAbsent("result_type", "answer")`). Java stringifies keys via
@@ -178,9 +251,10 @@ mod tests {
     }
 
     #[test]
-    fn null_output_yields_empty_answer() {
-        let v = ControllerOutputConverter::to_invoke_result(None);
-        assert_eq!(v, json!({"output": "", "result_type": "answer"}));
+    #[should_panic(expected = "output must not be null")]
+    fn null_output_panics_like_java_throws() {
+        // Java `toInvokeResult` throws IllegalArgumentException on null input.
+        let _ = ControllerOutputConverter::to_invoke_result(None);
     }
 
     #[test]

@@ -43,9 +43,9 @@ fn by_session() -> &'static Mutex<HashMap<String, SessionSupersedeState>> {
 
 impl SupersededHostTaskStore {
     /// Record that `hostTaskId` and the given abandoned tool call ids have been
-    /// superseded for `session`. Blank ids and the literal `"in-flight-placeholder"`
-    /// host id are ignored. The merged state is persisted onto the session so a
-    /// resumed stream sees it. Mirrors Java `mark`.
+    /// superseded for `session`. Blank host ids are ignored. The merged state
+    /// is persisted onto the session so a resumed stream sees it. Mirrors Java
+    /// `mark`.
     pub fn mark(
         session: &AgentSessionApi,
         host_task_id: Option<&str>,
@@ -55,16 +55,15 @@ impl SupersededHostTaskStore {
         let mut by = by_session().lock().expect("supersede store mutex poisoned");
         let state = by.entry(session_id.clone()).or_default();
 
+        // Java stores the raw ids (blank check only, no trim).
         if let Some(host) = host_task_id {
-            let host = host.trim();
-            if !host.is_empty() && host != "in-flight-placeholder" {
+            if !host.trim().is_empty() {
                 state.host_task_ids.insert(host.to_string());
             }
         }
         if let Some(calls) = abandoned_call_ids {
             for call_id in calls {
-                let call_id = call_id.trim();
-                if !call_id.is_empty() {
+                if !call_id.trim().is_empty() {
                     state.abandoned_call_ids.insert(call_id.to_string());
                 }
             }
@@ -78,8 +77,7 @@ impl SupersededHostTaskStore {
     /// Whether the host task has been superseded for `session`. Mirrors Java
     /// `isHostSuperseded`.
     pub fn is_host_superseded(session: &AgentSessionApi, host_task_id: &str) -> bool {
-        let host_task_id = host_task_id.trim();
-        if host_task_id.is_empty() {
+        if host_task_id.trim().is_empty() {
             return false;
         }
         Self::state_of(session)
@@ -90,8 +88,7 @@ impl SupersededHostTaskStore {
     /// Whether the tool call was abandoned as part of a supersede. Mirrors Java
     /// `isAbandonedCall`.
     pub fn is_abandoned_call(session: &AgentSessionApi, call_id: &str) -> bool {
-        let call_id = call_id.trim();
-        if call_id.is_empty() {
+        if call_id.trim().is_empty() {
             return false;
         }
         Self::state_of(session)
@@ -167,25 +164,37 @@ impl SupersededHostTaskStore {
 
     /// Rebuild the state from the session global state map. Mirrors Java
     /// `loadPersisted`; returns `None` when the stored value is not an object.
+    /// Java stringifies every non-null item (`String.valueOf`); rust mirrors
+    /// the scalar cases (strings / numbers / bools) and skips structured
+    /// values (Java would render their `toString`, which rust cannot match).
     fn load_persisted(session: &AgentSessionApi) -> Option<SessionSupersedeState> {
         let raw = session.get_state(InFlightDelegationKeys::SUPERSEDED_HOST_STATE_KEY)?;
         let map = raw.as_object()?;
         let mut state = SessionSupersedeState::default();
         if let Some(Value::Array(hosts)) = map.get("host_task_ids") {
             for item in hosts {
-                if let Some(s) = item.as_str() {
-                    state.host_task_ids.insert(s.to_string());
+                if let Some(s) = Self::scalar_string(item) {
+                    state.host_task_ids.insert(s);
                 }
             }
         }
         if let Some(Value::Array(calls)) = map.get("abandoned_call_ids") {
             for item in calls {
-                if let Some(s) = item.as_str() {
-                    state.abandoned_call_ids.insert(s.to_string());
+                if let Some(s) = Self::scalar_string(item) {
+                    state.abandoned_call_ids.insert(s);
                 }
             }
         }
         Some(state)
+    }
+
+    fn scalar_string(value: &Value) -> Option<String> {
+        match value {
+            Value::String(s) => Some(s.clone()),
+            Value::Number(n) => Some(n.to_string()),
+            Value::Bool(b) => Some(b.to_string()),
+            _ => None,
+        }
     }
 }
 
@@ -222,15 +231,10 @@ mod tests {
     }
 
     #[test]
-    fn mark_ignores_blank_and_placeholder_host() {
+    fn mark_ignores_blank_host() {
         let session = fresh_session();
         SupersededHostTaskStore::mark(&session, Some("   "), None);
-        SupersededHostTaskStore::mark(&session, Some("in-flight-placeholder"), None);
         assert!(!SupersededHostTaskStore::is_host_superseded(&session, ""));
-        assert!(!SupersededHostTaskStore::is_host_superseded(
-            &session,
-            "in-flight-placeholder"
-        ));
     }
 
     #[test]
@@ -239,10 +243,13 @@ mod tests {
         let calls = vec!["c1".to_string(), " c2 ".to_string(), "  ".to_string()];
         SupersededHostTaskStore::mark(&session, Some("host-1"), Some(&calls));
         assert!(SupersededHostTaskStore::is_abandoned_call(&session, "c1"));
-        assert!(SupersededHostTaskStore::is_abandoned_call(&session, "c2"));
+        // Java stores the raw id — a whitespace-padded call id is matched raw.
+        assert!(SupersededHostTaskStore::is_abandoned_call(&session, " c2 "));
+        assert!(!SupersededHostTaskStore::is_abandoned_call(&session, "c2"));
         let abandoned = SupersededHostTaskStore::abandoned_call_ids(&session);
         assert!(abandoned.contains(&"c1".to_string()));
-        assert!(abandoned.contains(&"c2".to_string()));
+        assert!(abandoned.contains(&" c2 ".to_string()));
+        assert!(!abandoned.contains(&"c2".to_string()));
     }
 
     #[test]

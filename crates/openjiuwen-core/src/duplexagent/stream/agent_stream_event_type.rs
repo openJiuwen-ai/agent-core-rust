@@ -23,9 +23,11 @@ pub enum AgentStreamEventType {
 
 impl AgentStreamEventType {
     /// Parse the wire name back to a variant (inverse of serde
-    /// `SCREAMING_SNAKE_CASE`). Mirrors Java `AgentStreamEventType.valueOf`.
+    /// `SCREAMING_SNAKE_CASE`). Mirrors Java `AgentStreamEventType.valueOf` —
+    /// exact match, no trim / case folding (Java `valueOf` throws on
+    /// non-exact input).
     pub fn from_name(s: &str) -> Option<Self> {
-        match s.trim().to_ascii_uppercase().as_str() {
+        match s {
             "AGENT_START" => Some(Self::AgentStart),
             "AGENT_END" => Some(Self::AgentEnd),
             "AGENT_RESULT" => Some(Self::AgentResult),

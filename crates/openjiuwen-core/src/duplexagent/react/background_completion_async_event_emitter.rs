@@ -37,8 +37,9 @@ impl BackgroundCompletionAsyncEventEmitter {
         }
     }
 
-    /// Mirror Java `create`: returns `None` unless both session and sink are
-    /// present (java returns `null`).
+    /// Mirror Java `create` (Java null-checks session/sink and returns `null`;
+    /// rust params are non-null by construction, so the result is always
+    /// `Some` — the `Option` keeps the Java nullable call-site shape).
     pub fn create(
         session: Arc<AgentSessionApi>,
         sink: Arc<dyn McpAsyncTaskResultSink>,

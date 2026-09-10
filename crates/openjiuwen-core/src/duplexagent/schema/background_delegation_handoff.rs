@@ -9,6 +9,10 @@ pub struct BackgroundDelegationHandoff;
 impl BackgroundDelegationHandoff {
     pub const RESULT_TYPE: &str = "background_delegation_handoff";
 
+    /// Marker consumed by ReAct force-finish / stream handlers alongside
+    /// [`Self::RESULT_TYPE`]. Mirrors Java `FORCE_FINISH_FLAG`.
+    pub const FORCE_FINISH_FLAG: &str = "_force_finish";
+
     /// Map `{result_type: "background_delegation_handoff", _force_finish: true}` -
     /// mirrors Java `forceFinishResult`.
     pub fn force_finish_result() -> Map<String, Value> {
@@ -17,7 +21,7 @@ impl BackgroundDelegationHandoff {
             "result_type".into(),
             Value::String(Self::RESULT_TYPE.to_string()),
         );
-        m.insert("_force_finish".into(), Value::Bool(true));
+        m.insert(Self::FORCE_FINISH_FLAG.into(), Value::Bool(true));
         m
     }
 }

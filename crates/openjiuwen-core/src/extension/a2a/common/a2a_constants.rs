@@ -31,3 +31,29 @@ pub const DEFAULT_VERSION: &str = "1.0.0";
 
 /// Default agent-card name — mirrors Java `A2aConstants.DEFAULT_AGENT_NAME`.
 pub const DEFAULT_AGENT_NAME: &str = "unknown";
+
+/// Transport name for the JSON-RPC interface — mirrors Java
+/// `A2aConstants.TRANSPORT_JSONRPC`.
+pub const TRANSPORT_JSONRPC: &str = "JSONRPC";
+
+/// Default SDK protocol version — mirrors Java
+/// `A2aConstants.DEFAULT_PROTOCOL_VERSION`.
+pub const DEFAULT_PROTOCOL_VERSION: &str = "1.0";
+
+/// User-role wire name — mirrors Java `A2aConstants.ROLE_USER`.
+pub const ROLE_USER: &str = "ROLE_USER";
+
+/// Artifact id used for message-shaped results — mirrors Java
+/// `A2aConstants.MESSAGE_ARTIFACT_ID`.
+pub const MESSAGE_ARTIFACT_ID: &str = "message";
+
+/// Host-event kind key — mirrors Java `A2aConstants.AGENT_EVENT_KIND`.
+pub const AGENT_EVENT_KIND: &str = "event_kind";
+
+/// Host-event artifact-delta value — mirrors Java
+/// `A2aConstants.AGENT_EVENT_ARTIFACT_DELTA`.
+pub const AGENT_EVENT_ARTIFACT_DELTA: &str = "artifact_delta";
+
+/// Server-context streaming flag key — mirrors Java
+/// `A2aConstants.SERVER_CONTEXT_IS_STREAM_KEY`.
+pub const SERVER_CONTEXT_IS_STREAM_KEY: &str = "isStream";

@@ -46,10 +46,15 @@ pub fn put(metadata: &mut Map<String, Value>, status: i64) {
 /// Java `A2aArtifactStatus.read`.
 pub fn read(metadata: Option<&Map<String, Value>>) -> Option<i64> {
     let raw = metadata?.get(META_KEY)?;
+    // Java `value instanceof Number → number.intValue()`: fractional numbers
+    // truncate and u64 wraps — any JSON number coerces.
     if let Some(n) = raw.as_i64() {
         return Some(n);
     }
     if let Some(n) = raw.as_u64() {
+        return Some(n as i64);
+    }
+    if let Some(n) = raw.as_f64() {
         return Some(n as i64);
     }
     raw.as_str()

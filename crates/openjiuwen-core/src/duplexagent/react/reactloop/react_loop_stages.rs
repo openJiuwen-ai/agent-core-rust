@@ -226,7 +226,9 @@ impl<'a> ReactLoopStages<'a> {
             carry.skip_assistant_persist = false;
         } else if ua_atomicity && !carry.ua_pair_committed {
             if rrc::is_background_completion_round() {
-                let is_progress = self.loop_.is_remote_delegation_progress_round();
+                // Java `roundPolicy.commitsAsRemoteProgressRound()` — stage-bound
+                // speak-only rounds (not MCP terminal continue_react).
+                let is_progress = self.loop_.commits_as_remote_progress_round();
                 let sid = session
                     .map(|s| s.session_id().to_string())
                     .unwrap_or_else(|| model_context.session_id().to_string());
@@ -243,6 +245,9 @@ impl<'a> ReactLoopStages<'a> {
                     &mut target,
                     &carry.query,
                     &assistant_persist_base,
+                    self.loop_.background_completion_policy(),
+                    context_engine,
+                    &sid,
                 )
                 .await;
                 if let Some(engine) = context_engine {
@@ -254,12 +259,7 @@ impl<'a> ReactLoopStages<'a> {
                 // immediately). Shared (MAIN_SHARED / remote-progress) writes go
                 // to the shared session buffer and must NOT replace the loop's
                 // isolated `background-*` buffer.
-                if !is_progress
-                    && !self
-                        .loop_
-                        .background_completion_policy()
-                        .writes_to_main_shared()
-                {
+                if !is_progress {
                     *model_context = target;
                 }
             } else {
@@ -319,7 +319,9 @@ impl<'a> ReactLoopStages<'a> {
             carry.ua_pair_committed = true;
         } else if ua_atomicity && !carry.staging_t.is_empty() {
             if rrc::is_background_completion_round() {
-                let is_progress = self.loop_.is_remote_delegation_progress_round();
+                // Java `roundPolicy.commitsAsRemoteProgressRound()` — stage-bound
+                // speak-only rounds (not MCP terminal continue_react).
+                let is_progress = self.loop_.commits_as_remote_progress_round();
                 let sid = session
                     .map(|s| s.session_id().to_string())
                     .unwrap_or_else(|| model_context.session_id().to_string());
@@ -337,18 +339,16 @@ impl<'a> ReactLoopStages<'a> {
                     &carry.staging_t,
                     &assistant_persist_base,
                     iteration,
+                    self.loop_.background_completion_policy(),
+                    context_engine,
+                    &sid,
                 )
                 .await;
                 if let Some(engine) = context_engine {
                     let mut ce = engine.lock().await;
                     ce.update_context(target.session_id(), target.clone());
                 }
-                if !is_progress
-                    && !self
-                        .loop_
-                        .background_completion_policy()
-                        .writes_to_main_shared()
-                {
+                if !is_progress {
                     *model_context = target;
                 }
             } else {
@@ -440,6 +440,11 @@ impl<'a> ReactLoopStages<'a> {
             merged.extend(released_gated);
             tool_messages = merged;
         }
+        // Java gates this on `hostSuperseded || isCurrentHostSuperseded(session)`
+        // only; the abandoned/placeholder extension via
+        // `should_cooperative_finish_after_tools` is the documented clone-engine
+        // adaptation (see react_loop.rs) — Java reaches the same stop through the
+        // placeholder scan's host-superseded mark, which rust peers can miss.
         let barge_finish = host_superseded
             || session
                 .map(|s| {

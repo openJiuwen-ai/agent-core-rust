@@ -25,7 +25,8 @@ impl McpAsyncTaskProgressHolder {
         let Some(id) = payload.mcp_task_id() else {
             return;
         };
-        if id.is_empty() {
+        // Java `isBlank` — whitespace-only ids are skipped too.
+        if id.trim().is_empty() {
             return;
         }
         store()
@@ -36,7 +37,7 @@ impl McpAsyncTaskProgressHolder {
 
     /// Mirror Java `peek` (non-destructive read).
     pub fn peek(mcp_task_id: &str) -> Option<McpAsyncTaskProgressPayload> {
-        if mcp_task_id.is_empty() {
+        if mcp_task_id.trim().is_empty() {
             return None;
         }
         store().read().unwrap().get(mcp_task_id).cloned()
@@ -44,7 +45,7 @@ impl McpAsyncTaskProgressHolder {
 
     /// Mirror Java `poll` (destructive read).
     pub fn poll(mcp_task_id: &str) -> Option<McpAsyncTaskProgressPayload> {
-        if mcp_task_id.is_empty() {
+        if mcp_task_id.trim().is_empty() {
             return None;
         }
         store().write().unwrap().remove(mcp_task_id)
@@ -52,7 +53,7 @@ impl McpAsyncTaskProgressHolder {
 
     /// Mirror Java `clear`.
     pub fn clear(mcp_task_id: &str) {
-        if mcp_task_id.is_empty() {
+        if mcp_task_id.trim().is_empty() {
             return;
         }
         store().write().unwrap().remove(mcp_task_id);

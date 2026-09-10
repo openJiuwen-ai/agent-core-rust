@@ -122,7 +122,7 @@ impl BackgroundCompletionPinPolicy {
             let count = deferred.entry(session_id.clone()).or_insert(0);
             *count += 1;
             log::info!(
-                "DuplexTaskScheduler: deferring background completion pin release for session {} (foreground work still active), deferredCount={}",
+                "Deferring background completion pin release for session {} (foreground work still active), deferredCount={}",
                 session_id,
                 count
             );
@@ -172,7 +172,7 @@ impl BackgroundCompletionPinPolicy {
             releaser(session);
         }
         log::info!(
-            "DuplexTaskScheduler: released {} deferred background completion pin(s) for session {}",
+            "Releasing {} deferred background completion pin(s) for session {}",
             owed,
             session_id
         );

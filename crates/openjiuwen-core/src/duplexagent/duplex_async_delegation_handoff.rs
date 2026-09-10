@@ -158,8 +158,9 @@ impl DuplexAsyncDelegationHandoff {
                 }
             }
         }
+        // Java checks null only (blank inputs still synthesize a delegate id).
         match (sa_session_id, source_agent) {
-            (Some(sa), Some(agent)) if !sa.trim().is_empty() && !agent.trim().is_empty() => {
+            (Some(sa), Some(agent)) => {
                 let delegate_session_id = format!(
                     "{}{}{}",
                     sa,

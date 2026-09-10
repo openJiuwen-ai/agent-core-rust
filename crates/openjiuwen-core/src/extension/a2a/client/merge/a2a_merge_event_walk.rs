@@ -190,14 +190,15 @@ pub(crate) fn is_working_delegation_artifact_update(event: &Value) -> bool {
     let Some(metadata) = artifact.get("metadata").and_then(|v| v.as_object()) else {
         return false;
     };
+    // Java `STAGE_WORKING.equalsIgnoreCase(String.valueOf(stage))` — raw
+    // comparison, no trim (only the null check applies).
     let stage = metadata
         .get("stage")
         .and_then(|v| v.as_str())
         .unwrap_or("");
     let result_type = metadata.get("result_type");
     is_delegation_progress_type(result_type)
-        && !stage.trim().is_empty()
-        && stage.trim().eq_ignore_ascii_case(RemoteDelegationProgressPayload::STAGE_WORKING)
+        && RemoteDelegationProgressPayload::STAGE_WORKING.eq_ignore_ascii_case(stage)
 }
 
 #[cfg(test)]

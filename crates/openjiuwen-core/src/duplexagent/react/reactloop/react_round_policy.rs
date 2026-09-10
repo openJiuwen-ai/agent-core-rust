@@ -6,9 +6,7 @@
 //! and deferred-U decisions. Round TLS is read via [`crate::duplexagent::schema::react_round_context`].
 
 use crate::context_engine::schema::ProcessorSpec;
-use crate::duplexagent::react::background_completion_policy::{
-    BackgroundCompletionPolicy, ToolExposureMode,
-};
+use crate::duplexagent::react::background_completion_policy::BackgroundCompletionPolicy;
 use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::foundation::llm::message::BaseMessage;
@@ -143,25 +141,11 @@ impl<'r> RoundPolicy<'r> {
         self.runtime_config.foreground_tool_policy()
     }
 
-    /// Mirror Java `ReactLoop.excludeBackgroundOnlyTools(List<ToolInfo>)`.
+    /// Mirror Java `ReactRoundPolicy.excludeBackgroundOnlyTools(List<ToolInfo>)`:
+    /// deprecated thin alias of FG DENY semantics — delegates to
+    /// `foregroundToolPolicy().resolveTools(all)`.
     pub(crate) fn exclude_background_only_tools(&self, all_tools: &[ToolInfo]) -> Vec<ToolInfo> {
-        if all_tools.is_empty() {
-            return Vec::new();
-        }
-        let policy = self.background_completion_policy();
-        if policy.tool_exposure_mode() != ToolExposureMode::AllowList
-            || policy.tool_allow_list().is_empty()
-        {
-            return all_tools.to_vec();
-        }
-        let background_only = policy.tool_allow_list();
-        all_tools
-            .iter()
-            .filter(|tool| {
-                !super::react_loop_utils::is_name_in_set_ignore_case(&tool.name, background_only)
-            })
-            .cloned()
-            .collect()
+        self.foreground_tool_policy().resolve_tools(all_tools)
     }
 
     /// Mirror Java `ReactRoundPolicy.shouldDeferUserQuery(boolean
@@ -187,15 +171,10 @@ impl<'r> RoundPolicy<'r> {
                 metadata: None,
             }
         };
-        if self.is_remote_delegation_progress_round() {
-            let prompt = self
-                .runtime_config
-                .remote_delegation_progress_system_prompt()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or(DEFAULT_REMOTE_DELEGATION_PROGRESS_SYSTEM_PROMPT);
-            return vec![system_base(prompt)];
-        }
-        if self.is_true_background_completion_round() {
+        // Java branch order: `appliesBackgroundCompletionPolicy()` first
+        // (true background completion OR MCP terminal continue_react take the
+        // BG prompt before the progress prompt).
+        if self.applies_background_completion_policy() {
             return match self
                 .runtime_config
                 .background_completion_system_prompt()
@@ -205,6 +184,14 @@ impl<'r> RoundPolicy<'r> {
                 None => Vec::new(),
             };
         }
+        if self.is_remote_delegation_progress_round() {
+            let prompt = self
+                .runtime_config
+                .remote_delegation_progress_system_prompt()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(DEFAULT_REMOTE_DELEGATION_PROGRESS_SYSTEM_PROMPT);
+            return vec![system_base(prompt)];
+        }
         let system_prompt = self.runtime_config.system_prompt();
         if system_prompt.trim().is_empty() {
             Vec::new()
@@ -213,13 +200,20 @@ impl<'r> RoundPolicy<'r> {
         }
     }
 
-    /// Mirror Java `ReactLoop.resolveProcessorSpecs()`.
+    /// Mirror Java `ReactLoop.resolveProcessorSpecs()`: runtime
+    /// `getContextProcessors()` first, then the react config's processor list
+    /// (Java filters `Object` → `ProcessorSpec`; rust is already typed).
     pub(crate) fn resolve_processor_specs(&self) -> Option<Vec<ProcessorSpec>> {
         let from_runtime = self.runtime_config.context_processors();
         if !from_runtime.is_empty() {
             return Some(from_runtime.to_vec());
         }
-        None
+        let from_config = &self.runtime_config.react_config().context_processors;
+        if from_config.is_empty() {
+            None
+        } else {
+            Some(from_config.clone())
+        }
     }
 
     /// Mirror Java `ReactLoop.resolveHistoryMessages()`.

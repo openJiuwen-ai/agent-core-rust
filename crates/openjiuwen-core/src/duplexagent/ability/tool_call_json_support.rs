@@ -73,11 +73,10 @@ pub fn normalize_tool_calls_for_history(tool_calls: &[ToolCall]) -> Vec<ToolCall
     }
     let mut out = Vec::with_capacity(tool_calls.len());
     for call in tool_calls {
-        if call.arguments.trim().is_empty() {
-            out.push(call.clone());
-            continue;
-        }
         let args = normalize_tool_call_arguments_json(&call.arguments);
+        // Java compares the normalized args against the original (null
+        // original counts as ""), so a blank original normalizes to "{}" and
+        // rebuilds the call.
         if args == call.arguments {
             out.push(call.clone());
             continue;
@@ -108,7 +107,9 @@ pub fn unwrap_tool_result(result: &Value) -> &Value {
             }
         }
     }
-    if let Some(inner) = map.get("result") {
+    // Java `if (inner != null) return inner;` — a JSON null `result` falls
+    // through to the whole map.
+    if let Some(inner) = map.get("result").filter(|v| !v.is_null()) {
         return inner;
     }
     result
@@ -130,16 +131,18 @@ pub fn build_tool_message_content(result: &Value) -> String {
 }
 
 /// Mirror Java `stringifyRemoteResult`: prefer nested `output`/`response` on
-/// remote-agent result maps.
-pub fn stringify_remote_result(map: &Map<String, Value>) -> String {
+/// remote-agent result maps — returns the RAW value (java returns the Object;
+/// the consumer's `formatToolResultContent` then leaves strings unquoted),
+/// falling back to the map itself.
+pub fn stringify_remote_result(map: &Map<String, Value>) -> Value {
     for key in ["output", "response"] {
         if let Some(v) = map.get(key) {
             if !v.is_null() && !value_to_str(v).trim().is_empty() {
-                return to_json(v);
+                return v.clone();
             }
         }
     }
-    to_json(&Value::Object(map.clone()))
+    Value::Object(map.clone())
 }
 
 /// Mirror Java `buildErrorToolMessage(toolCall, message)`.
@@ -178,7 +181,13 @@ mod tests {
         let mut m = Map::new();
         m.insert("output".into(), json!("hello"));
         m.insert("result".into(), json!("hidden"));
-        assert_eq!(stringify_remote_result(&m), "\"hello\"");
+        // Java returns the RAW output value (a String stays unquoted after
+        // `formatToolResultContent`).
+        assert_eq!(stringify_remote_result(&m), json!("hello"));
+        assert_eq!(
+            format_tool_result_content(&stringify_remote_result(&m)),
+            "hello"
+        );
     }
 
     /// Non-object shapes pass through raw (Java `normalizeToolCallArgumentsJson`

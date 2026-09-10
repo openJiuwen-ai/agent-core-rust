@@ -115,20 +115,21 @@ impl BackgroundDelegationCompletionPayload {
     }
 
     /// Compact the `tool_result` into a single string: for objects, prefer the
-    /// `output` then `response` key (non-blank); otherwise stringify - mirrors
-    /// Java `formatToolContent`.
+    /// `output` key, falling back to `response` only when `output` is absent
+    /// (Java does not fall through when `output` exists but is blank — the
+    /// whole map is stringified instead); otherwise stringify - mirrors Java
+    /// `formatToolContent`.
     pub fn format_tool_content(payload: Option<&BackgroundDelegationCompletionPayload>) -> String {
         let payload = match payload {
             Some(p) => p,
             None => return String::new(),
         };
         if let Some(map) = payload.tool_result.as_object() {
-            for key in ["output", "response"] {
-                if let Some(v) = map.get(key) {
-                    let s = value_to_string(v);
-                    if !s.trim().is_empty() {
-                        return s;
-                    }
+            let output = map.get("output").or_else(|| map.get("response"));
+            if let Some(v) = output {
+                let s = value_to_string(v);
+                if !s.trim().is_empty() {
+                    return s;
                 }
             }
         }
@@ -324,10 +325,13 @@ fn string_or_none(v: Option<&Value>) -> Option<String> {
     }
 }
 
+/// Mirrors Java `booleanValue`: `Boolean` -> bool, else
+/// `Boolean.parseBoolean(String.valueOf(...))` (case-insensitive `true`,
+/// NOT trimmed).
 fn boolean_value(v: &Value) -> bool {
     match v {
         Value::Bool(b) => *b,
-        Value::String(s) => s.trim().eq_ignore_ascii_case("true"),
+        Value::String(s) => s.eq_ignore_ascii_case("true"),
         _ => false,
     }
 }

@@ -33,11 +33,12 @@ pub(crate) fn extract_state(status: &Value) -> Option<String> {
 
 /// Map an A2A task state to the openjiuwen status string. Mirrors Java `toOjwStatus`.
 pub(crate) fn to_ojw_status(state: &str) -> &'static str {
-    let s = state.trim();
-    if s.is_empty() {
+    // Java switches on the RAW state (blank check only, no trim): a padded
+    // state falls to the default "unknown".
+    if state.trim().is_empty() {
         return "unknown";
     }
-    match s {
+    match state {
         "TASK_STATE_SUBMITTED" | "submitted" => "submitted",
         "TASK_STATE_WORKING" | "working" => "working",
         "TASK_STATE_COMPLETED" | "completed" => "completed",

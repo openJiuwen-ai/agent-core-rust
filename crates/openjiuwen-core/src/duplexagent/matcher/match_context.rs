@@ -61,9 +61,10 @@ impl MatchContext {
         context.set_history_messages(messages.clone());
         for message in &messages {
             if message.role == "user" {
-                let content = content_to_string(&message.content);
-                if !content.is_empty() {
-                    context.add_history_query(content);
+                // Java `if (content != null)` — only null content is skipped;
+                // an empty-string content is added as "" (`String.valueOf`).
+                if !message.content.is_null() {
+                    context.add_history_query(content_to_string(&message.content));
                 }
             }
         }
@@ -91,10 +92,10 @@ impl MatchContext {
     }
 
     pub fn add_history_query(&mut self, query: impl Into<String>) {
-        let q = query.into();
-        if !q.is_empty() {
-            self.history_queries.push(q);
-        }
+        // Java `addHistoryQuery` only guards null (`if (query != null)`), an
+        // empty string is stored as-is; rust has no null so every caller-side
+        // value is pushed (callers gate on null content themselves).
+        self.history_queries.push(query.into());
     }
 
     pub fn history_messages(&self) -> &[BaseMessage] {
@@ -146,10 +147,12 @@ impl MatchContext {
     pub fn last_user_message(&self) -> Option<String> {
         for message in self.history_messages.iter().rev() {
             if message.role == "user" {
-                let content = content_to_string(&message.content);
-                if !content.is_empty() {
-                    return Some(content);
+                // Java `userMessage.getContent() != null` — null content is
+                // skipped, but an empty-string content returns Some("").
+                if message.content.is_null() {
+                    continue;
                 }
+                return Some(content_to_string(&message.content));
             }
         }
         None
@@ -208,12 +211,14 @@ fn append_match_history_line(sb: &mut String, message: &BaseMessage) {
 }
 
 /// Stringify a message content value the way Java `String.valueOf(content)`
-/// does: strings pass through, everything else stringifies. Null coerces to
-/// empty (java `getContent() != null` guard).
+/// does: strings pass through, everything else stringifies. A null content
+/// stringifies to the literal `"null"` (Java `StringBuilder.append(Object)`
+/// and `String.valueOf((Object) null)` both print `null`; call sites that
+/// Java guards with `getContent() != null` gate on `Value::Null` first).
 fn content_to_string(content: &Value) -> String {
     match content {
         Value::String(s) => s.clone(),
-        Value::Null => String::new(),
+        Value::Null => "null".to_string(),
         other => other.to_string(),
     }
 }
@@ -267,12 +272,13 @@ mod tests {
     }
 
     #[test]
-    fn add_history_query_skips_empty() {
+    fn add_history_query_keeps_empty_like_java() {
+        // Java `addHistoryQuery` only guards null — an empty string is stored.
         let session = Arc::new(AgentSessionApi::with_id(Some("s1")));
         let mut ctx = MatchContext::new(session);
         ctx.add_history_query("q1");
         ctx.add_history_query("");
-        assert_eq!(ctx.history_queries(), &["q1"]);
+        assert_eq!(ctx.history_queries(), &["q1", ""]);
     }
 
     #[test]
@@ -313,6 +319,38 @@ mod tests {
         let mut ctx = MatchContext::new(session);
         ctx.set_history_messages(vec![assistant("only")]);
         assert_eq!(ctx.last_user_message(), None);
+    }
+
+    #[test]
+    fn last_user_message_empty_content_returns_empty_like_java() {
+        // Java `getContent() != null` — an empty-string content is returned,
+        // only null content is skipped.
+        let session = Arc::new(AgentSessionApi::with_id(Some("s1")));
+        let empty_user = user("");
+        let mut ctx = MatchContext::new(session.clone());
+        ctx.set_history_messages(vec![empty_user.clone()]);
+        assert_eq!(ctx.last_user_message().as_deref(), Some(""));
+        // Null content is skipped; fall through to the previous user.
+        let mut null_user = user("real");
+        null_user.content = Value::Null;
+        let mut ctx = MatchContext::new(session);
+        ctx.set_history_messages(vec![null_user, empty_user]);
+        assert_eq!(ctx.last_user_message().as_deref(), Some(""));
+    }
+
+    #[test]
+    fn null_content_stringifies_like_java() {
+        // Java `StringBuilder.append(Object)` prints `null` for a null content
+        // in history lines and the conversation summary.
+        let session = Arc::new(AgentSessionApi::with_id(Some("s1")));
+        let mut null_user = user("x");
+        null_user.content = Value::Null;
+        let mut ctx = MatchContext::new(session);
+        ctx.set_history_messages(vec![null_user]);
+        ctx.configure_session_ua_atomicity(true);
+        let resolved = ctx.resolve_match_query(Some("now")).unwrap();
+        assert!(resolved.contains("User: null"), "got {resolved}");
+        assert!(ctx.conversation_summary(1).contains("User: null"));
     }
 
     #[test]

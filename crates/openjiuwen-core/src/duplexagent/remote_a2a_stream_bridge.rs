@@ -400,16 +400,19 @@ fn invoke_live_push(
 
 fn should_forward_to_tool_column(event: &Value) -> bool {
     let metadata = collect_metadata(event);
+    // Java trims via `stringOrNull` / `String.valueOf(...).trim()` at each
+    // comparison point — mirror the trimmed reads.
     let result_type = metadata
         .get("result_type")
-        .cloned()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
         .or_else(|| {
             event
                 .get("result_type")
                 .and_then(|v| v.as_str())
-                .map(|s| s.to_string())
-        })
-        .filter(|s| !s.trim().is_empty());
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        });
     // Mirrors Java `shouldForwardToToolColumn`: no result_type → forward.
     let Some(result_type) = result_type else {
         return true;
@@ -419,20 +422,26 @@ fn should_forward_to_tool_column(event: &Value) -> bool {
     if crate::duplexagent::schema::deferred_a2a_handoff_settle::is_delegation_progress_type(Some(
         &Value::String(result_type.clone()),
     )) {
-        let stage = metadata.get("stage").map(|s| s.as_str()).unwrap_or("");
+        // Java `stringOrNull(metadata.get("stage"))` trims before comparing.
+        let stage = metadata
+            .get("stage")
+            .map(|s| s.trim())
+            .unwrap_or("");
         return stage.eq_ignore_ascii_case("working") || stage.eq_ignore_ascii_case("cancelled");
     }
     // Deferred / terminal navi COMPLETE carries POI (or navistart) as answer —
     // push to the tool column. Mirrors Java `isAnswerCompleteType`, which
-    // includes `complete` (the singular form; `isTerminal` alone would miss it).
+    // trims the result_type and includes `complete` (the singular form;
+    // `isTerminal` alone would miss it).
     if is_answer_complete_type(&result_type) {
         return true;
     }
     // Deferred complete artifact marker when result_type was omitted from
-    // metadata — Java `"result".equalsIgnoreCase(display_style)` fallback.
+    // metadata — Java `"result".equalsIgnoreCase(stringOrNull(display_style))`
+    // (stringOrNull trims).
     metadata
         .get("display_style")
-        .map(|s| s.as_str())
+        .map(|s| s.trim())
         .map(|s| s.eq_ignore_ascii_case("result"))
         .unwrap_or(false)
 }
@@ -482,24 +491,18 @@ fn collect_metadata(event: &Value) -> std::collections::HashMap<String, String> 
 }
 
 fn extract_artifact_text(event: &Value) -> Option<String> {
-    if let Some(output) = event.get("output").and_then(|v| v.as_str()) {
-        if !output.trim().is_empty() {
-            return Some(output.to_string());
-        }
-    }
-    if let Some(response) = event.get("response").and_then(|v| v.as_str()) {
-        if !response.trim().is_empty() {
-            return Some(response.to_string());
-        }
-    }
-    if let Some(output) = event.get("output") {
-        if !output.is_null() {
-            let s = match output {
-                Value::String(t) => t.clone(),
-                other => other.to_string(),
-            };
-            if !s.trim().is_empty() && s != "null" {
-                return Some(s);
+    // Java checks `output` FIRST with `String.valueOf` on ANY non-null value
+    // (numbers stringify too), then `response`, then artifacts.
+    for key in ["output", "response"] {
+        if let Some(v) = event.get(key) {
+            if !v.is_null() {
+                let s = match v {
+                    Value::String(t) => t.clone(),
+                    other => other.to_string(),
+                };
+                if !s.trim().is_empty() {
+                    return Some(s);
+                }
             }
         }
     }
@@ -527,38 +530,73 @@ fn extract_text_from_parts(parts: &Value) -> Option<String> {
 }
 
 fn resolve_display_style(event: &Value) -> Option<String> {
-    if let Some(style) = event
-        .get("metadata")
-        .and_then(|m| m.get("display_style"))
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-    {
-        return Some(style.to_string());
+    // Java: `style != null && !String.valueOf(style).isBlank()` → return
+    // `String.valueOf(style)` (untrimmed, any scalar stringified).
+    if let Some(style) = event.get("metadata").and_then(|m| m.get("display_style")) {
+        if let Some(s) = scalar_non_blank_string(style) {
+            return Some(s);
+        }
     }
     if let Some(arts) = event.get("artifacts").and_then(|v| v.as_array()) {
         for art in arts {
-            if let Some(style) = art
-                .get("metadata")
-                .and_then(|m| m.get("display_style"))
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty())
-            {
-                return Some(style.to_string());
+            if let Some(style) = art.get("metadata").and_then(|m| m.get("display_style")) {
+                if let Some(s) = scalar_non_blank_string(style) {
+                    return Some(s);
+                }
             }
         }
     }
     None
 }
 
+/// `String.valueOf(value)` non-blank → the raw string (Java `isBlank` check,
+/// value returned untrimmed).
+fn scalar_non_blank_string(v: &Value) -> Option<String> {
+    if v.is_null() {
+        return None;
+    }
+    let s = match v {
+        Value::String(t) => t.clone(),
+        other => other.to_string(),
+    };
+    if s.trim().is_empty() {
+        None
+    } else {
+        Some(s)
+    }
+}
+
+/// Mirrors Java `A2aArtifactStatus.read(collectMetadata(event))`: the merged
+/// metadata's `status` (precedence: `metadata` → `_meta` → artifact metadata,
+/// `putIfAbsent` order) — `Number` truncates via `intValue`, a string parses
+/// via `Integer.parseInt(trim)`, anything else → `None`.
 fn resolve_artifact_status(event: &Value) -> Option<i64> {
-    let metadata = collect_metadata(event);
-    if let Some(raw) = metadata.get("status") {
-        if let Ok(n) = raw.parse::<i64>() {
-            return Some(n);
+    let raw = first_status_raw(event)?;
+    match raw {
+        Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)),
+        Value::String(s) => s.trim().parse::<i64>().ok(),
+        _ => None,
+    }
+}
+
+fn first_status_raw(event: &Value) -> Option<&Value> {
+    if let Some(v) = event.get("metadata").and_then(|m| m.get("status")) {
+        if !v.is_null() {
+            return Some(v);
         }
     }
-    // Top-level "status" on host events is often the A2A task state string
-    // ("working"); only accept numeric DA lifecycle codes from metadata.
+    if let Some(v) = event.get("_meta").and_then(|m| m.get("status")) {
+        if !v.is_null() {
+            return Some(v);
+        }
+    }
+    for art in event.get("artifacts")?.as_array()? {
+        if let Some(v) = art.get("metadata").and_then(|m| m.get("status")) {
+            if !v.is_null() {
+                return Some(v);
+            }
+        }
+    }
     None
 }
 

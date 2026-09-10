@@ -73,11 +73,13 @@ impl AgentRail for TaskScopedModelFilterRail {
 }
 
 /// Resolve the current task ref from the callback context extra map.
-/// Mirrors Java `resolveTaskRef`.
+/// Mirrors Java `resolveTaskRef` — an explicit JSON null is a Java
+/// `map.get(...) == null` and returns no task ref (not the literal "null").
 fn resolve_task_ref(ctx: &AgentCallbackContext<'_>) -> Option<String> {
     let value = ctx.extra.get(MessageMetadataKeys::TASK_REF_KEY)?;
     let task_id = match value {
         Value::String(s) => s.clone(),
+        Value::Null => return None,
         other => other.to_string(),
     };
     if task_id.trim().is_empty() {
@@ -111,13 +113,13 @@ fn is_visible_to_task(message: &Value, task_id: &str) -> bool {
     if !is_ephemeral {
         return true;
     }
-    // Ephemeral: visible only if it belongs to this task.
+    // Ephemeral: visible only if it belongs to this task. Java
+    // `taskId.equals(metadata.get(TASK_REF_KEY))` — `String.equals(Object)`
+    // is false for a non-String value, so only string task refs can match.
     metadata
         .get(MessageMetadataKeys::TASK_REF_KEY)
-        .map(|v| match v {
-            Value::String(s) => s == task_id,
-            other => other.to_string() == task_id,
-        })
+        .and_then(Value::as_str)
+        .map(|s| s == task_id)
         .unwrap_or(false)
 }
 
@@ -178,6 +180,20 @@ mod tests {
     }
 
     #[test]
+    fn resolve_task_ref_explicit_null_is_none_like_java() {
+        // Java `value == null` — a JSON null in extra is not "null" the string.
+        let mut extra = HashMap::new();
+        extra.insert(
+            MessageMetadataKeys::TASK_REF_KEY.to_string(),
+            Value::Null,
+        );
+        let mut ctx = AgentCallbackContext::new();
+        ctx.inputs = serde_json::json!({ "messages": [] });
+        ctx.extra = extra;
+        assert_eq!(resolve_task_ref(&ctx), None);
+    }
+
+    #[test]
     fn non_base_message_always_visible() {
         assert!(is_visible_to_task(&serde_json::json!({"foo": "bar"}), "t1"));
         assert!(is_visible_to_task(&serde_json::json!(42), "t1"));
@@ -204,6 +220,28 @@ mod tests {
         let other = serde_json::to_value(base("user", "scratch", true, Some("t2"))).unwrap();
         assert!(is_visible_to_task(&own, "t1"));
         assert!(!is_visible_to_task(&other, "t1"));
+    }
+
+    #[test]
+    fn ephemeral_non_string_task_ref_never_visible_like_java() {
+        // Java `taskId.equals(Object)` is false for a non-String value — a
+        // numeric task ref does not match even when it stringifies to the id.
+        let mut metadata = serde_json::Map::new();
+        metadata.insert(MODEL_CALL_EPHEMERAL_KEY.to_string(), Value::Bool(true));
+        metadata.insert(
+            MessageMetadataKeys::TASK_REF_KEY.to_string(),
+            Value::Number(123.into()),
+        );
+        let m = BaseMessage {
+            role: "user".to_string(),
+            content: Value::String("scratch".to_string()),
+            name: None,
+            tool_call_id: None,
+            tool_calls: None,
+            reasoning_content: None,
+            metadata: Some(Value::Object(metadata)),
+        };
+        assert!(!is_visible_to_task(&serde_json::to_value(m).unwrap(), "123"));
     }
 
     #[tokio::test]
