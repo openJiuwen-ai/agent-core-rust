@@ -27,6 +27,11 @@ pub use model_clients::{client, dash_scope_client, inference_affinity_client};
 
 pub use chunk::AssistantMessageChunk;
 pub use model_clients::client::{BaseModelClient, ModelClientFactory, OpenAIModelClient};
+pub use model_clients::function_client::{
+    clear_custom_models, register_custom_model, unregister_custom_model, CancelOutcome,
+    CustomModelEvent, CustomModelEventSink, CustomModelHandler, CustomModelRequest,
+    FunctionModelClient, CUSTOM_MODEL_PROVIDER,
+};
 pub use generation::{
     AudioGenerationResponse, GenerationResponse, ImageGenerationResponse, VideoGenerationResponse,
 };

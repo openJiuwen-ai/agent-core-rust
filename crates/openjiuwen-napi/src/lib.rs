@@ -57,6 +57,7 @@ mod napi_context_engine;
 mod napi_a2a;
 mod napi_cleanup;
 mod napi_log;
+mod napi_custom_model;
 
 // ============================================================
 // Global tokio runtime for running async agent operations.
@@ -555,6 +556,8 @@ pub(crate) unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) 
     // SendStreamingStart/PollEvent/SendStreamingStop (pull-mode) + 10
     // transformer/URL helpers (eighteen methods; server DEFERRED to M5).
     props.extend(crate::napi_a2a::a2a_property_descriptors());
+    // Custom model bridge — ArkTS submit/cancel callbacks + event ingress.
+    props.extend(crate::napi_custom_model::custom_model_property_descriptors());
     let _ = napi_define_properties(env, exports, props.len(), props.as_ptr());
     // M5 / 7.4 — register the env-teardown cleanup hook so the global
     // registries (agents / contexts / mcp / a2a / sysop / model) are drained
