@@ -59,6 +59,7 @@ pub unsafe extern "C" fn env_cleanup_cb(_arg: *mut std::ffi::c_void) {
     let _ = crate::napi_context_engine::clear_context_engine_registries();
     let _ = crate::napi_a2a::clear_a2a_registries();
     let _ = crate::napi_sysop::clear_sysop_registry();
+    let _ = crate::napi_custom_model::clear_custom_model_bridge();
     // The Runner is process-global state in core; its `release()` is the
     // documented teardown path. We leave the Runner itself alone (core owns
     // its lifetime); only the per-handle registries above are ours to clear.

@@ -54,6 +54,20 @@ export function addCallbackTool(
   arkTsFn: (inputsJson: string) => string,
 ): string;
 
+// ---- Custom model callback bridge ----
+export type CustomModelEventType = 'chunk' | 'completed' | 'failed' | 'cancelled';
+export function registerCustomModel(
+  clientId: string,
+  submit: (requestJson: string) => void,
+  cancel?: (callId: string) => void,
+): string;
+export function emitCustomModelEvent(
+  callId: string,
+  eventType: CustomModelEventType,
+  payloadJson: string,
+): number;
+export function unregisterCustomModel(clientId: string): number;
+
 // ---- M4 sysop (local fs/code/shell) ----
 export function sysCreate(configJson: string): number;
 export function sysDestroy(handle: number): void;

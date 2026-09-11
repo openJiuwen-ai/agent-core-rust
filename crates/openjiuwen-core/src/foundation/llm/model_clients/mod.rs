@@ -9,6 +9,7 @@
 
 pub mod client;
 pub mod dash_scope_client;
+pub mod function_client;
 pub mod inference_affinity_client;
 pub mod model_call_id_aware_dash_scope_model_client;
 pub mod model_call_id_aware_inference_affinity_model_client;
