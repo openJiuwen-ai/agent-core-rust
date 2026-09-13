@@ -84,6 +84,9 @@
     font-family: "SFMono-Regular", Consolas, monospace; font-size: 12.5px;
     color: var(--accent); white-space: nowrap;
   }
+  /* 本轮新建条目：首页灰色区分（fresh: true） */
+  td.api-name.fresh { color: var(--text-2); }
+  td.api-name.fresh:hover { color: var(--accent); }
   td.api-summary { color: var(--text-2); font-size: 12.5px; width: 100%; }
   td.api-tag { text-align: right; white-space: nowrap; }
   .badge {
@@ -315,7 +318,7 @@ function renderHome() {
     html += `<div class="module" id="mod-${i}"><div class="module-title">${esc(mod)}<span class="module-count">${apis.length} 个接口</span></div><div class="table-wrap"><table><tbody>`;
     for (const a of apis) {
       html += `<tr class="api-row" onclick="location.hash='#/api/${encodeURIComponent(a.id)}'">
-        <td class="api-name">${esc(a.name)}</td>
+        <td class="api-name${a.fresh ? ' fresh' : ''}">${esc(a.name)}</td>
         <td class="api-summary">${esc(a.summary)}</td>
         <td class="api-tag">${badgeHtml(a.method)}</td>
       </tr>`;

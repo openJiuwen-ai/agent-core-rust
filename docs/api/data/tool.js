@@ -17,7 +17,7 @@ const DOC_TOOL = [
       + '框架内实现：LocalFunction（本地闭包工具）、RestfulApi（HTTP 工具）、McpTool（MCP 工具）、AsyncMcpTool（task-capable MCP 工具）。',
     request: [],
     response: [],
-    detailLinks: { ToolCard: 'type-tool-card', McpTool: 'type-mcp-tool', AsyncMcpTool: 'type-async-mcp-tool', ResourceMgr: 'type-resource-mgr' },
+    detailLinks: { ToolCard: 'type-tool-card', McpTool: 'type-mcp-tool', AsyncMcpTool: 'type-async-mcp-tool', ResourceMgr: 'type-resource-mgr', LocalFunction: 'type-local-function', RestfulApi: 'type-restful-api' },
     methods: [
       { name: 'card()', params: '无', returns: '&ToolCard', returnsLinks: { ToolCard: 'type-tool-card' }, desc: '工具身份卡：id / name / description / 输入参数 schema' },
       { name: 'invoke(inputs)', params: 'serde_json::Value', returns: 'Result<serde_json::Value, BaseError>', desc: '批量执行，返回最终结果（async）' },
@@ -143,5 +143,86 @@ const DOC_TOOL = [
       def: 'openjiuwen_src/.../core/common/schema/BaseCard.java:15',
       note: '字段一一对应（id / name / description）；id 生成规则一致（无连字符 32 位 hex UUID）。',
     },
+  },
+{
+    id: 'type-local-function',
+    module: '内部类',
+    name: 'LocalFunction（本地闭包工具）',
+    method: '类型',
+    path: 'crates/openjiuwen-core/src/foundation/tool/function.rs:34',
+    summary: 'Tool trait 的本地闭包实现：把同步函数（单参 / 带上下文两种）包装成标准 Tool。',
+    detail: 'Tool trait 的本地闭包实现：把同步处理器包装成标准 Tool。\n\n'
+      + '两种处理器（LocalFunctionHandler 枚举）：\n'
+      + '1. Simple：单参同步函数（入参 JSON、返回 Result<Value, BaseError>）；\n'
+      + '2. Context：带 AgentCallbackContext 的上下文函数。\n\n'
+      + 'invoke 走同步处理器；invoke_as_stream 默认单元素（未覆写）。',
+    fresh: true,
+    detailLinks: { AgentCallbackContext: 'type-agent-callback-context' },
+    request: [],
+    response: [],
+    fields: [
+      { name: 'card', type: 'ToolCard', link: 'type-tool-card', desc: '工具身份卡' },
+      { name: 'handler', type: 'LocalFunctionHandler', desc: '处理器：Simple（单参）或 Context（上下文）' },
+    ],
+    methods: [
+      { name: 'new(card, handler)', params: 'ToolCard, 单参同步处理器闭包', returns: 'Self', desc: '单参处理器构造' },
+      { name: 'new_with_context(card, handler)', params: 'ToolCard, 上下文处理器闭包', returns: 'Self', desc: '上下文处理器构造' },
+    ],
+  },
+
+  {
+    id: 'type-restful-api',
+    module: '内部类',
+    name: 'RestfulApi（HTTP 服务工具）',
+    method: '类型',
+    path: 'crates/openjiuwen-core/src/foundation/tool/service_api/restful_api.rs:28',
+    summary: 'Tool trait 的 HTTP 服务实现：RestfulApiCard 定义 URL / 方法 / 参数映射，经 HTTP 调用。',
+    detail: 'Tool trait 的 HTTP 服务实现（由 RestfulApiCard 驱动）：\n'
+      + '1. new：校验卡、method 转大写、构建 ApiParamMapper（input_params / queries / headers / paths 四路参数映射）；\n'
+      + '2. invoke：按映射组装请求参数并经 HTTP 调用（响应大小受 max_response_byte_size 限制）。',
+    fresh: true,
+    detailLinks: { ApiParamMapper: 'type-api-param-mapper', RestfulApiCard: 'type-restful-api-card' },
+    request: [],
+    response: [],
+    fields: [
+      { name: 'card', type: 'RestfulApiCard', link: 'type-restful-api-card', desc: '服务卡（url / method / 超时 / 大小限制 / 参数映射声明）' },
+      { name: 'url', type: 'String', desc: '服务地址' },
+      { name: 'method', type: 'String', desc: 'HTTP 方法（构造时转大写）' },
+      { name: 'timeout', type: 'f64', desc: '超时（秒）' },
+      { name: 'max_response_byte_size', type: 'usize', desc: '响应大小上限（字节）' },
+      { name: 'api_param_mapper', type: 'ApiParamMapper', link: 'type-api-param-mapper', desc: '四路参数映射器' },
+    ],
+    methods: [
+      { name: 'new(card)', params: 'RestfulApiCard', paramsLinks: { RestfulApiCard: 'type-restful-api-card' }, returns: 'Result<Self, BaseError>', desc: '校验卡并构建映射器' },
+    ],
+  },
+{
+    id: 'type-restful-api-card',
+    module: '内部数据结构',
+    name: 'RestfulApiCard（HTTP 服务卡）',
+    method: '类型',
+    path: 'crates/openjiuwen-core/src/foundation/tool/service_api/restful_api_card.rs:20',
+    summary: 'RestfulApi 的服务定义卡：内嵌 ToolCard + url / method / headers / queries / paths / 超时与大小限制。',
+    detail: 'RestfulApi 的服务定义卡：\n'
+      + '1. card：内嵌 ToolCard（身份 + 输入参数 schema，输入参数驱动参数映射）；\n'
+      + '2. headers / queries / paths：默认请求头、查询参数、路径占位参数；\n'
+      + '3. 缺省值：method POST、timeout 60s、max_response_byte_size 10MB。\n\n'
+      + 'RestfulApi::new 消费本卡（校验 + 方法转大写 + 构建 ApiParamMapper）。',
+    fresh: true,
+    request: [],
+    response: [],
+    fields: [
+      { name: 'card', type: 'ToolCard', link: 'type-tool-card', desc: '内嵌工具卡（id / name / description / input_params / properties）' },
+      { name: 'url', type: 'String', desc: '服务地址（如 /api/v1/users）' },
+      { name: 'method', type: 'String', desc: 'HTTP 方法（默认 POST）' },
+      { name: 'headers', type: 'Value', desc: '默认请求头' },
+      { name: 'queries', type: 'Value', desc: '默认查询参数' },
+      { name: 'paths', type: 'Value', desc: '路径占位参数' },
+      { name: 'timeout', type: 'f64', desc: '请求超时秒数（默认 60.0）' },
+      { name: 'max_response_byte_size', type: 'usize', desc: '响应大小上限字节（默认 10MB）' },
+    ],
+    methods: [
+      { name: 'new(url)', params: 'impl Into<String>', returns: 'Self', desc: '仅 URL 构造，其余取缺省值' },
+    ],
   },
 ];

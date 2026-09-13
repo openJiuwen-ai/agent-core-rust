@@ -102,7 +102,7 @@ const DOC_MCP = [
       + '3. 结果经 result_mapper 归一（tool_name / text / content / structured_content / is_error / _meta）→ normalizer；\n'
       + '4. response_meta 经 drain_into_sink 回灌 kwargs 的共享 sink map。\n\n'
       + 'Tool trait 实现：invoke 走 invoke_with_kwargs(默认 kwargs)（无 task 配置 = 直连）；invoke_as_stream 不支持（ToolStreamNotSupported）；as_async_mcp_tool() 返回 Some(self)。',
-    detailLinks: { McpTaskToolCard: 'type-mcp-task-tool-card', McpClient: 'type-mcp-client', McpTaskClientCapabilities: 'type-mcp-task-client-capabilities', ToolCard: 'type-tool-card' },
+    detailLinks: { McpTaskToolCard: 'type-mcp-task-tool-card', McpClient: 'type-mcp-client', McpTaskClientCapabilities: 'type-mcp-task-client-capabilities', ToolCard: 'type-tool-card', McpAsyncTaskContext: 'type-mcp-async-task-context' },
     request: [],
     response: [],
     fields: [
@@ -446,7 +446,7 @@ const DOC_MCP = [
       + '返回类型说明：签名是 Result<Arc<dyn McpClient>, BaseError>——sse / streamable_http 路径实际构造的是 Arc<SdkMcpClient>，返回时隐式强转（unsized coercion）擦除具体类型。调用方只能按 McpClient 协议使用，看不到 SdkMcpClient 特有方法（inner() / task_client() 等）；需要 task 能力时 duplex 适配器会用 McpTaskClient::new(client) 从裸 client 重建。\n\n'
       + '调用方：JNI JniMcpClient.nativeCreate / napi mcpCreate / PyO3 PyMcpClient（三个桥都走 create_client）；'
       + 'core 内部 ResourceMgr（runner/resource.rs:751）。',
-    detailLinks: { ResourceMgr: 'type-resource-mgr', SdkMcpClient: 'type-sdk-mcp-client', ToolMcpClientNotSupported: 'type-status-code', McpClient: 'type-mcp-client', register_provider: 'fn-mcp-register-provider', McpTaskClient: 'type-mcp-task-client', stdio: { id: 'type-mcp-client-impls', def: 'StdioMcpClient' }, streamable_http: { id: 'type-mcp-client-impls', def: 'StreamableHttpMcpClient' }, sse: { id: 'type-mcp-client-impls', def: 'SseClient' }, openapi: { id: 'type-mcp-client-impls', def: 'OpenApiClient' }, playwright: { id: 'type-mcp-client-impls', def: 'PlaywrightClient' } },
+    detailLinks: { McpTaskJsonRpc: 'type-mcp-task-json-rpc', ResourceMgr: 'type-resource-mgr', SdkMcpClient: 'type-sdk-mcp-client', ToolMcpClientNotSupported: 'type-status-code', McpClient: 'type-mcp-client', register_provider: 'fn-mcp-register-provider', McpTaskClient: 'type-mcp-task-client', stdio: { id: 'type-mcp-client-impls', def: 'StdioMcpClient' }, streamable_http: { id: 'type-mcp-client-impls', def: 'StreamableHttpMcpClient' }, sse: { id: 'type-mcp-client-impls', def: 'SseClient' }, openapi: { id: 'type-mcp-client-impls', def: 'OpenApiClient' }, playwright: { id: 'type-mcp-client-impls', def: 'PlaywrightClient' } },
     request: [
       { name: 'config', type: 'McpServerConfig', link: 'type-mcp-server-config', required: true, desc: 'server 配置：server_id / server_name / server_path / client_type / params / auth / ssl' },
     ],
@@ -772,5 +772,41 @@ const DOC_MCP = [
       { name: 'new(rust)', params: 'Arc<dyn McpClient>', paramsLinks: { McpClient: 'type-mcp-client' }, returns: 'Self', desc: '包装底层 client' },
       { name: 'inner()', params: '无', returns: '&Arc<dyn McpClient>', returnsLinks: { McpClient: 'type-mcp-client' }, desc: '取底层 client 引用' },
     ],
+  },
+{
+    id: 'type-mcp-async-task-context',
+    module: '内部类',
+    name: 'McpAsyncTaskContext（异步 task 运行上下文）',
+    method: '类型',
+    path: 'crates/openjiuwen-core/src/duplexagent/async_tasks/runner/mcp_async_task_context.rs:83',
+    summary: '异步 MCP task 的运行上下文：工具名 + session + controller + 占位 task id + sink + prompts。',
+    detail: '异步 MCP task 的运行上下文（maybe_invoke_async_task 创建）：\n'
+      + '1. 占位 task id（pending-N）先行建立，远端真实 task id 到达后回填；\n'
+      + '2. session 可为 None（每次 publish / stream 表面 no-op，不 fail-fast）；\n'
+      + '3. 持有 controller / sink / prompts，驱动 task 轮询、进度发布与 deferred settle。',
+    fresh: true,
+    request: [],
+    response: [],
+    fields: [
+      { name: 'tool_name', type: 'String', desc: 'MCP 工具名' },
+      { name: 'session', type: 'Option<Arc<TaskScopedAgentSessionApi>>', desc: '会话（None 时发布面 no-op）', typeLinks: { TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api' } },
+      { name: 'controller', type: 'Arc<DuplexController>', desc: 'duplex 控制器', typeLinks: { DuplexController: 'type-duplex-controller' } },
+      { name: 'placeholder_task_id', type: 'Option<String>', desc: '占位 task id（远端 id 到达后回填）' },
+      { name: 'sink', type: 'Option<Arc<dyn McpAsyncTaskResultSink>>', desc: '结果发布通道', typeLinks: { McpAsyncTaskResultSink: 'type-mcp-async-task-result-sink' } },
+      { name: 'prompts', type: 'McpAsyncTaskPromptConfig', desc: '提示词模板配置', typeLinks: { McpAsyncTaskPromptConfig: 'type-mcp-async-task-prompt-config' } },
+    ],
+  },
+{
+    id: 'type-mcp-task-json-rpc',
+    module: '内部类',
+    name: 'McpTaskJsonRpc（MCP task JSON-RPC）',
+    method: '类型',
+    path: 'crates/openjiuwen-core/src/foundation/tool/mcp/task/mcp_task_json_rpc.rs',
+    summary: 'MCP task JSON-RPC 编解码：tasks RPC 的请求/响应（含旧服务端不带 Ms 后缀的容错）。',
+    detail: 'MCP task JSON-RPC 编解码（task RPC 的协议层）：\n'
+      + 'tasks/get、tasks/update 等 RPC 的请求构造与响应解析；旧服务端不带 Ms 后缀的 payload 容错解析（McpTaskState 页提到的容错层）。',
+    fresh: true,
+    request: [],
+    response: [],
   },
 ];
