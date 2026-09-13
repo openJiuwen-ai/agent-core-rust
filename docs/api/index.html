@@ -64,6 +64,12 @@
   }
   .module-chip:hover { color: var(--accent); border-color: var(--accent); }
   .back-chip-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  /* 锚点定位后的高亮闪烁 */
+  .anchor-flash { animation: anchor-flash 1.8s ease-out; }
+  @keyframes anchor-flash {
+    0% { background-color: #dbeafe; }
+    100% { background-color: transparent; }
+  }
   /* 首页高密度接口列表 */
   .table-wrap {
     background: var(--card); border: 1px solid var(--border);
@@ -151,6 +157,8 @@
   .def-desc { font-size: 13px; color: var(--text-2); margin-bottom: 8px; }
   .def-desc a.def-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
   .def-desc a.def-link:hover { color: #1d4ed8; }
+  .code a.def-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+  .code a.def-link:hover { color: #1d4ed8; }
   .def-block pre.code { margin-top: 0; }
 </style>
 </head>
@@ -173,6 +181,9 @@
   </div>
 </main>
 
+<script src="data/core.js"></script>
+<script src="data/tool.js"></script>
+<script src="data/mcp.js"></script>
 <script>
 /* =========================================================================
  * ★ 接口数据：在此添加 / 修改接口。
@@ -189,432 +200,37 @@
  *   response 出参列表：同上，required 可不写
  *   example  示例 JSON 字符串（可选，展示在"示例"区块）
  *   java     Java 对应接口信息（可选，展示在"Java 对应接口"区块）：
- *              { name, location, def, returns?, note? }
+ *              { name, location, def, returns?, note?, noteLinks? }
  *   fields   类型页字段列表（可选）：[{ name, type, desc }]，展示在"字段"区块；
  *            存在 fields/methods 且 request/response 均为空时，隐藏请求/返回参数区块
- *   methods  类型页方法列表（可选）：[{ name, params, returns, desc }]，展示在"主要方法"区块
- *   defs     结构定义合集（可选）：[{ name, path, code, desc, descLinks? }]，用于零碎数据结构合集页，
- *            每个元素渲染为一个简短定义块；descLinks = { 文本片段: entry id }，desc 内片段成为链接
+ *   methods  类型页方法列表（可选）：[{ name, params, returns, desc }]，展示在"主要方法"区块；
+ *   methodsTitle 方法区块标题（可选，默认"主要方法"；函数页可用"相关函数"）
+ *   defs     结构定义合集（可选）：[{ name, path, code, desc, descLinks?, codeLinks? }]，用于零碎数据结构合集页，
+ *            每个元素渲染为一个简短定义块；descLinks / codeLinks = { 文本片段: 链接目标 }，desc / code 内片段成为链接
+ *   defsTitle 结构定义区块标题（可选，默认"结构定义"；放相关类型时可用"相关结构定义"）
  *
  * 链接目标（link / typeLinks / descLinks / detailLinks / returnsLinks 通用）：
  *   - 字符串：entry id，跳对应页面顶部（#/api/{id}）
  *   - 对象 { id, def }：跳对应页面某个 def 块（#/api/{id}?d={def}，路由自动滚动定位）
- *   其他支持链接的字段：detailLinks（功能介绍文本）、methods 行的 returnsLinks / descLinks
+ *   - 对象 { id, method }：跳对应页面方法表的某一行（#/api/{id}?m={method}）
+ *   其他支持链接的字段：detailLinks（功能介绍文本）、methods 行的 paramsLinks / returnsLinks / descLinks
  *
  * 嵌套字段：给某个参数加 children 数组，子行会缩进展示在它下面。
  * 行可选字段：link = 类型跳转目标的 entry id（类型 chip 变为可点击链接）；
  *            typeLinks = { 类型片段: entry id }，chip 内多个片段各自成为链接（与 link 二选一）。
  * ========================================================================= */
 const API_DOCS = [
-  /* ---------- 主调用链（来源：bbp-demo-java-rust-interface-map.html 第 3 节） ---------- */
-  {
-    id: 'runner-instantiate',
-    module: '主调用链',
-    name: 'Runner::global()',
-    method: '实例化',
-    path: 'crates/openjiuwen-core/src/runner/runner.rs:85',
-    summary: '进程全局 Runner 单例的懒初始化入口：global() / resource_mgr() / callback_framework() / pubsub()。',
-    detail: 'Rust 侧 Runner 为零大小单例结构体（pub struct Runner），无显式构造函数；进程全局组件在首次访问时经 OnceLock 懒初始化：\n\n'
-      + '1. global()（resource_mgr() 为其别名）：返回 Arc<RwLock<ResourceMgr>>，首次调用创建 ResourceMgr::new()，所有调用方（含 JNI/PyO3 绑定与运行时调度路径）共享同一实例；\n'
-      + '2. callback_framework()：返回 Arc<CallbackFramework>，全局唯一回调注册表；\n'
-      + '3. pubsub()：返回 LocalMessageQueue，本地发布订阅门面（no-op 桩）。\n\n'
-      + '全局 RunnerConfig 不经构造传入：由 set_config 显式设置，未设置时 get_config 返回默认值。Rust 无集中构造点：各全局组件在首次访问时经 OnceLock 独立懒初始化。',
-    request: [],
-    response: [
-      { name: 'global() / resource_mgr()', type: 'Arc<RwLock<ResourceMgr>>', link: 'type-resource-mgr', desc: '进程全局资源管理器单例，首次调用时懒创建' },
-      { name: 'callback_framework()', type: 'Arc<CallbackFramework>', desc: '进程全局回调框架单例，懒创建' },
-      { name: 'pubsub()', type: 'LocalMessageQueue', desc: '进程全局本地消息队列（no-op 门面），懒创建' },
-      { name: 'get_config()', type: 'RunnerConfig', desc: '全局配置；未经 set_config 时为默认值' },
-    ],
-    example: '// 真实调用点：jiuwen-va/src-tauri/src/bbp_demo.rs:919（注册 Media 工具）\n'
-      + '{\n'
-      + '    let manager = Runner::global();\n'
-      + '    let mut manager = manager.write().await;\n'
-      + '    for tool in &tools {\n'
-      + '        manager.add_tool(Arc::clone(tool), true);\n'
-      + '        manager.add_tool_with_id(tool.card().id(), Arc::clone(tool), "media-agent");\n'
-      + '    }\n'
-      + '}\n'
-      + '\n'
-      + '// 另一处：bbp_demo.rs:1061（注册 System 的 record_delegation_result 工具）\n'
-      + '// Python 侧等价用法（PyO3 绑定，jiuwen_sa 使用）：\n'
-      + '# Runner.resource_mgr.add_tool(tool_instance, refresh=True)',
-    java: {
-      name: 'new RunnerImpl("global", RunnerConfig.DEFAULT)',
-      location: 'Runner.java:42（类加载静态初始化）',
-      def: 'openjiuwen_src/.../core/runner/RunnerImpl.java:82',
-      returns: 'RunnerImpl 实例（构造内创建 ResourceMgr / LocalMessageQueue / CallbackFramework 并 setRunnerConfig）',
-    },
-  },
-  {
-    id: 'runner-start',
-    module: '主调用链',
-    name: 'Runner::start()',
-    method: '启动',
-    path: 'crates/openjiuwen-core/src/runner/runner.rs:144',
-    summary: '启动全局 Runner：置启动标志、注册内置 checkpointer 并初始化默认 checkpointer。',
-    detail: 'Runner 生命周期入口，幂等，可重复调用。启动时依次执行：\n\n'
-      + '1. 将全局 started 标志置为 true（AtomicBool，SeqCst 顺序）；\n'
-      + '2. 向 CheckpointerFactory 注册内置 checkpointer provider（in_memory / persistence），OnceLock 保证进程内只注册一次；宿主若先注册了同名 provider 则优先（register 不覆盖已有槽位）；\n'
-      + '3. 若 RunnerConfig.checkpointer_config 存在：解析 type（缺省 "in_memory"）与 conf（缺省空 map），调用 CheckpointerFactory::create；成功则设为进程默认 checkpointer，失败仅记录日志并保留默认 in-memory checkpointer（配置错误不阻塞启动）。\n\n'
-      + '分布式模式的 MessageQueue 与 ReplyTopicSubscription 分支未下沉到 rust core（deferred drunner/）；本地 pubsub() 为 no-op。\n\n'
-      + '启动状态通过 is_started() / is_stopped() 查询；stop() 将标志复位。',
-    request: [],
-    response: [],
-    example: '// 真实调用点：jiuwen-va/src-tauri/src/bbp_demo.rs:766（build_runtime() 开头第一条语句）\n'
-      + 'async fn build_runtime(\n'
-      + '    config: &crate::config::AppConfig,\n'
-      + '    _tools: &[Arc<dyn Tool>],\n'
-      + ') -> Result<Arc<BbpDuplexRuntime>, String> {\n'
-      + '    Runner::start();\n'
-      + '    register_bbp_context_processors();\n'
-      + '    // ...\n'
-      + '}\n'
-      + '\n'
-      + '// 另一个真实调用点：demo_py/src/web/app.py（Python 经 PyO3 绑定，\n'
-      + '// 先 set_config 再 start，触发 checkpointer_config 初始化）\n'
-      + '# runner_config = RunnerConfig(distributed_mode=False, checkpointer_config=...)\n'
-      + '# Runner.set_config(runner_config)\n'
-      + '# await Runner.start()',
-    java: {
-      name: 'Runner.start()',
-      location: 'MediaAgentBootstrap.java:129；SystemAgentBootstrap.java:245',
-      def: 'openjiuwen_src/.../core/runner/Runner.java:106（代理至 RunnerImpl.start()）',
-      returns: 'boolean（启动结果）',
-    },
-  },
-  /* ---------- ★ 在此继续添加主调用链后续接口 ---------- */
-
-  /* ---------- 核心类型 ---------- */
-  {
-    id: 'type-resource-mgr',
-    module: '核心类型',
-    name: 'ResourceMgr（资源管理器）',
-    method: '类型',
-    path: 'crates/openjiuwen-core/src/runner/resource.rs:267',
-    summary: '进程全局注册表：tool / sys_operation / agent / model / prompt / workflow / agent_group 与 MCP server 资源的注册与查询。',
-    detail: 'Rust 侧 ResourceMgr 是 struct（结构体）+ impl 方法块：字段 + 方法，无继承。'
-      + '它不是 Runner 的成员：Runner 是零大小单例，ResourceMgr 实例独立存在，由 Runner::global() 以 Arc<RwLock<ResourceMgr>> 全局共享一份'
-      + '（Arc = 共享所有权，进程内只有一份实例；RwLock = 跨线程读写锁，注册表会被多处并发读写）。\n\n'
-      + '职责：进程全局注册表，统一管理 tool / sys_operation / agent / model / prompt / workflow / agent_group / MCP server 资源的注册、查询与移除。\n\n'
-      + '关键点：\n'
-      + '1. tool / sys_operation / agent 三类都存入 TaggedRegistry，统一 id+tag 语义，查询走 TagMatchStrategy 匹配；\n'
-      + '2. sys_operations 存活的 SysOperationRuntime 句柄（不只 card JSON），PyO3 的 SysOperation.fs().read_file() 桥可直接调运行时方法；\n'
-      + '3. models / prompts 注册表 dormant——能力已下沉 foundation::llm / foundation::prompt，无当前 Rust 调用方；\n'
-      + '4. MCP 工具以复合 id（serverId.serverName.toolName）注册，支持按 server 查询与重连刷新标记。',
-    request: [],
-    response: [],
-    fields: [
-      { name: 'tools', type: 'TaggedRegistry<Arc<dyn Tool>>', typeLinks: { TaggedRegistry: 'type-misc-structs', Tool: 'type-tool-trait' }, desc: '工具注册表；AbilityManager::execute 的执行回退查询源' },
-      { name: 'sys_operations', type: 'TaggedRegistry<Arc<SysOperationRuntime>>', typeLinks: { TaggedRegistry: 'type-misc-structs' }, desc: '系统操作注册表，存运行时句柄（PyO3 桥直接调异步方法）' },
-      { name: 'agents', type: 'TaggedRegistry<AgentEntry>', typeLinks: { TaggedRegistry: 'type-misc-structs', AgentEntry: 'type-misc-structs' }, desc: 'Agent 注册表（AgentEntry = AgentCard + 工厂）；Runner::run_agent 按 id 解析的来源' },
-      { name: 'models', type: 'TaggedRegistry<Arc<Model>>', desc: '模型注册表（dormant，能力已下沉 foundation::llm）' },
-      { name: 'prompts', type: 'TaggedRegistry<Arc<PromptTemplate>>', desc: '提示词模板注册表（dormant，能力已下沉 foundation::prompt）' },
-      { name: 'mcp_server_resources', type: 'HashMap<String, McpServerResource>', desc: 'MCP server 资源：server_id → 存活 client + 已发现工具 id + 刷新时机' },
-      { name: 'mcp_server_name_to_ids', type: 'HashMap<String, Vec<String>>', desc: 'server_name → server_id 列表，用于按名查找' },
-    ],
-    methods: [
-      { name: 'new()', params: '无', returns: 'Self', desc: '创建空实例，七个注册表全部初始化' },
-      { name: 'add_tool(tool, refresh)', params: 'Arc<dyn Tool>, bool', returns: '无', desc: '以 card name 注册（空 tag）；refresh 参数保留兼容、未使用' },
-      { name: 'add_tool_with_tag(tool, tag)', params: 'Arc<dyn Tool>, &str', returns: '无', desc: '显式 tag 注册' },
-      { name: 'add_tool_with_id(id, tool, tag)', params: '&str, Arc<dyn Tool>, &str', returns: '无', desc: '显式注册 id（MCP 用复合 id）' },
-      { name: 'get_tool(name)', params: '&str', returns: 'Option<Arc<dyn Tool>>', desc: '按名查询（任意 tag）；AbilityManager::execute 的回退路径' },
-      { name: 'get_tool_with_tag(name, query_tags, strategy)', params: '&str, &[String], TagMatchStrategy', returns: 'Option<Arc<dyn Tool>>', desc: '按名+tag+匹配策略查询' },
-      { name: 'remove_tool(name, query_tags, strategy, skip_missing_tag)', params: '&str, &[String], TagMatchStrategy, bool', returns: 'Result<Option<Arc<dyn Tool>>, BaseError>', desc: '移除：Ok(Some) 已移除 / Ok(None) 跳过 / Err 失配且不跳过（ToolCardInvalid）' },
-      { name: 'list_tools()', params: '无', returns: 'Vec<&str>', desc: '列出全部工具名' },
-      { name: 'add_sys_operation(card)', params: 'SysOperationCard', returns: '无', desc: '由 card 构造 SysOperationRuntime 按 card.id 注册（空 tag）；PyO3 桥入口' },
-      { name: 'add_sys_operation_with_tag(card, tag)', params: 'SysOperationCard, &str', returns: '无', desc: '显式 tag 注册' },
-      { name: 'get_sys_operation(id)', params: '&str', returns: 'Option<Arc<SysOperationRuntime>>', desc: '按 id 查询（任意 tag）' },
-      { name: 'get_sys_operation_with_tag(id, query_tags, strategy)', params: '&str, &[String], TagMatchStrategy', returns: 'Option<Arc<SysOperationRuntime>>', desc: '按 id+tag+策略查询' },
-      { name: 'remove_sys_operation(id, query_tags, strategy, skip_missing_tag)', params: '&str, &[String], TagMatchStrategy, bool', returns: 'Result<Option<Arc<SysOperationRuntime>>, BaseError>', desc: '移除；失配且不跳过时报 SysOperationError' },
-      { name: 'add_agent(card, factory, tag)', params: 'AgentCard, AgentFactory, &str', returns: '无', desc: '按 card.id 注册工厂（tag 可为空 = 全局桶）' },
-      { name: 'get_agent(id, query_tags, strategy)', params: '&str, &[String], TagMatchStrategy', returns: 'Option<AgentEntry>', desc: '按 id+tag+策略查询' },
-      { name: 'get_agent_by_id(id)', params: '&str', returns: 'Option<AgentEntry>', desc: '按 id 查询（任意 tag）；Runner::run_agent 的解析入口' },
-      { name: 'remove_agent(id, query_tags, strategy, skip_missing_tag)', params: '&str, &[String], TagMatchStrategy, bool', returns: 'Result<Option<AgentEntry>, BaseError>', desc: '移除；失配且不跳过时报 RunnerError' },
-      { name: 'list_agents()', params: '无', returns: 'Vec<&str>', desc: '列出全部 agent id' },
-      { name: 'add_model(id, model, tag)', params: '&str, Arc<Model>, &str', returns: '无', desc: '模型注册表（dormant，无当前调用方）' },
-      { name: 'get_model(id)', params: '&str', returns: 'Option<Arc<Model>>', desc: '按 id 查询（任意 tag）（dormant）' },
-      { name: 'get_model_with_tag(id, query_tags, strategy)', params: '&str, &[String], TagMatchStrategy', returns: 'Option<Arc<Model>>', desc: '按 id+tag+策略查询（dormant）' },
-      { name: 'remove_model(id, query_tags, strategy, skip_missing_tag)', params: '&str, &[String], TagMatchStrategy, bool', returns: 'Result<Option<Arc<Model>>, BaseError>', desc: '移除；失配且不跳过时报 ParamError（dormant）' },
-      { name: 'list_models()', params: '无', returns: 'Vec<&str>', desc: '列出全部 model id（dormant）' },
-      { name: 'add_prompt(id, template, tag)', params: '&str, Arc<PromptTemplate>, &str', returns: '无', desc: '提示词模板注册表（dormant）' },
-      { name: 'get_prompt(id)', params: '&str', returns: 'Option<Arc<PromptTemplate>>', desc: '按 id 查询（任意 tag）（dormant）' },
-      { name: 'get_prompt_with_tag(id, query_tags, strategy)', params: '&str, &[String], TagMatchStrategy', returns: 'Option<Arc<PromptTemplate>>', desc: '按 id+tag+策略查询（dormant）' },
-      { name: 'remove_prompt(id, query_tags, strategy, skip_missing_tag)', params: '&str, &[String], TagMatchStrategy, bool', returns: 'Result<Option<Arc<PromptTemplate>>, BaseError>', desc: '移除；失配且不跳过时报 ParamError（dormant）' },
-      { name: 'list_prompts()', params: '无', returns: 'Vec<&str>', desc: '列出全部 prompt id（dormant）' },
-      { name: 'add_workflow(workflow, tag)', params: '&serde_json::Value, &str', returns: 'Result<(), BaseError>', desc: 'BLOCKED 桩：workflow 引擎未下沉，恒返回 ConfigError' },
-      { name: 'get_workflow(id, query_tags, strategy)', params: '&str, &[String], TagMatchStrategy', returns: 'Result<(), BaseError>', desc: 'BLOCKED 桩：恒返回 ConfigError' },
-      { name: 'remove_workflow(id, query_tags, strategy, skip_missing_tag)', params: '&str, &[String], TagMatchStrategy, bool', returns: 'Result<(), BaseError>', desc: 'BLOCKED 桩：恒返回 ConfigError' },
-      { name: 'add_agent_group(group, tag)', params: '&serde_json::Value, &str', returns: 'Result<(), BaseError>', desc: 'BLOCKED 桩：agentteams 运行时未下沉，恒返回 ConfigError' },
-      { name: 'get_agent_group(id, query_tags, strategy)', params: '&str, &[String], TagMatchStrategy', returns: 'Result<(), BaseError>', desc: 'BLOCKED 桩：恒返回 ConfigError' },
-      { name: 'remove_agent_group(id, query_tags, strategy, skip_missing_tag)', params: '&str, &[String], TagMatchStrategy, bool', returns: 'Result<(), BaseError>', desc: 'BLOCKED 桩：恒返回 ConfigError' },
-      { name: 'generate_mcp_tool_id(server_id, server_name, tool_name)', params: '&str ×3', returns: 'String', desc: '生成 MCP 工具复合 id：serverId.serverName.toolName' },
-      { name: 'mark_mcp_tool_server_needs_refresh(server_id)', params: '&str', returns: '无', desc: '标记重连后工具列表可能已变化' },
-      { name: 'mcp_tool_server_needs_refresh(server_id)', params: '&str', returns: 'bool', desc: '查询刷新标记' },
-      { name: 'get_mcp_tool(tool_name, server_id)', params: '&str ×2', returns: 'Option<Arc<dyn Tool>>', desc: '按 MCP server 查单个工具' },
-      { name: 'get_mcp_tools(server_id)', params: '&str', returns: 'Vec<Arc<dyn Tool>>', desc: '该 server 注册的全部工具' },
-      { name: 'get_mcp_tool_infos(tool_names, server_id)', params: '&[String], &str', returns: 'Vec<ToolInfo>', desc: '工具 function 描述；tool_names 为空时返回该 server 全部。返回 ToolInfo 而非 McpToolInfo：实现走注册表内 dyn Tool 的 card().tool_info()，不带 server_name' },
-      { name: 'list_mcp_servers()', params: '无', returns: 'Vec<&str>', desc: '列出全部 MCP server id' },
-      { name: 'release()', params: '无', returns: '无', desc: '清空全部注册表' },
-    ],
-    java: {
-      name: 'ResourceMgr（类）',
-      location: 'Runner.resourceMgr() 单例访问；实例创建于 RunnerImpl 构造内',
-      def: 'openjiuwen_src/.../runner/resourcemanager/ResourceMgr.java:53',
-      note: 'Java 直接持有实例引用，Rust 经 Arc<RwLock<ResourceMgr>> 全局共享。注册域一一对应（tools/sysOperations/agents/models/prompts/workflows/agentGroups + MCP server 资源）。',
-    },
-  },
-  {
-    id: 'type-misc-structs',
-    module: '核心类型',
-    name: '零碎自定义数据结构（合集）',
-    method: '类型',
-    path: 'crates/openjiuwen-core/src/runner/',
-    summary: '资源注册表相关的配套小结构合集：TaggedRegistry / TagMatchStrategy / AgentEntry / McpServerResource 等，每项一段简短定义。',
-    detail: '存放零碎的自定义数据结构（多与资源注册表配套），每项给出结构名、定义位置、一句话用途与代码骨架。后续新发现的零碎结构按需追加到本页。',
-    request: [],
-    response: [],
-    defs: [
-      {
-        name: 'TaggedRegistry<T>',
-        path: 'runner/resource.rs:54',
-        desc: '框架自定义的 id+tag 注册容器（非 Rust 原生类型，底层 std HashMap）。agent / tool / sys_operation 三类注册表都由它承载。',
-        code: 'pub struct TaggedRegistry<T> {\n    entries: HashMap<String, TaggedEntry<T>>, // id → 资源+标签\n}',
-      },
-      {
-        name: 'TaggedEntry<T>',
-        path: 'runner/resource.rs:47',
-        desc: '注册表单个条目：资源值 + 标签集合（私有，仅 TaggedRegistry 内部使用）。',
-        code: 'struct TaggedEntry<T> {\n    value: T,\n    tags: HashSet<String>,\n}',
-      },
-      {
-        name: 'RemoveOutcome<T>',
-        path: 'runner/resource.rs:38',
-        desc: '带标签移除操作的三态结果，区分"id 不存在"与"存在但标签不匹配"，调用方可自定 skip_missing_tag 语义。',
-        code: 'pub enum RemoveOutcome<T> {\n    Removed(T),   // 已移除并返回旧值\n    NotFound,     // 该 id 下无资源\n    TagMismatch,  // 资源存在但标签不匹配\n}',
-      },
-      {
-        name: 'TagMatchStrategy',
-        path: 'runner/base/tag_match_strategy.rs:27',
-        desc: '查询时多标签匹配策略：All = 须包含全部查询标签，Any = 命中任一即可；as_str 为 "all"/"any"，默认 All。',
-        code: 'pub enum TagMatchStrategy { All, Any }',
-      },
-      {
-        name: 'TagUpdateStrategy',
-        path: 'runner/base/tag_match_strategy.rs:63',
-        desc: '更新标签策略：Merge = 合并，Replace = 替换。注意 Replace 的字符串值是 "isReplace"，默认 Merge。',
-        code: 'pub enum TagUpdateStrategy { Merge, Replace }  // as_str: "merge" / "isReplace"',
-      },
-      {
-        name: 'tag 常量',
-        path: 'runner/base/tag_match_strategy.rs:10',
-        desc: '标签常量模块。',
-        code: 'pub mod tag {\n    pub const ALL: &str = "*";            // 匹配所有资源\n    pub const GLOBAL: &str = "__global__"; // 无标签资源的默认标签\n    pub const ACTIVE: &str = "__active__";\n    pub const INACTIVE: &str = "__inactive__";\n}',
-      },
-      {
-        name: 'tags_match()',
-        path: 'runner/base/tag_match_strategy.rs:103',
-        desc: '标签匹配规则的唯一实现点（resource-manager 与 remote-client 都走这里）：query_tags 为空恒匹配；All 要求全命中，Any 命中其一。',
-        code: 'pub fn tags_match(\n    resource_tags: &[String],\n    query_tags: &[String],\n    strategy: TagMatchStrategy,\n) -> bool',
-      },
-      {
-        name: 'AgentFactory',
-        path: 'runner/resource.rs:209',
-        desc: 'Agent 实例工厂的类型别名：每次 runAgent 调用工厂取全新实例，注册表本身不调用它。',
-        code: 'pub type AgentFactory = Arc<dyn Fn() -> Box<dyn BaseAgent> + Send + Sync>;',
-      },
-      {
-        name: 'AgentEntry',
-        path: 'runner/resource.rs:213',
-        desc: '注册表里的 Agent 条目：身份卡 + 实例工厂。',
-        code: 'pub struct AgentEntry {\n    pub card: AgentCard,\n    pub factory: AgentFactory,\n}\n// build() -> Box<dyn BaseAgent>：调用工厂构造新实例',
-      },
-      {
-        name: 'McpServerResource',
-        path: 'runner/resource.rs:234',
-        desc: '注册的 MCP server 资源：配置 + 存活 client + 已发现工具 id + 刷新时机。',
-        code: 'pub struct McpServerResource {\n    pub config: McpServerConfig,\n    pub client: Arc<dyn McpClient>,\n    pub tool_ids: Vec<String>,\n    pub last_update_time: u64,        // 上次刷新（epoch 毫秒）\n    pub expiry_time: Option<f64>,     // 刷新过期秒数（None = 永不过期）\n    pub needs_refresh: bool,          // 重连后标记工具列表可能已变化\n}',
-      },
-    ],
-  },
-  {
-    id: 'type-tool-trait',
-    module: '核心类型',
-    name: 'Tool（工具 trait）',
-    method: '类型',
-    path: 'crates/openjiuwen-core/src/foundation/tool/tool_card.rs:70',
-    summary: '工具执行的核心契约：card 身份卡 + invoke 批执行 + invoke_as_stream 流执行 + 受控类型下转钩子。',
-    detail: 'Rust 侧 Tool 不是数据结构，而是 trait（行为契约）：只约定方法签名，不定义数据布局。'
-      + 'Arc<dyn Tool> 是指向任意 Tool 实现类型的共享指针（trait object，动态分发），ResourceMgr 的 tools 注册表存的就是它。\n\n'
-      + '每个 Tool 实现分两个层次：\n'
-      + '1. card() 返回 ToolCard 身份卡（id / name / description / 输入参数 schema）；\n'
-      + '2. invoke 批量执行返回最终结果；invoke_as_stream 流式执行（默认实现 = 调用一次 invoke 产出单元素结果，支持增量输出的工具可覆写）。\n\n'
-      + '另有两个受控下转钩子：as_mcp_tool / as_async_mcp_tool，默认 None，由 McpTool / AsyncMcpTool 各自覆写；供 duplex ability manager 的 mcp.task 直连链路解析 MCP client、构建 AsyncMcpTool 包装与按 task 能力直调。\n\n'
-      + '框架内实现：LocalFunction（本地闭包工具）、RestfulApi（HTTP 工具）、McpTool（MCP 工具）、AsyncMcpTool（task-capable MCP 工具）。',
-    request: [],
-    response: [],
-    detailLinks: { ToolCard: 'type-tool-card' },
-    methods: [
-      { name: 'card()', params: '无', returns: '&ToolCard', returnsLinks: { ToolCard: 'type-tool-card' }, desc: '工具身份卡：id / name / description / 输入参数 schema' },
-      { name: 'invoke(inputs)', params: 'serde_json::Value', returns: 'Result<serde_json::Value, BaseError>', desc: '批量执行，返回最终结果（async）' },
-      { name: 'invoke_as_stream(inputs)', params: 'serde_json::Value', returns: 'Vec<Result<serde_json::Value, BaseError>>', desc: '流式执行；默认实现 = invoke 一次产出单元素，增量输出工具覆写' },
-      { name: 'as_mcp_tool()', params: '无', returns: 'Option<&McpTool>', desc: '受控下转到 McpTool，默认 None，McpTool 覆写' },
-      { name: 'as_async_mcp_tool()', params: '无', returns: 'Option<&AsyncMcpTool>', desc: '受控下转到 AsyncMcpTool，默认 None，AsyncMcpTool 覆写' },
-    ],
-    java: {
-      name: 'Tool（抽象类）',
-      location: 'ResourceMgr.addTool(Tool, tag) 等注册路径',
-      def: 'openjiuwen_src/.../core/foundation/tool/Tool.java:27',
-      note: 'Java 侧是 abstract class，Rust 侧用 trait 等价表达：无继承、无字段，只约定方法。',
-    },
-  },
-  {
-    id: 'type-tool-card',
-    module: '核心类型',
-    name: 'ToolCard（工具元数据卡）',
-    method: '类型',
-    path: 'crates/openjiuwen-core/src/foundation/tool/tool_card.rs:10',
-    summary: '工具元数据卡：BaseCard 身份字段 + 输入参数 JSON Schema + 附加属性；Tool trait 的 card() 返回值类型。',
-    detail: '工具元数据卡，Tool trait 的 card() 返回值类型：内嵌 BaseCard 作为身份字段，另带输入参数 JSON Schema 与附加属性。\n\n'
-      + '序列化约定：base 字段带 serde(flatten)，JSON 中 id / name / description 与 input_params、properties 平铺在同一层。\n\n'
-      + '与 ToolInfo 的关系：tool_info() 把卡片转成模型调用视角的 function 描述（name 空回退 id、desc 空回空串）。',
-    detailLinks: { ToolInfo: 'type-tool-info' },
-    request: [],
-    response: [],
-    fields: [
-      { name: 'base', type: 'BaseCard', link: 'type-base-card', desc: '身份基卡（id / name / description），flatten 序列化到顶层' },
-      { name: 'input_params', type: 'serde_json::Value', desc: '输入参数 JSON Schema（默认空 object）' },
-      { name: 'properties', type: 'serde_json::Value', desc: '附加属性（默认空 object）' },
-    ],
-    methods: [
-      { name: 'new(id, name, description)', params: '&str ×3', returns: 'Self', desc: '创建卡片：base 用 with_id 构造，input_params / properties 置空 object' },
-      { name: 'with_params(params)', params: 'serde_json::Value', returns: 'Self', desc: '设置输入参数 JSON Schema（链式调用）' },
-      { name: 'id()', params: '无', returns: '&str', desc: '读 base.id' },
-      { name: 'name()', params: '无', returns: '&str', desc: '读 base.name' },
-      { name: 'description()', params: '无', returns: '&str', desc: '读 base.description' },
-      { name: 'tool_info()', params: '无', returns: 'ToolInfo', returnsLinks: { ToolInfo: 'type-tool-info' }, desc: '转 function 描述：type 固定 "function"，name 空回退 id、desc 空回空串，parameters = input_params' },
-    ],
-    java: {
-      name: 'ToolCard（类，extends BaseCard）',
-      location: 'Tool 实现的 card() 返回值',
-      def: 'openjiuwen_src/.../core/foundation/tool/ToolCard.java:27',
-      note: 'Rust 侧以组合替代继承：内嵌 BaseCard 字段 + flatten 序列化，JSON 形态一致。',
-    },
-  },
-  {
-    id: 'type-tool-info',
-    module: '核心类型',
-    name: 'ToolInfo（工具 function 描述）',
-    method: '类型',
-    path: 'crates/openjiuwen-core/src/foundation/tool/tool_info.rs:10',
-    summary: '发送给 LLM 的工具列表条目（function 定义）：type / name / description / parameters。',
-    detail: '模型工具调用视角的 function 描述——LLM 看到的工具列表条目。\n\n'
-      + '字段语义：\n'
-      + '1. type 固定为 "function"（serde 默认值）；name / description 默认空串；parameters 默认空 object；\n'
-      + '2. Rust 字段名是 type_（type 是关键字，回避命名），序列化时 rename 为 "type"，不泄露 type_；\n'
-      + '3. to_openai_tool() 转成 OpenAI 工具定义格式：{"type":"function","function":{name, description, parameters}}。\n\n'
-      + 'ToolCard::tool_info() 返回本类型：name 空回退 id、desc 空回空串、parameters 取卡片 input_params。',
-    request: [],
-    response: [],
-    detailLinks: { ToolCard: 'type-tool-card' },
-    fields: [
-      { name: 'type_', type: 'String', desc: '工具类型，固定 "function"；序列化为 "type"（rename）' },
-      { name: 'name', type: 'String', desc: '工具名' },
-      { name: 'description', type: 'String', desc: '工具描述' },
-      { name: 'parameters', type: 'serde_json::Value', desc: '参数 JSON Schema，默认空 object' },
-    ],
-    methods: [
-      { name: 'new(name, description, parameters)', params: '&str ×2 + serde_json::Value', returns: 'Self', desc: '创建 function 描述，type_ 固定 "function"' },
-      { name: 'to_openai_tool()', params: '无', returns: 'serde_json::Value', desc: '转 OpenAI 工具定义格式：{"type":"function","function":{...}}' },
-    ],
-    defs: [
-      {
-        name: 'McpToolInfo',
-        path: 'foundation/tool/tool_info.rs:56',
-        desc: 'MCP 工具的 function 描述：平铺复制 ToolInfo 的 4 个字段 + server_name（MCP server 标识）。Rust 无继承，与 ToolInfo 无类型关联（不内嵌、无转换函数），仅 JSON 形态为超集；由 McpToolCard::tool_info() 生成——McpToolCard 是 MCP client list_tools() 返回的原始卡片，走 JNI nativeListTools 路径。注意 ResourceMgr::get_mcp_tool_infos 返回的是 ToolInfo 而非本类型。',
-        descLinks: { McpToolCard: 'type-mcp-tool-card' },
-        code: 'pub struct McpToolInfo {\n    pub type_: String,       // "function"\n    pub name: String,\n    pub description: String,\n    pub parameters: serde_json::Value,\n    pub server_name: String, // rename "server_name"\n}',
-      },
-    ],
-    java: {
-      name: 'ToolInfo（类）',
-      location: 'ToolCard.toolInfo() 返回值',
-      def: 'openjiuwen_src/.../core/foundation/tool/schema/ToolInfo.java:27',
-      note: '字段一一对应；McpToolInfo 对应 schema/McpToolInfo.java（extends ToolInfo，+server_name）。',
-    },
-  },
-  {
-    id: 'type-mcp-tool-card',
-    module: '核心类型',
-    name: 'McpToolCard（MCP 工具卡）',
-    method: '类型',
-    path: 'crates/openjiuwen-core/src/foundation/tool/mcp/mcp_tool_card.rs:18',
-    summary: 'MCP 工具元数据卡：MCP client list_tools() 返回的原始卡片，携带 server_name / server_id 路由信息。',
-    detail: 'MCP 工具元数据卡：MCP client 的 list_tools() 返回的原始卡片（StdioMcpClient / StreamableHttpMcpClient），'
-      + '与注册表里的 ToolCard 是两条独立线路。\n\n'
-      + '结构上不内嵌 BaseCard（与 ToolCard 不同）：id / name / description 等字段直接平铺。\n\n'
-      + '路由信息：\n'
-      + '1. server_name = MCP server 名，server_id = server 标识（client 的 list_tools 从 config.server_id 回填，宿主按 server 路由）；\n'
-      + '2. id 为复合 id serverId.serverName.toolName（ToolMgr 注册时设置，刚列出的卡片为空）；\n'
-      + '3. id / server_id 为空时序列化跳过该 key。\n\n'
-      + 'tool_info() 生成 McpToolInfo（带 server_name 的 function 描述）；name 空回退空串（MCP 卡无语义上的 id 回退——卡片的 name 即工具名）。',
-    request: [],
-    response: [],
-    fields: [
-      { name: 'id', type: 'String', desc: '复合工具 id：serverId.serverName.toolName（注册时设置，刚列出为空；空则序列化跳过）' },
-      { name: 'name', type: 'String', desc: '工具名' },
-      { name: 'server_name', type: 'String', desc: 'MCP server 名' },
-      { name: 'server_id', type: 'String', desc: 'server 标识（client list_tools 从 config.server_id 回填；空则序列化跳过）' },
-      { name: 'description', type: 'String', desc: '工具描述' },
-      { name: 'input_params', type: 'serde_json::Value', desc: '参数 JSON Schema' },
-    ],
-    methods: [
-      { name: 'tool_info()', params: '无', returns: 'McpToolInfo', returnsLinks: { McpToolInfo: { id: 'type-tool-info', def: 'McpToolInfo' } }, desc: '生成 LLM 视角 function 描述（+server_name）；name 空回退空串' },
-    ],
-    java: {
-      name: 'McpToolCard（类，extends ToolCard）',
-      location: 'MCP client listTools() 返回值（JNI nativeListTools 路径）',
-      def: 'openjiuwen_src/.../core/foundation/tool/mcp/McpToolCard.java:26',
-      note: 'Java 侧继承 ToolCard；Rust 侧是不内嵌 BaseCard 的平铺独立 struct，字段一一对应。',
-    },
-  },
-  {
-    id: 'type-base-card',
-    module: '核心类型',
-    name: 'BaseCard（身份基卡）',
-    method: '类型',
-    path: 'crates/openjiuwen-core/src/common/schema.rs:9',
-    summary: '所有 Card 类型共享的身份/元数据基卡：id / name / description，可序列化、跨进程传输。',
-    detail: '所有 Card 类型（ToolCard / AgentCard / SysOperationCard 等）共享的身份与元数据基卡：'
-      + '可序列化、可跨进程传输，不含运行时状态——运行时行为归属 Config / Manager / Resource，卡片只负责身份与元数据。\n\n'
-      + 'id 约定：new() / Default 生成 32 位 hex UUID（无连字符，如 a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6）；跨语言边界传输时无连字符格式避免去重/匹配偏差。\n\n'
-      + '特化卡（如 ToolCard）将 BaseCard 内嵌为自己的 base 字段并覆写 tool_info()。',
-    request: [],
-    response: [],
-    fields: [
-      { name: 'id', type: 'String', desc: '资源唯一标识；new()/Default 生成 32 位 hex UUID（无连字符）' },
-      { name: 'name', type: 'String', desc: '资源名称' },
-      { name: 'description', type: 'String', desc: '资源描述' },
-    ],
-    methods: [
-      { name: 'new(name, description)', params: '&str ×2', returns: 'Self', desc: '创建卡片，id 自动生成为 32 位 hex UUID（无连字符）' },
-      { name: 'with_id(id, name, description)', params: '&str ×3', returns: 'Self', desc: '以指定 id 创建卡片' },
-      { name: 'to_str()', params: '无', returns: 'String', desc: '摘要字符串：id=...,name=...' },
-      { name: 'tool_info()', params: '无', returns: 'Option<serde_json::Value>', desc: '工具信息，默认 None；特化卡类型覆写（如 ToolCard 转为 function 描述）' },
-      { name: 'copy()', params: '无', returns: 'Self', desc: '浅拷贝（等价派生 Clone）' },
-      { name: 'default()', params: '无', returns: 'Self', desc: '随机 id + 空 name / description' },
-    ],
-    java: {
-      name: 'BaseCard（类）',
-      location: 'ToolCard / AgentCard 等特化卡的基类',
-      def: 'openjiuwen_src/.../core/common/schema/BaseCard.java:15',
-      note: '字段一一对应（id / name / description）；id 生成规则一致（无连字符 32 位 hex UUID）。',
-    },
-  },
+  ...DOC_CORE,
+  ...DOC_TOOL,
+  ...DOC_MCP,
 ];
 
 /* ================= 渲染逻辑（一般无需修改） ================= */
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+// 全局默认链接：这些类型名出现在任何文本单元格里都自动挂链接（条目自身声明的链接优先覆盖）。
+// 新类型建页后加一行即可全站生效。
+const GLOBAL_LINKS = { BaseError: 'type-base-error', StatusCode: 'type-status-code' };
 
 // 反向链接索引：扫描所有条目声明的链接（link/typeLinks/descLinks/detailLinks/returnsLinks），
 // 自动生成 目标 entry id → { 来源 entry id → 被引用的 def 名集合 }。
@@ -633,6 +249,7 @@ function buildBackLinks() {
     for (const r of (rows || [])) {
       if (r.link) add(r.link, srcId, null);
       if (r.typeLinks) for (const t of Object.values(r.typeLinks)) add(t, srcId, null);
+      if (r.descLinks) for (const t of Object.values(r.descLinks)) add(t, srcId, null);
       if (r.children) walkRows(r.children);
     }
   };
@@ -642,10 +259,22 @@ function buildBackLinks() {
     if (a.detailLinks) for (const t of Object.values(a.detailLinks)) add(t, srcId, null);
     walkRows(a.request); walkRows(a.response); walkRows(a.fields);
     for (const m of (a.methods || [])) {
+      if (m.nameLinks) for (const t of Object.values(m.nameLinks)) add(t, srcId, null);
+      if (m.paramsLinks) for (const t of Object.values(m.paramsLinks)) add(t, srcId, null);
       if (m.returnsLinks) for (const t of Object.values(m.returnsLinks)) add(t, srcId, null);
       if (m.descLinks) for (const t of Object.values(m.descLinks)) add(t, srcId, null);
     }
-    for (const d of (a.defs || [])) if (d.descLinks) for (const t of Object.values(d.descLinks)) add(t, srcId, null);
+    for (const d of (a.defs || [])) {
+      if (d.descLinks) for (const t of Object.values(d.descLinks)) add(t, srcId, null);
+      if (d.codeLinks) for (const t of Object.values(d.codeLinks)) add(t, srcId, null);
+    }
+  }
+  // 全局默认链接的引用扫描：条目文本里出现全局键即视为引用该类型
+  for (const key of Object.keys(GLOBAL_LINKS)) {
+    for (const a of API_DOCS) {
+      const hay = JSON.stringify({ m: a.methods, r: a.request, s: a.response, f: a.fields });
+      if (hay.includes(key)) add(GLOBAL_LINKS[key], a.id, null);
+    }
   }
   return map;
 }
@@ -657,6 +286,9 @@ function badgeHtml(method) {
   return `<span class="badge ${cls}">${esc(label)}</span>`;
 }
 
+// 首页模块展示顺序（按类别固定，未知模块排在最后）
+const MODULE_ORDER = ['外部接口', '外部数据结构', '内部类', '内部数据结构'];
+
 function renderHome() {
   const kw = (document.getElementById('search').value || '').trim().toLowerCase();
   const byModule = {};
@@ -666,7 +298,11 @@ function renderHome() {
   }
   const el = document.getElementById('home-content');
   const nav = document.getElementById('module-nav');
-  const mods = Object.entries(byModule);
+  const mods = Object.entries(byModule).sort((a, b) => {
+    const ia = MODULE_ORDER.indexOf(a[0]);
+    const ib = MODULE_ORDER.indexOf(b[0]);
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  });
   if (!mods.length) {
     nav.innerHTML = '';
     el.innerHTML = '<div class="empty">没有匹配的接口</div>';
@@ -689,25 +325,34 @@ function renderHome() {
   el.innerHTML = html;
 }
 
-// 链接目标：entry id 字符串（跳页面顶部），或 { id, def }（跳该页面某个 def 块）
+// 链接目标：entry id 字符串（跳页面顶部），或 { id, def }（跳 def 块），或 { id, method }（跳方法表行）
 function linkHref(target) {
   if (typeof target === 'string') return `#/api/${encodeURIComponent(target)}`;
-  return `#/api/${encodeURIComponent(target.id)}?d=${encodeURIComponent(target.def)}`;
+  if (target.def !== undefined) return `#/api/${encodeURIComponent(target.id)}?d=${encodeURIComponent(target.def)}`;
+  return `#/api/${encodeURIComponent(target.id)}?m=${encodeURIComponent(target.method)}`;
 }
 
-// 文本片段链接化：links = { 片段: 链接目标 }，按片段拆分后各自成为链接
+// 文本片段链接化：links = { 片段: 链接目标 }，按片段拆分后各自成为链接。
+// 自动并入 GLOBAL_LINKS（条目声明的链接优先）；命中前后是字母/数字/下划线时
+// 视为单词内部命中（如 McpToolCard 里的 ToolCard），跳过。
 function linkifyText(text, links) {
-  if (!links) return esc(text);
-  const keys = Object.keys(links).sort((a, b) => b.length - a.length);
+  if (text === undefined || text === null) return '';
+  const all = { ...GLOBAL_LINKS, ...(links || {}) };
+  if (!Object.keys(all).length) return esc(text);
+  const keys = Object.keys(all).sort((a, b) => b.length - a.length);
   const re = new RegExp('(' + keys.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'g');
-  const parts = String(text).split(re);
+  const s = String(text);
+  const isWord = c => c !== undefined && /[A-Za-z0-9_]/.test(c);
   let out = '';
-  for (const p of parts) {
-    if (!p) continue;
-    out += links[p] !== undefined
-      ? `<a class="def-link" href="${linkHref(links[p])}">${esc(p)}</a>`
-      : esc(p);
+  let last = 0;
+  let m;
+  while ((m = re.exec(s)) !== null) {
+    if (isWord(s[m.index - 1]) || isWord(s[m.index + m[0].length])) continue;
+    out += esc(s.slice(last, m.index));
+    out += `<a class="def-link" href="${linkHref(all[m[1]])}">${esc(m[1])}</a>`;
+    last = m.index + m[1].length;
   }
+  out += esc(s.slice(last));
   return out;
 }
 
@@ -730,9 +375,10 @@ function rowsHtml(rows, depth = 0) {
     const cls = depth > 0 ? ' class="nested"' : '';
     const req = r.required === undefined ? '' : (r.required ? '<span class="req">必填</span>' : '<span class="opt">可选</span>');
     const chip = typeChip(r.type, r.link, r.typeLinks);
+    const descCell = linkifyText(r.desc || '', r.descLinks);
     const cols = req
-      ? `<td class="param-name">${esc(r.name)}</td><td>${chip}</td><td>${req}</td><td>${esc(r.desc || '')}</td>`
-      : `<td class="param-name">${esc(r.name)}</td><td>${chip}</td><td>${esc(r.desc || '')}</td>`;
+      ? `<td class="param-name">${esc(r.name)}</td><td>${chip}</td><td>${req}</td><td>${descCell}</td>`
+      : `<td class="param-name">${esc(r.name)}</td><td>${chip}</td><td>${descCell}</td>`;
     html += `<tr${cls}>${cols}</tr>`;
     if (r.children) html += rowsHtml(r.children, depth + 1);
   }
@@ -758,7 +404,7 @@ function renderDetail(id) {
     ${api.path ? `<div class="detail-path">${esc(api.path)}</div>` : ''}
     <section>
       <h2>功能介绍</h2>
-      <div class="detail-intro">${api.detailLinks ? linkifyText(api.detail, api.detailLinks) : esc(api.detail)}</div>
+      <div class="detail-intro">${linkifyText(api.detail, api.detailLinks)}</div>
     </section>
     ${skipParams ? '' : `<section>
       <h2>请求参数</h2>
@@ -782,18 +428,18 @@ function renderDetail(id) {
       </table>
     </section>` : ''}
     ${api.methods ? `<section>
-      <h2>主要方法</h2>
+      <h2>${esc(api.methodsTitle || '主要方法')}</h2>
       <table>
         <thead><tr><th>方法</th><th>入参</th><th>返回</th><th>说明</th></tr></thead>
-        <tbody>${api.methods.map(m => `<tr><td class="method-name">${esc(m.name)}</td><td class="method-params">${esc(m.params || '—')}</td><td>${m.returnsLinks ? linkifyText(m.returns, m.returnsLinks) : esc(m.returns || '—')}</td><td>${m.descLinks ? linkifyText(m.desc, m.descLinks) : esc(m.desc || '')}</td></tr>`).join('')}</tbody>
+        <tbody>${api.methods.map((m, i) => `<tr id="method-${defSlug(m.name) || i}"><td class="method-name">${linkifyText(m.name, m.nameLinks)}</td><td class="method-params">${linkifyText(m.params || '—', m.paramsLinks)}</td><td>${linkifyText(m.returns || '—', m.returnsLinks)}</td><td>${linkifyText(m.desc || '', m.descLinks)}</td></tr>`).join('')}</tbody>
       </table>
     </section>` : ''}
     ${api.defs ? `<section>
-      <h2>结构定义</h2>
+      <h2>${esc(api.defsTitle || '结构定义')}</h2>
       ${api.defs.map((d, i) => `<div class="def-block" id="def-${defSlug(d.name) || i}">
         <div class="def-head"><span class="def-name">${esc(d.name)}</span><span class="def-path">${esc(d.path || '')}</span></div>
-        <div class="def-desc">${d.descLinks ? linkifyText(d.desc, d.descLinks) : esc(d.desc || '')}</div>
-        ${d.code ? `<pre class="code">${esc(d.code)}</pre>` : ''}
+        <div class="def-desc">${linkifyText(d.desc || '', d.descLinks)}</div>
+        ${d.code ? `<pre class="code">${linkifyText(d.code, d.codeLinks)}</pre>` : ''}
       </div>`).join('')}
     </section>` : ''}
     ${(BACK_LINKS.get(api.id) && BACK_LINKS.get(api.id).size) ? `<section>
@@ -806,6 +452,10 @@ function renderDetail(id) {
           return `<a class="module-chip" href="#/api/${encodeURIComponent(src)}">${esc(label)}</a>`;
         }).join('')}</div>
     </section>` : ''}
+    ${api.example ? `<section>
+      <h2>示例</h2>
+      <pre class="code"><span class="code-text">${esc(api.example)}</span><button class="copy-btn" onclick="copyExample(this)">复制</button></pre>
+    </section>` : ''}
     ${api.java ? `<section>
       <h2>Java 对应接口</h2>
       <table>
@@ -814,36 +464,62 @@ function renderDetail(id) {
           <tr><td class="param-name">调用位置</td><td>${esc(api.java.location)}</td></tr>
           <tr><td class="param-name">定义位置</td><td>${esc(api.java.def)}</td></tr>
           ${api.java.returns ? `<tr><td class="param-name">返回类型</td><td>${esc(api.java.returns)}</td></tr>` : ''}
-          ${api.java.note ? `<tr><td class="param-name">说明</td><td>${esc(api.java.note)}</td></tr>` : ''}
+          ${api.java.note ? `<tr><td class="param-name">说明</td><td>${api.java.noteLinks ? linkifyText(api.java.note, api.java.noteLinks) : esc(api.java.note)}</td></tr>` : ''}
         </tbody>
       </table>
-    </section>` : ''}
-    ${api.example ? `<section>
-      <h2>示例</h2>
-      <pre class="code">${esc(api.example)}<button class="copy-btn" onclick="copyExample(this)">复制</button></pre>
     </section>` : ''}
   `;
 }
 
 function copyExample(btn) {
-  const text = btn.parentElement.textContent.replace('复制', '');
-  navigator.clipboard.writeText(text).then(() => {
+  const text = btn.parentElement.querySelector('.code-text').textContent;
+  const done = () => {
     btn.textContent = '已复制';
     setTimeout(() => btn.textContent = '复制', 1500);
-  });
+  };
+  // 兼容 file:// 等非安全上下文：navigator.clipboard 不可用时回退 execCommand
+  const fallback = () => {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { /* 忽略 */ }
+    document.body.removeChild(ta);
+    return ok;
+  };
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(done).catch(() => { if (fallback()) done(); });
+  } else if (fallback()) {
+    done();
+  } else {
+    btn.textContent = '复制失败';
+    setTimeout(() => btn.textContent = '复制', 1500);
+  }
 }
 
 function route() {
   const h = location.hash || '#/';
-  const m = h.match(/^#\/api\/([^?]+)(?:\?d=(.+))?$/);
+  const m = h.match(/^#\/api\/([^?]+)(?:\?(d|m)=(.+))?$/);
   if (m) {
     document.getElementById('view-home').classList.add('hidden');
     document.getElementById('view-detail').classList.remove('hidden');
     renderDetail(decodeURIComponent(m[1]));
     if (m[2]) {
-      const defId = decodeURIComponent(m[2]);
-      const anchor = document.getElementById('def-' + (defSlug(defId) || '0'));
-      if (anchor) { anchor.scrollIntoView({ block: 'start' }); return; }
+      const anchorId = decodeURIComponent(m[3]);
+      const slug = defSlug(anchorId) || '0';
+      const prefix = m[2] === 'd' ? 'def-' : 'method-';
+      // 方法行 id 由完整方法名（含参数）slug 化，锚点常是方法名本身——前缀匹配兜底
+      const anchor = document.getElementById(prefix + slug)
+        || (m[2] === 'm' ? document.querySelector(`[id^="${prefix}${slug}"]`) : null);
+      if (anchor) {
+        anchor.scrollIntoView({ block: 'start' });
+        anchor.classList.add('anchor-flash');
+        setTimeout(() => anchor.classList.remove('anchor-flash'), 2000);
+        return;
+      }
     }
     window.scrollTo(0, 0);
   } else {
