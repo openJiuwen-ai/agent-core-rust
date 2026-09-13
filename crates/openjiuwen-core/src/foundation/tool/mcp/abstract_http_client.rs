@@ -241,6 +241,26 @@ impl McpClient for AbstractHttpMcpClient {
     fn server_path(&self) -> &str {
         &self.config.server_path
     }
+
+    /// Send an arbitrary MCP JSON-RPC request over the hand-rolled HTTP
+    /// transport — the transport already speaks plain JSON-RPC 2.0, so this
+    /// is just [`Self::call_rpc`] with a caller-chosen method.
+    ///
+    /// Mirrors Java's *live* `sse` wiring: the registrar routes `sse` to the
+    /// SDK-backed `SdkMcpClient`, whose `McpSdkRpcSupport.sendRequest` can
+    /// send arbitrary methods (`tasks/*` RPC). Java's legacy
+    /// `AbstractHttpMcpClient` cannot, but it never runs in the live path;
+    /// rust's hand-rolled HTTP transport stands in for that SDK transport, so
+    /// it opts in here to keep task RPC working over `sse` (the facade above
+    /// forwards `send_custom_request` to this impl).
+    async fn send_custom_request(
+        &self,
+        method: &str,
+        params: &serde_json::Value,
+        timeout: f32,
+    ) -> Result<serde_json::Value, BaseError> {
+        self.call_rpc(method, params, timeout).await
+    }
 }
 
 #[cfg(test)]

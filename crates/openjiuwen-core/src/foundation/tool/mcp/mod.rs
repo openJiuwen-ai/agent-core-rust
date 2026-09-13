@@ -8,13 +8,15 @@
 //! - [`StreamableHttpMcpClient`]: streamable HTTP transport via rmcp 1.7+
 //!   (`StreamableHttpClientTransport::from_uri`), aligning with Python's
 //!   `StreamableHttpClient`. Used for modelscope-hosted MCP servers.
-//! - [`build_client`]: factory that picks the concrete client by
-//!   `McpServerConfig.client_type` ("stdio" | "streamable_http").
+//! - [`create_client`]: factory that picks the concrete client by
+//!   `McpServerConfig.client_type` ("sse" | "stdio" | "streamable_http" |
+//!   "openapi" | "playwright") — mirrors Java `McpClientFactory.create`
+//!   (override registry first, unknown types error).
 //! - [`extract_result_content`]: compact a `CallToolResult` to a single value,
 //!   mirroring Python's `extract_mcp_tool_result_content`.
 //!
 //! Storage of the client itself is host-specific: a binding (JNI/napi/PyO3)
-//! constructs a client via [`build_client`] from a `McpServerConfig`, holds it,
+//! constructs a client via [`create_client`] from a `McpServerConfig`, holds it,
 //! and exposes `list_tools` / `call_tool` to the host language. The Rust ReAct
 //! loop does not directly reference MCP — tools surfaced from MCP are wrapped
 //! into the ability manager by the host (see jiuwen_sa_java's McpToolRegistrar).
@@ -32,7 +34,7 @@
 //! | `client/SdkMcpToolResultMapper` | `client/sdk_mcp_tool_result_mapper` (SDK result → normalized map; consumed by `mcp_invoke_result_normalizer` via the async-mcp-tool invoke path) |
 //! | `client/McpDynamicAuthRequestCustomizer` | `client/mcp_dynamic_auth_request_customizer` |
 //! | `client/McpTransportHttpClientSupport` | `client/mcp_transport_http_client_support` |
-//! | `client/McpTaskClientRegistrar` | `register_provider` / `build_client` (no SPI registrar class) |
+//! | `client/McpTaskClientRegistrar` | `register_provider` / `create_client` (no SPI registrar class) |
 //! | `task/McpSdkRpcSupport` | `McpClient::send_custom_request` / peer `send_request` (see `task::mcp_task_rpc_steps`) |
 //! | `McpInvokeResultNormalizer` | `mcp_invoke_result_normalizer` |
 //! | `McpTransportFailures` | `mcp_transport_failures` |
@@ -168,22 +170,6 @@ pub trait McpClient: Send + Sync {
     }
 }
 
-/// Construct an [`client::sdk_mcp_client::SdkMcpClient`] facade from a server config.
-///
-/// The facade dispatches on `client_type` to the concrete transport
-/// (stdio/streamable_http/sse/openapi/playwright) and additionally exposes
-/// the MCP Tasks capability trait over the same transport, mirroring Java
-/// `SdkMcpClient`.
-///
-/// Unknown client types fall back to stdio with a warning (historical native
-/// behavior), so a misconfigured entry fails loudly at connect rather than
-/// crashing the agent.
-///
-/// Used by the JNI binding (`JniMcpClient.nativeCreate`).
-pub fn build_client(config: McpServerConfig) -> Arc<dyn McpClient> {
-    client::sdk_mcp_client::SdkMcpClient::from_config(config)
-}
-
 // ---------------------------------------------------------------------------
 // McpClientProvider SPI + McpClientFactory registry
 // ---------------------------------------------------------------------------
@@ -191,9 +177,12 @@ pub fn build_client(config: McpServerConfig) -> Arc<dyn McpClient> {
 /// Provider SPI for [`McpClient`] - mirrors Java `McpClientProvider`.
 ///
 /// `type_name()` is the transport key (e.g. `"streamable_http"`, `"sse"`);
-/// `create()` builds a client from a config. The JNI host registers Java
-/// SDK-backed providers (e.g. `CockpitSdkMcpClient`) to override the built-in
-/// stdio / streamable_http transports.
+/// `create()` builds a client from a config. Overrides go through
+/// [`register_provider`] (mirror of Java `McpClientFactory.register`); the
+/// built-in entries are seeded at lazy init, and their composition already
+/// includes Java's `McpTaskClientRegistrar` upgrade (facade for sse /
+/// streamable_http), so no host registration is required for the default
+/// behavior.
 pub trait McpClientProvider: Send + Sync {
     fn type_name(&self) -> &str;
     fn create(&self, config: McpServerConfig) -> Arc<dyn McpClient>;
@@ -202,15 +191,40 @@ pub trait McpClientProvider: Send + Sync {
 /// Registry of `McpClientProvider` overrides - mirrors Java
 /// `McpClientFactory.REGISTRY` (ConcurrentHashMap) + `ServiceLoader` discovery.
 ///
-/// Rust uses an explicit [`register_provider`] (the JNI host wires providers at
-/// startup) instead of classpath `ServiceLoader`. The built-in stdio and
-/// streamable_http transports are always available via [`build_client`] as the
-/// fallback when no override is registered for a type.
+/// Rust uses an explicit [`register_provider`] (mirror of Java
+/// `McpClientFactory.register`) instead of classpath `ServiceLoader`. The
+/// five built-in providers are seeded at lazy init (see [`provider_map`]);
+/// currently no host registers overrides — the registry is a reserved SPI.
 static MCP_PROVIDER_MAP: OnceLock<Mutex<HashMap<String, Arc<dyn McpClientProvider>>>> =
     OnceLock::new();
 
 fn provider_map() -> &'static Mutex<HashMap<String, Arc<dyn McpClientProvider>>> {
-    MCP_PROVIDER_MAP.get_or_init(|| Mutex::new(HashMap::new()))
+    MCP_PROVIDER_MAP.get_or_init(|| {
+        // Mirrors Java `McpClientFactory`'s static block: the
+        // ServiceLoader-discovered built-in providers populate REGISTRY before
+        // any lookup, so `create` needs only one registry path — there is no
+        // built-in dispatch fallback. [`register_provider`] overwrites these
+        // entries afterwards (Java `register`), so overrides always win.
+        let mut map: HashMap<String, Arc<dyn McpClientProvider>> = HashMap::new();
+        map.insert(
+            "stdio".to_string(),
+            Arc::new(provider::StdioMcpClientProvider),
+        );
+        map.insert(
+            "streamable_http".to_string(),
+            Arc::new(provider::StreamableHttpMcpClientProvider),
+        );
+        map.insert("sse".to_string(), Arc::new(provider::SseMcpClientProvider));
+        map.insert(
+            "openapi".to_string(),
+            Arc::new(provider::OpenApiMcpClientProvider),
+        );
+        map.insert(
+            "playwright".to_string(),
+            Arc::new(provider::PlaywrightMcpClientProvider),
+        );
+        Mutex::new(map)
+    })
 }
 
 /// Normalize a `client_type` for registry lookup: lowercase, and
@@ -235,8 +249,10 @@ pub fn register_provider(provider: Arc<dyn McpClientProvider>) {
     }
 }
 
-/// Whether an override provider is registered for `type_name` (mirrors Java
-/// `McpClientFactory.hasProvider`). Case-insensitive.
+/// Whether a provider can serve `type_name` (mirrors Java
+/// `McpClientFactory.hasProvider`). Case-insensitive. The built-in providers
+/// are seeded into the registry (Java's ServiceLoader static block), so
+/// built-in types are present unless overwritten.
 pub fn has_provider(type_name: &str) -> bool {
     provider_map()
         .lock()
@@ -246,23 +262,38 @@ pub fn has_provider(type_name: &str) -> bool {
 
 /// Create a client from config (mirrors Java `McpClientFactory.create`).
 ///
-/// Normalizes `client_type` (lowercase; `streamable-http` -> `streamable_http`),
-/// consults the override registry first, then falls back to the built-in
-/// [`build_client`] dispatch (stdio / streamable_http / stdio fallback). A
-/// registered override always wins over the built-in transport, so the JNI host
-/// can substitute its SDK-backed client for `streamable_http` / `sse`.
-pub fn create_client(config: McpServerConfig) -> Arc<dyn McpClient> {
+/// Single registry path, exactly like Java: normalize `client_type`
+/// (lowercase; `streamable-http` -> `streamable_http`), look up the provider
+/// map — seeded with the five built-in providers (Java's ServiceLoader static
+/// block) plus any host overrides via [`register_provider`] — and delegate to
+/// `provider.create(config)`. There is no built-in dispatch fallback.
+///
+/// The built-in composition mirrors Java's live wiring: `sse` /
+/// `streamable_http` resolve to the [`client::sdk_mcp_client::SdkMcpClient`]
+/// facade (task_client / lock / on_reconnect, via Java's
+/// `McpTaskClientRegistrar`), while `stdio` / `openapi` / `playwright` resolve
+/// to raw transports.
+///
+/// Mirrors Java's strict contract: an unknown client type fails with
+/// [`StatusCode::ToolMcpClientNotSupported`] (Java throws
+/// `UnsupportedOperationException`).
+pub fn create_client(config: McpServerConfig) -> Result<Arc<dyn McpClient>, BaseError> {
     let ct = normalize_client_type(&config.client_type);
-    let override_provider = provider_map().lock().ok().and_then(|m| m.get(&ct).cloned());
-    if let Some(provider) = override_provider {
-        log::debug!(
-            "create_client: using registered provider '{}' for server '{}'",
-            ct,
-            config.server_name
-        );
-        return provider.create(config);
+    let provider = provider_map().lock().ok().and_then(|m| m.get(&ct).cloned());
+    match provider {
+        Some(p) => {
+            log::debug!(
+                "create_client: using registered provider '{}' for server '{}'",
+                ct,
+                config.server_name
+            );
+            Ok(p.create(config))
+        }
+        None => Err(build_error(
+            StatusCode::ToolMcpClientNotSupported,
+            format!("Unsupported MCP client type: {}", config.client_type),
+        )),
     }
-    build_client(config)
 }
 
 // ---------------------------------------------------------------------------

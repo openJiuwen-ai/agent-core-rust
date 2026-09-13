@@ -16,7 +16,10 @@ pub struct McpServerConfig {
     pub server_id: String,
     pub server_name: String,
     pub server_path: String,
-    /// "stdio" | "streamable_http" (dispatched by [`super::build_client`]).
+    /// "sse" | "stdio" | "streamable_http" | "openapi" | "playwright"
+    /// (dispatched by [`super::create_client`], which mirrors Java
+    /// `McpClientFactory.create`). Default "sse" matches Java
+    /// `McpServerConfig.clientType` (Java factory maps a null type to "sse").
     #[serde(default = "default_client_type")]
     pub client_type: String,
     #[serde(default)]
@@ -30,19 +33,26 @@ pub struct McpServerConfig {
     /// Whether to verify the TLS certificate when connecting to the MCP server
     /// (mirrors Java `McpServerConfig.verifySsl`, `@JsonProperty("verify_ssl")`,
     /// default true). Java serializes `verify_ssl`; without this field the key
-    /// would be silently dropped on the bridge. NOTE: the value is retained for
-    /// config parity but NOT yet applied to the transport — a future cut should
-    /// wire it into the HTTP client's TLS verification.
+    /// would be silently dropped on the bridge.
+    ///
+    /// Applied to HTTPS transports by
+    /// [`super::client::mcp_transport_http_client_support`]: streamable_http
+    /// (rmcp reqwest client) and the hand-rolled HTTP client behind
+    /// `SseClient` / `PlaywrightClient`. This mirrors Java `SdkMcpClient` —
+    /// the only Java transport that reads these fields; `OpenApiClient` does
+    /// not, in Java or here.
     #[serde(default = "default_verify_ssl")]
     pub verify_ssl: bool,
     /// Optional CA certificate path (PEM) for custom trust when `verify_ssl` is
     /// true (mirrors Java `McpServerConfig.sslCert`, `@JsonProperty("ssl_cert")`).
+    /// Loaded through the `SAFE_CERT_DIR` sandbox checks in
+    /// [`crate::common::security`].
     #[serde(default)]
     pub ssl_cert: Option<String>,
 }
 
 fn default_client_type() -> String {
-    "streamable_http".to_string()
+    "sse".to_string()
 }
 
 fn default_verify_ssl() -> bool {
@@ -54,7 +64,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn missing_client_type_defaults_to_streamable_http() {
+    fn missing_client_type_defaults_to_sse() {
         let config: McpServerConfig = serde_json::from_str(
             r#"{
                 "server_id": "srv",
@@ -63,6 +73,6 @@ mod tests {
             }"#,
         )
         .expect("config should deserialize");
-        assert_eq!(config.client_type, "streamable_http");
+        assert_eq!(config.client_type, "sse");
     }
 }

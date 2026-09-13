@@ -4,7 +4,7 @@
 //! holds a `long handle` into `MCP_REGISTRY`; each method calls the matching
 //! native here, which `block_on`s the async Rust method on `TOKIO_RUNTIME`.
 //!
-//! `nativeCreate` dispatches to [`openjiuwen_core::foundation::tool::mcp::build_client`],
+//! `nativeCreate` dispatches to [`openjiuwen_core::foundation::tool::mcp::create_client`],
 //! which picks `StdioMcpClient` or `StreamableHttpMcpClient` by
 //! `client_type`. The registry holds `Arc<dyn McpClient>` so both transports
 //! share one handle table.
@@ -58,10 +58,10 @@ async fn remove(h: jlong) -> bool {
 type jlong = jni::sys::jlong;
 
 /// JniMcpClient.nativeCreate(configJson) -> long handle
-/// Creates a client via `build_client` (does NOT connect yet). Config JSON
-/// shape matches Java McpServerConfig (server_id/server_name/server_path/
-/// client_type/params). `client_type` "stdio" → StdioMcpClient,
-/// "streamable_http" → StreamableHttpMcpClient (reads params.url).
+/// Creates a client via `create_client` (mirrors Java `McpClientFactory.create`;
+/// does NOT connect yet). Config JSON shape matches Java McpServerConfig
+/// (server_id/server_name/server_path/client_type/params). Unknown
+/// `client_type` returns 0 (Java side throws).
 #[no_mangle]
 pub extern "system" fn nativeCreate(
     mut env: JNIEnv,
@@ -82,7 +82,13 @@ pub extern "system" fn nativeCreate(
             return 0;
         }
     };
-    let client = openjiuwen_core::foundation::tool::mcp::build_client(config);
+    let client = match openjiuwen_core::foundation::tool::mcp::create_client(config) {
+        Ok(c) => c,
+        Err(e) => {
+            log::error!("JniMcpClient.nativeCreate: create_client failed: {}", e.message());
+            return 0;
+        }
+    };
     crate::TOKIO_RUNTIME.block_on(async { register(client).await }) as jlong
 }
 

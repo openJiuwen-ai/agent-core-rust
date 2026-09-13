@@ -9,7 +9,8 @@
 //!
 //! Rust has no 1:1 class: the [`McpClient`](super::super::McpClient) trait
 //! already exposes sending directly (`send_custom_request`; the stdio /
-//! streamable_http peers implement it as `send_request`), so no reflection is
+//! streamable_http peers implement it as `send_request`, and the hand-rolled
+//! sse HTTP transport implements it as `call_rpc`), so no reflection is
 //! needed — behavior aligned, implementation different (report:
 //! McpSdkRpcSupport card — "rust 直接 peer.send_request…无需反射"). The
 //! step-wise task RPC flow lives in [`super::mcp_task_rpc_steps`]. This file

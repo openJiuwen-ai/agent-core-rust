@@ -73,7 +73,7 @@ public class JniMcpClient implements McpClient {
         }
         this.handle = nativeCreate(cfgJson);
         if (this.handle == 0) {
-            throw new RuntimeException("JniMcpClient.nativeCreate returned 0 (config parse failed in Rust) for server: "
+            throw new RuntimeException("JniMcpClient.nativeCreate returned 0 (config parse or client construction failed in Rust) for server: "
                     + config.getServerName());
         }
         this.serverPath = config.getServerPath();

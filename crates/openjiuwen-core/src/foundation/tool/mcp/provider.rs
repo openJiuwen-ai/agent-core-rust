@@ -4,24 +4,31 @@
 //!
 //! Java ships five built-in providers (Stdio / StreamableHttp / Sse / OpenApi /
 //! Playwright), one per concrete `McpClient`. The rust port mirrors them as
-//! five trivial structs implementing [`McpClientProvider`]. They are *not*
-//! auto-discovered (rust has no `ServiceLoader`): the JNI host (or a test)
-//! calls [`register_builtin_providers`] once at startup to populate the
-//! override map. When not registered, [`build_client`] still dispatches the
-//! built-in transports directly, so these providers are strictly additive —
-//! they let a caller request e.g. `"sse"` / `"openapi"` / `"playwright"` via
-//! the registry path, matching the Java SPI semantics.
+//! five trivial structs implementing [`McpClientProvider`]. They are seeded
+//! into the registry by `provider_map`'s lazy init — rust's equivalent of
+//! Java's `ServiceLoader` static block in `McpClientFactory` — so
+//! [`create_client`] needs only one registry path (no built-in dispatch
+//! fallback).
+//!
+//! The composition mirrors the Java *live* wiring, not the raw ServiceLoader
+//! entries: Java's `McpTaskClientRegistrar` replaces `sse` / `streamable_http`
+//! with the `SdkMcpClient` facade (task_client / lock / on_reconnect), while
+//! `stdio` / `openapi` / `playwright` stay raw core providers. The rust sse
+//! and streamable_http providers therefore create the facade — a structural
+//! mirror: its `task_client` field and its `McpTaskClientCapabilities` impl
+//! have no production callers (rust's task flow wraps the resolved client in
+//! `McpTaskClient` at the duplex adapter; see
+//! `async_tasks::client::async_mcp_clients`), while lock / on_reconnect /
+//! request-timeout are the facade's real duties. Host overrides via
+//! [`register_provider`] replace these entries (Java `McpClientFactory.register`).
 
 use std::sync::Arc;
 
+use crate::foundation::tool::mcp::client::sdk_mcp_client::SdkMcpClient;
 use crate::foundation::tool::mcp::openapi_client::OpenApiClient;
 use crate::foundation::tool::mcp::playwright_client::PlaywrightClient;
-use crate::foundation::tool::mcp::sse_client::SseClient;
 use crate::foundation::tool::mcp::stdio_client::StdioMcpClient;
-use crate::foundation::tool::mcp::streamable_http_client::StreamableHttpMcpClient;
-use crate::foundation::tool::mcp::{
-    register_provider, McpClient, McpClientProvider, McpServerConfig,
-};
+use crate::foundation::tool::mcp::{McpClient, McpClientProvider, McpServerConfig};
 
 /// Built-in provider for stdio transport. Mirrors Java
 /// `StdioMcpClientProvider` (type "stdio" → `StdioMcpClient`).
@@ -36,9 +43,10 @@ impl McpClientProvider for StdioMcpClientProvider {
     }
 }
 
-/// Built-in provider for streamable HTTP transport. Mirrors Java
-/// `StreamableHttpMcpClientProvider` (type "streamable_http" →
-/// `StreamableHttpMcpClient`).
+/// Built-in provider for streamable HTTP transport. Mirrors Java's *live*
+/// wiring for `streamable_http`: `McpTaskClientRegistrar` registers
+/// `SdkMcpClient` (facade with task_client / lock / on_reconnect) over the
+/// raw `StreamableHttpMcpClientProvider` entry.
 pub struct StreamableHttpMcpClientProvider;
 
 impl McpClientProvider for StreamableHttpMcpClientProvider {
@@ -46,12 +54,18 @@ impl McpClientProvider for StreamableHttpMcpClientProvider {
         "streamable_http"
     }
     fn create(&self, config: McpServerConfig) -> Arc<dyn McpClient> {
-        Arc::new(StreamableHttpMcpClient::new(config))
+        // from_config cannot fail here: the registry key already matched a
+        // built-in type, and from_config re-normalizes the config's
+        // client_type the same way.
+        SdkMcpClient::from_config(config)
+            .expect("builtin streamable_http provider: from_config must not fail for registry-matched type")
     }
 }
 
-/// Built-in provider for SSE transport. Mirrors Java `SseMcpClientProvider`
-/// (type "sse" → `SseClient`, which extends `AbstractHttpMcpClient`).
+/// Built-in provider for SSE transport. Mirrors Java's *live* wiring for
+/// `sse`: `McpTaskClientRegistrar` registers `SdkMcpClient` (facade with
+/// task_client / lock / on_reconnect) over the raw `SseMcpClientProvider`
+/// entry.
 pub struct SseMcpClientProvider;
 
 impl McpClientProvider for SseMcpClientProvider {
@@ -59,7 +73,11 @@ impl McpClientProvider for SseMcpClientProvider {
         "sse"
     }
     fn create(&self, config: McpServerConfig) -> Arc<dyn McpClient> {
-        Arc::new(SseClient::new(config))
+        // from_config cannot fail here: the registry key already matched a
+        // built-in type, and from_config re-normalizes the config's
+        // client_type the same way.
+        SdkMcpClient::from_config(config)
+            .expect("builtin sse provider: from_config must not fail for registry-matched type")
     }
 }
 
@@ -87,20 +105,6 @@ impl McpClientProvider for PlaywrightMcpClientProvider {
     fn create(&self, config: McpServerConfig) -> Arc<dyn McpClient> {
         Arc::new(PlaywrightClient::new(config))
     }
-}
-
-/// Register all five built-in providers into the override map. Mirrors Java
-/// `ServiceLoader` auto-discovery of `META-INF/services/...McpClientProvider`.
-///
-/// Idempotent: re-registering a type overwrites the prior entry. Safe to call
-/// multiple times. The JNI host should call this once at startup so that
-/// `client_type="sse"|"openapi"|"playwright"` resolve through the registry.
-pub fn register_builtin_providers() {
-    register_provider(Arc::new(StdioMcpClientProvider));
-    register_provider(Arc::new(StreamableHttpMcpClientProvider));
-    register_provider(Arc::new(SseMcpClientProvider));
-    register_provider(Arc::new(OpenApiMcpClientProvider));
-    register_provider(Arc::new(PlaywrightMcpClientProvider));
 }
 
 // ---------------------------------------------------------------------------
@@ -225,11 +229,13 @@ impl McpExampleSupport {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foundation::tool::mcp::has_provider;
+    use crate::foundation::tool::mcp::{create_client, has_provider};
 
     #[test]
-    fn register_builtin_providers_populates_all_five() {
-        register_builtin_providers();
+    fn builtin_providers_are_seeded_into_the_registry() {
+        // provider_map()'s lazy init seeds the five built-in providers
+        // (mirrors Java's ServiceLoader static block) — no explicit
+        // registration call is needed.
         assert!(has_provider("stdio"));
         assert!(has_provider("streamable_http"));
         assert!(has_provider("sse"));
@@ -238,6 +244,29 @@ mod tests {
         // Case-insensitive lookup.
         assert!(has_provider("SSE"));
         assert!(has_provider("OpenAPI"));
+    }
+
+    #[test]
+    fn create_client_routes_all_builtins_through_the_registry() {
+        // Single registry path: seeded built-ins resolve sse / streamable_http
+        // to the SdkMcpClient facade (Java McpTaskClientRegistrar composition)
+        // and stdio / openapi / playwright to raw transports — none may fail.
+        let cfg = |t: &str| McpServerConfig {
+            server_id: "s".into(),
+            server_name: "n".into(),
+            server_path: "http://h/mcp".into(),
+            client_type: t.into(),
+            params: Default::default(),
+            auth_headers: Default::default(),
+            auth_query_params: Default::default(),
+            verify_ssl: true,
+            ssl_cert: None,
+        };
+        for t in ["sse", "streamable_http", "stdio", "openapi", "playwright"] {
+            let client = create_client(cfg(t))
+                .unwrap_or_else(|e| panic!("create_client({t}) failed: {e}"));
+            assert_eq!(client.server_path(), "http://h/mcp");
+        }
     }
 
     #[test]

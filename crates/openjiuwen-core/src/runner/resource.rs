@@ -748,7 +748,7 @@ impl ResourceMgr {
         tag: &str,
         expiry_time: Option<f64>,
     ) -> Result<String, BaseError> {
-        let client = create_client(config.clone());
+        let client = create_client(config.clone())?;
         let connected = client.connect(1, NO_TIMEOUT).await.map_err(|e| {
             build_error(
                 StatusCode::ResourceMcpServerConnectionError,

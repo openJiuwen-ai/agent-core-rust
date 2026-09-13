@@ -52,9 +52,16 @@ pub struct SdkMcpClient {
 
 impl SdkMcpClient {
     /// Pick the transport from `client_type` and build an `SdkMcpClient`
-    /// facade around it. Unknown types fall back to stdio with a warning.
-    pub fn from_config(config: McpServerConfig) -> Arc<Self> {
-        let inner: Arc<dyn McpClient> = match config.client_type.as_str() {
+    /// facade around it. The type is normalized the way Java
+    /// `SdkTransportSupport.normalizeClientType` does (`http` /
+    /// `streamable-http` / `streamable_http` -> `streamable_http`, blank ->
+    /// `sse`) and unsupported types fail with
+    /// [`StatusCode::ToolMcpClientNotSupported`], matching Java
+    /// `SdkMcpClient.createTransport` throwing for unsupported types.
+    pub fn from_config(config: McpServerConfig) -> Result<Arc<Self>, BaseError> {
+        let client_type =
+            super::sdk_transport_support::normalize_client_type(Some(&config.client_type));
+        let inner: Arc<dyn McpClient> = match client_type.as_str() {
             "streamable_http" => {
                 log::debug!(
                     "sdk_mcp_client: streamable_http — server='{}'",
@@ -66,7 +73,7 @@ impl SdkMcpClient {
                     ),
                 )
             }
-            "stdio" | "" => {
+            "stdio" => {
                 log::debug!("sdk_mcp_client: stdio — server='{}'", config.server_name);
                 Arc::new(
                     crate::foundation::tool::mcp::stdio_client::StdioMcpClient::new(config.clone()),
@@ -98,15 +105,10 @@ impl SdkMcpClient {
                 )
             }
             other => {
-                log::warn!(
-                    "sdk_mcp_client: client_type='{}' on server '{}' not supported — \
-                     falling back to stdio",
-                    other,
-                    config.server_name
-                );
-                Arc::new(
-                    crate::foundation::tool::mcp::stdio_client::StdioMcpClient::new(config.clone()),
-                )
+                return Err(build_error(
+                    StatusCode::ToolMcpClientNotSupported,
+                    format!("SdkMcpClient does not support client type: {}", other),
+                ));
             }
         };
         let task_client = McpTaskClient::new(Arc::clone(&inner));
@@ -118,13 +120,13 @@ impl SdkMcpClient {
                 guard.mark_mcp_tool_server_needs_refresh(&server_id);
             });
         });
-        Arc::new(Self {
+        Ok(Arc::new(Self {
             config,
             inner,
             task_client,
             lock: Mutex::new(()),
             on_reconnect: RwLock::new(Some(default_on_reconnect)),
-        })
+        }))
     }
 
     /// Access to the underlying concrete transport.
@@ -497,15 +499,34 @@ mod tests {
     #[tokio::test]
     async fn builds_a_facade_for_supported_types() {
         for client_type in ["stdio", "streamable_http", "sse", "openapi", "playwright"] {
-            let client = SdkMcpClient::from_config(cfg(client_type));
+            let client = SdkMcpClient::from_config(cfg(client_type)).unwrap();
             client.set_on_reconnect(None).await;
             assert_eq!(client.server_path(), "http://host/mcp");
         }
     }
 
     #[tokio::test]
+    async fn normalizes_aliases_like_java_sdk_transport_support() {
+        // "http" / "streamable-http" resolve to streamable_http; blank
+        // resolves to sse (Java SdkTransportSupport.normalizeClientType).
+        for client_type in ["http", "streamable-http", "HTTP", ""] {
+            let client = SdkMcpClient::from_config(cfg(client_type)).unwrap();
+            assert_eq!(client.inner().server_path(), "http://host/mcp");
+        }
+    }
+
+    #[tokio::test]
+    async fn unsupported_type_errors_instead_of_stdio_fallback() {
+        let err = match SdkMcpClient::from_config(cfg("custom_http")) {
+            Err(e) => e,
+            Ok(_) => panic!("expected unsupported client_type to error"),
+        };
+        assert_eq!(err.code(), StatusCode::ToolMcpClientNotSupported.code());
+    }
+
+    #[tokio::test]
     async fn request_timeout_defaults_to_45_seconds() {
-        let client = SdkMcpClient::from_config(cfg("stdio"));
+        let client = SdkMcpClient::from_config(cfg("stdio")).unwrap();
         assert_eq!(client.request_timeout(), Duration::from_secs(45));
     }
 
@@ -515,7 +536,7 @@ mod tests {
         config
             .params
             .insert("request_timeout_seconds".into(), serde_json::json!(120));
-        let client = SdkMcpClient::from_config(config);
+        let client = SdkMcpClient::from_config(config).unwrap();
         assert_eq!(client.request_timeout(), Duration::from_secs(120));
     }
 }

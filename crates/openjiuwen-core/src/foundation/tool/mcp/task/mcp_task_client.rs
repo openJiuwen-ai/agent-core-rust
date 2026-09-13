@@ -37,7 +37,7 @@ use crate::foundation::tool::mcp::{McpClient, McpToolCard, McpToolResult, NO_TIM
 /// Duplex capabilities adapter backed by a Rust MCP kernel client.
 ///
 /// Construct with [`McpTaskClient::new`] wrapping any `McpClient` that
-/// supports `send_custom_request` (the stdio / streamable_http
+/// supports `send_custom_request` (the stdio / sse / streamable_http
 /// implementations do). The same underlying client is exposed through both
 /// the [`McpClient`] and [`McpTaskClientCapabilities`] trait views — rust has
 /// no cross-trait downcast, so the wrapper holds the one `Arc<dyn McpClient>`

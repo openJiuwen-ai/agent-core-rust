@@ -307,11 +307,11 @@ mod mcp_tests {
     }
 
     #[test]
-    fn default_client_type_is_stdio() {
-        // Java 默认 "sse"；Rust serde 默认 "stdio"。
+    fn default_client_type_is_sse() {
+        // Java 默认 "sse"；Rust serde 默认对齐 Java 为 "sse"。
         let cfg: McpServerConfig =
             serde_json::from_str(r#"{"server_id":"s","server_name":"n","server_path":"p"}"#).unwrap();
-        assert_eq!(cfg.client_type, "stdio");
+        assert_eq!(cfg.client_type, "sse");
     }
 
     #[test]

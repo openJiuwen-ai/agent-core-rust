@@ -262,7 +262,7 @@ pub trait A2aClient: Send + Sync {
 
 /// Factory: build a boxed A2A client from a config. Currently always
 /// [`client::LfA2aClient`]; kept as a function (not `LfA2aClient::new` direct)
-/// to mirror `foundation::tool::mcp::build_client` and leave room for future
+/// to mirror `foundation::tool::mcp::create_client` and leave room for future
 /// transport dispatch.
 pub fn build_client(config: A2aClientConfig) -> Arc<dyn A2aClient> {
     Arc::new(client::LfA2aClient::new(config))

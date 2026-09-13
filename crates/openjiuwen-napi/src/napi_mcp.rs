@@ -7,7 +7,7 @@
 //! methods are async; we drive them on `crate::TOKIO_RUNTIME` and block the
 //! calling thread for a synchronous return (ArkTS callers are synchronous).
 //!
-//! `mcpCreate` dispatches to `openjiuwen_core::foundation::tool::mcp::build_client`,
+//! `mcpCreate` dispatches to `openjiuwen_core::foundation::tool::mcp::create_client`,
 //! which picks `StdioMcpClient` or `StreamableHttpMcpClient` by `client_type`.
 //! The registry holds `Arc<dyn McpClient>` so both transports share one
 //! handle table. JSON is the boundary format (config in, tool-list / call-
@@ -245,7 +245,14 @@ pub unsafe extern "C" fn mcp_create_cb(env: napi_env, info: napi_callback_info) 
             return out;
         }
     };
-    let client = openjiuwen_core::foundation::tool::mcp::build_client(config);
+    let client = match openjiuwen_core::foundation::tool::mcp::create_client(config) {
+        Ok(c) => c,
+        Err(e) => {
+            log::error!("mcpCreate: create_client failed: {}", e.message());
+            let _ = napi_create_int64(env, 0, &mut out);
+            return out;
+        }
+    };
     let handle = mcp_store(client) as i64;
     let _ = napi_create_int64(env, handle, &mut out);
     out
