@@ -303,7 +303,7 @@ impl McpClient for SdkMcpClient {
         timeout: f32,
     ) -> Result<Option<McpToolCard>, BaseError> {
         let tools = self.list_tools(timeout).await?;
-        Ok(tools.into_iter().find(|card| card.name == tool_name))
+        Ok(tools.into_iter().find(|card| card.name() == tool_name))
     }
 
     async fn list_resources(&self, timeout: f32) -> Result<Vec<serde_json::Value>, BaseError> {

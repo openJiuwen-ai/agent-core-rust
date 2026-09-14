@@ -457,22 +457,22 @@ pub(crate) async fn register_mcp_tools_for_client(
     for raw in items {
         let mut card: McpToolCard = serde_json::from_value(raw.clone())
             .map_err(|e| format!("parse mcp tool card: {}", e))?;
-        if card.name.trim().is_empty() {
+        if card.name().trim().is_empty() {
             continue;
         }
         let support = task_support_from_tool_map(&raw);
-        if !card.id.is_empty() && support != McpTaskSupportMode::Forbidden {
-            register_task_support(&card.id, support.as_str());
+        if !card.id().is_empty() && support != McpTaskSupportMode::Forbidden {
+            register_task_support(card.id(), support.as_str());
         }
-        if card.id.is_empty() {
-            card.id = RustResourceMgr::generate_mcp_tool_id(
+        if card.id().is_empty() {
+            card.base.id = RustResourceMgr::generate_mcp_tool_id(
                 &card.server_id,
                 &card.server_name,
-                &card.name,
+                card.name(),
             );
         }
-        let tool_id = card.id.clone();
-        let tool_name = card.name.clone();
+        let tool_id = card.id().to_string();
+        let tool_name = card.name().to_string();
         let mcp_tool: std::sync::Arc<dyn Tool> =
             std::sync::Arc::new(McpTool::new(client.clone(), card, tool_id.clone()));
         register_mcp_tool_instance(mcp_tool, &tool_id, &tool_name, tag).await;

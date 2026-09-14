@@ -23,6 +23,7 @@ use tokio::process::Command;
 use super::task::mcp_task_tool_cards::register_task_support;
 use super::{McpClient, McpServerConfig, McpToolCard, McpToolResult};
 use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::common::schema::BaseCard;
 
 /// Stdio-transport MCP client.
 ///
@@ -211,6 +212,7 @@ impl McpClient for StdioMcpClient {
             .into_iter()
             .map(|t: Tool| {
                 let name = t.name.to_string();
+                let description = t.description.clone().unwrap_or_default();
                 register_native_task_support(
                     &self.config.server_id,
                     &self.config.server_name,
@@ -218,11 +220,9 @@ impl McpClient for StdioMcpClient {
                     resolve_tool_task_support(&t),
                 );
                 McpToolCard {
-                    id: String::new(),
-                    name,
+                    base: BaseCard::with_id("", &name, &description),
                     server_name: self.config.server_name.clone(),
                     server_id: self.config.server_id.clone(),
-                    description: t.description.unwrap_or_default().to_string(),
                     input_params: serde_json::to_value(&*t.input_schema)
                         .unwrap_or(serde_json::Value::Null),
                 }

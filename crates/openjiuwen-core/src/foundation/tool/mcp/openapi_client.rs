@@ -18,6 +18,7 @@ use async_trait::async_trait;
 use serde_json::{Map, Value};
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::common::schema::BaseCard;
 use crate::foundation::tool::mcp::{McpClient, McpServerConfig, McpToolCard, NO_TIMEOUT};
 
 /// OpenAPI-file backed MCP client. Mirrors Java `OpenApiClient`.
@@ -45,11 +46,9 @@ impl Operation {
         // McpToolCard is not Clone in the trait, but the concrete struct
         // here owns its fields by value; clone the JSON-backed card fields.
         McpToolCard {
-            id: self.card.id.clone(),
-            name: self.card.name.clone(),
+            base: self.card.base.clone(),
             server_name: self.card.server_name.clone(),
             server_id: self.card.server_id.clone(),
-            description: self.card.description.clone(),
             input_params: self.card.input_params.clone(),
         }
     }
@@ -202,11 +201,9 @@ impl OpenApiClient {
                 let description = build_description(operation);
                 let path_params = extract_path_param_names(path_tmpl);
                 let card = McpToolCard {
-                    id: String::new(),
-                    name: tool_name.clone(),
+                    base: BaseCard::with_id("", &tool_name, &description),
                     server_name: self.config.server_name.clone(),
                     server_id: self.config.server_id.clone(),
-                    description,
                     input_params: input_schema,
                 };
                 ops.insert(
@@ -742,11 +739,9 @@ mod tests {
             base_url: "https://api.example.com".into(),
             path_params: vec!["id".into(), "post_id".into()],
             card: McpToolCard {
-                id: String::new(),
-                name: "u".into(),
+                base: BaseCard::with_id("", "u", ""),
                 server_name: "n".into(),
                 server_id: "s".into(),
-                description: String::new(),
                 input_params: Value::Null,
             },
         };
@@ -853,8 +848,8 @@ mod tests {
         assert!(r.is_ok());
         let tools = c.list_tools(-1.0).await.unwrap();
         assert_eq!(tools.len(), 1);
-        assert_eq!(tools[0].name, "getUser");
-        assert_eq!(tools[0].description, "Get a user");
+        assert_eq!(tools[0].name(), "getUser");
+        assert_eq!(tools[0].description(), "Get a user");
         assert_eq!(tools[0].server_name, "n");
         assert_eq!(tools[0].server_id, "s");
         let schema = &tools[0].input_params;
@@ -903,7 +898,7 @@ mod tests {
         let _ = std::fs::remove_file(&tmp);
         let tools = c.list_tools(-1.0).await.unwrap();
         assert_eq!(tools.len(), 1);
-        assert_eq!(tools[0].name.chars().count(), 64);
+        assert_eq!(tools[0].name().chars().count(), 64);
     }
 
     #[test]

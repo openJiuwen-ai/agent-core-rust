@@ -121,7 +121,7 @@ pub trait McpClient: Send + Sync {
         timeout: f32,
     ) -> Result<Option<McpToolCard>, BaseError> {
         let tools = self.list_tools(timeout).await?;
-        Ok(tools.into_iter().find(|t| t.name == tool_name))
+        Ok(tools.into_iter().find(|t| t.name() == tool_name))
     }
 
     /// List resources exposed by the server (default: empty - mirrors Java's
@@ -323,7 +323,7 @@ impl McpTool {
     /// `ToolMgr.generateMcpToolId`). The `tool_id` becomes the `ToolCard.id`
     /// so the tool is addressable in the registry by that composite key.
     pub fn new(client: Arc<dyn McpClient>, card: McpToolCard, tool_id: String) -> Self {
-        let mut tc = ToolCard::new(&tool_id, &card.name, &card.description);
+        let mut tc = ToolCard::new(&tool_id, card.name(), card.description());
         tc.input_params = card.input_params.clone();
         Self {
             client,

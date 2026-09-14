@@ -815,11 +815,11 @@ impl ResourceMgr {
         let mut tool_ids = Vec::with_capacity(cards.len());
         for mut card in cards {
             let tool_id =
-                Self::generate_mcp_tool_id(&config.server_id, &config.server_name, &card.name);
+                Self::generate_mcp_tool_id(&config.server_id, &config.server_name, card.name());
             // Java `ToolMgr.innerRefreshMcpTools` sets the composite id on the
             // card before wrapping; registry-backed taskSupport lookup in
             // `McpTaskToolCards.upgrade` depends on it.
-            card.id = tool_id.clone();
+            card.base.id = tool_id.clone();
             let mcp_tool = McpTool::new(client.clone(), card, tool_id.clone());
             self.add_tool_with_id(&tool_id, Arc::new(mcp_tool), tag);
             tool_ids.push(tool_id);
@@ -1049,6 +1049,7 @@ impl Default for ResourceMgr {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::schema::BaseCard;
     use crate::foundation::tool::function::LocalFunction;
     use crate::foundation::tool::tool_card::ToolCard;
     use crate::single_agent::ability::BaseAbilityManager;
@@ -1509,19 +1510,15 @@ mod tests {
         async fn list_tools(&self, _timeout: f32) -> Result<Vec<McpToolCard>, BaseError> {
             Ok(vec![
                 McpToolCard {
-                    id: String::new(),
-                    name: "search".to_string(),
+                    base: BaseCard::with_id("", "search", "mock search"),
                     server_name: "mock".to_string(),
                     server_id: "mock".to_string(),
-                    description: "mock search".to_string(),
                     input_params: serde_json::json!({"type": "object"}),
                 },
                 McpToolCard {
-                    id: String::new(),
-                    name: "calc".to_string(),
+                    base: BaseCard::with_id("", "calc", "mock calc"),
                     server_name: "mock".to_string(),
                     server_id: "mock".to_string(),
-                    description: "mock calc".to_string(),
                     input_params: serde_json::json!({"type": "object"}),
                 },
             ])

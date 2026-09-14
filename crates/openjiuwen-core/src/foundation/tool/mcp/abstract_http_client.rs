@@ -20,6 +20,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::common::schema::BaseCard;
 use crate::foundation::tool::mcp::{McpClient, McpServerConfig, McpToolCard, NO_TIMEOUT};
 use super::client::sdk_transport_support::with_auth_query;
 use super::client::mcp_transport_http_client_support::build_http_client;
@@ -141,11 +142,9 @@ impl AbstractHttpMcpClient {
             .unwrap_or("")
             .to_string();
         McpToolCard {
-            id: String::new(),
-            name,
+            base: BaseCard::with_id("", &name, &description),
             server_name: self.config.server_name.clone(),
             server_id: self.config.server_id.clone(),
-            description,
             input_params: input_schema,
         }
     }
@@ -369,8 +368,8 @@ mod tests {
             "inputSchema": {"type": "object"}
         });
         let card = c.to_tool_card(&item);
-        assert_eq!(card.name, "search");
-        assert_eq!(card.description, "search tool");
+        assert_eq!(card.name(), "search");
+        assert_eq!(card.description(), "search tool");
         assert_eq!(card.server_name, "n1");
         assert_eq!(card.server_id, "s1");
         assert_eq!(card.input_params, serde_json::json!({"type": "object"}));

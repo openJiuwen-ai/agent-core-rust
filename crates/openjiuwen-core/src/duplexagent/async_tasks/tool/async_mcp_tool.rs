@@ -145,13 +145,13 @@ impl AsyncMcpTool {
         card: McpTaskToolCard,
         task_client: Option<Arc<dyn McpTaskClientCapabilities>>,
     ) -> Result<Self, BaseError> {
-        let task_client = require_capabilities(task_client.as_ref(), &card.base.name)?;
-        let tool_id = if card.base.id.is_empty() {
-            card.base.name.clone()
+        let task_client = require_capabilities(task_client.as_ref(), card.base.name())?;
+        let tool_id = if card.base.id().is_empty() {
+            card.base.name().to_string()
         } else {
-            card.base.id.clone()
+            card.base.id().to_string()
         };
-        let mut tool_card = ToolCard::new(&tool_id, &card.base.name, &card.base.description);
+        let mut tool_card = ToolCard::new(&tool_id, card.base.name(), card.base.description());
         tool_card.input_params = card.base.input_params.clone();
         Ok(Self {
             card,
@@ -228,7 +228,7 @@ impl AsyncMcpTool {
                         StatusCode::ToolMcpExecutionError,
                         format!(
                             "reason=taskSupport requires async MCP task configuration (controller), method=invoke, card={}",
-                            self.card.base.name
+                            self.card.base.name()
                         ),
                     )
                 })?;
@@ -247,7 +247,7 @@ impl AsyncMcpTool {
                     StatusCode::ToolMcpExecutionError,
                     format!(
                         "reason=async MCP task launch failed, method=invoke, card={}",
-                        self.card.base.name
+                        self.card.base.name()
                     ),
                 ));
             }
@@ -264,7 +264,7 @@ impl AsyncMcpTool {
         // multi-block results resolve to the java-joined text, not a raw array.
         // Non-`CallToolResult` shapes (task envelopes / bare values) pass
         // through unchanged.
-        let raw_result = result_mapper::map(&self.card.base.name, &raw_result);
+        let raw_result = result_mapper::map(self.card.base.name(), &raw_result);
         let normalized = normalizer::normalize(&raw_result);
         self.resolve_normalized_invoke_result(normalized, &kwargs)
     }
@@ -290,7 +290,7 @@ impl AsyncMcpTool {
         // constructor and every publish/stream surface inside no-ops (the ctx
         // keeps an `Option` mirroring that). No fail-fast here.
         let ctx = McpAsyncTaskContext::new(
-            self.card.base.name.clone(),
+            self.card.base.name().to_string(),
             session,
             controller,
             Some(placeholder_task_id.clone()),
@@ -301,14 +301,14 @@ impl AsyncMcpTool {
 
         let initial_task = match self
             .task_client
-            .create_task(&self.card.base.name, &arguments, request_meta, timeout)
+            .create_task(self.card.base.name(), &arguments, request_meta, timeout)
             .await
         {
             Ok(t) => t,
             Err(e) => {
                 log::error!(
                     "[MCP-ASYNC] createTask failed tool={}: {}",
-                    self.card.base.name,
+                    self.card.base.name(),
                     e
                 );
                 ctx.unregister().await;
@@ -339,7 +339,7 @@ impl AsyncMcpTool {
         // ctx.unregister(); })`.
         let task_client = Arc::clone(&self.task_client);
         let ctx_clone = Arc::clone(&ctx);
-        let tool_name = self.card.base.name.clone();
+        let tool_name = self.card.base.name().clone();
         let join = tokio::spawn(async move {
             mcp_async_task_runner::poll_until_terminal(
                 task_client.as_ref(),
@@ -427,7 +427,7 @@ impl AsyncMcpTool {
         };
         let meta = if meta_empty { None } else { request_meta };
         self.task_client
-            .call_tool_with_meta(&self.card.base.name, arguments, meta, timeout)
+            .call_tool_with_meta(self.card.base.name(), arguments, meta, timeout)
             .await
     }
 
@@ -501,7 +501,7 @@ impl AsyncMcpTool {
                 StatusCode::ToolMcpExecutionError,
                 format!(
                     "reason={}, method=invoke, card={}",
-                    detail, self.card.base.name
+                    detail, self.card.base.name()
                 ),
             ));
         }
@@ -579,7 +579,7 @@ impl Tool for AsyncMcpTool {
     async fn invoke_as_stream(&self, _inputs: Value) -> Vec<Result<Value, BaseError>> {
         vec![Err(build_error(
             StatusCode::ToolStreamNotSupported,
-            format!("card={}", self.card.base.name),
+            format!("card={}", self.card.base.name()),
         ))]
     }
 }
@@ -592,13 +592,14 @@ impl Tool for AsyncMcpTool {
 impl AsyncMcpTool {
     /// Test-only card accessor mirroring `McpToolCard` field reachability.
     pub(crate) fn tool_name(&self) -> &str {
-        &self.card.base.name
+        self.card.base.name()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::schema::BaseCard;
 
     // ---------- pure placeholder builders ----------
 
@@ -741,11 +742,9 @@ mod tests {
         }
         let card = McpTaskToolCard {
             base: McpToolCard {
-                id: "s.s.search".into(),
-                name: "search".into(),
+                base: BaseCard::with_id("s.s.search", "search", "d"),
                 server_name: card_server_id.into(),
                 server_id: card_server_id.into(),
-                description: "d".into(),
                 input_params: serde_json::json!({}),
             },
             task_support: task_support.map(str::to_string),

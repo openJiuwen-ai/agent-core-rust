@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
+use crate::common::schema::BaseCard;
 use crate::foundation::tool::mcp::McpToolCard;
 
 use super::mcp_task_tool_card::McpTaskToolCard;
@@ -33,8 +34,8 @@ pub fn register_task_support(tool_id: &str, task_support: &str) {
 /// card field and resolving `task_support` from the per-tool-id registry -
 /// mirrors Java `McpTaskToolCards.upgrade(McpToolCard)`.
 pub fn upgrade(base: McpToolCard) -> McpTaskToolCard {
-    let task_support = if !base.id.is_empty() {
-        registry().lock().unwrap().get(base.id.as_str()).cloned()
+    let task_support = if !base.id().is_empty() {
+        registry().lock().unwrap().get(base.id()).cloned()
     } else {
         None
     };
@@ -47,11 +48,9 @@ mod tests {
 
     fn base_card(id: &str, server_id: &str) -> McpToolCard {
         McpToolCard {
-            id: id.to_string(),
-            name: "search".to_string(),
+            base: BaseCard::with_id(id, "search", "desc"),
             server_name: server_id.to_string(),
             server_id: server_id.to_string(),
-            description: "desc".to_string(),
             input_params: serde_json::json!({"type": "object"}),
         }
     }
@@ -67,7 +66,7 @@ mod tests {
     fn upgrade_without_registry_leaves_support_none() {
         let card = upgrade(base_card("no-such-id", "srv"));
         assert!(card.task_support.is_none());
-        assert_eq!(card.base.name, "search");
+        assert_eq!(card.base.name(), "search");
     }
 
     #[test]

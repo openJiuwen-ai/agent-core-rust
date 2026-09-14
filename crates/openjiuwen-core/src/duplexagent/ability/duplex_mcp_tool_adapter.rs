@@ -225,10 +225,10 @@ impl DuplexMcpToolAdapter {
         // tool.toString())` — the name fallback is shared across servers
         // (a same-name-different-server collision reuses the first wrapper,
         // matching java's observable cache behavior).
-        let cache_key = if !base_card.id.is_empty() {
-            base_card.id.clone()
+        let cache_key = if !base_card.id().is_empty() {
+            base_card.id().to_string()
         } else {
-            base_card.name.clone()
+            base_card.name().to_string()
         };
         {
             let cache = self.duplex_mcp_tool_cache.lock().unwrap();

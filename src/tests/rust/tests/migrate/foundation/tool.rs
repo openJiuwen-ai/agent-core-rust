@@ -30,6 +30,7 @@ use flate2::{write::{DeflateEncoder, GzEncoder}, Compression};
 use std::io::Write;
 
 use openjiuwen_core::common::exception::{BaseError, StatusCode};
+use openjiuwen_core::common::schema::BaseCard;
 use openjiuwen_core::foundation::tool::function::LocalFunction;
 use openjiuwen_core::foundation::tool::mcp::{McpClient, McpServerConfig, McpTool, McpToolCard, McpToolResult, NO_TIMEOUT};
 use openjiuwen_core::foundation::tool::service_api::api_param::{ApiParamLocation, ApiParamMapper};
@@ -297,11 +298,9 @@ mod mcp_tests {
 
     fn mcp_card() -> McpToolCard {
         McpToolCard {
-            id: String::new(),
-            name: "browser_navigate".to_string(),
+            base: BaseCard::with_id("", "browser_navigate", "Navigate to URL"),
             server_name: "test-server".to_string(),
             server_id: String::new(),
-            description: "Navigate to URL".to_string(),
             input_params: serde_json::json!({}),
         }
     }
@@ -346,24 +345,24 @@ mod mcp_tests {
     #[test]
     fn mcp_tool_card_stores_server_name() {
         let card = mcp_card();
-        assert_eq!(card.name, "browser_navigate");
-        assert_eq!(card.description, "Navigate to URL");
+        assert_eq!(card.name(), "browser_navigate");
+        assert_eq!(card.description(), "Navigate to URL");
         assert_eq!(card.server_name, "test-server");
     }
 
     #[test]
     fn mcp_tool_card_default_server_id_is_empty() {
         let mut card = mcp_card();
-        card.name = "test".to_string();
-        card.description = "test".to_string();
+        card.base.name = "test".to_string();
+        card.base.description = "test".to_string();
         assert_eq!(card.server_id, "");
     }
 
     #[test]
     fn mcp_tool_card_tool_info() {
         let mut card = mcp_card();
-        card.name = "browser_extract_text".to_string();
-        card.description = "Extract page text".to_string();
+        card.base.name = "browser_extract_text".to_string();
+        card.base.description = "Extract page text".to_string();
         card.server_name = "mcp-server".to_string();
         card.input_params = serde_json::json!({"type": "object"});
         let info: McpToolInfo = card.tool_info();
@@ -376,8 +375,8 @@ mod mcp_tests {
     #[test]
     fn mcp_tool_card_holds_id() {
         let mut card = mcp_card();
-        card.id = "mcp-tool-1".to_string();
-        assert!(!card.id.is_empty());
+        card.base.id = "mcp-tool-1".to_string();
+        assert!(!card.id().is_empty());
     }
 
     /// 简单 mock MCP 客户端，记录最近一次调用。
@@ -438,8 +437,8 @@ mod mcp_tests {
     async fn mcp_tool_invoke_null_inputs_uses_empty_map() {
         let client = Arc::new(MockMcpClient::new("ok"));
         let mut card = mcp_card();
-        card.name = "test_tool".to_string();
-        card.description = "test".to_string();
+        card.base.name = "test_tool".to_string();
+        card.base.description = "test".to_string();
         let tool = McpTool::new(client.clone(), card, "test.test_tool".to_string());
         let result = tool.invoke(serde_json::Value::Null).await.unwrap();
         assert!(result["result"] == "ok");
@@ -452,8 +451,8 @@ mod mcp_tests {
     async fn mcp_tool_stream_is_not_supported() {
         let client = Arc::new(MockMcpClient::new("ok"));
         let mut card = mcp_card();
-        card.name = "test_tool".to_string();
-        card.description = "test".to_string();
+        card.base.name = "test_tool".to_string();
+        card.base.description = "test".to_string();
         let tool = McpTool::new(client, card, "test.test_tool".to_string());
         let chunks = tool.invoke_as_stream(serde_json::json!({})).await;
         assert_eq!(chunks.len(), 1);

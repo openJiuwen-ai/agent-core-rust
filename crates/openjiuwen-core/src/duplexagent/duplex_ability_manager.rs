@@ -714,6 +714,7 @@ fn rebuild_tool_message_after_rails(
 mod tests {
     use super::*;
     use crate::common::exception::BaseError;
+    use crate::common::schema::BaseCard;
     use crate::foundation::tool::function::LocalFunction;
     use crate::foundation::tool::mcp::{McpClient, McpTool, McpToolCard, McpToolResult};
     use crate::runner::runner::Runner;
@@ -944,11 +945,9 @@ mod tests {
     #[test]
     fn resolve_duplex_mcp_tool_wraps_mcp_tool_and_caches() {
         let card = McpToolCard {
-            id: "srv.srv.search".into(),
-            name: "search".into(),
+            base: BaseCard::with_id("srv.srv.search", "search", "d"),
             server_name: "srv".into(),
             server_id: "srv".into(),
-            description: "d".into(),
             input_params: json!({}),
         };
         let client: Arc<dyn McpClient> = Arc::new(StubMcpClient);

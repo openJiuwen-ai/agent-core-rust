@@ -7,8 +7,15 @@ use uuid::Uuid;
 /// This separation enables Cards to cross process boundaries while Configs stay process-local.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct BaseCard {
+    /// Empty ids are omitted from the wire (freshly-listed MCP cards carry no
+    /// id until `ToolMgr` registration) and a missing id deserializes to ""
+    /// — both matching Java's behavior of leaving an absent key at its field
+    /// default.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub id: String,
+    #[serde(default)]
     pub name: String,
+    #[serde(default)]
     pub description: String,
 }
 
