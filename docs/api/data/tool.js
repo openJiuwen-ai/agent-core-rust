@@ -17,6 +17,7 @@ const DOC_TOOL = [
       + '框架内实现：LocalFunction（本地闭包工具）、RestfulApi（HTTP 工具）、McpTool（MCP 工具）、AsyncMcpTool（task-capable MCP 工具）。',
     request: [],
     response: [],
+    highlight: true,
     detailLinks: { ToolCard: 'type-tool-card', McpTool: 'type-mcp-tool', AsyncMcpTool: 'type-async-mcp-tool', ResourceMgr: 'type-resource-mgr', LocalFunction: 'type-local-function', RestfulApi: 'type-restful-api' },
     methods: [
       { name: 'card()', params: '无', returns: '&ToolCard', returnsLinks: { ToolCard: 'type-tool-card' }, desc: '工具身份卡：id / name / description / 输入参数 schema' },
@@ -43,6 +44,7 @@ const DOC_TOOL = [
     detail: '工具元数据卡，Tool trait 的 card() 返回值类型：内嵌 BaseCard 作为身份字段，另带输入参数 JSON Schema 与附加属性。\n\n'
       + '序列化约定：base 字段带 serde(flatten)，JSON 中 id / name / description 与 input_params、properties 平铺在同一层。\n\n'
       + '与 ToolInfo 的关系：tool_info() 把卡片转成模型调用视角的 function 描述（name 空回退 id、desc 空回空串）。',
+    highlight: true,
     detailLinks: { ToolInfo: 'type-tool-info' },
     request: [],
     response: [],
@@ -82,6 +84,7 @@ const DOC_TOOL = [
       + 'ToolCard::tool_info() 返回本类型：name 空回退 id、desc 空回空串、parameters 取卡片 input_params。',
     request: [],
     response: [],
+    highlight: true,
     detailLinks: { ToolCard: 'type-tool-card' },
     fields: [
       { name: 'type_', type: 'String', desc: '工具类型，固定 "function"；序列化为 "type"（rename）' },
@@ -98,7 +101,7 @@ const DOC_TOOL = [
       {
         name: 'McpToolInfo',
         path: 'foundation/tool/tool_info.rs:56',
-        desc: 'MCP 工具的 function 描述：平铺复制 ToolInfo 的 4 个字段 + server_name（MCP server 标识）。Rust 无继承，与 ToolInfo 无类型关联（不内嵌、无转换函数），仅 JSON 形态为超集；由 McpToolCard::tool_info() 生成——McpToolCard 是 MCP client list_tools() 返回的原始卡片，走 JNI nativeListTools 路径。注意 ResourceMgr::get_mcp_tool_infos 返回的是 ToolInfo 而非本类型。',
+        desc: 'MCP 工具的 function 描述：平铺复制 ToolInfo 的 4 个字段 + server_name（MCP server 标识）。Rust 无继承，与 ToolInfo 无类型关联（不内嵌、无转换函数），仅 JSON 形态为超集；由 McpToolCard::tool_info() 生成——McpToolCard 是 MCP client list_tools() 返回的原始卡片，走 JNI nativeListTools 路径。注意 ResourceMgr::get_mcp_tool_infos 返回的是 ToolInfo 而非本类型。（struct = 数据布局；impl = 构造器与方法块——Rust 把数据与行为分块书写，new 是关联函数，McpToolInfo::new(...) 调用）',
         descLinks: { McpToolCard: 'type-mcp-tool-card' },
         code: 'pub struct McpToolInfo {\n    pub type_: String,       // "function"\n    pub name: String,\n    pub description: String,\n    pub parameters: serde_json::Value,\n    pub server_name: String, // rename "server_name"\n}',
       },
@@ -122,6 +125,8 @@ const DOC_TOOL = [
       + '可序列化、可跨进程传输，不含运行时状态——运行时行为归属 Config / Manager / Resource，卡片只负责身份与元数据。\n\n'
       + 'id 约定：new() / Default 生成 32 位 hex UUID（无连字符，如 a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6）；跨语言边界传输时无连字符格式避免去重/匹配偏差。\n\n'
       + '特化卡（如 ToolCard）将 BaseCard 内嵌为自己的 base 字段并覆写 tool_info()。',
+    highlight: true,
+    detailLinks: { ToolCard: 'type-tool-card', AgentCard: 'type-agent-card', SysOperationCard: 'type-sys-operation-card' },
     request: [],
     response: [],
     fields: [
