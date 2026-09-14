@@ -25,14 +25,13 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 use super::mcp_task_json_rpc::{
-    build_get_task_params, build_task_result_params, build_task_tool_call_params,
-    build_task_update_params, is_direct_tool_result, parse_task_state, to_call_tool_result,
+    build_task_tool_call_params, is_direct_tool_result, parse_task_state,
 };
-use super::mcp_task_rpc_steps::direct_as_completed_state;
+use super::mcp_task_rpc_steps as rpc_steps;
 use super::mcp_task_state::McpTaskState;
 use super::DEFAULT_TASK_TTL_MS;
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::foundation::tool::mcp::{McpClient, McpToolCard, McpToolResult, NO_TIMEOUT};
+use crate::foundation::tool::mcp::{McpClient, McpToolCard, McpToolResult};
 
 /// Duplex capabilities adapter backed by a Rust MCP kernel client.
 ///
@@ -42,48 +41,41 @@ use crate::foundation::tool::mcp::{McpClient, McpToolCard, McpToolResult, NO_TIM
 /// the [`McpClient`] and [`McpTaskClientCapabilities`] trait views — rust has
 /// no cross-trait downcast, so the wrapper holds the one `Arc<dyn McpClient>`
 /// and re-implements both traits against it.
+///
+/// The wrapped client field is named `client`, matching Java `SdkMcpClient`'s
+/// `private McpSyncClient client` — the Java twin that carries the task
+/// capabilities.
 pub struct McpTaskClient {
-    rust: std::sync::Arc<dyn McpClient>,
+    client: std::sync::Arc<dyn McpClient>,
 }
 
 impl McpTaskClient {
     /// Wrap an underlying Rust MCP client. The client must support
     /// `send_custom_request`; the task methods invoke it for every JSON-RPC.
-    pub fn new(rust: std::sync::Arc<dyn McpClient>) -> Self {
-        Self { rust }
+    pub fn new(client: std::sync::Arc<dyn McpClient>) -> Self {
+        Self { client }
     }
 
     /// Shared reference to the underlying client (for callers that need the
     /// raw `McpClient` view, e.g. to register the same client under both
     /// trait views).
-    pub fn inner(&self) -> &std::sync::Arc<dyn McpClient> {
-        &self.rust
-    }
-
-    /// Drain the given `params` into a JSON object — mirrors Java
-    /// `RustTaskMcpClient.send` mapping a null/`Map` result to an empty /
-    /// plain map. Rust responses are already `serde_json::Value`, so this
-    /// only normalizes `null` to an empty object.
-    fn normalize_response(response: Value) -> Value {
-        if response.is_null() {
-            return serde_json::json!({});
-        }
-        response
+    pub fn client(&self) -> &std::sync::Arc<dyn McpClient> {
+        &self.client
     }
 }
 
 #[async_trait]
 impl McpClient for McpTaskClient {
     async fn connect(&self, retry_times: u32, timeout: f32) -> Result<bool, BaseError> {
-        self.rust.connect(retry_times, timeout).await
+        self.client.connect(retry_times, timeout).await
     }
 
     async fn disconnect(&self, timeout: f32) -> Result<bool, BaseError> {
-        self.rust.disconnect(timeout).await
+        self.client.disconnect(timeout).await
     }
 
     async fn list_tools(&self, timeout: f32) -> Result<Vec<McpToolCard>, BaseError> {
-        self.rust.list_tools(timeout).await
+        self.client.list_tools(timeout).await
     }
 
     async fn call_tool(
@@ -92,7 +84,7 @@ impl McpClient for McpTaskClient {
         arguments: &Value,
         timeout: f32,
     ) -> Result<McpToolResult, BaseError> {
-        self.rust.call_tool(tool_name, arguments, timeout).await
+        self.client.call_tool(tool_name, arguments, timeout).await
     }
 
     async fn get_tool_info(
@@ -100,19 +92,19 @@ impl McpClient for McpTaskClient {
         tool_name: &str,
         timeout: f32,
     ) -> Result<Option<McpToolCard>, BaseError> {
-        self.rust.get_tool_info(tool_name, timeout).await
+        self.client.get_tool_info(tool_name, timeout).await
     }
 
     async fn list_resources(&self, timeout: f32) -> Result<Vec<Value>, BaseError> {
-        self.rust.list_resources(timeout).await
+        self.client.list_resources(timeout).await
     }
 
     async fn read_resource(&self, uri: &str, timeout: f32) -> Result<Vec<Value>, BaseError> {
-        self.rust.read_resource(uri, timeout).await
+        self.client.read_resource(uri, timeout).await
     }
 
     fn server_path(&self) -> &str {
-        self.rust.server_path()
+        self.client.server_path()
     }
 
     async fn send_custom_request(
@@ -121,14 +113,15 @@ impl McpClient for McpTaskClient {
         params: &Value,
         timeout: f32,
     ) -> Result<Value, BaseError> {
-        self.rust.send_custom_request(method, params, timeout).await
+        self.client.send_custom_request(method, params, timeout).await
     }
 }
 
 #[async_trait]
 impl super::McpTaskClientCapabilities for McpTaskClient {
     /// Call a tool with optional request `_meta` (task-augmented `tools/call`).
-    /// Mirrors Java `RustTaskMcpClient.callTool(name, args, meta, timeout)`.
+    /// Mirrors Java `SdkMcpClient.callTool` (the Java twin has no
+    /// `McpTaskRpcSteps.callTool` either — it drives `callToolOnce` inline).
     /// A direct `CallToolResult` is returned as-is; otherwise the task state's
     /// `finalResult` is returned.
     async fn call_tool_with_meta(
@@ -139,8 +132,8 @@ impl super::McpTaskClientCapabilities for McpTaskClient {
         timeout: f32,
     ) -> Result<Value, BaseError> {
         let params = build_task_tool_call_params(tool_name, arguments, DEFAULT_TASK_TTL_MS, meta);
-        let response = Self::normalize_response(
-            self.rust
+        let response = rpc_steps::normalize_response(
+            self.client
                 .send_custom_request("tools/call", &params, timeout)
                 .await?,
         );
@@ -153,7 +146,8 @@ impl super::McpTaskClientCapabilities for McpTaskClient {
     }
 
     /// Create a task (task-augmented `tools/call`) and return the initial
-    /// state. Mirrors Java `RustTaskMcpClient.createTask`.
+    /// state. Mirrors Java `SdkMcpClient.createTask` delegating to
+    /// `McpTaskRpcSteps.createTask` — the single implementation.
     async fn create_task(
         &self,
         tool_name: &str,
@@ -161,55 +155,36 @@ impl super::McpTaskClientCapabilities for McpTaskClient {
         meta: Option<&Value>,
         timeout: f32,
     ) -> Result<McpTaskState, BaseError> {
-        let params = build_task_tool_call_params(tool_name, arguments, DEFAULT_TASK_TTL_MS, meta);
-        let response = Self::normalize_response(
-            self.rust
-                .send_custom_request("tools/call", &params, timeout)
-                .await?,
-        );
-        if is_direct_tool_result(&response) {
-            return Ok(direct_as_completed_state(response));
-        }
-        parse_task_state(&response).map_err(|e| build_error(StatusCode::ToolMcpExecutionError, e))
+        rpc_steps::create_task(self.client.as_ref(), tool_name, arguments, meta, timeout).await
     }
 
     /// Fetch the current state of a task (`tasks/get`). Mirrors Java
-    /// `RustTaskMcpClient.getTask` (always `NO_TIMEOUT`).
+    /// `SdkMcpClient.getTask` delegating to `McpTaskRpcSteps.getTask`
+    /// (always `NO_TIMEOUT`).
     async fn get_task(&self, task_id: &str) -> Result<McpTaskState, BaseError> {
-        let params = build_get_task_params(task_id);
-        let response = Self::normalize_response(
-            self.rust
-                .send_custom_request("tasks/get", &params, NO_TIMEOUT)
-                .await?,
-        );
-        parse_task_state(&response).map_err(|e| build_error(StatusCode::ToolMcpExecutionError, e))
+        rpc_steps::get_task(self.client.as_ref(), task_id).await
     }
 
     /// Submit a task result / elicitation response (`tasks/update`) and return
-    /// the updated state. Mirrors Java `RustTaskMcpClient.submitTaskResult`:
-    /// `tasks/update` then `getTask`.
+    /// the updated state. Mirrors Java `SdkMcpClient.submitTaskResult`:
+    /// `McpTaskRpcSteps.submitTaskUpdate` then `McpTaskRpcSteps.getTask`.
     async fn submit_task_result(
         &self,
         task_id: &str,
         response_payload: &Value,
     ) -> Result<McpTaskState, BaseError> {
-        let params = build_task_update_params(task_id, response_payload);
-        self.rust
-            .send_custom_request("tasks/update", &params, NO_TIMEOUT)
-            .await?;
+        rpc_steps::submit_task_update(self.client.as_ref(), task_id, response_payload).await?;
         self.get_task(task_id).await
     }
 
-    /// Fetch the final `CallToolResult` for a completed task (`tasks/result`).
-    /// Mirrors Java `RustTaskMcpClient.fetchFinalResult` (always `NO_TIMEOUT`).
+    /// Fetch the final `CallToolResult` for a completed task. Mirrors Java
+    /// `SdkMcpClient.fetchFinalResult`: poll state via `tasks/get` first, then
+    /// `McpTaskRpcSteps.fetchFinalResult(client, state)` — failed/cancelled
+    /// folds to an `isError` result, an inlined `final_result` wins over a
+    /// `tasks/result` round-trip.
     async fn fetch_final_result(&self, task_id: &str) -> Result<Value, BaseError> {
-        let params = build_task_result_params(task_id);
-        let response = Self::normalize_response(
-            self.rust
-                .send_custom_request("tasks/result", &params, NO_TIMEOUT)
-                .await?,
-        );
-        Ok(to_call_tool_result(&response))
+        let task = self.get_task(task_id).await?;
+        rpc_steps::fetch_final_result(self.client.as_ref(), &task).await
     }
 }
 
@@ -218,6 +193,7 @@ mod tests {
     use super::super::mcp_task_status::McpTaskStatus;
     use super::super::McpTaskClientCapabilities;
     use super::*;
+    use crate::foundation::tool::mcp::NO_TIMEOUT;
     use async_trait::async_trait;
     use serde_json::json;
     use std::sync::{Arc, Mutex};
@@ -303,7 +279,7 @@ mod tests {
     fn delegates_mcp_client_server_path() {
         let (c, _fake) = make_client(vec![]);
         assert_eq!(c.server_path(), "test-server");
-        assert_eq!(c.inner().server_path(), "test-server");
+        assert_eq!(c.client().server_path(), "test-server");
     }
 
     #[tokio::test]
@@ -379,16 +355,50 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fetch_final_result_sends_tasks_result_and_folds_empty_to_error() {
-        // Empty response -> to_call_tool_result yields an error result.
-        let (c, fake) = make_client(vec![json!({})]);
+    async fn fetch_final_result_polls_state_then_falls_back_to_tasks_result() {
+        // Java fetchFinalResult: tasks/get first, then tasks/result when the
+        // state carries no inlined final_result. Empty result response ->
+        // to_call_tool_result yields an error result.
+        let (c, fake) = make_client(vec![
+            json!({}),                                          // popped 2nd (tasks/result)
+            json!({"taskId":"t4","status":"completed"}),        // popped 1st (tasks/get)
+        ]);
         let r = c.fetch_final_result("t4").await.unwrap();
         assert_eq!(r["isError"], json!(true));
         assert!(r["content"][0]["text"].as_str().unwrap().contains("Empty"));
         let calls = fake.calls();
-        assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0].0, "tasks/result");
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].0, "tasks/get");
         assert_eq!(calls[0].2, NO_TIMEOUT);
+        assert_eq!(calls[1].0, "tasks/result");
+        assert_eq!(calls[1].2, NO_TIMEOUT);
+    }
+
+    #[tokio::test]
+    async fn fetch_final_result_prefers_inlined_final_result() {
+        // A state carrying an inlined final_result skips the tasks/result
+        // round-trip (Java fetchFinalResult prefers the inlined value).
+        let state = json!({"taskId":"t5","status":"completed","result":{"content":[{"type":"text","text":"done"}]}});
+        let (c, fake) = make_client(vec![state]);
+        let r = c.fetch_final_result("t5").await.unwrap();
+        assert_eq!(r["content"][0]["text"], json!("done"));
+        let calls = fake.calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "tasks/get");
+    }
+
+    #[tokio::test]
+    async fn fetch_final_result_folds_failed_state_to_error_result() {
+        // failed/cancelled states fold to an isError result without any
+        // tasks/result round-trip (Java fetchFinalResult).
+        let state = json!({"taskId":"t6","status":"failed","statusMessage":"boom"});
+        let (c, fake) = make_client(vec![state]);
+        let r = c.fetch_final_result("t6").await.unwrap();
+        assert_eq!(r["isError"], json!(true));
+        assert_eq!(r["content"][0]["text"], json!("boom"));
+        let calls = fake.calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "tasks/get");
     }
 
     #[tokio::test]
@@ -411,13 +421,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r["content"][0]["text"], json!("done"));
-    }
-
-    #[test]
-    fn normalize_response_converts_null_to_empty_object() {
-        assert_eq!(McpTaskClient::normalize_response(Value::Null), json!({}));
-        let v = json!({"a":1});
-        assert_eq!(McpTaskClient::normalize_response(v.clone()), v);
     }
 
     #[tokio::test]

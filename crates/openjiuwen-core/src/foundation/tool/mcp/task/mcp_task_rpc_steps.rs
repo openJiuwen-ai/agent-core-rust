@@ -7,6 +7,11 @@
 //! (stdio / streamable_http) gains full task support with no SDK coupling.
 //! File name mirrors Java `McpTaskRpcSteps.java` (snake_case).
 //!
+//! Like Java, the four lifecycle RPC bodies live here **once**: the trait
+//! implementors ([`super::mcp_task_client::McpTaskClient`], the facade's
+//! `SdkMcpClient`) delegate to these primitives; the async runner reuses the
+//! elicitation helpers below.
+//!
 //! Lifecycle:
 //! - [`create_task`] issues a task-augmented `tools/call`. A direct
 //!   `CallToolResult` (server skipped the task lifecycle) is folded into a
@@ -52,9 +57,11 @@ pub async fn create_task(
 ) -> Result<McpTaskState, BaseError> {
     let params =
         json_rpc::build_task_tool_call_params(tool_name, arguments, DEFAULT_TASK_TTL_MS, meta);
-    let response = client
-        .send_custom_request("tools/call", &params, timeout)
-        .await?;
+    let response = normalize_response(
+        client
+            .send_custom_request("tools/call", &params, timeout)
+            .await?,
+    );
     if json_rpc::is_direct_tool_result(&response) {
         return Ok(direct_as_completed_state(response));
     }
@@ -65,9 +72,11 @@ pub async fn create_task(
 /// Poll a task's state via `tasks/get`.
 pub async fn get_task(client: &dyn McpClient, task_id: &str) -> Result<McpTaskState, BaseError> {
     let params = json_rpc::build_get_task_params(task_id);
-    let response = client
-        .send_custom_request("tasks/get", &params, NO_TIMEOUT)
-        .await?;
+    let response = normalize_response(
+        client
+            .send_custom_request("tasks/get", &params, NO_TIMEOUT)
+            .await?,
+    );
     json_rpc::parse_task_state(&response)
         .map_err(|e| build_error(StatusCode::ToolMcpExecutionError, e))
 }
@@ -126,10 +135,24 @@ pub async fn fetch_final_result(
         }));
     }
     let params = json_rpc::build_task_result_params(&task.task_id);
-    let response = client
-        .send_custom_request("tasks/result", &params, NO_TIMEOUT)
-        .await?;
+    let response = normalize_response(
+        client
+            .send_custom_request("tasks/result", &params, NO_TIMEOUT)
+            .await?,
+    );
     Ok(json_rpc::to_call_tool_result(&response))
+}
+
+/// Java `McpSdkRpcSupport.sendRequest` maps a null SDK result to an empty map
+/// before any consumer parses it (the reflection `sendRequest` returns
+/// `Map.of()`); rust responses are already `serde_json::Value`, so this only
+/// normalizes `null` to an empty object. Applied by every lifecycle step that
+/// parses its response, mirroring the Java layer placement.
+pub(crate) fn normalize_response(response: Value) -> Value {
+    if response.is_null() {
+        return serde_json::json!({});
+    }
+    response
 }
 
 // ---------------------------------------------------------------------------
@@ -256,6 +279,16 @@ fn scalar_text_content(value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalize_response_converts_null_to_empty_object() {
+        assert_eq!(
+            normalize_response(serde_json::Value::Null),
+            serde_json::json!({})
+        );
+        let v = serde_json::json!({"a":1});
+        assert_eq!(normalize_response(v.clone()), v);
+    }
 
     #[test]
     fn direct_result_folds_to_completed() {
