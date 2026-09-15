@@ -1,0 +1,20 @@
+[submodule "jiuwen-context"]
+	path = crates/openjiuwen-core/src/jiuwen-context
+	url = git@gitcode.com:jiuwen_device/jiuwen_context.git
+	branch = main
+[submodule "jiuwen-model-router"]
+	path = crates/openjiuwen-core/src/jiuwen-model-router
+	url = git@gitcode.com:jiuwen_device/model-router.git
+	branch = main
+[submodule "jiuwen-memory"]
+	path = crates/openjiuwen-core/src/jiuwen-memory
+	url = git@gitcode.com:jiuwen_device/jiuwen-memory.git
+	branch = main
+[submodule "jiuwen-awareness"]
+	path = crates/openjiuwen-core/src/jiuwen-awareness
+	url = git@gitcode.com:jiuwen_device/jiuwen_awareness.git
+	branch = main
+[submodule "jiuwen-a2x"]
+	path = crates/openjiuwen-core/src/jiuwen-a2x
+	url = git@gitcode.com:jiuwen_device/jiuwen-a2x.git
+	branch = main
