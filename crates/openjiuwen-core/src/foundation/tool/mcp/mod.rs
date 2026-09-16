@@ -186,6 +186,21 @@ pub trait McpClient: Send + Sync {
 pub trait McpClientProvider: Send + Sync {
     fn type_name(&self) -> &str;
     fn create(&self, config: McpServerConfig) -> Arc<dyn McpClient>;
+
+    /// Optional second view over the created client: the task-capability
+    /// trait object built from the *same* client in one construction.
+    /// Providers whose concrete client implements
+    /// [`task::McpTaskClientCapabilities`] return both views here; in Java the
+    /// one object *is* both interfaces (`instanceof`), rust has no cross-trait
+    /// downcast, so the views must be produced before the type is erased.
+    /// Default `None` — callers fall back to wrapping the erased client in
+    /// [`task::mcp_task_client::McpTaskClient`].
+    fn create_with_task_view(
+        &self,
+        config: McpServerConfig,
+    ) -> Option<(Arc<dyn McpClient>, Arc<dyn task::McpTaskClientCapabilities>)> {
+        None
+    }
 }
 
 /// Registry of `McpClientProvider` overrides - mirrors Java
@@ -278,6 +293,28 @@ pub fn has_provider(type_name: &str) -> bool {
 /// [`StatusCode::ToolMcpClientNotSupported`] (Java throws
 /// `UnsupportedOperationException`).
 pub fn create_client(config: McpServerConfig) -> Result<Arc<dyn McpClient>, BaseError> {
+    create_client_with_task_view(config).map(|(client, _task)| client)
+}
+
+/// Create a client plus its optional task-capability view, from one
+/// construction (mirrors Java's "the client object *is* the task view via
+/// `instanceof`" — see [`McpClientProvider::create_with_task_view`]).
+///
+/// Same registry path as [`create_client`]: normalize `client_type`, look up
+/// the provider (built-ins + host overrides), and delegate. Providers that
+/// override `create_with_task_view` (the `sse` / `streamable_http`
+/// [`client::sdk_mcp_client::SdkMcpClient`] facade) return both views of the
+/// same client; all others fall back to the erased client with a `None` task
+/// view (callers then wrap via [`task::mcp_task_client::McpTaskClient`]).
+pub fn create_client_with_task_view(
+    config: McpServerConfig,
+) -> Result<
+    (
+        Arc<dyn McpClient>,
+        Option<Arc<dyn task::McpTaskClientCapabilities>>,
+    ),
+    BaseError,
+> {
     let ct = normalize_client_type(&config.client_type);
     let provider = provider_map().lock().ok().and_then(|m| m.get(&ct).cloned());
     match provider {
@@ -287,7 +324,10 @@ pub fn create_client(config: McpServerConfig) -> Result<Arc<dyn McpClient>, Base
                 ct,
                 config.server_name
             );
-            Ok(p.create(config))
+            if let Some((client, task_view)) = p.create_with_task_view(config.clone()) {
+                return Ok((client, Some(task_view)));
+            }
+            Ok((p.create(config), None))
         }
         None => Err(build_error(
             StatusCode::ToolMcpClientNotSupported,
@@ -315,6 +355,15 @@ pub struct McpTool {
     /// the correct `server_id` (needed for `McpTaskToolCards::upgrade` +
     /// `requires_task_mode`). Mirrors java `McpTool` holding its `McpToolCard`.
     mcp_card: McpToolCard,
+    /// Task-capability view of the same client, carried from the creation
+    /// point (mirrors Java: `McpTool.mcpClient` *is* the task view via
+    /// `instanceof`; rust has no cross-trait downcast, so the provider hands
+    /// both views out before the type is erased — see
+    /// [`McpClientProvider::create_with_task_view`]). `Some` only for the
+    /// facade path (sse / streamable_http); the duplex adapter falls back to
+    /// wrapping [`McpClient`] in [`task::mcp_task_client::McpTaskClient`]
+    /// when `None`.
+    task_client: Option<Arc<dyn task::McpTaskClientCapabilities>>,
 }
 
 impl McpTool {
@@ -322,19 +371,32 @@ impl McpTool {
     /// composite `tool_id` (`serverId.serverName.toolName`, mirroring Java
     /// `ToolMgr.generateMcpToolId`). The `tool_id` becomes the `ToolCard.id`
     /// so the tool is addressable in the registry by that composite key.
-    pub fn new(client: Arc<dyn McpClient>, card: McpToolCard, tool_id: String) -> Self {
+    pub fn new(
+        client: Arc<dyn McpClient>,
+        card: McpToolCard,
+        tool_id: String,
+        task_client: Option<Arc<dyn task::McpTaskClientCapabilities>>,
+    ) -> Self {
         let mut tc = ToolCard::new(&tool_id, card.name(), card.description());
         tc.input_params = card.input_params.clone();
         Self {
             client,
             tool_card: tc,
             mcp_card: card,
+            task_client,
         }
     }
 
     /// The backing MCP client (for `ToolMgr` to drive `list_resources` etc.).
     pub fn client(&self) -> &Arc<dyn McpClient> {
         &self.client
+    }
+
+    /// The task-capability view carried from the creation point, if any
+    /// (facade path). `None` for clients whose provider did not produce a
+    /// task view (stdio / openapi / playwright / custom providers).
+    pub fn task_client(&self) -> Option<&Arc<dyn task::McpTaskClientCapabilities>> {
+        self.task_client.as_ref()
     }
 
     /// The original MCP tool card (with `server_id`/`server_name`). Used by the

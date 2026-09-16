@@ -716,6 +716,7 @@ mod tests {
     use crate::common::exception::BaseError;
     use crate::common::schema::BaseCard;
     use crate::foundation::tool::function::LocalFunction;
+    use crate::foundation::tool::mcp::task::McpTaskClient;
     use crate::foundation::tool::mcp::{McpClient, McpTool, McpToolCard, McpToolResult};
     use crate::runner::runner::Runner;
     use crate::session::agent_session::{AgentCard as SessionAgentCard, AgentSessionApi};
@@ -951,7 +952,7 @@ mod tests {
             input_params: json!({}),
         };
         let client: Arc<dyn McpClient> = Arc::new(StubMcpClient);
-        let mcp_tool = McpTool::new(client, card, "srv.srv.search".into());
+        let mcp_tool = McpTool::new(client, card, "srv.srv.search".into(), None);
         let tool: Arc<dyn Tool> = Arc::new(mcp_tool);
         let dup = DuplexAbilityManager::new();
         let resolved = dup.mcp_tool_adapter.resolve_duplex_mcp_tool(&tool);
@@ -967,6 +968,38 @@ mod tests {
                 .len(),
             1,
             "cache should hold exactly one entry"
+        );
+    }
+
+    #[test]
+    fn resolve_duplex_mcp_tool_prefers_carried_task_view() {
+        // When the McpTool carries a task view from the creation point, the
+        // resolved AsyncMcpTool must use that very view (the facade's own
+        // task impl) instead of re-wrapping the erased client.
+        let card = McpToolCard {
+            base: BaseCard::with_id("srv.srv.search", "search", "d"),
+            server_name: "srv".into(),
+            server_id: "srv".into(),
+            input_params: json!({}),
+        };
+        let client: Arc<dyn McpClient> = Arc::new(StubMcpClient);
+        let carried: Arc<dyn McpTaskClientCapabilities> =
+            Arc::new(McpTaskClient::new(client.clone()));
+        let mcp_tool = McpTool::new(
+            client,
+            card,
+            "srv.srv.search".into(),
+            Some(Arc::clone(&carried)),
+        );
+        let tool: Arc<dyn Tool> = Arc::new(mcp_tool);
+        let dup = DuplexAbilityManager::new();
+        let resolved = dup.mcp_tool_adapter.resolve_duplex_mcp_tool(&tool);
+        let async_tool = resolved
+            .as_async_mcp_tool()
+            .expect("must resolve to AsyncMcpTool");
+        assert!(
+            Arc::ptr_eq(async_tool.task_client(), &carried),
+            "AsyncMcpTool must use the task view carried from the creation point"
         );
     }
 

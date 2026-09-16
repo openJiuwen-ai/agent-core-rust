@@ -473,8 +473,12 @@ pub(crate) async fn register_mcp_tools_for_client(
         }
         let tool_id = card.id().to_string();
         let tool_name = card.name().to_string();
-        let mcp_tool: std::sync::Arc<dyn Tool> =
-            std::sync::Arc::new(McpTool::new(client.clone(), card, tool_id.clone()));
+        let mcp_tool: std::sync::Arc<dyn Tool> = std::sync::Arc::new(McpTool::new(
+            client.clone(),
+            card,
+            tool_id.clone(),
+            None,
+        ));
         register_mcp_tool_instance(mcp_tool, &tool_id, &tool_name, tag).await;
         count += 1;
     }

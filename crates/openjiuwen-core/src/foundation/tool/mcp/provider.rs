@@ -14,13 +14,15 @@
 //! entries: Java's `McpTaskClientRegistrar` replaces `sse` / `streamable_http`
 //! with the `SdkMcpClient` facade (task_client / lock / on_reconnect), while
 //! `stdio` / `openapi` / `playwright` stay raw core providers. The rust sse
-//! and streamable_http providers therefore create the facade — a structural
-//! mirror: its `task_client` field and its `McpTaskClientCapabilities` impl
-//! have no production callers (rust's task flow wraps the resolved client in
-//! `McpTaskClient` at the duplex adapter; see
-//! `async_tasks::client::async_mcp_clients`), while lock / on_reconnect /
-//! request-timeout are the facade's real duties. Host overrides via
-//! [`register_provider`] replace these entries (Java `McpClientFactory.register`).
+//! and streamable_http providers therefore create the facade and hand out
+//! *both* views of it via `create_with_task_view` — Java's one object is both
+//! interfaces (`instanceof`), rust has no cross-trait downcast, so the task
+//! view must be produced here, before the `Arc<dyn McpClient>` erase. The
+//! carried view lets the duplex mcp.task chain use the facade's own
+//! `McpTaskClientCapabilities` impl (lock / timeout / reconnect + read
+//! retry). Host overrides via [`register_provider`] replace these entries
+//! (Java `McpClientFactory.register`); providers without a task view keep
+//! the duplex fallback (`McpTaskClient::new` over the erased client).
 
 use std::sync::Arc;
 
@@ -28,6 +30,7 @@ use crate::foundation::tool::mcp::client::sdk_mcp_client::SdkMcpClient;
 use crate::foundation::tool::mcp::openapi_client::OpenApiClient;
 use crate::foundation::tool::mcp::playwright_client::PlaywrightClient;
 use crate::foundation::tool::mcp::stdio_client::StdioMcpClient;
+use crate::foundation::tool::mcp::task::McpTaskClientCapabilities;
 use crate::foundation::tool::mcp::{McpClient, McpClientProvider, McpServerConfig};
 
 /// Built-in provider for stdio transport. Mirrors Java
@@ -60,6 +63,23 @@ impl McpClientProvider for StreamableHttpMcpClientProvider {
         SdkMcpClient::from_config(config)
             .expect("builtin streamable_http provider: from_config must not fail for registry-matched type")
     }
+    fn create_with_task_view(
+        &self,
+        config: McpServerConfig,
+    ) -> Option<(Arc<dyn McpClient>, Arc<dyn McpTaskClientCapabilities>)> {
+        // Same construction as `create`, but both trait views are produced
+        // from the concrete `Arc<SdkMcpClient>` before the type is erased —
+        // the duplex task chain then uses the facade's own task impl (lock /
+        // timeout / reconnect + read retry) instead of a re-wrapped
+        // `McpTaskClient`.
+        let sdk = SdkMcpClient::from_config(config).expect(
+            "builtin streamable_http provider: from_config must not fail for registry-matched type",
+        );
+        Some((
+            Arc::clone(&sdk) as Arc<dyn McpClient>,
+            sdk as Arc<dyn McpTaskClientCapabilities>,
+        ))
+    }
 }
 
 /// Built-in provider for SSE transport. Mirrors Java's *live* wiring for
@@ -78,6 +98,22 @@ impl McpClientProvider for SseMcpClientProvider {
         // client_type the same way.
         SdkMcpClient::from_config(config)
             .expect("builtin sse provider: from_config must not fail for registry-matched type")
+    }
+    fn create_with_task_view(
+        &self,
+        config: McpServerConfig,
+    ) -> Option<(Arc<dyn McpClient>, Arc<dyn McpTaskClientCapabilities>)> {
+        // Same construction as `create`, but both trait views are produced
+        // from the concrete `Arc<SdkMcpClient>` before the type is erased —
+        // the duplex task chain then uses the facade's own task impl (lock /
+        // timeout / reconnect + read retry) instead of a re-wrapped
+        // `McpTaskClient`.
+        let sdk = SdkMcpClient::from_config(config)
+            .expect("builtin sse provider: from_config must not fail for registry-matched type");
+        Some((
+            Arc::clone(&sdk) as Arc<dyn McpClient>,
+            sdk as Arc<dyn McpTaskClientCapabilities>,
+        ))
     }
 }
 
@@ -265,6 +301,45 @@ mod tests {
         for t in ["sse", "streamable_http", "stdio", "openapi", "playwright"] {
             let client = create_client(cfg(t))
                 .unwrap_or_else(|e| panic!("create_client({t}) failed: {e}"));
+            assert_eq!(client.server_path(), "http://h/mcp");
+        }
+    }
+
+    #[test]
+    fn create_client_with_task_view_carries_facade_task_view_only() {
+        // The facade providers hand out both views of the *one* SdkMcpClient
+        // (Java: the object is both interfaces via instanceof); the raw
+        // transports carry no task view and rely on the duplex adapter's
+        // McpTaskClient fallback.
+        let cfg = |t: &str| McpServerConfig {
+            server_id: "s".into(),
+            server_name: "n".into(),
+            server_path: "http://h/mcp".into(),
+            client_type: t.into(),
+            params: Default::default(),
+            auth_headers: Default::default(),
+            auth_query_params: Default::default(),
+            verify_ssl: true,
+            ssl_cert: None,
+        };
+        for t in ["sse", "streamable_http"] {
+            let (client, task) =
+                crate::foundation::tool::mcp::create_client_with_task_view(cfg(t))
+                    .unwrap_or_else(|e| panic!("create_client_with_task_view({t}) failed: {e}"));
+            let task = task.expect("facade provider must carry a task view");
+            // Same object behind both views (compare the data pointers across
+            // the two different trait objects).
+            assert!(
+                std::sync::Arc::as_ptr(&client) as *const ()
+                    == std::sync::Arc::as_ptr(&task) as *const (),
+                "{t}: client and task view must share one SdkMcpClient"
+            );
+        }
+        for t in ["stdio", "openapi", "playwright"] {
+            let (client, task) =
+                crate::foundation::tool::mcp::create_client_with_task_view(cfg(t))
+                    .unwrap_or_else(|e| panic!("create_client_with_task_view({t}) failed: {e}"));
+            assert!(task.is_none(), "{t} must carry no task view");
             assert_eq!(client.server_path(), "http://h/mcp");
         }
     }

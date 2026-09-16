@@ -489,7 +489,7 @@ pub unsafe extern "C" fn mcp_attach_to_agent_cb(
             card.server_name.clone()
         };
         let tool_id = format!("{}.{}.{}", sid, card.server_name, card.name);
-        let mcp_tool = McpTool::new(Arc::clone(&client), card.clone(), tool_id);
+        let mcp_tool = McpTool::new(Arc::clone(&client), card.clone(), tool_id, None);
         let mut agent = agent_arc.blocking_lock();
         agent.ability_manager_mut().add_tool(Arc::new(mcp_tool) as Arc<dyn Tool>);
         drop(agent);
@@ -722,7 +722,7 @@ async fn attach_mcp_tools_async(
             card.server_name.clone()
         };
         let tool_id = format!("{}.{}.{}", sid, card.server_name, card.name);
-        let mcp_tool = McpTool::new(Arc::clone(&client), card.clone(), tool_id);
+        let mcp_tool = McpTool::new(Arc::clone(&client), card.clone(), tool_id, None);
         // Async lock — does NOT block any thread (vs the sync path's
         // blocking_lock, which would freeze the ArkTS main thread).
         let mut agent = agent_arc.lock().await;
