@@ -18,3 +18,7 @@
 	path = crates/openjiuwen-core/src/jiuwen-a2x
 	url = git@gitcode.com:jiuwen_device/jiuwen-a2x.git
 	branch = main
+[submodule "jiuwen-adf"]
+	path = crates/openjiuwen-core/src/jiuwen-adf
+	url = git@gitcode.com:jiuwen_device/jiuwen-adf.git
+	branch = main
