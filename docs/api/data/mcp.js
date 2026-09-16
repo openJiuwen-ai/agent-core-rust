@@ -51,13 +51,14 @@ const DOC_MCP = [
     module: '外部接口',
     name: 'McpTool（MCP 工具实现）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/foundation/tool/mcp/mod.rs:309',
+    path: 'crates/openjiuwen-core/src/foundation/tool/mcp/mod.rs:349',
     summary: 'Tool trait 的 MCP 实现：包装 MCP client 的工具为标准 Tool，invoke 走 call_tool，不支持流式。',
     detail: 'McpTool 是 Tool trait 的 MCP 实现：把 MCP client 的工具包装成注册表可用的标准 Tool。\n\n'
-      + '内部持有三个组件：\n'
+      + '内部持有四个组件：\n'
       + '1. client：存活的 MCP client（invoke 最终走 call_tool）；\n'
       + '2. tool_card：注册表用的 ToolCard（复合 tool_id serverId.serverName.toolName 作 id，name / description / input_params 来自原始卡）；\n'
-      + '3. mcp_card：原始 McpToolCard——flatten 后的 ToolCard 会丢掉 server_id / server_name，保留原卡供 duplex mcp.task 直连链路构建 AsyncMcpTool 包装（McpTaskToolCards::upgrade + requires_task_mode 需要正确的 server_id）。\n\n'
+      + '3. mcp_card：原始 McpToolCard——flatten 后的 ToolCard 会丢掉 server_id / server_name，保留原卡供 duplex mcp.task 直连链路构建 AsyncMcpTool 包装（McpTaskToolCards::upgrade + requires_task_mode 需要正确的 server_id）；\n'
+      + '4. task_client：注册点携带的 task 能力视图（Option）——sse / streamable_http 门面路径为 Some（门面自身的 McpTaskClientCapabilities impl，带 lock / 超时 / 重连 + 读重放）；其余 provider 为 None，duplex 适配器现包 McpTaskClient fallback。\n\n'
       + '执行语义：\n'
       + '1. invoke：input_params 非空时先 format_with_schema 校验/格式化入参，然后 client.call_tool(name, args)，返回 {"result": <text>}；失败报 ToolMcpExecutionError；\n'
       + '2. invoke_as_stream：不支持流式，返回 ToolStreamNotSupported；\n'
@@ -70,17 +71,29 @@ const DOC_MCP = [
       { name: 'client', type: 'Arc<dyn McpClient>', typeLinks: { McpClient: 'type-mcp-client' }, desc: '存活的 MCP client，invoke 走 call_tool' },
       { name: 'tool_card', type: 'ToolCard', link: 'type-tool-card', desc: '注册表身份卡（复合 tool_id 作 id）' },
       { name: 'mcp_card', type: 'McpToolCard', link: 'type-mcp-tool-card', desc: '原始 MCP 卡，保留 server_id / server_name' },
+      { name: 'task_client', type: 'Option<Arc<dyn McpTaskClientCapabilities>>', typeLinks: { McpTaskClientCapabilities: 'type-mcp-task-client-capabilities' }, desc: '注册点携带的 task 视图（门面路径 Some，其余 None）' },
     ],
     methods: [
-      { name: 'new(client, card, tool_id)', params: 'Arc<dyn McpClient>, McpToolCard, String', paramsLinks: { McpClient: 'type-mcp-client', McpToolCard: 'type-mcp-tool-card' }, returns: 'Self', desc: '构造：ToolCard 以复合 tool_id 作 id，input_params 从原卡复制', descLinks: { ToolCard: 'type-tool-card' } },
+      { name: 'new(client, card, tool_id, task_client)', params: 'Arc<dyn McpClient>, McpToolCard, String, Option<Arc<dyn McpTaskClientCapabilities>>', paramsLinks: { McpClient: 'type-mcp-client', McpToolCard: 'type-mcp-tool-card', McpTaskClientCapabilities: 'type-mcp-task-client-capabilities' }, returns: 'Self', desc: '构造：ToolCard 以复合 tool_id 作 id，input_params 从原卡复制；task_client 为注册点携带的 task 视图（无则 None）', descLinks: { ToolCard: 'type-tool-card' } },
       { name: 'client()', params: '无', returns: '&Arc<dyn McpClient>', returnsLinks: { McpClient: 'type-mcp-client' }, desc: '取底层 MCP client' },
+      { name: 'task_client()', params: '无', returns: 'Option<&Arc<dyn McpTaskClientCapabilities>>', returnsLinks: { McpTaskClientCapabilities: 'type-mcp-task-client-capabilities' }, desc: '取注册点携带的 task 视图（门面路径 Some；None 时 duplex 适配器现包 McpTaskClient）', descLinks: { McpTaskClient: 'type-mcp-task-client' } },
       { name: 'mcp_card()', params: '无', returns: '&McpToolCard', returnsLinks: { McpToolCard: 'type-mcp-tool-card' }, desc: '取原始 MCP 卡' },
       { name: 'card()', params: '无', returns: '&ToolCard', returnsLinks: { ToolCard: 'type-tool-card' }, desc: 'Tool trait 实现：返回注册表身份卡', descLinks: { Tool: 'type-tool-trait' } },
       { name: 'invoke(inputs)', params: 'serde_json::Value', returns: 'Result<serde_json::Value, BaseError>', desc: 'schema 校验后 call_tool，返回 {"result": <text>}；失败报 ToolMcpExecutionError', descLinks: { call_tool: { id: 'type-mcp-client', method: 'call_tool' }, ToolMcpExecutionError: 'type-status-code' } },
       { name: 'invoke_as_stream(inputs)', params: 'serde_json::Value', returns: 'Vec<Result<serde_json::Value, BaseError>>', desc: '不支持流式，返回 ToolStreamNotSupported', descLinks: { ToolStreamNotSupported: 'type-status-code' } },
       { name: 'as_mcp_tool()', params: '无', returns: 'Option<&McpTool>', desc: '受控下转覆写：Some(self)' },
     ],
-    example: '// 真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:97-107（connect_one 内）\n// list_tools 拿到原始卡片后逐工具包装为 McpTool\nlet mut tools = Vec::new();\nfor card in cards {\n    // 复合 id：serverId.serverName.toolName——跨 server 同名工具也能唯一寻址\n    let tool_id = format!("{}.{}.{}", server_id, server_name, card.name());\n    let mcp_tool = McpTool::new(Arc::clone(&client), card, tool_id);\n    log::info!("[mcp]   + tool \'{}\' from \'{server_name}\'", mcp_tool.card().name());\n    tools.push(Arc::new(mcp_tool) as Arc<dyn Tool>);\n}\n// 之后 bbp_demo 把 tools 挂入 Runner::global()（add_tool / add_tool_with_id）\n// 与 agent.add_tool_shared(card)，执行时经 duplex 适配器按需升级 AsyncMcpTool。',
+    examples: [
+      {
+        text: '真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:98-107（connect_one 内）。list_tools 拿到原始卡片后逐工具包装为 McpTool（Tool trait 的 MCP 实现）。复合 id = serverId.serverName.toolName：跨 server 同名工具也能唯一寻址。第 4 参 None：宿主路径无注册点 task 视图，duplex 适配器 fallback 现包。',
+        links: { Tool: 'type-tool-trait' },
+        code: 'let mut tools = Vec::new();\nfor card in cards {\n    let tool_id = format!("{}.{}.{}", server_id, server_name, card.name());\n    let mcp_tool = McpTool::new(Arc::clone(&client), card, tool_id, None);\n    log::info!("[mcp]   + tool \'{}\' from \'{server_name}\'", mcp_tool.card().name());\n    tools.push(Arc::new(mcp_tool) as Arc<dyn Tool>);\n}\nOk(tools)',
+      },
+      {
+        text: '之后 bbp_demo 把 tools 挂入 Runner::global()（add_tool / add_tool_with_id）与 agent.add_tool_shared(card)；执行时经 duplex 适配器按需升级 AsyncMcpTool。',
+        links: { AsyncMcpTool: 'type-async-mcp-tool' },
+      },
+    ],
     java: {
       name: 'McpTool（类，extends Tool）',
       location: 'ToolMgr 注册 MCP 工具时包装',
@@ -242,6 +255,202 @@ example: '// 真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:8
     methods: [
       { name: 'into_string()', params: '无', returns: 'String', desc: '两个变体统一取字符串（Text / Other 都直接解出 s）' },
     ],
+  },
+
+
+{
+    id: 'type-sdk-mcp-client',
+    module: '内部类',
+    name: 'SdkMcpClient（统一 MCP client 门面）',
+    method: '类型',
+    path: 'crates/openjiuwen-core/src/foundation/tool/mcp/client/sdk_mcp_client.rs:43',
+    summary: '统一 MCP client 门面（框架定义）：按 client_type 选内置传输 client 包在 inner，附加 task 能力、锁与重连回调。',
+    highlight: true,
+    detail: '统一 MCP client 门面（框架定义，非三方类型；三方是底层的 rmcp 协议库）。create_client 经 provider 组合的产物——streamable_http / sse 两类 provider 的 create() 产出本门面（内包 raw 传输）；stdio / openapi / playwright 产出 raw client。\n\n'
+      + '内部组件：\n'
+      + '1. inner：真正干活的传输 client（按 client_type 从五个内置实现里选一个）；\n'
+      + '2. task_client：同一传输上的 task 能力适配（McpTaskClient）。注意"门面包装"与"task RPC 可用"是两个维度：本门面只包 sse / streamable_http 两种；task RPC 实际可用的是底层覆写 send_custom_request 的 sse / streamable_http（门面转发 inner）与 stdio（raw 覆写、无门面；仅 stdio server 声明 taskSupport 时可观察）；openapi / playwright 不可用；\n'
+      + '3. lock：串行化操作的互斥锁；\n'
+      + '4. on_reconnect：重连回调（默认回调调 Runner::resource_mgr 的 mark_mcp_tool_server_needs_refresh 标记刷新）。\n\n'
+      + '构造流程（from_config）：normalize_client_type 归一 → match 五个内置类型构建 inner → 未知类型 Err(ToolMcpClientNotSupported)。\n\n'
+      + '请求超时解析（request_timeout）：config 参数 request_timeout_seconds 优先 → JNI 注入属性覆盖 → 默认 45s。\n\n'
+      + '自身实现 McpClient：作为门面把协议方法转发给 inner（因此 create_client 返回的 Arc<dyn McpClient> 直接可用）。\n\n'
+      + '为什么 create 时要包门面：trait object 擦除的是类型信息、不是行为——create_client 返回的 Arc<dyn McpClient> 在运行时仍分发到 SdkMcpClient 的 impl，每个协议调用都享受门面的横切增强：\n'
+      + '1. lock：所有操作串行化（raw client 无此保证，并发调用会竞争同一 rmcp session）；\n'
+      + '2. effective_timeout：超时三级解析（config → JNI 注入 → 45s）并包 with_timeout；\n'
+      + '3. 连接失败检测 + 自动重连：幂等方法（list_tools 等）失败后 reconnect_inner 并重放；非幂等（call_tool）只重连不重放；重连后触发 on_reconnect 标记工具列表刷新；\n'
+      + '4. send_custom_request 同样覆写——McpTaskClient 重建 task 视图时，task RPC 也经门面的锁/重连层。\n\n'
+      + '与 McpTaskClient 的分工：门面管传输健壮性（锁 / 超时 / 重连），McpTaskClient 管 task RPC 协议映射（翻译成底层 JSON-RPC），两层叠加不重复。\n\n'
+      + '自身也实现 McpTaskClientCapabilities（374 行）：转发 task_client 字段并叠加 lock / 超时 / 重连。'
+      + '这个 impl 现在有生产调用方：sse / streamable_http 两个 provider 的 create_with_task_view 在类型擦除前同时产出两个视图，'
+      + 'create_client_with_task_view 把它随 client 一起存进 McpServerResource → McpTool（task_client 字段）；duplex 工具升级与 resume 探测优先用这个携带视图，'
+      + '拿不到时（stdio / openapi / playwright / 自定义 provider）才 McpTaskClient::new(Arc<dyn McpClient>) 现包（见 McpTaskClient 页）。',
+    detailLinks: { ToolMcpClientNotSupported: 'type-status-code', McpTaskClient: 'type-mcp-task-client', McpClient: 'type-mcp-client', McpTaskClientCapabilities: 'type-mcp-task-client-capabilities', mark_mcp_tool_server_needs_refresh: { id: 'type-resource-mgr', method: 'mark_mcp_tool_server_needs_refresh' }, stdio: { id: 'type-mcp-client-impls', def: 'StdioMcpClient' }, streamable_http: { id: 'type-mcp-client-impls', def: 'StreamableHttpMcpClient' }, sse: { id: 'type-mcp-client-impls', def: 'SseClient' }, openapi: { id: 'type-mcp-client-impls', def: 'OpenApiClient' }, playwright: { id: 'type-mcp-client-impls', def: 'PlaywrightClient' } },
+    request: [],
+    response: [],
+    fields: [
+      { name: 'config', type: 'McpServerConfig', link: 'type-mcp-server-config', desc: 'server 配置' },
+      { name: 'inner', type: 'Arc<dyn McpClient>', link: 'type-mcp-client', desc: '选中的内置传输 client' },
+      { name: 'task_client', type: 'McpTaskClient', link: 'type-mcp-task-client', desc: '同一传输上的 task 能力适配' },
+      { name: 'lock', type: 'Mutex<()>', desc: '串行化操作的互斥锁' },
+      { name: 'on_reconnect', type: 'RwLock<Option<OnReconnect>>', typeLinks: { OnReconnect: { id: 'type-sdk-mcp-client', def: 'OnReconnect' } }, desc: '重连回调（默认标记 MCP 工具列表刷新）' },
+    ],
+    methods: [
+      { name: 'from_config(config)', params: 'McpServerConfig', paramsLinks: { McpServerConfig: 'type-mcp-server-config' }, returns: 'Result<Arc<Self>, BaseError>', desc: '构造：归一 client_type + 五选一构建 inner + 默认重连回调' },
+      { name: 'inner()', params: '无', returns: '&Arc<dyn McpClient>', returnsLinks: { McpClient: 'type-mcp-client' }, desc: '取底层传输 client' },
+      { name: 'task_client()', params: '无', returns: '&McpTaskClient', returnsLinks: { McpTaskClient: 'type-mcp-task-client' }, desc: '取 task 能力适配' },
+      { name: 'set_on_reconnect(callback)', params: 'Option<OnReconnect>', paramsLinks: { OnReconnect: { id: 'type-sdk-mcp-client', def: 'OnReconnect' } }, returns: '()', desc: '替换重连回调（async）' },
+      { name: 'request_timeout()', params: '无', returns: 'Duration', desc: '解析请求超时：config 参数优先 → JNI 注入属性 → 默认 45s' },
+    ],
+    methodsTitle: '主要方法',
+    methodsNote: '协议方法（connect / disconnect / list_tools / call_tool / get_tool_info / list_resources / read_resource / server_path / send_custom_request）见 McpClient 页；task 方法（create_task / get_task / submit_task_result / fetch_final_result / call_tool_with_meta）见 McpTaskClientCapabilities 页。',
+    methodsNoteLinks: { McpClient: 'type-mcp-client', McpTaskClientCapabilities: 'type-mcp-task-client-capabilities' },
+    privateMethodsTitle: '内部方法（私有）',
+    privateMethods: [
+      { name: 'request_timeout_secs()', params: '无', returns: 'f32', desc: 'request_timeout() 的秒级 f32 视图，供协议方法取默认超时用' },
+      { name: 'effective_timeout(requested)', params: 'requested: f32', returns: 'f32', desc: 'Java 语义：显式正超时优先；requested ≤ 0 或等于 NO_TIMEOUT 时落回 request_timeout_secs()' },
+      { name: 'with_timeout(seconds, future)', params: 'seconds: f32, future: Future<Result<T, BaseError>>', returns: 'Result<T, BaseError>', desc: 'tokio::time::timeout 包装；超时构造 ToolExecutionError（含 server 名与秒数）' },
+      { name: 'is_connection_failure(error)', params: 'error: &BaseError', returns: 'bool', desc: '判断错误是否为连接失败类（触发自动重连的判据）' },
+      { name: 'reconnect_inner()', params: '无', returns: 'Result<(), BaseError>', desc: '断开后重连底层 inner（MCP-RECONNECT 日志），重连后触发 on_reconnect 刷新回调' },
+    ],
+    defsTitle: '相关定义',
+    defs: [
+      {
+        name: 'OnReconnect',
+        path: 'foundation/tool/mcp/client/sdk_mcp_client.rs:40',
+        desc: '重连回调的类型别名（sdk_mcp_client.rs 文件级定义，非 SdkMcpClient 内部）。含义：一个线程安全、可多处共享的回调函数——入参 server_id 字符串、无返回值（类比 Python 的 Callable[[str], None]，Arc = 共享指针，Send + Sync = 可跨线程）。from_config 注入的默认回调会调 Runner::resource_mgr 的 mark_mcp_tool_server_needs_refresh 标记该 server 工具列表刷新。',
+        descLinks: { mark_mcp_tool_server_needs_refresh: { id: 'type-resource-mgr', method: 'mark_mcp_tool_server_needs_refresh' } },
+        code: 'type OnReconnect = Arc<dyn Fn(String) + Send + Sync>;\n// 参数：server_id；调用时机：传输重连后',
+      },
+      {
+        name: 'set_request_timeout_override_seconds(seconds)',
+        path: 'foundation/tool/mcp/client/sdk_mcp_client.rs:220',
+        desc: '模块函数：全局覆盖请求超时秒数。',
+        code: 'pub fn set_request_timeout_override_seconds(seconds: u64)',
+      },
+    ],
+    analysisTitle: '设计分析（为什么两类并存、双 impl 不冗余）',
+    analysis: 'SdkMcpClient 与 McpTaskClient 各自实现 McpClient + McpTaskClientCapabilities 两个 trait，不是冗余，而是"镜像 Java 两个类 + Rust 类型系统的必然"：\n\n'
+      + '1. 两个 trait 互相独立，双 impl 是 Rust 的 downcast 替代：McpClient 与 McpTaskClientCapabilities 没有继承关系（都是独立 trait object）。Java 里 client instanceof McpTaskClientCapabilities 一句话就能从同一个对象拿到两个接口视图；Rust 没有跨 trait downcast，Arc<dyn McpClient> 与 Arc<dyn McpTaskClientCapabilities> 互不相通。要让"同一个客户端"同时以两个视图递给调用方（AsyncMcpTool::new 就同时接收 McpClient 视图与 task 能力视图），唯一办法就是同一个具体类型把两个 trait 都 impl 了。\n\n'
+      + '2. 两类的分工不同，各自镜像一个 Java 类：SdkMcpClient = 策略门面（镜像 Java SdkMcpClient）——McpClient impl 在委托之外包 lock 串行化 + effective_timeout + 连接失败重连（幂等重放、call_tool 非幂等只重连不重放）；McpTaskClientCapabilities impl 委托给内部 task_client，但同样包 lock / 超时 / 重连——删掉这个 impl 让调用方直接拿 task_client()，等于把重连/超时策略整个绕过去，行为就变了。McpTaskClient = 裸 task RPC 适配器（镜像 Java RustTaskMcpClient，JNI 反射桥）——Capabilities impl 是唯一业务实现点（经 send_custom_request 走 McpTaskRpcSteps）；McpClient impl 是纯 1:1 委托、零策略，这是"一对象两视图"在 Rust 里的实现成本，不是冗余。\n\n'
+      + '3. 接线分工：provider（sse / streamable_http）注册的是 SdkMcpClient 门面（镜像 Java McpTaskClientRegistrar 的 live wiring）；注册点在类型擦除前通过 create_with_task_view 同时产出两个视图，随 client 存进 McpServerResource → McpTool——duplex 工具升级与 resume 探测优先用这个携带视图（即门面自身的 task impl），拿不到时（stdio / openapi / playwright / 自定义 provider）才 McpTaskClient::new 现包。\n\n'
+      + '唯一"看起来像冗余"的是 McpTaskClient 的 McpClient 纯委托 impl——但它是 Rust 没有 instanceof 的替代方案，删掉它 duplex 就无法给 AsyncMcpTool 同时递两个视图；另一个可能的改法是让 McpTaskClientCapabilities 继承 McpClient（supertrait），但那会偏离 Java 两个接口互相独立的形态，现在的拆法正是逐行镜像 Java 的结果。',
+    analysisLinks: { McpClient: 'type-mcp-client', McpTaskClientCapabilities: 'type-mcp-task-client-capabilities', SdkMcpClient: 'type-sdk-mcp-client', McpTaskClient: 'type-mcp-task-client', AsyncMcpTool: 'type-async-mcp-tool', McpTaskRpcSteps: 'type-mcp-task-rpc-steps' },
+  },
+
+
+
+{
+    id: 'type-mcp-task-client',
+    module: '内部类',
+    name: 'McpTaskClient（task 能力适配器）',
+    method: '类型',
+    path: 'crates/openjiuwen-core/src/foundation/tool/mcp/task/mcp_task_client.rs:53',
+    summary: '把任意 McpClient 包装成双 trait 视图：McpClient（转发）+ McpTaskClientCapabilities（task RPC 走 send_custom_request）。',
+    highlight: true,
+    detail: 'duplex task 能力适配器：包装一个底层 McpClient，同一实例暴露两个 trait 视图。\n\n'
+      + '注意包装本身是无条件的——对任何 McpClient 都可执行 McpTaskClient::new(client)。'
+      + '但 task RPC 的实际可用性取决于底层 client 是否覆写 send_custom_request：'
+      + 'stdio / sse / streamable_http 覆写（task RPC 可用）；'
+      + 'openapi / playwright 走 McpClient 的默认实现，task 方法调用时返回 "send_custom_request is not supported" 错误。\n\n'
+      + '1. McpClient：全部方法转发给底层 client 字段（Arc<dyn McpClient>）；\n'
+      + '2. McpTaskClientCapabilities：task RPC（create_task / get_task / submit_task_result / fetch_final_result / call_tool_with_meta）——call_tool_with_meta 内联（Java SdkMcpClient.callToolOnce 同款，无 rpc_steps 对应）；其余 4 个委托 McpTaskRpcSteps 的唯一实现（fetch_final_result 先 get_task 再取结果，failed/cancelled → isError、优先内联 final_result）。\n\n'
+      + 'SdkMcpClient.task_client 即本类型：门面构造时 McpTaskClient::new(inner)——门面的 task impl 委托它；注册点携带视图后，sse / streamable_http 的生产 task 流走门面自身的 task impl（间接消费本字段）；本类型直接实例化仅在非门面 client 的 fallback 现包路径。\n\n'
+      + '发动方式（生产调用点）：\n'
+      + '1. AsyncMcpTool 构造（duplex_mcp_tool_adapter.rs）：resolve_duplex_mcp_tool 优先取 McpTool 携带的 task 视图（注册点 create_with_task_view 产出、门面自身的 impl），拿不到时才 McpTaskClient::new(client) 现包（stdio / openapi / playwright / 自定义 provider）；\n'
+      + '2. resume 时 getTask 探测（resolve_task_client_capabilities）：同款优先携带、fallback 现包。\n'
+      + '即：门面路径（sse / streamable_http）的 task 视图直接来自 SdkMcpClient；只有非门面 client 才用本类型现包。\n\n'
+      + '类型细节：Arc<dyn McpTaskClientCapabilities> 变量里的实际对象是 McpTaskClient——本类型同时实现 McpClient 与 McpTaskClientCapabilities，'
+      + 'Arc::new(McpTaskClient::new(...)) 赋给 trait object 变量时隐式强转（unsized coercion）擦除具体类型：'
+      + '对象是 McpTaskClient，视图是 McpTaskClientCapabilities（只能调 task RPC，看不到 client() 等特有方法），运行时仍分发到 McpTaskClient 的实现。',
+    detailLinks: { McpClient: 'type-mcp-client', McpTaskClientCapabilities: 'type-mcp-task-client-capabilities', SdkMcpClient: 'type-sdk-mcp-client', AsyncMcpTool: 'type-async-mcp-tool', McpTool: 'type-mcp-tool', stdio: { id: 'type-mcp-client-impls', def: 'StdioMcpClient' }, streamable_http: { id: 'type-mcp-client-impls', def: 'StreamableHttpMcpClient' }, sse: { id: 'type-mcp-client-impls', def: 'SseClient' }, openapi: { id: 'type-mcp-client-impls', def: 'OpenApiClient' }, playwright: { id: 'type-mcp-client-impls', def: 'PlaywrightClient' } },
+    request: [],
+    response: [],
+    fields: [
+      { name: 'client', type: 'Arc<dyn McpClient>', link: 'type-mcp-client', desc: '底层 client（双 trait 视图共享同一实例）' },
+    ],
+    methods: [
+      { name: 'new(client)', params: 'Arc<dyn McpClient>', paramsLinks: { McpClient: 'type-mcp-client' }, returns: 'Self', desc: '包装底层 client' },
+      { name: 'client()', params: '无', returns: '&Arc<dyn McpClient>', returnsLinks: { McpClient: 'type-mcp-client' }, desc: '取底层 client 引用' },
+    ],
+    analysisTitle: '设计分析（为什么两类并存、双 impl 不冗余）',
+    analysis: 'SdkMcpClient 与 McpTaskClient 各自实现 McpClient + McpTaskClientCapabilities 两个 trait，不是冗余，而是"镜像 Java 两个类 + Rust 类型系统的必然"：\n\n'
+      + '1. 两个 trait 互相独立，双 impl 是 Rust 的 downcast 替代：McpClient 与 McpTaskClientCapabilities 没有继承关系（都是独立 trait object）。Java 里 client instanceof McpTaskClientCapabilities 一句话就能从同一个对象拿到两个接口视图；Rust 没有跨 trait downcast，Arc<dyn McpClient> 与 Arc<dyn McpTaskClientCapabilities> 互不相通。要让"同一个客户端"同时以两个视图递给调用方（AsyncMcpTool::new 就同时接收 McpClient 视图与 task 能力视图），唯一办法就是同一个具体类型把两个 trait 都 impl 了。\n\n'
+      + '2. 两类的分工不同，各自镜像一个 Java 类：SdkMcpClient = 策略门面（镜像 Java SdkMcpClient）——McpClient impl 在委托之外包 lock 串行化 + effective_timeout + 连接失败重连（幂等重放、call_tool 非幂等只重连不重放）；McpTaskClientCapabilities impl 委托给内部 task_client，但同样包 lock / 超时 / 重连——删掉这个 impl 让调用方直接拿 task_client()，等于把重连/超时策略整个绕过去，行为就变了。McpTaskClient = 裸 task RPC 适配器（镜像 Java RustTaskMcpClient，JNI 反射桥）——Capabilities impl 是唯一业务实现点（经 send_custom_request 走 McpTaskRpcSteps）；McpClient impl 是纯 1:1 委托、零策略，这是"一对象两视图"在 Rust 里的实现成本，不是冗余。\n\n'
+      + '3. 接线分工：provider（sse / streamable_http）注册的是 SdkMcpClient 门面（镜像 Java McpTaskClientRegistrar 的 live wiring）；注册点在类型擦除前通过 create_with_task_view 同时产出两个视图，随 client 存进 McpServerResource → McpTool——duplex 工具升级与 resume 探测优先用这个携带视图（即门面自身的 task impl），拿不到时（stdio / openapi / playwright / 自定义 provider）才 McpTaskClient::new 现包。\n\n'
+      + '唯一"看起来像冗余"的是 McpTaskClient 的 McpClient 纯委托 impl——但它是 Rust 没有 instanceof 的替代方案，删掉它 duplex 就无法给 AsyncMcpTool 同时递两个视图；另一个可能的改法是让 McpTaskClientCapabilities 继承 McpClient（supertrait），但那会偏离 Java 两个接口互相独立的形态，现在的拆法正是逐行镜像 Java 的结果。',
+    analysisLinks: { McpClient: 'type-mcp-client', McpTaskClientCapabilities: 'type-mcp-task-client-capabilities', SdkMcpClient: 'type-sdk-mcp-client', McpTaskClient: 'type-mcp-task-client', AsyncMcpTool: 'type-async-mcp-tool', McpTaskRpcSteps: 'type-mcp-task-rpc-steps' },
+  },
+
+{
+    id: 'type-mcp-task-rpc-steps',
+    module: '内部类',
+    name: 'McpTaskRpcSteps（task RPC 步骤）',
+    method: '类型',
+    path: 'crates/openjiuwen-core/src/foundation/tool/mcp/task/mcp_task_rpc_steps.rs',
+    summary: 'step-wise task RPC 原语：RPC 生命周期 4 步 + elicitation 辅助 6 函数 + 直接结果折叠。',
+    highlight: true,
+    detail: 'step-wise task RPC 原语（McpTaskJsonRpc 的上层）：每个函数 = 一次 build_* 参数构造 + send_custom_request 发出 + parse / 折叠响应。\n\n'
+      + 'RPC 生命周期（4 个 async）：create_task 建任务（direct 结果折叠为终态）、get_task 轮询、submit_task_update 提交输入响应、fetch_final_result 取最终结果（failed/cancelled → isError 结果；优先内联 final_result）。\n\n'
+      + 'elicitation 辅助（6 个）：build_elicit_request 生成提问表单（服务端没给可用 params 时回退通用文案 + 空 schema）、first_elicitation / has_outstanding_elicitation / first_elicitation_key 定位首个待答请求、input_responses_for_elicit_result / elicit_response_for_key 按 key 回填答案。\n\n'
+      + '与 McpTaskClientCapabilities 的关系（对齐 Java 三层结构）：trait 的 McpTaskClient 实现委托本模块，本模块是 4 个 RPC 体的唯一实现：\n'
+      + '1. create_task / get_task：trait 直接委托；\n'
+      + '2. 提交输入响应：trait 的 submit_task_result = submit_task_update + 追拉 get_task（两连发，Java SdkMcpClient.submitTaskResult 同款）；\n'
+      + '3. fetch_final_result：trait 版先 get_task 取状态再委托本模块（Java SdkMcpClient.fetchFinalResult 同款）——failed/cancelled → isError 特判、优先内联 final_result、最后 fallback tasks/result。\n'
+      + 'normalize_response（null → {}，镜像 McpSdkRpcSupport.sendRequest 的 null→空 map）统一在本模块的解析路径上。生产链路：AsyncMcpTool → McpTaskClient（trait）→ 本模块；elicitation 辅助 6 函数被 runner 使用。',
+    detailLinks: { McpTaskJsonRpc: 'type-mcp-task-json-rpc', McpClient: 'type-mcp-client', McpTaskState: 'type-mcp-task-state', McpTaskClientCapabilities: 'type-mcp-task-client-capabilities', McpTaskClient: 'type-mcp-task-client', SdkMcpClient: 'type-sdk-mcp-client', McpSdkRpcSupport: { id: 'type-mcp-task-rpc-steps', def: 'McpSdkRpcSupport' }, AsyncMcpTool: 'type-async-mcp-tool' },
+    request: [],
+    response: [],
+    methodsGroups: [
+      {
+        title: 'RPC 生命周期（4 个 async）',
+        rows: [
+          { name: 'create_task(client, tool_name, arguments, meta, timeout)', params: '&dyn McpClient, &str, &Value, Option<&Value>, f32', paramsLinks: { McpClient: 'type-mcp-client' }, returns: 'Result<McpTaskState, BaseError>', returnsLinks: { McpTaskState: 'type-mcp-task-state' }, desc: 'task-augmented tools/call 建任务；直接 CallToolResult（服务端跳过任务生命周期）折叠为终态 completed 状态' },
+          { name: 'get_task(client, task_id)', params: '&dyn McpClient, &str', paramsLinks: { McpClient: 'type-mcp-client' }, returns: 'Result<McpTaskState, BaseError>', returnsLinks: { McpTaskState: 'type-mcp-task-state' }, desc: 'tasks/get 轮询任务状态' },
+          { name: 'submit_task_update(client, task_id, input_responses)', params: '&dyn McpClient, &str, &Value', paramsLinks: { McpClient: 'type-mcp-client' }, returns: 'Result<(), BaseError>', desc: 'tasks/update 提交 inputResponses（服务端返回空确认，只暴露传输错误）' },
+          { name: 'fetch_final_result(client, task)', params: '&dyn McpClient, &McpTaskState', paramsLinks: { McpClient: 'type-mcp-client', McpTaskState: 'type-mcp-task-state' }, returns: 'Result<Value, BaseError>', desc: '取最终 CallToolResult：failed/cancelled → 状态消息作 isError 结果；否则优先内联 final_result（对象紧凑化、标量转 text content），无则 tasks/result' },
+        ],
+      },
+      {
+        title: 'elicitation 辅助（6 个）',
+        rows: [
+          { name: 'build_elicit_request(task)', params: '&McpTaskState', paramsLinks: { McpTaskState: 'type-mcp-task-state' }, returns: 'ElicitFormRequest', returnsLinks: { ElicitFormRequest: { id: 'type-mcp-elicit-support', def: 'ElicitFormRequest' } }, desc: '从任务首个待答 elicitation 生成提问表单（message + requestedSchema）；服务端没给可用 params 时回退通用文案 + 空 schema' },
+          { name: 'first_elicitation(task)', params: '&McpTaskState', paramsLinks: { McpTaskState: 'type-mcp-task-state' }, returns: 'Option<InputRequestEntry>', returnsLinks: { InputRequestEntry: { id: 'type-mcp-task-json-rpc', def: 'InputRequestEntry' } }, desc: '任务首个待答 elicitation 条目，无则 None' },
+          { name: 'has_outstanding_elicitation(task)', params: '&McpTaskState', paramsLinks: { McpTaskState: 'type-mcp-task-state' }, returns: 'bool', desc: '任务是否在等 elicitation 响应' },
+          { name: 'first_elicitation_key(task)', params: '&McpTaskState', paramsLinks: { McpTaskState: 'type-mcp-task-state' }, returns: 'Option<String>', desc: '首个待答 elicitation 的 key（回填对齐用）' },
+          { name: 'input_responses_for_elicit_result(task, result)', params: '&McpTaskState, &ElicitResult', paramsLinks: { McpTaskState: 'type-mcp-task-state', ElicitResult: { id: 'type-mcp-elicit-support', def: 'ElicitResult' } }, returns: 'Value', desc: '任务首个 elicitation 的完整 inputResponses payload；无待答时防御返回 {}' },
+          { name: 'elicit_response_for_key(elicitation, result)', params: '&InputRequestEntry, &ElicitResult', paramsLinks: { InputRequestEntry: { id: 'type-mcp-task-json-rpc', def: 'InputRequestEntry' }, ElicitResult: { id: 'type-mcp-elicit-support', def: 'ElicitResult' } }, returns: 'Value', desc: '单 key 的 inputResponses：{<key>: {action, content?}}' },
+        ],
+      },
+      {
+        title: '其他（5 个）',
+        rows: [
+          { name: 'normalize_response(response)', params: 'Value', returns: 'Value', desc: 'null 响应归一 {}（镜像 Java McpSdkRpcSupport.sendRequest 的 null→空 map）；本模块解析路径统一过它（pub(crate)）' },
+          { name: 'direct_as_completed_state(direct_response)', params: 'Value', returns: 'McpTaskState', returnsLinks: { McpTaskState: 'type-mcp-task-state' }, desc: '直接 CallToolResult 折叠为 completed 状态（合成 direct- 前缀 task_id，结果内联 final_result）' },
+          { name: 'deterministic_hash(s)', params: '&str', returns: 'u64', desc: '稳定哈希（DefaultHasher 固定种子，同输入同输出）——direct_as_completed_state 合成 direct- 前缀 task id 用（私有）' },
+          { name: 'is_java_blank(s)', params: '&str', returns: 'bool', desc: 'Java String.isBlank() 语义：空串或全空白（私有）' },
+          { name: 'scalar_text_content(value)', params: '&Value', returns: 'String', desc: 'Java String.valueOf 语义：JSON 字符串去引号原样、其他 to_string——标量 final_result 转 text content 用（私有）' },
+        ],
+      },
+    ],
+    examples: [
+      { text: '6 个函数的生产调用点全在 mcp_async_task_runner.rs handle_input_required（任务 input_required 时的处理链）：\n① has_outstanding_elicitation 判定有无待答请求（无 → fail）→ ② build_elicit_request 生成提问表单 → ③ first_elicitation_key 取回填对齐用的 key，\n表单与 key 登记进 McpPendingInputRegistry 并发布 input_required 进度事件 → 等 input_resp 到达 → ④ input_responses_for_elicit_result 把 LLM 答复转成回填 payload → 提交 tasks/update。', links: { McpPendingInputRegistry: 'type-mcp-pending-input-registry' }, code: '// mcp_async_task_runner.rs handle_input_required（:183-339 简化）\nif !rpc_steps::has_outstanding_elicitation(&task) {\n    // 无待答 elicitation 条目：无法路由异步响应 → fail\n}\nlet elicit_request = rpc_steps::build_elicit_request(&task);      // 提问表单\nlet elicitation_key = rpc_steps::first_elicitation_key(&task);    // 回填对齐用 key\nMcpPendingInputRegistry::instance().register(PendingMcpInput::new(\n    correlation_id, task.task_id.clone(), session_id, tool_name,\n    elicitation_key.unwrap_or_default(), elicit_request.clone(), Some(response_tx),\n));\npublish_input_required_notification(ctx, &task.task_id, &correlation_id, &tool_name, &elicit_request).await;\n\n// …await_input_content 等到用户答复 content…\nlet result = elicit_accept(content);\nlet input_responses = rpc_steps::input_responses_for_elicit_result(&task, &result);\nmcp_client.submit_task_result(&task.task_id, &input_responses).await?;   // tasks/update' },
+      { text: 'first_elicitation 与 elicit_response_for_key 没有独立调用方——它们是被其余函数内部复用的底层：\nhas_outstanding_elicitation / first_elicitation_key / input_responses_for_elicit_result 都以 first_elicitation(task) 开头；\ninput_responses_for_elicit_result 命中条目后把 result 交给 elicit_response_for_key 生成单 key payload。', code: '// rpc_steps 内部实现（mcp_task_rpc_steps.rs:197-234 简化）\npub fn has_outstanding_elicitation(task: &McpTaskState) -> bool {\n    first_elicitation(task).is_some()\n}\npub fn first_elicitation_key(task: &McpTaskState) -> Option<String> {\n    first_elicitation(task).map(|e| e.key)\n}\npub fn input_responses_for_elicit_result(task: &McpTaskState, result: &ElicitResult) -> Value {\n    match first_elicitation(task) {\n        None => json!({}),                          // 防御：无待答 → 空对象\n        Some(entry) => elicit_response_for_key(&entry, result),   // {<key>: {action, content?}}\n    }\n}' },
+    ],
+    defs: [
+      {
+        name: 'McpSdkRpcSupport',
+        path: 'openjiuwen_extension/.../core/foundation/tool/mcp/task/McpSdkRpcSupport.java:24',
+        desc: 'Java 侧反射支持（Jiuwen-BBP 自有类，非三方 SDK）：经已初始化的 McpSyncClient 发自定义 JSON-RPC——sendRequest 返回 Map（null → 空 map）、sendToolResultRequest 返回 CallToolResult；实现靠反射钻进 SDK 的 delegate/initializer/mcpSession 调 sendRequest。rust 侧不需要它：send_custom_request 是真 trait 方法，直发即可。',
+        code: 'static Map<String, Object> sendRequest(McpSyncClient, String method, Object params)\nstatic McpSchema.CallToolResult sendToolResultRequest(McpSyncClient, String method, Object params)',
+      },
+    ],
+    java: {
+      name: 'McpTaskRpcSteps（final class，静态方法）',
+      location: 'AsyncMcpTool / runner 的 RPC 步骤集',
+      def: 'openjiuwen_extension/.../core/foundation/tool/mcp/task/McpTaskRpcSteps.java:20',
+      note: '方法一一对应；Java 经 McpSyncClient + 反射（McpSdkRpcSupport），rust 经 send_custom_request 直发，传输层解耦。',
+    },
   },
 
 
@@ -514,73 +723,16 @@ example: '// 真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:8
       + 'AsyncMcpTool 持有一个本 trait 的视图（task_client），task 模式的分支全部经它执行：'
       + 'call_tool_with_meta 带 _meta 直调、create_task 建任务并返回初始状态、get_task 拉状态、submit_task_result 提交结果/elicitation 响应、fetch_final_result 取完成任务的最终 CallToolResult。',
     detailLinks: { McpClient: 'type-mcp-client', AsyncMcpTool: 'type-async-mcp-tool' },
-    example: '// 总览：5 个方法由 duplex 层驱动，宿主（bbp_demo）不直接调用。\n'
-      + '//   消费方：AsyncMcpTool 持 task_client: Arc<dyn McpTaskClientCapabilities>，任务生命周期由它 + mcp_async_task_runner 后台轮询驱动。\n'
-      + '//   实现方：McpTaskClient（直连适配器：每个方法都经 send_custom_request 发 JSON-RPC）；\n'
-      + '//           SdkMcpClient（包装层：全局锁 / 有效超时 / 连接失败重连，差异见文末）。\n'
-      + '//\n'
-      + '// ① call_tool_with_meta —— 直连分支：带 _meta 的普通 tools/call\n'
-      + '//   调用方 AsyncMcpTool::call_tool_direct（async_mcp_tool.rs:418-432），\n'
-      + '//   requires_task_mode == false 走这里；空 _meta 剥掉不传\n'
-      + 'let meta = if meta_empty { None } else { request_meta };\n'
-      + 'self.task_client\n'
-      + '    .call_tool_with_meta(self.card.base.name(), arguments, meta, timeout)\n'
-      + '    .await?;\n'
-      + '//   底层（mcp_task_client.rs:138-157）：tools/call 带 task.ttl + _meta；\n'
-      + '//   响应是直接 CallToolResult → 原样返回；是 task state → 返回 state.final_result（unwrap_or_default）\n'
-      + '//\n'
-      + '// ② create_task —— task 模式建任务\n'
-      + '//   调用方 AsyncMcpTool::maybe_invoke_async_task（async_mcp_tool.rs:302-317）：\n'
-      + 'let initial_task = match self.task_client\n'
-      + '    .create_task(self.card.base.name(), &arguments, request_meta, timeout)\n'
-      + '    .await\n'
-      + '{\n'
-      + '    Ok(t) => t,\n'
-      + '    Err(e) => { ctx.unregister().await; return Ok(Value::Null); }  // 建任务失败\n'
-      + '};\n'
-      + '//   若 initial_task 已终态且带 final_result → 快速路径直接结算返回；\n'
-      + '//   否则 rebind mcp_task_id，tokio::spawn(poll_until_terminal) 后台轮询并 bind_executor_thread，\n'
-      + '//   delegated 模式回 A2A handoff 占位，普通模式回异步占位。\n'
-      + '//   底层：task-augmented tools/call（task.ttl = DEFAULT_TASK_TTL_MS + _meta）；\n'
-      + '//   响应是直接 CallToolResult → 合成 completed 状态（task_id 前缀 direct-）\n'
-      + '//\n'
-      + '// ③ get_task —— 拉当前状态（tasks/get），轮询与守卫的主力\n'
-      + '//   3a. 主轮询循环（mcp_async_task_runner.rs:156，poll_until_terminal 每轮末尾）\n'
-      + 'let next = mcp_client.get_task(&task.task_id).await?;\n'
-      + '//   3b. working 首次进度发布前的状态校验（runner.rs:132）\n'
-      + '//   3c. await_input_content 等 input_resp 时的周期终态检查（runner.rs:424）：终态则释放 registry 返回 None\n'
-      + '//   3d. 输入超时兜底（runner.rs:273/314）：取最新快照，已终态直接按终态结算\n'
-      + '//   3e. resume 守卫（mcp_pending_input_resume_guard.rs:33，validate_resume_target）：\n'
-      + '//       恢复前校验任务仍在 input_required，终态 / 非 input_required → TASK_UNAVAILABLE\n'
-      + '//\n'
-      + '// ④ submit_task_result —— 挂起任务的用户输入提交\n'
-      + '//   调用方 mcp_async_task_runner.rs handle_input_required 两条路径（委托 288 / 本机 337）：\n'
-      + 'let result = elicit_accept(content);\n'
-      + 'let input_responses = rpc_steps::input_responses_for_elicit_result(&task, &result);\n'
-      + 'mcp_client.submit_task_result(&task.task_id, &input_responses).await?;\n'
-      + '//   底层：tasks/update 提交 → 再 get_task 拉最新状态（两连发，都 NO_TIMEOUT）\n'
-      + '//\n'
-      + '// ⑤ fetch_final_result —— 完成后取最终 CallToolResult\n'
-      + '//   调用方 mcp_async_task_runner.rs on_terminal（runner.rs:505），仅 status == Completed：\n'
-      + 'match mcp_client.fetch_final_result(&task.task_id).await {\n'
-      + '    Ok(final_result) => {\n'
-      + '        if call_tool_result_is_error(&final_result) {\n'
-      + '            ctx.fail(Some(&err)).await;                       // isError=true → 失败事件\n'
-      + '        } else {\n'
-      + '            let text = extract_result_text(&final_result);\n'
-      + '            ctx.complete(Some(&text), task.pending_user_choice).await;  // 最后一轮 LLM + SSE 发布\n'
-      + '        }\n'
-      + '    }\n'
-      + '    Err(err) => ctx.fail(Some(&err)).await,\n'
-      + '}\n'
-      + '//   底层：tasks/result（NO_TIMEOUT），to_call_tool_result 把空响应折叠为 isError 结果\n'
-      + '//\n'
-      + '// 包装层差异（SdkMcpClient，sdk_mcp_client.rs:374-479）：\n'
-      + '//   get_task / fetch_final_result 连接失败 → 重连后重试一次；\n'
-      + '//   call_tool_with_meta / create_task / submit_task_result 连接失败 → 重连后直接返回错误。\n'
-      + '//\n'
-      + '// 生命周期：create_task → get_task 轮询 →（input_required）submit_task_result →\n'
-      + '//   轮询至完成 → fetch_final_result；requires_task_mode 为 false 时走 ① 直连。',
+    examples: [
+      { text: '总览：5 个方法由 duplex 层驱动，宿主（bbp_demo）不直接调用。\n消费方：AsyncMcpTool 持 task_client: Arc<dyn McpTaskClientCapabilities>，任务生命周期由它 + mcp_async_task_runner 后台轮询驱动。\n实现方：McpTaskClient 委托 McpTaskRpcSteps（4 个 RPC 体的唯一实现）；SdkMcpClient 包装层叠锁 / 超时 / 重连（差异见最后一段）。', links: { AsyncMcpTool: 'type-async-mcp-tool', McpTaskClient: 'type-mcp-task-client', McpTaskRpcSteps: 'type-mcp-task-rpc-steps', SdkMcpClient: 'type-sdk-mcp-client' } },
+      { text: '① call_tool_with_meta —— 唯一内联方法（不经 rpc_steps，Java SdkMcpClient.callToolOnce 同款）。\n调用方 AsyncMcpTool::call_tool_direct（async_mcp_tool.rs:418-432）：requires_task_mode == false 走这里，空 _meta 剥掉不传。\n实现用的三个 wire 函数——build_task_tool_call_params / is_direct_tool_result / parse_task_state——都来自 McpTaskJsonRpc（mcp_task_json_rpc.rs，可点跳）。\n底层 wire：tools/call 带 task.ttl + _meta；响应是直接 CallToolResult → 原样返回；是 task state → 返回 state.final_result（unwrap_or_default）。', links: { SdkMcpClient: 'type-sdk-mcp-client', AsyncMcpTool: 'type-async-mcp-tool', CallToolResult: { id: 'type-mcp-task-json-rpc', def: 'CallToolResult' }, McpTaskJsonRpc: 'type-mcp-task-json-rpc', build_task_tool_call_params: { id: 'type-mcp-task-json-rpc', method: 'build_task_tool_call_params' }, is_direct_tool_result: { id: 'type-mcp-task-json-rpc', method: 'is_direct_tool_result' }, parse_task_state: { id: 'type-mcp-task-json-rpc', method: 'parse_task_state' } }, code: '// 调用方（async_mcp_tool.rs:418-432 简化）\nlet meta = if meta_empty { None } else { request_meta };\nself.task_client\n    .call_tool_with_meta(self.card.base.name(), arguments, meta, timeout)\n    .await?;\n\n// 实现（mcp_task_client.rs:130-147 简化）\nlet params = build_task_tool_call_params(tool_name, arguments, DEFAULT_TASK_TTL_MS, meta);\nlet response = rpc_steps::normalize_response(\n    self.client.send_custom_request("tools/call", &params, timeout).await?,\n);\nif is_direct_tool_result(&response) {\n    return Ok(response);                       // 直接 CallToolResult 原样返回\n}\nlet state = parse_task_state(&response).map_err(|e| build_error(StatusCode::ToolMcpExecutionError, e))?;\nOk(state.final_result.unwrap_or_default())    // task state → 取 final_result' },
+      { text: '② create_task —— 委托 rpc_steps::create_task（task-augmented tools/call 建任务）。\n调用方 AsyncMcpTool::maybe_invoke_async_task（async_mcp_tool.rs:302-317）：失败 → ctx.unregister() 返回 Null；\n已终态且带 final_result → 快速路径直接结算；否则 rebind mcp_task_id、tokio::spawn(poll_until_terminal) 后台轮询并 bind_executor_thread，\ndelegated 模式回 A2A handoff 占位、普通模式回异步占位。', links: { AsyncMcpTool: 'type-async-mcp-tool' }, code: '// trait 实现：委托（mcp_task_client.rs:157-162）\nrpc_steps::create_task(self.client.as_ref(), tool_name, arguments, meta, timeout).await\n\n// rpc_steps::create_task 体（mcp_task_rpc_steps.rs）\nlet params = json_rpc::build_task_tool_call_params(tool_name, arguments, DEFAULT_TASK_TTL_MS, meta);\nlet response = client.send_custom_request("tools/call", &params, timeout).await?;\nif json_rpc::is_direct_tool_result(&response) {\n    return Ok(direct_as_completed_state(response));   // 直接结果 → 合成 completed（direct- 前缀）\n}\njson_rpc::parse_task_state(&response).map_err(|e| build_error(StatusCode::ToolMcpExecutionError, e))' },
+      { text: '③ get_task —— 委托 rpc_steps::get_task（tasks/get，NO_TIMEOUT）。\n调用方 5 处：主轮询循环（mcp_async_task_runner.rs:156）、working 首次进度发布前校验（:132）、\n等 input_resp 时的周期终态检查（:424）、输入超时兜底（:273/314）、resume 守卫（mcp_pending_input_resume_guard.rs:33：恢复前校验仍在 input_required，否则 TASK_UNAVAILABLE）。', code: '// trait 实现：委托（mcp_task_client.rs:167-169）\nrpc_steps::get_task(self.client.as_ref(), task_id).await\n\n// rpc_steps::get_task 体（mcp_task_rpc_steps.rs）\nlet params = json_rpc::build_get_task_params(task_id);\nlet response = client.send_custom_request("tasks/get", &params, NO_TIMEOUT).await?;\njson_rpc::parse_task_state(&response).map_err(|e| build_error(StatusCode::ToolMcpExecutionError, e))\n\n// 主轮询（mcp_async_task_runner.rs:156）\nlet next = mcp_client.get_task(&task.task_id).await?;' },
+      { text: '④ submit_task_result —— submit_task_update + 追拉 get_task（两连发，返回更新后状态）。\n调用方 mcp_async_task_runner.rs handle_input_required 两条路径（委托 :288 / 本机 :337）：\nelicit_accept(content) → input_responses_for_elicit_result(&task, &result) → 提交。', links: { elicit_accept: { id: 'type-mcp-elicit-support', method: 'accept' }, input_responses_for_elicit_result: { id: 'type-mcp-task-rpc-steps', method: 'input_responses_for_elicit_result' } }, code: '// 调用方（mcp_async_task_runner.rs:334-338 简化）\nlet result = elicit_accept(content);\nlet input_responses = rpc_steps::input_responses_for_elicit_result(&task, &result);\nmcp_client.submit_task_result(&task.task_id, &input_responses).await?;\n\n// trait 实现：两连发（mcp_task_client.rs:175-181）\nrpc_steps::submit_task_update(self.client.as_ref(), task_id, response_payload).await?;\nself.get_task(task_id).await   // tasks/update → tasks/get\n\n// rpc_steps::submit_task_update 体\nlet params = json_rpc::build_task_update_params(task_id, input_responses);\nclient.send_custom_request("tasks/update", &params, NO_TIMEOUT).await?;' },
+      { text: '⑤ fetch_final_result —— 先 get_task 取状态，再委托 rpc_steps::fetch_final_result(client, &task)：\nfailed/cancelled → 状态消息作 isError 结果；优先内联 final_result（对象紧凑化、标量转 text content）；最后 fallback tasks/result。\n调用方 mcp_async_task_runner.rs on_terminal（:505）仅 status == Completed：isError → ctx.fail，否则取文本 → ctx.complete（最后一轮 LLM + SSE 发布）。', code: '// trait 实现（mcp_task_client.rs:186-190）\nlet task = self.get_task(task_id).await?;\nrpc_steps::fetch_final_result(self.client.as_ref(), &task).await\n\n// 调用方（mcp_async_task_runner.rs:505-528 简化）\nmatch mcp_client.fetch_final_result(&task.task_id).await {\n    Ok(final_result) => {\n        if call_tool_result_is_error(&final_result) {\n            ctx.fail(Some(&err)).await;                    // isError=true → 失败事件\n        } else {\n            let text = extract_result_text(&final_result);\n            ctx.complete(Some(&text), task.pending_user_choice).await;\n        }\n    }\n    Err(err) => ctx.fail(Some(&err)).await,\n}' },
+      { text: '包装层差异（SdkMcpClient，sdk_mcp_client.rs:374-479）：\nget_task / fetch_final_result 连接失败 → 重连后重试一次；\ncall_tool_with_meta / create_task / submit_task_result 连接失败 → 重连后直接返回错误。', links: { SdkMcpClient: 'type-sdk-mcp-client' } },
+      { text: '生命周期：create_task → get_task 轮询 →（input_required）submit_task_result → 轮询至完成 → fetch_final_result；\nrequires_task_mode 为 false 时走 ① 直连。' },
+    ],
     request: [],
     response: [],
     methods: [
@@ -612,28 +764,47 @@ example: '// 真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:8
       + '2. optional：两种模式都可以，调用方自选；\n'
       + '3. forbidden：不支持任务模式，只能普通直连调用。\n\n'
       + '服务器未声明该属性时字段为 None，序列化时整个 key 不输出（而非输出 null），保持与服务器声明一致；解析时缺失/空值按 forbidden 处理（McpTaskSupportMode::from_value）。\n\n'
+      + '协议落地链路：MCP 服务器在 tools/list 响应的 Tool 对象里声明 execution.taskSupport（协议层字符串枚举）→ rmcp 反序列化为 Tool.execution: Option<ToolExecution>（ToolExecution.task_support: Option<TaskSupport> 枚举，serde camelCase/lowercase 映射）→ 本仓 resolve_tool_task_support 读取（优先 execution.taskSupport；fallback 部分服务器/Java SDK 发出的 _meta.execution.taskSupport，serde_json 反序列化成 rmcp TaskSupport）→ 转字符串存 task_support 字段 → 消费方 McpTaskSupportMode::from_value 类型化。本仓代码从不构造 ToolExecution——客户端侧它是 rmcp 反序列化 tools/list 响应的产物（rmcp 自带的 new()/from_raw()/with_task_support() 是服务端构造辅助）。\n\n'
       + '消费方：AsyncMcpTool.requires_task_mode——force_mcp_tasks 为 true 或 task_support=required 时走任务模式；McpTaskToolCards 工具类做 upgrade / requires_task_mode 判断（mcp.task 直连链路）。',
+    detailLinks: { McpToolCard: 'type-mcp-tool-card', AsyncMcpTool: 'type-async-mcp-tool', McpTaskToolCards: 'type-mcp-task-tool-cards', McpTaskSupportMode: { id: 'type-mcp-task-tool-card', def: 'McpTaskSupportMode' }, ToolExecution: { id: 'type-rmcp-tool-execution', def: 'ToolExecution' }, TaskSupport: { id: 'type-rmcp-tool-execution', def: 'TaskSupport' }, resolve_tool_task_support: { id: 'type-mcp-client-impls', def: 'StdioMcpClient' } },
     request: [],
     response: [],
     fields: [
       { name: 'base', type: 'McpToolCard', link: 'type-mcp-tool-card', desc: '内嵌原始 MCP 卡（flatten 序列化平铺）' },
-      { name: 'task_support', type: 'Option<String>', desc: '对应 MCP 协议工具声明里的 execution.taskSupport 属性：required（必须任务模式）/ optional（两种皆可）/ forbidden（仅直连）；服务器未声明时为 None，序列化不输出该 key' },
+      { name: 'task_support', type: 'Option<String>', desc: '对应 MCP 协议工具声明里的 execution.taskSupport 属性（协议层字符串枚举：required / optional / forbidden）。本字段存 wire 原值 String——不是 McpTaskSupportMode 枚举（枚举是消费时的类型化解析视图，见下方定义块）；服务器未声明时为 None，序列化不输出该 key' },
     ],
     defsTitle: '相关结构定义',
     defs: [
       {
         name: 'McpTaskSupportMode',
         path: 'foundation/tool/mcp/task/mcp_task_support_mode.rs:8',
-        desc: 'task_support 的类型化枚举：Required / Optional / Forbidden。from_value：空/空白 → Forbidden；trim + 小写后匹配 "required" / "optional"，其余 → Forbidden。',
+        desc: 'task_support 的类型化枚举（镜像 Java McpTaskSupportMode）——对协议 execution.taskSupport 字符串的类型化解析视图，不是协议属性的原生类型。三层关系：协议字符串（MCP spec）→ rmcp TaskSupport 枚举（Tool.execution / ToolExecution.task_support，serde lowercase）→ 本枚举（from_value 解析，as_str 与 from_value 互逆）。from_value：空/空白 → Forbidden；trim + 小写后匹配 "required" / "optional"，其余 → Forbidden。',
+        descLinks: { ToolExecution: { id: 'type-rmcp-tool-execution', def: 'ToolExecution' }, TaskSupport: { id: 'type-rmcp-tool-execution', def: 'TaskSupport' } },
         code: 'pub enum McpTaskSupportMode {\n    Required,\n    Optional,\n    Forbidden,\n}\n// from_value(raw: &str) -> Self\n// as_str() 与 from_value 互逆',
       },
     ],
-example: '// 真实调用点：jiuwen-va/src-tauri/src/bbp_demo.rs:798-813（build_runtime 内）\n// Media MCP 工具注册后，校验 ui_agent 的 task 模式声明\nlet ui_agent_task_support = tools\n    .iter()\n    .find(|tool| tool.card().name() == \"ui_agent\")\n    .and_then(|tool| tool.as_mcp_tool())          // Arc<dyn Tool> → &McpTool\n    .and_then(|tool| upgrade_mcp_task_card(tool.mcp_card().clone()).task_support);\n//  ↑ McpToolCard → McpTaskToolCard（upgrade 从 TASK_SUPPORT_BY_TOOL_ID 注册表回填 task_support），\n//    再取 .task_support 字段校验：必须为 \"required\"，否则拒绝启动（防伪提交）\nif !ui_agent_task_support\n    .as_deref()\n    .is_some_and(|mode| mode.eq_ignore_ascii_case(\"required\"))\n{ return Err(format!(\"ui_agent 未声明 execution.taskSupport=required（当前值：{:?}）\", ui_agent_task_support)); }',
+    examples: [
+      {
+        text: '真实调用点：jiuwen-va/src-tauri/src/bbp_demo.rs:780-783（build_runtime 内）。构造 Media MCP server 条目（streamable_http 传输），经 build_mcp_tools 注册工具——内部并发 connect_one（create_client → connect → list_tools → 逐工具包装 McpTool，见 McpTool 页示例），随后做工具完整性检查（ui_agent 与 notify_sa_msg 必须都在）。',
+        links: { McpTool: 'type-mcp-tool' },
+        code: 'let media_server = crate::config::McpServerEntry {\n    server_id: "media-agent-mcp".into(),\n    server_name: "media-agent-mcp".into(),\n    server_path: String::new(),\n    client_type: "streamable_http".into(),\n    params: json!({"url": media_mcp_url}),\n    enabled: true,\n};\nlet tools = crate::tools::mcp::build_mcp_tools(&[media_server]).await;',
+      },
+      {
+        text: '注册完成后（bbp_demo.rs:795-800），校验 ui_agent 的 task 模式声明——防止 task-only 工具静默降级成同步 tools/call 直连。链上各步：as_mcp_tool 把 Arc<dyn Tool> 下转成 &McpTool；mcp_card() 取原始 McpToolCard；upgrade_mcp_task_card 从 TASK_SUPPORT_BY_TOOL_ID 注册表回填 task_support，得到 McpTaskToolCard。',
+        links: { Tool: 'type-tool-trait', McpTool: 'type-mcp-tool', McpToolCard: 'type-mcp-tool-card', McpTaskToolCard: 'type-mcp-task-tool-card' },
+        code: 'let ui_agent_task_support = tools\n    .iter()\n    .find(|tool| tool.card().name() == "ui_agent")\n    .and_then(|tool| tool.as_mcp_tool())\n    .and_then(|tool| upgrade_mcp_task_card(tool.mcp_card().clone()).task_support);',
+      },
+      {
+        text: '取 .task_support 字段校验：必须为 "required"，否则拒绝启动（防伪提交）。',
+        code: 'if !ui_agent_task_support\n    .as_deref()\n    .is_some_and(|mode| mode.eq_ignore_ascii_case("required"))\n{\n    return Err(format!(\n        "BBP Media MCP 的 ui_agent 未声明 execution.taskSupport=required（当前值：{:?}）；拒绝以同步模式运行以避免伪提交",\n        ui_agent_task_support\n    ));\n}',
+      },
+    ],
     java: {
       name: 'McpTaskToolCard（类，extends McpToolCard）',
       location: 'AsyncMcpTool 的扩展卡字段',
       def: 'openjiuwen_extension/.../core/foundation/tool/mcp/task/McpTaskToolCard.java:19',
       note: 'Rust 侧以组合替代继承：flatten 内嵌 McpToolCard，JSON 形态一致。',
+      noteLinks: { McpToolCard: 'type-mcp-tool-card' },
     },
   },
 
@@ -703,7 +874,7 @@ example: '// 真实调用点：jiuwen-va/src-tauri/src/bbp_demo.rs:798-813（bui
     module: '内部数据结构',
     name: 'McpServerResource（MCP server 资源条目）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/runner/resource.rs:234',
+    path: 'crates/openjiuwen-core/src/runner/resource.rs:235',
     summary: 'ResourceMgr.mcp_server_resources 的条目：配置 + 存活 client + 已发现工具 id + 刷新时机。',
     detail: '注册的 MCP server 资源条目（ResourceMgr.mcp_server_resources 按 server_id 存）。\n\n'
       + 'get_mcp_tools / get_mcp_tool_infos 按它的 tool_ids 从 tools 注册表取工具；'
@@ -713,6 +884,7 @@ example: '// 真实调用点：jiuwen-va/src-tauri/src/bbp_demo.rs:798-813（bui
     fields: [
       { name: 'config', type: 'McpServerConfig', link: 'type-mcp-server-config', desc: 'server 配置' },
       { name: 'client', type: 'Arc<dyn McpClient>', link: 'type-mcp-client', desc: '存活 MCP client' },
+      { name: 'task_client', type: 'Option<Arc<dyn McpTaskClientCapabilities>>', typeLinks: { McpTaskClientCapabilities: 'type-mcp-task-client-capabilities' }, desc: '创建点携带的 task 视图（sse / streamable_http 门面路径 Some；随工具刷新传入 McpTool）', descLinks: { McpTool: 'type-mcp-tool' } },
       { name: 'tool_ids', type: 'Vec<String>', desc: '已发现工具 id（复合 id 列表）' },
       { name: 'last_update_time', type: 'u64', desc: '上次工具列表刷新时间（epoch 毫秒）' },
       { name: 'expiry_time', type: 'Option<f64>', desc: '刷新过期秒数（None = 永不过期）' },
@@ -782,17 +954,17 @@ example: '// 真实调用点：jiuwen-va/src-tauri/src/bbp_demo.rs:798-813（bui
     module: '外部接口',
     name: 'create_client()（MCP client 工厂）',
     method: '函数',
-    path: 'crates/openjiuwen-core/src/foundation/tool/mcp/mod.rs:280',
+    path: 'crates/openjiuwen-core/src/foundation/tool/mcp/mod.rs:295',
     summary: 'MCP client 唯一工厂入口：归一化 client_type → 查注册表（内置 provider 自动播种）→ provider.create；未知类型报错。',
     detail: 'MCP client 的唯一工厂入口，单路径：\n'
       + '1. client_type 归一化（小写；streamable-http → streamable_http）；\n'
       + '2. 查 provider 注册表——注册表惰性初始化时已播种五个内置 provider，宿主 register_provider 的 override 会覆盖；\n'
       + '3. 命中 → provider.create(config)；未命中 → Err(ToolMcpClientNotSupported)。\n\n'
-      + '内置组合：sse / streamable_http → SdkMcpClient 门面（内包 raw 传输；门面的真实职责是 lock / on_reconnect / 请求超时——生产 task 流由 duplex 适配器现包 McpTaskClient）；stdio / openapi / playwright → raw 具体 client。'
+      + '内置组合：sse / streamable_http → SdkMcpClient 门面（内包 raw 传输；lock / on_reconnect / 请求超时 + task 视图）；stdio / openapi / playwright → raw 具体 client。'
       + '注意：门面包装与 task RPC 可用是两个维度——task RPC 实际可用的是底层覆写 send_custom_request 的三个：sse / streamable_http（经门面转发 inner）与 stdio（raw 覆写，duplex 适配器用 McpTaskClient 包 raw client；仅当 stdio server 声明 taskSupport 才可观察）；openapi / playwright 不可用。\n\n'
-      + '返回类型说明：签名是 Result<Arc<dyn McpClient>, BaseError>——sse / streamable_http 路径实际构造的是 Arc<SdkMcpClient>，返回时隐式强转（unsized coercion）擦除具体类型。调用方只能按 McpClient 协议使用，看不到 SdkMcpClient 特有方法（inner() / task_client() 等）；需要 task 能力时 duplex 适配器会用 McpTaskClient::new(client) 从裸 client 重建。\n\n'
+      + '返回类型说明：签名是 Result<Arc<dyn McpClient>, BaseError>——sse / streamable_http 路径实际构造的是 Arc<SdkMcpClient>，返回时隐式强转（unsized coercion）擦除具体类型。调用方只能按 McpClient 协议使用，看不到 SdkMcpClient 特有方法（inner() / task_client() 等）；需要连同 task 视图一起拿到时用 create_client_with_task_view（sse / streamable_http 返回 Some，其余 None）。\n\n'
       + '调用方：JNI JniMcpClient.nativeCreate / napi mcpCreate / PyO3 PyMcpClient（三个桥都走 create_client）；'
-      + 'core 内部 ResourceMgr（runner/resource.rs:751）。',
+      + 'core 内部 ResourceMgr（runner/resource.rs inner_add_mcp_server，走 create_client_with_task_view 并把 task 视图存进 McpServerResource）。',
     highlight: true,
     detailLinks: { McpTaskJsonRpc: 'type-mcp-task-json-rpc', ResourceMgr: 'type-resource-mgr', SdkMcpClient: 'type-sdk-mcp-client', ToolMcpClientNotSupported: 'type-status-code', McpClient: 'type-mcp-client', register_provider: 'fn-mcp-register-provider', McpTaskClient: 'type-mcp-task-client', stdio: { id: 'type-mcp-client-impls', def: 'StdioMcpClient' }, streamable_http: { id: 'type-mcp-client-impls', def: 'StreamableHttpMcpClient' }, sse: { id: 'type-mcp-client-impls', def: 'SseClient' }, openapi: { id: 'type-mcp-client-impls', def: 'OpenApiClient' }, playwright: { id: 'type-mcp-client-impls', def: 'PlaywrightClient' } },
     request: [
@@ -803,6 +975,7 @@ example: '// 真实调用点：jiuwen-va/src-tauri/src/bbp_demo.rs:798-813（bui
     ],
     methodsTitle: '相关函数',
     methods: [
+      { name: 'create_client_with_task_view(config)', params: 'McpServerConfig', paramsLinks: { McpServerConfig: 'type-mcp-server-config' }, returns: 'Result<(Arc<dyn McpClient>, Option<Arc<dyn McpTaskClientCapabilities>>), BaseError>', returnsLinks: { McpClient: 'type-mcp-client', McpTaskClientCapabilities: 'type-mcp-task-client-capabilities' }, desc: '同 create_client 的注册路径，但一次性产出双视图：provider 覆写 create_with_task_view（sse / streamable_http 门面）时 task 视图为 Some（同一 SdkMcpClient 的两次 coercion）；其余 provider 为 None（调用方用 McpTaskClient 现包）', descLinks: { create_with_task_view: { id: 'fn-mcp-register-provider', def: 'McpClientProvider' }, McpTaskClient: 'type-mcp-task-client' } },
       { name: 'register_provider(provider)', nameLinks: { register_provider: 'fn-mcp-register-provider' }, params: 'Arc<dyn McpClientProvider>', paramsLinks: { McpClientProvider: { id: 'fn-mcp-register-provider', def: 'McpClientProvider' } }, returns: '无', desc: '注册 override provider（type_name 小写归一，streamable-http → streamable_http）' },
       { name: 'has_provider(type_name)', nameLinks: { has_provider: 'fn-mcp-has-provider' }, params: '&str', returns: 'bool', desc: '该类型是否有可用 provider（内置类型恒 true；override 大小写不敏感）' },
     ],
@@ -812,32 +985,22 @@ example: '// 真实调用点：jiuwen-va/src-tauri/src/bbp_demo.rs:798-813（bui
       def: 'openjiuwen_src/.../core/foundation/tool/mcp/McpClientFactory.java:26',
       note: 'create/register/hasProvider 三入口对应；Rust 显式注册替代 ServiceLoader 类路径发现；未知类型：Java throw UnsupportedOperationException ↔ Rust Err(ToolMcpClientNotSupported)。',
     },
-    example: '// 真实调用点：jiuwenva-host/src/tools/mcp.rs connect_one()（节选）\n'
-      + '// 1. 组装配置\n'
-      + 'let cfg = McpServerConfig {\n'
-      + '    server_id: "media-agent-mcp".into(),\n'
-      + '    server_name: "media-agent-mcp".into(),\n'
-      + '    server_path: "http://127.0.0.1:8099/mcp/general".into(),\n'
-      + '    client_type: "streamable_http".into(),\n'
-      + '    params: [("url".into(), json!("http://127.0.0.1:8099/mcp/general"))]\n'
-      + '        .into_iter().collect(),\n'
-      + '    auth_headers: Default::default(),\n'
-      + '    auth_query_params: Default::default(),\n'
-      + '    verify_ssl: false,\n'
-      + '    ssl_cert: None,\n'
-      + '};\n'
-      + '\n'
-      + '// 2. 构建 client（唯一工厂入口；未知类型返回 Err）\n'
-      + 'let client = create_client(cfg)?;\n'
-      + '\n'
-      + '// 3. 连接 + 列举工具 + 逐工具包装为 McpTool\n'
-      + 'client.connect(1, 30.0).await?;\n'
-      + 'let cards = client.list_tools(NO_TIMEOUT).await?;\n'
-      + 'for card in cards {\n'
-      + '    let tool_id = format!("{}.{}.{}", server_id, server_name, card.name);\n'
-      + '    let mcp_tool = McpTool::new(Arc::clone(&client), card, tool_id);\n'
-      + '    tools.push(Arc::new(mcp_tool) as Arc<dyn Tool>);\n'
-      + '}',
+    examples: [
+      {
+        text: '真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs connect_one()（节选；实际为 McpServerEntry 解构 + params JSON 对象转 map）。第 1 步：组装 McpServerConfig（streamable_http 传输）。',
+        links: { McpServerConfig: 'type-mcp-server-config' },
+        code: 'let cfg = McpServerConfig {\n    server_id: "media-agent-mcp".into(),\n    server_name: "media-agent-mcp".into(),\n    server_path: "http://127.0.0.1:8099/mcp/general".into(),\n    client_type: "streamable_http".into(),\n    params: [("url".into(), json!("http://127.0.0.1:8099/mcp/general"))]\n        .into_iter().collect(),\n    auth_headers: Default::default(),\n    auth_query_params: Default::default(),\n    verify_ssl: false,\n    ssl_cert: None,\n};',
+      },
+      {
+        text: '第 2 步：构建 client——唯一工厂入口；未知类型返回 Err（节选省略 anyhow 错误包装，实际为 create_client(cfg).map_err(...)）。',
+        code: 'let client = create_client(cfg)?;',
+      },
+      {
+        text: '第 3 步：连接（retry=1, timeout=30s）+ 列举工具 + 逐工具包装为 McpTool（复合 id；第 4 参 None 表示宿主路径无注册点 task 视图，duplex 适配器 fallback 现包）。',
+        links: { McpTool: 'type-mcp-tool' },
+        code: 'client.connect(1, 30.0).await?;\nlet cards = client.list_tools(NO_TIMEOUT).await?;\nfor card in cards {\n    let tool_id = format!("{}.{}.{}", server_id, server_name, card.name());\n    let mcp_tool = McpTool::new(Arc::clone(&client), card, tool_id, None);\n    tools.push(Arc::new(mcp_tool) as Arc<dyn Tool>);\n}',
+      },
+    ],
   },
 
 {
@@ -845,7 +1008,7 @@ example: '// 真实调用点：jiuwen-va/src-tauri/src/bbp_demo.rs:798-813（bui
     module: '内部类',
     name: 'register_provider()（注册 client provider）',
     method: '函数',
-    path: 'crates/openjiuwen-core/src/foundation/tool/mcp/mod.rs:240',
+    path: 'crates/openjiuwen-core/src/foundation/tool/mcp/mod.rs:260',
     summary: '注册 MCP client provider override：覆盖该 type_name 的内置传输，查询大小写不敏感。',
     detail: '把 provider 注册进进程级 MCP_PROVIDER_MAP：\n'
       + '1. type_name 归一化（小写；streamable-http → streamable_http）后作为注册键；\n'
@@ -860,10 +1023,10 @@ example: '// 真实调用点：jiuwen-va/src-tauri/src/bbp_demo.rs:798-813（bui
     defs: [
       {
         name: 'McpClientProvider',
-        path: 'foundation/tool/mcp/mod.rs:183',
-        desc: 'provider SPI：type_name() 为传输键（如 "streamable_http"、"sse"）；create() 从配置构建 client。内置五条由注册表惰性初始化播种；register_provider 是预留 override 入口（当前生产无调用方、JNI 桥未暴露注册函数）。',
-        codeLinks: { McpServerConfig: 'type-mcp-server-config', McpClient: 'type-mcp-client' },
-        code: 'pub trait McpClientProvider: Send + Sync {\n    fn type_name(&self) -> &str;\n    fn create(&self, config: McpServerConfig) -> Arc<dyn McpClient>;\n}',
+        path: 'foundation/tool/mcp/mod.rs:186',
+        desc: 'provider SPI：type_name() 为传输键（如 "streamable_http"、"sse"）；create() 从配置构建 client；create_with_task_view() 可选覆写——具体 client 同时实现 McpTaskClientCapabilities 时（sse / streamable_http 的 SdkMcpClient 门面），从同一个 Arc<SdkMcpClient> 在类型擦除前产出双视图（Java 一个对象即两个接口 instanceof 的 Rust 替代），默认 None（调用方 McpTaskClient 现包 fallback）。内置五条由注册表惰性初始化播种；register_provider 是预留 override 入口（当前生产无调用方、JNI 桥未暴露注册函数）。',
+        codeLinks: { McpServerConfig: 'type-mcp-server-config', McpClient: 'type-mcp-client', McpTaskClientCapabilities: 'type-mcp-task-client-capabilities', SdkMcpClient: 'type-sdk-mcp-client', McpTaskClient: 'type-mcp-task-client' },
+        code: 'pub trait McpClientProvider: Send + Sync {\n    fn type_name(&self) -> &str;\n    fn create(&self, config: McpServerConfig) -> Arc<dyn McpClient>;\n    fn create_with_task_view(\n        &self,\n        config: McpServerConfig,\n    ) -> Option<(Arc<dyn McpClient>, Arc<dyn McpTaskClientCapabilities>)> {\n        None\n    }\n}',
       },
     ],
     example: '// 自定义 provider 注册（宿主注入 SDK 版实现，覆盖内置）\n'
@@ -876,7 +1039,7 @@ example: '// 真实调用点：jiuwen-va/src-tauri/src/bbp_demo.rs:798-813（bui
     module: '内部类',
     name: 'has_provider()（查询 provider 注册）',
     method: '函数',
-    path: 'crates/openjiuwen-core/src/foundation/tool/mcp/mod.rs:251',
+    path: 'crates/openjiuwen-core/src/foundation/tool/mcp/mod.rs:271',
     summary: '查询某 client_type 是否有可用 provider：内置五类型恒 true，override 注册大小写不敏感。',
     detail: '查询某 client_type 是否有可用 provider。'
       + 'type_name 先归一化（小写；streamable-http → streamable_http）；内置五类型（stdio / streamable_http / sse / openapi / playwright）恒 true（注册表惰性初始化自动播种），override 注册则大小写不敏感。\n\n'
@@ -912,7 +1075,7 @@ example: '// 真实调用点：jiuwen-va/src-tauri/src/bbp_demo.rs:798-813（bui
     defs: [
       {
         name: 'StdioMcpClientProvider',
-        path: 'foundation/tool/mcp/provider.rs:28',
+        path: 'foundation/tool/mcp/provider.rs:38',
         desc: 'type_name "stdio" → StdioMcpClient：本地进程通信传输（npx 启动的 MCP server），params 为 {command, args, env, cwd}。',
         descLinks: { StdioMcpClient: { id: 'type-mcp-client-impls', def: 'StdioMcpClient' } },
         code: 'pub struct StdioMcpClientProvider;\n// type_name() = "stdio"\n// create(config) -> Arc<dyn McpClient>（StdioMcpClient::new(config)）',
@@ -920,23 +1083,23 @@ example: '// 真实调用点：jiuwen-va/src-tauri/src/bbp_demo.rs:798-813（bui
       },
       {
         name: 'StreamableHttpMcpClientProvider',
-        path: 'foundation/tool/mcp/provider.rs:42',
-        desc: 'type_name "streamable_http" → SdkMcpClient 门面（内包 StreamableHttpMcpClient）：门面覆盖 raw 条目，保留 task_client / lock / on_reconnect。',
-        descLinks: { StreamableHttpMcpClient: { id: 'type-mcp-client-impls', def: 'StreamableHttpMcpClient' }, SdkMcpClient: 'type-sdk-mcp-client' },
-        code: 'pub struct StreamableHttpMcpClientProvider;\n// type_name() = "streamable_http"\n// create(config) -> Arc<dyn McpClient>（SdkMcpClient::from_config(config) 门面，内包 StreamableHttpMcpClient）',
-        codeLinks: { StreamableHttpMcpClient: { id: 'type-mcp-client-impls', def: 'StreamableHttpMcpClient' }, McpClient: 'type-mcp-client', SdkMcpClient: 'type-sdk-mcp-client' },
+        path: 'foundation/tool/mcp/provider.rs:53',
+        desc: 'type_name "streamable_http" → SdkMcpClient 门面（内包 StreamableHttpMcpClient）：门面覆盖 raw 条目，保留 task_client / lock / on_reconnect；并覆写 create_with_task_view——同一个 Arc<SdkMcpClient> 在类型擦除前产出 McpClient 与 McpTaskClientCapabilities 双视图（create_client_with_task_view 的 Some 来源）。',
+        descLinks: { StreamableHttpMcpClient: { id: 'type-mcp-client-impls', def: 'StreamableHttpMcpClient' }, SdkMcpClient: 'type-sdk-mcp-client', McpTaskClientCapabilities: 'type-mcp-task-client-capabilities', create_client_with_task_view: 'fn-mcp-client-factory' },
+        code: 'pub struct StreamableHttpMcpClientProvider;\n// type_name() = "streamable_http"\n// create(config) -> Arc<dyn McpClient>（SdkMcpClient::from_config(config) 门面，内包 StreamableHttpMcpClient）\n// create_with_task_view(config) -> Some((Arc<dyn McpClient>, Arc<dyn McpTaskClientCapabilities>))\n//   同一 Arc<SdkMcpClient> 两次 unsized coercion，擦除前双视图同源',
+        codeLinks: { StreamableHttpMcpClient: { id: 'type-mcp-client-impls', def: 'StreamableHttpMcpClient' }, McpClient: 'type-mcp-client', SdkMcpClient: 'type-sdk-mcp-client', McpTaskClientCapabilities: 'type-mcp-task-client-capabilities' },
       },
       {
         name: 'SseMcpClientProvider',
-        path: 'foundation/tool/mcp/provider.rs:55',
-        desc: 'type_name "sse" → SdkMcpClient 门面（内包 SseClient）：门面覆盖 raw 条目，保留 task_client / lock / on_reconnect。',
-        descLinks: { SseClient: { id: 'type-mcp-client-impls', def: 'SseClient' }, SdkMcpClient: 'type-sdk-mcp-client' },
-        code: 'pub struct SseMcpClientProvider;\n// type_name() = "sse"\n// create(config) -> Arc<dyn McpClient>（SdkMcpClient::from_config(config) 门面，内包 SseClient）',
-        codeLinks: { SseClient: { id: 'type-mcp-client-impls', def: 'SseClient' }, McpClient: 'type-mcp-client', SdkMcpClient: 'type-sdk-mcp-client' },
+        path: 'foundation/tool/mcp/provider.rs:89',
+        desc: 'type_name "sse" → SdkMcpClient 门面（内包 SseClient）：门面覆盖 raw 条目，保留 task_client / lock / on_reconnect；并覆写 create_with_task_view——同一个 Arc<SdkMcpClient> 在类型擦除前产出 McpClient 与 McpTaskClientCapabilities 双视图（create_client_with_task_view 的 Some 来源）。',
+        descLinks: { SseClient: { id: 'type-mcp-client-impls', def: 'SseClient' }, SdkMcpClient: 'type-sdk-mcp-client', McpTaskClientCapabilities: 'type-mcp-task-client-capabilities', create_client_with_task_view: 'fn-mcp-client-factory' },
+        code: 'pub struct SseMcpClientProvider;\n// type_name() = "sse"\n// create(config) -> Arc<dyn McpClient>（SdkMcpClient::from_config(config) 门面，内包 SseClient）\n// create_with_task_view(config) -> Some((Arc<dyn McpClient>, Arc<dyn McpTaskClientCapabilities>))\n//   同一 Arc<SdkMcpClient> 两次 unsized coercion，擦除前双视图同源',
+        codeLinks: { SseClient: { id: 'type-mcp-client-impls', def: 'SseClient' }, McpClient: 'type-mcp-client', SdkMcpClient: 'type-sdk-mcp-client', McpTaskClientCapabilities: 'type-mcp-task-client-capabilities' },
       },
       {
         name: 'OpenApiMcpClientProvider',
-        path: 'foundation/tool/mcp/provider.rs:68',
+        path: 'foundation/tool/mcp/provider.rs:122',
         desc: 'type_name "openapi" → OpenApiClient：从 OpenAPI 描述驱动工具调用。注意 openapi 不读取 verify_ssl / ssl_cert。',
         descLinks: { OpenApiClient: { id: 'type-mcp-client-impls', def: 'OpenApiClient' } },
         code: 'pub struct OpenApiMcpClientProvider;\n// type_name() = "openapi"\n// create(config) -> Arc<dyn McpClient>（OpenApiClient::new(config)）',
@@ -944,7 +1107,7 @@ example: '// 真实调用点：jiuwen-va/src-tauri/src/bbp_demo.rs:798-813（bui
       },
       {
         name: 'PlaywrightMcpClientProvider',
-        path: 'foundation/tool/mcp/provider.rs:81',
+        path: 'foundation/tool/mcp/provider.rs:135',
         desc: 'type_name "playwright" → PlaywrightClient：Playwright 浏览器自动化工具。',
         descLinks: { PlaywrightClient: { id: 'type-mcp-client-impls', def: 'PlaywrightClient' } },
         code: 'pub struct PlaywrightMcpClientProvider;\n// type_name() = "playwright"\n// create(config) -> Arc<dyn McpClient>（PlaywrightClient::new(config)）',
@@ -1033,99 +1196,7 @@ example: '// 真实调用点：jiuwen-va/src-tauri/src/bbp_demo.rs:798-813（bui
     ],
   },
 
-{
-    id: 'type-sdk-mcp-client',
-    module: '内部类',
-    name: 'SdkMcpClient（统一 MCP client 门面）',
-    method: '类型',
-    path: 'crates/openjiuwen-core/src/foundation/tool/mcp/client/sdk_mcp_client.rs:43',
-    summary: '统一 MCP client 门面（框架定义）：按 client_type 选内置传输 client 包在 inner，附加 task 能力、锁与重连回调。',
-    detail: '统一 MCP client 门面（框架定义，非三方类型；三方是底层的 rmcp 协议库）。create_client 经 provider 组合的产物——streamable_http / sse 两类 provider 的 create() 产出本门面（内包 raw 传输）；stdio / openapi / playwright 产出 raw client。\n\n'
-      + '内部组件：\n'
-      + '1. inner：真正干活的传输 client（按 client_type 从五个内置实现里选一个）；\n'
-      + '2. task_client：同一传输上的 task 能力适配（McpTaskClient）。注意"门面包装"与"task RPC 可用"是两个维度：本门面只包 sse / streamable_http 两种；task RPC 实际可用的是底层覆写 send_custom_request 的 sse / streamable_http（门面转发 inner）与 stdio（raw 覆写、无门面；仅 stdio server 声明 taskSupport 时可观察）；openapi / playwright 不可用；\n'
-      + '3. lock：串行化操作的互斥锁；\n'
-      + '4. on_reconnect：重连回调（默认回调调 Runner::resource_mgr 的 mark_mcp_tool_server_needs_refresh 标记刷新）。\n\n'
-      + '构造流程（from_config）：normalize_client_type 归一 → match 五个内置类型构建 inner → 未知类型 Err(ToolMcpClientNotSupported)。\n\n'
-      + '请求超时解析（request_timeout）：config 参数 request_timeout_seconds 优先 → JNI 注入属性覆盖 → 默认 45s。\n\n'
-      + '自身实现 McpClient：作为门面把协议方法转发给 inner（因此 create_client 返回的 Arc<dyn McpClient> 直接可用）。\n\n'
-      + '为什么 create 时要包门面：trait object 擦除的是类型信息、不是行为——create_client 返回的 Arc<dyn McpClient> 在运行时仍分发到 SdkMcpClient 的 impl，每个协议调用都享受门面的横切增强：\n'
-      + '1. lock：所有操作串行化（raw client 无此保证，并发调用会竞争同一 rmcp session）；\n'
-      + '2. effective_timeout：超时三级解析（config → JNI 注入 → 45s）并包 with_timeout；\n'
-      + '3. 连接失败检测 + 自动重连：幂等方法（list_tools 等）失败后 reconnect_inner 并重放；非幂等（call_tool）只重连不重放；重连后触发 on_reconnect 标记工具列表刷新；\n'
-      + '4. send_custom_request 同样覆写——McpTaskClient 重建 task 视图时，task RPC 也经门面的锁/重连层。\n\n'
-      + '与 McpTaskClient 的分工：门面管传输健壮性（锁 / 超时 / 重连），McpTaskClient 管 task RPC 协议映射（翻译成底层 JSON-RPC），两层叠加不重复。\n\n'
-      + '自身也实现 McpTaskClientCapabilities（374 行）：转发 task_client 字段并叠加 lock / 超时 / 重连。'
-      + '注意 create_client 把类型擦成 Arc<dyn McpClient> 后调用方拿不到这个 impl——外部发动 task 能力的路径是'
-      + ' McpTaskClient::new(Arc<dyn McpClient>) 重新包装（见 McpTaskClient 页）；直接调 from_config 的调用方持有具体类型，可以拿到。',
-    detailLinks: { ToolMcpClientNotSupported: 'type-status-code', McpTaskClient: 'type-mcp-task-client', McpClient: 'type-mcp-client', mark_mcp_tool_server_needs_refresh: { id: 'type-resource-mgr', method: 'mark_mcp_tool_server_needs_refresh' } },
-    request: [],
-    response: [],
-    fields: [
-      { name: 'config', type: 'McpServerConfig', link: 'type-mcp-server-config', desc: 'server 配置' },
-      { name: 'inner', type: 'Arc<dyn McpClient>', link: 'type-mcp-client', desc: '选中的内置传输 client' },
-      { name: 'task_client', type: 'McpTaskClient', link: 'type-mcp-task-client', desc: '同一传输上的 task 能力适配' },
-      { name: 'lock', type: 'Mutex<()>', desc: '串行化操作的互斥锁' },
-      { name: 'on_reconnect', type: 'RwLock<Option<OnReconnect>>', typeLinks: { OnReconnect: { id: 'type-sdk-mcp-client', def: 'OnReconnect' } }, desc: '重连回调（默认标记 MCP 工具列表刷新）' },
-    ],
-    methods: [
-      { name: 'from_config(config)', params: 'McpServerConfig', paramsLinks: { McpServerConfig: 'type-mcp-server-config' }, returns: 'Result<Arc<Self>, BaseError>', desc: '构造：归一 client_type + 五选一构建 inner + 默认重连回调' },
-      { name: 'inner()', params: '无', returns: '&Arc<dyn McpClient>', returnsLinks: { McpClient: 'type-mcp-client' }, desc: '取底层传输 client' },
-      { name: 'task_client()', params: '无', returns: '&McpTaskClient', returnsLinks: { McpTaskClient: 'type-mcp-task-client' }, desc: '取 task 能力适配' },
-      { name: 'set_on_reconnect(callback)', params: 'Option<OnReconnect>', paramsLinks: { OnReconnect: { id: 'type-sdk-mcp-client', def: 'OnReconnect' } }, returns: '()', desc: '替换重连回调（async）' },
-      { name: 'request_timeout()', params: '无', returns: 'Duration', desc: '解析请求超时：config 参数优先 → JNI 注入属性 → 默认 45s' },
-    ],
-    methodsTitle: '主要方法',
-    defsTitle: '相关定义',
-    defs: [
-      {
-        name: 'OnReconnect',
-        path: 'foundation/tool/mcp/client/sdk_mcp_client.rs:40',
-        desc: '重连回调的类型别名（sdk_mcp_client.rs 文件级定义，非 SdkMcpClient 内部）。含义：一个线程安全、可多处共享的回调函数——入参 server_id 字符串、无返回值（类比 Python 的 Callable[[str], None]，Arc = 共享指针，Send + Sync = 可跨线程）。from_config 注入的默认回调会调 Runner::resource_mgr 的 mark_mcp_tool_server_needs_refresh 标记该 server 工具列表刷新。',
-        code: 'type OnReconnect = Arc<dyn Fn(String) + Send + Sync>;\n// 参数：server_id；调用时机：传输重连后',
-      },
-      {
-        name: 'set_request_timeout_override_seconds(seconds)',
-        path: 'foundation/tool/mcp/client/sdk_mcp_client.rs:220',
-        desc: '模块函数：全局覆盖请求超时秒数。',
-        code: 'pub fn set_request_timeout_override_seconds(seconds: u64)',
-      },
-    ],
-  },
 
-{
-    id: 'type-mcp-task-client',
-    module: '内部类',
-    name: 'McpTaskClient（task 能力适配器）',
-    method: '类型',
-    path: 'crates/openjiuwen-core/src/foundation/tool/mcp/task/mcp_task_client.rs:49',
-    summary: '把任意 McpClient 包装成双 trait 视图：McpClient（转发）+ McpTaskClientCapabilities（task RPC 走 send_custom_request）。',
-    detail: 'duplex task 能力适配器：包装一个底层 McpClient，同一实例暴露两个 trait 视图。\n\n'
-      + '注意包装本身是无条件的——对任何 McpClient 都可执行 McpTaskClient::new(client)。'
-      + '但 task RPC 的实际可用性取决于底层 client 是否覆写 send_custom_request：'
-      + 'stdio / sse / streamable_http 覆写（task RPC 可用）；'
-      + 'openapi / playwright 走 McpClient 的默认实现，task 方法调用时返回 "send_custom_request is not supported" 错误。\n\n'
-      + '1. McpClient：全部方法转发给底层 client 字段（Arc<dyn McpClient>）；\n'
-      + '2. McpTaskClientCapabilities：task RPC（create_task / get_task / submit_task_result / fetch_final_result / call_tool_with_meta）——call_tool_with_meta 内联（Java SdkMcpClient.callToolOnce 同款，无 rpc_steps 对应）；其余 4 个委托 McpTaskRpcSteps 的唯一实现（fetch_final_result 先 get_task 再取结果，failed/cancelled → isError、优先内联 final_result）。\n\n'
-      + 'SdkMcpClient.task_client 即本类型：门面构造时 McpTaskClient::new(inner)——生产 task 流不消费它（门面类型创建后立即擦成 Arc<dyn McpClient>，无跨 trait downcast；实际由下面适配器现包）。\n\n'
-      + '发动方式（生产调用点）：\n'
-      + '1. AsyncMcpTool 构造（duplex_mcp_tool_adapter.rs:242）：resolve_duplex_mcp_tool 里 McpTaskClient::new(client) 包出 task 视图传给 AsyncMcpTool::new；\n'
-      + '2. resume 时 getTask 探测（duplex_mcp_tool_adapter.rs:312）：resolve_task_client_capabilities 按工具名解析 McpTool → mcp_tool.client() → McpTaskClient::new。\n'
-      + '即：task 视图不是从 SdkMcpClient 取出来的，是用同一个底层 Arc<dyn McpClient> 重新包装出来的。\n\n'
-      + '类型细节：Arc<dyn McpTaskClientCapabilities> 变量里的实际对象是 McpTaskClient——本类型同时实现 McpClient 与 McpTaskClientCapabilities，'
-      + 'Arc::new(McpTaskClient::new(...)) 赋给 trait object 变量时隐式强转（unsized coercion）擦除具体类型：'
-      + '对象是 McpTaskClient，视图是 McpTaskClientCapabilities（只能调 task RPC，看不到 client() 等特有方法），运行时仍分发到 McpTaskClient 的实现。',
-    detailLinks: { McpClient: 'type-mcp-client', McpTaskClientCapabilities: 'type-mcp-task-client-capabilities', SdkMcpClient: 'type-sdk-mcp-client', AsyncMcpTool: 'type-async-mcp-tool', McpTool: 'type-mcp-tool', stdio: { id: 'type-mcp-client-impls', def: 'StdioMcpClient' }, streamable_http: { id: 'type-mcp-client-impls', def: 'StreamableHttpMcpClient' }, sse: { id: 'type-mcp-client-impls', def: 'SseClient' }, openapi: { id: 'type-mcp-client-impls', def: 'OpenApiClient' }, playwright: { id: 'type-mcp-client-impls', def: 'PlaywrightClient' } },
-    request: [],
-    response: [],
-    fields: [
-      { name: 'client', type: 'Arc<dyn McpClient>', link: 'type-mcp-client', desc: '底层 client（双 trait 视图共享同一实例）' },
-    ],
-    methods: [
-      { name: 'new(client)', params: 'Arc<dyn McpClient>', paramsLinks: { McpClient: 'type-mcp-client' }, returns: 'Self', desc: '包装底层 client' },
-      { name: 'client()', params: '无', returns: '&Arc<dyn McpClient>', returnsLinks: { McpClient: 'type-mcp-client' }, desc: '取底层 client 引用' },
-    ],
-  },
 {
     id: 'type-mcp-async-task-context',
     module: '内部类',
@@ -1151,53 +1222,6 @@ example: '// 真实调用点：jiuwen-va/src-tauri/src/bbp_demo.rs:798-813（bui
   },
 
 
-{
-    id: 'type-mcp-task-rpc-steps',
-    module: '内部类',
-    name: 'McpTaskRpcSteps（task RPC 步骤）',
-    method: '类型',
-    path: 'crates/openjiuwen-core/src/foundation/tool/mcp/task/mcp_task_rpc_steps.rs',
-    summary: 'step-wise task RPC 原语：RPC 生命周期 4 步 + elicitation 辅助 6 函数 + 直接结果折叠。',
-    detail: 'step-wise task RPC 原语（McpTaskJsonRpc 的上层）：每个函数 = 一次 build_* 参数构造 + send_custom_request 发出 + parse / 折叠响应。\n\n'
-      + 'RPC 生命周期（4 个 async）：create_task 建任务（direct 结果折叠为终态）、get_task 轮询、submit_task_update 提交输入响应、fetch_final_result 取最终结果（failed/cancelled → isError 结果；优先内联 final_result）。\n\n'
-      + 'elicitation 辅助（6 个）：build_elicit_request 生成提问表单（服务端没给可用 params 时回退通用文案 + 空 schema）、first_elicitation / has_outstanding_elicitation / first_elicitation_key 定位首个待答请求、input_responses_for_elicit_result / elicit_response_for_key 按 key 回填答案。\n\n'
-      + '与 McpTaskClientCapabilities 的关系（对齐 Java 三层结构）：trait 的 McpTaskClient 实现委托本模块，本模块是 4 个 RPC 体的唯一实现：\n'
-      + '1. create_task / get_task：trait 直接委托；\n'
-      + '2. 提交输入响应：trait 的 submit_task_result = submit_task_update + 追拉 get_task（两连发，Java SdkMcpClient.submitTaskResult 同款）；\n'
-      + '3. fetch_final_result：trait 版先 get_task 取状态再委托本模块（Java SdkMcpClient.fetchFinalResult 同款）——failed/cancelled → isError 特判、优先内联 final_result、最后 fallback tasks/result。\n'
-      + 'normalize_response（null → {}，镜像 McpSdkRpcSupport.sendRequest 的 null→空 map）统一在本模块的解析路径上。生产链路：AsyncMcpTool → McpTaskClient（trait）→ 本模块；elicitation 辅助 6 函数被 runner 使用。',
-    detailLinks: { McpTaskJsonRpc: 'type-mcp-task-json-rpc', McpClient: 'type-mcp-client', McpTaskState: 'type-mcp-task-state', McpTaskClientCapabilities: 'type-mcp-task-client-capabilities', McpTaskClient: 'type-mcp-task-client', SdkMcpClient: 'type-sdk-mcp-client', McpSdkRpcSupport: { id: 'type-mcp-task-rpc-steps', def: 'McpSdkRpcSupport' }, AsyncMcpTool: 'type-async-mcp-tool' },
-    request: [],
-    response: [],
-    methodsTitle: '相关函数',
-    methods: [
-      { name: 'create_task(client, tool_name, arguments, meta, timeout)', params: '&dyn McpClient, &str, &Value, Option<&Value>, f32', paramsLinks: { McpClient: 'type-mcp-client' }, returns: 'Result<McpTaskState, BaseError>', returnsLinks: { McpTaskState: 'type-mcp-task-state' }, desc: 'task-augmented tools/call 建任务；直接 CallToolResult（服务端跳过任务生命周期）折叠为终态 completed 状态' },
-      { name: 'get_task(client, task_id)', params: '&dyn McpClient, &str', paramsLinks: { McpClient: 'type-mcp-client' }, returns: 'Result<McpTaskState, BaseError>', returnsLinks: { McpTaskState: 'type-mcp-task-state' }, desc: 'tasks/get 轮询任务状态' },
-      { name: 'submit_task_update(client, task_id, input_responses)', params: '&dyn McpClient, &str, &Value', paramsLinks: { McpClient: 'type-mcp-client' }, returns: 'Result<(), BaseError>', desc: 'tasks/update 提交 inputResponses（服务端返回空确认，只暴露传输错误）' },
-      { name: 'fetch_final_result(client, task)', params: '&dyn McpClient, &McpTaskState', paramsLinks: { McpClient: 'type-mcp-client', McpTaskState: 'type-mcp-task-state' }, returns: 'Result<Value, BaseError>', desc: '取最终 CallToolResult：failed/cancelled → 状态消息作 isError 结果；否则优先内联 final_result（对象紧凑化、标量转 text content），无则 tasks/result' },
-      { name: 'build_elicit_request(task)', params: '&McpTaskState', paramsLinks: { McpTaskState: 'type-mcp-task-state' }, returns: 'ElicitFormRequest', returnsLinks: { ElicitFormRequest: { id: 'type-mcp-elicit-support', def: 'ElicitFormRequest' } }, desc: '从任务首个待答 elicitation 生成提问表单（message + requestedSchema）；服务端没给可用 params 时回退通用文案 + 空 schema' },
-      { name: 'first_elicitation(task)', params: '&McpTaskState', paramsLinks: { McpTaskState: 'type-mcp-task-state' }, returns: 'Option<InputRequestEntry>', returnsLinks: { InputRequestEntry: { id: 'type-mcp-task-json-rpc', def: 'InputRequestEntry' } }, desc: '任务首个待答 elicitation 条目，无则 None' },
-      { name: 'has_outstanding_elicitation(task)', params: '&McpTaskState', paramsLinks: { McpTaskState: 'type-mcp-task-state' }, returns: 'bool', desc: '任务是否在等 elicitation 响应' },
-      { name: 'first_elicitation_key(task)', params: '&McpTaskState', paramsLinks: { McpTaskState: 'type-mcp-task-state' }, returns: 'Option<String>', desc: '首个待答 elicitation 的 key（回填对齐用）' },
-      { name: 'input_responses_for_elicit_result(task, result)', params: '&McpTaskState, &ElicitResult', paramsLinks: { McpTaskState: 'type-mcp-task-state', ElicitResult: { id: 'type-mcp-elicit-support', def: 'ElicitResult' } }, returns: 'Value', desc: '任务首个 elicitation 的完整 inputResponses payload；无待答时防御返回 {}' },
-      { name: 'elicit_response_for_key(elicitation, result)', params: '&InputRequestEntry, &ElicitResult', paramsLinks: { InputRequestEntry: { id: 'type-mcp-task-json-rpc', def: 'InputRequestEntry' }, ElicitResult: { id: 'type-mcp-elicit-support', def: 'ElicitResult' } }, returns: 'Value', desc: '单 key 的 inputResponses：{<key>: {action, content?}}' },
-      { name: 'direct_as_completed_state(direct_response)', params: 'Value', returns: 'McpTaskState', returnsLinks: { McpTaskState: 'type-mcp-task-state' }, desc: '直接 CallToolResult 折叠为 completed 状态（合成 direct- 前缀 task_id，结果内联 final_result）' },
-    ],
-    defs: [
-      {
-        name: 'McpSdkRpcSupport',
-        path: 'openjiuwen_extension/.../core/foundation/tool/mcp/task/McpSdkRpcSupport.java:24',
-        desc: 'Java 侧反射支持（Jiuwen-BBP 自有类，非三方 SDK）：经已初始化的 McpSyncClient 发自定义 JSON-RPC——sendRequest 返回 Map（null → 空 map）、sendToolResultRequest 返回 CallToolResult；实现靠反射钻进 SDK 的 delegate/initializer/mcpSession 调 sendRequest。rust 侧不需要它：send_custom_request 是真 trait 方法，直发即可。',
-        code: 'static Map<String, Object> sendRequest(McpSyncClient, String method, Object params)\nstatic McpSchema.CallToolResult sendToolResultRequest(McpSyncClient, String method, Object params)',
-      },
-    ],
-    java: {
-      name: 'McpTaskRpcSteps（final class，静态方法）',
-      location: 'AsyncMcpTool / runner 的 RPC 步骤集',
-      def: 'openjiuwen_extension/.../core/foundation/tool/mcp/task/McpTaskRpcSteps.java:20',
-      note: '方法一一对应；Java 经 McpSyncClient + 反射（McpSdkRpcSupport），rust 经 send_custom_request 直发，传输层解耦。',
-    },
-  },
 
 {
     id: 'type-mcp-task-tool-cards',
@@ -1239,4 +1263,38 @@ example: '// 真实调用点：jiuwen-va/src-tauri/src/bbp_demo.rs:798-813（bui
     response: [],
     example: '[S 原始 system prompt,  U, A, T, U, A, …(历史),  S resume hint(新加的)]\n↑ 头部，不变                                    ↑ 尾部，本次追加\n\n// 角色序列（SUATAUATA）：…U, A, T → S(hint) → 模型生成\n// hint 不 commit 历史，只对下一次调用可见；守卫：每链一次 + 恰 1 条挂起',
   },
+{
+    id: 'type-rmcp-tool-execution',
+    module: '三方库类型',
+    name: 'ToolExecution / TaskSupport（rmcp 三方库类型）',
+    method: '类型',
+    path: 'rmcp-1.8.0/src/model/tool.rs:71（~/.cargo/registry，三方 crate，非本仓代码）',
+    summary: 'rmcp 对 MCP 协议 execution.taskSupport 的建模：ToolExecution 结构体 + TaskSupport 枚举（serde 反序列化产物）。',
+    detail: '三方库 rmcp（MCP 协议 Rust SDK）对协议属性 execution.taskSupport 的建模——本仓不定义，只在 StdioMcpClient 的 list_tools 链路里 import 使用（use rmcp::model::{TaskSupport, Tool}）。\n\n'
+      + '协议层（MCP spec，Tool-Level Negotiation）：服务器在 tools/list 响应的 Tool 对象里声明 execution: { taskSupport: "required" | "optional" | "forbidden" }（字符串枚举，未声明按 forbidden 处理）。\n\n'
+      + 'rmcp 层（serde camelCase/lowercase 映射）：Tool.execution: Option<ToolExecution>；ToolExecution 目前唯一字段 task_support: Option<TaskSupport>；TaskSupport 枚举 Required / Optional / Forbidden，#[default] Forbidden。\n\n'
+      + '本仓消费：resolve_tool_task_support 读取 tool.execution.task_support（fallback _meta.execution.taskSupport）→ 转字符串存 McpTaskToolCard.task_support → 消费方 McpTaskSupportMode::from_value 类型化。客户端侧从不构造这两个类型——它们是 rmcp 反序列化 tools/list 响应的产物；rmcp 自带的 new()/from_raw()/with_task_support() 是给 MCP 服务端实现用的构造辅助。',
+    detailLinks: { StdioMcpClient: { id: 'type-mcp-client-impls', def: 'StdioMcpClient' }, resolve_tool_task_support: { id: 'type-mcp-client-impls', def: 'StdioMcpClient' }, McpTaskToolCard: 'type-mcp-task-tool-card', McpTaskSupportMode: { id: 'type-mcp-task-tool-card', def: 'McpTaskSupportMode' } },
+    request: [],
+    response: [],
+    fields: [
+      { name: 'execution', type: 'Option<ToolExecution>', desc: 'Tool 上的执行配置字段（camelCase → JSON 键 "execution"）；服务器未声明时为 None' },
+      { name: 'task_support', type: 'Option<TaskSupport>', desc: 'ToolExecution 的字段（camelCase → JSON 键 "taskSupport"）；None = 未声明 = 按 forbidden 处理' },
+    ],
+    defsTitle: '三方库类型定义',
+    defs: [
+      {
+        name: 'ToolExecution',
+        path: 'rmcp-1.8.0/src/model/tool.rs:71',
+        desc: 'Execution-related configuration for a tool（rmcp 原注释）。#[non_exhaustive] + #[serde(rename_all = "camelCase")]，目前唯一字段 task_support。服务端构造辅助：new() / from_raw(task_support) / with_task_support(...)（tool.rs:90-96）。',
+        code: 'pub struct ToolExecution {\n    #[serde(skip_serializing_if = "Option::is_none")]\n    pub task_support: Option<TaskSupport>,\n}',
+      },
+      {
+        name: 'TaskSupport',
+        path: 'rmcp-1.8.0/src/model/tool.rs:54',
+        desc: 'Per-tool task support mode as defined in the MCP specification（rmcp 原注释，引规范 Tool-Level Negotiation：modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks#tool-level-negotiation）。#[serde(rename_all = "lowercase")] → 线上 "required"/"optional"/"forbidden"；#[default] Forbidden（Clients MUST NOT invoke this tool as a task）。',
+        code: 'pub enum TaskSupport {\n    #[default]\n    Forbidden,  // 仅普通直连，不可任务模式\n    Optional,   // 两种皆可\n    Required,   // 必须任务模式\n}',
+      },
+    ],
+},
 ];

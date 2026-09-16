@@ -5,8 +5,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::foundation::llm::Model;
 use crate::foundation::prompt::PromptTemplate;
+use crate::foundation::tool::mcp::task::McpTaskClientCapabilities;
 use crate::foundation::tool::mcp::{
-    create_client, McpClient, McpServerConfig, McpTool, NO_TIMEOUT,
+    create_client_with_task_view, McpClient, McpServerConfig, McpTool, NO_TIMEOUT,
 };
 use crate::foundation::tool::mcp::mcp_server_config_utils::{
     normalize_identity, same_connection_config,
@@ -234,6 +235,13 @@ impl AgentEntry {
 pub struct McpServerResource {
     pub config: McpServerConfig,
     pub client: Arc<dyn McpClient>,
+    /// Task-capability view of the same client, carried from the creation
+    /// point (`Some` only for the sse / streamable_http facade path — see
+    /// [`McpClientProvider::create_with_task_view`](crate::foundation::tool::mcp::McpClientProvider::create_with_task_view)).
+    /// The duplex mcp.task chain uses this view (the facade's own task impl
+    /// with lock / timeout / reconnect + read retry) instead of re-wrapping
+    /// the erased client.
+    pub task_client: Option<Arc<dyn McpTaskClientCapabilities>>,
     pub tool_ids: Vec<String>,
     /// Epoch millis of the last tool-list refresh.
     pub last_update_time: u64,
@@ -748,7 +756,7 @@ impl ResourceMgr {
         tag: &str,
         expiry_time: Option<f64>,
     ) -> Result<String, BaseError> {
-        let client = create_client(config.clone())?;
+        let (client, task_client) = create_client_with_task_view(config.clone())?;
         let connected = client.connect(1, NO_TIMEOUT).await.map_err(|e| {
             build_error(
                 StatusCode::ResourceMcpServerConnectionError,
@@ -765,7 +773,7 @@ impl ResourceMgr {
             ));
         }
         let tool_ids = self
-            .inner_refresh_mcp_tools(&client, &config, tag)
+            .inner_refresh_mcp_tools(&client, task_client.as_ref(), &config, tag)
             .await
             .map_err(|e| {
                 build_error(
@@ -788,6 +796,7 @@ impl ResourceMgr {
             McpServerResource {
                 config,
                 client,
+                task_client,
                 tool_ids,
                 last_update_time: now,
                 expiry_time,
@@ -803,6 +812,7 @@ impl ResourceMgr {
     async fn inner_refresh_mcp_tools(
         &mut self,
         client: &Arc<dyn McpClient>,
+        task_client: Option<&Arc<dyn McpTaskClientCapabilities>>,
         config: &McpServerConfig,
         tag: &str,
     ) -> Result<Vec<String>, BaseError> {
@@ -820,7 +830,12 @@ impl ResourceMgr {
             // card before wrapping; registry-backed taskSupport lookup in
             // `McpTaskToolCards.upgrade` depends on it.
             card.base.id = tool_id.clone();
-            let mcp_tool = McpTool::new(client.clone(), card, tool_id.clone());
+            let mcp_tool = McpTool::new(
+                client.clone(),
+                card,
+                tool_id.clone(),
+                task_client.cloned(),
+            );
             self.add_tool_with_id(&tool_id, Arc::new(mcp_tool), tag);
             tool_ids.push(tool_id);
         }

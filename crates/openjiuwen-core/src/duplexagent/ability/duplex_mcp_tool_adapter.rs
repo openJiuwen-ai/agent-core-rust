@@ -238,8 +238,15 @@ impl DuplexMcpToolAdapter {
         }
         let duplex_card = upgrade(base_card);
         let client = mcp_tool.client().clone();
-        let task_client: Arc<dyn McpTaskClientCapabilities> =
-            Arc::new(McpTaskClient::new(client.clone()));
+        // Prefer the task view carried from the creation point (the facade's
+        // own McpTaskClientCapabilities impl with lock / timeout / reconnect
+        // + read retry — Java passes the same object through `instanceof`);
+        // fall back to wrapping the erased client when the provider produced
+        // no task view (stdio / openapi / playwright / custom providers).
+        let task_client: Arc<dyn McpTaskClientCapabilities> = mcp_tool
+            .task_client()
+            .cloned()
+            .unwrap_or_else(|| Arc::new(McpTaskClient::new(client.clone())));
         match AsyncMcpTool::new(client, duplex_card, Some(task_client)) {
             Ok(t) => {
                 let arc: Arc<AsyncMcpTool> = Arc::new(t);
@@ -309,7 +316,14 @@ impl DuplexMcpToolAdapter {
             .await?;
         let mcp_tool = tool.as_mcp_tool()?;
         let client = mcp_tool.client().clone();
-        Some(Arc::new(McpTaskClient::new(client)))
+        // Prefer the task view carried from the creation point (facade's own
+        // task impl); fall back to wrapping the erased client.
+        Some(
+            mcp_tool
+                .task_client()
+                .cloned()
+                .unwrap_or_else(|| Arc::new(McpTaskClient::new(client))),
+        )
     }
 
     /// The MCP branch of a single-tool dispatch. Matches Java

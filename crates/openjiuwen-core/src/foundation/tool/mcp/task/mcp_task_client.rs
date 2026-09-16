@@ -16,10 +16,15 @@
 //! [`mcp_task_rpc_steps`]'s state helpers). The wire shape is identical to the Java
 //! SDK path (`SdkMcpClient`).
 //!
-//! This is the **direct-connection** piece for the duplex mcp.task sink: a
-//! production rust client implementing `McpTaskClientCapabilities`, so
+//! This is the **fallback** task view for the duplex mcp.task sink: providers
+//! whose concrete client implements `McpTaskClientCapabilities` (the
+//! `SdkMcpClient` facade for sse / streamable_http) carry that view from the
+//! creation point ([`McpClientProvider::create_with_task_view`](crate::foundation::tool::mcp::McpClientProvider::create_with_task_view)),
+//! and the duplex adapter prefers it. When no task view was carried (stdio /
+//! openapi / playwright / custom providers), the adapter wraps the erased
+//! `Arc<dyn McpClient>` in this type so
 //! [`AsyncMcpTool`](crate::duplexagent::async_tasks::tool::AsyncMcpTool) can
-//! drive task RPC without the Java reflection bridge.
+//! still drive task RPC without the Java reflection bridge.
 
 use async_trait::async_trait;
 use serde_json::Value;
