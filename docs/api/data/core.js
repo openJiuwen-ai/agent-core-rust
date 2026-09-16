@@ -86,7 +86,7 @@ const DOC_CORE = [
     module: '外部接口',
     name: 'ResourceMgr（资源管理器）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/runner/resource.rs:267',
+    path: 'crates/openjiuwen-core/src/runner/resource.rs:275',
     summary: '进程全局注册表：tool / sys_operation / agent / model / prompt / workflow / agent_group 与 MCP server 资源的注册与查询。',
     detail: 'Rust 侧 ResourceMgr 是 struct（结构体）+ impl 方法块：字段 + 方法，无继承。'
       + '它不是 Runner 的成员：Runner 是零大小单例，ResourceMgr 实例独立存在，由 Runner::global() 以 Arc<RwLock<ResourceMgr>> 全局共享一份'
@@ -106,7 +106,7 @@ const DOC_CORE = [
       { name: 'agents', type: 'TaggedRegistry<AgentEntry>', typeLinks: { TaggedRegistry: 'type-misc-structs', AgentEntry: { id: 'type-misc-structs', def: 'AgentEntry' } }, desc: 'Agent 注册表（AgentEntry = AgentCard + 工厂）；Runner::run_agent 按 id 解析的来源', descLinks: { AgentCard: 'type-agent-card', AgentEntry: { id: 'type-misc-structs', def: 'AgentEntry' } } },
       { name: 'models', type: 'TaggedRegistry<Arc<Model>>', typeLinks: { TaggedRegistry: 'type-misc-structs', Model: 'type-model' }, desc: '模型注册表（dormant，能力已下沉 foundation::llm）' },
       { name: 'prompts', type: 'TaggedRegistry<Arc<PromptTemplate>>', typeLinks: { TaggedRegistry: 'type-misc-structs', PromptTemplate: 'type-prompt-template' }, desc: '提示词模板注册表（dormant，能力已下沉 foundation::prompt）' },
-      { name: 'mcp_server_resources', type: 'HashMap<String, McpServerResource>', typeLinks: { McpServerResource: 'type-mcp-server-resource' }, desc: 'MCP server 资源：server_id → 存活 client + 已发现工具 id + 刷新时机' },
+      { name: 'mcp_server_resources', type: 'HashMap<String, McpServerResource>', typeLinks: { McpServerResource: 'type-mcp-server-resource' }, desc: 'MCP server 资源：server_id → 存活 client + 注册点携带的 task 视图 + 已发现工具 id + 刷新时机' },
       { name: 'mcp_server_name_to_ids', type: 'HashMap<String, Vec<String>>', desc: 'server_name → server_id 列表，用于按名查找' },
     ],
     methods: [
@@ -174,19 +174,19 @@ const DOC_CORE = [
     defs: [
       {
         name: 'TaggedRegistry<T>',
-        path: 'runner/resource.rs:54',
+        path: 'runner/resource.rs:55',
         desc: '框架自定义的 id+tag 注册容器（非 Rust 原生类型，底层 std HashMap）。agent / tool / sys_operation 三类注册表都由它承载。',
         code: 'pub struct TaggedRegistry<T> {\n    entries: HashMap<String, TaggedEntry<T>>, // id → 资源+标签\n}',
       },
       {
         name: 'TaggedEntry<T>',
-        path: 'runner/resource.rs:47',
+        path: 'runner/resource.rs:48',
         desc: '注册表单个条目：资源值 + 标签集合（私有，仅 TaggedRegistry 内部使用）。',
         code: 'struct TaggedEntry<T> {\n    value: T,\n    tags: HashSet<String>,\n}',
       },
       {
         name: 'RemoveOutcome<T>',
-        path: 'runner/resource.rs:38',
+        path: 'runner/resource.rs:39',
         desc: '带标签移除操作的三态结果，区分"id 不存在"与"存在但标签不匹配"，调用方可自定 skip_missing_tag 语义。',
         code: 'pub enum RemoveOutcome<T> {\n    Removed(T),   // 已移除并返回旧值\n    NotFound,     // 该 id 下无资源\n    TagMismatch,  // 资源存在但标签不匹配\n}',
       },
@@ -210,7 +210,7 @@ const DOC_CORE = [
       },
       {
         name: 'AgentEntry',
-        path: 'runner/resource.rs:213',
+        path: 'runner/resource.rs:214',
         desc: '注册表里的 Agent 条目：身份卡 + 实例工厂。',
         code: 'pub struct AgentEntry {\n    pub card: AgentCard,\n    pub factory: AgentFactory,\n}\n// build() -> Box<dyn BaseAgent>：调用工厂构造新实例',
       },
@@ -501,7 +501,7 @@ const DOC_CORE = [
     module: '内部数据结构',
     name: 'AgentFactory（agent 实例工厂）',
     method: '类型',
-    path: 'crates/openjiuwen-core/src/runner/resource.rs:209',
+    path: 'crates/openjiuwen-core/src/runner/resource.rs:210',
     summary: '类型别名：Arc<dyn Fn() -> Box<dyn BaseAgent>>——每次 runAgent 调用工厂取全新实例。',
     detail: 'agent 实例工厂的类型别名：闭包每次调用产出全新 Box<dyn BaseAgent>。\n\n'
       + '语义：\n'
@@ -513,7 +513,7 @@ const DOC_CORE = [
     defs: [
       {
         name: 'AgentFactory（类型别名）',
-        path: 'runner/resource.rs:209',
+        path: 'runner/resource.rs:210',
         desc: '闭包式工厂：Arc 共享 + Send + Sync。',
         code: 'pub type AgentFactory = Arc<dyn Fn() -> Box<dyn BaseAgent> + Send + Sync>;',
       },
@@ -1833,7 +1833,8 @@ const DOC_CORE = [
     detail: 'MCP duplex 适配器（DuplexAbilityManager.mcp_tool_adapter）：\n'
       + '1. duplex_mcp_tool_cache：AsyncMcpTool 包装缓存（按工具卡 id）；\n'
       + '2. mcp_async_task_result_sink / mcp_async_task_prompt_config：异步任务结果 sink 与提示词配置；\n'
-      + '3. 整个 MCP 工具分发分支：invoke_registered_tool / resolve_duplex_mcp_tool / resolve_task_client_capabilities 等。',
+      + '3. 整个 MCP 工具分发分支：invoke_registered_tool / resolve_duplex_mcp_tool / resolve_task_client_capabilities 等。\n\n'
+      + 'task 视图来源：resolve_duplex_mcp_tool / resolve_task_client_capabilities 优先取 McpTool 注册点携带的 task 视图（sse / streamable_http 门面自身的 McpTaskClientCapabilities impl，带 lock / 超时 / 重连 + 读重放）；携带视图为 None 时（stdio / openapi / playwright / 自定义 provider）才 McpTaskClient::new(client) 现包 fallback。',
     fresh: true,
     request: [],
     response: [],
@@ -2981,34 +2982,6 @@ const DOC_CORE = [
     ],
     response: [
       { name: '—', type: 'Result<(), BaseError>', desc: '配置结果' },
-    ],
-  },
-
-  {
-    id: 'fn-chain-register-mcp-tools',
-    module: '外部接口',
-    name: '注册 MCP 工具（build_mcp_tools → add_tool_shared）',
-    method: '函数',
-    path: 'jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:27',
-    summary: '主调用链第 7 步：连接 MCP server、列举工具、包装 McpTool 并挂入 agent 与全局注册表。',
-    detail: '主调用链第 7 步：\n'
-      + '1. build_mcp_tools（jiuwenva-host）：每 server 并发建连（create_client + connect + list_tools），逐工具包装 McpTool（复合 id）；\n'
-      + '2. Runner::global() 的 add_tool / add_tool_with_id 挂全局注册表；\n'
-      + '3. agent.add_tool_shared(card) 挂 agent 工具卡（task-capable 工具由 duplex 适配器按需升级 AsyncMcpTool）。',
-    fresh: true,
-    request: [
-      { name: 'servers', type: '&[McpServerEntry]', required: true, desc: 'MCP server 配置列表（宿主侧条目）' },
-    ],
-    defs: [
-      {
-        name: 'McpServerEntry',
-        path: 'jiuwenva-host/src/config.rs（宿主本地类型）',
-        desc: '宿主侧 MCP server 配置条目（server_id / server_name / server_path / client_type / params / enabled），build_mcp_tools 的入参；非 agent-core-rust 类型。',
-        code: 'pub struct McpServerEntry { /* 宿主本地定义 */ }',
-      },
-    ],
-    response: [
-      { name: 'tools', type: 'Vec<Arc<dyn Tool>>', desc: '包装完成的工具列表', typeLinks: { Tool: 'type-tool-trait' } },
     ],
   },
 

@@ -20,12 +20,13 @@ const DOC_TOOL = [
     highlight: true,
     detailLinks: { ToolCard: 'type-tool-card', McpTool: 'type-mcp-tool', AsyncMcpTool: 'type-async-mcp-tool', ResourceMgr: 'type-resource-mgr', LocalFunction: 'type-local-function', RestfulApi: 'type-restful-api' },
     methods: [
-      { name: 'card()', params: '无', returns: '&ToolCard', returnsLinks: { ToolCard: 'type-tool-card' }, desc: '工具身份卡：id / name / description / 输入参数 schema' },
-      { name: 'invoke(inputs)', params: 'serde_json::Value', returns: 'Result<serde_json::Value, BaseError>', desc: '批量执行，返回最终结果（async）' },
-      { name: 'invoke_as_stream(inputs)', params: 'serde_json::Value', returns: 'Vec<Result<serde_json::Value, BaseError>>', desc: '流式执行；默认实现 = invoke 一次产出单元素，增量输出工具覆写' },
-      { name: 'as_mcp_tool()', params: '无', returns: 'Option<&McpTool>', returnsLinks: { McpTool: 'type-mcp-tool' }, desc: '受控下转到 McpTool，默认 None，McpTool 覆写', descLinks: { McpTool: 'type-mcp-tool' } },
-      { name: 'as_async_mcp_tool()', params: '无', returns: 'Option<&AsyncMcpTool>', returnsLinks: { AsyncMcpTool: 'type-async-mcp-tool' }, desc: '受控下转到 AsyncMcpTool，默认 None，AsyncMcpTool 覆写', descLinks: { AsyncMcpTool: 'type-async-mcp-tool' } },
+      { name: 'card()', params: '无', returns: '&ToolCard', returnsLinks: { ToolCard: 'type-tool-card' }, desc: '【无默认实现，必须提供】工具身份卡：id / name / description / 输入参数 schema' },
+      { name: 'invoke(inputs)', params: 'serde_json::Value', returns: 'Result<serde_json::Value, BaseError>', desc: '【无默认实现，必须提供】批量执行，返回最终结果（async）' },
+      { name: 'invoke_as_stream(inputs)', params: 'serde_json::Value', returns: 'Vec<Result<serde_json::Value, BaseError>>', desc: '【有默认实现】流式执行；默认 = invoke 一次产出单元素，增量输出工具可覆写' },
+      { name: 'as_mcp_tool()', params: '无', returns: 'Option<&McpTool>', returnsLinks: { McpTool: 'type-mcp-tool' }, desc: '【有默认实现】受控下转到 McpTool，默认 None，McpTool 覆写', descLinks: { McpTool: 'type-mcp-tool' } },
+      { name: 'as_async_mcp_tool()', params: '无', returns: 'Option<&AsyncMcpTool>', returnsLinks: { AsyncMcpTool: 'type-async-mcp-tool' }, desc: '【有默认实现】受控下转到 AsyncMcpTool，默认 None，AsyncMcpTool 覆写', descLinks: { AsyncMcpTool: 'type-async-mcp-tool' } },
     ],
+    methodsNote: '实现契约：card() 与 invoke() 无默认实现，实现者必须提供；invoke_as_stream / as_mcp_tool / as_async_mcp_tool 有默认实现，覆写可选。',
     java: {
       name: 'Tool（抽象类）',
       location: 'ResourceMgr.addTool(Tool, tag) 等注册路径',

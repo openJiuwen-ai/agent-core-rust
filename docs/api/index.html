@@ -230,9 +230,14 @@
  *   methods  类型页方法列表（可选）：[{ name, params, returns, desc }]，展示在"主要方法"区块；
  *   methodsTitle 方法区块标题（可选，默认"主要方法"；函数页可用"相关函数"）
  *   privateMethods / privateMethodsTitle 私有辅助表（可选）：结构与 methods 相同，单独成表（标题默认"私有辅助"）
+ *   methodsGroups 分组方法表（可选）：[{ title, rows }] 数组，rows 结构与 methods 行相同；
+ *            存在时取代 methods 渲染，每个分组一个独立表格（标题取自 title）
  *   defs     结构定义合集（可选）：[{ name, path, code, desc, descLinks?, codeLinks? }]，用于零碎数据结构合集页，
  *            每个元素渲染为一个简短定义块；descLinks / codeLinks = { 文本片段: 链接目标 }，desc / code 内片段成为链接
  *   defsTitle 结构定义区块标题（可选，默认"结构定义"；放相关类型时可用"相关结构定义"）
+ *   analysis 设计分析（可选，展示在页面最底部"设计分析"区块，在所有其他区块之后）：
+ *            analysis 为文本（\n 换行，白描样式同功能介绍），analysisLinks = { 文本片段: 链接目标 }；
+ *            analysisTitle 区块标题（可选，默认"设计分析"）
  *
  * 链接目标（link / typeLinks / descLinks / detailLinks / returnsLinks 通用）：
  *   - 字符串：entry id，跳对应页面顶部（#/api/{id}）
@@ -282,12 +287,21 @@ function buildBackLinks() {
   for (const a of API_DOCS) {
     srcId = a.id;
     if (a.detailLinks) for (const t of Object.values(a.detailLinks)) add(t, srcId, null);
+    if (a.analysisLinks) for (const t of Object.values(a.analysisLinks)) add(t, srcId, null);
     walkRows(a.request); walkRows(a.response); walkRows(a.fields);
     for (const m of (a.methods || [])) {
       if (m.nameLinks) for (const t of Object.values(m.nameLinks)) add(t, srcId, null);
       if (m.paramsLinks) for (const t of Object.values(m.paramsLinks)) add(t, srcId, null);
       if (m.returnsLinks) for (const t of Object.values(m.returnsLinks)) add(t, srcId, null);
       if (m.descLinks) for (const t of Object.values(m.descLinks)) add(t, srcId, null);
+    }
+    for (const g of (a.methodsGroups || [])) {
+      for (const m of (g.rows || [])) {
+        if (m.nameLinks) for (const t of Object.values(m.nameLinks)) add(t, srcId, null);
+        if (m.paramsLinks) for (const t of Object.values(m.paramsLinks)) add(t, srcId, null);
+        if (m.returnsLinks) for (const t of Object.values(m.returnsLinks)) add(t, srcId, null);
+        if (m.descLinks) for (const t of Object.values(m.descLinks)) add(t, srcId, null);
+      }
     }
     for (const d of (a.defs || [])) {
       if (d.descLinks) for (const t of Object.values(d.descLinks)) add(t, srcId, null);
@@ -312,7 +326,7 @@ function badgeHtml(method) {
 }
 
 // 首页模块展示顺序（按类别固定，未知模块排在最后）
-const MODULE_ORDER = ['外部接口', '外部数据结构', '内部类', '内部数据结构', '问题点'];
+const MODULE_ORDER = ['外部接口', '外部数据结构', '三方库类型', '内部类', '内部数据结构', '问题点'];
 
 function renderHome() {
   const kw = (document.getElementById('search').value || '').trim().toLowerCase();
@@ -431,7 +445,7 @@ function renderDetail(id) {
   const hasReq = api.request && api.request.length;
   const reqCols = hasReq ? '参数名 / 类型 / 必填 / 说明' : '';
   // 类型页（有 fields/methods 且无入参/出参）不渲染请求/返回参数区块
-  const skipParams = (api.fields || api.methods || api.defs) && !hasReq && !(api.response && api.response.length);
+  const skipParams = (api.fields || api.methods || api.methodsGroups || api.defs) && !hasReq && !(api.response && api.response.length);
   el.innerHTML = `
     <div class="detail-title-row"><span class="detail-title${api.highlight ? ' hl' : ''}">${esc(api.name)}</span>${badgeHtml(api.method)}<span class="badge cat c${MODULE_ORDER.indexOf(api.module)}">${esc(api.module)}</span></div>
     ${api.path ? `<div class="detail-path">${esc(api.path)}</div>` : ''}
@@ -468,6 +482,13 @@ function renderDetail(id) {
       </table>
       ${api.methodsNote ? `<p class="methods-note">${linkifyText(api.methodsNote, api.methodsNoteLinks)}</p>` : ''}
     </section>` : ''}
+    ${api.methodsGroups ? api.methodsGroups.map(g => `<section>
+      <h2>${esc(g.title)}</h2>
+      <table>
+        <thead><tr><th>方法</th><th>入参</th><th>返回</th><th>说明</th></tr></thead>
+        <tbody>${(g.rows || []).map((m, i) => `<tr id="method-${defSlug(m.name) || i}"><td class="method-name">${linkifyText(m.name, m.nameLinks)}</td><td class="method-params">${linkifyText(m.params || '—', m.paramsLinks)}</td><td>${linkifyText(m.returns || '—', m.returnsLinks)}</td><td>${linkifyText(m.desc || '', m.descLinks)}</td></tr>`).join('')}</tbody>
+      </table>
+    </section>`).join('') : ''}
     ${api.privateMethods ? `<section>
       <h2>${esc(api.privateMethodsTitle || '私有辅助')}</h2>
       <table>
@@ -510,6 +531,10 @@ function renderDetail(id) {
           ${api.java.note ? `<tr><td class="param-name">说明</td><td>${api.java.noteLinks ? linkifyText(api.java.note, api.java.noteLinks) : esc(api.java.note)}</td></tr>` : ''}
         </tbody>
       </table>
+    </section>` : ''}
+    ${api.analysis ? `<section>
+      <h2>${esc(api.analysisTitle || '设计分析')}</h2>
+      <div class="detail-intro">${linkifyText(api.analysis, api.analysisLinks)}</div>
     </section>` : ''}
   `;
 }
