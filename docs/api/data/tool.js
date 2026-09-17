@@ -36,6 +36,59 @@ const DOC_TOOL = [
   },
 
 {
+    id: 'type-mcp-task-tool-card',
+    highlight: true,
+    module: '外部数据结构',
+    name: 'McpTaskToolCard（MCP task 扩展卡）',
+    method: '类型',
+    path: 'crates/openjiuwen-core/src/foundation/tool/mcp/task/mcp_task_tool_card.rs:15',
+    summary: 'MCP task 扩展卡：flatten 内嵌 McpToolCard + task_support（execution.taskSupport）。',
+    detail: 'MCP task 扩展卡：flatten 内嵌 McpToolCard 的全部字段，另加 task_support。\n\n'
+      + 'task_support 对应 MCP 协议工具声明里的 execution.taskSupport 属性：服务器用它声明该工具对"任务模式"（task-augmented tool call：创建任务、分步轮询状态、提交结果）的支持程度。取值语义：\n'
+      + '1. required：该工具必须以任务模式调用，不支持普通 tools/call 直连；\n'
+      + '2. optional：两种模式都可以，调用方自选；\n'
+      + '3. forbidden：不支持任务模式，只能普通直连调用。\n\n'
+      + '服务器未声明该属性时字段为 None，序列化时整个 key 不输出（而非输出 null），保持与服务器声明一致；解析时缺失/空值按 forbidden 处理（McpTaskSupportMode::from_value）。\n\n'
+      + '协议落地链路：MCP 服务器在 tools/list 响应的 Tool 对象里声明 execution.taskSupport（协议层字符串枚举）→ rmcp 反序列化为 Tool.execution: Option<ToolExecution>（ToolExecution.task_support: Option<TaskSupport> 枚举，serde camelCase/lowercase 映射）→ 本仓 resolve_tool_task_support 读取（优先 execution.taskSupport；fallback 部分服务器/Java SDK 发出的 _meta.execution.taskSupport，serde_json 反序列化成 rmcp TaskSupport）→ 转字符串存 task_support 字段 → 消费方 McpTaskSupportMode::from_value 类型化。本仓代码从不构造 ToolExecution——客户端侧它是 rmcp 反序列化 tools/list 响应的产物（rmcp 自带的 new()/from_raw()/with_task_support() 是服务端构造辅助）。\n\n'
+      + '消费方：AsyncMcpTool.requires_task_mode——force_mcp_tasks 为 true 或 task_support=required 时走任务模式；McpTaskToolCards 工具类做 upgrade / requires_task_mode 判断（mcp.task 直连链路）。',
+    detailLinks: { McpToolCard: 'type-mcp-tool-card', AsyncMcpTool: 'type-async-mcp-tool', McpTaskToolCards: 'type-mcp-task-tool-cards', McpTaskSupportMode: { id: 'type-mcp-task-tool-card', def: 'McpTaskSupportMode' }, ToolExecution: { id: 'type-rmcp-tool-execution', def: 'ToolExecution' }, TaskSupport: { id: 'type-rmcp-tool-execution', def: 'TaskSupport' }, resolve_tool_task_support: { id: 'type-mcp-client-impls', def: 'resolve_tool_task_support' } },
+    request: [],
+    response: [],
+    fields: [
+      { name: 'base', type: 'McpToolCard', link: 'type-mcp-tool-card', desc: '内嵌原始 MCP 卡（flatten 序列化平铺）' },
+      { name: 'task_support', type: 'Option<String>', desc: '对应 MCP 协议工具声明里的 execution.taskSupport 属性（协议层字符串枚举：required / optional / forbidden）。本字段存 wire 原值 String——不是 McpTaskSupportMode 枚举（枚举是消费时的类型化解析视图，见下方定义块）；服务器未声明时为 None，序列化不输出该 key' },
+    ],
+    defsTitle: '相关结构定义',
+    defs: [
+      {
+        name: 'McpTaskSupportMode',
+        path: 'foundation/tool/mcp/task/mcp_task_support_mode.rs:8',
+        desc: 'task_support 的类型化枚举（镜像 Java McpTaskSupportMode）——对协议 execution.taskSupport 字符串的类型化解析视图，不是协议属性的原生类型。三层关系：协议字符串（MCP spec）→ rmcp TaskSupport 枚举（Tool.execution / ToolExecution.task_support，serde lowercase）→ 本枚举（from_value 解析，as_str 与 from_value 互逆）。from_value：空/空白 → Forbidden；trim + 小写后匹配 "required" / "optional"，其余 → Forbidden。',
+        descLinks: { ToolExecution: { id: 'type-rmcp-tool-execution', def: 'ToolExecution' }, TaskSupport: { id: 'type-rmcp-tool-execution', def: 'TaskSupport' } },
+        code: 'pub enum McpTaskSupportMode {\n    Required,\n    Optional,\n    Forbidden,\n}\n// from_value(raw: &str) -> Self\n// as_str() 与 from_value 互逆',
+      },
+    ],
+    examples: [
+      {
+        text: '真实调用点：jiuwen-va/src-tauri/src/bbp_demo.rs:780-783（build_runtime 内）。构造 Media MCP server 条目（streamable_http 传输），经 build_mcp_tools 注册工具——内部并发 connect_one（create_client → connect → list_tools → 逐工具包装 McpTool，见 McpTool 页示例）。',
+        links: { McpTool: 'type-mcp-tool' },
+        code: 'let media_server = crate::config::McpServerEntry {\n    server_id: "media-agent-mcp".into(),\n    server_name: "media-agent-mcp".into(),\n    server_path: String::new(),\n    client_type: "streamable_http".into(),\n    params: json!({"url": media_mcp_url}),\n    enabled: true,\n};\nlet tools = crate::tools::mcp::build_mcp_tools(&[media_server]).await;',
+      },
+      {
+        text: '注册完成后（bbp_demo.rs:795-800），校验 ui_agent 的 task 模式声明——防止 task-only 工具静默降级成同步 tools/call 直连。链上各步：as_mcp_tool 把 Arc<dyn Tool> 下转成 &McpTool；mcp_card() 取原始 McpToolCard；upgrade_mcp_task_card——demo 起的别名（use ... as upgrade_mcp_task_card），本体即 McpTaskToolCards 的 upgrade(base)：base.id 非空则查 TASK_SUPPORT_BY_TOOL_ID 注册表回填 task_support（无登记为 None），组出 McpTaskToolCard。',
+        links: { Tool: 'type-tool-trait', McpTool: 'type-mcp-tool', McpToolCard: 'type-mcp-tool-card', McpTaskToolCard: 'type-mcp-task-tool-card', 'upgrade(base)': { id: 'type-mcp-task-tool-cards', method: 'upgrade(base)' }, TASK_SUPPORT_BY_TOOL_ID: { id: 'type-mcp-task-tool-cards', def: 'TASK_SUPPORT_BY_TOOL_ID' } },
+        code: 'let ui_agent_task_support = tools\n    .iter()\n    .find(|tool| tool.card().name() == "ui_agent")\n    .and_then(|tool| tool.as_mcp_tool())\n    .and_then(|tool| upgrade_mcp_task_card(tool.mcp_card().clone()).task_support);',
+      },
+    ],
+    java: {
+      name: 'McpTaskToolCard（类，extends McpToolCard）',
+      location: 'AsyncMcpTool 的扩展卡字段',
+      def: 'openjiuwen_extension/.../core/foundation/tool/mcp/task/McpTaskToolCard.java:19',
+      note: 'Rust 侧以组合替代继承：flatten 内嵌 McpToolCard，JSON 形态一致。',
+      noteLinks: { McpToolCard: 'type-mcp-tool-card' },
+    },
+  },
+{
     id: 'type-tool-card',
     module: '外部数据结构',
     name: 'ToolCard（工具元数据卡）',
