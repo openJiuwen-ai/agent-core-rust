@@ -264,6 +264,24 @@ const DOC_CORE = [
       { name: 'add_task_executor(...)', params: '—', returns: '()', desc: '注册任务执行器（async）' },
       { name: 'host_agent()', params: '无', returns: 'Option<Arc<dyn DuplexHostAgent>>', desc: '升级 Weak 回引取宿主' },
     ],
+    examplesTitle: '详解',
+    examples: [
+      {
+        text: '以下是 publish_mcp_async_task_progress 的详解（实现 duplex_controller.rs:1596，DuplexControllerApi 的三个发布方法之一）——① 构造合成 InputEvent（见 McpAsyncTaskProgressPayload 页）、② sync_publish 同步入队。',
+        links: { publish_mcp_async_task_progress: { id: 'type-duplex-controller-api', method: 'publish_mcp_async_task_progress(session, payload, query_formatter)' }, DuplexControllerApi: 'type-duplex-controller-api' },
+      },
+      {
+        exId: 'pmp-1',
+        text: '**① 构造合成 InputEvent**\nto_input_event_with_formatter(payload, query_formatter) 的完整展开见 McpAsyncTaskProgressPayload 页详解（query 文本构造 + metadata 打标）。',
+        links: { to_input_event_with_formatter: { id: 'type-mcp-async-task-progress-payload', ex: 'tief-detail' }, McpAsyncTaskProgressPayload: 'type-mcp-async-task-progress-payload' },
+      },
+      {
+        exId: 'pmp-2',
+        text: '**② sync_publish 同步入队**\nsync_publish(session, event)（duplex_controller.rs:814）：克隆 event_queue / task_scheduler / event_handler / started / config 后经 publish_synthetic_event 投递——handler 稍后在调度线程处理，方法立即返回（fire-and-forget）。',
+        code: 'fn sync_publish(&self, session: &Arc<TaskScopedAgentSessionApi>, event: InputEvent) {\n    let agent_id = self.card.id().to_string();\n    let session_id = session.session_id().to_string();\n    let task_scoped_session = Arc::clone(session);\n    let event_queue = Arc::clone(&self.event_queue);\n    let task_scheduler = Arc::clone(&self.task_scheduler);\n    let event_handler = Arc::clone(&self.event_handler);\n    let started = Arc::clone(&self.started);\n    let config = self.config.read().unwrap().clone();\n    let fut = Self::publish_synthetic_event(\n        event_queue, task_scheduler, event_handler, started,\n        config, agent_id, session_id, task_scoped_session, event,\n    );\n    match tokio::runtime::Handle::try_current() {\n        Ok(handle) => {\n            if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::CurrentThread {\n                handle.spawn(fut);   // current-thread 下 block_in_place 会 panic，改 spawn\n            } else {\n                tokio::task::block_in_place(|| { handle.block_on(fut); });\n            }\n        }\n        _ => { /* 无 runtime：同步投递 */ }\n    }\n}',
+      },
+    ],
+
     java: {
       name: 'DuplexController（类，extends Controller implements DuplexControllerApi）',
       location: 'DuplexReActAgent.configure 时创建并注入',
@@ -467,6 +485,7 @@ const DOC_CORE = [
       { name: 'format(values)', params: '&serde_json::Value', returns: 'Self', desc: '替换 {key} 占位；缺失保留原样' },
       { name: 'content()', params: '无', returns: '&str', desc: '读模板内容' },
     ],
+
     java: {
       name: 'PromptTemplate（类）',
       location: 'ResourceMgr.addPrompt 注册（dormant）',
@@ -659,6 +678,7 @@ const DOC_CORE = [
       + 'spec.errmsg  // → "tool execution error, tool card={card}, reason={reason}"\n'
       + '//              ↑ 占位符不会被填：枚举本身不带 card/reason 数据，\n'
       + '//                填充靠第 2 步 StatusCodeTemplate 的 params',
+
     java: {
       name: 'StatusCode（enum）',
       location: 'BaseError 的状态字段与跨语言边界传输',
@@ -1824,6 +1844,50 @@ const DOC_CORE = [
   },
 
   {
+    id: 'type-duplex-controller-api',
+    module: '内部类',
+    name: 'DuplexControllerApi（duplex 控制器窄接口）',
+    method: '类型',
+    path: 'crates/openjiuwen-core/src/duplexagent/base/duplex_controller_api.rs:34',
+    summary: 'duplex 控制器的窄 trait 面（delegation / mcp 能力包依赖）：宿主反向引用 + 配置 + 三个合成进度 InputEvent 发布口（同步 fire-and-forget 入队）。',
+    detail: '面向 delegation / mcp 能力包的窄控制器接口（不依赖根装配类型）。\n\n'
+      + '1. host_agent()：宿主 agent 反向引用（DuplexReActAgent::init 绑定一次；embeddings / mock 为 None）——发布面靠它解析 ProgressQueryFormatterSource 定制 U* 文案；\n'
+      + '2. config()：duplex 配置（值克隆——配置在 sync RwLock 后，晚 set_config 可见）；\n'
+      + '3. 三个发布方法：publish_background_delegation_complete / publish_remote_delegation_progress / publish_mcp_async_task_progress——都是把合成 InputEvent 入队（fire-and-forget，handler 稍后在调度线程跑），故 trait 方法同步；query_formatter 为 None 时控制器回退各自 Default 格式化器。\n\n'
+      + 'publish_mcp_async_task_progress 的实现与完整展开见 DuplexController 页详解（①-②）。',
+    detailLinks: { DuplexReActAgent: 'type-duplex-react-agent', ProgressQueryFormatterSource: { id: 'type-duplex-controller-api', def: 'ProgressQueryFormatterSource' }, DuplexHostAgent: 'type-duplex-host-agent', DuplexControllerConfig: 'type-duplex-controller-config', DuplexController: 'type-duplex-controller', to_input_event_with_formatter: 'type-mcp-async-task-progress-payload', build_synthetic_user_query: 'type-mcp-async-task-progress-payload', SYNTHETIC_USER_QUERY_PREFIX: 'type-mcp-async-task-progress-payload', InFlightDelegationKeys: 'type-in-flight-delegation-keys' },
+    request: [],
+    response: [],
+    methods: [
+      { name: 'host_agent()', params: '无', returns: 'Option<Arc<dyn DuplexHostAgent>>', returnsLinks: { DuplexHostAgent: 'type-duplex-host-agent' }, desc: '宿主 agent 反向引用（默认 None，:40）' },
+      { name: 'config()', params: '无', returns: 'DuplexControllerConfig', returnsLinks: { DuplexControllerConfig: 'type-duplex-controller-config' }, desc: 'duplex 配置（值克隆，:49）' },
+      { name: 'publish_background_delegation_complete(session, payload, query_formatter)', params: '&Arc<TaskScopedAgentSessionApi>, &BackgroundDelegationCompletionPayload, Option<&dyn BackgroundCompletionQueryFormatter>', paramsLinks: { TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api', BackgroundDelegationCompletionPayload: { id: 'type-duplex-controller-api', def: 'BackgroundDelegationCompletionPayload' }, BackgroundCompletionQueryFormatter: { id: 'type-query-formatters', def: 'BackgroundCompletionQueryFormatter' } }, returns: '()', desc: '后台委派完成合成事件入队（:56）' },
+      { name: 'publish_remote_delegation_progress(session, payload, query_formatter)', params: '&Arc<TaskScopedAgentSessionApi>, &RemoteDelegationProgressPayload, Option<&dyn RemoteDelegationProgressQueryFormatter>', paramsLinks: { TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api', RemoteDelegationProgressPayload: { id: 'type-duplex-controller-api', def: 'RemoteDelegationProgressPayload' }, RemoteDelegationProgressQueryFormatter: { id: 'type-query-formatters', def: 'RemoteDelegationProgressQueryFormatter' } }, returns: '()', desc: '远程委派增量进度合成事件入队（:67）' },
+      { name: 'publish_mcp_async_task_progress(session, payload, query_formatter)', nameLinks: { 'publish_mcp_async_task_progress(session, payload, query_formatter)': { id: 'type-duplex-controller', ex: 'pmp-1' } }, params: '&Arc<TaskScopedAgentSessionApi>, &McpAsyncTaskProgressPayload, Option<&dyn McpAsyncTaskProgressQueryFormatter>', paramsLinks: { TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api', McpAsyncTaskProgressPayload: 'type-mcp-async-task-progress-payload', McpAsyncTaskProgressQueryFormatter: { id: 'type-query-formatters', def: 'McpAsyncTaskProgressQueryFormatter' } }, returns: '()', desc: 'MCP 异步任务进度合成事件入队（发布器末步调用，:78）——方法名可点跳 DuplexController 页详解', descLinks: { 发布器: 'type-mcp-progress-event-publisher' } },
+    ],
+    defsTitle: '相关定义',
+    defs: [
+      {
+        name: 'BackgroundDelegationCompletionPayload',
+        path: 'duplexagent/schema/background_delegation_completion_payload.rs:23',
+        desc: '后台委派完成载荷（publish_background_delegation_complete 的入参）：完成事件经控制器折叠回宿主 ReAct 循环的合成 InputEvent 载荷。',
+      },
+      {
+        name: 'RemoteDelegationProgressPayload',
+        path: 'duplexagent/schema/remote_delegation_progress_payload.rs:22',
+        desc: '远程委派增量进度载荷（publish_remote_delegation_progress 的入参）；其 STAGE_* 常量族（WORKING / INPUT_REQUIRED / COMPLETED / CANCELLED / FAILED）被 McpAsyncTaskProgressPayload 的阶段判定复用。',
+        descLinks: { McpAsyncTaskProgressPayload: 'type-mcp-async-task-progress-payload' },
+      },
+      {
+        name: 'ProgressQueryFormatterSource',
+        path: 'duplexagent/schema/progress_query_formatter_source.rs:14',
+        desc: 'U* 文案格式化器的窄 SPI（不依赖 react::ReactRuntimeConfig）：由 ReactRuntimeConfig 实现，发布面经它解析 remote / mcp 两种进度格式化器（无宿主时 resolver 回退 Default）。',
+        code: 'pub trait ProgressQueryFormatterSource {\n    fn remote_delegation_progress_query_formatter(&self) -> &dyn RemoteDelegationProgressQueryFormatter;\n    fn mcp_async_task_progress_query_formatter(&self) -> &dyn McpAsyncTaskProgressQueryFormatter;\n}',
+      },
+    ],
+  },
+
+  {
     id: 'type-duplex-mcp-tool-adapter',
     module: '内部类',
     name: 'DuplexMcpToolAdapter（MCP duplex 适配器）',
@@ -2398,12 +2462,53 @@ const DOC_CORE = [
     name: 'ReActTaskExecutor（ReAct 任务执行器）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/duplexagent/react/react_task_executor.rs:80',
-    summary: 'ReAct 任务执行器（DuplexTaskExecutor 实现）：驱动 ReAct 循环执行任务。',
+    summary: 'ReAct 任务执行器（DuplexTaskExecutor 实现）：驱动 ReAct 循环执行任务；MCP 异步进度的消费侧（读标路由 / 兜底回捞 / settle 回流）。',
     detail: 'ReAct 任务执行器（DuplexTaskExecutor 的主要实现）：\n'
-      + '驱动 ReactLoop 执行任务，持宿主 Weak 回引（打破环）。',
+      + '1. 驱动 ReactLoop 执行任务，持宿主 Weak 回引（打破环）；\n'
+      + '2. MCP 异步进度消费侧：合成进度 InputEvent 入队后由本执行器读标路由——身份判定（is_mcp_async_task_progress_task）、阶段绑定（read_progress_stage → rrc）、载荷读取（read_progress_payload，缺失时按 mcp_task_id 从 McpAsyncTaskProgressHolder::peek 兜底回捞）、MCP handoff 后台轮判定、终态标记、以及按 a2a_task_id 把 react 结果 settle 回 deferred 槽。完整链路见下方详解。',
+    detailLinks: { McpAsyncTaskProgressPayload: 'type-mcp-async-task-progress-payload', McpAsyncTaskProgressHolder: 'type-mcp-async-task-progress-holder' },
     fresh: true,
     request: [],
     response: [],
+    fields: [
+      { name: 'react_loop', type: 'Arc<ReactLoop>', typeLinks: { ReactLoop: 'type-react-loop' }, desc: 'react 循环（任务执行主体，:82）' },
+      { name: 'owner_agent', type: 'Weak<dyn DuplexHostAgent>', typeLinks: { DuplexHostAgent: 'type-duplex-host-agent' }, desc: '宿主 agent 弱回引（Arc 环打破；执行时 upgrade，宿主已亡则任务报错，:90）' },
+      { name: 'task_manager', type: 'Arc<AsyncTaskManager>', typeLinks: { AsyncTaskManager: 'type-async-task-manager' }, desc: '异步任务管理器（按 task_id 查任务，:92）' },
+      { name: 'context_engine', type: 'Arc<Mutex<ContextEngine>>', typeLinks: { ContextEngine: 'type-context-engine' }, desc: '上下文引擎（:93）' },
+      { name: 'TASK_TYPE', type: '"react"', desc: '关联常量：本执行器处理的任务类型（Java TASK_TYPE 镜像）' },
+    ],
+    methodsTitle: '主要方法',
+    methods: [
+      { name: 'new(deps, react_loop, owner_agent)', params: 'TaskExecutorDependencies, Arc<ReactLoop>, Arc<dyn DuplexHostAgent>', paramsLinks: { ReactLoop: 'type-react-loop', DuplexHostAgent: 'type-duplex-host-agent' }, returns: 'Self', desc: '构造：只取 deps 的 task_manager / context_engine（ability_manager 由宿主 agent 提供，遮蔽 deps 同 Java）；强引用 downgrade 成 Weak（:105）' },
+      { name: 'execute_ability(task_id, session)', params: '&str, Arc<TaskScopedAgentSessionApi>', paramsLinks: { TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api' }, returns: 'Result<Vec<ControllerOutputChunk>, String>', returnsLinks: { ControllerOutputChunk: 'type-controller-output-chunk' }, desc: '执行入口（固有方法）：查任务 → extract_task_inputs → llm_pending_task_registry::take → 宿主解析 ability_manager → 跑 react 循环（MCP 进度消费链见下方详解，:121）' },
+    ],
+    methodsGroups: [
+      {
+        title: 'DuplexTaskExecutor trait 实现（5）',
+        rows: [
+          { name: 'execute_ability(task_id, session)', params: '&str, Arc<TaskScopedAgentSessionApi>', paramsLinks: { TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api' }, returns: 'Result<Vec<ControllerOutputChunk>, String>', returnsLinks: { ControllerOutputChunk: 'type-controller-output-chunk' }, desc: '委托固有方法（非递归——固有方法优先于 trait 方法，:796）' },
+          { name: 'can_pause(task_id, session_id)', params: '&str, &str', returns: 'PauseCheckResult', desc: 'PauseCheckResult(false, "react task cannot be paused")（:806）' },
+          { name: 'pause(task_id, session_id)', params: '&str, &str', returns: 'bool', desc: 'false——react 任务不可暂停（:812）' },
+          { name: 'can_cancel(task_id, session_id)', params: '&str, &str', returns: 'CancelCheckResult', desc: 'CancelCheckResult(true, "")——react 任务恒可取消（:817）' },
+          { name: 'cancel(task_id, session_id)', params: '&str, &str', returns: 'bool', desc: 'true（:820）' },
+        ],
+      },
+    ],
+    examplesTitle: '详解',
+    examples: [
+      {
+        exId: 'rte-mcp-consume',
+        text: 'MCP 进度消费链详解（字段作用见 McpAsyncTaskProgressPayload 页「字段下游作用」）：\n**① 身份与阶段**：is_mcp_async_task_progress_task 判定事件身份 → read_progress_stage 绑定阶段进 rrc（input_required 走输入回填、终态走 settle 收口）；\n**② 载荷读取 + holder 兜底**：read_progress_payload 取 metadata 精简载荷，取不到时按 mcp_task_id 从 McpAsyncTaskProgressHolder::peek 回捞完整 payload；\n**③ MCP handoff 后台轮判定**（is_mcp_async_handoff_background_task，:732）：任务 metadata 带 mcp_task_id 即 MCP handoff 派生——本轮只发 UI，settle 槽由 MCP 进度完成；\n**④ 终态标记**（mark_mcp_progress_terminal_if_needed，:746）：终态 continue_react 轮后标任务生命周期终态；\n**⑤ settle 回流**（read_deferred_a2a_task_id :600 + settle_deferred_a2a_handoff :619）：读 a2a_task_id，按当前 A2A 任务号把 react 结果 settle 回 deferred 槽——完成沿正确流回 SA。',
+        links: { McpAsyncTaskProgressHolder: 'type-mcp-async-task-progress-holder', McpAsyncTaskProgressPayload: 'type-mcp-async-task-progress-payload', InFlightDelegationKeys: 'type-in-flight-delegation-keys', settle_deferred_a2a_handoff: { id: 'type-react-task-executor', ex: 'rte-settle' } },
+        code: '// ① 身份与阶段\nlet mcp_async_progress = McpAsyncTaskProgressPayload::is_mcp_async_task_progress_task(&task);\nrrc::bind_remote_delegation_progress_stage(Some(\n    &McpAsyncTaskProgressPayload::read_progress_stage(&task),\n));\n// ② 载荷读取 + holder 兜底\nlet mut mcp_progress_payload = McpAsyncTaskProgressPayload::read_progress_payload(&task);\nif mcp_progress_payload.is_none() {\n    if let Some(mcp_task_id) = McpAsyncTaskProgressPayload::read_mcp_task_id(&task) {\n        mcp_progress_payload = McpAsyncTaskProgressHolder::peek(&mcp_task_id);\n    }\n}\nrrc::bind_mcp_async_task_progress_payload(mcp_progress_payload.clone());\n\n// ③ MCP handoff 后台轮判定（:732）\nfn is_mcp_async_handoff_background_task(task: &Task) -> bool {\n    task.metadata.as_ref().and_then(Value::as_object)\n        .and_then(|m| m.get(InFlightDelegationKeys::METADATA_EVENT_MCP_TASK_ID))\n        .and_then(value_to_string)\n        .map(|s| !s.trim().is_empty()).unwrap_or(false)\n}\n\n// ④ 终态标记（:746）\nfn mark_mcp_progress_terminal_if_needed(payload: Option<&McpAsyncTaskProgressPayload>) {\n    let Some(payload) = payload else { return };\n    // …按 mcp_task_id 标任务生命周期终态\n}\n\n// ⑤ settle 回流（:600 / :619）\nfn read_deferred_a2a_task_id(task: &Task) -> Option<String> {\n    let metadata = task.metadata.as_ref().and_then(Value::as_object)?;\n    if let Some(v) = metadata.get(InFlightDelegationKeys::METADATA_EVENT_DEFERRED_A2A_TASK_ID) {\n        if let Some(s) = value_to_string(v).filter(|s| !s.trim().is_empty()) { return Some(s); }\n    }\n    if let Some(v) = metadata.get(InFlightDelegationKeys::METADATA_EVENT_A2A_TASK_ID) {\n        if let Some(s) = value_to_string(v).filter(|s| !s.trim().is_empty()) { return Some(s); }\n    }\n    None\n}\n// settle_deferred_a2a_handoff(task, result)：按 a2a 任务号把 react 结果 settle 回 deferred 槽（展开见下一框）',
+      },
+      {
+        exId: 'rte-settle',
+        links: { deferred_a2a_settle: 'type-deferred-a2a-handoff-settle', METADATA_EVENT_DEFERRED_A2A_TASK_ID: 'type-in-flight-delegation-keys' },
+        text: 'settle_deferred_a2a_handoff 详解（:619-718）\n**① 取槽**：metadata 的 METADATA_EVENT_DEFERRED_A2A_TASK_ID（非空才继续——只有登记了 deferred 槽的任务才 settle；注意 read_deferred_a2a_task_id 有 DEFERRED → A2A 两级回退，而 settle 入口只认 DEFERRED 键）；\n**② 组装 settle map**：result 为对象则逐键复制；\n**③ MCP 长挂跳过判定**（should_skip_mcp_long_hang_background_settle）：任务带 mcp_task_id（MCP handoff 派生）且槽仍开且结果不是 mid-flight delegation_progress → 跳过（MCP 进度自己 settle、本轮只发 UI）；若是 delegation_progress 仍需 settle 并 rearm 槽（barge 取代的 notify 要送达 SA）；\n**④ result_type 兜底**：空 → "answer"；background_delegation_handoff → "answer" 归一；\n**⑤ output 选择**：优先非空 output → 回退 response → 兜底文案 "后台委派结果已同步"（绝不从原始 search tool JSON 现造）；\n**⑥ deferred_a2a_settle::complete(a2a_task_id, settle)**：完成 deferred 槽，等待方（宿主流的 deferred settle）收到结果。',
+        code: 'fn settle_deferred_a2a_handoff(task: &Task, result: &Value) {\n    let Some(metadata) = task.metadata.as_ref().and_then(Value::as_object) else { return };\n    let Some(a2a_task_id) = metadata.get(METADATA_EVENT_DEFERRED_A2A_TASK_ID) else { return };\n    let Some(a2a_task_id_str) = value_to_string(a2a_task_id).filter(|s| !s.trim().is_empty()) else { return };\n\n    let mut settle = Map::new();\n    if let Value::Object(map) = result {\n        for (k, v) in map { settle.insert(k.clone(), v.clone()); }\n    }\n    // ③ MCP 长挂跳过：MCP handoff 派生 + 槽开 + 非 delegation_progress → 本轮只发 UI\n    if should_skip_mcp_long_hang_background_settle(task, &a2a_task_id_str, settle.get("result_type")) {\n        log::info!("[DEFERRED-SETTLE] skip background complete; MCP long-hang owns a2aTaskId={}", a2a_task_id_str);\n        return;\n    }\n    // ④ result_type 兜底\n    if settle.get("result_type").and_then(|v| value_to_string(v).map(|s| s.trim().is_empty())).unwrap_or(true) {\n        settle.insert("result_type".to_string(), Value::String("answer".to_string()));\n    }\n    if "background_delegation_handoff".eq_ignore_ascii_case(settle.get("result_type").and_then(Value::as_str).unwrap_or("")) {\n        settle.insert("result_type".to_string(), Value::String("answer".to_string()));\n    }\n    // ⑤ output：output → response → 兜底文案\n    let output_val = settle.get("output").cloned()\n        .filter(|v| value_to_string(v).map(|s| !s.trim().is_empty()).unwrap_or(false))\n        .or_else(|| settle.get("response").cloned()\n            .filter(|v| value_to_string(v).map(|s| !s.trim().is_empty()).unwrap_or(false)));\n    match output_val.as_ref().and_then(value_to_string).filter(|s| !s.trim().is_empty()) {\n        Some(s) => { settle.insert("output".to_string(), Value::String(s)); }\n        None => { settle.insert("output".to_string(), Value::String("后台委派结果已同步".to_string())); }\n    }\n    // ⑥ 完成 deferred 槽\n    deferred_a2a_settle::complete(&a2a_task_id_str, Some(Value::Object(settle)));\n}',
+      },
+    ],
   },
 
   {
@@ -2798,6 +2903,42 @@ const DOC_CORE = [
     fresh: true,
     request: [],
     response: [],
+  },
+
+  {
+    id: 'type-in-flight-delegation-keys',
+    module: '内部类',
+    name: 'InFlightDelegationKeys（in-flight 委派键常量族）',
+    method: '类型',
+    path: 'crates/openjiuwen-core/src/duplexagent/schema/in_flight_delegation_keys.rs:9',
+    summary: 'in-flight / 后台委派的状态与 metadata 键常量族（24 个 &str 常量，单元结构体关联常量）：状态键 + background 事件族 + remote/mcp 进度事件族。',
+    detail: 'in-flight / 后台委派的状态与 metadata 键常量族（单元结构体 + 关联 &str 常量，调用处写法 InFlightDelegationKeys::STATE_KEY）。\n\n'
+      + '三大用途：\n'
+      + '1. 会话状态键（STATE_KEY / SUPERSEDED_HOST_STATE_KEY / STATE_HOST_A2A_TASK_MAP）：pending remote delegation store 与宿主→A2A 映射的状态存取；\n'
+      + '2. 事件身份与字段 metadata：合成 InputEvent 按这些键打标（mcp_async_task_progress / remote_delegation_progress / background_delegation_complete 三族），执行器与 rail 按同键读标路由；\n'
+      + '3. 载荷随行键（*_PAYLOAD）：to_notify_map 完整载荷随事件走。\n\n'
+      + '消费方：react_task_executor（读标路由 / settle）、McpAsyncTaskProgressPayload / RemoteDelegationProgressPayload / BackgroundDelegationCompletionPayload（to_input_event* 打标）、消息 metadata 一致性（METADATA_BACKGROUND_COMPLETION 与 MessageMetadataKeys 对齐）。',
+    detailLinks: { McpAsyncTaskProgressPayload: 'type-mcp-async-task-progress-payload' },
+    request: [],
+    response: [],
+    fieldsTitle: '常量清单（24 个，按用途分组）',
+    fields: [
+      { name: 'STATE_KEY', type: '"in_flight_delegations"', desc: 'in-flight 委派状态键（会话 state）' },
+      { name: 'SUPERSEDED_HOST_STATE_KEY', type: '"superseded_host_tasks"', desc: '被取代的宿主任务状态键' },
+      { name: 'STATE_HOST_A2A_TASK_MAP', type: '"host_a2a_task_map"', desc: '宿主 → A2A 任务映射状态键' },
+      { name: 'METADATA_SYNTHETIC / METADATA_IN_FLIGHT', type: '"synthetic" / "in_flight"', desc: '合成 / 在途标记' },
+      { name: 'METADATA_DELEGATION_STATUS / _EXECUTING', type: '"delegation_status" / "executing"', desc: '委派状态与执行中标记' },
+      { name: 'METADATA_TOOL_NAME', type: '"tool_name"', desc: '工具名 metadata 键' },
+      { name: 'SUPPRESS_TOOL_RESULT', type: '"_background_delegation_suppress_tool_result"', desc: '抑制工具结果回显的 metadata 键' },
+      { name: 'METADATA_BACKGROUND_COMPLETION', type: '"background_completion"', desc: '后台完成标记（与 MessageMetadataKeys 对齐）' },
+      { name: 'METADATA_EVENT_BACKGROUND_COMPLETION / CALL_ID / HOST_TASK_ID / TOOL_NAME / DEFERRED_A2A_TASK_ID', type: '"background_delegation_complete" / "background_delegation_call_id" / "background_delegation_host_task_id" / "background_delegation_tool_name" / "background_delegation_a2a_task_id"', desc: 'background 完成事件族：身份 + call / host task / tool / 延迟 A2A 任务号' },
+      { name: 'METADATA_EVENT_REMOTE_DELEGATION_PROGRESS', type: '"remote_delegation_progress"', desc: 'remote 委派进度事件身份' },
+      { name: 'METADATA_EVENT_PROGRESS_STAGE / MCP_TASK_ID / CORRELATION_ID / A2A_TASK_ID', type: '"remote_delegation_progress_stage" / "remote_delegation_mcp_task_id" / "remote_delegation_correlation_id" / "remote_delegation_a2a_task_id"', desc: 'remote 进度事件字段族（阶段 / 任务号 / 相关标识 / A2A 任务号）' },
+      { name: 'METADATA_EVENT_REMOTE_DELEGATION_PAYLOAD', type: '"remote_delegation_payload"', desc: 'remote 载荷随行键' },
+      { name: 'METADATA_EVENT_MCP_ASYNC_TASK_PROGRESS', type: '"mcp_async_task_progress"', desc: 'MCP 异步任务进度事件身份' },
+      { name: 'METADATA_EVENT_SA_SESSION_ID', type: '"mcp_async_task_sa_session_id"', desc: '宿主会话随行键（MCP 进度事件）' },
+      { name: 'METADATA_EVENT_MCP_ASYNC_TASK_PAYLOAD', type: '"mcp_async_task_payload"', desc: 'MCP 载荷随行键（to_notify_map 全量）' },
+    ],
   },
 
   {
@@ -3503,6 +3644,32 @@ const DOC_CORE = [
     fresh: true,
     request: [],
     response: [],
+  },
+
+  {
+    id: 'type-controller-output-chunk',
+    module: '外部数据结构',
+    name: 'ControllerOutputChunk（控制器输出 chunk）',
+    method: '类型',
+    path: 'crates/openjiuwen-core/src/controller/schema/controller_output.rs:73',
+    summary: '控制器输出 chunk：index + type（controller_output）+ ControllerOutputPayload + last_chunk，经 OutputSchema 流给会话。',
+    detail: '控制器输出 chunk（controller_output 流的单块）：\n'
+      + '1. index：块序号；type_：线上 key 为 type（恒 controller_output）；controller_payload：强类型载荷（gold 字段名 controllerPayload）；last_chunk：末块标记。\n'
+      + '2. 经 to_output_schema 转 OutputSchema 写入会话流；drain_stream_for_answer（McpAsyncTaskContext LLM 续轮）消费。',
+    detailLinks: { ControllerOutputPayload: 'type-controller-output-payload' },
+    request: [],
+    response: [],
+    fields: [
+      { name: 'index', type: 'u32', desc: '块序号' },
+      { name: 'type_', type: 'String', desc: '线上 key "type"（恒 controller_output）' },
+      { name: 'controller_payload', type: 'ControllerOutputPayload', link: 'type-controller-output-payload', desc: '强类型载荷' },
+      { name: 'last_chunk', type: 'bool', desc: '末块标记（默认 false）' },
+    ],
+    methods: [
+      { name: 'new(index, payload)', params: 'u32, ControllerOutputPayload', paramsLinks: { ControllerOutputPayload: 'type-controller-output-payload' }, returns: 'Self', desc: '构造（type_ 填 CONTROLLER_OUTPUT_TYPE，last_chunk 默认 false）' },
+      { name: 'with_last_chunk()', params: '无', returns: 'Self', desc: '标记末块（builder 式，消耗 self）' },
+      { name: 'to_output_schema()', params: '无', returns: 'OutputSchema', desc: '转 OutputSchema 写入会话流' },
+    ],
   },
 
   {

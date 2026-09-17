@@ -92,6 +92,9 @@
   /* 重点条目：首页绿色高亮（highlight: true） */
   td.api-name.hl { color: #067647; }
   td.api-name.hl:hover { color: #055d3a; }
+  /* 问题点条目：首页红色高亮（hot: true） */
+  td.api-name.hot { color: #b42318; }
+  td.api-name.hot:hover { color: #912018; }
   td.api-summary { color: var(--text-2); font-size: 12.5px; width: 100%; }
   td.api-tag { text-align: right; white-space: nowrap; }
   .badge {
@@ -112,6 +115,7 @@
   .detail-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
   .detail-title { font-size: 24px; font-weight: 700; }
   .detail-title.hl { color: #067647; }
+  .detail-title.hot { color: #b42318; }
   .detail-path { font-family: "SFMono-Regular", Consolas, monospace; font-size: 13px; color: var(--text-2); margin-bottom: 20px; }
   section { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 20px 24px; margin-bottom: 20px; }
   section h2 { font-size: 16px; font-weight: 600; margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
@@ -152,14 +156,16 @@
     padding: 14px 16px; font-family: "SFMono-Regular", Consolas, monospace;
     font-size: 12.5px; overflow-x: auto; position: relative;
   }
-  .copy-btn {
+  .copy-btn, .fold-btn {
     position: absolute; top: 8px; right: 8px; font-size: 12px;
     border: 1px solid var(--border); background: var(--card); border-radius: 6px;
     padding: 3px 10px; cursor: pointer; color: var(--text-2);
   }
-  .copy-btn:hover { color: var(--accent); border-color: var(--accent); }
+  .copy-btn:hover, .fold-btn:hover { color: var(--accent); border-color: var(--accent); }
+  .code-text.hidden { display: none; }
   /* 示例区块：框外说明文字（examples 数组的 text 项） */
   .example-note { color: var(--text-2); font-size: 14px; margin: 16px 0 8px; line-height: 1.7; white-space: pre-line; }
+  .example-box { scroll-margin-top: 72px; }
   /* **…** 段标记为红色强调 */
   .note-red { color: var(--required); font-weight: 600; }
   .back-link { display: inline-block; margin-bottom: 16px; color: var(--accent); text-decoration: none; font-size: 14px; }
@@ -307,6 +313,10 @@ function buildBackLinks() {
       if (d.descLinks) for (const t of Object.values(d.descLinks)) add(t, srcId, null);
       if (d.codeLinks) for (const t of Object.values(d.codeLinks)) add(t, srcId, null);
     }
+    // 示例块（examples / 详解）的文本链接同样构成引用关系
+    for (const x of (a.examples || [])) {
+      if (x.links) for (const t of Object.values(x.links)) add(t, srcId, null);
+    }
   }
   // 全局默认链接的引用扫描：条目文本里出现全局键即视为引用该类型
   for (const key of Object.keys(GLOBAL_LINKS)) {
@@ -337,7 +347,7 @@ function renderHome() {
   }
   const el = document.getElementById('home-content');
   const nav = document.getElementById('module-nav');
-  for (const apis of Object.values(byModule)) apis.sort((a, b) => (b.highlight ? 1 : 0) - (a.highlight ? 1 : 0));
+  for (const apis of Object.values(byModule)) apis.sort((a, b) => ((b.highlight || b.hot) ? 1 : 0) - ((a.highlight || a.hot) ? 1 : 0));
   const mods = Object.entries(byModule).sort((a, b) => {
     const ia = MODULE_ORDER.indexOf(a[0]);
     const ib = MODULE_ORDER.indexOf(b[0]);
@@ -355,7 +365,7 @@ function renderHome() {
     html += `<div class="module" id="mod-${i}"><div class="module-title" onclick="toggleModule('mod-${i}')"><span class="chev">▾</span>${esc(mod)}<span class="module-count">${apis.length} 个接口</span></div><div class="table-wrap" id="body-mod-${i}"><table><tbody>`;
     for (const a of apis) {
       html += `<tr class="api-row" onclick="location.hash='#/api/${encodeURIComponent(a.id)}'">
-        <td class="api-name${a.fresh ? ' fresh' : ''}${a.highlight ? ' hl' : ''}">${esc(a.name)}</td>
+        <td class="api-name${a.fresh ? ' fresh' : ''}${a.highlight ? ' hl' : ''}${a.hot ? ' hot' : ''}">${esc(a.name)}</td>
         <td class="api-summary">${esc(a.summary)}</td>
         <td class="api-tag">${badgeHtml(a.method)}</td>
       </tr>`;
@@ -369,6 +379,7 @@ function renderHome() {
 function linkHref(target) {
   if (typeof target === 'string') return `#/api/${encodeURIComponent(target)}`;
   if (target.def !== undefined) return `#/api/${encodeURIComponent(target.id)}?d=${encodeURIComponent(target.def)}`;
+  if (target.ex !== undefined) return `#/api/${encodeURIComponent(target.id)}?x=${encodeURIComponent(target.ex)}`;
   return `#/api/${encodeURIComponent(target.id)}?m=${encodeURIComponent(target.method)}`;
 }
 
@@ -445,9 +456,9 @@ function renderDetail(id) {
   const hasReq = api.request && api.request.length;
   const reqCols = hasReq ? '参数名 / 类型 / 必填 / 说明' : '';
   // 类型页（有 fields/methods 且无入参/出参）不渲染请求/返回参数区块
-  const skipParams = (api.fields || api.methods || api.methodsGroups || api.defs) && !hasReq && !(api.response && api.response.length);
+  const skipParams = ((api.fields || api.methods || api.methodsGroups || api.defs) && !hasReq && !(api.response && api.response.length)) || api.noIo;
   el.innerHTML = `
-    <div class="detail-title-row"><span class="detail-title${api.highlight ? ' hl' : ''}">${esc(api.name)}</span>${badgeHtml(api.method)}<span class="badge cat c${MODULE_ORDER.indexOf(api.module)}">${esc(api.module)}</span></div>
+    <div class="detail-title-row"><span class="detail-title${api.highlight ? ' hl' : ''}${api.hot ? ' hot' : ''}">${esc(api.name)}</span>${badgeHtml(api.method)}<span class="badge cat c${MODULE_ORDER.indexOf(api.module)}">${esc(api.module)}</span></div>
     ${api.path ? `<div class="detail-path">${esc(api.path)}</div>` : ''}
     <section>
       <h2>功能介绍</h2>
@@ -468,7 +479,7 @@ function renderDetail(id) {
       </table>
     </section>`}
     ${api.fields ? `<section>
-      <h2>字段</h2>
+      <h2>${esc(api.fieldsTitle || '字段')}</h2>
       <table>
         <thead><tr><th>字段名</th><th>类型</th><th>说明</th></tr></thead>
         <tbody>${rowsHtml(api.fields)}</tbody>
@@ -515,9 +526,11 @@ function renderDetail(id) {
         }).join('')}</div>
     </section>` : ''}
     ${(api.examples || api.example) ? `<section>
-      <h2>示例</h2>
+      <h2>${esc(api.examplesTitle || '示例')}</h2>
       ${(api.examples || [{ code: api.example }]).map(x =>
-        `${x.text ? `<p class="example-note">${markupExampleText(x.text, x.links)}</p>` : ''}${x.code ? `<pre class="code"><span class="code-text">${esc(x.code)}</span><button class="copy-btn" onclick="copyExample(this)">复制</button></pre>` : ''}`
+        `${x.exId ? `<div class="example-box" id="ex-${esc(x.exId)}">` : ''}${x.text ? `<p class="example-note">${markupExampleText(x.text, x.links)}</p>` : ''}${x.code ? (api.foldCode
+          ? `<pre class="code"><button class="fold-btn" onclick="toggleCode(this)">折叠</button><span class="code-text">${esc(x.code)}</span></pre>`
+          : `<pre class="code"><span class="code-text">${esc(x.code)}</span><button class="copy-btn" onclick="copyExample(this)">复制</button></pre>`) : ''}${x.exId ? '</div>' : ''}`
       ).join('')}
     </section>` : ''}
     ${api.java ? `<section>
@@ -546,6 +559,12 @@ function toggleModule(id) {
   body.style.display = hidden ? '' : 'none';
   const chev = document.getElementById(id).querySelector('.chev');
   if (chev) chev.textContent = hidden ? '▾' : '▸';
+}
+
+function toggleCode(btn) {
+  const text = btn.parentElement.querySelector('.code-text');
+  const hidden = text.classList.toggle('hidden');
+  btn.textContent = hidden ? '展开' : '折叠';
 }
 
 function copyExample(btn) {
@@ -579,7 +598,7 @@ function copyExample(btn) {
 
 function route() {
   const h = location.hash || '#/';
-  const m = h.match(/^#\/api\/([^?]+)(?:\?(d|m)=(.+))?$/);
+  const m = h.match(/^#\/api\/([^?]+)(?:\?(d|m|x)=(.+))?$/);
   if (m) {
     document.getElementById('view-home').classList.add('hidden');
     document.getElementById('view-detail').classList.remove('hidden');
@@ -587,7 +606,7 @@ function route() {
     if (m[2]) {
       const anchorId = decodeURIComponent(m[3]);
       const slug = defSlug(anchorId) || '0';
-      const prefix = m[2] === 'd' ? 'def-' : 'method-';
+      const prefix = m[2] === 'd' ? 'def-' : (m[2] === 'x' ? 'ex-' : 'method-');
       // 方法行 id 由完整方法名（含参数）slug 化，锚点常是方法名本身——前缀匹配兜底
       const anchor = document.getElementById(prefix + slug)
         || (m[2] === 'm' ? document.querySelector(`[id^="${prefix}${slug}"]`) : null);
