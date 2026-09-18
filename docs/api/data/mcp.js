@@ -85,7 +85,7 @@ const DOC_MCP = [
         title: 'Tool trait 实现（impl Tool for McpTool）',
         rows: [
           { name: 'card()', params: '无', returns: '&ToolCard', returnsLinks: { ToolCard: 'type-tool-card' }, desc: '返回注册表身份卡（trait 无默认实现，必须提供）', descLinks: { Tool: 'type-tool-trait' } },
-          { name: 'invoke(inputs)', params: 'serde_json::Value', returns: 'Result<serde_json::Value, BaseError>', desc: 'schema 校验后 call_tool，返回 {"result": <text>}；失败报 ToolMcpExecutionError（trait 无默认实现，必须提供）', descLinks: { call_tool: { id: 'type-mcp-client', method: 'call_tool' }, ToolMcpExecutionError: 'type-status-code' } },
+          { name: 'invoke(inputs)', params: 'serde_json::Value', returns: 'Result<serde_json::Value, BaseError>', desc: 'schema 校验后 call_tool，返回 {"result": <text>}；失败报 ToolMcpExecutionError（trait 无默认实现，必须提供）', descLinks: { call_tool: { id: 'type-mcp-client', method: 'call_tool(tool_name, arguments, timeout)' }, ToolMcpExecutionError: 'type-status-code' } },
           { name: 'invoke_as_stream(inputs)', params: 'serde_json::Value', returns: 'Vec<Result<serde_json::Value, BaseError>>', desc: '不支持流式，返回 ToolStreamNotSupported（覆写 trait 默认实现）', descLinks: { ToolStreamNotSupported: 'type-status-code' } },
           { name: 'as_mcp_tool()', params: '无', returns: 'Option<&McpTool>', desc: '受控下转覆写：Some(self)（覆写 trait 默认 None）' },
         ],

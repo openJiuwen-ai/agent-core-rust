@@ -89,6 +89,9 @@
   /* 本轮新建条目：首页灰色区分（fresh: true） */
   td.api-name.fresh { color: var(--text-2); }
   td.api-name.fresh:hover { color: var(--accent); }
+  /* 已审视条目：首页黄色区分（reviewed: true） */
+  td.api-name.reviewed { color: #b7791f; font-weight: 600; }
+  td.api-name.reviewed:hover { color: #8a5b16; }
   /* 重点条目：首页绿色高亮（highlight: true） */
   td.api-name.hl { color: #067647; }
   td.api-name.hl:hover { color: #055d3a; }
@@ -114,6 +117,7 @@
   /* ---------- 详情页 ---------- */
   .detail-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
   .detail-title { font-size: 24px; font-weight: 700; }
+  .detail-title.reviewed { color: #b7791f; }
   .detail-title.hl { color: #067647; }
   .detail-title.hot { color: #b42318; }
   .detail-path { font-family: "SFMono-Regular", Consolas, monospace; font-size: 13px; color: var(--text-2); margin-bottom: 20px; }
@@ -222,6 +226,7 @@
  *   path     接口路径或标识，详情页小字展示（可选）
  *   summary  一句话功能说明（首页卡片副标题）
  *   detail   详细功能介绍（详情页正文，支持 \n 换行）
+ *   reviewed 是否已审视；true 时首页名称和详情页标题显示为黄色（可选）
  *   request  入参列表：[{ name, type, required, desc, children? }]
  *   response 出参列表：同上，required 可不写
  *   example  示例 JSON 字符串（可选，展示在"示例"区块单框内）
@@ -365,7 +370,7 @@ function renderHome() {
     html += `<div class="module" id="mod-${i}"><div class="module-title" onclick="toggleModule('mod-${i}')"><span class="chev">▾</span>${esc(mod)}<span class="module-count">${apis.length} 个接口</span></div><div class="table-wrap" id="body-mod-${i}"><table><tbody>`;
     for (const a of apis) {
       html += `<tr class="api-row" onclick="location.hash='#/api/${encodeURIComponent(a.id)}'">
-        <td class="api-name${a.fresh ? ' fresh' : ''}${a.highlight ? ' hl' : ''}${a.hot ? ' hot' : ''}">${esc(a.name)}</td>
+        <td class="api-name${a.fresh ? ' fresh' : ''}${a.reviewed ? ' reviewed' : ''}${a.highlight ? ' hl' : ''}${a.hot ? ' hot' : ''}">${esc(a.name)}</td>
         <td class="api-summary">${esc(a.summary)}</td>
         <td class="api-tag">${badgeHtml(a.method)}</td>
       </tr>`;
@@ -458,7 +463,7 @@ function renderDetail(id) {
   // 类型页（有 fields/methods 且无入参/出参）不渲染请求/返回参数区块
   const skipParams = ((api.fields || api.methods || api.methodsGroups || api.defs) && !hasReq && !(api.response && api.response.length)) || api.noIo;
   el.innerHTML = `
-    <div class="detail-title-row"><span class="detail-title${api.highlight ? ' hl' : ''}${api.hot ? ' hot' : ''}">${esc(api.name)}</span>${badgeHtml(api.method)}<span class="badge cat c${MODULE_ORDER.indexOf(api.module)}">${esc(api.module)}</span></div>
+    <div class="detail-title-row"><span class="detail-title${api.reviewed ? ' reviewed' : ''}${api.highlight ? ' hl' : ''}${api.hot ? ' hot' : ''}">${esc(api.name)}</span>${badgeHtml(api.method)}<span class="badge cat c${MODULE_ORDER.indexOf(api.module)}">${esc(api.module)}</span></div>
     ${api.path ? `<div class="detail-path">${esc(api.path)}</div>` : ''}
     <section>
       <h2>功能介绍</h2>
