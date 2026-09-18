@@ -223,20 +223,38 @@ const DOC_CORE = [
     name: 'DuplexController（duplex 控制器）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/duplexagent/duplex_controller.rs:83',
-    summary: 'duplex 控制器组合器：调度三件套（事件队列/任务调度器/路由处理器）+ matcher 注册表 + 并行流式面。',
+    summary: 'duplex 控制器组合器：以 stream 提供实时执行，以 invoke 收集流并返回批量结果。',
     detail: 'duplex 控制器：组装 scheduler 三件套（ParallelEventQueue / DuplexTaskScheduler / RoutingEventHandler），'
-      + '暴露 matcher registry 与并行流式面。\n\n'
+      + '暴露 matcher registry、实时流式入口和批量收集入口。\n\n'
+      + '运行入口分工：\n'
+      + '1. stream(inputs, session, stream_modes) 是实时入口，返回 ParallelControllerStream 供调用方逐块消费；它根据 parallel_session_queries 配置选择 stream_parallel 或 stream_non_parallel；\n'
+      + '2. invoke(inputs, session) 是批量入口，等待流结束、收集全部输出 chunk，再返回 task_completion 类型的 ControllerOutput；\n'
+      + '3. 两者不是两套任务执行逻辑：事件发布、路由、调度与 task 执行都建立在流式机制上。当前 Rust 的 invoke 直接调用 stream_parallel，而不经过公开 stream 的配置分流，因此固定使用并行流路径。\n\n'
       + '与 AsyncMcpTool 的关系：AsyncTaskKwargs.controller 即本类型——'
       + 'invoke_with_kwargs 的 task 模式需要 controller（lookup_session 按 session_id 解析 TaskScopedAgentSessionApi、'
       + '管理 UA 原子性与事件分发）。\n\n'
       + 'host_agent 是宿主 agent 的 Weak 回引（DuplexReActAgent::init 绑定一次）：'
       + '进度发布方靠它解析宿主的 ProgressQueryFormatterSource 定制 U* 文案；Weak 打破宿主→控制器所有权环。',
+    detailLinks: {
+      ParallelEventQueue: 'type-parallel-event-queue',
+      DuplexTaskScheduler: 'type-duplex-task-scheduler',
+      RoutingEventHandler: 'type-routing-event-handler',
+      'matcher registry': 'type-matcher-registry',
+      AsyncMcpTool: 'type-async-mcp-tool',
+      AsyncTaskKwargs: { id: 'type-async-mcp-tool', def: 'AsyncTaskKwargs' },
+      TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api',
+      DuplexReActAgent: 'type-duplex-react-agent',
+      'stream(inputs, session, stream_modes)': { id: 'type-duplex-controller', method: 'stream(inputs, session, stream_modes)' },
+      'invoke(inputs, session)': { id: 'type-duplex-controller', method: 'invoke(inputs, session)' },
+      ParallelControllerStream: 'type-parallel-controller-stream',
+    },
+    reviewed: true,
     request: [],
     response: [],
     fields: [
-      { name: 'card', type: 'AgentCard', desc: '所属 agent 身份卡' },
+      { name: 'card', type: 'AgentCard', typeLinks: { AgentCard: 'type-agent-card' }, desc: '所属 agent 身份卡' },
       { name: 'config', type: 'Arc<RwLock<DuplexControllerConfig>>', typeLinks: { DuplexControllerConfig: 'type-duplex-controller-config' }, desc: '共享可变控制器配置（set_config 对事件处理器可见）' },
-      { name: 'ability_manager', type: 'Arc<DuplexAbilityManager>', desc: 'duplex 能力管理器' },
+      { name: 'ability_manager', type: 'Arc<DuplexAbilityManager>', typeLinks: { DuplexAbilityManager: 'type-duplex-ability-manager' }, desc: 'duplex 能力管理器' },
       { name: 'context_engine', type: 'Arc<Mutex<ContextEngine>>', typeLinks: { ContextEngine: 'type-context-engine' }, desc: '上下文引擎' },
       { name: 'task_manager', type: 'Arc<AsyncTaskManager>', typeLinks: { AsyncTaskManager: 'type-async-task-manager' }, desc: '异步任务管理器' },
       { name: 'event_queue', type: 'Arc<ParallelEventQueue>', typeLinks: { ParallelEventQueue: 'type-parallel-event-queue' }, desc: '并行事件队列' },
@@ -249,20 +267,21 @@ const DOC_CORE = [
       { name: 'host_agent', type: 'OnceLock<Weak<dyn DuplexHostAgent>>', typeLinks: { DuplexHostAgent: 'type-duplex-host-agent' }, desc: '宿主 agent 的 Weak 回引（bind_host_agent 绑定一次）' },
     ],
     methods: [
-      { name: 'new(card, config, ability_manager, context_engine)', params: 'AgentCard, DuplexControllerConfig, Arc<DuplexAbilityManager>, ContextEngine', returns: 'Self', desc: '组装三件套并初始化全部字段' },
+      { name: 'new(card, config, ability_manager, context_engine)', params: 'AgentCard, DuplexControllerConfig, Arc<DuplexAbilityManager>, ContextEngine', paramsLinks: { AgentCard: 'type-agent-card', DuplexControllerConfig: 'type-duplex-controller-config', DuplexAbilityManager: 'type-duplex-ability-manager', ContextEngine: 'type-context-engine' }, returns: 'Self', desc: '组装三件套并初始化全部字段' },
       { name: 'start()', params: '无', returns: '()', desc: '启动调度器与事件队列（async）' },
       { name: 'stop()', params: '无', returns: '()', desc: '停止（async）' },
-      { name: 'set_event_handler(handler)', params: 'Arc<dyn EventHandler>', returns: '()', desc: '挂载路由事件处理器（async）' },
-      { name: 'stream(inputs, session, stream_modes)', params: 'InputEvent, Arc<TaskScopedAgentSessionApi>, Option<Vec<StreamMode>>', paramsLinks: { StreamMode: 'type-stream-mode', InputEvent: 'type-input-event' }, returns: 'Result<ParallelControllerStream, BaseError>', returnsLinks: { ParallelControllerStream: 'type-parallel-controller-stream' }, desc: '并行/非并行流式入口（按 config 的 parallel_session_queries 分流）' },
-      { name: 'add_matcher(matcher) / add_matcher_with_priority / remove_matcher', params: 'Arc<dyn TaskMatcher>, i32 / &str', returns: '&Self', desc: 'matcher 注册/移除（链式）' },
-      { name: 'card()', params: '无', returns: '&AgentCard', desc: '身份卡' },
-      { name: 'config() / set_config(config)', params: 'DuplexControllerConfig', returns: 'DuplexControllerConfig / ()', desc: '配置读写；set_config 会传播到事件处理器' },
-      { name: 'lookup_session(session_id)', params: '&str', returns: 'Option<Arc<TaskScopedAgentSessionApi>>', desc: '按 id 解析 session（AsyncMcpTool kwargs 用它填 session）' },
+      { name: 'set_event_handler(handler)', params: 'Arc<dyn EventHandler>', paramsLinks: { EventHandler: 'type-event-handler' }, returns: '()', desc: '挂载路由事件处理器（async）' },
+      { name: 'stream(inputs, session, stream_modes)', params: 'InputEvent, Arc<TaskScopedAgentSessionApi>, Option<Vec<StreamMode>>', paramsLinks: { StreamMode: 'type-stream-mode', InputEvent: 'type-input-event', TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api' }, returns: 'Result<ParallelControllerStream, BaseError>', returnsLinks: { ParallelControllerStream: 'type-parallel-controller-stream' }, desc: '实时入口：按 parallel_session_queries 配置选择并行或非并行路径，立即返回可逐块消费的流' },
+      { name: 'invoke(inputs, session)', params: 'InputEvent, Arc<TaskScopedAgentSessionApi>', paramsLinks: { InputEvent: 'type-input-event', TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api' }, returns: 'Result<ControllerOutput, BaseError>', desc: '批量入口：当前直接打开 stream_parallel，读完全部 chunk 后返回 task_completion ControllerOutput；不经过 stream 的配置分流' },
+      { name: 'add_matcher(matcher) / add_matcher_with_priority / remove_matcher', params: 'Arc<dyn TaskMatcher>, i32 / &str', paramsLinks: { TaskMatcher: 'type-task-matcher' }, returns: '&Self', desc: 'matcher 注册/移除（链式）' },
+      { name: 'card()', params: '无', returns: '&AgentCard', returnsLinks: { AgentCard: 'type-agent-card' }, desc: '身份卡' },
+      { name: 'config() / set_config(config)', params: 'DuplexControllerConfig', paramsLinks: { DuplexControllerConfig: 'type-duplex-controller-config' }, returns: 'DuplexControllerConfig / ()', returnsLinks: { DuplexControllerConfig: 'type-duplex-controller-config' }, desc: '配置读写；set_config 会传播到事件处理器' },
+      { name: 'lookup_session(session_id)', params: '&str', returns: 'Option<Arc<TaskScopedAgentSessionApi>>', returnsLinks: { TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api' }, desc: '按 id 解析 session（AsyncMcpTool kwargs 用它填 session）' },
       { name: 'ability_manager() / context_engine() / task_manager() / event_queue() / task_scheduler() / matcher_registry() / session_ua_gate() / event_handler()', params: '无', returns: '对应组件引用', desc: '各组件访问器' },
-      { name: 'ua_commit_listener() / set_ua_commit_listener(listener)', params: 'Arc<dyn UaCommitListener>', returns: 'Arc<dyn UaCommitListener> / ()', desc: 'UA 提交监听器读写（async）' },
+      { name: 'ua_commit_listener() / set_ua_commit_listener(listener)', params: 'Arc<dyn UaCommitListener>', paramsLinks: { UaCommitListener: 'type-ua-commit-listener' }, returns: 'Arc<dyn UaCommitListener> / ()', returnsLinks: { UaCommitListener: 'type-ua-commit-listener' }, desc: 'UA 提交监听器读写（async）' },
       { name: 'wire_ua_atomicity(react_loop)', params: 'Option<&ReactLoop>', paramsLinks: { ReactLoop: 'type-react-loop' }, returns: '()', desc: '接线 UA 原子性（async）' },
       { name: 'add_task_executor(...)', params: '—', returns: '()', desc: '注册任务执行器（async）' },
-      { name: 'host_agent()', params: '无', returns: 'Option<Arc<dyn DuplexHostAgent>>', desc: '升级 Weak 回引取宿主' },
+      { name: 'host_agent()', params: '无', returns: 'Option<Arc<dyn DuplexHostAgent>>', returnsLinks: { DuplexHostAgent: 'type-duplex-host-agent' }, desc: '升级 Weak 回引取宿主' },
     ],
     examplesTitle: '详解',
     examples: [
@@ -300,26 +319,41 @@ const DOC_CORE = [
     detail: 'AgentSessionApi 之上的扩展层 session 门面：task 级流路由（task_writers 按 task_id 绑定 StreamWriter）、'
       + '延迟 checkpoint、attrs KV、preRun hooks、Builder/create 构造与流重开。\n\n'
       + 'AsyncMcpTool 的 AsyncTaskKwargs.session 即本类型：异步 task 的进度/结果经绑定的 task writer 流回前端。',
+    detailLinks: {
+      AgentSessionApi: 'type-agent-session-api',
+      StreamWriter: 'type-stream-writer',
+      AsyncMcpTool: 'type-async-mcp-tool',
+      AsyncTaskKwargs: { id: 'type-async-mcp-tool', def: 'AsyncTaskKwargs' },
+    },
+    reviewed: true,
     request: [],
     response: [],
     fields: [
       { name: 'inner', type: 'Arc<AgentSessionApi>', link: 'type-agent-session-api', desc: '底层 AgentSessionApi（pre_run / 流通道等基础能力）' },
-      { name: 'task_writers', type: 'Mutex<HashMap<String, StreamWriter>>', desc: 'task_id → 流写入器（task 级流路由）' },
+      { name: 'task_writers', type: 'Mutex<HashMap<String, StreamWriter>>', typeLinks: { StreamWriter: 'type-stream-writer' }, desc: 'task_id → 流写入器（task 级流路由）' },
       { name: 'current_task_id', type: 'Mutex<Option<String>>', desc: '当前 task id' },
       { name: 'attrs', type: 'Mutex<HashMap<String, serde_json::Value>>', desc: '扩展属性 KV' },
       { name: 'pre_run_hooks', type: 'Mutex<Vec<TaskScopedPreRunHook>>', desc: 'pre_run 后置钩子' },
     ],
     methods: [
       { name: 'builder()', params: '无', returns: 'TaskScopedAgentSessionApiBuilder', desc: '流式构造入口' },
-      { name: 'create(session_id, envs, card) / create_with_stream_modes(...)', params: 'Option<&str>, Option<&HashMap<String, Value>>, AgentCard', returns: 'Self', desc: '便捷构造' },
-      { name: 'from_inner(inner) / new(...)', params: 'Arc<AgentSessionApi>', returns: 'Self', desc: '包装已有 AgentSessionApi' },
+      { name: 'create(session_id, envs, card)', params: 'Option<&str>, Option<&HashMap<String, Value>>, AgentCard', paramsLinks: { AgentCard: { id: 'type-agent-session-api', def: 'AgentCard（会话层枚举）' } }, returns: 'Self', desc: '便捷构造；使用默认流模式' },
+      { name: 'create_with_stream_modes(session_id, envs, card, stream_modes)', params: 'Option<&str>, Option<&HashMap<String, Value>>, AgentCard, Vec<StreamMode>', paramsLinks: { AgentCard: { id: 'type-agent-session-api', def: 'AgentCard（会话层枚举）' }, StreamMode: 'type-stream-mode' }, returns: 'Self', desc: '便捷构造；显式指定流模式' },
+      { name: 'from_inner(inner) / new(...)', params: 'Arc<AgentSessionApi>', paramsLinks: { AgentSessionApi: 'type-agent-session-api' }, returns: 'Self', desc: '包装已有 AgentSessionApi' },
       { name: 'session_id()', params: '无', returns: '&str', desc: 'session id' },
-      { name: 'get_inner() / inner_arc()', params: '无', returns: '&AgentSessionApi / Arc<AgentSessionApi>', desc: '取底层 session' },
+      { name: 'get_inner() / inner_arc()', params: '无', returns: '&AgentSessionApi / Arc<AgentSessionApi>', returnsLinks: { AgentSessionApi: 'type-agent-session-api' }, desc: '取底层 session' },
       { name: 'get_attr / get_attr_or / get_attr_typed / put_attr / get_attrs / has_attr', params: 'key 等', returns: 'Option<Value> / Value / T / HashMap', desc: 'attrs KV 读写' },
       { name: 'add_pre_run_hook(hook)', params: 'TaskScopedPreRunHook', returns: '无', desc: '追加 pre_run 钩子' },
       { name: 'pre_run(inputs)', params: 'Option<&serde_json::Value>', returns: 'Result<bool, BaseError>', desc: '先跑 inner.pre_run 再依次执行钩子（async）' },
-      { name: 'bind_task_writer / bind_stream_task_writer / unbind_task_writer(task_id)', params: '&str', returns: '无', desc: 'task 级流写入器绑定/解绑' },
+      { name: 'bind_task_writer / bind_stream_task_writer / unbind_task_writer(task_id)', params: '&str；bind_task_writer 另传 StreamWriter', paramsLinks: { StreamWriter: 'type-stream-writer' }, returns: '无', desc: 'task 级流写入器绑定/解绑' },
       { name: 'set_current_task(task_id) / clear_current_task() / current_task_id()', params: 'Option<&str>', returns: '无 / Option<String>', desc: '当前 task id 管理' },
+    ],
+    examples: [
+      {
+        text: 'Builder 可以同时注册 attrs、StreamMode 和 pre_run hook；绑定 task writer 后，write_stream 会根据 current_task_id 路由本 task 的 OutputSchema。',
+        links: { TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api', StreamMode: 'type-stream-mode', OutputSchema: 'type-output-schema', 'pre_run hook': 'type-task-scoped-agent-session-api' },
+        code: 'use std::sync::{Arc, atomic::{AtomicBool, Ordering}};\nuse openjiuwen_core::session::TaskScopedAgentSessionApi;\nuse openjiuwen_core::session::stream::{OutputSchema, StreamMode};\nuse serde_json::json;\n\nlet hook_called = Arc::new(AtomicBool::new(false));\nlet hook_flag = Arc::clone(&hook_called);\nlet session = TaskScopedAgentSessionApi::builder()\n    .session_id("conversation-001")\n    .stream_modes(vec![StreamMode::Output])\n    .attr("deviceId", json!("device-01"))\n    .on_pre_run(Arc::new(move |session, _inputs| {\n        if session.has_attr("deviceId") {\n            hook_flag.store(true, Ordering::SeqCst);\n        }\n    }))\n    .build();\n\nlet mut receiver = session\n    .take_stream_receiver()\n    .expect("receiver can only be taken once");\nsession.bind_stream_task_writer("task-001");\nsession.set_current_task(Some("task-001"));\n\nlet inputs = json!({"query": "查询天气"});\nlet first_pre_run = session.pre_run(Some(&inputs)).await?;\nassert!(first_pre_run);\nassert!(hook_called.load(Ordering::SeqCst));\n\nsession\n    .write_stream(OutputSchema::answer("任务 001 的回答"))\n    .await?;\nsession.clear_current_task();\nsession.unbind_task_writer("task-001");\n\nlet frame = receiver.recv().await.expect("one task frame");\nprintln!("{frame:?}");',
+      },
     ],
     java: {
       name: 'TaskScopedAgentSessionApi（final class，extends AgentSessionApi）',
@@ -818,6 +852,101 @@ const DOC_CORE = [
   },
 
   {
+    id: 'type-session',
+    module: '外部数据结构',
+    name: 'Session（基础调用会话结构体）',
+    method: '类型',
+    path: 'crates/openjiuwen-core/src/session/session.rs:22',
+    summary: 'Runner 与 BaseAgent 使用的具体会话结构体：保存会话标识、状态、流通道和 checkpointer。',
+    detail: 'Session 是 Rust 的具体 struct，不是基类，也不是 AgentSessionApi 的父类型。它是 Runner、BaseAgent 和普通 ReActAgent 调用链传递的轻量会话容器；SessionApi trait 才是其实现的最小通用接口。\n\n'
+      + '创建与状态：\n'
+      + '1. new(session_id) 使用给定 id；传入 None 时生成 Uuid，并建立容量为 1000 的 OutputSchema mpsc 通道；\n'
+      + '2. with_agent(session_id, agent_id) 在 new 的基础上记录 Agent id；create_agent_session 是按 agent_id 是否存在选择二者的模块级便捷函数；\n'
+      + '3. Config 保存会话配置，SessionState 保存全局 KV；新建 Session 会自动取得进程默认 SharedCheckpointer，仍可用 set_checkpointer 替换或清除。\n\n'
+      + '流所有权：write_stream 把 OutputSchema 写入 sender；take_stream_rx 把唯一 receiver 从 Session 中取走，因此最多成功一次。stream_sender 可克隆 sender，但不会复制 receiver，Session 本身也没有实现 Clone。该设计让 Agent worker 持有发送端、调用方独占消费端。\n\n'
+      + '接口实现：Session 实现 SessionApi，提供 id、状态更新和 current_operator_id；同时实现 CheckpointSession，向 checkpointer 暴露 session id、state、config 和 agent id。注意 SessionApi::write_stream(Value) 在当前 trait 实现中仍走默认 no-op，真实单 Agent 流使用的是结构体固有的异步 write_stream(OutputSchema)，两者不要混用。\n\n'
+      + '与 duplex 会话的边界：DuplexReActAgent 收到 &Session 后，只读取 session_id，再新建 TaskScopedAgentSessionApi；原 Session 的 Config、SessionState、流通道和 checkpointer 不会整体搬入新门面。因此 Session、AgentSessionApi 和 TaskScopedAgentSessionApi 是用途不同的类型，不能当作继承链理解。',
+    detailLinks: {
+      Runner: 'runner-instantiate',
+      BaseAgent: 'type-base-agent',
+      ReActAgent: 'type-react-agent',
+      SessionApi: { id: 'type-session', def: 'SessionApi（最小会话接口 trait）' },
+      AgentSessionApi: 'type-agent-session-api',
+      TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api',
+      OutputSchema: 'type-output-schema',
+      Config: 'type-config',
+      SessionState: 'type-session-state',
+      SharedCheckpointer: 'type-shared-checkpointer',
+      CheckpointSession: { id: 'type-session', def: 'CheckpointSession 实现关系' },
+      DuplexReActAgent: 'type-duplex-react-agent',
+    },
+    fresh: true,
+    reviewed: true,
+    request: [],
+    response: [],
+    fields: [
+      { name: 'session_id', type: 'String', desc: '会话唯一标识；new(None) 时自动生成 Uuid' },
+      { name: 'config', type: 'Config', typeLinks: { Config: 'type-config' }, desc: '会话配置；可通过 config / config_mut 访问' },
+      { name: 'state', type: 'SessionState', typeLinks: { SessionState: 'type-session-state' }, desc: '线程安全的会话全局 KV 状态' },
+      { name: 'agent_id', type: 'Option<String>', desc: '可选 Agent 标识；未设置时 CheckpointSession 以 session_id 作为回退值', descLinks: { CheckpointSession: { id: 'type-session', def: 'CheckpointSession 实现关系' } } },
+      { name: 'stream_tx', type: 'mpsc::Sender<OutputSchema>', typeLinks: { OutputSchema: 'type-output-schema' }, desc: '可克隆的流发送端' },
+      { name: 'stream_rx', type: 'Mutex<Option<mpsc::Receiver<OutputSchema>>>', typeLinks: { OutputSchema: 'type-output-schema' }, desc: '唯一流接收端；take_stream_rx 取出后变为 None' },
+      { name: 'checkpointer', type: 'Option<SharedCheckpointer>', typeLinks: { SharedCheckpointer: 'type-shared-checkpointer' }, desc: '会话级 checkpoint 后端；新建时采用进程默认实现' },
+      { name: 'current_operator_id', type: 'Mutex<Option<String>>', desc: '当前执行算子 id，供 tracing / attribution 使用' },
+    ],
+    methods: [
+      { name: 'new(session_id)', params: 'Option<&str>', returns: 'Self', desc: '创建会话；None 自动生成 Uuid，同时初始化状态、流通道和默认 checkpointer' },
+      { name: 'with_agent(session_id, agent_id)', params: 'Option<&str>, &str', returns: 'Self', desc: '创建会话并绑定 Agent id' },
+      { name: 'create_agent_session(session_id, agent_id)', params: 'Option<&str>, Option<&str>', returns: 'Session', returnsLinks: { Session: 'type-session' }, desc: '模块级便捷函数：有 agent_id 时调用 with_agent，否则调用 new' },
+      { name: 'get_session_id() / agent_id()', params: '无', returns: '&str / Option<&str>', desc: '读取会话 id 与可选 Agent id' },
+      { name: 'config() / config_mut()', params: '无', returns: '&Config / &mut Config', returnsLinks: { Config: 'type-config' }, desc: '读取或修改会话配置' },
+      { name: 'checkpointer() / set_checkpointer(cp)', params: '无 / Option<SharedCheckpointer>', paramsLinks: { SharedCheckpointer: 'type-shared-checkpointer' }, returns: 'Option<SharedCheckpointer> / ()', returnsLinks: { SharedCheckpointer: 'type-shared-checkpointer' }, desc: '克隆读取共享 checkpointer，或替换/清除当前会话的 checkpointer；设置本身不会触发恢复' },
+      { name: 'write_stream(schema)', params: 'OutputSchema', paramsLinks: { OutputSchema: 'type-output-schema' }, returns: 'Result<(), String>', desc: '异步写入实际单 Agent 输出通道；接收端关闭时返回错误' },
+      { name: 'take_stream_rx()', params: '&mut self', returns: 'Option<mpsc::Receiver<OutputSchema>>', returnsLinks: { OutputSchema: 'type-output-schema' }, desc: '转移唯一 receiver 的所有权；第二次及以后调用返回 None' },
+      { name: 'stream_sender()', params: '无', returns: 'mpsc::Sender<OutputSchema>', returnsLinks: { OutputSchema: 'type-output-schema' }, desc: '克隆并返回发送端，可交给其他异步任务' },
+      { name: 'get_state(key) / dump_state()', params: '&str / 无', returns: 'Option<Value> / HashMap<String, Value>', desc: '读取单个全局状态值，或取得全局状态快照' },
+    ],
+    methodsNote: 'BaseAgent::invoke / stream 接收 Option<Session> 并取得 Session 的所有权；需要继续从外部消费流时，应在移动 Session 前先通过 take_stream_rx 取出 receiver。',
+    methodsNoteLinks: { BaseAgent: 'type-base-agent', Session: 'type-session' },
+    defsTitle: '实现的接口',
+    defs: [
+      {
+        name: 'SessionApi（最小会话接口 trait）',
+        path: 'crates/openjiuwen-core/src/session/session_api.rs:15',
+        desc: '面向 ContextEngine、回调、tracer 和 operator 的最小会话协议：会话 id、状态读写、流写入以及当前 operator id。Session 是其一个具体实现；它不是 Session 的父结构体。',
+        descLinks: { ContextEngine: 'type-context-engine', Session: 'type-session' },
+        code: 'pub trait SessionApi: Send + Sync {\n    fn get_session_id(&self) -> &str;\n    fn get_state(&self, key: &str) -> Option<Value>;\n    fn update_state(&self, state: &HashMap<String, Value>) -> Result<(), BaseError>;\n    // write_stream / current_operator_id 有默认实现\n}',
+      },
+      {
+        name: 'CheckpointSession 实现关系',
+        path: 'crates/openjiuwen-core/src/session/session.rs:39',
+        desc: 'Session 适配 checkpointer 所需的最小视图。agent_id 未设置时回退为 session_id，使保存和恢复仍有稳定作用域。',
+        descLinks: { Session: 'type-session', checkpointer: 'type-shared-checkpointer' },
+        code: 'impl CheckpointSession for Session {\n    // session_id / state / config / agent_id\n}',
+      },
+    ],
+    examples: [
+      {
+        text: '创建带 Agent id 的 Session，并通过 SessionApi 更新会话状态。',
+        links: { Session: 'type-session', SessionApi: { id: 'type-session', def: 'SessionApi（最小会话接口 trait）' } },
+        code: 'use openjiuwen_core::session::{SessionApi, session::Session};\nuse serde_json::json;\nuse std::collections::HashMap;\n\nlet session = Session::with_agent(Some("conversation-001"), "agent-001");\nsession.update_state(&HashMap::from([\n    ("locale".to_string(), json!("zh-CN")),\n]))?;\nassert_eq!(session.get_session_id(), "conversation-001");\nassert_eq!(session.get_state("locale"), Some(json!("zh-CN")));',
+      },
+      {
+        text: 'take_stream_rx 只转移一次接收端；write_stream 仍可通过 Session 的发送端写入 OutputSchema。',
+        links: { Session: 'type-session', OutputSchema: 'type-output-schema' },
+        code: 'use openjiuwen_core::session::{session::Session, stream::OutputSchema};\n\nlet mut session = Session::new(Some("stream-001"));\nlet mut receiver = session.take_stream_rx().expect("first receiver");\nassert!(session.take_stream_rx().is_none());\n\nsession.write_stream(OutputSchema::answer("hello")).await?;\nlet chunk = receiver.recv().await.expect("stream chunk");\nprintln!("{chunk:?}");',
+      },
+    ],
+    java: {
+      name: 'Session（interface；非一一对应的具体类）',
+      location: 'crates/openjiuwen-jni/java/com/openjiuwen/core/session/Session.java',
+      def: 'crates/openjiuwen-jni/java/com/openjiuwen/core/session/Session.java:18',
+      note: 'Java 的 Session 是接口，不是与 Rust Session struct 一一对应的具体类。Java BaseSession 是抽象基类；AgentSessionApi 直接实现 Session 接口，TaskScopedAgentSessionApi 再继承 AgentSessionApi。',
+      noteLinks: { AgentSessionApi: 'type-agent-session-api', TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api' },
+    },
+  },
+
+  {
     id: 'type-agent-session-api',
     module: '外部接口',
     name: 'AgentSessionApi（agent 会话门面）',
@@ -829,19 +958,41 @@ const DOC_CORE = [
       + '2. run_state：运行状态原子标志；interaction：简单交互上下文；\n'
       + '3. 实现 SessionRef 的 as_agent_session_api 受控下转（返回 Some(self)）。\n\n'
       + '构造：with_envs_card_modes（session_id 缺省生成 Uuid）/ create / pre_run 等。',
+    detailLinks: { TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api' },
     fresh: true,
+    reviewed: true,
     request: [],
     response: [],
     fields: [
       { name: 'session_id', type: 'String', desc: '会话 id（缺省生成 Uuid）' },
       { name: 'inner', type: 'Arc<AgentSession>', typeLinks: { AgentSession: 'type-agent-session' }, desc: '底层 AgentSession' },
-      { name: 'card', type: 'AgentCard', link: 'type-agent-card', desc: '身份卡' },
+      { name: 'card', type: 'AgentCard', link: { id: 'type-agent-session-api', def: 'AgentCard（会话层枚举）' }, desc: '会话层身份卡兼容枚举' },
       { name: 'run_state', type: 'AtomicU8', desc: '运行状态原子标志' },
       { name: 'interaction', type: 'Mutex<Option<SimpleAgentInteraction>>', typeLinks: { SimpleAgentInteraction: 'type-simple-agent-interaction' }, desc: '简单交互上下文' },
     ],
     methods: [
-      { name: 'with_envs_card_modes(session_id, envs, card, stream_modes)', params: 'Option<&str>, Option<&HashMap<String, Value>>, AgentCard, Option<Vec<StreamMode>>', paramsLinks: { StreamMode: 'type-stream-mode' }, returns: 'Self', desc: '完整构造（session_id 缺省生成 Uuid）' },
+      { name: 'with_envs_card_modes(session_id, envs, card, stream_modes)', params: 'Option<&str>, Option<&HashMap<String, Value>>, AgentCard, Option<Vec<StreamMode>>', paramsLinks: { AgentCard: { id: 'type-agent-session-api', def: 'AgentCard（会话层枚举）' }, StreamMode: 'type-stream-mode' }, returns: 'Self', desc: '完整构造（session_id 缺省生成 Uuid）' },
       { name: 'pre_run(inputs)', params: 'Option<&serde_json::Value>', returns: 'Result<bool, BaseError>', desc: '会话预跑（async）' },
+      { name: 'post_run(snapshot_builder)', params: 'Arc<dyn Fn() -> SessionSnapshot + Send + Sync>', paramsLinks: { SessionSnapshot: 'type-session-snapshot' }, returns: 'Result<bool, BaseError>', desc: '会话结束钩子（async）：仅首次调用关闭流发射器，并使用调用方提供的快照构造器保存 checkpoint；重复调用返回 false' },
+      { name: 'interact(value, snapshot_builder)', params: 'Option<&str>, Arc<dyn Fn() -> SessionSnapshot + Send + Sync>', paramsLinks: { SessionSnapshot: 'type-session-snapshot' }, returns: 'Result<(), AgentInterrupt>', desc: '触发交互式中断（async）：先保存当前消息快照，再返回 AgentInterrupt，供上层暂停执行并等待用户输入' },
+    ],
+    defsTitle: '相关定义',
+    defs: [
+      {
+        name: 'AgentCard（会话层枚举）',
+        path: 'crates/openjiuwen-core/src/session/agent_session.rs:56',
+        desc: 'AgentSessionApi 与底层 AgentSession 实际持有的会话身份卡兼容类型；不同于 single_agent::agent_card::AgentCard 完整数据结构。Base 保存 id / name / description，Opaque 兼容宿主传入的任意 JSON 卡片，None 表示未提供身份卡。',
+        descLinks: { 'single_agent::agent_card::AgentCard': 'type-agent-card' },
+        code: 'pub enum AgentCard {\n    Base(BaseCard),\n    Opaque(serde_json::Value),\n    None,\n}',
+        codeLinks: { BaseCard: 'type-base-card' },
+      },
+    ],
+    examples: [
+      {
+        text: 'AgentSessionApi 提供状态、流和一次性生命周期入口：第一次 pre_run / post_run 返回 true，重复调用返回 false；实际资源保存在内部 AgentSession。',
+        links: { AgentSessionApi: 'type-agent-session-api', AgentSession: 'type-agent-session', SessionSnapshot: 'type-session-snapshot', OutputSchema: 'type-output-schema', StreamMode: 'type-stream-mode' },
+        code: 'use std::collections::HashMap;\nuse std::sync::Arc;\nuse openjiuwen_core::session::agent_session::{AgentCard, AgentSessionApi};\nuse openjiuwen_core::session::checkpointer::SessionSnapshot;\nuse openjiuwen_core::session::stream::{OutputSchema, StreamMode};\nuse serde_json::json;\n\nlet envs = HashMap::from([(\n    "region".to_string(),\n    json!("cn-east"),\n)]);\nlet session = AgentSessionApi::with_envs_card_modes(\n    Some("conversation-001"),\n    Some(&envs),\n    AgentCard::Opaque(json!({\n        "id": "weather-agent",\n        "name": "Weather Agent"\n    })),\n    Some(vec![StreamMode::Output, StreamMode::Trace]),\n);\n\nlet mut receiver = session\n    .take_stream_receiver()\n    .expect("receiver can only be taken once");\nlet inputs = json!({"query": "查询天气"});\nassert!(session.pre_run(Some(&inputs)).await?);\nassert!(!session.pre_run(Some(&inputs)).await?);\n\nsession\n    .write_stream(OutputSchema::answer("上海明天有雨"))\n    .await?;\n\nlet snapshot_builder: Arc<dyn Fn() -> SessionSnapshot + Send + Sync> =\n    Arc::new(|| SessionSnapshot::from_messages(&[]));\nassert!(session.post_run(Arc::clone(&snapshot_builder)).await?);\nassert!(!session.post_run(snapshot_builder).await?);\n\nwhile let Some(frame) = receiver.recv().await {\n    println!("{frame:?}");\n}',
+      },
     ],
   },
 
@@ -851,24 +1002,73 @@ const DOC_CORE = [
     name: 'ContextEngine（上下文引擎）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/context_engine/engine.rs:162',
-    summary: '上下文引擎：配置 + 多 ModelContext 管理 + 处理器 spec 附加。',
-    detail: '上下文引擎：\n'
-      + '1. contexts：按会话维护的 ModelContext 集合；\n'
-      + '2. processor_specs：附加到每个新建上下文的处理器 spec（ReActAgent 从配置注入）；\n'
-      + '3. new 时 ensure_default_processors 注册默认处理器。\n\n'
-      + 'DuplexController.context_engine 即本类型（Arc<Mutex<...>> 共享，调度器把它穿进执行管线）。',
+    summary: '会话级模型工作记忆管理器：创建/查找 ModelContext，装配处理器，并通过 checkpointer 恢复与保存消息。',
+    detail: 'ContextEngine 管理“模型在每个会话中记得什么”，但不直接调用模型、执行工具或调度 Task。它持有 ContextEngineConfig、按 key 保存 ModelContext，并把 ProcessorSpec 实例化为上下文处理器。\n\n'
+      + '一次典型生命周期：\n'
+      + '1. create_context(session_id) 创建或克隆已有 ModelContext；recover_context(session) 还会从 checkpointer 读取 SessionSnapshot 并覆盖消息；\n'
+      + '2. ReActAgent / ReactLoop 在返回的局部 ModelContext 上追加 user、assistant、tool 消息并构造模型窗口；\n'
+      + '3. 因 Rust 返回的是 clone，调用方必须用 update_context 写回，否则引擎仍保留修改前的消息；\n'
+      + '4. save_contexts 或 save_contexts_for_agent_session 把写回后的消息封装为 SessionSnapshot 交给 checkpointer；未配置 checkpointer 时只保留内存状态；\n'
+      + '5. clear_context 只清除引擎内该 key 的上下文，不等同于清理外部持久化快照。\n\n'
+      + '处理器机制：new 会幂等注册内置压缩/摘要/卸载/工具结果预算处理器；set_processor_specs 只改变“后续新建上下文”装配的处理器，已经存在的 ModelContext 不会被追溯更新。未知 processor_type 在创建时记录警告并跳过，不会让整个上下文创建失败。\n\n'
+      + '并发边界：DuplexController 以 Arc<Mutex<ContextEngine>> 共享本类型。ReactLoop 只在取出或写回上下文时短暂加锁，不在模型和工具的耗时 await 期间持锁；前台通常以 session_id 为 key，后台完成轮可使用 background-{taskId} 隔离上下文。',
+    detailLinks: {
+      ContextEngineConfig: 'type-context-engine-config',
+      ModelContext: 'type-model-context',
+      ProcessorSpec: 'type-processor-spec',
+      ReActAgent: 'type-react-agent',
+      ReactLoop: 'type-react-loop',
+      SessionSnapshot: 'type-session-snapshot',
+      checkpointer: 'type-shared-checkpointer',
+      DuplexController: 'type-duplex-controller',
+    },
     fresh: true,
+    reviewed: true,
     request: [],
     response: [],
     fields: [
-      { name: 'config', type: 'ContextEngineConfig', typeLinks: { ContextEngineConfig: 'type-context-engine-config' }, desc: '引擎配置' },
-      { name: 'contexts', type: 'HashMap<String, ModelContext>', typeLinks: { ModelContext: 'type-model-context' }, desc: '会话 → 模型上下文' },
-      { name: 'processor_specs', type: 'Vec<ProcessorSpec>', typeLinks: { ProcessorSpec: 'type-processor-spec' }, desc: '新建上下文的处理器 spec' },
+      { name: 'config', type: 'ContextEngineConfig', typeLinks: { ContextEngineConfig: 'type-context-engine-config' }, desc: '消息上限、默认窗口轮次/大小、reload 等上下文策略；创建 ModelContext 时克隆进去' },
+      { name: 'contexts', type: 'HashMap<String, ModelContext>', typeLinks: { ModelContext: 'type-model-context' }, desc: '上下文 key → ModelContext；普通 ReAct 路径通常以 session_id 为 key' },
+      { name: 'processor_specs', type: 'Vec<ProcessorSpec>', typeLinks: { ProcessorSpec: 'type-processor-spec' }, desc: '只在 fresh_context 时解析并附加到新上下文的处理器声明' },
     ],
     methods: [
-      { name: 'new(config)', params: 'ContextEngineConfig', returns: 'Self', desc: '构造并注册默认处理器' },
-      { name: 'set_processor_specs(specs)', params: 'Vec<ProcessorSpec>', returns: '无', desc: '设置处理器 spec（作用于后续新建上下文）' },
+      { name: 'new(config)', params: 'ContextEngineConfig', paramsLinks: { ContextEngineConfig: 'type-context-engine-config' }, returns: 'Self', desc: '创建空引擎，并幂等注册八类内置处理器工厂' },
+      { name: 'set_processor_specs(specs)', params: 'Vec<ProcessorSpec>', paramsLinks: { ProcessorSpec: 'type-processor-spec' }, returns: '()', desc: '替换处理器声明；只影响之后 fresh 创建的上下文，已有上下文保持原处理器集合' },
+      { name: 'create_context(session_id)', params: '&str', returns: 'ModelContext', returnsLinks: { ModelContext: 'type-model-context' }, desc: '存在时返回其 clone；不存在时按 config 和 processor_specs 创建、存入并返回 clone' },
+      { name: 'get_context(session_id)', params: '&str', returns: 'Option<&ModelContext>', returnsLinks: { ModelContext: 'type-model-context' }, desc: '只读借用内存中的上下文；不存在时返回 None，不会创建或恢复' },
+      { name: 'update_context(session_id, context)', params: '&str, ModelContext', paramsLinks: { ModelContext: 'type-model-context' }, returns: '()', desc: '将调用方修改后的 clone 覆盖写回；应在 save_contexts 前调用以避免保存旧消息' },
+      { name: 'recover_context(session)', params: '&Session', paramsLinks: { Session: 'type-session' }, returns: 'Result<ModelContext, BaseError>', returnsLinks: { ModelContext: 'type-model-context' }, desc: '以同进程内存上下文或 fresh 上下文为基础；有 checkpointer 快照时用完整消息覆盖并缓存，恢复错误向上传播', descLinks: { checkpointer: 'type-shared-checkpointer' } },
+      { name: 'save_contexts(session)', params: '&Session', paramsLinks: { Session: 'type-session' }, returns: 'Result<(), BaseError>', desc: '单 agent Session 保存入口；从已写回的上下文构造 SessionSnapshot 并调用 checkpointer.save', descLinks: { Session: 'type-session', SessionSnapshot: 'type-session-snapshot', checkpointer: 'type-shared-checkpointer' } },
+      { name: 'save_contexts_for_agent_session(session)', params: '&AgentSessionApi', paramsLinks: { AgentSessionApi: 'type-agent-session-api' }, returns: 'Result<(), BaseError>', desc: 'duplex ReactLoop 使用的保存重载；从 AgentSessionApi.inner 取得 session id 与 checkpointer后走相同保存核心', descLinks: { ReactLoop: 'type-react-loop', checkpointer: 'type-shared-checkpointer' } },
+      { name: 'clear_context(session_id)', params: '&str', returns: '()', desc: '移除内存 map 中的上下文；不会调用 checkpointer.clear，也不会影响已发出的 clone', descLinks: { checkpointer: 'type-shared-checkpointer' } },
+      { name: 'register_processor(type, factory) / has_processor(type)', params: '&str, ProcessorFactory / &str', returns: '() / bool', desc: '模块级全局处理器工厂注册与查询；同名注册覆盖旧 factory，new 会据此避免覆盖宿主自定义实现' },
     ],
+    methodsNote: '重要：create_context/recover_context 返回 ModelContext 的值拷贝。消息缓冲和 offload_buffer 随 clone 独立复制，处理器通过 Arc 共享状态；局部消息修改不会自动回到 ContextEngine，必须显式 update_context。',
+    methodsNoteLinks: { ModelContext: 'type-model-context', ContextEngine: 'type-context-engine' },
+    defsTitle: '内置处理器与执行关系',
+    defs: [
+      {
+        name: '内置处理器类型',
+        path: 'crates/openjiuwen-core/src/context_engine/engine.rs:118',
+        desc: 'ContextEngine::new 注册下列 factory；只有 ProcessorSpec 声明的处理器才会实例化并附加到新 ModelContext。',
+        descLinks: { ContextEngine: 'type-context-engine', ProcessorSpec: 'type-processor-spec', ModelContext: 'type-model-context' },
+        code: 'CurrentRoundCompressor\nDialogueCompressor\nFullCompactProcessor\nMicroCompactProcessor\nMessageOffloader\nMessageSummaryOffloader\nToolResultBudgetProcessor\nRoundLevelCompressor',
+      },
+    ],
+    examples: [
+      {
+        text: '普通一轮的最小写回流程。get_context_window 返回的是本次交给模型的窗口，完整缓冲仍由 ModelContext 管理。',
+        links: { get_context_window: 'fn-model-context-get-context-window', ModelContext: 'type-model-context' },
+        code: 'let mut engine = ContextEngine::new(ContextEngineConfig::default());\nlet mut context = engine.create_context("session-1");\n\ncontext.add_messages(new_messages).await;\nlet window = context\n    .get_context_window(system_messages, tools, None, None, &mut kwargs)\n    .await;\n\n// 模型/工具执行完成后，把新增消息加入 context。\ncontext.add_messages(result_messages).await;\nengine.update_context("session-1", context);\nengine.save_contexts(&session).await?;',
+      },
+    ],
+    java: {
+      name: 'ContextEngine（类）',
+      location: 'Java agent 创建/取得 ModelContext；行为经 JniContextEngine 下沉到 Rust',
+      def: 'crates/openjiuwen-jni/java/com/openjiuwen/core/context/ContextEngine.java:28',
+      note: 'Java contextPool 使用 sessionId + contextId 复合 key，并返回共享的 JniModelContext；Rust 本类型使用一个 String key 且返回 ModelContext clone，因此 Rust 调用链多出显式 update_context 写回步骤。',
+      noteLinks: { ModelContext: 'type-model-context' },
+    },
   },
 
   {
@@ -1328,21 +1528,92 @@ const DOC_CORE = [
     name: 'ProcessorSpec（上下文处理器 spec）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/context_engine/schema.rs:29',
-    summary: '上下文处理器声明：processor_type + config（附加到每个新建上下文）。',
-    detail: '上下文处理器声明：\n'
-      + '1. processor_type：处理器类型名（serde alias processorType 兼容跨边界）；\n'
-      + '2. config：处理器配置（任意 JSON）。\n\n'
-      + 'ContextEngine.set_processor_specs 注入，附加到每个新建的 ModelContext。',
+    summary: '上下文处理器的可序列化安装声明：用类型名选择工厂，用 JSON 配置创建并附加运行时处理器实例。',
+    detail: 'ProcessorSpec 是“处理器类型名 + 创建配置”的声明，不是 ContextProcessor 实例，也不会自行处理消息。它把可跨 JSON/JNI 边界传递的配置与 Rust 运行时 trait object 分开：ReActAgentConfig 或 ReactRuntimeConfig 保存 Vec<ProcessorSpec>，ContextEngine 在新建 ModelContext 时才把每个 spec 解析为具体处理器。\n\n'
+      + '安装链路：\n'
+      + '1. ContextEngine::new 幂等注册内置处理器工厂；也可用 register_processor(type, factory) 注册或覆盖自定义工厂；\n'
+      + '2. set_processor_specs(specs) 按 Vec 顺序保存声明，不立即实例化；\n'
+      + '3. fresh_context 调用 build_processors，根据 processor_type 从进程级工厂表找到 ProcessorFactory，并把 config 的 clone 交给它；\n'
+      + '4. 工厂返回 Box<dyn ContextProcessor>，引擎包装成 Arc<tokio::sync::Mutex<_>> 后调用 ModelContext.set_processors；\n'
+      + '5. 不同 fresh ModelContext 得到不同处理器实例；同一 ModelContext 的 clone 共享这些 Arc，因此共享处理器内部状态。\n\n'
+      + '运行时影响点：add_message/add_messages 在真正追加前依次执行 trigger_add_messages → on_add_messages；get_context_window 在初始窗口切片后依次执行 trigger_get_context_window → on_get_context_window；compress_context 主动选择压缩类处理器，以空 batch 直接调用 on_add_messages。处理器顺序与 specs 顺序一致，后一个处理器看到前一个处理器返回的消息或窗口。\n\n'
+      + 'fresh 限制：set_processor_specs 只影响随后 fresh 创建的上下文。create_context 命中已有 session key 时只返回原上下文 clone，不会重新安装；recover_context 命中内存上下文时也保留原处理器。新 session key、新 ContextEngine，或清除内存上下文后重建，才会按当前 specs 安装；若随后从 checkpoint 恢复消息，仍然是“新处理器实例 + 恢复的旧消息”。\n\n'
+      + '容错与覆盖：processor_type 未注册时，该 spec 记录警告并被跳过，其他 spec 继续安装。register_processor 的同名注册覆盖旧工厂；内置注册只补齐尚未注册的类型，不覆盖宿主实现。内置工厂无法反序列化 config 时会静默采用对应 Config::default；若处理器构造校验仍失败，则记录警告并再次用默认配置构造。',
+    detailLinks: {
+      ReActAgentConfig: 'type-react-agent-config',
+      ReactRuntimeConfig: 'type-react-runtime-config',
+      ContextEngine: 'type-context-engine',
+      ModelContext: 'type-model-context',
+      ProcessorFactory: { id: 'type-processor-spec', def: 'ProcessorFactory（处理器工厂）' },
+      '内置处理器': { id: 'type-context-engine', def: '内置处理器类型' },
+      register_processor: { id: 'type-context-engine', method: 'register_processor(type, factory) / has_processor(type)' },
+      set_processor_specs: { id: 'type-context-engine', method: 'set_processor_specs(specs)' },
+      create_context: { id: 'type-context-engine', method: 'create_context(session_id)' },
+      recover_context: { id: 'type-context-engine', method: 'recover_context(session)' },
+      add_messages: { id: 'type-model-context', method: 'add_messages(messages)' },
+      get_context_window: 'fn-model-context-get-context-window',
+      compress_context: { id: 'type-model-context', method: 'compress_context(processor_types, kwargs)' },
+      checkpoint: 'type-shared-checkpointer',
+    },
     fresh: true,
+    reviewed: true,
     request: [],
     response: [],
     fields: [
-      { name: 'processor_type', type: 'String', desc: '处理器类型名' },
-      { name: 'config', type: 'Value', desc: '处理器配置' },
+      { name: 'processor_type', type: 'String', desc: '处理器工厂注册键，必须与 register_processor 使用的名称完全一致；反序列化兼容 processor_type 和 processorType，序列化输出 processor_type' },
+      { name: 'config', type: 'serde_json::Value', desc: '交给对应 ProcessorFactory 的配置 JSON；字段缺失时默认为 Null，内置工厂再尝试反序列化为各自 Config 类型' },
     ],
     methods: [
-      { name: 'new(processor_type, config)', params: 'impl Into<String>, Value', returns: 'Self', desc: '构造声明' },
+      { name: 'new(processor_type, config)', params: 'impl Into<String>, serde_json::Value', returns: 'Self', desc: '按给定类型名和 JSON 原样构造声明，不检查类型是否已注册，也不校验具体配置' },
+      { name: 'default()', params: '无', returns: 'Self', desc: '派生默认值：processor_type 为空字符串、config 为 Null；通常不能直接作为有效 spec 使用' },
     ],
+    methodsNote: 'ProcessorSpec 的 Clone/PartialEq 只比较声明数据；处理器实例及其运行状态不在 spec 中。修改原 Vec 或原 JSON 不会改变已经由工厂创建并安装到 ModelContext 的实例。',
+    methodsNoteLinks: { ModelContext: 'type-model-context' },
+    defsTitle: '解析与执行关系',
+    defs: [
+      {
+        name: 'ProcessorFactory（处理器工厂）',
+        path: 'crates/openjiuwen-core/src/context_engine/engine.rs:33',
+        desc: '进程级工厂表的值类型。工厂接收 spec.config 的所有权副本，返回一个新的 ContextProcessor trait object。',
+        descLinks: { ProcessorSpec: 'type-processor-spec' },
+        code: 'pub type ProcessorFactory = Arc<\n    dyn Fn(serde_json::Value)\n        -> Box<dyn ContextProcessor + Send>\n        + Send\n        + Sync\n>;',
+      },
+      {
+        name: '从声明到运行时实例',
+        path: 'crates/openjiuwen-core/src/context_engine/engine.rs:184',
+        desc: '声明保存在 ContextEngine，只有 fresh_context 才解析；安装后的 SharedProcessor 由 ModelContext 的异步处理管线调用。',
+        descLinks: { ContextEngine: 'type-context-engine', ModelContext: 'type-model-context' },
+        code: 'Vec<ProcessorSpec>\n  → ContextEngine::set_processor_specs\n  → fresh_context / build_processors\n  → PROCESSOR_FACTORY_MAP[processor_type](config)\n  → Arc<Mutex<Box<dyn ContextProcessor>>>\n  → ModelContext.processors',
+      },
+      {
+        name: '三个影响阶段',
+        path: 'crates/openjiuwen-core/src/context_engine/context.rs:120',
+        desc: '自动加入消息、自动构造窗口和主动压缩三条路径；是否介入及如何修改由具体 ContextProcessor 决定。',
+        descLinks: { get_context_window: 'fn-model-context-get-context-window', ModelContext: 'type-model-context' },
+        code: 'add_message(s)      → trigger_add_messages → on_add_messages\nget_context_window → trigger_get_context_window → on_get_context_window\ncompress_context    → 选压缩处理器 → on_add_messages(empty batch)',
+      },
+    ],
+    examples: [
+      {
+        text: '纯 Rust 配置：空对象表示使用 MicroCompactProcessorConfig 的 serde/default 值。spec 必须在对应 session 第一次创建上下文之前设置。',
+        links: { ContextEngine: 'type-context-engine', ModelContext: 'type-model-context' },
+        code: 'use serde_json::json;\n\nlet specs = vec![ProcessorSpec::new(\n    "MicroCompactProcessor",\n    json!({}),\n)];\n\nlet mut engine = ContextEngine::new(ContextEngineConfig::default());\nengine.set_processor_specs(specs);\n\n// 第一次使用 session-1：创建处理器实例并安装到新 ModelContext。\nlet context = engine.create_context("session-1");\nassert_eq!(context.processors().len(), 1);',
+      },
+      {
+        text: 'JSON/JNI 输入同时兼容 Java 风格 processorType 和 Rust 风格 processor_type；Rust 再序列化时使用 processor_type。',
+        code: '// Java/JNI 常见输入\n{\n  "processorType": "ToolResultBudgetProcessor",\n  "config": {}\n}\n\n// Rust serde 输出\n{\n  "processor_type": "ToolResultBudgetProcessor",\n  "config": {}\n}',
+      },
+      {
+        text: '已有上下文不会追溯更新。B 会安装新 specs，A 仍持有第一次创建时的处理器集合。',
+        code: 'let a = engine.create_context("A");\nengine.set_processor_specs(new_specs);\n\nlet a_again = engine.create_context("A"); // 原处理器的 clone\nlet b = engine.create_context("B");       // 按 new_specs fresh 创建',
+      },
+    ],
+    java: {
+      name: 'ContextEngine.ProcessorSpec（record）',
+      location: 'Java ContextEngine.createContext 的 processors 参数；经 JniContextEngine 序列化传给 Rust',
+      def: 'crates/openjiuwen-jni/java/com/openjiuwen/core/context/ContextEngine.java:152',
+      note: 'Java 字段名为 processorType/config；Rust 用 serde alias 接收 processorType，并以 processor_type 作为本地序列化字段名。两侧都把 config 作为开放结构，由对应处理器工厂解释。',
+    },
   },
 
   {
@@ -1388,20 +1659,182 @@ const DOC_CORE = [
     name: 'ModelContext（模型上下文）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/context_engine/context.rs:43',
-    summary: '模型上下文：会话 id + 消息缓冲 + 工具列表（ContextEngine 按会话维护）。',
-    detail: '模型上下文（ContextEngine.contexts 的元素）：\n'
-      + '1. message_buffer：会话历史（ContextMessageBuffer，add_message / add_messages 执行 max_context_message_num 前截断）；\n'
-      + '2. tools：当前工具列表（Vec<ToolInfo>）；\n'
-      + '3. context_id 缺省 "default_context_id"（多上下文维度在 JNI 桥注册表，rust 侧单会话单上下文）。',
+    summary: '单个上下文 key 的模型工作记忆：保存消息/工具，运行处理器，并构造受轮次、消息数和压缩策略约束的 ContextWindow。',
+    detail: 'ModelContext 是 ContextEngine.contexts 中的单个可变工作上下文。它保存 user / assistant / tool 消息、当前工具、处理器及 offload 数据；它不是模型客户端，也不负责 session 流、Task 调度或 checkpoint 生命周期。\n\n'
+      + '加入消息：add_message / add_messages 先按注册顺序执行处理器的 on_add_messages，再追加处理后的 batch；超过 ContextEngineConfig.max_context_message_num 时从最旧消息开始删除。set_messages 则整批替换并绕过该上限，供快照恢复使用。\n\n'
+      + '构造窗口：get_context_window 依次校验 window_size/dialogue_round、加入 system 消息和可选 reload 提示、先按最近对话轮次再按消息预算切片、执行 on_get_context_window 处理器、移除没有前置 assistant tool_call 的开头 tool 消息，最后生成 ContextStats。ContextWindow 才是本次实际交给 Model 的内容，不等于 message_buffer 中的全部历史。\n\n'
+      + '压缩与卸载：compress_context 只选择压缩类处理器主动执行；offload 处理器可把原消息保存到 offload_buffer，并在上下文中留下 handle 标记。启用 reload 时窗口会附加 reload_original_context_messages 的调用提示；ModelContext 本身只提供按 handle 读取的方法，不负责注册该工具。\n\n'
+      + '克隆语义：消息、工具及 offload_buffer 被复制，处理器使用 Arc<tokio::sync::Mutex<_>> 共享状态。ContextEngine 返回 clone 后，ReactLoop 可在不长期持有引擎锁的情况下调用模型/工具，但结束时必须 update_context 写回消息。context_id 缺省为 default_context_id；当前原生 ContextEngine 实际按一个字符串 key 管理上下文，多 context 注册维度主要位于 JNI 桥。',
+    detailLinks: {
+      ContextEngine: 'type-context-engine',
+      ContextEngineConfig: 'type-context-engine-config',
+      ContextWindow: { id: 'type-model-context', def: 'ContextWindow（模型调用窗口）' },
+      ContextStats: { id: 'type-model-context', def: 'ContextStats（窗口统计）' },
+      Model: 'type-model',
+      ReactLoop: 'type-react-loop',
+    },
     fresh: true,
+    reviewed: true,
     request: [],
     response: [],
     fields: [
       { name: 'session_id', type: 'String', desc: '会话 id' },
-      { name: 'context_id', type: 'String', desc: '上下文标识（缺省 default_context_id）' },
-      { name: 'message_buffer', type: 'ContextMessageBuffer', typeLinks: { ContextMessageBuffer: 'type-context-message-buffer' }, desc: '会话消息缓冲' },
-      { name: 'tools', type: 'Vec<ToolInfo>', desc: '工具列表' },
+      { name: 'context_id', type: 'String', desc: '上下文标识；with_config 缺省为 default_context_id，在 Rust 原生引擎中主要用于身份信息' },
+      { name: 'message_buffer', type: 'ContextMessageBuffer', typeLinks: { ContextMessageBuffer: 'type-context-message-buffer' }, desc: '按时间顺序保存 BaseMessage；当前用无内部 cap、无 history prefix 的缓冲，消息上限由 ModelContext 自己执行', descLinks: { BaseMessage: 'type-base-message' } },
+      { name: 'tools', type: 'Vec<ToolInfo>', typeLinks: { ToolInfo: 'type-tool-info' }, desc: '上下文当前保存的工具描述；get_context_window 也接收本轮显式 tools 参数' },
+      { name: 'processors', type: 'Vec<SharedProcessor>', desc: '异步上下文处理器；每项为 Arc<tokio::sync::Mutex<Box<dyn ContextProcessor>>>，clone 间共享处理器状态' },
+      { name: 'workspace_dir', type: 'String', desc: '文件系统 offload 处理器解析输出位置时使用的工作目录' },
+      { name: 'config', type: 'ContextEngineConfig', typeLinks: { ContextEngineConfig: 'type-context-engine-config' }, desc: '创建时绑定的消息上限、默认窗口和 reload 配置' },
+      { name: 'token_counter', type: 'Option<Arc<dyn TokenCounter>>', desc: '可选 token 计数器；为空时 ContextStats 的 token 数按 0 退化' },
+      { name: 'sys_operation', type: 'Option<Arc<SysOperationRuntime>>', typeLinks: { SysOperationRuntime: 'type-sys-operation-runtime' }, desc: '可选系统操作运行时；filesystem offload 优先通过它按工作目录写文件' },
+      { name: 'offload_buffer', type: 'HashMap<String, Vec<BaseMessage>>', typeLinks: { BaseMessage: 'type-base-message' }, desc: 'in_memory offload handle → 被卸载消息；filesystem offload 不写入此 map' },
     ],
+    methods: [
+      { name: 'new(session_id, max_messages)', params: '&str, u32', returns: 'Self', desc: '兼容构造器：以默认 ContextEngineConfig 创建上下文，并覆盖 max_context_message_num', descLinks: { ContextEngineConfig: 'type-context-engine-config' } },
+      { name: 'with_config(session_id, config, token_counter)', params: '&str, ContextEngineConfig, Option<Arc<dyn TokenCounter>>', paramsLinks: { ContextEngineConfig: 'type-context-engine-config' }, returns: 'Self', desc: '完整构造器；初始化空消息、工具、处理器和 offload 缓冲' },
+      { name: 'with_sys_operation(sys_op)', params: 'Arc<SysOperationRuntime>', paramsLinks: { SysOperationRuntime: 'type-sys-operation-runtime' }, returns: '()', desc: '绑定 filesystem offload 使用的系统操作运行时' },
+      { name: 'add_message(message)', params: 'BaseMessage', paramsLinks: { BaseMessage: 'type-base-message' }, returns: '()', desc: '异步加入单条消息：先过 on_add_messages 处理器链，再追加并按 max_context_message_num 删除最旧消息' },
+      { name: 'add_messages(messages)', params: 'Vec<BaseMessage>', paramsLinks: { BaseMessage: 'type-base-message' }, returns: 'Vec<BaseMessage>', returnsLinks: { BaseMessage: 'type-base-message' }, desc: '异步加入一批消息，返回处理器转换后实际追加的 batch' },
+      { name: 'get_messages() / get_messages_with(size, with_history)', params: '无 / Option<usize>, bool', returns: '&[BaseMessage] / Vec<BaseMessage>', returnsLinks: { BaseMessage: 'type-base-message' }, desc: '读取全部消息借用，或复制最近 N 条；with_history 在当前无 history prefix 的构造方式下没有实际差异' },
+      { name: 'set_messages(messages) / clear_messages()', params: 'Vec<BaseMessage> / 无', paramsLinks: { BaseMessage: 'type-base-message' }, returns: '()', desc: '整批替换或清空缓冲；set_messages 不执行处理器，也不按 max_context_message_num 截断' },
+      { name: 'pop_messages(size, with_history)', params: 'usize, bool', returns: 'Vec<BaseMessage>', returnsLinks: { BaseMessage: 'type-base-message' }, desc: '从缓冲尾部移除并返回最近 size 条消息；返回值仍保持原时间顺序' },
+      { name: 'has_tool_response(call_id)', params: '&str', returns: 'bool', desc: '查找是否存在 role=tool 且 tool_call_id 匹配的响应；空 id 恒为 false' },
+      { name: 'set_tools(tools) / get_tools()', params: 'Vec<ToolInfo> / 无', paramsLinks: { ToolInfo: 'type-tool-info' }, returns: '() / &[ToolInfo]', returnsLinks: { ToolInfo: 'type-tool-info' }, desc: '读写上下文保存的工具列表' },
+      { name: 'set_processors(processors) / processors()', params: 'Vec<SharedProcessor> / 无', returns: '() / &[SharedProcessor]', desc: '安装或查看处理器；ContextEngine 创建 fresh context 时调用 set_processors', descLinks: { ContextEngine: 'type-context-engine' } },
+      { name: 'set_workspace_dir(dir)', params: 'impl Into<String>', returns: '()', desc: '设置处理器可见的工作目录' },
+      { name: 'session_id() / context_id() / set_context_id(id)', params: '无 / 无 / impl Into<String>', returns: '&str / &str / ()', desc: '读取会话 id、读取或设置上下文 id' },
+      { name: 'get_context_window(system_messages, tools, window_size, dialogue_round, kwargs)', nameLinks: { 'get_context_window(system_messages, tools, window_size, dialogue_round, kwargs)': 'fn-model-context-get-context-window' }, params: 'Vec<BaseMessage>, Vec<ToolInfo>, Option<u32>, Option<u32>, &mut HashMap<String, Value>', paramsLinks: { BaseMessage: 'type-base-message', ToolInfo: 'type-tool-info' }, returns: 'ContextWindow', returnsLinks: { ContextWindow: { id: 'type-model-context', def: 'ContextWindow（模型调用窗口）' } }, desc: '异步构造本次模型输入；None 使用 config 默认值，Some(0) 会 panic，并向 kwargs 写入调用方传入的 window_size' },
+      { name: 'compress_context(processor_types, kwargs)', params: 'Option<&[String]>, &mut HashMap<String, Value>', returns: 'String', desc: '主动运行全部或指定类型的压缩处理器；检测到消息修改返回 compressed，否则返回 noop' },
+      { name: 'get_offloaded_messages(handle)', params: '&str', returns: 'Option<Vec<BaseMessage>>', returnsLinks: { BaseMessage: 'type-base-message' }, desc: '按 handle 复制读取 in_memory offload 消息；不存在或内容被卸载到文件时返回 None' },
+      { name: 'config() / token_counter()', params: '无', returns: '&ContextEngineConfig / Option<&Arc<dyn TokenCounter>>', returnsLinks: { ContextEngineConfig: 'type-context-engine-config' }, desc: '读取创建时绑定的配置与可选 token 计数器' },
+    ],
+    methodsNote: '窗口的默认筛选顺序是“最近 N 轮”再“总消息预算”；总消息预算同时包含 system_messages，因此系统消息会占用窗口名额。ContextWindow 构造完后还会剔除开头孤立的 tool 消息，避免给模型发送无对应 tool_call 的非法序列。',
+    methodsNoteLinks: { ContextWindow: { id: 'type-model-context', def: 'ContextWindow（模型调用窗口）' } },
+    defsTitle: '相关返回结构',
+    defs: [
+      {
+        name: 'ContextWindow（模型调用窗口）',
+        path: 'crates/openjiuwen-core/src/context_engine/schema.rs:66',
+        desc: 'get_context_window 的返回值；get_messages() 按 system_messages + context_messages 合并，作为模型调用的消息列表。',
+        descLinks: { get_context_window: 'fn-model-context-get-context-window' },
+        code: 'pub struct ContextWindow {\n    pub system_messages: Vec<BaseMessage>,\n    pub context_messages: Vec<BaseMessage>,\n    pub tools: Vec<ToolInfo>,\n    pub statistic: ContextStats,\n}',
+        codeLinks: { BaseMessage: 'type-base-message', ToolInfo: 'type-tool-info', ContextStats: { id: 'type-model-context', def: 'ContextStats（窗口统计）' } },
+      },
+      {
+        name: 'ContextStats（窗口统计）',
+        path: 'crates/openjiuwen-core/src/context_engine/schema.rs:39',
+        desc: '统计窗口内 system/user/assistant/tool 消息数、对话轮数、工具数及各类 token；没有 token_counter 时消息与工具 token 均为 0。',
+        code: 'pub struct ContextStats {\n    pub total_messages: i32,\n    pub total_tokens: i32,\n    pub total_dialogues: i32,\n    pub system_messages: i32,\n    pub user_messages: i32,\n    pub assistant_messages: i32,\n    pub tool_messages: i32,\n    pub tools: i32,\n    // 另有各角色 message_tokens 与 tool_tokens\n}',
+      },
+    ],
+    examples: [
+      {
+        text: '下面展示“完整缓冲”与“本轮窗口”的区别。add_messages 会改变上下文；get_context_window 只派生模型输入，不会把筛选后的窗口反写为完整历史。',
+        links: { add_messages: { id: 'type-model-context', method: 'add_messages(messages)' }, get_context_window: 'fn-model-context-get-context-window' },
+        code: 'let mut context = ModelContext::with_config(\n    "session-1",\n    ContextEngineConfig::default(),\n    None,\n);\n\nlet appended = context.add_messages(turn_messages).await;\nlet all_messages = context.get_messages();\n\n// 只保留最近 20 条、最近 5 个对话轮；system 消息也占 20 条预算。\nlet window = context\n    .get_context_window(system_messages, tools, Some(20), Some(5), &mut kwargs)\n    .await;\nlet model_messages = window.get_messages();',
+      },
+    ],
+    java: {
+      name: 'ModelContext（abstract class）/ JniModelContext / SessionModelContext',
+      location: 'Java 调用抽象接口，JniModelContext 将操作经 JniContextEngine 委托给 Rust ModelContext',
+      def: 'crates/openjiuwen-jni/java/com/openjiuwen/core/context/ModelContext.java:24',
+      note: 'Java API 为同步方法；JNI 实现以 contextHandle 指向 Rust 侧共享上下文。Java 的 statistic/reloaderTool 等表面比当前原生 Rust struct 更宽，其中 reloaderTool 在 JNI 类中当前返回 null，而压缩、消息和窗口操作已下沉到 Rust。',
+    },
+  },
+
+  {
+    id: 'fn-model-context-get-context-window',
+    module: '内部类',
+    name: 'ModelContext::get_context_window（构造模型上下文窗口）',
+    method: '函数',
+    path: 'crates/openjiuwen-core/src/context_engine/context.rs:305',
+    summary: '从完整消息缓冲派生一次模型调用窗口：加入系统提示、按轮次和消息预算切片、执行处理器、修复消息序列并统计用量。',
+    detail: '方法签名：async fn get_context_window(&mut self, system_messages: Vec<BaseMessage>, tools: Vec<ToolInfo>, window_size: Option<u32>, dialogue_round: Option<u32>, kwargs: &mut HashMap<String, Value>) -> ContextWindow。它负责“从完整 ModelContext 派生本次要交给 Model 的窗口”，不负责调用模型，也不会把普通切片结果覆盖回 message_buffer。\n\n'
+      + '执行顺序：\n'
+      + '1. 校验调用方显式传入的 window_size 和 dialogue_round；Some(0) 会 assert panic，None 不在此步报错；\n'
+      + '2. 复制 system_messages。ContextEngineConfig.enable_reload 为 true 时，在尾部追加 reload_original_context_messages 使用说明；\n'
+      + '3. 从完整 message_buffer 克隆上下文消息，先保留最近 N 个对话轮，再应用总消息预算；\n'
+      + '4. 构造初始 ContextWindow，并把调用方原始 window_size 写入 kwargs["window_size"]：Some(n) 写数字，None 写 null；该值不是配置回退后的有效预算；\n'
+      + '5. 按 ProcessorSpec 的注册顺序执行 ContextProcessor。每个处理器先用 trigger_get_context_window 判断是否介入，再可通过 on_get_context_window 返回替换后的窗口；后一个处理器看到前一个处理器的结果；\n'
+      + '6. 删除 context_messages 开头连续的 tool 消息；若上下文全是 tool 消息则清空，避免向模型发送没有前置 assistant tool_calls 的非法开头；\n'
+      + '7. 对最终 system/context 消息和 tools 计算 ContextStats，然后返回 ContextWindow。\n\n'
+      + '两个筛选维度：dialogue_round 的 None 回退到 config.default_window_round_num；对话轮从一组连续 user 消息开始，到不含 tool_calls 的 assistant 消息结束，工具调用中的 assistant/tool 消息属于该轮。window_size 的 None 回退到 config.default_window_message_num；它是 system_messages + context_messages 的总条数预算，因此 system 消息会先占用名额，剩余名额才留给最新上下文消息。若调用值和配置值都为 None，对应维度不切片。\n\n'
+      + '重要边界：tools 完全采用本次入参，不会自动读取 ModelContext.tools；返回窗口是拥有数据的快照，之后修改它不会反向修改消息缓冲。ContextProcessor 获得 &mut ProcessorContext，因而处理器自身仍可能改写 ModelContext 或执行摘要/offload。当前 KVCacheManager.release 与 ContextProcessorStateRecorder 遥测尚未实现，不影响返回值。',
+    detailLinks: {
+      ModelContext: 'type-model-context',
+      Model: 'type-model',
+      BaseMessage: 'type-base-message',
+      ToolInfo: 'type-tool-info',
+      ContextWindow: { id: 'type-model-context', def: 'ContextWindow（模型调用窗口）' },
+      ContextStats: { id: 'type-model-context', def: 'ContextStats（窗口统计）' },
+      ContextEngineConfig: 'type-context-engine-config',
+      ProcessorSpec: 'type-processor-spec',
+      ToolCall: 'type-tool-call',
+    },
+    fresh: true,
+    reviewed: true,
+    request: [
+      { name: 'self', type: '&mut ModelContext', required: true, desc: '当前模型上下文；需要可变引用，因为异步处理器可通过 ProcessorContext 改写消息或 offload 状态', link: 'type-model-context' },
+      { name: 'system_messages', type: 'Vec<BaseMessage>', required: true, desc: '本轮要置于窗口最前面的系统消息；enable_reload 开启时函数会再追加 reload 提示', typeLinks: { BaseMessage: 'type-base-message' } },
+      { name: 'tools', type: 'Vec<ToolInfo>', required: true, desc: '本轮直接放入 ContextWindow 的工具描述；不会与 self.tools 自动合并', typeLinks: { ToolInfo: 'type-tool-info' } },
+      { name: 'window_size', type: 'Option<u32>', required: true, desc: '总消息条数预算，包含 system 与 context；None 回退到 default_window_message_num，Some(0) panic' },
+      { name: 'dialogue_round', type: 'Option<u32>', required: true, desc: '保留最近对话轮数；None 回退到 default_window_round_num，Some(0) panic' },
+      { name: 'kwargs', type: '&mut HashMap<String, serde_json::Value>', required: true, desc: '扩展参数 map；当前函数写入原始 window_size，调用方可在返回后读取该副作用' },
+    ],
+    response: [
+      {
+        name: 'ContextWindow',
+        type: 'ContextWindow',
+        desc: '最终模型窗口；已经过处理器、开头 tool 消息修复和统计计算',
+        link: { id: 'type-model-context', def: 'ContextWindow（模型调用窗口）' },
+        children: [
+          { name: 'system_messages', type: 'Vec<BaseMessage>', desc: '筛选后保留的系统消息及可选 reload 提示', typeLinks: { BaseMessage: 'type-base-message' } },
+          { name: 'context_messages', type: 'Vec<BaseMessage>', desc: '从完整缓冲派生并经处理器修改后的上下文消息', typeLinks: { BaseMessage: 'type-base-message' } },
+          { name: 'tools', type: 'Vec<ToolInfo>', desc: '调用方传入并可能被处理器替换的工具列表', typeLinks: { ToolInfo: 'type-tool-info' } },
+          { name: 'statistic', type: 'ContextStats', desc: '最终窗口的消息数、对话轮数、工具数和 token 统计', link: { id: 'type-model-context', def: 'ContextStats（窗口统计）' } },
+        ],
+      },
+    ],
+    methodsTitle: '返回值访问',
+    methods: [
+      { name: 'window.get_messages()', params: '无', returns: 'Vec<BaseMessage>', returnsLinks: { BaseMessage: 'type-base-message' }, desc: '按 system_messages 在前、context_messages 在后的顺序复制合并，供 Model 调用' },
+      { name: 'window.get_tool_list()', params: '无', returns: '&[ToolInfo]', returnsLinks: { ToolInfo: 'type-tool-info' }, desc: '借用窗口中的工具列表' },
+    ],
+    methodsNote: '本方法直接返回 ContextWindow，不返回 Result。无效的显式 0 值通过 assert 触发 panic；处理器接口本身返回 ProcessResult，也没有错误返回通道。',
+    methodsNoteLinks: { ContextWindow: { id: 'type-model-context', def: 'ContextWindow（模型调用窗口）' } },
+    defsTitle: '筛选规则',
+    defs: [
+      {
+        name: '窗口切片顺序',
+        path: 'crates/openjiuwen-core/src/context_engine/context.rs:365',
+        desc: '轮次筛选先执行，消息预算后执行；预算优先保留最后的 system 消息，再用剩余容量保留最后的 context 消息。',
+        code: '完整 message_buffer\n    ↓ 最近 dialogue_round 轮\n轮次筛选后的 context_messages\n    ↓ window_size - 保留的 system 消息数\n最后若干条 context_messages\n    ↓ ContextProcessor → 去除开头孤立 tool → 统计\nContextWindow',
+      },
+      {
+        name: '对话轮边界',
+        path: 'crates/openjiuwen-core/src/context_engine/context_utils.rs:96',
+        desc: '一轮从 user 消息或连续 user 消息组开始，以第一条不含 tool_calls 的终态 assistant 消息结束；尚无终态 assistant 的尾部 user 输入也可形成未完成轮。',
+        descLinks: { BaseMessage: 'type-base-message', ToolCall: 'type-tool-call' },
+        code: 'user → assistant                         // 一轮\nuser → assistant(tool_calls) → tool → assistant // 一轮\nuser                                      // 未完成的一轮',
+      },
+    ],
+    examples: [
+      {
+        text: '使用配置默认值构造窗口。None 并不总是“不限制”：它会先读取 ContextEngineConfig 中对应的默认值。',
+        links: { ContextEngineConfig: 'type-context-engine-config' },
+        code: 'let mut kwargs = HashMap::new();\nlet window = context\n    .get_context_window(\n        system_messages,\n        visible_tools,\n        None, // 使用 config.default_window_message_num\n        None, // 使用 config.default_window_round_num\n        &mut kwargs,\n    )\n    .await;\n\nlet messages = window.get_messages();\nmodel.invoke_default(&messages, Some(window.get_tool_list())).await?;\n\n// 写入的是调用方原始参数，所以这里仍是 JSON null。\nassert_eq!(kwargs["window_size"], serde_json::Value::Null);',
+      },
+      {
+        text: '显式限制最近 5 轮、最多 20 条消息。20 条包含系统消息；若有 2 条系统消息且没有处理器进一步扩展窗口，最多留下 18 条上下文消息。',
+        code: 'let window = context\n    .get_context_window(\n        vec![system_1, system_2],\n        tools,\n        Some(20),\n        Some(5),\n        &mut kwargs,\n    )\n    .await;\n\nassert!(window.system_messages.len() <= 2);\nassert!(window.system_messages.len() + window.context_messages.len() <= 20);',
+      },
+    ],
+    java: {
+      name: 'ModelContext#getContextWindow（抽象方法）',
+      location: 'JniModelContext.getContextWindow 将参数序列化后调用 JniContextEngine.nativeContextGetContextWindow',
+      def: 'crates/openjiuwen-jni/java/com/openjiuwen/core/context/ModelContext.java:133',
+      note: 'Java 抽象声明实际位于 com.openjiuwen.core.context.ModelContext；JniModelContext 只负责 JSON 往返和按 role 恢复具体消息子类，窗口选择、处理器和统计行为由 Rust 本方法执行。',
+    },
   },
 
   {
@@ -1410,21 +1843,53 @@ const DOC_CORE = [
     name: 'ReactLoop（ReAct 循环）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/duplexagent/react/react_loop.rs:92',
-    summary: 'ReAct 循环：runtime 配置 + Model + UA 原子性状态（闸门与提交监听器）。',
-    detail: 'ReAct 循环（duplex 的 react 执行体）：\n'
-      + '1. runtime_config：ReactRuntimeConfig 运行配置；model：统一 LLM 入口；\n'
-      + '2. session_ua_atomicity_enabled / session_ua_gate / ua_commit_listener：会话 UA 原子性三件套（barge 轮次检测与占位提交）。\n\n'
-      + 'DuplexController.wire_ua_atomicity(react_loop) 接线 UA 原子性。',
+    summary: 'duplex ReAct 的实际执行体：准备上下文，循环调用模型与能力，处理 rail、流输出、UA 提交和后台轮策略。',
+    detail: 'ReactLoop 是 ReActTaskExecutor 委托的实际 ReAct 执行体；它不负责调度 Task，而负责把一次已开始的 react Task 跑出结果。\n\n'
+      + '一次普通 run 的主流程：\n'
+      + '1. 从 inputs 提取 query，按 ReactRuntimeConfig 创建或恢复 ModelContext，并准备历史消息、上下文处理器和流式 emitter；\n'
+      + '2. 构造 AgentCallbackContext，触发 BeforeInvoke；rail 可以改写上下文或要求提前结束；\n'
+      + '3. execute_loop 在迭代上限内调用 Model，取得 AssistantMessage；模型调用前后会触发对应 rail；\n'
+      + '4. 若响应含 ToolCall，则从 AbilityManager 取得可见工具并执行，生成 ToolMessage 后写回上下文，再进入下一轮模型调用；\n'
+      + '5. 若无有效工具调用、出现 input_required / force finish、达到迭代上限或被新一轮 barge 取代，则生成终态结果；\n'
+      + '6. finally 阶段触发 AfterInvoke，把克隆的 ModelContext 写回 ContextEngine，并保存会话上下文。\n\n'
+      + 'run_from_pending 用于复用 matcher 与 LLM 并行规划阶段已经得到的 AssistantMessage，从该响应继续工具阶段，避免重复进行第一次模型调用。invoke_plan_model_only 则只进行这次推测性模型规划，不提交用户消息，也不输出 token。\n\n'
+      + '后台完成、远程委派进度和 MCP 异步进度轮会使用独立的 background-{taskId} 上下文，并由 BackgroundCompletionPolicy 决定迭代数、工具是否可用以及历史合并策略。DuplexController.wire_ua_atomicity(...) 会向本类型注入 SessionUaGate 与 UaCommitListener，以保证同一 session 的关键 U/A 提交顺序。',
+    detailLinks: {
+      ReActTaskExecutor: 'type-react-task-executor',
+      ReactRuntimeConfig: 'type-react-runtime-config',
+      ModelContext: 'type-model-context',
+      AgentCallbackContext: 'type-agent-callback-context',
+      AssistantMessage: 'type-assistant-message',
+      ToolCall: 'type-tool-call',
+      ContextEngine: 'type-context-engine',
+      BackgroundCompletionPolicy: 'type-background-completion-policy',
+      DuplexController: 'type-duplex-controller',
+      SessionUaGate: 'type-session-ua-gate',
+      UaCommitListener: 'type-ua-commit-listener',
+    },
     fresh: true,
+    reviewed: true,
     request: [],
     response: [],
     fields: [
-      { name: 'runtime_config', type: 'ReactRuntimeConfig', typeLinks: { ReactRuntimeConfig: 'type-react-runtime-config' }, desc: '运行配置' },
-      { name: 'model', type: 'Model', desc: '统一 LLM 入口', typeLinks: { Model: 'type-model' } },
-      { name: 'session_ua_atomicity_enabled', type: 'AtomicBool', desc: 'UA 原子性开关' },
-      { name: 'ua_commit_listener', type: 'Mutex<Arc<dyn UaCommitListener>>', desc: 'UA 提交监听器（缺省 NoOp）', typeLinks: { UaCommitListener: 'type-ua-commit-listener' } },
-      { name: 'session_ua_gate', type: 'Mutex<Option<Arc<SessionUaGate>>>', desc: 'UA 闸门', typeLinks: { SessionUaGate: 'type-session-ua-gate' } },
+      { name: 'runtime_config', type: 'ReactRuntimeConfig', typeLinks: { ReactRuntimeConfig: 'type-react-runtime-config' }, desc: '模型、prompt、历史、上下文处理器、流式与后台轮策略' },
+      { name: 'model', type: 'Model', desc: '统一 LLM 调用入口，由 runtime_config.react_config.model_client_config 构造', typeLinks: { Model: 'type-model' } },
+      { name: 'session_ua_atomicity_enabled', type: 'AtomicBool', desc: '是否启用 session 级 UA 原子性' },
+      { name: 'ua_commit_listener', type: 'Mutex<Arc<dyn UaCommitListener>>', desc: 'U/A 对提交后的监听器；缺省为 NoOpUaCommitListener', typeLinks: { UaCommitListener: 'type-ua-commit-listener' } },
+      { name: 'session_ua_gate', type: 'Mutex<Option<Arc<SessionUaGate>>>', desc: '并发轮次的 UA 顺序闸门；仅启用原子性时保存', typeLinks: { SessionUaGate: 'type-session-ua-gate' } },
     ],
+    methods: [
+      { name: 'new(runtime_config)', params: 'ReactRuntimeConfig', paramsLinks: { ReactRuntimeConfig: 'type-react-runtime-config' }, returns: 'Result<Self, String>', desc: '校验 model_client_config 并构造 Model；缺少模型配置时返回错误', descLinks: { Model: 'type-model' } },
+      { name: 'runtime_config() / model()', params: '无', returns: '&ReactRuntimeConfig / &Model', returnsLinks: { ReactRuntimeConfig: 'type-react-runtime-config', Model: 'type-model' }, desc: '读取运行配置和模型入口' },
+      { name: 'configure_ua_atomicity(enabled, listener, gate)', params: 'bool, Option<Arc<dyn UaCommitListener>>, Option<Arc<SessionUaGate>>', paramsLinks: { UaCommitListener: 'type-ua-commit-listener', SessionUaGate: 'type-session-ua-gate' }, returns: '()', desc: '由 DuplexController 注入或清除 UA 原子性组件', descLinks: { DuplexController: 'type-duplex-controller' } },
+      { name: 'invoke_plan_model_only(event, session, context_engine, ability_manager, agent_owner)', params: '&InputEvent, &AgentSessionApi, &mut ContextEngine, &dyn AbilityManager, Option<&dyn AgentRef>', paramsLinks: { InputEvent: 'type-input-event', AgentSessionApi: 'type-agent-session-api', ContextEngine: 'type-context-engine', AgentRef: 'type-agent-ref' }, returns: 'Result<LlmPendingResult, String>', desc: 'matcher 并行协调使用的推测性首次模型调用；不流式输出，也不提交用户消息' },
+      { name: 'run(inputs, session, context_engine, ability_manager, agent_owner, agent_tag)', params: '&Value, &AgentSessionApi, Arc<Mutex<ContextEngine>>, &dyn AbilityManager, Option<&dyn AgentRef>, &str', paramsLinks: { AgentSessionApi: 'type-agent-session-api', ContextEngine: 'type-context-engine', AgentRef: 'type-agent-ref' }, returns: 'Result<Value, String>', desc: '从用户输入开始完整执行 ReAct，并在结束时写回、保存模型上下文' },
+      { name: 'run_from_pending(response, model_context, query, ...)', params: 'AssistantMessage, ModelContext, String, &AgentSessionApi, Arc<Mutex<ContextEngine>>, &dyn AbilityManager, Option<&dyn AgentRef>, &str', paramsLinks: { AssistantMessage: 'type-assistant-message', ModelContext: 'type-model-context', AgentSessionApi: 'type-agent-session-api', ContextEngine: 'type-context-engine', AgentRef: 'type-agent-ref' }, returns: 'Result<Value, String>', desc: '复用推测性规划结果，从已有的第一次 AssistantMessage 继续循环' },
+      { name: 'execute_loop(...)', params: 'AgentCallbackContext, ModelContext, query, AbilityManager, session, config, pending 等', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context', ModelContext: 'type-model-context' }, returns: 'Result<Value, String>', desc: '核心迭代循环：模型阶段、上下文提交、工具阶段、barge/force-finish 与终态判定' },
+      { name: 'resolve_iteration_limit(config) / resolve_tools_for_round(all_tools)', params: '&ReActAgentConfig / &[ToolInfo]', paramsLinks: { ReActAgentConfig: 'type-react-agent-config', ToolInfo: 'type-tool-info' }, returns: 'i32 / Vec<ToolInfo>', returnsLinks: { ToolInfo: 'type-tool-info' }, desc: '按前台或后台轮策略选择迭代上限和本轮可见工具' },
+    ],
+    methodsNote: 'ReactLoop 会调用 AbilityManager，但具体能力注册和分发由 BaseAbilityManager / DuplexAbilityManager 负责；Task 状态更新、终止 chunk 发布与 stream 清理由外层 TaskExecutePipeline 负责。',
+    methodsNoteLinks: { BaseAbilityManager: 'type-base-ability-manager', DuplexAbilityManager: 'type-duplex-ability-manager', TaskExecutePipeline: 'type-task-execute-pipeline' },
   },
 {
     id: 'type-tool-call-inputs',
@@ -1481,22 +1946,254 @@ const DOC_CORE = [
     name: 'DuplexReActAgent（duplex ReAct agent）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/duplexagent/duplex_react_agent.rs:72',
-    summary: 'duplex ReAct agent：身份卡 + rail 回调管理 + 能力管理器 + 控制器快照（host 宿主）。',
-    detail: 'duplex ReAct agent（bbp_demo 的 Media / System agent 类型）：\n'
-      + '1. callback_manager：rail 注册表与回调触发（ReactLoop 经它分发 BEFORE_INVOKE / BEFORE_MODEL_CALL / AFTER_MODEL_CALL / 工具调用 / 异常事件）；\n'
-      + '2. duplex_ability_manager：能力注册表（控制器持有同一 Arc——调度器执行管线与 sink 消费方共享一个实例）；\n'
-      + '3. 最近应用的配置快照（get_config / merge_controller_config 支撑）；\n'
-      + '4. 控制器弱回引（init 绑定 host）。\n\n'
-      + '关键入口：new(card, runtime, context) / configure_with_config / register_rail_shared / stream。',
+    summary: 'duplex ReAct 宿主 Agent：组装事件路由、task 调度、ReAct 循环、能力执行与 rail 回调。',
+    detail: 'DuplexReActAgent 是 duplex 子系统的对外 Agent 与宿主装配根，不是只封装一次模型调用的普通 ReActAgent。\n\n'
+      + '它同时承担三种协议角色：BaseAgent 面向 Runner 和通用 Agent 调用方；DuplexHostAgent 向 duplex 内部组件暴露 DuplexController、DuplexAbilityManager、策略和 formatter；AgentRef 为 rail 提供受控下转入口。\n\n'
+      + '职责分工：\n'
+      + '1. DuplexController 接收 InputEvent，管理事件队列、matcher 路由、task 调度和并行流生命周期；\n'
+      + '2. ReActTaskExecutor 把调度器中的 react task 交给 ReactLoop，ReactLoop 执行“调模型 → 执行工具 → 再调模型”循环；\n'
+      + '3. DuplexAbilityManager 管理工具 / agent / workflow / MCP 能力及异步结果 sink，Agent 与 DuplexController 持有同一 Arc；\n'
+      + '4. AgentCallbackManager 按优先级触发 rail，介入 invoke、model 和 tool 的前后与异常节点；\n'
+      + '5. ContextEngine 保存共享模型上下文，TaskScopedAgentSessionApi 按 task_id 路由并发输出。\n\n'
+      + '构造采用 build → Arc::new → init 两阶段：init 需要 Arc<Self> 才能把 Weak<dyn DuplexHostAgent> 宿主回引绑给 DuplexController、ReActTaskExecutor 和 RoutingEventHandler；Weak 避免 DuplexReActAgent → DuplexController → ReActTaskExecutor → DuplexReActAgent 形成 Arc 强引用环。\n\n'
+      + '正常运行链路：Value 输入先转为 InputEvent；DuplexController 启动 ParallelEventQueue 与 DuplexTaskScheduler 并发布事件；RoutingEventHandler 运行 matcher 或创建 react task；ReActTaskExecutor 最终调用 ReactLoop；模型和工具结果再经 TaskScopedAgentSessionApi 写回对应 task 的输出流。\n\n'
+      + '配置分为两层：ReactRuntimeConfig 控制模型、prompt、历史和后台轮策略；DuplexControllerConfig 控制 matcher、session 并行、SessionUaGate 的 UA 原子性及后台完成事件。配置应用时由 DuplexDelegationRails 按 Host / Worker 角色重建内置 rail。\n\n'
+      + '执行入口：invoke(inputs, session) 是 BaseAgent trait 的非流式适配入口，内部调用 invoke_controller，并由 DuplexController::invoke 等待底层流结束、收集全部块；本类固有的 stream / stream_via_controller 是实时 duplex 入口，立即返回可逐块消费的 ParallelControllerStream。两类入口共用 DuplexController 的流式任务机制。BaseAgent trait 中的 stream 当前是为满足 trait 而保留的空流实现，不能作为 duplex 运行入口。',
     fresh: true,
-    detailLinks: { DuplexDelegationRails: 'type-duplex-delegation-rails',  },
+    detailLinks: {
+      DuplexController: 'type-duplex-controller',
+      BaseAgent: 'type-base-agent',
+      InputEvent: 'type-input-event',
+      ReActTaskExecutor: 'type-react-task-executor',
+      ReactLoop: 'type-react-loop',
+      DuplexAbilityManager: 'type-duplex-ability-manager',
+      AgentCallbackManager: 'type-agent-callback-manager',
+      AgentRef: 'type-agent-ref',
+      ContextEngine: 'type-context-engine',
+      TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api',
+      DuplexHostAgent: 'type-duplex-host-agent',
+      ParallelEventQueue: 'type-parallel-event-queue',
+      DuplexTaskScheduler: 'type-duplex-task-scheduler',
+      RoutingEventHandler: 'type-routing-event-handler',
+      ReactRuntimeConfig: 'type-react-runtime-config',
+      DuplexControllerConfig: 'type-duplex-controller-config',
+      SessionUaGate: 'type-session-ua-gate',
+      DuplexDelegationRails: 'type-duplex-delegation-rails',
+      'invoke(inputs, session)': { id: 'type-base-agent', method: 'invoke(inputs, session)' },
+      invoke_controller: 'fn-duplex-react-agent-invoke-controller',
+      'DuplexController::invoke': { id: 'type-duplex-controller', method: 'invoke(inputs, session)' },
+      'stream / stream_via_controller': 'fn-duplex-react-agent-stream',
+      ParallelControllerStream: 'type-parallel-controller-stream',
+      'BaseAgent trait 中的 stream': { id: 'type-base-agent', method: 'stream(inputs, session)' },
+    },
+    reviewed: true,
     request: [],
     response: [],
     fields: [
       { name: 'card', type: 'AgentCard', desc: '身份卡', typeLinks: { AgentCard: 'type-agent-card' } },
       { name: 'callback_manager', type: 'AgentCallbackManager', typeLinks: { AgentCallbackManager: 'type-agent-callback-manager' }, desc: 'rail 注册表与回调触发' },
       { name: 'duplex_ability_manager', type: 'Arc<DuplexAbilityManager>', desc: '能力注册表（与控制器共享）', typeLinks: { DuplexAbilityManager: 'type-duplex-ability-manager' } },
-      { name: 'config 快照', type: 'Arc<RwLock<...>>', desc: '最近应用的配置快照' },
+      { name: 'config', type: 'Arc<RwLock<DuplexControllerConfig>>', typeLinks: { DuplexControllerConfig: 'type-duplex-controller-config' }, desc: '最近应用的 Controller 配置快照；实时配置同步写入 controller' },
+      { name: 'controller', type: 'Arc<DuplexController>', typeLinks: { DuplexController: 'type-duplex-controller' }, desc: '事件、matcher、task、UA 闸门与流生命周期的编排器' },
+      { name: 'runtime_config', type: 'ReactRuntimeConfig', typeLinks: { ReactRuntimeConfig: 'type-react-runtime-config' }, desc: 'ReAct 运行配置：模型、prompt、轮次、历史、后台完成策略与 LLM 流式开关' },
+      { name: 'react_loop', type: 'Arc<ReactLoop>', typeLinks: { ReactLoop: 'type-react-loop' }, desc: '真正执行模型 / 工具循环' },
+      { name: 'auto_delegation_rails', type: 'Mutex<Vec<usize>>', desc: '自动安装的 delegation rail 标识；重新配置时先注销，避免重复触发', descLinks: { rail: 'type-agent-rail' } },
+    ],
+    methods: [
+      { name: 'new(card, runtime_config, context_engine_config)', nameLinks: { 'new(card, runtime_config, context_engine_config)': 'fn-chain-build-agent' }, params: 'AgentCard, ReactRuntimeConfig, Option<ContextEngineConfig>', paramsLinks: { AgentCard: 'type-agent-card', ReactRuntimeConfig: 'type-react-runtime-config', ContextEngineConfig: 'type-context-engine-config' }, returns: 'Result<Arc<DuplexReActAgent>, BaseError>', returnsLinks: { DuplexReActAgent: 'type-duplex-react-agent' }, desc: '两阶段构造并完成 DuplexController、ReActTaskExecutor、RoutingEventHandler 和 UA 原子性接线', descLinks: { DuplexController: 'type-duplex-controller', ReActTaskExecutor: 'type-react-task-executor', RoutingEventHandler: 'type-routing-event-handler' } },
+      { name: 'invoke(inputs, session)', nameLinks: { 'invoke(inputs, session)': { id: 'type-base-agent', method: 'invoke(inputs, session)' } }, params: 'Value, Option<Session>', paramsLinks: { Session: 'type-session' }, returns: 'Result<Value, BaseError>', desc: 'BaseAgent trait 的非流式实现：要求 session 为 Some；调用 invoke_controller 后把 ControllerOutput 转为 invoke 结果。trait 要求 &mut self，Arc 共享调用方实际应优先用 &self 的 invoke_controller', descLinks: { BaseAgent: 'type-base-agent', invoke_controller: 'fn-duplex-react-agent-invoke-controller' } },
+      { name: 'invoke_controller(inputs, session)', nameLinks: { 'invoke_controller(inputs, session)': 'fn-duplex-react-agent-invoke-controller' }, params: 'Value, &Session', paramsLinks: { Session: 'type-session' }, returns: 'Result<ControllerOutput, BaseError>', desc: '批量入口：内部创建 TaskScopedAgentSessionApi，把输入转为 InputEvent 后交给 DuplexController::invoke，并收集全部 chunk', descLinks: { TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api', InputEvent: 'type-input-event', 'DuplexController::invoke': { id: 'type-duplex-controller', method: 'invoke(inputs, session)' } } },
+      { name: 'stream(inputs, session, stream_modes)', nameLinks: { 'stream(inputs, session, stream_modes)': 'fn-duplex-react-agent-stream' }, params: 'Value, Arc<TaskScopedAgentSessionApi>, Option<Vec<StreamMode>>', paramsLinks: { TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api', StreamMode: 'type-stream-mode' }, returns: 'Result<ParallelControllerStream, BaseError>', returnsLinks: { ParallelControllerStream: 'type-parallel-controller-stream' }, desc: '主要 duplex 实时入口：把输入转为 InputEvent 后交给 DuplexController::stream，并立即返回可逐块消费的流', descLinks: { InputEvent: 'type-input-event', 'DuplexController::stream': { id: 'type-duplex-controller', method: 'stream(inputs, session, stream_modes)' } } },
+      { name: 'stream_via_controller(inputs, session, stream_modes)', nameLinks: { 'stream_via_controller(inputs, session, stream_modes)': 'fn-duplex-react-agent-stream' }, params: 'Value, &Session, Option<Vec<StreamMode>>', paramsLinks: { Session: 'type-session', StreamMode: 'type-stream-mode' }, returns: 'Result<ParallelControllerStream, BaseError>', returnsLinks: { ParallelControllerStream: 'type-parallel-controller-stream' }, desc: 'JNI 友好实时入口：内部创建 TaskScopedAgentSessionApi，并按调用场景为底层 AgentSessionApi 准备 StreamWriter', descLinks: { TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api', AgentSessionApi: 'type-agent-session-api', StreamWriter: 'type-stream-writer' } },
+      { name: 'configure_shared(config)', params: 'Value', returns: 'Result<(), BaseError>', desc: 'Arc 共享后的配置入口：JSON Object 按字段合并为 DuplexControllerConfig 并应用；非 Object 直接返回 Ok，不修改配置', descLinks: { DuplexControllerConfig: 'type-duplex-controller-config' } },
+      { name: 'configure_with_config(config)', nameLinks: { 'configure_with_config(config)': 'fn-chain-configure-controller' }, params: 'DuplexControllerConfig', paramsLinks: { DuplexControllerConfig: 'type-duplex-controller-config' }, returns: 'Result<(), BaseError>', desc: '使用已构造的类型化配置全量替换当前快照' },
+      { name: 'configure_from_json(config)', params: '&Value', returns: 'Result<(), BaseError>', desc: '先把完整 JSON 反序列化为 DuplexControllerConfig，再执行全量替换', descLinks: { DuplexControllerConfig: 'type-duplex-controller-config' } },
+      { name: 'register_rail_shared(rail)', nameLinks: { 'register_rail_shared(rail)': 'fn-chain-register-rails' }, params: 'Box<dyn AgentRail>', paramsLinks: { AgentRail: 'type-agent-rail' }, returns: 'Result<(), BaseError>', desc: 'Arc 共享后的 rail 注册入口；调用 AgentRail.init、注册 rail 声明的工具并写入 AgentCallbackManager', descLinks: { AgentRail: 'type-agent-rail', AgentCallbackManager: 'type-agent-callback-manager' } },
+      { name: 'add_tool_shared(card)', nameLinks: { 'add_tool_shared(card)': { id: 'type-duplex-react-agent', method: 'add_tool_shared(card)' } }, params: 'ToolCard', paramsLinks: { ToolCard: 'type-tool-card' }, returns: 'Result<(), BaseError>', desc: '宿主已被 Arc 共享后，把工具 schema 追加到 DuplexAbilityManager 的迟注册区', descLinks: { DuplexAbilityManager: 'type-duplex-ability-manager' } },
+      { name: 'add_matcher(matcher)', params: 'Arc<dyn TaskMatcher>', paramsLinks: { TaskMatcher: 'type-task-matcher' }, returns: '&Self', desc: '按 matcher 自身优先级注册到 DuplexController 的 MatcherRegistry，支持链式调用', descLinks: { DuplexController: 'type-duplex-controller', MatcherRegistry: 'type-matcher-registry' } },
+      { name: 'add_matcher_with_priority(matcher, priority)', params: 'Arc<dyn TaskMatcher>, i32', paramsLinks: { TaskMatcher: 'type-task-matcher' }, returns: '&Self', desc: '以显式优先级注册到 MatcherRegistry，支持链式调用', descLinks: { MatcherRegistry: 'type-matcher-registry' } },
+      { name: 'add_task_executor(task_type, executor)', params: '&str, Arc<dyn DuplexTaskExecutor>', paramsLinks: { DuplexTaskExecutor: 'type-duplex-task-executor' }, returns: '()', desc: '把自定义 task_type 执行器注册到 DuplexTaskScheduler（async）', descLinks: { DuplexTaskScheduler: 'type-duplex-task-scheduler' } },
+      { name: 'execute_tools(ctx, tool_calls, session, tag)', nameLinks: { 'execute_tools(ctx, tool_calls, session, tag)': { id: 'type-duplex-ability-manager', method: 'execute(ctx, tool_calls, session, tag)' } }, params: '&AgentCallbackContext, &[ToolCall], Option<&Session>, Option<&str>', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context', ToolCall: 'type-tool-call', Session: 'type-session' }, returns: 'Vec<ToolExecutionEntry>', desc: '绕过 DuplexController / ReactLoop，直接经 DuplexAbilityManager 批量执行工具；仍触发工具 rail，主要用于 JNI 兼容、demo 和 benchmark', descLinks: { DuplexController: 'type-duplex-controller', ReactLoop: 'type-react-loop', DuplexAbilityManager: 'type-duplex-ability-manager', rail: 'type-agent-rail' } },
+      { name: 'set_mcp_async_task_result_sink_shared(sink)', nameLinks: { 'set_mcp_async_task_result_sink_shared(sink)': { id: 'type-duplex-ability-manager', method: 'set/get_mcp_async_task_result_sink(...)' } }, params: 'Option<Arc<dyn McpAsyncTaskResultSink>>', paramsLinks: { McpAsyncTaskResultSink: 'type-mcp-async-task-result-sink' }, returns: '()', desc: '安装或清除 MCP 异步任务的会话级进度、结果与错误发布通道；不负责启动任务' },
+      { name: 'set_parallel_tool_execution_enabled_shared(enabled)', nameLinks: { 'set_parallel_tool_execution_enabled_shared(enabled)': { id: 'type-duplex-ability-manager', method: 'set_parallel_tool_execution_enabled(enabled) / is_parallel_tool_execution_enabled()' } }, params: 'bool', returns: '()', desc: '动态开关工具并行执行；与 session 查询并行是两个独立开关' },
+      { name: 'is_parallel_tool_execution_enabled_shared()', nameLinks: { 'is_parallel_tool_execution_enabled_shared()': { id: 'type-duplex-ability-manager', method: 'set_parallel_tool_execution_enabled(enabled) / is_parallel_tool_execution_enabled()' } }, params: '无', returns: 'bool', desc: '查询工具并行执行开关' },
+      { name: 'set_delegate_resume_hint_template_shared(template)', params: 'impl Into<String>', returns: 'Result<(), String>', desc: '只更新 McpAsyncTaskPromptConfig 的挂起任务续答提示模板；空白模板返回 Err', descLinks: { McpAsyncTaskPromptConfig: 'type-mcp-async-task-prompt-config' } },
+      { name: 'release_session(session_id)', params: '&str', returns: '()', desc: '取消 DuplexController 事件队列订阅，并通过 Runner::release 清理会话持久化资源', descLinks: { DuplexController: 'type-duplex-controller', Runner: 'runner-instantiate' } },
+      { name: 'BaseAgent::stream(inputs, session)', nameLinks: { 'BaseAgent::stream(inputs, session)': { id: 'type-base-agent', method: 'stream(inputs, session)' } }, params: 'Value, Option<Session>', paramsLinks: { Session: 'type-session' }, returns: 'Pin<Box<dyn Stream<Item = OutputSchema> + Send>>', returnsLinks: { OutputSchema: 'type-output-schema' }, desc: '当前返回空流，仅用于满足 trait；请使用上述固有 stream 入口' },
+    ],
+    methodsNote: 'ReactRuntimeConfig 控制“模型如何思考和使用工具”；DuplexControllerConfig 控制“请求和 task 如何路由、并发和提交”。',
+    methodsNoteLinks: { ReactRuntimeConfig: 'type-react-runtime-config', DuplexControllerConfig: 'type-duplex-controller-config' },
+    examples: [
+      {
+        text: '假设 card、runtime_config 和 context_engine_config 已准备好。非流式调用使用 invoke_controller：它接受普通 Session，并在返回前等待 DuplexController 的输出流结束。',
+        links: { invoke_controller: 'fn-duplex-react-agent-invoke-controller', Session: 'type-session', DuplexController: 'type-duplex-controller' },
+        code: 'use openjiuwen_core::duplexagent::DuplexReActAgent;\nuse openjiuwen_core::session::session::Session;\nuse serde_json::json;\n\nlet agent = DuplexReActAgent::new(\n    card,\n    runtime_config,\n    Some(context_engine_config),\n).await?;\n\nlet session = Session::new(Some("conversation-001"));\nlet output = agent\n    .invoke_controller(\n        json!({"query": "总结今天的任务"}),\n        &session,\n    )\n    .await?;\nprintln!("{output:?}");',
+      },
+      {
+        text: '直接调用固有 stream 时，调用方需要先准备 TaskScopedAgentSessionApi 并选择 StreamMode；它返回可逐块消费的 ParallelControllerStream。这才是 DuplexReActAgent 的实时流入口，不是 BaseAgent trait 中当前返回空流的同名方法。',
+        links: { stream: 'fn-duplex-react-agent-stream', TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api', StreamMode: 'type-stream-mode', ParallelControllerStream: 'type-parallel-controller-stream', DuplexReActAgent: 'type-duplex-react-agent', BaseAgent: 'type-base-agent' },
+        code: 'use std::sync::Arc;\nuse openjiuwen_core::session::agent_session::AgentCard as SessionAgentCard;\nuse openjiuwen_core::session::{TaskScopedAgentSessionApi, stream::StreamMode};\nuse openjiuwen_core::single_agent::base::BaseAgent;\nuse serde_json::json;\n\n// 假设 agent 已由 DuplexReActAgent::new 构造完成。\nlet session_card = SessionAgentCard::Base(agent.card().base.clone());\nlet task_session = Arc::new(TaskScopedAgentSessionApi::create_with_stream_modes(\n    Some("conversation-stream-001"),\n    None,\n    session_card,\n    vec![StreamMode::Output, StreamMode::Trace],\n));\n\nlet mut output_stream = agent\n    .stream(\n        json!({"query": "实时说明执行进度"}),\n        Arc::clone(&task_session),\n        Some(vec![StreamMode::Output, StreamMode::Trace]),\n    )\n    .await?;\n\nwhile let Some(chunk) = output_stream.next().await? {\n    println!("{chunk:?}");\n}\n\nagent.release_session("conversation-stream-001").await;',
+      },
+      {
+        text: '实时调用可使用 stream_via_controller：它内部创建 TaskScopedAgentSessionApi，返回后由调用方逐块拉取 ParallelControllerStream。',
+        links: { stream_via_controller: 'fn-duplex-react-agent-stream', TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api', ParallelControllerStream: 'type-parallel-controller-stream' },
+        code: 'use openjiuwen_core::session::stream::StreamMode;\nuse serde_json::json;\n\nlet mut stream = agent\n    .stream_via_controller(\n        json!({"query": "实时说明执行进度"}),\n        &session,\n        Some(vec![StreamMode::Output]),\n    )\n    .await?;\n\nwhile let Some(chunk) = stream.next().await? {\n    println!("{chunk:?}");\n}',
+      },
+      {
+        text: '假设 agent、session 与应用实现的 sink 已存在。Agent 由 Arc 共享后仍可动态配置工具并行、MCP 异步结果通道和挂起任务续答模板；execute_tools 可绕过完整 ReAct 流程直接测试一批 ToolCall。',
+        links: { ToolCall: 'type-tool-call', execute_tools: { id: 'type-duplex-react-agent', method: 'execute_tools(ctx, tool_calls, session, tag)' }, 'MCP 异步结果通道': 'type-mcp-async-task-result-sink' },
+        code: 'use openjiuwen_core::foundation::llm::tool_call::ToolCall;\nuse openjiuwen_core::single_agent::rail::AgentCallbackContext;\n\nagent.set_parallel_tool_execution_enabled_shared(true);\nagent.set_mcp_async_task_result_sink_shared(Some(sink));\nagent.set_delegate_resume_hint_template_shared(\n    "任务 {mcp_task_id} 等待输入：{message}\\n参数：{requested_schema_json}",\n)?;\n\nlet ctx = AgentCallbackContext {\n    agent: Some(agent.as_ref()),\n    ..Default::default()\n};\nlet calls = [ToolCall::new(\n    "call-1",\n    "search",\n    r#"{"keyword":"天气"}"#,\n)];\nlet entries = agent\n    .execute_tools(&ctx, &calls, Some(&session), Some("production"))\n    .await;',
+      },
+    ],
+    java: {
+      name: 'DuplexReActAgent（extends BaseAgent implements DuplexHostAgent）',
+      location: 'crates/openjiuwen-jni/java/com/openjiuwen/core/duplexagent/DuplexReActAgent.java',
+      def: 'DuplexReActAgent.java:68',
+      note: 'Java 通过继承组合基类能力；Rust 通过持有 DuplexController / ReactLoop / DuplexAbilityManager 并实现 BaseAgent + DuplexHostAgent + AgentRef 表达同样的角色。',
+      noteLinks: { DuplexController: 'type-duplex-controller', ReactLoop: 'type-react-loop', DuplexAbilityManager: 'type-duplex-ability-manager', BaseAgent: 'type-base-agent', DuplexHostAgent: 'type-duplex-host-agent', AgentRef: 'type-agent-ref' },
+    },
+  },
+
+  {
+    id: 'fn-duplex-react-agent-stream',
+    module: '外部接口',
+    name: 'DuplexReActAgent::stream（流式执行）',
+    method: '函数',
+    path: 'crates/openjiuwen-core/src/duplexagent/duplex_react_agent.rs:280',
+    summary: 'DuplexReActAgent 的主要实时入口：提交输入事件，返回可逐块消费的 ParallelControllerStream。',
+    detail: '方法签名：stream(self: &Arc<Self>, inputs: Value, session: Arc<TaskScopedAgentSessionApi>, stream_modes: Option<Vec<StreamMode>>) -> Result<ParallelControllerStream, BaseError>。\n\n'
+      + '执行步骤：\n'
+      + '1. InputEvent::from_user_input 把 JSON 字符串或对象转成输入事件；数组、数字、bool 和 null 会返回 BaseError；\n'
+      + '2. 若 inputs 带 deferred A2A task id，将其复制到事件 metadata；\n'
+      + '3. 调用 DuplexController::stream；Controller 按 allow_parallel_session_queries 选择并行或非并行路径；\n'
+      + '4. 并行路径为本次流生成 stream_task_id，绑定 task writer，注册 session，并把 InputEvent 发布到 ParallelEventQueue；\n'
+      + '5. RoutingEventHandler 进行 UA 闸门、matcher / LLM fallback 路由并创建 task，Scheduler 再把 react task 交给 ReActTaskExecutor 和 ReactLoop；\n'
+      + '6. 返回的 ParallelControllerStream 可用 next() 读取统一 ControllerOutputChunk，或用 next_frame() 保留原始 OutputSchema / ControllerOutputChunk 身份。读到终止块、END_FRAME、通道关闭或丢弃流时会触发订阅、task writer 和 stream ref 清理。\n\n'
+      + '入口选择：已有 Arc<TaskScopedAgentSessionApi> 时使用 stream；JNI 等只有 &Session 的调用方使用 stream_via_controller，后者会内部构造 task-scoped session，并从 inputs 把 deviceId 写入会话 env / state。固有 stream 不做这一步，调用方应传入已准备好的 session。BaseAgent::stream 当前返回空流，不可替代这两个入口。\n\n'
+      + 'stream_modes 细节：Some(非空 modes) 会确保 session 存在对应 writer；stream_via_controller 中，Some(非空 modes) 用于远端 DA 输出，None 或空 modes 用于 SA 前端 SSE 并开启 agent-event emitter，两种语义不应合并。',
+    detailLinks: {
+      DuplexReActAgent: 'type-duplex-react-agent',
+      TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api',
+      StreamMode: 'type-stream-mode',
+      ParallelControllerStream: 'type-parallel-controller-stream',
+      InputEvent: 'type-input-event',
+      DuplexController: 'type-duplex-controller',
+      ParallelEventQueue: 'type-parallel-event-queue',
+      RoutingEventHandler: 'type-routing-event-handler',
+      ReActTaskExecutor: 'type-react-task-executor',
+      ReactLoop: 'type-react-loop',
+      OutputSchema: 'type-output-schema',
+      Session: 'type-session',
+      'BaseAgent::stream': { id: 'type-base-agent', method: 'stream(inputs, session)' },
+    },
+    request: [
+      { name: 'self', type: '&Arc<DuplexReActAgent>', required: true, desc: '必须在 Arc 共享的 agent 上调用，以便返回流持有 Controller 生命周期', typeLinks: { DuplexReActAgent: 'type-duplex-react-agent' } },
+      { name: 'inputs', type: 'serde_json::Value', required: true, desc: '只接受 JSON String 或 Object；ReAct 常见形式是 {"query":"..."}，内部转为 InputEvent', descLinks: { InputEvent: 'type-input-event' } },
+      { name: 'session', type: 'Arc<TaskScopedAgentSessionApi>', required: true, desc: '已创建的 task 级会话门面；并行路径使用它按 task_id 路由输出', link: 'type-task-scoped-agent-session-api' },
+      { name: 'stream_modes', type: 'Option<Vec<StreamMode>>', required: true, desc: 'Some 显式指定 Output / Trace / Custom；None 保留 session 已有模式', typeLinks: { StreamMode: 'type-stream-mode' } },
+    ],
+    response: [
+      { name: 'Ok(stream)', type: 'ParallelControllerStream', desc: '已打开的异步控制器流；调用 next().await 或 next_frame().await 消费', link: 'type-parallel-controller-stream' },
+      { name: 'Err(error)', type: 'BaseError', desc: '输入类型错误、session receiver 已被取走、订阅 / 事件发布失败等' },
+    ],
+    methodsTitle: '输出消费方式',
+    methods: [
+      { name: 'stream.next()', params: '无', returns: 'Result<Option<ControllerOutputChunk>, BaseError>', desc: '把原始非 controller frame 也包装成 ControllerOutputChunk，适合只需统一 chunk 形状的消费方' },
+      { name: 'stream.next_frame()', params: '无', returns: 'Result<Option<StreamFrame>, BaseError>', desc: '保留 Raw(OutputSchema) 与 Chunk(ControllerOutputChunk) 的区别；前端 / JNI 边界需按原始 frame 类型过滤时使用', descLinks: { OutputSchema: 'type-output-schema' } },
+    ],
+    examples: [
+      {
+        text: '基本用法：显式创建包含 Output writer 的 TaskScopedAgentSessionApi，然后持续读取直到 None。',
+        links: { TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api', Output: 'type-stream-mode' },
+        code: 'use std::sync::Arc;\n'
+          + 'use serde_json::json;\n'
+          + 'use openjiuwen_core::duplexagent::DuplexReActAgent;\n'
+          + 'use openjiuwen_core::duplexagent::react::ReactRuntimeConfig;\n'
+          + 'use openjiuwen_core::session::agent_session::AgentCard as SessionAgentCard;\n'
+          + 'use openjiuwen_core::session::{TaskScopedAgentSessionApi, stream::StreamMode};\n'
+          + 'use openjiuwen_core::single_agent::{agent_card::AgentCard, react_agent_config::ReActAgentConfig};\n\n'
+          + 'let card = AgentCard::new("travel-agent", "Travel Agent", "出行助手");\n'
+          + 'let session_card = SessionAgentCard::Base(card.base.clone());\n\n'
+          + 'let mut react = ReActAgentConfig::new();\n'
+          + 'react.configure_model_client("OpenAI", "${API_KEY}", "https://example.com/v1", "model-name", false);\n'
+          + 'let runtime = ReactRuntimeConfig::new(react, "你是一名出行助手。");\n'
+          + 'let agent = DuplexReActAgent::new(card, runtime, None).await?;\n\n'
+          + 'let session = Arc::new(TaskScopedAgentSessionApi::create_with_stream_modes(\n'
+          + '    Some("conversation-001"),\n'
+          + '    None,\n'
+          + '    session_card,\n'
+          + '    vec![StreamMode::Output],\n'
+          + '));\n\n'
+          + 'let mut stream = agent\n'
+          + '    .stream(\n'
+          + '        json!({"query": "查询上海明天的天气"}),\n'
+          + '        Arc::clone(&session),\n'
+          + '        Some(vec![StreamMode::Output]),\n'
+          + '    )\n'
+          + '    .await?;\n\n'
+          + 'while let Some(chunk) = stream.next().await? {\n'
+          + '    println!("{chunk:?}");\n'
+          + '}\n\n'
+          + '// 不再使用会话时显式释放持久化与订阅资源。\n'
+          + 'agent.release_session("conversation-001").await;',
+      },
+      {
+        text: '如果边界层必须区分原始 LLM OutputSchema 与 ControllerOutputChunk，使用 next_frame() 而不是 next()。',
+        links: { OutputSchema: 'type-output-schema' },
+        code: 'use openjiuwen_core::duplexagent::duplex_controller::StreamFrame;\n\n'
+          + 'while let Some(frame) = stream.next_frame().await? {\n'
+          + '    match frame {\n'
+          + '        StreamFrame::Raw(schema) => { /* llm_output / trace / custom */ }\n'
+          + '        StreamFrame::Chunk(chunk) => { /* processing / task_completion / task_failed */ }\n'
+          + '    }\n'
+          + '}',
+      },
+    ],
+  },
+
+  {
+    id: 'fn-duplex-react-agent-invoke-controller',
+    module: '外部接口',
+    name: 'DuplexReActAgent::invoke_controller（批量执行）',
+    method: '函数',
+    path: 'crates/openjiuwen-core/src/duplexagent/duplex_react_agent.rs:259',
+    summary: '把一次输入交给 DuplexController，等待流结束并收集为 ControllerOutput。',
+    detail: '方法签名：invoke_controller(&self, inputs: Value, session: &Session) -> Result<ControllerOutput, BaseError>。\n\n'
+      + '该方法是 BaseAgent::invoke 的核心实现：先把 inputs 转成 InputEvent，再根据普通 Session 的 session_id 和 Agent 的 BaseCard 创建新的 TaskScopedAgentSessionApi，并从 inputs 把 deviceId 写入新会话的 env / state，最后调用 DuplexController::invoke。Controller::invoke 实际会打开并行流、读完全部 chunk，并构造 task_completion ControllerOutput。\n\n'
+      + '与 stream 的区别：invoke_controller 在返回前等待整条流结束，适合 RPC / 批量调用；stream 立即返回 ParallelControllerStream，适合 SSE、UI 逐块展示和长时间异步任务。',
+    detailLinks: {
+      DuplexReActAgent: 'type-duplex-react-agent',
+      'BaseAgent::invoke': { id: 'type-base-agent', method: 'invoke(inputs, session)' },
+      InputEvent: 'type-input-event',
+      TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api',
+      DuplexController: 'type-duplex-controller',
+      stream: 'fn-duplex-react-agent-stream',
+      ParallelControllerStream: 'type-parallel-controller-stream',
+      Session: 'type-session',
+    },
+    request: [
+      { name: 'inputs', type: 'serde_json::Value', required: true, desc: 'JSON String 或 Object；其他 JSON 类型会在 InputEvent::from_user_input 报错', descLinks: { InputEvent: 'type-input-event' } },
+      { name: 'session', type: '&Session', required: true, desc: '普通 session 引用；当前 Rust 路径只传递 session_id，内部总是新建 task-scoped agent session', typeLinks: { Session: 'type-session' } },
+    ],
+    response: [
+      { name: 'Ok(output)', type: 'ControllerOutput', desc: 'type 为 task_completion，data 为本次流收集的 ControllerOutputChunk 列表；每个 chunk 内含 ControllerOutputPayload', descLinks: { ControllerOutputPayload: 'type-controller-output-payload' } },
+      { name: 'Err(error)', type: 'BaseError', desc: '非法 inputs、Controller 启动、订阅、事件发布或执行错误' },
+    ],
+    examples: [
+      {
+        text: '假设 agent 已按 DuplexReActAgent::new 构造完成，批量调用只需传入普通 Session；该调用会等到所有块收集完成。',
+        links: { 'DuplexReActAgent::new': 'fn-chain-build-agent', Session: 'type-session' },
+        code: 'use openjiuwen_core::session::session::Session;\n'
+          + 'use serde_json::json;\n\n'
+          + 'let session = Session::new(Some("conversation-001"));\n'
+          + 'let output = agent\n'
+          + '    .invoke_controller(\n'
+          + '        json!({"query": "总结今天的任务"}),\n'
+          + '        &session,\n'
+          + '    )\n'
+          + '    .await?;\n\n'
+          + 'println!("{output:?}");',
+      },
     ],
   },
 
@@ -1506,20 +2203,53 @@ const DOC_CORE = [
     name: 'DuplexAbilityManager（duplex 能力管理器）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/duplexagent/duplex_ability_manager.rs:88',
-    summary: 'duplex 能力管理器：BaseAbilityManager + 并行执行开关 + MCP 适配器 + 迟注册工具卡。',
-    detail: 'duplex 能力管理器：\n'
-      + '1. base：基础注册表（add / add_tool / get_ability / list_all 注册面）；\n'
-      + '2. parallel_tool_execution_enabled：并行执行开关（AtomicBool，agent Arc 共享后可切换）；\n'
-      + '3. mcp_tool_adapter：MCP duplex 适配器（mcp sink / prompt 配置 / AsyncMcpTool 缓存与整个 MCP 工具分发分支）；\n'
-      + '4. 迟注册工具卡（schema only，add_tool_shared）。',
+    summary: 'duplex 的统一能力目录和执行入口：在基础注册表上增加 rail、并行工具调用、A2A 与 MCP 异步任务分发。',
+    detail: 'DuplexAbilityManager 是 DuplexReActAgent 持有的真实 AbilityManager，也是 ReactLoop 执行模型 ToolCall 时使用的统一入口；Controller、执行器和循环共享同一实例。\n\n'
+      + '能力管理：\n'
+      + '1. base 保存工具卡、工具实例、workflow、子 Agent 卡和 MCP server 配置；add / add_tool / add_agent / add_workflow / add_mcp_server 是薄转发；\n'
+      + '2. list_tool_info 合并 base 与 shared_tool_cards，并按名称去重后向模型暴露 ToolInfo；add_tool_shared 只迟注册 schema，工具实例仍需由资源管理器提供；\n'
+      + '3. execute 接收一个或多个 ToolCall。缺省依次执行；启用 parallel_tool_execution_enabled 后用 join_all 并发执行，并保持返回结果与调用顺序一致。\n\n'
+      + '单次调用流程：为 ToolCall 构造独立 AgentCallbackContext → 注入远程 Agent 缺省参数 → 触发 BeforeToolCall rail → 重新读取可能被 rail 改写的参数 → 按能力类型分发 → 写回 tool_result / ToolMessage / MCP response_meta → 触发 AfterToolCall；异常路径触发 OnToolException。rail 的 extra 最终合并回父 ReAct 上下文。\n\n'
+      + '分发规则：本地 Tool 直接调用工具实例；Workflow 回退基础的同名 Tool 解析路径；子 Agent 优先走远程 A2A 流式执行、不可用时回退基础分发；MCP server 名本身不可执行，未直接命中能力时会按工具名解析具体 MCP Tool，再查询全局资源注册表。DuplexMcpToolAdapter 还负责 AsyncMcpTool 缓存、AsyncTaskKwargs、MCP 结果 sink、进度与提示词配置。工具中断会被保留为特殊结果，让 ReactLoop 进入挂起/恢复语义，而不是把整轮直接判为失败。',
+    detailLinks: {
+      DuplexReActAgent: 'type-duplex-react-agent',
+      ReactLoop: 'type-react-loop',
+      ToolCall: 'type-tool-call',
+      AgentCallbackContext: 'type-agent-callback-context',
+      BeforeToolCall: 'type-agent-callback-event',
+      AfterToolCall: 'type-agent-callback-event',
+      OnToolException: 'type-agent-callback-event',
+      DuplexMcpToolAdapter: 'type-duplex-mcp-tool-adapter',
+      AsyncMcpTool: 'type-async-mcp-tool',
+      AsyncTaskKwargs: { id: 'type-async-mcp-tool', def: 'AsyncTaskKwargs' },
+    },
     fresh: true,
+    reviewed: true,
     request: [],
     response: [],
     fields: [
-      { name: 'base', type: 'BaseAbilityManager', typeLinks: { BaseAbilityManager: 'type-base-ability-manager' }, desc: '基础能力注册表' },
-      { name: 'parallel_tool_execution_enabled', type: 'AtomicBool', desc: '并行执行开关' },
-      { name: 'mcp_tool_adapter', type: 'DuplexMcpToolAdapter', typeLinks: { DuplexMcpToolAdapter: 'type-duplex-mcp-tool-adapter' }, desc: 'MCP duplex 适配器' },
+      { name: 'base', type: 'BaseAbilityManager', typeLinks: { BaseAbilityManager: 'type-base-ability-manager' }, desc: '基础能力元数据与本地工具实例注册表' },
+      { name: 'parallel_tool_execution_enabled', type: 'AtomicBool', desc: '同一模型响应中的多个 ToolCall 是否并行执行；缺省 false' },
+      { name: 'mcp_tool_adapter', type: 'DuplexMcpToolAdapter', typeLinks: { DuplexMcpToolAdapter: 'type-duplex-mcp-tool-adapter' }, desc: 'MCP 工具解析、异步 task kwargs、缓存、结果 sink 与提示词配置' },
+      { name: 'shared_tool_cards', type: 'Mutex<HashMap<String, ToolCard>>', typeLinks: { ToolCard: 'type-tool-card' }, desc: 'Agent 已被 Arc 共享后仍可迟注册的工具 schema；不保存可执行实例' },
     ],
+    methods: [
+      { name: 'new()', params: '无', returns: 'Self', desc: '创建空基础注册表、关闭并行工具执行，并初始化 MCP 适配器' },
+      { name: 'base() / base_mut()', params: '无', returns: '&BaseAbilityManager / &mut BaseAbilityManager', returnsLinks: { BaseAbilityManager: 'type-base-ability-manager' }, desc: '访问内嵌基础注册表' },
+      { name: 'add(card) / add_tool(tool)', params: 'ToolCard / Arc<dyn Tool>', paramsLinks: { ToolCard: 'type-tool-card', Tool: 'type-tool-trait' }, returns: 'AddAbilityResult', desc: '注册工具 schema，或同时注册 schema 与可执行工具实例' },
+      { name: 'add_agent(card) / add_workflow(workflow) / add_mcp_server(config)', params: 'AgentCard / Value / McpServerConfig', paramsLinks: { AgentCard: 'type-agent-card', McpServerConfig: 'type-mcp-server-config' }, returns: 'AddAbilityResult', desc: '向基础注册表加入其他能力描述' },
+      { name: 'add_tool_shared(card)', params: 'ToolCard', paramsLinks: { ToolCard: 'type-tool-card' }, returns: '()', desc: '使用 &self 迟注册工具卡；只让 LLM 看见 schema，不提供工具实例' },
+      { name: 'get_ability(name) / list_all()', params: '&str / 无', returns: 'Option<Ability> / Vec<Ability>', desc: '按名称查询能力或列出全部注册项' },
+      { name: 'list_tool_info()', params: '无', returns: 'Vec<ToolInfo>', returnsLinks: { ToolInfo: 'type-tool-info' }, desc: '合并基础工具与迟注册工具卡，按名称去重后提供给模型' },
+      { name: 'set_parallel_tool_execution_enabled(enabled) / is_parallel_tool_execution_enabled()', params: 'bool / 无', returns: '() / bool', desc: '切换或读取多 ToolCall 并行执行开关' },
+      { name: 'execute(ctx, tool_calls, session, tag)', params: '&AgentCallbackContext, &[ToolCall], Option<&Session>, Option<&str>', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context', ToolCall: 'type-tool-call', Session: 'type-session' }, returns: 'Vec<ToolExecutionEntry>', desc: '带 rail 的多工具执行入口；并行模式使用 join_all，但结果顺序不变' },
+      { name: 'execute_single_tool_call(tool_call, session, tag)', params: '&ToolCall, Option<&Session>, Option<&str>', paramsLinks: { ToolCall: 'type-tool-call', Session: 'type-session' }, returns: 'Result<ToolExecutionEntry, AbilityExecutionError>', desc: '无父 callback context 的单工具入口；仍会构造 MCP kwargs 并按名称分发' },
+      { name: 'set/get_mcp_async_task_result_sink(...)', params: 'Option<Arc<dyn McpAsyncTaskResultSink>>', paramsLinks: { McpAsyncTaskResultSink: 'type-mcp-async-task-result-sink' }, returns: '() / Option<Arc<dyn McpAsyncTaskResultSink>>', returnsLinks: { McpAsyncTaskResultSink: 'type-mcp-async-task-result-sink' }, desc: '设置或读取 MCP 异步任务结果接收方' },
+      { name: 'set/get_mcp_async_task_prompt_config(...)', params: 'McpAsyncTaskPromptConfig', paramsLinks: { McpAsyncTaskPromptConfig: 'type-mcp-async-task-prompt-config' }, returns: '() / McpAsyncTaskPromptConfig', returnsLinks: { McpAsyncTaskPromptConfig: 'type-mcp-async-task-prompt-config' }, desc: '设置或读取 MCP 异步任务提示词配置' },
+      { name: 'resolve_task_client_capabilities(tool_name, agent_tag)', params: '&str, Option<&str>', returns: 'Option<Arc<dyn McpTaskClientCapabilities>>', desc: '按 MCP 工具名解析恢复任务所需的 task client 能力' },
+    ],
+    methodsNote: 'add_tool_shared 只有 ToolCard，没有 Tool 实例；若资源注册表中也不存在同名实例，模型虽然能生成该 ToolCall，执行时仍会得到 not found。',
+    methodsNoteLinks: { ToolCard: 'type-tool-card', ToolCall: 'type-tool-call' },
   },
 
   {
@@ -1607,22 +2337,45 @@ const DOC_CORE = [
     name: 'BaseAbilityManager（基础能力管理器）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/single_agent/ability.rs:144',
-    summary: '基础能力注册表：工具卡 / 工具实例 / workflow / 子 agent 卡 / MCP server 配置。',
-    detail: '基础能力注册表（DuplexAbilityManager.base 的内嵌基础）：\n'
-      + '1. tools / tool_instances：工具卡与工具实例（execute 先查 agent 自身实例、回退 Runner::global()）；\n'
-      + '2. workflows：workflow 描述（opaque Value，执行走 Runner::run_workflow）；\n'
-      + '3. agents：子 agent 卡；mcp_servers：MCP server 配置（opaque）。\n\n'
-      + '注册面（add / add_tool / get_ability / list_all）由 DuplexAbilityManager 复用。',
+    summary: '基础能力注册表及 AbilityManager 默认实现：保存四类能力，向模型暴露工具 schema，并串行执行本地工具。',
+    detail: 'BaseAbilityManager 同时承担“能力元数据目录”和 AbilityManager 的基础执行实现，也是 DuplexAbilityManager.base 的内嵌基础。\n\n'
+      + '注册表分为五部分：tools 保存 ToolCard；tool_instances 保存当前 Agent 私有的可执行 Tool；workflows 保存 opaque workflow 描述；agents 保存子 AgentCard；mcp_servers 保存 opaque MCP server 配置。Ability 枚举统一表示 Tool / Workflow / Agent / Mcp 四类注册项，键名优先取 name，空时回退 id。\n\n'
+      + 'add(card) 只注册 ToolCard，供 list_tool_info 向模型展示；add_tool(tool) 同时注册卡片和实例。execute 收到 ToolCall 后按名称先查 tool_instances，再查 Runner::global() 的全局工具注册表，逐个调用 Tool.invoke；参数 JSON 解析失败时回退空对象，并把 tool_call id 写入 _ojw_host_tool_call_id。成功和失败都会生成对应 ToolMessage。\n\n'
+      + '边界说明：当前基础 Rust 实现虽然可以保存 Workflow、Agent 和 MCP 配置，但 execute / execute_single_tool_call 的实际执行主干仍是“按名称解析 Tool 实例”。DuplexAbilityManager 在此之上补充 rail、远程 Agent 与 MCP 分发，但其 Workflow 分支当前也只是回退到基础的同名 Tool 解析路径；因此“已注册能力元数据”不必然表示对应能力已经具有独立执行通路。',
+    detailLinks: {
+      DuplexAbilityManager: 'type-duplex-ability-manager',
+      ToolCard: 'type-tool-card',
+      Tool: 'type-tool-trait',
+      AgentCard: 'type-agent-card',
+      ToolCall: 'type-tool-call',
+    },
     fresh: true,
+    reviewed: true,
     request: [],
     response: [],
     fields: [
-      { name: 'tools', type: 'HashMap<String, ToolCard>', desc: '工具卡', typeLinks: { ToolCard: 'type-tool-card' } },
-      { name: 'tool_instances', type: 'HashMap<String, Arc<dyn Tool>>', desc: '工具实例', typeLinks: { Tool: 'type-tool-trait' } },
-      { name: 'workflows', type: 'HashMap<String, serde_json::Value>', desc: 'workflow 描述（opaque）' },
-      { name: 'agents', type: 'HashMap<String, AgentCard>', desc: '子 agent 卡', typeLinks: { AgentCard: 'type-agent-card' } },
-      { name: 'mcp_servers', type: 'HashMap<String, serde_json::Value>', desc: 'MCP server 配置（opaque）' },
+      { name: 'tools', type: 'HashMap<String, ToolCard>', desc: '供模型查看的工具卡；不保证对应实例存在', typeLinks: { ToolCard: 'type-tool-card' } },
+      { name: 'tool_instances', type: 'HashMap<String, Arc<dyn Tool>>', desc: '当前 Agent 私有的可执行工具实例', typeLinks: { Tool: 'type-tool-trait' } },
+      { name: 'workflows', type: 'HashMap<String, serde_json::Value>', desc: 'workflow 描述；Rust 当前以 opaque JSON 保存' },
+      { name: 'agents', type: 'HashMap<String, AgentCard>', desc: '子 Agent 的身份卡和工具 schema', typeLinks: { AgentCard: 'type-agent-card' } },
+      { name: 'mcp_servers', type: 'HashMap<String, serde_json::Value>', desc: 'MCP server 配置；Rust 当前以 opaque JSON 保存' },
     ],
+    methods: [
+      { name: 'new()', params: '无', returns: 'Self', desc: '创建五个空注册表' },
+      { name: 'add(card)', params: 'ToolCard', paramsLinks: { ToolCard: 'type-tool-card' }, returns: 'AddAbilityResult', desc: '只注册工具卡；同名卡已存在时不覆盖并返回 added=false' },
+      { name: 'add_tool(tool)', params: 'Arc<dyn Tool>', paramsLinks: { Tool: 'type-tool-trait' }, returns: 'AddAbilityResult', desc: '同时写入 ToolCard 和可执行工具实例；同名项会被替换' },
+      { name: 'add_ability(ability)', params: 'Ability', returns: 'AddAbilityResult', desc: '按 Tool / Workflow / Agent / Mcp 变体写入对应注册表' },
+      { name: 'add_workflow(workflow) / add_agent(card) / add_mcp_server(config)', params: 'Value / AgentCard / Value', paramsLinks: { AgentCard: 'type-agent-card' }, returns: 'AddAbilityResult', desc: '注册 workflow、子 Agent 或 MCP server 元数据' },
+      { name: 'remove(name) / remove_ability(name)', params: '&str', returns: 'bool', desc: 'remove 仅删除工具；remove_ability 跨四类能力删除第一个命中项' },
+      { name: 'get_ability(name)', params: '&str', returns: 'Option<Ability>', desc: '依次从工具、workflow、Agent、MCP 注册表查询并返回克隆值' },
+      { name: 'list() / list_all()', params: '无', returns: 'Vec<&String> / Vec<Ability>', desc: '列出工具名称，或列出四类能力的完整快照' },
+      { name: 'list_tool_info()', params: '无', returns: 'Vec<ToolInfo>', returnsLinks: { ToolInfo: 'type-tool-info' }, desc: 'AbilityManager 实现：当前只把 tools 中的 ToolCard 投影为模型可见 ToolInfo' },
+      { name: 'execute(ctx, tool_calls, session, tag)', params: '&AgentCallbackContext, &[ToolCall], Option<&Session>, Option<&str>', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context', ToolCall: 'type-tool-call', Session: 'type-session' }, returns: 'Vec<ToolExecutionEntry>', desc: '串行执行工具调用；当前基础实现不使用 ctx、session 和 tag' },
+      { name: 'execute_single_tool_call(tool_call, session, tag)', params: '&ToolCall, Option<&Session>, Option<&str>', paramsLinks: { ToolCall: 'type-tool-call', Session: 'type-session' }, returns: 'Result<ToolExecutionEntry, AbilityExecutionError>', desc: '单工具执行：先查私有实例，再查全局 Runner；找不到或调用失败时返回 AbilityExecutionError' },
+      { name: 'set_tool_description(...) / set_context_engine(...)', params: '工具名与描述 / Option<ContextEngine>', paramsLinks: { ContextEngine: 'type-context-engine' }, returns: '()', desc: '当前 Rust 基础实现保留的兼容入口，函数体不修改状态' },
+    ],
+    methodsNote: '只调用 add(card) 时，模型能看到工具 schema，但执行阶段仍需要 tool_instances 或 Runner::global() 中存在同名 Tool。',
+    methodsNoteLinks: { Tool: 'type-tool-trait' },
   },
 
   {
@@ -1734,28 +2487,99 @@ const DOC_CORE = [
   },
 {
     id: 'type-agent-session',
-    module: '外部接口',
+    module: '内部类',
     name: 'AgentSession（agent 会话）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/session/agent_session.rs:123',
-    summary: '底层 agent 会话：session id + 配置 + 状态 + 流写入器管理 + 回调 + 追踪 + checkpointer。',
-    detail: '底层 agent 会话（AgentSessionApi.inner 的内嵌底层，jiuwen-va 直接使用）：\n'
-      + '1. stream_writer_manager：流写入器管理（stream_modes 选择写入器集）；\n'
-      + '2. callback_manager / tracer：回调与追踪；\n'
-      + '3. checkpointer：共享 checkpointer（会话快照 save / recover / clear）；\n'
-      + '4. state / current_operator_id：会话状态与当前操作符。',
+    summary: '高级会话体系的内部资源容器：统一持有配置、状态、流、回调、追踪、checkpointer 和 Agent 身份。',
+    detail: 'AgentSession 是 AgentSessionApi.inner 持有的内部运行资源容器，不是用户侧生命周期门面，也不负责执行模型、工具或 ReAct 循环。Rust 通过 Arc<AgentSession>，再经 AgentSessionApi / TaskScopedAgentSessionApi 让 DuplexController、ReactLoop、流事件发射器和 ContextEngine 相关保存路径间接共享同一套会话基础设施。\n\n'
+      + '层级关系：TaskScopedAgentSessionApi 负责 task 级 writer 路由、attrs 和 hooks；其内嵌 AgentSessionApi 负责 pre_run / post_run / interact 及幂等运行状态；AgentSession 位于最底层，真正拥有 Config、SessionState、StreamWriterManager、CallbackManager、Tracer、SharedCheckpointer、根 TraceAgentSpan 和会话层 AgentCard。\n\n'
+      + '构造过程：new 根据 stream_modes 创建 StreamWriterManager；创建空 SessionState 和 CallbackManager；用二者初始化 Tracer；建立无父节点的根 Agent span；采用显式 checkpointer 或进程默认 checkpointer。None 流模式会预注册 Output / Trace / Custom，Some(modes) 只按给定集合建立默认 writer。\n\n'
+      + '身份与状态：agent_id 优先读取 Config.agent_config 元数据，缺失时回退到 AgentCard.id；name / description 来自 AgentCard。current_operator_id 用于 tracing 和执行归因。Config 与 SessionState 采用 Arc 加内部锁，可由多个运行组件共享修改。\n\n'
+      + '流与观测：AgentSession 自身公开 StreamWriterManager，而标准、trace、custom 的便捷写入位于 AgentSessionApi。Tracer 在构造时绑定 StreamWriterManager 和 CallbackManager，根 TraceAgentSpan 是后续 workflow / component span 的父节点。缺少某种模式 writer 时，对应门面写入通常是无输出的 Ok；Custom 还会回退到 Output writer。\n\n'
+      + '持久化边界：AgentSession 实现 CheckpointSession 和 BaseSession，使 checkpointer、workflow、tracer 等内部模块能取得 session id、state、config、writer 和根 span；但模型消息由 ModelContext / ContextEngine 管理，所以 pre_run、post_run 和 snapshot_builder 都属于外层 AgentSessionApi。ContextEngine.save_contexts_for_agent_session 会从门面取出本对象，再读取 session id 与 checkpointer。\n\n'
+      + '派生 workflow：create_workflow_session 会复制当前全局状态作为 WorkflowSession 的初始状态，并让新 workflow 以当前 Arc<AgentSession> 为 parent，从父会话继承 session id、Config 和 checkpointer。它不同于 AgentSessionApi.create_workflow_session 返回的轻量 WorkflowSessionApi holder。\n\n'
+      + '它也不同于基础 Session：Session 是 Runner / BaseAgent 普通调用链使用的独立具体结构体；AgentSession 是 duplex/高级会话链中由 AgentSessionApi 包装的内部对象，两者是兄弟模型，不是继承关系。',
+    detailLinks: {
+      AgentSessionApi: 'type-agent-session-api',
+      TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api',
+      DuplexController: 'type-duplex-controller',
+      ReactLoop: 'type-react-loop',
+      '流事件发射器': 'type-stream-emitter',
+      Config: 'type-config',
+      SessionState: 'type-session-state',
+      StreamWriterManager: 'type-stream-writer-manager',
+      CallbackManager: 'type-callback-manager',
+      Tracer: 'type-tracer',
+      SharedCheckpointer: 'type-shared-checkpointer',
+      TraceAgentSpan: 'type-trace-agent-span',
+      AgentCard: { id: 'type-agent-session-api', def: 'AgentCard（会话层枚举）' },
+      ModelContext: 'type-model-context',
+      ContextEngine: 'type-context-engine',
+      'ContextEngine.save_contexts_for_agent_session': { id: 'type-context-engine', method: 'save_contexts_for_agent_session(session)' },
+      Session: 'type-session',
+      BaseAgent: 'type-base-agent',
+      CheckpointSession: { id: 'type-agent-session', def: 'CheckpointSession（持久化最小会话视图 trait）' },
+      BaseSession: { id: 'type-agent-session', def: 'BaseSession（内部基础会话 trait）' },
+    },
     fresh: true,
+    reviewed: true,
     request: [],
     response: [],
     fields: [
       { name: 'session_id', type: 'String', desc: '会话 id' },
-      { name: 'config', type: 'Arc<Config>', typeLinks: { Config: 'type-config' }, desc: '配置（共享）' },
-      { name: 'state', type: 'Arc<SessionState>', typeLinks: { SessionState: 'type-session-state' }, desc: '会话状态' },
-      { name: 'stream_writer_manager', type: 'Arc<StreamWriterManager>', typeLinks: { StreamWriterManager: 'type-stream-writer-manager' }, desc: '流写入器管理' },
-      { name: 'callback_manager / tracer', type: 'Arc<CallbackManager> / Arc<Tracer>', typeLinks: { Tracer: 'type-tracer', CallbackManager: 'type-callback-manager' }, desc: '回调与追踪' },
-      { name: 'checkpointer', type: 'SharedCheckpointer', desc: '共享 checkpointer', typeLinks: { SharedCheckpointer: 'type-shared-checkpointer' } },
-      { name: 'card', type: 'AgentCard', desc: '身份卡', typeLinks: { AgentCard: 'type-agent-card' } },
+      { name: 'config', type: 'Arc<Config>', typeLinks: { Config: 'type-config' }, desc: '共享会话配置：envs、Agent 元数据、callback/workflow 配置' },
+      { name: 'state', type: 'Arc<SessionState>', typeLinks: { SessionState: 'type-session-state' }, desc: '线程安全的会话全局 KV' },
+      { name: 'stream_writer_manager', type: 'Arc<StreamWriterManager>', typeLinks: { StreamWriterManager: 'type-stream-writer-manager' }, desc: '共享 emitter、receiver 及按 StreamMode 注册的 writer', descLinks: { StreamMode: 'type-stream-mode' } },
+      { name: 'callback_manager', type: 'Arc<CallbackManager>', typeLinks: { CallbackManager: 'type-callback-manager' }, desc: '会话级回调注册与触发' },
+      { name: 'tracer', type: 'Arc<Tracer>', typeLinks: { Tracer: 'type-tracer' }, desc: '已接入 writer manager 与 callback manager 的追踪器' },
+      { name: 'checkpointer', type: 'SharedCheckpointer', desc: '会话状态/消息快照的共享持久化后端', typeLinks: { SharedCheckpointer: 'type-shared-checkpointer' } },
+      { name: 'agent_span', type: 'TraceAgentSpan', typeLinks: { TraceAgentSpan: 'type-trace-agent-span' }, desc: '无父节点的 Agent 根 span' },
+      { name: 'current_operator_id', type: 'Mutex<Option<String>>', desc: '当前 operator id；供 tracing 和归因使用' },
+      { name: 'card', type: 'AgentCard', desc: '会话层身份卡兼容枚举', typeLinks: { AgentCard: { id: 'type-agent-session-api', def: 'AgentCard（会话层枚举）' } } },
     ],
+    methods: [
+      { name: 'new(session_id, config, checkpointer, card, stream_modes)', params: 'String, Arc<Config>, Option<SharedCheckpointer>, AgentCard, Option<Vec<StreamMode>>', paramsLinks: { Config: 'type-config', SharedCheckpointer: 'type-shared-checkpointer', AgentCard: { id: 'type-agent-session-api', def: 'AgentCard（会话层枚举）' }, StreamMode: 'type-stream-mode' }, returns: 'Self', desc: '完整构造并接好流、回调、tracer、根 span 和默认 checkpointer' },
+      { name: 'with_id(session_id)', params: '&str', returns: 'Self', desc: '兼容构造：空 Config、无 card、默认 checkpointer 和全部默认流模式', descLinks: { Config: 'type-config' } },
+      { name: 'session_id() / config() / state()', params: '无', returns: '&str / &Config / &SessionState', returnsLinks: { Config: 'type-config', SessionState: 'type-session-state' }, desc: '读取核心身份、配置和状态' },
+      { name: 'stream_writer_manager()', params: '无', returns: '&StreamWriterManager', returnsLinks: { StreamWriterManager: 'type-stream-writer-manager' }, desc: '取得底层流管理器；直接使用 AgentSession 时由调用方选择 writer' },
+      { name: 'checkpointer_typed() / checkpointer_handle()', params: '无', returns: 'SharedCheckpointer', returnsLinks: { SharedCheckpointer: 'type-shared-checkpointer' }, desc: '克隆共享 checkpointer 句柄；两个方法当前返回同一类型' },
+      { name: 'card() / agent_id() / agent_name() / agent_description()', params: '无', returns: '&AgentCard / Option<String>', returnsLinks: { AgentCard: { id: 'type-agent-session-api', def: 'AgentCard（会话层枚举）' } }, desc: '读取会话卡片与解析后的 Agent 身份；id 优先配置元数据' },
+      { name: 'callback_manager() / tracer() / span()', params: '无', returns: '&CallbackManager / &Tracer / &TraceAgentSpan', returnsLinks: { CallbackManager: 'type-callback-manager', Tracer: 'type-tracer', TraceAgentSpan: 'type-trace-agent-span' }, desc: '访问会话回调、追踪器和 Agent 根 span' },
+      { name: 'current_operator_id() / set_current_operator_id(id)', params: '无 / Option<&str>', returns: 'Option<String> / ()', desc: '读取、设置或清除当前 operator id' },
+      { name: 'create_workflow_session()', params: 'self: Arc<Self>', returns: 'WorkflowSession', desc: '以本会话为 parent，复制当前全局状态并创建内部 workflow 会话' },
+    ],
+    methodsNote: 'CheckpointSession trait 中需要返回借用形式的 agent_id；由于本类型的真实 agent_id 是从配置/card 动态计算出的 Option<String>，trait 视图沿用缺省 session_id，而固有 agent_id() 才返回解析后的真实 Agent id。',
+    methodsNoteLinks: {
+      CheckpointSession: { id: 'type-agent-session', def: 'CheckpointSession（持久化最小会话视图 trait）' },
+      AgentCard: { id: 'type-agent-session-api', def: 'AgentCard（会话层枚举）' },
+    },
+    defsTitle: '实现的会话 trait',
+    defs: [
+      {
+        name: 'CheckpointSession（持久化最小会话视图 trait）',
+        path: 'crates/openjiuwen-core/src/session/checkpointer/mod.rs:86',
+        desc: '向 checkpointer 暴露 session_id、state 和 config；workflow_id 与 agent_id 默认回退为 session_id。AgentSession 的实现只提供三个必需访问器，因此沿用这两个默认回退。',
+        descLinks: { checkpointer: 'type-checkpointer', AgentSession: 'type-agent-session' },
+        code: 'pub trait CheckpointSession: Send + Sync {\n    fn session_id(&self) -> &str;\n    fn state(&self) -> &dyn State;\n    fn config(&self) -> &Config;\n    fn workflow_id(&self) -> &str { self.session_id() }\n    fn agent_id(&self) -> &str { self.session_id() }\n}',
+        codeLinks: { Config: 'type-config' },
+      },
+      {
+        name: 'BaseSession（内部基础会话 trait）',
+        path: 'crates/openjiuwen-core/src/session/internal.rs:54',
+        desc: '继承 CheckpointSession，并补充 tracer、StreamWriterManager、CallbackManager、checkpointer、共享 state 与当前 span 等运行期能力。AgentSession 实现它后，可被 workflow、节点会话和 tracing 基础设施统一当作内部基础会话使用。',
+        descLinks: { CheckpointSession: { id: 'type-agent-session', def: 'CheckpointSession（持久化最小会话视图 trait）' }, StreamWriterManager: 'type-stream-writer-manager', CallbackManager: 'type-callback-manager', AgentSession: 'type-agent-session' },
+        code: 'pub trait BaseSession: CheckpointSession {\n    fn tracer(&self) -> Option<&Tracer>;\n    fn stream_writer_manager(&self) -> Option<&StreamWriterManager>;\n    fn callback_manager(&self) -> &CallbackManager;\n    fn checkpointer(&self) -> Option<&SharedCheckpointer>;\n    fn shared_state(&self) -> Arc<dyn State>;\n    // 另有 workflow / node / tracing 默认方法\n}',
+        codeLinks: { CheckpointSession: { id: 'type-agent-session', def: 'CheckpointSession（持久化最小会话视图 trait）' }, Tracer: 'type-tracer', StreamWriterManager: 'type-stream-writer-manager', CallbackManager: 'type-callback-manager', SharedCheckpointer: 'type-shared-checkpointer' },
+      },
+    ],
+    java: {
+      name: 'AgentSession（extends BaseSession）',
+      location: 'crates/openjiuwen-jni/java/com/openjiuwen/core/session/internal/AgentSession.java',
+      def: 'crates/openjiuwen-jni/java/com/openjiuwen/core/session/internal/AgentSession.java:32',
+      note: 'Java 使用抽象类继承承载 BaseSession 能力；Rust AgentSession 分别实现 BaseSession 与 CheckpointSession trait，并由 Arc 共享。',
+      noteLinks: { BaseSession: { id: 'type-agent-session', def: 'BaseSession（内部基础会话 trait）' }, CheckpointSession: { id: 'type-agent-session', def: 'CheckpointSession（持久化最小会话视图 trait）' } },
+    },
   },
 
   {
@@ -1899,6 +2723,7 @@ const DOC_CORE = [
       + '2. mcp_async_task_result_sink / mcp_async_task_prompt_config：异步任务结果 sink 与提示词配置；\n'
       + '3. 整个 MCP 工具分发分支：invoke_registered_tool / resolve_duplex_mcp_tool / resolve_task_client_capabilities 等。\n\n'
       + 'task 视图来源：resolve_duplex_mcp_tool / resolve_task_client_capabilities 优先取 McpTool 注册点携带的 task 视图（sse / streamable_http 门面自身的 McpTaskClientCapabilities impl，带 lock / 超时 / 重连 + 读重放）；携带视图为 None 时（stdio / openapi / playwright / 自定义 provider）才 McpTaskClient::new(client) 现包 fallback。',
+    detailLinks: { DuplexAbilityManager: 'type-duplex-ability-manager' },
     fresh: true,
     request: [],
     response: [],
@@ -1915,19 +2740,50 @@ const DOC_CORE = [
     name: 'AgentCallbackManager（rail 回调管理器）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/single_agent/agent_callback_manager.rs:91',
-    summary: 'rail 回调管理器：rails 注册表 + 独立回调（按注册顺序触发）。',
-    detail: 'rail 回调管理器（DuplexReActAgent.callback_manager）：\n'
-      + '1. rails：注册的 rail（注册顺序，每个事件 fire_rail_event 触发；未覆写的 hook 为 no-op）；\n'
-      + '2. callbacks：独立回调；\n'
-      + '3. 宿主包进全局 Arc 之后注册的 rail 单独维护。',
+    summary: 'Agent 生命周期 hook 的注册和分发中心：统一管理 AgentRail、单事件 callback 与运行后迟注册 rail。',
+    detail: 'AgentCallbackManager 是 DuplexReActAgent / BaseAgent 的进程内 rail 回调注册表。ReactLoop 和 DuplexAbilityManager 在 invoke、model、tool 的前后及异常节点触发 AgentCallbackEvent，最终由 execute(event, ctx) 将事件分发给已注册扩展。它只负责存储和分发；rail.init/uninit 以及 rail.tools() 对 BaseAbilityManager / DuplexAbilityManager 的安装或清理由 Agent 层注册/注销入口按各自实现处理。\n\n'
+      + '三类存储：\n'
+      + '1. rails：构造阶段通过 &mut self 注册的 Box<dyn AgentRail>；一个 rail 可实现多个 hook，未覆盖的方法是 no-op；\n'
+      + '2. callbacks：绑定单个 AgentCallbackEvent 的独立 AgentCallback，优先级在注册时指定；\n'
+      + '3. shared_rails：DuplexReActAgent 已放入 Arc、无法再取得 &mut self 后，通过 Mutex + &self 迟注册的 Arc<dyn AgentRail>。\n\n'
+      + '触发时，Manager 先把 event 写入 AgentCallbackContext，再合并普通 rail、shared rail 和当前事件的 callback 快照，按 priority 从高到低稳定排序并逐个 await；相同优先级保持注册顺序。每个 hook 后都会应用跨 JNI rail_writeback 的 inputs / extra 等变更，使后续低优先级 hook 看见前面的处理结果。执行 shared rail 时只在克隆 Arc 快照期间持锁，不会跨 hook 的 await 持有 Mutex。\n\n'
+      + '实现边界：has_hooks 对构造期 rail 只能做保守判断——只要 rails 非空，就认为每个事件可能有 hook；它当前不检查 shared_rails。clear(Some(event)) 只能移除该事件的独立 callback，无法选择性关闭某个 rail 的单一方法；clear(None) 清空 callbacks 和构造期 rails，但 shared_rails 需按注册返回的 identity key 单独注销。',
+    detailLinks: {
+      DuplexReActAgent: 'type-duplex-react-agent',
+      BaseAgent: 'type-base-agent',
+      ReactLoop: 'type-react-loop',
+      DuplexAbilityManager: 'type-duplex-ability-manager',
+      AgentCallbackEvent: 'type-agent-callback-event',
+      AgentCallbackContext: 'type-agent-callback-context',
+      BaseAbilityManager: 'type-base-ability-manager',
+      AgentRail: 'type-agent-rail',
+    },
     fresh: true,
+    reviewed: true,
     request: [],
     response: [],
     fields: [
-      { name: 'agent_id', type: 'String', desc: '所属 agent id（诊断用）' },
-      { name: 'rails', type: 'Vec<Box<dyn AgentRail>>', typeLinks: { AgentRail: 'type-agent-rail' }, desc: '注册的 rail（注册顺序）' },
-      { name: 'callbacks', type: 'Vec<RegisteredCallback>', desc: '独立回调' },
+      { name: 'agent_id', type: 'String', desc: '所属 Agent id；Rust 进程内分发无命名冲突，当前主要用于诊断和 Java API 对齐' },
+      { name: 'rails', type: 'Vec<Box<dyn AgentRail>>', typeLinks: { AgentRail: 'type-agent-rail' }, desc: '需要 &mut self 的构造期 rail，保留注册顺序' },
+      { name: 'callbacks', type: 'Vec<RegisteredCallback>', desc: '单事件 callback、事件类型和优先级的注册记录' },
+      { name: 'shared_rails', type: 'Mutex<Vec<Arc<dyn AgentRail>>>', typeLinks: { AgentRail: 'type-agent-rail' }, desc: 'Agent 已 Arc 共享后的迟注册 rail；执行时克隆快照后立即释放锁' },
     ],
+    methods: [
+      { name: 'new(agent_id)', params: 'impl Into<String>', returns: 'Self', desc: '创建空的 rail、callback 和 shared rail 注册表' },
+      { name: 'register_rail(rail)', params: 'Box<dyn AgentRail>', paramsLinks: { AgentRail: 'type-agent-rail' }, returns: '&dyn AgentRail', returnsLinks: { AgentRail: 'type-agent-rail' }, desc: '使用 &mut self 保存构造期 rail；不负责 init 或附带工具注册' },
+      { name: 'unregister_rail(rail) / unregister_rail_by_key(key)', params: '&dyn AgentRail / usize', paramsLinks: { AgentRail: 'type-agent-rail' }, returns: 'Option<Box<dyn AgentRail>>', returnsLinks: { AgentRail: 'type-agent-rail' }, desc: '按对象数据指针身份移除构造期 rail，返回所有权供 Agent 执行 uninit 和工具清理' },
+      { name: 'register_rail_shared(rail)', params: 'Box<dyn AgentRail>', paramsLinks: { AgentRail: 'type-agent-rail' }, returns: 'usize', desc: '通过内部 Mutex 迟注册 rail，返回存储后 Arc 的身份 key' },
+      { name: 'unregister_rail_shared(...) / unregister_rail_shared_by_key(key)', params: '&dyn AgentRail / usize', paramsLinks: { AgentRail: 'type-agent-rail' }, returns: 'Option<Arc<dyn AgentRail>>', returnsLinks: { AgentRail: 'type-agent-rail' }, desc: '按身份移除迟注册 rail；自动 delegation rail 重配时用 key 保证先卸载旧实例' },
+      { name: 'register_callback(event, callback, priority)', params: 'AgentCallbackEvent, Arc<dyn AgentCallback>, i32', paramsLinks: { AgentCallbackEvent: 'type-agent-callback-event' }, returns: '()', desc: '注册只响应一个事件的独立 callback；数值越大越先执行' },
+      { name: 'register_callback_default(event, callback)', params: 'AgentCallbackEvent, Arc<dyn AgentCallback>', paramsLinks: { AgentCallbackEvent: 'type-agent-callback-event' }, returns: '()', desc: '用缺省优先级 100 注册独立 callback' },
+      { name: 'unregister_callback(event, callback)', params: 'AgentCallbackEvent, &Arc<dyn AgentCallback>', paramsLinks: { AgentCallbackEvent: 'type-agent-callback-event' }, returns: '()', desc: '通过 Arc::ptr_eq 的对象身份移除指定事件 callback' },
+      { name: 'has_hooks(event)', params: 'AgentCallbackEvent', paramsLinks: { AgentCallbackEvent: 'type-agent-callback-event' }, returns: 'bool', desc: '检查是否可能有 hook；任意普通 rail 存在时对所有事件保守返回 true' },
+      { name: 'clear(event)', params: 'Option<AgentCallbackEvent>', paramsLinks: { AgentCallbackEvent: 'type-agent-callback-event' }, returns: '()', desc: 'Some 仅清指定事件 callback；None 清 callbacks 与构造期 rails，均不清 shared_rails' },
+      { name: 'execute(event, ctx)', params: 'AgentCallbackEvent, &mut AgentCallbackContext', paramsLinks: { AgentCallbackEvent: 'type-agent-callback-event', AgentCallbackContext: 'type-agent-callback-context' }, returns: '()', desc: '合并三类 hook，按优先级降序、同级注册顺序逐个异步触发，并在每项后应用 writeback' },
+      { name: 'fire_callback_event(event, ctx)', params: 'AgentCallbackEvent, &mut AgentCallbackContext', paramsLinks: { AgentCallbackEvent: 'type-agent-callback-event', AgentCallbackContext: 'type-agent-callback-context' }, returns: 'Future<Output = ()>', desc: 'AgentCallbackFirer 实现；装箱 future 并转发到 execute' },
+    ],
+    methodsNote: 'Manager 不等同于 RailExecutor：Manager 决定“哪些 hook 按什么顺序运行”；RailExecutor 用 before / after / on_exception 包围一次模型或工具调用，并处理 retry、force-finish 和错误传播。',
+    methodsNoteLinks: { RetryRequest: 'type-retry-request', ForceFinishRequest: 'type-force-finish-request' },
   },
 
   {
@@ -2109,26 +2965,75 @@ const DOC_CORE = [
     name: 'BaseMessage（基础消息）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/foundation/llm/message.rs:12',
-    summary: 'LLM 会话基础消息：role + content + 工具调用与推理内容（jiuwen-va rails 使用）。',
-    detail: 'LLM 会话基础消息（Model 的 messages 参数元素）：\n'
-      + '1. role / content：角色与内容（任意 JSON）；\n'
-      + '2. tool_call_id / tool_calls：工具消息关联与模型产出的工具调用；\n'
-      + '3. reasoning_content：推理内容（可选）；metadata：附加元数据。\n\n'
-      + 'content_str()：内容统一取字符串（String 直接取，其他 to_string）。',
+    summary: '模型输入与上下文持久化使用的统一消息结构：承载四类角色、JSON 内容、工具调用关联及内部元数据。',
+    detail: 'BaseMessage 是 Rust 侧模型调用、ModelContext 消息缓冲和 SessionSnapshot 持久化共同使用的标准消息载体。Model 的 invoke/stream 接收 &[BaseMessage]；ReAct 循环把用户输入、AssistantMessage 响应和 ToolMessage 结果投影为本类型后写入上下文。\n\n'
+      + '角色与字段约定：\n'
+      + '1. system / user 通常只需要 role + content；\n'
+      + '2. assistant 发起工具调用时必须保留 tool_calls；\n'
+      + '3. tool 返回结果时用 tool_call_id 指向前一条 assistant 消息中对应 ToolCall.id；\n'
+      + '4. name、reasoning_content 和 metadata 是可选扩展，其中 metadata 可携带 task_ref、model_call_ephemeral 等内部控制标记。\n\n'
+      + 'role 的 Rust 类型只是 String，并不是枚举，也没有构造时校验；调用方应遵守 system/user/assistant/tool 约定。content 是 serde_json::Value，可保存文本、对象、数组或 null；缺少 content 反序列化为 null，而 role 缺失会反序列化失败。\n\n'
+      + '线内与线外字段：通用 OpenAI-compatible 请求转换器始终发送 role/content，仅在有值时发送 tool_calls/tool_call_id，并把内部扁平 ToolCall 转成 OpenAI 的 function 嵌套结构；name、reasoning_content、metadata 不由该通用转换器发送。metadata 仍会保存在 ModelContext 和 SessionSnapshot 中，供 TaskScopedModelFilterRail、其他 rail、并发隔离和恢复逻辑使用。\n\n'
+      + 'BaseMessage 只提供 content_str()，没有 new 构造器，也没有从 AssistantMessage/ToolMessage 到 BaseMessage 的统一 From 实现；各执行路径按需要显式复制字段。尤其不能在持久化 assistant 工具调用时只复制 content，否则下一条 tool 消息会失去其前置 tool_calls 关联。',
+    detailLinks: {
+      ModelContext: 'type-model-context',
+      SessionSnapshot: 'type-session-snapshot',
+      Model: 'type-model',
+      AssistantMessage: 'type-assistant-message',
+      ToolMessage: 'type-tool-message',
+      ToolCall: 'type-tool-call',
+      TaskScopedModelFilterRail: 'type-task-scoped-model-filter-rail',
+    },
     fresh: true,
+    reviewed: true,
     request: [],
     response: [],
     fields: [
-      { name: 'role', type: 'String', desc: '角色' },
-      { name: 'content', type: 'serde_json::Value', desc: '内容（任意 JSON）' },
-      { name: 'name', type: 'Option<String>', desc: '名称' },
-      { name: 'tool_call_id', type: 'Option<String>', desc: '工具消息关联 id' },
-      { name: 'tool_calls', type: 'Option<Vec<ToolCall>>', desc: '工具调用列表', typeLinks: { ToolCall: 'type-tool-call' } },
-      { name: 'reasoning_content / metadata', type: 'Option<String> / Option<Value>', desc: '推理内容 / 元数据' },
+      { name: 'role', type: 'String', desc: '消息角色；惯例为 system/user/assistant/tool。必填但不做枚举校验' },
+      { name: 'content', type: 'serde_json::Value', desc: '消息正文；支持字符串、结构化 JSON 和多模态数组，反序列化缺省为 Null' },
+      { name: 'name', type: 'Option<String>', desc: '可选发送者或工具名称；保存在上下文中，通用模型请求转换器当前不发送该字段' },
+      { name: 'tool_call_id', type: 'Option<String>', desc: 'tool 结果关联的调用 id，应匹配前置 assistant.tool_calls 中某个 ToolCall.id', descLinks: { ToolCall: 'type-tool-call' } },
+      { name: 'tool_calls', type: 'Option<Vec<ToolCall>>', typeLinks: { ToolCall: 'type-tool-call' }, desc: 'assistant 请求执行的工具调用；模型请求时转换为 OpenAI function 嵌套格式' },
+      { name: 'reasoning_content', type: 'Option<String>', desc: '可选推理内容；可随 assistant 响应写入上下文，但通用模型请求转换器当前不发送' },
+      { name: 'metadata', type: 'Option<serde_json::Value>', desc: '内部附加元数据；用于 task_ref、临时模型消息标记和 rail 过滤等，不由通用模型请求转换器发送', descLinks: { rail: 'type-agent-rail' } },
     ],
     methods: [
-      { name: 'content_str()', params: '无', returns: 'String', desc: '内容统一取字符串' },
+      { name: 'content_str()', params: '无', returns: 'String', desc: 'content 为 JSON String 时返回内部文本的 clone；对象/数组/数字/bool/null 使用 serde_json::Value::to_string，因而 null 返回字符串 "null"，对象和数组返回紧凑 JSON' },
     ],
+    methodsNote: '该方法不会修改消息，也不会做自然语言格式化。若业务需要保留 content 的结构或多模态部分，应直接读取 content，而不是先调用 content_str()。',
+    defsTitle: '角色字段组合',
+    defs: [
+      {
+        name: '常用角色与专属字段',
+        path: 'crates/openjiuwen-core/src/foundation/llm/message.rs:12',
+        desc: '这些是协议语义约定，不是 Rust 类型系统强制的组合；BaseMessage 本身允许任意 role 和任意可选字段组合。',
+        code: 'system    → role + content\nuser      → role + content (+ name/metadata)\nassistant → role + content (+ tool_calls/reasoning_content)\ntool      → role + content + tool_call_id (+ name/metadata)',
+      },
+      {
+        name: '工具调用消息序列',
+        path: 'crates/openjiuwen-core/src/duplexagent/react/react_loop.rs:1514',
+        desc: 'assistant 的 ToolCall.id 与随后 tool 消息的 tool_call_id 必须对应。ReAct 持久化路径会保留 tool_calls，避免模型服务拒绝孤立的 tool 消息。',
+        descLinks: { ToolCall: 'type-tool-call', ReAct: 'type-react-loop' },
+        code: 'assistant(tool_calls: [{ id: "call-1", name: "search", ... }])\n    ↓ 执行工具\ntool(tool_call_id: "call-1", content: "...")',
+      },
+    ],
+    examples: [
+      {
+        text: '普通用户文本消息。Rust 目前没有 BaseMessage::new，需要显式填写全部字段。',
+        code: 'let user = BaseMessage {\n    role: "user".to_string(),\n    content: serde_json::Value::String("北京天气如何？".to_string()),\n    name: None,\n    tool_call_id: None,\n    tool_calls: None,\n    reasoning_content: None,\n    metadata: None,\n};\n\nassert_eq!(user.content_str(), "北京天气如何？");',
+      },
+      {
+        text: '完整工具调用对。两条消息通过相同的 call-1 关联；保存 assistant 消息时不能丢弃 tool_calls。',
+        links: { tool_calls: 'type-tool-call' },
+        code: 'let assistant = BaseMessage {\n    role: "assistant".into(),\n    content: serde_json::Value::String(String::new()),\n    name: None,\n    tool_call_id: None,\n    tool_calls: Some(vec![ToolCall::new(\n        "call-1",\n        "search",\n        r#"{"query":"Rust"}"#,\n    )]),\n    reasoning_content: None,\n    metadata: None,\n};\n\nlet tool_result = BaseMessage {\n    role: "tool".into(),\n    content: serde_json::json!({"result": "..."}),\n    name: Some("search".into()),\n    tool_call_id: Some("call-1".into()),\n    tool_calls: None,\n    reasoning_content: None,\n    metadata: None,\n};\n\nlet messages = vec![assistant, tool_result];',
+      },
+    ],
+    java: {
+      name: 'BaseMessage（class implements Serializable）',
+      location: 'Java LLM schema；JNI 往返时按 role 恢复 User/Assistant/System/Tool 子类',
+      def: 'crates/openjiuwen-jni/java/com/openjiuwen/core/foundation/llm/schema/BaseMessage.java:24',
+      note: 'Java BaseMessage 基类只有 role/content/name/metadata，tool_calls 与 tool_call_id 位于具体子类；Rust 为统一存储把它们平铺到同一个 BaseMessage。Java 提供构造器与 Builder，Rust 只有 struct literal。两侧非字符串 content 都会字符串化，但 Java null 返回空串，Rust serde_json::Value::Null 返回 "null"。',
+    },
   },
 
   {
@@ -2233,27 +3138,53 @@ const DOC_CORE = [
       { name: 'background_completion_pin_releaser', type: 'RwLock<Option<Arc<dyn Fn(&TaskScopedAgentSessionApi) + Send + Sync>>>', desc: '释放回调' },
     ],
   },
-{
+  {
     id: 'type-agent-rail',
     module: '外部接口',
     name: 'AgentRail（agent rail trait）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/single_agent/rail/mod.rs:459',
-    summary: 'agent rail 协议：优先级 + 自带工具 + 生命周期 + 十类 hook（jiuwen-va rails 实现它）。',
-    detail: 'agent rail 协议（jiuwen-va 的 bbp_demo_rails 全部实现本 trait）：\n'
-      + '1. priority：执行优先级（高者先跑，缺省 50）；tools：注册时自动挂到 agent 的工具；\n'
-      + '2. init / uninit：注册 / 注销生命周期；\n'
-      + '3. hook 十入口：before/after_invoke、before/after_model_call、on_model_exception、before/after_tool_call、on_tool_exception（+ 任务迭代事件无 hook）。\n\n'
-      + '注册：agent.register_rail_shared(Box::new(rail))（duplex）或 register_rail。hook 经 AgentCallbackContext 读写 inputs / extra，或请求 force-finish。',
+    summary: 'Agent 执行轨道的可插拔拦截器协议：在 invoke、model、tool 的前后与异常节点运行成套 hook。',
+    detail: 'AgentRail 定义一组可选的 Agent 生命周期 hook。它不替代 ReactLoop、模型或工具，也不会自行运行；注册到 BaseAgent / DuplexReActAgent 后，由 AgentCallbackManager 在对应 AgentCallbackEvent 到达时调用。Rust 通过 trait 默认空方法表达 Java 反射扫描“只注册被子类覆盖的方法”的语义。\n\n'
+      + '八个有效 hook 分为三族：\n'
+      + '1. invoke：before_invoke / after_invoke，inputs 通常为 InvokeInputs；\n'
+      + '2. model：before_model_call / after_model_call / on_model_exception，inputs 通常为 ModelCallInputs；\n'
+      + '3. tool：before_tool_call / after_tool_call / on_tool_exception，inputs 通常为 ToolCallInputs 或 ToolCallInputsWithMeta。\n'
+      + 'AgentCallbackEvent 另有 BeforeTaskIteration / AfterTaskIteration，但 AgentRail 没有对应方法，fire_rail_event 对它们为 no-op。\n\n'
+      + 'priority 缺省 50，数值越大越先运行；相同优先级保持注册顺序。tools() 可声明随 rail 一起安装的 ToolCard；init(agent) / uninit(agent) 分别处理注册与注销生命周期。注册顺序由 Agent 入口负责：init → 注册 tools → 存入 AgentCallbackManager。标准 ReActAgent 注销路径会从 Manager 移除 → uninit → 清理 tools；Duplex 的 shared rail 自动重配当前只按 key 移除回调记录，不调用 uninit，也不删除已迟注册的工具卡。Manager 自身只做存储和事件分发。\n\n'
+      + '每个 hook 收到 AgentCallbackContext，可观察当前 Agent、事件、序列化 inputs、session、ModelContext、extra、异常、重试、force-finish 与 steering 状态。原生 trait 方法收到共享上下文；跨 JNI rail 对 inputs / extra / force-finish 的改动通过 rail_writeback 回到活动上下文。RailExecutor 在模型或工具正文外组织 before / after / on_exception，并消费 RetryRequest 或 ForceFinishRequest 来决定重试、跳过或结束。',
+    detailLinks: {
+      ReactLoop: 'type-react-loop',
+      BaseAgent: 'type-base-agent',
+      DuplexReActAgent: 'type-duplex-react-agent',
+      AgentCallbackManager: 'type-agent-callback-manager',
+      AgentCallbackEvent: 'type-agent-callback-event',
+      InvokeInputs: 'type-invoke-inputs',
+      ModelCallInputs: 'type-model-call-inputs',
+      ToolCallInputs: 'type-tool-call-inputs',
+      ToolCallInputsWithMeta: 'type-tool-call-inputs-with-meta',
+      ToolCard: 'type-tool-card',
+      AgentCallbackContext: 'type-agent-callback-context',
+      ModelContext: 'type-model-context',
+      RetryRequest: 'type-retry-request',
+      ForceFinishRequest: 'type-force-finish-request',
+    },
     fresh: true,
+    reviewed: true,
     request: [],
     response: [],
     methods: [
-      { name: 'priority()', params: '无', returns: 'i32', desc: '执行优先级（缺省 50）' },
-      { name: 'tools()', params: '无', returns: 'Vec<ToolCard>', desc: '注册时自动挂载的工具', returnsLinks: { ToolCard: 'type-tool-card' } },
-      { name: 'init(agent) / uninit(agent)', params: '&dyn AgentRef', returns: '无', desc: '注册 / 注销生命周期' },
-      { name: 'before_invoke / after_invoke / before_model_call / after_model_call / on_model_exception / before_tool_call / after_tool_call / on_tool_exception(ctx)', params: '&AgentCallbackContext', returns: '无', desc: '八类 hook（async，缺省空实现）', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' } },
+      { name: 'priority()', params: '无', returns: 'i32', desc: '执行优先级；缺省 50，数值越大越先触发' },
+      { name: 'tools()', params: '无', returns: 'Vec<ToolCard>', desc: '声明随 rail 注册到 Agent 能力管理器的工具卡；缺省空列表', returnsLinks: { ToolCard: 'type-tool-card' } },
+      { name: 'init(agent) / uninit(agent)', params: '&dyn AgentRef', paramsLinks: { AgentRef: 'type-agent-ref' }, returns: '()', desc: 'rail 注册和注销生命周期；缺省不执行操作' },
+      { name: 'before_invoke(ctx) / after_invoke(ctx)', params: '&AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '()', desc: 'Agent 调用开始前与最终结果产生后的异步 hook；缺省空实现', descLinks: { InvokeInputs: 'type-invoke-inputs' } },
+      { name: 'before_model_call(ctx) / after_model_call(ctx)', params: '&AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '()', desc: '每次模型调用前后的异步 hook；缺省空实现', descLinks: { ModelCallInputs: 'type-model-call-inputs' } },
+      { name: 'on_model_exception(ctx)', params: '&AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '()', desc: '模型调用失败后的异步 hook；RailExecutor 随后检查是否存在 RetryRequest', descLinks: { RetryRequest: 'type-retry-request' } },
+      { name: 'before_tool_call(ctx) / after_tool_call(ctx)', params: '&AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '()', desc: '单个工具调用前后的异步 hook；缺省空实现', descLinks: { ToolCallInputs: 'type-tool-call-inputs', ToolCallInputsWithMeta: 'type-tool-call-inputs-with-meta' } },
+      { name: 'on_tool_exception(ctx)', params: '&AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '()', desc: '工具调用失败后的异步 hook；可通过回写请求重试或终止', descLinks: { RetryRequest: 'type-retry-request', ForceFinishRequest: 'type-force-finish-request' } },
     ],
+    methodsNote: 'AgentRail 与独立 AgentCallback 不同：rail 把多个语义化 hook、priority、tools 和 init/uninit 封装为一个整体；callback 注册时只绑定一个 AgentCallbackEvent。',
+    methodsNoteLinks: { AgentCallbackEvent: 'type-agent-callback-event' },
   },
 
   {
@@ -2462,12 +3393,34 @@ const DOC_CORE = [
     name: 'ReActTaskExecutor（ReAct 任务执行器）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/duplexagent/react/react_task_executor.rs:80',
-    summary: 'ReAct 任务执行器（DuplexTaskExecutor 实现）：驱动 ReAct 循环执行任务；MCP 异步进度的消费侧（读标路由 / 兜底回捞 / settle 回流）。',
-    detail: 'ReAct 任务执行器（DuplexTaskExecutor 的主要实现）：\n'
-      + '1. 驱动 ReactLoop 执行任务，持宿主 Weak 回引（打破环）；\n'
-      + '2. MCP 异步进度消费侧：合成进度 InputEvent 入队后由本执行器读标路由——身份判定（is_mcp_async_task_progress_task）、阶段绑定（read_progress_stage → rrc）、载荷读取（read_progress_payload，缺失时按 mcp_task_id 从 McpAsyncTaskProgressHolder::peek 兜底回捞）、MCP handoff 后台轮判定、终态标记、以及按 a2a_task_id 把 react 结果 settle 回 deferred 槽。完整链路见下方详解。',
-    detailLinks: { McpAsyncTaskProgressPayload: 'type-mcp-async-task-progress-payload', McpAsyncTaskProgressHolder: 'type-mcp-async-task-progress-holder' },
+    summary: 'task_type="react" 的 DuplexTaskExecutor：把调度器 Task 转换成带 task scope 的 ReactLoop 执行，并消费 MCP 异步进度与完成回流。',
+    detail: 'ReActTaskExecutor 是 DuplexTaskScheduler 为 task_type="react" 选择的执行器。它不实现模型—工具算法，也不直接管理 Task 生命周期；它负责在 TaskExecutePipeline 与 ReactLoop 之间适配 Task、session 和运行上下文。\n\n'
+      + 'execute_ability(task_id, session) 的流程：\n'
+      + '1. 从 AsyncTaskManager 查询 Task，提取 inputs 中包含 query 的用户输入；Task 不存在或输入结构非法时返回错误；\n'
+      + '2. 从 llm_pending_task_registry 取出 matcher/LLM 并行协调阶段保存的 pending 结果；\n'
+      + '3. 绑定 task-local 的 task_id、TaskScopedAgentSessionApi、ua_turn_seq、后台完成轮标记、远程 delegation/MCP 进度和 deferred A2A 信息；\n'
+      + '4. 将 owner_agent 的 Weak 回引升级为 DuplexHostAgent，从宿主取得共享 AbilityManager、AgentRef 和 agent tag；宿主已释放时任务失败；\n'
+      + '5. 无 pending 时调用 ReactLoop.run；有 pending 时调用 ReactLoop.run_from_pending，复用已经完成的第一次模型规划；\n'
+      + '6. 对后台 delegation、远程进度和 MCP 异步进度执行各自的完成/失败 settle 与生命周期处理，并在 finally 清除 deferred A2A task id；\n'
+      + '7. 把最终 Value 包装为 last_chunk=true 的 task_completion ControllerOutputChunk。若正文已经通过 llm_output 流式发送，完成块通常省略重复 output；input_required、错误、force finish 或未流式发送时仍保留正文。\n\n'
+      + '外层 TaskExecutePipeline 才负责把 Task 标记为 Working / Completed / Failed、给 chunk 盖上 task_id、写入 task 级 stream、发布生命周期事件以及执行后台 checkpoint。\n\n'
+      + 'MCP 异步进度专项链路：合成进度 InputEvent 入队后，由本执行器执行身份判定（is_mcp_async_task_progress_task）、阶段绑定（read_progress_stage → rrc）、载荷读取（read_progress_payload；缺失时按 mcp_task_id 从 McpAsyncTaskProgressHolder::peek 兜底回捞）、MCP handoff 后台轮判定、终态标记，以及按 a2a_task_id 把 react 结果 settle 回 deferred 槽。完整步骤见下方详解。',
+    detailLinks: {
+      DuplexTaskScheduler: 'type-duplex-task-scheduler',
+      TaskExecutePipeline: 'type-task-execute-pipeline',
+      ReactLoop: 'type-react-loop',
+      AsyncTaskManager: 'type-async-task-manager',
+      Task: 'type-task',
+      TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api',
+      DuplexHostAgent: 'type-duplex-host-agent',
+      AgentRef: 'type-agent-ref',
+      DuplexTaskExecutor: 'type-duplex-task-executor',
+      InputEvent: 'type-input-event',
+      McpAsyncTaskProgressPayload: 'type-mcp-async-task-progress-payload',
+      McpAsyncTaskProgressHolder: 'type-mcp-async-task-progress-holder',
+    },
     fresh: true,
+    reviewed: true,
     request: [],
     response: [],
     fields: [
@@ -3001,67 +3954,71 @@ const DOC_CORE = [
     name: 'BaseAgent（基础 agent 协议）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/single_agent/base.rs:36',
-    summary: '基础 agent trait：card + 能力管理器 + prompt 构建器 + rail 注册 + invoke / stream（jiuwen-va 使用）。',
-    detail: '基础 agent 协议（Runner 调度 / AgentFactory 产出的 trait object，jiuwen-va 使用）：\n'
-      + '1. card / ability_manager / prompt_builder：身份卡、能力管理器、prompt 构建器；\n'
-      + '2. register_rail：rail 注册；\n'
-      + '3. invoke / stream：批量与流式执行。\n\n'
-      + 'Runner::run_agent / run_agent_streaming 按本 trait 调度。',
+    summary: '所有 Agent 的对象安全统一协议：身份、能力、rail、配置以及批量/流式执行入口。',
+    detail: 'BaseAgent 是 Runner 与具体 Agent 实现之间的多态边界。AgentFactory 每次产出 Box<dyn BaseAgent>，Runner 因而只依赖本 trait，不需要知道实际拿到的是 ReActAgent、ControllerAgent 还是其他实现。虽然模块路径位于 single_agent，DuplexReActAgent 同样实现了该协议。\n\n'
+      + '必需实现分为三组：\n'
+      + '1. 组件访问：card、ability_manager / ability_manager_mut、prompt_builder / prompt_builder_mut；\n'
+      + '2. 扩展安装：register_rail；实现方应初始化 AgentRail、把 rail 声明的工具加入 BaseAbilityManager，再交给 AgentCallbackManager 保存；\n'
+      + '3. 运行入口：invoke(inputs, session) 是等待最终 JSON 的批量入口；stream(inputs, session) 返回 OutputSchema 流，并消费 Box<Self>，使具体实现可以把拥有所有权的 Agent 移入异步 worker。\n\n'
+      + '默认实现用于保持 trait object 与测试桩兼容：configure 是 no-op，get_config 返回 null，skill / callback / unregister_rail / fire_callback_event 默认不产生行为；但 agent_callback_manager 两个默认访问器会 panic。具体 Agent 若要支持配置、skill 或 rail 回调，必须覆盖相应方法。\n\n'
+      + '调用链：Runner::run_agent 从 ResourceMgr 解析 AgentFactory，创建或复用 Session 后调用 invoke；Runner::run_agent_streaming 则取得 Box<dyn BaseAgent> 后调用会消费该 Box 的 stream。Runner 不额外调用 AgentSessionApi.pre_run / post_run，ReAct 实现由自己的 ContextEngine 负责恢复与保存，避免重复 checkpoint。\n\n'
+      + '实现差异很重要：ReActAgent 提供完整的 prompt、rail、invoke 与 stream；DuplexReActAgent 的 trait invoke 适配到 DuplexController，但 trait stream 当前返回空流，实时 duplex 调用必须使用其固有 stream；ControllerAgent 也要求通过 Controller 的固有流式面。调用抽象方法前仍应确认具体实现是否支持该能力。',
+    detailLinks: {
+      Runner: 'runner-instantiate',
+      AgentFactory: 'type-agent-factory',
+      ReActAgent: 'type-react-agent',
+      DuplexReActAgent: 'type-duplex-react-agent',
+      AgentRail: 'type-agent-rail',
+      BaseAbilityManager: 'type-base-ability-manager',
+      AgentCallbackManager: 'type-agent-callback-manager',
+      'invoke(inputs, session)': { id: 'type-base-agent', method: 'invoke(inputs, session)' },
+      'stream(inputs, session)': { id: 'type-base-agent', method: 'stream(inputs, session)' },
+      OutputSchema: 'type-output-schema',
+      ResourceMgr: 'type-resource-mgr',
+      AgentSessionApi: 'type-agent-session-api',
+      ContextEngine: 'type-context-engine',
+      checkpoint: 'type-shared-checkpointer',
+      Session: 'type-session',
+    },
+    reviewed: true,
     fresh: true,
     request: [],
     response: [],
+    methodsTitle: '必需方法与默认方法',
     methods: [
-      { name: 'card()', params: '无', returns: '&AgentCard', desc: '身份卡', returnsLinks: { AgentCard: 'type-agent-card' } },
-      { name: 'invoke(inputs, session)', params: 'serde_json::Value, Option<Session>', returns: 'Result<Value, BaseError>', desc: '批量执行（async）' },
-      { name: 'stream(inputs, session)', params: 'serde_json::Value, Option<Session>', returns: 'Pin<Box<dyn Stream<Item = OutputSchema> + Send>>', desc: '流式执行', returnsLinks: { OutputSchema: 'type-output-schema' } },
+      { name: 'card()', params: '无', returns: '&AgentCard', desc: '【必需】返回稳定的 Agent 身份卡', returnsLinks: { AgentCard: 'type-agent-card' } },
+      { name: 'ability_manager() / ability_manager_mut()', params: '无', returns: '&BaseAbilityManager / &mut BaseAbilityManager', returnsLinks: { BaseAbilityManager: 'type-base-ability-manager' }, desc: '【必需】读取或修改能力注册表；部分 Controller 型实现会 panic 并要求走其固有访问器' },
+      { name: 'prompt_builder() / prompt_builder_mut()', params: '无', returns: '&SystemPromptBuilder / &mut SystemPromptBuilder', desc: '【必需】prompt 构建器访问器；不使用该组件的 Controller/Duplex 实现会 panic' },
+      { name: 'register_rail(rail)', params: 'Box<dyn AgentRail>', paramsLinks: { AgentRail: 'type-agent-rail' }, returns: 'Result<(), BaseError>', desc: '【必需】初始化并注册 rail，同时安装 rail 提供的工具；具体副作用由实现负责', descLinks: { BaseAbilityManager: 'type-base-ability-manager', AgentCallbackManager: 'type-agent-callback-manager' } },
+      { name: 'invoke(inputs, session)', params: 'serde_json::Value, Option<Session>', paramsLinks: { Session: 'type-session' }, returns: 'Result<Value, BaseError>', desc: '【必需】非流式批量执行；&mut self 允许具体 Agent 更新自身运行状态' },
+      { name: 'stream(inputs, session)', params: 'serde_json::Value, Option<Session>', paramsLinks: { Session: 'type-session' }, returns: 'Pin<Box<dyn Stream<Item = OutputSchema> + Send>>', desc: '【必需】流式执行；消费 Box<Self> 以便把 Agent 移入异步任务', returnsLinks: { OutputSchema: 'type-output-schema' } },
+      { name: 'agent_callback_manager() / agent_callback_manager_mut()', params: '无', returns: '&AgentCallbackManager / &mut AgentCallbackManager', returnsLinks: { AgentCallbackManager: 'type-agent-callback-manager' }, desc: '【默认 panic】只有实际持有回调管理器的 Agent 才应覆盖并调用' },
+      { name: 'configure(config) / get_config()', params: 'serde_json::Value / 无', returns: 'Result<(), BaseError> / serde_json::Value', desc: '【默认 no-op / null】对象安全的配置写入与读取；具体实现负责反序列化和重建依赖' },
+      { name: 'register_skill(skill_path)', params: '&serde_json::Value', returns: '()', desc: '【默认 no-op】注册本地 skill；当前由 ReActAgent 覆盖', descLinks: { ReActAgent: 'type-react-agent' } },
+      { name: 'register_remote_skills(skills_dir, github_tree, token)', params: '&str, &GitHubTree, Option<&str>', returns: 'Result<(), BaseError>', desc: '【默认 no-op】注册远端 GitHub skills；当前由 ReActAgent 覆盖', descLinks: { ReActAgent: 'type-react-agent' } },
+      { name: 'register_callback(event, callback, priority)', params: 'AgentCallbackEvent, Arc<dyn AgentCallback>, i32', paramsLinks: { AgentCallbackEvent: 'type-agent-callback-event' }, returns: '()', desc: '【默认 no-op】注册独立回调；支持者转发给 AgentCallbackManager', descLinks: { AgentCallbackManager: 'type-agent-callback-manager' } },
+      { name: 'unregister_rail(rail)', params: '&dyn AgentRail', paramsLinks: { AgentRail: 'type-agent-rail' }, returns: 'Result<(), BaseError>', desc: '【默认 no-op】支持者应注销 rail、调用 uninit，并移除 rail 带入的工具' },
+      { name: 'fire_callback_event(event, ctx)', params: 'AgentCallbackEvent, &mut AgentCallbackContext', paramsLinks: { AgentCallbackEvent: 'type-agent-callback-event', AgentCallbackContext: 'type-agent-callback-context' }, returns: 'Future<Output = ()>', desc: '【默认 no-op】向已注册 rail / callback 分发事件；dyn BaseAgent 的 AgentCallbackFirer 实现转发到这里' },
     ],
-  },
-{
-    id: 'fn-chain-load-agent-json',
-    module: '外部接口',
-    name: '加载 Agent JSON（serde_json::from_str::<AgentSpec>）',
-    method: '函数',
-    path: 'jiuwen-va/src-tauri/src/bbp_demo.rs:817',
-    summary: '主调用链第 2 步：解析 agent JSON 为 AgentSpec（id / description / prompt / react / context / background / trace）。',
-    detail: '主调用链第 2 步（bbp_demo::build_runtime 内）：\n'
-      + 'serde_json::from_str::<AgentSpec>(json) 解析 agent 定义 JSON（system / media 各一份）为 AgentSpec。\n\n'
-      + 'AgentSpec 是宿主（jiuwen-va）本地类型（bbp_demo.rs:60+），非 agent-core-rust 类型；解析出的字段（id / description / prompt / react / context / background / trace）驱动后续构造运行配置与 AgentCard。',
-    fresh: true,
-    request: [
-      { name: 'json', type: '&str', required: true, desc: 'agent 定义 JSON 文本' },
-    ],
-    response: [
-      { name: 'spec', type: 'Result<AgentSpec, serde_json::Error>', desc: '解析出的 agent 定义（宿主本地类型）' },
-    ],
-  },
-
-  {
-    id: 'fn-chain-build-runtime-config',
-    module: '外部接口',
-    name: '构造运行配置（agent_runtime_config）',
-    method: '函数',
-    path: 'jiuwen-va/src-tauri/src/bbp_demo.rs:576',
-    summary: '主调用链第 3 步：由 AppConfig + AgentSpec + 处理器组装 ReactRuntimeConfig。',
-    detail: '主调用链第 3 步（bbp_demo 的 agent_runtime_config）：\n'
-      + '输入 AppConfig、AgentSpec、Vec<ProcessorSpec>、expose_all 标志，产出 ReactRuntimeConfig：\n'
-      + '1. 设置模型（model name / provider / api）、迭代上限、system prompt；\n'
-      + '2. 后台完成 / 委派进度等场景 prompt 与 formatter；\n'
-      + '3. 上下文处理器与后台配置。',
-    fresh: true,
-    request: [
-      { name: 'config / spec / processors / expose_all', type: '&AppConfig, &AgentSpec, Vec<ProcessorSpec>, bool', required: true, desc: '应用配置 + agent 定义 + 处理器列表 + 工具暴露开关' },
-    ],
-    defs: [
+    methodsNote: '“trait 中存在方法”不等于“每个实现都完整支持该特性”。尤其是 prompt_builder、ability_manager 和 trait stream，Controller 型 Agent 可能以 panic 或空流占位，并提供不同返回类型的固有入口。',
+    examples: [
       {
-        name: 'AppConfig',
-        path: 'jiuwen-va/src-tauri/src/config.rs（宿主本地类型）',
-        desc: '宿主侧应用配置（jiuwenva_duplex 等），agent_runtime_config 的入参；非 agent-core-rust 类型。',
-        code: 'pub struct AppConfig { /* 宿主本地定义 */ }',
+        text: '调用方只依赖 BaseAgent，并传入基础 Session，就可以对任意具体 Agent 发起非流式调用；动态分发会进入该具体类型的 invoke 实现。',
+        links: { BaseAgent: 'type-base-agent', Session: 'type-session' },
+        code: 'use openjiuwen_core::common::exception::BaseError;\nuse openjiuwen_core::session::session::Session;\nuse openjiuwen_core::single_agent::base::BaseAgent;\nuse serde_json::{json, Value};\n\nasync fn invoke_any(\n    agent: &mut dyn BaseAgent,\n    session: Session,\n) -> Result<Value, BaseError> {\n    agent\n        .invoke(json!({"query": "总结当前任务"}), Some(session))\n        .await\n}',
+      },
+      {
+        text: 'trait stream 会连同 Session 一起消费 Box<dyn BaseAgent>；调用方持续拉取 OutputSchema，直到实现方关闭流。DuplexReActAgent 的 trait stream 是空流，不能套用此示例。',
+        links: { BaseAgent: 'type-base-agent', Session: 'type-session', OutputSchema: 'type-output-schema', DuplexReActAgent: 'type-duplex-react-agent' },
+        code: 'use futures::StreamExt;\nuse openjiuwen_core::session::session::Session;\nuse openjiuwen_core::single_agent::base::BaseAgent;\nuse serde_json::json;\n\nasync fn drain_agent(\n    agent: Box<dyn BaseAgent>,\n    session: Session,\n) {\n    let mut output = agent.stream(\n        json!({"query": "逐步回答"}),\n        Some(session),\n    );\n\n    while let Some(chunk) = output.next().await {\n        println!("{chunk:?}");\n    }\n}',
       },
     ],
-    response: [
-      { name: 'runtime', type: 'ReactRuntimeConfig', link: 'type-react-runtime-config', desc: '组装完成的运行配置' },
-    ],
+    java: {
+      name: 'BaseAgent（abstract class）',
+      location: 'Java singleagent 公共 Agent 基类',
+      def: 'crates/openjiuwen-jni/java/com/openjiuwen/core/singleagent/BaseAgent.java:32',
+      note: 'Java 用抽象类同时承载字段和默认行为；Rust 用 object-safe trait + 各实现自有字段表达同一多态边界。',
+    },
   },
 
   {
@@ -3070,17 +4027,45 @@ const DOC_CORE = [
     name: '构造 AgentCard（AgentCard::new + set_input_params）',
     method: '函数',
     path: 'crates/openjiuwen-core/src/single_agent/agent_card.rs:48',
-    summary: '主调用链第 4 步：由 AgentSpec 构造 AgentCard（id / name / description + 输入参数 schema）。',
-    detail: '主调用链第 4 步：\n'
-      + '1. AgentCard::new(id, name, description) 构造身份卡；\n'
-      + '2. set_input_params 挂输入参数 JSON Schema。\n\n'
-      + '产出的 AgentCard 用于 DuplexReActAgent::new 与 A2A 注册。',
+    summary: '先建立 agent 的稳定身份卡，再附加输入参数 JSON Schema，供宿主构造、能力暴露和 A2A 注册复用。',
+    detail: '这一步构造的是 AgentCard 元数据，不是会执行模型的 Agent 实例。卡片把“它是谁、能接收什么输入”与后续的运行时对象分开。\n\n'
+      + 'AgentCard::new(id, name, description) 内部调用 BaseCard::with_id：原样保存调用方指定的 id、name、description，并把 input_params / output_params 初始化为 None。id 应在同一资源域内保持稳定，因为 Runner 查找、Controller 身份和 A2A 暴露都以它标识 agent。\n\n'
+      + 'set_input_params(Some(value)) 随后替换 input_params；传 None 则清除它。该 setter 只保存 serde_json::Value，不检查它是不是合法 JSON Schema，也不会据此自动校验一次 invoke 的业务输入。通常应传 JSON object 形式的 schema。若保存的是字符串、数组等非 object 值，get_input_params_as_map() 与 tool_info() 会把它解析为空 object，LLM / A2A 侧也就看不到有效参数定义。\n\n'
+      + '卡片会被移入 DuplexReActAgent::new；构造期间又 clone 给 DuplexController，因此两者使用同一份身份和 schema 快照。AgentCard::tool_info() 还会用 name、description 和 input_params 生成 ToolInfo，使 agent 能以“可调用能力”的形式对外描述。',
+    detailLinks: {
+      AgentCard: 'type-agent-card',
+      'AgentCard::new': { id: 'type-agent-card', method: 'new(id, name, description)' },
+      'BaseCard::with_id': { id: 'type-base-card', method: 'with_id(id, name, description)' },
+      Runner: 'runner-instantiate',
+      Controller: 'type-duplex-controller',
+      A2A: 'type-a2a-capable-remote-agent',
+      set_input_params: { id: 'type-agent-card', method: 'set_input_params(params) / set_output_params(params)' },
+      'get_input_params_as_map()': { id: 'type-agent-card', method: 'get_input_params_as_map() / get_output_params_as_map()' },
+      'tool_info()': { id: 'type-agent-card', method: 'tool_info()' },
+      'DuplexReActAgent::new': 'fn-chain-build-agent',
+      DuplexController: 'type-duplex-controller',
+      ToolInfo: 'type-tool-info',
+    },
     fresh: true,
+    reviewed: true,
     request: [
-      { name: 'id / name / description', type: '&str ×3', required: true, desc: '来自 AgentSpec 的身份字段' },
+      { name: 'id', type: '&str', required: true, desc: 'agent 的稳定唯一标识；由 AgentCard::new 原样写入 BaseCard', descLinks: { 'AgentCard::new': { id: 'type-agent-card', method: 'new(id, name, description)' }, BaseCard: 'type-base-card' } },
+      { name: 'name', type: '&str', required: true, desc: '面向调用方和模型展示的 agent 名称' },
+      { name: 'description', type: '&str', required: true, desc: '能力说明；也会进入 tool_info() 生成的工具描述', descLinks: { 'tool_info()': { id: 'type-agent-card', method: 'tool_info()' } } },
+      { name: 'params', type: 'Option<serde_json::Value>', required: false, desc: '传给 set_input_params；Some(object) 写入输入 schema，None 清除。setter 不执行 schema 校验', descLinks: { set_input_params: { id: 'type-agent-card', method: 'set_input_params(params) / set_output_params(params)' } } },
     ],
     response: [
-      { name: 'card', type: 'AgentCard', link: 'type-agent-card', desc: 'agent 身份卡' },
+      { name: 'card', type: 'AgentCard', link: 'type-agent-card', desc: '带稳定身份及可选输入 schema 的可序列化 agent 身份卡' },
+    ],
+    examples: [
+      {
+        text: '先用 AgentCard::new 建立身份，再以可变借用设置输入 schema。这里的 schema 会被 tool_info() 原样用于 parameters；它只是能力描述，不替代业务代码中的输入校验。',
+        links: {
+          'AgentCard::new': { id: 'type-agent-card', method: 'new(id, name, description)' },
+          'tool_info()': { id: 'type-agent-card', method: 'tool_info()' },
+        },
+        code: 'use openjiuwen_core::single_agent::agent_card::AgentCard;\nuse serde_json::json;\n\nlet mut card = AgentCard::new(\n    "travel-agent",\n    "Travel Agent",\n    "查询目的地信息并生成行程建议",\n);\n\ncard.set_input_params(Some(json!({\n    "type": "object",\n    "properties": {\n        "destination": {\n            "type": "string",\n            "description": "目的地城市"\n        },\n        "days": {\n            "type": "integer",\n            "minimum": 1\n        }\n    },\n    "required": ["destination"],\n    "additionalProperties": false\n})));\n\nassert_eq!(card.id(), "travel-agent");\nlet tool_info = card.tool_info();',
+      },
     ],
   },
 
@@ -3090,18 +4075,56 @@ const DOC_CORE = [
     name: '构造 Agent（DuplexReActAgent::new）',
     method: '函数',
     path: 'crates/openjiuwen-core/src/duplexagent/duplex_react_agent.rs:205',
-    summary: '主调用链第 5 步：card + ReactRuntimeConfig + 上下文引擎配置组装 DuplexReActAgent。',
-    detail: '主调用链第 5 步（bbp_demo.rs:790/932）：\n'
-      + 'DuplexReActAgent::new(card, runtime, Some(context)).await：\n'
-      + '1. 建立 rail 回调管理器与能力管理器；\n'
-      + '2. 上下文引擎（Some(context) 传入配置，None 用于嵌入 / 测试）；\n'
-      + '3. 返回 Arc<DuplexReActAgent>（host 宿主形态）。',
+    summary: '以身份卡、ReAct 运行配置和上下文配置装配完整的 duplex Agent，并完成 Controller / Executor / Handler 的宿主回引接线。',
+    detail: 'DuplexReActAgent::new(card, runtime_config, context_engine_config).await 是异步关联函数，直接返回已完成内部接线的 Arc<DuplexReActAgent>；没有额外公开的 build 步骤。它只完成运行时装配，不会在构造时开始某个会话、调用模型或执行 ReAct 循环。\n\n'
+      + '第一阶段 build：\n'
+      + '1. 先采用 DuplexControllerConfig::default()；自定义 controller 配置要在构造成功后通过 configure_with_config 应用；\n'
+      + '2. Some(ContextEngineConfig) 用指定配置创建 ContextEngine，None 则使用 ContextEngineConfig::default()，并不是禁用上下文引擎；\n'
+      + '3. 创建唯一的 Arc<DuplexAbilityManager>，由 Agent 与 DuplexController 共享同一个能力注册表；\n'
+      + '4. 创建 DuplexController、ReactLoop 和 AgentCallbackManager。ReactLoop::new 若不能按 ReactRuntimeConfig 初始化模型运行面，new 返回 BaseError。\n\n'
+      + '第二阶段 init：先把 Self 放入 Arc，再把 Weak<dyn DuplexHostAgent> 宿主回引交给 DuplexController，避免形成 Arc 强引用环；然后注册默认 react task 的 ReActTaskExecutor，安装 RoutingEventHandler，并把 ReactLoop 接到 SessionUaGate 的 UA 提交监听链。\n\n'
+      + '返回的 Arc 允许 Controller、Executor、Handler 和外部调用方安全共享同一 Agent。此时组件已经“接好线”，但真正的输入处理仍从 invoke_controller / stream 等运行入口开始。',
+    detailLinks: {
+      'DuplexReActAgent::new': { id: 'type-duplex-react-agent', method: 'new(card, runtime_config, context_engine_config)' },
+      DuplexReActAgent: 'type-duplex-react-agent',
+      'Arc<DuplexReActAgent>': 'type-duplex-react-agent',
+      DuplexControllerConfig: 'type-duplex-controller-config',
+      'configure_with_config': 'fn-chain-configure-controller',
+      ContextEngineConfig: 'type-context-engine-config',
+      ContextEngine: 'type-context-engine',
+      DuplexAbilityManager: 'type-duplex-ability-manager',
+      DuplexController: 'type-duplex-controller',
+      ReactLoop: 'type-react-loop',
+      AgentCallbackManager: 'type-agent-callback-manager',
+      ReactRuntimeConfig: 'type-react-runtime-config',
+      DuplexHostAgent: 'type-duplex-host-agent',
+      ReActTaskExecutor: 'type-react-task-executor',
+      RoutingEventHandler: 'type-routing-event-handler',
+      SessionUaGate: 'type-session-ua-gate',
+      BaseError: 'type-base-error',
+      invoke_controller: 'fn-duplex-react-agent-invoke-controller',
+      stream: 'fn-duplex-react-agent-stream',
+    },
     fresh: true,
+    reviewed: true,
     request: [
-      { name: 'card / runtime / context', type: 'AgentCard, ReactRuntimeConfig, Option<ContextEngineConfig>', required: true, desc: '身份卡 + 运行配置 + 上下文引擎配置' },
+      { name: 'card', type: 'AgentCard', required: true, link: 'type-agent-card', desc: 'agent 身份、说明和输入/输出 schema；所有权移入新 Agent' },
+      { name: 'runtime_config', type: 'ReactRuntimeConfig', required: true, link: 'type-react-runtime-config', desc: 'ReAct 模型、system prompt、轮次、处理器、历史、工具暴露和流式策略' },
+      { name: 'context_engine_config', type: 'Option<ContextEngineConfig>', required: true, typeLinks: { ContextEngineConfig: 'type-context-engine-config' }, desc: 'Some 使用指定上下文配置；None 使用 ContextEngineConfig::default()，上下文引擎仍会创建', descLinks: { ContextEngine: 'type-context-engine' } },
     ],
     response: [
-      { name: 'agent', type: 'Result<Arc<DuplexReActAgent>, BaseError>', desc: '组装完成的 agent', typeLinks: { DuplexReActAgent: 'type-duplex-react-agent' } },
+      { name: 'agent', type: 'Result<Arc<DuplexReActAgent>, BaseError>', desc: '成功时为已经完成 Controller / Executor / Handler 接线的共享 Agent；初始化失败时返回 BaseError', typeLinks: { DuplexReActAgent: 'type-duplex-react-agent', BaseError: 'type-base-error' }, descLinks: { Controller: 'type-duplex-controller', Executor: 'type-react-task-executor', Handler: 'type-routing-event-handler' } },
+    ],
+    examples: [
+      {
+        text: '下面展示最小装配顺序。ReactRuntimeConfig 决定 ReactLoop 如何调用模型；ContextEngineConfig 决定每个模型上下文的默认窗口。new 返回 Arc，因此不需要也不能再调用一个公开 build。',
+        links: {
+          ReactRuntimeConfig: 'type-react-runtime-config',
+          ReactLoop: 'type-react-loop',
+          ContextEngineConfig: 'type-context-engine-config',
+        },
+        code: 'use openjiuwen_core::context_engine::context_engine_config::ContextEngineConfig;\nuse openjiuwen_core::duplexagent::duplex_react_agent::DuplexReActAgent;\nuse openjiuwen_core::duplexagent::react::ReactRuntimeConfig;\nuse openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;\n\n// card 已由前一步 AgentCard::new + set_input_params 构造。\nlet mut react_config = ReActAgentConfig::new();\nreact_config.configure_model_client(\n    "openai",\n    "${API_KEY}",\n    "https://api.example.com/v1",\n    "your-model",\n    true,\n);\n\nlet runtime_config = ReactRuntimeConfig::new(\n    react_config,\n    "你是一个严谨的出行助手。",\n);\n\nlet mut context_config = ContextEngineConfig::default();\ncontext_config.default_window_round_num = Some(10);\n\nlet agent = DuplexReActAgent::new(\n    card,\n    runtime_config,\n    Some(context_config),\n).await?;\n\n// agent: Arc<DuplexReActAgent>；构造完成，但尚未处理任何会话输入。',
+      },
     ],
   },
 
@@ -3111,20 +4134,53 @@ const DOC_CORE = [
     name: '配置 DuplexController（configure_with_config）',
     method: '函数',
     path: 'crates/openjiuwen-core/src/duplexagent/duplex_react_agent.rs:653',
-    summary: '主调用链第 6 步：注入 DuplexControllerConfig（Host / Worker、并发、UA 原子性、后台配置）并自动注册标准 Rails。',
-    detail: '主调用链第 6 步（bbp_demo.rs:806/948）：\n'
-      + 'configure_with_config(controller)：\n'
-      + '1. 按 RailRole（Host / Worker）应用 DuplexDelegationRails 标准捆绑；\n'
-      + '2. 设置 Host/Worker、并发、UA 原子性、后台完成配置；\n'
-      + '3. 初始化 DuplexController（调度三件套 + matcher 注册表 + 并行流面）。',
+    summary: '用完整的 DuplexControllerConfig 替换 Agent / Controller 当前配置，重接 UA 原子性，并按配置重建内置 delegation rails。',
+    detail: 'configure_with_config(config) 是 Arc<DuplexReActAgent> 构造完成后的类型化配置入口。方法接收 &self，因此 Agent 已被 Arc 共享后仍可调用。它配置的是 Agent 持有的 DuplexController 及其配套 rails，不是创建一个新 Controller。\n\n'
+      + '这是“整份替换”而不是增量更新：传入的 DuplexControllerConfig 会覆盖 Agent 的上一份快照，并写入 DuplexController 与 RoutingEventHandler 共享的实时配置。若希望保留其他默认值，常见做法是从 DuplexControllerConfig::default() 开始，只修改关心的字段；再次调用时也不会自动保留上次对象里未复制过来的值。JSON object 的字段级合并是 configure_shared 的另一套语义。\n\n'
+      + '应用顺序：\n'
+      + '1. 先注销上一次配置自动安装的 rails，防止重复配置后同一回调触发多次；手工注册的业务 rail 不在这个自动清理列表中；\n'
+      + '2. 替换 Agent 配置快照并调用 DuplexController::set_config，使 RoutingEventHandler 看到新的 matcher / 并行协调等实时开关；\n'
+      + '3. 重新执行 wire_ua_atomicity：enable_session_ua_atomicity=true 时接入真实 UaCommitListener，否则接入 no-op listener；\n'
+      + '4. DuplexDelegationRails::apply_to 按 RailRole 和开关安装标准 rail：Host 安装宿主委派 rail；Worker + UA 原子性安装 worker 中断与后台历史 rail；enable_mcp_input_resp 安装 MCP 输入恢复 rail；allow_parallel_session_queries 安装 task-scope 模型过滤 rail。\n\n'
+      + '边界：DuplexController、ParallelEventQueue、DuplexTaskScheduler 和 matcher 注册表已经在 DuplexReActAgent::new 中创建，本方法不会重建这些对象。当前实现中 Controller / RoutingEventHandler 读取共享的实时配置，而 event queue / scheduler 内部仍保留构造时建立的部分配置快照；因此不要把 configure_with_config 理解为重新初始化整个调度子系统。',
+    detailLinks: {
+      'configure_with_config(config)': { id: 'type-duplex-react-agent', method: 'configure_with_config(config)' },
+      DuplexReActAgent: 'type-duplex-react-agent',
+      DuplexControllerConfig: 'type-duplex-controller-config',
+      DuplexController: 'type-duplex-controller',
+      RoutingEventHandler: 'type-routing-event-handler',
+      'configure_shared': { id: 'type-duplex-react-agent', method: 'configure_shared(config)' },
+      rails: 'type-agent-rail',
+      'DuplexController::set_config': { id: 'type-duplex-controller', method: 'config() / set_config(config)' },
+      'wire_ua_atomicity': { id: 'type-duplex-controller', method: 'wire_ua_atomicity(react_loop)' },
+      UaCommitListener: 'type-ua-commit-listener',
+      'DuplexDelegationRails::apply_to': 'type-duplex-delegation-rails',
+      RailRole: 'type-rail-role',
+      ParallelEventQueue: 'type-parallel-event-queue',
+      DuplexTaskScheduler: 'type-duplex-task-scheduler',
+      'DuplexReActAgent::new': 'fn-chain-build-agent',
+    },
     fresh: true,
+    reviewed: true,
     request: [
-      { name: 'controller', type: 'DuplexControllerConfig', required: true, desc: 'duplex 控制器配置', link: 'type-duplex-controller-config' },
+      { name: 'config', type: 'DuplexControllerConfig', required: true, desc: '完整的 duplex 控制器配置；按值移入并整体替换当前快照', link: 'type-duplex-controller-config' },
     ],
     response: [
-      { name: '—', type: 'Result<(), BaseError>', desc: '配置结果' },
+      { name: '—', type: 'Result<(), BaseError>', desc: '配置、UA 接线和内置 rail 安装全部成功时返回 Ok(())；任一步失败时返回 BaseError', typeLinks: { BaseError: 'type-base-error' }, descLinks: { rail: 'type-agent-rail' } },
+    ],
+    examples: [
+      {
+        text: '这是 Host 角色的一份完整配置。因为 configure_with_config 是整份替换，先从 default() 建立完整基线，再修改需要的字段。allow_parallel_session_queries 默认就是 true，此处显式设置是为了说明它会安装 task-scope 模型过滤 rail。',
+        links: {
+          'configure_with_config': { id: 'type-duplex-react-agent', method: 'configure_with_config(config)' },
+          DuplexControllerConfig: 'type-duplex-controller-config',
+          rail: 'type-agent-rail',
+        },
+        code: 'use openjiuwen_core::duplexagent::base::{\n    DuplexControllerConfig,\n    RailRole,\n};\n\nlet mut controller_config = DuplexControllerConfig::default();\ncontroller_config.set_rail_role(RailRole::Host);\ncontroller_config.set_allow_parallel_session_queries(true);\ncontroller_config.set_enable_session_ua_atomicity(true);\ncontroller_config.set_enable_background_completion_event(true);\ncontroller_config.set_enable_mcp_input_resp(true);\n\nagent\n    .configure_with_config(controller_config)\n    .await?;\n\n// 同一个 Arc<DuplexReActAgent> 现在使用新配置；Controller 本身没有被重建。',
+      },
     ],
   },
+
 
   {
     id: 'fn-chain-register-rails',
@@ -3268,26 +4324,6 @@ const DOC_CORE = [
     ],
   },
 
-  {
-    id: 'fn-chain-cancel',
-    module: '外部接口',
-    name: '显式取消（cancel_remote_task + cancel_task + JoinHandle::abort）',
-    method: '函数',
-    path: 'jiuwen-va/src-tauri/src/bbp_demo.rs:1410',
-    summary: '主调用链第 15 步：依次取消远端 A2A / MCP task，再 abort 本地流任务。',
-    detail: '主调用链第 15 步（bbp_demo.rs:1410-1430）：\n'
-      + '1. cancel_remote_task：远端 A2A 任务取消；\n'
-      + '2. cancel_task(mcp_task_id)（mcp_async_task_operations.rs:18）：MCP 异步任务取消；\n'
-      + '3. JoinHandle::abort：本地流任务中止。\n\n'
-      + '按"先远端和 MCP、再本地流"的顺序收口。',
-    fresh: true,
-    request: [
-      { name: 'task ids', type: 'A2A / MCP task id', required: true, desc: '待取消的任务标识' },
-    ],
-    response: [
-      { name: '—', type: 'bool / Result / ()', desc: '各层取消结果' },
-    ],
-  },
 {
     id: 'type-a2a-capable-remote-agent',
     module: '外部接口',
