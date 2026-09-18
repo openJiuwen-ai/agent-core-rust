@@ -352,24 +352,14 @@ function renderHome() {
   }
   const el = document.getElementById('home-content');
   const nav = document.getElementById('module-nav');
-  for (const apis of Object.values(byModule)) apis.sort((a, b) => ((b.highlight || b.hot) ? 1 : 0) - ((a.highlight || a.hot) ? 1 : 0));
-  // 置顶条目（top: true）：提到首页最前，单独成组
-  const topEntries = [];
-  for (const mod of Object.keys(byModule)) {
-    const arr = byModule[mod];
-    const tops = arr.filter(a => a.top);
-    if (tops.length) {
-      topEntries.push(...tops);
-      byModule[mod] = arr.filter(a => !a.top);
-      if (!byModule[mod].length) delete byModule[mod];
-    }
-  }
+  // 模块内排序：top 置顶 → 重点（highlight/hot）→ 其余（保持数据序）
+  for (const apis of Object.values(byModule)) apis.sort((a, b) => ((b.top ? 1 : 0) - (a.top ? 1 : 0)) || ((b.highlight || b.hot) ? 1 : 0) - ((a.highlight || a.hot) ? 1 : 0));
   const mods = Object.entries(byModule).sort((a, b) => {
     const ia = MODULE_ORDER.indexOf(a[0]);
     const ib = MODULE_ORDER.indexOf(b[0]);
     return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
   });
-  if (!topEntries.length && !mods.length) {
+  if (!mods.length) {
     nav.innerHTML = '';
     el.innerHTML = '<div class="empty">没有匹配的接口</div>';
     return;
@@ -379,17 +369,9 @@ function renderHome() {
         <td class="api-summary">${esc(a.summary)}</td>
         <td class="api-tag">${badgeHtml(a.method)}</td>
       </tr>`;
-  nav.innerHTML = (topEntries.length
-    ? `<span class="module-chip" onclick="document.getElementById('mod-top').scrollIntoView({behavior:'smooth'})">${esc(topEntries[0].module)} ${topEntries.length}</span>`
-    : '')
-    + mods.map(([m, apis], i) =>
-      `<span class="module-chip" onclick="document.getElementById('mod-${i}').scrollIntoView({behavior:'smooth'})">${esc(m)} ${apis.length}</span>`).join('');
+  nav.innerHTML = mods.map(([m, apis], i) =>
+    `<span class="module-chip" onclick="document.getElementById('mod-${i}').scrollIntoView({behavior:'smooth'})">${esc(m)} ${apis.length}</span>`).join('');
   let html = '';
-  if (topEntries.length) {
-    html += `<div class="module" id="mod-top"><div class="module-title"><span class="chev">▾</span>${esc(topEntries[0].module)}<span class="module-count">${topEntries.length} 个接口</span></div><div class="table-wrap" id="body-mod-top"><table><tbody>`;
-    html += topEntries.map(rowHtml).join('');
-    html += '</tbody></table></div></div>';
-  }
   for (const [i, [mod, apis]] of mods.entries()) {
     html += `<div class="module" id="mod-${i}"><div class="module-title" onclick="toggleModule('mod-${i}')"><span class="chev">▾</span>${esc(mod)}<span class="module-count">${apis.length} 个接口</span></div><div class="table-wrap" id="body-mod-${i}"><table><tbody>`;
     html += apis.map(rowHtml).join('');
