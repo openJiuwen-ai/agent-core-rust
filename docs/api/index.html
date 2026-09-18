@@ -353,7 +353,7 @@ function renderHome() {
   const el = document.getElementById('home-content');
   const nav = document.getElementById('module-nav');
   // 模块内排序：top 置顶 → 重点（highlight/hot）→ 其余（保持数据序）
-  for (const apis of Object.values(byModule)) apis.sort((a, b) => ((b.top ? 1 : 0) - (a.top ? 1 : 0)) || ((b.highlight || b.hot) ? 1 : 0) - ((a.highlight || a.hot) ? 1 : 0));
+  for (const apis of Object.values(byModule)) apis.sort((a, b) => ((b.top ? +b.top : 0) - (a.top ? +a.top : 0)) || ((b.highlight || b.hot) ? 1 : 0) - ((a.highlight || a.hot) ? 1 : 0));
   const mods = Object.entries(byModule).sort((a, b) => {
     const ia = MODULE_ORDER.indexOf(a[0]);
     const ib = MODULE_ORDER.indexOf(b[0]);

@@ -338,7 +338,7 @@ const DOC_CORE = [
     methods: [
       { name: 'builder()', params: '无', returns: 'TaskScopedAgentSessionApiBuilder', desc: '流式构造入口' },
       { name: 'create(session_id, envs, card)', params: 'Option<&str>, Option<&HashMap<String, Value>>, AgentCard', paramsLinks: { AgentCard: { id: 'type-agent-session-api', def: 'AgentCard（会话层枚举）' } }, returns: 'Self', desc: '便捷构造；使用默认流模式' },
-      { name: 'create_with_stream_modes(session_id, envs, card, stream_modes)', params: 'Option<&str>, Option<&HashMap<String, Value>>, AgentCard, Vec<StreamMode>', paramsLinks: { AgentCard: { id: 'type-agent-session-api', def: 'AgentCard（会话层枚举）' }, StreamMode: 'type-stream-mode' }, returns: 'Self', desc: '便捷构造；显式指定流模式' },
+      { name: 'create_with_stream_modes(session_id, envs, card, stream_modes)', params: 'Option<&str>, Option<&HashMap<String, Value>>, AgentCard, Vec<StreamMode>', paramsLinks: { AgentCard: { id: 'type-agent-session-api', def: 'AgentCard（会话层枚举）' } }, returns: 'Self', desc: '便捷构造；显式指定流模式' },
       { name: 'from_inner(inner) / new(...)', params: 'Arc<AgentSessionApi>', paramsLinks: { AgentSessionApi: 'type-agent-session-api' }, returns: 'Self', desc: '包装已有 AgentSessionApi' },
       { name: 'session_id()', params: '无', returns: '&str', desc: 'session id' },
       { name: 'get_inner() / inner_arc()', params: '无', returns: '&AgentSessionApi / Arc<AgentSessionApi>', returnsLinks: { AgentSessionApi: 'type-agent-session-api' }, desc: '取底层 session' },
@@ -1246,11 +1246,13 @@ const DOC_CORE = [
     method: '类型',
     path: 'crates/openjiuwen-core/src/controller/schema/event.rs:35',
     summary: '输入事件：flatten Event 基座 + 输入数据帧列表（DuplexController.stream 的入参）。',
+    highlight: true,
+    top: 7,
+    detailLinks: { DuplexController: 'type-duplex-controller', Event: 'type-event', EventType: 'type-event-type', DataFrame: 'type-data-frame' },
     detail: '输入事件（DuplexController.stream 的入参）：\n'
       + '1. base：flatten 的 Event 基座（EventType::Input）；\n'
       + '2. input_data：DataFrame 列表（文本 / JSON 帧）。\n\n'
       + '便捷构造：from_text(text) / from_json(value)。',
-    fresh: true,
     request: [],
     response: [],
     fields: [
@@ -1258,8 +1260,9 @@ const DOC_CORE = [
       { name: 'input_data', type: 'Vec<DataFrame>', typeLinks: { DataFrame: 'type-data-frame' }, desc: '输入数据帧' },
     ],
     methods: [
-      { name: 'from_text(text)', params: '&str', returns: 'Self', desc: '文本输入构造' },
-      { name: 'from_json(data)', params: 'serde_json::Value', returns: 'Self', desc: 'JSON 输入构造' },
+      { name: 'from_text(text)', params: '&str', returns: 'Self', desc: '文本输入构造（TextDataFrame 单帧）' },
+      { name: 'from_json(data)', params: 'serde_json::Value', returns: 'Self', desc: 'JSON 输入构造（JsonDataFrame 单帧）' },
+      { name: 'from_user_input(user_input)', params: 'serde_json::Value', returns: 'Result<Self, BaseError>', desc: '原始用户输入构造（镜像 java fromUserInput）：String → from_text；Map/Object → from_json；其他类型 Err("Unsupported user input type")——合成事件与用户入口都走它' },
     ],
   },
 
@@ -1291,20 +1294,21 @@ const DOC_CORE = [
     method: '类型',
     path: 'crates/openjiuwen-core/src/foundation/llm/tool_call.rs:5',
     summary: '模型产出的工具调用：id + type（"function"）+ name + arguments（JSON 字符串）。',
+    highlight: true,
+    top: true,
     detail: '模型产出的工具调用（BaseMessage 批里的工具调用元素）：\n'
       + '1. type_：JSON key 为 "type"（OpenAI 约定），缺省 "function"；\n'
       + '2. name / arguments 缺省空（缺失 key 不使整批反序列化失败）；\n'
       + '3. index：批次内序号。\n\n'
       + 'matcher 产出的 tool_calls 与 rail 的 ToolCallInputs 都基于本类型。',
-    fresh: true,
     request: [],
     response: [],
     fields: [
-      { name: 'id', type: 'Option<String>', desc: '调用 id' },
+      { name: 'id', type: 'Option<String>', desc: '调用 id：模型/供应商为这次 tool_call 分配的唯一标识（call_xxx 形态）——跨消息对账键：tool_call 帧与 tool_result 帧携带同一个 tc_id（react_agent.rs:749/763），模型侧 ToolMessage 靠 tool_call_id 把结果对回对应调用；流式 delta 中 id 随 index 归槽；本地构造/部分 API 无 id 时为 None（按位置兜底）', descLinks: { ToolCall: 'type-tool-call' } },
       { name: 'type_', type: 'String', desc: '类型（JSON key "type"，缺省 "function"）' },
       { name: 'name', type: 'String', desc: '工具名' },
       { name: 'arguments', type: 'String', desc: '参数 JSON 字符串' },
-      { name: 'index', type: 'Option<u32>', desc: '批次内序号' },
+      { name: 'index', type: 'Option<u32>', desc: '批次内序号：本次 LLM 输出里第几个 tool_call（0 起）——流式场景的归槽键：OpenAI 兼容流把同一个 tool_call 的 name/id/arguments 拆成多片 delta、每片带同一 index，AssistantMessageChunk.add 按 index 把碎片并进对应槽；非全局唯一 id（那个是 id 字段）', descLinks: { AssistantMessageChunk: 'type-assistant-message-chunk' } },
     ],
   },
 
@@ -1315,24 +1319,43 @@ const DOC_CORE = [
     method: '类型',
     path: 'crates/openjiuwen-core/src/single_agent/rail/mod.rs:294',
     summary: 'rail hook 回调上下文：agent / event / inputs / session / extra / 重试与 force-finish 请求。',
+    detailLinks: { AgentRail: 'type-agent-rail', ModelCall: 'type-model-call-inputs', ToolCall: 'type-tool-call', AgentCallbackEvent: 'type-agent-callback-event' },
     detail: 'rail hook 回调上下文（AgentRail hook 的入参）：\n'
       + '1. inputs：当前事件的输入数据（Invoke / ModelCall / ToolCall 输入，serde Value 序列化）；\n'
       + '2. session / context：会话与模型上下文引用；\n'
       + '3. extra：跨 rail 通信 map；\n'
       + '4. retry_request / force_finish_request：待处理的重试与 force-finish 请求（request_retry / request_force_finish 写入，consume_* 消费）；\n'
       + '5. steering：可绑定的转向队列。',
-    fresh: true,
     request: [],
     response: [],
     fields: [
       { name: 'agent', type: 'Option<&AgentRef>', typeLinks: { AgentRef: 'type-agent-ref' }, desc: 'agent 引用' },
-      { name: 'event', type: 'Option<AgentCallbackEvent>', desc: '回调事件' },
+      { name: 'event', type: 'Option<AgentCallbackEvent>', typeLinks: { AgentCallbackEvent: 'type-agent-callback-event' }, desc: '回调事件' },
       { name: 'inputs', type: 'serde_json::Value', desc: '当前事件输入数据' },
       { name: 'session', type: 'Option<&dyn SessionRef>', typeLinks: { SessionRef: 'type-session-ref' }, desc: '会话引用' },
       { name: 'context', type: 'Option<&dyn ModelContextRef>', typeLinks: { ModelContextRef: 'type-model-context-ref' }, desc: '模型上下文引用' },
       { name: 'extra', type: 'HashMap<String, serde_json::Value>', desc: '跨 rail 通信 map' },
       { name: 'retry_request / force_finish_request', type: 'Option<RetryRequest> / Option<ForceFinishRequest>', typeLinks: { RetryRequest: 'type-retry-request', ForceFinishRequest: 'type-force-finish-request' }, desc: '待处理的重试 / force-finish 请求' },
       { name: 'steering', type: 'Option<&dyn SteeringQueue>', typeLinks: { SteeringQueue: 'type-steering-queue' }, desc: '转向队列（bind_steering_queue 绑定）' },
+      { name: 'config', type: 'Option<serde_json::Value>', desc: '配置（JSON 透传）' },
+      { name: 'exception', type: 'Option<String>', desc: '当前异常消息（模型异常路径写入）' },
+      { name: 'retry_attempt', type: 'u32', desc: '重试次数（每次 BeforeModelCall 轮循环累加）' },
+    ],
+    methodsTitle: '主要方法',
+    methods: [
+      { name: 'new()', params: '无', returns: 'Self', desc: '默认构造（inputs 为 Value::Null，镜像 Java @Builder 默认）' },
+      { name: 'set_event(event)', params: 'AgentCallbackEvent', paramsLinks: { AgentCallbackEvent: 'type-agent-callback-event' }, returns: '()', desc: '设置当前事件' },
+      { name: 'fire(event, firer)', params: 'AgentCallbackEvent, Option<&dyn AgentCallbackFirer>', paramsLinks: { AgentCallbackEvent: 'type-agent-callback-event' }, returns: '()', desc: '（async）触发该事件的全部注册回调：先 set_event 再委托 agent 的 firer（逐 rail await）——镜像 Java fire' },
+      { name: 'request_retry(delay_seconds)', params: 'f64', returns: '()', desc: '请求外层 rail 方法再重试一次（delay 截断到 ≥0）' },
+      { name: 'consume_retry_request()', params: '无', returns: 'Option<RetryRequest>', returnsLinks: { RetryRequest: 'type-retry-request' }, desc: '读并清空待处理重试请求（take）' },
+      { name: 'request_force_finish(result)', params: 'serde_json::Value', returns: '()', desc: '请求外层 agent 循环立即终止并返回该结果' },
+      { name: 'consume_force_finish()', params: '无', returns: 'Option<ForceFinishRequest>', returnsLinks: { ForceFinishRequest: 'type-force-finish-request' }, desc: '读并清空 force-finish 请求' },
+      { name: 'has_force_finish_request()', params: '无', returns: 'bool', desc: '是否有待处理 force-finish' },
+      { name: 'bind_steering_queue(queue)', params: 'Option<&dyn SteeringQueue>', paramsLinks: { SteeringQueue: 'type-steering-queue' }, returns: '()', desc: '绑定转向队列（None 清除）' },
+      { name: 'push_steering(message)', params: '&str', returns: '()', desc: '向绑定队列推一条转向指令（未绑定 no-op）' },
+      { name: 'drain_steering()', params: '无', returns: 'Vec<String>', desc: '取走全部待处理转向指令（未绑定返回空）' },
+      { name: 'has_steering_queue()', params: '无', returns: 'bool', desc: '是否绑定转向队列' },
+      { name: 'lifecycle(before, after, firer, body)', params: 'AgentCallbackEvent, AgentCallbackEvent, Option<&dyn AgentCallbackFirer>, F', paramsLinks: { AgentCallbackEvent: 'type-agent-callback-event' }, returns: 'T', desc: '（async，泛型）before/after 生命周期包裹：进入发 before → 跑 body → finally 恒发 after；保存并恢复 inputs 使内部覆写不影响 after——镜像 Java lifecycle' },
     ],
   },
 
@@ -1343,23 +1366,34 @@ const DOC_CORE = [
     method: '类型',
     path: 'crates/openjiuwen-core/src/foundation/llm/message.rs:232',
     summary: '工具执行结果消息：role（"tool"）+ content + tool_call_id + 可选 name / metadata。',
-    detail: '工具执行结果消息（BaseMessage 的工具消息元素）：\n'
+    highlight: true,
+    top: 4,
+    detail: '工具执行结果消息（role=\"tool\" 形态的独立结构体，与 BaseMessage 是兄弟类型、不是其元素）：\n'
       + '1. role 缺省 "tool"；tool_call_id 关联对应 ToolCall；\n'
       + '2. content 为任意 JSON（文本 / 结构化结果）；\n'
       + '3. name / metadata 可选（缺省不序列化）。\n\n'
-      + '构造：new(tool_call_id, content)（文本结果）；duplex 适配器构建工具消息也用它。',
-    fresh: true,
+      + '构造：new(tool_call_id, content)（文本结果）；duplex 适配器构建工具消息也用它。\n\n'
+      + '与 BaseMessage 的关系（形状对应）：ToolMessage 序列化后等价于一条 role=\"tool\" 的 BaseMessage——tool_to_base（message_handler_utils.rs:310）显式做这个转换：tool_call_id 必填进 Some、tool_calls/reasoning_content 置 None。',
+    detailLinks: { BaseMessage: 'type-base-message', ToolCall: 'type-tool-call' },
     request: [],
     response: [],
     fields: [
       { name: 'role', type: 'String', desc: '角色（缺省 "tool"）' },
       { name: 'content', type: 'serde_json::Value', desc: '工具结果内容' },
-      { name: 'tool_call_id', type: 'String', desc: '关联的 ToolCall id' },
+      { name: 'tool_call_id', type: 'String', desc: '关联的 ToolCall id', descLinks: { ToolCall: 'type-tool-call' } },
       { name: 'name', type: 'Option<String>', desc: '工具名（可选）' },
       { name: 'metadata', type: 'Option<serde_json::Value>', desc: '附加元数据（可选）' },
     ],
     methods: [
       { name: 'new(tool_call_id, content)', params: '&str, &str', returns: 'Self', desc: '文本结果构造' },
+    ],
+    examplesTitle: '示例',
+    examples: [
+      {
+        text: '全字段示例：tool_call_id 关联模型产出的工具调用（与 AssistantMessage.tool_calls 里的 id 对账）；content 为结构化 JSON（不限于文本）；name 与 metadata 可选。与 tool_to_base 转换对照：序列化后等价于一条 role="tool" 的 BaseMessage。',
+        links: { AssistantMessage: 'type-assistant-message', BaseMessage: 'type-base-message' },
+        code: 'let tool_message = ToolMessage {\n    role: "tool".to_string(),\n    content: serde_json::json!({\n        "output": "任务已提交后台执行",\n        "result_type": "answer",\n        "_meta": { "mcp_task_id": "task-media-42" }\n    }),\n    tool_call_id: "call_abc123".to_string(),\n    name: Some("uiagent_action".to_string()),\n    metadata: Some(serde_json::json!({ "source": "mcp-async-task" })),\n};\n\n// 序列化（线缆形态）：\n// {"role":"tool","content":{...},"tool_call_id":"call_abc123",\n//  "name":"uiagent_action","metadata":{"source":"mcp-async-task"}}\n\n// 转 BaseMessage（tool_to_base 语义）：tool_call_id 进 Some、\n// tool_calls / reasoning_content 置 None',
+      },
     ],
   },
 
@@ -1375,7 +1409,6 @@ const DOC_CORE = [
       + '2. Trace：trace 流；\n'
       + '3. Custom：自定义流。\n\n'
       + 'mode() 输出线缆值（output / trace / custom），desc() 输出人类可读描述。TaskScopedAgentSessionApi / DuplexController.stream 的 stream_modes 参数即 Vec<StreamMode>。',
-    fresh: true,
     request: [],
     response: [],
     methods: [
@@ -1396,7 +1429,6 @@ const DOC_CORE = [
       + '2. parent_to_children / child_to_parent / root_tasks：任务父子关系与根任务集合；\n'
       + '3. on_task_submitted：任务提交回调。\n\n'
       + 'AsyncTaskManager 以 Mutex 包装暴露，任务登记与状态推进都经它。',
-    fresh: true,
     request: [],
     response: [],
     fields: [
@@ -1423,7 +1455,6 @@ const DOC_CORE = [
       + '2. queries / headers：查询参数与请求头映射；\n'
       + '3. paths：URL 占位路径参数映射。\n\n'
       + 'RestfulApi::new 从 RestfulApiCard 构建，invoke 时按映射组装请求。',
-    fresh: true,
     request: [],
     response: [],
     methods: [
@@ -1441,7 +1472,6 @@ const DOC_CORE = [
     detail: 'checkpointer provider SPI（CheckpointerFactory 的注册表元素）：\n'
       + '提供类型名（"in_memory" / "persistence"）并按 conf 构建 Checkpointer。\n\n'
       + '内置两个 provider（InMemory / Persistence）由 Runner::start 注册（first-wins，宿主先注册的优先）。',
-    fresh: true,
     request: [],
     response: [],
     methods: [
@@ -1459,7 +1489,6 @@ const DOC_CORE = [
     summary: '类型别名：Arc<dyn Checkpointer>——checkpointer 的统一共享句柄。',
     detail: '类型别名：checkpointer 的统一共享句柄。\n\n'
       + 'CheckpointerFactory 的 create / get_checkpointer / get_default 与进程默认 checkpointer（get_default_checkpointer / set_default_checkpointer）都用本类型传递。',
-    fresh: true,
     request: [],
     response: [],
     defs: [
@@ -1485,7 +1514,6 @@ const DOC_CORE = [
       + '4. enable_task_persistence：任务状态跨会话持久化；\n'
       + '5. event_queue_size / event_timeout：事件队列容量与处理超时。\n\n'
       + 'AsyncTaskManager / ParallelEventQueue 构造时都持有本配置（Arc 共享）。',
-    fresh: true,
     request: [],
     response: [],
     fields: [
@@ -1510,7 +1538,6 @@ const DOC_CORE = [
       + '1. max_context_message_num：上下文消息数上限（JSON null = 用默认上限）；\n'
       + '2. default_window_round_num / default_window_message_num：上下文窗口轮次与消息预算（null = 不切片）；\n'
       + '3. enable_reload / enable_kv_cache_release：重载与 KV 缓存释放开关。',
-    fresh: true,
     request: [],
     response: [],
     fields: [
@@ -1555,7 +1582,6 @@ const DOC_CORE = [
       compress_context: { id: 'type-model-context', method: 'compress_context(processor_types, kwargs)' },
       checkpoint: 'type-shared-checkpointer',
     },
-    fresh: true,
     reviewed: true,
     request: [],
     response: [],
@@ -1628,7 +1654,6 @@ const DOC_CORE = [
       + '2. Host：SA / host 侧（forHost 捆绑）；\n'
       + '3. Worker：DA / worker 侧（会话 UA 开启时为 forWorkerUaAtomicity 捆绑）。\n\n'
       + 'DuplexReActAgent.configure 时按角色应用 DuplexDelegationRails。',
-    fresh: true,
     request: [],
     response: [],
     methods: [
@@ -1648,7 +1673,6 @@ const DOC_CORE = [
       + '2. FullSession：完整会话历史；\n'
       + '3. SincePlaceholder：自占位符以来的历史。\n\n'
       + 'serde 序列化为 SCREAMING_SNAKE_CASE（ISOLATED / FULL_SESSION / SINCE_PLACEHOLDER）。',
-    fresh: true,
     request: [],
     response: [],
   },
@@ -1673,7 +1697,6 @@ const DOC_CORE = [
       Model: 'type-model',
       ReactLoop: 'type-react-loop',
     },
-    fresh: true,
     reviewed: true,
     request: [],
     response: [],
@@ -1771,7 +1794,6 @@ const DOC_CORE = [
       ProcessorSpec: 'type-processor-spec',
       ToolCall: 'type-tool-call',
     },
-    fresh: true,
     reviewed: true,
     request: [
       { name: 'self', type: '&mut ModelContext', required: true, desc: '当前模型上下文；需要可变引用，因为异步处理器可通过 ProcessorContext 改写消息或 offload 状态', link: 'type-model-context' },
@@ -1867,7 +1889,6 @@ const DOC_CORE = [
       SessionUaGate: 'type-session-ua-gate',
       UaCommitListener: 'type-ua-commit-listener',
     },
-    fresh: true,
     reviewed: true,
     request: [],
     response: [],
@@ -1902,7 +1923,7 @@ const DOC_CORE = [
       + '1. tool_call：原始工具调用（可空）；tool_name / tool_args：工具名与参数；\n'
       + '2. tool_result / tool_msg：执行结果与工具消息（可空，before 阶段无）。\n\n'
       + '实现 EventInputs（InvokeInputs / ModelCallInputs / ToolCallInputs 三种事件输入之一）。',
-    fresh: true,
+    detailLinks: { EventInputs: { id: 'type-invoke-inputs', def: 'EventInputs' }, InvokeInputs: 'type-invoke-inputs', ModelCallInputs: 'type-model-call-inputs', ToolCallInputs: 'type-tool-call-inputs' },
     request: [],
     response: [],
     fields: [
@@ -1911,6 +1932,19 @@ const DOC_CORE = [
       { name: 'tool_args', type: 'serde_json::Value', desc: '工具参数' },
       { name: 'tool_result', type: 'Option<serde_json::Value>', desc: '执行结果（before 阶段无）' },
       { name: 'tool_msg', type: 'Option<serde_json::Value>', desc: '工具消息（before 阶段无）' },
+    ],
+    examplesTitle: '示例',
+    examples: [
+      {
+        text: '真实调用点：McpInputRespRail.before_tool_call（mcp_input_resp_rail.rs:197-205）——从 ctx.inputs 反序列化出本类型，按 tool_name 路由：拦截 submit_mcp_input_resp 虚拟工具、其余工具直接放过。tool_args 可能以 JSON 字符串形态到达（Java parseToolArgsMap 语义）。',
+        links: { McpInputRespRail: 'type-mcp-input-resp-rail' },
+        code: '// rail 内（mcp_input_resp_rail.rs:197-205 简化）\nlet Ok(inputs) = serde_json::from_value::<ToolCallInputs>(ctx.inputs.clone()) else {\n    return;\n};\nif inputs.tool_name != McpAsyncTaskContracts::SUBMIT_MCP_INPUT_RESP_TOOL {\n    return;   // 非目标工具，放行\n}\n// tool_args 可能是 JSON 字符串（Java parseToolArgsMap 语义）\nlet tool_args = match &inputs.tool_args {\n    Value::Object(m) => m.clone(),\n    Value::String(raw) if !raw.trim().is_empty() => {\n        serde_json::from_str::<Value>(raw).ok()\n            .and_then(|v| v.as_object().cloned())\n            .unwrap_or_default()\n    }\n    _ => Map::new(),\n};',
+      },
+      {
+        text: '结构体全字段示例（AfterToolCall 阶段形态：tool_call / tool_result / tool_msg 都已填）：tool_call 是模型产出的原始工具调用 JSON（含 id/type/function 嵌套）；tool_args 是参数对象；tool_result 是执行结果文本；tool_msg 是对应的 ToolMessage 序列化。',
+        links: { ToolMessage: 'type-tool-message' },
+        code: 'let inputs = ToolCallInputs {\n    tool_call: Some(json!({\n        "id": "call_abc123",\n        "type": "function",\n        "function": {\n            "name": "uiagent_action",\n            "arguments": "{\"query\": \"打开 qq 音乐\"}"\n        }\n    })),\n    tool_name: "uiagent_action".to_string(),\n    tool_args: json!({\n        "query": "打开 qq 音乐",\n        "mcp_task_id": "task-media-42"\n    }),\n    tool_result: Some(json!({\n        "output": "任务已提交后台执行",\n        "result_type": "answer"\n    })),\n    tool_msg: Some(json!({\n        "role": "tool",\n        "content": "任务已提交后台执行",\n        "tool_call_id": "call_abc123"\n    })),\n};\n\n// 序列化后经 ctx.inputs 传给 rail（跨 rail/JNI 统一 Value）\nlet value = serde_json::to_value(&inputs).unwrap();',
+      },
     ],
   },
 
@@ -2405,15 +2439,24 @@ const DOC_CORE = [
     name: 'AgentCallbackEvent（rail 回调事件）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/single_agent/rail/mod.rs:58',
-    summary: 'rail 回调事件枚举：invoke / model / tool 三族共 10 个事件点。',
-    detail: 'rail 回调事件枚举（AgentCallbackContext.event）：\n'
-      + '1. invoke 族：BeforeInvoke / AfterInvoke；\n'
-      + '2. model 族：BeforeModelCall / AfterModelCall / OnModelException；\n'
-      + '3. tool 族：BeforeToolCall / AfterToolCall / OnToolException；\n'
-      + '4. 附加（无 AgentRail hook）：BeforeTaskIteration / AfterTaskIteration。',
+    summary: 'rail 回调事件枚举：invoke / model / tool 三族共 10 个事件点（其中 8 个有 AgentRail hook）。',
+    detail: 'rail 回调事件枚举（AgentCallbackContext.event 的取值，fire 逐事件触发注册 rails）：\n'
+      + '三族 10 个事件点：invoke 族（BeforeInvoke / AfterInvoke）、model 族（BeforeModelCall / AfterModelCall / OnModelException）、tool 族（BeforeToolCall / AfterToolCall / OnToolException）、附加 2 个无 AgentRail hook 的任务迭代事件（BeforeTaskIteration / AfterTaskIteration——只用于内部循环节奏，rail 收不到）。\n\n'
+      + '每个事件的 payload（inputs）不同：invoke → InvokeInputs；model → ModelCallInputs；tool → ToolCallInputs（跨 rail/JNI 边界统一序列化为 serde_json::Value）。',
+    detailLinks: { AgentCallbackContext: 'type-agent-callback-context', AgentRail: 'type-agent-rail', InvokeInputs: 'type-invoke-inputs', ModelCallInputs: 'type-model-call-inputs', ToolCallInputs: 'type-tool-call-inputs' },
     fresh: true,
+    noIo: true,
     request: [],
     response: [],
+    fieldsTitle: '事件点（10 个变体）',
+    fields: [
+      { name: 'BeforeInvoke / AfterInvoke', type: 'invoke 族', desc: 'invoke 前后（payload：InvokeInputs）' },
+      { name: 'BeforeModelCall / AfterModelCall', type: 'model 族', desc: '模型调用前后（payload：ModelCallInputs；Before 阶段 response 无）' },
+      { name: 'OnModelException', type: 'model 族', desc: '模型异常（rail 可 request_retry）' },
+      { name: 'BeforeToolCall / AfterToolCall', type: 'tool 族', desc: '工具调用前后（payload：ToolCallInputs）' },
+      { name: 'OnToolException', type: 'tool 族', desc: '工具异常（rail 可 request_retry）' },
+      { name: 'BeforeTaskIteration / AfterTaskIteration', type: '附加（无 AgentRail hook）', desc: '任务迭代节奏事件——rail 收不到，仅内部循环使用' },
+    ],
   },
 
   {
@@ -2480,10 +2523,43 @@ const DOC_CORE = [
     path: 'crates/openjiuwen-core/src/duplexagent/duplex_controller.rs:1245',
     summary: 'DuplexController.stream 的返回流类型（并行/非并行统一出口）。',
     detail: 'DuplexController.stream 的返回流类型（并行 / 非并行分支的统一出口）：\n'
-      + '并行路径产出多会话并行合并的事件流；非并行路径单流直出。调用方按 OutputSchema 消费。',
+      + '并行路径产出多会话并行合并的事件流；非并行路径单流直出。调用方按 OutputSchema 消费。\n\n'
+      + '并行/非并行的语义差异（parallel 标志）：并行路径抑制 ALL_TASKS_PROCESSED 块，以 task_completion / task_interaction / task_failed（task_id 匹配 stream_task_id）为终结信号；非并行路径以 ALL_TASKS_PROCESSED 为终结信号且不 pin 流引用。\n\n'
+      + '消费方式：next()（hasNext+next 合并的异步拉取，非控制器帧包成合成 wrapper chunk）或 next_frame()（保帧拉取，raw llm_output 增量原样透传——demo 边界 SSE 区分依赖帧身份）。',
+    detailLinks: { OutputSchema: 'type-output-schema', DuplexController: 'type-duplex-controller', next: { id: 'type-parallel-controller-stream', method: 'next()' }, next_frame: { id: 'type-parallel-controller-stream', method: 'next_frame()' } },
     fresh: true,
-    request: [],
-    response: [],
+    fields: [
+      { name: 'rx', type: 'ReceiverStream<OutputSchema>', typeLinks: { OutputSchema: 'type-output-schema' }, desc: '会话流接收器（从 writer manager 取出，单消费者）' },
+      { name: 'controller', type: 'Arc<DuplexController>', typeLinks: { DuplexController: 'type-duplex-controller' }, desc: '所属控制器' },
+      { name: 'agent_id', type: 'String', desc: '所属 agent' },
+      { name: 'session_id', type: 'String', desc: '会话 id' },
+      { name: 'stream_task_id', type: 'String', desc: '并行模式的流任务 id（终结信号按此匹配；非并行路径为空串）' },
+      { name: 'parallel', type: 'bool', desc: '是否并行模式（决定 ALL_TASKS_PROCESSED 抑制与终结信号语义）' },
+      { name: 'next_item', type: 'Option<ControllerOutputChunk>', typeLinks: { ControllerOutputChunk: 'type-controller-output-chunk' }, desc: '缓冲的下一项（None = 尚未拉取）' },
+      { name: 'done', type: 'bool', desc: '流是否已结束' },
+      { name: 'finish_after_next', type: 'bool', desc: '缓冲项是否为终结块——先产出一次再结束' },
+    ],
+    methods: [
+      { name: 'new(rx, controller, agent_id, session_id, stream_task_id)', params: 'mpsc::Receiver<OutputSchema>, Arc<DuplexController>, String, String, String', paramsLinks: { OutputSchema: 'type-output-schema', DuplexController: 'type-duplex-controller' }, returns: 'Self', desc: '（crate 内）并行模式构造' },
+      { name: 'new_non_parallel(rx, controller, agent_id, session_id)', params: 'mpsc::Receiver<OutputSchema>, Arc<DuplexController>, String, String', paramsLinks: { OutputSchema: 'type-output-schema', DuplexController: 'type-duplex-controller' }, returns: 'Self', desc: '（crate 内）非并行模式构造：stream_task_id 为空串，终结信号 ALL_TASKS_PROCESSED，不 pin 流引用' },
+      { name: 'with_mode(...)', params: 'rx, controller, agent_id, session_id, stream_task_id, parallel', returns: 'Self', desc: '【私有】统一构造入口：包装 ReceiverStream、初始化 next_item=None / done=false / finish_after_next=false' },
+      { name: 'next()', params: '无', returns: 'Result<Option<ControllerOutputChunk>, BaseError>', returnsLinks: { ControllerOutputChunk: 'type-controller-output-chunk' }, desc: '（pub async）合并 hasNext+next 的异步拉取：返回下一块，流结束返回 Ok(None)；suppress 块跳过；终结块产出一次后结束；非控制器帧包成合成 wrapper chunk——需要帧身份契约用 next_frame' },
+      { name: 'next_frame()', params: '无', returns: 'Result<Option<StreamFrame>, BaseError>', returnsLinks: { StreamFrame: { id: 'type-parallel-controller-stream', def: 'StreamFrame' } }, desc: '（pub async）保帧拉取：仅 ControllerOutputChunk 重建，其他项原样透传（StreamFrame::Raw）——raw llm_output 增量不变成合成块，demo 边界按帧身份过滤依赖此语义', descLinks: { StreamFrame: { id: 'type-parallel-controller-stream', def: 'StreamFrame' }, ControllerOutputChunk: 'type-controller-output-chunk' } },
+      { name: 'finish_stream()', params: '无', returns: '()', desc: '【私有】终结流：done 置位（幂等，重复调用 no-op）→ spawn run_finish_cleanup 后台清理' },
+      { name: 'run_finish_cleanup(controller, agent_id, session_id, stream_task_id, parallel)', params: '&Arc<DuplexController>, &str, &str, &str, bool', paramsLinks: { DuplexController: 'type-duplex-controller' }, returns: '()', desc: '【私有】共享清理体（finish_stream 与 Drop 共用）：并行路径从调度器解析 task-scoped session → release_stream_ref（解绑+注销+cleanup_session/cleanup_task），会话已消失时降级为引用释放+退订防计数泄漏；非并行路径无引用可释放，直接 cleanup_session（移除任务+保存 task-manager 状态+退订+丢调度器会话）' },
+      { name: 'drop()', params: '无', returns: '无', desc: 'Drop 实现：流未结束（done=false）时 done 置位并 spawn run_finish_cleanup（Drop 不能 await，故清理体 spawn）；已结束则 no-op——消费方提前丢弃流也能触发与 finish_stream 相同的清理' },
+    ],
+    defsTitle: '相关定义',
+    defs: [
+      {
+        name: 'StreamFrame',
+        path: 'crates/openjiuwen-core/src/duplexagent/duplex_controller.rs:1217',
+        desc: '流帧的两种形态（next_frame 的返回项）：Chunk = 真实 controller_output 帧解析出的类型化块；Raw = 其他帧（llm_output / agent_stream_event 等）原样保留。into_chunk() 展平：Chunk 原样返回；Raw 包成合成 wrapper chunk（index=0、type_ 取原帧 type_、data=[DataFrame::json(payload)]、metadata=None）——next() 历史上就是这样包装非控制器帧的。需要区分帧身份的调用方（demo 边界 SSE 过滤）用 next_frame 直接 match 枚举。',
+        descLinks: { ControllerOutputChunk: 'type-controller-output-chunk', OutputSchema: 'type-output-schema', next_frame: { id: 'type-parallel-controller-stream', method: 'next_frame()' }, next: { id: 'type-parallel-controller-stream', method: 'next()' } },
+        code: 'pub enum StreamFrame {\n    /// 真实 controller_output 帧，解析成类型化 chunk\n    Chunk(ControllerOutputChunk),\n    /// 其他帧（llm_output、agent_stream_event…）原样保留\n    Raw(OutputSchema),\n}',
+        codeLinks: { ControllerOutputChunk: 'type-controller-output-chunk', OutputSchema: 'type-output-schema' },
+      },
+    ],
   },
 {
     id: 'type-agent-session',
@@ -2589,17 +2665,28 @@ const DOC_CORE = [
     method: '类型',
     path: 'crates/openjiuwen-core/src/controller/schema/data_frame.rs:6',
     summary: '输入数据帧枚举：Text / File（bytes 或 uri）/ Json。',
+    highlight: true,
+    top: 5,
     detail: '输入数据帧（InputEvent.input_data 的元素）：\n'
       + '1. Text：文本帧；\n'
       + '2. File：文件帧（name + mime_type + bytes 或 uri）；\n'
       + '3. Json：JSON 帧。',
-    fresh: true,
+    detailLinks: { InputEvent: 'type-input-event' },
     request: [],
     response: [],
     fields: [
       { name: 'Text', type: '{ text: String }', desc: '文本帧' },
       { name: 'File', type: '{ name, mime_type, bytes?, uri? }', desc: '文件帧' },
       { name: 'Json', type: '{ data: Value }', desc: 'JSON 帧' },
+    ],
+    methods: [
+      { name: 'text(text)', params: '&str', returns: 'Self', desc: '文本帧构造' },
+      { name: 'json(data)', params: 'serde_json::Value', returns: 'Self', desc: 'JSON 帧构造' },
+      { name: 'file(name, mime)', params: '&str, &str', returns: 'Self', desc: '文件帧构造（bytes/uri 均空——占位形态）' },
+      { name: 'file_with_bytes(name, mime, bytes)', params: '&str, &str, Vec<u8>', returns: 'Self', desc: '内存字节文件帧（镜像 java FileDataFrame(name, mimeType, bytes, null)）' },
+      { name: 'file_with_uri(name, mime, uri)', params: '&str, &str, &str', returns: 'Self', desc: 'URI 文件帧（镜像 java FileDataFrame(name, mimeType, null, uri)）' },
+      { name: 'type_name()', params: '无', returns: '&\'static str', desc: '帧类型名："text" / "file" / "json"（镜像 java getType，与 serde tag 值一致）' },
+      { name: 'as_text()', params: '无', returns: 'Option<&str>', desc: 'Text 帧取文本；其他帧 None' },
     ],
   },
 
@@ -2621,6 +2708,15 @@ const DOC_CORE = [
       { name: 'query_payload', type: 'Option<serde_json::Value>', desc: '原始查询 payload' },
       { name: 'conversation_id', type: 'Option<String>', desc: '会话 id' },
       { name: 'result', type: 'Option<serde_json::Value>', desc: 'invoke 结果' },
+    ],
+    defsTitle: '相关定义',
+    defs: [
+      {
+        name: 'EventInputs',
+        path: 'crates/openjiuwen-core/src/single_agent/rail/mod.rs:85',
+        desc: '事件输入载荷的 marker trait（Java EventInputs 空接口镜像）：InvokeInputs / ModelCallInputs / ToolCallInputs 三类事件输入都实现它；跨 rail / JNI 边界统一序列化为 serde_json::Value，三个类型化结构体是 serde (de)serializable 辅助。',
+        code: 'pub trait EventInputs: Serialize {}',
+      },
     ],
   },
 
@@ -2718,19 +2814,55 @@ const DOC_CORE = [
     method: '类型',
     path: 'crates/openjiuwen-core/src/duplexagent/ability/duplex_mcp_tool_adapter.rs:48',
     summary: 'MCP duplex 适配器：AsyncMcpTool 缓存 + 结果 sink + 提示词配置（MCP 工具分发分支）。',
+    highlight: true,
+    top: 7,
     detail: 'MCP duplex 适配器（DuplexAbilityManager.mcp_tool_adapter）：\n'
       + '1. duplex_mcp_tool_cache：AsyncMcpTool 包装缓存（按工具卡 id）；\n'
       + '2. mcp_async_task_result_sink / mcp_async_task_prompt_config：异步任务结果 sink 与提示词配置；\n'
       + '3. 整个 MCP 工具分发分支：invoke_registered_tool / resolve_duplex_mcp_tool / resolve_task_client_capabilities 等。\n\n'
       + 'task 视图来源：resolve_duplex_mcp_tool / resolve_task_client_capabilities 优先取 McpTool 注册点携带的 task 视图（sse / streamable_http 门面自身的 McpTaskClientCapabilities impl，带 lock / 超时 / 重连 + 读重放）；携带视图为 None 时（stdio / openapi / playwright / 自定义 provider）才 McpTaskClient::new(client) 现包 fallback。',
-    detailLinks: { DuplexAbilityManager: 'type-duplex-ability-manager' },
-    fresh: true,
+    detailLinks: { DuplexAbilityManager: 'type-duplex-ability-manager', McpTaskClient: 'type-mcp-task-client', AsyncMcpTool: 'type-async-mcp-tool', McpTaskClientCapabilities: 'type-mcp-task-client-capabilities', McpTool: 'type-mcp-tool', McpServerConfig: 'type-mcp-server-config' },
     request: [],
     response: [],
     fields: [
       { name: 'duplex_mcp_tool_cache', type: 'Mutex<HashMap<String, Arc<AsyncMcpTool>>>', desc: 'AsyncMcpTool 包装缓存', typeLinks: { AsyncMcpTool: 'type-async-mcp-tool' } },
       { name: 'mcp_async_task_result_sink', type: 'Mutex<Option<Arc<dyn McpAsyncTaskResultSink>>>', desc: '异步任务结果 sink', typeLinks: { McpAsyncTaskResultSink: 'type-mcp-async-task-result-sink' } },
       { name: 'mcp_async_task_prompt_config', type: 'Mutex<McpAsyncTaskPromptConfig>', desc: '提示词配置', typeLinks: { McpAsyncTaskPromptConfig: 'type-mcp-async-task-prompt-config' } },
+    ],
+    methodsTitle: '主要方法',
+    methods: [
+      { name: 'new()', params: '无', returns: 'Self', desc: '默认构造（空缓存 + 空 sink + 默认提示词配置）' },
+      { name: 'set_mcp_async_task_result_sink(sink) / get_mcp_async_task_result_sink()', params: 'Option<Arc<dyn McpAsyncTaskResultSink>> / 无', paramsLinks: { McpAsyncTaskResultSink: 'type-mcp-async-task-result-sink' }, returns: '() / Option<Arc<dyn McpAsyncTaskResultSink>>', returnsLinks: { McpAsyncTaskResultSink: 'type-mcp-async-task-result-sink' }, desc: '安装/清除或读取异步任务结果 sink' },
+      { name: 'set_mcp_async_task_prompt_config(config) / get_mcp_async_task_prompt_config()', params: 'McpAsyncTaskPromptConfig / 无', paramsLinks: { McpAsyncTaskPromptConfig: 'type-mcp-async-task-prompt-config' }, returns: '() / McpAsyncTaskPromptConfig', returnsLinks: { McpAsyncTaskPromptConfig: 'type-mcp-async-task-prompt-config' }, desc: '设置/读取提示词配置' },
+      { name: 'assemble_tool_kwargs(session, ctx)', params: 'Option<&Session>, Option<&AgentCallbackContext>', paramsLinks: { Session: 'type-session', AgentCallbackContext: 'type-agent-callback-context' }, returns: 'AsyncTaskKwargs', returnsLinks: { AsyncTaskKwargs: { id: 'type-async-mcp-tool', def: 'AsyncTaskKwargs' } }, desc: '（async）组装 AsyncTaskKwargs：response_meta_sink 新建共享 map、session 非空才填 kwargs.session（mcp.task 直连链要求 session）' },
+      { name: 'invoke_resolved_tool(tool_call, tool_args, session, invoke_kwargs, tool)', params: '&ToolCall, &Value, Option<&Session>, &AsyncTaskKwargs, Arc<dyn Tool>', paramsLinks: { ToolCall: 'type-tool-call', Session: 'type-session', AsyncTaskKwargs: { id: 'type-async-mcp-tool', def: 'AsyncTaskKwargs' }, Tool: 'type-tool-trait' }, returns: 'ToolExecutionEntry', returnsLinks: { ToolExecutionEntry: { id: 'type-duplex-mcp-tool-adapter', def: 'ToolExecutionEntry' } }, desc: '（async）对已解析的工具执行：先 resolve_duplex_mcp_tool 升级再 invoke_tool_direct', descLinks: { resolve_duplex_mcp_tool: { id: 'type-duplex-mcp-tool-adapter', method: 'resolve_duplex_mcp_tool(tool)' } } },
+      { name: 'invoke_registered_tool(tool_call, tool_args, session, invoke_kwargs, tag)', params: '&ToolCall, &Value, Option<&Session>, &AsyncTaskKwargs, Option<&str>', paramsLinks: { ToolCall: 'type-tool-call', Session: 'type-session', AsyncTaskKwargs: { id: 'type-async-mcp-tool', def: 'AsyncTaskKwargs' } }, returns: 'ToolExecutionEntry', returnsLinks: { ToolExecutionEntry: { id: 'type-duplex-mcp-tool-adapter', def: 'ToolExecutionEntry' } }, desc: '（async）注册表工具执行入口：resolve_mcp_tool_by_name 查找 → invoke_resolved_tool；找不到返回错误条目', descLinks: { resolve_mcp_tool_by_name: { id: 'type-duplex-mcp-tool-adapter', method: 'resolve_mcp_tool_by_name(base, tool_name, tag)' } } },
+      { name: 'resolve_duplex_mcp_tool(tool)', params: '&Arc<dyn Tool>', paramsLinks: { Tool: 'type-tool-trait' }, returns: 'Arc<dyn Tool>', returnsLinks: { Tool: 'type-tool-trait' }, desc: '升级 McpTool → AsyncMcpTool（缓存按工具卡 id）：优先 McpTool 注册点携带的 task 视图（门面自身 impl），None 时 McpTaskClient::new 现包 fallback', descLinks: { AsyncMcpTool: 'type-async-mcp-tool', McpTaskClient: 'type-mcp-task-client' } },
+      { name: 'resolve_mcp_tool_by_name(base, tool_name, tag)', params: '&BaseAbilityManager, &str, Option<&str>', paramsLinks: { BaseAbilityManager: 'type-base-ability-manager' }, returns: 'Option<Arc<dyn Tool>>', returnsLinks: { Tool: 'type-tool-trait' }, desc: '（async）按工具名解析 MCP 工具：遍历 ability 的 McpServerConfig → 复合 tool_id 查注册表（tag 命中优先），再退 get_mcp_tool', descLinks: { McpServerConfig: 'type-mcp-server-config' } },
+      { name: 'resolve_task_client_capabilities(base, tool_name, agent_tag)', params: '&BaseAbilityManager, &str, Option<&str>', paramsLinks: { BaseAbilityManager: 'type-base-ability-manager' }, returns: 'Option<Arc<dyn McpTaskClientCapabilities>>', returnsLinks: { McpTaskClientCapabilities: 'type-mcp-task-client-capabilities' }, desc: '（async）resume 时 getTask 探测的 task 客户端解析：resolve_mcp_tool_by_name → McpTool 携带视图优先、fallback 现包' },
+      { name: 'execute_single_tool_call(base, tool_call, tool_args, session, tag, invoke_kwargs, ability)', params: '&BaseAbilityManager, &ToolCall, &Value, Option<&Session>, Option<&str>, &AsyncTaskKwargs, Option<&Ability>', paramsLinks: { BaseAbilityManager: 'type-base-ability-manager', ToolCall: 'type-tool-call', Session: 'type-session', AsyncTaskKwargs: { id: 'type-async-mcp-tool', def: 'AsyncTaskKwargs' }, Ability: { id: 'type-duplex-mcp-tool-adapter', def: 'Ability' } }, returns: 'ToolExecutionEntry', returnsLinks: { ToolExecutionEntry: { id: 'type-duplex-mcp-tool-adapter', def: 'ToolExecutionEntry' } }, desc: '（async）单工具调用分发主入口：能力匹配 + MCP 分支（invoke_registered_tool）', descLinks: { invoke_registered_tool: { id: 'type-duplex-mcp-tool-adapter', method: 'invoke_registered_tool(tool_call, tool_args, session, invoke_kwargs, tag)' } } },
+    ],
+    privateMethodsTitle: '模块函数（2）',
+    privateMethods: [
+      { name: 'invoke_tool_direct(executable, tool_call, tool_args, session, invoke_kwargs)', params: '&Arc<dyn Tool>, &ToolCall, &Value, Option<&Session>, &AsyncTaskKwargs', paramsLinks: { Tool: 'type-tool-trait', ToolCall: 'type-tool-call', Session: 'type-session', AsyncTaskKwargs: { id: 'type-async-mcp-tool', def: 'AsyncTaskKwargs' } }, returns: 'ToolExecutionEntry', returnsLinks: { ToolExecutionEntry: { id: 'type-duplex-mcp-tool-adapter', def: 'ToolExecutionEntry' } }, desc: '（async，模块级自由函数）直接执行工具并收集 ToolExecutionEntry', descLinks: { ToolExecutionEntry: { id: 'type-duplex-mcp-tool-adapter', def: 'ToolExecutionEntry' } } },
+      { name: 'get_tool_from_resource_mgr(tool_id, tag)', params: '&str, Option<&str>', returns: 'Option<Arc<dyn Tool>>', returnsLinks: { Tool: 'type-tool-trait' }, desc: '（async，模块级）从 Runner::global() ResourceMgr 按 id 查工具', descLinks: { ResourceMgr: 'type-resource-mgr' } },
+    ],
+    defsTitle: '相关定义',
+    defs: [
+      {
+        name: 'Ability',
+        path: 'crates/openjiuwen-core/src/single_agent/ability.rs:28',
+        desc: '能力条目枚举（BaseAbilityManager 注册表元素）：Tool(ToolCard) / Workflow(JSON) / Agent(AgentCard) / Mcp(McpServerConfig JSON)。MCP 分支的分发以 Mcp 变体里的 server 配置为解析依据。',
+        code: 'pub enum Ability {\n    Tool(ToolCard),\n    Workflow(serde_json::Value),\n    Agent(AgentCard),\n    Mcp(serde_json::Value),\n}',
+      },
+      {
+        name: 'ToolExecutionEntry',
+        path: 'crates/openjiuwen-core/src/single_agent/ability.rs:562',
+        desc: '单工具执行结果条目（invoke_resolved_tool / invoke_registered_tool / execute_single_tool_call 的返回）：result = 工具结果 JSON；tool_message = 可选的 ToolMessage（供上下文回填）。',
+        descLinks: { ToolMessage: 'type-tool-message' },
+        code: 'pub struct ToolExecutionEntry {\n    pub result: serde_json::Value,\n    pub tool_message: Option<ToolMessage>,\n}',
+        codeLinks: { ToolMessage: 'type-tool-message' },
+      },
     ],
   },
 
@@ -3043,20 +3175,32 @@ const DOC_CORE = [
     method: '类型',
     path: 'crates/openjiuwen-core/src/foundation/llm/message.rs:40',
     summary: 'LLM 响应消息：role（"assistant"）+ content + tool_calls + usage + finish_reason。',
+    highlight: true,
+    top: 2,
     detail: 'LLM 响应消息（Model.invoke 的返回类型）：\n'
       + '1. tool_calls：模型产出的工具调用；\n'
       + '2. usage_metadata / finish_reason：用量与结束原因；\n'
       + '3. reasoning_content / prompt_token_ids / completion_token_ids / logprobs：推理与 token 级信息。',
-    fresh: true,
     request: [],
     response: [],
     fields: [
       { name: 'role', type: 'String', desc: '角色（缺省 "assistant"）' },
       { name: 'content', type: 'serde_json::Value', desc: '内容' },
       { name: 'tool_calls', type: 'Option<Vec<ToolCall>>', desc: '工具调用', typeLinks: { ToolCall: 'type-tool-call' } },
-      { name: 'usage_metadata / finish_reason', type: 'Option<UsageMetadata> / Option<String>', desc: '用量 / 结束原因' },
+      { name: 'usage_metadata / finish_reason', type: 'Option<UsageMetadata> / Option<String>', typeLinks: { UsageMetadata: 'type-usage-metadata' }, desc: '用量 / 结束原因' },
       { name: 'reasoning_content', type: 'Option<String>', desc: '推理内容' },
       { name: 'prompt_token_ids / completion_token_ids / logprobs', type: 'Option<...>', desc: 'token 级信息' },
+      { name: 'name', type: 'Option<String>', desc: '可选名字（serde default + skip_serializing_if None）' },
+      { name: 'metadata', type: 'Option<serde_json::Value>', desc: '附加元数据（透传）' },
+      { name: 'parser_content', type: 'Option<serde_json::Value>', desc: '输出解析器回填槽（镜像 java AssistantMessage.parserContent）——rust 仅 JSON 透传、java 输出解析层填充；没有它解析结果会在 serde 边界被静默丢弃' },
+    ],
+    methodsTitle: '主要方法',
+    methods: [
+      { name: 'new(content)', params: '&str', returns: 'Self', desc: '构造：role=assistant、content 为字符串、finish_reason=Some("stop")' },
+      { name: 'with_tool_calls(content, tool_calls)', params: '&str, Vec<ToolCall>', paramsLinks: { ToolCall: 'type-tool-call' }, returns: 'Self', desc: '带工具调用的构造：tool_calls 填上、finish_reason=None' },
+      { name: 'content_str()', params: '无', returns: 'String', desc: 'content 取字符串（非 String 形态 to_string）' },
+      { name: 'has_tool_calls()', params: '无', returns: 'bool', desc: 'tool_calls 非空判定' },
+      { name: 'to_api_dict()', params: '无', returns: 'Value', desc: '转 OpenAI API 形态 dict：role/content + name（有则带）+ tool_calls（转 id/type/function 嵌套）+ usage_metadata（to_json）' },
     ],
   },
 
@@ -3273,11 +3417,44 @@ const DOC_CORE = [
     method: '类型',
     path: 'crates/openjiuwen-core/src/foundation/llm/chunk.rs:8',
     summary: '助手消息流式增量块（Model.stream 的元素）。',
+    highlight: true,
+    top: true,
     detail: '助手消息流式增量块（Model.stream 的流元素）：\n'
-      + '流式输出按 chunk 增量产出，调用方汇总为 AssistantMessage。',
-    fresh: true,
+      + '流式输出按 chunk 增量产出，调用方经 add()/merge_chunks 汇总为 AssistantMessage。每个 SSE 增量一个 chunk，字段全为 Option——消费方按「字段非空」判断这一增量是什么（content 正文 / reasoning_content 推理 / tool_calls 工具调用 / usage_metadata 用量 / finish_reason 结束原因）。\n\n'
+      + '合并契约（add，镜像 java merge）：content / reasoning_content 拼接；tool_calls 按 index 合并 delta（LLM 流把一次工具调用的 name/id/arguments 拆成多片带 index 的 delta，必须按槽合并而不是追加）；usage_metadata / finish_reason / parser_content / role / name / metadata 后者胜（finish_reason 与 usage 通常只在最后一个 chunk 上）。',
+    detailLinks: { AssistantMessage: 'type-assistant-message', ToolCall: 'type-tool-call', UsageMetadata: 'type-usage-metadata', add: { id: 'type-assistant-message-chunk', method: 'add(other)' } },
     request: [],
     response: [],
+    fields: [
+      { name: 'content', type: 'Option<String>', desc: '正文增量（→ llm_output 帧）' },
+      { name: 'reasoning_content', type: 'Option<String>', desc: '推理增量（→ llm_reasoning 帧；仅带推理能力的模型吐）' },
+      { name: 'tool_calls', type: 'Option<Vec<ToolCall>>', typeLinks: { ToolCall: 'type-tool-call' }, desc: '工具调用增量（带 index 的 delta 片，按槽合并）' },
+      { name: 'usage_metadata', type: 'Option<UsageMetadata>', typeLinks: { UsageMetadata: 'type-usage-metadata' }, desc: '用量（通常只在最后一个 chunk——add 聚合时后者覆盖前者、不累加；对照 content 的拼接与 tool_calls 的按 index 并槽）' },
+      { name: 'finish_reason', type: 'Option<String>', desc: '结束原因（"stop" / "tool_calls" / "length" / "content_filter"，最后一个 SSE chunk 携带——没有它宿主无法判断流如何结束）——点跳下方四个值的下游含义', descLinks: { '下方四个值的下游含义': { id: 'type-assistant-message-chunk', ex: 'finish-reason-detail' } } },
+      { name: 'prompt_token_ids / completion_token_ids', type: 'Option<Vec<u32>>', desc: '提示/补全 token id（透传字段）——点跳下方详解', descLinks: { '下方详解': { id: 'type-assistant-message-chunk', ex: 'token-ids-detail' } } },
+      { name: 'logprobs', type: 'Option<Value>', desc: '对数概率（透传）' },
+      { name: 'role / name / metadata', type: 'Option<String> / Option<String> / Option<Value>', desc: '继承自 AssistantMessage 的透传字段（流式 chunk 通常缺省；serde skip_serializing_if None）', descLinks: { AssistantMessage: 'type-assistant-message' } },
+      { name: 'parser_content', type: 'Option<Value>', desc: '输出解析器回填槽（java 输出解析层填充；add 后者胜）' },
+    ],
+    methodsTitle: '主要方法',
+    methods: [
+      { name: 'empty()', params: '无', returns: 'Self', desc: '全 None 空块（聚合起点）' },
+      { name: 'add(other)', params: '&AssistantMessageChunk', returns: '()', desc: '聚合另一个 chunk 进自身：content/reasoning 拼接；tool_calls 按 index 合并 delta（不足的槽位补空 ToolCall 再按字段填）；usage/finish_reason/parser_content/role/name/metadata 后者胜' },
+      { name: 'merge_chunks(chunks)', params: '&[AssistantMessageChunk]', returns: 'Self', desc: '（自由函数，:176）批量聚合——支持 chunk + chunk 语法，内部循环 add' },
+    ],
+    examplesTitle: '详解',
+    examples: [
+      {
+        exId: 'finish-reason-detail',
+        text: 'finish_reason 四个值的下游含义（OpenAI 兼容流式 API 的标准枚举——描述「模型为什么停止生成」）：\n**stop**：自然说完（命中 stop token）→ 回合正常收尾、结果完整；\n**tool_calls**：模型决定调用工具、文本生成到此为止 → react 循环进入工具执行阶段（关键分叉）；\n**length**：达到 max_tokens 上限被截断 → 内容不完整，需截断提示/继续策略，不能当完整回答；\n**content_filter**：被安全过滤器拦截 → 走拦截处理，不能正常呈现。\n\n没有这个字段，消费方只能看到文本流结束、不知道为什么结束。rust 兜底：inference_affinity_client.resolve_finish_reason——供应商没吐 finish_reason 但带了 tool_calls 时推断为 "tool_calls"，保证工具分叉永远可识别。',
+        code: '// 四个值 → 下游处理\n// stop           → 自然收尾（结果完整）\n// tool_calls     → 进入工具执行阶段\n// length         → max_tokens 截断（内容不完整）\n// content_filter → 安全拦截（中止呈现）\n\n// rust 兜底（inference_affinity_client.rs:129-132）\nfn resolve_finish_reason(finish_reason: Option<&str>, tool_calls: &[ToolCall]) -> String {\n    if let Some(fr) = finish_reason { return fr.to_string(); }\n    if !tool_calls.is_empty() { return "tool_calls".to_string(); }  // 推断\n    String::new()\n}',
+      },
+      {
+        exId: 'token-ids-detail',
+        text: 'prompt_token_ids / completion_token_ids（及 logprobs）——纯透传字段：\n**用途**：① 与 logprobs 对齐——每个对数概率条目对应一个 token，token id 是条目的对齐键；② 精确计费/审计——token id 能精确还原分词，比事后按文本重新切词准；③ 调试/研究——直接观察模型吐出的 token 序列。\n**本仓处理**：serde #[serde(default)] 透传——供应商吐了就过境（JNI/JSON）不丢、不吐就是 None；add() 聚合时不碰这三个字段（不合并、不覆盖），它们只活在原始 chunk 上，供下游（Java 宿主 / 监控层）精确对账使用。',
+        code: '// 透传约定：原始 chunk 上存在、聚合结果不保留\n#[serde(default)]\npub prompt_token_ids: Option<Vec<u32>>,\n#[serde(default)]\npub completion_token_ids: Option<Vec<u32>>,\n#[serde(default)]\npub logprobs: Option<serde_json::Value>,\n\n// add() 合并清单：content/reasoning 拼接、tool_calls 按 index 并槽、\n//   usage/finish_reason/parser_content/role/name/metadata 后者覆盖——\n//   唯独不碰 prompt_token_ids / completion_token_ids / logprobs',
+      },
+    ],
   },
 {
     id: 'type-event',
@@ -3286,15 +3463,17 @@ const DOC_CORE = [
     method: '类型',
     path: 'crates/openjiuwen-core/src/controller/schema/event.rs:16',
     summary: '控制器事件基座：event_type + event_id + metadata（InputEvent 等 flatten 内嵌）。',
+    highlight: true,
+    top: 4,
     detail: '控制器事件基座（jiuwen-va 22 文件引用）：\n'
       + '1. event_type：事件类型；event_id：事件 id（Uuid 生成）；\n'
       + '2. metadata：附加元数据（可选）。\n\n'
       + 'InputEvent 等具体事件 flatten 内嵌本基座。',
-    fresh: true,
+    detailLinks: { InputEvent: 'type-input-event', EventType: 'type-event-type' },
     request: [],
     response: [],
     fields: [
-      { name: 'event_type', type: 'EventType', desc: '事件类型' },
+      { name: 'event_type', type: 'EventType', typeLinks: { EventType: 'type-event-type' }, desc: '事件类型' },
       { name: 'event_id', type: 'String', desc: '事件 id（Uuid）' },
       { name: 'metadata', type: 'Option<serde_json::Value>', desc: '附加元数据' },
     ],
@@ -3535,11 +3714,34 @@ const DOC_CORE = [
     method: '类型',
     path: 'crates/openjiuwen-core/src/controller/schema/event_type.rs:12',
     summary: '事件类型枚举：Input / TaskInteraction / TaskCompletion / TaskFailed / FollowUp 等。',
+    highlight: true,
+    top: 6,
     detail: '事件类型枚举（Event.event_type 的取值）：\n'
-      + 'Input / TaskInteraction / TaskCompletion / TaskFailed / FollowUp（对应 ControllerEvent 五个变体）。',
-    fresh: true,
+      + 'Input / TaskInteraction / TaskCompletion / TaskFailed / FollowUp（对应 ControllerEvent 五个变体）。注意 java EventType 只有 4 个变体（无 FollowUp）——follow_up 是 rust 独有扩展，用于控制器的追问循环，java 侧不会产出。',
+    detailLinks: { Event: 'type-event' },
+    noIo: true,
     request: [],
     response: [],
+    fieldsTitle: '变体（5 个）',
+    fields: [
+      { name: 'Input', type: '"input"', desc: '输入事件（用户/合成输入进控制器）' },
+      { name: 'TaskInteraction', type: '"task_interaction"', desc: '任务交互事件' },
+      { name: 'TaskCompletion', type: '"task_completion"', desc: '任务完成事件' },
+      { name: 'TaskFailed', type: '"task_failed"', desc: '任务失败事件' },
+      { name: 'FollowUp', type: '"follow_up"', desc: '追问事件（rust 独有扩展，java 无此变体）' },
+    ],
+    methods: [
+      { name: 'as_str()', params: '无', returns: '&\'static str', desc: '变体 → 线缆字符串（"input" / "task_interaction" / "task_completion" / "task_failed" / "follow_up"）' },
+      { name: 'from_str(value)', params: '&str', returns: 'Option<Self>', desc: '线缆字符串 → 变体；未知值返回 None（rust 惯例，调用方自决处理；镜像 java fromValue——java 是 IllegalArgumentException）' },
+    ],
+    examplesTitle: '示例',
+    examples: [
+      {
+        text: '五个变体分两类：Input 是「钥匙」（驱动 react），其余四个是「任务结算流帧」（不跑模型）。\n\n**Input**：一切进入控制器的输入——用户输入（InputEvent::from_user_input / from_text / from_json，event.rs:44/51）与合成进度事件（McpAsyncTaskProgressEventPublisher 造的合成 InputEvent）；事件队列路由到 handle_input——唯一会发起一轮 react 的入口。\n\n**TaskCompletion**：任务跑完的终态——Controller.invoke 收尾把整批 chunk 包装成 TaskCompletion 输出（base.rs:358）；调度器按 chunk payload type="task_completion" 转 TaskCompletionEvent（task_scheduler.rs:762）→ handle_task_completion → 往会话流写 {"result": 结果} 帧。\n\n**TaskInteraction**：任务执行中的中间态——调度器按 chunk payload type="task_interaction" 转 TaskInteractionEvent（task_scheduler.rs:768，interaction = 数据帧列表）→ handle_task_interaction → write_interaction 往会话流写 {"interaction": 数据帧} 帧（如 {"stage": "正在规划路线", "progress": 40}，供前端/观察者读中间态）；不跑模型。\n\n**TaskFailed**：任务失败——调度器按 chunk payload type="task_failed" 转 TaskFailedEvent（task_scheduler.rs:780，error_message 取第一个文本帧）→ handle_task_failed → 往会话流写 {"error_message": ...} 帧。\n\n**FollowUp**：rust 独有的追问事件（预留钩子）——事件队列（event_queue.rs:140）路由到 handle_follow_up，参考 handler 默认 no-op（java 无对应、未接线）。',
+        links: { InputEvent: 'type-input-event', McpAsyncTaskProgressEventPublisher: 'type-mcp-progress-event-publisher' },
+        code: '// 调度器按 chunk 的 payload type 转事件（task_scheduler.rs:755-790 简化）\nlet event: ControllerEvent = match payload_type {\n    "task_completion" => TaskCompletionEvent::new(payload_data).with_task(task),\n    "task_interaction" => TaskInteractionEvent::new(payload_data).with_task(task),\n    "task_failed" => {\n        let error_msg = payload_data.first().and_then(|df| df.as_text())\n            .unwrap_or("Unknown error").to_string();\n        TaskFailedEvent::new(&error_msg).with_task(task)\n    }\n    other => { log::error!("unsupported payload type: {}", other); return; }\n};\n\n// handler 侧：只写流、不跑模型（event_handler_with_intent_recognition.rs:412）\nasync fn write_interaction(scheduler, session_id, event) {\n    let value = serde_json::to_value(&event.interaction).unwrap_or(Value::Null);\n    let schema = stream_schema_from_kv("interaction", value);\n    scheduler.write_stream(session_id, schema).await;   // 写 {"interaction": 数据帧} 流帧\n}\n// write_completion → {"result": ...}；write_failed → {"error_message": ...}',
+      },
+    ],
   },
 
   {
@@ -3549,11 +3751,25 @@ const DOC_CORE = [
     method: '类型',
     path: 'crates/openjiuwen-core/src/foundation/llm/usage.rs:17',
     summary: 'LLM 用量元数据（AssistantMessage.usage_metadata）。',
+    highlight: true,
+    top: true,
     detail: 'LLM 用量元数据（AssistantMessage.usage_metadata）：\n'
-      + 'token 用量等信息（Model.invoke / stream 产出）。',
-    fresh: true,
+      + '前 5 个字段（input_tokens / output_tokens / total_tokens / cache_tokens / model_name）是 OpenAI 用量计数器，由 rust client 解析响应时填充；其余 7 个（code / err_msg / prompt / task_id / total_latency / first_token_time / request_start_time）是遥测/监控字段，由 java 业务层填充（延迟、首 token 时间、任务关联、错误状态）——rust 仅为 JSON 透传携带、不自行填充。skip_serializing_if = Option::is_none 镜像 java @JsonInclude(NON_NULL)。',
+    detailLinks: { AssistantMessage: 'type-assistant-message' },
     request: [],
     response: [],
+    fields: [
+      { name: 'input_tokens / output_tokens / total_tokens / cache_tokens', type: 'u64', desc: 'OpenAI 用量计数器（total = input + output）' },
+      { name: 'model_name', type: 'String', desc: '模型名' },
+      { name: 'code / err_msg', type: 'Option<i32> / Option<String>', desc: '遥测：错误码与错误消息（java 业务层填充）' },
+      { name: 'prompt / task_id', type: 'Option<String>', desc: '遥测：提示词与任务关联（java 业务层填充）' },
+      { name: 'total_latency / first_token_time / request_start_time', type: 'Option<f64> / Option<String> / Option<String>', desc: '遥测：总延迟 / 首 token 时间 / 请求开始时间（java 业务层填充）' },
+    ],
+    methodsTitle: '主要方法',
+    methods: [
+      { name: 'new(input, output)', params: 'u64, u64', returns: 'Self', desc: '构造：total_tokens = input + output，cache 置 0，其余 None/空串' },
+      { name: 'to_json()', params: '无', returns: 'Value', desc: '序列化为 JSON map（Option 字段有值才插入，镜像 NON_NULL）——llm_usage 帧的 payload 用' },
+    ],
   },
 
   {
@@ -3864,6 +4080,7 @@ const DOC_CORE = [
     name: 'InFlightDelegationKeys（in-flight 委派键常量族）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/duplexagent/schema/in_flight_delegation_keys.rs:9',
+    highlight: true,
     summary: 'in-flight / 后台委派的状态与 metadata 键常量族（24 个 &str 常量，单元结构体关联常量）：状态键 + background 事件族 + remote/mcp 进度事件族。',
     detail: 'in-flight / 后台委派的状态与 metadata 键常量族（单元结构体 + 关联 &str 常量，调用处写法 InFlightDelegationKeys::STATE_KEY）。\n\n'
       + '三大用途：\n'
@@ -3924,11 +4141,68 @@ const DOC_CORE = [
     method: '类型',
     path: 'crates/openjiuwen-core/src/session/stream.rs:79',
     summary: '流输出 schema（Runner.run_agent_streaming / 流通道的元素，jiuwen-va 使用）。',
+    highlight: true,
+    top: 3,
     detail: '流输出 schema（Runner.run_agent_streaming 的流元素、StreamWriter 的输出帧类型）：\n'
-      + 'LLM token / 工具调用与结果 / 推理 / 用量 / 最终答案等输出块的统一 schema。',
-    fresh: true,
-    request: [],
-    response: [],
+      + 'LLM token / 工具调用与结果 / 推理 / 用量 / 最终答案等输出块的统一 schema。\n\n'
+      + '线上键约定：type 字段 serde rename 为 "type"（wire key 是 type 而非 type_）——否则 JNI StreamFrame::Raw 路径会发出 {"type_":...}，java Jackson hydrateControllerChunk 会按未知字段拒绝该帧。块类型值：llm_output / llm_reasoning / tool_call / tool_result / answer / error / llm_usage / trace（TraceSchema 在通道边界折叠成 type_="trace" 的 OutputSchema 帧）。\n\n'
+      + '实现 StreamSchema 与 WorkflowChunk 两个 marker trait（无方法），使流通道与 workflow 路径能统一消费。',
+    fields: [
+      { name: 'type_', type: 'String', desc: '块类型（wire key 为 "type"）：llm_output / llm_reasoning / tool_call / tool_result / answer / error / llm_usage / trace' },
+      { name: 'index', type: 'u32', desc: '块序号' },
+      { name: 'payload', type: 'serde_json::Value', desc: '块载荷（各类型字段各异：answer/error 带 output+result_type，tool_call/tool_result 带 tool_name+tool_args+tool_call_id 等）' },
+    ],
+    methods: [
+      { name: 'new(type_, index, payload)', params: '&str, u32, serde_json::Value', returns: 'Self', desc: '基础构造' },
+      { name: 'llm_output(content)', params: '&str', returns: 'Self', desc: '构造 llm_output 块（payload: content + result_type=answer）' },
+      { name: 'llm_reasoning(content)', params: '&str', returns: 'Self', desc: '构造 llm_reasoning 块（payload 同 llm_output 形态）' },
+      { name: 'tool_call(tool_name, tool_args, tool_call_id)', params: '&str, serde_json::Value, Option<&str>', returns: 'Self', desc: '构造 tool_call 块（payload: tool_name / tool_args / tool_call_id）' },
+      { name: 'tool_result(tool_name, tool_result, tool_args, tool_call_id)', params: '&str, &str, serde_json::Value, Option<&str>', returns: 'Self', desc: '构造 tool_result 块（payload 比 tool_call 多 tool_result 文本）' },
+      { name: 'answer(output)', params: '&str', returns: 'Self', desc: '构造 answer 块（payload: output + result_type=answer）' },
+      { name: 'error(message)', params: '&str', returns: 'Self', desc: '构造 error 块（payload: output + result_type=error）' },
+      { name: 'llm_usage(usage)', params: '&UsageMetadata', paramsLinks: { UsageMetadata: 'type-usage-metadata' }, returns: 'Self', desc: '构造 llm_usage 块（payload = UsageMetadata.to_json()）', descLinks: { UsageMetadata: 'type-usage-metadata', 'to_json()': { id: 'type-usage-metadata', method: 'to_json()' } } },
+      { name: 'from_map(data)', params: '&Map<String, Value>', returns: 'Self', desc: '从 map 反序列化（镜像 Java fromMap）：type/index/payload 缺失或不可转时分别默认空串/0/null——宽松容错（Rust 惯用法，替代 Java ClassCastException）' },
+      { name: 'to_map()', params: '无', returns: 'Map<String, Value>', desc: 'from_map 的逆：转回 {type, index, payload} map' },
+    ],
+    detailLinks: { TraceSchema: { id: 'type-output-schema', def: 'TraceSchema' }, StreamSchema: { id: 'type-output-schema', def: 'StreamSchema' }, WorkflowChunk: { id: 'type-output-schema', def: 'WorkflowChunk' }, hydrateControllerChunk: { id: 'type-output-schema', def: 'hydrateControllerChunk' }, StreamWriter: 'type-stream-writer', StreamMode: 'type-stream-mode', OutputSchema: { id: 'type-output-schema', def: 'OutputSchema' } },
+    defsTitle: '相关定义',
+    examplesTitle: '调用点示例',
+    examples: [
+      {
+        text: '分类依据：模型流式响应的每个 chunk 自带字段——content（正文增量）/ reasoning_content（推理增量，带推理能力的模型 API 单独吐这个字段）/ usage / 错误。chunk 的类型是 AssistantMessageChunk（llm.stream 的流元素，foundation/llm/chunk.rs:8）：content / reasoning_content / tool_calls / usage_metadata / finish_reason（最后一个 SSE chunk 携带，stop / tool_calls / length / content_filter）等 Option 字段。消费循环按「字段非空」决定发哪类 OutputSchema，不是本地猜测。llm_usage 每轮 LLM 调用只在流关闭后统一发一次（逐 chunk 发会重复计数 MODEL_CALL_END）。',
+        links: { AssistantMessageChunk: 'type-assistant-message-chunk' },
+        code: '// single_agent/react_agent.rs:440-500（模型流消费循环节选）\nwhile let Some(chunk_result) = stream.next().await {\n    match chunk_result {\n        Ok(chunk) => {\n            if let Some(content) = &chunk.content {\n                session.write_stream(OutputSchema::llm_output(content)).await;\n            }\n            if let Some(rc) = &chunk.reasoning_content {\n                session.write_stream(OutputSchema::llm_reasoning(rc)).await;\n            }\n            accumulated.add(&chunk);\n        }\n        Err(e) => {\n            session.write_stream(OutputSchema::error(e.message())).await;\n            break;\n        }\n    }\n}\n// 流关闭后：usage 聚合统一发一次\nif let Some(usage) = &accumulated.usage_metadata {\n    session.write_stream(OutputSchema::llm_usage(usage)).await;\n}',
+      },
+      {
+        text: '其余构造器的调用点：\n**tool_call / tool_result**：react 循环执行工具时（react_agent.rs:750/771 与 :1020/1041）——模型决定调工具 → 发 tool_call；工具返回 → 发 tool_result；\n**answer**：轮次最终回答（react_agent.rs:960）；echo 演示（runner.rs:498）、测试（agent_session.rs:1125）；\n**new**：基础构造（各构造器内部）；\n**from_map**：跨语言/持久化帧还原（JNI StreamFrame 路径）。',
+        code: '// tool 阶段（react_agent.rs:750/771 节选）\nlet schema = OutputSchema::tool_call(name, args.clone(), tc_id);\nsession.write_stream(schema).await;\n// …工具执行…\nlet schema = OutputSchema::tool_result(tool_name, &result_str, args.clone(), tc_id);\n\n// 轮次终答（react_agent.rs:960）\nsession.write_stream(OutputSchema::answer(&output)).await;\n\n// 循环上限兜底（react_agent.rs:1134）\n.write_stream(OutputSchema::error("Max iterations reached"))',
+      },
+    ],
+    defs: [
+      {
+        name: 'StreamSchema',
+        path: 'crates/openjiuwen-core/src/session/stream.rs:13',
+        desc: '流通道 marker trait（无方法）：pub trait StreamSchema: Send + Sync {}。OutputSchema 实现它，使流通道可以统一消费各类输出帧。',
+        code: 'pub trait StreamSchema: Send + Sync {}',
+      },
+      {
+        name: 'WorkflowChunk',
+        path: 'crates/openjiuwen-core/src/workflow/mod.rs:28',
+        desc: 'workflow 路径 marker trait：pub trait WorkflowChunk: StreamSchema {}。OutputSchema 同时实现它，让流通道与 workflow 路径能统一消费同一份输出帧。',
+        code: 'pub trait WorkflowChunk: StreamSchema {}',
+      },
+      {
+        name: 'TraceSchema',
+        path: 'crates/openjiuwen-core/src/session/stream.rs:212',
+        desc: 'trace 流 schema（通道内形态，Java TraceSchema implements WorkflowChunk 镜像）：type_ + payload 可变；在通道边界折叠成 type_=\"trace\" 的 OutputSchema 帧（折叠注记见 stream_emitter.rs）。另有 agent_session.rs:772 的序列化版 TraceSchema（serde rename type），在通道边界归一成 OutputSchema 并把 (type, payload) 装进 payload。',
+        code: 'pub struct TraceSchema {\n    type_: String,\n    payload: Value,\n}',
+      },
+      {
+        name: 'hydrateControllerChunk',
+        path: 'Java 侧概念（rust 注释引用；当前 Jiuwen-BBP 树未 grep 到该方法）',
+        desc: 'Java 侧的 Jackson 严格字段模式水合：OutputSchema 的线上键必须是 \"type\"（serde rename），否则 JNI StreamFrame::Raw 会发出 {\"type_\":...}，Java hydrateControllerChunk 会按未知字段拒绝该帧——这正是 type_ 字段 rename 的约束来源。',
+      },
+    ],
   },
 
   {
@@ -4303,27 +4577,6 @@ const DOC_CORE = [
     ],
   },
 
-  {
-    id: 'fn-chain-execute-async-mcp',
-    module: '外部接口',
-    name: '执行异步 MCP（AsyncMcpTool.maybe_invoke_async_task）',
-    method: '函数',
-    path: 'crates/openjiuwen-core/src/duplexagent/async_tasks/tool/async_mcp_tool.rs:276',
-    summary: '主调用链第 14 步：task 模式分支下创建 MCP task 并 spawn 轮询器。',
-    detail: '主调用链第 14 步：\n'
-      + 'AsyncMcpTool.maybe_invoke_async_task（invoke_with_kwargs 的 task 分支）：\n'
-      + '1. 占位 pending-N 任务 id + McpAsyncTaskContext；\n'
-      + '2. bind_delegation_bridge_if_needed 绑定委派桥；\n'
-      + '3. 创建 task 并 spawn 轮询器（进度 / 完成经 sink 发布）。',
-    fresh: true,
-    request: [
-      { name: 'arguments / request_meta / kwargs / controller / sink / timeout', type: 'Value, Option<&Value>, AsyncTaskKwargs, Arc<DuplexController>, Option<Arc<dyn McpAsyncTaskResultSink>>, f32', required: true, desc: 'task 模式全参' },
-    ],
-    response: [
-      { name: '—', type: 'Result<Value, BaseError>', desc: '任务创建与首帧结果' },
-    ],
-  },
-
 {
     id: 'type-a2a-capable-remote-agent',
     module: '外部接口',
@@ -4539,12 +4792,37 @@ const DOC_CORE = [
     name: 'McpInputRespRail（MCP input response rail）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/duplexagent/async_tasks/rails/mcp_input_resp_rail.rs:40',
-    summary: 'MCP input response / resume 处理 rail（System 开启，Media 关闭）。',
-    detail: 'MCP input response / resume 处理 rail（单元结构体，DuplexDelegationRails 按配置注册）：\n'
-      + '处理 MCP 任务挂起后的用户补充输入（resume Path C）。',
-    fresh: true,
+    summary: 'MCP input response / resume 处理 rail（System 开启，Media 关闭；Path C）。',
+    highlight: true,
+    top: 2,
+    detail: 'MCP input response / resume 处理 rail（单元结构体，DuplexDelegationRails 按配置注册）——route submit_mcp_input_resp（Java 保留的唯一 MCP input_resp 路径）回到等待中的 MCP 任务。三个钩子：\n'
+      + '1. before_model_call：resume 链每轮首次（llm_iteration==1 且未注入）注入 resume hint system 消息——含 schema 示例 JSON（build_example_content_json）与任务 message，教 LLM 怎么填 submit_mcp_input_resp；\n'
+      + '2. before_tool_call：拦截 submit_mcp_input_resp——无挂起条目则拒绝（"本 session 没有等待续答的 MCP 任务"）；单条目时 parse_content_object 规整 content、missing_required_keys 对照 schema 查缺必填键（缺则拒绝让 LLM 重试），通过后组装 {mcp_task_id, correlation_id, content} → try_complete_pending 完成 registry；\n'
+      + '3. after_tool_call：续答成功后注册 deferred A2A settle、重指 MCP↔A2A bridge 与活任务上下文到当前 A2A task id、force-finish 宿主回合——插话/多窗口路由继续跟随续答流。\n\n'
+      + 'rail 内无 LLM：只做纯代码校验与路由，LLM 在 rail 上游按 hint 生成答复。',
+    detailLinks: { McpPendingInputRegistry: 'type-mcp-pending-input-registry', McpTaskClientCapabilities: 'type-mcp-task-client-capabilities', McpInputRespJsonUtil: 'type-mcp-input-resp-json-util', DuplexDelegationRails: 'type-duplex-delegation-rails' },
     request: [],
     response: [],
+    methods: [
+      { name: 'before_model_call(ctx)', params: '&AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '无', desc: '注入 resume hint（每轮一次，MCP_RESUME_HINT_INJECTED flag + llm_iteration==1 双守卫）' },
+      { name: 'before_tool_call(ctx)', params: '&AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '无', desc: '拦截 submit_mcp_input_resp：校验 pending / content 必填键，组装 input_resp 并 try_complete_pending；失败拒绝（skip 虚拟工具）' },
+      { name: 'after_tool_call(ctx)', params: '&AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: '无', desc: '续答成功后：注册 deferred A2A settle、重指 bridge 与活任务上下文、force-finish 宿主回合' },
+      { name: 'priority()', params: '无', returns: 'i32', desc: 'AgentRail trait 实现：12（匹配 Java setPriority(12)）', descLinks: { AgentRail: 'type-agent-rail' } },
+      { name: 'default()', params: '无', returns: 'Self', desc: 'Default 实现：单元结构体（无字段）默认构造' },
+    ],
+    privateMethodsTitle: '内部辅助（4）',
+    privateMethods: [
+      { name: 'is_delegate_session(session_id)', params: '&str', returns: 'bool', desc: 'session id 是否含 delegate 中缀（DELEGATE_SESSION_INFIX）' },
+      { name: 'as_agent_session(ctx)', params: '&AgentCallbackContext', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: 'Option<&AgentSessionApi>', returnsLinks: { AgentSessionApi: 'type-agent-session-api' }, desc: '取 ctx.session 的 AgentSessionApi 视图', descLinks: { AgentSessionApi: 'type-agent-session-api' } },
+      { name: 'resolve_task_client(ctx, tool_name)', params: '&AgentCallbackContext, &str', paramsLinks: { AgentCallbackContext: 'type-agent-callback-context' }, returns: 'Option<Arc<dyn McpTaskClientCapabilities>>', returnsLinks: { McpTaskClientCapabilities: 'type-mcp-task-client-capabilities' }, desc: '（async）镜像 Java resolveTaskClient：宿主 agent → DuplexAbilityManager → resolve_task_client_capabilities；工具名空/空白回退 "uiagent_action"', descLinks: { DuplexAbilityManager: 'type-duplex-ability-manager' } },
+      { name: 'submit_mcp_input_resp_tool_card()', params: '无', returns: 'ToolCard', returnsLinks: { ToolCard: 'type-tool-card' }, desc: '虚拟工具卡：submit_mcp_input_resp——properties.content（object + additionalProperties，描述注明 content 须匹配 resume hint 的 requestedSchema），required=["content"]' },
+    ],
+    java: {
+      name: 'McpInputRespRail（final class extends AgentRail）',
+      location: 'Rails 管道（duplex 会话）',
+      def: 'openjiuwen_extension/.../core/duplexagent/async/rails/McpInputRespRail.java:58',
+      note: 'rust AgentRail 钩子不可变：效果经 rail_writeback（stash_inputs / stash_extra）暂存，AgentCallbackManager 在每个 rail 后应用。',
+    },
   },
 
   {
@@ -4692,7 +4970,7 @@ const DOC_CORE = [
     detail: '控制器输出 chunk（controller_output 流的单块）：\n'
       + '1. index：块序号；type_：线上 key 为 type（恒 controller_output）；controller_payload：强类型载荷（gold 字段名 controllerPayload）；last_chunk：末块标记。\n'
       + '2. 经 to_output_schema 转 OutputSchema 写入会话流；drain_stream_for_answer（McpAsyncTaskContext LLM 续轮）消费。',
-    detailLinks: { ControllerOutputPayload: 'type-controller-output-payload' },
+    detailLinks: { ControllerOutputPayload: 'type-controller-output-payload', McpAsyncTaskContext: 'type-mcp-async-task-context', drain_stream_for_answer: { id: 'type-mcp-async-task-context', method: 'drain_stream_for_answer(stream)' } },
     request: [],
     response: [],
     fields: [

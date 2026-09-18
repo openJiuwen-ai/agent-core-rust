@@ -124,6 +124,85 @@ const DOC_TOOL = [
   },
 
 {
+    id: 'type-mcp-async-task-prompt-config',
+    highlight: true,
+    module: '内部数据结构',
+    name: 'McpAsyncTaskPromptConfig（异步任务提示词模板）',
+    method: '类型',
+    path: 'crates/openjiuwen-core/src/duplexagent/async_tasks/api/mcp_async_task_prompt_config.rs:25',
+    summary: 'MCP 异步任务生命周期各轮的 LLM 提示词模板（完成/取消/失败/续答提示），四个默认模板 + 空值拒绝 setter。',
+    detail: 'MCP 异步任务生命周期各轮的 LLM 提示词模板配置。'
+      + 'prompt 组装（build_xxx）在 runner 内部的 McpAsyncTaskPromptBuilder，本结构只持有原始模板。\n\n'
+      + '四个模板（均有默认值 DEFAULT_*）：\n'
+      + '1. complete_template：任务完成 → 要求模型直接给最终回复（占位 {result}）；\n'
+      + '2. cancelled_template：任务取消 → 告知用户（占位 {reason}）；\n'
+      + '3. failed_template：任务失败 → 告知用户（占位 {reason}）；\n'
+      + '4. delegate_resume_hint_template：任务等待用户补充输入时判断「续答挂起问题」还是「全新意图」（占位 mcp_task_id / correlation_id / message / requested_schema_json / example_content_json）。\n\n'
+      + 'setters 拒绝空白模板（返回 Err）。AsyncMcpTool 的 AsyncTaskKwargs.prompts 即本类型。',
+    request: [],
+    response: [],
+    fields: [
+      { name: 'complete_template', type: 'String', desc: '任务完成提示词模板（{result}）' },
+      { name: 'cancelled_template', type: 'String', desc: '任务取消提示词模板（{reason}）' },
+      { name: 'failed_template', type: 'String', desc: '任务失败提示词模板（{reason}）' },
+      { name: 'delegate_resume_hint_template', type: 'String', desc: '挂起任务续答判断提示词模板' },
+    ],
+    methods: [
+      { name: 'complete_template() / cancelled_template() / failed_template() / delegate_resume_hint_template()', params: '无', returns: '&str', desc: '四个模板 getter' },
+      { name: 'set_complete_template / set_cancelled_template / set_failed_template / set_delegate_resume_hint_template(template)', params: 'impl Into<String>', returns: 'Result<(), BaseError>', desc: 'setter；空白模板返回 Err' },
+    ],
+    java: {
+      name: 'McpAsyncTaskPromptConfig（类）',
+      location: 'AsyncMcpTool kwargs 的 prompts',
+      def: 'openjiuwen_extension/.../duplexagent/async/api/McpAsyncTaskPromptConfig.java:15',
+      note: '默认模板文案一致（DEFAULT_* 常量对齐）。',
+    },
+  },
+{
+    id: 'type-async-delegation-bridge',
+    highlight: true,
+    module: '内部数据结构',
+    name: 'AsyncDelegationBridge（异步委派桥）',
+    method: '类型',
+    path: 'crates/openjiuwen-core/src/duplexagent/schema/async_delegation_bridge.rs:20',
+    summary: '委派身份映射值对象：宿主会话 ↔ 委派会话 ↔ 远程 agent ↔ A2A 任务 ↔ MCP 任务；进程级注册表登记，进度/结果沿正确 A2A 通道回流。',
+    detail: '不可变值对象：登记"这个委派会话属于哪个宿主、对应哪个远程 agent、对哪个 A2A 任务"的身份映射；进程级注册表在兄弟模块 async_delegation_bridge_registry，后台 MCP 任务的进度/结果靠桥沿正确 A2A 通道回流宿主。\n\n'
+      + '值语义三类：身份值（sa / delegate / remote，bind 后不变）；任务身份（mcp_task_id，创建后补写）；路由指针（a2a_task_id，随流重指向）；预留槽（delegate_call_id，生产恒 None）。详解见下方示例块。\n\n'
+      + '序列化：serde snake_case（None 字段 skip）；to_map 无条件带 6 个 key。',
+    detailLinks: { AsyncMcpTool: 'type-async-mcp-tool', McpAsyncTaskContext: 'type-mcp-async-task-context' },
+    request: [],
+    response: [],
+    fields: [
+      { name: 'sa_session_id', type: 'Option<String>', desc: '宿主会话 id（如 sa-1001）' },
+      { name: 'delegate_session_id', type: 'Option<String>', desc: '委派会话全名（sa-1001:delegate:media-agent）' },
+      { name: 'remote_agent_id', type: 'Option<String>', desc: '远程 agent id（media-agent）' },
+      { name: 'a2a_task_id', type: 'Option<String>', desc: '当前 A2A 任务号（路由指针，随流重指向）' },
+      { name: 'mcp_task_id', type: 'Option<String>', desc: 'MCP 任务号（任务创建后补写）' },
+      { name: 'delegate_call_id', type: 'Option<String>', desc: '宿主发起委派的 tool_call id（预留槽，生产恒 None）' },
+    ],
+    methods: [
+      { name: 'is_delegated()', params: '无', returns: 'bool', desc: 'sa 与 delegate 都非空为委派模式（:37）' },
+      { name: 'to_map()', params: '无', returns: 'Map<String, Value>', desc: '序列化为 map（无条件带 6 个 key，:46）' },
+      { name: 'resolve_sa_session_id(delegate_session_id)', params: '&str', returns: 'Option<String>', desc: '取 delegate 中缀前段 = 宿主会话 id（:70）' },
+      { name: 'resolve_remote_agent_id(delegate_session_id)', params: '&str', returns: 'Option<String>', desc: '取 delegate 中缀后段 = 远程 agent id（:84）' },
+    ],
+    java: {
+      name: 'AsyncDelegationBridge（final class，builder）',
+      location: 'bindDelegationBridgeIfNeeded 构造；注册表 refresh 原样携带',
+      def: 'openjiuwen_extension/.../duplexagent/schema/AsyncDelegationBridge.java',
+      note: '6 字段 + builder + isDelegated + toMap + resolveSaSessionId / resolveRemoteAgentId；delegateCallId 生产恒 null 两边一致。',
+    },
+    foldCode: true,
+    examples: [
+      {
+        exId: 'adb-detail',
+        text: '委派桥详解（bind_delegation_bridge_if_needed 建的是什么）\n\n委派会话 id 格式 = <宿主SA会话id>:delegate:<远程agent id>，例：sa-1001:delegate:media-agent。\nresolve_sa_session_id 取前段（sa-1001）、resolve_remote_agent_id 取后段（media-agent）——两段都取到才接线。\n\n桥 = 不可变值对象 AsyncDelegationBridge + 进程级注册表：把"这个委派会话属于哪个宿主、对应哪个远程 agent、对哪个 A2A 任务"的身份映射登记下来——后台 MCP 任务的进度/结果靠它沿正确 A2A 通道回流宿主。\n\n字段含义与值语义：\n\n**1. 身份值（bind 后不变）**\nsa_session_id = 宿主会话（sa-1001）；\ndelegate_session_id = 委派会话全名（sa-1001:delegate:media-agent）；\nremote_agent_id = 远程 agent（media-agent）。\n\n**2. 任务身份（创建后补写）**\nmcp_task_id = MCP 任务号——bind 时任务还没创建故为 None，任务创建后 refresh 补上，此后不变。\n\n**3. 路由指针（随流重指向）**\na2a_task_id = 当前 A2A 任务号（非档案值）：MCP 任务完成时凭 a2a_task_id_for_mcp 找到回流目标流。\n同一 MCP 任务会跨多个 A2A 回合存活（宿主收到 handoff 占位后回合结束；插话 / 多窗口 / 新轮询产生新流），所以 refresh_bridge_a2a_task_id（afterToolCall 内，与 register_deferred_settle 用同一 id）每次为新流注册 settle 槽的同时把桥重指向当前任务号——"re-point the MCP↔A2A bridge at the current task so barge / multi-window routing follows this stream"。\n\n**4. 预留槽（当前无数据源）**\ndelegate_call_id = 宿主模型发起委派的那次 tool_call 的 id（如 call-1）：生产链路无数据源、恒 None；更新时原样携带；toMap 无条件带 key 但生产无调用点（bind 时 builder 不设、rebind 原样携带）。语义为并发 / 连续委派时区分哪次 call 的现成挂点。\n\nis_delegated()（sa 与 delegate 都非空）驱动 AsyncMcpTool ⑤-⑦的 delegated 分支。',
+        links: { bind_delegation_bridge_if_needed: { id: 'type-async-mcp-tool', method: 'bind_delegation_bridge_if_needed(ctx, kwargs)' }, AsyncMcpTool: 'type-async-mcp-tool' },
+        code: 'pub struct AsyncDelegationBridge {\n    pub sa_session_id: Option<String>,\n    pub delegate_session_id: Option<String>,\n    pub remote_agent_id: Option<String>,\n    pub a2a_task_id: Option<String>,\n    pub mcp_task_id: Option<String>,\n    pub delegate_call_id: Option<String>,\n}',
+      },
+    ],
+  },
+{
     id: 'type-tool-info',
     module: '内部数据结构',
     name: 'ToolInfo（工具 function 描述）',

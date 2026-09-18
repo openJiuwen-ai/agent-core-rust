@@ -109,6 +109,33 @@ const DOC_MCP = [
       note: '两侧结构一致：持有 client + 注册表卡 + 原始 McpToolCard；invoke 语义相同（schema 校验 + call_tool + {"result"}）。',
     },
   },
+{
+    id: 'type-mcp-async-task-result-sink',
+    highlight: true,
+    module: '内部类',
+    name: 'McpAsyncTaskResultSink（结果发布通道）',
+    method: '类型',
+    path: 'crates/openjiuwen-core/src/duplexagent/async_tasks/api/mcp_async_task_result_sink.rs:20',
+    summary: '把异步 MCP task 的进度/结果发布到前端通道的 core 层 trait；实现在 demo 层。',
+    detail: '把异步 MCP task 的进度/结果发布到前端通道的 trait（core 层定义）。\n\n'
+      + '实现放在 demo 层组件（如 AsyncResultRegistry）——core 只声明协议，避免 core → demo 依赖。'
+      + '典型实现应 Send + Sync，便于 Arc 共享跨异步任务。\n\n'
+      + 'AsyncMcpTool 的 AsyncTaskKwargs.sink 即本 trait 对象：task 生命周期中的进度与结果经 publish / publish_error 出去，session 结束时 close 释放（如关 SSE 连接）。',
+    request: [],
+    response: [],
+    methods: [
+      { name: 'publish(session_id, data)', params: '&str, serde_json::Value', returns: '无', desc: '【无默认实现，必须提供】发布一段进度或最终消息给该 session 的前端通道' },
+      { name: 'publish_error(session_id, error)', params: '&str, &BaseError', returns: '无', desc: '【无默认实现，必须提供】发布错误' },
+      { name: 'close(session_id)', params: '&str', returns: '无', desc: '【无默认实现，必须提供】释放该 session 相关资源（如关闭 SSE 连接）' },
+    ],
+    methodsNote: '实现契约：三个方法均无默认实现，实现者必须全部提供——core 只声明协议，具体发布/释放行为由 demo 层实现（如 AsyncResultRegistry）。',
+    java: {
+      name: 'McpAsyncTaskResultSink（interface）',
+      location: 'demo 层实现（AsyncResultRegistry，openjiuwen_demo/system_agent_service）',
+      def: 'openjiuwen_extension/.../duplexagent/async/api/McpAsyncTaskResultSink.java',
+      note: '同样 core 声明 / demo 实现的分层；Java 的 Object data 与 Throwable 对应 Rust 的 serde_json::Value 与 BaseError。',
+    },
+  },
   {
     id: 'type-async-mcp-tool',
     module: '内部类',
@@ -355,7 +382,6 @@ example: '// 真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:8
       + '3. TASK_SUPPORT_BY_TOOL_ID：进程级注册表（OnceLock<Mutex<HashMap>>）。\n\n'
       + '消费点：McpTool 保留 mcp_card 正是为了 upgrade 时能带上正确的 server_id；bbp_demo 用它校验 ui_agent 的 taskSupport=required。',
     detailLinks: { StdioMcpClient: { id: 'type-mcp-client-impls', def: 'StdioMcpClient' }, StreamableHttpMcpClient: { id: 'type-mcp-client-impls', def: 'StreamableHttpMcpClient' }, register_task_support: { id: 'type-mcp-task-tool-cards', method: 'register_task_support(tool_id, task_support)' }, McpClient: 'type-mcp-client' },
-    fresh: true,
     request: [],
     response: [],
     methods: [
@@ -752,49 +778,26 @@ example: '// 真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:8
       note: 'Java 直接绑定 MCP SDK 的 McpSchema.ElicitResult / ElicitFormRequest；rust 用轻量镜像类型，线缆形态一致。',
     },
   },
-{
-    id: 'type-mcp-input-resp-rail',
-    module: '内部类',
-    name: 'McpInputRespRail（MCP 续答 rail，Path C）',
-    method: '类型',
-    path: 'crates/openjiuwen-core/src/duplexagent/async_tasks/rails/mcp_input_resp_rail.rs:40',
-    summary: 'Path C rail：resume 时注入提示、拦截 submit_mcp_input_resp 虚拟工具并路由回挂起 MCP 任务。',
-    detail: 'Rust Path C rail——route submit_mcp_input_resp（Java 保留的唯一 MCP input_resp 路径）回到等待中的 MCP 任务。三个钩子：\n'
-      + '1. before_model_call：resume 链每轮首次（llm_iteration==1 且未注入）注入 resume hint system 消息——含 schema 示例 JSON（build_example_content_json）与任务 message，教 LLM 怎么填 submit_mcp_input_resp；\n'
-      + '2. before_tool_call：拦截 submit_mcp_input_resp——无挂起条目则拒绝（"本 session 没有等待续答的 MCP 任务"）；单条目时 parse_content_object 规整 content、missing_required_keys 对照 schema 查缺必填键（缺则拒绝让 LLM 重试），通过后组装 {mcp_task_id, correlation_id, content} → try_complete_pending 完成 registry；\n'
-      + '3. after_tool_call：续答成功后注册 deferred A2A settle、重指 MCP↔A2A bridge 与活任务上下文到当前 A2A task id、force-finish 宿主回合——插话/多窗口路由继续跟随续答流。\n\n'
-      + 'rail 内无 LLM：只做纯代码校验与路由，LLM 在 rail 上游按 hint 生成答复。',
-    detailLinks: { McpPendingInputRegistry: 'type-mcp-pending-input-registry', McpTaskClientCapabilities: 'type-mcp-task-client-capabilities', McpInputRespJsonUtil: 'type-mcp-input-resp-json-util' },
-    request: [],
-    response: [],
-    methods: [
-      { name: 'before_model_call(ctx)', params: '&AgentCallbackContext', returns: '无', desc: '注入 resume hint（每轮一次，MCP_RESUME_HINT_INJECTED flag + llm_iteration==1 双守卫）' },
-      { name: 'before_tool_call(ctx)', params: '&AgentCallbackContext', returns: '无', desc: '拦截 submit_mcp_input_resp：校验 pending / content 必填键，组装 input_resp 并 try_complete_pending；失败拒绝（skip 虚拟工具）' },
-      { name: 'after_tool_call(ctx)', params: '&AgentCallbackContext', returns: '无', desc: '续答成功后：注册 deferred A2A settle、重指 bridge 与活任务上下文、force-finish 宿主回合' },
-    ],
-    java: {
-      name: 'McpInputRespRail（final class extends AgentRail）',
-      location: 'Rails 管道（duplex 会话）',
-      def: 'openjiuwen_extension/.../core/duplexagent/async/rails/McpInputRespRail.java:58',
-      note: 'rust AgentRail 钩子不可变：效果经 rail_writeback（stash_inputs / stash_extra）暂存，AgentCallbackManager 在每个 rail 后应用。',
-    },
-  },
+
 {
     id: 'type-mcp-pending-input-registry',
     module: '内部类',
     name: 'McpPendingInputRegistry（挂起输入登记表）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/duplexagent/async_tasks/input/mcp_pending_input_registry.rs:32',
+    highlight: true,
+    top: 8,
     summary: '进程级单例登记表：登记 input_required 挂起的 MCP 输入请求，等 input_resp 到达后完成并按 correlation / session / task 检索。',
     detail: '进程级单例登记表（instance()）——MCP 任务挂起等输入期间，登记 PendingMcpInput 条目；用户答复（input_resp）到达时按 correlation_id 查找并完成，把 content 交还 runner。\n\n'
       + '登记时机：runner 的 handle_input_required 在发布 input_required 进度事件前 register（含提问表单 elicit、响应用 watch channel）。\n'
       + '完成时机：rail 拦截 submit_mcp_input_resp 虚拟工具，组装 input_resp 后 complete；runner 侧 await_input_content 经 get_completed_content 取 content（registry 完成值优先于 watch 原始值）。\n'
       + '清理时机：任务失败 discard_by_mcp_task_id；服务端先终态 release_by_mcp_task_id；resume 守卫校验失败时同样丢弃。',
-    detailLinks: { McpInputRespRail: 'type-mcp-input-resp-rail', ElicitFormRequest: { id: 'type-mcp-elicit-support', def: 'ElicitFormRequest' } },
+    detailLinks: { PendingMcpInput: { id: 'type-mcp-pending-input-registry', def: 'PendingMcpInput' }, McpInputRespRail: 'type-mcp-input-resp-rail', ElicitFormRequest: { id: 'type-mcp-elicit-support', def: 'ElicitFormRequest' } },
     request: [],
     response: [],
     methods: [
-      { name: 'instance()', params: '无', returns: '&McpPendingInputRegistry', desc: '进程级单例（OnceLock）' },
+      { name: 'instance()', params: '无', returns: '&McpPendingInputRegistry', desc: '进程级单例（OnceLock，TTL 用 DEFAULT_TASK_TTL_MS）' },
+      { name: 'create_for_test(ttl_ms)', params: 'u64', returns: 'Self', desc: '测试可见构造（镜像 Java 包私有 createForTest）：独立登记表 + 指定 TTL' },
       { name: 'register(pending)', params: 'PendingMcpInput', paramsLinks: { PendingMcpInput: { id: 'type-mcp-pending-input-registry', def: 'PendingMcpInput' } }, returns: '无', desc: '登记一条挂起输入（按 correlation_id 索引）' },
       { name: 'find_by_correlation(correlation_id)', params: '&str', returns: 'Option<Arc<PendingMcpInput>>', returnsLinks: { PendingMcpInput: { id: 'type-mcp-pending-input-registry', def: 'PendingMcpInput' } }, desc: '按 correlation_id 查找' },
       { name: 'find_by_mcp_task_id(mcp_task_id)', params: '&str', returns: 'Option<Arc<PendingMcpInput>>', returnsLinks: { PendingMcpInput: { id: 'type-mcp-pending-input-registry', def: 'PendingMcpInput' } }, desc: '按 MCP 任务 id 查找' },
@@ -806,13 +809,16 @@ example: '// 真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:8
       { name: 'remove(correlation_id)', params: 'Option<&str>', returns: '无', desc: '移除条目（None 按空串处理）' },
       { name: 'discard_by_mcp_task_id(mcp_task_id)', params: '&str', returns: '无', desc: '任务失败后丢弃其全部条目' },
       { name: 'release_by_mcp_task_id(mcp_task_id)', params: '&str', returns: '无', desc: '服务端先终态时释放条目（不触发完成）' },
+      { name: 'clear_for_tests()', params: '无', returns: '无', desc: '清空全部条目（仅测试，镜像 Java clearForTests）' },
+      { name: 'evict_expired()', params: '无', returns: '无', desc: '【私有】TTL 过期驱逐：惰性删除登记超过 ttl_ms 的条目；ttl_ms == 0 时 no-op（Java ttlMs <= 0）' },
     ],
     defs: [
       {
         name: 'PendingMcpInput',
         path: 'duplexagent/async_tasks/input/mcp_pending_input_registry.rs:275',
-        desc: '单条挂起输入：correlation_id（答复对齐）、mcp_task_id、session_id、tool_name、elicitation_key、elicit（提问表单，rail 取 schema 校验答案）、响应用 watch channel。',
-        code: 'pub struct PendingMcpInput {\n    // correlation_id / mcp_task_id / session_id / tool_name\n    // elicitation_key + elicit: ElicitFormRequest（schema 供 rail 校验）\n    // response_tx: watch::Sender（答复到达时通知 runner）\n}',
+        desc: '单条挂起输入：runner 的 handle_input_required 登记时写入，答复到达后 registry 按 correlation_id 完成并把 content 交还 runner。镜像 Java McpPendingInputRegistry.PendingMcpInput（static final 内部类）。',
+        code: 'pub struct PendingMcpInput {\n    correlation_id: String,               // 答复对齐键：input_resp 按它路由回本条（find_by_correlation / complete）\n    mcp_task_id: String,                  // MCP 任务 id：按任务检索 / 失败时 discard、服务端先终态时 release\n    session_id: String,                   // 会话 id：rail 按 session 找挂起条目（find_open / list_open_by_session_id）\n    originating_tool_name: String,        // 发起工具名：rail resolve_task_client 按它定位对应 MCP 任务客户端\n    input_request_key: String,            // elicitation 回填对齐 key（登记自 first_elicitation_key，答复回填 payload 用）\n    elicit: ElicitFormRequest,            // 提问表单：message 发宿主 UI 渲染提问，requestedSchema 供 rail 校验答案\n    response_signal: watch::Sender<Option<Value>>, // 答复信号：runner 的 await_input_content 订阅它等 Some(content)\n    response_resolved: AtomicBool,        // 信号是否已 resolve（Java responseFuture().isDone()）；独立于 completed——watch send 无接收者时存不下值\n    created_at: Instant,                  // 登记时刻：evict_expired 按 TTL 过期驱逐的依据\n    completed: AtomicBool,                // 完成标记（镜像 Java completed 布尔）\n    completed_content: Mutex<Option<Value>>, // 完成后写入的 content：runner 取 content 时优先于 watch 原始值\n}',
+        codeLinks: { ElicitFormRequest: { id: 'type-mcp-elicit-support', def: 'ElicitFormRequest' } },
       },
     ],
     java: {
@@ -867,66 +873,7 @@ example: '// 真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:8
 
 
 
-{
-    id: 'type-mcp-async-task-result-sink',
-    module: '内部类',
-    name: 'McpAsyncTaskResultSink（结果发布通道）',
-    method: '类型',
-    path: 'crates/openjiuwen-core/src/duplexagent/async_tasks/api/mcp_async_task_result_sink.rs:20',
-    summary: '把异步 MCP task 的进度/结果发布到前端通道的 core 层 trait；实现在 demo 层。',
-    detail: '把异步 MCP task 的进度/结果发布到前端通道的 trait（core 层定义）。\n\n'
-      + '实现放在 demo 层组件（如 AsyncResultRegistry）——core 只声明协议，避免 core → demo 依赖。'
-      + '典型实现应 Send + Sync，便于 Arc 共享跨异步任务。\n\n'
-      + 'AsyncMcpTool 的 AsyncTaskKwargs.sink 即本 trait 对象：task 生命周期中的进度与结果经 publish / publish_error 出去，session 结束时 close 释放（如关 SSE 连接）。',
-    request: [],
-    response: [],
-    methods: [
-      { name: 'publish(session_id, data)', params: '&str, serde_json::Value', returns: '无', desc: '发布一段进度或最终消息给该 session 的前端通道' },
-      { name: 'publish_error(session_id, error)', params: '&str, &BaseError', returns: '无', desc: '发布错误' },
-      { name: 'close(session_id)', params: '&str', returns: '无', desc: '释放该 session 相关资源（如关闭 SSE 连接）' },
-    ],
-    java: {
-      name: 'McpAsyncTaskResultSink（interface）',
-      location: 'demo 层实现（AsyncResultRegistry，openjiuwen_demo/system_agent_service）',
-      def: 'openjiuwen_extension/.../duplexagent/async/api/McpAsyncTaskResultSink.java',
-      note: '同样 core 声明 / demo 实现的分层；Java 的 Object data 与 Throwable 对应 Rust 的 serde_json::Value 与 BaseError。',
-    },
-  },
 
-{
-    id: 'type-mcp-async-task-prompt-config',
-    module: '内部数据结构',
-    name: 'McpAsyncTaskPromptConfig（异步任务提示词模板）',
-    method: '类型',
-    path: 'crates/openjiuwen-core/src/duplexagent/async_tasks/api/mcp_async_task_prompt_config.rs:25',
-    summary: 'MCP 异步任务生命周期各轮的 LLM 提示词模板（完成/取消/失败/续答提示），四个默认模板 + 空值拒绝 setter。',
-    detail: 'MCP 异步任务生命周期各轮的 LLM 提示词模板配置。'
-      + 'prompt 组装（build_xxx）在 runner 内部的 McpAsyncTaskPromptBuilder，本结构只持有原始模板。\n\n'
-      + '四个模板（均有默认值 DEFAULT_*）：\n'
-      + '1. complete_template：任务完成 → 要求模型直接给最终回复（占位 {result}）；\n'
-      + '2. cancelled_template：任务取消 → 告知用户（占位 {reason}）；\n'
-      + '3. failed_template：任务失败 → 告知用户（占位 {reason}）；\n'
-      + '4. delegate_resume_hint_template：任务等待用户补充输入时判断「续答挂起问题」还是「全新意图」（占位 mcp_task_id / correlation_id / message / requested_schema_json / example_content_json）。\n\n'
-      + 'setters 拒绝空白模板（返回 Err）。AsyncMcpTool 的 AsyncTaskKwargs.prompts 即本类型。',
-    request: [],
-    response: [],
-    fields: [
-      { name: 'complete_template', type: 'String', desc: '任务完成提示词模板（{result}）' },
-      { name: 'cancelled_template', type: 'String', desc: '任务取消提示词模板（{reason}）' },
-      { name: 'failed_template', type: 'String', desc: '任务失败提示词模板（{reason}）' },
-      { name: 'delegate_resume_hint_template', type: 'String', desc: '挂起任务续答判断提示词模板' },
-    ],
-    methods: [
-      { name: 'complete_template() / cancelled_template() / failed_template() / delegate_resume_hint_template()', params: '无', returns: '&str', desc: '四个模板 getter' },
-      { name: 'set_complete_template / set_cancelled_template / set_failed_template / set_delegate_resume_hint_template(template)', params: 'impl Into<String>', returns: 'Result<(), BaseError>', desc: 'setter；空白模板返回 Err' },
-    ],
-    java: {
-      name: 'McpAsyncTaskPromptConfig（类）',
-      location: 'AsyncMcpTool kwargs 的 prompts',
-      def: 'openjiuwen_extension/.../duplexagent/async/api/McpAsyncTaskPromptConfig.java:15',
-      note: '默认模板文案一致（DEFAULT_* 常量对齐）。',
-    },
-  },
 
 {
     id: 'type-mcp-server-resource',
@@ -934,6 +881,8 @@ example: '// 真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:8
     name: 'McpServerResource（MCP server 资源条目）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/runner/resource.rs:235',
+    highlight: true,
+    top: 8,
     summary: 'ResourceMgr.mcp_server_resources 的条目：配置 + 存活 client + 已发现工具 id + 刷新时机。',
     detail: '注册的 MCP server 资源条目（ResourceMgr.mcp_server_resources 按 server_id 存）。\n\n'
       + 'get_mcp_tools / get_mcp_tool_infos 按它的 tool_ids 从 tools 注册表取工具；'
@@ -1068,6 +1017,8 @@ example: '// 真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:8
     name: 'register_provider()（注册 client provider）',
     method: '函数',
     path: 'crates/openjiuwen-core/src/foundation/tool/mcp/mod.rs:260',
+    highlight: true,
+    top: 10,
     summary: '注册 MCP client provider override：覆盖该 type_name 的内置传输，查询大小写不敏感。',
     detail: '把 provider 注册进进程级 MCP_PROVIDER_MAP：\n'
       + '1. type_name 归一化（小写；streamable-http → streamable_http）后作为注册键；\n'
@@ -1118,6 +1069,8 @@ example: '// 真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:8
     name: '内置 MCP client provider 合集',
     method: '类型',
     path: 'crates/openjiuwen-core/src/foundation/tool/mcp/provider.rs',
+    highlight: true,
+    top: 11,
     summary: '五个内置 McpClientProvider（无字段单元结构体）：type_name → 具体 client 的一一映射。',
     detail: '五个内置 McpClientProvider 的合集：每个都是无字段的单元结构体，实现 McpClientProvider SPI'
       + '（type_name() 返回传输键，create() 用配置构建具体 McpClient）。\n\n'
@@ -1195,6 +1148,8 @@ example: '// 真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:8
     method: '类型',
     path: 'crates/openjiuwen-core/src/foundation/tool/mcp/',
     summary: '五个内置 MCP client 实现（McpClient trait 的具体实现）：stdio / streamable_http / sse / openapi / playwright。',
+    highlight: true,
+    top: 3,
     detail: '五个内置 MCP client 实现合集：每个都是 McpClient trait 的具体实现，各自对应一种传输。'
       + '统一经 provider 的 create() 产出 Arc<dyn McpClient>（trait object），调用方按 McpClient 协议使用。\n\n'
       + '注意 SseClient 与 PlaywrightClient 是"包装型"实现：\n'
@@ -1300,49 +1255,6 @@ example: '// 真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:8
     ],
   },
 
-{
-    id: 'type-async-delegation-bridge',
-    module: '内部数据结构',
-    name: 'AsyncDelegationBridge（异步委派桥）',
-    method: '类型',
-    path: 'crates/openjiuwen-core/src/duplexagent/schema/async_delegation_bridge.rs:20',
-    summary: '委派身份映射值对象：宿主会话 ↔ 委派会话 ↔ 远程 agent ↔ A2A 任务 ↔ MCP 任务；进程级注册表登记，进度/结果沿正确 A2A 通道回流。',
-    detail: '不可变值对象：登记"这个委派会话属于哪个宿主、对应哪个远程 agent、对哪个 A2A 任务"的身份映射；进程级注册表在兄弟模块 async_delegation_bridge_registry，后台 MCP 任务的进度/结果靠桥沿正确 A2A 通道回流宿主。\n\n'
-      + '值语义三类：身份值（sa / delegate / remote，bind 后不变）；任务身份（mcp_task_id，创建后补写）；路由指针（a2a_task_id，随流重指向）；预留槽（delegate_call_id，生产恒 None）。详解见下方示例块。\n\n'
-      + '序列化：serde snake_case（None 字段 skip）；to_map 无条件带 6 个 key。',
-    detailLinks: { AsyncMcpTool: 'type-async-mcp-tool', McpAsyncTaskContext: 'type-mcp-async-task-context' },
-    request: [],
-    response: [],
-    fields: [
-      { name: 'sa_session_id', type: 'Option<String>', desc: '宿主会话 id（如 sa-1001）' },
-      { name: 'delegate_session_id', type: 'Option<String>', desc: '委派会话全名（sa-1001:delegate:media-agent）' },
-      { name: 'remote_agent_id', type: 'Option<String>', desc: '远程 agent id（media-agent）' },
-      { name: 'a2a_task_id', type: 'Option<String>', desc: '当前 A2A 任务号（路由指针，随流重指向）' },
-      { name: 'mcp_task_id', type: 'Option<String>', desc: 'MCP 任务号（任务创建后补写）' },
-      { name: 'delegate_call_id', type: 'Option<String>', desc: '宿主发起委派的 tool_call id（预留槽，生产恒 None）' },
-    ],
-    methods: [
-      { name: 'is_delegated()', params: '无', returns: 'bool', desc: 'sa 与 delegate 都非空为委派模式（:37）' },
-      { name: 'to_map()', params: '无', returns: 'Map<String, Value>', desc: '序列化为 map（无条件带 6 个 key，:46）' },
-      { name: 'resolve_sa_session_id(delegate_session_id)', params: '&str', returns: 'Option<String>', desc: '取 delegate 中缀前段 = 宿主会话 id（:70）' },
-      { name: 'resolve_remote_agent_id(delegate_session_id)', params: '&str', returns: 'Option<String>', desc: '取 delegate 中缀后段 = 远程 agent id（:84）' },
-    ],
-    java: {
-      name: 'AsyncDelegationBridge（final class，builder）',
-      location: 'bindDelegationBridgeIfNeeded 构造；注册表 refresh 原样携带',
-      def: 'openjiuwen_extension/.../duplexagent/schema/AsyncDelegationBridge.java',
-      note: '6 字段 + builder + isDelegated + toMap + resolveSaSessionId / resolveRemoteAgentId；delegateCallId 生产恒 null 两边一致。',
-    },
-    foldCode: true,
-    examples: [
-      {
-        exId: 'adb-detail',
-        text: '委派桥详解（bind_delegation_bridge_if_needed 建的是什么）\n\n委派会话 id 格式 = <宿主SA会话id>:delegate:<远程agent id>，例：sa-1001:delegate:media-agent。\nresolve_sa_session_id 取前段（sa-1001）、resolve_remote_agent_id 取后段（media-agent）——两段都取到才接线。\n\n桥 = 不可变值对象 AsyncDelegationBridge + 进程级注册表：把"这个委派会话属于哪个宿主、对应哪个远程 agent、对哪个 A2A 任务"的身份映射登记下来——后台 MCP 任务的进度/结果靠它沿正确 A2A 通道回流宿主。\n\n字段含义与值语义：\n\n**1. 身份值（bind 后不变）**\nsa_session_id = 宿主会话（sa-1001）；\ndelegate_session_id = 委派会话全名（sa-1001:delegate:media-agent）；\nremote_agent_id = 远程 agent（media-agent）。\n\n**2. 任务身份（创建后补写）**\nmcp_task_id = MCP 任务号——bind 时任务还没创建故为 None，任务创建后 refresh 补上，此后不变。\n\n**3. 路由指针（随流重指向）**\na2a_task_id = 当前 A2A 任务号（非档案值）：MCP 任务完成时凭 a2a_task_id_for_mcp 找到回流目标流。\n同一 MCP 任务会跨多个 A2A 回合存活（宿主收到 handoff 占位后回合结束；插话 / 多窗口 / 新轮询产生新流），所以 refresh_bridge_a2a_task_id（afterToolCall 内，与 register_deferred_settle 用同一 id）每次为新流注册 settle 槽的同时把桥重指向当前任务号——"re-point the MCP↔A2A bridge at the current task so barge / multi-window routing follows this stream"。\n\n**4. 预留槽（当前无数据源）**\ndelegate_call_id = 宿主模型发起委派的那次 tool_call 的 id（如 call-1）：生产链路无数据源、恒 None；更新时原样携带；toMap 无条件带 key 但生产无调用点（bind 时 builder 不设、rebind 原样携带）。语义为并发 / 连续委派时区分哪次 call 的现成挂点。\n\nis_delegated()（sa 与 delegate 都非空）驱动 AsyncMcpTool ⑤-⑦的 delegated 分支。',
-        links: { bind_delegation_bridge_if_needed: { id: 'type-async-mcp-tool', method: 'bind_delegation_bridge_if_needed(ctx, kwargs)' }, AsyncMcpTool: 'type-async-mcp-tool' },
-        code: 'pub struct AsyncDelegationBridge {\n    pub sa_session_id: Option<String>,\n    pub delegate_session_id: Option<String>,\n    pub remote_agent_id: Option<String>,\n    pub a2a_task_id: Option<String>,\n    pub mcp_task_id: Option<String>,\n    pub delegate_call_id: Option<String>,\n}',
-      },
-    ],
-  },
 
 {
     id: 'type-mcp-async-task-progress-holder',
@@ -1351,6 +1263,8 @@ example: '// 真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:8
     method: '类型',
     path: 'crates/openjiuwen-core/src/duplexagent/async_tasks/progress/mcp_async_task_progress_holder.rs:18',
     summary: '发布时进度旁缓存：按 mcp_task_id 存 McpAsyncTaskProgressPayload（进程级 map），供 progress rails 取用；capture / peek / poll / clear 四操作。',
+    highlight: true,
+    top: 6,
     detail: 'MCP 异步任务进度的发布时旁缓存（单元结构体 + 进程级 BY_MCP_TASK_ID map，key = mcp_task_id）。\n\n'
       + '1. 定位：任务绑定载荷优先走路由元数据；本持有器是发布时刻的 side cache，供并行进度回合的 progress rails 取用；\n'
       + '2. capture：mcp_task_id 为 None / 纯空白（Java isBlank 同判）跳过，否则覆盖写入；\n'
@@ -1383,6 +1297,8 @@ example: '// 真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:8
     method: '类型',
     path: 'crates/openjiuwen-core/src/duplexagent/async_tasks/api/mcp_async_task_progress_payload.rs:22',
     summary: '委派 MCP 任务进度载荷：stage 驱动 is_input_required / is_terminal 判定，to_notify_map 序列化给 DA；from_progress_fields / from_progress_map 两个构造入口。',
+    highlight: true,
+    top: 5,
     detail: '委派 MCP 异步任务进度的载荷（发布器 publish 的入参，A2A handoff settle 前送达 DA 委派会话）。\n\n'
       + '1. stage 是主键：is_input_required（stage == input_required）、is_terminal（completed / cancelled / failed）都由它判定；\n'
       + '2. 构造两入口：from_progress_fields（JNI 桥携带的字符串字段，其余默认 None/空）、from_progress_map（enriched map 反序列化，非法返回 None——发布器按此跳过）；\n'
@@ -1407,7 +1323,7 @@ example: '// 真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:8
       { name: 'stage() / message() / mcp_task_id() / correlation_id() / sa_session_id() / tool_name() / a2a_task_id() / source_agent()', params: '无', returns: '&str / Option<&str>', desc: '字段访问器（:36-59）' },
       { name: 'requested_schema()', params: '无', returns: 'Option<&Value>', desc: '请求表单 schema（:60）' },
       { name: 'pending_user_choice() / is_pending_user_choice()', params: '无', returns: 'Option<bool> / bool', desc: '待用户选择取值与判定（:63 / :68）' },
-      { name: 'to_input_event_with_formatter(payload, query_formatter)', nameLinks: { 'to_input_event_with_formatter(payload, query_formatter)': { id: 'type-mcp-async-task-progress-payload', ex: 'tief-detail' } }, params: '&Self, Option<&dyn McpAsyncTaskProgressQueryFormatter>', paramsLinks: { McpAsyncTaskProgressQueryFormatter: { id: 'type-query-formatters', def: 'McpAsyncTaskProgressQueryFormatter' } }, returns: 'InputEvent', desc: 'payload → 合成进度 InputEvent：query 构造（formatter / 回退 build_synthetic_user_query）+ metadata 打标 + 全量随行（:214）——方法名可点跳下方详解' },
+      { name: 'to_input_event_with_formatter(payload, query_formatter)', nameLinks: { 'to_input_event_with_formatter(payload, query_formatter)': { id: 'type-mcp-async-task-progress-payload', ex: 'tief-detail' } }, params: '&Self, Option<&dyn McpAsyncTaskProgressQueryFormatter>', paramsLinks: { McpAsyncTaskProgressQueryFormatter: { id: 'type-query-formatters', def: 'McpAsyncTaskProgressQueryFormatter' } }, returns: 'InputEvent', returnsLinks: { InputEvent: 'type-input-event' }, desc: 'payload → 合成进度 InputEvent：query 构造（formatter / 回退 build_synthetic_user_query）+ metadata 打标 + 全量随行（:214）——方法名可点跳下方详解', descLinks: { InputEvent: 'type-input-event' } },
     ],
     privateMethodsTitle: '判定与构造（5）',
     privateMethods: [
@@ -1422,7 +1338,7 @@ example: '// 真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:8
       {
         exId: 'tief-detail',
         text: 'to_input_event_with_formatter 详解（:214-271）：把 payload 转成合成进度 InputEvent——\n**① query 文本**：formatter.format(payload)（None 回退 build_synthetic_user_query——SYNTHETIC_USER_QUERY_PREFIX "MCP 异步任务进度通知：" + 字段拼接）；\n**② metadata 打标**（InFlightDelegationKeys 系列键，供事件路由识别）：mcp_async_task_progress=true（事件身份）、progress_stage（执行器分支判定）、mcp_task_id / correlation_id / tool_name / a2a_task_id / sa_session_id（条件带）；\n**③ 全量随行**：mcp_async_task_payload 键放 to_notify_map() 完整载荷（下游 DA 侧展示与 holder 兜底回捞用）。\n\n下游配套读法：is_mcp_async_task_progress_input / is_mcp_async_task_progress_task（身份判定）、read_progress_stage（阶段）、read_progress_payload / read_mcp_task_id（载荷与任务号读取）。',
-        links: { InFlightDelegationKeys: 'type-in-flight-delegation-keys' },
+        links: { InFlightDelegationKeys: 'type-in-flight-delegation-keys', InputEvent: 'type-input-event' },
         code: 'pub fn to_input_event_with_formatter(\n    payload: &Self,\n    query_formatter: Option<&dyn McpAsyncTaskProgressQueryFormatter>,\n) -> InputEvent {\n    let query = match query_formatter {\n        Some(f) => f.format(payload),\n        None => Self::build_synthetic_user_query(Some(payload)),\n        // SYNTHETIC_USER_QUERY_PREFIX "MCP 异步任务进度通知：" + 字段拼接\n    };\n    let mut event = InputEvent::from_text(&query);\n    let mut map = Map::new();\n    // ② metadata 打标\n    map.insert(METADATA_EVENT_MCP_ASYNC_TASK_PROGRESS, Value::Bool(true));\n    map.insert(METADATA_EVENT_PROGRESS_STAGE, Value::String(payload.stage.clone()));\n    if let Some(v) = &payload.mcp_task_id {\n        map.insert(METADATA_EVENT_MCP_TASK_ID, Value::String(v.clone()));\n    }\n    if let Some(v) = &payload.correlation_id {\n        map.insert(METADATA_EVENT_CORRELATION_ID, Value::String(v.clone()));\n    }\n    if let Some(v) = &payload.tool_name {\n        map.insert(METADATA_EVENT_TOOL_NAME, Value::String(v.clone()));\n    }\n    if let Some(v) = &payload.a2a_task_id {\n        map.insert(METADATA_EVENT_A2A_TASK_ID, Value::String(v.clone()));\n    }\n    if let Some(v) = &payload.sa_session_id {\n        map.insert(METADATA_EVENT_SA_SESSION_ID, Value::String(v.clone()));\n    }\n    // ③ 全量随行\n    map.insert(METADATA_EVENT_MCP_ASYNC_TASK_PAYLOAD, Value::Object(payload.to_notify_map()));\n    event.base.metadata = Some(Value::Object(map));\n    event\n}',
       },
       {
@@ -1440,6 +1356,8 @@ example: '// 真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:8
     method: '类型',
     path: 'crates/openjiuwen-core/src/duplexagent/async_tasks/progress/mcp_async_task_progress_event_publisher.rs:26',
     summary: '委派进度合成事件发布：working 跳过策略 → holder 捕获 → input_required latch → 格式化器解析 → controller 发合成 InputEvent 到 DA 委派会话。',
+    highlight: true,
+    top: 4,
     detail: '委派 MCP 异步任务进度的合成事件发布器（单元结构体关联函数）。入参直接是 `&dyn DuplexControllerApi`（调用方已解析）。发布流程 ①-⑥ 见下方详解。',
     detailLinks: { McpAsyncTaskContext: 'type-mcp-async-task-context', DuplexControllerApi: 'type-duplex-controller-api', McpAsyncTaskProgressPayload: 'type-mcp-async-task-progress-payload', publish_mcp_async_task_progress: { id: 'type-duplex-controller-api', method: 'publish_mcp_async_task_progress(session, payload, query_formatter)' } },
     request: [],
@@ -1496,6 +1414,8 @@ example: '// 真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:8
     name: 'McpAsyncTaskRunner（异步 MCP 任务轮询器）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/duplexagent/async_tasks/runner/mcp_async_task_runner.rs:92',
+    highlight: true,
+    top: 9,
     summary: '后台 MCP 任务生命周期驱动：poll_until_terminal 主轮询（get_task 轮询 + input_required 处理 + 终态收口），由 AsyncMcpTool tokio::spawn 承载。',
     detail: '异步 MCP 任务的背景生命周期驱动。调用方（AsyncMcpTool 第⑥步）tokio::spawn 本循环后立即返回占位信封——runner 不阻塞请求线程。\n\n'
       + '唯一公开入口 poll_until_terminal（:92）的循环结构：\n'
@@ -1551,11 +1471,12 @@ example: '// 真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:8
     method: '类型',
     path: 'crates/openjiuwen-core/src/duplexagent/async_tasks/runner/mcp_async_task_context.rs:83',
     summary: '异步 MCP task 的运行上下文：工具名 + session + controller + 占位 task id + sink + prompts。',
+    highlight: true,
+    top: 5,
     detail: '异步 MCP task 的运行上下文（maybe_invoke_async_task 创建）：\n'
       + '1. 占位 task id（pending-N）先行建立，远端真实 task id 到达后回填；\n'
       + '2. session 可为 None（每次 publish / stream 表面 no-op，不 fail-fast）；\n'
       + '3. 持有 controller / sink / prompt_config，驱动 task 轮询、进度发布与 deferred settle。',
-    fresh: true,
     request: [],
     response: [],
     fields: [
@@ -1745,6 +1666,7 @@ example: '// 真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:8
     name: 'ToolExecution / TaskSupport（rmcp 三方库类型）',
     method: '类型',
     path: 'rmcp-1.8.0/src/model/tool.rs:71（~/.cargo/registry，三方 crate，非本仓代码）',
+    highlight: true,
     summary: 'rmcp 对 MCP 协议 execution.taskSupport 的建模：ToolExecution 结构体 + TaskSupport 枚举（serde 反序列化产物）。',
     detail: '三方库 rmcp（MCP 协议 Rust SDK）对协议属性 execution.taskSupport 的建模——本仓不定义，只在 StdioMcpClient 的 list_tools 链路里 import 使用（use rmcp::model::{TaskSupport, Tool}）。\n\n'
       + '协议层（MCP spec，Tool-Level Negotiation）：服务器在 tools/list 响应的 Tool 对象里声明 execution: { taskSupport: "required" | "optional" | "forbidden" }（字符串枚举，未声明按 forbidden 处理）。\n\n'
