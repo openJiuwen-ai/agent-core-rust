@@ -211,7 +211,10 @@
   </div>
 </main>
 
-<script src="data/core.js"></script>
+<script src="data/core-basics.js"></script>
+<script src="data/core-react.js"></script>
+<script src="data/core-stream.js"></script>
+<script src="data/core-a2a.js"></script>
 <script src="data/tool.js"></script>
 <script src="data/mcp.js"></script>
 <script>
@@ -261,7 +264,10 @@
  *            typeLinks = { 类型片段: entry id }，chip 内多个片段各自成为链接（与 link 二选一）。
  * ========================================================================= */
 const API_DOCS = [
-  ...DOC_CORE,
+  ...DOC_CORE_BASICS,
+  ...DOC_CORE_REACT,
+  ...DOC_CORE_STREAM,
+  ...DOC_CORE_A2A,
   ...DOC_TOOL,
   ...DOC_MCP,
 ];
