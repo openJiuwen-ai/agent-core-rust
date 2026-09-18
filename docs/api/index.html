@@ -352,7 +352,8 @@ function renderHome() {
   }
   const el = document.getElementById('home-content');
   const nav = document.getElementById('module-nav');
-  for (const apis of Object.values(byModule)) apis.sort((a, b) => ((b.highlight || b.hot) ? 1 : 0) - ((a.highlight || a.hot) ? 1 : 0));
+  // 模块内排序：top 置顶 → 重点（highlight/hot）→ 其余（保持数据序）
+  for (const apis of Object.values(byModule)) apis.sort((a, b) => ((b.top ? 1 : 0) - (a.top ? 1 : 0)) || ((b.highlight || b.hot) ? 1 : 0) - ((a.highlight || a.hot) ? 1 : 0));
   const mods = Object.entries(byModule).sort((a, b) => {
     const ia = MODULE_ORDER.indexOf(a[0]);
     const ib = MODULE_ORDER.indexOf(b[0]);
@@ -363,18 +364,17 @@ function renderHome() {
     el.innerHTML = '<div class="empty">没有匹配的接口</div>';
     return;
   }
+  const rowHtml = a => `<tr class="api-row" onclick="location.hash='#/api/${encodeURIComponent(a.id)}'">
+        <td class="api-name${a.fresh ? ' fresh' : ''}${a.reviewed ? ' reviewed' : ''}${a.highlight ? ' hl' : ''}${a.hot ? ' hot' : ''}">${esc(a.name)}</td>
+        <td class="api-summary">${esc(a.summary)}</td>
+        <td class="api-tag">${badgeHtml(a.method)}</td>
+      </tr>`;
   nav.innerHTML = mods.map(([m, apis], i) =>
     `<span class="module-chip" onclick="document.getElementById('mod-${i}').scrollIntoView({behavior:'smooth'})">${esc(m)} ${apis.length}</span>`).join('');
   let html = '';
   for (const [i, [mod, apis]] of mods.entries()) {
     html += `<div class="module" id="mod-${i}"><div class="module-title" onclick="toggleModule('mod-${i}')"><span class="chev">▾</span>${esc(mod)}<span class="module-count">${apis.length} 个接口</span></div><div class="table-wrap" id="body-mod-${i}"><table><tbody>`;
-    for (const a of apis) {
-      html += `<tr class="api-row" onclick="location.hash='#/api/${encodeURIComponent(a.id)}'">
-        <td class="api-name${a.fresh ? ' fresh' : ''}${a.reviewed ? ' reviewed' : ''}${a.highlight ? ' hl' : ''}${a.hot ? ' hot' : ''}">${esc(a.name)}</td>
-        <td class="api-summary">${esc(a.summary)}</td>
-        <td class="api-tag">${badgeHtml(a.method)}</td>
-      </tr>`;
-    }
+    html += apis.map(rowHtml).join('');
     html += '</tbody></table></div></div>';
   }
   el.innerHTML = html;
