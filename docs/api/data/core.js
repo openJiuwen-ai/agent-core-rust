@@ -1918,6 +1918,8 @@ const DOC_CORE = [
     name: 'ToolCallInputs（rail 工具调用输入）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/single_agent/rail/mod.rs:112',
+    highlight: true,
+    top: 6,
     summary: 'rail 工具调用事件输入（EventInputs 实现）：tool_call / tool_name / tool_args / tool_result / tool_msg。',
     detail: 'rail 工具调用事件输入（afterToolCall / beforeToolCall hook 的 inputs）：\n'
       + '1. tool_call：原始工具调用（可空）；tool_name / tool_args：工具名与参数；\n'

@@ -985,7 +985,7 @@ example: '// 真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:8
     methods: [
       { name: 'create_client_with_task_view(config)', params: 'McpServerConfig', paramsLinks: { McpServerConfig: 'type-mcp-server-config' }, returns: 'Result<(Arc<dyn McpClient>, Option<Arc<dyn McpTaskClientCapabilities>>), BaseError>', returnsLinks: { McpClient: 'type-mcp-client', McpTaskClientCapabilities: 'type-mcp-task-client-capabilities' }, desc: '同 create_client 的注册路径，但一次性产出双视图：provider 覆写 create_with_task_view（sse / streamable_http 门面）时 task 视图为 Some（同一 SdkMcpClient 的两次 coercion）；其余 provider 为 None（调用方用 McpTaskClient 现包）', descLinks: { create_with_task_view: { id: 'fn-mcp-register-provider', def: 'McpClientProvider' }, McpTaskClient: 'type-mcp-task-client' } },
       { name: 'register_provider(provider)', nameLinks: { register_provider: 'fn-mcp-register-provider' }, params: 'Arc<dyn McpClientProvider>', paramsLinks: { McpClientProvider: { id: 'fn-mcp-register-provider', def: 'McpClientProvider' } }, returns: '无', desc: '注册 override provider（type_name 小写归一，streamable-http → streamable_http）' },
-      { name: 'has_provider(type_name)', nameLinks: { has_provider: 'fn-mcp-has-provider' }, params: '&str', returns: 'bool', desc: '该类型是否有可用 provider（内置类型恒 true；override 大小写不敏感）' },
+      { name: 'has_provider(type_name)', params: '&str', returns: 'bool', desc: '该类型是否有可用 provider（内置五类型恒 true——注册表惰性初始化自动播种；override 大小写不敏感；type_name 先归一化）。当前生产无调用方（仅测试使用）' },
     ],
     java: {
       name: 'McpClientFactory（类）',
@@ -1025,7 +1025,7 @@ example: '// 真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:8
       + '2. 该类型已注册则覆盖——之后 create_client 对同类型配置走这个 provider；\n'
       + '3. 查询（has_provider / create_client）大小写不敏感（"SSE" 注册可被 "sse" 查询命中）。\n\n'
       + '典型使用：宿主注入 SDK 版实现覆盖内置条目。注册幂等（同类型重注册覆盖）。',
-    detailLinks: { StdioMcpClientProvider: { id: 'type-mcp-builtin-providers', def: 'StdioMcpClientProvider' }, StreamableHttpMcpClientProvider: { id: 'type-mcp-builtin-providers', def: 'StreamableHttpMcpClientProvider' }, SseMcpClientProvider: { id: 'type-mcp-builtin-providers', def: 'SseMcpClientProvider' }, OpenApiMcpClientProvider: { id: 'type-mcp-builtin-providers', def: 'OpenApiMcpClientProvider' }, PlaywrightMcpClientProvider: { id: 'type-mcp-builtin-providers', def: 'PlaywrightMcpClientProvider' }, streamable_http: { id: 'type-mcp-client-impls', def: 'StreamableHttpMcpClient' }, sse: { id: 'type-mcp-client-impls', def: 'SseClient' }, has_provider: 'fn-mcp-has-provider', create_client: 'fn-mcp-client-factory' },
+    detailLinks: { StdioMcpClientProvider: { id: 'type-mcp-builtin-providers', def: 'StdioMcpClientProvider' }, StreamableHttpMcpClientProvider: { id: 'type-mcp-builtin-providers', def: 'StreamableHttpMcpClientProvider' }, SseMcpClientProvider: { id: 'type-mcp-builtin-providers', def: 'SseMcpClientProvider' }, OpenApiMcpClientProvider: { id: 'type-mcp-builtin-providers', def: 'OpenApiMcpClientProvider' }, PlaywrightMcpClientProvider: { id: 'type-mcp-builtin-providers', def: 'PlaywrightMcpClientProvider' }, streamable_http: { id: 'type-mcp-client-impls', def: 'StreamableHttpMcpClient' }, sse: { id: 'type-mcp-client-impls', def: 'SseClient' }, has_provider: { id: 'fn-mcp-client-factory', method: 'has_provider(type_name)' }, create_client: 'fn-mcp-client-factory' },
     request: [
       { name: 'provider', type: 'Arc<dyn McpClientProvider>', link: { id: 'fn-mcp-register-provider', def: 'McpClientProvider' }, required: true, desc: 'provider 实例（type_name + create）' },
     ],
@@ -1042,25 +1042,6 @@ example: '// 真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:8
     example: '// 自定义 provider 注册（宿主注入 SDK 版实现，覆盖内置）\n'
       + 'register_provider(Arc::new(MySdkSseProvider)); // type_name = "sse"\n'
       + '// 之后 has_provider("SSE") == true（查询大小写不敏感）',
-  },
-
-{
-    id: 'fn-mcp-has-provider',
-    module: '内部类',
-    name: 'has_provider()（查询 provider 注册）',
-    method: '函数',
-    path: 'crates/openjiuwen-core/src/foundation/tool/mcp/mod.rs:271',
-    summary: '查询某 client_type 是否有可用 provider：内置五类型恒 true，override 注册大小写不敏感。',
-    detail: '查询某 client_type 是否有可用 provider。'
-      + 'type_name 先归一化（小写；streamable-http → streamable_http）；内置五类型（stdio / streamable_http / sse / openapi / playwright）恒 true（注册表惰性初始化自动播种），override 注册则大小写不敏感。\n\n'
-      + '当前生产无调用方（仅 provider.rs 测试使用）。',
-    detailLinks: { streamable_http: { id: 'type-mcp-client-impls', def: 'StreamableHttpMcpClient' }, stdio: { id: 'type-mcp-client-impls', def: 'StdioMcpClient' }, sse: { id: 'type-mcp-client-impls', def: 'SseClient' }, openapi: { id: 'type-mcp-client-impls', def: 'OpenApiClient' }, playwright: { id: 'type-mcp-client-impls', def: 'PlaywrightClient' } },
-    request: [
-      { name: 'type_name', type: '&str', required: true, desc: '传输类型键（如 "sse"、"streamable_http"）' },
-    ],
-    response: [
-      { name: '可用', type: 'bool', desc: 'true = 有可用 provider（内置类型恒 true；override 优先）' },
-    ],
   },
 
 {
@@ -1225,6 +1206,8 @@ example: '// 真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:8
     name: 'DeferredA2aHandoffSettle（deferred A2A 交接结算）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/duplexagent/schema/deferred_a2a_handoff_settle.rs:25',
+    highlight: true,
+    top: 12,
     summary: 'deferred A2A 交接结算：进程级 pending 槽 map（a2a_task_id → watch channel）+ task-local 当前任务号 + 超时控制（默认 600s）。',
     detail: 'deferred A2A 交接结算（镜像 Java DeferredA2aHandoffSettle）：A2A handler 可以先返回 provisional answer（占位信封），后台委派完成后宿主把真实结果 settle 进 deferred 槽，等待方拿到补发结果。\n\n'
       + '1. 存储：进程级 pending 槽 map——RwLock<HashMap<String, watch::Sender<Option<Value>>>>（Java CompletableFuture 的镜像；watch 多消费者满足 complete / await 语义）；\n'
@@ -1235,12 +1218,14 @@ example: '// 真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:8
     response: [],
     methods: [
       { name: 'bind_for_host_task(host_task_id, a2a_task_id)', params: '&str, Option<&str>', returns: '()', desc: '宿主 React 任务号 ↔ A2A 任务号映射登记（barge 后 JNI rail 解析回退用，:62）' },
+      { name: 'bind_a2a_task_id(a2a_task_id, future)', params: 'Option<String>, F: Future', returns: 'R', desc: '（async）future 执行期间把 a2a_task_id 绑定为当前任务号（task_local scope，退出即清）；镜像 Java bindA2aTaskId 包裹 handler 作用域（:86）' },
       { name: 'set_current_a2a_task_id(a2a_task_id) / clear_current_a2a_task_id()', params: 'Option<String> / 无', returns: '()', desc: '当前 A2A 任务号 set / clear（同时登记 host-task 映射，:100 / :108）' },
       { name: 'current_a2a_task_id()', params: '无', returns: 'Option<String>', desc: '取当前任务号：task_local 优先，回退宿主 React 任务映射（:116）' },
       { name: 'register(a2a_task_id)', params: '&str', returns: 'watch::Receiver<Option<Value>>', desc: '开 deferred 槽（幂等），返回等待 receiver；空 id 返回已完成的空对象 receiver（:130）' },
       { name: 'has_pending(a2a_task_id)', params: '&str', returns: 'bool', desc: '槽是否仍挂起（:154）' },
       { name: 'complete(a2a_task_id, result)', params: '&str, Option<Value>', returns: 'bool', desc: '结算：把结果发给等待方并关闭槽（:160）' },
       { name: 'fail(a2a_task_id, error)', params: '&str, Option<&str>', returns: '()', desc: '失败结算：error 信封发给等待方（:199）' },
+      { name: 'await_result(a2a_task_id, timeout)', params: '&str, Duration', returns: 'Option<Value>', desc: '（async）订阅槽的 watch receiver 等结算：timeout 超时返回 None（warn 日志）；拿到 Some 后按 Java 条件移除语义删槽——同任务号并发重注册的新槽（channel 不同）不被旧 awaiter 移除（:217）' },
       { name: 'clear_all()', params: '无', returns: '()', desc: '清空全部槽（:267）' },
       { name: 'is_delegation_progress_type(result_type)', params: 'Option<&Value>', returns: 'bool', desc: '结果类型是否 delegation_progress（进度 vs 终态判定，:274）' },
       { name: 'set_deferred_handoff_timeout_override(seconds) / resolve_deferred_handoff_timeout_seconds()', params: 'u64 / 无', returns: '() / u64', desc: 'JNI 属性超时覆盖注入与解析（默认 600s，:289 / :297）' },
