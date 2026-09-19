@@ -15,15 +15,14 @@ use crate::controller::schema::data_frame::DataFrame;
 use crate::duplexagent::schema::gated_tool_call_keys::GatedToolCallKeys;
 use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
 use crate::duplexagent::stream::agent_stream_event::AgentStreamEvent;
-use crate::duplexagent::stream::agent_stream_event_type::AgentStreamEventType;
 use crate::extension::a2a::server::{
     Artifact, Message, Part, Role, StreamResponse, TaskArtifactUpdateEvent, TaskState,
     TaskStatusUpdateEvent,
 };
 // Re-import functions kept in stream_mapper (cross-dependency: settle calls
-// mapper's artifact_update_with_meta / task_state / parse_agent_stream_event).
+// mapper's artifact_update_with_meta / task_state).
 use crate::extension::a2a::stream_mapper::{
-    artifact_update_with_meta, parse_agent_stream_event, task_state,
+    artifact_update_with_meta, task_state,
 };
 
 // Lifecycle codes live in common (Java `A2aArtifactStatus`); re-export so
@@ -54,15 +53,6 @@ pub(crate) fn with_deferred_a2a_task_id(mut inputs: Value, a2a_task_id: &str) ->
         );
     }
     inputs
-}
-
-pub(crate) fn chunk_is_agent_end(chunk: &ControllerOutputChunk) -> bool {
-    if chunk.controller_payload.type_ != "agent_stream_event" {
-        return false;
-    }
-    parse_agent_stream_event(&chunk.controller_payload)
-        .map(|e| e.event_type() == AgentStreamEventType::AgentEnd)
-        .unwrap_or(false)
 }
 
 pub(crate) fn is_terminal_task_response(resp: &StreamResponse) -> bool {

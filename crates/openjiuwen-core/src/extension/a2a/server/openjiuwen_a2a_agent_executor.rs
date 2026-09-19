@@ -28,12 +28,10 @@
 //! answer/error/interrupted (or InputRequired).
 
 use std::collections::HashMap;
-use std::time::Duration;
 
 use futures::stream::{self, BoxStream, StreamExt};
 use serde_json::{Map, Value};
 use tokio::sync::mpsc;
-use tokio::time::{sleep_until, Instant};
 use tokio_stream::wrappers::ReceiverStream;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
@@ -50,7 +48,7 @@ use crate::extension::a2a::stream_mapper::{
     map_react_schema, status_update, task_state,
 };
 use crate::extension::a2a::stream_settle::{
-    attach_terminal_message, chunk_is_agent_end, complete_responses,
+    attach_terminal_message, complete_responses,
     extract_payload_text, is_terminal_task_response, settle_text_from_accumulated,
     with_deferred_a2a_task_id, SUPERSEDED_HANDOFF_FALLBACK_OUTPUT,
     A2A_ARTIFACT_STATUS_DELEGATION_PROGRESS, A2A_ARTIFACT_STATUS_KEY,
@@ -63,11 +61,6 @@ use crate::extension::a2a::duplex_agent_handler::{
     drive_duplex_react_agent, is_deferred_input_required_type, is_settling_complete_type,
     settle_duplex_stream_end,
 };
-
-/// After DA emits AGENT_END (e.g. barge handoff_close) without a following
-/// `task_completion`, wait this long for a terminal controller chunk before
-/// synthesizing A2A COMPLETE — otherwise SA invoke waiters hang forever.
-pub(crate) const AGENT_END_SETTLE_GRACE: Duration = Duration::from_secs(2);
 
 /// A2A server executor backed by a Rust agent in the registry.
 ///
@@ -306,7 +299,9 @@ async fn drive_agent(
 /// Mirrors Java `RunnerA2aAgentHandler.stream` + `OpenJiuwenA2aAgentExecutor.processStreaming`:
 /// - inject/register `background_delegation_a2a_task_id` so barge handoff can settle
 /// - map mid-flight `agent_stream_event` frames to ArtifactUpdates (SA-A2A tab)
-/// - after AGENT_END without task_completion, grace-settle so SA does not hang
+/// - the round-end TASK_COMPLETION chunk ends the parallel stream (Java
+///   `ReActTaskExecutor` round-end guarantee), so the loop exits on `Ok(None)`
+///   and settles via the deferred/U*d chain — no stream-side grace needed
 #[cfg(test)]
 mod tests {
     use super::*;
