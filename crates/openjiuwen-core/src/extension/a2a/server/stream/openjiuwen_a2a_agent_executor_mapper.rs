@@ -29,7 +29,7 @@ use crate::extension::a2a::stream_settle::{
     A2A_ARTIFACT_STATUS_ERROR_OR_CANCELLED, A2A_ARTIFACT_STATUS_INPUT_REQUIRED,
     A2A_ARTIFACT_STATUS_KEY, A2A_ARTIFACT_STATUS_TOOL_CALL_GATED,
     INPUT_REQUIRED_FALLBACK_PROMPT, SUPERSEDED_HANDOFF_FALLBACK_OUTPUT,
-    attach_terminal_message, chunk_is_agent_end, complete_responses,
+    attach_terminal_message, complete_responses,
     extract_payload_text, input_required_artifact_status, is_terminal_task_response,
     payload_result_type_is_background_handoff, payload_result_type_is_input_required,
     settle_text_from_accumulated, with_deferred_a2a_task_id,

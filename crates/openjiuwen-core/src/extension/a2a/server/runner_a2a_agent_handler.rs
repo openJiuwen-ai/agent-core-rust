@@ -8,12 +8,10 @@ use async_trait::async_trait;
 use futures::stream::StreamExt;
 use serde_json::{json, Map, Value};
 use tokio::sync::mpsc;
-use tokio::time::{sleep_until, Instant};
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::duplexagent::schema::deferred_a2a_handoff_settle as deferred_a2a_settle;
 use crate::extension::a2a::agent_registry::get_duplex_react_agent;
-use crate::extension::a2a::executor::AGENT_END_SETTLE_GRACE;
 use crate::extension::a2a::server::{
     a2a_task_execution_registry, A2AError, A2aAgentHandler, A2aRequestContext, StreamResponse,
     TaskState,
@@ -22,10 +20,10 @@ use crate::extension::a2a::stream_mapper::{
     artifact_update, artifact_update_with_meta, llm_delta_text, map_controller_chunk, task_state,
 };
 use crate::extension::a2a::stream_settle::{
-    attach_terminal_message, chunk_is_agent_end, complete_responses,
-    extract_payload_text, is_terminal_task_response, settle_text_from_accumulated,
-    with_deferred_a2a_task_id, A2A_ARTIFACT_STATUS_DELEGATION_PROGRESS,
-    A2A_ARTIFACT_STATUS_KEY, SUPERSEDED_HANDOFF_FALLBACK_OUTPUT,
+    attach_terminal_message, complete_responses, extract_payload_text,
+    is_terminal_task_response, settle_text_from_accumulated, with_deferred_a2a_task_id,
+    A2A_ARTIFACT_STATUS_DELEGATION_PROGRESS, A2A_ARTIFACT_STATUS_KEY,
+    SUPERSEDED_HANDOFF_FALLBACK_OUTPUT,
 };
 use crate::session::session::create_agent_session;
 use crate::session::stream::StreamMode;
@@ -210,27 +208,9 @@ pub(crate) async fn drive_duplex_react_agent(
     deferred_a2a_settle::bind_a2a_task_id(Some(task_id.to_string()), async {
         let mut answer = String::new();
         let mut sent_terminal = false;
-        let mut agent_end_deadline: Option<Instant> = None;
 
         loop {
-            let next = if let Some(deadline) = agent_end_deadline {
-                tokio::select! {
-                    biased;
-                    chunk = stream.next() => chunk,
-                    _ = sleep_until(deadline) => {
-                        log::warn!(
-                            "RustA2aExecutor: agent {} AGENT_END grace expired without task_completion; settling A2A taskId={}",
-                            agent_id,
-                            task_id
-                        );
-                        break;
-                    }
-                }
-            } else {
-                stream.next().await
-            };
-
-            let chunk = match next {
+            let chunk = match stream.next().await {
                 Ok(Some(c)) => c,
                 Ok(None) => break,
                 Err(e) => return Err(e),
@@ -240,9 +220,6 @@ pub(crate) async fn drive_duplex_react_agent(
                 if let Some(d) = llm_delta_text(&chunk.controller_payload) {
                     answer.push_str(&d);
                 }
-            }
-            if chunk_is_agent_end(&chunk) {
-                agent_end_deadline = Some(Instant::now() + AGENT_END_SETTLE_GRACE);
             }
 
             let mut mapped = map_controller_chunk(&chunk, task_id, context_id);
