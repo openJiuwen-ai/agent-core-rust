@@ -107,16 +107,20 @@ where
     F: std::future::Future<Output = R>,
 {
     let task_id = task_id.filter(|s| !s.trim().is_empty());
-    let reap = task_id.clone();
+    struct Cleanup(Option<String>);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            if let Some(id) = &self.0 {
+                crate::single_agent::rail_writeback::clear_scope(id);
+            }
+        }
+    }
+    let _cleanup = Cleanup(task_id.clone());
     let state = ReactRoundState {
         task_id,
         ..Default::default()
     };
-    let out = REACT_ROUND.scope(RefCell::new(state), future).await;
-    if let Some(id) = reap {
-        crate::single_agent::rail_writeback::clear_scope(&id);
-    }
-    out
+    REACT_ROUND.scope(RefCell::new(state), future).await
 }
 
 pub fn current_task_id() -> Option<String> {

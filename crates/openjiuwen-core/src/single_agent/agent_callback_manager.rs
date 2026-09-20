@@ -69,6 +69,12 @@ use std::pin::Pin;
 pub trait AgentCallback: Send + Sync {
     /// Fire the callback for the bound event with the given context.
     async fn fire(&self, ctx: &AgentCallbackContext<'_>);
+
+    /// Native Rust mutation hook. Existing foreign/observational callbacks keep
+    /// their original implementation through this compatibility default.
+    async fn fire_mut(&self, ctx: &mut AgentCallbackContext<'_>) {
+        self.fire(ctx).await;
+    }
 }
 
 /// A registered standalone callback: the callback object, the event it is
@@ -387,7 +393,7 @@ impl AgentCallbackManager {
                     crate::single_agent::rail_writeback::apply_pending_extra(ctx);
                 }
                 Entry::Callback(cb, _) => {
-                    cb.fire(ctx).await;
+                    cb.fire_mut(ctx).await;
                     crate::single_agent::rail_writeback::apply_pending_inputs(ctx);
                     crate::single_agent::rail_writeback::apply_pending_extra(ctx);
                 }

@@ -31,6 +31,7 @@ use crate::common::schema::BaseCard;
 /// session is shared across calls via the inner `Mutex<Option<Session>>`.
 pub struct StdioMcpClient {
     config: McpServerConfig,
+    strict_errors: bool,
     /// The running service (owns the peer + child + JoinHandle). `None` when
     /// disconnected. Mutex because every call needs a peer clone (cheap —
     /// Peer is internally Arc-backed and Clone).
@@ -48,8 +49,15 @@ impl StdioMcpClient {
     pub fn new(config: McpServerConfig) -> Self {
         Self {
             config,
+            strict_errors: false,
             session: Mutex::new(None),
         }
+    }
+
+    /// Opt in to runtime error propagation; ordinary clients retain legacy MCP content results.
+    pub fn with_strict_errors(mut self) -> Self {
+        self.strict_errors = true;
+        self
     }
 
     /// Build the tokio Command from config.params {command, args, env, cwd}.
@@ -265,6 +273,12 @@ impl McpClient for StdioMcpClient {
                 ),
             )
         })?;
+        if self.strict_errors && result.is_error == Some(true) {
+            return Err(build_error(
+                StatusCode::ToolExecutionError,
+                "MCP tool returned isError",
+            ));
+        }
         Ok(extract_result_content(result))
     }
 
@@ -365,6 +379,12 @@ impl StdioMcpClient {
                 ),
             )
         })?;
+        self.connect_transport(transport).await
+    }
+
+    /// Connect a host-spawned transport with explicit cwd/environment and lifecycle supervision.
+    /// The host retains responsibility for process-group cleanup.
+    pub async fn connect_transport(&self, transport: TokioChildProcess) -> Result<(), BaseError> {
         // rmcp 1.7: serve_client((), transport) — () impls ClientHandler →
         // Service<RoleClient>. Returns RunningService<RoleClient, ()> or
         // ClientInitializeError (spawn/initialize failure).

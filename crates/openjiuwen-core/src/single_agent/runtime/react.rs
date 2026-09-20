@@ -1,0 +1,1048 @@
+//! Durable facade around the native ReAct model path and durable tool executor.
+use super::{
+    budget::RequestBudget,
+    executor::DurableToolExecutor,
+    lease::{LeaseConfig, LeaseGuard, SystemLeaseClock},
+    store::SessionStore,
+    *,
+};
+use crate::{foundation::tool::tool_info::ToolInfo, single_agent::react_agent::ReActAgent};
+use std::{sync::Mutex, time::Duration};
+
+/// Creates a fresh agent and its run-local callbacks on each start/resume.
+/// Configure providers here; credentials never belong in ExecutionSnapshot.
+pub trait ReactAgentFactory: Send + Sync {
+    fn create(&self, context: &ToolExecutionContext) -> Result<ReActAgent>;
+    /// Refresh only model configuration at a durable safe boundary; keep callbacks and task state.
+    fn refresh_model(
+        &self,
+        _context: &ToolExecutionContext,
+        _agent: &mut ReActAgent,
+    ) -> Result<()> {
+        Ok(())
+    }
+}
+impl<F> ReactAgentFactory for F
+where
+    F: Fn(&ToolExecutionContext) -> Result<ReActAgent> + Send + Sync,
+{
+    fn create(&self, context: &ToolExecutionContext) -> Result<ReActAgent> {
+        self(context)
+    }
+}
+#[derive(Clone)]
+pub struct ReactRuntimeConfig {
+    pub streaming: bool,
+    pub context_processing: bool,
+    pub max_iterations: u32,
+    pub max_model_retries: u32,
+    pub lease_ttl: Duration,
+    pub budget: RequestBudget,
+}
+impl ReactRuntimeConfig {
+    /// Choose a real BPE tokenizer matching the agent's configured model name.
+    pub fn for_model(model: &str, context_tokens: u32, output_tokens: u32) -> Result<Self> {
+        if output_tokens == 0 || output_tokens >= context_tokens {
+            return Err(RuntimeError::new(
+                ErrorKind::InvalidInput,
+                "invalid model token limits",
+            ));
+        }
+        let mut config = Self::default();
+        config.budget.context_tokens = context_tokens;
+        config.budget.output_tokens = output_tokens;
+        config.budget.counter = Arc::new(super::budget::BpeTokenCounter::for_model(model)?);
+        Ok(config)
+    }
+}
+impl Default for ReactRuntimeConfig {
+    fn default() -> Self {
+        Self {
+            streaming: false,
+            context_processing: true,
+            max_iterations: 30,
+            max_model_retries: 2,
+            lease_ttl: Duration::from_secs(30),
+            budget: RequestBudget {
+                context_tokens: 128000,
+                output_tokens: 4096,
+                counter: Arc::new(super::budget::ByteTokenCounter),
+            },
+        }
+    }
+}
+struct DurableTextSink {
+    store: Arc<dyn SessionStore>,
+    identity: RunIdentity,
+    writes: Arc<Mutex<()>>,
+    emitted: Mutex<(usize, usize)>,
+    events: Option<Arc<dyn EventSink>>,
+}
+impl DurableTextSink {
+    fn deliver(&self, text: &str, reset: bool) -> Result<()> {
+        if text.is_empty() && !reset {
+            return Ok(());
+        }
+        let _lock = self.writes.lock().unwrap();
+        let mut emitted = self.emitted.lock().unwrap();
+        if emitted.0 + text.len() > 1024 * 1024 || emitted.1 >= 4096 {
+            return Err(RuntimeError::new(
+                ErrorKind::InvalidInput,
+                "stream text exceeds delivery budget",
+            ));
+        }
+        let mut s = self
+            .store
+            .load_run(&self.identity)?
+            .ok_or_else(|| RuntimeError::new(ErrorKind::NotFound, "stream run absent"))?;
+        if !s.react.as_ref().is_some_and(|p| p.model_in_flight) || s.state != RunState::Running {
+            return Err(RuntimeError::new(
+                ErrorKind::Conflict,
+                "stream run is not advancing",
+            ));
+        }
+        let expected = s.revision;
+        s.revision += 1;
+        let event = RuntimeEvent {
+            sequence: s.revision,
+            identity: s.identity.clone(),
+            kind: if reset {
+                "model_text_reset"
+            } else {
+                "model_delta"
+            }
+            .into(),
+            call_id: None,
+            payload: serde_json::json!({"text":text}),
+        };
+        s.outbox.push(event.clone());
+        self.store.commit(&s, expected)?;
+        emitted.0 += text.len();
+        emitted.1 += 1;
+        if let Some(sink) = &self.events {
+            sink.emit(&event);
+        }
+        Ok(())
+    }
+}
+impl ModelTextSink for DurableTextSink {
+    fn text(&self, text: &str) -> Result<()> {
+        self.deliver(text, false)
+    }
+    fn reset(&self) -> Result<()> {
+        self.deliver("", true)
+    }
+}
+/// One bound run; separate handles can share a store, which fences the entire
+/// model/tool operation. input queues at model boundaries and never restarts a run.
+pub struct ReactRuntime {
+    context: ToolExecutionContext,
+    store: Arc<dyn SessionStore>,
+    factory: Arc<dyn ReactAgentFactory>,
+    gate: Arc<dyn ToolGate>,
+    tools: Vec<Arc<dyn ContextualTool>>,
+    schemas: Vec<ToolInfo>,
+    config: ReactRuntimeConfig,
+    operation: tokio::sync::Mutex<()>,
+    active: Mutex<Option<Arc<LeaseGuard>>>,
+    writes: Arc<Mutex<()>>,
+    state_provider: Option<Arc<dyn ContextStateProvider>>,
+}
+impl ReactRuntime {
+    pub fn new(
+        context: ToolExecutionContext,
+        store: Arc<dyn SessionStore>,
+        factory: Arc<dyn ReactAgentFactory>,
+        gate: Arc<dyn ToolGate>,
+        tools: Vec<Arc<dyn ContextualTool>>,
+        schemas: Vec<ToolInfo>,
+        config: ReactRuntimeConfig,
+    ) -> Result<Self> {
+        DurableToolExecutor::new(store.clone(), gate.clone(), tools.clone())?;
+        let names: BTreeSet<_> = tools.iter().map(|t| t.name().to_string()).collect();
+        if [
+            &context.identity.session_id,
+            &context.identity.run_id,
+            &context.identity.agent_id,
+            &context.workspace.project_id,
+        ]
+        .iter()
+        .any(|s| s.trim().is_empty())
+            || config.max_iterations == 0
+            || config.budget.output_tokens == 0
+            || config.budget.output_tokens >= config.budget.context_tokens
+            || schemas.iter().any(|s| !names.contains(&s.name))
+            || schemas
+                .iter()
+                .map(|s| &s.name)
+                .collect::<BTreeSet<_>>()
+                .len()
+                != schemas.len()
+        {
+            return Err(RuntimeError::new(
+                ErrorKind::InvalidInput,
+                "invalid runtime tools/limits",
+            ));
+        }
+        Ok(Self {
+            context,
+            store,
+            factory,
+            gate,
+            tools,
+            schemas,
+            config,
+            operation: tokio::sync::Mutex::new(()),
+            active: Mutex::new(None),
+            writes: Arc::new(Mutex::new(())),
+            state_provider: None,
+        })
+    }
+    pub fn with_state_provider(mut self, provider: Arc<dyn ContextStateProvider>) -> Self {
+        self.state_provider = Some(provider);
+        self
+    }
+    fn check(&self, identity: &RunIdentity) -> Result<()> {
+        if identity != &self.context.identity {
+            return Err(RuntimeError::new(
+                ErrorKind::InvalidInput,
+                "runtime identity mismatch",
+            ));
+        }
+        Ok(())
+    }
+    fn owned(&self) -> Result<ExecutionSnapshot> {
+        let s = self
+            .store
+            .load(&self.context.identity.session_id)?
+            .ok_or_else(|| RuntimeError::new(ErrorKind::NotFound, "run not found"))?
+            .upgrade_schema()?;
+        if s.identity != self.context.identity
+            || s.workspace != self.context.workspace
+            || s.allowed_tools != self.context.allowed_tools
+            || s.react.is_none()
+        {
+            return Err(RuntimeError::new(
+                ErrorKind::Conflict,
+                "runtime ownership or snapshot type mismatch",
+            ));
+        }
+        Ok(s)
+    }
+    fn claim(&self) -> Result<Arc<LeaseGuard>> {
+        let config = LeaseConfig::new(
+            uuid::Uuid::new_v4().to_string(),
+            self.config.lease_ttl,
+            Arc::new(SystemLeaseClock),
+        )?;
+        let token = self.store.acquire_lease(
+            &self.context.identity.session_id,
+            &config.worker_id,
+            config.clock.now_ms()?,
+            config.ttl_ms,
+        )?;
+        Ok(Arc::new(LeaseGuard {
+            store: self.store.clone(),
+            token,
+            config,
+            cancel: self.context.cancel.clone(),
+        }))
+    }
+    fn save(&self, store: &dyn SessionStore, s: &mut ExecutionSnapshot, kind: &str) -> Result<()> {
+        let _lock = self.writes.lock().unwrap();
+        // Concurrent input may only append to the inbox, never advance execution.
+        if let Some(latest) = store.load(&s.identity.session_id)? {
+            if latest.identity == s.identity && latest.revision > s.revision {
+                let saved = latest
+                    .react
+                    .as_ref()
+                    .ok_or_else(|| RuntimeError::new(ErrorKind::Conflict, "snapshot changed"))?;
+                let local = s.react.as_mut().unwrap();
+                local.input_requests = saved.input_requests.clone();
+                local.queued_inputs = saved.queued_inputs.clone();
+                s.revision = latest.revision;
+                s.outbox = latest.outbox;
+            }
+        }
+        if s.state == RunState::Completed
+            && s.react
+                .as_ref()
+                .is_some_and(|p| p.applied_inputs < p.queued_inputs.len())
+        {
+            s.state = RunState::Queued;
+        }
+        let now = chrono::Utc::now().timestamp_millis();
+        for message in &mut s.messages {
+            let metadata = message
+                .metadata
+                .get_or_insert_with(|| serde_json::json!({}));
+            if metadata.is_object() && metadata.get("timestamp").is_none() {
+                metadata["timestamp"] = now.into();
+                metadata["run_id"] = s.identity.run_id.clone().into();
+            }
+        }
+        let expected = s.revision;
+        s.revision += 1;
+        let event = RuntimeEvent {
+            sequence: s.revision,
+            identity: s.identity.clone(),
+            kind: if kind == "completed" && s.state != RunState::Completed {
+                "input_pending".into()
+            } else {
+                kind.into()
+            },
+            call_id: None,
+            payload: serde_json::json!({"timestamp":now,"context_usage":s.compression.get("context_usage")}),
+        };
+        s.outbox.push(event.clone());
+        store.commit(s, expected)?;
+        if let Some(sink) = &self.context.events {
+            sink.emit(&event);
+        }
+        Ok(())
+    }
+    /// Compress a completed conversation without invoking tools or starting a run.
+    /// Lease fencing and the operation lock also protect callers after a rebind.
+    pub async fn compact_context(&self) -> Result<Value> {
+        let _operation = self
+            .operation
+            .try_lock()
+            .map_err(|_| RuntimeError::new(ErrorKind::Conflict, "run advancing"))?;
+        let guard = self.claim()?;
+        guard.drive(&self.context, async {
+            let mut snapshot = self.owned()?;
+            if snapshot.state != RunState::Completed || snapshot.pending.is_some()
+                || snapshot.react.as_ref().is_some_and(|r| r.model_in_flight || r.applied_inputs < r.queued_inputs.len())
+            {
+                return Err(RuntimeError::new(ErrorKind::Conflict, "only completed conversations can be compressed"));
+            }
+            let mut agent = self.factory.create(&self.context)?;
+            self.factory.refresh_model(&self.context, &mut agent)?;
+            let tools: Vec<_> = self.schemas.iter()
+                .filter(|t| self.context.allowed_tools.contains(&t.name)).cloned().collect();
+            let before = self.config.budget.counter.count_messages(&snapshot.messages, agent.durable_model_name());
+            let changed = agent.durable_compact_context(&mut snapshot, &tools, &self.config.budget).await?;
+            let after = self.config.budget.counter.count_messages(&snapshot.messages, agent.durable_model_name());
+            if changed {
+                snapshot.compression["context_usage"] = serde_json::json!({
+                    "used_tokens": after.saturating_add(self.config.budget.counter.count_tools(&tools, agent.durable_model_name())),
+                    "context_window_tokens": self.config.budget.context_tokens,
+                    "estimated": true
+                });
+                self.save(guard.as_ref(), &mut snapshot, "context_compressed")?;
+            }
+            Ok(serde_json::json!({"result":if changed {"compressed"} else {"noop"},
+                "stats":{"raw_total_tokens":before,"total_tokens":after}}))
+        }).await
+    }
+
+    fn executor(&self, store: Arc<dyn SessionStore>) -> Result<DurableToolExecutor> {
+        DurableToolExecutor::new(store, self.gate.clone(), self.tools.clone())
+            .map(|e| e.with_commit_lock(self.writes.clone()))
+    }
+    async fn drive(
+        &self,
+        store: Arc<dyn SessionStore>,
+        mut s: ExecutionSnapshot,
+    ) -> Result<ExecutionSnapshot> {
+        let mut agent = self.factory.create(&self.context)?;
+        agent.isolate_runtime_tools();
+        let mut first_model = true;
+        loop {
+            if matches!(
+                s.state,
+                RunState::WaitingInput
+                    | RunState::RecoveryRequired
+                    | RunState::Failed
+                    | RunState::Cancelled
+                    | RunState::Completed
+            ) {
+                return Ok(s);
+            }
+            if s.in_flight.is_some() {
+                s.state = RunState::RecoveryRequired;
+                self.save(store.as_ref(), &mut s, "recovery_required")?;
+                return Ok(s);
+            }
+            if s.react.as_ref().unwrap().batch_pending {
+                s = self
+                    .executor(store.clone())?
+                    .continue_queued(&self.context)
+                    .await?;
+                if s.state != RunState::Queued || s.next_call < s.prepared_calls.len() {
+                    return Ok(s);
+                }
+                if let Some(assistant) = s
+                    .messages
+                    .iter_mut()
+                    .rev()
+                    .find(|m| m.role == "assistant" && m.tool_calls.is_some())
+                {
+                    assistant.tool_calls = Some(s.prepared_calls.clone());
+                }
+                for result in &s.completed {
+                    let mut m = message(
+                        "tool",
+                        Value::String(serde_json::to_string(&result.outcome).unwrap()),
+                    );
+                    m.tool_call_id = Some(result.call_id.clone());
+                    s.messages.push(m);
+                }
+                s.react.as_mut().unwrap().batch_pending = false;
+                s.prepared_calls.clear();
+                s.completed.clear();
+                s.next_call = 0;
+                self.save(store.as_ref(), &mut s, "observations_saved")?;
+            }
+            if self.context.cancel.is_cancelled()
+                || self
+                    .context
+                    .deadline
+                    .is_some_and(|d| d <= tokio::time::Instant::now())
+            {
+                s.state = RunState::Cancelled;
+                self.save(store.as_ref(), &mut s, "cancelled")?;
+                return Ok(s);
+            }
+            if s.react.as_ref().unwrap().iteration >= self.config.max_iterations {
+                s.state = RunState::Failed;
+                self.save(store.as_ref(), &mut s, "iteration_limit")?;
+                return Ok(s);
+            }
+            if let Some(provider) = &self.state_provider {
+                if !provider.can_advance(&s.identity)? {
+                    s.state = RunState::Queued;
+                    self.save(store.as_ref(), &mut s, "paused")?;
+                    return Ok(s);
+                }
+            }
+            // Reload input only at a safe boundary; request IDs survive restart.
+            let latest = self.owned()?;
+            {
+                let p = s.react.as_mut().unwrap();
+                let q = latest.react.unwrap();
+                p.input_requests = q.input_requests;
+                p.queued_inputs = q.queued_inputs;
+                for input in &p.queued_inputs[p.applied_inputs..] {
+                    s.messages.push(message("user", input.clone()));
+                }
+                p.applied_inputs = p.queued_inputs.len();
+            }
+            if let Some(provider) = &self.state_provider {
+                s.product_state =
+                    serde_json::to_value(provider.snapshot(&s.identity)?).map_err(|_| {
+                        RuntimeError::new(ErrorKind::InvalidInput, "state serialization failed")
+                    })?;
+            }
+            s.messages.retain(|m| {
+                !m.metadata
+                    .as_ref()
+                    .is_some_and(|v| v.get("coding_context_state") == Some(&Value::Bool(true)))
+            });
+            if !s.product_state.is_null() {
+                let mut m = message(
+                    "system",
+                    Value::String(format!(
+                        "Current task state and project rules: {}",
+                        s.product_state
+                    )),
+                );
+                m.metadata = Some(serde_json::json!({"coding_context_state":true}));
+                s.messages.insert(0, m);
+            }
+            self.factory.refresh_model(&self.context, &mut agent)?;
+            let deadline = async {
+                match self.context.deadline {
+                    Some(d) => tokio::time::sleep_until(d).await,
+                    None => std::future::pending::<()>().await,
+                }
+            };
+            let schemas: Vec<_> = self
+                .schemas
+                .iter()
+                .filter(|t| self.context.allowed_tools.contains(&t.name))
+                .cloned()
+                .collect();
+            let schemas = if let Some(provider) = &self.state_provider {
+                provider.tool_schemas(&s.identity, schemas)?
+            } else {
+                schemas
+            };
+            // A discovery provider may filter schemas, but may never expand run authority.
+            let schemas: Vec<_> = schemas
+                .into_iter()
+                .filter(|t| self.context.allowed_tools.contains(&t.name))
+                .collect();
+            let prepared = if self.config.context_processing {
+                tokio::select! {
+                    biased;
+                    _ = self.context.cancel.cancelled() => {
+                        s.state = RunState::Cancelled;
+                        self.save(store.as_ref(), &mut s, "cancelled")?;
+                        return Ok(s);
+                    },
+                    result = agent.durable_prepare_context(&mut s, &schemas, &self.config.budget) => match result {
+                        Ok(prepared) => prepared,
+                        Err(error) => {
+                            s.state = if error.kind == ErrorKind::RecoveryRequired { RunState::RecoveryRequired } else { RunState::Failed };
+                            s.react.as_mut().unwrap().output = Some(serde_json::json!({"error":error}));
+                            self.save(store.as_ref(), &mut s, "context_processing_failed")?;
+                            return Ok(s);
+                        }
+                    },
+                }
+            } else {
+                false
+            };
+            if prepared {
+                self.save(store.as_ref(), &mut s, "context_compressed")?;
+            }
+            s.compression["context_usage"] = serde_json::json!({
+                "used_tokens": self.config.budget.counter.count_messages(&s.messages, agent.durable_model_name())
+                    .saturating_add(self.config.budget.counter.count_tools(&schemas, agent.durable_model_name())),
+                "context_window_tokens": self.config.budget.context_tokens,
+                "estimated": true
+            });
+            s.state = RunState::Running;
+            s.react.as_mut().unwrap().model_in_flight = true;
+            self.save(store.as_ref(), &mut s, "model_started")?;
+            if first_model {
+                s.react.as_mut().unwrap().callback_state.clear();
+                first_model = false;
+            }
+            let text_sink = DurableTextSink {
+                store: store.clone(),
+                identity: s.identity.clone(),
+                writes: self.writes.clone(),
+                emitted: Mutex::new((0, 0)),
+                events: self.context.events.clone(),
+            };
+            let response = tokio::select! {
+                biased;
+                _=self.context.cancel.cancelled()=>None,
+                _=deadline=>None,
+                r=agent.durable_model_step(&mut s,&schemas,self.config.streaming,&self.config.budget,Some(&text_sink))=>Some(r),
+            };
+            s.react.as_mut().unwrap().model_in_flight = false;
+            let mut response = match response {
+                None => {
+                    s.state = RunState::Cancelled;
+                    self.save(store.as_ref(), &mut s, "cancelled")?;
+                    return Ok(s);
+                }
+                Some(Err(error))
+                    if error.retriable
+                        && s.react.as_ref().unwrap().model_retries
+                            < self.config.max_model_retries =>
+                {
+                    s.react.as_mut().unwrap().model_retries += 1;
+                    let retry = s.react.as_ref().unwrap().model_retries;
+                    s.state = RunState::Queued;
+                    self.save(store.as_ref(), &mut s, "model_retry_queued")?;
+                    let delay = Duration::from_millis(250 * (1_u64 << retry.min(4)));
+                    tokio::select! { _=self.context.cancel.cancelled()=>(), _=tokio::time::sleep(delay)=>() }
+                    continue;
+                }
+                Some(Err(error)) => {
+                    s.state = RunState::Failed;
+                    s.react.as_mut().unwrap().output = Some(serde_json::json!({"error":error}));
+                    self.save(store.as_ref(), &mut s, "model_failed")?;
+                    return Ok(s);
+                }
+                Some(Ok(response)) => response,
+            };
+            if let Some(calls) = response.tool_calls.as_mut() {
+                for call in calls {
+                    call.index = None;
+                }
+            }
+            let calls = response.tool_calls.clone().unwrap_or_default();
+            let truncated = response.finish_reason.as_deref() == Some("length");
+            let empty = calls.is_empty() && response.content_str().trim().is_empty();
+            let completion_feedback = if !truncated && !empty && calls.is_empty() {
+                match &self.state_provider {
+                    Some(provider) => provider.completion_feedback(&s.identity)?,
+                    None => None,
+                }
+            } else {
+                None
+            };
+            let unfinished = if truncated {
+                Some("Model output was truncated at the output token limit. Return a short complete response. Split large file writes into smaller files or edits; do not repeat completed tools.".to_string())
+            } else if empty {
+                Some("Model returned no answer and no tool calls. Continue the task with a short complete tool call or a nonempty final answer. Split large file changes into smaller calls; do not repeat completed tools.".to_string())
+            } else {
+                completion_feedback
+            };
+            if let Some(feedback) = unfinished {
+                if s.react.as_ref().unwrap().model_retries < self.config.max_model_retries {
+                    s.react.as_mut().unwrap().model_retries += 1;
+                    s.messages.push(message("system", Value::String(feedback)));
+                    s.state = RunState::Queued;
+                    self.save(store.as_ref(), &mut s, "model_retry_queued")?;
+                    continue;
+                }
+                s.state = RunState::Failed;
+                let reason = if truncated {
+                    "model output token limit reached"
+                } else if empty {
+                    "model returned an empty response"
+                } else {
+                    "task milestones remain unfinished"
+                };
+                s.react.as_mut().unwrap().output = Some(serde_json::json!({"error":{
+                    "kind":"Provider","message":format!("{reason} (continuation retries exhausted)"),"retriable":false
+                }}));
+                self.save(store.as_ref(), &mut s, "model_failed")?;
+                return Ok(s);
+            }
+            let mut ids = BTreeSet::new();
+            let invalid_calls = calls.iter().find_map(|call| {
+                if call.id.as_deref().unwrap_or("").trim().is_empty() {
+                    Some("missing tool call id")
+                } else if call.name.trim().is_empty() {
+                    Some("missing tool name")
+                } else if DurableToolExecutor::validate_call(call).is_err() {
+                    Some("arguments must be a complete JSON object")
+                } else if !ids.insert(call.id.clone()) {
+                    Some("duplicate tool call id")
+                } else {
+                    None
+                }
+            });
+            if let Some(reason) = invalid_calls {
+                // Nothing from an invalid batch has executed. Ask the model to
+                // regenerate at this boundary, keeping prior tool results and
+                // excluding malformed assistant/tool messages from the wire.
+                if s.react.as_ref().unwrap().model_retries < self.config.max_model_retries {
+                    s.react.as_mut().unwrap().model_retries += 1;
+                    s.messages.push(message("system", Value::String(format!(
+                        "Your previous tool-call batch was rejected before execution: {reason}. Regenerate it with unique nonempty ids, tool names, and complete JSON object arguments. Keep each response short; split large file changes into smaller calls to avoid the output token limit. Previously completed tools must not be repeated."
+                    ))));
+                    s.state = RunState::Queued;
+                    self.save(store.as_ref(), &mut s, "model_retry_queued")?;
+                    continue;
+                }
+                s.state = RunState::Failed;
+                s.react.as_mut().unwrap().output = Some(
+                    serde_json::json!({"error":{"kind":"InvalidInput","message":format!("invalid model tool calls: {reason} (repair retries exhausted)"),"retriable":false}}),
+                );
+                self.save(store.as_ref(), &mut s, "model_failed")?;
+                return Ok(s);
+            }
+            if calls.is_empty() {
+                let feedback = match agent.durable_after_invoke(&mut s, &response.content).await {
+                    Ok(feedback) => feedback,
+                    Err(error) => {
+                        s.state = if error.kind == ErrorKind::RecoveryRequired {
+                            RunState::RecoveryRequired
+                        } else {
+                            RunState::Failed
+                        };
+                        s.react.as_mut().unwrap().output = Some(serde_json::json!({"error":error}));
+                        self.save(store.as_ref(), &mut s, "completion_hook_failed")?;
+                        return Ok(s);
+                    }
+                };
+                if let Some(feedback) = feedback {
+                    s.messages.push(message(
+                        "system",
+                        format!("Completion hook requires further work: {}", feedback).into(),
+                    ));
+                    s.react.as_mut().unwrap().iteration += 1;
+                    s.state = RunState::Queued;
+                    self.save(store.as_ref(), &mut s, "completion_hook_blocked")?;
+                    continue;
+                }
+            }
+            if let Some(usage) = &response.usage_metadata {
+                s.compression["context_usage"] = serde_json::json!({
+                    "used_tokens": usage.input_tokens,
+                    "context_window_tokens": self.config.budget.context_tokens,
+                    "estimated": false
+                });
+            }
+            let mut m = message("assistant", response.content.clone());
+            m.tool_calls = response.tool_calls;
+            m.reasoning_content = response.reasoning_content;
+            m.metadata = response
+                .usage_metadata
+                .map(|u| serde_json::json!({"usage":u}));
+            s.messages.push(m);
+            s.react.as_mut().unwrap().iteration += 1;
+            s.react.as_mut().unwrap().model_retries = 0;
+            if calls.is_empty() {
+                s.react.as_mut().unwrap().output = Some(response.content);
+                s.state = RunState::Completed;
+                self.save(store.as_ref(), &mut s, "completed")?;
+                if s.state == RunState::Queued {
+                    continue;
+                }
+                return Ok(s);
+            }
+            s.prepared_calls = calls;
+            s.next_call = 0;
+            s.completed.clear();
+            s.react.as_mut().unwrap().batch_pending = true;
+            s.state = RunState::Queued;
+            self.save(store.as_ref(), &mut s, "model_response_saved")?;
+        }
+    }
+    /// Explicit safe continuation after a process restart. A model request can be
+    /// repeated; an uncertain tool intent still requires host reconciliation.
+    pub async fn continue_run(&self) -> Result<ExecutionSnapshot> {
+        let _operation = self
+            .operation
+            .try_lock()
+            .map_err(|_| RuntimeError::new(ErrorKind::Conflict, "run advancing"))?;
+        let guard = self.claim()?;
+        let mut s = self.owned()?;
+        if s.in_flight.is_some() {
+            return self.executor(guard.clone())?.recover(&self.context);
+        }
+        if s.react.as_ref().unwrap().model_in_flight {
+            s.react.as_mut().unwrap().model_in_flight = false;
+            s.state = RunState::Queued;
+            self.save(guard.as_ref(), &mut s, "model_retry_queued")?;
+        }
+        self.run_guarded(guard, s).await
+    }
+    pub fn resolve_recovery(&self, request: RecoveryRequest) -> Result<ExecutionSnapshot> {
+        let _operation = self
+            .operation
+            .try_lock()
+            .map_err(|_| RuntimeError::new(ErrorKind::Conflict, "run advancing"))?;
+        let guard = self.claim()?;
+        self.executor(guard)?
+            .resolve_recovery(&self.context, request)
+    }
+    async fn run_guarded(
+        &self,
+        guard: Arc<LeaseGuard>,
+        s: ExecutionSnapshot,
+    ) -> Result<ExecutionSnapshot> {
+        *self.active.lock().unwrap() = Some(guard.clone());
+        struct Active<'a>(&'a Mutex<Option<Arc<LeaseGuard>>>);
+        impl Drop for Active<'_> {
+            fn drop(&mut self) {
+                self.0.lock().unwrap().take();
+            }
+        }
+        let _active = Active(&self.active);
+        crate::duplexagent::schema::react_round_context::bind_task_scope(
+            Some(serde_json::to_string(&self.context.identity).unwrap()),
+            guard.drive(&self.context, self.drive(guard.clone(), s)),
+        )
+        .await
+    }
+}
+pub(crate) fn message(role: &str, content: Value) -> BaseMessage {
+    BaseMessage {
+        role: role.into(),
+        content,
+        name: None,
+        tool_call_id: None,
+        tool_calls: None,
+        reasoning_content: None,
+        metadata: None,
+    }
+}
+#[async_trait]
+impl AgentRuntime for ReactRuntime {
+    async fn start(&self, identity: RunIdentity, input: Value) -> Result<ExecutionSnapshot> {
+        self.check(&identity)?;
+        let query = input
+            .as_str()
+            .or_else(|| input.get("query").and_then(Value::as_str))
+            .filter(|q| !q.trim().is_empty())
+            .ok_or_else(|| {
+                RuntimeError::new(ErrorKind::InvalidInput, "input requires query text")
+            })?;
+        let _operation = self
+            .operation
+            .try_lock()
+            .map_err(|_| RuntimeError::new(ErrorKind::Conflict, "run advancing"))?;
+        let guard = self.claim()?;
+        let old = self.store.load(&identity.session_id)?;
+        if self.store.load_run(&identity)?.is_some()
+            || old.as_ref().is_some_and(|s| {
+                s.identity.run_id == identity.run_id
+                    || !matches!(
+                        s.state,
+                        RunState::Completed | RunState::Failed | RunState::Cancelled
+                    )
+            })
+        {
+            return Err(RuntimeError::new(ErrorKind::Conflict, "session owns a run"));
+        }
+        let mut s = ExecutionSnapshot::new(&self.context, vec![]);
+        s.react = Some(ReactPosition::default());
+        s.messages = self
+            .factory
+            .create(&self.context)?
+            .durable_initial_messages(query);
+        if let Some(parts) = input.get("content").and_then(Value::as_array) {
+            if let Some(user) = s.messages.last_mut() {
+                user.content = Value::Array(parts.clone());
+            }
+        }
+        if let Some(old) = old {
+            if old.workspace != self.context.workspace
+                || old.identity.agent_id != identity.agent_id
+                || old.identity.parent_run_id != identity.parent_run_id
+            {
+                return Err(RuntimeError::new(
+                    ErrorKind::Conflict,
+                    "session binding changed; use an independent session",
+                ));
+            }
+            s.revision = old.revision;
+            // Only completed histories have a guaranteed closed tool exchange.
+            // Preserve rules/state separately; rebuild current system prompt and
+            // remove previous run's transient recall attachments.
+            if old.state == RunState::Completed && old.react.is_some() {
+                let user = s.messages.pop().unwrap();
+                let previous_run_id = old.identity.run_id.clone();
+                s.messages.extend(
+                    old.messages
+                        .into_iter()
+                        .map(|mut message| {
+                            // Legacy history has no reliable message time. Do not assign
+                            // inherited usage or fabricated timestamps to the new turn.
+                            let metadata = message
+                                .metadata
+                                .get_or_insert_with(|| serde_json::json!({}));
+                            if metadata.is_object() {
+                                if metadata.get("run_id").is_none() {
+                                    metadata["run_id"] = previous_run_id.clone().into();
+                                }
+                                if metadata.get("timestamp").is_none() {
+                                    metadata["timestamp"] = Value::Null;
+                                }
+                            }
+                            message
+                        })
+                        .filter(|m| {
+                            m.role != "system"
+                                && !m
+                                    .metadata
+                                    .as_ref()
+                                    .is_some_and(|v| v.get("coding_memory_attachment").is_some())
+                        }),
+                );
+                s.messages.push(user);
+                s.product_state = old.product_state;
+                s.compression = old.compression;
+            }
+        }
+        self.save(guard.as_ref(), &mut s, "queued")?;
+        self.run_guarded(guard, s).await
+    }
+    async fn input(&self, identity: &RunIdentity, request: &str, input: Value) -> Result<()> {
+        self.check(identity)?;
+        if request.trim().is_empty() || !input.is_string() {
+            return Err(RuntimeError::new(
+                ErrorKind::InvalidInput,
+                "input needs request ID and text",
+            ));
+        }
+        let active = self.active.lock().unwrap().clone();
+        let guard = match active {
+            Some(g) => g,
+            None => self.claim()?,
+        };
+        let _lock = self.writes.lock().unwrap();
+        let mut s = self.owned()?;
+        let p = s.react.as_mut().unwrap();
+        if let Some(old) = p.input_requests.get(request) {
+            return if old == &input {
+                Ok(())
+            } else {
+                Err(RuntimeError::new(
+                    ErrorKind::Conflict,
+                    "input request reused",
+                ))
+            };
+        }
+        if !matches!(
+            s.state,
+            RunState::Running | RunState::Queued | RunState::WaitingInput
+        ) {
+            return Err(RuntimeError::new(
+                ErrorKind::Conflict,
+                "run cannot accept input",
+            ));
+        }
+        if p.queued_inputs.len() >= 1024 {
+            return Err(RuntimeError::new(
+                ErrorKind::Conflict,
+                "input queue capacity exceeded",
+            ));
+        }
+        p.input_requests.insert(request.into(), input.clone());
+        p.queued_inputs.push(input);
+        let revision = s.revision;
+        s.revision += 1;
+        s.outbox.push(RuntimeEvent {
+            sequence: s.revision,
+            identity: identity.clone(),
+            kind: "input_queued".into(),
+            call_id: None,
+            payload: serde_json::Value::Null,
+        });
+        guard.commit(&s, revision)
+    }
+    async fn resume(
+        &self,
+        identity: &RunIdentity,
+        interrupt: &str,
+        request: &str,
+        approved: bool,
+    ) -> Result<ExecutionSnapshot> {
+        self.check(identity)?;
+        let _operation = self
+            .operation
+            .try_lock()
+            .map_err(|_| RuntimeError::new(ErrorKind::Conflict, "run advancing"))?;
+        let guard = self.claim()?;
+        // Heartbeat covers approved tools as well as the subsequent model loop.
+        *self.active.lock().unwrap() = Some(guard.clone());
+        struct Active<'a>(&'a Mutex<Option<Arc<LeaseGuard>>>);
+        impl Drop for Active<'_> {
+            fn drop(&mut self) {
+                self.0.lock().unwrap().take();
+            }
+        }
+        let _active = Active(&self.active);
+        let result = guard
+            .drive(&self.context, async {
+                let s = self
+                    .executor(guard.clone())?
+                    .resume(&self.context, interrupt, request, approved)
+                    .await?;
+                self.drive(guard.clone(), s).await
+            })
+            .await;
+        self.active.lock().unwrap().take();
+        result
+    }
+    async fn reply(
+        &self,
+        identity: &RunIdentity,
+        reply: InteractionReply,
+    ) -> Result<ExecutionSnapshot> {
+        self.check(identity)?;
+        let _operation = self
+            .operation
+            .try_lock()
+            .map_err(|_| RuntimeError::new(ErrorKind::Conflict, "run advancing"))?;
+        let guard = self.claim()?;
+        *self.active.lock().unwrap() = Some(guard.clone());
+        struct Active<'a>(&'a Mutex<Option<Arc<LeaseGuard>>>);
+        impl Drop for Active<'_> {
+            fn drop(&mut self) {
+                self.0.lock().unwrap().take();
+            }
+        }
+        let _active = Active(&self.active);
+        let result = guard
+            .drive(&self.context, async {
+                let s = self
+                    .executor(guard.clone())?
+                    .reply(&self.context, reply)
+                    .await?;
+                self.drive(guard.clone(), s).await
+            })
+            .await;
+        self.active.lock().unwrap().take();
+        result
+    }
+    async fn cancel(&self, identity: &RunIdentity) -> Result<()> {
+        self.check(identity)?;
+        self.owned()?;
+        self.context.cancel.cancel();
+        let _operation = self.operation.lock().await;
+        let guard = self.claim()?;
+        let mut s = self.owned()?;
+        if let Some(call_id) = s.in_flight.clone() {
+            s.state = RunState::RecoveryRequired;
+            self.save(guard.as_ref(), &mut s, "recovery_required")?;
+            let intent_sequence = s
+                .outbox
+                .iter()
+                .rev()
+                .find(|e| e.kind == "tool_started" && e.call_id.as_ref() == Some(&call_id))
+                .map_or(0, |e| e.sequence);
+            let confirmed = s.outbox.iter().any(|e| {
+                e.kind == "tool_stopped"
+                    && e.call_id.as_ref() == Some(&call_id)
+                    && e.sequence > intent_sequence
+            });
+            if !confirmed {
+                let name = s.prepared_calls.get(s.next_call).map(|c| c.name.as_str());
+                let tool = self
+                    .tools
+                    .iter()
+                    .find(|t| Some(t.name()) == name)
+                    .ok_or_else(|| {
+                        RuntimeError::new(
+                            ErrorKind::RecoveryRequired,
+                            "cannot locate uncertain tool",
+                        )
+                    })?;
+                guard
+                    .drive(&self.context, async {
+                        tokio::time::timeout(
+                            Duration::from_secs(5),
+                            tool.cancel_and_wait(&self.context, &call_id),
+                        )
+                        .await
+                        .map_err(|_| {
+                            RuntimeError::new(ErrorKind::RecoveryRequired, "tool stop timed out")
+                        })?
+                        .map_err(|_| {
+                            RuntimeError::new(
+                                ErrorKind::RecoveryRequired,
+                                "tool stop is unconfirmed",
+                            )
+                        })
+                    })
+                    .await?;
+            }
+        } else if !matches!(
+            s.state,
+            RunState::Completed | RunState::Cancelled | RunState::Failed
+        ) {
+            s.pending = None;
+            s.state = RunState::Cancelled;
+            self.save(guard.as_ref(), &mut s, "cancelled")?;
+        }
+        Ok(())
+    }
+    async fn snapshot(&self, identity: &RunIdentity) -> Result<ExecutionSnapshot> {
+        self.check(identity)?;
+        let saved = self
+            .store
+            .load_run(identity)?
+            .ok_or_else(|| RuntimeError::new(ErrorKind::NotFound, "run not found"))?;
+        if saved.workspace != self.context.workspace
+            || saved.allowed_tools != self.context.allowed_tools
+            || saved.react.is_none()
+        {
+            return Err(RuntimeError::new(
+                ErrorKind::Conflict,
+                "snapshot ownership mismatch",
+            ));
+        }
+        Ok(saved)
+    }
+    async fn stream(&self, identity: &RunIdentity, after: u64) -> Result<Vec<RuntimeEvent>> {
+        Ok(self
+            .snapshot(identity)
+            .await?
+            .outbox
+            .into_iter()
+            .filter(|e| e.sequence > after)
+            .collect())
+    }
+}

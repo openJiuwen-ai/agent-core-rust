@@ -41,6 +41,10 @@ impl Model {
         })
     }
 
+    pub(crate) fn enable_runtime_diagnostics(&mut self) {
+        self.client.enable_runtime_diagnostics();
+    }
+
     /// Inject a pre-built client (bypasses `create_model_client`). Used by
     /// tests inside this crate and by the external test crate
     /// (`src/tests/rust/tests/migrate`) to stub the model invoke without a
@@ -198,6 +202,10 @@ impl Model {
     /// The configured model name (mirrors Java `ModelRequestConfig.modelName`).
     /// Exposed so the JNI bridge can fall back to it when the caller omits a
     /// model-name override (Java `Model.invoke` passes `null` for "use config").
+    pub fn request_config(&self) -> &ModelRequestConfig {
+        &self.model_config
+    }
+
     pub fn model_name(&self) -> &str {
         &self.model_config.model_name
     }

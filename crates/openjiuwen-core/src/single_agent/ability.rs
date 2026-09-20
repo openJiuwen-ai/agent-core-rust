@@ -143,6 +143,7 @@ pub trait AbilityManager: Send + Sync {
 /// - Execute tool calls (get instances from ResourceManager)
 pub struct BaseAbilityManager {
     tools: HashMap<String, ToolCard>,
+    allow_global_tools: bool,
     tool_instances: HashMap<String, Arc<dyn Tool>>,
     /// Workflow descriptors (java `WorkflowCard`). Stored as opaque `Value`
     /// pending a rust `WorkflowCard`; the workflow-execute branch dispatches
@@ -158,11 +159,17 @@ impl BaseAbilityManager {
     pub fn new() -> Self {
         Self {
             tools: HashMap::new(),
+            allow_global_tools: true,
             tool_instances: HashMap::new(),
             workflows: HashMap::new(),
             agents: HashMap::new(),
             mcp_servers: HashMap::new(),
         }
+    }
+
+    /// Existing managers retain global-tool fallback; isolated coding sessions disable it explicitly.
+    pub fn allow_global_tools(&mut self, allow: bool) {
+        self.allow_global_tools = allow;
     }
 
     /// Add a tool card to the manager.
@@ -350,12 +357,22 @@ impl AbilityManager for BaseAbilityManager {
         for tc in tool_calls {
             let tool_name = &tc.name;
 
-            let mut args: serde_json::Value = if tc.arguments.is_empty() {
-                serde_json::Value::Object(serde_json::Map::new())
+            let mut args = if self.allow_global_tools {
+                serde_json::from_str(&tc.arguments).unwrap_or_else(|_| serde_json::json!({}))
             } else {
-                match serde_json::from_str(&tc.arguments) {
-                    Ok(v) => v,
-                    Err(_) => serde_json::Value::Object(serde_json::Map::new()),
+                match checked_tool_args(&tc.arguments) {
+                    Some(args) => args,
+                    None => {
+                        let message = "Tool arguments must be a JSON object";
+                        results.push(ToolExecutionEntry {
+                            result: serde_json::json!({"error": message}),
+                            tool_message: Some(ToolMessage::new(
+                                tc.id.as_deref().unwrap_or(""),
+                                message,
+                            )),
+                        });
+                        continue;
+                    }
                 }
             };
             // Host tool_call id for A2A mid-flight tool-column routing (Java
@@ -383,12 +400,14 @@ impl AbilityManager for BaseAbilityManager {
             // path is single-trunk.
             let tool: Option<Arc<dyn Tool>> = if let Some(t) = self.tool_instances.get(tool_name) {
                 Some(Arc::clone(t))
-            } else {
+            } else if self.allow_global_tools {
                 // Hold the read guard only long enough to clone the Arc, then
                 // drop it before invoking (never await while holding the lock).
                 let mgr = Runner::global();
                 let guard = mgr.read().await;
                 guard.get_tool(tool_name)
+            } else {
+                None
             };
 
             if let Some(tool) = tool {
@@ -452,7 +471,13 @@ impl AbilityManager for BaseAbilityManager {
         tag: Option<&str>,
     ) -> Result<ToolExecutionEntry, AbilityExecutionError> {
         let tool_name = &tool_call.name;
-        let mut args = parse_tool_args(&tool_call.arguments);
+        let mut args = if self.allow_global_tools {
+            parse_tool_args(&tool_call.arguments)
+        } else {
+            checked_tool_args(&tool_call.arguments).ok_or_else(|| {
+                build_execution_error(tool_call, "Tool arguments must be a JSON object")
+            })?
+        };
         if let Some(id) = tool_call.id.as_deref().filter(|s| !s.trim().is_empty()) {
             if let Some(obj) = args.as_object_mut() {
                 obj.insert(
@@ -465,7 +490,7 @@ impl AbilityManager for BaseAbilityManager {
         // Resolve the tool instance: per-agent first, then global registry.
         let tool: Option<Arc<dyn Tool>> = if let Some(t) = self.tool_instances.get(tool_name) {
             Some(Arc::clone(t))
-        } else {
+        } else if self.allow_global_tools {
             let mgr = Runner::global();
             let guard = mgr.read().await;
             // java honors a `tag` for tagged lookups; the rust ResourceMgr
@@ -473,6 +498,8 @@ impl AbilityManager for BaseAbilityManager {
             // documented-ignored here.
             let _ = tag;
             guard.get_tool(tool_name)
+        } else {
+            None
         };
 
         let tool = tool.ok_or_else(|| {
@@ -502,6 +529,15 @@ impl AbilityManager for BaseAbilityManager {
             tool_message: Some(tool_message),
         })
     }
+}
+
+fn checked_tool_args(raw: &str) -> Option<serde_json::Value> {
+    if raw.trim().is_empty() {
+        return Some(serde_json::json!({}));
+    }
+    serde_json::from_str::<serde_json::Value>(raw)
+        .ok()
+        .filter(|v| v.is_object())
 }
 
 /// Parse a tool-call arguments string into a JSON value. Mirrors java
@@ -738,10 +774,19 @@ mod tests {
 
         // Per-agent AbilityManager has NO tool_instances entry for this name
         // (mimics agent.ability_manager.add(tool.card) — metadata only).
-        let agent_mgr = BaseAbilityManager::new();
+        let mut agent_mgr = BaseAbilityManager::new();
+        agent_mgr.add(ToolCard::new("fb1", tool_name, "registered metadata"));
 
         let tc = ToolCall::new("tc1", tool_name, "{\"msg\": \"from_global\"}");
         let ctx = AgentCallbackContext::new();
+        agent_mgr.allow_global_tools(false);
+        let denied =
+            AbilityManager::execute(&agent_mgr, &ctx, std::slice::from_ref(&tc), None, None).await;
+        assert!(
+            denied[0].result.get("error").is_some(),
+            "isolated manager must not resolve another session's tool"
+        );
+        agent_mgr.allow_global_tools(true);
         let results = AbilityManager::execute(&agent_mgr, &ctx, &[tc], None, None).await;
         assert_eq!(results.len(), 1);
         // Fallback hit: result is the echoed inputs, NOT a "not found" error
