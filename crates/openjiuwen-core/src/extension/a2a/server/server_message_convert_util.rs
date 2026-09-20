@@ -13,10 +13,23 @@ use crate::extension::a2a::transformer::from_a2a_message;
 
 /// Wire-shaped map of an inbound A2A [`Message`] (`message_id` / `context_id` /
 /// `task_id` / `metadata` / `parts`), used for `[A2A-MSG]` assembled inbound
-/// tracing — mirrors Java `ServerMessageConvertUtil.messageToWireMap`. Returns
-/// `None` when the message carries no fields at all.
+/// tracing — mirrors Java `ServerMessageConvertUtil.messageToWireMap`.
 pub fn message_to_wire_map(message: &Message) -> Option<Map<String, Value>> {
     wire_map_with_fallback(message, None, None)
+}
+
+/// Wire-shaped inbound message with executor ids used as fallbacks.
+///
+/// Java's executor logs the SDK message after the request task/context have
+/// been established.  The Rust SDK does not always copy the generated task id
+/// back onto that message, so the executor supplies the same ids explicitly
+/// for the assembled Media-A2A view.
+pub fn message_to_wire_map_with_fallback(
+    message: &Message,
+    task_id: &str,
+    context_id: &str,
+) -> Option<Map<String, Value>> {
+    wire_map_with_fallback(message, Some(task_id), Some(context_id))
 }
 
 /// Convert an inbound [`Message`] to the openjiuwen agent inputs — mirrors Java
@@ -77,6 +90,15 @@ fn wire_map_with_fallback(
     context_id: Option<&str>,
 ) -> Option<Map<String, Value>> {
     let mut wire = Map::new();
+    wire.insert(
+        "role".to_string(),
+        Value::String(match message.role {
+            a2a::Role::User => "ROLE_USER",
+            a2a::Role::Agent => "ROLE_AGENT",
+            a2a::Role::Unspecified => "ROLE_UNSPECIFIED",
+        }
+        .to_string()),
+    );
     if !message.message_id.is_empty() {
         wire.insert(
             "message_id".to_string(),
@@ -144,6 +166,7 @@ mod tests {
         m.metadata = Some(meta);
         let wire = message_to_wire_map(&m).expect("wire");
         assert_eq!(wire.get("message_id"), Some(&json!("msg-1")));
+        assert_eq!(wire.get("role"), Some(&json!("ROLE_USER")));
         assert_eq!(wire.get("context_id"), Some(&json!("ctx-1")));
         assert_eq!(wire.get("task_id"), Some(&json!("task-1")));
         assert_eq!(wire.get("metadata"), Some(&json!({"deviceId": "dev-1"})));
@@ -179,6 +202,15 @@ mod tests {
             inputs.get("task_id").and_then(|v| v.as_str()),
             Some("task-fallback")
         );
+    }
+
+    #[test]
+    fn message_to_wire_map_falls_back_to_executor_ids() {
+        let m = text_message("hi");
+        let wire = message_to_wire_map_with_fallback(&m, "task-fallback", "ctx-fallback")
+            .expect("wire");
+        assert_eq!(wire.get("task_id"), Some(&json!("task-fallback")));
+        assert_eq!(wire.get("context_id"), Some(&json!("ctx-fallback")));
     }
 
     #[test]

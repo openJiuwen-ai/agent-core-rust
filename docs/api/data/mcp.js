@@ -1688,4 +1688,76 @@ example: '// 真实调用点：jiuwen-va/crates/jiuwenva-host/src/tools/mcp.rs:8
       },
     ],
 },
+  {
+    id: 'fn-async-mcp-maybe-invoke-async-task',
+    module: '内部类',
+    name: 'AsyncMcpTool::maybe_invoke_async_task()（异步 MCP task 启动）',
+    method: '函数',
+    path: 'crates/openjiuwen-core/src/duplexagent/async_tasks/tool/async_mcp_tool.rs:276',
+    summary: 'AsyncMcpTool 的私有 task-mode 启动方法：创建 MCP task，处理同步终态，或启动后台轮询并立即返回占位结果。',
+    detail: '这个页面对应一个方法，不需要再拆分；但它不是公开接口。源码签名没有 pub，只能由同一 AsyncMcpTool 实现中的 invoke_with_kwargs 在 task-mode 分支调用。业务调用方应调用 invoke_with_kwargs，不能直接调用 maybe_invoke_async_task。\n\n'
+      + '进入条件由 requires_task_mode 决定：force_mcp_tasks=true，或工具卡 task_support=required。进入前 invoke_with_kwargs 已完成输入 schema 格式化；如果没有 DuplexController，会直接返回 ToolMcpExecutionError，本方法不会被调用。\n\n'
+      + '方法内部流程：\n'
+      + '1. 创建 pending-N 临时 id 和 McpAsyncTaskContext，把可选 session、sink、prompts 与 controller 绑定起来；session 或 sink 为 None 是允许的，对应发布面降级为 no-op；\n'
+      + '2. session id 带 delegate 中缀时绑定 AsyncDelegationBridge，使后续进度与终态可以回到 A2A 委派通道；\n'
+      + '3. 调用 McpTaskClientCapabilities::create_task。创建失败时注销 context 并返回 Value::Null；外层 invoke_with_kwargs 再把 Null 转成 ToolMcpExecutionError；\n'
+      + '4. 如果首个 task 状态已经终止且带 final_result，立即注销 context、归一结果并同步返回，不创建后台任务；\n'
+      + '5. 否则把 context 从 pending-N 重绑到真实 mcp_task_id，tokio::spawn 启动 poll_until_terminal，并把 JoinHandle 绑回 context，使取消操作可以 abort 轮询任务；\n'
+      + '6. 委派模式返回 A2A handoff placeholder，并登记 deferred settle；普通模式返回 async placeholder。真实终态稍后由 McpAsyncTaskContext / result sink 发布，不由本次返回值等待。',
+    detailLinks: {
+      AsyncMcpTool: 'type-async-mcp-tool',
+      invoke_with_kwargs: { id: 'type-async-mcp-tool', method: 'invoke_with_kwargs(inputs, kwargs)' },
+      requires_task_mode: { id: 'type-async-mcp-tool', method: 'requires_task_mode(kwargs)' },
+      DuplexController: 'type-duplex-controller',
+      ToolMcpExecutionError: 'type-status-code',
+      McpAsyncTaskContext: 'type-mcp-async-task-context',
+      AsyncDelegationBridge: 'type-async-delegation-bridge',
+      McpTaskClientCapabilities: 'type-mcp-task-client-capabilities',
+      poll_until_terminal: 'type-mcp-async-task-runner',
+      'McpAsyncTaskContext / result sink': 'type-mcp-async-task-context',
+      'result sink': 'type-mcp-async-task-result-sink',
+      'deferred settle': 'type-deferred-a2a-handoff-settle',
+    },
+    fresh: true,
+    request: [
+      { name: 'arguments', type: 'Value', required: true, desc: '已经过 invoke_with_kwargs schema 格式化和空值清理的工具参数' },
+      { name: 'request_meta', type: 'Option<&Value>', required: true, desc: '可选 MCP _meta；原样传给 create_task' },
+      { name: 'kwargs', type: 'AsyncTaskKwargs', required: true, link: { id: 'type-async-mcp-tool', def: 'AsyncTaskKwargs' }, desc: '提供 session、prompts、委派判断以及 response_meta 等 task 上下文' },
+      { name: 'controller', type: 'Arc<DuplexController>', required: true, link: 'type-duplex-controller', desc: '用于把异步进度/完成事件重新注入 duplex 调度链；由外层提前校验存在' },
+      { name: 'sink', type: 'Option<Arc<dyn McpAsyncTaskResultSink>>', required: true, link: 'type-mcp-async-task-result-sink', desc: '可选独立结果发布通道；缺省不阻止 task 启动' },
+      { name: 'timeout', type: 'f32', required: true, desc: '同时传给 create_task 与后台 poll_until_terminal；由外层从 kwargs 解析，缺省为 MCP NO_TIMEOUT' },
+    ],
+    response: [
+      { name: '首帧已终止', type: 'Ok(final content)', desc: 'task 创建响应已是终态且带 final_result；同步归一并返回，不启动轮询器' },
+      { name: '后台执行', type: 'Ok(async placeholder / handoff placeholder)', desc: 'task 未终止；轮询器在后台继续，返回值只通知 ReAct 当前调用已异步化' },
+      { name: '创建失败', type: 'Ok(Value::Null)', desc: '本方法以 Null 向外层表示 launch failed；invoke_with_kwargs 会将它转换为 ToolMcpExecutionError', typeLinks: { ToolMcpExecutionError: 'type-status-code' } },
+      { name: '归一失败', type: 'Err(BaseError)', link: 'type-base-error', desc: '首帧终态结果在归一/错误映射阶段失败' },
+    ],
+    defsTitle: '可见性与生命周期',
+    defs: [
+      {
+        name: '为什么不能直接调用',
+        path: 'crates/openjiuwen-core/src/duplexagent/async_tasks/tool/async_mcp_tool.rs:276',
+        desc: '它是 async fn 而不是 pub async fn，并依赖 invoke_with_kwargs 预先完成模式判断、schema 格式化、controller 校验和最终统一归一。公开使用面是 AsyncMcpTool::invoke_with_kwargs。',
+        code: '调用方\n  → AsyncMcpTool::invoke_with_kwargs\n    → requires_task_mode == true\n      → maybe_invoke_async_task（私有）',
+        codeLinks: { AsyncMcpTool: 'type-async-mcp-tool', invoke_with_kwargs: { id: 'type-async-mcp-tool', method: 'invoke_with_kwargs(inputs, kwargs)' } },
+      },
+      {
+        name: '返回占位符不等于任务完成',
+        path: 'crates/openjiuwen-core/src/duplexagent/async_tasks/tool/async_mcp_tool.rs:333',
+        desc: '非终态分支只负责启动后台 runner。进度、input_required、完成、失败和取消由 runner 与 McpAsyncTaskContext 后续发布；resume 输入则由 McpInputRespRail 处理。',
+        code: '本次工具返回：placeholder\n后台：poll_until_terminal → context.report_* → sink / Controller / A2A bridge',
+        codeLinks: { poll_until_terminal: 'type-mcp-async-task-runner', McpAsyncTaskContext: 'type-mcp-async-task-context', McpInputRespRail: 'type-mcp-input-resp-rail', Controller: 'type-duplex-controller' },
+      },
+    ],
+    examples: [
+      {
+        text: '外部代码应从公开入口启动 task 模式。下面 force_mcp_tasks=true 会强制进入该私有方法；返回值可能是同步终态，也可能只是异步占位符。controller 是 task 模式必需项，sink 和 session 可以省略。',
+        links: { AsyncMcpTool: 'type-async-mcp-tool', AsyncTaskKwargs: { id: 'type-async-mcp-tool', def: 'AsyncTaskKwargs' }, DuplexController: 'type-duplex-controller' },
+        code: 'let kwargs = AsyncTaskKwargs {\n    controller: Some(Arc::clone(&controller)),\n    force_mcp_tasks: true,\n    ..Default::default()\n};\n\nlet first_result = async_mcp_tool\n    .invoke_with_kwargs(serde_json::json!({"query": "生成长报告"}), kwargs)\n    .await?;\n// first_result 可能是最终内容，也可能是“任务已启动”的 placeholder。',
+        codeLinks: { AsyncTaskKwargs: { id: 'type-async-mcp-tool', def: 'AsyncTaskKwargs' }, invoke_with_kwargs: { id: 'type-async-mcp-tool', method: 'invoke_with_kwargs(inputs, kwargs)' } },
+      },
+    ],
+  },
+
 ];

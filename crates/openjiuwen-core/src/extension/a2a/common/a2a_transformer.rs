@@ -29,6 +29,11 @@ use crate::extension::a2a::common::a2a_task_state::{
 };
 use crate::extension::a2a::A2aEvent;
 
+/// Private carrier used by `A2aRemoteClient` so the message logged as
+/// SA-outbound and the message rebuilt by the transport have the same id.
+/// It is reserved and never enters wire metadata.
+pub(crate) const PREPARED_MESSAGE_ID_KEY: &str = "__a2a_prepared_message_id";
+
 /// Build an A2A [`SendMessageRequest`] from host-side inputs.
 ///
 /// Reads `query` (required) and resolves `context_id` from `sessionId` /
@@ -65,6 +70,9 @@ pub fn build_send_message_request(inputs: &Value) -> Result<SendMessageRequest, 
         Some(t) => Message::new(Role::User, vec![Part::text(t)]),
         None => Message::new(Role::User, Vec::new()),
     };
+    if let Some(message_id) = non_blank_value(obj.get(PREPARED_MESSAGE_ID_KEY)) {
+        message.message_id = message_id;
+    }
     if let Some(cid) = context_id {
         message.context_id = Some(cid.to_string());
     }
@@ -229,8 +237,36 @@ fn first_text_part(obj: &Value) -> Option<String> {
 fn is_reserved_input_key(key: &str) -> bool {
     matches!(
         key,
-        "query" | "question" | "sessionId" | "conversation_id" | "task_id" | "metadata"
+        "query"
+            | "question"
+            | "sessionId"
+            | "conversation_id"
+            | "task_id"
+            | "metadata"
+            | PREPARED_MESSAGE_ID_KEY
     )
+}
+
+/// Prepare the exact SDK message used for SA-outbound logging and stamp its
+/// generated id back into the transport input. `LfA2aClient` subsequently
+/// rebuilds the request from that input and therefore sends the same message
+/// id instead of generating a second one.
+pub(crate) fn prepare_outbound_message(inputs: &mut Value) -> Result<Value, BaseError> {
+    let obj = inputs.as_object_mut().ok_or_else(|| {
+        build_error(
+            StatusCode::ParamError,
+            "a2a request inputs must be a JSON object",
+        )
+    })?;
+    obj.entry(PREPARED_MESSAGE_ID_KEY.to_string())
+        .or_insert_with(|| Value::String(uuid::Uuid::new_v4().simple().to_string()));
+    let request = build_send_message_request(inputs)?;
+    serde_json::to_value(request.message).map_err(|error| {
+        build_error(
+            StatusCode::ParamError,
+            &format!("serialize outbound A2A message failed: {error}"),
+        )
+    })
 }
 
 /// Collect wire metadata for the outbound A2A `message.metadata` field.
@@ -446,8 +482,16 @@ fn result_from_status_message(status: &Value) -> Option<Value> {
 fn message_to_result(message: &Value) -> Value {
     let empty = serde_json::Map::new();
     let obj = message.as_object().unwrap_or(&empty);
-    let task_id = string_or_none(obj.get("task_id").unwrap_or(&Value::Null));
-    let context_id = string_or_none(obj.get("context_id").unwrap_or(&Value::Null));
+    let task_id = string_or_none(
+        obj.get("task_id")
+            .or_else(|| obj.get("taskId"))
+            .unwrap_or(&Value::Null),
+    );
+    let context_id = string_or_none(
+        obj.get("context_id")
+            .or_else(|| obj.get("contextId"))
+            .unwrap_or(&Value::Null),
+    );
     let parts = match obj.get("parts") {
         Some(p) => normalize_parts(p),
         None => Value::Array(Vec::new()),
@@ -475,9 +519,14 @@ fn task_to_result(task: &Value) -> Value {
     let id_val = obj
         .get("id")
         .or_else(|| obj.get("task_id"))
+        .or_else(|| obj.get("taskId"))
         .unwrap_or(&Value::Null);
     let task_id = string_or_none(id_val);
-    let context_id = string_or_none(obj.get("context_id").unwrap_or(&Value::Null));
+    let context_id = string_or_none(
+        obj.get("context_id")
+            .or_else(|| obj.get("contextId"))
+            .unwrap_or(&Value::Null),
+    );
     let status_val = obj.get("status").unwrap_or(&Value::Null);
     let state = extract_state(status_val)
         .map(|s| s.to_string())
@@ -681,6 +730,21 @@ mod raw_merge_tests {
         assert_eq!(r["task_id"].as_str(), Some("t1"));
         assert_eq!(r["sessionId"].as_str(), Some("c1"));
         assert_eq!(r["status"].as_str(), Some("completed"));
+    }
+
+    #[test]
+    fn from_a2a_response_accepts_sdk_camel_case_ids() {
+        let resp = json!({
+            "task": {
+                "taskId": "t-camel",
+                "contextId": "c-camel",
+                "status": { "state": "TASK_STATE_COMPLETED" },
+                "artifacts": []
+            }
+        });
+        let r = from_a2a_response(&resp);
+        assert_eq!(r["task_id"], json!("t-camel"));
+        assert_eq!(r["sessionId"], json!("c-camel"));
     }
 
     #[test]
@@ -942,6 +1006,21 @@ mod tests {
         assert_eq!(req.message.parts.len(), 1);
         assert_eq!(req.message.parts[0].as_text(), Some("hello"));
         assert!(!req.message.message_id.is_empty());
+    }
+
+    #[test]
+    fn prepared_outbound_message_reuses_id_without_metadata_leak() {
+        let mut inputs = json!({ "query": "hello", "conversation_id": "ctx-1" });
+        let logged = prepare_outbound_message(&mut inputs).expect("prepare message");
+        let sent = build_send_message_request(&inputs).expect("rebuild transport request");
+        assert_eq!(logged["messageId"], json!(sent.message.message_id));
+        assert_eq!(logged["contextId"], json!("ctx-1"));
+        assert_eq!(logged["role"], json!("ROLE_USER"));
+        assert!(sent
+            .message
+            .metadata
+            .as_ref()
+            .is_none_or(|metadata| !metadata.contains_key(PREPARED_MESSAGE_ID_KEY)));
     }
 
     #[test]

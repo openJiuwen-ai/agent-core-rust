@@ -84,6 +84,30 @@ impl<'a> ReactLoopStages<'a> {
     ) -> Result<Option<Value>, String> {
         carry.forced_after_model = None;
         if carry.ai_message.is_none() {
+            // Java's foreground loop and RemoteA2aProgressSpeakBridge mutate
+            // the same SessionLockedModelContext. Rust loops hold a clone, so
+            // refresh bridge-stamped progress U/A before constructing the next
+            // model input (most importantly after an awaited remote tool).
+            if !rrc::is_background_completion_round() {
+                if let (Some(engine), Some(session)) = (context_engine, session) {
+                    let shared = {
+                        let ce = engine.lock().await;
+                        ce.get_context(session.session_id()).cloned()
+                    };
+                    if let Some(shared) = shared {
+                        if super::react_context_write_support::merge_remote_progress_from_shared(
+                            model_context,
+                            &shared,
+                        ) {
+                            log::info!(
+                                "[CONTEXT-MERGE] restored concurrent remote progress before model call sessionId={}, iteration={}",
+                                session.session_id(),
+                                iteration + 1,
+                            );
+                        }
+                    }
+                }
+            }
             let gated_resume = gated::try_prepare_gated_tool_resume(session, &carry.query);
             if let Some(gated) = gated_resume {
                 // Resume marker is internal — never persist as U; restore human query for UA/LLM.

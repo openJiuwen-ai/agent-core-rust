@@ -511,6 +511,7 @@ fn outbound_task_id(request: &serde_json::Value) -> Option<String> {
     request
         .as_object()?
         .get("task_id")
+        .or_else(|| request.as_object()?.get("taskId"))
         .and_then(serde_json::Value::as_str)
         .filter(|s| !s.trim().is_empty())
         .map(String::from)
@@ -520,6 +521,7 @@ fn outbound_context_id(request: &serde_json::Value) -> Option<String> {
     request
         .as_object()?
         .get("context_id")
+        .or_else(|| request.as_object()?.get("contextId"))
         .and_then(serde_json::Value::as_str)
         .filter(|s| !s.trim().is_empty())
         .map(String::from)
@@ -529,6 +531,7 @@ fn outbound_message_id(request: &serde_json::Value) -> Option<String> {
     request
         .as_object()?
         .get("message_id")
+        .or_else(|| request.as_object()?.get("messageId"))
         .and_then(serde_json::Value::as_str)
         .filter(|s| !s.trim().is_empty())
         .map(String::from)
@@ -584,25 +587,26 @@ impl RemoteClient for A2aRemoteClient {
         // `remote_base_url`, and flush the final output to the tool column (the
         // no-onEvent path). A mid-stream error throws, like Java's poll loop.
         self.ensure_started();
-        let request = serde_json::to_value(&inputs)
+        let mut request = serde_json::to_value(&inputs)
             .unwrap_or_else(|_| serde_json::Value::Object(serde_json::Map::new()));
+        let outbound_message = transformer::prepare_outbound_message(&mut request)?;
         let to = if timeout > 0.0 {
             timeout as f32
         } else {
             A2A_DEFAULT_TIMEOUT
         };
         let agent_name = self.agent_name();
-        let outbound_ids = outbound_message_correlation(&request);
+        let outbound_ids = outbound_message_correlation(&outbound_message);
         let mut timing = a2a_timing_log::client_span(&agent_name);
         timing.mark_with("invoke_start", &outbound_ids);
         let mut event_stream = client_stream::send_streaming(self.client.clone(), &request, to).await?;
         timing.mark_with("message_sent", &outbound_ids);
         a2a_json_trace_log::log_assembled_sa_to_da_outbound(
             Some(&agent_name),
-            outbound_task_id(&request).as_deref(),
-            outbound_context_id(&request).as_deref(),
-            outbound_message_id(&request).as_deref(),
-            &request,
+            outbound_task_id(&outbound_message).as_deref(),
+            outbound_context_id(&outbound_message).as_deref(),
+            outbound_message_id(&outbound_message).as_deref(),
+            &outbound_message,
         );
 
         let mut raw_events: Vec<serde_json::Value> = Vec::new();
@@ -648,25 +652,11 @@ impl RemoteClient for A2aRemoteClient {
             &raw_events,
         );
         let merged = event_merger::merge_raw_events(&raw_events);
-        let mut map = value_to_invoke_result(merged.clone());
-        if map
-            .get("task_id")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim().is_empty())
-            .unwrap_or(true)
-        {
-            if let Some(ref t) = task_id {
-                map.insert("task_id".to_string(), serde_json::Value::String(t.clone()));
-            }
-        }
-        map.insert(
-            PendingRemoteDelegationKeys::REMOTE_BASE_URL.to_string(),
-            self.base_url
-                .clone()
-                .map(serde_json::Value::String)
-                .unwrap_or(serde_json::Value::Null),
+        let map = enrich_assembled_result(merged, task_id.as_deref(), self.base_url.as_deref());
+        let merged_value = serde_json::Value::Object(
+            map.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
         );
-        let merged_task_id = merged
+        let merged_task_id = merged_value
             .get("task_id")
             .and_then(serde_json::Value::as_str)
             .filter(|s| !s.trim().is_empty())
@@ -674,7 +664,7 @@ impl RemoteClient for A2aRemoteClient {
         a2a_json_trace_log::log_assembled_da_to_sa(
             Some(&agent_name),
             merged_task_id,
-            &merged,
+            &merged_value,
         );
         // Final output flush (mirrors Java `JniRemoteToolColumn.flushFinalOutput`
         // on the no-onEvent path).
@@ -682,7 +672,6 @@ impl RemoteClient for A2aRemoteClient {
             .as_object()
             .and_then(|o| o.get(client_stream::HOST_TOOL_CALL_ID_KEY))
             .and_then(serde_json::Value::as_str);
-        let merged_value = serde_json::Value::Object(map.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
         remote_a2a_stream_bridge::flush_final_output_for_call(&merged_value, "", host_tool_call_id);
         Ok(map)
     }
@@ -693,25 +682,26 @@ impl RemoteClient for A2aRemoteClient {
         timeout: f64,
     ) -> Result<Vec<RemoteStreamFrame>, BaseError> {
         self.ensure_started();
-        let request = serde_json::to_value(&inputs)
+        let mut request = serde_json::to_value(&inputs)
             .unwrap_or_else(|_| serde_json::Value::Object(serde_json::Map::new()));
+        let outbound_message = transformer::prepare_outbound_message(&mut request)?;
         let to = if timeout > 0.0 {
             timeout as f32
         } else {
             A2A_DEFAULT_TIMEOUT
         };
         let agent_name = self.agent_name();
-        let outbound_ids = outbound_message_correlation(&request);
+        let outbound_ids = outbound_message_correlation(&outbound_message);
         let mut timing = a2a_timing_log::client_span(&agent_name);
         timing.mark_with("invoke_start", &outbound_ids);
         let mut event_stream = client_stream::send_streaming(self.client.clone(), &request, to).await?;
         timing.mark_with("message_sent", &outbound_ids);
         a2a_json_trace_log::log_assembled_sa_to_da_outbound(
             Some(&agent_name),
-            outbound_task_id(&request).as_deref(),
-            outbound_context_id(&request).as_deref(),
-            outbound_message_id(&request).as_deref(),
-            &request,
+            outbound_task_id(&outbound_message).as_deref(),
+            outbound_context_id(&outbound_message).as_deref(),
+            outbound_message_id(&outbound_message).as_deref(),
+            &outbound_message,
         );
 
         let mut frames = Vec::new();
@@ -765,12 +755,23 @@ impl RemoteClient for A2aRemoteClient {
             .collect();
         a2a_json_trace_log::log_merge_input(Some(&agent_name), task_id.as_deref(), &raw_values);
         let merged = event_merger::merge_raw_events(&raw_values);
-        let merged_task_id = merged
+        // Java enriches the merged result before emitting the assembled
+        // DA→SA trace.  Keep the streaming frames untouched for the caller,
+        // but log the same final structure (task id + remote endpoint) that
+        // the host receives after StreamingRemoteAgent's merge.
+        let assembled =
+            enrich_assembled_result(merged, task_id.as_deref(), self.base_url.as_deref());
+        let assembled = serde_json::Value::Object(assembled.into_iter().collect());
+        let merged_task_id = assembled
             .get("task_id")
             .and_then(serde_json::Value::as_str)
             .filter(|s| !s.trim().is_empty())
             .or(task_id.as_deref());
-        a2a_json_trace_log::log_assembled_da_to_sa(Some(&agent_name), merged_task_id, &merged);
+        a2a_json_trace_log::log_assembled_da_to_sa(
+            Some(&agent_name),
+            merged_task_id,
+            &assembled,
+        );
         // Mark the final frame as done (empty stream -> single synthetic done).
         if let Some(last) = frames.last_mut() {
             last.done = Some(true);
@@ -800,6 +801,37 @@ fn value_to_invoke_result(value: serde_json::Value) -> RemoteInvokeResult {
         serde_json::Value::Object(obj) => obj.into_iter().collect(),
         _ => HashMap::new(),
     }
+}
+
+/// Apply the client-owned fields after A2A event merge. Java performs this
+/// enrichment for both unary and streaming invocation before writing the
+/// `SA-merged` trace; keeping it in one helper prevents the two Rust paths
+/// from drifting again.
+fn enrich_assembled_result(
+    merged: serde_json::Value,
+    task_id: Option<&str>,
+    remote_base_url: Option<&str>,
+) -> RemoteInvokeResult {
+    let mut result = value_to_invoke_result(merged);
+    let missing_task_id = result
+        .get("task_id")
+        .and_then(serde_json::Value::as_str)
+        .is_none_or(|value| value.trim().is_empty());
+    if missing_task_id {
+        if let Some(task_id) = task_id.filter(|value| !value.trim().is_empty()) {
+            result.insert(
+                "task_id".to_string(),
+                serde_json::Value::String(task_id.to_string()),
+            );
+        }
+    }
+    result.insert(
+        PendingRemoteDelegationKeys::REMOTE_BASE_URL.to_string(),
+        remote_base_url
+            .map(|value| serde_json::Value::String(value.to_string()))
+            .unwrap_or(serde_json::Value::Null),
+    );
+    result
 }
 
 /// Provider SPI for [`A2aRemoteClient`] - mirrors Java
@@ -1050,6 +1082,25 @@ mod tests {
         let client = RemoteClientFactory::create(cfg).expect("A2A provider builds a client");
         assert_eq!(client.protocol(), ProtocolEnum::A2a);
         assert!(client.is_stopped());
+    }
+
+    #[test]
+    fn assembled_result_has_java_client_fields() {
+        let result = enrich_assembled_result(
+            serde_json::json!({
+                "status": "completed",
+                "_meta": {"stage": "cancelled", "sessionId": "parent"}
+            }),
+            Some("task-1"),
+            Some("http://127.0.0.1:8085"),
+        );
+        assert_eq!(result["task_id"], serde_json::json!("task-1"));
+        assert_eq!(
+            result[PendingRemoteDelegationKeys::REMOTE_BASE_URL],
+            serde_json::json!("http://127.0.0.1:8085")
+        );
+        assert_eq!(result["_meta"]["stage"], serde_json::json!("cancelled"));
+        assert_eq!(result["_meta"]["sessionId"], serde_json::json!("parent"));
     }
 
     /// Wire JSON must use `type`, not the rust `type_` ident — java

@@ -1,7 +1,6 @@
 //! Duplex ReAct agent handler for A2A — mirrors Java
 //! `RunnerA2aAgentHandler.stream` + `OpenJiuwenA2aAgentExecutor.processStreaming`.
 
-use std::collections::HashMap;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -17,11 +16,13 @@ use crate::extension::a2a::server::{
     TaskState,
 };
 use crate::extension::a2a::stream_mapper::{
-    artifact_update, artifact_update_with_meta, llm_delta_text, map_controller_chunk, task_state,
+    artifact_update_with_meta, chunk_metadata_from_value, llm_delta_text, map_controller_chunk,
+    task_state,
 };
 use crate::extension::a2a::stream_settle::{
-    attach_terminal_message, complete_responses, extract_payload_text,
-    is_terminal_task_response, settle_text_from_accumulated, with_deferred_a2a_task_id,
+    attach_terminal_message, complete_responses, complete_responses_with_settled,
+    extract_payload_text, input_required_metadata, is_terminal_task_response,
+    settle_text_from_accumulated, with_deferred_a2a_task_id,
     A2A_ARTIFACT_STATUS_DELEGATION_PROGRESS, A2A_ARTIFACT_STATUS_KEY,
     SUPERSEDED_HANDOFF_FALLBACK_OUTPUT,
 };
@@ -123,11 +124,7 @@ impl A2aAgentHandler for RunnerA2aAgentHandler {
         deferred_a2a_settle::has_pending(a2a_task_id)
     }
 
-    async fn await_deferred_handoff(
-        &self,
-        a2a_task_id: &str,
-        timeout: Duration,
-    ) -> Option<Value> {
+    async fn await_deferred_handoff(&self, a2a_task_id: &str, timeout: Duration) -> Option<Value> {
         deferred_a2a_settle::await_result(a2a_task_id, timeout).await
     }
 
@@ -139,9 +136,7 @@ impl A2aAgentHandler for RunnerA2aAgentHandler {
 }
 
 pub(crate) async fn drive_duplex_react_agent(
-    arc: std::sync::Arc<
-        crate::duplexagent::duplex_react_agent::DuplexReActAgent,
-    >,
+    arc: std::sync::Arc<crate::duplexagent::duplex_react_agent::DuplexReActAgent>,
     inputs: Value,
     agent_id: &str,
     request_ctx: &A2aRequestContext,
@@ -317,17 +312,15 @@ pub(crate) async fn settle_duplex_stream_end(
                     // Java `delegationProgressMetadata`: mark mid-flight progress
                     // with `status=7` (+ optional `stage` from `_meta.stage`),
                     // mirroring the DA→SA code the SA relies on.
-                    let mut meta = HashMap::from([(
+                    let mut meta = chunk_metadata_from_value(&settled).unwrap_or_default();
+                    meta.insert(
+                        "result_type".to_string(),
+                        Value::String("delegation_progress".to_string()),
+                    );
+                    meta.insert(
                         A2A_ARTIFACT_STATUS_KEY.to_string(),
                         Value::from(A2A_ARTIFACT_STATUS_DELEGATION_PROGRESS),
-                    )]);
-                    if let Some(stage) = settled
-                        .get("_meta")
-                        .and_then(|v| v.get("stage"))
-                        .and_then(|v| v.as_str())
-                    {
-                        meta.insert("stage".to_string(), Value::String(stage.to_string()));
-                    }
+                    );
                     if tx
                         .send(Ok(artifact_update_with_meta(
                             text,
@@ -369,7 +362,13 @@ pub(crate) async fn settle_duplex_stream_end(
                 );
                 if !prompt.is_empty() {
                     if tx
-                        .send(Ok(artifact_update(&prompt, task_id, context_id, false)))
+                        .send(Ok(artifact_update_with_meta(
+                            &prompt,
+                            task_id,
+                            context_id,
+                            false,
+                            Some(input_required_metadata(&settled)),
+                        )))
                         .await
                         .is_err()
                     {
@@ -409,8 +408,17 @@ pub(crate) async fn settle_duplex_stream_end(
             // DA→SA code — 8 (answer) vs 9 (error/cancelled). Without this the
             // error payload (deferred_a2a_handoff_settle::fail writes
             // {"error": true, ...}) would surface as a normal completion.
-            let is_error = settled.get("error").and_then(|v| v.as_bool()).unwrap_or(false);
-            for resp in complete_responses(settle_body, task_id, context_id, is_error) {
+            let is_error = settled
+                .get("error")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            for resp in complete_responses_with_settled(
+                settle_body,
+                task_id,
+                context_id,
+                is_error,
+                Some(&settled),
+            ) {
                 if tx.send(Ok(resp)).await.is_err() {
                     return;
                 }
@@ -476,7 +484,6 @@ fn meta_message_of(settled: &Value) -> Option<String> {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -491,10 +498,7 @@ mod tests {
             "output": "fallback output",
             "_meta": {"message": "  请补充屏幕序号  "}
         });
-        assert_eq!(
-            meta_message_of(&settled).as_deref(),
-            Some("请补充屏幕序号")
-        );
+        assert_eq!(meta_message_of(&settled).as_deref(), Some("请补充屏幕序号"));
     }
 
     #[test]
@@ -531,7 +535,10 @@ mod tests {
     async fn runner_handler_stream_errors_when_agent_not_registered() {
         let handler = RunnerA2aAgentHandler::new("no-such-agent");
         let (tx, _rx) = mpsc::channel(1);
-        let ctx = A2aRequestContext::builder().task_id("t").session_id("c").build();
+        let ctx = A2aRequestContext::builder()
+            .task_id("t")
+            .session_id("c")
+            .build();
         let err = handler
             .stream(serde_json::json!({"query": "hi"}), &ctx, tx)
             .await
@@ -546,7 +553,10 @@ mod tests {
     #[tokio::test]
     async fn runner_handler_invoke_errors_when_agent_not_registered() {
         let handler = RunnerA2aAgentHandler::new("no-such-agent");
-        let ctx = A2aRequestContext::builder().task_id("t").session_id("c").build();
+        let ctx = A2aRequestContext::builder()
+            .task_id("t")
+            .session_id("c")
+            .build();
         let err = handler
             .invoke(serde_json::json!({"query": "hi"}), &ctx)
             .await

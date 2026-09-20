@@ -414,6 +414,96 @@ fn hydrate_model_context_from_shared_checkpoint(
     }
 }
 
+/// Reconcile remote-delegation progress messages written through the shared
+/// session context while a foreground ReAct loop was awaiting a tool/model.
+///
+/// Java hands every same-session turn the same `SessionLockedModelContext`, so
+/// a background `RemoteA2aProgressSpeakBridge` append is immediately visible
+/// to an already-running foreground turn. Rust's `ContextEngine` currently
+/// hands loops cloned `ModelContext` values; blindly writing such a clone back
+/// can therefore erase the progress U/A pair. Keep the clone architecture but
+/// reproduce the Java-visible result by inserting every missing stamped
+/// progress message at the position implied by the shared transcript.
+///
+/// This is deliberately limited to messages carrying a `progress:*` event id.
+/// General transcript replacement/compression remains owned by the local loop;
+/// only the concurrently appended bridge events are reconciled here.
+pub(crate) fn merge_remote_progress_from_shared(
+    model_context: &mut ModelContext,
+    shared: &ModelContext,
+) -> bool {
+    use crate::duplexagent::schema::message_metadata_keys::MessageMetadataKeys;
+
+    fn progress_event_id(message: &BaseMessage) -> Option<&str> {
+        message
+            .metadata
+            .as_ref()?
+            .as_object()?
+            .get(MessageMetadataKeys::METADATA_EVENT_ID)?
+            .as_str()
+            .filter(|id| id.starts_with("progress:"))
+    }
+
+    fn same_message_or_event(left: &BaseMessage, right: &BaseMessage) -> bool {
+        if left == right {
+            return true;
+        }
+        match (progress_event_id(left), progress_event_id(right)) {
+            (Some(left_id), Some(right_id)) => left_id == right_id,
+            _ => false,
+        }
+    }
+
+    let shared_messages = shared.get_messages();
+    if shared_messages.is_empty() {
+        return false;
+    }
+    let mut merged = model_context.get_messages().to_vec();
+    let mut changed = false;
+
+    for (shared_index, message) in shared_messages.iter().enumerate() {
+        if progress_event_id(message).is_none()
+            || merged
+                .iter()
+                .any(|existing| same_message_or_event(existing, message))
+        {
+            continue;
+        }
+
+        // Insert after the nearest preceding shared message already present in
+        // the local transcript. This preserves the Java live-buffer order:
+        // P + progress(U/A) + foreground messages committed after the await.
+        let insert_at = shared_messages[..shared_index]
+            .iter()
+            .rev()
+            .find_map(|anchor| {
+                merged
+                    .iter()
+                    .rposition(|existing| same_message_or_event(existing, anchor))
+                    .map(|index| index + 1)
+            })
+            .unwrap_or(0);
+        merged.insert(insert_at, message.clone());
+        changed = true;
+    }
+
+    if changed {
+        model_context.set_messages(merged);
+    }
+    // A stale foreground commit may already have replaced the process-wide
+    // checkpoint just before this reconciliation. Re-persist even when the
+    // local clone already contained the progress pair: another concurrent
+    // clone may have made only the checkpoint stale.
+    if crate::duplexagent::ua::is_checkpoint_persist_enabled() {
+        crate::duplexagent::ua::session_shared_context_buffer::persist_messages(
+            model_context.session_id(),
+            model_context.context_id(),
+            model_context.get_messages().to_vec(),
+        );
+    }
+    changed
+}
+
 pub(crate) fn stamp_round_for_phase(phase: ContextWritePhase) -> i32 {
     if phase != ContextWritePhase::Assistant && phase != ContextWritePhase::ToolResults {
         return -1;
@@ -706,6 +796,72 @@ mod tests_moved {
             back.tool_calls.as_ref().unwrap()[0].id.as_deref(),
             Some("call_9")
         );
+    }
+
+    fn progress_pair(stage: &str, mcp_task_id: &str) -> Vec<BaseMessage> {
+        use crate::duplexagent::schema::message_stamper::{
+            stamp_background_completion_assistant, stamp_background_completion_user,
+            stamp_progress_event_ids,
+        };
+        let query =
+            format!("远程委派进度通知：media-agent，stage={stage}，mcp_task_id={mcp_task_id}。");
+        let mut user = stamp_background_completion_user(&query, "a2a-task");
+        let mut assistant =
+            stamp_background_completion_assistant(&msg("assistant", "旧任务已取消"), "a2a-task");
+        stamp_progress_event_ids(&query, &mut user, &mut assistant);
+        vec![user, assistant]
+    }
+
+    #[test]
+    fn merge_remote_progress_places_pair_before_later_foreground_suffix() {
+        let prefix = msg("assistant", "正在调用 media-agent");
+        let foreground_tool = msg("tool", "新视频任务需要用户选择");
+        let foreground_answer = msg("assistant", "请选择爱奇艺或哔哩哔哩");
+        let pair = progress_pair("cancelled", "mock-ui-old");
+
+        // The foreground clone continued independently after the common
+        // prefix, while the shared Java-equivalent buffer received progress.
+        let mut local = ModelContext::new("sid", 50);
+        local.set_messages(vec![
+            prefix.clone(),
+            foreground_tool.clone(),
+            foreground_answer.clone(),
+        ]);
+        let mut shared = ModelContext::new("sid", 50);
+        shared.set_messages(vec![prefix, pair[0].clone(), pair[1].clone()]);
+
+        assert!(merge_remote_progress_from_shared(&mut local, &shared));
+        let contents: Vec<String> = local
+            .get_messages()
+            .iter()
+            .map(BaseMessage::content_str)
+            .collect();
+        assert_eq!(
+            contents,
+            vec![
+                "正在调用 media-agent",
+                "远程委派进度通知：media-agent，stage=cancelled，mcp_task_id=mock-ui-old。",
+                "旧任务已取消",
+                "新视频任务需要用户选择",
+                "请选择爱奇艺或哔哩哔哩",
+            ]
+        );
+        assert!(
+            !merge_remote_progress_from_shared(&mut local, &shared),
+            "repeated reconciliation must not duplicate the stamped U/A pair"
+        );
+    }
+
+    #[test]
+    fn merge_remote_progress_ignores_unstamped_shared_messages() {
+        let mut local = ModelContext::new("sid", 50);
+        local.set_messages(vec![msg("user", "本地消息")]);
+        let mut shared = ModelContext::new("sid", 50);
+        shared.set_messages(vec![msg("user", "普通外部消息")]);
+
+        assert!(!merge_remote_progress_from_shared(&mut local, &shared));
+        assert_eq!(local.get_messages().len(), 1);
+        assert_eq!(local.get_messages()[0].content_str(), "本地消息");
     }
 
     #[test]
