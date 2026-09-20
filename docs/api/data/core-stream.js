@@ -560,20 +560,113 @@ const DOC_CORE_STREAM = [
     name: 'ReActAgentConfig（ReAct agent 配置）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/single_agent/react_agent_config.rs:15',
-    summary: 'ReAct agent 配置：模型（name / provider / api）+ prompt 模板 + 迭代上限 + client 配置。',
-    detail: 'ReAct agent 配置（ReactRuntimeConfig.react_config，jiuwen-va 直接构造）：\n'
-      + '1. 模型组：model_name / model_provider / api_key / api_base / custom_headers；\n'
-      + '2. prompt 组：prompt_template_name / prompt_template / prompt_mode（缺省 "full"，rebuild_prompt_builder_from_config 组装 system prompt）；\n'
-      + '3. max_iterations：迭代上限；model_client_config / model_config_obj：client 与请求配置。',
+    summary: 'ReAct 的基础配置载体：组合模型连接与请求参数、prompt 模板、迭代上限、上下文策略、处理器及 skill/memory 兼容字段。',
+    detail: 'ReActAgentConfig 是可序列化的基础 ReAct 配置，同时供单 agent ReActAgent 和 duplex ReactRuntimeConfig 持有。它只保存配置，不会自行创建模型、上下文或 prompt；字段何时生效取决于消费它的执行体。ReActAgent 直接读取本类型，DuplexReActAgent 则把它作为 ReactRuntimeConfig.react_config 交给 ReactLoop。\n\n'
+      + '模型配置分成三层：顶层 model_name 是每次 Model::invoke / stream 实际传入的模型名；model_client_config 决定创建哪个 provider client 以及连接参数；model_config_obj 保存 temperature、top_p、max_tokens 等请求参数。model_client_config 是实际运行必需项：单 agent 在首次模型调用时缺少它会返回 ModelServiceConfigError，duplex ReactLoop::new 会立即返回 "model_client_config is required"。仅填写顶层 model_provider、api_key、api_base 并不会自动生成嵌套 client 配置，推荐使用 configure_model_client 或 configure_model_client_full 保持这些字段同步。\n\n'
+      + 'prompt_template 是 Vec<JSON>。ReActAgent::configure 只提取 role="system" 且 content 为字符串的条目，按原顺序用空行拼接成 SystemPromptBuilder 的 identity section；其他角色、缺失字段或非字符串 content 会被忽略。prompt_mode 在应用时规范化为 full、minimal 或 none：full 保留全部 section，minimal 只保留 identity/safety/skills/tools/runtime/memory，none 只保留 identity，空值及未知值按 full。prompt_template_name 当前不会触发模板查找，只作为兼容元数据保存。ReActAgent::with_config 不会重建 prompt builder，若希望模板立即生效，应对 Agent 调用 configure。\n\n'
+      + '上下文配置也因执行体而异：ReActAgent 用 context_engine_config 创建 ContextEngine，并把 context_processors 安装到随后 fresh 的 ModelContext；duplex ReactLoop 只把 context_processors 当作 ReactRuntimeConfig.context_processors 为空时的后备来源，而 DuplexReActAgent 的 ContextEngineConfig 来自 new 的第三个独立参数。因此在 duplex 场景修改本类型的 context_engine_config 不会改变 Controller 所持的 ContextEngine。\n\n'
+      + 'max_iterations 控制单 agent 的 invoke/stream 循环和 duplex 的前台轮；duplex 后台完成轮改用 BackgroundCompletionPolicy.max_iterations。该字段没有正数或上限校验：0 会直接得到“达到最大迭代数”错误；duplex 会把 u32 转为 i32，因而配置值应保持在 1..=i32::MAX。\n\n'
+      + 'mem_scope_id 仅在宿主为 ReActAgent 注入 LongTermMemoryPort 后用于初始化长期记忆作用域；默认没有 port，因此是 no-op。sys_operation_id 用于 ReActAgent 懒初始化 SkillUtil。workspace 当前没有运行时消费者。上述字段在 duplex ReactLoop 中都不参与模型循环。\n\n'
+      + 'serde 与安全边界：所有字段都有 serde default，因此缺失字段使用默认值；非 Option 字段显式传 null 仍会反序列化失败，未知顶层字段会被忽略。线缆字段名是 snake_case。类型派生 Debug、Clone、Serialize、Deserialize，api_key 以及嵌套连接凭据不会自动脱敏，避免直接记录 Debug 输出或把 get_config 结果写入日志。',
+    detailLinks: {
+      ReActAgent: 'type-react-agent',
+      ReactRuntimeConfig: 'type-react-runtime-config',
+      DuplexReActAgent: 'type-duplex-react-agent',
+      ReactLoop: 'type-react-loop',
+      Model: 'type-model',
+      'Model::invoke': { id: 'type-model', method: 'invoke(model, messages, tools)' },
+      'model_client_config': 'type-model-client-config',
+      'model_config_obj': 'type-model-request-config',
+      SystemPromptBuilder: { id: 'type-react-agent-config', def: 'Prompt 应用规则' },
+      ContextEngine: 'type-context-engine',
+      ProcessorSpec: 'type-processor-spec',
+      ModelContext: 'type-model-context',
+      ContextEngineConfig: 'type-context-engine-config',
+      BackgroundCompletionPolicy: 'type-background-completion-policy',
+      configure_model_client: { id: 'type-react-agent-config', method: 'configure_model_client(provider, api_key, api_base, model_name, verify_ssl)' },
+      configure_model_client_full: { id: 'type-react-agent-config', method: 'configure_model_client_full(provider, api_key, api_base, model_name, verify_ssl, ssl_cert, headers)' },
+      'ReActAgent::configure': { id: 'type-react-agent-config', def: '两条消费路径' },
+      get_config: { id: 'type-base-agent', method: 'configure(config) / get_config()' },
+    },
     fresh: true,
+    reviewed: true,
     request: [],
     response: [],
     fields: [
-      { name: 'model_name / model_provider / api_key / api_base', type: 'String', desc: '模型四件套' },
-      { name: 'prompt_template_name / prompt_template / prompt_mode', type: 'String / Vec<Value> / String', desc: 'prompt 模板（mode 缺省 full）' },
-      { name: 'max_iterations', type: 'u32', desc: '迭代上限' },
-      { name: 'model_client_config', type: 'Option<ModelClientConfig>', typeLinks: { ModelClientConfig: 'type-model-client-config' }, desc: 'client 配置' },
-      { name: 'model_config_obj', type: 'Option<ModelRequestConfig>', typeLinks: { ModelRequestConfig: 'type-model-request-config' }, desc: '请求配置' },
+      { name: 'mem_scope_id', type: 'String', desc: '长期记忆作用域 id，默认空串；仅 ReActAgent 接有 LongTermMemoryPort 且值非空时生效，duplex 不读取' },
+      { name: 'model_name', type: 'String', desc: '每次模型调用显式传入的模型名，默认空串；configure_model_client 会与 ModelRequestConfig.model_name 同步', descLinks: { ModelRequestConfig: 'type-model-request-config' } },
+      { name: 'model_provider', type: 'String', desc: '顶层 provider 标识，默认 "openai"；兼容字段，实际 client 类型由 model_client_config.client_provider 决定', descLinks: { model_client_config: 'type-model-client-config' } },
+      { name: 'api_key', type: 'String', desc: '顶层 provider 凭据，默认空串；不会脱敏，也不会仅凭该字段自动创建 client' },
+      { name: 'api_base', type: 'String', desc: '顶层 provider endpoint，默认空串；实际 client 连接地址保存在 model_client_config.api_base' },
+      { name: 'custom_headers', type: 'Option<serde_json::Value>', desc: '顶层自定义 header 来源，默认 None；建议使用 JSON object。configure_model_client_full 会把它作为基础 header，再用方法参数 headers 覆盖同名键' },
+      { name: 'prompt_template_name', type: 'String', desc: '模板名称兼容字段，默认空串；当前 Rust ReActAgent 不按名称加载模板，duplex 也不读取' },
+      { name: 'prompt_template', type: 'Vec<serde_json::Value>', desc: 'prompt 消息列表，默认空；ReActAgent::configure 只消费 role=system 且 content 为字符串的条目', descLinks: { ReActAgent: 'type-react-agent' } },
+      { name: 'prompt_mode', type: 'String', desc: 'prompt section 组装模式，默认 "full"；应用时仅识别 minimal / none，其余值规范化为 full' },
+      { name: 'max_iterations', type: 'u32', desc: '前台 ReAct 最大迭代数，默认 5；不做校验，建议 1..=i32::MAX。duplex 后台轮由 BackgroundCompletionPolicy 覆盖', descLinks: { BackgroundCompletionPolicy: 'type-background-completion-policy' } },
+      { name: 'model_client_config', type: 'Option<ModelClientConfig>', typeLinks: { ModelClientConfig: 'type-model-client-config' }, desc: '实际创建 ModelClient 的连接配置，默认 None；单 agent 首次调模型及 duplex ReactLoop 构造都要求 Some' },
+      { name: 'model_config_obj', type: 'Option<ModelRequestConfig>', typeLinks: { ModelRequestConfig: 'type-model-request-config' }, desc: '模型请求采样参数，默认 None；Model 创建时 None 回退 ModelRequestConfig::default()' },
+      { name: 'sys_operation_id', type: 'Option<String>', desc: 'ReActAgent 的 SkillUtil 所使用的系统操作 id，默认 None；空字符串同样不会创建 SkillUtil，duplex 不读取' },
+      { name: 'context_engine_config', type: 'ContextEngineConfig', typeLinks: { ContextEngineConfig: 'type-context-engine-config' }, desc: '单 agent 的 ContextEngine 配置，默认 ContextEngineConfig::default()；duplex Agent 使用构造器第三参，而不是本字段' },
+      { name: 'context_processors', type: 'Vec<ProcessorSpec>', typeLinks: { ProcessorSpec: 'type-processor-spec' }, desc: '新上下文的处理器声明，默认空；单 agent 直接安装，duplex 仅在 ReactRuntimeConfig.context_processors 为空时后备使用', descLinks: { ReactRuntimeConfig: 'type-react-runtime-config' } },
+      { name: 'workspace', type: 'Option<serde_json::Value>', desc: 'workspace 兼容载荷，默认 None；当前 openjiuwen-core 运行路径没有消费者' },
+    ],
+    methodsTitle: '构造与配置方法',
+    methods: [
+      { name: 'new() / default()', params: '无', returns: 'Self', desc: '生成相同的默认配置；不创建 ModelClient，因此所得配置不能直接完成一次模型调用' },
+      { name: 'configure_model_client(provider, api_key, api_base, model_name, verify_ssl)', params: '&str ×4, bool', returns: '&mut Self', desc: '推荐的模型配置入口；同步顶层 provider/key/base/name，创建 ModelClientConfig，并创建或更新 ModelRequestConfig.model_name', descLinks: { ModelClientConfig: 'type-model-client-config', ModelRequestConfig: 'type-model-request-config' } },
+      { name: 'configure_model_client_full(provider, api_key, api_base, model_name, verify_ssl, ssl_cert, headers)', params: '&str ×4, bool, Option<&str>, Option<Value>', returns: '&mut Self', desc: '完整模型入口；除上述同步外设置证书，并合并 custom_headers 与参数 headers，后者同名键优先。合并结果为空 object 时归一化为 client.headers=None' },
+      { name: 'configure_model(model_name)', params: '&str', returns: '&mut Self', desc: '只更新顶层 model_name；不会创建 client，也不会更新现有 ModelRequestConfig。适合 client 已配置后切换调用模型' },
+      { name: 'configure_model_provider(provider, api_key, api_base)', params: '&str ×3', returns: '&mut Self', desc: '只更新三个顶层兼容字段；不会创建或更新 model_client_config，不能单独作为可运行的模型连接配置' },
+      { name: 'configure_prompt(prompt_name)', params: '&str', returns: '&mut Self', desc: '只设置 prompt_template_name；当前不会查找或加载同名模板' },
+      { name: 'configure_prompt_template(template)', params: 'Vec<serde_json::Value>', returns: '&mut Self', desc: '整体替换 prompt_template；不验证消息结构，应用时仅筛选有效 system/string 条目' },
+      { name: 'configure_prompt_mode(mode)', params: '&str', returns: '&mut Self', desc: '原样保存模式字符串；不在 setter 中校验，ReActAgent 重建 prompt 时再规范化' },
+      { name: 'configure_max_iterations(max)', params: 'u32', returns: '&mut Self', desc: '原样设置迭代上限；不要求大于 0，也不限制到 i32::MAX' },
+      { name: 'configure_context_engine(max_messages, default_rounds, enable_reload)', params: 'Option<u32>, Option<u32>, bool', returns: '&mut Self', desc: '先新建完整 ContextEngineConfig::default()，再写入三项；None 分别回退 200 / 10。该方法会覆盖并重置原有 message budget、KV/tiktoken、model token map 等其他上下文字段', descLinks: { ContextEngineConfig: 'type-context-engine-config' } },
+      { name: 'configure_context_processors(processors)', params: 'Vec<ProcessorSpec>', paramsLinks: { ProcessorSpec: 'type-processor-spec' }, returns: '&mut Self', desc: '整体替换处理器声明列表，不立即实例化；新建 ModelContext 时才由 ContextEngine 解析', descLinks: { ContextEngine: 'type-context-engine', ModelContext: 'type-model-context' } },
+      { name: 'configure_custom_headers(custom_headers)', params: 'serde_json::Value', returns: '&mut Self', desc: '替换顶层 custom_headers；若 model_client_config 已存在，还把 object 键合并进其 headers，新值覆盖同名键。非 object 不会被 schema 校验' },
+      { name: 'configure_mem_scope(mem_scope_id)', params: '&str', returns: '&mut Self', desc: '设置长期记忆作用域 id；真正副作用发生在 ReActAgent 初始化记忆作用域时' },
+    ],
+    methodsNote: '所有 configure_* 都返回 &mut Self，支持链式调用，但它们不是统一的校验 Builder：部分方法只写顶层兼容字段，部分会同时创建嵌套配置。需要可运行模型时，以 configure_model_client(_full) 为准，并在交给 Agent 前单独调用 context_engine_config.validate()。',
+    methodsNoteLinks: { 'configure_model_client(_full)': { id: 'type-react-agent-config', method: 'configure_model_client(provider, api_key, api_base, model_name, verify_ssl)' }, 'context_engine_config.validate()': { id: 'type-context-engine-config', method: 'validate()' } },
+    defsTitle: '默认值与消费关系',
+    defs: [
+      {
+        name: '默认配置',
+        path: 'crates/openjiuwen-core/src/single_agent/react_agent_config.rs:68',
+        desc: '默认值便于部分 JSON 反序列化，但缺少 model_client_config，尚不能执行模型调用。',
+        code: 'mem_scope_id / model_name       = ""\nmodel_provider                   = "openai"\napi_key / api_base               = ""\ncustom_headers                   = None\nprompt_template_name             = ""\nprompt_template                  = []\nprompt_mode                      = "full"\nmax_iterations                   = 5\nmodel_client_config              = None\nmodel_config_obj                 = None\nsys_operation_id                = None\ncontext_engine_config            = ContextEngineConfig::default()\ncontext_processors               = []\nworkspace                        = None',
+      },
+      {
+        name: '两条消费路径',
+        path: 'crates/openjiuwen-core/src/single_agent/react_agent.rs:92',
+        desc: '同一字段在单 agent 与 duplex 中不一定具有相同作用。',
+        descLinks: { Agent: 'type-react-agent', duplex: 'type-duplex-react-agent' },
+        code: '字段                         ReActAgent                 Duplex ReactLoop\n────────────────────────────────────────────────────────────────────\nmodel_client_config            必需，首次调用建 Model     必需，ReactLoop::new 建 Model\nmodel_config_obj / model_name  模型请求                   模型请求\nmax_iterations                 invoke/stream 上限         仅前台轮上限\nprompt_template / mode         configure 时建 system      不读取；用 runtime.system_prompt\ncontext_engine_config          创建 ContextEngine         不读取；用 Agent::new 第三参\ncontext_processors             直接安装                   runtime 列表为空时后备\nmem_scope_id / sys_operation  memory / skill             不读取\nworkspace                      当前不读取                 当前不读取',
+      },
+      {
+        name: 'Prompt 应用规则',
+        path: 'crates/openjiuwen-core/src/single_agent/react_agent.rs:159',
+        desc: 'ReActAgent::configure 才执行这一转换；配置对象本身以及 with_config 构造不会主动构建 prompt。',
+        code: 'prompt_template\n  → 只保留 {"role":"system", "content":"字符串"}\n  → content 按原顺序以 "\\n\\n" 拼接\n  → 建立名为 identity、priority=10 的 PromptSection\n  → SystemPromptBuilder 按 prompt_mode 过滤 section\n  → 构造最终 system BaseMessage',
+      },
+      {
+        name: '模型字段同步关系',
+        path: 'crates/openjiuwen-core/src/single_agent/react_agent_config.rs:94',
+        desc: '推荐入口会同步三组字段；两个轻量 setter 只修改顶层值。',
+        code: 'configure_model_client(_full)\n  → model_provider / api_key / api_base / model_name\n  → model_client_config\n  → model_config_obj.model_name（保留既有采样参数）\n\nconfigure_model               → 仅 model_name\nconfigure_model_provider      → 仅 model_provider / api_key / api_base',
+      },
+    ],
+    examples: [
+      {
+        text: '推荐从 new 开始，用完整模型方法建立可运行 client，再配置 prompt、迭代数与处理器。ContextEngineConfig 是公开嵌套字段，扩展设置后应显式校验。',
+        links: { ModelClientConfig: 'type-model-client-config', ModelRequestConfig: 'type-model-request-config', ContextEngineConfig: 'type-context-engine-config', ProcessorSpec: 'type-processor-spec' },
+        code: 'use openjiuwen_core::context_engine::schema::ProcessorSpec;\nuse openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;\nuse serde_json::json;\n\nlet mut config = ReActAgentConfig::new();\nconfig\n    .configure_model_client_full(\n        "openai",\n        "${API_KEY}",\n        "https://api.example.com/v1",\n        "your-model",\n        true,\n        None,\n        Some(json!({"X-Trace-Source": "travel-agent"})),\n    )\n    .configure_prompt_template(vec![json!({\n        "role": "system",\n        "content": "你是一个严谨的出行助手。"\n    })])\n    .configure_prompt_mode("minimal")\n    .configure_max_iterations(8)\n    .configure_context_processors(vec![ProcessorSpec::new(\n        "ToolResultBudgetProcessor",\n        json!({}),\n    )]);\n\nconfig.context_engine_config.max_context_message_num = 300;\nconfig.context_engine_config.default_window_round_num = Some(8);\nconfig.context_engine_config.validate()?;',
+      },
+      {
+        text: '单 agent 若要让 prompt_template 立即进入 SystemPromptBuilder，应调用 ReActAgent::configure。duplex 则把本配置放入 ReactRuntimeConfig，并单独提供 system prompt 与 ContextEngineConfig。',
+        links: { ReActAgent: 'type-react-agent', AgentCard: 'type-agent-card', ReactRuntimeConfig: 'type-react-runtime-config', DuplexReActAgent: 'type-duplex-react-agent', ContextEngineConfig: 'type-context-engine-config' },
+        code: '// 单 agent\nlet mut single = ReActAgent::new(card.clone());\nsingle.configure(config.clone());\n\n// duplex：prompt 与 ContextEngineConfig 使用独立参数\nlet runtime = ReactRuntimeConfig::new(\n    config,\n    "你是 duplex 场景的系统助手。",\n);\nlet duplex = DuplexReActAgent::new(\n    card,\n    runtime,\n    Some(ContextEngineConfig::default()),\n).await?;',
+      },
     ],
   },
 
@@ -815,6 +908,19 @@ const DOC_CORE_STREAM = [
     ],
     methodsNote: 'AgentRail 与独立 AgentCallback 不同：rail 把多个语义化 hook、priority、tools 和 init/uninit 封装为一个整体；callback 注册时只绑定一个 AgentCallbackEvent。',
     methodsNoteLinks: { AgentCallbackEvent: 'type-agent-callback-event' },
+    examples: [
+      {
+        text: 'AgentRail 是 trait，不能直接 new；调用方需要定义具体结构体及自己的构造函数，只覆盖关心的 hook，然后装箱为 Box<dyn AgentRail>。下面构造一个带业务标签和优先级的工具审计 Rail，并在已经由 Arc 共享的 DuplexReActAgent 上迟注册。注册会转移 rail 的所有权，此后每次工具调用前由 AgentCallbackManager 触发 before_tool_call。',
+        links: {
+          AgentRail: 'type-agent-rail',
+          AgentCallbackContext: 'type-agent-callback-context',
+          DuplexReActAgent: 'type-duplex-react-agent',
+          register_rail_shared: 'fn-chain-register-rails',
+          AgentCallbackManager: 'type-agent-callback-manager',
+        },
+        code: 'use async_trait::async_trait;\nuse openjiuwen_core::single_agent::rail::{\n    AgentCallbackContext, AgentRail,\n};\n\nstruct ToolAuditRail {\n    label: String,\n    order: i32,\n}\n\nimpl ToolAuditRail {\n    fn new(label: impl Into<String>, order: i32) -> Self {\n        Self {\n            label: label.into(),\n            order,\n        }\n    }\n}\n\n#[async_trait]\nimpl AgentRail for ToolAuditRail {\n    fn priority(&self) -> i32 {\n        self.order\n    }\n\n    async fn before_tool_call(\n        &self,\n        ctx: &AgentCallbackContext<\'_>,\n    ) {\n        println!("[{}] tool inputs = {}", self.label, ctx.inputs);\n    }\n}\n\nlet rail: Box<dyn AgentRail> = Box::new(\n    ToolAuditRail::new("business-audit", 80),\n);\n\nagent.register_rail_shared(rail).await?;',
+      },
+    ],
   },
 
   {
@@ -1016,12 +1122,98 @@ const DOC_CORE_STREAM = [
     name: 'ModelClientConfig（模型 client 配置）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/foundation/llm/model_request_config.rs:41',
-    summary: '模型 client 配置：决定 create_model_client 构建哪个 BaseModelClient。',
-    detail: '模型 client 配置（Model::new 的入参，jiuwen-va 直接构造）：\n'
-      + '决定 create_model_client 构建哪个 BaseModelClient（按 provider / client_type 分发）。',
+    summary: '模型连接层配置：用 provider 选择 ModelClientFactory，并携带 endpoint、凭据、超时、TLS、HTTP headers 与连接扩展字段。',
+    detail: 'ModelClientConfig 描述“怎样连接模型服务”，是 Model::new 与 create_model_client 的连接层入参；它不描述 temperature、top_p、max_tokens 或模型名，这些请求级参数属于 ModelRequestConfig。Model::new 保存两份配置，并根据 client_provider 从进程级 ModelClientFactory 注册表创建 BaseModelClient。构造 client 通常只建立 HTTP client，不会立即向模型服务发请求。\n\n'
+      + 'provider 分发以工厂注册表为准：先精确匹配 client_provider，再做不区分大小写匹配。默认注册 OpenAI、OpenRouter、SiliconFlow、DeepSeek、DashScope、intelli_router、InferenceAffinity / inference_affinity 和 DashScopeMultimodal；前六个使用 OpenAI-compatible chat client，InferenceAffinity 使用 vLLM 风格 client，DashScopeMultimodal 使用多模态 client。宿主还可用 register_factory 注册新 provider 或以相同 canonical 名称覆盖内置工厂。找不到工厂时 create_model_client 返回 ModelProviderInvalid。\n\n'
+      + 'validate_provider() 与工厂查找不是同一件事。它只把七个 ProviderType 名称按大小写不敏感方式解析成枚举：OpenAI、OpenRouter、SiliconFlow、DashScope、DeepSeek、InferenceAffinity、intelli_router。它不会查询动态注册表，因此对自定义 provider、inference_affinity 别名或 DashScopeMultimodal 可能返回错误，即使 create_model_client 实际能够创建。判断可创建性应以 has_factory / create_model_client 为准。\n\n'
+      + '连接校验由具体工厂执行，而不是 ModelClientConfig::new：OpenAI-compatible 与 DashScope 要求 api_key 和 api_base 非空；InferenceAffinity 只要求 api_base，允许无鉴权；Custom/宿主工厂可以定义自己的约束。new 本身接受空字符串，也不解析 URL，所以错误通常在 Model::new 创建具体 client 时暴露。\n\n'
+      + 'TLS 行为：verify_ssl=false 是当前默认值，对 HTTPS 会启用 accept-invalid-certs；生产环境应显式设为 true。verify_ssl=true 时使用系统根证书，并在 ssl_cert 指向通过 SAFE_CERT_DIR 校验且可读取的 PEM 时追加自定义根证书；非 HTTPS endpoint 不应用 TLS 配置。ssl_cert 不是证书正文，而是本地文件路径。\n\n'
+      + 'headers 建议是 JSON object。内置 HTTP client 只发送其中 value 为字符串的键值；非 object 或非字符串值会被忽略。OpenAI-compatible client 还会自行添加 Authorization: Bearer <api_key> 与 Content-Type。extra_fields 通过 serde flatten 把未知连接字段保留在 JSON 顶层，方便跨边界和自定义工厂读取；当前内置 HTTP client 不解释 proxy_url、region 等任意 extra_fields。\n\n'
+      + 'timeout 默认 60 秒，不同 client 的细节略有差异：OpenAI-compatible 转为整数秒，InferenceAffinity 至少使用 1 秒，Custom function client 转为毫秒，DashScope 多模态 client 使用不低于 30 秒的 client timeout。max_retries 默认 3，但当前内置 client 没有读取它，也没有通用自动重试循环；它目前主要是协议兼容/自定义工厂可用字段。\n\n'
+      + 'serde 与安全边界：client_id、client_provider、api_key、api_base 在直接反序列化时必填；其余字段缺失时使用默认值。字段名均为 snake_case，unknown keys 进入 extra_fields。该类型派生 Debug、Clone、Serialize、Deserialize，api_key、Authorization header 及 extra_fields 中的密钥不会自动脱敏，禁止直接记录完整配置。',
+    detailLinks: {
+      Model: 'type-model',
+      'Model::new': { id: 'type-model', method: 'new(model_client_config, model_config)' },
+      create_model_client: 'fn-model-client-factory',
+      ModelRequestConfig: 'type-model-request-config',
+      ModelClientFactory: 'type-model-client-factory',
+      BaseModelClient: 'type-base-model-client',
+      register_factory: { id: 'fn-model-client-factory', method: 'register_factory(factory)' },
+      ProviderType: { id: 'type-model-client-config', def: 'ProviderType（内置 provider 枚举）' },
+      has_factory: { id: 'type-model-client-config', def: '工厂解析与具体 client' },
+      ModelProviderInvalid: 'type-base-error',
+      ReActAgentConfig: 'type-react-agent-config',
+    },
     fresh: true,
+    reviewed: true,
     request: [],
     response: [],
+    fields: [
+      { name: 'client_id', type: 'String', desc: 'client 实例标识；new() 生成带连字符的 UUID v4。普通内置 HTTP client 不依赖它；provider="Custom" 时必须匹配 register_custom_model 登记的 handler id' },
+      { name: 'client_provider', type: 'String', desc: 'ModelClientFactory 查找键；精确匹配优先，再大小写不敏感匹配。new 原样保存，不校验或规范化', descLinks: { ModelClientFactory: 'type-model-client-factory' } },
+      { name: 'api_key', type: 'String', desc: '服务鉴权密钥。OpenAI-compatible / DashScope 构造时要求非空并用于 Bearer header；InferenceAffinity 可为空。序列化与 Debug 不脱敏' },
+      { name: 'api_base', type: 'String', desc: '服务基础 endpoint。内置网络 client 均要求非空；OpenAI-compatible 会追加 /chat/completions，建议不要以 / 结尾以免形成双斜杠' },
+      { name: 'timeout', type: 'f64', desc: '请求/client timeout 秒数，缺失时默认 60.0；没有统一正数校验，各 client 的取整和下限行为不同' },
+      { name: 'max_retries', type: 'u32', desc: '重试次数兼容字段，缺失时默认 3；当前内置 ModelClient 未消费，不会自动产生三次重试' },
+      { name: 'verify_ssl', type: 'bool', desc: 'HTTPS 证书是否严格校验，缺失时默认 false；false 会接受无效证书，生产配置应显式设为 true' },
+      { name: 'ssl_cert', type: 'Option<String>', desc: '额外 CA PEM 文件路径，默认 None；仅 HTTPS + verify_ssl=true 时尝试使用，并受 SAFE_CERT_DIR 路径约束' },
+      { name: 'headers', type: 'Option<serde_json::Value>', desc: '自定义 HTTP headers，默认 None；建议 object<string,string>。内置 HTTP client 忽略非 object 及非字符串 value' },
+      { name: 'extra_fields', type: 'Option<serde_json::Value>', desc: 'flatten 的未知连接字段集合，new 时为 None；序列化不会出现 extra_fields 包装层。内置 client 当前不解释，自定义工厂可读取' },
+    ],
+    methods: [
+      { name: 'new(provider, api_key, api_base)', params: '&str, &str, &str', returns: 'Self', desc: '生成随机 client_id，原样保存三个参数，并采用 timeout=60、max_retries=3、verify_ssl=false，其余可选字段 None；不校验 provider、凭据或 URL' },
+      { name: 'with_verify_ssl(verify)', params: 'bool', returns: 'Self', desc: '消费并返回 Self 的链式 setter；只更新 verify_ssl，不检查 api_base scheme 或证书路径' },
+      { name: 'with_headers(headers)', params: 'serde_json::Value', returns: 'Self', desc: '消费并返回 Self 的链式 setter；原样设置 Some(headers)，不要求 object<string,string>' },
+      { name: 'validate_provider()', params: '无', returns: 'Result<ProviderType, BaseError>', returnsLinks: { ProviderType: { id: 'type-model-client-config', def: 'ProviderType（内置 provider 枚举）' }, BaseError: 'type-base-error' }, desc: '按大小写不敏感方式解析七个内置枚举名；不查询 ModelClientFactory 注册表，也不校验 api_key、api_base、TLS 或 timeout' },
+    ],
+    methodsNote: 'ModelClientConfig 没有 Default 和统一 validate()。需要完整验证时，应把它连同 ModelRequestConfig 交给 Model::new / create_model_client，让选中的具体工厂执行校验；只调用 validate_provider() 不足以证明配置可用。',
+    methodsNoteLinks: { ModelRequestConfig: 'type-model-request-config', 'Model::new': { id: 'type-model', method: 'new(model_client_config, model_config)' }, create_model_client: 'fn-model-client-factory' },
+    defsTitle: 'Provider、工厂与连接行为',
+    defs: [
+      {
+        name: 'ProviderType（内置 provider 枚举）',
+        path: 'crates/openjiuwen-core/src/foundation/llm/model_request_config.rs:9',
+        desc: 'validate_provider 的返回类型。serde 名称通常为 PascalCase；IntelliRouter 的 Display / as_str 特例为 intelli_router。工厂注册表还支持该枚举以外的别名和自定义名称。',
+        code: 'OpenAI\nOpenRouter\nSiliconFlow\nDashScope\nDeepSeek\nInferenceAffinity\nIntelliRouter  → as_str() = "intelli_router"',
+      },
+      {
+        name: '工厂解析与具体 client',
+        path: 'crates/openjiuwen-core/src/foundation/llm/model_clients/client.rs:388',
+        desc: 'provider 名称决定实现类型；配置内容随后由选中的 factory clone 给具体 client。',
+        descLinks: { provider: 'type-model-client-factory', factory: 'type-model-client-factory', client: 'type-base-model-client' },
+        code: 'client_provider\n  → 精确查 ModelClientFactory\n  → 未命中则大小写不敏感查找\n  → factory.create(ModelRequestConfig, ModelClientConfig)\n  → Box<dyn BaseModelClient>\n\nOpenAI / OpenRouter / SiliconFlow / DeepSeek / DashScope / intelli_router\n  → OpenAI-compatible chat client\nInferenceAffinity / inference_affinity\n  → InferenceAffinity client\nDashScopeMultimodal\n  → DashScope multimodal client\nCustom（调用 register_custom_model 后）\n  → 已注册的 FunctionModelClient handler',
+      },
+      {
+        name: '默认值与必填字段',
+        path: 'crates/openjiuwen-core/src/foundation/llm/model_request_config.rs:74',
+        desc: 'new 会生成四个直接反序列化必填字段中的 client_id；从 JSON 构造时调用方必须自己提供这四项。',
+        code: '直接 JSON 必填：\n  client_id / client_provider / api_key / api_base\n\n缺失时默认：\n  timeout      = 60.0\n  max_retries  = 3\n  verify_ssl   = false\n  ssl_cert     = None\n  headers      = None\n  extra_fields = None（new 路径）',
+      },
+      {
+        name: 'TLS 应用规则',
+        path: 'crates/openjiuwen-core/src/common/security.rs:129',
+        desc: 'ssl_cert 只在严格校验分支尝试追加；路径无效、越出 SAFE_CERT_DIR、读取失败或 PEM 无效时不会加入自定义根证书。',
+        code: 'api_base 不是 https → 不修改 HTTP client TLS\nhttps + verify_ssl=false → 接受无效证书\nhttps + verify_ssl=true + ssl_cert=None → 系统根证书\nhttps + verify_ssl=true + 有效 ssl_cert → 系统根 + 自定义根证书',
+      },
+      {
+        name: 'headers 与 extra_fields 的 JSON 形态',
+        path: 'crates/openjiuwen-core/src/foundation/llm/model_request_config.rs:54',
+        desc: 'headers 是有名字段；其他未知键由 extra_fields 捕获并在再次序列化时保持顶层形态。',
+        code: '{\n  "client_id": "...",\n  "client_provider": "OpenAI",\n  "api_key": "...",\n  "api_base": "https://api.example.com/v1",\n  "headers": {"X-Trace": "agent-1"},\n  "proxy_url": "http://proxy:8080",  // extra_fields\n  "region": "cn-east-1"              // extra_fields\n}\n\n// 不会序列化为："extra_fields": {...}',
+      },
+    ],
+    examples: [
+      {
+        text: '推荐通过链式方法显式开启 TLS 校验，并使用 object<string,string> 设置 header；再与 ModelRequestConfig 一起交给 Model::new 完成 provider 查找及具体校验。Model::new 不会在这里发起模型请求。',
+        links: { Model: 'type-model', ModelRequestConfig: 'type-model-request-config', BaseModelClient: 'type-base-model-client' },
+        code: 'use openjiuwen_core::foundation::llm::{\n    Model, ModelClientConfig, ModelRequestConfig,\n};\nuse serde_json::json;\n\nlet client_config = ModelClientConfig::new(\n    "OpenAI",\n    "${API_KEY}",\n    "https://api.example.com/v1",\n)\n.with_verify_ssl(true)\n.with_headers(json!({\n    "X-Trace-Source": "travel-agent"\n}));\n\nlet request_config = ModelRequestConfig::new("your-model");\nlet model = Model::new(client_config, Some(request_config))?;',
+      },
+      {
+        text: '反序列化 provider 专属连接字段时，headers 进入专用字段，未声明的 proxy_url / region 进入 flatten 的 extra_fields；这只保证配置不丢失，不表示内置 client 会自动启用代理。',
+        links: { ModelClientConfig: 'type-model-client-config' },
+        code: 'use openjiuwen_core::foundation::llm::ModelClientConfig;\nuse serde_json::json;\n\nlet config: ModelClientConfig = serde_json::from_value(json!({\n    "client_id": "client-1",\n    "client_provider": "OpenAI",\n    "api_key": "${API_KEY}",\n    "api_base": "https://api.example.com/v1",\n    "timeout": 90.0,\n    "verify_ssl": true,\n    "headers": {"X-Tenant": "tenant-a"},\n    "proxy_url": "http://proxy.internal:8080",\n    "region": "cn-east-1"\n}))?;\n\nassert!(config.headers.is_some());\nassert_eq!(config.extra_fields.as_ref().unwrap()["region"], "cn-east-1");',
+      },
+    ],
   },
 
   {

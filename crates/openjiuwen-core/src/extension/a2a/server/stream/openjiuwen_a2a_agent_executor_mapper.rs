@@ -65,10 +65,10 @@ pub fn map_controller_chunk(
             task_id,
             context_id,
             false,
-            Some(HashMap::from([(
-                A2A_ARTIFACT_STATUS_KEY.to_string(),
-                Value::from(input_required_artifact_status(payload)),
-            )])),
+            metadata_with_status(
+                chunk_metadata_from_payload(payload),
+                input_required_artifact_status(payload),
+            ),
         ));
         v.push(task_state(TaskState::InputRequired, task_id, context_id));
         attach_terminal_message(&mut v, Some(prompt), task_id, context_id);
@@ -78,7 +78,16 @@ pub fn map_controller_chunk(
         "task_interaction" => {
             let mut v = Vec::with_capacity(2);
             if let Some(t) = &text {
-                v.push(artifact_update(t, task_id, context_id, false));
+                v.push(artifact_update_with_meta(
+                    t,
+                    task_id,
+                    context_id,
+                    false,
+                    metadata_with_status(
+                        chunk_metadata_from_payload(payload),
+                        A2A_ARTIFACT_STATUS_INPUT_REQUIRED,
+                    ),
+                ));
             }
             v.push(task_state(TaskState::InputRequired, task_id, context_id));
             v
@@ -100,7 +109,13 @@ pub fn map_controller_chunk(
             }
             let mut v = Vec::with_capacity(2);
             if let Some(t) = &text {
-                v.push(artifact_update(t, task_id, context_id, true));
+                v.push(artifact_update_with_meta(
+                    t,
+                    task_id,
+                    context_id,
+                    true,
+                    chunk_metadata_from_payload(payload),
+                ));
             }
             v.push(task_state(TaskState::Completed, task_id, context_id));
             v
@@ -118,12 +133,20 @@ pub fn map_controller_chunk(
                     task_id,
                     context_id,
                     false,
-                    ui_stream_metadata_from_payload(payload),
+                    chunk_metadata_from_payload(payload),
                 )]
             })
             .unwrap_or_default(),
         "processing" | "all_tasks_processed" => text
-            .map(|t| vec![artifact_update(&t, task_id, context_id, false)])
+            .map(|t| {
+                vec![artifact_update_with_meta(
+                    &t,
+                    task_id,
+                    context_id,
+                    false,
+                    chunk_metadata_from_payload(payload),
+                )]
+            })
             .unwrap_or_default(),
         // Session-mpsc fallback for AgentStreamEvents (A2A path has no streamCb /
         // live_drain). Without this arm DA→SA progress never reaches SA-A2A.
@@ -221,28 +244,26 @@ pub fn llm_delta_text(payload: &ControllerOutputPayload) -> Option<String> {
 
 /// Copy UI stream keys from an `llm_output` Json payload (`display_style`,
 /// `status`) — mirrors Java `RunnerA2aAgentHandler.copyUiStreamMetadata`.
-pub fn ui_stream_metadata_from_payload(
+pub fn chunk_metadata_from_payload(
     payload: &ControllerOutputPayload,
 ) -> Option<HashMap<String, Value>> {
+    let mut merged = HashMap::new();
     for df in &payload.data {
         if let DataFrame::Json { data } = df {
-            let mut meta = HashMap::new();
-            if let Some(style) = data.get("display_style").cloned() {
-                if !style.is_null() {
-                    meta.insert("display_style".to_string(), style);
-                }
-            }
-            if let Some(status) = data.get("status").cloned() {
-                if !status.is_null() {
-                    meta.insert("status".to_string(), status);
-                }
-            }
-            if !meta.is_empty() {
-                return Some(meta);
+            if let Some(meta) = chunk_metadata_from_value(data) {
+                merged.extend(meta);
             }
         }
     }
-    None
+    (!merged.is_empty()).then_some(merged)
+}
+
+/// Backwards-compatible name retained for callers/tests. It now mirrors
+/// Java `chunkMetadata` completely instead of copying only two UI keys.
+pub fn ui_stream_metadata_from_payload(
+    payload: &ControllerOutputPayload,
+) -> Option<HashMap<String, Value>> {
+    chunk_metadata_from_payload(payload)
 }
 
 /// Map a react-agent `OutputSchema` to zero or more `StreamResponse`s.
@@ -299,14 +320,14 @@ pub fn map_react_schema(
                 task_id,
                 context_id,
                 false,
-                Some(HashMap::from([(
-                    A2A_ARTIFACT_STATUS_KEY.to_string(),
-                    Value::from(if gated {
+                metadata_with_status(
+                    chunk_metadata_from_value(&schema.payload),
+                    if gated {
                         A2A_ARTIFACT_STATUS_TOOL_CALL_GATED
                     } else {
                         A2A_ARTIFACT_STATUS_INPUT_REQUIRED
-                    }),
-                )])),
+                    },
+                ),
             ),
             task_state(TaskState::InputRequired, task_id, context_id),
         ];
@@ -329,7 +350,7 @@ pub fn map_react_schema(
                         task_id,
                         context_id,
                         false,
-                        ui_stream_metadata_from_value(&schema.payload),
+                        chunk_metadata_from_value(&schema.payload),
                     )]
                 })
                 .unwrap_or_default()
@@ -340,7 +361,13 @@ pub fn map_react_schema(
             // deltas — matched here by gating on `type_="answer"`.
             let mut v = Vec::with_capacity(2);
             if let Some(t) = output_text() {
-                v.push(artifact_update(t, task_id, context_id, true));
+                v.push(artifact_update_with_meta(
+                    t,
+                    task_id,
+                    context_id,
+                    true,
+                    chunk_metadata_from_value(&schema.payload),
+                ));
             }
             v.push(task_state(TaskState::Completed, task_id, context_id));
             v
@@ -353,12 +380,29 @@ pub fn map_react_schema(
             match result_type.as_deref() {
                 Some("background_delegation_handoff") => Vec::new(),
                 Some("delegation_progress") => output_text()
-                    .map(|t| vec![artifact_update(t, task_id, context_id, false)])
+                    .map(|t| {
+                        vec![artifact_update_with_meta(
+                            t,
+                            task_id,
+                            context_id,
+                            false,
+                            metadata_with_status(
+                                chunk_metadata_from_value(&schema.payload),
+                                A2A_ARTIFACT_STATUS_DELEGATION_PROGRESS,
+                            ),
+                        )]
+                    })
                     .unwrap_or_default(),
                 Some("answer") => {
                     let mut v = Vec::with_capacity(2);
                     if let Some(t) = output_text() {
-                        v.push(artifact_update(t, task_id, context_id, true));
+                        v.push(artifact_update_with_meta(
+                            t,
+                            task_id,
+                            context_id,
+                            true,
+                            chunk_metadata_from_value(&schema.payload),
+                        ));
                     }
                     v.push(task_state(TaskState::Completed, task_id, context_id));
                     v
@@ -414,17 +458,32 @@ pub fn artifact_update_with_meta(
     })
 }
 
-pub fn ui_stream_metadata_from_value(payload: &Value) -> Option<HashMap<String, Value>> {
+/// Java `RunnerA2aAgentHandler.copyUiStreamMetadata` followed by
+/// `OpenJiuwenA2aAgentExecutor.chunkMetadata`: copy top-level UI lifecycle
+/// fields, flatten `metadata` and `_meta`, then retain gate markers and
+/// `result_type` from the chunk.
+pub(crate) fn chunk_metadata_from_value(payload: &Value) -> Option<HashMap<String, Value>> {
     let obj = payload.as_object()?;
     let mut meta = HashMap::new();
-    if let Some(style) = obj.get("display_style").cloned() {
-        if !style.is_null() {
-            meta.insert("display_style".to_string(), style);
+    for key in ["display_style", A2A_ARTIFACT_STATUS_KEY] {
+        if let Some(value) = obj.get(key).filter(|value| !value.is_null()) {
+            meta.insert(key.to_string(), value.clone());
         }
     }
-    if let Some(status) = obj.get("status").cloned() {
-        if !status.is_null() {
-            meta.insert("status".to_string(), status);
+    for container in ["metadata", "_meta"] {
+        if let Some(values) = obj.get(container).and_then(Value::as_object) {
+            for (key, value) in values {
+                meta.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    for key in [
+        GatedToolCallKeys::META_GATE_KIND,
+        GatedToolCallKeys::META_PLANNED_TOOL_CALLS,
+        "result_type",
+    ] {
+        if let Some(value) = obj.get(key).filter(|value| !value.is_null()) {
+            meta.entry(key.to_string()).or_insert_with(|| value.clone());
         }
     }
     if meta.is_empty() {
@@ -432,6 +491,19 @@ pub fn ui_stream_metadata_from_value(payload: &Value) -> Option<HashMap<String, 
     } else {
         Some(meta)
     }
+}
+
+pub fn ui_stream_metadata_from_value(payload: &Value) -> Option<HashMap<String, Value>> {
+    chunk_metadata_from_value(payload)
+}
+
+fn metadata_with_status(
+    metadata: Option<HashMap<String, Value>>,
+    status: i64,
+) -> Option<HashMap<String, Value>> {
+    let mut metadata = metadata.unwrap_or_default();
+    metadata.insert(A2A_ARTIFACT_STATUS_KEY.to_string(), Value::from(status));
+    Some(metadata)
 }
 
 pub fn task_state(state: TaskState, task_id: &str, context_id: &str) -> StreamResponse {
@@ -468,6 +540,7 @@ mod tests {
     use crate::controller::schema::controller_output::ControllerOutputPayload;
     use crate::controller::schema::data_frame::DataFrame;
     use crate::extension::a2a::server::PartContent;
+    use crate::extension::a2a::stream_settle::complete_responses_with_settled;
     use serde_json::json;
 
     fn chunk(payload: ControllerOutputPayload) -> ControllerOutputChunk {
@@ -989,11 +1062,59 @@ mod tests {
     }
 
     #[test]
+    fn map_react_answer_preserves_java_chunk_metadata_shape() {
+        let schema = OutputSchema::new(
+            "answer",
+            0,
+            json!({
+                "output":"done",
+                "result_type":"answer",
+                "metadata":{"deviceId":"dev-1"},
+                "_meta":{
+                    "stage":"completed",
+                    "mcp_task_id":"mcp-1",
+                    "sessionId":"sa-session",
+                    "a2a_task_id":"a2a-1",
+                    "source_agent":"media-agent"
+                }
+            }),
+        );
+        let rs = map_react_schema(&schema, "t1", "c1");
+        let StreamResponse::ArtifactUpdate(artifact) = &rs[0] else {
+            panic!("artifact");
+        };
+        let metadata = artifact.artifact.metadata.as_ref().expect("metadata");
+        assert_eq!(metadata["deviceId"], json!("dev-1"));
+        assert_eq!(metadata["stage"], json!("completed"));
+        assert_eq!(metadata["mcp_task_id"], json!("mcp-1"));
+        assert_eq!(metadata["sessionId"], json!("sa-session"));
+        assert_eq!(metadata["a2a_task_id"], json!("a2a-1"));
+        assert_eq!(metadata["source_agent"], json!("media-agent"));
+        assert_eq!(metadata["result_type"], json!("answer"));
+    }
+
+    #[test]
     fn map_react_llm_output_yields_artifact() {
         let schema = OutputSchema::new("llm_output", 0, json!({"content":"delta"}));
         let rs = map_react_schema(&schema, "t1", "c1");
         assert_eq!(rs.len(), 1);
         assert!(matches!(&rs[0], StreamResponse::ArtifactUpdate(_)));
+    }
+
+    #[test]
+    fn map_react_llm_output_preserves_java_ui_lifecycle_metadata() {
+        let schema = OutputSchema::new(
+            "llm_output",
+            0,
+            json!({"content":"【da_planned_tools】ui_agent\n\n","display_style":"status","status":1}),
+        );
+        let rs = map_react_schema(&schema, "t1", "c1");
+        let StreamResponse::ArtifactUpdate(artifact) = &rs[0] else {
+            panic!("artifact");
+        };
+        let metadata = artifact.artifact.metadata.as_ref().expect("metadata");
+        assert_eq!(metadata["display_style"], json!("status"));
+        assert_eq!(metadata["status"], json!(1));
     }
 
     #[test]
@@ -1102,6 +1223,48 @@ mod tests {
         assert_eq!(
             err_meta.get(A2A_ARTIFACT_STATUS_KEY),
             Some(&Value::from(A2A_ARTIFACT_STATUS_ERROR_OR_CANCELLED))
+        );
+    }
+
+    #[test]
+    fn deferred_complete_preserves_settle_meta_on_artifact_and_message() {
+        let settled = json!({
+            "output":"done",
+            "result_type":"answer",
+            "_meta": {
+                "stage":"completed",
+                "mcp_task_id":"mcp-1",
+                "sessionId":"sa-session",
+                "a2a_task_id":"a2a-1",
+                "source_agent":"media-agent",
+                "message":"任务完成"
+            }
+        });
+        let rs = complete_responses_with_settled(
+            "done",
+            "t1",
+            "c1",
+            false,
+            Some(&settled),
+        );
+        let StreamResponse::ArtifactUpdate(artifact) = &rs[0] else {
+            panic!("artifact");
+        };
+        let metadata = artifact.artifact.metadata.as_ref().expect("metadata");
+        assert_eq!(metadata["stage"], json!("completed"));
+        assert_eq!(metadata["mcp_task_id"], json!("mcp-1"));
+        assert_eq!(metadata["sessionId"], json!("sa-session"));
+        assert_eq!(metadata["status"], json!(8));
+        let StreamResponse::Task(task) = &rs[1] else {
+            panic!("task");
+        };
+        assert_eq!(
+            task.status
+                .message
+                .as_ref()
+                .and_then(|message| message.metadata.as_ref())
+                .and_then(|metadata| metadata.get("a2a_task_id")),
+            Some(&json!("a2a-1"))
         );
     }
 }

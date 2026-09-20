@@ -214,30 +214,80 @@ const DOC_CORE_REACT = [
       },
     ],
   },
-{
+  {
     id: 'type-controller-config',
     module: '外部数据结构',
     name: 'ControllerConfig（控制器基础配置）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/controller/config.rs:14',
-    summary: '控制器基础配置：并发任务数 / 调度间隔 / 任务超时 / 事件队列容量等。',
-    detail: '控制器基础配置（DuplexControllerConfig 内嵌的 base）：\n'
-      + '1. max_concurrent_tasks：最大并发任务数（0 = 不限制）；\n'
-      + '2. schedule_interval：调度循环轮询间隔（秒）；\n'
-      + '3. task_timeout：可选任务执行超时；default_task_priority：默认优先级；\n'
-      + '4. enable_task_persistence：任务状态跨会话持久化；\n'
-      + '5. event_queue_size / event_timeout：事件队列容量与处理超时。\n\n'
-      + 'AsyncTaskManager / ParallelEventQueue 构造时都持有本配置（Arc 共享）。',
+    summary: 'Controller 通用基础配置：控制任务并发与优先级、调度/执行超时、事件队列、持久化、完成信号和意图识别参数。',
+    detail: 'ControllerConfig 是 Controller 调度基础设施的通用配置，不是运行中的 Controller，也不包含 duplex 委托、UA 原子性或模型推理参数。DuplexControllerConfig 通过 base 字段组合本类型；DuplexController 构造时再把快照交给 AsyncTaskManager、ParallelEventQueue 和 DuplexTaskScheduler。\n\n'
+      + '任务调度：max_concurrent_tasks 是 Controller 全局运行 task 上限，0 表示无限制；schedule_interval 是调度循环检查待执行 task 的间隔；task_timeout 是单个 task 执行看门狗；default_task_priority 会写入没有显式优先级的新 task。它们与“同一 session 是否允许并行查询”不是同一层配置。\n\n'
+      + '事件与流：event_queue_size 是事件 channel 容量；event_timeout 是事件/并行协调路径使用的超时预算。suppress_completion_signal 控制基础 TaskScheduler 是否发出 all_tasks_processed 完成信号；stream_first_frame_timeout 是基础 Controller 等待首个流式 chunk 的上限。后两项属于通用 Controller 路径，DuplexController 的独立流式实现不应被假定会读取它们。\n\n'
+      + '持久化与意图：enable_task_persistence 允许任务管理状态参与 checkpoint 保存/恢复。启用意图识别时，intent_llm_id 选择模型，intent_type_list 限定暴露给识别模型的意图工具，低于 intent_confidence_threshold 的结果回退为 unknown_task。当前 Rust 中 enable_intent_recognition 仍保留为配置/API 对齐字段，但 duplex 路由代码没有直接读取该开关；不要仅设置它就假设意图识别链已经接通。\n\n'
+      + '校验模型：字段公开且支持 serde，因此 struct literal、直接赋值和反序列化都能绕过 setter。default()/default_config() 产生合法默认值；五个 validating setter 会在写入前检查各自约束；validate() 可一次检查全部五项。反序列化不会自动调用 validate()，配置进入运行时前应显式校验。\n\n'
+      + '动态更新边界：各组件持有自己的 Arc<RwLock<...>> 或构造期快照。DuplexReActAgent::configure_with_config 会更新 DuplexController 与 RoutingEventHandler 的共享配置，但不会重建或向已经存在的 AsyncTaskManager、ParallelEventQueue、DuplexTaskScheduler 全量传播 base，因此调度器尺寸/周期类配置最好在组件构造前确定。',
+    detailLinks: {
+      DuplexControllerConfig: 'type-duplex-controller-config',
+      DuplexController: 'type-duplex-controller',
+      AsyncTaskManager: 'type-async-task-manager',
+      ParallelEventQueue: 'type-parallel-event-queue',
+      DuplexTaskScheduler: 'type-duplex-task-scheduler',
+      task: 'type-task',
+      session: 'type-session',
+      checkpoint: 'type-checkpointer',
+      RoutingEventHandler: 'type-routing-event-handler',
+      'DuplexReActAgent::configure_with_config': 'fn-chain-configure-controller',
+    },
+    reviewed: true,
     request: [],
     response: [],
     fields: [
-      { name: 'max_concurrent_tasks', type: 'u32', desc: '最大并发任务数（0 = 不限制）' },
-      { name: 'schedule_interval', type: 'f64', desc: '调度循环轮询间隔（秒）' },
-      { name: 'task_timeout', type: 'Option<f64>', desc: '任务执行超时（可选）' },
-      { name: 'default_task_priority', type: 'i32', desc: '默认任务优先级' },
-      { name: 'enable_task_persistence', type: 'bool', desc: '任务状态跨会话持久化' },
-      { name: 'event_queue_size', type: 'u32', desc: '事件队列容量' },
-      { name: 'event_timeout', type: '—', desc: '事件处理超时（秒）' },
+      { name: 'max_concurrent_tasks', type: 'u32', desc: 'Controller 全局最大并发 task 数；默认 5，0 表示不限制', descLinks: { task: 'type-task' } },
+      { name: 'schedule_interval', type: 'f64', desc: '调度循环轮询间隔，单位秒；默认 1.0，要求 >= 0.1' },
+      { name: 'task_timeout', type: 'Option<f64>', desc: '单个 task 执行超时，单位秒；默认 None，Some 时要求 >= 600.0', descLinks: { task: 'type-task' } },
+      { name: 'default_task_priority', type: 'i32', desc: '新 task 未另行指定时的优先级；默认 1，由 RoutingEventHandler 和 matcher 任务创建路径读取', descLinks: { RoutingEventHandler: 'type-routing-event-handler', matcher: 'type-task-matcher' } },
+      { name: 'enable_task_persistence', type: 'bool', desc: '是否保存/恢复 TaskManager 状态；默认 false', descLinks: { TaskManager: 'type-task-manager' } },
+      { name: 'event_queue_size', type: 'u32', desc: '事件队列 channel 容量；默认 10000，要求 >= 1', descLinks: { ParallelEventQueue: 'type-parallel-event-queue' } },
+      { name: 'event_timeout', type: 'f64', desc: '事件处理和并行协调超时预算，单位秒；默认 300.0，要求 >= 100.0' },
+      { name: 'enable_intent_recognition', type: 'bool', desc: '意图识别总开关；默认 false。当前 duplex 路由没有直接读取该字段，需由集成路径实际接线' },
+      { name: 'suppress_completion_signal', type: 'bool', desc: '是否抑制基础 TaskScheduler 的 all_tasks_processed 完成信号；默认 false' },
+      { name: 'stream_first_frame_timeout', type: 'f64', desc: '基础 Controller 等待首个流式 chunk 的超时秒数；默认 30.0' },
+      { name: 'intent_llm_id', type: 'Option<String>', desc: '意图识别模型 id；默认 None，由模型提供器选择默认模型' },
+      { name: 'intent_confidence_threshold', type: 'f64', desc: '意图置信度阈值；默认 0.7，范围 [0.0, 1.0]，低于阈值回退 unknown_task' },
+      { name: 'intent_type_list', type: 'Vec<String>', desc: '提供给识别模型的意图工具名；默认 create_task / pause_task / resume_task / cancel_task / unknown_task' },
+    ],
+    methods: [
+      { name: 'default() / default_config()', params: '无', returns: 'Self', desc: '生成同一套合法默认配置；default_config 是与 Java API 对齐的便捷入口' },
+      { name: 'validate()', params: '无', returns: 'Result<(), BaseError>', returnsLinks: { BaseError: 'type-base-error' }, desc: '一次检查 schedule_interval、task_timeout、event_queue_size、event_timeout 和 intent_confidence_threshold；不修改配置' },
+      { name: 'set_schedule_interval(value)', params: 'f64', returns: 'Result<(), BaseError>', returnsLinks: { BaseError: 'type-base-error' }, desc: '要求 value >= 0.1，通过后写入' },
+      { name: 'set_task_timeout(value)', params: 'Option<f64>', returns: 'Result<(), BaseError>', returnsLinks: { BaseError: 'type-base-error' }, desc: 'None 表示不设 task 超时；Some(value) 要求 value >= 600.0' },
+      { name: 'set_event_queue_size(value)', params: 'u32', returns: 'Result<(), BaseError>', returnsLinks: { BaseError: 'type-base-error' }, desc: '要求 value >= 1，通过后写入' },
+      { name: 'set_event_timeout(value)', params: 'f64', returns: 'Result<(), BaseError>', returnsLinks: { BaseError: 'type-base-error' }, desc: '要求 value >= 100.0，通过后写入' },
+      { name: 'set_intent_confidence_threshold(value)', params: 'f64', returns: 'Result<(), BaseError>', returnsLinks: { BaseError: 'type-base-error' }, desc: '要求 value 位于闭区间 [0.0, 1.0]，通过后写入' },
+    ],
+    methodsNote: 'max_concurrent_tasks、default_task_priority、enable_task_persistence、enable_intent_recognition、suppress_completion_signal、stream_first_frame_timeout、intent_llm_id 和 intent_type_list 没有专用 setter，可直接修改公开字段；修改后仍建议调用 validate()。validate 不检查 max_concurrent_tasks=0，因为 0 是“无限制”的合法语义，也不对 intent_type_list 的名称或空列表做校验。',
+    defsTitle: '默认值与约束',
+    defs: [
+      {
+        name: '默认配置',
+        path: 'crates/openjiuwen-core/src/controller/config.rs:103',
+        desc: 'default() 与 default_config() 返回相同值。',
+        code: 'max_concurrent_tasks = 5\nschedule_interval = 1.0\ntask_timeout = None\ndefault_task_priority = 1\nenable_task_persistence = false\nevent_queue_size = 10000\nevent_timeout = 300.0\nenable_intent_recognition = false\nsuppress_completion_signal = false\nstream_first_frame_timeout = 30.0\nintent_llm_id = None\nintent_confidence_threshold = 0.7\nintent_type_list = [create_task, pause_task, resume_task, cancel_task, unknown_task]',
+      },
+      {
+        name: 'validate() 检查范围',
+        path: 'crates/openjiuwen-core/src/controller/config.rs:129',
+        desc: 'serde 和公开字段不会自动执行这些规则。',
+        code: 'schedule_interval >= 0.1\ntask_timeout == None || task_timeout >= 600.0\nevent_queue_size >= 1\nevent_timeout >= 100.0\n0.0 <= intent_confidence_threshold <= 1.0',
+      },
+    ],
+    examples: [
+      {
+        text: '先构造并校验基础配置，再包装为 DuplexControllerConfig。使用 validating setter 可以在错误值写入前得到 BaseError；最后调用 validate() 可覆盖直接修改的公开字段。',
+        links: { DuplexControllerConfig: 'type-duplex-controller-config', BaseError: 'type-base-error' },
+        code: 'use openjiuwen_core::controller::config::ControllerConfig;\nuse openjiuwen_core::duplexagent::base::DuplexControllerConfig;\n\nlet mut base = ControllerConfig::default();\nbase.max_concurrent_tasks = 8;\nbase.default_task_priority = 10;\nbase.set_schedule_interval(0.5)?;\nbase.set_task_timeout(Some(900.0))?;\nbase.set_event_queue_size(2_048)?;\nbase.set_event_timeout(120.0)?;\nbase.enable_intent_recognition = true;\nbase.intent_llm_id = Some("intent-model".to_string());\nbase.set_intent_confidence_threshold(0.8)?;\nbase.validate()?;\n\nlet controller_config = DuplexControllerConfig::new(base);',
+      },
     ],
   },
 
@@ -247,19 +297,62 @@ const DOC_CORE_REACT = [
     name: 'ContextEngineConfig（上下文引擎配置）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/context_engine/context_engine_config.rs:12',
-    summary: '上下文引擎配置：消息数上限 / 窗口轮次 / 重载与 KV 缓存释放开关。',
-    detail: '上下文引擎配置（ContextEngine::new 的入参）：\n'
-      + '1. max_context_message_num：上下文消息数上限（JSON null = 用默认上限）；\n'
-      + '2. default_window_round_num / default_window_message_num：上下文窗口轮次与消息预算（null = 不切片）；\n'
-      + '3. enable_reload / enable_kv_cache_release：重载与 KV 缓存释放开关。',
+    summary: '控制 ModelContext 的历史保留上限、默认模型窗口切片、reload 提示及兼容性开关；默认保留 200 条、取最近 10 轮。',
+    detail: 'ContextEngineConfig 是 ContextEngine 的基础配置快照。ContextEngine 创建 fresh ModelContext 时会 clone 整份配置，因此它主要影响随后新建的上下文；直接修改调用方手中的原配置，不会反向改变已存在的 ContextEngine 或 ModelContext。DuplexReActAgent::new 传 None 时使用 default()，并不代表关闭上下文引擎。\n\n'
+      + '有两类不同的“限制”：max_context_message_num 是持久消息缓冲的保留上限，add_message / add_messages 超过它时从最旧消息开始删除；default_window_round_num 与 default_window_message_num 是每次 get_context_window 的默认读取窗口，只决定本次送给模型的切片，不删除缓冲中的消息。切片顺序是先保留最近 N 个对话轮，再应用消息总预算；消息总预算包含 system messages。调用 get_context_window 时显式传入 Some 值会覆盖对应默认值。\n\n'
+      + '默认值为 max_context_message_num=200、default_window_round_num=Some(10)、default_window_message_num=None，其余开关为 false、token/model 字段为 None。default_window_round_num 的 JSON 字段缺失表示使用 Some(10)，显式 null 才表示不按轮切片；max_context_message_num 无论字段缺失还是显式 null 都回退 200。\n\n'
+      + 'enable_reload=true 会在模型窗口的 system messages 尾部追加 reload_original_context_messages 的使用说明，提示模型遇到 offload 标记时可主动恢复；它本身不创建 offload 数据，也不等同于 checkpoint 恢复。enable_kv_cache_release 对应的 KVCacheManager 仍未移植，当前窗口路径只是保留步骤，开关不会触发实际释放。enable_tiktoken_counter 目前也仅用于 serde 兼容：Rust 侧尚未接入 tiktoken。\n\n'
+      + 'context_window_tokens、model_name、model_context_window_tokens 为 resolveContextMax / 遥测兼容字段；当前 ModelContext::get_context_window 尚未把它们接入实际窗口裁剪。不要把设置这些字段理解为已经启用 token 级硬截断。\n\n'
+      + 'validate() 检查 max_context_message_num，以及非空的 default_window_message_num、default_window_round_num、context_window_tokens 都必须大于 0。字段是公开的，serde 反序列化、new/default 和 ContextEngine::new 都不会自动调用 validate；model_context_window_tokens 内各 map 值当前也不在校验范围内，调用方应在交给引擎前主动校验。',
+    detailLinks: {
+      ContextEngine: 'type-context-engine',
+      ModelContext: 'type-model-context',
+      'DuplexReActAgent::new': 'fn-chain-build-agent',
+      'get_context_window': 'fn-model-context-get-context-window',
+      'add_message': { id: 'type-model-context', method: 'add_message(message) / add_messages(messages)' },
+      checkpoint: 'type-shared-checkpointer',
+    },
+    reviewed: true,
     request: [],
     response: [],
     fields: [
-      { name: 'max_context_message_num', type: 'u32', desc: '上下文消息数上限' },
-      { name: 'default_window_round_num', type: 'Option<u32>', desc: '上下文窗口轮次' },
-      { name: 'default_window_message_num', type: 'Option<u32>', desc: '窗口消息预算（null = 不切片）' },
-      { name: 'enable_reload', type: 'bool', desc: '重载开关' },
-      { name: 'enable_kv_cache_release', type: 'bool', desc: 'KV 缓存释放开关' },
+      { name: 'max_context_message_num', type: 'u32', desc: '消息缓冲硬上限，默认 200；追加后超限会从最旧消息开始删除。JSON 缺失或 null 都回退 200，0 会被 validate 拒绝' },
+      { name: 'default_window_round_num', type: 'Option<u32>', desc: 'get_context_window 未显式指定 dialogue_round 时的轮次上限；默认 Some(10)，JSON null 表示不按轮切片，Some(0) 非法', descLinks: { get_context_window: 'fn-model-context-get-context-window' } },
+      { name: 'default_window_message_num', type: 'Option<u32>', desc: 'get_context_window 未显式指定 window_size 时的消息总预算；默认 None（不做这一级切片），system messages 也占预算，Some(0) 非法', descLinks: { get_context_window: 'fn-model-context-get-context-window' } },
+      { name: 'enable_reload', type: 'bool', desc: '默认 false；true 时向 system messages 追加 reload 工具说明。只添加提示，不负责 offload 或 checkpoint 恢复', descLinks: { ModelContext: 'type-model-context', checkpoint: 'type-shared-checkpointer' } },
+      { name: 'enable_kv_cache_release', type: 'bool', desc: '默认 false；为 KVCacheManager 兼容预留，当前 Rust get_context_window 路径尚无实际释放实现' },
+      { name: 'enable_tiktoken_counter', type: 'bool', desc: '默认 false；当前仅保证配置 JSON 往返兼容，Rust 尚未接入 tiktoken，ModelContext fresh 路径的 token_counter 仍为 None' },
+      { name: 'context_window_tokens', type: 'Option<u32>', desc: '预留的 token 窗口 fallback，默认 None；Some(0) 会被 validate 拒绝，当前不直接裁剪 ModelContext 窗口' },
+      { name: 'model_name', type: 'Option<String>', desc: '预留的上下文窗口模型名，默认 None；用于与模型 token 上限映射对齐，当前未接入 ModelContext 窗口裁剪' },
+      { name: 'model_context_window_tokens', type: 'Option<HashMap<String, u32>>', desc: '预留的“模型名→token 上限”覆盖表，默认 None；map 内数值当前不由 validate 校验，也未接入实际消息裁剪' },
+    ],
+    methods: [
+      { name: 'new() / default()', params: '无', returns: 'Self', desc: '生成相同默认配置：200 条保留上限、最近 10 轮、无消息数预算，全部开关关闭，token/model 字段为空' },
+      { name: 'validate()', params: '无', returns: 'Result<(), String>', desc: '依次检查 max_context_message_num 及三个可选正整数；遇到首个 0 返回 greater_than 风格错误。不会校验模型名或 map 内 token 值' },
+    ],
+    methodsNote: '校验不是构造过程的一部分。若跳过 validate，max_context_message_num=0 会使追加后的消息全部被移除，default_window_message_num=Some(0) 会得到空消息窗口，轮次 0 也没有有效业务语义；推荐在 ContextEngine::new 之前显式调用。',
+    methodsNoteLinks: { 'ContextEngine::new': { id: 'type-context-engine', method: 'new(config)' } },
+    defsTitle: '默认值与 JSON null 语义',
+    defs: [
+      {
+        name: '默认配置',
+        path: 'crates/openjiuwen-core/src/context_engine/context_engine_config.rs:68',
+        desc: '“字段缺失”和“字段显式为 null”对 default_window_round_num 的含义不同。',
+        code: 'max_context_message_num       = 200      // 缺失或 null → 200\ndefault_window_round_num     = Some(10) // 缺失 → Some(10)，null → None\ndefault_window_message_num   = None     // 缺失或 null → None\nenable_reload                = false\nenable_kv_cache_release      = false    // 当前预留\nenable_tiktoken_counter      = false    // 当前 serde 兼容\ncontext_window_tokens        = None\nmodel_name                    = None\nmodel_context_window_tokens  = None',
+      },
+      {
+        name: '窗口处理顺序',
+        path: 'crates/openjiuwen-core/src/context_engine/context.rs:305',
+        desc: '配置影响的是缓冲保留和模型窗口两个不同阶段。',
+        code: 'add_messages\n  → 处理器链\n  → 写入消息缓冲\n  → 按 max_context_message_num 删除最旧消息\n\nget_context_window\n  → 追加可选 reload system prompt\n  → 按 dialogue round 切片\n  → 按 message budget 切片\n  → 处理器链与窗口修正\n  → 返回 ContextWindow',
+      },
+    ],
+    examples: [
+      {
+        text: '先配置并显式校验，再交给 ContextEngine。下面会长期保留最近 300 条消息，但每次模型调用默认只取最近 6 轮且最多 40 条（system 消息包含在 40 条内）。',
+        links: { ContextEngine: 'type-context-engine', ModelContext: 'type-model-context', get_context_window: 'fn-model-context-get-context-window' },
+        code: 'use openjiuwen_core::context_engine::{\n    context_engine_config::ContextEngineConfig,\n    engine::ContextEngine,\n};\n\nlet mut config = ContextEngineConfig::default();\nconfig.max_context_message_num = 300;\nconfig.default_window_round_num = Some(6);\nconfig.default_window_message_num = Some(40);\nconfig.enable_reload = true;\nconfig.validate()?;\n\nlet mut engine = ContextEngine::new(config);\nlet mut context = engine.create_context("session-1");\nlet window = context\n    .get_context_window(system_messages, tools, None, None, &mut kwargs)\n    .await;',
+      },
     ],
   },
 
@@ -670,23 +763,113 @@ const DOC_CORE_REACT = [
     name: 'ReactRuntimeConfig（ReAct 运行配置）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/duplexagent/react/react_runtime_config.rs:30',
-    summary: 'ReAct 运行配置：react 配置 + 各场景 system prompt + 查询格式化器 + 策略与处理器。',
-    detail: 'ReAct 运行配置（bbp_demo 的 build_runtime 构造）：\n'
-      + '1. react_config / system_prompt：基础 ReAct 配置与主 system prompt；\n'
-      + '2. 三个场景 prompt：后台完成 / 远端委派进度 / MCP 异步任务进度（各配查询格式化器）；\n'
-      + '3. background_completion_policy / foreground_tool_policy：后台完成策略与前台工具暴露策略；\n'
-      + '4. context_processors / history_messages / session_history_loader / llm_streaming：处理器、历史与流式开关。',
+    summary: 'Duplex ReAct 循环的运行时快照：组合模型配置、场景 prompt、U* formatter、工具策略、上下文种子与模型流式开关。',
+    detail: 'ReactRuntimeConfig 是 DuplexReActAgent 交给 ReactLoop 的运行时配置快照。ReActAgentConfig 负责模型 client、模型请求参数、max_iterations 等基础 ReAct 设置；本类型在其上增加 duplex 场景需要的 prompt 选择、进度查询格式化、后台完成与工具暴露策略、上下文处理器和历史种子。Controller 的事件队列、matcher、task 并发与 UA 原子性不归它管理，而由 DuplexControllerConfig 控制。\n\n'
+      + 'system prompt 选择按轮次类型发生：普通前台轮使用 system_prompt；后台完成轮使用非空的 background_completion_system_prompt，未提供时不生成 system message；远端委派进度轮使用 remote_delegation_progress_system_prompt，未提供或空白时回退内置默认文案。这里只有两个可选场景 system prompt。MCP 异步任务进度通过 mcp_async_task_progress_query_formatter 生成 U* 查询；某些 MCP 终态续跑可适用后台完成策略，但不存在独立的 MCP system prompt 字段。\n\n'
+      + '四个 formatter 都以 Arc<dyn Trait> 保存，负责把后台完成、in-flight 占位、远端委派进度或 MCP 异步任务进度转换为模型可读的合成查询。未配置时 build() 自动安装各自 Default*Formatter。ReactRuntimeConfig 同时实现 BackgroundCompletionQueryFormatterSource 和 ProgressQueryFormatterSource，Controller / 发布器可以只依赖这两个来源 trait 获取 formatter。\n\n'
+      + 'context_processors 非空时优先于 react_config.context_processors；两者都为空则不安装处理器。history_messages 是静态种子，主要用于测试；生产环境通常配置 session_history_loader，并用 agent_id 参与加载。只有当前上下文尚无持久消息、且不是后台完成轮时才播种：先写静态历史，再写 loader 返回的历史，避免每轮重复插入。\n\n'
+      + 'llm_streaming 只控制底层模型是否真正调用 Model::stream。实际模型调用还受 Session 的流形态控制：会话不要求流时直接 Model::invoke；会话要求流但 llm_streaming=false 时仍用 invoke，并合成一个 chunk 维持外层流结构；两者都允许时才逐块消费模型流。\n\n'
+      + '构造可用 new、with_processors_and_history 或 builder。builder().build() 返回值不是 Result，但 react_config 是必填项，遗漏会 panic("reactConfig is required")。未显式设置的后台策略使用 BackgroundCompletionPolicyBuilder 默认值；前台工具策略会从后台策略派生兼容规则，默认隐藏后台 allow-list 中的工具。Clone 会 clone 值字段，并 Arc 共享 formatter、handler 与 history loader。',
+    detailLinks: {
+      DuplexReActAgent: 'type-duplex-react-agent',
+      ReactLoop: 'type-react-loop',
+      ReActAgentConfig: 'type-react-agent-config',
+      DuplexControllerConfig: 'type-duplex-controller-config',
+      BackgroundCompletionQueryFormatterSource: { id: 'type-react-runtime-config', def: 'Formatter 来源 trait' },
+      ProgressQueryFormatterSource: { id: 'type-react-runtime-config', def: 'Formatter 来源 trait' },
+      Controller: 'type-duplex-controller',
+      'U*': 'type-query-formatters',
+      ProcessorSpec: 'type-processor-spec',
+      Session: 'type-session',
+      Model: 'type-model',
+      BackgroundCompletionPolicyBuilder: 'type-background-completion-policy',
+    },
     fresh: true,
+    reviewed: true,
     request: [],
     response: [],
     fields: [
-      { name: 'react_config', type: 'ReActAgentConfig', typeLinks: { ReActAgentConfig: 'type-react-agent-config' }, desc: '基础 ReAct 配置' },
-      { name: 'system_prompt', type: 'String', desc: '主 system prompt' },
-      { name: 'background_completion_system_prompt / remote_delegation_progress_system_prompt', type: 'Option<String>', desc: '后台完成 / 远端委派进度场景 prompt' },
-      { name: 'background_completion_query_formatter / in_flight_placeholder_formatter / remote_delegation_progress_query_formatter / mcp_async_task_progress_query_formatter', type: 'Arc<dyn ...QueryFormatter>', typeLinks: { BackgroundCompletionQueryFormatter: { id: 'type-query-formatters', def: 'BackgroundCompletionQueryFormatter' }, InFlightPlaceholderFormatter: { id: 'type-query-formatters', def: 'InFlightPlaceholderFormatter' }, RemoteDelegationProgressQueryFormatter: { id: 'type-query-formatters', def: 'RemoteDelegationProgressQueryFormatter' }, McpAsyncTaskProgressQueryFormatter: { id: 'type-query-formatters', def: 'McpAsyncTaskProgressQueryFormatter' } }, desc: '各场景查询格式化器' },
-      { name: 'background_completion_policy / foreground_tool_policy', type: 'BackgroundCompletionPolicy / ToolExposurePolicy', typeLinks: { BackgroundCompletionPolicy: 'type-background-completion-policy', ToolExposurePolicy: 'type-tool-exposure-policy' }, desc: '后台完成与前台工具策略' },
-      { name: 'context_processors', type: 'Vec<ProcessorSpec>', desc: '上下文处理器', typeLinks: { ProcessorSpec: 'type-processor-spec' } },
-      { name: 'history_messages / agent_id / session_history_loader / llm_streaming', type: '—', desc: '历史消息 / agent id / 历史加载器 / 流式开关' },
+      { name: 'react_config', type: 'ReActAgentConfig', typeLinks: { ReActAgentConfig: 'type-react-agent-config' }, desc: '必填的基础 ReAct 配置；ReactLoop 从中读取模型配置、请求配置、max_iterations 及 fallback context_processors' },
+      { name: 'system_prompt', type: 'String', desc: '普通前台 ReAct 轮的 system prompt；空白字符串不会生成 system message' },
+      { name: 'background_completion_system_prompt', type: 'Option<String>', desc: '后台完成轮的 system prompt；None 或空白表示该轮不增加 system message，不回退普通 system_prompt' },
+      { name: 'remote_delegation_progress_system_prompt', type: 'Option<String>', desc: '远端委派进度轮的 system prompt；None 或空白时回退内置 DEFAULT_REMOTE_DELEGATION_PROGRESS_SYSTEM_PROMPT' },
+      { name: 'background_completion_query_formatter', type: 'Arc<dyn BackgroundCompletionQueryFormatter>', typeLinks: { BackgroundCompletionQueryFormatter: { id: 'type-query-formatters', def: 'BackgroundCompletionQueryFormatter' } }, desc: '把后台完成载荷格式化成合成查询；默认 DefaultBackgroundCompletionQueryFormatter' },
+      { name: 'in_flight_placeholder_formatter', type: 'Arc<dyn InFlightPlaceholderFormatter>', typeLinks: { InFlightPlaceholderFormatter: { id: 'type-query-formatters', def: 'InFlightPlaceholderFormatter' } }, desc: '格式化在途委派占位内容；默认 DefaultInFlightPlaceholderFormatter' },
+      { name: 'remote_delegation_progress_query_formatter', type: 'Arc<dyn RemoteDelegationProgressQueryFormatter>', typeLinks: { RemoteDelegationProgressQueryFormatter: { id: 'type-query-formatters', def: 'RemoteDelegationProgressQueryFormatter' } }, desc: '把远端委派进度载荷格式化成 U*；默认 DefaultRemoteDelegationProgressQueryFormatter' },
+      { name: 'mcp_async_task_progress_query_formatter', type: 'Arc<dyn McpAsyncTaskProgressQueryFormatter>', typeLinks: { McpAsyncTaskProgressQueryFormatter: { id: 'type-query-formatters', def: 'McpAsyncTaskProgressQueryFormatter' } }, desc: '把 MCP 异步任务进度格式化成 U*；默认 DefaultMcpAsyncTaskProgressQueryFormatter' },
+      { name: 'gated_barge_cancel_handler', type: 'Option<Arc<dyn GatedBargeCancelHandler>>', typeLinks: { GatedBargeCancelHandler: { id: 'type-react-runtime-config', def: 'GatedBargeCancelHandler（抢话取消处理器）' } }, desc: '新用户轮到达时取消陈旧 gated park 的可选宿主 hook；默认 None' },
+      { name: 'background_completion_policy', type: 'BackgroundCompletionPolicy', typeLinks: { BackgroundCompletionPolicy: 'type-background-completion-policy' }, desc: '后台完成轮的触发、迭代与工具暴露规则；缺省由 BackgroundCompletionPolicyBuilder::default().build() 生成' },
+      { name: 'foreground_tool_policy', type: 'ToolExposurePolicy', typeLinks: { ToolExposurePolicy: 'type-tool-exposure-policy' }, desc: '普通前台轮独立的工具表过滤策略；未显式设置时，根据后台策略生成“隐藏后台 allow-list”兼容规则' },
+      { name: 'context_processors', type: 'Vec<ProcessorSpec>', typeLinks: { ProcessorSpec: 'type-processor-spec' }, desc: '运行时上下文处理器声明；非空时覆盖 react_config.context_processors 的来源，默认空' },
+      { name: 'history_messages', type: 'Vec<BaseMessage>', typeLinks: { BaseMessage: 'type-base-message' }, desc: '新且空的前台上下文的静态历史种子；先于 session_history_loader 结果写入，默认空，生产环境通常不使用' },
+      { name: 'agent_id', type: 'Option<String>', desc: '传给 SessionHistoryLoader 的 agent 标识；未配置时传空字符串，默认 None' },
+      { name: 'session_history_loader', type: 'Option<Arc<dyn SessionHistoryLoader>>', typeLinks: { SessionHistoryLoader: { id: 'type-react-runtime-config', def: 'SessionHistoryLoader（会话历史加载器）' } }, desc: '按 agent_id、session_id 和 AgentSessionApi 加载跨会话历史的可选策略；只在空的前台上下文初始化时调用', descLinks: { AgentSessionApi: 'type-agent-session-api' } },
+      { name: 'llm_streaming', type: 'bool', desc: '是否在满足会话流形态时调用底层 Model::stream；默认 false。false 不等于外层无流，而是可由 invoke 结果合成单 chunk', descLinks: { Model: 'type-model' } },
+    ],
+    methodsTitle: '构造、读取与 Builder 方法',
+    methods: [
+      { name: 'new(react_config, system_prompt)', params: 'ReActAgentConfig, impl Into<String>', paramsLinks: { ReActAgentConfig: 'type-react-agent-config' }, returns: 'Self', desc: '常用二参构造器；内部经 builder 设置两个必需信息，其余字段采用 builder 默认值' },
+      { name: 'with_processors_and_history(react_config, system_prompt, processors, history)', params: 'ReActAgentConfig, impl Into<String>, Vec<ProcessorSpec>, Vec<BaseMessage>', paramsLinks: { ReActAgentConfig: 'type-react-agent-config', ProcessorSpec: 'type-processor-spec', BaseMessage: 'type-base-message' }, returns: 'Self', desc: '兼容四参构造器；除基础配置与 prompt 外，同时设置运行时处理器和静态历史' },
+      { name: 'builder()', params: '无', returns: 'ReactRuntimeConfigBuilder', desc: '创建默认 builder；react_config 尚未设置，system_prompt 为空，集合为空，llm_streaming=false' },
+      { name: 'build()', params: 'builder self', returns: 'ReactRuntimeConfig', desc: '补齐默认 formatter 与策略后构造快照；缺少 react_config 时直接 panic，而不是返回 Result' },
+      { name: 'react_config() / system_prompt()', params: '无', returns: '&ReActAgentConfig / &str', returnsLinks: { ReActAgentConfig: 'type-react-agent-config' }, desc: '借用读取基础 ReAct 配置与普通前台 system prompt' },
+      { name: 'background_completion_system_prompt() / remote_delegation_progress_system_prompt()', params: '无', returns: 'Option<&str>', desc: '读取两个可选场景 system prompt；返回借用，不转移 String' },
+      { name: '*_query_formatter() / in_flight_placeholder_formatter()', params: '无', returns: '&dyn 对应 formatter trait', desc: '从内部 Arc 借用各场景 formatter，供 ReactLoop、Controller 或进度发布器调用', descLinks: { ReactLoop: 'type-react-loop', Controller: 'type-duplex-controller' } },
+      { name: 'background_completion_policy() / foreground_tool_policy()', params: '无', returns: '&BackgroundCompletionPolicy / &ToolExposurePolicy', returnsLinks: { BackgroundCompletionPolicy: 'type-background-completion-policy', ToolExposurePolicy: 'type-tool-exposure-policy' }, desc: '读取后台完成与前台工具暴露策略' },
+      { name: 'context_processors() / history_messages()', params: '无', returns: '&[ProcessorSpec] / &[BaseMessage]', returnsLinks: { ProcessorSpec: 'type-processor-spec', BaseMessage: 'type-base-message' }, desc: '读取处理器声明及静态历史种子' },
+      { name: 'agent_id() / session_history_loader()', params: '无', returns: 'Option<&str> / Option<&dyn SessionHistoryLoader>', desc: '读取生产历史加载所需的 agent id 与 loader' },
+      { name: 'is_llm_streaming()', params: '无', returns: 'bool', desc: '返回底层模型流开关；是否真正 stream 还要结合 Session 流形态', descLinks: { Session: 'type-session' } },
+      { name: 'foreground_tool_exposure(value) / background_completion(value)', params: '&serde_json::Value', returns: 'ReactRuntimeConfigBuilder', desc: '从 JSON map 尝试解析对应策略；解析失败时保留 builder 当前值，不用错误配置覆盖默认值' },
+      { name: 'merge_from(other)', params: '&ReactRuntimeConfig', returns: 'ReactRuntimeConfigBuilder', desc: '把现有快照的全部字段复制到 builder；值字段 clone，trait 策略对象通过 Arc 共享，适合再覆盖少数字段' },
+    ],
+    methodsNote: '除表中专门说明的方法外，builder 还为每个字段提供同名 setter。ReactRuntimeConfig 字段私有，构造后通过 getter 读取；需要变更时通常使用 builder().merge_from(&old).<field>(...).build() 生成新快照。',
+    defsTitle: '默认值与优先级',
+    defs: [
+      {
+        name: 'Builder 缺省行为',
+        path: 'crates/openjiuwen-core/src/duplexagent/react/react_runtime_config.rs:312',
+        desc: 'react_config 是唯一必须显式设置的字段；其他缺省项在 build 时补齐。',
+        code: 'react_config                  = 必填，缺失时 panic\nsystem_prompt                 = ""\n两个场景 system prompt        = None\n四个 formatter                = 各自 Default*Formatter\ngated_barge_cancel_handler    = None\nbackground_completion_policy  = BackgroundCompletionPolicyBuilder 默认值\nforeground_tool_policy        = 从后台 allow-list 派生兼容隐藏规则\ncontext_processors / history  = []\nagent_id / history_loader     = None\nllm_streaming                 = false',
+      },
+      {
+        name: '上下文种子与处理器优先级',
+        path: 'crates/openjiuwen-core/src/duplexagent/react/reactloop/react_round_policy.rs:203',
+        desc: '运行时配置只在适用的初始化节点消费这些列表，不会每轮重复写入。',
+        code: '处理器：\n  runtime.context_processors 非空 → 使用 runtime 列表\n  否则 react_config.context_processors 非空 → 使用基础配置列表\n  否则 → 不安装\n\n空的前台上下文历史：\n  history_messages\n  → session_history_loader.load_with_session(agent_id, session_id, session)\n  → 当前用户消息\n\n已有持久消息或后台完成轮 → 跳过历史播种',
+      },
+      {
+        name: 'Formatter 来源 trait',
+        path: 'crates/openjiuwen-core/src/duplexagent/react/react_runtime_config.rs:139',
+        desc: 'ReactRuntimeConfig 实现两个窄接口，让发布器无需依赖完整配置类型。',
+        code: 'BackgroundCompletionQueryFormatterSource\n  → background_completion_query_formatter()\n\nProgressQueryFormatterSource\n  → remote_delegation_progress_query_formatter()\n  → mcp_async_task_progress_query_formatter()',
+      },
+      {
+        name: 'SessionHistoryLoader（会话历史加载器）',
+        path: 'crates/openjiuwen-core/src/context_engine/session_history_loader.rs:16',
+        desc: '同步历史种子 SPI。load(agent_id, session_id) 返回 BaseMessage 列表；load_with_session 还能读取 AgentSessionApi，默认委托给 load。约定只返回 user / assistant / tool 消息，不返回 system。',
+        descLinks: { BaseMessage: 'type-base-message', AgentSessionApi: 'type-agent-session-api' },
+        code: 'pub trait SessionHistoryLoader: Send + Sync {\n    fn load(&self, agent_id: &str, session_id: &str)\n        -> Vec<BaseMessage>;\n\n    fn load_with_session(\n        &self,\n        agent_id: &str,\n        session_id: &str,\n        session: &AgentSessionApi,\n    ) -> Vec<BaseMessage>;\n}',
+      },
+      {
+        name: 'GatedBargeCancelHandler（抢话取消处理器）',
+        path: 'crates/openjiuwen-core/src/duplexagent/schema/gated_tool_barge_cancel_support.rs:70',
+        desc: '当新用户轮到来时，RoutingEventHandler 可调用 on_new_user_turn 取消旧的 gated/sticky park；返回 true 表示确有旧等待被关闭。cancel_ta_formatter 可覆盖取消时写入的合成 T*A* 文案。',
+        descLinks: { RoutingEventHandler: 'type-routing-event-handler' },
+        code: 'pub trait GatedBargeCancelHandler: Send + Sync {\n    fn on_new_user_turn(\n        &self,\n        context_engine: &mut ContextEngine,\n        host_session: &AgentSessionApi,\n        new_user_query: &str,\n    ) -> bool;\n\n    fn cancel_ta_formatter(&self) -> &dyn CancelTaFormatter;\n}',
+        codeLinks: { ContextEngine: 'type-context-engine', AgentSessionApi: 'type-agent-session-api' },
+      },
+    ],
+    examples: [
+      {
+        text: '最小构造：先把模型 client 写入 ReActAgentConfig，再生成运行时快照。new 使用默认 formatter、后台策略和非流式模型调用。',
+        links: { ReActAgentConfig: 'type-react-agent-config', Model: 'type-model' },
+        code: 'use openjiuwen_core::duplexagent::react::ReactRuntimeConfig;\nuse openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;\n\nlet mut react = ReActAgentConfig::new();\nreact.configure_model_client(\n    "openai",\n    "${API_KEY}",\n    "https://api.example.com/v1",\n    "your-model",\n    true,\n);\n\nlet runtime = ReactRuntimeConfig::new(\n    react,\n    "你是一个严谨的任务助手。",\n);\nassert!(!runtime.is_llm_streaming());',
+      },
+      {
+        text: '按需使用 builder：启用真实 LLM token 流、配置两个场景 prompt，并让运行时 ProcessorSpec 覆盖 ReActAgentConfig 中的处理器来源。',
+        links: { ProcessorSpec: 'type-processor-spec', BaseMessage: 'type-base-message', '构造 Agent': 'fn-chain-build-agent' },
+        code: 'use openjiuwen_core::context_engine::schema::ProcessorSpec;\nuse openjiuwen_core::duplexagent::react::ReactRuntimeConfig;\nuse serde_json::json;\n\nlet runtime = ReactRuntimeConfig::builder()\n    .react_config(react)\n    .system_prompt("你是前台任务助手。")\n    .background_completion_system_prompt(Some(\n        "后台任务已经结束，请整合结果。".to_string(),\n    ))\n    .remote_delegation_progress_system_prompt(Some(\n        "根据远端进度更新当前结论。".to_string(),\n    ))\n    .context_processors(vec![ProcessorSpec::new(\n        "ToolResultBudgetProcessor",\n        json!({}),\n    )])\n    .agent_id("travel-agent")\n    .llm_streaming(true)\n    .build();',
+      },
     ],
   },
 

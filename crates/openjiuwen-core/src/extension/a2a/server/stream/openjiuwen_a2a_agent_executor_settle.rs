@@ -10,7 +10,9 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::controller::schema::controller_output::{ControllerOutputChunk, ControllerOutputPayload};
+use crate::controller::schema::controller_output::{
+    ControllerOutputChunk, ControllerOutputPayload,
+};
 use crate::controller::schema::data_frame::DataFrame;
 use crate::duplexagent::schema::gated_tool_call_keys::GatedToolCallKeys;
 use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
@@ -22,7 +24,7 @@ use crate::extension::a2a::server::{
 // Re-import functions kept in stream_mapper (cross-dependency: settle calls
 // mapper's artifact_update_with_meta / task_state).
 use crate::extension::a2a::stream_mapper::{
-    artifact_update_with_meta, task_state,
+    artifact_update_with_meta, chunk_metadata_from_value, task_state,
 };
 
 // Lifecycle codes live in common (Java `A2aArtifactStatus`); re-export so
@@ -81,32 +83,68 @@ pub(crate) fn complete_responses(
     context_id: &str,
     is_error: bool,
 ) -> Vec<StreamResponse> {
+    complete_responses_with_settled(text, task_id, context_id, is_error, None)
+}
+
+/// Deferred completion with the original settle payload. This is the Rust
+/// counterpart of Java `settleCompleteMetadata(settled)`: metadata and
+/// `_meta` must survive as A2A artifact metadata instead of being replaced by
+/// only `display_style`/`status`.
+pub(crate) fn complete_responses_with_settled(
+    text: &str,
+    task_id: &str,
+    context_id: &str,
+    is_error: bool,
+    settled: Option<&Value>,
+) -> Vec<StreamResponse> {
     let status = if is_error {
         A2A_ARTIFACT_STATUS_ERROR_OR_CANCELLED
     } else {
         A2A_ARTIFACT_STATUS_ANSWER_COMPLETE
     };
+    let mut metadata = settled
+        .and_then(chunk_metadata_from_value)
+        .unwrap_or_default();
+    metadata
+        .entry("display_style".to_string())
+        .or_insert_with(|| Value::String("result".to_string()));
+    if is_error {
+        metadata.insert("error".to_string(), Value::Bool(true));
+    }
+    metadata.insert(A2A_ARTIFACT_STATUS_KEY.to_string(), Value::from(status));
     let mut mapped = vec![
-        artifact_update_with_meta(
-            text,
-            task_id,
-            context_id,
-            true,
-            Some(HashMap::from([
-                (
-                    "display_style".to_string(),
-                    Value::String("result".to_string()),
-                ),
-                (
-                    A2A_ARTIFACT_STATUS_KEY.to_string(),
-                    Value::from(status),
-                ),
-            ])),
-        ),
+        artifact_update_with_meta(text, task_id, context_id, true, Some(metadata)),
         task_state(TaskState::Completed, task_id, context_id),
     ];
     attach_terminal_message(&mut mapped, Some(text), task_id, context_id);
     mapped
+}
+
+/// Java `settleInputRequiredMetadata(settled)`.
+pub(crate) fn input_required_metadata(settled: &Value) -> HashMap<String, Value> {
+    let mut metadata = chunk_metadata_from_value(settled).unwrap_or_default();
+    let gated = settled
+        .get("result_type")
+        .and_then(Value::as_str)
+        .is_some_and(|value| {
+            value.eq_ignore_ascii_case(GatedToolCallKeys::RESULT_TYPE_TOOL_CALL_GATED)
+        })
+        || GatedToolCallKeys::looks_like_gated_output(
+            settled.get("output").unwrap_or(&Value::Null),
+        );
+    metadata.insert(
+        "result_type".to_string(),
+        Value::String("input_required".to_string()),
+    );
+    metadata.insert(
+        A2A_ARTIFACT_STATUS_KEY.to_string(),
+        Value::from(if gated {
+            A2A_ARTIFACT_STATUS_TOOL_CALL_GATED
+        } else {
+            A2A_ARTIFACT_STATUS_INPUT_REQUIRED
+        }),
+    );
+    metadata
 }
 
 /// Pick settle body from accumulated token text, or the superseded-handoff fallback.
@@ -128,6 +166,16 @@ pub(crate) fn attach_terminal_message(
     let Some(text) = text.filter(|t| !t.is_empty()) else {
         return;
     };
+    // Java `buildAccumulatedMessage(..., chunkMetadata, ...)` carries the
+    // same metadata on Task.status.message as on the settling artifact.
+    let terminal_metadata = mapped.iter().rev().find_map(|response| match response {
+        StreamResponse::ArtifactUpdate(event) => event
+            .artifact
+            .metadata
+            .clone()
+            .or_else(|| event.metadata.clone()),
+        _ => None,
+    });
     for resp in mapped.iter_mut() {
         let StreamResponse::Task(t) = resp else {
             continue;
@@ -144,6 +192,7 @@ pub(crate) fn attach_terminal_message(
         let mut m = Message::new(Role::Agent, vec![Part::text(text.to_string())]);
         m.context_id = Some(context_id.to_string());
         m.task_id = Some(task_id.to_string());
+        m.metadata = terminal_metadata.clone();
         t.status.message = Some(m);
     }
 }
@@ -240,4 +289,3 @@ pub(crate) fn extract_payload_text(payload: &ControllerOutputPayload) -> Option<
     }
     None
 }
-

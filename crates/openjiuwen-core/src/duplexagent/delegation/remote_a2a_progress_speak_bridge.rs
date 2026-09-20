@@ -79,6 +79,11 @@ async fn commit_progress_context(
         session.session_id(),
     )
     .await;
+    // `ContextEngine::get_context` returns a stored value by reference and we
+    // deliberately clone it before the async commit. Java mutates its shared
+    // ModelContext object in place; Rust must write the committed clone back
+    // explicitly or the U/A pair disappears when this function returns.
+    engine.update_context(session.session_id(), shared);
 }
 
 /// Update the pending delegation registry — mirrors Java
@@ -364,5 +369,51 @@ pub async fn forward(
         handle_mcp_task_commit(agent, Some(session), &payload, emitter, context_engine).await;
     } else {
         handle_synthetic_speak(agent, Some(session), &payload);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context_engine::context_engine_config::ContextEngineConfig;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn cancelled_tool_result_persists_synthetic_ua_pair() {
+        let session_id = format!("cancel-progress-{}", std::process::id());
+        let session = AgentSessionApi::with_id(Some(&session_id));
+        let mut engine = ContextEngine::new(ContextEngineConfig::default());
+        engine.create_context(&session_id);
+        let engine = Arc::new(Mutex::new(engine));
+
+        handle_terminal_mcp_cancelled_from_tool_result(
+            None,
+            &session,
+            &json!({
+                "_meta": {
+                    "stage": "cancelled",
+                    "mcp_task_id": format!("mcp-cancel-{}", std::process::id()),
+                    "a2a_task_id": "a2a-cancel-1"
+                },
+                "output": "旧媒体任务已被新请求取代"
+            }),
+            "media-agent",
+            "call-1",
+            Some(&engine),
+        )
+        .await;
+
+        let engine = engine.lock().await;
+        let messages = engine
+            .get_context(&session_id)
+            .expect("shared context exists")
+            .get_messages();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].role, "user");
+        assert!(messages[0]
+            .content_str()
+            .contains("远程委派进度通知：media-agent"));
+        assert_eq!(messages[1].role, "assistant");
+        assert_eq!(messages[1].content_str(), "旧媒体任务已被新请求取代");
     }
 }

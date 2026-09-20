@@ -110,7 +110,11 @@ impl AgentExecutor for RustA2aExecutor {
         // DA view of SA→DA: assembled message + inputs — mirrors Java executor
         // logAssembledSaToDa (A2A-MSG prefix consumed by the HTML A2A tab).
         if let Some(msg) = message.as_ref() {
-            if let Some(wire) = server_message_convert_util::message_to_wire_map(msg) {
+            if let Some(wire) = server_message_convert_util::message_to_wire_map_with_fallback(
+                msg,
+                &task_id,
+                &context_id,
+            ) {
                 a2a_json_trace_log::log_assembled_sa_to_da(
                     Some(&task_id),
                     Some(&context_id),

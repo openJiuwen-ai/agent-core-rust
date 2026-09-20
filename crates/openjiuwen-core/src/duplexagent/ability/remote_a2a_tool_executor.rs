@@ -21,13 +21,16 @@
 //! error builder live here too.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use futures::StreamExt;
 use serde_json::{Map, Value};
 
+use crate::duplexagent::async_tasks::tool::async_mcp_tool::AsyncTaskKwargs;
 use crate::duplexagent::delegation::delegation_tool_args_util;
 use crate::duplexagent::delegation::remote_a2a_progress_speak_bridge;
 use crate::duplexagent::remote_a2a_stream_bridge;
+use crate::duplexagent::schema::react_round_context;
 use crate::foundation::llm::message::ToolMessage;
 use crate::foundation::llm::tool_call::ToolCall;
 use crate::runner::drunner::remoteclient::{
@@ -170,6 +173,7 @@ pub async fn execute_remote_a2a_streaming(
     tool_call: &ToolCall,
     session: Option<&Session>,
     agent_id: &str,
+    invoke_kwargs: &AsyncTaskKwargs,
 ) -> Result<Option<ToolExecutionEntry>, AbilityExecutionError> {
     let Some(agent) = get_remote_agent(agent_id) else {
         return Ok(None);
@@ -227,19 +231,34 @@ pub async fn execute_remote_a2a_streaming(
     // the bounded channel cannot deadlock.
     let (tx, mut rx) = futures::channel::mpsc::channel::<RemoteStreamFrame>(64);
     let invoke = agent.invoke_streaming(inputs, tx);
+    // Java passes the live `AgentCallbackContext` to
+    // `RemoteA2aProgressSpeakBridge.forward`. Rust's direct executor receives
+    // the same state in the typed `AsyncTaskKwargs`; keep owned handles alive
+    // across the joined invoke/drain futures and pass the corresponding host,
+    // task-scoped session and ContextEngine to every progress frame.
+    let progress_controller = invoke_kwargs.controller.clone();
+    let progress_host = progress_controller
+        .as_ref()
+        .and_then(|controller| controller.host_agent());
+    let progress_session = invoke_kwargs.session.clone();
+    let progress_emitter = react_round_context::current_stream_event_emitter();
+    let progress_context_engine = progress_controller
+        .as_ref()
+        .map(|controller| Arc::clone(controller.context_engine()));
     let drain = async {
         while let Some(frame) = rx.next().await {
-            // Best-effort progress speak, mirroring the Java thin shell's
-            // `forwardRemoteProgress` (which degrades to the None branches —
-            // the Java-side ctx/emitter/engine are not crossable here).
+            // Mirrors Java `RemoteA2aToolExecutor`: progress and cancellation
+            // frames use the same live callback context as the tool call, so
+            // they can publish async UI events and commit the synthetic U/A
+            // pair into the shared SA history.
             if let Some(payload) = &frame.payload {
                 remote_a2a_progress_speak_bridge::forward(
                     payload,
-                    None,
-                    None,
-                    None,
+                    progress_host.as_deref(),
+                    progress_session.as_ref().map(|session| session.get_inner()),
+                    progress_emitter.as_deref(),
                     &tool_name,
-                    None,
+                    progress_context_engine.as_ref(),
                 )
                 .await;
             }

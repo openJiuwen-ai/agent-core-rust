@@ -435,25 +435,57 @@ const DOC_CORE_BASICS = [
     name: 'AgentCard（agent 身份卡）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/single_agent/agent_card.rs:34',
-    summary: 'agent 身份/元数据卡：flatten BaseCard + 可选输入/输出参数 schema；tool_info() 把 agent 描述为可调用工具。',
-    detail: 'agent 身份/元数据卡：flatten 内嵌 BaseCard，'
-      + '另带可选输入/输出参数 schema。\n\n'
-      + 'ResourceMgr.add_agent 用它注册；Runner::run_agent 按 id 解析；task_scoped session 构造也持本类型。\n\n'
-      + 'tool_info() 把 agent 描述为可调用工具（ToolInfo::new(name, description, input_params_as_map)）——A2A 场景把 agent 当工具调用时用。',
+    summary: '可序列化的 agent 身份与能力契约：保存稳定 id、展示信息及输入/输出 schema，并可转换为 ToolInfo。',
+    detail: 'AgentCard 是 agent 的“身份与能力说明书”，不是会调用模型或执行工具的 Agent 实例。它把身份元数据 BaseCard 与可选输入/输出参数描述放在一起，供 Runner 注册与查找、Controller 标识宿主、Session 保存 agent 信息以及 A2A / 工具化能力暴露等路径复用。\n\n'
+      + '身份字段分工：id 是运行时稳定标识，应在同一资源域内唯一且不要随展示文案变化；name 是面向调用方和模型展示的名称；description 说明能力。Rust 通过 base 字段组合 BaseCard，而不是继承它；#[serde(flatten)] 会把 id、name、description 序列化到 AgentCard 顶层，不会产生 base 子对象。\n\n'
+      + 'input_params 与 output_params 保存 serde_json::Value，通常应传 JSON object 形式的 JSON Schema。它们只是元数据：setter 不验证 schema，也不会让 invoke 自动校验业务输入或输出。None 在序列化时省略；get_*_as_map 只接受 Object 并返回 clone，None、字符串、数组、数字等都归一化为空对象 {}。\n\n'
+      + 'tool_info() 用 name、description 和归一化后的 input_params 构造 ToolInfo，使该 agent 能作为 function/tool 被模型或远端调用方发现。它不会把 id 或 output_params 放进 ToolInfo，因此注册身份与工具调用名是两个不同概念；工具名来自 name。\n\n'
+      + 'AgentCard 派生 Clone、Serialize、Deserialize 和 PartialEq。DuplexReActAgent 构造时会把 card clone 给 DuplexController，所以后续修改构造前的另一份 clone 不会自动同步到已构造的 Agent。完整构造步骤可跳转到“构造 AgentCard”页面。',
+    detailLinks: {
+      BaseCard: 'type-base-card',
+      Runner: 'runner-instantiate',
+      Controller: 'type-duplex-controller',
+      Session: 'type-session',
+      A2A: 'type-a2a-capable-remote-agent',
+      ToolInfo: 'type-tool-info',
+      invoke: { id: 'type-base-agent', method: 'invoke(inputs, session)' },
+      DuplexReActAgent: 'type-duplex-react-agent',
+      DuplexController: 'type-duplex-controller',
+      '构造 AgentCard': 'fn-chain-build-agent-card',
+    },
+    fresh: true,
+    reviewed: true,
     request: [],
     response: [],
     fields: [
-      { name: 'base', type: 'BaseCard', link: 'type-base-card', desc: '身份基卡（id / name / description，flatten 序列化）' },
-      { name: 'input_params', type: 'Option<serde_json::Value>', desc: '输入参数 JSON Schema（None 不序列化）' },
-      { name: 'output_params', type: 'Option<serde_json::Value>', desc: '输出参数 JSON Schema（None 不序列化）' },
+      { name: 'base', type: 'BaseCard', link: 'type-base-card', desc: '身份基卡，包含 id / name / description；serde flatten 后三个字段位于 AgentCard JSON 顶层' },
+      { name: 'input_params', type: 'Option<serde_json::Value>', desc: '建议保存 object 形式的输入 JSON Schema；None 时不序列化。仅描述调用契约，不自动校验 invoke 输入', descLinks: { invoke: { id: 'type-base-agent', method: 'invoke(inputs, session)' } } },
+      { name: 'output_params', type: 'Option<serde_json::Value>', desc: '建议保存 object 形式的输出 JSON Schema；None 时不序列化。当前 tool_info() 不使用它', descLinks: { 'tool_info()': { id: 'type-agent-card', method: 'tool_info()' } } },
     ],
     methods: [
-      { name: 'new(id, name, description)', params: '&str ×3', returns: 'Self', desc: '创建卡片，input/output_params 为 None' },
-      { name: 'id() / name() / description()', params: '无', returns: '&str', desc: '读 base 对应字段' },
-      { name: 'input_params() / output_params()', params: '无', returns: 'Option<&Value>', desc: '读参数 schema' },
-      { name: 'set_input_params(params) / set_output_params(params)', params: 'Option<Value>', returns: '无', desc: '写参数 schema' },
-      { name: 'get_input_params_as_map() / get_output_params_as_map()', params: '无', returns: 'Value', desc: '解析为 JSON object（resolve_params：Object→clone，其他→空 object）' },
-      { name: 'tool_info()', params: '无', returns: 'ToolInfo', returnsLinks: { ToolInfo: 'type-tool-info' }, desc: '把 agent 描述为可调用工具（name/description/input_params_as_map）' },
+      { name: 'new(id, name, description)', params: '&str, &str, &str', returns: 'Self', desc: '调用 BaseCard::with_id 保存三个身份字段，并把 input_params / output_params 初始化为 None', descLinks: { 'BaseCard::with_id': { id: 'type-base-card', method: 'with_id(id, name, description)' } } },
+      { name: 'id() / name() / description()', params: '无', returns: '&str', desc: '借用读取 base 中的稳定 id、展示名与能力说明，不产生 clone' },
+      { name: 'input_params() / output_params()', params: '无', returns: 'Option<&Value>', desc: '借用读取原始参数描述；保留非 object 值，不执行归一化' },
+      { name: 'set_input_params(params) / set_output_params(params)', params: 'Option<Value>', returns: '()', desc: '整体替换或清除参数描述；不合并字段，也不检查 JSON Schema 合法性' },
+      { name: 'get_input_params_as_map() / get_output_params_as_map()', params: '无', returns: 'Value', desc: '返回独立 JSON object：Object→clone，其余值（包括 None）→{}；修改返回值不会反写 card' },
+      { name: 'tool_info()', params: '无', returns: 'ToolInfo', returnsLinks: { ToolInfo: 'type-tool-info' }, desc: '等价于 ToolInfo::new(name, description, get_input_params_as_map())；type 为 function，不包含 id 和 output_params' },
+    ],
+    methodsNote: 'resolve_params 是私有辅助函数，只有 Object 会被保留。Rust 无法承载 Java AgentCard 接受的 Class<?> 类型令牌，因此 Java 的 $javaClass 分支在 Rust 中没有生产者；非 object 一律按空对象处理。',
+    defsTitle: '字段进入运行时的位置',
+    defs: [
+      {
+        name: '身份与能力映射',
+        path: 'crates/openjiuwen-core/src/single_agent/agent_card.rs:48',
+        desc: '同一张卡同时服务于运行时身份与工具能力描述，但各消费者读取的字段不同。',
+        code: '运行时注册 / 路由  → id（并可读取整张 card）\n界面与模型展示      → name + description\nToolInfo.parameters → input_params object\nAgentCard JSON      → id/name/description + 可选 input_params/output_params\nToolInfo            → 不包含 id、output_params',
+      },
+    ],
+    examples: [
+      {
+        text: '构造身份卡并声明输入、输出 schema。schema 是描述信息，业务实现仍需自行校验输入；tool_info 只采用输入 schema。',
+        links: { ToolInfo: 'type-tool-info', '构造 AgentCard': 'fn-chain-build-agent-card' },
+        code: 'use openjiuwen_core::single_agent::agent_card::AgentCard;\nuse serde_json::json;\n\nlet mut card = AgentCard::new(\n    "weather-agent",\n    "Weather Agent",\n    "查询指定城市的天气",\n);\ncard.set_input_params(Some(json!({\n    "type": "object",\n    "properties": {\n        "city": { "type": "string" }\n    },\n    "required": ["city"]\n})));\ncard.set_output_params(Some(json!({\n    "type": "object",\n    "properties": {\n        "summary": { "type": "string" }\n    }\n})));\n\nlet callable = card.tool_info();\nassert_eq!(callable.name, "Weather Agent");\nassert_eq!(card.id(), "weather-agent");',
+      },
     ],
     java: {
       name: 'AgentCard（类，extends BaseCard）',
@@ -825,29 +857,112 @@ const DOC_CORE_BASICS = [
     name: 'DuplexControllerConfig（duplex 控制器配置）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/duplexagent/base/duplex_controller_config.rs:58',
-    summary: 'DuplexController 配置：并行协调 / 会话并发 / UA 原子性 / 后台完成事件 / rail 角色等开关。',
-    detail: 'DuplexController 的配置（内嵌 ControllerConfig base + duplex 专属开关）。\n\n'
-      + '关键开关：\n'
-      + '1. allow_parallel_session_queries：同会话多查询并发；\n'
-      + '2. enable_session_ua_atomicity：User+Assistant 对按轮次原子提交；\n'
-      + '3. enable_in_flight_delegation_placeholder / enable_background_completion_event：远端委派占位与后台完成事件；\n'
-      + '4. rail_role / worker_bg_history_mode / enable_mcp_input_resp：内置 rail 捆绑与 worker 历史模式。\n\n'
-      + 'DuplexReActAgent.configure 时传入（configure_with_config），并自动注册标准 Rails。',
+    summary: 'DuplexController 的控制面配置：在 ControllerConfig 之上控制 matcher 协调、同 session 并发、UA 原子提交、委托恢复与内置 rail。',
+    detail: 'DuplexControllerConfig 是 DuplexController 的控制面配置，不是 Controller 实例，也不保存 session、task 或模型上下文。Rust 没有 Java 的类继承，因此这里用组合表达“扩展 ControllerConfig”：base 保存通用调度配置，其余字段保存 duplex 专属行为。ReactRuntimeConfig 决定模型、prompt、迭代和工具暴露；本类型决定输入与 task 如何路由、并发、提交和恢复。\n\n'
+      + '三个并发维度彼此独立：\n'
+      + '1. base.max_concurrent_tasks 限制调度器全局同时运行的 task 数；\n'
+      + '2. allow_parallel_session_queries 决定同一 session 的多个请求能否重叠执行，并在开启时安装 TaskScopedModelFilterRail 隔离各 task 可见的模型消息；\n'
+      + '3. enable_parallel_coordination 决定一条输入内部的 matcher 路径与规划路径能否并行，而且 MatcherRegistry 非空时才真正启用。\n\n'
+      + '匹配与工具：default_task_type 只在 matcher 结果未给出有效 task_type 时兜底；普通 RoutingEventHandler 创建 ReAct task 时会明确使用 react。enable_immediate_matcher_tool_dispatch=true 会让 matcher 命中的 tool_calls 立即经 DuplexAbilityManager 执行并形成 ToolMessage，而不是只编码进 task 交给后续执行，因此工具副作用也可能更早发生。\n\n'
+      + '会话提交与委托恢复：enable_session_ua_atomicity 为同一 session 的 User+Assistant 对启用 SessionUaGate，保证并发任务按完整轮次提交；它不等于禁止任务并行。enable_in_flight_delegation_placeholder 在新用户轮到来时，为尚未完成的远端委托提交合成占位记录；enable_background_completion_event 则在后台委托完成后发布合成 InputEvent，触发新的 ReAct task 消费结果。两个开关常配合使用，但相互独立。\n\n'
+      + '自动 rail：rail_role=Host 安装 HostDelegationRail；Worker 仅在同时启用 UA 原子性时安装 InFlightLocalToolInterruptRail 与 BackgroundHistoryRail，历史合并方式由 worker_bg_history_mode 决定；enable_mcp_input_resp 安装 McpInputRespRail；允许同 session 并发时安装 TaskScopedModelFilterRail。RailRole 只是选择内置 rail 组合，不会改变 Controller 的 Rust 类型。\n\n'
+      + '应用配置：DuplexReActAgent::new 先使用 default()，随后可用 configure_with_config 做整份替换。该方法会清除上一次自动安装的 rails、更新 Agent 与 DuplexController 的共享配置、重接 UA listener，再按新配置安装 rails；手工注册的业务 rail 不在自动清理列表中。Controller 与 RoutingEventHandler 能看到晚更新，但已经构造的 ParallelEventQueue、DuplexTaskScheduler、AsyncTaskManager 仍持有各自的配置快照，不会因此被重建，所以不要假设晚改 base 中的队列容量、调度间隔或并发上限一定完整作用于现有组件。',
+    detailLinks: {
+      DuplexController: 'type-duplex-controller',
+      ControllerConfig: 'type-controller-config',
+      session: 'type-session',
+      task: 'type-task',
+      ReactRuntimeConfig: 'type-react-runtime-config',
+      TaskScopedModelFilterRail: 'type-task-scoped-model-filter-rail',
+      matcher: 'type-task-matcher',
+      MatcherRegistry: 'type-matcher-registry',
+      RoutingEventHandler: 'type-routing-event-handler',
+      DuplexAbilityManager: 'type-duplex-ability-manager',
+      ToolMessage: 'type-tool-message',
+      SessionUaGate: 'type-session-ua-gate',
+      InputEvent: 'type-input-event',
+      ReAct: 'type-react-loop',
+      HostDelegationRail: 'type-host-delegation-rail',
+      InFlightLocalToolInterruptRail: 'type-in-flight-local-tool-interrupt-rail',
+      BackgroundHistoryRail: 'type-background-history-rail',
+      McpInputRespRail: 'type-mcp-input-resp-rail',
+      RailRole: 'type-rail-role',
+      'DuplexReActAgent::new': 'fn-chain-build-agent',
+      configure_with_config: 'fn-chain-configure-controller',
+      rail: 'type-agent-rail',
+      ParallelEventQueue: 'type-parallel-event-queue',
+      DuplexTaskScheduler: 'type-duplex-task-scheduler',
+      AsyncTaskManager: 'type-async-task-manager',
+    },
     fresh: true,
+    reviewed: true,
     request: [],
     response: [],
     fields: [
-      { name: 'base', type: 'ControllerConfig', typeLinks: { ControllerConfig: 'type-controller-config' }, desc: '基础控制器配置' },
-      { name: 'default_task_type', type: 'String', desc: '默认任务类型（缺省 "default_task_type"）' },
-      { name: 'enable_parallel_coordination', type: 'bool', desc: '并行协调开关' },
-      { name: 'enable_immediate_matcher_tool_dispatch', type: 'bool', desc: 'matcher 工具即时分发' },
-      { name: 'allow_parallel_session_queries', type: 'bool', desc: '同会话多查询并发' },
-      { name: 'enable_session_ua_atomicity', type: 'bool', desc: 'UA 按轮次原子提交' },
-      { name: 'enable_in_flight_delegation_placeholder', type: 'bool', desc: 'in-flight 委派占位' },
-      { name: 'enable_background_completion_event', type: 'bool', desc: '后台完成事件' },
-      { name: 'rail_role', type: 'RailRole', typeLinks: { RailRole: 'type-rail-role' }, desc: '内置 duplex rail 捆绑角色' },
-      { name: 'worker_bg_history_mode', type: 'WorkerBgHistoryMode', typeLinks: { WorkerBgHistoryMode: 'type-worker-bg-history-mode' }, desc: 'worker 后台历史模式' },
-      { name: 'enable_mcp_input_resp', type: 'bool', desc: '安装 McpInputResp 专用 rails' },
+      { name: 'base', type: 'ControllerConfig', typeLinks: { ControllerConfig: 'type-controller-config' }, desc: '通用调度、超时、事件队列和意图识别配置；默认 ControllerConfig::default_config()' },
+      { name: 'default_task_type', type: 'String', desc: 'matcher 结果缺少有效 task_type 时的后备值；默认 "default_task_type"，不代表普通 ReAct task 的类型' },
+      { name: 'enable_parallel_coordination', type: 'bool', desc: '单条输入内并行运行 matcher 与规划协调；默认 false，且要求 MatcherRegistry 非空', descLinks: { MatcherRegistry: 'type-matcher-registry' } },
+      { name: 'enable_immediate_matcher_tool_dispatch', type: 'bool', desc: '是否立即执行 matcher 返回的 tool_calls；默认 false，开启后工具副作用发生在正常 task 执行之前', descLinks: { matcher: 'type-task-matcher' } },
+      { name: 'allow_parallel_session_queries', type: 'bool', desc: '同一 session 是否允许多请求并行；默认 true，并控制 TaskScopedModelFilterRail 的自动安装', descLinks: { session: 'type-session', TaskScopedModelFilterRail: 'type-task-scoped-model-filter-rail' } },
+      { name: 'enable_session_ua_atomicity', type: 'bool', desc: '是否通过 SessionUaGate 按 turn 原子提交 User+Assistant；默认 false', descLinks: { SessionUaGate: 'type-session-ua-gate' } },
+      { name: 'enable_in_flight_delegation_placeholder', type: 'bool', desc: '新用户轮到来时是否为未完成远端委托提交合成 TA 占位；默认 false' },
+      { name: 'enable_background_completion_event', type: 'bool', desc: '后台委托完成后是否发布合成 InputEvent 以恢复处理；默认 false', descLinks: { InputEvent: 'type-input-event' } },
+      { name: 'rail_role', type: 'RailRole', typeLinks: { RailRole: 'type-rail-role' }, desc: '自动安装的 host/worker 委托 rail 角色；默认 None，serde 值为 NONE / HOST / WORKER' },
+      { name: 'worker_bg_history_mode', type: 'WorkerBgHistoryMode', typeLinks: { WorkerBgHistoryMode: 'type-worker-bg-history-mode' }, desc: 'Worker 后台模型上下文的共享历史合并方式；默认 Isolated，仅在 Worker + UA 原子性组合下生效' },
+      { name: 'enable_mcp_input_resp', type: 'bool', desc: '是否安装 McpInputRespRail 处理 MCP Input Required 的等待与恢复；默认 false', descLinks: { McpInputRespRail: 'type-mcp-input-resp-rail' } },
+    ],
+    methods: [
+      { name: 'default()', params: '无', returns: 'Self', desc: '创建完整默认配置：base 使用 ControllerConfig 默认值；同 session 并发为 true；其余 duplex 开关关闭，rail_role=None，worker 历史为 Isolated', descLinks: { ControllerConfig: 'type-controller-config', session: 'type-session' } },
+      { name: 'new(base)', params: 'ControllerConfig', paramsLinks: { ControllerConfig: 'type-controller-config' }, returns: 'Self', desc: '保留传入的基础配置，并为全部 duplex 字段采用 default() 值' },
+      { name: 'default_task_type()', params: '无', returns: '&str', desc: '读取 matcher task type 后备值' },
+      { name: 'set_default_task_type(value)', params: '&str', returns: 'Result<(), BaseError>', returnsLinks: { BaseError: 'type-base-error' }, desc: 'trim 后写入；空白字符串被拒绝。这是本类型唯一执行输入校验的 setter' },
+      { name: 'enable_parallel_coordination() / set_enable_parallel_coordination(value)', params: 'bool', returns: 'bool / ()', desc: '读取或设置单条输入内部的并行协调开关' },
+      { name: 'enable_immediate_matcher_tool_dispatch() / set_enable_immediate_matcher_tool_dispatch(value)', params: 'bool', returns: 'bool / ()', desc: '读取或设置 matcher 工具即时分发开关' },
+      { name: 'allow_parallel_session_queries() / set_allow_parallel_session_queries(value)', params: 'bool', returns: 'bool / ()', desc: '读取或设置同 session 多查询并发开关', descLinks: { session: 'type-session' } },
+      { name: 'enable_session_ua_atomicity() / set_enable_session_ua_atomicity(value)', params: 'bool', returns: 'bool / ()', desc: '读取或设置 session UA 原子提交开关' },
+      { name: 'enable_in_flight_delegation_placeholder() / set_enable_in_flight_delegation_placeholder(value)', params: 'bool', returns: 'bool / ()', desc: '读取或设置进行中委托占位开关' },
+      { name: 'enable_background_completion_event() / set_enable_background_completion_event(value)', params: 'bool', returns: 'bool / ()', desc: '读取或设置后台委托完成事件开关' },
+      { name: 'rail_role() / set_rail_role(value)', params: 'RailRole', paramsLinks: { RailRole: 'type-rail-role' }, returns: 'RailRole / ()', returnsLinks: { RailRole: 'type-rail-role' }, desc: '读取或选择内置委托 rail 角色' },
+      { name: 'worker_bg_history_mode() / set_worker_bg_history_mode(value)', params: 'WorkerBgHistoryMode', paramsLinks: { WorkerBgHistoryMode: 'type-worker-bg-history-mode' }, returns: 'WorkerBgHistoryMode / ()', returnsLinks: { WorkerBgHistoryMode: 'type-worker-bg-history-mode' }, desc: '读取或设置 Worker 后台历史模式' },
+      { name: 'enable_mcp_input_resp() / set_enable_mcp_input_resp(value)', params: 'bool', returns: 'bool / ()', desc: '读取或设置 MCP 输入响应 rail 开关', descLinks: { rail: 'type-agent-rail' } },
+    ],
+    methodsNote: '字段均为 pub，直接赋值和 serde 反序列化不会调用 setter。完整 JSON 反序列化也不会自动执行 ControllerConfig::validate；configure_shared 是部分合并入口，未知字段或类型不匹配会被忽略/记录日志，且当前字段映射没有覆盖 base.suppress_completion_signal 与 base.stream_first_frame_timeout。需要严格校验时，应显式调用 config.base.validate()。',
+    methodsNoteLinks: {
+      'ControllerConfig::validate': { id: 'type-controller-config', method: 'validate()' },
+      configure_shared: { id: 'type-duplex-react-agent', method: 'configure_shared(config)' },
+    },
+    defsTitle: '关键组合',
+    defs: [
+      {
+        name: '并发开关不是同一个层级',
+        path: 'crates/openjiuwen-core/src/duplexagent/base/duplex_controller_config.rs:58',
+        desc: '调整吞吐或排查乱序时，应先判断问题发生在全局 task、同 session 请求，还是单条输入协调阶段。',
+        code: 'base.max_concurrent_tasks       → Controller 全局 task 并发上限\nallow_parallel_session_queries → 同一 session 的请求是否重叠\nenable_parallel_coordination   → 单条输入内 matcher / planner 是否并行',
+      },
+      {
+        name: '自动 rail 组合',
+        path: 'crates/openjiuwen-core/src/duplexagent/duplex_delegation_rails.rs:105',
+        desc: 'configure_with_config 根据这些条件重建框架自动安装的 rails。',
+        descLinks: { configure_with_config: 'fn-chain-configure-controller', rails: 'type-agent-rail' },
+        code: 'rail_role = HOST                         → HostDelegationRail\nrail_role = WORKER + UA atomicity        → InFlightLocalToolInterruptRail + BackgroundHistoryRail\nenable_mcp_input_resp                    → McpInputRespRail\nallow_parallel_session_queries           → TaskScopedModelFilterRail',
+      },
+    ],
+    examples: [
+      {
+        text: 'Host Agent 的常见配置：保留默认基础配置，启用 UA 原子提交、进行中委托占位、后台完成恢复和 MCP 追问恢复。configure_with_config 是整份替换，所以通常从 default() 开始。',
+        links: {
+          Host: 'type-rail-role',
+          'configure_with_config': 'fn-chain-configure-controller',
+          SessionUaGate: 'type-session-ua-gate',
+          MCP: 'type-mcp-input-resp-rail',
+        },
+        code: 'use openjiuwen_core::duplexagent::base::{\n    DuplexControllerConfig,\n    RailRole,\n};\n\nlet mut config = DuplexControllerConfig::default();\nconfig.set_rail_role(RailRole::Host);\nconfig.set_allow_parallel_session_queries(true);\nconfig.set_enable_session_ua_atomicity(true);\nconfig.set_enable_in_flight_delegation_placeholder(true);\nconfig.set_enable_background_completion_event(true);\nconfig.set_enable_mcp_input_resp(true);\nconfig.base.validate()?;\n\nagent.configure_with_config(config).await?;',
+      },
+      {
+        text: 'Worker Agent 开启 UA 原子性后，选择 SincePlaceholder 会合并共享历史，同时过滤进行中委托的合成占位及相关闭合记录。',
+        links: { Worker: 'type-rail-role', SincePlaceholder: 'type-worker-bg-history-mode', BackgroundHistoryRail: 'type-background-history-rail' },
+        code: 'use openjiuwen_core::duplexagent::base::{\n    DuplexControllerConfig,\n    RailRole,\n    WorkerBgHistoryMode,\n};\n\nlet mut config = DuplexControllerConfig::default();\nconfig.set_rail_role(RailRole::Worker);\nconfig.set_enable_session_ua_atomicity(true);\nconfig.set_worker_bg_history_mode(\n    WorkerBgHistoryMode::SincePlaceholder,\n);\n\nagent.configure_with_config(config).await?;',
+      },
     ],
   },
 

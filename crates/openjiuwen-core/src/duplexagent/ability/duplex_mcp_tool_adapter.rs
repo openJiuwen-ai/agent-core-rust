@@ -376,6 +376,7 @@ impl DuplexMcpToolAdapter {
                     tool_call,
                     session,
                     agent_id,
+                    invoke_kwargs,
                 )
                 .await
                 {
