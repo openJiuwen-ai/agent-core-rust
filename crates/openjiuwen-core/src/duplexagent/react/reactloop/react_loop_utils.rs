@@ -14,8 +14,8 @@ use crate::duplexagent::schema::react_round_context as rrc;
 use crate::foundation::llm::chunk::AssistantMessageChunk;
 use crate::foundation::llm::message::BaseMessage;
 use crate::foundation::llm::tool_call::ToolCall;
-use crate::single_agent::rail::{AgentCallbackContext, AgentRef};
-use crate::single_agent::react_agent_config::ReActAgentConfig;
+use crate::agent::api::rail::{AgentCallbackContext, AgentRef};
+use crate::agent::api::react_agent_config::ReActAgentConfig;
 
 /// Max chars included in a log preview. Mirrors Java `ReactLoop.LOG_PREVIEW_MAX`.
 pub(crate) const LOG_PREVIEW_MAX: usize = 200;
@@ -557,7 +557,7 @@ mod tests_moved {
         let mc = ModelContext::new("sid", 10);
         let ctx = super::super::super::reactloop::react_loop_utils::build_callback_context(
             None,
-            &crate::single_agent::react_agent_config::ReActAgentConfig::new(),
+            &crate::agent::api::react_agent_config::ReActAgentConfig::new(),
             &session,
             &mc,
         );

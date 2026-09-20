@@ -11,7 +11,7 @@ use crate::controller::modules::event_queue::EventQueue;
 use crate::controller::modules::task_manager::AsyncTaskManager;
 use crate::controller::schema::controller_output::ControllerOutputChunk;
 use crate::session::session::Session;
-use crate::single_agent::ability::BaseAbilityManager;
+use crate::agent::api::ability::BaseAbilityManager;
 
 /// Dependencies injected into every TaskExecutor instance.
 pub struct TaskExecutorDependencies {

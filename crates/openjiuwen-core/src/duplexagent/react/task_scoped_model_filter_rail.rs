@@ -20,7 +20,7 @@ use serde_json::Value;
 
 use crate::duplexagent::schema::message_metadata_keys::MessageMetadataKeys;
 use crate::foundation::llm::BaseMessage;
-use crate::single_agent::rail::{AgentCallbackContext, AgentRail};
+use crate::agent::api::rail::{AgentCallbackContext, AgentRail};
 
 /// Convenience alias for the ephemeral-marker key (mirrors the Java
 /// `MessageStamper.MODEL_CALL_EPHEMERAL_KEY` constant this rail reads).
@@ -68,7 +68,7 @@ impl AgentRail for TaskScopedModelFilterRail {
         // `inputs.setMessages(filtered)` on the shared mutable ctx.
         let mut inputs = ctx.inputs.clone();
         inputs["messages"] = Value::Array(filtered);
-        crate::single_agent::rail_writeback::stash_inputs(inputs);
+        crate::agent::api::rail_writeback::stash_inputs(inputs);
     }
 }
 
@@ -126,7 +126,7 @@ fn is_visible_to_task(message: &Value, task_id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent};
+    use crate::agent::api::rail::{AgentCallbackContext, AgentCallbackEvent};
     use std::collections::HashMap;
 
     fn base(role: &str, content: &str, ephemeral: bool, task_id: Option<&str>) -> BaseMessage {

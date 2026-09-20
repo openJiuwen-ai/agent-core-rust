@@ -11,7 +11,7 @@ use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::foundation::llm::message::BaseMessage;
 use crate::foundation::tool::tool_info::ToolInfo;
-use crate::single_agent::react_agent_config::ReActAgentConfig;
+use crate::agent::api::react_agent_config::ReActAgentConfig;
 
 /// Fallback system prompt for remote-delegation progress speak rounds.
 /// Mirrors Java `ReactRoundPolicy.DEFAULT_REMOTE_DELEGATION_PROGRESS_SYSTEM_PROMPT`.
@@ -231,7 +231,7 @@ impl<'r> RoundPolicy<'r> {
 mod tests {
     use super::*;
     use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
-    use crate::single_agent::react_agent_config::ReActAgentConfig;
+    use crate::agent::api::react_agent_config::ReActAgentConfig;
 
     fn config() -> ReactRuntimeConfig {
         ReactRuntimeConfig::new(ReActAgentConfig::new(), "system prompt")
@@ -269,7 +269,7 @@ mod tests_moved {
     use crate::duplexagent::react::react_loop::ReactLoop;
     use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
     use crate::foundation::llm::message::BaseMessage;
-    use crate::single_agent::react_agent_config::ReActAgentConfig;
+    use crate::agent::api::react_agent_config::ReActAgentConfig;
     use ::serde_json::Value;
 
     fn minimal_runtime_config() -> ReactRuntimeConfig {

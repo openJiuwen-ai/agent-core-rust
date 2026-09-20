@@ -15,7 +15,7 @@
 //! - **`post_run` stub:** java's `finally { if (session == null)
 //!   effectiveSession.postRun(); }` is stubbed - rust `AgentSessionApi::post_run`
 //!   requires a `snapshot_builder` the legacy path cannot supply (see
-//!   [`crate::single_agent::legacy::task_session::TaskSession::post_run`]).
+//!   [`crate::agent::single::legacy::task_session::TaskSession::post_run`]).
 //! - **`stream` degraded:** java drains `streamOutput` into a list; rust
 //!   `AgentSessionApi` exposes no drain, so [`Self::stream`] returns the invoke
 //!   result as a single-element vec.
@@ -27,8 +27,8 @@ use serde_json::Value;
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::controller::legacy::base_controller::BaseController;
 use crate::session::agent_session::{AgentCard, AgentSessionApi};
-use crate::single_agent::legacy::base_agent::LegacyBaseAgent;
-use crate::single_agent::legacy::config::AgentConfig;
+use crate::agent::single::legacy::base_agent::LegacyBaseAgent;
+use crate::agent::single::legacy::config::AgentConfig;
 
 /// Legacy controller-driven agent wrapper.
 ///

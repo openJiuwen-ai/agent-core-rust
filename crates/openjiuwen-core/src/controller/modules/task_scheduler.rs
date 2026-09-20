@@ -21,8 +21,8 @@ use crate::controller::schema::event::{
 };
 use crate::controller::task::{TaskFilter, TaskStatus};
 use crate::session::session::Session;
-use crate::single_agent::ability::BaseAbilityManager;
-use crate::single_agent::agent_card::AgentCard;
+use crate::agent::api::ability::BaseAbilityManager;
+use crate::agent::api::agent_card::AgentCard;
 
 /// TaskScheduler — background schedule loop with concurrent task execution.
 ///

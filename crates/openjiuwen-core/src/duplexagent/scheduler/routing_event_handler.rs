@@ -768,9 +768,9 @@ mod tests {
         AssistantMessage, AssistantMessageChunk, BaseModelClient, Model, ModelClientConfig,
     };
     use crate::foundation::tool::tool_info::ToolInfo;
-    use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
-    use crate::single_agent::agent_card::AgentCard;
-    use crate::single_agent::react_agent_config::ReActAgentConfig;
+    use crate::agent::api::ability::{AbilityManager, BaseAbilityManager};
+    use crate::agent::api::agent_card::AgentCard;
+    use crate::agent::api::react_agent_config::ReActAgentConfig;
     use futures::stream::Stream;
     use std::pin::Pin;
 

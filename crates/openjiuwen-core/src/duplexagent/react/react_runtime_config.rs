@@ -19,7 +19,7 @@ use crate::duplexagent::schema::synthetic_ta_content::{
     DefaultInFlightPlaceholderFormatter, InFlightPlaceholderFormatter,
 };
 use crate::foundation::llm::BaseMessage;
-use crate::single_agent::react_agent_config::ReActAgentConfig;
+use crate::agent::api::react_agent_config::ReActAgentConfig;
 
 use super::background_completion_policy::BackgroundCompletionPolicyBuilder;
 use super::tool_exposure_policy::ToolExposurePolicy;

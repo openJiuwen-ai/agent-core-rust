@@ -2,9 +2,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 rustfmt --edition 2021 --config skip_children=true --check \
-  crates/openjiuwen-core/src/single_agent/runtime/{mod,store,executor,lease,react,budget}.rs \
-  crates/openjiuwen-core/src/single_agent/react_agent.rs \
-  crates/openjiuwen-core/src/single_agent/rail_writeback.rs \
+  crates/openjiuwen-core/src/agent/single/runtime/{mod,store,executor,lease,react,budget}.rs \
+  crates/openjiuwen-core/src/agent/single/react_agent.rs \
+  crates/openjiuwen-core/src/agent/api/rail_writeback.rs \
   crates/openjiuwen-core/src/duplexagent/schema/react_round_context.rs \
   crates/openjiuwen-core/src/foundation/llm/{model,model_clients/client}.rs \
   crates/openjiuwen-core/src/foundation/tool/tool_card.rs \

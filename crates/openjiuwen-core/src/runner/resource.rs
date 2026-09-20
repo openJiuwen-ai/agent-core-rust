@@ -17,8 +17,8 @@ use crate::foundation::tool::tool_info::ToolInfo;
 use crate::runner::base::{
     tags_match, Error as RError, Ok as ROk, Result as RResult, TagMatchStrategy,
 };
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::base::BaseAgent;
+use crate::agent::api::agent_card::AgentCard;
+use crate::agent::api::base::BaseAgent;
 use crate::sys_operation::card::SysOperationCard;
 use crate::sys_operation::runtime::SysOperationRuntime;
 
@@ -1067,9 +1067,7 @@ mod tests {
     use crate::common::schema::BaseCard;
     use crate::foundation::tool::function::LocalFunction;
     use crate::foundation::tool::tool_card::ToolCard;
-    use crate::single_agent::ability::BaseAbilityManager;
-    use crate::single_agent::prompt_builder::SystemPromptBuilder;
-    use crate::single_agent::rail::AgentRail;
+    use crate::agent::api::rail::AgentRail;
     use async_trait::async_trait;
     use futures::Stream;
     use std::pin::Pin;
@@ -1392,16 +1390,12 @@ mod tests {
 
     struct DummyAgent {
         card: AgentCard,
-        ability: BaseAbilityManager,
-        prompt: SystemPromptBuilder,
     }
 
     impl DummyAgent {
         fn new(id: &str) -> Self {
             Self {
                 card: AgentCard::new(id, id, "dummy"),
-                ability: BaseAbilityManager::new(),
-                prompt: SystemPromptBuilder::new(),
             }
         }
     }
@@ -1411,18 +1405,7 @@ mod tests {
         fn card(&self) -> &AgentCard {
             &self.card
         }
-        fn ability_manager(&self) -> &BaseAbilityManager {
-            &self.ability
-        }
-        fn ability_manager_mut(&mut self) -> &mut BaseAbilityManager {
-            &mut self.ability
-        }
-        fn prompt_builder(&self) -> &SystemPromptBuilder {
-            &self.prompt
-        }
-        fn prompt_builder_mut(&mut self) -> &mut SystemPromptBuilder {
-            &mut self.prompt
-        }
+
         async fn register_rail(
             &mut self,
             _rail: Box<dyn AgentRail>,

@@ -4,6 +4,9 @@ use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use crate::agent::api::ability::BaseAbilityManager;
+use crate::agent::api::agent_card::AgentCard;
+use crate::agent::api::base::BaseAgent;
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::context_engine::engine::ContextEngine;
 use crate::controller::base::Controller;
@@ -14,10 +17,6 @@ use crate::runner::runner::Runner;
 use crate::session::agent_session::AgentSessionApi;
 use crate::session::session::{create_agent_session, Session};
 use crate::session::stream::OutputSchema;
-use crate::single_agent::ability::BaseAbilityManager;
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::base::BaseAgent;
-use crate::single_agent::prompt_builder::SystemPromptBuilder;
 
 /// ControllerAgent — wraps a Controller, implements BaseAgent.
 ///
@@ -191,28 +190,9 @@ impl BaseAgent for ControllerAgent {
         &self.card
     }
 
-    fn ability_manager(&self) -> &BaseAbilityManager {
-        // ControllerAgent uses Arc<Mutex<BaseAbilityManager>> — not directly accessible
-        // as a simple reference. Callers should use controller.ability_manager() instead.
-        // This method is required by BaseAgent trait but not practical for ControllerAgent.
-        panic!("ControllerAgent.ability_manager() not supported — use controller().ability_manager() instead");
-    }
-
-    fn ability_manager_mut(&mut self) -> &mut BaseAbilityManager {
-        panic!("ControllerAgent.ability_manager_mut() not supported — use controller().ability_manager() instead");
-    }
-
-    fn prompt_builder(&self) -> &SystemPromptBuilder {
-        panic!("ControllerAgent does not use SystemPromptBuilder");
-    }
-
-    fn prompt_builder_mut(&mut self) -> &mut SystemPromptBuilder {
-        panic!("ControllerAgent does not use SystemPromptBuilder");
-    }
-
     async fn register_rail(
         &mut self,
-        _rail: Box<dyn crate::single_agent::rail::AgentRail>,
+        _rail: Box<dyn crate::agent::api::rail::AgentRail>,
     ) -> Result<(), BaseError> {
         Ok(())
     }
@@ -272,11 +252,8 @@ impl BaseAgent for ControllerAgent {
     }
 }
 
-/// Mirrors Java `agent instanceof ControllerAgent` for the rail subsystem
-/// (Java `InFlightDelegationRailSupport.resolveControllerConfig` has a
-/// `ControllerAgent` branch).
-impl crate::single_agent::rail::AgentRef for ControllerAgent {
-    fn as_controller_agent(&self) -> Option<&ControllerAgent> {
+impl crate::agent::api::rail::AgentRef for ControllerAgent {
+    fn as_base_agent(&self) -> Option<&dyn BaseAgent> {
         Some(self)
     }
 }

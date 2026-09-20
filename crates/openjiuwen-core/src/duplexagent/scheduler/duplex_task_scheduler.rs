@@ -75,7 +75,7 @@ use crate::duplexagent::scheduler::task_execute_pipeline::TaskExecutePipeline;
 use crate::duplexagent::scheduler::task_lifecycle_publisher::TaskLifecyclePublisher;
 use crate::duplexagent::ua::session_ua_gate::SessionUaGate;
 use crate::session::agent_session::{AgentSessionApi, TaskScopedAgentSessionApi};
-use crate::single_agent::agent_card::AgentCard;
+use crate::agent::api::agent_card::AgentCard;
 
 /// A running task entry — mirrors Java inner class `RunningTaskEntry`
 /// `{executor, taskThread, sessionId}`.

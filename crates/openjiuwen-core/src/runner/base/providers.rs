@@ -20,7 +20,7 @@ use std::sync::Arc;
 use crate::common::exception::{build_error, StatusCode};
 use crate::foundation::llm::Model;
 use crate::runner::base::Result;
-use crate::single_agent::base::BaseAgent;
+use crate::agent::api::base::BaseAgent;
 
 /// Provider functional interface for creating Agent instances.
 ///

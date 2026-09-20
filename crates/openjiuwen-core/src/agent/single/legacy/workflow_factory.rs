@@ -7,7 +7,7 @@
 //! scope), so the factory closure returns an opaque [`serde_json::Value`]
 //! (workflow-instance placeholder) and the card is an opaque `Value` too. This
 //! matches Step 2's `Ability::Workflow(Value)` placeholder pattern in
-//! [`crate::single_agent::ability`].
+//! [`crate::agent::api::ability`].
 
 use serde_json::Value;
 use std::sync::Arc;

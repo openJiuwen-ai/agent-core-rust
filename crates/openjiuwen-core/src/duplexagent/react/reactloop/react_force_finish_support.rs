@@ -3,6 +3,8 @@
 //!
 //! Mirrors Java `com.openjiuwen.core.duplexagent.react.reactloop.ReactForceFinishSupport`.
 
+use crate::duplexagent::base::DuplexAgentRefExt;
+
 use serde_json::{Map, Value};
 
 use crate::duplexagent::delegation::superseded_host_task_store::SupersededHostTaskStore;
@@ -10,7 +12,7 @@ use crate::duplexagent::schema::gated_tool_call_registry::default_registry as ga
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::foundation::llm::message::{AssistantMessage, ToolMessage};
 use crate::session::agent_session::AgentSessionApi;
-use crate::single_agent::rail::AgentCallbackContext;
+use crate::agent::api::rail::AgentCallbackContext;
 
 /// Mirror Java `ReactLoop.tryConsumeForceFinish(ctx)`.
 pub(crate) fn try_consume_force_finish(ctx: &mut AgentCallbackContext<'_>) -> Option<Value> {
@@ -215,7 +217,7 @@ pub(crate) fn publish_staging_as_background_completion(
 /// `SessionUaGate`.
 pub(crate) async fn maybe_commit_foreground_ua_before_force_finish(
     context: &mut crate::context_engine::context::ModelContext,
-    ctx: &crate::single_agent::rail::AgentCallbackContext<'_>,
+    ctx: &crate::agent::api::rail::AgentCallbackContext<'_>,
     query: &str,
     ai_message: Option<&crate::foundation::llm::message::AssistantMessage>,
     forced: Option<&serde_json::Value>,

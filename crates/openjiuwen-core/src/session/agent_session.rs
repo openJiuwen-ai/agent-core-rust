@@ -354,7 +354,7 @@ pub struct AgentSessionApi {
     interaction: Mutex<Option<SimpleAgentInteraction>>,
 }
 
-impl crate::single_agent::rail::SessionRef for AgentSessionApi {
+impl crate::agent::api::rail::SessionRef for AgentSessionApi {
     /// Checked downcast: an `AgentSessionApi` *is* an agent session, so return
     /// `Some(self)`. Mirrors Java's `session instanceof AgentSessionApi` branch
     /// in rails / parsers that reach for the agent-session state surface.

@@ -3,45 +3,28 @@ use futures::Stream;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use crate::agent::api::agent_callback_manager::AgentCallback;
+use crate::agent::api::agent_card::AgentCard;
+use crate::agent::api::rail::{
+    AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail,
+};
+use crate::agent::api::skills::GitHubTree;
 use crate::common::exception::BaseError;
 use crate::session::session::Session;
 use crate::session::stream::OutputSchema;
-use crate::single_agent::ability::BaseAbilityManager;
-use crate::single_agent::agent_callback_manager::{AgentCallback, AgentCallbackManager};
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::prompt_builder::SystemPromptBuilder;
-use crate::single_agent::rail::{
-    AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail,
-};
-use crate::single_agent::skills::GitHubTree;
 
-/// Base agent trait — the core interface for all agents.
+/// Common execution and lifecycle contract implemented by peer agents.
 ///
-/// Rust port of Java `com.openjiuwen.core.singleagent.BaseAgent` (abstract
-/// class). Required methods (no default — every impl MUST provide): card /
-/// ability_manager / ability_manager_mut / prompt_builder / prompt_builder_mut
-/// / register_rail / invoke / stream. These mirror the java abstract methods
-/// + the field accessors a subclass cannot skip.
-///
-/// Methods WITH default impls (java concrete methods on the abstract class):
-/// `agent_callback_manager[_mut]`, `register_skill`,
-/// `register_remote_skills`, `register_callback`, `unregister_rail`,
-/// `configure`, `get_config`, `fire_callback_event`. The defaults are no-ops
-/// (or panic-stubs for the accessors, matching the existing
-/// `ControllerAgent` accessor stubs that no caller reaches) so the trait
-/// remains backward-compatible with the existing test dummies
-/// (`DummyAgent`, `EchoAgent`) that only implement the required set. Real
-/// agents (`ReActAgent`, `ControllerAgent`) override the ones they support.
+/// Concrete managers and prompt builders are intentionally not part of this
+/// contract: an agent need not own either to be invocable or streamable.
+/// ReActAgent exposes its builder accessors as inherent methods. Duplex owns
+/// its own ability manager and callback registry.
 #[async_trait]
 pub trait BaseAgent: Send + Sync {
     fn card(&self) -> &AgentCard;
-    fn ability_manager(&self) -> &BaseAbilityManager;
-    fn ability_manager_mut(&mut self) -> &mut BaseAbilityManager;
-    fn prompt_builder(&self) -> &SystemPromptBuilder;
-    fn prompt_builder_mut(&mut self) -> &mut SystemPromptBuilder;
 
     /// Register a rail (lifecycle hook). Delegates to the agent's
-    /// [`AgentCallbackManager`] for storage; the impl is also responsible for
+    /// callback manager for storage; the impl is also responsible for
     /// `rail.init(self as &dyn AgentRef)` and adding `rail.tools()` to
     /// `self.ability_manager_mut()` (mirrors Java `BaseAgent.registerRail` →
     /// `agentCallbackManager.registerRail(rail, this)`).
@@ -72,19 +55,12 @@ pub trait BaseAgent: Send + Sync {
 
     // -----------------------------------------------------------------------
     // Default-impl methods (java concrete methods on the abstract class).
-    // Defaults are no-ops / panic-stubs so existing impls keep compiling.
+    // Optional lifecycle/configuration hooks retain their existing defaults.
     // -----------------------------------------------------------------------
 
-    /// Accessor for the agent's callback manager. Default panics (like the
-    /// existing ControllerAgent accessor stubs); real agents with a manager
-    /// field override this.
-    fn agent_callback_manager(&self) -> &AgentCallbackManager {
-        unimplemented!("agent_callback_manager not backed by this agent")
-    }
-
-    /// Mutable accessor for the agent's callback manager. Default panics.
-    fn agent_callback_manager_mut(&mut self) -> &mut AgentCallbackManager {
-        unimplemented!("agent_callback_manager not backed by this agent")
+    /// Optional callback capability. Agents without rails return None.
+    fn callback_firer(&self) -> Option<&dyn AgentCallbackFirer> {
+        None
     }
 
     /// Set the configuration. Mirrors Java `configure(Object config)`.

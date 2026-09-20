@@ -18,8 +18,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::duplexagent::duplex_react_agent::DuplexReActAgent;
-use crate::single_agent::controller_agent::ControllerAgent;
-use crate::single_agent::react_agent::ReActAgent;
+use crate::agent::single::controller_agent::ControllerAgent;
+use crate::agent::single::react_agent::ReActAgent;
 
 fn react_registry() -> &'static Mutex<HashMap<String, Arc<tokio::sync::Mutex<ReActAgent>>>> {
     static REGISTRY: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<ReActAgent>>>>> =
@@ -98,7 +98,7 @@ pub fn remove_duplex_react_agent(id: &str) -> bool {
 mod tests {
     use super::*;
     use crate::controller::config::ControllerConfig;
-    use crate::single_agent::agent_card::AgentCard;
+    use crate::agent::api::agent_card::AgentCard;
 
     #[test]
     fn react_agent_registry_roundtrip() {

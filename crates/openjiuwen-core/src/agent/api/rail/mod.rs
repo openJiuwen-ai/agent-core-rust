@@ -199,12 +199,9 @@ pub trait AgentCallbackFirer: Send + Sync {
 /// it (it only forwards `fire_callback_event` via [`AgentCallbackFirer`]),
 /// so the trait is intentionally near-empty.
 pub trait AgentRef: Send + Sync {
-    /// Downcast this agent reference to a [`DuplexHostAgent`], or `None` when
-    /// the underlying agent is not a duplex host agent. Mirrors Java's
-    /// `agent instanceof DuplexHostAgent host ? host : null`. The
-    /// background-delegation publisher uses this to resolve the host's
-    /// `DuplexControllerApi` from `ctx.agent`.
-    fn as_duplex_host_agent(&self) -> Option<&dyn crate::duplexagent::base::DuplexHostAgent> {
+    /// Optional type-erased identity for implementation-local extensions.
+    /// Shared rails never interpret it; an implementation owns its downcasts.
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
         None
     }
 
@@ -213,19 +210,11 @@ pub trait AgentRef: Send + Sync {
     /// `agent instanceof BaseAgent`. The react loop uses this to resolve the
     /// before-invoke rail surface (`fireBeforeInvoke`) from the `AgentRef` it
     /// receives in `run` / `run_from_pending`.
-    fn as_base_agent(&self) -> Option<&dyn crate::single_agent::base::BaseAgent> {
+    fn as_base_agent(&self) -> Option<&dyn crate::agent::api::base::BaseAgent> {
         None
     }
 
-    /// Downcast this agent reference to a [`ControllerAgent`], or `None` when
-    /// the underlying agent is not a plain controller agent. Mirrors Java's
-    /// `agent instanceof ControllerAgent` branch in
-    /// `InFlightDelegationRailSupport.resolveControllerConfig`.
-    fn as_controller_agent(
-        &self,
-    ) -> Option<&crate::single_agent::controller_agent::ControllerAgent> {
-        None
-    }
+
 }
 
 /// Opaque session reference. Java holds `Session session`. Abstracted so
@@ -265,7 +254,7 @@ pub trait ModelContextRef: Send + Sync {
 /// `ModelContext` is a valid model-context reference; the downcast override
 /// lets `AgentCallbackContext.context` hold `&ModelContext` through the
 /// `&dyn ModelContextRef` hole and still be read back.
-impl crate::single_agent::rail::ModelContextRef for crate::context_engine::context::ModelContext {
+impl crate::agent::api::rail::ModelContextRef for crate::context_engine::context::ModelContext {
     fn as_model_context(&self) -> Option<&crate::context_engine::context::ModelContext> {
         Some(self)
     }

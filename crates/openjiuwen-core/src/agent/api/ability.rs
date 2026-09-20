@@ -11,9 +11,9 @@ use crate::operator::tool_call::{ToolExecutionResult, ToolExecutor, ToolRegistry
 use crate::runner::runner::Runner;
 use crate::session::session::Session;
 use crate::session::session_api::SessionApi;
-use crate::single_agent::ability_execution_error::AbilityExecutionError;
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::rail::AgentCallbackContext;
+use crate::agent::api::ability_execution_error::AbilityExecutionError;
+use crate::agent::api::agent_card::AgentCard;
+use crate::agent::api::rail::AgentCallbackContext;
 
 /// Ability type — a union of tool, workflow, agent, or mcp-server cards.
 ///

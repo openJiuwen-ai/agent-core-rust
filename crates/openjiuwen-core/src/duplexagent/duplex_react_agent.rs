@@ -26,6 +26,11 @@ use async_trait::async_trait;
 use futures::Stream;
 use serde_json::{Map, Value};
 
+use crate::agent::api::ability::{AbilityManager, BaseAbilityManager};
+use crate::agent::api::agent_callback_manager::AgentCallbackManager;
+use crate::agent::api::agent_card::AgentCard;
+use crate::agent::api::base::BaseAgent;
+use crate::agent::api::rail::{AgentCallbackEvent, AgentRail, AgentRef};
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::context_engine::{context_engine_config::ContextEngineConfig, engine::ContextEngine};
 use crate::controller::modules::event_queue::EventQueue;
@@ -55,12 +60,6 @@ use crate::session::agent_session::{
 };
 use crate::session::session::Session;
 use crate::session::stream::{OutputSchema, StreamMode};
-use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
-use crate::single_agent::agent_callback_manager::AgentCallbackManager;
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::base::BaseAgent;
-use crate::single_agent::prompt_builder::SystemPromptBuilder;
-use crate::single_agent::rail::{AgentCallbackEvent, AgentRail, AgentRef};
 
 /// ReAct controller agent - Matcher-routed, [`ReactLoop`]-executed host.
 ///
@@ -273,7 +272,7 @@ impl DuplexReActAgent {
     }
 
     /// Stream via the controller. The real duplex streaming path (jni callers
-    /// use this rather than the [`BaseAgent::stream`] stub). Stamps the deferred
+    /// can also use the [`BaseAgent::stream`] adapter). Stamps the deferred
     /// A2A task id onto the input-event metadata when present (mirrors java
     /// `stream`'s `InFlightDelegationKeys.METADATA_EVENT_DEFERRED_A2A_TASK_ID`
     /// branch).
@@ -557,9 +556,9 @@ impl DuplexReActAgent {
     /// same `Arc::get_mut` impedance — see `.plan-phase2d-spike-results.md`).
     pub async fn register_rail_shared(
         &self,
-        mut rail: Box<dyn crate::single_agent::rail::AgentRail>,
+        mut rail: Box<dyn crate::agent::api::rail::AgentRail>,
     ) -> Result<(), BaseError> {
-        rail.init(self as &dyn crate::single_agent::rail::AgentRef);
+        rail.init(self as &dyn crate::agent::api::rail::AgentRef);
         // Fold the rail's tools into the ability manager via the `&self`
         // shared inbox (the `&mut` `add` path is unreachable at late
         // registration — `init()`'s `Weak` back-refs block `Arc::get_mut`).
@@ -581,7 +580,7 @@ impl DuplexReActAgent {
         &self,
         mut rail: Box<dyn AgentRail>,
     ) -> Result<(), BaseError> {
-        rail.init(self as &dyn crate::single_agent::rail::AgentRef);
+        rail.init(self as &dyn crate::agent::api::rail::AgentRef);
         // Fold the rail's tools into the shared inbox too (mirrors
         // `register_rail_shared`).
         for tool in rail.tools() {
@@ -712,43 +711,11 @@ impl BaseAgent for DuplexReActAgent {
         &self.card
     }
 
-    fn ability_manager(&self) -> &BaseAbilityManager {
-        self.duplex_ability_manager.base()
-    }
-
-    fn ability_manager_mut(&mut self) -> &mut BaseAbilityManager {
-        Arc::get_mut(&mut self.duplex_ability_manager)
-            .expect("duplex ability manager Arc must be uniquely owned")
-            .base_mut()
-    }
-
-    fn prompt_builder(&self) -> &SystemPromptBuilder {
-        // Duplex path uses no SystemPromptBuilder (the react loop owns prompting).
-        panic!("DuplexReActAgent does not use SystemPromptBuilder");
-    }
-
-    fn prompt_builder_mut(&mut self) -> &mut SystemPromptBuilder {
-        panic!("DuplexReActAgent does not use SystemPromptBuilder");
-    }
-
     async fn register_rail(
         &mut self,
-        mut rail: Box<dyn crate::single_agent::rail::AgentRail>,
+        rail: Box<dyn crate::agent::api::rail::AgentRail>,
     ) -> Result<(), BaseError> {
-        // B5b: duplex rails register into the agent's callback manager - the
-        // firer the ReactLoop dispatches BEFORE_INVOKE / BEFORE_MODEL_CALL /
-        // AFTER_MODEL_CALL / tool-call / exception events through. Mirrors
-        // singleagent `ReActAgent::register_rail`: init the rail with the host
-        // agent (`AgentRef`), fold the rail's tools into the ability manager,
-        // then store the rail. (Previously a no-op -> rails were inert.)
-        rail.init(self as &dyn crate::single_agent::rail::AgentRef);
-        for tool in rail.tools() {
-            Arc::get_mut(&mut self.duplex_ability_manager)
-                .expect("duplex ability manager Arc must be uniquely owned")
-                .add(tool);
-        }
-        self.callback_manager.register_rail(rail);
-        Ok(())
+        self.register_rail_shared(rail).await
     }
 
     /// Firer backing the ReactLoop's `agent.fire_callback_event(...)` calls
@@ -758,21 +725,12 @@ impl BaseAgent for DuplexReActAgent {
     fn fire_callback_event<'a, 'b>(
         &'b self,
         event: AgentCallbackEvent,
-        ctx: &'b mut crate::single_agent::rail::AgentCallbackContext<'a>,
+        ctx: &'b mut crate::agent::api::rail::AgentCallbackContext<'a>,
     ) -> Pin<Box<dyn std::future::Future<Output = ()> + Send + 'b>>
     where
         'a: 'b,
     {
         Box::pin(self.callback_manager.execute(event, ctx))
-    }
-
-    /// The callback manager backing this agent's rail registry.
-    fn agent_callback_manager(&self) -> &AgentCallbackManager {
-        &self.callback_manager
-    }
-
-    fn agent_callback_manager_mut(&mut self) -> &mut AgentCallbackManager {
-        &mut self.callback_manager
     }
 
     async fn invoke(
@@ -792,16 +750,10 @@ impl BaseAgent for DuplexReActAgent {
 
     fn stream(
         self: Box<Self>,
-        _inputs: Value,
-        _session: Option<Session>,
+        inputs: Value,
+        session: Option<Session>,
     ) -> Pin<Box<dyn Stream<Item = OutputSchema> + Send>> {
-        // Real duplex streaming goes through `controller().stream()` (inherent),
-        // which returns a `ParallelControllerStream` - a different shape than the
-        // BaseAgent stream channel. The trait method is retained for trait
-        // completeness; callers should use the inherent `stream` / `controller().stream()`.
-        // This drops the owned agent and returns an empty stream.
-        drop(self);
-        Box::pin(futures::stream::empty())
+        Self::output_stream(self, inputs, session)
     }
 
     async fn configure(&mut self, config: Value) -> Result<(), BaseError> {
@@ -816,6 +768,19 @@ impl BaseAgent for DuplexReActAgent {
     fn get_config(&self) -> Value {
         serde_json::to_value(&*self.config.read().expect("config lock poisoned"))
             .unwrap_or(Value::Null)
+    }
+    fn callback_firer(&self) -> Option<&dyn crate::agent::api::rail::AgentCallbackFirer> {
+        Some(&self.callback_manager)
+    }
+}
+
+impl DuplexReActAgent {
+    pub fn agent_callback_manager(&self) -> &AgentCallbackManager {
+        &self.callback_manager
+    }
+
+    pub fn agent_callback_manager_mut(&mut self) -> &mut AgentCallbackManager {
+        &mut self.callback_manager
     }
 }
 
@@ -961,12 +926,12 @@ impl DuplexReActAgent {
     /// `duplex_native_execute_tools` calls.
     pub async fn execute_tools(
         &self,
-        ctx: &crate::single_agent::rail::AgentCallbackContext<'_>,
+        ctx: &crate::agent::api::rail::AgentCallbackContext<'_>,
         tool_calls: &[crate::foundation::llm::tool_call::ToolCall],
         session: Option<&Session>,
         tag: Option<&str>,
-    ) -> Vec<crate::single_agent::ability::ToolExecutionEntry> {
-        crate::single_agent::ability::AbilityManager::execute(
+    ) -> Vec<crate::agent::api::ability::ToolExecutionEntry> {
+        crate::agent::api::ability::AbilityManager::execute(
             self.duplex_ability_manager(),
             ctx,
             tool_calls,
@@ -1027,7 +992,7 @@ impl DuplexReActAgent {
 }
 
 impl AgentRef for DuplexReActAgent {
-    fn as_duplex_host_agent(&self) -> Option<&dyn DuplexHostAgent> {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }
 
@@ -1039,9 +1004,10 @@ impl AgentRef for DuplexReActAgent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::api::agent_card::AgentCard;
+    use crate::agent::api::react_agent_config::ReActAgentConfig;
+    use crate::duplexagent::base::DuplexAgentRefExt;
     use crate::duplexagent::react::background_completion_policy::ResultDelivery;
-    use crate::single_agent::agent_card::AgentCard;
-    use crate::single_agent::react_agent_config::ReActAgentConfig;
 
     fn test_card() -> AgentCard {
         AgentCard::new("react-ctrl-1", "DuplexReActAgent", "test host")
@@ -1086,6 +1052,104 @@ mod tests {
         assert!(agent.as_agent_ref().is_some());
         assert!(agent.as_duplex_host_agent().is_some());
         assert!(agent.as_base_agent().is_some());
+    }
+
+    #[tokio::test]
+    async fn common_stream_reports_missing_session_and_releases_host() {
+        use futures::StreamExt;
+        let agent = build_agent().await;
+        let weak = Arc::downgrade(&agent);
+        let common: Box<dyn BaseAgent> = Box::new(agent);
+        let mut stream = common.stream(serde_json::json!({"query": "hello"}), None);
+        assert!(weak.upgrade().is_some());
+        let frame = stream
+            .next()
+            .await
+            .expect("error frame instead of silent empty stream");
+        assert_eq!(frame.type_, "error");
+        assert!(stream.next().await.is_none());
+        drop(stream);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[tokio::test]
+    async fn common_api_registers_rail_without_unique_ability_manager() {
+        struct ToolRail;
+        impl AgentRail for ToolRail {
+            fn tools(&self) -> Vec<ToolCard> {
+                vec![ToolCard::new(
+                    "common-api-tool",
+                    "common-api-tool",
+                    "from shared API",
+                )]
+            }
+        }
+        let agent = build_agent().await;
+        let mut common: Box<dyn BaseAgent> = Box::new(agent.clone());
+        common.register_rail(Box::new(ToolRail)).await.unwrap();
+        assert!(agent
+            .get_ability_manager()
+            .list_tool_info()
+            .iter()
+            .any(|t| t.name == "common-api-tool"));
+        assert!(common.callback_firer().is_some());
+    }
+
+    #[tokio::test]
+    async fn common_stream_drives_controller_and_preserves_output_frames() {
+        use crate::controller::schema::{
+            controller_output::{ControllerOutputChunk, ControllerOutputPayload},
+            data_frame::DataFrame,
+        };
+        use futures::StreamExt;
+        struct LocalExecutor;
+        #[async_trait]
+        impl DuplexTaskExecutor for LocalExecutor {
+            async fn execute_ability(
+                &self,
+                _task_id: &str,
+                _session: Arc<TaskScopedAgentSessionApi>,
+            ) -> Result<Vec<ControllerOutputChunk>, String> {
+                Ok(vec![ControllerOutputChunk::new(
+                    0,
+                    ControllerOutputPayload::task_completion(vec![DataFrame::text("local answer")]),
+                )
+                .with_last_chunk()])
+            }
+        }
+        let agent = build_agent().await;
+        agent
+            .add_task_executor(ReActTaskExecutor::TASK_TYPE, Arc::new(LocalExecutor))
+            .await;
+        let weak = Arc::downgrade(&agent);
+        let common: Box<dyn BaseAgent> = Box::new(agent);
+        let session = crate::session::session::create_agent_session(
+            Some("duplex-common-stream"),
+            Some("react-ctrl-1"),
+        );
+        let mut stream = common.stream(serde_json::json!({"query": "hello"}), Some(session));
+        let frames = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            let mut frames = Vec::new();
+            while let Some(frame) = stream.next().await {
+                frames.push(frame);
+            }
+            frames
+        })
+        .await
+        .expect("local matcher stream should terminate");
+        assert!(!frames.is_empty());
+        assert!(
+            frames.iter().all(|frame| frame.type_ != "error"),
+            "{frames:?}"
+        );
+        assert!(
+            frames
+                .iter()
+                .any(|frame| frame.payload.to_string().contains("local answer")),
+            "{frames:?}"
+        );
+        drop(stream);
+        assert!(weak.upgrade().is_none());
     }
 
     #[tokio::test]
@@ -1258,7 +1322,7 @@ mod tests {
     /// `firer=None`, so registered rails were inert.
     #[tokio::test]
     async fn register_rail_stores_and_fire_callback_event_dispatches() {
-        use crate::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail};
+        use crate::agent::api::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail};
         use async_trait::async_trait;
         use std::sync::{Arc, Mutex};
 
@@ -1330,7 +1394,7 @@ mod tests {
     /// `run_from_pending` finally block.
     #[tokio::test]
     async fn tool_rails_fire_via_extracted_firer_and_after_invoke_stamps_result() {
-        use crate::single_agent::rail::{
+        use crate::agent::api::rail::{
             AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail, RailError,
             RailExecutor,
         };
@@ -1437,15 +1501,15 @@ mod tests {
     #[tokio::test]
     async fn ability_facade_execute_tools_empty_returns_empty() {
         let agent = build_agent().await;
-        let ctx = crate::single_agent::rail::AgentCallbackContext::default();
+        let ctx = crate::agent::api::rail::AgentCallbackContext::default();
         let entries = agent.execute_tools(&ctx, &[], None, Some("test-tag")).await;
         assert!(entries.is_empty());
     }
 
     #[tokio::test]
     async fn register_rail_shared_folds_tools_into_ability_manager() {
+        use crate::agent::api::rail::{AgentCallbackContext, AgentRail};
         use crate::foundation::tool::tool_card::ToolCard;
-        use crate::single_agent::rail::{AgentCallbackContext, AgentRail};
         use async_trait::async_trait;
 
         struct ToolsRail {
@@ -1570,5 +1634,99 @@ mod tests {
             .await
             .expect("2nd replace ok");
         assert_eq!(agent.get_config()["enable_mcp_input_resp"], false);
+    }
+}
+
+impl DuplexReActAgent {
+    fn output_stream(
+        agent: impl std::ops::Deref<Target = Self> + Send + Sync + 'static,
+        inputs: Value,
+        session: Option<Session>,
+    ) -> Pin<Box<dyn Stream<Item = OutputSchema> + Send>> {
+        Box::pin(async_stream::stream! {
+            let Some(session) = session else {
+                yield OutputSchema::error("session is required");
+                return;
+            };
+            let mut stream = match agent.stream_via_controller(
+                inputs, &session, Some(vec![StreamMode::Output]),
+            ).await {
+                Ok(stream) => stream,
+                Err(error) => {
+                    yield OutputSchema::error(error.message());
+                    return;
+                }
+            };
+            loop {
+                match stream.next_frame().await {
+                    Ok(Some(crate::duplexagent::duplex_controller::StreamFrame::Raw(frame))) => yield frame,
+                    Ok(Some(crate::duplexagent::duplex_controller::StreamFrame::Chunk(chunk))) => yield chunk.to_output_schema(),
+                    Ok(None) => break,
+                    Err(error) => {
+                        yield OutputSchema::error(error.message());
+                        break;
+                    }
+                }
+            }
+        })
+    }
+}
+
+/// Keeps the constructor's Arc alive while used through the common API.
+/// The controller and executors retain Weak host references to this same Arc.
+/// Use `Box::new(agent_arc) as Box<dyn BaseAgent>` for Runner integration.
+#[async_trait]
+impl BaseAgent for Arc<DuplexReActAgent> {
+    fn card(&self) -> &AgentCard {
+        &self.card
+    }
+
+    async fn register_rail(&mut self, rail: Box<dyn AgentRail>) -> Result<(), BaseError> {
+        self.register_rail_shared(rail).await
+    }
+
+    async fn invoke(
+        &mut self,
+        inputs: Value,
+        session: Option<Session>,
+    ) -> Result<Value, BaseError> {
+        let session = session.ok_or_else(|| {
+            build_error(
+                StatusCode::AgentControllerRuntimeError,
+                "session is required",
+            )
+        })?;
+        let output = self.invoke_controller(inputs, &session).await?;
+        Ok(ControllerOutputConverter::to_invoke_result(Some(&output)))
+    }
+
+    fn stream(
+        self: Box<Self>,
+        inputs: Value,
+        session: Option<Session>,
+    ) -> Pin<Box<dyn Stream<Item = OutputSchema> + Send>> {
+        DuplexReActAgent::output_stream(*self, inputs, session)
+    }
+
+    fn callback_firer(&self) -> Option<&dyn crate::agent::api::rail::AgentCallbackFirer> {
+        Some(&self.callback_manager)
+    }
+
+    fn fire_callback_event<'a, 'b>(
+        &'b self,
+        event: AgentCallbackEvent,
+        ctx: &'b mut crate::agent::api::rail::AgentCallbackContext<'a>,
+    ) -> Pin<Box<dyn std::future::Future<Output = ()> + Send + 'b>>
+    where
+        'a: 'b,
+    {
+        Box::pin(self.callback_manager.execute(event, ctx))
+    }
+
+    async fn configure(&mut self, config: Value) -> Result<(), BaseError> {
+        self.configure_shared(config).await
+    }
+    fn get_config(&self) -> Value {
+        BaseAgent::get_config(self.as_ref())
     }
 }

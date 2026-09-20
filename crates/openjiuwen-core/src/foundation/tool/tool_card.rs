@@ -77,7 +77,7 @@ pub trait Tool: Send + Sync {
     /// binding, cancellation, deadline and internal event sink.
     async fn invoke_with_context(
         &self,
-        _context: &crate::single_agent::runtime::ToolExecutionContext,
+        _context: &crate::agent::single::runtime::ToolExecutionContext,
         inputs: serde_json::Value,
     ) -> Result<serde_json::Value, BaseError> {
         self.invoke(inputs).await
@@ -87,7 +87,7 @@ pub trait Tool: Send + Sync {
     /// Workspace/process adapters override this and await their owned work.
     async fn cancel_with_context(
         &self,
-        _context: &crate::single_agent::runtime::ToolExecutionContext,
+        _context: &crate::agent::single::runtime::ToolExecutionContext,
         _call_id: &str,
     ) -> Result<(), BaseError> {
         Err(build_error(

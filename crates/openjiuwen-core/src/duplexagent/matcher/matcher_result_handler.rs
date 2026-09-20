@@ -45,7 +45,7 @@ use crate::foundation::llm::message::ToolMessage;
 use crate::foundation::llm::{BaseMessage, ToolCall};
 use crate::session::agent_session::TaskScopedAgentSessionApi;
 use crate::session::stream::OutputSchema;
-use crate::single_agent::ability::AbilityManager;
+use crate::agent::api::ability::AbilityManager;
 
 /// Synthetic assistant text used when committing a TA pair for an immediate
 /// tool dispatch. Mirrors Java `SYNTHETIC_TA_ASSISTANT_TEXT`.
@@ -603,7 +603,7 @@ mod tests {
     use crate::duplexagent::matcher::task_matcher::TaskMatcher;
     use crate::foundation::llm::tool_call::ToolCall;
     use crate::session::agent_session::{AgentCard, TaskScopedAgentSessionApi};
-    use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
+    use crate::agent::api::ability::{AbilityManager, BaseAbilityManager};
 
     /// Stub matcher that always builds a single `search` tool call.
     struct StubMatcher;

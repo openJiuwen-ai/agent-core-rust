@@ -22,10 +22,10 @@ use crate::foundation::llm::message::{AssistantMessage, BaseMessage, ToolMessage
 use crate::foundation::llm::tool_call::ToolCall;
 use crate::foundation::tool::tool_info::ToolInfo;
 use crate::session::agent_session::AgentSessionApi;
-use crate::single_agent::ability::AbilityManager;
-use crate::single_agent::base::BaseAgent;
-use crate::single_agent::rail::AgentCallbackContext;
-use crate::single_agent::react_agent_config::ReActAgentConfig;
+use crate::agent::api::ability::AbilityManager;
+use crate::agent::api::base::BaseAgent;
+use crate::agent::api::rail::AgentCallbackContext;
+use crate::agent::api::react_agent_config::ReActAgentConfig;
 
 use super::react_force_finish_support as force_finish;
 use super::react_gated_tool_support as gated;
@@ -642,8 +642,8 @@ mod tests_moved {
     use super::*;
     use crate::duplexagent::react::react_loop::ReactLoop;
     use crate::foundation::llm::message::BaseMessage;
-    use crate::single_agent::rail::AgentCallbackContext;
-    use crate::single_agent::react_agent_config::ReActAgentConfig;
+    use crate::agent::api::rail::AgentCallbackContext;
+    use crate::agent::api::react_agent_config::ReActAgentConfig;
     use ::serde_json::Value;
 
     /// Build a `BaseMessage` literal for tests (all roles are one struct).

@@ -28,7 +28,7 @@ use crate::duplexagent::ua::session_shared_context_buffer;
 use crate::duplexagent::schema::message_metadata_keys::MessageMetadataKeys;
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::foundation::llm::message::BaseMessage;
-use crate::single_agent::rail::{AgentCallbackContext, AgentRail};
+use crate::agent::api::rail::{AgentCallbackContext, AgentRail};
 
 /// Which shared-buffer history to merge — mirrors Java
 /// `BackgroundHistoryRail.Mode`.
@@ -227,7 +227,7 @@ impl AgentRail for BackgroundHistoryRail {
         let merged = splice_shared_history(&messages, &shared_history);
         let mut inputs = ctx.inputs.clone();
         inputs["messages"] = Value::Array(merged);
-        crate::single_agent::rail_writeback::stash_inputs(inputs);
+        crate::agent::api::rail_writeback::stash_inputs(inputs);
     }
 }
 

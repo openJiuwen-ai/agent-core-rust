@@ -50,7 +50,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::sync::Mutex;
 
-use crate::single_agent::rail::{
+use crate::agent::api::rail::{
     fire_rail_event, AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail,
 };
 use std::future::Future;
@@ -384,18 +384,18 @@ impl AgentCallbackManager {
                     // the next rail so priority order matches in-process Java
                     // (shared mutable ctx).
                     fire_rail_event(rail, event, ctx).await;
-                    crate::single_agent::rail_writeback::apply_pending_inputs(ctx);
-                    crate::single_agent::rail_writeback::apply_pending_extra(ctx);
+                    crate::agent::api::rail_writeback::apply_pending_inputs(ctx);
+                    crate::agent::api::rail_writeback::apply_pending_extra(ctx);
                 }
                 Entry::RailShared(rail_arc, _) => {
                     fire_rail_event(rail_arc.as_ref(), event, ctx).await;
-                    crate::single_agent::rail_writeback::apply_pending_inputs(ctx);
-                    crate::single_agent::rail_writeback::apply_pending_extra(ctx);
+                    crate::agent::api::rail_writeback::apply_pending_inputs(ctx);
+                    crate::agent::api::rail_writeback::apply_pending_extra(ctx);
                 }
                 Entry::Callback(cb, _) => {
                     cb.fire_mut(ctx).await;
-                    crate::single_agent::rail_writeback::apply_pending_inputs(ctx);
-                    crate::single_agent::rail_writeback::apply_pending_extra(ctx);
+                    crate::agent::api::rail_writeback::apply_pending_inputs(ctx);
+                    crate::agent::api::rail_writeback::apply_pending_extra(ctx);
                 }
             }
         }
@@ -418,7 +418,7 @@ impl AgentCallbackFirer for AgentCallbackManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent};
+    use crate::agent::api::rail::{AgentCallbackContext, AgentCallbackEvent};
     use async_trait::async_trait;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;

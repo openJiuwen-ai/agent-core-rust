@@ -100,27 +100,23 @@ fn with_state<R>(f: impl FnOnce(&mut ReactRoundState) -> R) -> Option<R> {
 ///
 /// On exit, drops any rail-writeback slots this round left behind. Those
 /// channels are keyed by this task id (see
-/// `single_agent::rail_writeback::scope_key`); a round that force-finishes
+/// `agent_api::rail_writeback::bind_task_scope`); a round that force-finishes
 /// before draining them would otherwise leak an entry per task.
 pub async fn bind_task_scope<R, F>(task_id: Option<String>, future: F) -> R
 where
     F: std::future::Future<Output = R>,
 {
     let task_id = task_id.filter(|s| !s.trim().is_empty());
-    struct Cleanup(Option<String>);
-    impl Drop for Cleanup {
-        fn drop(&mut self) {
-            if let Some(id) = &self.0 {
-                crate::single_agent::rail_writeback::clear_scope(id);
-            }
-        }
-    }
-    let _cleanup = Cleanup(task_id.clone());
+    let writeback_scope = task_id.clone();
     let state = ReactRoundState {
         task_id,
         ..Default::default()
     };
-    REACT_ROUND.scope(RefCell::new(state), future).await
+    crate::agent::api::rail_writeback::bind_task_scope(
+        writeback_scope,
+        REACT_ROUND.scope(RefCell::new(state), future),
+    )
+    .await
 }
 
 pub fn current_task_id() -> Option<String> {

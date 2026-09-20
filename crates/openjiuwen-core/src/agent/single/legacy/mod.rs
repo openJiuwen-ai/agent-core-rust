@@ -5,7 +5,7 @@
 //! over the modern [`crate::single_agent`] API. No rust/jni/demo/extensions
 //! consumer (only java `core.application.llm.LlmAgent` + `dev_tools.tune.*`,
 //! neither in the sink); ported for pure structural parity. Modern code should
-//! use [`crate::single_agent::react_agent::ReActAgent`] / the controller stack
+//! use [`crate::agent::single::react_agent::ReActAgent`] / the controller stack
 //! directly.
 //!
 //! Modules are wired in incrementally as each legacy file sinks (schema +

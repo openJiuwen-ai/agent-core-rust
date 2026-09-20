@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use crate::duplexagent::ability::tool_call_json_support::normalize_tool_calls_for_history;
 use crate::foundation::llm::message::BaseMessage;
-use crate::single_agent::rail::{AgentCallbackContext, AgentRail};
+use crate::agent::api::rail::{AgentCallbackContext, AgentRail};
 
 /// Foreground/background provider-history sanitize rail (priority 12).
 pub struct ProviderHistorySanitizeRail;
@@ -127,6 +127,6 @@ impl AgentRail for ProviderHistorySanitizeRail {
         }
         let mut inputs = ctx.inputs.clone();
         inputs["messages"] = Value::Array(rewritten);
-        crate::single_agent::rail_writeback::stash_inputs(inputs);
+        crate::agent::api::rail_writeback::stash_inputs(inputs);
     }
 }

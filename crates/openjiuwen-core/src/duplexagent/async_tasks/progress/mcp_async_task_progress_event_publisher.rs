@@ -230,8 +230,8 @@ mod tests {
     }
 
     struct HostWithSource {
-        ability: crate::single_agent::ability::BaseAbilityManager,
-        card: crate::single_agent::agent_card::AgentCard,
+        ability: crate::agent::api::ability::BaseAbilityManager,
+        card: crate::agent::api::agent_card::AgentCard,
         formatter: crate::duplexagent::schema::in_flight_synthetic_ta_formatter::DefaultInFlightPlaceholderFormatter,
         source: HostSource,
         policy: Option<
@@ -243,10 +243,10 @@ mod tests {
         fn get_duplex_controller(&self) -> Option<&dyn DuplexControllerApi> {
             None
         }
-        fn get_ability_manager(&self) -> &dyn crate::single_agent::ability::AbilityManager {
+        fn get_ability_manager(&self) -> &dyn crate::agent::api::ability::AbilityManager {
             &self.ability
         }
-        fn get_card(&self) -> &crate::single_agent::agent_card::AgentCard {
+        fn get_card(&self) -> &crate::agent::api::agent_card::AgentCard {
             &self.card
         }
         fn get_in_flight_placeholder_formatter(
@@ -279,8 +279,8 @@ mod tests {
         let published: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(vec![]));
         let query_texts: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(vec![]));
         let host: Arc<dyn DuplexHostAgent> = Arc::new(HostWithSource {
-            ability: crate::single_agent::ability::BaseAbilityManager::new(),
-            card: crate::single_agent::agent_card::AgentCard::new("host-1", "host", ""),
+            ability: crate::agent::api::ability::BaseAbilityManager::new(),
+            card: crate::agent::api::agent_card::AgentCard::new("host-1", "host", ""),
             formatter: crate::duplexagent::schema::in_flight_synthetic_ta_formatter::DefaultInFlightPlaceholderFormatter,
             source: HostSource,
             policy: None,
@@ -319,8 +319,8 @@ mod tests {
             .ignore_working_progress(true)
             .build();
         let host: Arc<dyn DuplexHostAgent> = Arc::new(HostWithSource {
-            ability: crate::single_agent::ability::BaseAbilityManager::new(),
-            card: crate::single_agent::agent_card::AgentCard::new("host-2", "host", ""),
+            ability: crate::agent::api::ability::BaseAbilityManager::new(),
+            card: crate::agent::api::agent_card::AgentCard::new("host-2", "host", ""),
             formatter: crate::duplexagent::schema::in_flight_synthetic_ta_formatter::DefaultInFlightPlaceholderFormatter,
             source: HostSource,
             policy: Some(ignore_policy),

@@ -73,7 +73,7 @@ use crate::duplexagent::schema::react_round_context as rrc;
 use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
 use crate::duplexagent::stream::agent_stream_session_support as stream_support;
 use crate::session::agent_session::{AgentSessionApi, TaskScopedAgentSessionApi};
-use crate::single_agent::ability::AbilityManager;
+use crate::agent::api::ability::AbilityManager;
 
 /// Executes `react` tasks via [`ReactLoop`]. Mirrors Java
 /// `ReActTaskExecutor extends TaskExecutor`.

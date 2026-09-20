@@ -16,8 +16,8 @@ use crate::controller::schema::controller_output::{
 use crate::controller::schema::event::{EventType, InputEvent};
 use crate::session::session::{create_agent_session, Session};
 use crate::session::session_api::SessionApi;
-use crate::single_agent::ability::BaseAbilityManager;
-use crate::single_agent::agent_card::AgentCard;
+use crate::agent::api::ability::BaseAbilityManager;
+use crate::agent::api::agent_card::AgentCard;
 
 /// Controller — manages task lifecycle, event handling, and streaming output.
 ///

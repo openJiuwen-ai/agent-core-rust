@@ -22,9 +22,9 @@ use crate::foundation::llm::model::Model;
 use crate::foundation::llm::tool_call::ToolCall;
 use crate::foundation::tool::tool_info::ToolInfo;
 use crate::session::stream::StreamMode;
-use crate::single_agent::base::BaseAgent;
-use crate::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent};
-use crate::single_agent::react_agent_config::ReActAgentConfig;
+use crate::agent::api::base::BaseAgent;
+use crate::agent::api::rail::{AgentCallbackContext, AgentCallbackEvent};
+use crate::agent::api::react_agent_config::ReActAgentConfig;
 
 use super::react_force_finish_support as force_finish;
 use super::react_loop_stream_support as stream;
@@ -83,7 +83,7 @@ impl<'r> ModelInvoke<'r> {
         ta_commit_round: i32,
         session_ua_atomicity_enabled: bool,
     ) {
-        let mut inputs: crate::single_agent::rail::ModelCallInputs =
+        let mut inputs: crate::agent::api::rail::ModelCallInputs =
             match serde_json::from_value(ctx.inputs.clone()) {
                 Ok(v) => v,
                 Err(_) => return,
@@ -212,7 +212,7 @@ pub(crate) fn prepare_model_call_inputs(
     tools: &[ToolInfo],
     preview_messages: &[BaseMessage],
 ) {
-    let inputs = crate::single_agent::rail::ModelCallInputs {
+    let inputs = crate::agent::api::rail::ModelCallInputs {
         messages: preview_messages
             .iter()
             .map(|m| serde_json::to_value(m).unwrap_or(Value::Null))
@@ -235,7 +235,7 @@ pub(crate) fn prepare_model_call_inputs(
 
 /// Mirror Java `ReactLoop.readModelCallResponse(ctx)`.
 pub(crate) fn read_model_call_response(ctx: &AgentCallbackContext<'_>) -> Option<AssistantMessage> {
-    let inputs: crate::single_agent::rail::ModelCallInputs =
+    let inputs: crate::agent::api::rail::ModelCallInputs =
         serde_json::from_value(ctx.inputs.clone()).ok()?;
     let response = inputs.response?;
     serde_json::from_value::<AssistantMessage>(response).ok()
@@ -332,7 +332,7 @@ pub(crate) async fn railed_call_model<'a>(
         None => ctx.set_event(AgentCallbackEvent::BeforeModelCall),
     }
     apply_rail_context(model_context);
-    crate::single_agent::rail_writeback::apply_model_call_force_finish(ctx);
+    crate::agent::api::rail_writeback::apply_model_call_force_finish(ctx);
     let response = if ctx.has_force_finish_request() {
         None
     } else {
@@ -375,7 +375,7 @@ pub(crate) async fn railed_call_model<'a>(
             }
         };
         if let Ok(mut inputs) =
-            serde_json::from_value::<crate::single_agent::rail::ModelCallInputs>(ctx.inputs.clone())
+            serde_json::from_value::<crate::agent::api::rail::ModelCallInputs>(ctx.inputs.clone())
         {
             inputs.response = serde_json::to_value(&response).ok();
             ctx.inputs = serde_json::to_value(&inputs).unwrap_or(Value::Null);
@@ -391,12 +391,12 @@ pub(crate) async fn railed_call_model<'a>(
         None => ctx.set_event(AgentCallbackEvent::AfterModelCall),
     }
     apply_rail_context(model_context);
-    crate::single_agent::rail_writeback::apply_model_call_force_finish(ctx);
+    crate::agent::api::rail_writeback::apply_model_call_force_finish(ctx);
     let mut response = read_model_call_response(ctx).or(response);
     if let Some(ref mut msg) = response {
         super::super::cockpit_xml_aligner::align_assistant_message(msg);
         if let Ok(mut inputs) =
-            serde_json::from_value::<crate::single_agent::rail::ModelCallInputs>(ctx.inputs.clone())
+            serde_json::from_value::<crate::agent::api::rail::ModelCallInputs>(ctx.inputs.clone())
         {
             inputs.response = serde_json::to_value(&*msg).ok();
             ctx.inputs = serde_json::to_value(&inputs).unwrap_or(Value::Null);
@@ -442,7 +442,7 @@ fn resolve_body_inputs(
     ctx: &AgentCallbackContext<'_>,
 ) -> (Vec<BaseMessage>, Vec<ToolInfo>) {
     if let Ok(inputs) =
-        serde_json::from_value::<crate::single_agent::rail::ModelCallInputs>(ctx.inputs.clone())
+        serde_json::from_value::<crate::agent::api::rail::ModelCallInputs>(ctx.inputs.clone())
     {
         if !inputs.messages.is_empty() {
             let msgs = inputs
@@ -618,7 +618,7 @@ pub(crate) fn publish_rail_context(model_context: &ModelContext) {
 
 /// Apply a JNI rail's transcript mutation onto the live context, then clear.
 pub(crate) fn apply_rail_context(model_context: &mut ModelContext) {
-    if let Some(messages) = crate::single_agent::rail_writeback::take_context_messages() {
+    if let Some(messages) = crate::agent::api::rail_writeback::take_context_messages() {
         match serde_json::from_value::<Vec<BaseMessage>>(messages) {
             Ok(updated) => {
                 log::info!(
@@ -691,7 +691,7 @@ mod tests_moved {
                 msg("assistant", "（已向 SA 询问 POI 序号，等待用户选择。）"),
             ])
             .unwrap();
-            crate::single_agent::rail_writeback::stash_context_messages(mutated);
+            crate::agent::api::rail_writeback::stash_context_messages(mutated);
 
             self::apply_rail_context(&mut model_context);
 

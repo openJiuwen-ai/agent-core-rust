@@ -37,12 +37,12 @@ use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelReque
 use crate::foundation::tool::tool_card::Tool;
 use crate::session::agent_session::AgentSessionApi;
 use crate::session::stream::OutputSchema;
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::base::BaseAgent;
-use crate::single_agent::legacy::base_agent::{LegacyBaseAgent, WorkflowItem};
-use crate::single_agent::legacy::config::LegacyReActAgentConfig;
-use crate::single_agent::react_agent::ReActAgent as ModernReActAgent;
-use crate::single_agent::react_agent_config::ReActAgentConfig;
+use crate::agent::api::agent_card::AgentCard;
+use crate::agent::api::base::BaseAgent;
+use crate::agent::single::legacy::base_agent::{LegacyBaseAgent, WorkflowItem};
+use crate::agent::single::legacy::config::LegacyReActAgentConfig;
+use crate::agent::single::react_agent::ReActAgent as ModernReActAgent;
+use crate::agent::api::react_agent_config::ReActAgentConfig;
 
 /// Build a [`LegacyReActAgentConfig`] (java static
 /// `LegacyReActAgent.createReActAgentConfig`).
@@ -324,7 +324,7 @@ pub type ReActAgent = LegacyReActAgent;
 mod tests {
     use super::*;
     use crate::common::constants::ControllerType;
-    use crate::single_agent::ability::AbilityManager;
+    use crate::agent::api::ability::AbilityManager;
 
     #[test]
     fn create_react_agent_config_sets_fields_and_defaults() {
@@ -359,7 +359,7 @@ mod tests {
     fn to_modern_config_maps_constrain_and_prompt_template() {
         let mut legacy = LegacyReActAgentConfig::default();
         legacy.constrain =
-            crate::single_agent::legacy::config::ConstrainConfig::new(Some(7), Some(3));
+            crate::agent::single::legacy::config::ConstrainConfig::new(Some(7), Some(3));
         let mut entry = HashMap::new();
         entry.insert("role".to_string(), "system".to_string());
         legacy.prompt_template = vec![entry];

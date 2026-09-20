@@ -27,8 +27,8 @@ use crate::controller::modules::event_handler::EventHandler;
 use crate::controller::modules::event_queue::EventQueue;
 use crate::controller::modules::task_manager::AsyncTaskManager;
 use crate::controller::modules::task_scheduler::TaskScheduler;
-use crate::single_agent::ability::BaseAbilityManager;
-use crate::single_agent::agent_card::AgentCard;
+use crate::agent::api::ability::BaseAbilityManager;
+use crate::agent::api::agent_card::AgentCard;
 
 impl Controller {
     /// Mirrors Java `ControllerAccess.initParallelComponents(...)`: backfills

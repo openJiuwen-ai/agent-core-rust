@@ -5,7 +5,7 @@
 //! class holding shared state (`agentConfig`, `tools`, `workflows`,
 //! `contextEngine`) + shared methods, with abstract `invoke`/`stream`. Rust
 //! has no field inheritance, so this is ported as a generic concrete struct
-//! [`LegacyBaseAgent<C>`] that subclasses ([`crate::single_agent::legacy::legacy_react_agent`],
+//! [`LegacyBaseAgent<C>`] that subclasses ([`crate::agent::single::legacy::legacy_react_agent`],
 //! controller agent) compose by value. The abstract `invoke`/`stream` live on
 //! each subclass (no polymorphic rust consumer; the legacy package is a
 //! deprecated java-only-consumer shim).
@@ -36,9 +36,9 @@ use crate::context_engine::context_engine_config::ContextEngineConfig;
 use crate::context_engine::engine::ContextEngine;
 use crate::foundation::tool::tool_card::Tool;
 use crate::runner::runner::Runner;
-use crate::single_agent::legacy::config::{AgentConfig, LegacyReActAgentConfig};
-use crate::single_agent::legacy::schema::PluginSchema;
-use crate::single_agent::legacy::workflow_factory::WorkflowFactory;
+use crate::agent::single::legacy::config::{AgentConfig, LegacyReActAgentConfig};
+use crate::agent::single::legacy::schema::PluginSchema;
+use crate::agent::single::legacy::workflow_factory::WorkflowFactory;
 
 /// Config accessor trait for legacy agents.
 ///

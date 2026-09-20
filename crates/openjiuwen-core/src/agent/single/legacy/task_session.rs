@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use crate::session::agent_session::{AgentCard, AgentSessionApi};
-use crate::single_agent::legacy::legacy_api;
+use crate::agent::single::legacy::legacy_api;
 
 /// Legacy session wrapper (`@Deprecated`).
 ///

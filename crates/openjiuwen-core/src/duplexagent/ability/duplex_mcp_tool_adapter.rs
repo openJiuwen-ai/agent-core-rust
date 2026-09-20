@@ -12,6 +12,8 @@
 //! per call — it is not stored here, which avoids a self-referential struct and
 //! keeps the adapter independent of the manager's lifetime.
 
+use crate::duplexagent::base::DuplexAgentRefExt;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -34,12 +36,12 @@ use crate::runner::resource::ResourceMgr;
 use crate::runner::runner::Runner;
 use crate::session::agent_session::TaskScopedAgentSessionApi;
 use crate::session::session::Session;
-use crate::single_agent::ability::{
+use crate::agent::api::ability::{
     parse_tool_args, Ability, AbilityManager, BaseAbilityManager, ToolExecutionEntry,
 };
-use crate::single_agent::ability_execution_error::AbilityExecutionError;
-use crate::single_agent::interrupt::ToolInterruptError;
-use crate::single_agent::rail::AgentCallbackContext;
+use crate::agent::api::ability_execution_error::AbilityExecutionError;
+use crate::agent::api::interrupt::ToolInterruptError;
+use crate::agent::api::rail::AgentCallbackContext;
 
 use super::tool_call_json_support::build_tool_message_content;
 
@@ -121,7 +123,7 @@ impl DuplexMcpToolAdapter {
         }
         if let Some(ctx) = ctx {
             if let Ok(inputs) = serde_json::from_value::<
-                crate::single_agent::rail::ToolCallInputsWithMeta,
+                crate::agent::api::rail::ToolCallInputsWithMeta,
             >(ctx.inputs.clone())
             {
                 if let Some(req) = inputs.tool_request_meta {

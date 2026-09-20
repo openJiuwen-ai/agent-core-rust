@@ -15,8 +15,8 @@ use crate::duplexagent::schema::gated_tool_barge_cancel_support::{
 };
 use crate::duplexagent::schema::gated_tool_cancel_ta_formatter::GatedToolCancelTaFormatter;
 use crate::duplexagent::schema::synthetic_ta_content::InFlightPlaceholderFormatter;
-use crate::single_agent::ability::AbilityManager;
-use crate::single_agent::agent_card::AgentCard;
+use crate::agent::api::ability::AbilityManager;
+use crate::agent::api::agent_card::AgentCard;
 
 /// Host-agent surface for orchestration/capability packages. Mirrors Java
 /// `DuplexHostAgent`.
@@ -113,7 +113,7 @@ pub trait DuplexHostAgent: Send + Sync {
     /// `AgentRef` owner). The concrete `DuplexReActAgent` overrides this to
     /// `Some(self)`; until it sinks, `None` means the react loop runs without
     /// before-invoke rails - faithful to the "trait-before-impl" deferral.
-    fn as_agent_ref(&self) -> Option<&dyn crate::single_agent::rail::AgentRef> {
+    fn as_agent_ref(&self) -> Option<&dyn crate::agent::api::rail::AgentRef> {
         None
     }
 

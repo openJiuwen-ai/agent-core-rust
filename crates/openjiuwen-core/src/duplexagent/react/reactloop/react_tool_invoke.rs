@@ -6,7 +6,7 @@
 use crate::foundation::llm::message::{BaseMessage, ToolMessage};
 use crate::foundation::llm::tool_call::ToolCall;
 use crate::foundation::tool::tool_info::ToolInfo;
-use crate::single_agent::rail::AgentCallbackContext;
+use crate::agent::api::rail::AgentCallbackContext;
 
 use super::react_loop_stream_support as stream;
 use super::react_loop_utils as utils;
@@ -19,7 +19,7 @@ use super::react_loop_utils as utils;
 /// takes no `ctx` / `agentTag`; rust dispatches tool instances by name only.
 pub(crate) async fn invoke_tools(
     ctx: &mut AgentCallbackContext<'_>,
-    ability_manager: &dyn crate::single_agent::ability::AbilityManager,
+    ability_manager: &dyn crate::agent::api::ability::AbilityManager,
     tool_calls: &[ToolCall],
     session: Option<&crate::session::agent_session::AgentSessionApi>,
     agent_tag: Option<&str>,
@@ -68,8 +68,8 @@ pub(crate) async fn invoke_tools(
     // Mirror Java `DuplexAbilityManager.mergeExtra(toolCtx, parentCtx)`: the
     // execute path stashed the tool ctx's extra onto rail_writeback; merge it
     // onto the live loop ctx (ctx is `&mut` here).
-    crate::single_agent::rail_writeback::apply_pending_extra(ctx);
-    if let Some(ff) = crate::single_agent::rail_writeback::take_parent_force_finish() {
+    crate::agent::api::rail_writeback::apply_pending_extra(ctx);
+    if let Some(ff) = crate::agent::api::rail_writeback::take_parent_force_finish() {
         ctx.request_force_finish(ff);
     }
     for tool_call in tool_calls {
@@ -77,7 +77,7 @@ pub(crate) async fn invoke_tools(
     }
     let mut tool_messages: Vec<ToolMessage> = Vec::new();
     for (i, entry) in entries.into_iter().enumerate() {
-        let crate::single_agent::ability::ToolExecutionEntry {
+        let crate::agent::api::ability::ToolExecutionEntry {
             result,
             tool_message,
         } = entry;

@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use crate::common::constants::ControllerType;
 use crate::foundation::llm::model_config::ModelConfig;
 use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
-use crate::single_agent::legacy::schema::{PluginSchema, WorkflowSchema};
+use crate::agent::single::legacy::schema::{PluginSchema, WorkflowSchema};
 
 /// Legacy agent configuration (base). Mirrors Java
 /// `com.openjiuwen.core.singleagent.legacy.config.AgentConfig`.

@@ -17,7 +17,7 @@ use crate::session::checkpointer::{
 };
 use crate::session::session::Session;
 use crate::session::stream::OutputSchema;
-use crate::single_agent::base::BaseAgent;
+use crate::agent::api::base::BaseAgent;
 
 /// Runner - the global runtime facade.
 ///
@@ -437,28 +437,21 @@ mod tests {
     use super::*;
     use crate::runner::resource::AgentFactory;
     use crate::runner::runner_config::MessageQueueType;
-    use crate::single_agent::ability::BaseAbilityManager;
-    use crate::single_agent::agent_card::AgentCard;
-    use crate::single_agent::prompt_builder::SystemPromptBuilder;
-    use crate::single_agent::rail::AgentRail;
+    use crate::agent::api::agent_card::AgentCard;
+    use crate::agent::api::rail::AgentRail;
     use async_trait::async_trait;
     use futures::StreamExt;
 
     /// Minimal `BaseAgent` impl for dispatch tests: echoes its inputs back on
-    /// `invoke`, and yields a single answer chunk on `stream`. Owns the
-    /// ability/prompt fields the trait requires accessors for.
+    /// `invoke`, and yields a single answer chunk on `stream`.
     struct EchoAgent {
         card: AgentCard,
-        ability: BaseAbilityManager,
-        prompt: SystemPromptBuilder,
     }
 
     impl EchoAgent {
         fn new(id: &str) -> Self {
             Self {
                 card: AgentCard::new(id, "Echo", "echo agent"),
-                ability: BaseAbilityManager::new(),
-                prompt: SystemPromptBuilder::new(),
             }
         }
     }
@@ -468,18 +461,7 @@ mod tests {
         fn card(&self) -> &AgentCard {
             &self.card
         }
-        fn ability_manager(&self) -> &BaseAbilityManager {
-            &self.ability
-        }
-        fn ability_manager_mut(&mut self) -> &mut BaseAbilityManager {
-            &mut self.ability
-        }
-        fn prompt_builder(&self) -> &SystemPromptBuilder {
-            &self.prompt
-        }
-        fn prompt_builder_mut(&mut self) -> &mut SystemPromptBuilder {
-            &mut self.prompt
-        }
+
         async fn register_rail(&mut self, _rail: Box<dyn AgentRail>) -> Result<(), BaseError> {
             Ok(())
         }

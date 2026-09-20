@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::foundation::llm::model_config::ModelConfig;
-use crate::single_agent::legacy::config::LegacyReActAgentConfig;
-use crate::single_agent::legacy::legacy_react_agent;
-use crate::single_agent::legacy::workflow_factory::WorkflowFactory;
+use crate::agent::single::legacy::config::LegacyReActAgentConfig;
+use crate::agent::single::legacy::legacy_react_agent;
+use crate::agent::single::legacy::workflow_factory::WorkflowFactory;
 
 /// Legacy compatibility facade for the single-agent module (`@Deprecated`).
 ///

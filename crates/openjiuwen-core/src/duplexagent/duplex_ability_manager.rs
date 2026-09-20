@@ -67,15 +67,15 @@ use crate::foundation::tool::mcp::McpServerConfig;
 use crate::foundation::tool::tool_card::{Tool, ToolCard};
 use crate::foundation::tool::tool_info::ToolInfo;
 use crate::session::session::Session;
-use crate::single_agent::ability::{
+use crate::agent::api::ability::{
     parse_tool_args, Ability, AbilityManager, AddAbilityResult, BaseAbilityManager,
     ToolExecutionEntry,
 };
-use crate::single_agent::ability_execution_error::AbilityExecutionError;
-use crate::single_agent::agent_card::AgentCard;
+use crate::agent::api::ability_execution_error::AbilityExecutionError;
+use crate::agent::api::agent_card::AgentCard;
 #[cfg(test)]
-use crate::single_agent::rail::SessionRef;
-use crate::single_agent::rail::{
+use crate::agent::api::rail::SessionRef;
+use crate::agent::api::rail::{
     AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, RailError, RailExecutor,
     RailOutcome, ToolCallInputsWithMeta,
 };
@@ -319,7 +319,7 @@ impl DuplexAbilityManager {
         let firer: Option<&dyn AgentCallbackFirer> = tool_ctx
             .agent
             .and_then(|a| a.as_base_agent())
-            .map(|b| b.agent_callback_manager() as &dyn AgentCallbackFirer);
+            .and_then(|b| b.callback_firer());
         let outcome = RailExecutor::execute(
             tool_ctx,
             Some(AgentCallbackEvent::BeforeToolCall),
@@ -358,7 +358,7 @@ impl DuplexAbilityManager {
                 // + msg were staged on `tool_ctx.inputs`. Still fire after so
                 // rails see the skip.
                 let synthetic =
-                    serde_json::from_value::<crate::single_agent::rail::ToolCallInputs>(
+                    serde_json::from_value::<crate::agent::api::rail::ToolCallInputs>(
                         tool_ctx.inputs.clone(),
                     )
                     .map(|i| ToolExecutionEntry {
@@ -429,13 +429,13 @@ impl DuplexAbilityManager {
 
         // JNI rails mutate a Java-side ctx copy; pull force-finish / suppress
         // back onto this tool_ctx (Java AbilityManager sees the same object).
-        let call_id = crate::single_agent::rail_writeback::call_id_from_inputs(&tool_ctx.inputs);
+        let call_id = crate::agent::api::rail_writeback::call_id_from_inputs(&tool_ctx.inputs);
         let call_id = if call_id.is_empty() {
             single_tool_call.id.clone().unwrap_or_default()
         } else {
             call_id
         };
-        crate::single_agent::rail_writeback::apply_to_tool_ctx(&call_id, tool_ctx);
+        crate::agent::api::rail_writeback::apply_to_tool_ctx(&call_id, tool_ctx);
 
         // Read back preferring `inputs` (mirrors java
         // `inputs.getToolResult() != null ? ... : result.getResult()`).
@@ -519,7 +519,7 @@ impl DuplexAbilityManager {
         // `_skip_tool` is internal and removed first, like Java's finally.
         let mut merged = tool_ctx.extra.clone();
         merged.remove(SKIP_TOOL_EXTRA_KEY);
-        crate::single_agent::rail_writeback::stash_extra(merged);
+        crate::agent::api::rail_writeback::stash_extra(merged);
         entry
     }
 
@@ -720,7 +720,7 @@ mod tests {
     use crate::foundation::tool::mcp::{McpClient, McpTool, McpToolCard, McpToolResult};
     use crate::runner::runner::Runner;
     use crate::session::agent_session::{AgentCard as SessionAgentCard, AgentSessionApi};
-    use crate::single_agent::rail::AgentRef;
+    use crate::agent::api::rail::AgentRef;
     use async_trait::async_trait;
     use serde_json::json;
 
@@ -1173,7 +1173,7 @@ mod tests {
     use crate::duplexagent::duplex_react_agent::DuplexReActAgent;
     use crate::duplexagent::react::ReactRuntimeConfig;
     use crate::session::agent_session::TaskScopedAgentSessionApi;
-    use crate::single_agent::react_agent_config::ReActAgentConfig;
+    use crate::agent::api::react_agent_config::ReActAgentConfig;
 
     fn sink_test_card() -> AgentCard {
         AgentCard::new("react-ctrl-1", "DuplexReActAgent", "test host")

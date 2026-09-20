@@ -20,3 +20,6 @@ pub use duplex_controller_api::DuplexControllerApi;
 pub use duplex_controller_config::{DuplexControllerConfig, RailRole, WorkerBgHistoryMode};
 pub use duplex_host_agent::DuplexHostAgent;
 pub use remote_tool_stream_tracker::RemoteToolStreamTracker;
+
+mod agent_ref_ext;
+pub use agent_ref_ext::DuplexAgentRefExt;

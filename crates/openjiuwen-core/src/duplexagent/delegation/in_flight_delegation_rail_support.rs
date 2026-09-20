@@ -15,7 +15,9 @@
 //!
 //! [`RemoteAgentDelegationRail`]: crate::duplexagent::delegation::remote_agent_delegation_rail::RemoteAgentDelegationRail
 //! [`InFlightLocalToolInterruptRail`]: crate::duplexagent::delegation::in_flight_local_tool_interrupt_rail::InFlightLocalToolInterruptRail
-//! [`AgentCallbackContext`]: crate::single_agent::rail::AgentCallbackContext
+//! [`AgentCallbackContext`]: crate::agent::api::rail::AgentCallbackContext
+
+use crate::duplexagent::base::DuplexAgentRefExt;
 
 use serde_json::Value;
 
@@ -27,7 +29,7 @@ use crate::duplexagent::schema::background_delegation_handoff::BackgroundDelegat
 use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::session::agent_session::AgentSessionApi;
-use crate::single_agent::rail::{AgentCallbackContext, AgentRef};
+use crate::agent::api::rail::{AgentCallbackContext, AgentRef};
 
 /// Whether a synthetic in-flight `T*A*` placeholder has already been committed
 /// for `call_id`. Mirrors Java
@@ -148,7 +150,6 @@ pub fn is_background_completion_enabled(ctx: &AgentCallbackContext) -> bool {
         .and_then(|a| a.as_duplex_host_agent())
         .and_then(|h| h.get_duplex_controller())
         .map(|c| c.config().enable_background_completion_event)
-        .or_else(|| ctx.agent.and_then(|a| a.as_controller_agent()).map(|_| false))
         .unwrap_or(false)
 }
 

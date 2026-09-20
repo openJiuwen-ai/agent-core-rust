@@ -10,12 +10,14 @@
 //! (rewriting tool args, publishing background events, force-finish) so the
 //! behaviour is testable without a JVM / emitter.
 
+use crate::duplexagent::base::DuplexAgentRefExt;
+
 use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{Map, Value};
 
 use crate::session::agent_session::AgentSessionApi;
-use crate::single_agent::rail::{AgentCallbackContext, AgentRail, ToolCallInputsWithMeta};
+use crate::agent::api::rail::{AgentCallbackContext, AgentRail, ToolCallInputsWithMeta};
 
 use super::background_delegation_event_publisher::BackgroundDelegationEventPublisher;
 use super::background_delegation_result_publisher::BackgroundDelegationResultPublisher;
@@ -386,7 +388,7 @@ pub(crate) fn write_tool_args(ctx: &AgentCallbackContext<'_>, rewritten: String)
         if let Some(Value::Object(call)) = inputs.base.tool_call.as_mut() {
             call.insert("arguments".to_string(), Value::String(rewritten));
         }
-        crate::single_agent::rail_writeback::stash_inputs(
+        crate::agent::api::rail_writeback::stash_inputs(
             serde_json::to_value(&inputs).unwrap_or(Value::Null),
         );
     }
@@ -542,7 +544,7 @@ fn ctx_extra_bool(ctx: &AgentCallbackContext<'_>, key: &str) {
     // `&mut`) — stash an extra key the manager drains via `apply_pending_extra`.
     let mut extra = std::collections::HashMap::new();
     extra.insert(key.to_string(), Value::Bool(true));
-    crate::single_agent::rail_writeback::stash_extra(extra);
+    crate::agent::api::rail_writeback::stash_extra(extra);
 }
 
 /// Request the `background_delegation_handoff` force-finish on the parent
@@ -551,9 +553,9 @@ fn ctx_extra_bool(ctx: &AgentCallbackContext<'_>, key: &str) {
 /// The rail ctx is `&`-borrowed, so the request crosses the rail-writeback
 /// channel (`stash_for_call` → parent force-finish slot → ReactLoop drain).
 fn stash_handoff_force_finish(call_id: &str) {
-    crate::single_agent::rail_writeback::stash_for_call(
+    crate::agent::api::rail_writeback::stash_for_call(
         call_id.to_string(),
-        crate::single_agent::rail_writeback::RailWriteback {
+        crate::agent::api::rail_writeback::RailWriteback {
             force_finish: Some(BackgroundDelegationHandoff::force_finish_result().into()),
             ..Default::default()
         },
@@ -1254,7 +1256,7 @@ mod tests {
         ctx.inputs = serde_json::to_value(&inputs).unwrap_or(Value::Null);
 
         HostDelegationRail.before_tool_call(&ctx).await;
-        crate::single_agent::rail_writeback::apply_pending_inputs(&mut ctx);
+        crate::agent::api::rail_writeback::apply_pending_inputs(&mut ctx);
         // The rail registered the delegation (args rewrite is stashed via
         // writeback, drained by the manager; registry row proves the hook ran).
         let reg = InFlightDelegationRegistry::get(&s, "c1").expect("host registered");

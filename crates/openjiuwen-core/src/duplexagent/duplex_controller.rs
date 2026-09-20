@@ -74,8 +74,8 @@ use crate::session::agent_session::{
 };
 use crate::session::checkpointer::SessionSnapshot;
 use crate::session::stream::OutputSchema;
-use crate::single_agent::ability::BaseAbilityManager;
-use crate::single_agent::agent_card::AgentCard;
+use crate::agent::api::ability::BaseAbilityManager;
+use crate::agent::api::agent_card::AgentCard;
 
 /// Duplex controller - assembles the duplex scheduler trio and exposes the
 /// matcher registry + parallel streaming surface. Mirrors Java
@@ -1616,7 +1616,7 @@ mod tests {
     use crate::duplexagent::matcher::match_context::MatchContext;
     use crate::duplexagent::matcher::AbstractTaskMatcher;
     use crate::foundation::llm::ToolCall;
-    use crate::single_agent::ability::AbilityManager;
+    use crate::agent::api::ability::AbilityManager;
     use async_trait::async_trait;
     use serde_json::{json, Value};
     use std::sync::Mutex as StdMutex;
@@ -1636,7 +1636,7 @@ mod tests {
         AssistantMessage, AssistantMessageChunk, BaseModelClient, Model, ModelClientConfig,
     };
     use crate::foundation::tool::tool_info::ToolInfo;
-    use crate::single_agent::react_agent_config::ReActAgentConfig;
+    use crate::agent::api::react_agent_config::ReActAgentConfig;
     use futures::stream::Stream;
     use std::pin::Pin;
 

@@ -3,6 +3,17 @@ use futures::Stream;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use crate::agent::api::ability::{AbilityManager, BaseAbilityManager};
+use crate::agent::api::agent_callback_manager::{AgentCallback, AgentCallbackManager};
+use crate::agent::api::agent_card::AgentCard;
+use crate::agent::api::base::BaseAgent;
+use crate::agent::api::prompt_builder::{PromptSection, SystemPromptBuilder};
+use crate::agent::api::rail::{
+    AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail, InvokeInputs,
+    ModelCallInputs,
+};
+use crate::agent::api::react_agent_config::ReActAgentConfig;
+use crate::agent::api::skills::{GitHubTree, SkillUtil};
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::context_engine::context::ModelContext;
 use crate::context_engine::engine::ContextEngine;
@@ -12,17 +23,6 @@ use crate::foundation::llm::model::Model;
 use crate::foundation::tool::tool_info::ToolInfo;
 use crate::session::session::{create_agent_session, Session};
 use crate::session::stream::OutputSchema;
-use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
-use crate::single_agent::agent_callback_manager::{AgentCallback, AgentCallbackManager};
-use crate::single_agent::agent_card::AgentCard;
-use crate::single_agent::base::BaseAgent;
-use crate::single_agent::prompt_builder::{PromptSection, SystemPromptBuilder};
-use crate::single_agent::rail::{
-    AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail, InvokeInputs,
-    ModelCallInputs,
-};
-use crate::single_agent::react_agent_config::ReActAgentConfig;
-use crate::single_agent::skills::{GitHubTree, SkillUtil};
 
 // Checkpoints are browser-visible. Preserve only known diagnostic categories,
 // never arbitrary provider text, response bodies, or credential-bearing URLs.
@@ -100,7 +100,11 @@ pub struct ReActAgent {
     memory_port: Option<Arc<dyn LongTermMemoryPort>>,
 }
 
-impl crate::single_agent::rail::AgentRef for ReActAgent {}
+impl crate::agent::api::rail::AgentRef for ReActAgent {
+    fn as_base_agent(&self) -> Option<&dyn BaseAgent> {
+        Some(self)
+    }
+}
 
 impl ReActAgent {
     pub fn new(card: AgentCard) -> Self {
@@ -213,7 +217,7 @@ impl ReActAgent {
             .join("\n\n");
 
         self.prompt_builder = SystemPromptBuilder::with_language_mode(
-            crate::single_agent::prompt_builder::DEFAULT_LANGUAGE,
+            crate::agent::api::prompt_builder::DEFAULT_LANGUAGE,
             &self.config.prompt_mode,
         );
         self.prompt_builder.add_section(PromptSection::single(
@@ -442,7 +446,7 @@ impl ReActAgent {
         model_name: &str,
         messages: &[BaseMessage],
         tools: Option<&[ToolInfo]>,
-        budget: Option<&crate::single_agent::runtime::budget::RequestBudget>,
+        budget: Option<&crate::agent::single::runtime::budget::RequestBudget>,
     ) -> Result<Option<AssistantMessage>, BaseError> {
         let mut attempt: u32 = 0;
         loop {
@@ -562,8 +566,8 @@ impl ReActAgent {
         model_name: &str,
         messages: &[BaseMessage],
         tools: Option<&[ToolInfo]>,
-        budget: Option<&crate::single_agent::runtime::budget::RequestBudget>,
-        text_sink: Option<&dyn crate::single_agent::runtime::ModelTextSink>,
+        budget: Option<&crate::agent::single::runtime::budget::RequestBudget>,
+        text_sink: Option<&dyn crate::agent::single::runtime::ModelTextSink>,
     ) -> Result<Option<AssistantMessage>, BaseError> {
         let mut attempt: u32 = 0;
         loop {
@@ -761,9 +765,9 @@ impl ReActAgent {
     /// cancellations and interrupted tools do not emit this success event.
     pub(crate) async fn durable_after_invoke(
         &self,
-        snapshot: &mut crate::single_agent::runtime::ExecutionSnapshot,
+        snapshot: &mut crate::agent::single::runtime::ExecutionSnapshot,
         output: &serde_json::Value,
-    ) -> crate::single_agent::runtime::Result<Option<serde_json::Value>> {
+    ) -> crate::agent::single::runtime::Result<Option<serde_json::Value>> {
         let mut ctx = AgentCallbackContext::new();
         ctx.extra = snapshot.react.as_ref().unwrap().callback_state.clone();
         ctx.inputs = serde_json::json!({"result":output});
@@ -792,11 +796,11 @@ impl ReActAgent {
 
     pub(crate) async fn durable_prepare_context(
         &self,
-        snapshot: &mut crate::single_agent::runtime::ExecutionSnapshot,
+        snapshot: &mut crate::agent::single::runtime::ExecutionSnapshot,
         tools: &[ToolInfo],
-        budget: &crate::single_agent::runtime::budget::RequestBudget,
-    ) -> crate::single_agent::runtime::Result<bool> {
-        crate::single_agent::runtime::context_pipeline::prepare(snapshot, tools, budget, &self.config.model_name,
+        budget: &crate::agent::single::runtime::budget::RequestBudget,
+    ) -> crate::agent::single::runtime::Result<bool> {
+        crate::agent::single::runtime::context_pipeline::prepare(snapshot, tools, budget, &self.config.model_name,
             crate::context_engine::processor::compressor::full_compact::FullCompactProcessorConfig {
                 model: self.config.model_config_obj.clone(), model_client: self.config.model_client_config.clone(),
                 ..Default::default()
@@ -809,11 +813,11 @@ impl ReActAgent {
 
     pub(crate) async fn durable_compact_context(
         &self,
-        snapshot: &mut crate::single_agent::runtime::ExecutionSnapshot,
+        snapshot: &mut crate::agent::single::runtime::ExecutionSnapshot,
         tools: &[ToolInfo],
-        budget: &crate::single_agent::runtime::budget::RequestBudget,
-    ) -> crate::single_agent::runtime::Result<bool> {
-        crate::single_agent::runtime::context_pipeline::compact(
+        budget: &crate::agent::single::runtime::budget::RequestBudget,
+    ) -> crate::agent::single::runtime::Result<bool> {
+        crate::agent::single::runtime::context_pipeline::compact(
             snapshot, tools, budget, &self.config.model_name,
             crate::context_engine::processor::compressor::full_compact::FullCompactProcessorConfig {
                 model: self.config.model_config_obj.clone(),
@@ -825,13 +829,13 @@ impl ReActAgent {
 
     pub(crate) async fn durable_model_step(
         &mut self,
-        snapshot: &mut crate::single_agent::runtime::ExecutionSnapshot,
+        snapshot: &mut crate::agent::single::runtime::ExecutionSnapshot,
         tools: &[ToolInfo],
         streaming: bool,
-        budget: &crate::single_agent::runtime::budget::RequestBudget,
-        text_sink: Option<&dyn crate::single_agent::runtime::ModelTextSink>,
-    ) -> crate::single_agent::runtime::Result<AssistantMessage> {
-        use crate::single_agent::runtime::{ErrorKind, RuntimeError};
+        budget: &crate::agent::single::runtime::budget::RequestBudget,
+        text_sink: Option<&dyn crate::agent::single::runtime::ModelTextSink>,
+    ) -> crate::agent::single::runtime::Result<AssistantMessage> {
+        use crate::agent::single::runtime::{ErrorKind, RuntimeError};
         self.ensure_llm()
             .map_err(|_| RuntimeError::new(ErrorKind::Provider, "model initialization failed"))?;
         self.llm.as_mut().unwrap().enable_runtime_diagnostics();
@@ -948,7 +952,7 @@ impl ReActAgent {
 
     pub(crate) fn durable_initial_messages(&self, query: &str) -> Vec<BaseMessage> {
         let mut context = ModelContext::new("durable", u32::MAX);
-        context.set_messages(vec![crate::single_agent::runtime::react::message(
+        context.set_messages(vec![crate::agent::single::runtime::react::message(
             "user",
             query.into(),
         )]);
@@ -978,6 +982,18 @@ impl ReActAgent {
 
     /// Core ReAct loop - invoke (non-streaming) mode.
     pub async fn react_loop_invoke(
+        &mut self,
+        session: &mut Session,
+        query: &str,
+    ) -> Result<serde_json::Value, BaseError> {
+        crate::agent::api::rail_writeback::bind_task_scope(
+            Some(uuid::Uuid::new_v4().to_string()),
+            self.react_loop_invoke_scoped(session, query),
+        )
+        .await
+    }
+
+    async fn react_loop_invoke_scoped(
         &mut self,
         session: &mut Session,
         query: &str,
@@ -1031,194 +1047,206 @@ impl ReActAgent {
             ctx.consume_force_finish().map(|ff| ff.result);
 
         if loop_result.is_none() {
-            for iteration in 0..self.config.max_iterations {
-                log::info!(
-                    "ReAct iteration {}/{}",
-                    iteration + 1,
-                    self.config.max_iterations
-                );
+            let outcome = crate::react_loop::ReActLoop::run(
+                0..self.config.max_iterations,
+                (&mut *self, &mut *session, context, ctx, tools),
+                |(agent, session, mut context, mut ctx, tools), iteration| async move {
+                    let mut loop_result = None;
+                    'iteration: {
+                        log::info!(
+                            "ReAct iteration {}/{}",
+                            iteration + 1,
+                            agent.config.max_iterations
+                        );
 
-                // injectPendingSteering: drain any steering instructions queued
-                // by a rail and inject them as a user message.
-                Self::inject_pending_steering(&ctx, &mut context).await;
+                        // injectPendingSteering: drain any steering instructions queued
+                        // by a rail and inject them as a user message.
+                        Self::inject_pending_steering(&ctx, &mut context).await;
 
-                // callModel (railed: BeforeModelCall -> invoke -> AfterModelCall,
-                // with OnModelException + retry on failure). On a terminal error
-                // (no retry requested) AfterInvoke still fires (java finally).
-                let model_outcome = match self.call_model(&mut ctx, &context, &tools).await {
-                    Ok(o) => o,
-                    Err(e) => {
-                        ctx.fire(
-                            AgentCallbackEvent::AfterInvoke,
-                            Some(&self.callback_manager as &dyn AgentCallbackFirer),
-                        )
-                        .await;
-                        return Err(e);
-                    }
-                };
+                        // callModel (railed: BeforeModelCall -> invoke -> AfterModelCall,
+                        // with OnModelException + retry on failure). On a terminal error
+                        // (no retry requested) AfterInvoke still fires (java finally).
+                        let model_outcome = match agent.call_model(&mut ctx, &context, &tools).await {
+                            Ok(o) => o,
+                            Err(e) => {
+                                ctx.fire(
+                                    AgentCallbackEvent::AfterInvoke,
+                                    Some(&agent.callback_manager as &dyn AgentCallbackFirer),
+                                )
+                                .await;
+                                return Err(e);
+                            }
+                        };
 
-                // Force-finish requested during the model call -> break.
-                if let Some(ff) = ctx.consume_force_finish() {
-                    loop_result = Some(ff.result);
-                    break;
-                }
-
-                let ai_message = match model_outcome {
-                    Some(msg) => msg,
-                    // Skipped (force-finish before body) is handled above; if we
-                    // reach here with None, treat as an empty answer.
-                    None => {
-                        loop_result = Some(serde_json::json!({
-                            "output": "",
-                            "result_type": "answer",
-                        }));
-                        break;
-                    }
-                };
-
-                // Add assistant message to context (preserving tool_calls and
-                // reasoning_content for the next LLM round).
-                context
-                    .add_message(BaseMessage {
-                        role: "assistant".to_string(),
-                        content: ai_message.content.clone(),
-                        name: None,
-                        tool_call_id: None,
-                        tool_calls: ai_message.tool_calls.clone(),
-                        reasoning_content: ai_message.reasoning_content.clone(),
-                        metadata: None,
-                    })
-                    .await;
-
-                if !ai_message.has_tool_calls() {
-                    loop_result = Some(serde_json::json!({
-                        "output": ai_message.content_str(),
-                        "result_type": "answer",
-                    }));
-                    break;
-                }
-
-                // Execute tool calls.
-                let tool_calls = ai_message.tool_calls.unwrap_or_default();
-
-                log::debug!(
-                    "react_loop tool_calls len={} iter={}",
-                    tool_calls.len(),
-                    iteration
-                );
-
-                for original in &tool_calls {
-                    let original_args = serde_json::from_str(&original.arguments)
-                        .unwrap_or(serde_json::Value::String(original.arguments.clone()));
-                    let original_json = serde_json::json!({"id":original.id,"name":original.name,"arguments":original.arguments});
-                    self.fire_tool_event(
-                        &mut ctx,
-                        AgentCallbackEvent::BeforeToolCall,
-                        &original_json,
-                        &original.name,
-                        &original_args,
-                        None,
-                        None,
-                        None,
-                    )
-                    .await;
-                    // Check immediately: later calls must never run after a stop.
-                    if ctx.has_force_finish_request() {
-                        break;
-                    }
-                    let effective = effective_tool_call(&ctx, original)?;
-                    let mut transcript = context.get_messages().to_vec();
-                    if let Some(message) =
-                        transcript.iter_mut().rev().find(|m| m.tool_calls.is_some())
-                    {
-                        if let Some(call) = message
-                            .tool_calls
-                            .as_mut()
-                            .and_then(|calls| calls.iter_mut().find(|c| c.id == original.id))
-                        {
-                            *call = effective.clone();
+                        // Force-finish requested during the model call -> break.
+                        if let Some(ff) = ctx.consume_force_finish() {
+                            loop_result = Some(ff.result);
+                            break 'iteration;
                         }
-                    }
-                    context.set_messages(transcript);
-                    let args: serde_json::Value = serde_json::from_str(&effective.arguments)
-                        .unwrap_or(serde_json::Value::String(effective.arguments.clone()));
-                    let tc_json = serde_json::json!({"id":effective.id,"name":effective.name,"arguments":effective.arguments});
-                    let tool_name = effective.name.as_str();
-                    let tc_id = effective.id.as_deref();
-                    let _ = session
-                        .write_stream(OutputSchema::tool_call(tool_name, args.clone(), tc_id))
-                        .await;
-                    let entries = self
-                        .ability_manager
-                        .execute(
-                            &ctx,
-                            std::slice::from_ref(&effective),
-                            Some(&*session),
-                            None,
-                        )
-                        .await;
-                    let entry = entries.first().ok_or_else(|| {
-                        build_error(StatusCode::AgentToolExecutionError, "Missing tool outcome")
-                    })?;
-                    let result = &entry.result;
-                    let tool_msg = &entry.tool_message;
-                    let result_str = serde_json::to_string(result).unwrap_or_default();
-                    let is_error = result.get("error").is_some();
-                    let schema =
-                        OutputSchema::tool_result(tool_name, &result_str, args.clone(), tc_id);
-                    let _ = session.write_stream(schema).await;
-                    let exception_msg = if is_error {
-                        result
-                            .get("error")
-                            .and_then(|e| e.as_str())
-                            .map(|s| s.to_string())
-                    } else {
-                        None
-                    };
-                    self.fire_tool_event(
-                        &mut ctx,
-                        if is_error {
-                            AgentCallbackEvent::OnToolException
-                        } else {
-                            AgentCallbackEvent::AfterToolCall
-                        },
-                        &tc_json,
-                        tool_name,
-                        &args,
-                        Some(result),
-                        tool_msg.as_ref().map(tool_msg_to_rail_json),
-                        exception_msg.as_deref(),
-                    )
-                    .await;
 
-                    // A rail may have replaced the ToolMessage (content and/or
-                    // metadata). Java rails mutate the same in-process object;
-                    // across the JNI rail boundary it has to be read back
-                    // explicitly, or the Context Hub ref keys written by
-                    // CmsPoiCaptureRail never reach the transcript.
-                    let tc_id = effective.id.as_deref().unwrap_or("");
-                    let effective_msg = tool_msg_after_rails(&ctx, tool_msg.as_ref(), tc_id);
-                    if let Some(msg) = effective_msg.as_ref() {
+                        let ai_message = match model_outcome {
+                            Some(msg) => msg,
+                            // Skipped (force-finish before body) is handled above; if we
+                            // reach here with None, treat as an empty answer.
+                            None => {
+                                loop_result = Some(serde_json::json!({
+                                    "output": "",
+                                    "result_type": "answer",
+                                }));
+                                break 'iteration;
+                            }
+                        };
+
+                        // Add assistant message to context (preserving tool_calls and
+                        // reasoning_content for the next LLM round).
                         context
                             .add_message(BaseMessage {
-                                role: "tool".to_string(),
-                                content: msg.content.clone(),
-                                name: msg.name.clone(),
-                                tool_call_id: Some(tc_id.to_string()),
-                                tool_calls: None,
-                                reasoning_content: None,
-                                metadata: msg.metadata.clone(),
+                                role: "assistant".to_string(),
+                                content: ai_message.content.clone(),
+                                name: None,
+                                tool_call_id: None,
+                                tool_calls: ai_message.tool_calls.clone(),
+                                reasoning_content: ai_message.reasoning_content.clone(),
+                                metadata: None,
                             })
                             .await;
-                    }
-                }
 
-                // Force-finish requested during tool execution -> break.
-                if let Some(ff) = ctx.consume_force_finish() {
-                    loop_result = Some(ff.result);
-                    break;
-                }
-            }
+                        if !ai_message.has_tool_calls() {
+                            loop_result = Some(serde_json::json!({
+                                "output": ai_message.content_str(),
+                                "result_type": "answer",
+                            }));
+                            break 'iteration;
+                        }
+
+                        // Execute tool calls.
+                        let tool_calls = ai_message.tool_calls.unwrap_or_default();
+
+                        log::debug!(
+                            "react_loop tool_calls len={} iter={}",
+                            tool_calls.len(),
+                            iteration
+                        );
+
+                        for original in &tool_calls {
+                            let original_args = serde_json::from_str(&original.arguments)
+                                .unwrap_or(serde_json::Value::String(original.arguments.clone()));
+                            let original_json = serde_json::json!({"id":original.id,"name":original.name,"arguments":original.arguments});
+                            agent.fire_tool_event(
+                                &mut ctx,
+                                AgentCallbackEvent::BeforeToolCall,
+                                &original_json,
+                                &original.name,
+                                &original_args,
+                                None,
+                                None,
+                                None,
+                            )
+                            .await;
+                            // Check immediately: later calls must never run after a stop.
+                            if ctx.has_force_finish_request() {
+                                break;
+                            }
+                            let effective = effective_tool_call(&ctx, original)?;
+                            let mut transcript = context.get_messages().to_vec();
+                            if let Some(message) =
+                                transcript.iter_mut().rev().find(|m| m.tool_calls.is_some())
+                            {
+                                if let Some(call) = message
+                                    .tool_calls
+                                    .as_mut()
+                                    .and_then(|calls| calls.iter_mut().find(|c| c.id == original.id))
+                                {
+                                    *call = effective.clone();
+                                }
+                            }
+                            context.set_messages(transcript);
+                            let args: serde_json::Value = serde_json::from_str(&effective.arguments)
+                                .unwrap_or(serde_json::Value::String(effective.arguments.clone()));
+                            let tc_json = serde_json::json!({"id":effective.id,"name":effective.name,"arguments":effective.arguments});
+                            let tool_name = effective.name.as_str();
+                            let tc_id = effective.id.as_deref();
+                            let _ = session
+                                .write_stream(OutputSchema::tool_call(tool_name, args.clone(), tc_id))
+                                .await;
+                            let entries = agent
+                                .ability_manager
+                                .execute(
+                                    &ctx,
+                                    std::slice::from_ref(&effective),
+                                    Some(&*session),
+                                    None,
+                                )
+                                .await;
+                            let entry = entries.first().ok_or_else(|| {
+                                build_error(StatusCode::AgentToolExecutionError, "Missing tool outcome")
+                            })?;
+                            let result = &entry.result;
+                            let tool_msg = &entry.tool_message;
+                            let result_str = serde_json::to_string(result).unwrap_or_default();
+                            let is_error = result.get("error").is_some();
+                            let schema =
+                                OutputSchema::tool_result(tool_name, &result_str, args.clone(), tc_id);
+                            let _ = session.write_stream(schema).await;
+                            let exception_msg = if is_error {
+                                result
+                                    .get("error")
+                                    .and_then(|e| e.as_str())
+                                    .map(|s| s.to_string())
+                            } else {
+                                None
+                            };
+                            agent.fire_tool_event(
+                                &mut ctx,
+                                if is_error {
+                                    AgentCallbackEvent::OnToolException
+                                } else {
+                                    AgentCallbackEvent::AfterToolCall
+                                },
+                                &tc_json,
+                                tool_name,
+                                &args,
+                                Some(result),
+                                tool_msg.as_ref().map(tool_msg_to_rail_json),
+                                exception_msg.as_deref(),
+                            )
+                            .await;
+
+                            // A rail may have replaced the ToolMessage (content and/or
+                            // metadata). Java rails mutate the same in-process object;
+                            // across the JNI rail boundary it has to be read back
+                            // explicitly, or the Context Hub ref keys written by
+                            // CmsPoiCaptureRail never reach the transcript.
+                            let tc_id = effective.id.as_deref().unwrap_or("");
+                            let effective_msg = tool_msg_after_rails(&ctx, tool_msg.as_ref(), tc_id);
+                            if let Some(msg) = effective_msg.as_ref() {
+                                context
+                                    .add_message(BaseMessage {
+                                        role: "tool".to_string(),
+                                        content: msg.content.clone(),
+                                        name: msg.name.clone(),
+                                        tool_call_id: Some(tc_id.to_string()),
+                                        tool_calls: None,
+                                        reasoning_content: None,
+                                        metadata: msg.metadata.clone(),
+                                    })
+                                    .await;
+                            }
+                        }
+
+                        // Force-finish requested during tool execution -> break.
+                        if let Some(ff) = ctx.consume_force_finish() {
+                            loop_result = Some(ff.result);
+                            break 'iteration;
+                        }
+                    }
+                    Ok::<_, BaseError>(((agent, session, context, ctx, tools), loop_result))
+                },
+            )
+            .await?;
+            let (_, _, _, returned_ctx, _) = outcome.state;
+            ctx = returned_ctx;
+            loop_result = outcome.output;
         }
 
         // AfterInvoke (java fires AFTER_INVOKE in a finally block).
@@ -1242,6 +1270,18 @@ impl ReActAgent {
 
     /// Core ReAct loop - stream mode.
     pub async fn react_loop_stream(
+        &mut self,
+        session: &mut Session,
+        query: &str,
+    ) -> Result<serde_json::Value, BaseError> {
+        crate::agent::api::rail_writeback::bind_task_scope(
+            Some(uuid::Uuid::new_v4().to_string()),
+            self.react_loop_stream_scoped(session, query),
+        )
+        .await
+    }
+
+    async fn react_loop_stream_scoped(
         &mut self,
         session: &mut Session,
         query: &str,
@@ -1293,223 +1333,235 @@ impl ReActAgent {
             ctx.consume_force_finish().map(|ff| ff.result);
 
         if loop_result.is_none() {
-            for iteration in 0..self.config.max_iterations {
-                log::debug!("react_loop_stream: iter={}", iteration);
+            let outcome = crate::react_loop::ReActLoop::run(
+                0..self.config.max_iterations,
+                (&mut *self, &mut *session, context, ctx, tools),
+                |(agent, session, mut context, mut ctx, tools), iteration| async move {
+                    let mut loop_result = None;
+                    'iteration: {
+                        log::debug!("react_loop_stream: iter={}", iteration);
 
-                // injectPendingSteering: drain any steering instructions queued
-                // by a rail and inject them as a user message.
-                Self::inject_pending_steering(&ctx, &mut context).await;
+                        // injectPendingSteering: drain any steering instructions queued
+                        // by a rail and inject them as a user message.
+                        Self::inject_pending_steering(&ctx, &mut context).await;
 
-                // callModel (railed streaming: BeforeModelCall -> stream ->
-                // AfterModelCall, chunks written to session, OnModelException +
-                // retry on failure). On a terminal error AfterInvoke still fires.
-                let model_outcome = match self
-                    .call_model_stream(&mut ctx, &context, &tools, session)
-                    .await
-                {
-                    Ok(o) => o,
-                    Err(e) => {
-                        ctx.fire(
-                            AgentCallbackEvent::AfterInvoke,
-                            Some(&self.callback_manager as &dyn AgentCallbackFirer),
-                        )
-                        .await;
-                        return Err(e);
-                    }
-                };
-
-                // Force-finish requested during the model call -> break.
-                if let Some(ff) = ctx.consume_force_finish() {
-                    loop_result = Some(ff.result);
-                    break;
-                }
-
-                let ai_message = match model_outcome {
-                    Some(msg) => msg,
-                    // Skipped (force-finish before body) is handled above; if we
-                    // reach here with None, treat as an empty answer.
-                    None => {
-                        loop_result = Some(serde_json::json!({
-                            "output": "",
-                            "result_type": "answer",
-                        }));
-                        break;
-                    }
-                };
-
-                context
-                    .add_message(BaseMessage {
-                        role: "assistant".to_string(),
-                        content: ai_message.content.clone(),
-                        name: None,
-                        tool_call_id: None,
-                        tool_calls: ai_message.tool_calls.clone(),
-                        reasoning_content: ai_message.reasoning_content.clone(),
-                        metadata: None,
-                    })
-                    .await;
-
-                if !ai_message.has_tool_calls() {
-                    let output = ai_message.content_str();
-                    let _ = session.write_stream(OutputSchema::answer(&output)).await;
-                    // post_agent_execute: persist the completed conversation (final
-                    // answer included) so a restart resumes from here. Mirrors
-                    // Python's post_agent_execute -> agent_storage.save(session).
-                    self.context_engine
-                        .update_context(session.get_session_id(), context);
-                    if let Err(e) = self.context_engine.save_contexts(session).await {
-                        log::warn!(
-                            "checkpointer save (answer) failed for session {}: {}",
-                            session.get_session_id(),
-                            e.message()
-                        );
-                    }
-                    loop_result = Some(serde_json::json!({
-                        "output": output,
-                        "result_type": "answer",
-                    }));
-                    break;
-                }
-
-                let tool_calls = ai_message.tool_calls.unwrap_or_default();
-
-                log::debug!(
-                    "react_loop_stream tool_calls len={} iter={}",
-                    tool_calls.len(),
-                    iteration
-                );
-
-                for original in &tool_calls {
-                    let original_args = serde_json::from_str(&original.arguments)
-                        .unwrap_or(serde_json::Value::String(original.arguments.clone()));
-                    let original_json = serde_json::json!({"id":original.id,"name":original.name,"arguments":original.arguments});
-                    self.fire_tool_event(
-                        &mut ctx,
-                        AgentCallbackEvent::BeforeToolCall,
-                        &original_json,
-                        &original.name,
-                        &original_args,
-                        None,
-                        None,
-                        None,
-                    )
-                    .await;
-                    // Check immediately: later calls must never run after a stop.
-                    if ctx.has_force_finish_request() {
-                        break;
-                    }
-                    let effective = effective_tool_call(&ctx, original)?;
-                    let mut transcript = context.get_messages().to_vec();
-                    if let Some(message) =
-                        transcript.iter_mut().rev().find(|m| m.tool_calls.is_some())
-                    {
-                        if let Some(call) = message
-                            .tool_calls
-                            .as_mut()
-                            .and_then(|calls| calls.iter_mut().find(|c| c.id == original.id))
+                        // callModel (railed streaming: BeforeModelCall -> stream ->
+                        // AfterModelCall, chunks written to session, OnModelException +
+                        // retry on failure). On a terminal error AfterInvoke still fires.
+                        let model_outcome = match agent
+                            .call_model_stream(&mut ctx, &context, &tools, session)
+                            .await
                         {
-                            *call = effective.clone();
+                            Ok(o) => o,
+                            Err(e) => {
+                                ctx.fire(
+                                    AgentCallbackEvent::AfterInvoke,
+                                    Some(&agent.callback_manager as &dyn AgentCallbackFirer),
+                                )
+                                .await;
+                                return Err(e);
+                            }
+                        };
+
+                        // Force-finish requested during the model call -> break.
+                        if let Some(ff) = ctx.consume_force_finish() {
+                            loop_result = Some(ff.result);
+                            break 'iteration;
                         }
-                    }
-                    context.set_messages(transcript);
-                    let args: serde_json::Value = serde_json::from_str(&effective.arguments)
-                        .unwrap_or(serde_json::Value::String(effective.arguments.clone()));
-                    let tc_json = serde_json::json!({"id":effective.id,"name":effective.name,"arguments":effective.arguments});
-                    let tool_name = effective.name.as_str();
-                    let tc_id = effective.id.as_deref();
-                    let _ = session
-                        .write_stream(OutputSchema::tool_call(tool_name, args.clone(), tc_id))
-                        .await;
-                    let entries = self
-                        .ability_manager
-                        .execute(
-                            &ctx,
-                            std::slice::from_ref(&effective),
-                            Some(&*session),
-                            None,
-                        )
-                        .await;
-                    let entry = entries.first().ok_or_else(|| {
-                        build_error(StatusCode::AgentToolExecutionError, "Missing tool outcome")
-                    })?;
-                    let result = &entry.result;
-                    let tool_msg = &entry.tool_message;
-                    let result_str = serde_json::to_string(result).unwrap_or_default();
-                    let is_error = result.get("error").is_some();
-                    let schema =
-                        OutputSchema::tool_result(tool_name, &result_str, args.clone(), tc_id);
-                    let _ = session.write_stream(schema).await;
 
-                    // Fire AFTER_TOOL_CALL (or ON_TOOL_EXCEPTION if the result is
-                    // an error) so JiuwenSaAgent can emit the tool_result card.
-                    let exception_msg = if is_error {
-                        result
-                            .get("error")
-                            .and_then(|e| e.as_str())
-                            .map(|s| s.to_string())
-                    } else {
-                        None
-                    };
-                    self.fire_tool_event(
-                        &mut ctx,
-                        if is_error {
-                            AgentCallbackEvent::OnToolException
-                        } else {
-                            AgentCallbackEvent::AfterToolCall
-                        },
-                        &tc_json,
-                        tool_name,
-                        &args,
-                        Some(result),
-                        tool_msg.as_ref().map(tool_msg_to_rail_json),
-                        exception_msg.as_deref(),
-                    )
-                    .await;
+                        let ai_message = match model_outcome {
+                            Some(msg) => msg,
+                            // Skipped (force-finish before body) is handled above; if we
+                            // reach here with None, treat as an empty answer.
+                            None => {
+                                loop_result = Some(serde_json::json!({
+                                    "output": "",
+                                    "result_type": "answer",
+                                }));
+                                break 'iteration;
+                            }
+                        };
 
-                    // A rail may have replaced the ToolMessage (content and/or
-                    // metadata). Java rails mutate the same in-process object;
-                    // across the JNI rail boundary it has to be read back
-                    // explicitly, or the Context Hub ref keys written by
-                    // CmsPoiCaptureRail never reach the transcript.
-                    let tc_id = effective.id.as_deref().unwrap_or("");
-                    let effective_msg = tool_msg_after_rails(&ctx, tool_msg.as_ref(), tc_id);
-                    if let Some(msg) = effective_msg.as_ref() {
                         context
                             .add_message(BaseMessage {
-                                role: "tool".to_string(),
-                                content: msg.content.clone(),
-                                name: msg.name.clone(),
-                                tool_call_id: Some(tc_id.to_string()),
-                                tool_calls: None,
-                                reasoning_content: None,
-                                metadata: msg.metadata.clone(),
+                                role: "assistant".to_string(),
+                                content: ai_message.content.clone(),
+                                name: None,
+                                tool_call_id: None,
+                                tool_calls: ai_message.tool_calls.clone(),
+                                reasoning_content: ai_message.reasoning_content.clone(),
+                                metadata: None,
                             })
                             .await;
+
+                        if !ai_message.has_tool_calls() {
+                            let output = ai_message.content_str();
+                            let _ = session.write_stream(OutputSchema::answer(&output)).await;
+                            // post_agent_execute: persist the completed conversation (final
+                            // answer included) so a restart resumes from here. Mirrors
+                            // Python's post_agent_execute -> agent_storage.save(session).
+                            agent.context_engine
+                                .update_context(session.get_session_id(), context.clone());
+                            if let Err(e) = agent.context_engine.save_contexts(session).await {
+                                log::warn!(
+                                    "checkpointer save (answer) failed for session {}: {}",
+                                    session.get_session_id(),
+                                    e.message()
+                                );
+                            }
+                            loop_result = Some(serde_json::json!({
+                                "output": output,
+                                "result_type": "answer",
+                            }));
+                            break 'iteration;
+                        }
+
+                        let tool_calls = ai_message.tool_calls.unwrap_or_default();
+
+                        log::debug!(
+                            "react_loop_stream tool_calls len={} iter={}",
+                            tool_calls.len(),
+                            iteration
+                        );
+
+                        for original in &tool_calls {
+                            let original_args = serde_json::from_str(&original.arguments)
+                                .unwrap_or(serde_json::Value::String(original.arguments.clone()));
+                            let original_json = serde_json::json!({"id":original.id,"name":original.name,"arguments":original.arguments});
+                            agent.fire_tool_event(
+                                &mut ctx,
+                                AgentCallbackEvent::BeforeToolCall,
+                                &original_json,
+                                &original.name,
+                                &original_args,
+                                None,
+                                None,
+                                None,
+                            )
+                            .await;
+                            // Check immediately: later calls must never run after a stop.
+                            if ctx.has_force_finish_request() {
+                                break;
+                            }
+                            let effective = effective_tool_call(&ctx, original)?;
+                            let mut transcript = context.get_messages().to_vec();
+                            if let Some(message) =
+                                transcript.iter_mut().rev().find(|m| m.tool_calls.is_some())
+                            {
+                                if let Some(call) = message
+                                    .tool_calls
+                                    .as_mut()
+                                    .and_then(|calls| calls.iter_mut().find(|c| c.id == original.id))
+                                {
+                                    *call = effective.clone();
+                                }
+                            }
+                            context.set_messages(transcript);
+                            let args: serde_json::Value = serde_json::from_str(&effective.arguments)
+                                .unwrap_or(serde_json::Value::String(effective.arguments.clone()));
+                            let tc_json = serde_json::json!({"id":effective.id,"name":effective.name,"arguments":effective.arguments});
+                            let tool_name = effective.name.as_str();
+                            let tc_id = effective.id.as_deref();
+                            let _ = session
+                                .write_stream(OutputSchema::tool_call(tool_name, args.clone(), tc_id))
+                                .await;
+                            let entries = agent
+                                .ability_manager
+                                .execute(
+                                    &ctx,
+                                    std::slice::from_ref(&effective),
+                                    Some(&*session),
+                                    None,
+                                )
+                                .await;
+                            let entry = entries.first().ok_or_else(|| {
+                                build_error(StatusCode::AgentToolExecutionError, "Missing tool outcome")
+                            })?;
+                            let result = &entry.result;
+                            let tool_msg = &entry.tool_message;
+                            let result_str = serde_json::to_string(result).unwrap_or_default();
+                            let is_error = result.get("error").is_some();
+                            let schema =
+                                OutputSchema::tool_result(tool_name, &result_str, args.clone(), tc_id);
+                            let _ = session.write_stream(schema).await;
+
+                            // Fire AFTER_TOOL_CALL (or ON_TOOL_EXCEPTION if the result is
+                            // an error) so JiuwenSaAgent can emit the tool_result card.
+                            let exception_msg = if is_error {
+                                result
+                                    .get("error")
+                                    .and_then(|e| e.as_str())
+                                    .map(|s| s.to_string())
+                            } else {
+                                None
+                            };
+                            agent.fire_tool_event(
+                                &mut ctx,
+                                if is_error {
+                                    AgentCallbackEvent::OnToolException
+                                } else {
+                                    AgentCallbackEvent::AfterToolCall
+                                },
+                                &tc_json,
+                                tool_name,
+                                &args,
+                                Some(result),
+                                tool_msg.as_ref().map(tool_msg_to_rail_json),
+                                exception_msg.as_deref(),
+                            )
+                            .await;
+
+                            // A rail may have replaced the ToolMessage (content and/or
+                            // metadata). Java rails mutate the same in-process object;
+                            // across the JNI rail boundary it has to be read back
+                            // explicitly, or the Context Hub ref keys written by
+                            // CmsPoiCaptureRail never reach the transcript.
+                            let tc_id = effective.id.as_deref().unwrap_or("");
+                            let effective_msg = tool_msg_after_rails(&ctx, tool_msg.as_ref(), tc_id);
+                            if let Some(msg) = effective_msg.as_ref() {
+                                context
+                                    .add_message(BaseMessage {
+                                        role: "tool".to_string(),
+                                        content: msg.content.clone(),
+                                        name: msg.name.clone(),
+                                        tool_call_id: Some(tc_id.to_string()),
+                                        tool_calls: None,
+                                        reasoning_content: None,
+                                        metadata: msg.metadata.clone(),
+                                    })
+                                    .await;
+                            }
+                        }
+
+                        // Force-finish requested during tool execution -> break.
+                        if let Some(ff) = ctx.consume_force_finish() {
+                            loop_result = Some(ff.result);
+                            break 'iteration;
+                        }
+
+                        // after_tool_call: persist conversation (assistant tool_calls +
+                        // tool results) so an interrupt/crash mid-loop resumes from the
+                        // last completed tool round, not from scratch. Mirrors Python's
+                        // save_contexts(session) calls after each tool round. Clone into
+                        // the engine (the local `context` stays alive for the next
+                        // iteration) - ModelContext is cheap to clone (Vec of messages).
+                        agent.context_engine
+                            .update_context(session.get_session_id(), context.clone());
+                        if let Err(e) = agent.context_engine.save_contexts(session).await {
+                            log::warn!(
+                                "checkpointer save (tool round) failed for session {}: {}",
+                                session.get_session_id(),
+                                e.message()
+                            );
+                        }
                     }
-                }
-
-                // Force-finish requested during tool execution -> break.
-                if let Some(ff) = ctx.consume_force_finish() {
-                    loop_result = Some(ff.result);
-                    break;
-                }
-
-                // after_tool_call: persist conversation (assistant tool_calls +
-                // tool results) so an interrupt/crash mid-loop resumes from the
-                // last completed tool round, not from scratch. Mirrors Python's
-                // save_contexts(session) calls after each tool round. Clone into
-                // the engine (the local `context` stays alive for the next
-                // iteration) - ModelContext is cheap to clone (Vec of messages).
-                self.context_engine
-                    .update_context(session.get_session_id(), context.clone());
-                if let Err(e) = self.context_engine.save_contexts(session).await {
-                    log::warn!(
-                        "checkpointer save (tool round) failed for session {}: {}",
-                        session.get_session_id(),
-                        e.message()
-                    );
-                }
-            }
+                    Ok::<_, BaseError>(((agent, session, context, ctx, tools), loop_result))
+                },
+            )
+            .await?;
+            let (_, _, _, returned_ctx, _) = outcome.state;
+            ctx = returned_ctx;
+            loop_result = outcome.output;
         }
 
         // AfterInvoke (java fires AFTER_INVOKE in a finally block).
@@ -1671,26 +1723,6 @@ impl BaseAgent for ReActAgent {
     fn card(&self) -> &AgentCard {
         &self.card
     }
-    fn ability_manager(&self) -> &BaseAbilityManager {
-        &self.ability_manager
-    }
-    fn ability_manager_mut(&mut self) -> &mut BaseAbilityManager {
-        &mut self.ability_manager
-    }
-    fn prompt_builder(&self) -> &SystemPromptBuilder {
-        &self.prompt_builder
-    }
-    fn prompt_builder_mut(&mut self) -> &mut SystemPromptBuilder {
-        &mut self.prompt_builder
-    }
-
-    fn agent_callback_manager(&self) -> &AgentCallbackManager {
-        &self.callback_manager
-    }
-
-    fn agent_callback_manager_mut(&mut self) -> &mut AgentCallbackManager {
-        &mut self.callback_manager
-    }
 
     /// Mirrors java `BaseAgent.configure(Object)`. The trait dispatch path
     /// takes a `serde_json::Value` (object-safe; java `Object`); the concrete
@@ -1766,7 +1798,7 @@ impl BaseAgent for ReActAgent {
         let key = rail as *const dyn AgentRail as *const () as usize;
         let removed = self.callback_manager.unregister_rail_by_key(key);
         if let Some(mut r) = removed {
-            r.uninit(self as &dyn crate::single_agent::rail::AgentRef);
+            r.uninit(self as &dyn crate::agent::api::rail::AgentRef);
             // Drop the rail's tools from the ability manager (java parity).
             for tool in r.tools() {
                 self.ability_manager.remove(tool.name());
@@ -1792,7 +1824,7 @@ impl BaseAgent for ReActAgent {
     async fn register_rail(&mut self, mut rail: Box<dyn AgentRail>) -> Result<(), BaseError> {
         // `init` receives the agent as an opaque `AgentRef` (Java: `init(Object
         // agent)`). ReActAgent implements the empty AgentRef marker trait.
-        rail.init(self as &dyn crate::single_agent::rail::AgentRef);
+        rail.init(self as &dyn crate::agent::api::rail::AgentRef);
         // Add the rail's tools to the ability manager (java `BaseAgent.registerRail`
         // loops `rail.tools()` into `abilityManager.add`).
         for tool in rail.tools() {
@@ -1860,6 +1892,35 @@ impl BaseAgent for ReActAgent {
 
         Box::pin(tokio_stream::wrappers::ReceiverStream::new(rx))
     }
+    fn callback_firer(&self) -> Option<&dyn crate::agent::api::rail::AgentCallbackFirer> {
+        Some(&self.callback_manager)
+    }
+}
+
+impl ReActAgent {
+    pub fn ability_manager(&self) -> &BaseAbilityManager {
+        &self.ability_manager
+    }
+
+    pub fn ability_manager_mut(&mut self) -> &mut BaseAbilityManager {
+        &mut self.ability_manager
+    }
+
+    pub fn prompt_builder(&self) -> &SystemPromptBuilder {
+        &self.prompt_builder
+    }
+
+    pub fn prompt_builder_mut(&mut self) -> &mut SystemPromptBuilder {
+        &mut self.prompt_builder
+    }
+
+    pub fn agent_callback_manager(&self) -> &AgentCallbackManager {
+        &self.callback_manager
+    }
+
+    pub fn agent_callback_manager_mut(&mut self) -> &mut AgentCallbackManager {
+        &mut self.callback_manager
+    }
 }
 
 #[cfg(test)]
@@ -1891,11 +1952,11 @@ mod tests {
         );
     }
     use super::*;
+    use crate::agent::api::prompt_builder::PromptSection;
+    use crate::agent::api::rail::SteeringQueue;
     use crate::foundation::llm::client::BaseModelClient;
     use crate::foundation::llm::model_request_config::ModelClientConfig;
     use crate::foundation::tool::tool_card::ToolCard;
-    use crate::single_agent::prompt_builder::PromptSection;
-    use crate::single_agent::rail::SteeringQueue;
     use std::sync::{Arc, Mutex};
 
     /// Build a config with the given system-role prompt content, prompt mode,
@@ -2572,6 +2633,129 @@ mod tests {
                 AgentCallbackEvent::AfterInvoke,
             ]
         );
+    }
+
+    struct ToolThenAnswerClient {
+        responses: Mutex<std::collections::VecDeque<AssistantMessage>>,
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl ToolThenAnswerClient {
+        fn next(&self, messages: &[BaseMessage]) -> AssistantMessage {
+            let round = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if round == 1 {
+                assert!(messages.iter().any(|message| message.role == "tool"
+                    && message.tool_call_id.as_deref() == Some("echo-call")));
+            }
+            self.responses
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("no model call after final answer")
+        }
+    }
+
+    #[async_trait]
+    impl BaseModelClient for ToolThenAnswerClient {
+        async fn invoke(
+            &self,
+            _model: &str,
+            messages: &[BaseMessage],
+            _tools: Option<&[ToolInfo]>,
+        ) -> Result<AssistantMessage, BaseError> {
+            Ok(self.next(messages))
+        }
+        fn stream(
+            &self,
+            _model: &str,
+            messages: &[BaseMessage],
+            _tools: Option<&[ToolInfo]>,
+        ) -> Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>> {
+            let response = self.next(messages);
+            let mut chunk = AssistantMessageChunk::empty();
+            chunk.content = Some(response.content_str());
+            chunk.tool_calls = response.tool_calls;
+            Box::pin(futures::stream::iter([Ok(chunk)]))
+        }
+    }
+
+    #[tokio::test]
+    async fn shared_driver_preserves_tool_rounds_in_invoke_and_stream() {
+        use crate::foundation::llm::tool_call::ToolCall;
+        use crate::foundation::tool::tool_card::Tool;
+        struct EchoTool(ToolCard, Arc<std::sync::atomic::AtomicUsize>);
+        #[async_trait]
+        impl Tool for EchoTool {
+            fn card(&self) -> &ToolCard {
+                &self.0
+            }
+            async fn invoke(
+                &self,
+                _inputs: serde_json::Value,
+            ) -> Result<serde_json::Value, BaseError> {
+                self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(serde_json::json!("echo result"))
+            }
+        }
+        for streaming in [false, true] {
+            let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let tool_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let mut first = AssistantMessage::new("");
+            first.tool_calls = Some(vec![ToolCall::new("echo-call", "echo", "{}")]);
+            let mut agent = ReActAgent::new(AgentCard::new("loop-adapter", "loop", ""));
+            agent.set_llm(Some(Model::with_client(
+                Box::new(ToolThenAnswerClient {
+                    responses: Mutex::new([first, AssistantMessage::new("done")].into()),
+                    calls: calls.clone(),
+                }),
+                ModelClientConfig::new("OpenAI", "stub", "https://stub/v1"),
+                None,
+            )));
+            agent.ability_manager_mut().add_tool(Arc::new(EchoTool(
+                ToolCard::new("echo", "echo", ""),
+                tool_calls.clone(),
+            )));
+            let mut session = create_agent_session(None, Some("loop-adapter"));
+            let result = if streaming {
+                agent.react_loop_stream(&mut session, "echo").await
+            } else {
+                agent.react_loop_invoke(&mut session, "echo").await
+            }
+            .unwrap();
+            assert_eq!(result["output"], "done");
+            assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+            assert_eq!(tool_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn zero_iteration_budget_still_fires_lifecycle_without_model() {
+        for streaming in [false, true] {
+            let mut agent = ReActAgent::new(AgentCard::new("zero-budget", "loop", ""));
+            agent.config.max_iterations = 0;
+            let events = Arc::new(Mutex::new(Vec::new()));
+            agent
+                .register_rail(Box::new(InvokeRail {
+                    events: events.clone(),
+                }))
+                .await
+                .unwrap();
+            let mut session = create_agent_session(None, Some("zero-budget"));
+            let result = if streaming {
+                agent.react_loop_stream(&mut session, "hello").await
+            } else {
+                agent.react_loop_invoke(&mut session, "hello").await
+            }
+            .unwrap();
+            assert_eq!(result["result_type"], "error");
+            assert_eq!(
+                *events.lock().unwrap(),
+                [
+                    AgentCallbackEvent::BeforeInvoke,
+                    AgentCallbackEvent::AfterInvoke
+                ]
+            );
+        }
     }
 }
 

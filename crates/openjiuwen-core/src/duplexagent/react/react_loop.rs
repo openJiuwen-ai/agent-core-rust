@@ -37,6 +37,9 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
+use crate::agent::api::base::BaseAgent;
+use crate::agent::api::rail::{AgentCallbackContext, AgentCallbackEvent, InvokeInputs};
+use crate::agent::api::react_agent_config::ReActAgentConfig;
 use crate::context_engine::context::ModelContext;
 use crate::context_engine::engine::ContextEngine;
 use crate::duplexagent::delegation::superseded_host_task_store::SupersededHostTaskStore;
@@ -54,9 +57,6 @@ use crate::foundation::llm::tool_call::ToolCall;
 #[cfg(test)]
 use crate::foundation::llm::usage::UsageMetadata;
 use crate::foundation::tool::tool_info::ToolInfo;
-use crate::single_agent::base::BaseAgent;
-use crate::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent, InvokeInputs};
-use crate::single_agent::react_agent_config::ReActAgentConfig;
 // `invoke_plan_model_only` deps - the speculative plan-model path wired by
 // `RoutingEventHandler`'s parallel-coordination branch.
 use crate::controller::schema::event::InputEvent;
@@ -434,8 +434,8 @@ impl ReactLoop {
         event: &InputEvent,
         session: &crate::session::agent_session::AgentSessionApi,
         context_engine: &mut ContextEngine,
-        ability_manager: &dyn crate::single_agent::ability::AbilityManager,
-        agent_owner: Option<&dyn crate::single_agent::rail::AgentRef>,
+        ability_manager: &dyn crate::agent::api::ability::AbilityManager,
+        agent_owner: Option<&dyn crate::agent::api::rail::AgentRef>,
     ) -> Result<LlmPendingResult, String> {
         let query = MatcherQueryUtils::extract_query(event)
             .map_err(|e| format!("invoke_plan_model_only failed: {}", e))?;
@@ -480,10 +480,8 @@ impl ReactLoop {
             session,
             &ctx_snapshot,
         );
-        ctx.extra.insert(
-            "react_user_query".to_string(),
-            Value::String(query.clone()),
-        );
+        ctx.extra
+            .insert("react_user_query".to_string(), Value::String(query.clone()));
         super::reactloop::react_model_invoke::stamp_model_call_iteration(&mut ctx, 1);
         // Java passes a null event emitter + null stream tracker: the
         // speculative body never streams, so both are inert placeholders.
@@ -537,15 +535,15 @@ impl ReactLoop {
         &self,
         ctx: &mut AgentCallbackContext<'a>,
         model_context: &mut ModelContext,
-        mut query: String,
-        ability_manager: &dyn crate::single_agent::ability::AbilityManager,
+        query: String,
+        ability_manager: &dyn crate::agent::api::ability::AbilityManager,
         session: Option<&crate::session::agent_session::AgentSessionApi>,
         agent_tag: &str,
         config: &ReActAgentConfig,
         start_iteration: i32,
         first_ai_message: Option<AssistantMessage>,
         ua_pair_pre_committed: bool,
-        agent_owner: Option<&'a dyn crate::single_agent::rail::AgentRef>,
+        agent_owner: Option<&'a dyn crate::agent::api::rail::AgentRef>,
         context_engine: Option<Arc<tokio::sync::Mutex<ContextEngine>>>,
     ) -> Result<Value, String> {
         // B5b: derive the host agent (as a `BaseAgent` firer) so rail events
@@ -554,7 +552,7 @@ impl ReactLoop {
         // to `fire_before_invoke`; here it is reused at the model-call fire sites
         // (and, in 1b, the tool-call / exception sites).
         let agent: Option<&dyn BaseAgent> = agent_owner.and_then(|a| a.as_base_agent());
-        let mut stream_tracker =
+        let stream_tracker =
             crate::duplexagent::base::remote_tool_stream_tracker::RemoteToolStreamTracker::new();
         // Java e1bcdeb8 removed the pending-A AFTER_MODEL replay entirely:
         // the plan/speculative call already fired AFTER_MODEL inside
@@ -565,7 +563,7 @@ impl ReactLoop {
         let had_first_ai_message = first_ai_message.is_some();
         let event_emitter =
             super::reactloop::react_loop_stream_support::resolve_stream_event_emitter(ctx);
-        let mut carry = super::reactloop::react_loop_stages::Carry {
+        let carry = super::reactloop::react_loop_stages::Carry {
             query,
             ai_message: first_ai_message,
             ua_pair_committed: ua_pair_pre_committed,
@@ -593,27 +591,36 @@ impl ReactLoop {
                 .map(|s| s.session_id().to_string())
                 .unwrap_or_else(|| model_context.session_id().to_string())
         };
-        let mut iteration = start_iteration;
-        while iteration < iteration_limit {
-            // Same gate as after_model (mirrors Java `plannedAtStart`): tool
-            // calls planned by the previous model response must still run after
-            // a barge T*A*, so force-finish on host supersession only when no
-            // valid planned calls exist at iteration start.
-            let planned_at_start: Vec<ToolCall> = match carry.ai_message.as_ref() {
-                Some(ai) => match ai.tool_calls.as_deref() {
-                    Some(calls) => {
-                        super::reactloop::react_loop_utils::filter_valid_tool_calls(calls)
-                    }
-                    None => Vec::new(),
-                },
-                None => Vec::new(),
-            };
-            if planned_at_start.is_empty() {
-                // Force-finish on host supersession at iteration start. Java
-                // routes this through `finishForced` (FG-UA commit / BG-progress
-                // commit / staging flush), not a bare terminal emit.
-                let staging_ref: &[ToolMessage] = &carry.staging_t;
-                if let Some(superseded) =
+        // Duplex keeps its orchestration state; progression and termination
+        // are driven by the same independent loop used by Single Agent.
+        let context_engine_ref = context_engine.as_ref();
+        let event_emitter_ref = event_emitter.as_deref();
+        let stages_ref = &stages;
+        let engine_context_key_ref = &engine_context_key;
+        let outcome = crate::react_loop::ReActLoop::run(
+            start_iteration..iteration_limit,
+            (ctx, model_context, carry, stream_tracker),
+            |(ctx, model_context, mut carry, mut stream_tracker), iteration| async move {
+                let result: Result<Option<Value>, String> = async {
+                    // Same gate as after_model (mirrors Java `plannedAtStart`): tool
+                    // calls planned by the previous model response must still run after
+                    // a barge T*A*, so force-finish on host supersession only when no
+                    // valid planned calls exist at iteration start.
+                    let planned_at_start: Vec<ToolCall> = match carry.ai_message.as_ref() {
+                        Some(ai) => match ai.tool_calls.as_deref() {
+                            Some(calls) => {
+                                super::reactloop::react_loop_utils::filter_valid_tool_calls(calls)
+                            }
+                            None => Vec::new(),
+                        },
+                        None => Vec::new(),
+                    };
+                    if planned_at_start.is_empty() {
+                        // Force-finish on host supersession at iteration start. Java
+                        // routes this through `finishForced` (FG-UA commit / BG-progress
+                        // commit / staging flush), not a bare terminal emit.
+                        let staging_ref: &[ToolMessage] = &carry.staging_t;
+                        if let Some(superseded) =
                     super::reactloop::react_force_finish_support::force_finish_if_host_superseded(
                         ctx,
                         session,
@@ -623,12 +630,12 @@ impl ReactLoop {
                 {
                     let progress_assistant = carry.ai_message.clone();
                     let flush_base = carry.ai_message.as_ref().map(assistant_persist_base);
-                    return Ok(self
+                    return Ok(Some(self
                         .finish_forced(
                             ctx,
                             model_context,
                             session,
-                            event_emitter.as_deref(),
+                            event_emitter_ref,
                             &carry.query,
                             progress_assistant.as_ref(),
                             flush_base.as_ref(),
@@ -636,110 +643,112 @@ impl ReactLoop {
                             carry.ua_pair_committed,
                             &carry.staging_t,
                             iteration,
-                            context_engine.as_ref(),
+                            context_engine_ref,
                             ua_atomicity,
                             false,
                         )
-                        .await);
+                        .await));
                 }
-            }
-            let all_tools = ability_manager.list_tool_info();
-            let tools = self.resolve_tools_for_round(&all_tools);
-            super::reactloop::react_tool_invoke::log_tools(iteration, &tools);
-            log::info!("ReactLoop iteration {}/{}", iteration + 1, iteration_limit);
-            ctx.extra.insert(
-                "react_user_query".to_string(),
-                Value::String(carry.query.clone()),
-            );
+                    }
+                    let all_tools = ability_manager.list_tool_info();
+                    let tools = self.resolve_tools_for_round(&all_tools);
+                    super::reactloop::react_tool_invoke::log_tools(iteration, &tools);
+                    log::info!("ReactLoop iteration {}/{}", iteration + 1, iteration_limit);
+                    ctx.extra.insert(
+                        "react_user_query".to_string(),
+                        Value::String(carry.query.clone()),
+                    );
 
-            // Stage: obtain assistant (gated resume / railed model / pending AFTER_MODEL).
-            if let Some(result) = stages
-                .obtain_assistant(
-                    agent,
-                    ctx,
-                    model_context,
-                    &tools,
-                    config,
-                    session,
-                    event_emitter.as_deref(),
-                    &mut stream_tracker,
-                    iteration,
-                    &mut carry,
-                    context_engine.as_ref(),
-                )
-                .await?
-            {
-                return Ok(result);
-            }
-            let forced_after_model = carry.forced_after_model.take();
+                    // Stage: obtain assistant (gated resume / railed model / pending AFTER_MODEL).
+                    if let Some(result) = stages_ref
+                        .obtain_assistant(
+                            agent,
+                            ctx,
+                            model_context,
+                            &tools,
+                            config,
+                            session,
+                            event_emitter_ref,
+                            &mut stream_tracker,
+                            iteration,
+                            &mut carry,
+                            context_engine_ref,
+                        )
+                        .await?
+                    {
+                        return Ok(Some(result));
+                    }
+                    let forced_after_model = carry.forced_after_model.take();
 
-            let raw_calls: Vec<ToolCall> = carry
-                .ai_message
-                .as_ref()
-                .and_then(|a| a.tool_calls.clone())
-                .unwrap_or_default();
-            let mut valid_tool_calls =
-                super::reactloop::react_loop_utils::filter_valid_tool_calls(&raw_calls);
-            valid_tool_calls =
-                super::reactloop::react_tool_invoke::refine_tool_calls_before_execution(
-                    valid_tool_calls,
-                    ctx,
-                    &carry.query,
-                );
-            // Before log / UA persist / preregister / early-barge T*A*: empty ids
-            // are invisible to find_dangling_tool_calls and barge mirror.
-            super::reactloop::react_loop_utils::ensure_tool_call_ids(&mut valid_tool_calls);
-            // Mirrors Java ReactLoop 390-393: a background round clears
-            // unexpected tool calls when it is NOT a BG-policy round
-            // (speak-only progress) OR the policy forbids tool execution.
-            if rrc::is_background_completion_round()
-                && !valid_tool_calls.is_empty()
-                && (!self.round_policy().applies_background_completion_policy()
-                    || !self.background_completion_policy().allows_tool_execution())
-            {
-                log::warn!(
-                    "Background completion round ignoring unexpected tool calls: {}",
-                    super::reactloop::react_loop_utils::format_tool_calls(&valid_tool_calls)
-                );
-                valid_tool_calls = Vec::new();
-            }
-            ctx.extra.insert(
-                "react_user_query".to_string(),
-                Value::String(carry.query.clone()),
-            );
+                    let raw_calls: Vec<ToolCall> = carry
+                        .ai_message
+                        .as_ref()
+                        .and_then(|a| a.tool_calls.clone())
+                        .unwrap_or_default();
+                    let mut valid_tool_calls =
+                        super::reactloop::react_loop_utils::filter_valid_tool_calls(&raw_calls);
+                    valid_tool_calls =
+                        super::reactloop::react_tool_invoke::refine_tool_calls_before_execution(
+                            valid_tool_calls,
+                            ctx,
+                            &carry.query,
+                        );
+                    // Before log / UA persist / preregister / early-barge T*A*: empty ids
+                    // are invisible to find_dangling_tool_calls and barge mirror.
+                    super::reactloop::react_loop_utils::ensure_tool_call_ids(&mut valid_tool_calls);
+                    // Mirrors Java ReactLoop 390-393: a background round clears
+                    // unexpected tool calls when it is NOT a BG-policy round
+                    // (speak-only progress) OR the policy forbids tool execution.
+                    if rrc::is_background_completion_round()
+                        && !valid_tool_calls.is_empty()
+                        && (!self.round_policy().applies_background_completion_policy()
+                            || !self.background_completion_policy().allows_tool_execution())
+                    {
+                        log::warn!(
+                            "Background completion round ignoring unexpected tool calls: {}",
+                            super::reactloop::react_loop_utils::format_tool_calls(
+                                &valid_tool_calls
+                            )
+                        );
+                        valid_tool_calls = Vec::new();
+                    }
+                    ctx.extra.insert(
+                        "react_user_query".to_string(),
+                        Value::String(carry.query.clone()),
+                    );
 
-            // java: `fromPendingReplay = firstAiMessage != null && iteration == startIteration`.
-            let from_pending_replay = had_first_ai_message && iteration == start_iteration;
-            // log_llm_output takes `&BaseMessage`; project the AssistantMessage
-            // to role+content (tool_calls are logged separately via valid_tool_calls).
-            if let Some(ai) = carry.ai_message.as_ref() {
-                let ai_log_base = assistant_base(&ai.content_str());
-                super::reactloop::react_model_invoke::log_llm_output(
-                    session,
-                    iteration + 1,
-                    from_pending_replay,
-                    &ai_log_base,
-                    &valid_tool_calls,
-                    Some(ctx),
-                );
-            }
-            // Reusable BaseMessage view of the current model response for the
-            // force-finish / flush paths below (they take `Option<&BaseMessage>`).
-            let ai_base: Option<BaseMessage> = carry
-                .ai_message
-                .as_ref()
-                .map(|a| assistant_base(&a.content_str()));
+                    // java: `fromPendingReplay = firstAiMessage != null && iteration == startIteration`.
+                    let from_pending_replay = had_first_ai_message && iteration == start_iteration;
+                    // log_llm_output takes `&BaseMessage`; project the AssistantMessage
+                    // to role+content (tool_calls are logged separately via valid_tool_calls).
+                    if let Some(ai) = carry.ai_message.as_ref() {
+                        let ai_log_base = assistant_base(&ai.content_str());
+                        super::reactloop::react_model_invoke::log_llm_output(
+                            session,
+                            iteration + 1,
+                            from_pending_replay,
+                            &ai_log_base,
+                            &valid_tool_calls,
+                            Some(ctx),
+                        );
+                    }
+                    // Reusable BaseMessage view of the current model response for the
+                    // force-finish / flush paths below (they take `Option<&BaseMessage>`).
+                    let ai_base: Option<BaseMessage> = carry
+                        .ai_message
+                        .as_ref()
+                        .map(|a| assistant_base(&a.content_str()));
 
-            let host_superseded = session
+                    let host_superseded = session
                 .map(|s| {
                     super::reactloop::react_force_finish_support::is_current_host_superseded(s)
                 })
                 .unwrap_or(false);
-            // Planned toolCalls must still run when a newer UA turn committed T*A*.
-            // Handoff: invoke first, then retire this FG host (do not abort A2A).
-            if host_superseded && valid_tool_calls.is_empty() {
-                let staging_ref: &[ToolMessage] = &carry.staging_t;
-                if let Some(superseded_after_model) =
+                    // Planned toolCalls must still run when a newer UA turn committed T*A*.
+                    // Handoff: invoke first, then retire this FG host (do not abort A2A).
+                    if host_superseded && valid_tool_calls.is_empty() {
+                        let staging_ref: &[ToolMessage] = &carry.staging_t;
+                        if let Some(superseded_after_model) =
                     super::reactloop::react_force_finish_support::force_finish_if_host_superseded(
                         ctx,
                         session,
@@ -751,12 +760,12 @@ impl ReactLoop {
                     // steps + terminal emit), closeNonUaToolResults=false.
                     let progress_assistant = carry.ai_message.clone();
                     let flush_base = carry.ai_message.as_ref().map(assistant_persist_base);
-                    return Ok(self
+                    return Ok(Some(self
                         .finish_forced(
                             ctx,
                             model_context,
                             session,
-                            event_emitter.as_deref(),
+                            event_emitter_ref,
                             &carry.query,
                             progress_assistant.as_ref(),
                             flush_base.as_ref(),
@@ -764,92 +773,103 @@ impl ReactLoop {
                             carry.ua_pair_committed,
                             &carry.staging_t,
                             iteration,
-                            context_engine.as_ref(),
+                            context_engine_ref,
                             ua_atomicity,
                             false,
                         )
-                        .await);
+                        .await));
                 }
-            }
+                    }
 
-            if let Some(forced) = forced_after_model {
-                return Ok(self
-                    .finish_forced(
-                        ctx,
-                        model_context,
-                        session,
-                        event_emitter.as_deref(),
-                        &carry.query,
-                        carry.ai_message.as_ref(),
-                        ai_base.as_ref(),
-                        forced,
-                        carry.ua_pair_committed,
-                        &carry.staging_t,
-                        iteration,
-                        context_engine.as_ref(),
-                        ua_atomicity,
-                        // after_model: no T written yet (java passes false).
-                        false,
-                    )
-                    .await);
-            }
+                    if let Some(forced) = forced_after_model {
+                        return Ok(Some(
+                            self.finish_forced(
+                                ctx,
+                                model_context,
+                                session,
+                                event_emitter_ref,
+                                &carry.query,
+                                carry.ai_message.as_ref(),
+                                ai_base.as_ref(),
+                                forced,
+                                carry.ua_pair_committed,
+                                &carry.staging_t,
+                                iteration,
+                                context_engine_ref,
+                                ua_atomicity,
+                                // after_model: no T written yet (java passes false).
+                                false,
+                            )
+                            .await,
+                        ));
+                    }
 
-            rrc::set_stamp_round(iteration);
-            // Stage: persist assistant turn into shared history (UA pair / TA
-            // flush / add A / handoff skip).
-            stages
-                .persist_assistant_turn(
-                    ctx,
-                    model_context,
-                    session,
-                    &mut carry,
-                    &valid_tool_calls,
-                    host_superseded,
-                    iteration,
-                    ua_atomicity,
-                    context_engine.as_ref(),
-                    &engine_context_key,
-                )
+                    rrc::set_stamp_round(iteration);
+                    // Stage: persist assistant turn into shared history (UA pair / TA
+                    // flush / add A / handoff skip).
+                    stages_ref
+                        .persist_assistant_turn(
+                            ctx,
+                            model_context,
+                            session,
+                            &mut carry,
+                            &valid_tool_calls,
+                            host_superseded,
+                            iteration,
+                            ua_atomicity,
+                            context_engine_ref,
+                            engine_context_key_ref,
+                        )
+                        .await;
+
+                    // Mirror Java `ReactLoop.executeLoop` answer split: after persisting the
+                    // assistant turn, a run with no planned tool calls is a final text
+                    // answer — build it here (loop shell), not inside execute_tool_phase.
+                    if valid_tool_calls.is_empty() {
+                        let content = carry
+                            .ai_message
+                            .as_ref()
+                            .map(|a| a.content_str())
+                            .unwrap_or_default();
+                        let result =
+                            super::reactloop::react_loop_utils::build_result("answer", &content);
+                        super::reactloop::react_loop_stream_support::emit_terminal_outcome(
+                            ctx,
+                            event_emitter_ref,
+                            result.clone(),
+                        );
+                        return Ok(Some(result));
+                    }
+
+                    if let Some(result) = stages_ref
+                        .execute_tool_phase(
+                            ctx,
+                            model_context,
+                            session,
+                            ability_manager,
+                            agent_tag,
+                            &mut carry,
+                            &valid_tool_calls,
+                            host_superseded,
+                            iteration,
+                            ua_atomicity,
+                            event_emitter_ref,
+                            context_engine_ref,
+                        )
+                        .await?
+                    {
+                        return Ok(Some(result));
+                    }
+                    Ok(None)
+                }
                 .await;
-
-            // Mirror Java `ReactLoop.executeLoop` answer split: after persisting the
-            // assistant turn, a run with no planned tool calls is a final text
-            // answer — build it here (loop shell), not inside execute_tool_phase.
-            if valid_tool_calls.is_empty() {
-                let content = carry
-                    .ai_message
-                    .as_ref()
-                    .map(|a| a.content_str())
-                    .unwrap_or_default();
-                let result = super::reactloop::react_loop_utils::build_result("answer", &content);
-                super::reactloop::react_loop_stream_support::emit_terminal_outcome(
-                    ctx,
-                    event_emitter.as_deref(),
-                    result.clone(),
-                );
-                return Ok(result);
-            }
-
-            if let Some(result) = stages
-                .execute_tool_phase(
-                    ctx,
-                    model_context,
-                    session,
-                    ability_manager,
-                    agent_tag,
-                    &mut carry,
-                    &valid_tool_calls,
-                    host_superseded,
-                    iteration,
-                    ua_atomicity,
-                    event_emitter.as_deref(),
-                    context_engine.as_ref(),
-                )
-                .await?
-            {
-                return Ok(result);
-            }
-            iteration += 1;
+                Ok::<_, String>(((ctx, model_context, carry, stream_tracker), result?))
+            },
+        )
+        .await?;
+        let (ctx, model_context, carry, _) = outcome.state;
+        if let Some(result) = outcome.output {
+            return Ok(result);
         }
         let staging_base: Vec<BaseMessage> = carry
             .staging_t
@@ -1174,8 +1194,8 @@ impl ReactLoop {
         inputs: &Value,
         session: &crate::session::agent_session::AgentSessionApi,
         context_engine: Arc<tokio::sync::Mutex<ContextEngine>>,
-        ability_manager: &dyn crate::single_agent::ability::AbilityManager,
-        agent_owner: Option<&'a dyn crate::single_agent::rail::AgentRef>,
+        ability_manager: &dyn crate::agent::api::ability::AbilityManager,
+        agent_owner: Option<&'a dyn crate::agent::api::rail::AgentRef>,
         agent_tag: &str,
     ) -> Result<Value, String> {
         let query = super::reactloop::react_loop_utils::require_query(inputs)?;
@@ -1364,8 +1384,8 @@ impl ReactLoop {
         query: String,
         session: &crate::session::agent_session::AgentSessionApi,
         context_engine: Arc<tokio::sync::Mutex<ContextEngine>>,
-        ability_manager: &dyn crate::single_agent::ability::AbilityManager,
-        agent_owner: Option<&'a dyn crate::single_agent::rail::AgentRef>,
+        ability_manager: &dyn crate::agent::api::ability::AbilityManager,
+        agent_owner: Option<&'a dyn crate::agent::api::rail::AgentRef>,
         agent_tag: &str,
     ) -> Result<Value, String> {
         let config = self.runtime_config.react_config();
@@ -1587,6 +1607,7 @@ mod tests {
     use super::*;
 
     // Stub-client helpers for the entry-point integration tests below.
+    use crate::agent::api::ability::{AbilityManager, BaseAbilityManager};
     use crate::common::exception::BaseError;
     use crate::context_engine::context_engine_config::ContextEngineConfig;
     use crate::controller::schema::data_frame::DataFrame;
@@ -1595,7 +1616,6 @@ mod tests {
     use crate::foundation::llm::client::BaseModelClient;
     use crate::foundation::llm::model_request_config::ModelClientConfig;
     use crate::session::agent_session::AgentSessionApi;
-    use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
     use async_trait::async_trait;
     use futures::Stream;
     use std::pin::Pin;
@@ -1639,7 +1659,7 @@ mod tests {
         ReactLoop::with_model(cfg, model)
     }
     fn minimal_runtime_config() -> ReactRuntimeConfig {
-        use crate::single_agent::react_agent_config::ReActAgentConfig;
+        use crate::agent::api::react_agent_config::ReActAgentConfig;
         // `model_client_config` is None — ctor must reject. The L2/L3 tests
         // that need a constructed `ReactLoop` build a config WITH a client
         // (see `loop_with_stub_model`).
@@ -1835,10 +1855,9 @@ mod tests {
     use std::sync::Arc as StdArc;
     use std::sync::Mutex as StdMutex;
 
+    use crate::agent::api::agent_card::AgentCard;
+    use crate::agent::api::rail::AgentRail;
     use crate::session::stream::OutputSchema;
-    use crate::single_agent::agent_card::AgentCard;
-    use crate::single_agent::prompt_builder::SystemPromptBuilder;
-    use crate::single_agent::rail::AgentRail;
 
     /// `StubPlanClient` variant that records every model-input message batch,
     /// so tests can assert what the plan model actually saw (seed history /
@@ -1856,10 +1875,7 @@ mod tests {
             messages: &[BaseMessage],
             _tools: Option<&[ToolInfo]>,
         ) -> Result<AssistantMessage, BaseError> {
-            self.seen
-                .lock()
-                .unwrap()
-                .extend(messages.iter().cloned());
+            self.seen.lock().unwrap().extend(messages.iter().cloned());
             Ok(self.response.clone())
         }
 
@@ -1896,7 +1912,10 @@ mod tests {
     #[tokio::test]
     async fn invoke_plan_model_only_seeds_history_and_defers_query() {
         let seen: StdArc<StdMutex<Vec<BaseMessage>>> = StdArc::new(StdMutex::new(Vec::new()));
-        let history = vec![msg("user", "历史用户消息"), msg("assistant", "历史助手消息")];
+        let history = vec![
+            msg("user", "历史用户消息"),
+            msg("assistant", "历史助手消息"),
+        ];
         let loop_ = loop_with_recording_model(history, StdArc::clone(&seen));
         let mut engine = ContextEngine::new(ContextEngineConfig::default());
         let session = AgentSessionApi::with_id(Some("sess-seed"));
@@ -1958,23 +1977,31 @@ mod tests {
     /// rail-equivalent assertion for the plan path.
     struct PlanRailProbe {
         card: AgentCard,
-        ability: BaseAbilityManager,
-        prompt: SystemPromptBuilder,
         seen: StdArc<
-            StdMutex<Vec<(AgentCallbackEvent, HashMap<String, Value>, serde_json::Value)>>,
+            StdMutex<
+                Vec<(
+                    AgentCallbackEvent,
+                    HashMap<String, Value>,
+                    serde_json::Value,
+                )>,
+            >,
         >,
     }
 
     impl PlanRailProbe {
         fn new(
             seen: StdArc<
-                StdMutex<Vec<(AgentCallbackEvent, HashMap<String, Value>, serde_json::Value)>>,
+                StdMutex<
+                    Vec<(
+                        AgentCallbackEvent,
+                        HashMap<String, Value>,
+                        serde_json::Value,
+                    )>,
+                >,
             >,
         ) -> Self {
             Self {
                 card: AgentCard::new("probe", "probe", "plan rail probe"),
-                ability: BaseAbilityManager::new(),
-                prompt: SystemPromptBuilder::new(),
                 seen,
             }
         }
@@ -1985,18 +2012,7 @@ mod tests {
         fn card(&self) -> &AgentCard {
             &self.card
         }
-        fn ability_manager(&self) -> &BaseAbilityManager {
-            &self.ability
-        }
-        fn ability_manager_mut(&mut self) -> &mut BaseAbilityManager {
-            &mut self.ability
-        }
-        fn prompt_builder(&self) -> &SystemPromptBuilder {
-            &self.prompt
-        }
-        fn prompt_builder_mut(&mut self) -> &mut SystemPromptBuilder {
-            &mut self.prompt
-        }
+
         async fn register_rail(&mut self, _rail: Box<dyn AgentRail>) -> Result<(), BaseError> {
             Ok(())
         }
@@ -2031,7 +2047,7 @@ mod tests {
         }
     }
 
-    impl crate::single_agent::rail::AgentRef for PlanRailProbe {
+    impl crate::agent::api::rail::AgentRef for PlanRailProbe {
         fn as_base_agent(&self) -> Option<&dyn BaseAgent> {
             Some(self)
         }

@@ -6,7 +6,7 @@ use super::{
     store::SessionStore,
     *,
 };
-use crate::{foundation::tool::tool_info::ToolInfo, single_agent::react_agent::ReActAgent};
+use crate::{agent::single::react_agent::ReActAgent, foundation::tool::tool_info::ToolInfo};
 use std::{sync::Mutex, time::Duration};
 
 /// Creates a fresh agent and its run-local callbacks on each start/resume.
@@ -729,7 +729,7 @@ impl ReactRuntime {
             }
         }
         let _active = Active(&self.active);
-        crate::duplexagent::schema::react_round_context::bind_task_scope(
+        crate::agent::api::rail_writeback::bind_task_scope(
             Some(serde_json::to_string(&self.context.identity).unwrap()),
             guard.drive(&self.context, self.drive(guard.clone(), s)),
         )

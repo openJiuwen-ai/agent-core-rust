@@ -15,7 +15,7 @@ impl InFlightDelegationKeys {
     pub const METADATA_DELEGATION_STATUS: &str = "delegation_status";
     pub const METADATA_DELEGATION_STATUS_EXECUTING: &str = "executing";
     pub const METADATA_TOOL_NAME: &str = "tool_name";
-    pub const SUPPRESS_TOOL_RESULT: &str = "_background_delegation_suppress_tool_result";
+    pub const SUPPRESS_TOOL_RESULT: &str = crate::agent::api::rail_writeback::SUPPRESS_TOOL_RESULT;
     pub const METADATA_BACKGROUND_COMPLETION: &str = "background_completion";
     pub const METADATA_EVENT_BACKGROUND_COMPLETION: &str = "background_delegation_complete";
     pub const METADATA_EVENT_CALL_ID: &str = "background_delegation_call_id";
