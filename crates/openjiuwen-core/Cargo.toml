@@ -57,6 +57,7 @@ base64 = "0.22"
 rusqlite = { workspace = true }
 # libloading: dynamic plugin loading (plugin external cdylib path).
 libloading = "0.8"
+tiktoken-rs = "=0.6.0"
 
 [dev-dependencies]
 # serial_test: tests that mutate global singletons (RemoteClientFactory /

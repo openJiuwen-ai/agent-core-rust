@@ -146,7 +146,10 @@ impl MessageOffloader {
     ) -> Option<BaseMessage> {
         let config = &self.config;
         let content = message.content_str();
-        let trim = std::cmp::min(content.len(), config.trim_size as usize);
+        let mut trim = std::cmp::min(content.len(), config.trim_size as usize);
+        while !content.is_char_boundary(trim) {
+            trim -= 1;
+        }
         let trimmed_content = format!("{}{}", &content[..trim], OMIT_STRING);
         let offload_target = self.new_offload_target(context, processor_type);
         let extra_fields = extract_extra_fields(message);

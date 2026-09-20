@@ -57,6 +57,11 @@ impl ProcessResult {
 /// read/replace the message list and, when supported, offload messages to an
 /// in-memory buffer.
 pub trait ProcessorContext: Send {
+    /// Product/runtime state copied into this context; implementations may be stateless.
+    fn session_state(&self) -> HashMap<String, Value> {
+        HashMap::new()
+    }
+
     /// Current messages (in order).
     fn messages(&self) -> &[BaseMessage];
 

@@ -72,6 +72,30 @@ pub trait Tool: Send + Sync {
 
     async fn invoke(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError>;
 
+    /// Context-aware execution for coding sessions. Existing stateless tools
+    /// remain compatible; workspace/process tools override this to consume the
+    /// binding, cancellation, deadline and internal event sink.
+    async fn invoke_with_context(
+        &self,
+        _context: &crate::single_agent::runtime::ToolExecutionContext,
+        inputs: serde_json::Value,
+    ) -> Result<serde_json::Value, BaseError> {
+        self.invoke(inputs).await
+    }
+
+    /// Idempotent process/task termination acknowledgement for coding runtimes.
+    /// Workspace/process adapters override this and await their owned work.
+    async fn cancel_with_context(
+        &self,
+        _context: &crate::single_agent::runtime::ToolExecutionContext,
+        _call_id: &str,
+    ) -> Result<(), BaseError> {
+        Err(build_error(
+            StatusCode::AgentTaskNotSupport,
+            "tool termination adapter is not installed",
+        ))
+    }
+
     /// Streaming execution — default implementation invokes once and yields the result.
     /// Override for tools that support incremental output.
     async fn invoke_as_stream(
