@@ -1027,8 +1027,11 @@ const DOC_CORE_A2A = [
       Task: { id: 'type-a2a-lf-sdk', def: 'Task' },
       A2aRequestContext: 'type-a2a-request-context',
       A2aTaskExecutionRegistry: 'type-a2a-task-execution-registry',
+      settle_duplex_stream_end: { id: 'type-runner-a2a-agent-handler', method: 'settle_duplex_stream_end' },
     },
     fresh: true,
+    highlight: true,
+    top: 16,
     request: [],
     response: [],
     fields: [
@@ -1038,7 +1041,7 @@ const DOC_CORE_A2A = [
       { name: 'new(agent_id)', params: 'impl Into<String>', returns: 'Self', desc: '构造：仅持 agent_id，解析在 execute 时按注册表查找' },
       { name: 'execute(ctx)', nameLinks: { 'execute(ctx)': { id: 'type-rust-a2a-executor', ex: 'exec-step1' } }, params: 'ExecutorContext', paramsLinks: { ExecutorContext: { id: 'type-a2a-lf-sdk', def: 'ExecutorContext' } }, returns: "BoxStream<'static, Result<StreamResponse, A2AError>>", returnsLinks: { StreamResponse: { id: 'type-a2a-lf-sdk', def: 'StreamResponse' }, A2AError: { id: 'type-a2a-lf-sdk', def: 'A2AError' } }, desc: 'AgentExecutor 实现：A2aRequestContext::from_executor_context 建上下文 → message_to_inputs → log_assembled_sa_to_da + timing span → emit Working status_update → 登记 worker 到 A2aTaskExecutionRegistry（cancel 可 abort）→ spawn drive_agent 经 mpsc 流回——方法名可点跳下方详解', descLinks: { AgentExecutor: { id: 'type-a2a-lf-sdk', def: 'AgentExecutor' }, A2aRequestContext: 'type-a2a-request-context', A2aTaskExecutionRegistry: 'type-a2a-task-execution-registry' } },
       { name: 'cancel(ctx)', params: 'ExecutorContext', paramsLinks: { ExecutorContext: { id: 'type-a2a-lf-sdk', def: 'ExecutorContext' } }, returns: "BoxStream<'static, Result<StreamResponse, A2AError>>", returnsLinks: { StreamResponse: { id: 'type-a2a-lf-sdk', def: 'StreamResponse' }, A2AError: { id: 'type-a2a-lf-sdk', def: 'A2AError' } }, desc: 'AgentExecutor 实现：A2aTaskExecutionRegistry.cancel abort in-flight worker，回报 Task(Canceled)', descLinks: { AgentExecutor: { id: 'type-a2a-lf-sdk', def: 'AgentExecutor' }, A2aTaskExecutionRegistry: 'type-a2a-task-execution-registry', Task: { id: 'type-a2a-lf-sdk', def: 'Task' } } },
-      { name: 'drive_agent(agent_id, inputs, request_ctx, tx)', params: '&str, Value, &A2aRequestContext, mpsc::Sender<...>', paramsLinks: { A2aRequestContext: 'type-a2a-request-context' }, returns: 'Result<(), BaseError>', desc: '【私有】三注册表顺序解析：controller（InputEvent + controller().stream + map_controller_chunk）→ duplex（drive_duplex_react_agent）→ react（react_loop_stream + map_react_schema）；全未命中报 SysOperationError "Agent {} not found in any registry"' },
+      { name: 'drive_agent(agent_id, inputs, request_ctx, tx)', params: '&str, Value, &A2aRequestContext, mpsc::Sender<...>', paramsLinks: { A2aRequestContext: 'type-a2a-request-context' }, returns: 'Result<(), BaseError>', desc: '【私有】三注册表顺序解析：controller（InputEvent + controller().stream + map_controller_chunk）→ duplex（drive_duplex_react_agent）→ react（react_loop_stream + map_react_schema）；全未命中报 SysOperationError "Agent {} not found in any registry"', descLinks: { drive_duplex_react_agent: { id: 'type-runner-a2a-agent-handler', method: 'drive_duplex_react_agent' }, map_controller_chunk: { id: 'fn-a2a-stream-mapper', method: 'map_controller_chunk' }, map_react_schema: { id: 'fn-a2a-stream-mapper', method: 'map_react_schema' } } },
     ],
     defsTitle: '相关定义',
     defs: [
@@ -1046,7 +1049,20 @@ const DOC_CORE_A2A = [
         name: 'try_send',
         path: 'tokio::sync::mpsc::Sender（tokio 三方类型方法，非本仓）',
         desc: '非阻塞投递：channel 未满必成、满则返回 TrySendError 丢弃——④ 用它发 Working 首事件，execute 自身永不 await（背压只约束 worker 侧 drive_agent 的 send().await）。\n\n通道类型：mpsc::channel::<Result<StreamResponse, A2AError>>(64) → tx 为 Sender<Result<StreamResponse, A2AError>>（move 进 drive_agent spawn）、rx 为 Receiver<Result<StreamResponse, A2AError>>（经 ReceiverStream 折成 BoxStream 返回）；每帧 = Ok(StreamResponse) / Err(A2AError)。',
+        descLinks: { StreamResponse: { id: 'type-a2a-lf-sdk', def: 'StreamResponse' }, A2AError: { id: 'type-a2a-lf-sdk', def: 'A2AError' }, ReceiverStream: { id: 'type-rust-a2a-executor', def: 'ReceiverStream' }, BoxStream: { id: 'type-rust-a2a-executor', def: 'BoxStream' } },
         code: 'let (tx, rx) = mpsc::channel::<Result<StreamResponse, A2AError>>(64);\nlet _ = tx.try_send(Ok(status_update(TaskState::Working, &task_id, &context_id))); // 满则丢弃',
+      },
+      {
+        name: 'ReceiverStream',
+        path: 'tokio_stream::wrappers::ReceiverStream（tokio-stream 三方类型，非本仓）',
+        desc: '把 tokio mpsc::Receiver 折成 Stream 的包装——execute 末尾 ReceiverStream::new(rx) 把 A2A 事件接收端变成可拉取的流，再 Box::pin 折成 BoxStream 返回给 LF server。',
+        code: 'let rx: mpsc::Receiver<Result<StreamResponse, A2AError>> = ...;\nBox::pin(ReceiverStream::new(rx))  // → BoxStream，AgentExecutor::execute 返回',
+      },
+      {
+        name: 'BoxStream',
+        path: 'futures::stream::BoxStream（futures 三方类型，非本仓）',
+        desc: 'Pin<Box<dyn Stream<Item = T> + Send>> 别名——AgentExecutor::execute / cancel 的返回流把手（BoxStream<\'static, Result<StreamResponse, A2AError>>）。execute 用 Box::pin 包装 ReceiverStream 得到，LF server 以 BoxStream 拉事件。',
+        code: "pub type BoxStream<'a, T> = Pin<Box<dyn Stream<Item = T> + Send + 'a>>;\n// 本页用法：BoxStream<'static, Result<StreamResponse, A2AError>>",
       },
     ],
     examplesTitle: 'execute(ctx) 详解',
@@ -1076,8 +1092,8 @@ const DOC_CORE_A2A = [
       },
       {
         exId: 'exec-step5',
-        text: '**⑤ 后台驱动 + registry 登记（:144-156）**：spawn drive_agent 后台驱动（三注册表解析，结果经 mpsc 流回），worker 登记 A2aTaskExecutionRegistry——cancel(ctx) 由此 abort（镜像 Java worker 线程 interrupt）。',
-        links: { A2aTaskExecutionRegistry: 'type-a2a-task-execution-registry', drive_agent: { id: 'type-rust-a2a-executor', method: 'drive_agent' } },
+        text: '**⑤ 后台驱动 + registry 登记（:144-156）**：spawn drive_agent 后台驱动（三注册表解析——controller / duplex（drive_duplex_react_agent）/ react，结果经 mpsc 流回）。worker 拿的是 JoinHandle<Result<(), BaseError>>——spawn 返回的任务把手，不是 drive_agent 的返回值；worker.abort_handle() 仅摘取 AbortHandle 句柄交给 A2aTaskExecutionRegistry（纯取值、零副作用），真正 abort 发生在 registry.cancel 里按句柄执行（镜像 Java worker 线程 interrupt）；worker.await 得到双层 Result，外层 JoinError::is_cancelled 即"被取消"信号。',
+        links: { A2aTaskExecutionRegistry: 'type-a2a-task-execution-registry', drive_agent: { id: 'type-rust-a2a-executor', method: 'drive_agent' }, drive_duplex_react_agent: { id: 'type-runner-a2a-agent-handler', method: 'drive_duplex_react_agent' } },
         code: '// ⑤ 后台驱动 + 登记 registry（:144-156，cancel 可 abort）\nlet agent_id = self.agent_id.clone();\nlet worker_agent_id = agent_id.clone();\nlet worker = tokio::spawn(async move {\n    drive_agent(&agent_id, inputs, &request_ctx, tx).await\n});\nlet execution = a2a_task_execution_registry::register(&task_id, worker.abort_handle());',
       },
       {
@@ -1110,6 +1126,82 @@ const DOC_CORE_A2A = [
       + '3. 单测实证：stream_parallel_ends_on_handoff_round_task_completion（duplex_controller 测试）——handoff 载荷的 TASK_COMPLETION chunk 盖章后，并行流 yield 一次即结束、ref 释放。\n'
       + '4. demo 实证（jiuwenva barge 复现）：T1「用 media 打开 qq 音乐」→ T2 插话「播放周杰伦」——「Controller stream completed」在轮终即出现，驱动循环 Ok(None) 退出转 U*d 槽等待，后台结算 12s 内 complete slot（resultType=input_required）回 SA；全程 AGENT_END grace 未触发。\n'
       + '5. 结论与动作：宽限是对齐完成前遗留的防御代码，正常路径轮终终态已保证流结束——已删除（常量 + deadline select 循环 + chunk_is_agent_end 检测），与 Java 完全同构：消费端只认流结束信号。',
+  },
+
+  {
+    id: 'type-runner-a2a-agent-handler',
+    module: '内部类',
+    name: 'RunnerA2aAgentHandler（duplex A2A handler）',
+    method: '类型',
+    path: 'crates/openjiuwen-core/src/extension/a2a/server/runner_a2a_agent_handler.rs:34',
+    summary: 'A2aAgentHandler 的 duplex 实现：invoke / stream 都归结为 drive_duplex_react_agent 驱动同一条 duplex 流。',
+    detail: 'A2aAgentHandler 的 duplex 实现（runner_a2a_agent_handler.rs:34）：\n'
+      + '1. invoke（阻塞式）与 stream 两条入口都归结为 drive_duplex_react_agent 驱动同一条 duplex 流；\n'
+      + '2. cancel 经 A2aTaskExecutionRegistry.cancel abort 登记的 drive 任务（镜像 Java worker 线程 interrupt）；\n'
+      + '3. deferred handoff 三件套透传 DeferredA2aHandoffSettle（has_pending / await / rearm）。\n\n'
+      + '同文件 5 个自由函数（drive_duplex_react_agent / settle_duplex_stream_end / is_settling_complete_type / is_deferred_input_required_type / meta_message_of）见下方"相关函数"表，drive 与 settle 的分步详解见示例。',
+    detailLinks: { A2aAgentHandler: 'type-a2a-agent-handler', A2aTaskExecutionRegistry: 'type-a2a-task-execution-registry', DeferredA2aHandoffSettle: 'type-deferred-a2a-handoff-settle', drive_duplex_react_agent: { id: 'type-runner-a2a-agent-handler', method: 'drive_duplex_react_agent' }, settle_duplex_stream_end: { id: 'type-runner-a2a-agent-handler', method: 'settle_duplex_stream_end' }, meta_message_of: { id: 'type-runner-a2a-agent-handler', method: 'meta_message_of' } },
+    fresh: true,
+    highlight: true,
+    top: 15,
+    request: [],
+    response: [],
+    fields: [
+      { name: 'agent_id', type: 'String', desc: '注册表解析键（duplex 表）' },
+      { name: 'agent_name', type: 'String', desc: 'agent 名（new 默认取 agent_id；new_with_card 的 None 回退 agent_id）' },
+      { name: 'agent_description', type: 'String', desc: 'agent 描述（默认空）' },
+    ],
+    methods: [
+      { name: 'new(agent_id)', params: 'impl Into<String>', returns: 'Self', desc: '构造（:43）：name 默认取 agent_id、description 空——镜像 Java 单参构造' },
+      { name: 'new_with_card(agent_id, agent_name, agent_description)', params: 'impl Into<String>, Option<String>, Option<String>', returns: 'Self', desc: '构造（:54）：name None 回退 agent_id；description None 取空' },
+      { name: 'get_agent_name()', params: '无', returns: 'String', desc: 'A2aAgentHandler 实现（:71）：agent_name 克隆', descLinks: { A2aAgentHandler: 'type-a2a-agent-handler' } },
+      { name: 'get_agent_description()', params: '无', returns: 'String', desc: 'A2aAgentHandler 实现（:75）：agent_description 克隆', descLinks: { A2aAgentHandler: 'type-a2a-agent-handler' } },
+      { name: 'invoke(inputs, context)', params: 'Value, &A2aRequestContext', paramsLinks: { A2aRequestContext: 'type-a2a-request-context' }, returns: 'Result<Value, BaseError>', desc: 'A2aAgentHandler 实现（:79）：阻塞式——mpsc(8) 驱动同一条 duplex 流到完成，收集终态 Task message parts 文本，返回 {"response": terminal}（Java 非 map fallback key；Java 的 Runner.runAgent 阻塞调用无 rust 双生，本仓以流收口）', descLinks: { A2aAgentHandler: 'type-a2a-agent-handler' } },
+      { name: 'stream(inputs, context, tx)', params: 'Value, &A2aRequestContext, mpsc::Sender<Result<StreamResponse, A2AError>>', paramsLinks: { A2aRequestContext: 'type-a2a-request-context', StreamResponse: { id: 'type-a2a-lf-sdk', def: 'StreamResponse' }, A2AError: { id: 'type-a2a-lf-sdk', def: 'A2AError' } }, returns: 'Result<(), BaseError>', desc: 'A2aAgentHandler 实现（:100）：get_duplex_react_agent 查表 → drive_duplex_react_agent；未注册报 SysOperationError "Agent {} not found in duplex registry"', descLinks: { A2aAgentHandler: 'type-a2a-agent-handler', get_duplex_react_agent: { id: 'fn-chain-publish-a2a', method: 'get_duplex_react_agent' }, drive_duplex_react_agent: { id: 'type-runner-a2a-agent-handler', method: 'drive_duplex_react_agent' } } },
+      { name: 'cancel(task_id)', params: '&str', returns: '()', desc: 'A2aAgentHandler 实现（:115）：A2aTaskExecutionRegistry.cancel(task_id)——abort 登记的 drive 任务', descLinks: { A2aAgentHandler: 'type-a2a-agent-handler', A2aTaskExecutionRegistry: 'type-a2a-task-execution-registry' } },
+      { name: 'has_pending_deferred_handoff(a2a_task_id)', params: '&str', returns: 'bool', desc: 'A2aAgentHandler 实现（:122）：deferred_a2a_settle::has_pending 透传', descLinks: { A2aAgentHandler: 'type-a2a-agent-handler' } },
+      { name: 'await_deferred_handoff(a2a_task_id, timeout)', params: '&str, Duration', returns: 'Option<Value>', desc: 'A2aAgentHandler 实现（:126）：await_result 透传', descLinks: { A2aAgentHandler: 'type-a2a-agent-handler' } },
+      { name: 'rearm_deferred_handoff(a2a_task_id)', params: '&str', returns: '()', desc: 'A2aAgentHandler 实现（:134）：镜像 Java rearmDeferredHandoff → register；返回 receiver 丢弃（await_result 每次新订阅）', descLinks: { A2aAgentHandler: 'type-a2a-agent-handler' } },
+    ],
+    methodsGroups: [
+      {
+        title: '相关函数（同文件自由函数）',
+        rows: [
+          { name: 'drive_duplex_react_agent(arc, inputs, agent_id, request_ctx, tx)', nameLinks: { 'drive_duplex_react_agent(arc, inputs, agent_id, request_ctx, tx)': { id: 'type-runner-a2a-agent-handler', ex: 'duplex-drive-steps' } }, params: 'Arc<DuplexReActAgent>, Value, &str, &A2aRequestContext, mpsc::Sender<...>', paramsLinks: { DuplexReActAgent: 'type-duplex-react-agent', A2aRequestContext: 'type-a2a-request-context' }, returns: 'Result<(), BaseError>', desc: '【核心】duplex A2A 驱动（:141）：分步详解见示例 ①-⑦' },
+          { name: 'settle_duplex_stream_end(tx, task_id, context_id, accumulated)', nameLinks: { 'settle_duplex_stream_end(tx, task_id, context_id, accumulated)': { id: 'type-runner-a2a-agent-handler', ex: 'duplex-settle-steps' } }, params: '&mpsc::Sender<...>, &str, &str, &str', returns: '()', desc: '流结束收尾（:268）：无 pending 槽 → da skip await 直接合成 COMPLETE；有槽 → while has_pending await_result（delegation_progress → rearm 继续等；input_required → meta_message_of 取 _meta.message 优先 → requiresInput；answer/error/interrupted → settle body（output/response/accumulated 优先级）+ error 判定 → 终态 Task；tx 断则停）；分步详解见示例', descLinks: { meta_message_of: { id: 'type-runner-a2a-agent-handler', method: 'meta_message_of' } } },
+          { name: 'is_settling_complete_type(result_type)', params: '&Value', returns: 'bool', desc: '结算类型判定（:437）：answer / error / interrupted（trim + 忽略大小写）——镜像 Java isSettlingCompleteType' },
+          { name: 'is_deferred_input_required_type(result_type)', params: '&Value', returns: 'bool', desc: '挂起类型判定（:451）：input_required / tool_call_gated——镜像 Java isInputRequiredType（含 gated）' },
+          { name: 'meta_message_of(settled)', params: '&Value', returns: 'Option<String>', desc: '【私有】取结算载荷 _meta.message（trim 非空）——deferred handoff 把原始 input_required prompt 放在 _meta.message，选呈现文本时优先于 output/response' },
+        ],
+      },
+    ],
+    examples: [
+      {
+        exId: 'duplex-drive-steps',
+        text: '**drive_duplex_react_agent 详解（:141）**\n'
+          + '① llm_streaming 检查（:152）：runtime_config().is_llm_streaming() 决定 mid-flight llm_output 是否逐 token 成 artifact——false 时 answer/POI 块在流尾扎堆（warn 提示）；\n'
+          + '② with_deferred_a2a_task_id（:163）：把 a2a task_id 打进 inputs 元数据（METADATA_EVENT_DEFERRED_A2A_TASK_ID），react 轮据此绑定 U*d 结算；\n'
+          + '③ deviceId 检查（:164-179）：inputs 带 deviceId 时 Context Hub 按 scope 工作；缺失仅 warn（Context Hub 可能 fail-closed，但不阻断执行）；\n'
+          + '④ 刻意不 register settle 槽（:185-202）：Java gold handleStream 只 bindA2aTaskId + withDeferredA2aTaskId、从不开槽——pending 槽是"将来会 complete"的承诺，只有三条路径有权开（publishStagingAsBackgroundCompletion 真发了 U*d / InFlightLocalToolInterruptRail hadPlaceholder=true / MCP async-task rails）。无条件注册曾造成幻影槽：本地工具早于 barge 扫描完成时（hadPlaceholder=false），Java 走 da skip await 立即结算、POI 直达 SA；rust 却进 da await begin 干等 600s 超时，中断结果回不到 navi 栏、placeholder 扫描反复复活重复盒子；\n'
+          + '⑤ 会话与流（:203-207）：create_agent_session(context_id, agent_id) + stream_via_controller(inputs, session, Some([Output]))——远程 DA 路径 agent-events 关（Java 明文禁止：开则 AgentStreamEvent 泄进 A2A artifact）；\n'
+          + '⑥ bind_a2a_task_id 驱动循环（:209 起）：llm_output 帧累积 answer；map_controller_chunk 逐帧映射；结算文本以 settle chunk 自身 output/response 优先（accumulated 仅 fallback——accumulated 曾把 superseded 旧轮 token 流混进真结算正文）；终态 Task 出现即 break；\n'
+          + '⑦ 流结束收尾：循环 Ok(None) 退出（轮终 TASK_COMPLETION chunk 结束并行流，见 RustA2aExecutor 页功能介绍第 6 条）→ settle_duplex_stream_end——无 pending 槽则直接合成 COMPLETE（completeFromNonSettlingStreamEnd 镜像），有槽则 await U*d 结算（delegation_progress 循环 rearm，仅 answer / error / interrupted / InputRequired 才 Complete）。',
+        links: { DuplexReActAgent: 'type-duplex-react-agent', RustA2aExecutor: 'type-rust-a2a-executor', settle_duplex_stream_end: { id: 'type-runner-a2a-agent-handler', method: 'settle_duplex_stream_end' }, create_agent_session: { id: 'type-session', method: 'create_agent_session' }, stream_via_controller: 'fn-duplex-react-agent-stream', AgentStreamEvent: 'type-agent-stream-event', map_controller_chunk: { id: 'fn-a2a-stream-mapper', method: 'map_controller_chunk' } },
+        code: '// runner_a2a_agent_handler.rs:141\npub(crate) async fn drive_duplex_react_agent(\n    arc: Arc<DuplexReActAgent>, inputs: Value, agent_id: &str,\n    request_ctx: &A2aRequestContext, tx: mpsc::Sender<...>,\n) -> Result<(), BaseError> {\n    let inputs = with_deferred_a2a_task_id(inputs, task_id);   // ② 打 deferred 标记\n    // ④ 刻意不 register settle 槽——Java gold 只 bind，不开槽\n    let session = create_agent_session(Some(context_id), Some(agent_id));\n    let mut stream = arc\n        .stream_via_controller(inputs, &session, Some(vec![StreamMode::Output]))  // ⑤ agent-events off\n        .await?;\n    deferred_a2a_settle::bind_a2a_task_id(Some(task_id), async {\n        loop {\n            let chunk = stream.next().await?;                    // ⑥ 逐帧映射\n            if chunk.type_ == "llm_output" { answer.push_str(delta); }\n            let mapped = map_controller_chunk(&chunk, task_id, context_id);\n            attach_terminal_message(...);                        // output/response 优先\n            for resp in mapped { tx.send(Ok(resp)).await; }      // 终态 Task → break\n        }\n        if !sent_terminal { settle_duplex_stream_end(...).await; }  // ⑦ 收尾：U*d 槽 / 合成 COMPLETE\n        Ok(())\n    }).await\n}',
+      },
+      {
+        exId: 'duplex-settle-steps',
+        text: '**settle_duplex_stream_end 详解（:268）**\n'
+          + '① 无 pending 槽：da skip await（no pending slot）——直接走合成 COMPLETE（Java completeFromNonSettlingStreamEnd 镜像，accumulated 文本 + lastMetadata 收口）；\n'
+          + '② 有槽：resolve_deferred_handoff_timeout_seconds 取超时（默认 600s）→ da await begin；\n'
+          + '③ 循环体：while has_pending → await_result(timeout)——delegation_progress 到达：非空文本经 artifact_update 推送后 rearm 槽继续等（Java 同款 progress rearm）；\n'
+          + '④ input_required（含 tool_call_gated）：meta_message_of 取 _meta.message 优先（原始 prompt），回退 output/response，空则 INPUT_REQUIRED_FALLBACK_PROMPT——emit requiresInput 后 return（Java emitter.requiresInput）；\n'
+          + '⑤ answer / error / interrupted：settle body = 文本优先 output/response、空则 accumulated；error 判定走 settled.get("error")（Java settleCompleteMetadata 同款）——emit 终态 Task 后 return；\n'
+          + '⑥ 全程 tx.send().is_err() 即停（接收端弃流，不再灌死信 channel）。',
+        links: { DeferredA2aHandoffSettle: 'type-deferred-a2a-handoff-settle', meta_message_of: { id: 'type-runner-a2a-agent-handler', method: 'meta_message_of' } },
+        code: '// runner_a2a_agent_handler.rs:268\npub(crate) async fn settle_duplex_stream_end(\n    tx: &mpsc::Sender<...>, task_id: &str, context_id: &str, accumulated: &str,\n) {\n    if !deferred_a2a_settle::has_pending(task_id) { /* ① skip await → 合成 COMPLETE */ }\n    let timeout = Duration::from_secs(deferred_a2a_settle::resolve_deferred_handoff_timeout_seconds());\n    while deferred_a2a_settle::has_pending(task_id) {\n        let Some(settled) = deferred_a2a_settle::await_result(task_id, timeout).await else { /* 超时/空 */ };\n        let result_type = settled.get("result_type");\n        if is_delegation_progress_type(Some(&result_type)) {\n            /* ③ 推 progress + rearm 继续等 */\n        }\n        if is_deferred_input_required_type(&result_type) {\n            let prompt = meta_message_of(&settled).or(output).or(response)\n                .unwrap_or(INPUT_REQUIRED_FALLBACK_PROMPT);\n            /* ④ emit requiresInput → return */\n        }\n        if !is_settling_complete_type(&result_type) { /* 忽略非结算 */ }\n        /* ⑤ output/response 优先、accumulated fallback、error 判定 → 终态 Task */\n    }\n}',
+      },
+    ],
   },
 
   {
@@ -1265,25 +1357,37 @@ const DOC_CORE_A2A = [
   {
     id: 'fn-a2a-serve-with-listener',
     module: '外部接口',
-    name: 'serve_with_listener()（A2A 服务发布）',
+    name: 'A2A 服务化（serve / serve_with_shutdown / serve_with_listener）',
     method: '函数',
-    path: 'crates/openjiuwen-core/src/extension/a2a/server/lf_axum_server.rs:109',
-    summary: '用预绑定的 Tokio TcpListener 运行 Axum A2A server，发布 JSON-RPC、Agent Card 和可选健康检查端点，并受调用方 Future 控制优雅关闭。',
+    path: 'crates/openjiuwen-core/src/extension/a2a/server/lf_axum_server.rs:63',
+    summary: 'A2A 服务发布三入口（三层委托）：serve → serve_with_shutdown → serve_with_listener，Tokio/Axum 替代 Spring 宿主。',
     detail: 'serve_with_listener(card, executor, listener, shutdown, health_json) 是实际启动网络服务的异步入口。调用方先 bind TcpListener，再把 listener 所有权交给函数；这允许先读取 OS 分配的端口、规避测试端口冲突，或复用宿主已经协调好的监听地址。若希望函数根据 SocketAddr 自行 bind，可使用 serve_with_shutdown；不需要 shutdown 和健康检查时还可使用 serve。\n\n'
       + '函数用 executor 和新的 InMemoryTaskStore 创建 DefaultRequestHandler，再组合三类 Axum 路由：POST /a2a/jsonrpc/ 由 A2A JSON-RPC router 处理 message/send、message/stream、tasks/get、tasks/cancel 等协议方法；GET /.well-known/agent-card.json 返回传入的协议 AgentCard；health_json=Some(value) 时额外挂载 GET /health 并返回该 JSON，None 时路由不存在。InMemoryTaskStore 属于本次 server 实例，不是外部持久化存储。\n\n'
       + 'card 是 a2a SDK 的协议 AgentCard，不是 openjiuwen single_agent::AgentCard。可以用 build_card_from_json 从简化 JSON 构造；card.supported_interfaces 中公布的 JSONRPC URL 应与 listener 的对外地址及 /a2a/jsonrpc/ 路径一致，否则客户端会从 Well-Known 卡发现到错误 endpoint。executor 是泛型 AgentExecutor；使用 RustA2aExecutor 时，应提前用相同 agent_id 完成本地 Agent 注册。\n\n'
       + '该 async 函数是长期运行任务，不返回 server handle：await 会一直持续到 shutdown future 完成或 Axum server 出错。shutdown 完成后 with_graceful_shutdown 停止服务并使正常路径返回 Ok(())；服务错误转换成 StatusCode::SysOperationError 对应的 BaseError。常见做法是 tokio::spawn 运行它，并用 oneshot receiver 作为 shutdown。\n\n'
       + '边界：函数不会替调用方注册 Agent，也不会自动注销 registry；它也没有在此层安装 TLS、鉴权或 CORS 中间件。直接绑定公网地址前，宿主需要自行提供相应的网络安全边界。',
     detailLinks: {
-      TcpListener: 'fn-a2a-serve-with-listener',
+      TcpListener: { id: 'fn-a2a-serve-with-listener', def: 'TcpListener' },
       AgentCard: 'fn-a2a-build-card-from-json',
       build_card_from_json: 'fn-a2a-build-card-from-json',
       RustA2aExecutor: 'type-rust-a2a-executor',
       Agent: 'type-duplex-react-agent',
       register: 'fn-a2a-register-duplex-agent',
       BaseError: 'type-base-error',
+      serve_with_listener: { id: 'fn-a2a-serve-with-listener', method: 'serve_with_listener' },
+      AgentExecutor: { id: 'type-a2a-lf-sdk', def: 'AgentExecutor' },
+      DefaultRequestHandler: { id: 'type-a2a-lf-sdk', def: 'DefaultRequestHandler' },
+      InMemoryTaskStore: { id: 'type-a2a-lf-sdk', def: 'InMemoryTaskStore' },
     },
+
     fresh: true,
+    highlight: true,
+    top: 3,
+    methods: [
+      { name: 'serve(card, executor, addr)', params: 'AgentCard, E, SocketAddr', paramsLinks: { AgentCard: 'fn-a2a-build-card-from-json', SocketAddr: { id: 'fn-a2a-serve-with-listener', def: 'SocketAddr' } }, returns: 'Result<(), BaseError>', desc: '最简入口（:63）：无优雅停机（shutdown = pending()）、无 /health；服务停止（监听错误/进程退出）才返回；需要停机把手的调用方（JNI nativeShutdown）改用 serve_with_shutdown', descLinks: { serve_with_shutdown: { id: 'fn-a2a-serve-with-listener', method: 'serve_with_shutdown' } } },
+      { name: 'serve_with_shutdown(card, executor, addr, shutdown, health_json)', params: 'AgentCard, E, SocketAddr, F, Option<Value>', paramsLinks: { AgentCard: 'fn-a2a-build-card-from-json', SocketAddr: { id: 'fn-a2a-serve-with-listener', def: 'SocketAddr' } }, returns: 'Result<(), BaseError>', desc: '优雅停机版（:82）：shutdown（Future<Output=()> + Send + \'static）完成 → with_graceful_shutdown 停止接新连接并排空；JNI nativeServe 以 oneshot receiver 作 shutdown、nativeShutdown 发送触发；health_json 可选；bind 后委托 serve_with_listener', descLinks: { serve_with_listener: { id: 'fn-a2a-serve-with-listener', method: 'serve_with_listener' } } },
+      { name: 'serve_with_listener(card, executor, listener, shutdown, health_json)', nameLinks: { 'serve_with_listener(card, executor, listener, shutdown, health_json)': { id: 'fn-a2a-serve-with-listener', ex: 'serve-steps' } }, params: 'AgentCard, E, TcpListener, F, Option<Value>', paramsLinks: { AgentCard: 'fn-a2a-build-card-from-json', TcpListener: { id: 'fn-a2a-serve-with-listener', def: 'TcpListener' } }, returns: 'Result<(), BaseError>', desc: '预绑定监听器版（:109，实际实现）：DefaultRequestHandler + InMemoryTaskStore → /a2a/jsonrpc/ JSON-RPC + agent-card 路由 + 可选 GET /health；jiuwen-va bbp_demo 直用（发布 Media A2A 的第三步）——方法名可点跳下方详解', descLinks: { DefaultRequestHandler: { id: 'type-a2a-lf-sdk', def: 'DefaultRequestHandler' }, InMemoryTaskStore: { id: 'type-a2a-lf-sdk', def: 'InMemoryTaskStore' } } },
+    ],
     request: [
       { name: 'card', type: 'a2a::AgentCard', required: true, desc: '对外发布的协议卡；Well-Known 端点原样返回该卡。可由 build_card_from_json 构造，不是 openjiuwen AgentCard', descLinks: { build_card_from_json: 'fn-a2a-build-card-from-json', 'openjiuwen AgentCard': 'type-agent-card' } },
       { name: 'executor', type: 'E: AgentExecutor', required: true, desc: '每个 A2A 请求的执行实现；常用 RustA2aExecutor，它按 agent_id 从本地 registry 查找 Agent', descLinks: { RustA2aExecutor: 'type-rust-a2a-executor', Agent: 'type-duplex-react-agent' } },
@@ -1294,7 +1398,7 @@ const DOC_CORE_A2A = [
     response: [
       { name: '—', type: 'Result<(), BaseError>', desc: 'shutdown 后正常结束返回 Ok(())；Axum serve 失败返回 SysOperationError', typeLinks: { BaseError: 'type-base-error' } },
     ],
-    defsTitle: '路由与生命周期',
+    defsTitle: '路由与生命周期 · 相关定义',
     defs: [
       {
         name: '发布端点',
@@ -1316,12 +1420,41 @@ const DOC_CORE_A2A = [
         descLinks: { executor: 'type-rust-a2a-executor' },
         code: 'executor + InMemoryTaskStore\n  → DefaultRequestHandler\n  → jsonrpc_router + agent_card_router + optional /health\n  → axum::serve(listener)\n  → with_graceful_shutdown(shutdown)',
       },
+      {
+        name: 'SocketAddr',
+        path: 'std::net::SocketAddr（标准库类型）',
+        desc: 'IP 地址 + 端口。serve / serve_with_shutdown 用它在 bind 前表示监听地址（"127.0.0.1:0" 让 OS 分配端口）；serve_with_listener 则跳过了它——调用方自己 bind 好 TcpListener。',
+      },
+      {
+        name: 'TcpListener',
+        path: 'tokio::net::TcpListener（tokio 类型）',
+        desc: '预绑定的 TCP 监听器。serve_with_listener 接受它而不是 SocketAddr：测试绑 127.0.0.1:0 免端口冲突；与 Java sidecar 共端口的场景由调用方持 listener 直入。',
+      },
+      {
+        name: 'EchoExecutor',
+        path: 'crates/openjiuwen-core/src/extension/a2a/server/a2a_agent_card_builder.rs:253',
+        desc: 'pub(crate) 测试/演示用执行器（AgentExecutor 实现）：把用户 query 逐字回显成 chunk 事件 + result artifact + 终态 Task(Completed)。serve_with_listener_echo_round_trip 用它走完整 transport 栈；serve_echo 也用它起 echo 服务。',
+      },
     ],
+    examplesTitle: '示例与 serve_with_listener 详解',
     examples: [
       {
         text: '下面使用 127.0.0.1:0 让操作系统选择空闲端口，再用实际地址生成协议卡。示例假设 media-agent 已通过 register_duplex_react_agent 登记；server 在独立 Tokio task 中运行，oneshot 用于优雅关闭。',
         links: { build_card_from_json: 'fn-a2a-build-card-from-json', register_duplex_react_agent: 'fn-a2a-register-duplex-agent', RustA2aExecutor: 'type-rust-a2a-executor' },
         code: 'use openjiuwen_core::extension::a2a::{\n    agent_card_builder::build_card_from_json,\n    executor::RustA2aExecutor,\n    server::serve_with_listener,\n};\nuse serde_json::json;\nuse tokio::net::TcpListener;\n\nlet listener = TcpListener::bind("127.0.0.1:0").await?;\nlet addr = listener.local_addr()?;\nlet endpoint = format!("http://{addr}/a2a/jsonrpc/");\nlet card = build_card_from_json(&json!({\n    "name": "media-agent",\n    "description": "处理媒体查询",\n    "endpoint": endpoint,\n    "capabilities": { "streaming": true }\n}))?;\n\n// media-agent 必须已经在对应 registry 中注册。\nlet executor = RustA2aExecutor::new("media-agent");\nlet (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();\n\nlet server_task = tokio::spawn(async move {\n    serve_with_listener(\n        card,\n        executor,\n        listener,\n        async move { let _ = shutdown_rx.await; },\n        Some(json!({"status": "ok"})),\n    )\n    .await\n});\n\n// 应用退出时触发 graceful shutdown。\nlet _ = shutdown_tx.send(());\nserver_task.await??;',
+      },
+      {
+        exId: 'serve-steps',
+        text: '**serve_with_listener 详解（:109-151）**\n'
+          + '① 组装处理器（:121-124）：Arc::new(DefaultRequestHandler::new(executor, InMemoryTaskStore::default()))——executor 是 AgentExecutor 泛型（demo 传 RustA2aExecutor，执行经注册表解析 agent），任务存内存（内容不跨重启，持久化场景换 RedisA2aTaskStore）；\n'
+          + '② JSON-RPC 路由（:129）：jsonrpc_router 把路由挂在 "/"，nest 到 /a2a/jsonrpc/——POST 端点为 /a2a/jsonrpc/（尾斜杠，匹配 nav/pc 约定与 client endpoint URL）；axum nest 让 /a2a/jsonrpc 与 /a2a/jsonrpc/ 都能命中；\n'
+          + '③ 卡发现路由（:130）：给服务挂"自我介绍"接口——A2A 协议规定客户端先 GET /.well-known/agent-card.json 拿 agent 卡（name / description / supportedInterfaces.url / capabilities），再按卡上的 url 发 JSON-RPC。实现三步：StaticAgentCard::new(card) 把发布卡包成静态 producer（只会回答"我的卡就是这张"）→ Arc 共享给多线程路由 → agent_card_router(producer) 生成一个只含"GET 固定路径 → 返回 producer 的卡"的子路由器；最后 merge 进 app，与 ② 的 JSON-RPC 路由并存（demo 里的 discover_card 就是请求这个地址）；\n'
+          + '④ 可选 /health（:131-137）：health_json 为 Some(body) 时挂 GET /health 直接返回 body——axum::Json 包裹保证 Content-Type: application/json；镜像 jiuwen_sa /health 探测（core_backend + model），PyO3 nav/pc 侧 WebUI 据此判别 python/rust 内核；None 不挂此路由；\n'
+          + '⑤ 起服务（:140-150）：listener.local_addr() 打 listening 日志 → axum::serve(listener, app.into_make_service()).with_graceful_shutdown(shutdown).await——shutdown 完成时停止接新连接并排空在途请求；axum 错误转 SysOperationError。\n'
+          + '⑥ handler 怎么进 server：handler 不直接传给 axum::serve——① 组装 Arc<DefaultRequestHandler> → ② jsonrpc_router(handler) 把它包进 JsonRpcState{handler} 挂为路由 state（axum .with_state）→ merge 成总路由 app → ⑤ axum::serve(listener, app)。每个 JSON-RPC 请求进来时 handle_jsonrpc 用 State(state) 提取器从路由 state 取回 handler 处理（这也是 handler 必须包 Arc 的原因——state 被多线程克隆共享）；card_router 同套路（agent_card_router 把 StaticAgentCard 放进 state）。\n\n'
+          + 'e2e 保障：serve_with_listener_echo_round_trip 测试用真实 LF client 走完整 transport 栈（axum router → jsonrpc_router → DefaultRequestHandler → EchoExecutor → SSE 回 client）。',
+        links: { DefaultRequestHandler: { id: 'type-a2a-lf-sdk', def: 'DefaultRequestHandler' }, InMemoryTaskStore: { id: 'type-a2a-lf-sdk', def: 'InMemoryTaskStore' }, AgentExecutor: { id: 'type-a2a-lf-sdk', def: 'AgentExecutor' }, RustA2aExecutor: 'type-rust-a2a-executor', RedisA2aTaskStore: 'type-redis-a2a-task-store', agent_card_router: { id: 'type-a2a-lf-sdk', def: 'agent_card_router' }, StaticAgentCard: { id: 'type-a2a-lf-sdk', def: 'StaticAgentCard' }, EchoExecutor: { id: 'fn-a2a-serve-with-listener', def: 'EchoExecutor' } },
+        code: '// ① 处理器（executor + 内存任务存储）\nlet handler = Arc::new(DefaultRequestHandler::new(executor, InMemoryTaskStore::default()));\n\n// ② JSON-RPC 路由："/" 挂进 /a2a/jsonrpc/（尾斜杠，匹配 client endpoint）\nlet jsonrpc = axum::Router::new().nest("/a2a/jsonrpc/", jsonrpc_router(handler));\n\n// ③ agent-card 路由：/.well-known/agent-card.json\nlet card_router = agent_card_router(Arc::new(StaticAgentCard::new(card)));\nlet mut app = jsonrpc.merge(card_router);\n\n// ④ 可选 /health（axum::Json 保证 Content-Type）\nif let Some(body) = health_json {\n    app = app.route("/health", axum::routing::get(move || async move { axum::Json(body) }));\n}\n\n// ⑤ 起服务 + 优雅停机\nlet addr = listener.local_addr().map(|a| a.to_string()).unwrap_or_else(|_| "unknown".to_string());\nlog::info!("a2a server listening on {addr}");\naxum::serve(listener, app.into_make_service())\n    .with_graceful_shutdown(shutdown)\n    .await\n    .map_err(|e| build_error(StatusCode::SysOperationError, format!("axum serve: {e}")))?;\nOk(())',
       },
     ],
   },
@@ -1515,12 +1648,18 @@ const DOC_CORE_A2A = [
       + '2. unregister：条件注销（Arc 同一性判定）；cancel：按 task_id 中止（镜像 Java Thread.interrupt()）。',
     detailLinks: { RegisteredExecution: { id: 'type-a2a-task-execution-registry', def: 'RegisteredExecution' }, AbortHandle: { id: 'type-a2a-task-execution-registry', def: 'AbortHandle' } },
     fresh: true,
+    highlight: true,
+    top: 13,
     request: [],
     response: [],
     methods: [
       { name: 'register(task_id, abort)', params: '&str, AbortHandle', paramsLinks: { AbortHandle: { id: 'type-a2a-task-execution-registry', def: 'AbortHandle' } }, returns: 'Option<Arc<RegisteredExecution>>', returnsLinks: { RegisteredExecution: { id: 'type-a2a-task-execution-registry', def: 'RegisteredExecution' } }, desc: '登记执行句柄（:33）：空白 task_id 直接 None 不登记——镜像 Java guard；返回 Arc 是 unregister 的凭据', descLinks: { RegisteredExecution: { id: 'type-a2a-task-execution-registry', def: 'RegisteredExecution' } } },
       { name: 'unregister(task_id, execution)', params: '&str, &Arc<RegisteredExecution>', paramsLinks: { RegisteredExecution: { id: 'type-a2a-task-execution-registry', def: 'RegisteredExecution' } }, returns: 'bool', desc: '条件注销（:49）：仅登记该槽的 Arc（ptr_eq 同一性）可移除——stale worker 不能挤掉同 task_id 的新执行' },
       { name: 'cancel(task_id)', params: '&str', returns: 'bool', desc: '中止任务执行（:69）：abort() 镜像 Java Thread.interrupt()；槽保留给 worker 自己 unregister（interrupt 不注销）' },
+    ],
+    privateMethods: [
+      { name: 'active()', params: '无', returns: '&\'static Mutex<HashMap<String, Arc<RegisteredExecution>>>', returnsLinks: { RegisteredExecution: { id: 'type-a2a-task-execution-registry', def: 'RegisteredExecution' } }, desc: '私有访问器：返回全局表（:25）——register / unregister / cancel 都经它加锁访问' },
+      { name: 'ACTIVE', params: 'static', returns: 'OnceLock<Mutex<HashMap<String, Arc<RegisteredExecution>>>>', returnsLinks: { RegisteredExecution: { id: 'type-a2a-task-execution-registry', def: 'RegisteredExecution' } }, desc: '全局表变量（:26）：task_id → 执行句柄；函数内 static + OnceLock 惰性初始化，首访建空表' },
     ],
     defs: [
       {
@@ -1543,33 +1682,28 @@ const DOC_CORE_A2A = [
     name: 'A2aAgentHandler（A2A agent 处理器协议）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/extension/a2a/server/a2a_agent_handler.rs:31',
-    summary: 'A2A 处理器协议：agent 名 / 描述 + invoke / stream（RunnerA2aAgentHandler 实现）。',
-    detail: 'A2A 处理器协议（RustA2aExecutor 的底层执行面）：\n'
-      + '1. get_agent_name / get_agent_description：发布卡的身份信息；\n'
-      + '2. invoke：阻塞式调用（rust 侧驱动流至完成返回终态）；\n'
-      + '3. stream：流式调用。',
+    summary: 'A2A 处理器协议：9 个方法——5 个无默认实现必须提供，4 个有默认实现（镜像 Java no-op / runner）。',
+    detail: 'A2A 处理器协议（RustA2aExecutor 的底层执行面，镜像 Java A2aAgentHandler 接口）：\n'
+      + '1. 5 个无默认实现：get_agent_name / get_agent_description / invoke / stream / cancel——实现者（RunnerA2aAgentHandler）必须提供；\n'
+      + '2. 4 个有默认实现：has_pending_deferred_handoff（false）/ await_deferred_handoff（None）/ rearm_deferred_handoff（空操作）——镜像 Java 同名 no-op；runner(agent_id) 默认构造 RunnerA2aAgentHandler（镜像 Java A2aAgentHandler.runner(agentId)）；\n'
+      + '3. rust 相对 Java 的适配（trait doc）：invoke / stream 改 async（Java 阻塞 Runner.runAgent 无 rust 双生）；stream 把 A2A wire StreamResponse 写进 tx（Java 返回 Iterator<Map> 由 processStreaming 再映射，rust 在驱动循环里直接映射）；awaitDeferredHandoff 的 (taskId, timeout, unit) 变 Duration + Option<Value>（对应 Java null）。',
+    detailLinks: { RunnerA2aAgentHandler: 'type-runner-a2a-agent-handler', RustA2aExecutor: 'type-rust-a2a-executor', StreamResponse: { id: 'type-a2a-lf-sdk', def: 'StreamResponse' } },
     fresh: true,
+    highlight: true,
+    top: 14,
     request: [],
     response: [],
     methods: [
-      { name: 'get_agent_name() / get_agent_description()', params: '无', returns: 'String', desc: '发布卡身份' },
-      { name: 'invoke(inputs, context)', params: 'Value, &A2aRequestContext', returns: 'Result<Value, BaseError>', desc: '阻塞式调用', paramsLinks: { A2aRequestContext: 'type-a2a-request-context' } },
-      { name: 'stream(...)', params: 'Value, &A2aRequestContext', returns: '流', desc: '流式调用' },
+      { name: 'get_agent_name()', params: '无', returns: 'String', desc: '【无默认实现，必须提供】agent 名——构造发布 AgentCard 用' },
+      { name: 'get_agent_description()', params: '无', returns: 'String', desc: '【无默认实现，必须提供】agent 描述——构造发布 AgentCard 用' },
+      { name: 'invoke(inputs, context)', params: 'Value, &A2aRequestContext', paramsLinks: { A2aRequestContext: 'type-a2a-request-context' }, returns: 'Result<Value, BaseError>', desc: '【无默认实现，必须提供】阻塞式调用（Java 语义）——rust 驱动流至完成返回终态载荷（async）' },
+      { name: 'stream(inputs, context, tx)', params: 'Value, &A2aRequestContext, mpsc::Sender<Result<StreamResponse, A2AError>>', paramsLinks: { A2aRequestContext: 'type-a2a-request-context', StreamResponse: { id: 'type-a2a-lf-sdk', def: 'StreamResponse' }, A2AError: { id: 'type-a2a-lf-sdk', def: 'A2AError' } }, returns: 'Result<(), BaseError>', desc: '【无默认实现，必须提供】流式调用（async）：A2A wire StreamResponse 写进 tx', descLinks: { StreamResponse: { id: 'type-a2a-lf-sdk', def: 'StreamResponse' } } },
+      { name: 'cancel(task_id)', params: '&str', returns: '()', desc: '【无默认实现，必须提供】取消 in-flight 任务（实现者：RunnerA2aAgentHandler 走 A2aTaskExecutionRegistry.cancel）', descLinks: { RunnerA2aAgentHandler: 'type-runner-a2a-agent-handler', A2aTaskExecutionRegistry: 'type-a2a-task-execution-registry' } },
+      { name: 'has_pending_deferred_handoff(a2a_task_id)', params: '&str', returns: 'bool', desc: '【默认实现】返回 false——镜像 Java no-op；实现者覆写为 DeferredA2aHandoffSettle.has_pending 透传', descLinks: { DeferredA2aHandoffSettle: 'type-deferred-a2a-handoff-settle' } },
+      { name: 'await_deferred_handoff(a2a_task_id, timeout)', params: '&str, Duration', returns: 'Option<Value>', desc: '【默认实现】返回 None——镜像 Java return null；实现者覆写为 await_result 透传（async）' },
+      { name: 'rearm_deferred_handoff(a2a_task_id)', params: '&str', returns: '()', desc: '【默认实现】空操作——镜像 Java no-op；progress 发布后重新武装槽位让终态还能到达' },
+      { name: 'runner(agent_id)', params: 'impl Into<String>', returns: 'RunnerA2aAgentHandler', returnsLinks: { RunnerA2aAgentHandler: 'type-runner-a2a-agent-handler' }, desc: '【默认实现】构造 RunnerA2aAgentHandler::new(agent_id)——镜像 Java A2aAgentHandler.runner(agentId) 静态工厂' },
     ],
-  },
-
-  {
-    id: 'type-runner-a2a-agent-handler',
-    module: '内部类',
-    name: 'RunnerA2aAgentHandler（Runner 驱动的 A2A 处理器）',
-    method: '类型',
-    path: 'crates/openjiuwen-core/src/extension/a2a/server/runner_a2a_agent_handler.rs:36',
-    summary: 'A2aAgentHandler 实现：经 Runner 调度 agent 执行（invoke / stream）。',
-    detail: 'A2aAgentHandler 的 Runner 驱动实现：\n'
-      + '把 A2A 请求转为 Runner 调度（run_agent / run_agent_streaming），上下文透传 A2aRequestContext。',
-    fresh: true,
-    request: [],
-    response: [],
   },
 
   {
@@ -2056,7 +2190,7 @@ const DOC_CORE_A2A = [
       + '1. a2a-server-lf：A2A server 宿主——AgentExecutor / ExecutorContext 执行器协议（execute / cancel 返回事件流），axum 传输、JSON-RPC 端点、push / sse、task_store 等；本仓 lf_axum_server 的 serve_with_listener 即在此之上起服务；\n'
       + '2. a2a-lf（Cargo 包名 a2a）：A2A 协议 wire 类型——StreamResponse / Task / TaskState / Message 等，是 A2A spec 的 Rust 建模，a2a-server-lf 直接 use a2a::* re-export。\n\n'
       + '本仓消费：RustA2aExecutor 实现 AgentExecutor；stream_mapper / stream_settle 构造与判定这些 wire 类型；不改动三方库本身。',
-    detailLinks: { RustA2aExecutor: 'type-rust-a2a-executor', serve_with_listener: 'fn-a2a-serve-with-listener' },
+    detailLinks: { RustA2aExecutor: 'type-rust-a2a-executor', serve_with_listener: 'fn-a2a-serve-with-listener', AgentExecutor: { id: 'type-a2a-lf-sdk', def: 'AgentExecutor' } },
     request: [],
     response: [],
     defsTitle: '三方库类型定义',
@@ -2122,6 +2256,30 @@ const DOC_CORE_A2A = [
         desc: 'message/send 请求信封（build_send_message_request 的产物）：message（role / parts / context_id / task_id / metadata）+ configuration / metadata / tenant 三个可选槽（serde 缺省跳过）。',
         descLinks: { build_send_message_request: { id: 'fn-a2a-transformer', method: 'build_send_message_request' } },
         code: 'pub struct SendMessageRequest {\n    pub message: Message,\n    pub configuration: Option<SendMessageConfiguration>,\n    pub metadata: Option<HashMap<String, Value>>,\n    pub tenant: Option<String>,\n}',
+      },
+      {
+        name: 'DefaultRequestHandler',
+        path: 'a2a-server-lf-0.4.0/src/handler.rs:420',
+        desc: 'RequestHandler 的默认实现——编排 task 生命周期管理、存储与 executor 分发（serve_with_listener 组装服务时的处理器）。new(executor, task_store) 构造；内部挂 executor / task_store / ExecutionManager / push_config_store / push_sender / capabilities。',
+        code: 'pub struct DefaultRequestHandler {\n    executor: Arc<dyn AgentExecutor>,\n    task_store: Arc<dyn TaskStore>,\n    execution_manager: Arc<ExecutionManager>,\n    push_config_store: Option<Arc<dyn PushConfigStore>>,\n    push_sender: Option<Arc<HttpPushSender>>,\n    capabilities: AgentCapabilities,\n}\n// new(executor: impl AgentExecutor, task_store: impl TaskStore) -> Self',
+      },
+      {
+        name: 'InMemoryTaskStore',
+        path: 'a2a-server-lf-0.4.0/src/task_store/inmemory.rs:16',
+        desc: '内存任务存储（TaskStore 实现）：RwLock<HashMap<TaskId, StoredEntry>>，内容不跨重启。serve_with_listener 默认装配它（demo 单进程场景足够；持久化用 RedisA2aTaskStore）。',
+        code: 'pub struct InMemoryTaskStore {\n    tasks: RwLock<HashMap<TaskId, StoredEntry>>,\n}\n// new() / Default；StoredEntry = { task: Task, version: TaskVersion }',
+      },
+      {
+        name: 'agent_card_router',
+        path: 'a2a-server-lf-0.4.0/src/agent_card.rs:40',
+        desc: 'SDK 的 agent 卡发现路由构造：泛型 AgentCardProducer（Arc<P>），在 WELL_KNOWN_AGENT_CARD_PATH（/.well-known/agent-card.json）挂 GET 并注入 producer 为 state——serve_with_listener 传 StaticAgentCard（静态卡）进去。',
+        code: 'pub fn agent_card_router<P: AgentCardProducer>(producer: Arc<P>) -> axum::Router {\n    axum::Router::new()\n        .route(WELL_KNOWN_AGENT_CARD_PATH, axum::routing::get(handle_agent_card::<P>))\n        .with_state(producer)\n}',
+      },
+      {
+        name: 'StaticAgentCard',
+        path: 'a2a-server-lf-0.4.0/src/agent_card.rs:22',
+        desc: '静态卡 producer（AgentCardProducer 实现）：持一张固定 AgentCard，card() 每次克隆返回——serve_with_listener 用它把发布卡挂进 agent_card_router。',
+        code: 'pub struct StaticAgentCard {\n    card: AgentCard,\n}\n// new(card: AgentCard) -> Self；impl AgentCardProducer：card() 克隆返回',
       },
     ],
   },
