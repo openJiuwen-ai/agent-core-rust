@@ -789,7 +789,7 @@ const DOC_CORE_A2A = [
       {
         title: 'DuplexReActAgent 组（A2A 发布直接使用）',
         rows: [
-          { name: 'register_duplex_react_agent(id, agent)', params: '&str, Arc<DuplexReActAgent>', paramsLinks: { DuplexReActAgent: 'type-duplex-react-agent' }, returns: '()', desc: '登记进 A2A registry；入参已是 Arc 直接存放（发布 Media A2A 第一步，A2A 执行器经此解析 agent）。不包 tokio Mutex——duplex 热路径全共享引用，原因见功能介绍', descLinks: { DuplexReActAgent: 'type-duplex-react-agent' } },
+          { name: 'register_duplex_react_agent(id, agent)', nameLinks: { 'register_duplex_react_agent(id, agent)': 'fn-a2a-register-duplex-agent' }, params: '&str, Arc<DuplexReActAgent>', paramsLinks: { DuplexReActAgent: 'type-duplex-react-agent' }, returns: '()', desc: '登记进 A2A registry；入参已是 Arc 直接存放（发布 Media A2A 第一步，A2A 执行器经此解析 agent）。不包 tokio Mutex——duplex 热路径全共享引用，原因见功能介绍；函数级深析（id 替换语义 / 查找顺序 / 四种操作）见 register_duplex_react_agent 独立页', descLinks: { DuplexReActAgent: 'type-duplex-react-agent', register_duplex_react_agent: 'fn-a2a-register-duplex-agent' } },
           { name: 'get_duplex_react_agent(id)', params: '&str', returns: 'Option<Arc<DuplexReActAgent>>', returnsLinks: { DuplexReActAgent: 'type-duplex-react-agent' }, desc: '按 id 查（serve_with_listener 的执行器解析 agent 用）', descLinks: { serve_with_listener: 'fn-a2a-serve-with-listener' } },
           { name: 'list_duplex_react_agents()', params: '无', returns: 'Vec<Arc<DuplexReActAgent>>', returnsLinks: { DuplexReActAgent: 'type-duplex-react-agent' }, desc: '列出全部：只有 session_id 的兜底查找用（find_live_session 逐个问 controller.task_scheduler；react/controller 的入口都带 agent_id，无需枚举）' },
           { name: 'take_duplex_react_agent(id)', params: '&str', returns: 'Option<Arc<DuplexReActAgent>>', returnsLinks: { DuplexReActAgent: 'type-duplex-react-agent' }, desc: '取走：remove 并返回所有权——表直接存 Arc（无外层 tokio Mutex），setup 期 reconfigure 要 Arc::get_mut（强计数降 1）再 register 回；当前无调用方（configure_* 已全 &self）' },
@@ -901,12 +901,23 @@ const DOC_CORE_A2A = [
     name: 'A2aCapableRemoteAgent（A2A 远端 agent 协议）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/runner/drunner/remoteclient/a2a_capable_remote_agent.rs:33',
-    summary: 'A2A 远端 agent trait（register_remote_agent 的元素，jiuwen-va 使用）。',
+    summary: 'A2A 远端 agent trait：6 个方法全部无默认实现（register_remote_agent 的元素，StreamingRemoteAgent 实现）。',
     detail: 'A2A 远端 agent 协议（remote_agent_registry 的元素，StreamingRemoteAgent 实现）：\n'
-      + '远端 DA 的统一协议面（流式调用 / 取消等）。',
+      + '远端 DA 的统一协议面（调用 / 流式 / 取消 / 停止）。trait 声明 `A2aCapableRemoteAgent: Send + Sync`，6 个方法**全部无默认实现**——实现者必须逐个提供。',
+    detailLinks: { StreamingRemoteAgent: 'type-streaming-remote-agent' },
     fresh: true,
+    highlight: true,
+    top: 21,
     request: [],
     response: [],
+    methods: [
+      { name: 'agent_id()', params: '无', returns: '&str', desc: '【无默认实现，必须提供】远端 agent 标识' },
+      { name: 'is_streaming_enabled()', params: '无', returns: 'bool', desc: '【无默认实现，必须提供】是否流式能力' },
+      { name: 'invoke(inputs, timeout_seconds)', params: 'HashMap<String, Value>, f64', returns: 'Result<RemoteInvokeResult, BaseError>', returnsLinks: { RemoteInvokeResult: { id: 'type-a2a-remote-client', def: 'RemoteInvokeResult' } }, desc: '【无默认实现，必须提供】（async）调用远端 agent；timeout_seconds 镜像 Java invoke(Map, Double timeoutSeconds)——0.0（Java null）选 client 默认超时' },
+      { name: 'invoke_streaming(inputs, sink)', params: 'HashMap<String, Value>, futures::channel::mpsc::Sender<RemoteStreamFrame>', paramsLinks: { RemoteStreamFrame: { id: 'type-a2a-remote-client', def: 'RemoteStreamFrame' } }, returns: 'Result<RemoteInvokeResult, BaseError>', returnsLinks: { RemoteInvokeResult: { id: 'type-a2a-remote-client', def: 'RemoteInvokeResult' } }, desc: '【无默认实现，必须提供】（async）把帧流式送入 sink 直到完成/出错；返回终态结果 map' },
+      { name: 'cancel_remote_task(task_id)', params: '&str', returns: 'Result<bool, BaseError>', desc: '【无默认实现，必须提供】（async）按 task id 取消远端任务——镜像 Java cancelRemoteTask(String taskId)：Ok(true) 取消被接受、Ok(false) 空白/未知 id' },
+      { name: 'stop()', params: '无', returns: 'Result<(), BaseError>', desc: '【无默认实现，必须提供】（async）拆除传输/停止' },
+    ],
   },
 
   {
@@ -1273,12 +1284,72 @@ const DOC_CORE_A2A = [
     name: 'StreamingRemoteAgent（流式远端 agent）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/runner/drunner/remoteclient/streaming_remote_agent.rs:59',
-    summary: '流式远端 agent（A2aCapableRemoteAgent 实现）：A2aRemoteClient 的流式包装。',
-    detail: '流式远端 agent（A2aCapableRemoteAgent 实现，主调用链第 10 步包装产物）：\n'
-      + '包装 A2aRemoteClient 提供流式远端调用面（register_remote_agent 注册的类型）。',
+    summary: '流式远端 agent（A2aCapableRemoteAgent 实现）：对 RemoteClient 的流式门面——invoke / invokeStreaming / cancelRemoteTask / stop + 错误翻译（镜像 Java StreamingRemoteAgent）。',
+    detail: '流式远端 agent（A2aCapableRemoteAgent 实现，主调用链第 10 步包装产物，镜像 Java StreamingRemoteAgent）：\n'
+      + '1. 传输两形态：静态 client（new，固定 RemoteClient）或 transport_provider（new_with_transport_provider，JNI 桥用——每次 invoke 动态解析 endpoint，镜像 Java 每调 agentCardResolver 发现，热路径无 Java client 对象）；\n'
+      + '2. invoke_streaming 把 host-transformed 帧（镜像 Java A2ATransformer.fromA2aResponse）推入 sink，返回合并结果（merge + task_id / remote_base_url 注入，镜像 A2aEventResultMerger）；\n'
+      + '3. cancel_remote_task 镜像 Java prefer-Java-then-native 顺序（facade 先调自己的 client，失败才回退 native 桥）；\n'
+      + '4. 错误统一经 translate_remote_runtime 翻译为携带 agent_id 的 BaseError（镜像 Java translateRuntime）。',
+    detailLinks: { A2aCapableRemoteAgent: 'type-a2a-capable-remote-agent', RemoteClient: { id: 'type-a2a-remote-client', def: 'RemoteClient trait' } },
     fresh: true,
+    highlight: true,
+    top: 22,
     request: [],
     response: [],
+    fields: [
+      { name: 'agent_id', type: 'String', desc: '远端 agent 标识（错误翻译与结果注入用）' },
+      { name: 'streaming_enabled', type: 'bool', desc: '流式标志（镜像 Java kwargs["streaming"] 解析）' },
+      { name: 'client', type: 'Option<Arc<dyn RemoteClient>>', typeLinks: { RemoteClient: { id: 'type-a2a-remote-client', def: 'RemoteClient trait' } }, desc: '静态传输；provider 模式为 None（JNI 桥的每次调用传输全由 provider 解析）' },
+      { name: 'transport_provider', type: 'Option<A2aTransportProvider>', typeLinks: { A2aTransportProvider: { id: 'type-streaming-remote-agent', def: 'A2aTransportProvider' } }, desc: '每调用传输解析器（动态 endpoint 发现）；静态模式为 None' },
+    ],
+    methods: [
+      { name: 'new(agent_id, streaming_enabled, client)', params: 'String, bool, Arc<dyn RemoteClient>', paramsLinks: { RemoteClient: { id: 'type-a2a-remote-client', def: 'RemoteClient trait' } }, returns: 'Self', desc: '固定 client 构造（静态传输）' },
+      { name: 'new_with_transport_provider(agent_id, streaming_enabled, transport_provider)', params: 'String, bool, A2aTransportProvider', paramsLinks: { A2aTransportProvider: { id: 'type-streaming-remote-agent', def: 'A2aTransportProvider' } }, returns: 'Self', desc: 'provider 构造：无静态 client，invoke / invoke_streaming / cancel_remote_task 一律走 provider（Java 每调 agentCardResolver 发现）' },
+      { name: 'resolve_transport()', params: '无', returns: 'Result<Option<ResolvedTransport>, BaseError>', returnsLinks: { ResolvedTransport: { id: 'type-streaming-remote-agent', def: 'ResolvedTransport' } }, desc: '【私有】解析本次调用传输：provider 存在则调用它（错误经 translate_remote_runtime 翻译），否则取静态 client；None = 无可解析 endpoint' },
+    ],
+    methodsGroups: [
+      {
+        title: 'A2aCapableRemoteAgent 实现（trait 无默认实现，全部提供）',
+        rows: [
+          { name: 'agent_id()', params: '无', returns: '&str', desc: 'agent_id 字段引用' },
+          { name: 'is_streaming_enabled()', params: '无', returns: 'bool', desc: 'streaming_enabled 字段' },
+          { name: 'invoke(inputs, timeout_seconds)', params: 'HashMap<String, Value>, f64', returns: 'Result<RemoteInvokeResult, BaseError>', returnsLinks: { RemoteInvokeResult: { id: 'type-a2a-remote-client', def: 'RemoteInvokeResult' } }, desc: '（async）resolve_transport → client.invoke；无 endpoint 时 merge_empty（镜像 Java merge(List.of()) 的 hasResolvableUrl=false 结果）；错误翻译带 agent_id' },
+          { name: 'invoke_streaming(inputs, sink)', params: 'HashMap<String, Value>, mpsc::Sender<RemoteStreamFrame>', paramsLinks: { RemoteStreamFrame: { id: 'type-a2a-remote-client', def: 'RemoteStreamFrame' } }, returns: 'Result<RemoteInvokeResult, BaseError>', returnsLinks: { RemoteInvokeResult: { id: 'type-a2a-remote-client', def: 'RemoteInvokeResult' } }, desc: '（async）host-transformed 帧推 sink（镜像 Java A2ATransformer.fromA2aResponse）+ 合并结果（task_id / remote_base_url 注入）' },
+          { name: 'cancel_remote_task(task_id)', params: '&str', returns: 'Result<bool, BaseError>', desc: '（async）镜像 Java prefer-Java-then-native：facade 先 client 再 native 桥回退' },
+          { name: 'stop()', params: '无', returns: 'Result<(), BaseError>', desc: '（async）停止：静态 client 走 client.stop()，provider 模式无操作' },
+        ],
+      },
+    ],
+    privateMethods: [
+      { name: 'merge_empty()', params: '无', returns: 'RemoteInvokeResult', returnsLinks: { RemoteInvokeResult: { id: 'type-a2a-remote-client', def: 'RemoteInvokeResult' } }, desc: '【模块级】零事件合并——镜像 Java A2aEventResultMerger.merge(List.of())' },
+      { name: 'translate_remote_runtime(agent_id, error, timeout)', params: '&str, BaseError, Option<f64>', returns: 'BaseError', desc: '【模块级】客户端错误翻译为携带 agent_id 的 BaseError（镜像 Java translateRuntime）；timeout 附超时信息' },
+    ],
+    defsTitle: '相关定义',
+    defs: [
+      {
+        name: 'ResolvedTransport',
+        path: 'streaming_remote_agent.rs:20',
+        desc: '一次调用解析出的传输：client（Arc<dyn RemoteClient>）+ base_url（可选，sticky-url / 恢复链路的远端基地址）。',
+        descLinks: { RemoteClient: { id: 'type-a2a-remote-client', def: 'RemoteClient trait' } },
+        code: 'pub struct ResolvedTransport {\n    pub client: Arc<dyn RemoteClient>,\n    pub base_url: Option<String>,\n}',
+      },
+      {
+        name: 'A2aTransportProvider',
+        path: 'streaming_remote_agent.rs:35',
+        desc: '宿主注入的每调用传输解析器（类型别名，闭包）：镜像 Java 每调 agentCardResolver 发现——endpoint 可跨调用变化（如集群 sticky-url 恢复）；Ok(None) = 无可解析 url（Java hasResolvableUrl==false → 空合并）。闭包在 invoke future 内、调用线程上执行——JNI resolver 读 thread-local Java session 状态，不能 spawn 到其他任务。\n\n'
+          + '调用方式：resolve_transport 里 `Some(provider) => provider()` 中的 provider() 不是声明的方法，而是**调用闭包本身**——`Arc<dyn Fn() -> ...>` 是可调用类型（Fn trait 对象），函数调用语法 () 即执行它（Arc 经 Deref 强制到 &dyn Fn，等价 Fn::call(&*provider, ())）；返回的 Result 再 map_err 翻译错误。',
+        code: 'pub type A2aTransportProvider =\n    Arc<dyn Fn() -> Result<Option<ResolvedTransport>, BaseError> + Send + Sync>;\n// 调用：provider() = Fn::call(&*provider, ())——零参闭包加 () 执行',
+      },
+    ],
+    examples: [
+      {
+        text: '真实调用点：openjiuwen-jni/src/jni_streaming_remote_agent.rs:145（nativeCreate，JNI 桥模式）。每调用经 Java agentCardResolver 解析 {jsonRpcUrl, baseUrl}（当前线程上执行——Java session 线程经 block_on 驱动 react loop、resolver 读 thread-local session 状态，不能 spawn 到 tokio worker），再构建纯 Rust A2aRemoteClient；解析不到返回 Ok(None)（Java hasResolvableUrl==false → 空合并）。构建后经 register_remote_agent 注册进 core registry。\n\n'
+          + '闭包逐行干什么：① resolve_endpoint_pair 问 Java"现在该连哪个 url / base url"（? 失败直接 Err）；② url 空 → Ok(None)（这次没得连，上层空合并）；③ 拿 template 的连接配置（auth_headers / TLS / card）填上刚解析的地址；④ A2aRemoteClient::new(cfg) 造纯 Rust client（new 只存配置不联网，真正联网在 invoke）；⑤ 打包 ResolvedTransport{client, base_url} 交回。\n\n'
+          + '类比：A2aTransportProvider = 每次出门前现查的导航 App（现查现规划）；闭包执行一次 = 查一次路线；ResolvedTransport = 一次规划结果（client = 这次开的车，base_url = 家的地址）；Ok(None) = 查不到路线，上层按"没得连"处理。endpoint 可跨调用变化（集群 sticky-url 恢复），所以不能启动时固定 client——每次 invoke 都 provider() 现查现造。',
+        links: { A2aTransportProvider: { id: 'type-streaming-remote-agent', def: 'A2aTransportProvider' }, ResolvedTransport: { id: 'type-streaming-remote-agent', def: 'ResolvedTransport' }, RemoteClient: { id: 'type-a2a-remote-client', def: 'RemoteClient trait' }, A2aRemoteClient: 'type-a2a-remote-client', register_remote_agent: 'fn-chain-register-remote-da' },
+        code: '// 构造 provider：每调用解析 endpoint 并建纯 Rust client\nfn build_transport_provider(client_ref, template, agent_id) -> A2aTransportProvider {\n    Arc::new(move || {\n        // Java agentCardResolver → 当前线程解析 {jsonRpcUrl, baseUrl}\n        let (json_rpc_url, base_url) = resolve_endpoint_pair(&client_ref)?;\n        if json_rpc_url.trim().is_empty() {\n            return Ok(None);   // hasResolvableUrl == false → 空合并\n        }\n        let cfg = RemoteClientConfig::default()\n            /* auth_headers / verify_ssl / ssl_cert / kwargs["card"] 来自 template */\n            .url(json_rpc_url);\n        let client = A2aRemoteClient::new(cfg)?;\n        Ok(Some(ResolvedTransport {\n            client: Arc::new(client),\n            base_url: Some(base_url),\n        }))\n    })\n}\n\n// 组装 facade + 注册进 remote-agent registry\nlet provider = build_transport_provider(client_ref, template, agent_id.clone());\nlet agent: Arc<dyn A2aCapableRemoteAgent> =\n    Arc::new(StreamingRemoteAgent::new_with_transport_provider(\n        agent_id.clone(),\n        streaming_enabled,\n        provider,\n    ));\nregister_remote_agent(&agent_id, agent.clone());',
+      },
+    ],
   },
   {
     id: 'type-a2a-remote-client',
@@ -1301,26 +1372,46 @@ const DOC_CORE_A2A = [
       WellKnownAgentCardResolver: 'type-well-known-agent-card-resolver',
       BaseError: 'type-base-error',
       registry: 'fn-register-remote-agent',
+      RemoteClientConfig: { id: 'type-a2a-remote-client', def: 'RemoteClientConfig（A2A 使用字段）' },
+      LfA2aClient: { id: 'type-a2a-remote-client', def: 'LfA2aClient' },
+      RemoteInvokeResult: { id: 'type-a2a-remote-client', def: 'RemoteInvokeResult' },
+      RemoteStreamFrame: { id: 'type-a2a-remote-client', def: 'RemoteStreamFrame' },
     },
     fresh: true,
+    highlight: true,
+    top: 23,
     request: [],
     response: [],
     fields: [
-      { name: 'config', type: 'RemoteClientConfig', desc: '构造时绑定的远端配置；包含 endpoint、标识、认证、TLS 和 kwargs，之后可通过 config() 借用读取' },
-      { name: 'client', type: 'Arc<LfA2aClient>', desc: '实际执行 A2A JSON-RPC/SSE 的共享 LF client，由 new 根据 config 构造' },
+      { name: 'config', type: 'RemoteClientConfig', typeLinks: { RemoteClientConfig: { id: 'type-a2a-remote-client', def: 'RemoteClientConfig（A2A 使用字段）' } }, desc: '构造时绑定的远端配置；包含 endpoint、标识、认证、TLS 和 kwargs，之后可通过 config() 借用读取' },
+      { name: 'client', type: 'Arc<LfA2aClient>', typeLinks: { LfA2aClient: { id: 'type-a2a-remote-client', def: 'LfA2aClient' } }, desc: '实际执行 A2A JSON-RPC/SSE 的共享 LF client，由 new 根据 config 构造' },
       { name: 'base_url', type: 'Option<String>', desc: '写入合并结果的 remote_base_url；默认 None，只有 with_base_url 会设置，不会由 url 自动推导' },
       { name: 'started', type: 'Mutex<bool>', desc: '本地生命周期标志；默认 false，调用 invoke/stream/cancel_task 时自动变为 true' },
     ],
-    methods: [
-      { name: 'new(config)', params: 'RemoteClientConfig', returns: 'Result<Self, BaseError>', returnsLinks: { BaseError: 'type-base-error' }, desc: '校验 url 非空并构造 LF client；不发网络请求，也不验证远端是否可达' },
-      { name: 'with_base_url(base_url)', params: 'String', returns: 'Self', desc: '链式设置结果中的 remote_base_url；不改变请求 endpoint' },
-      { name: 'config()', params: '无', returns: '&RemoteClientConfig', desc: '借用读取构造时绑定的配置' },
-      { name: 'protocol()', params: '无', returns: 'ProtocolEnum', desc: 'RemoteClient 实现；固定返回 ProtocolEnum::A2a' },
-      { name: 'start() / stop()', params: '无', returns: 'Result<(), BaseError>', returnsLinks: { BaseError: 'type-base-error' }, desc: '只切换本地 started 标志；当前不会发握手、关闭 socket 或取消远端任务' },
-      { name: 'is_started() / is_stopped()', params: '无', returns: 'bool', desc: '读取本地生命周期标志；不能用作远端健康检查' },
-      { name: 'invoke(inputs, timeout)', params: 'HashMap<String, Value>, f64', returns: 'Result<RemoteInvokeResult, BaseError>', returnsLinks: { BaseError: 'type-base-error' }, desc: '消费并合并完整 A2A 事件流；补充 task_id / remote_base_url，timeout<=0 使用默认 180 秒' },
-      { name: 'stream(inputs, timeout)', params: 'HashMap<String, Value>, f64', returns: 'Result<Vec<RemoteStreamFrame>, BaseError>', returnsLinks: { BaseError: 'type-base-error' }, desc: '收集原始 wire events 后返回 frame 向量；最后帧 done=true，并非惰性 Stream' },
-      { name: 'cancel_task(task_id)', params: '&str', returns: 'Result<bool, BaseError>', returnsLinks: { BaseError: 'type-base-error' }, desc: '用默认 180 秒 timeout 发送远端 tasks/cancel；底层请求成功映射为 true' },
+    methodsGroups: [
+      {
+        title: '固有方法（impl A2aRemoteClient）',
+        rows: [
+          { name: 'new(config)', params: 'RemoteClientConfig', paramsLinks: { RemoteClientConfig: { id: 'type-a2a-remote-client', def: 'RemoteClientConfig（A2A 使用字段）' } }, returns: 'Result<Self, BaseError>', returnsLinks: { BaseError: 'type-base-error' }, desc: '校验 url 非空并构造 LF client；不发网络请求，也不验证远端是否可达' },
+          { name: 'with_base_url(base_url)', params: 'String', returns: 'Self', desc: '链式设置结果中的 remote_base_url；不改变请求 endpoint' },
+          { name: 'config()', params: '无', returns: '&RemoteClientConfig', returnsLinks: { RemoteClientConfig: { id: 'type-a2a-remote-client', def: 'RemoteClientConfig（A2A 使用字段）' } }, desc: '借用读取构造时绑定的配置' },
+        ],
+      },
+      {
+        title: 'RemoteClient trait 实现（impl RemoteClient for A2aRemoteClient）',
+        rows: [
+          { name: 'protocol()', params: '无', returns: 'ProtocolEnum', returnsLinks: { ProtocolEnum: { id: 'type-a2a-remote-client', def: 'ProtocolEnum' } }, desc: '固定返回 ProtocolEnum::A2a' },
+          { name: 'start() / stop()', params: '无', returns: 'Result<(), BaseError>', returnsLinks: { BaseError: 'type-base-error' }, desc: '只切换本地 started 标志；当前不会发握手、关闭 socket 或取消远端任务' },
+          { name: 'is_started() / is_stopped()', params: '无', returns: 'bool', desc: '读取本地生命周期标志；不能用作远端健康检查' },
+          { name: 'invoke(inputs, timeout)', nameLinks: { 'invoke(inputs, timeout)': { id: 'type-a2a-remote-client', ex: 'invoke-steps' } }, params: 'HashMap<String, Value>, f64', returns: 'Result<RemoteInvokeResult, BaseError>', returnsLinks: { RemoteInvokeResult: { id: 'type-a2a-remote-client', def: 'RemoteInvokeResult' }, BaseError: 'type-base-error' }, desc: '消费并合并完整 A2A 事件流；补充 task_id / remote_base_url，timeout<=0 使用默认 180 秒——方法名可点跳下方详解' },
+          { name: 'stream(inputs, timeout)', nameLinks: { 'stream(inputs, timeout)': { id: 'type-a2a-remote-client', ex: 'stream-steps' } }, params: 'HashMap<String, Value>, f64', returns: 'Result<Vec<RemoteStreamFrame>, BaseError>', returnsLinks: { RemoteStreamFrame: { id: 'type-a2a-remote-client', def: 'RemoteStreamFrame' }, BaseError: 'type-base-error' }, desc: '收集原始 wire events 后返回 frame 向量；最后帧 done=true，并非惰性 Stream——方法名可点跳下方详解' },
+          { name: 'cancel_task(task_id)', params: '&str', returns: 'Result<bool, BaseError>', returnsLinks: { BaseError: 'type-base-error' }, desc: '用默认 180 秒 timeout 发送远端 tasks/cancel；底层请求成功映射为 true' },
+        ],
+      },
+    ],
+    privateMethods: [
+      { name: 'ensure_started()', params: '无', returns: '()', desc: '【私有 :474】Mutex 锁内把 started 置 true——invoke / stream / cancel_task 调用前自动走，正常调用不强制提前 start' },
+      { name: 'agent_name()', params: '无', returns: 'String', desc: '【私有 :488】A2A trace 日志用 agent 名（镜像 Java resolveAgentName(effectiveCard)）：config.name 优先 → 回退 config.id → 再回退 "a2a-remote-agent"' },
     ],
     defsTitle: '配置与返回形态',
     defs: [
@@ -1344,12 +1435,123 @@ const DOC_CORE_A2A = [
         code: 'invoke\n  → 收集 events → client 内合并 → RemoteInvokeResult\n\nstream\n  → 收集 events → Vec<RemoteStreamFrame>\n  → 上层 StreamingRemoteAgent 转换并合并',
         codeLinks: { StreamingRemoteAgent: 'type-streaming-remote-agent' },
       },
+      {
+        name: 'RemoteInvokeResult',
+        path: 'crates/openjiuwen-core/src/runner/drunner/remoteclient/mod.rs:252',
+        desc: '远端调用结果——类型别名 HashMap<String, serde_json::Value>（镜像 Java Map<String,Object>，不透明 map）。A2aCapableRemoteAgent.invoke / invoke_streaming 的返回类型。',
+        descLinks: { A2aCapableRemoteAgent: 'type-a2a-capable-remote-agent' },
+        code: 'pub type RemoteInvokeResult = HashMap<String, serde_json::Value>;',
+      },
+      {
+        name: 'RemoteStreamFrame',
+        path: 'crates/openjiuwen-core/src/runner/drunner/remoteclient/mod.rs:256',
+        desc: 'RemoteClient::stream / stream_async 发出的流帧（serde 缺省跳过）：payload（原始 wire event）/ done（最后帧 true）/ error。A2aCapableRemoteAgent.invoke_streaming 经 sink 发送此类型。',
+        descLinks: { A2aCapableRemoteAgent: 'type-a2a-capable-remote-agent' },
+        code: 'pub struct RemoteStreamFrame {\n    pub payload: Option<serde_json::Value>,\n    pub done: Option<bool>,\n    pub error: Option<String>,\n}',
+      },
+      {
+        name: 'LfA2aClient',
+        path: 'crates/openjiuwen-core/src/extension/a2a/client/a2a_remote_client.rs:64',
+        desc: '基于 a2a_client_lf 的 A2A client 包装（A2aRemoteClient 的字段类型）：config（Arc<A2aClientConfig>）+ inner（惰性构造的 LF client，首次使用才建、destroy 后回 None）+ discovery（可选——按 agent 名每次建 SDK client 时经 resolver 解析远端卡，None = 固定卡直连模式）。',
+        descLinks: { A2aClientConfig: 'type-a2a-client-config' },
+        code: 'pub struct LfA2aClient {\n    config: Arc<A2aClientConfig>,\n    inner: Mutex<Option<A2AClient<Box<dyn Transport>>>>,\n    discovery: Option<DiscoveryRequest>,\n}',
+      },
+      {
+        name: 'ProtocolEnum',
+        path: 'crates/openjiuwen-core/src/runner/drunner/remoteclient/mod.rs:57',
+        desc: '远端传输协议枚举：Mq / A2a——as_str() / from_str(s) 小写互转（"mq" / "a2a"）。A2aRemoteClient.protocol() 固定返回 A2a。\n\n'
+          + 'Mq = Message Queue（消息队列）——另一种远端调用传输：经 DistributedRunner 静态持有者（messageQueue() 发、replySubscription() 收，ensureStarted() 懒启动），实现是 MqRemoteClient + MqRemoteClientProvider（镜像 Java 同名类）；A2a = HTTP+JSON-RPC（LF SDK，SSE 流式）。MQ 语义（镜像 Java）：invoke 响应包在 "result" 键下；stream 的 chunk → payload 帧、最后块 → done 帧、错误 → error+done 帧；取消/队列满发 STOP 消息，超时（RemoteAgentExecutionTimeout）不发。当前 demo / jiuwen-va 走 A2a，MQ 线有镜像实现但未接进 demo 链路。',
+        code: 'pub enum ProtocolEnum {\n    Mq,   // Message Queue：DistributedRunner 消息队列（MqRemoteClient）\n    A2a,  // HTTP + JSON-RPC（A2aRemoteClient，demo 实际使用）\n}\n// as_str() → "mq" / "a2a"；from_str(s) 小写匹配',
+      },
     ],
     examples: [
       {
         text: '固定 endpoint 的直接调用示例。调用 RemoteClient trait 方法时需要把 trait 引入作用域；new 只创建 client，真正网络访问发生在 invoke。',
         links: { RemoteClient: { id: 'type-a2a-remote-client', def: 'RemoteClient trait' }, WellKnownAgentCardResolver: 'type-well-known-agent-card-resolver' },
         code: 'use std::collections::HashMap;\nuse openjiuwen_core::runner::drunner::remoteclient::{\n    A2aRemoteClient,\n    ProtocolEnum,\n    RemoteClient,\n    RemoteClientConfig,\n};\n\nlet config = RemoteClientConfig::builder()\n    .id("navigation-agent")\n    .name("Navigation Agent")\n    .protocol(ProtocolEnum::A2a)\n    .url("https://navigation.example.com/a2a/jsonrpc/")\n    .verify_ssl(true)\n    .build();\n\nlet client = A2aRemoteClient::new(config)?\n    .with_base_url("https://navigation.example.com".to_string());\n\nlet mut inputs = HashMap::new();\ninputs.insert(\n    "query".to_string(),\n    serde_json::json!("导航到机场"),\n);\nlet result = client.invoke(inputs, 60.0).await?;\nclient.stop().await?;',
+      },
+      {
+        exId: 'invoke-steps',
+        text: '**invoke 详解（:578）**\n'
+          + '① ensure_started + inputs 序列化（失败退空对象）；\n'
+          + '② prepare_outbound_message 组装出站 SendMessageRequest；\n'
+          + '③ timeout：>0 用调用值，否则 A2A_DEFAULT_TIMEOUT（180s）；\n'
+          + '④ client_span timing + send_streaming（真实网络发生在此）→ message_sent 打点 + A2A-MSG outbound 日志；\n'
+          + '⑤ 事件循环：client_event_to_map 逐事件转 map → extract_task_id 抓 task_id → input_required / terminal 事件跳过 delta 日志（其余经 from_a2a_response 打 SA-delta 日志）→ terminal 打点 → 收集 raw_events；中途错误直接 Err（镜像 Java poll loop）；\n'
+          + '⑥ merge_raw_events 合并 → enrich_assembled_result 注入 task_id + remote_base_url → log_assembled_da_to_sa；\n'
+          + '⑦ 收尾 flush_final_output_for_call（镜像 Java JniRemoteToolColumn.flushFinalOutput 的 no-onEvent 路径）→ 返回合并 map。',
+        links: { RemoteInvokeResult: { id: 'type-a2a-remote-client', def: 'RemoteInvokeResult' }, send_streaming: { id: 'fn-a2a-client-stream-support', method: 'send_streaming' }, SendMessageRequest: { id: 'type-a2a-lf-sdk', def: 'SendMessageRequest' } },
+        code: '// invoke = Java invokeStreaming(inputs, null) 镜像：流式收集 → 合并 → 注入 → flush\nself.ensure_started();\nlet mut request = serde_json::to_value(&inputs).unwrap_or_else(|_| Value::Object(Map::new()));\nlet outbound_message = transformer::prepare_outbound_message(&mut request)?;\nlet to = if timeout > 0.0 { timeout as f32 } else { A2A_DEFAULT_TIMEOUT };\nlet mut event_stream = client_stream::send_streaming(self.client.clone(), &request, to).await?;\n\nwhile let Some(item) = event_stream.next().await {\n    let event = item?;                       // 中途错误直接 Err\n    let value = event_merger::client_event_to_map(&event);\n    if let Some(t) = spec_mapper::extract_task_id_from_map(&value) { task_id = Some(t); }\n    raw_events.push(value);\n}\nlet merged = event_merger::merge_raw_events(&raw_events);\nlet map = enrich_assembled_result(merged, task_id.as_deref(), self.base_url.as_deref());\nremote_a2a_stream_bridge::flush_final_output_for_call(&merged_value, "", host_tool_call_id);\nOk(map)',
+      },
+      {
+        exId: 'stream-steps',
+        text: '**stream 详解（:690）**\n'
+          + '①-④ 与 invoke 相同（ensure_started / prepare_outbound_message / timeout 解析 / send_streaming + 打点）；\n'
+          + '⑤ 事件循环：每个事件转 map 后**原样**包成 RemoteStreamFrame{payload, done:false, error:None} 推入 Vec——不合并、不宿主转换（合并与 host-transform 由调用方 StreamingRemoteAgent 做）；\n'
+          + '⑥ 结束后 log_merge_input + 合并快照只为 trace（帧本身保持原样给调用方）；\n'
+          + '⑦ 末帧标记 done=true；远端零事件时合成单帧 {payload:None, done:true}（调用方据此结束）。',
+        links: { RemoteStreamFrame: { id: 'type-a2a-remote-client', def: 'RemoteStreamFrame' }, StreamingRemoteAgent: 'type-streaming-remote-agent', send_streaming: { id: 'fn-a2a-client-stream-support', method: 'send_streaming' } },
+        code: '// stream：原始 wire events 逐帧收集，合并留给调用方（StreamingRemoteAgent）\nwhile let Some(item) = event_stream.next().await {\n    let event = item?;                       // 中途错误直接 Err（镜像 Java poll loop）\n    let value = event_merger::client_event_to_map(&event);\n    frames.push(RemoteStreamFrame { payload: Some(value), done: Some(false), error: None });\n}\n// 末帧 done=true；空流合成单 done 帧\nif let Some(last) = frames.last_mut() { last.done = Some(true); }\nelse { frames.push(RemoteStreamFrame { payload: None, done: Some(true), error: None }); }\nOk(frames)',
+      },
+    ],
+  },
+
+  {
+    id: 'fn-a2a-client-stream-support',
+    module: '内部类',
+    name: 'A2A client 流生命周期（a2a_client_task_support）',
+    method: '函数',
+    path: 'crates/openjiuwen-core/src/extension/a2a/client/a2a_client_task_support.rs:63',
+    summary: 'wire SSE 之上的框架级生命周期：tasks/get 轮询兜底 + WORKING 快照 artifact 回放 + input_required 富化 + 超时恢复（client_stream 别名指向本模块）。',
+    detail: 'A2A client 流生命周期协调层（extension/a2a/mod.rs:70 `pub use client::a2a_client_task_support as client_stream` 的别名源——A2aRemoteClient.invoke / stream 里 client_stream::send_streaming 即本模块）：\n'
+      + '1. wire client 只暴露 SSE 事件，本层补框架级生命周期——精确可释放态判定、周期 tasks/get 兜底（WORKING 快照中未见过的 artifact 回放为流中增量，镜像 Java forwardNewWorkingArtifactsFromTask）、超时/错误恢复、薄 input_required 事件富化（从远端 TaskStore 补全）；\n'
+      + '2. 路由键剥离：HOST_TOOL_CALL_ID_KEY（_ojw_host_tool_call_id，JVM AbilityManager 加的工具栏槽位路由键）在请求上 wire 前剥离，绝不作为 A2A 元数据泄露到远端；\n'
+      + '3. 轮询间隔：DEFAULT_GET_TASK_POLL_INTERVAL 500ms、下限 100ms（镜像 Java MIN_GET_TASK_POLL_INTERVAL_MILLIS）；env OPENJIUWEN_A2A_GET_TASK_POLL_INTERVAL_SECONDS 可调（core 无 JVM property，读 upper-snake env）。',
+    detailLinks: { A2aEvent: 'type-a2a-event' },
+    fresh: true,
+    request: [],
+    response: [],
+    methods: [
+      { name: 'resolve_get_task_poll_interval()', params: '无', returns: 'Duration', desc: '解析 tasks/get 轮询间隔（:40）：env 秒数（小数）→ 毫秒，缺省 500ms、下限 100ms——镜像 Java resolveGetTaskPollIntervalMillis' },
+      { name: 'send_streaming(client, request, timeout_seconds)', params: 'Arc<dyn A2aClient>, &serde_json::Value, f32', returns: 'Result<A2aEventStream, BaseError>', desc: '包装 wire 流 + 框架级生命周期（:63，client_stream 别名调用面）：返回流保持原事件形状，可释放快照以 A2aEvent::Task 呈现（JNI/Python 宿主无需第二套恢复协议）' },
+    ],
+    privateMethods: [
+      { name: 'send_streaming_with_poll_interval(client, request, timeout_seconds, poll_interval)', params: 'Arc<dyn A2aClient>, &Value, f32, Duration', returns: 'Result<A2aEventStream, BaseError>', desc: '【主驱动 :98】剥离路由键 → client.send_streaming → deadline 超时 → 事件循环（forward_to_tool_column 转发、已见 artifact 维护、terminal 判定）→ tasks/get 轮询兜底（Releasable 产出 / Working 回放增量）→ input_required 富化' },
+      { name: 'forward_to_tool_column(item, host_tool_call_id)', params: '&Result<A2aEvent, BaseError>, Option<&str>', returns: '()', desc: 'wire 事件转宿主形状后经 remote_a2a_stream_bridge 转发工具列（:249）；host_tool_call_id 在 barge 多槽时钉精确槽位，None 回退唯一槽解析' },
+      { name: 'needs_input_required_enrichment(events)', params: '&[serde_json::Value]', returns: 'bool', desc: '合并结果 result_type=input_required 且非 gated 时判定需要富化（:264）' },
+      { name: 'fetch_releasable_task(client, task_id, timeout_seconds)', params: '&dyn A2aClient, Option<&str>, f32', returns: 'Option<serde_json::Value>', desc: '一次性 tasks/get 兜底（:276）：返回可释放快照（终态 / input-required），否则 None' },
+      { name: 'poll_task_snapshot(client, task_id, timeout_seconds)', params: '&dyn A2aClient, Option<&str>, f32', returns: 'TaskSnapshot', desc: '单轮 tasks/get 轮询（:312）：三态 Releasable（终态/挂起，等待结束）/ Working（继续干活，看有无新 artifact）/ Miss（无 task_id 或调用失败）' },
+      { name: 'working_artifact_update_events(task, seen_artifact_ids)', params: '&serde_json::Value, &HashSet<String>', returns: 'Vec<A2aEvent>', desc: 'WORKING 快照中未见过的 artifact → artifact_update 事件回放（:338，final=false）——镜像 Java workingArtifactUpdatesFromTask + artifactToMappedUpdateEvent' },
+      { name: 'extend_seen_artifact_ids(wire, seen)', params: '&serde_json::Value, &mut HashSet<String>', returns: '()', desc: '从 wire 事件（artifact / artifacts / artifact_update / task.artifacts）扩展已见 artifact id 集合（:395）' },
+      { name: 'collect_artifact_ids(value, seen)', params: 'Option<&serde_json::Value>, &mut HashSet<String>', returns: '()', desc: '递归收集 artifactId / artifact_id（:410）' },
+      { name: 'timeout_duration(timeout_seconds)', params: 'f32', returns: 'Option<Duration>', desc: '超时秒转 Duration（:431）；<=0 无超时' },
+      { name: 'wait_for_deadline(deadline)', params: 'Option<Instant>', returns: '()', desc: 'sleep_until 到截止点；None 永久 pending（:435）' },
+    ],
+    defsTitle: '相关定义',
+    defs: [
+      {
+        name: 'DEFAULT_GET_TASK_POLL_INTERVAL',
+        path: 'a2a_client_task_support.rs:31',
+        desc: 'tasks/get 轮询默认间隔 500ms——镜像 Java A2A client 等 SSE 期间每 500ms 查 TaskStore。',
+        code: 'pub const DEFAULT_GET_TASK_POLL_INTERVAL: Duration = Duration::from_millis(500);',
+      },
+      {
+        name: 'MIN_GET_TASK_POLL_INTERVAL',
+        path: 'a2a_client_task_support.rs:34',
+        desc: '轮询间隔下限 100ms——镜像 Java MIN_GET_TASK_POLL_INTERVAL_MILLIS = 100。',
+        code: 'pub const MIN_GET_TASK_POLL_INTERVAL: Duration = Duration::from_millis(100);',
+      },
+      {
+        name: 'HOST_TOOL_CALL_ID_KEY',
+        path: 'a2a_client_task_support.rs:53',
+        desc: '保留请求键 "_ojw_host_tool_call_id"——JVM AbilityManager 注入的 SA tool_call_id 工具栏路由键；上 wire 前剥离，绝不作为 A2A 元数据泄露。',
+        code: 'pub const HOST_TOOL_CALL_ID_KEY: &str = "_ojw_host_tool_call_id";',
+      },
+      {
+        name: 'TaskSnapshot',
+        path: 'a2a_client_task_support.rs:306',
+        desc: '单轮 tasks/get 轮询的三态结果：Releasable（终态/input-required，等待结束，产出 Task 事件）/ Working（仍在干活，交 working_artifact_update_events 判定增量）/ Miss（无 task_id 或调用失败，本轮无事）。',
+        code: 'enum TaskSnapshot {\n    Releasable(serde_json::Value),\n    Working(serde_json::Value),\n    Miss,\n}',
       },
     ],
   },
@@ -1389,9 +1591,9 @@ const DOC_CORE_A2A = [
       { name: 'serve_with_listener(card, executor, listener, shutdown, health_json)', nameLinks: { 'serve_with_listener(card, executor, listener, shutdown, health_json)': { id: 'fn-a2a-serve-with-listener', ex: 'serve-steps' } }, params: 'AgentCard, E, TcpListener, F, Option<Value>', paramsLinks: { AgentCard: 'fn-a2a-build-card-from-json', TcpListener: { id: 'fn-a2a-serve-with-listener', def: 'TcpListener' } }, returns: 'Result<(), BaseError>', desc: '预绑定监听器版（:109，实际实现）：DefaultRequestHandler + InMemoryTaskStore → /a2a/jsonrpc/ JSON-RPC + agent-card 路由 + 可选 GET /health；jiuwen-va bbp_demo 直用（发布 Media A2A 的第三步）——方法名可点跳下方详解', descLinks: { DefaultRequestHandler: { id: 'type-a2a-lf-sdk', def: 'DefaultRequestHandler' }, InMemoryTaskStore: { id: 'type-a2a-lf-sdk', def: 'InMemoryTaskStore' } } },
     ],
     request: [
-      { name: 'card', type: 'a2a::AgentCard', required: true, desc: '对外发布的协议卡；Well-Known 端点原样返回该卡。可由 build_card_from_json 构造，不是 openjiuwen AgentCard', descLinks: { build_card_from_json: 'fn-a2a-build-card-from-json', 'openjiuwen AgentCard': 'type-agent-card' } },
-      { name: 'executor', type: 'E: AgentExecutor', required: true, desc: '每个 A2A 请求的执行实现；常用 RustA2aExecutor，它按 agent_id 从本地 registry 查找 Agent', descLinks: { RustA2aExecutor: 'type-rust-a2a-executor', Agent: 'type-duplex-react-agent' } },
-      { name: 'listener', type: 'tokio::net::TcpListener', required: true, desc: '已经 bind 的监听器，按值移入 server；可先通过 local_addr() 得到 OS 分配端口并据此生成 Agent Card endpoint' },
+      { name: 'card', type: 'a2a::AgentCard', link: 'fn-a2a-build-card-from-json', required: true, desc: '对外发布的协议卡；Well-Known 端点原样返回该卡。可由 build_card_from_json 构造，不是 openjiuwen AgentCard', descLinks: { build_card_from_json: 'fn-a2a-build-card-from-json', 'openjiuwen AgentCard': 'type-agent-card' } },
+      { name: 'executor', type: 'E: AgentExecutor', typeLinks: { AgentExecutor: { id: 'type-a2a-lf-sdk', def: 'AgentExecutor' } }, required: true, desc: '每个 A2A 请求的执行实现；常用 RustA2aExecutor，它按 agent_id 从本地 registry 查找 Agent', descLinks: { RustA2aExecutor: 'type-rust-a2a-executor', Agent: 'type-duplex-react-agent' } },
+      { name: 'listener', type: 'tokio::net::TcpListener', typeLinks: { TcpListener: { id: 'fn-a2a-serve-with-listener', def: 'TcpListener' } }, required: true, desc: '已经 bind 的监听器，按值移入 server；可先通过 local_addr() 得到 OS 分配端口并据此生成 Agent Card endpoint' },
       { name: 'shutdown', type: 'F: Future<Output = ()> + Send + \'static', required: true, desc: '完成时触发 Axum graceful shutdown；std::future::pending() 表示不主动停止' },
       { name: 'health_json', type: 'Option<serde_json::Value>', required: true, desc: 'Some(value) 挂载 GET /health 并返回 value；None 不创建健康检查路由' },
     ],
@@ -1446,14 +1648,14 @@ const DOC_CORE_A2A = [
       {
         exId: 'serve-steps',
         text: '**serve_with_listener 详解（:109-151）**\n'
-          + '① 组装处理器（:121-124）：Arc::new(DefaultRequestHandler::new(executor, InMemoryTaskStore::default()))——executor 是 AgentExecutor 泛型（demo 传 RustA2aExecutor，执行经注册表解析 agent），任务存内存（内容不跨重启，持久化场景换 RedisA2aTaskStore）；\n'
+          + '① 组装处理器（:121-124）：Arc::new(DefaultRequestHandler::new(executor, InMemoryTaskStore::default()))——executor 是 AgentExecutor 泛型（demo 传 RustA2aExecutor，执行经注册表解析 agent），任务存内存（A2aTaskStore 槽位，内容不跨重启；持久化场景换 RedisA2aTaskStore——JNI 跨实例续跑路径）；\n'
           + '② JSON-RPC 路由（:129）：jsonrpc_router 把路由挂在 "/"，nest 到 /a2a/jsonrpc/——POST 端点为 /a2a/jsonrpc/（尾斜杠，匹配 nav/pc 约定与 client endpoint URL）；axum nest 让 /a2a/jsonrpc 与 /a2a/jsonrpc/ 都能命中；\n'
           + '③ 卡发现路由（:130）：给服务挂"自我介绍"接口——A2A 协议规定客户端先 GET /.well-known/agent-card.json 拿 agent 卡（name / description / supportedInterfaces.url / capabilities），再按卡上的 url 发 JSON-RPC。实现三步：StaticAgentCard::new(card) 把发布卡包成静态 producer（只会回答"我的卡就是这张"）→ Arc 共享给多线程路由 → agent_card_router(producer) 生成一个只含"GET 固定路径 → 返回 producer 的卡"的子路由器；最后 merge 进 app，与 ② 的 JSON-RPC 路由并存（demo 里的 discover_card 就是请求这个地址）；\n'
           + '④ 可选 /health（:131-137）：health_json 为 Some(body) 时挂 GET /health 直接返回 body——axum::Json 包裹保证 Content-Type: application/json；镜像 jiuwen_sa /health 探测（core_backend + model），PyO3 nav/pc 侧 WebUI 据此判别 python/rust 内核；None 不挂此路由；\n'
           + '⑤ 起服务（:140-150）：listener.local_addr() 打 listening 日志 → axum::serve(listener, app.into_make_service()).with_graceful_shutdown(shutdown).await——shutdown 完成时停止接新连接并排空在途请求；axum 错误转 SysOperationError。\n'
           + '⑥ handler 怎么进 server：handler 不直接传给 axum::serve——① 组装 Arc<DefaultRequestHandler> → ② jsonrpc_router(handler) 把它包进 JsonRpcState{handler} 挂为路由 state（axum .with_state）→ merge 成总路由 app → ⑤ axum::serve(listener, app)。每个 JSON-RPC 请求进来时 handle_jsonrpc 用 State(state) 提取器从路由 state 取回 handler 处理（这也是 handler 必须包 Arc 的原因——state 被多线程克隆共享）；card_router 同套路（agent_card_router 把 StaticAgentCard 放进 state）。\n\n'
           + 'e2e 保障：serve_with_listener_echo_round_trip 测试用真实 LF client 走完整 transport 栈（axum router → jsonrpc_router → DefaultRequestHandler → EchoExecutor → SSE 回 client）。',
-        links: { DefaultRequestHandler: { id: 'type-a2a-lf-sdk', def: 'DefaultRequestHandler' }, InMemoryTaskStore: { id: 'type-a2a-lf-sdk', def: 'InMemoryTaskStore' }, AgentExecutor: { id: 'type-a2a-lf-sdk', def: 'AgentExecutor' }, RustA2aExecutor: 'type-rust-a2a-executor', RedisA2aTaskStore: 'type-redis-a2a-task-store', agent_card_router: { id: 'type-a2a-lf-sdk', def: 'agent_card_router' }, StaticAgentCard: { id: 'type-a2a-lf-sdk', def: 'StaticAgentCard' }, EchoExecutor: { id: 'fn-a2a-serve-with-listener', def: 'EchoExecutor' } },
+        links: { DefaultRequestHandler: { id: 'type-a2a-lf-sdk', def: 'DefaultRequestHandler' }, InMemoryTaskStore: { id: 'type-a2a-lf-sdk', def: 'InMemoryTaskStore' }, AgentExecutor: { id: 'type-a2a-lf-sdk', def: 'AgentExecutor' }, RustA2aExecutor: 'type-rust-a2a-executor', RedisA2aTaskStore: 'type-redis-a2a-task-store', A2aTaskStore: 'type-a2a-task-store', agent_card_router: { id: 'type-a2a-lf-sdk', def: 'agent_card_router' }, StaticAgentCard: { id: 'type-a2a-lf-sdk', def: 'StaticAgentCard' }, EchoExecutor: { id: 'fn-a2a-serve-with-listener', def: 'EchoExecutor' } },
         code: '// ① 处理器（executor + 内存任务存储）\nlet handler = Arc::new(DefaultRequestHandler::new(executor, InMemoryTaskStore::default()));\n\n// ② JSON-RPC 路由："/" 挂进 /a2a/jsonrpc/（尾斜杠，匹配 client endpoint）\nlet jsonrpc = axum::Router::new().nest("/a2a/jsonrpc/", jsonrpc_router(handler));\n\n// ③ agent-card 路由：/.well-known/agent-card.json\nlet card_router = agent_card_router(Arc::new(StaticAgentCard::new(card)));\nlet mut app = jsonrpc.merge(card_router);\n\n// ④ 可选 /health（axum::Json 保证 Content-Type）\nif let Some(body) = health_json {\n    app = app.route("/health", axum::routing::get(move || async move { axum::Json(body) }));\n}\n\n// ⑤ 起服务 + 优雅停机\nlet addr = listener.local_addr().map(|a| a.to_string()).unwrap_or_else(|_| "unknown".to_string());\nlog::info!("a2a server listening on {addr}");\naxum::serve(listener, app.into_make_service())\n    .with_graceful_shutdown(shutdown)\n    .await\n    .map_err(|e| build_error(StatusCode::SysOperationError, format!("axum serve: {e}")))?;\nOk(())',
       },
     ],
@@ -1573,18 +1775,35 @@ const DOC_CORE_A2A = [
 {
     id: 'fn-a2a-build-card-from-json',
     module: '外部接口',
-    name: 'build_card_from_json()（A2A 卡构建）',
+    name: 'agent卡片构建（build_card_from_json / echo_agent_card / serve_echo）',
     method: '函数',
     path: 'crates/openjiuwen-core/src/extension/a2a/server/a2a_agent_card_builder.rs:29',
-    summary: '把 JSON 解析为 AgentCard（A2A server 侧的卡构建入口）。',
-    detail: 'A2A server 侧卡构建函数：\n'
-      + '把远端 / 配置 JSON 解析为 AgentCard（serve_with_listener 的卡参数来源之一）。',
+    summary: 'A2A server 侧卡构建三函数：JSON → 协议 AgentCard、demo echo 卡、echo 起服务（自检）。',
+    detail: 'A2A server 侧卡构建三函数（a2a_agent_card_builder.rs）：\n'
+      + '1. build_card_from_json：把简化 JSON 解析为协议 AgentCard（serve_with_listener 的卡参数来源，demo 发布 Media A2A 用）；\n'
+      + '2. echo_agent_card（pub(crate)）：demo 卡 "rust-echo"——单 JSON-RPC interface + streaming capability，测试/自检用；\n'
+      + '3. serve_echo（async）：serve(echo_agent_card, EchoExecutor, addr) 便捷起 echo 服务（e2e 自检）。\n\n'
+      + '注意：这里的 AgentCard 是 a2a SDK 的协议卡（a2a-lf agent_card.rs），不是 openjiuwen single_agent::AgentCard。',
+    detailLinks: { serve_with_listener: { id: 'fn-a2a-serve-with-listener', method: 'serve_with_listener' }, EchoExecutor: { id: 'fn-a2a-serve-with-listener', def: 'EchoExecutor' }, 'openjiuwen single_agent::AgentCard': 'type-agent-card', AgentCard: { id: 'type-a2a-lf-sdk', def: 'AgentCard' } },
     fresh: true,
-    request: [
-      { name: 'json', type: '&serde_json::Value', required: true, desc: 'agent 卡 JSON' },
+    highlight: true,
+    top: 20,
+    methods: [
+      { name: 'build_card_from_json(json)', params: '&serde_json::Value', returns: 'Result<AgentCard, BaseError>', returnsLinks: { AgentCard: { id: 'type-a2a-lf-sdk', def: 'AgentCard' } }, desc: 'JSON → 协议卡（:29）：name / description / version / supported_interfaces / capabilities / default modes / skills / provider / documentation_url / icon_url；security 三件套（schemes / requirements / signatures）Stage B-1 留空——rust server 暂不在 JSON-RPC 路径强制鉴权' },
+      { name: 'echo_agent_card(endpoint_url)', params: '&str', returns: 'AgentCard', returnsLinks: { AgentCard: { id: 'type-a2a-lf-sdk', def: 'AgentCard' } }, desc: '【pub(crate)】demo 卡（:221）："rust-echo"，单 JSON-RPC interface 指向 endpoint_url + streaming: true' },
+      { name: 'serve_echo(endpoint_url, addr)', params: '&str, SocketAddr', returns: 'Result<(), BaseError>', desc: '【async :216】便捷起 echo 服务：serve(echo_agent_card(endpoint_url), EchoExecutor, addr)——demo/e2e 自检', descLinks: { serve: { id: 'fn-a2a-serve-with-listener', method: 'serve' }, EchoExecutor: { id: 'fn-a2a-serve-with-listener', def: 'EchoExecutor' } } },
     ],
-    response: [
-      { name: 'card', type: 'Result<AgentCard, BaseError>', desc: '解析出的身份卡', typeLinks: { AgentCard: 'type-agent-card' } },
+    examples: [
+      {
+        text: '真实调用点：jiuwen-va/src-tauri/src/bbp_demo.rs:954（发布 Media A2A 时构造发布卡）。输入是简化 JSON——endpoint 简写映射为 supportedInterfaces[0]（protocolBinding 取默认 HTTP+JSON）；name / version 缺省回退默认值；capabilities 缺失字段按 SDK 工厂默认补；defaultInputModes / defaultOutputModes 未给时取 DEFAULT_* 常量。',
+        links: { AgentCard: { id: 'type-a2a-lf-sdk', def: 'AgentCard' } },
+        code: '// 输入：build_card_from_json 的简化 JSON（demo Media A2A）\nlet a2a_card = build_card_from_json(&json!({\n    "name": "media-agent",\n    "description": "车载多媒体领域 Agent：媒体搜索、播放、应用与界面操作",\n    "version": "1.0.0",\n    "endpoint": "http://127.0.0.1:45373/a2a/jsonrpc/",\n    "capabilities": {"streaming": true, "pushNotifications": false, "extendedAgentCard": false},\n    "skills": [{"id": "media-automation", "name": "Media Automation",\n        "description": "搜索媒体并执行已配置的媒体 MCP 工具", "tags": ["media", "mcp", "a2a"]}]\n}))?;',
+      },
+      {
+        text: '构建后的完整协议卡（demo 实际 discovered Media AgentCard 日志）：endpoint → supportedInterfaces[0]（protocolBinding=HTTP+JSON、protocolVersion 默认）；defaultInputModes / defaultOutputModes 自动补 DEFAULT_*；其余字段原样透传。',
+        links: { AgentCard: { id: 'type-a2a-lf-sdk', def: 'AgentCard' } },
+        code: '// 输出：构建后的协议 AgentCard\n{\n    "name": "media-agent",\n    "description": "车载多媒体领域 Agent：媒体搜索、播放、应用与界面操作",\n    "version": "1.0.0",\n    "supportedInterfaces": [{\n        "protocolBinding": "HTTP+JSON",\n        "protocolVersion": "1.0",\n        "url": "http://127.0.0.1:45373/a2a/jsonrpc/"\n    }],\n    "capabilities": {"streaming": true, "pushNotifications": false, "extendedAgentCard": false},\n    "defaultInputModes": ["text/plain", "application/json"],\n    "defaultOutputModes": ["text/plain", "application/json"],\n    "skills": [{"id": "media-automation", "name": "Media Automation",\n        "description": "搜索媒体并执行已配置的媒体 MCP 工具", "tags": ["media", "mcp", "a2a"]}]\n}',
+      },
     ],
   },
 
@@ -2120,11 +2339,29 @@ const DOC_CORE_A2A = [
     name: 'A2aClientConfig（A2A client 配置）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/extension/a2a/mod.rs:142',
-    summary: 'A2A client 配置（远端发现与建连的配置面）。',
-    detail: 'A2A client 配置（A2aRemoteClient 建连的配置面）。',
+    summary: 'A2A client 配置：endpoint + streaming / verify_ssl / ssl_cert / auth_headers / card（镜像 Java RemoteClientConfig）。',
+    detail: 'A2A client 配置（A2aRemoteClient 建连的配置面，serde Deserialize 反序列化产物）：\n'
+      + '1. endpoint 是远端 agent 的 JSON-RPC URL；streaming 默认 true（SSE）——false 时 send_streaming 仍可用（LF SDK 对非流式 message/send 合成单事件）；\n'
+      + '2. TLS / auth 三字段镜像 Java RemoteClientConfig：verify_ssl（默认 true，false 走 trust-all 显式豁免）、ssl_cert（PEM CA 路径而非证书体，经 validate_cert_path 沙箱校验）、auth_headers（每请求注入，逐请求重读——轮换 token 无需重建 client）；\n'
+      + '3. card：本地 openjiuwen AgentCard JSON（config.kwargs.card），用于构造 A2A client 卡（镜像 Java A2AAgentCardAdapter.toA2aAgentCard）；None 时回退占位卡。',
+    detailLinks: { A2aRemoteClient: 'type-a2a-remote-client', 'openjiuwen AgentCard': 'type-agent-card' },
     fresh: true,
+    highlight: true,
+    top: 8,
     request: [],
     response: [],
+    fields: [
+      { name: 'endpoint', type: 'String', desc: '远端 agent 的 JSON-RPC URL' },
+      { name: 'streaming', type: 'bool', desc: '默认 true（SSE）；false 时 send_streaming 仍可用（LF SDK 合成单事件）' },
+      { name: 'verify_ssl', type: 'bool', desc: '默认 true 校验证书链（镜像 Java verifySsl）；false = trust-all 显式豁免' },
+      { name: 'ssl_cert', type: 'Option<String>', desc: 'PEM CA 路径（不是证书体），经 validate_cert_path 沙箱校验' },
+      { name: 'auth_headers', type: 'HashMap<String, String>', desc: '每请求注入的头；逐请求重读——轮换 token 无需重建 client' },
+      { name: 'card', type: 'Option<serde_json::Value>', desc: '本地 openjiuwen AgentCard JSON；None 回退占位卡', descLinks: { AgentCard: 'type-agent-card' } },
+    ],
+    methods: [
+      { name: 'new(endpoint)', params: 'impl Into<String>', returns: 'Self', desc: '按 endpoint 构造，其余字段取文档默认（streaming on / TLS 校验 / 无额外 CA / 无 auth 头）' },
+      { name: 'with_streaming(endpoint, streaming)', params: 'impl Into<String>, bool', returns: 'Self', desc: 'new + 显式 streaming 标志' },
+    ],
   },
 {
     id: 'type-agent-stream-event-emitter',
@@ -2149,33 +2386,127 @@ const DOC_CORE_A2A = [
 
   {
     id: 'type-a2a-task-store',
-    module: '内部类',
+    module: '外部接口',
     name: 'A2aTaskStore（A2A 任务存储）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/extension/a2a/server/tasks/a2a_task_store.rs:26',
-    summary: 'A2A 任务存储工厂：redis(redis_url) 构造 RedisA2aTaskStore。',
-    detail: 'A2A 任务存储（tasks 模块）：\n'
-      + 'redis(redis_url)：构造 RedisA2aTaskStore（A2A task 持久化）。',
+    summary: 'A2A 任务存储：SDK TaskStore trait 的 re-export + redis(redis_url) 工厂（镜像 Java A2aTaskStore SPI）。',
+    detail: 'A2A 任务存储（tasks 模块，镜像 Java A2aTaskStore SPI）：\n'
+      + '1. A2aTaskStore 不是本仓新类型——`pub use a2a_server::TaskStore as A2aTaskStore`，SDK 任务持久化契约的 re-export（Java 侧是继承 SDK TaskStore 的接口，rust 复用 SDK trait 直通）；\n'
+      + '2. redis(redis_url) 工厂返回 RedisA2aTaskStore（Redis 后端，多实例 A2A 任务续跑）。\n\n'
+      + '被谁调用：A2aTaskStore trait 本身由 DefaultRequestHandler 的 task_store 槽位消费——serve_with_listener 传 InMemoryTaskStore；JNI 宿主桥（openjiuwen-jni/src/jni_a2a.rs:346）按 redis_url 构造 RedisA2aTaskStore 并经 builder.taskStore(...) 注入（跨 pod 任务续跑）。',
+    detailLinks: { DefaultRequestHandler: { id: 'type-a2a-lf-sdk', def: 'DefaultRequestHandler' }, InMemoryTaskStore: { id: 'type-a2a-lf-sdk', def: 'InMemoryTaskStore' }, RedisA2aTaskStore: 'type-redis-a2a-task-store', serve_with_listener: { id: 'fn-a2a-serve-with-listener', method: 'serve_with_listener' } },
     fresh: true,
+    highlight: true,
+    top: 17,
     request: [],
     response: [],
     methods: [
-      { name: 'redis(redis_url)', params: '&str', returns: 'Result<RedisA2aTaskStore, BaseError>', desc: 'Redis 任务存储构造' },
+      { name: 'redis(redis_url)', params: '&str', returns: 'Result<RedisA2aTaskStore, BaseError>', returnsLinks: { RedisA2aTaskStore: 'type-redis-a2a-task-store' }, desc: 'Redis 任务存储构造（镜像 Java A2aTaskStore.redis(String)）' },
     ],
   },
 
   {
     id: 'type-redis-a2a-task-store',
-    module: '内部类',
+    module: '外部接口',
     name: 'RedisA2aTaskStore（Redis A2A 任务存储）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/extension/a2a/server/tasks/redis_a2a_task_store.rs:117',
-    summary: 'Redis 后端的 A2A 任务存储实现。',
-    detail: 'Redis 后端的 A2A 任务存储（RedisBackend 抽象 + RealRedisBackend 实现）：\n'
-      + 'A2A task 的 Redis 持久化。',
+    summary: 'Redis 后端 A2A 任务存储：TaskStore 实现 + 乐观并发（version）+ RedisBackend 抽象（RealRedisBackend / InMemoryBackend）。',
+    detail: 'Redis 后端的 A2A 任务存储（A2aTaskStore.redis 工厂的产物，多实例任务续跑）：\n'
+      + '1. 存储信封：StoredTask{task, version} 序列化为 {"task":{...},"version":N}，key 前缀 KEY_PREFIX（"openjiuwen:a2a:task:"，镜像 Java KEY_PREFIX）——version 是乐观并发标记，create 用 SET NX 防重复创建、update 覆盖并递增；\n'
+      + '2. RedisBackend 抽象（最小 Redis SPI，5 个命令方法）：RealRedisBackend（redis::Client，每次命令池取连接，镜像 Java 每调用 Jedis）与测试用 InMemoryBackend；\n'
+      + '3. TaskStore 实现（SDK trait）：create / update / get / list——list 走 SCAN MATCH prefix* 全量拉取后内存过滤排序（SDK ListTasksRequest 过滤条件 + 更新/创建时间倒序）。\n\n'
+      + '构造路径：from_redis_url（真实 redis:// URL，JNI set_task_store 接线）或 new（自定义 backend，测试/宿主适配器）。BackendError → A2AError::internal（create/update）或 BaseError（JNI 接线）。',
+    detailLinks: { A2aTaskStore: 'type-a2a-task-store', RedisA2aTaskStore: 'type-redis-a2a-task-store', RedisBackend: { id: 'type-redis-a2a-task-store', def: 'RedisBackend' }, RealRedisBackend: { id: 'type-redis-a2a-task-store', def: 'RealRedisBackend' }, InMemoryBackend: { id: 'type-redis-a2a-task-store', def: 'InMemoryBackend' }, TaskStore: { id: 'type-a2a-lf-sdk', def: 'TaskStore' }, BackendError: { id: 'type-redis-a2a-task-store', def: 'BackendError' }, A2AError: { id: 'type-a2a-lf-sdk', def: 'A2AError' }, Task: { id: 'type-a2a-lf-sdk', def: 'Task' } },
     fresh: true,
+    highlight: true,
+    top: 18,
     request: [],
     response: [],
+    fields: [
+      { name: 'backend', type: 'Box<dyn RedisBackend>', typeLinks: { RedisBackend: { id: 'type-redis-a2a-task-store', def: 'RedisBackend' } }, desc: '存储后端：真实 redis::Client（RealRedisBackend）或测试内存实现（InMemoryBackend）', descLinks: { RealRedisBackend: { id: 'type-redis-a2a-task-store', def: 'RealRedisBackend' }, InMemoryBackend: { id: 'type-redis-a2a-task-store', def: 'InMemoryBackend' } } },
+    ],
+    methods: [
+      { name: 'new(backend)', params: 'Box<dyn RedisBackend>', paramsLinks: { RedisBackend: { id: 'type-redis-a2a-task-store', def: 'RedisBackend' } }, returns: 'Self', desc: '自定义后端构造（测试 / 宿主适配器）' },
+      { name: 'from_redis_url(redis_url)', params: '&str', returns: 'Result<Self, BaseError>', desc: '按 redis:// URL 构造（:132）——镜像 Java RedisA2aTaskStore.fromRedisUrl；client 打开是惰性的，首个命令才建连' },
+      { name: 'key(task_id)', params: '&str', returns: 'String', desc: '【私有】KEY_PREFIX + task_id 拼 key' },
+    ],
+    methodsGroups: [
+      {
+        title: 'TaskStore 实现（SDK trait）',
+        rows: [
+          { name: 'create(task)', params: 'Task', paramsLinks: { Task: { id: 'type-a2a-lf-sdk', def: 'Task' } }, returns: 'Result<u64, A2AError>', returnsLinks: { A2AError: { id: 'type-a2a-lf-sdk', def: 'A2AError' } }, desc: '新建任务（:149）：set_nx 防重复创建 + version 初始值——SDK 持久化契约方法' },
+          { name: 'update(task)', params: 'Task', paramsLinks: { Task: { id: 'type-a2a-lf-sdk', def: 'Task' } }, returns: 'Result<u64, A2AError>', returnsLinks: { A2AError: { id: 'type-a2a-lf-sdk', def: 'A2AError' } }, desc: '覆盖更新（:165）：SET 无条件覆盖 + version 递增' },
+          { name: 'get(task_id)', params: '&str', returns: 'Result<Option<Task>, A2AError>', returnsLinks: { Task: { id: 'type-a2a-lf-sdk', def: 'Task' }, A2AError: { id: 'type-a2a-lf-sdk', def: 'A2AError' } }, desc: '按 id 读取（:187）：无则 None' },
+          { name: 'list(req)', params: '&ListTasksRequest', paramsLinks: { ListTasksRequest: { id: 'type-a2a-lf-sdk', def: 'ListTasksRequest' } }, returns: 'Result<ListTasksResponse, A2AError>', returnsLinks: { ListTasksResponse: { id: 'type-a2a-lf-sdk', def: 'ListTasksResponse' }, A2AError: { id: 'type-a2a-lf-sdk', def: 'A2AError' } }, desc: '列表查询（:202）：SCAN MATCH prefix* 全量拉取 → 内存过滤（状态/方向/分页/排序，更新或创建时间倒序）' },
+        ],
+      },
+      {
+        title: 'RedisBackend trait（最小 Redis SPI，5 命令）',
+        rows: [
+          { name: 'set(key, value)', params: '&str, &str', returns: 'Result<(), BackendError>', returnsLinks: { BackendError: { id: 'type-redis-a2a-task-store', def: 'BackendError' } }, desc: 'SET 无条件覆盖（update 用）' },
+          { name: 'set_nx(key, value)', params: '&str, &str', returns: 'Result<bool, BackendError>', returnsLinks: { BackendError: { id: 'type-redis-a2a-task-store', def: 'BackendError' } }, desc: 'SET NX 仅不存在时写入，返回是否写入（create 用）' },
+          { name: 'get(key)', params: '&str', returns: 'Result<Option<String>, BackendError>', returnsLinks: { BackendError: { id: 'type-redis-a2a-task-store', def: 'BackendError' } }, desc: 'GET，无则 None' },
+          { name: 'del(key)', params: '&str', returns: 'Result<(), BackendError>', returnsLinks: { BackendError: { id: 'type-redis-a2a-task-store', def: 'BackendError' } }, desc: 'DEL' },
+          { name: 'scan_prefix(prefix)', params: '&str', returns: 'Result<Vec<(String, String)>, BackendError>', returnsLinks: { BackendError: { id: 'type-redis-a2a-task-store', def: 'BackendError' } }, desc: 'SCAN MATCH prefix* 返回全部 (key, value) 对——镜像 Java RedisStore.getByPrefix' },
+        ],
+      },
+    ],
+    defsTitle: '相关定义',
+    defs: [
+      {
+        name: 'StoredTask',
+        path: 'redis_a2a_task_store.rs:52',
+        desc: '存储信封：SDK Task + 乐观并发 version；序列化为 {"task":{...},"version":N}。',
+        descLinks: { Task: { id: 'type-a2a-lf-sdk', def: 'Task' } },
+        code: 'struct StoredTask {\n    task: Task,\n    version: u64,\n}',
+      },
+      {
+        name: 'KEY_PREFIX',
+        path: 'redis_a2a_task_store.rs:49',
+        desc: 'Redis key 前缀 "openjiuwen:a2a:task:"——镜像 Java RedisA2aTaskStore.KEY_PREFIX。',
+        code: 'pub const KEY_PREFIX: &str = "openjiuwen:a2a:task:";',
+      },
+      {
+        name: 'RealRedisBackend',
+        path: 'redis_a2a_task_store.rs:359',
+        desc: '真实 redis::Client 后端：每次命令从连接池取连接（get_async_connection），镜像 Java 每调用开 Jedis。new(client) 构造。',
+        code: 'pub struct RealRedisBackend {\n    client: redis::Client,\n}',
+      },
+      {
+        name: 'RedisBackend',
+        path: 'redis_a2a_task_store.rs:60',
+        desc: '最小 Redis SPI（async + String 值）：5 个命令方法 set / set_nx / get / del / scan_prefix——任务总是 JSON 字符串。真实实现 RealRedisBackend（redis::Client）；测试实现 InMemoryBackend（进程内 HashMap）。',
+        descLinks: { RealRedisBackend: { id: 'type-redis-a2a-task-store', def: 'RealRedisBackend' }, InMemoryBackend: { id: 'type-redis-a2a-task-store', def: 'InMemoryBackend' } },
+        code: 'pub trait RedisBackend: Send + Sync {\n    async fn set(&self, key: &str, value: &str) -> Result<(), BackendError>;\n    async fn set_nx(&self, key: &str, value: &str) -> Result<bool, BackendError>;\n    async fn get(&self, key: &str) -> Result<Option<String>, BackendError>;\n    async fn del(&self, key: &str) -> Result<(), BackendError>;\n    async fn scan_prefix(&self, prefix: &str) -> Result<Vec<(String, String)>, BackendError>;\n}',
+      },
+      {
+        name: 'InMemoryBackend',
+        path: 'redis_a2a_task_store.rs:480',
+        desc: '测试用内存后端（cfg(test)，RedisBackend 实现）：进程内 HashMap 实现 5 个命令——单测无需真实 Redis。',
+        code: 'pub struct InMemoryBackend {\n    map: Mutex<HashMap<String, String>>,\n}\n// impl RedisBackend for InMemoryBackend（cfg(test)）',
+      },
+      {
+        name: 'BackendError',
+        path: 'redis_a2a_task_store.rs:91',
+        desc: '后端错误（thiserror 枚举）：Redis(String) / Serde(String)；From 映射到 A2AError::internal（create/update）与 BaseError（JNI set_task_store 接线）。',
+        descLinks: { A2AError: { id: 'type-a2a-lf-sdk', def: 'A2AError' } },
+        code: 'pub enum BackendError {\n    Redis(String),\n    Serde(String),\n}\n// From<BackendError> for A2AError  → A2AError::internal\n// From<BackendError> for BaseError → SysOperationError',
+      },
+    ],
+    examples: [
+      {
+        text: '真实调用点：JNI 宿主桥 set_server_task_store（openjiuwen-jni/src/jni_a2a.rs:346）——Java OpenJiuwenA2aServer 薄壳经 builder.taskStore(...) 注入 Redis 存储时调用：from_redis_url 建 store，因 DefaultRequestHandler 的 task_store 字段私有不可变，用同一 RustA2aExecutor 重建 handler 并替换缓存条目（跨 pod 任务续跑）；失败时 Java 侧记日志并回退内存实现。',
+        links: { DefaultRequestHandler: { id: 'type-a2a-lf-sdk', def: 'DefaultRequestHandler' }, RustA2aExecutor: 'type-rust-a2a-executor' },
+        code: '// jni_a2a.rs:346（Java demo 注入 Redis taskStore 的 native 接线）\nlet store = RedisA2aTaskStore::from_redis_url(redis_url)\n    .map_err(|e| e.to_string())?;\nlet mut reg = SERVER_HANDLER_REGISTRY.lock().await;\nlet executor = RustA2aExecutor::new(agent_id);\nlet handler = Arc::new(DefaultRequestHandler::new(executor, store));\nreg.insert(agent_id.to_string(), handler);\n// 跨 pod 任务续跑生效；失败回退内存实现',
+      },
+      {
+        text: '测试 / 自定义后端：cfg(test) 提供 in_memory()（InMemoryBackend 免真实 Redis），宿主适配器可用 new(Box::new(自定义 RedisBackend))；TaskStore 契约方法直接可用。',
+        links: { InMemoryBackend: { id: 'type-redis-a2a-task-store', def: 'InMemoryBackend' }, RedisBackend: { id: 'type-redis-a2a-task-store', def: 'RedisBackend' } },
+        code: '// 测试（redis_a2a_task_store.rs:575 create_and_get）\nlet store = RedisA2aTaskStore::in_memory();   // cfg(test)：InMemoryBackend\nlet task = make_task("t1", "c1", TaskState::Submitted);\nlet ver = store.create(task.clone()).await.unwrap();  // 乐观并发 version=1\nlet got = store.get("t1").await.unwrap().unwrap();   // 读回同 id/context_id\n\n// 宿主自定义后端\nlet store = RedisA2aTaskStore::new(Box::new(MyBackend::new()));',
+      },
+    ],
   },
 
   {
@@ -2268,6 +2599,33 @@ const DOC_CORE_A2A = [
         path: 'a2a-server-lf-0.4.0/src/task_store/inmemory.rs:16',
         desc: '内存任务存储（TaskStore 实现）：RwLock<HashMap<TaskId, StoredEntry>>，内容不跨重启。serve_with_listener 默认装配它（demo 单进程场景足够；持久化用 RedisA2aTaskStore）。',
         code: 'pub struct InMemoryTaskStore {\n    tasks: RwLock<HashMap<TaskId, StoredEntry>>,\n}\n// new() / Default；StoredEntry = { task: Task, version: TaskVersion }',
+      },
+      {
+        name: 'TaskStore',
+        path: 'a2a-server-lf-0.4.0/src/task_store/store.rs:18',
+        desc: 'SDK 任务持久化契约 trait（Send + Sync + \'static）：create / update / get / list 等——A2aTaskStore 即它的 re-export；实现者：InMemoryTaskStore（SDK）与 RedisA2aTaskStore（本仓）。',
+        code: 'pub trait TaskStore: Send + Sync + \'static {\n    async fn create(&self, task: Task) -> Result<u64, A2AError>;\n    async fn update(&self, task: Task) -> Result<u64, A2AError>;\n    async fn get(&self, task_id: &str) -> Result<Option<Task>, A2AError>;\n    async fn list(&self, req: &ListTasksRequest) -> Result<ListTasksResponse, A2AError>;\n}',
+      },
+      {
+        name: 'ListTasksResponse',
+        path: 'a2a-lf-0.3.1/src/types.rs:548',
+        desc: 'tasks/list 响应（camelCase 线上命名）：tasks + next_page_token / page_size / total_size——RedisA2aTaskStore.list 的返回类型（SCAN 全量拉取后按 ListTasksRequest 过滤条件组装）。',
+        descLinks: { RedisA2aTaskStore: 'type-redis-a2a-task-store' },
+        code: 'pub struct ListTasksResponse {\n    pub tasks: Vec<Task>,\n    pub next_page_token: String,\n    pub page_size: i32,\n    pub total_size: i32,\n}',
+      },
+      {
+        name: 'ListTasksRequest',
+        path: 'a2a-lf-0.3.1/src/types.rs:519',
+        desc: 'tasks/list 请求（camelCase 线上命名，全字段可选 serde 缺省跳过）：context_id / status / page_size / page_token / history_length / status_timestamp_after / include_artifacts / tenant——RedisA2aTaskStore.list 的内存过滤条件来源。',
+        descLinks: { RedisA2aTaskStore: 'type-redis-a2a-task-store' },
+        code: 'pub struct ListTasksRequest {\n    pub context_id: Option<String>,\n    pub status: Option<TaskState>,\n    pub page_size: Option<i32>,\n    pub page_token: Option<String>,\n    pub history_length: Option<i32>,\n    pub status_timestamp_after: Option<DateTime<Utc>>,\n    pub include_artifacts: Option<bool>,\n    pub tenant: Option<String>,\n}',
+      },
+      {
+        name: 'AgentCard',
+        path: 'a2a-lf-0.3.1/src/agent_card.rs:16',
+        desc: '协议 agent 卡（A2A spec AgentCard 的 rust 建模）——注意与 openjiuwen single_agent::AgentCard 是两种卡。本仓 build_card_from_json / echo_agent_card 构造它；卡发现端点 /.well-known/agent-card.json 原样返回。',
+        descLinks: { build_card_from_json: { id: 'fn-a2a-build-card-from-json', method: 'build_card_from_json' } },
+        code: 'pub struct AgentCard {\n    pub name: String,\n    pub description: String,\n    pub version: String,\n    pub supported_interfaces: Vec<AgentInterface>,\n    pub capabilities: AgentCapabilities,\n    pub default_input_modes: Vec<String>,\n    pub default_output_modes: Vec<String>,\n    pub skills: Vec<AgentSkill>,\n    pub provider: Option<AgentProvider>,\n    pub documentation_url: Option<String>,\n    pub icon_url: Option<String>,\n    pub security_schemes: Option<HashMap<String, SecurityScheme>>,\n    pub security_requirements: Option<Vec<SecurityRequirement>>,\n}',
       },
       {
         name: 'agent_card_router',
@@ -2411,7 +2769,8 @@ const DOC_CORE_A2A = [
     detail: 'register_duplex_react_agent(id, agent) 只负责本地执行目标注册：它把 Arc<DuplexReActAgent> 移入进程级 OnceLock<Mutex<HashMap<String, Arc<DuplexReActAgent>>>>。函数不启动 HTTP 服务、不生成或发布 Agent Card，也不会向外部注册中心广播。对外监听属于 serve_with_listener 的职责。\n\n'
       + 'id 按传入字符串原样作为 HashMap key，当前不 trim、不拒绝空字符串、区分大小写。相同 id 再次注册会用 HashMap::insert 替换 registry 中的旧 Arc，函数不会报告是否发生替换；旧 Agent 只有在没有其他 Arc 持有者时才会被释放。registry 持有强引用，因此即使调用方丢弃自己的 Arc，已注册 Agent 仍会存活。\n\n'
       + 'RustA2aExecutor::new(agent_id) 只保存字符串，真正执行请求时依次查 controller-agent registry、duplex ReAct registry、普通 ReAct registry。若要命中本函数登记的对象，executor.agent_id 必须与注册 id 完全一致；命中后由 duplex driver 将 A2A Message 转为 inputs，并驱动 DuplexReActAgent 的流。全部 registry 都未命中时，请求以 SysOperationError 失败。\n\n'
-      + 'registry 还提供 get、list、take、remove 四种读取/清理操作：get 克隆 Arc；list 返回当前所有 Arc，但 HashMap 不保证顺序；take 删除条目并把 Arc 所有权返回调用方；remove 删除条目并仅返回是否存在。HTTP server 退出不会自动注销 Agent，应由宿主在不再提供服务时显式 remove，避免进程级强引用长期保留。',
+      + 'registry 还提供 get、list、take、remove 四种读取/清理操作：get 克隆 Arc；list 返回当前所有 Arc，但 HashMap 不保证顺序；take 删除条目并把 Arc 所有权返回调用方；remove 删除条目并仅返回是否存在。HTTP server 退出不会自动注销 Agent，应由宿主在不再提供服务时显式 remove，避免进程级强引用长期保留。\n\n'
+      + '本页是函数级深析；机制级总览（三张注册表 / 14 个方法 / 发布 Media A2A 流程 / 存储形态差异）见 A2A注册机制 页。',
     detailLinks: {
       DuplexReActAgent: 'type-duplex-react-agent',
       RustA2aExecutor: 'type-rust-a2a-executor',
@@ -2419,8 +2778,11 @@ const DOC_CORE_A2A = [
       'Agent Card': 'fn-a2a-build-card-from-json',
       'A2A Message': 'type-a2a-request-context',
       BaseError: 'type-base-error',
+      A2A注册机制: 'fn-chain-publish-a2a',
     },
     fresh: true,
+    highlight: true,
+    top: 19,
     request: [
       { name: 'id', type: '&str', required: true, desc: '进程内 registry key；原样保存且区分大小写，必须与 RustA2aExecutor.agent_id 完全一致。重复 key 替换旧条目', descLinks: { RustA2aExecutor: 'type-rust-a2a-executor' } },
       { name: 'agent', type: 'Arc<DuplexReActAgent>', required: true, link: 'type-duplex-react-agent', desc: '要供 A2A server 调用的共享 Agent；Arc 按值移入 registry，通常在调用处传 Arc::clone(&agent)' },
