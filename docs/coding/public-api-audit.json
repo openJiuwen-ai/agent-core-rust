@@ -1,0 +1,60 @@
+{
+  "additions": [
+    {
+      "file": "crates/openjiuwen-core/src/context_engine/processor/base.rs",
+      "item": "trait:ProcessorContext::fn:session_state",
+      "signature": "fn session_state (& self) -> HashMap < String , Value >|required=false"
+    },
+    {
+      "file": "crates/openjiuwen-core/src/foundation/llm/model.rs",
+      "item": "impl:Model::fn:request_config",
+      "signature": "fn request_config (& self) -> & ModelRequestConfig"
+    },
+    {
+      "file": "crates/openjiuwen-core/src/foundation/llm/model_clients/client.rs",
+      "item": "impl:OpenAIModelClient:BaseModelClient:fn:enable_runtime_diagnostics",
+      "signature": "fn enable_runtime_diagnostics (& mut self)"
+    },
+    {
+      "file": "crates/openjiuwen-core/src/foundation/llm/model_clients/client.rs",
+      "item": "trait:BaseModelClient::fn:enable_runtime_diagnostics",
+      "signature": "fn enable_runtime_diagnostics (& mut self)|required=false"
+    },
+    {
+      "file": "crates/openjiuwen-core/src/foundation/tool/mcp/stdio_client.rs",
+      "item": "impl:StdioMcpClient::fn:connect_transport",
+      "signature": "async fn connect_transport (& self , transport : TokioChildProcess) -> Result < () , BaseError >"
+    },
+    {
+      "file": "crates/openjiuwen-core/src/foundation/tool/mcp/stdio_client.rs",
+      "item": "impl:StdioMcpClient::fn:with_strict_errors",
+      "signature": "fn with_strict_errors (mut self) -> Self"
+    },
+    {
+      "file": "crates/openjiuwen-core/src/foundation/tool/tool_card.rs",
+      "item": "trait:Tool::fn:cancel_with_context",
+      "signature": "async fn cancel_with_context (& self , _context : & crate :: single_agent :: runtime :: ToolExecutionContext , _call_id : & str ,) -> Result < () , BaseError >|required=false"
+    },
+    {
+      "file": "crates/openjiuwen-core/src/foundation/tool/tool_card.rs",
+      "item": "trait:Tool::fn:invoke_with_context",
+      "signature": "async fn invoke_with_context (& self , _context : & crate :: single_agent :: runtime :: ToolExecutionContext , inputs : serde_json :: Value ,) -> Result < serde_json :: Value , BaseError >|required=false"
+    },
+    {
+      "file": "crates/openjiuwen-core/src/single_agent/ability.rs",
+      "item": "impl:BaseAbilityManager::fn:allow_global_tools",
+      "signature": "fn allow_global_tools (& mut self , allow : bool)"
+    },
+    {
+      "file": "crates/openjiuwen-core/src/single_agent/agent_callback_manager.rs",
+      "item": "trait:AgentCallback::fn:fire_mut",
+      "signature": "async fn fire_mut (& self , ctx : & mut AgentCallbackContext < '_ >)|required=false"
+    }
+  ],
+  "baseline": "HEAD",
+  "breaking_changes": [],
+  "existing_signatures_checked": 261,
+  "baseline_commit": "b348bf244fe05cb810ecd7094e3a75e47fb5e1d6",
+  "new_required_trait_methods": [],
+  "bindings_match_baseline": true
+}
