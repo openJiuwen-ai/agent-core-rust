@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/openjiuwen-core",
+    "crates/openjiuwen-harness",
     "crates/openjiuwen-py",
     "crates/openjiuwen-jni",
     "crates/openjiuwen-napi",
@@ -37,6 +38,7 @@ indexmap = "2"
 futures = "0.3"
 tokio-stream = "0.1"
 async-trait = "0.1"
+ring = "0.17.14"
 async-stream = "0.3"
 log = "0.4"
 env_logger = "0.11"
@@ -58,6 +60,7 @@ axum = "0.8"
 flate2 = "1.0"
 # serde_yaml: OpenAPI spec (YAML) parsing for foundation/tool/mcp OpenApiClient.
 serde_yaml = "0.9"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 # url: URL parsing for common/url_utils SSRF checks and RestfulApi URL building.
 url = "2"
 # urlencoding: percent-encoding for auth query params in mcp AbstractHttpMcpClient.

@@ -1,0 +1,44 @@
+[package]
+name = "openjiuwen-harness"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+test-support = []
+
+[dependencies]
+openjiuwen-core = { path = "../openjiuwen-core" }
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+zip.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+uuid.workspace = true
+ring.workspace = true
+
+futures.workspace = true
+url.workspace = true
+rmcp.workspace = true
+
+[dev-dependencies]
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[[example]]
+name = "durable_react"
+required-features = ["test-support"]
+
+[[test]]
+name = "contracts"
+required-features = ["test-support"]
+
+[[test]]
+name = "person_b"
+required-features = ["test-support"]

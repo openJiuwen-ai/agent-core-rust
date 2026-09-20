@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+rustfmt --edition 2021 --config skip_children=true --check \
+  crates/openjiuwen-core/src/single_agent/runtime/{mod,store,executor,lease,react,budget}.rs \
+  crates/openjiuwen-core/src/single_agent/react_agent.rs \
+  crates/openjiuwen-core/src/single_agent/rail_writeback.rs \
+  crates/openjiuwen-core/src/duplexagent/schema/react_round_context.rs \
+  crates/openjiuwen-core/src/foundation/llm/{model,model_clients/client}.rs \
+  crates/openjiuwen-core/src/foundation/tool/tool_card.rs \
+  crates/openjiuwen-harness/src/{lib,factory,schema}.rs \
+  crates/openjiuwen-harness/src/runtime/{mod,react}.rs \
+  crates/openjiuwen-harness/src/rails/{mod,memory_recall,model_budget}.rs \
+  crates/openjiuwen-harness/src/services/memory/{mod,reconcile}.rs \
+  crates/openjiuwen-harness/src/subagents/{mod,scheduler}.rs \
+  crates/openjiuwen-harness/src/profiles/coding/mod.rs \
+  crates/openjiuwen-harness/src/testing/mod.rs \
+  crates/openjiuwen-harness/tests/contracts/{assembly,react_runtime,memory_sources}.rs \
+  crates/openjiuwen-harness/examples/durable_react.rs
