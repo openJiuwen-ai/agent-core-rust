@@ -994,6 +994,7 @@ const DOC_CORE_BASICS = [
       SharedCheckpointer: 'type-shared-checkpointer',
       CheckpointSession: { id: 'type-session', def: 'CheckpointSession 实现关系' },
       DuplexReActAgent: 'type-duplex-react-agent',
+      create_agent_session: { id: 'type-session', method: 'create_agent_session' },
     },
     fresh: true,
     reviewed: true,
@@ -1009,20 +1010,48 @@ const DOC_CORE_BASICS = [
       { name: 'checkpointer', type: 'Option<SharedCheckpointer>', typeLinks: { SharedCheckpointer: 'type-shared-checkpointer' }, desc: '会话级 checkpoint 后端；新建时采用进程默认实现' },
       { name: 'current_operator_id', type: 'Mutex<Option<String>>', desc: '当前执行算子 id，供 tracing / attribution 使用' },
     ],
-    methods: [
-      { name: 'new(session_id)', params: 'Option<&str>', returns: 'Self', desc: '创建会话；None 自动生成 Uuid，同时初始化状态、流通道和默认 checkpointer' },
-      { name: 'with_agent(session_id, agent_id)', params: 'Option<&str>, &str', returns: 'Self', desc: '创建会话并绑定 Agent id' },
-      { name: 'create_agent_session(session_id, agent_id)', params: 'Option<&str>, Option<&str>', returns: 'Session', returnsLinks: { Session: 'type-session' }, desc: '模块级便捷函数：有 agent_id 时调用 with_agent，否则调用 new' },
-      { name: 'get_session_id() / agent_id()', params: '无', returns: '&str / Option<&str>', desc: '读取会话 id 与可选 Agent id' },
-      { name: 'config() / config_mut()', params: '无', returns: '&Config / &mut Config', returnsLinks: { Config: 'type-config' }, desc: '读取或修改会话配置' },
-      { name: 'checkpointer() / set_checkpointer(cp)', params: '无 / Option<SharedCheckpointer>', paramsLinks: { SharedCheckpointer: 'type-shared-checkpointer' }, returns: 'Option<SharedCheckpointer> / ()', returnsLinks: { SharedCheckpointer: 'type-shared-checkpointer' }, desc: '克隆读取共享 checkpointer，或替换/清除当前会话的 checkpointer；设置本身不会触发恢复' },
-      { name: 'write_stream(schema)', params: 'OutputSchema', paramsLinks: { OutputSchema: 'type-output-schema' }, returns: 'Result<(), String>', desc: '异步写入实际单 Agent 输出通道；接收端关闭时返回错误' },
-      { name: 'take_stream_rx()', params: '&mut self', returns: 'Option<mpsc::Receiver<OutputSchema>>', returnsLinks: { OutputSchema: 'type-output-schema' }, desc: '转移唯一 receiver 的所有权；第二次及以后调用返回 None' },
-      { name: 'stream_sender()', params: '无', returns: 'mpsc::Sender<OutputSchema>', returnsLinks: { OutputSchema: 'type-output-schema' }, desc: '克隆并返回发送端，可交给其他异步任务' },
-      { name: 'get_state(key) / dump_state()', params: '&str / 无', returns: 'Option<Value> / HashMap<String, Value>', desc: '读取单个全局状态值，或取得全局状态快照' },
+    methodsGroups: [
+      {
+        title: '固有方法（impl Session）',
+        rows: [
+          { name: 'new(session_id)', params: 'Option<&str>', returns: 'Self', desc: '创建会话；None 自动生成 Uuid，同时初始化状态、流通道和默认 checkpointer' },
+          { name: 'with_agent(session_id, agent_id)', params: 'Option<&str>, &str', returns: 'Self', desc: '创建会话并绑定 Agent id' },
+          { name: 'get_session_id()', params: '无', returns: '&str', desc: '读取会话 id' },
+          { name: 'agent_id()', params: '无', returns: 'Option<&str>', desc: '读取可选 Agent id' },
+          { name: 'config() / config_mut()', params: '无', returns: '&Config / &mut Config', returnsLinks: { Config: 'type-config' }, desc: '读取或修改会话配置' },
+          { name: 'checkpointer() / set_checkpointer(cp)', params: '无 / Option<SharedCheckpointer>', paramsLinks: { SharedCheckpointer: 'type-shared-checkpointer' }, returns: 'Option<SharedCheckpointer> / ()', returnsLinks: { SharedCheckpointer: 'type-shared-checkpointer' }, desc: '克隆读取共享 checkpointer，或替换/清除当前会话的 checkpointer；设置本身不会触发恢复' },
+          { name: 'write_stream(schema)', params: 'OutputSchema', paramsLinks: { OutputSchema: 'type-output-schema' }, returns: 'Result<(), String>', desc: '异步写入实际单 Agent 输出通道；接收端关闭时返回错误' },
+          { name: 'take_stream_rx()', params: '&mut self', returns: 'Option<mpsc::Receiver<OutputSchema>>', returnsLinks: { OutputSchema: 'type-output-schema' }, desc: '转移唯一 receiver 的所有权；第二次及以后调用返回 None。注意：BaseAgent::invoke / stream 接收 Option<Session> 并取得所有权——需要继续从外部消费流时，应在移动 Session 前先取出 receiver', descLinks: { BaseAgent: 'type-base-agent', Session: 'type-session' } },
+          { name: 'stream_sender()', params: '无', returns: 'mpsc::Sender<OutputSchema>', returnsLinks: { OutputSchema: 'type-output-schema' }, desc: '克隆并返回发送端，可交给其他异步任务' },
+          { name: 'get_state(key) / dump_state()', params: '&str / 无', returns: 'Option<Value> / HashMap<String, Value>', desc: '读取单个全局状态值，或取得全局状态快照' },
+        ],
+      },
+      {
+        title: 'CheckpointSession 实现（checkpointer 最小视图）',
+        rows: [
+          { name: 'session_id()', params: '无', returns: '&str', desc: '会话 id（:43）' },
+          { name: 'state()', params: '无', returns: '&dyn State', desc: '全局状态视图（:47）' },
+          { name: 'config()', params: '无', returns: '&Config', returnsLinks: { Config: 'type-config' }, desc: '配置视图（:51）' },
+          { name: 'agent_id()', params: '无', returns: '&str', desc: 'Agent id（:55）：未设置时回退 session_id——镜像 Java getAgentId 反射回退，保证保存/恢复有稳定作用域' },
+        ],
+      },
+      {
+        title: 'SessionApi 实现（最小会话接口）',
+        rows: [
+          { name: 'get_session_id()', params: '无', returns: '&str', desc: '会话 id（trait 无默认实现，必须提供）' },
+          { name: 'get_state(key)', params: '&str', returns: 'Option<serde_json::Value>', desc: '读取全局状态值（trait 无默认实现，必须提供）' },
+          { name: 'update_state(state)', params: '&HashMap<String, serde_json::Value>', returns: 'Result<(), BaseError>', desc: '合并写入全局状态（trait 无默认实现，必须提供）' },
+          { name: 'set_current_operator_id(operator_id)', params: 'Option<&str>', returns: '()', desc: '设置当前 operator id——经内部 Mutex 可变（trait 方法收 &self）' },
+          { name: 'get_current_operator_id()', params: '无', returns: 'Option<String>', desc: '读取当前 operator id（锁污染时返回 None）' },
+        ],
+      },
+      {
+        title: '相关函数',
+        rows: [
+          { name: 'create_agent_session(session_id, agent_id)', params: 'Option<&str>, Option<&str>', returns: 'Session', returnsLinks: { Session: 'type-session' }, desc: '模块级便捷函数（session.rs:180，非 Session 方法）：agent_id 为 Some 时调 with_agent，否则调 new' },
+        ],
+      },
     ],
-    methodsNote: 'BaseAgent::invoke / stream 接收 Option<Session> 并取得 Session 的所有权；需要继续从外部消费流时，应在移动 Session 前先通过 take_stream_rx 取出 receiver。',
-    methodsNoteLinks: { BaseAgent: 'type-base-agent', Session: 'type-session' },
     defsTitle: '实现的接口',
     defs: [
       {
