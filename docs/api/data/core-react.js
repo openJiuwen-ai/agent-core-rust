@@ -309,7 +309,7 @@ const DOC_CORE_REACT = [
       ModelContext: 'type-model-context',
       'DuplexReActAgent::new': 'fn-chain-build-agent',
       'get_context_window': 'fn-model-context-get-context-window',
-      'add_message': { id: 'type-model-context', method: 'add_message(message) / add_messages(messages)' },
+      'add_message': { id: 'type-model-context', method: 'add_message' },
       checkpoint: 'type-shared-checkpointer',
     },
     reviewed: true,
@@ -1018,7 +1018,12 @@ const DOC_CORE_REACT = [
       OutputSchema: 'type-output-schema',
       Session: 'type-session',
       'BaseAgent::stream': { id: 'type-base-agent', method: 'stream(inputs, session)' },
+      Controller: 'type-duplex-controller',
+      ControllerOutputChunk: 'type-controller-output-chunk',
+      StreamFrame: { id: 'type-parallel-controller-stream', def: 'StreamFrame' },
     },
+    highlight: true,
+    top: 2,
     request: [
       { name: 'self', type: '&Arc<DuplexReActAgent>', required: true, desc: '必须在 Arc 共享的 agent 上调用，以便返回流持有 Controller 生命周期', typeLinks: { DuplexReActAgent: 'type-duplex-react-agent' } },
       { name: 'inputs', type: 'serde_json::Value', required: true, desc: '只接受 JSON String 或 Object；ReAct 常见形式是 {"query":"..."}，内部转为 InputEvent', descLinks: { InputEvent: 'type-input-event' } },
@@ -1027,12 +1032,12 @@ const DOC_CORE_REACT = [
     ],
     response: [
       { name: 'Ok(stream)', type: 'ParallelControllerStream', desc: '已打开的异步控制器流；调用 next().await 或 next_frame().await 消费', link: 'type-parallel-controller-stream' },
-      { name: 'Err(error)', type: 'BaseError', desc: '输入类型错误、session receiver 已被取走、订阅 / 事件发布失败等' },
+      { name: 'Err(error)', type: 'BaseError', link: 'type-base-error', desc: '输入类型错误、session receiver 已被取走、订阅 / 事件发布失败等' },
     ],
     methodsTitle: '输出消费方式',
     methods: [
-      { name: 'stream.next()', params: '无', returns: 'Result<Option<ControllerOutputChunk>, BaseError>', desc: '把原始非 controller frame 也包装成 ControllerOutputChunk，适合只需统一 chunk 形状的消费方' },
-      { name: 'stream.next_frame()', params: '无', returns: 'Result<Option<StreamFrame>, BaseError>', desc: '保留 Raw(OutputSchema) 与 Chunk(ControllerOutputChunk) 的区别；前端 / JNI 边界需按原始 frame 类型过滤时使用', descLinks: { OutputSchema: 'type-output-schema' } },
+      { name: 'stream.next()', params: '无', returns: 'Result<Option<ControllerOutputChunk>, BaseError>', returnsLinks: { ControllerOutputChunk: 'type-controller-output-chunk' }, desc: '把原始非 controller frame 也包装成 ControllerOutputChunk，适合只需统一 chunk 形状的消费方', descLinks: { ControllerOutputChunk: 'type-controller-output-chunk' } },
+      { name: 'stream.next_frame()', params: '无', returns: 'Result<Option<StreamFrame>, BaseError>', returnsLinks: { StreamFrame: { id: 'type-parallel-controller-stream', def: 'StreamFrame' } }, desc: '保留 Raw(OutputSchema) 与 Chunk(ControllerOutputChunk) 的区别；前端 / JNI 边界需按原始 frame 类型过滤时使用', descLinks: { OutputSchema: 'type-output-schema', ControllerOutputChunk: 'type-controller-output-chunk' } },
     ],
     examples: [
       {
@@ -1080,6 +1085,18 @@ const DOC_CORE_REACT = [
           + '        StreamFrame::Chunk(chunk) => { /* processing / task_completion / task_failed */ }\n'
           + '    }\n'
           + '}',
+      },
+      {
+        exId: 'stream-vs-via-controller',
+        text: '**stream vs stream_via_controller 对比**\n'
+          + '① receiver：stream 收 self: &Arc<Self>——必须在 Arc 共享的 agent 上调用（宿主 back-ref / AgentRef 需要 Arc 身份）；stream_via_controller 收 &self——JNI 注册表存的是 Arc<tokio::sync::Mutex<DuplexReActAgent>>，MutexGuard 只能解出 &Self、给不出 &Arc<Self>，故需要 &self 版本。\n'
+          + '② session：stream 要求调用方传入已备好的 Arc<TaskScopedAgentSessionApi>（writer 就绪）；stream_via_controller 收普通 &Session，内部经 to_agent_session 构造 TaskScopedAgentSessionApi，并 seed_session_scope_from_inputs 把 inputs 的 deviceId 写入新会话 env / state（固有 stream 不做这一步，调用方自担）。\n'
+          + '③ stream_modes：stream 直接透传 controller.stream；stream_via_controller 内部按 modes 分派——Some(非空) → ensure_stream_modes（远端 DA 输出，agent-events 关，防 AgentStreamEvent 泄进 A2A artifact）；None / 空 → prepare_streaming_session（SA 前端 SSE，agent-events 开，供 remote_a2a_stream_bridge 绑定 emitter）。两种语义不能合并（合并曾杀死 SA 工具栏渲染）。\n'
+          + '④ deferred A2A task id：两者一致——stamp_deferred_a2a_task_id 从原始 inputs Map 读 METADATA_EVENT_DEFERRED_A2A_TASK_ID 打进事件 metadata（镜像 Java stream 的分支）。\n'
+          + '⑤ 生命周期：两者返回的 ParallelControllerStream 都持有自己的 Arc<DuplexController>——流 outlive &self 借用，JNI 调用方 drop 锁后仍可逐块 next().await。\n'
+          + '⑥ 选择：已持 task-scoped session（demo SA 路径）→ stream；只有 &Session 的 JNI / 轻量调用方 → stream_via_controller；BaseAgent::stream 是空流 stub，两个入口都不可替代。',
+        links: { DuplexReActAgent: 'type-duplex-react-agent', TaskScopedAgentSessionApi: 'type-task-scoped-agent-session-api', Session: 'type-session', ParallelControllerStream: 'type-parallel-controller-stream', DuplexController: 'type-duplex-controller', AgentStreamEvent: 'type-agent-stream-event' },
+        code: '// stream：&Arc<Self> + 已备好的 task-scoped session（:280）\npub async fn stream(\n    self: &Arc<Self>,\n    inputs: Value,\n    session: Arc<TaskScopedAgentSessionApi>,\n    stream_modes: Option<Vec<StreamMode>>,\n) -> Result<ParallelControllerStream, BaseError> {\n    let mut input_event = InputEvent::from_user_input(inputs)?;\n    self.stamp_deferred_a2a_task_id(&mut input_event);   // ④ 两者一致\n    self.controller.clone().stream(input_event, session, stream_modes).await\n}\n\n// stream_via_controller：&self + 普通 &Session（:309）\npub async fn stream_via_controller(\n    &self,\n    inputs: Value,\n    session: &Session,\n    stream_modes: Option<Vec<StreamMode>>,\n) -> Result<ParallelControllerStream, BaseError> {\n    let mut input_event = InputEvent::from_user_input(inputs.clone())?;\n    self.stamp_deferred_a2a_task_id(&mut input_event);\n    let agent_session = self.to_agent_session(session);          // ② 内部构造\n    seed_session_scope_from_inputs(agent_session.get_inner(), &inputs);\n    // ③ modes 分派：Some(非空) → ensure_stream_modes（远端 DA，agent-events 关）\n    //              None / 空 → prepare_streaming_session（SA SSE，agent-events 开）\n    self.controller.clone().stream(input_event, agent_session, stream_modes).await\n}',
       },
     ],
   },
