@@ -339,9 +339,20 @@ impl AbilityManager for BaseAbilityManager {
         self
     }
 
-    /// List all tool info for LLM.
+    /// List tool definitions in case-sensitive lexical order of the projected
+    /// tool name, independent of registration order and HashMap seed. This
+    /// stabilizes the LLM prompt prefix across fresh ReAct agents. It does not
+    /// change registration precedence or the execution order of tool calls.
     fn list_tool_info(&self) -> Vec<ToolInfo> {
-        self.tools.values().map(|c| c.tool_info()).collect()
+        let mut tools: Vec<_> = self
+            .tools
+            .iter()
+            .map(|(key, card)| (key, card.tool_info()))
+            .collect();
+        // Blank card names may fall back to IDs. Keep existing entries intact
+        // and use the unique registry key to break projected-name ties.
+        tools.sort_by(|(key_a, a), (key_b, b)| a.name.cmp(&b.name).then_with(|| key_a.cmp(key_b)));
+        tools.into_iter().map(|(_, info)| info).collect()
     }
 
     /// Execute tool calls.
