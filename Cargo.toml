@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/openjiuwen-core",
     "crates/openjiuwen-harness",
+    "crates/openjiuwen-capi",
     "crates/openjiuwen-py",
     "crates/openjiuwen-jni",
     "crates/openjiuwen-napi",
