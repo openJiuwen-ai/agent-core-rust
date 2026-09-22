@@ -822,19 +822,61 @@ const DOC_CORE_A2A = [
     name: '发现并注册远端 DA（resolver → A2aRemoteClient → register_remote_agent）',
     method: '函数',
     path: 'crates/openjiuwen-core/src/runner/drunner/remoteclient/remote_agent_registry.rs:23',
+    highlight: true,
+    top: 24,
     summary: '主调用链第 10 步：WellKnownAgentCardResolver 发现远端 → A2aRemoteClient 建连 → StreamingRemoteAgent 包装并注册。',
-    detail: '主调用链第 10 步（bbp_demo.rs:698/655/658/904/974）：\n'
-      + '1. WellKnownAgentCardResolver 解析远端 agent 卡；\n'
-      + '2. A2aRemoteClient::new（drunner/remoteclient/mod.rs:420）建连；\n'
-      + '3. StreamingRemoteAgent::new（streaming_remote_agent.rs:59）包装；\n'
-      + '4. register_remote_agent（remote_agent_registry.rs:23）+ agent.add_agent_shared(card) 挂入。',
+    detail: '主调用链第 10 步（bbp_demo.rs:1255/1265 与 remote_agent :919-936）：\n'
+      + '1. discover_card（:1020）发现远端 agent 卡，remote_target_from_discovered_card 取 endpoint / base_url；\n'
+      + '2. A2aRemoteClient::new（drunner/remoteclient/mod.rs:420）+ with_base_url 建连（:929）；\n'
+      + '3. StreamingRemoteAgent::new（streaming_remote_agent.rs:59）包装（:932）；\n'
+      + '4. register_remote_agent（remote_agent_registry.rs:23，:1265）挂入；模型暴露侧 demo 经 JiuwenVA 兼容适配器（core 尚未暴露 Java 同款 add_agent_shared API，:939 注释）。\n\n'
+      + '注册表本体（remote_agent_registry.rs 全文件 4 函数）：进程级 agentId → Arc<dyn A2aCapableRemoteAgent> map——镜像 Java Runner.resourceMgr() 的 RemoteAgentRegistry（demo 把 A2aCapableRemoteAgent.streaming(...) 注册进去）；JNI 宿主在每个 facade 构造处镜像注册（nativeCreate 注册 / nativeDestroy 注销），rust 直驱分发（remote_a2a_tool_executor）按 card id 查表即可，无需 JniCallbackTool 往返；查表未命中回退 Java 分发路径（物化 lazy supplier 后重新注册）。\n\n'
+      + '注册的是「可执行的远端 Agent facade」（常见为包装 RemoteClient 的 StreamingRemoteAgent），不是 A2aRemoteClient 本身、也不是发现器或 Agent Card；注册只修改内存，不发网络请求。',
+    detailLinks: { register_remote_agent: { id: 'fn-chain-register-remote-da', method: 'register_remote_agent' }, A2aCapableRemoteAgent: 'type-a2a-capable-remote-agent', StreamingRemoteAgent: 'type-streaming-remote-agent', RemoteClient: 'type-remote-client', A2aRemoteClient: 'type-a2a-remote-client', 'Agent Card': 'fn-a2a-build-card-from-json' },
     fresh: true,
     request: [
       { name: 'url / id / config / card', type: '远端端点与 agent 卡', required: true, desc: '远端 DA 的发现信息' },
     ],
     response: [
-      { name: 'agent', type: 'Arc<dyn A2aCapableRemoteAgent>', desc: '注册完成的远端 agent' },
+      { name: 'agent', type: 'Arc<dyn A2aCapableRemoteAgent>', typeLinks: { A2aCapableRemoteAgent: 'type-a2a-capable-remote-agent' }, desc: '注册完成的远端 agent' },
     ],
+    methodsTitle: '注册表函数（4）',
+    methods: [
+      { name: 'registry()', params: '无', returns: '&\'static Mutex<HashMap<String, Arc<dyn A2aCapableRemoteAgent>>>', returnsLinks: { A2aCapableRemoteAgent: 'type-a2a-capable-remote-agent' }, desc: '【私有】进程级存储后端（:16）：OnceLock 惰性初始化 + Mutex 互斥——三个公开函数共用的单例 map' },
+      { name: 'register_remote_agent(agent_id, agent)', params: '&str, Arc<dyn A2aCapableRemoteAgent>', paramsLinks: { A2aCapableRemoteAgent: 'type-a2a-capable-remote-agent' }, returns: '()', desc: '注册 / 替换（:23）：agent_id trim 后为空白静默跳过（镜像 Java getAgent(null) → null）、区分大小写；同 id 重复注册覆盖替换，不返回旧对象或替换结果；registry 持强引用（仅当 registry 与其他持有者都释放后才析构）；Mutex poisoned 时静默放弃不报错', descLinks: { A2aCapableRemoteAgent: 'type-a2a-capable-remote-agent' } },
+      { name: 'get_remote_agent(agent_id)', params: '&str', returns: 'Option<Arc<dyn A2aCapableRemoteAgent>>', returnsLinks: { A2aCapableRemoteAgent: 'type-a2a-capable-remote-agent' }, desc: '按 id 查表（:34）：同一 trim 规则、空白 → None；命中克隆 Arc（共享同一 facade）；直连路径（remote_a2a_tool_executor）按 AgentCard id 查询——未命中或 is_streaming_enabled()=false 都返回 None 回退宿主分发，命中且允许流式才 invoke_streaming', descLinks: { AgentCard: 'type-agent-card' } },
+      { name: 'unregister_remote_agent(agent_id)', params: '&str', returns: '()', desc: '移除（:43）：trim 后空白跳过；无该 id 静默 no-op；只删 registry 引用不调 facade.stop()——需停固定 transport 应先 get_remote_agent → await stop() → 再 unregister' },
+    ],
+    defsTitle: 'Registry 操作与能力边界',
+    defs: [
+      {
+        name: '执行注册与模型暴露',
+        path: 'crates/openjiuwen-core/src/duplexagent/ability/remote_a2a_tool_executor.rs:158',
+        desc: '两类注册不可互相替代，只有 id 对齐时，模型生成的 Agent 工具调用才能命中对应远端 transport。',
+        code: 'BaseAbilityManager::add_agent(openjiuwen AgentCard)\n  → 模型知道"可以调用谁"\n\nregister_remote_agent(id, facade)\n  → 执行器知道"怎样调用远端"',
+        codeLinks: { BaseAbilityManager: 'type-base-ability-manager', AgentCard: 'type-agent-card' },
+      },
+    ],
+    examples: [
+      {
+        exId: 'drda-chain',
+        text: '**发现 → 建连 → 包装 → 注册全链示例**（bbp_demo.rs:1255/1265 + remote_agent :919-936）：discover_card 拿到卡 → remote_target_from_discovered_card 取 endpoint / base_url → remote_agent 三步构造 facade → register_remote_agent 挂入进程级 registry；模型暴露侧（AgentCard + 能力挂载）与执行注册的 id 必须一致。\n\n'
+          + '注意：discover_card / remote_target_from_discovered_card 是 **jiuwen-va demo 侧辅助函数**（非 core）：discover_card 内部用 WellKnownAgentCardResolver 轮询（20 次 × 25ms，应对本地服务启动竞态）；remote_target_from_discovered_card 优先取卡内 url、回退 supportedInterfaces[0].url，并保证 LF Axum 的 /a2a/jsonrpc/ 路径不被去尾斜杠（去尾会 404）。',
+        links: { register_remote_agent: { id: 'fn-chain-register-remote-da', method: 'register_remote_agent' }, A2aRemoteClient: 'type-a2a-remote-client', StreamingRemoteAgent: 'type-streaming-remote-agent', WellKnownAgentCardResolver: 'type-well-known-agent-card-resolver' },
+        code: '// ① 发现远端卡（bbp_demo.rs:1255，fn 见 :1020）\nlet discovered = discover_card(&base_url).await?;\nlet (discovered_endpoint, discovered_base_url) =\n    remote_target_from_discovered_card(&discovered)?;\n\n// ② 建连 + 包装（remote_agent，:919-936）\nlet mut config = RemoteClientConfig::default();\nconfig.id = id.into();\nconfig.protocol = ProtocolEnum::A2a;\nconfig.url = endpoint.into();\nlet client = A2aRemoteClient::new(config)\n    .map_err(|e| format!("创建 A2A RemoteClient 失败：{e}"))?\n    .with_base_url(base_url.to_string());\nlet remote: Arc<dyn A2aCapableRemoteAgent> = Arc::new(StreamingRemoteAgent::new(\n    id.into(), true, Arc::new(client),\n));\n\n// ③ 注册进进程级 registry（:1265）——执行侧\nregister_remote_agent(&remote_media_id, Arc::clone(&remote));\n\n// ④ 模型暴露侧（demo 经 JiuwenVA 兼容适配器）——与执行注册 id 必须一致\nlet mut remote_card = AgentCard::new(\n    &remote_media_id, &media_spec.agent_id, &media_spec.description,\n);\nremote_card.set_input_params(Some(json!({ "type": "object", "properties": {\n    "query": {"type": "string", "description": "要咨询 media-agent 的问题"}\n}, "required": [] })));',
+      },
+      {
+        text: '假设 client 已经是 Arc<dyn RemoteClient>。先用 StreamingRemoteAgent 包装成统一 facade，再注册；清理时先 stop，随后删除 registry 引用。',
+        links: { RemoteClient: 'type-remote-client', StreamingRemoteAgent: 'type-streaming-remote-agent', A2aCapableRemoteAgent: 'type-a2a-capable-remote-agent' },
+        code: 'use std::sync::Arc;\nuse openjiuwen_core::runner::drunner::remoteclient::{\n    get_remote_agent,\n    register_remote_agent,\n    unregister_remote_agent,\n    A2aCapableRemoteAgent,\n    StreamingRemoteAgent,\n};\n\nlet agent_id = "navigation-agent";\nlet remote: Arc<dyn A2aCapableRemoteAgent> = Arc::new(\n    StreamingRemoteAgent::new(\n        agent_id.to_string(),\n        true,\n        client,\n    ),\n);\nregister_remote_agent(agent_id, remote);\n\nassert!(get_remote_agent(agent_id).is_some());\nif let Some(remote) = get_remote_agent(agent_id) {\n    remote.stop().await?;\n}\nunregister_remote_agent(agent_id);',
+      },
+    ],
+    java: {
+      name: 'RemoteAgentRegistry（Runner.resourceMgr()）',
+      location: 'A2A 远端发现与直驱分发',
+      def: 'openjiuwen_extension/.../runner/RemoteAgentRegistry.java',
+      note: 'Java demo 侧注册 A2aCapableRemoteAgent.streaming(...)；rust 侧三函数 1:1 镜像其 register / get / unregister 语义；差异：Java 懒加载 supplier 未命中时物化并注册，rust 未命中回退 Java 路径后再注册。',
+    },
   },
 
   {
@@ -879,20 +921,82 @@ const DOC_CORE_A2A = [
   {
     id: 'fn-chain-execute-remote-a2a',
     module: '外部接口',
-    name: '执行远端 A2A（HostDelegationRail + execute_remote_a2a_streaming）',
+    name: '远端 A2A 执行（remote_a2a_tool_executor 四函数）',
     method: '函数',
-    path: 'crates/openjiuwen-core/src/duplexagent/ability/remote_a2a_tool_executor.rs:169',
-    summary: '主调用链第 13 步：Host 委派 rail 捕获 media-agent ToolCall，走 A2A 流式执行并产出 ToolMessage。',
-    detail: '主调用链第 13 步：\n'
-      + '1. HostDelegationRail（remote_agent_delegation_rail.rs）捕获远端 ToolCall，写 in-flight / delegation 状态；\n'
-      + '2. execute_remote_a2a_streaming（remote_a2a_tool_executor.rs:169）：A2A 流式调用远端，产出 ToolMessage / A2A progress。',
+    path: 'crates/openjiuwen-core/src/duplexagent/ability/remote_a2a_tool_executor.rs:56',
+    highlight: true,
+    top: 28,
+    summary: '主调用链第 13 步：远端 A2A 执行的四个函数——默认参数补齐 / 错误构造 / 流式执行 / 结果字符串化。',
+    detail: '主调用链第 13 步（HostDelegationRail 捕获 media-agent ToolCall → execute_remote_a2a_streaming 直驱流式执行 → ToolMessage）。本页为 remote_a2a_tool_executor.rs 全文件四函数总览：\n'
+      + '1. apply_remote_agent_arg_defaults：JNI rail 不写回 Rust 侧参数时的补齐面（subtask→query / conversation_id / deviceId）；\n'
+      + '2. build_remote_execution_error：AbilityExecutionError(AgentToolExecutionError, message, buildErrorToolMessage) 构造；\n'
+      + '3. execute_remote_a2a_streaming：查 registry → invokeStreaming → drain 进度 → flush → ToolMessage（函数级深析见 execute_remote_a2a_streaming() 页）；\n'
+      + '4. stringify_remote_result：结果 map 无 output/response 时的整 map 字符串化。\n\n'
+      + '注意：HostDelegationRail 与 execute_remote_a2a_streaming 不是同一接口——rail 在工具调用前后维护委派状态，本函数负责真正调用远端，rail 不直接调用本函数。',
+    detailLinks: { HostDelegationRail: 'type-host-delegation-rail', execute_remote_a2a_streaming: 'fn-execute-remote-a2a-streaming', ToolMessage: 'type-tool-message', AbilityExecutionError: 'type-ability-execution-error', AgentToolExecutionError: 'type-status-code', ToolCall: 'type-tool-call' },
     fresh: true,
-    request: [
-      { name: 'tool_call / session', type: 'ToolCall 与会话上下文', required: true, desc: '远端工具调用' },
+    request: [],
+    response: [],
+    methodsTitle: '四函数',
+    methods: [
+      { name: 'apply_remote_agent_arg_defaults(tool_call, session)', params: '&mut ToolCall, Option<&dyn SessionRef>', paramsLinks: { ToolCall: 'type-tool-call', SessionRef: 'type-session-ref' }, returns: '()', desc: '补齐 rail 未注入的默认参数（:56，副作用函数——返回值 () 无意义，作用在 &mut ToolCall：末尾 tool_call.arguments = to_json(&args) 写回调用方）：非 *-agent 工具直接返回；query 空白时取 subtask（trim 非空）；conversation_id 空白时兜底 "sessionId:callId"（call id 空则字面 "null"——仅当 delegation rails 未跑时触发，非 sticky delegate 格式）；deviceId 空白时从 session env 取——镜像 Java DemoRemoteAgentArgsRail + RemoteA2aToolExecutor 的 putIfAbsent', descLinks: { ToolCall: 'type-tool-call' } },
+      { name: 'build_remote_execution_error(tool_call, message)', params: '&ToolCall, &str', paramsLinks: { ToolCall: 'type-tool-call' }, returns: 'AbilityExecutionError', returnsLinks: { AbilityExecutionError: 'type-ability-execution-error' }, desc: '远端执行错误构造（:153，模块内便捷函数——唯一调用方 :270 的 invoke 错误分支）：与 AbilityExecutionError::new 的唯一差别是固定注入 AgentToolExecutionError 状态码 + buildErrorToolMessage(toolCall, message) 构造伴随 ToolMessage——镜像 Java buildRemoteExecutionError', descLinks: { AbilityExecutionError: 'type-ability-execution-error', AgentToolExecutionError: 'type-status-code', ToolMessage: 'type-tool-message' } },
+      { name: 'execute_remote_a2a_streaming(tool_call, session, agent_id, invoke_kwargs)', params: '&ToolCall, Option<&Session>, &str, &AsyncTaskKwargs', paramsLinks: { ToolCall: 'type-tool-call', Session: 'type-session', AsyncTaskKwargs: { id: 'type-async-mcp-tool', def: 'AsyncTaskKwargs' } }, returns: 'Result<Option<ToolExecutionEntry>, AbilityExecutionError>', returnsLinks: { ToolExecutionEntry: { id: 'type-duplex-mcp-tool-adapter', def: 'ToolExecutionEntry' }, AbilityExecutionError: 'type-ability-execution-error' }, desc: '（async）直驱流式执行（:172）：get_remote_agent 未命中或 is_streaming_enabled()=false → Ok(None)（调用方回退 Java 分发）；否则 parse + conversation_id 兜底 + _ojw_host_tool_call_id 注入 → 64 容量 mpsc + invoke_streaming，tokio::join! 同任务内 drain 进度帧（remote_a2a_progress_speak_bridge::forward 发布 UI 事件）→ flush_final_output_for_call → stringify_remote_result + format_tool_result_content → ToolMessage——函数级深析见 execute_remote_a2a_streaming() 页', descLinks: { execute_remote_a2a_streaming: 'fn-execute-remote-a2a-streaming', get_remote_agent: { id: 'fn-chain-register-remote-da', method: 'get_remote_agent' }, ToolMessage: 'type-tool-message', remote_a2a_progress_speak_bridge: 'fn-remote-a2a-progress-speak-bridge' } },
+      { name: 'stringify_remote_result(map)', params: '&Map<String, Value>', returns: 'Value', desc: '结果 map 字符串化（:297）：镜像 Java ToolExecutionEntry 助手——结果 map 无 output/response 时整 map 字符串化' },
     ],
-    response: [
-      { name: '—', type: 'ToolMessage / A2A progress', desc: '远端执行结果', typeLinks: { ToolMessage: 'type-tool-message' } },
+    defsTitle: '相关 Error 状态码',
+    defs: [
+      {
+        name: '保留键 _ojw_host_tool_call_id',
+        path: 'crates/openjiuwen-core/src/extension/a2a/client/a2a_client_task_support.rs:56',
+        desc: '保留请求键（常量 HOST_TOOL_CALL_ID_KEY），值 = SA 侧 tool_call_id——barge 多槽转发时让 mid-flight 进度帧精确落在宿主 UI 的对应工具卡槽位。注入 / 剥离规则：JVM AbilityManager 加到扁平宿主 inputs；rust 直驱路径在 execute_remote_a2a_streaming 防御性补注入（or_insert_with 不覆盖）；发送前 a2a_client_task_support 剥离——绝不泄漏到 A2A wire 的 message.metadata（测试 :609/624 背书）。_ojw_ 前缀 = openJiuwen 内部保留键约定。',
+        code: 'pub const HOST_TOOL_CALL_ID_KEY: &str = "_ojw_host_tool_call_id";\n\n// 注入（remote_a2a_tool_executor.rs:216，防御性）\nobj.entry("_ojw_host_tool_call_id".to_string())\n    .or_insert_with(|| Value::String(id.to_string()));\n\n// 剥离（a2a_client_task_support.rs:114，发送前）\nstripped.remove(HOST_TOOL_CALL_ID_KEY);',
+      },
+      {
+        name: '相关 Error 枚举值',
+        path: 'crates/openjiuwen-core/src/common/exception.rs:71/90/91',
+        desc: '远端 / Agent 执行相关的三个变体（约 270 变体全览见 StatusCode 页）：',
+        descLinks: { StatusCode: 'type-status-code' },
+        codeLinks: { AgentToolExecutionError: 'type-status-code', RemoteAgentExecutionTimeout: 'type-status-code', RemoteAgentExecutionError: 'type-status-code' },
+        code: 'AgentToolExecutionError      → 120001 / "AGENT_TOOL_EXECUTION_ERROR"\n    文案模板："agent tool execution error, reason: {error_msg}"\n\nRemoteAgentExecutionTimeout  → 110100 / "REMOTE_AGENT_EXECUTION_TIMEOUT"\n    文案模板："remote agent \'{agent_id}\' execute exceed {timeout} seconds"\n\nRemoteAgentExecutionError    → 130300 / "REMOTE_AGENT_EXECUTION_ERROR"\n    文案模板："remote agent \'{agent_id}\' execute error, error=\'{reason}\'"',
+      },
     ],
+  },
+
+  {
+    id: 'type-ability-execution-error',
+    module: '外部数据结构',
+    name: 'AbilityExecutionError（能力执行统一错误）',
+    method: '类型',
+    path: 'crates/openjiuwen-core/src/single_agent/ability_execution_error.rs:32',
+    highlight: true,
+    top: 8,
+    summary: '能力执行失败的统一错误：BaseError + 伴随 ToolMessage（镜像 Java AbilityExecutionError extends AgentError）。',
+    detail: '能力执行失败的统一错误（镜像 Java com.openjiuwen.core.singleagent.AbilityExecutionError extends AgentError）：\n'
+      + '1. 携带起源 ToolMessage，ReAct 循环可以在错误旁同时浮出工具响应；\n'
+      + '2. 与 Java 的差异：rust 无 AgentError 基类（BaseError 是非穷尽 thiserror 枚举，加变体会逼改全库 match）——本类型是独立结构体包 BaseError + ToolMessage，Display / source 委托内层；\n'
+      + '3. 边界桥：From<AbilityExecutionError> for BaseError（agent Result<_, BaseError> 边界可用 ?）；From<BaseError> for AbilityExecutionError（railed 工具执行器把泛化错误包上工具消息）。',
+    detailLinks: { BaseError: 'type-base-error', ToolMessage: 'type-tool-message' },
+    fresh: true,
+    request: [],
+    response: [],
+    fields: [
+      { name: 'inner', type: 'BaseError', typeLinks: { BaseError: 'type-base-error' }, desc: '包装的底层错误（java super(status, msg, null, cause, {...})）' },
+      { name: 'tool_message', type: 'ToolMessage', typeLinks: { ToolMessage: 'type-tool-message' }, desc: '伴随失败发出的工具消息（java toolMessage）' },
+    ],
+    methods: [
+      { name: 'new(status, msg, tool_message)', params: 'StatusCode, impl Into<String>, ToolMessage', paramsLinks: { StatusCode: 'type-status-code', ToolMessage: 'type-tool-message' }, returns: 'Self', desc: '状态 + 消息 + 工具消息构造（java 3 参 ctor，:42）' },
+      { name: 'with_cause(status, msg, cause_msg, tool_message)', params: 'StatusCode, impl Into<String>, impl Into<String>, ToolMessage', paramsLinks: { StatusCode: 'type-status-code', ToolMessage: 'type-tool-message' }, returns: 'Self', desc: 'java 4 参 ctor（:53）：rust 无独立 cause 字段——cause_msg 折进 message（"msg: cause"），需结构化 cause 的直接构造内层 BaseError' },
+      { name: 'from_base_error(error, tool_message)', params: 'BaseError, ToolMessage', paramsLinks: { BaseError: 'type-base-error', ToolMessage: 'type-tool-message' }, returns: 'Self', desc: '既有 BaseError 包上工具消息（:64）' },
+      { name: 'tool_message()', params: '无', returns: '&ToolMessage', returnsLinks: { ToolMessage: 'type-tool-message' }, desc: '工具消息访问器（:74）——镜像 java getToolMessage()' },
+      { name: 'inner()', params: '无', returns: '&BaseError', returnsLinks: { BaseError: 'type-base-error' }, desc: '内层错误借用（:80）' },
+    ],
+    java: {
+      name: 'AbilityExecutionError（extends AgentError）',
+      location: '能力执行失败路径（工具调用 / 远端 A2A）',
+      def: 'openjiuwen_src/.../core/singleagent/AbilityExecutionError.java',
+      note: 'rust 无 AgentError 基类，独立结构体包 BaseError + ToolMessage 并委托 Display/source；From 双向桥让 ? 与包装两种用法都与 Java 运行时异常面平齐。',
+    },
   },
 
 {
@@ -918,6 +1022,8 @@ const DOC_CORE_A2A = [
       { name: 'cancel_remote_task(task_id)', params: '&str', returns: 'Result<bool, BaseError>', desc: '【无默认实现，必须提供】（async）按 task id 取消远端任务——镜像 Java cancelRemoteTask(String taskId)：Ok(true) 取消被接受、Ok(false) 空白/未知 id' },
       { name: 'stop()', params: '无', returns: 'Result<(), BaseError>', desc: '【无默认实现，必须提供】（async）拆除传输/停止' },
     ],
+    methodsNote: 'async fn 签名注意：-> Result<RemoteInvokeResult, BaseError> 标注的是 future 的 Output——调用表达式（如 agent.invoke_streaming(inputs, tx)）返回惰性 future（函数体未执行、tx 被 move 入内），await / join! 轮询完成后才得到 Result。',
+    methodsNoteLinks: { RemoteInvokeResult: { id: 'type-a2a-remote-client', def: 'RemoteInvokeResult' } },
   },
 
   {
@@ -926,6 +1032,8 @@ const DOC_CORE_A2A = [
     name: 'AgentCardResolver（agent 卡解析协议）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/extension/a2a/client/discovery/card/agent_card_resolver.rs:19',
+    highlight: true,
+    top: 25,
     summary: '远端 A2A Agent Card 发现协议：异步接收逻辑 agent 名，返回未经反序列化的卡 JSON 字符串。',
     detail: 'AgentCardResolver 是发现层的最小异步 trait。调用方只依赖 get_agent_card(agent_name)，具体实现自行决定从 Well-Known HTTP、注册中心、配置文件或其他来源取得卡。trait 要求 Send + Sync，可作为共享 trait object 使用。\n\n'
       + '返回值是原始 JSON String，而不是 a2a SDK AgentCard 或 openjiuwen AgentCard；resolver 只负责“取得描述”，不会选择 JSONRPC endpoint、构造 A2aRemoteClient 或注册远端 Agent。调用方需要自行反序列化，并根据 supportedInterfaces 选择需要的 protocolBinding。\n\n'
@@ -960,6 +1068,8 @@ const DOC_CORE_A2A = [
     name: 'WellKnownAgentCardResolver（Well-Known 卡解析器）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/extension/a2a/client/discovery/card/well_known_agent_card_resolver.rs:33',
+    highlight: true,
+    top: 26,
     summary: 'AgentCardResolver 的 HTTP Well-Known 实现：按 base URL 与相对路径 GET 原始 Agent Card JSON，并支持认证 header、TLS 校验及自定义 CA。',
     detail: 'WellKnownAgentCardResolver 通过 HTTP GET 发现远端 A2A Agent Card。well_known(base_url) 是快捷构造：只设置 base_url，其余使用默认值；builder() 允许覆盖相对路径、认证 headers、TLS 校验和 CA 文件。两种构造都不会发网络请求，真正请求发生在 get_agent_card()。\n\n'
       + 'URL 规则：base_url 末尾有一个 / 时先去掉；relative_card_path 为 None、空白时使用 /.well-known/agent-card.json，非空路径没有前导 / 时自动补上。Builder::build 不验证 base_url；get_agent_card 时才拒绝空白地址。当前 Well-Known 实现按 URL 定位资源，传入的 agent_name 被忽略。\n\n'
@@ -980,13 +1090,41 @@ const DOC_CORE_A2A = [
       { name: 'verify_ssl', type: 'bool', desc: 'HTTPS 证书校验开关；builder 默认 true' },
       { name: 'ssl_cert', type: 'Option<String>', desc: '额外 CA PEM 文件路径；仅 HTTPS 且 verify_ssl=true 时尝试加载' },
     ],
-    methods: [
-      { name: 'well_known(base_url)', params: 'impl Into<String>', returns: 'Self', desc: '快捷构造；等价于 builder().base_url(base_url).build()，默认路径、无 header、verify_ssl=true、无自定义 CA' },
-      { name: 'builder()', params: '无', returns: 'Builder', desc: '创建默认 Builder；base_url 为空，其余采用安全默认值' },
-      { name: 'base_url(...) / relative_card_path(...)', params: 'impl Into<String> / Option<String>', returns: 'Builder', desc: 'Builder setter：设置服务基地址和可选相对卡路径' },
-      { name: 'auth_headers(...) / verify_ssl(...) / ssl_cert(...)', params: 'Option<Value> / bool / Option<String>', returns: 'Builder', desc: 'Builder setter：设置发现请求认证及 TLS 行为' },
-      { name: 'build()', params: 'builder self', returns: 'WellKnownAgentCardResolver', desc: '生成 resolver，但不校验 URL、读取证书或发起请求' },
-      { name: 'get_agent_card(agent_name)', params: '&str', returns: 'Result<String, BaseError>', returnsLinks: { BaseError: 'type-base-error' }, desc: '执行 GET 并返回原始正文；忽略 agent_name，使用固定 30 秒 timeout' },
+    methodsGroups: [
+      {
+        title: 'impl AgentCardResolver for WellKnownAgentCardResolver（trait 实现）',
+        rows: [
+          { name: 'get_agent_card(agent_name)', params: '&str', returns: 'Result<String, BaseError>', returnsLinks: { BaseError: 'type-base-error' }, desc: '（async）AgentCardResolver trait 实现，执行 GET 并返回原始正文（:58）：忽略 agent_name——Well-Known 按 URL 定位（镜像 SDK A2ACardResolver 无名字）；固定 30s 超时（传 0 → 默认值）；不校验返回体是否为合法 JSON', descLinks: { AgentCardResolver: 'type-agent-card-resolver' } },
+        ],
+      },
+      {
+        title: 'impl WellKnownAgentCardResolver（固有方法）',
+        rows: [
+          { name: 'well_known(base_url)', params: 'impl Into<String>', returns: 'Self', desc: '快捷构造（:44）：等价于 builder().base_url(base_url).build()——默认路径、无 header、verify_ssl=true、无自定义 CA；镜像 Java AgentCardResolver.wellKnown（工厂放具体实现上以保持 trait object-safe）' },
+          { name: 'builder()', params: '无', returns: 'Builder', desc: 'Builder 构造入口（:51）：Builder::default()——镜像 Java builder()' },
+        ],
+      },
+      {
+        title: 'impl Builder',
+        rows: [
+          { name: 'default()', params: '无', returns: 'Builder', desc: 'Default 实现（:83）：base_url 空、agent_card_path / auth_headers / ssl_cert 为 None、verify_ssl=true（Java 无 remoteClientConfig 默认校验 TLS）' },
+          { name: 'base_url(base_url)', params: 'impl Into<String>', returns: 'Builder', desc: 'setter（:97）：服务基地址' },
+          { name: 'relative_card_path(agent_card_path)', params: 'Option<String>', returns: 'Builder', desc: 'setter（:104）：相对卡路径，None / 空白在 fetch 时回退默认路径——镜像 Java relativeCardPath' },
+          { name: 'auth_headers(auth_headers)', params: 'Option<serde_json::Value>', returns: 'Builder', desc: 'setter（:111）：认证 headers（wire 上为 JSON object）——镜像 Java authHeaders' },
+          { name: 'verify_ssl(verify_ssl)', params: 'bool', returns: 'Builder', desc: 'setter（:117）：HTTPS 证书校验开关——rust twin of Java remoteClientConfig TLS 分支' },
+          { name: 'ssl_cert(ssl_cert)', params: 'Option<String>', returns: 'Builder', desc: 'setter（:122）：自定义 CA PEM 文件路径' },
+          { name: 'build()', params: 'builder self', returns: 'WellKnownAgentCardResolver', desc: '组 resolver（:127）：不校验 URL、不读证书、不发请求' },
+        ],
+      },
+      {
+        title: '其他辅助函数',
+        rows: [
+          { name: 'DEFAULT_AGENT_CARD_PATH / DEFAULT_TIMEOUT_SECS', params: '常量', returns: '&str / u64', desc: '"/.well-known/agent-card.json" / 30（镜像 Java 同名常量，:23 / :26）' },
+          { name: 'fetch_well_known_agent_card(base_url, path, auth_headers, timeout_secs)', params: '&str, Option<&str>, Option<&Value>, u64', returns: 'Result<String, BaseError>', returnsLinks: { BaseError: 'type-base-error' }, desc: '（async）历史无 TLS 参数签名（:155）→ 转 _with_tls(base_url, path, auth_headers, timeout_secs, true, None)' },
+          { name: 'fetch_well_known_agent_card_with_tls(base_url, path, auth_headers, timeout_secs, verify_ssl, ssl_cert)', params: '&str, Option<&str>, Option<&Value>, u64, bool, Option<&str>', returns: 'Result<String, BaseError>', returnsLinks: { BaseError: 'type-base-error' }, desc: '（async）全参数 fetch（:170）：空白 base_url → ParamError；path 空白回退默认路径；timeout 0 → 30s；configure_http_client_ssl 应用 TLS（HTTP 地址 no-op）；auth headers 只采 object 内合法字符串键值（非法项跳过）；非 200 → SysOperationError；返回原始 body 文本（不校验 JSON）' },
+          { name: 'build_url(base_url, path)', params: '&str, &str', returns: 'String', desc: '【私有】拼 URL（:246）：base 去一个尾斜杠 + path 强制前导 /（Java base + (startsWith("/") ? path : "/" + path)）' },
+        ],
+      },
     ],
     defsTitle: '默认值与请求规则',
     defs: [
@@ -1290,7 +1428,7 @@ const DOC_CORE_A2A = [
       + '2. invoke_streaming 把 host-transformed 帧（镜像 Java A2ATransformer.fromA2aResponse）推入 sink，返回合并结果（merge + task_id / remote_base_url 注入，镜像 A2aEventResultMerger）；\n'
       + '3. cancel_remote_task 镜像 Java prefer-Java-then-native 顺序（facade 先调自己的 client，失败才回退 native 桥）；\n'
       + '4. 错误统一经 translate_remote_runtime 翻译为携带 agent_id 的 BaseError（镜像 Java translateRuntime）。',
-    detailLinks: { A2aCapableRemoteAgent: 'type-a2a-capable-remote-agent', RemoteClient: { id: 'type-a2a-remote-client', def: 'RemoteClient trait' } },
+    detailLinks: { A2aCapableRemoteAgent: 'type-a2a-capable-remote-agent', RemoteClient: 'type-remote-client' },
     fresh: true,
     highlight: true,
     top: 22,
@@ -1299,11 +1437,11 @@ const DOC_CORE_A2A = [
     fields: [
       { name: 'agent_id', type: 'String', desc: '远端 agent 标识（错误翻译与结果注入用）' },
       { name: 'streaming_enabled', type: 'bool', desc: '流式标志（镜像 Java kwargs["streaming"] 解析）' },
-      { name: 'client', type: 'Option<Arc<dyn RemoteClient>>', typeLinks: { RemoteClient: { id: 'type-a2a-remote-client', def: 'RemoteClient trait' } }, desc: '静态传输；provider 模式为 None（JNI 桥的每次调用传输全由 provider 解析）' },
+      { name: 'client', type: 'Option<Arc<dyn RemoteClient>>', typeLinks: { RemoteClient: 'type-remote-client' }, desc: '静态传输；provider 模式为 None（JNI 桥的每次调用传输全由 provider 解析）' },
       { name: 'transport_provider', type: 'Option<A2aTransportProvider>', typeLinks: { A2aTransportProvider: { id: 'type-streaming-remote-agent', def: 'A2aTransportProvider' } }, desc: '每调用传输解析器（动态 endpoint 发现）；静态模式为 None' },
     ],
     methods: [
-      { name: 'new(agent_id, streaming_enabled, client)', params: 'String, bool, Arc<dyn RemoteClient>', paramsLinks: { RemoteClient: { id: 'type-a2a-remote-client', def: 'RemoteClient trait' } }, returns: 'Self', desc: '固定 client 构造（静态传输）' },
+      { name: 'new(agent_id, streaming_enabled, client)', params: 'String, bool, Arc<dyn RemoteClient>', paramsLinks: { RemoteClient: 'type-remote-client' }, returns: 'Self', desc: '固定 client 构造（静态传输）' },
       { name: 'new_with_transport_provider(agent_id, streaming_enabled, transport_provider)', params: 'String, bool, A2aTransportProvider', paramsLinks: { A2aTransportProvider: { id: 'type-streaming-remote-agent', def: 'A2aTransportProvider' } }, returns: 'Self', desc: 'provider 构造：无静态 client，invoke / invoke_streaming / cancel_remote_task 一律走 provider（Java 每调 agentCardResolver 发现）' },
       { name: 'resolve_transport()', params: '无', returns: 'Result<Option<ResolvedTransport>, BaseError>', returnsLinks: { ResolvedTransport: { id: 'type-streaming-remote-agent', def: 'ResolvedTransport' } }, desc: '【私有】解析本次调用传输：provider 存在则调用它（错误经 translate_remote_runtime 翻译），否则取静态 client；None = 无可解析 endpoint' },
     ],
@@ -1330,7 +1468,7 @@ const DOC_CORE_A2A = [
         name: 'ResolvedTransport',
         path: 'streaming_remote_agent.rs:20',
         desc: '一次调用解析出的传输：client（Arc<dyn RemoteClient>）+ base_url（可选，sticky-url / 恢复链路的远端基地址）。',
-        descLinks: { RemoteClient: { id: 'type-a2a-remote-client', def: 'RemoteClient trait' } },
+        descLinks: { RemoteClient: 'type-remote-client' },
         code: 'pub struct ResolvedTransport {\n    pub client: Arc<dyn RemoteClient>,\n    pub base_url: Option<String>,\n}',
       },
       {
@@ -1346,11 +1484,228 @@ const DOC_CORE_A2A = [
         text: '真实调用点：openjiuwen-jni/src/jni_streaming_remote_agent.rs:145（nativeCreate，JNI 桥模式）。每调用经 Java agentCardResolver 解析 {jsonRpcUrl, baseUrl}（当前线程上执行——Java session 线程经 block_on 驱动 react loop、resolver 读 thread-local session 状态，不能 spawn 到 tokio worker），再构建纯 Rust A2aRemoteClient；解析不到返回 Ok(None)（Java hasResolvableUrl==false → 空合并）。构建后经 register_remote_agent 注册进 core registry。\n\n'
           + '闭包逐行干什么：① resolve_endpoint_pair 问 Java"现在该连哪个 url / base url"（? 失败直接 Err）；② url 空 → Ok(None)（这次没得连，上层空合并）；③ 拿 template 的连接配置（auth_headers / TLS / card）填上刚解析的地址；④ A2aRemoteClient::new(cfg) 造纯 Rust client（new 只存配置不联网，真正联网在 invoke）；⑤ 打包 ResolvedTransport{client, base_url} 交回。\n\n'
           + '类比：A2aTransportProvider = 每次出门前现查的导航 App（现查现规划）；闭包执行一次 = 查一次路线；ResolvedTransport = 一次规划结果（client = 这次开的车，base_url = 家的地址）；Ok(None) = 查不到路线，上层按"没得连"处理。endpoint 可跨调用变化（集群 sticky-url 恢复），所以不能启动时固定 client——每次 invoke 都 provider() 现查现造。',
-        links: { A2aTransportProvider: { id: 'type-streaming-remote-agent', def: 'A2aTransportProvider' }, ResolvedTransport: { id: 'type-streaming-remote-agent', def: 'ResolvedTransport' }, RemoteClient: { id: 'type-a2a-remote-client', def: 'RemoteClient trait' }, A2aRemoteClient: 'type-a2a-remote-client', register_remote_agent: 'fn-chain-register-remote-da' },
+        links: { A2aTransportProvider: { id: 'type-streaming-remote-agent', def: 'A2aTransportProvider' }, ResolvedTransport: { id: 'type-streaming-remote-agent', def: 'ResolvedTransport' }, RemoteClient: 'type-remote-client', A2aRemoteClient: 'type-a2a-remote-client', register_remote_agent: 'fn-chain-register-remote-da' },
         code: '// 构造 provider：每调用解析 endpoint 并建纯 Rust client\nfn build_transport_provider(client_ref, template, agent_id) -> A2aTransportProvider {\n    Arc::new(move || {\n        // Java agentCardResolver → 当前线程解析 {jsonRpcUrl, baseUrl}\n        let (json_rpc_url, base_url) = resolve_endpoint_pair(&client_ref)?;\n        if json_rpc_url.trim().is_empty() {\n            return Ok(None);   // hasResolvableUrl == false → 空合并\n        }\n        let cfg = RemoteClientConfig::default()\n            /* auth_headers / verify_ssl / ssl_cert / kwargs["card"] 来自 template */\n            .url(json_rpc_url);\n        let client = A2aRemoteClient::new(cfg)?;\n        Ok(Some(ResolvedTransport {\n            client: Arc::new(client),\n            base_url: Some(base_url),\n        }))\n    })\n}\n\n// 组装 facade + 注册进 remote-agent registry\nlet provider = build_transport_provider(client_ref, template, agent_id.clone());\nlet agent: Arc<dyn A2aCapableRemoteAgent> =\n    Arc::new(StreamingRemoteAgent::new_with_transport_provider(\n        agent_id.clone(),\n        streaming_enabled,\n        provider,\n    ));\nregister_remote_agent(&agent_id, agent.clone());',
       },
     ],
   },
+
+  {
+    id: 'type-remote-client',
+    module: '外部接口',
+    name: 'RemoteClient（远端 client 协议）',
+    method: '类型',
+    path: 'crates/openjiuwen-core/src/runner/drunner/remoteclient/mod.rs:274',
+    summary: '远端传输协议 trait（Send + Sync）：protocol / start / stop / invoke / stream + cancel_task 默认实现。',
+    detail: '远端传输协议（镜像 Java RemoteClient interface）：\n'
+      + '1. 实现：MqRemoteClient 与 A2aRemoteClient（纯 rust A2A 传输——JNI 桥把 Java 收窄为数据管道：per-invoke endpoint 解析 + config，其余全在 rust 跑）；\n'
+      + '2. Java 的同步 invoke/stream + 响应式异步变体在 rust 合并为 async fn invoke/stream；\n'
+      + '3. cancel_task 是唯一有默认实现的方法（Ok(false)）——只有 A2A 背书的 client 实现它，MQ 等非 A2A 实现不受影响（镜像 Java A2ARemoteClient.cancelTask）。',
+    detailLinks: { A2aRemoteClient: 'type-a2a-remote-client', RemoteInvokeResult: { id: 'type-a2a-remote-client', def: 'RemoteInvokeResult' }, RemoteStreamFrame: { id: 'type-a2a-remote-client', def: 'RemoteStreamFrame' } },
+    fresh: true,
+    request: [],
+    response: [],
+    methods: [
+      { name: 'protocol()', params: '无', returns: 'ProtocolEnum', returnsLinks: { ProtocolEnum: { id: 'type-a2a-remote-client', def: 'ProtocolEnum' } }, desc: '【无默认实现】传输协议枚举（A2aRemoteClient 固定 A2a、MqRemoteClient 固定 Mq）' },
+      { name: 'start() / stop()', params: '无', returns: 'Result<(), BaseError>', desc: '【无默认实现】（async）传输启停' },
+      { name: 'is_started() / is_stopped()', params: '无', returns: 'bool', desc: '【无默认实现】启停状态' },
+      { name: 'invoke(inputs, timeout)', params: 'HashMap<String, Value>, f64', returns: 'Result<RemoteInvokeResult, BaseError>', returnsLinks: { RemoteInvokeResult: { id: 'type-a2a-remote-client', def: 'RemoteInvokeResult' } }, desc: '【无默认实现】（async）调用远端 agent（timeout 秒）' },
+      { name: 'stream(inputs, timeout)', params: 'HashMap<String, Value>, f64', returns: 'Result<Vec<RemoteStreamFrame>, BaseError>', returnsLinks: { RemoteStreamFrame: { id: 'type-a2a-remote-client', def: 'RemoteStreamFrame' } }, desc: '【无默认实现】（async）流式取帧直到 done/error 帧——当前返回收集后的 Vec，非惰性 Stream' },
+      { name: 'cancel_task(task_id)', params: '&str', returns: 'Result<bool, BaseError>', desc: '【有默认实现 Ok(false)】（async）按 id 取消远端任务：Ok(true) 取消被接受、Ok(false) 客户端不支持或 id 未知——非 A2A 实现（MQ）走默认' },
+    ],
+    java: {
+      name: 'RemoteClient（interface）',
+      location: '远端传输抽象（MQ / A2A 两实现）',
+      def: 'openjiuwen_extension/.../runner/RemoteClient.java',
+      note: 'Java 同步 invoke/stream + 响应式变体 → rust 合并为 async fn；cancel_task 默认 Ok(false) 对齐 Java 只有 A2A 实现它。',
+    },
+  },
+
+  {
+    id: 'type-remote-client-config',
+    module: '外部数据结构',
+    name: 'RemoteClientConfig（远端 client 配置）',
+    method: '类型',
+    path: 'crates/openjiuwen-core/src/runner/drunner/remoteclient/mod.rs:94',
+    summary: '远端 client 配置（镜像 Java @Data @Builder）：id / version / name / description / protocol / type / topic / url / kwargs + 认证与 TLS。',
+    detail: '远端 client 配置（镜像 Java RemoteClientConfig @Data @Builder）：\n'
+      + '1. 默认值：version "v1"、verify_ssl true（缺省安全）、protocol ProtocolEnum::default；\n'
+      + '2. type_ wire 键为 "type"（java RemoteClientConfig.type，MQ 后端类型如 "pulsar"/"fake"，仅 protocol==Mq 时用）；\n'
+      + '3. auth_headers 每次出站请求重读——轮换 token 无需重建传输；ssl_cert 是 CA PEM 的**文件路径**（非证书正文，镜像 Java sslCert）；\n'
+      + '4. A2aRemoteClient 主要消费：id（诊断与 agent_name 回退）、name（trace agent_name，空回退 id）、url（必需，A2A JSON-RPC endpoint）、auth_headers / verify_ssl / ssl_cert、kwargs["card"]（可选本地卡 JSON）。',
+    detailLinks: { A2aRemoteClient: 'type-a2a-remote-client', ProtocolEnum: { id: 'type-a2a-remote-client', def: 'ProtocolEnum' } },
+    fresh: true,
+    request: [],
+    response: [],
+    fields: [
+      { name: 'id / name / description', type: 'String', desc: '标识 / 显示名 / 描述' },
+      { name: 'version', type: 'String', desc: '版本（默认 "v1"）' },
+      { name: 'protocol', type: 'ProtocolEnum', typeLinks: { ProtocolEnum: { id: 'type-a2a-remote-client', def: 'ProtocolEnum' } }, desc: '传输协议（Mq / A2a）' },
+      { name: 'type_', type: 'String', desc: 'MQ 后端类型（wire 键 "type"，如 "pulsar" / "fake"）' },
+      { name: 'topic', type: 'String', desc: 'MQ 主题' },
+      { name: 'url', type: 'String', desc: '远端端点（A2A 时为必需）' },
+      { name: 'auth_headers', type: 'HashMap<String, String>', desc: '每次出站请求注入的 headers（每请求重读，token 轮换免重建）' },
+      { name: 'verify_ssl', type: 'bool', desc: '证书链校验（默认 true）' },
+      { name: 'ssl_cert', type: 'Option<String>', desc: '额外 CA PEM 文件路径（非证书正文）' },
+      { name: 'kwargs', type: 'HashMap<String, Value>', desc: '扩展参数（如 kwargs["card"] 本地卡 JSON）' },
+    ],
+    methods: [
+      { name: 'builder()', params: '无', returns: 'RemoteClientConfigBuilder', returnsLinks: { RemoteClientConfigBuilder: { id: 'type-remote-client-config', def: 'RemoteClientConfigBuilder' } }, desc: 'Builder 构造入口（:158）' },
+    ],
+    defsTitle: '相关定义',
+    defs: [
+      {
+        name: 'RemoteClientConfigBuilder',
+        path: 'crates/openjiuwen-core/src/runner/drunner/remoteclient/mod.rs:164',
+        desc: 'Builder（Default 派生）：12 个 setter + build——缺省字段回退 config 默认（version "v1"、verify_ssl true）。',
+        code: 'RemoteClientConfig::builder()\n    .id("navigation-agent")\n    .name("Navigation Agent")\n    .protocol(ProtocolEnum::A2a)\n    .url("https://navigation.example.com/a2a/jsonrpc/")\n    .verify_ssl(true)\n    .build()',
+        codeLinks: { ProtocolEnum: { id: 'type-a2a-remote-client', def: 'ProtocolEnum' } },
+      },
+    ],
+    java: {
+      name: 'RemoteClientConfig（@Data @Builder）',
+      location: '远端 client 建连配置',
+      def: 'openjiuwen_extension/.../runner/RemoteClientConfig.java',
+      note: '字段 1:1；type wire 键为 "type"（java type 字段）；ssl_cert 是路径不是证书正文。',
+    },
+  },
+
+  {
+    id: 'fn-a2a-http-clients',
+    module: '内部类',
+    name: 'A2A HTTP 客户端构造（a2a_http_clients）',
+    method: '函数',
+    path: 'crates/openjiuwen-core/src/extension/a2a/client/http/a2a_http_clients.rs:141',
+    summary: 'A2A client 的 HTTP 层构造：build_http_client（TLS/超时 reqwest client）+ build_client_factory（注册 JsonRpc transport + auth 拦截器）。',
+    detail: 'A2A client HTTP 层构造（镜像 Java A2aHttpClients）：\n'
+      + '1. build_client_factory 注册 JsonRpcTransportFactory（由 build_http_client 构造的 reqwest client）**覆盖 SDK 默认**（default_reqwest_client(None)——只有系统根、无 per-agent TLS、无超时）；\n'
+      + '2. auth 拦截器只在 config.auth_headers 非空时挂（AuthHeaderInterceptor），无 auth 路径零每调用开销；\n'
+      + '3. TLS：verify_ssl=true 用系统根 + ssl_cert PEM 追加（COMMON_SSL_CONTEXT_INIT_FAILED 包裹失败——抛错而非静默降级）；HTTP 地址跳过 TLS 设置；timeout 作用于整个请求（Java 每调用超时语义）。',
+    detailLinks: { AuthHeaderInterceptor: { id: 'fn-a2a-http-clients', def: 'AuthHeaderInterceptor' } },
+    fresh: true,
+    highlight: true,
+    top: 18,
+    request: [],
+    response: [],
+    methods: [
+      { name: 'build_http_client(config, timeout)', params: '&Arc<A2aClientConfig>, Duration', paramsLinks: { A2aClientConfig: 'type-a2a-client-config' }, returns: 'Result<Client, BaseError>', returnsLinks: { Client: { id: 'fn-a2a-http-clients', def: 'Client' } }, desc: '（:56）构造 reqwest client：timeout 全请求生效；HTTPS 按 verify_ssl / ssl_cert 配 TLS（HTTP 跳过）' },
+      { name: 'build_client_factory(config, timeout)', params: '&Arc<A2aClientConfig>, Duration', paramsLinks: { A2aClientConfig: 'type-a2a-client-config' }, returns: 'Result<A2AClientFactory, BaseError>', returnsLinks: { A2AClientFactory: { id: 'fn-a2a-http-clients', def: 'A2AClientFactory' } }, desc: '（:141）build_http_client + register JsonRpcTransportFactory（覆盖 SDK 裸默认）+ auth_headers 非空时挂 AuthHeaderInterceptor → A2AClientFactory——LfA2aClient.build_client 的传输工厂来源', descLinks: { AuthHeaderInterceptor: { id: 'fn-a2a-http-clients', def: 'AuthHeaderInterceptor' } } },
+    ],
+    methodsGroups: [
+      {
+        title: 'AuthHeaderInterceptor（字段 + 方法）',
+        rows: [
+          { name: 'config（字段）', params: 'Arc<A2aClientConfig>', paramsLinks: { A2aClientConfig: 'type-a2a-client-config' }, returns: '—', desc: '共享配置引用（:110）：Arc 后每次 before() 现读 auth_headers——调用方原地改 config（token 轮换）即生效，无需重建 client' },
+          { name: 'new(config)', params: 'Arc<A2aClientConfig>', paramsLinks: { A2aClientConfig: 'type-a2a-client-config' }, returns: 'Self', desc: '构造（:113）：持 Arc 共享配置——调用方可原地改 config（token 轮换），拦截器下次 before 即读到新值，无需重建 client' },
+          { name: 'before(_method, params)', params: '&str, &mut ServiceParams', paramsLinks: { ServiceParams: { id: 'type-a2a-lf-sdk', def: 'ServiceParams' } }, returns: 'Result<(), A2AError>', returnsLinks: { A2AError: { id: 'type-a2a-lf-sdk', def: 'A2AError' } }, desc: 'CallInterceptor trait 实现（:119，每出站调用前执行）：把 config.auth_headers 逐条注入 params（空名跳过；append 到多值条目而非替换，与 SDK 自带 AuthInterceptor 同形状）——镜像 Java A2aDynamicAuthHttpClient.applyAuthHeaders 的每请求读 config.getAuthHeaders() 契约', descLinks: { CallInterceptor: { id: 'type-a2a-lf-sdk', def: 'CallInterceptor' }, AuthInterceptor: { id: 'type-a2a-lf-sdk', def: 'AuthInterceptor' } } },
+        ],
+      },
+    ],
+    defsTitle: '相关定义',
+    defs: [
+      {
+        name: 'A2AClientFactory',
+        path: 'a2a-client-lf-0.2.4/src/factory.rs:53（三方 crate）',
+        desc: 'SDK 的客户端工厂：TransportFactory 注册表（TransportKey → Arc<dyn TransportFactory>）+ preferred_bindings + CallInterceptor 拦截器链——create_from_card(card) 按卡建 A2AClient。',
+        code: 'A2AClientFactory::builder()\n    .register(JsonRpcTransportFactory::new(Some(http)))\n    .with_interceptor(AuthHeaderInterceptor)  // 仅 auth_headers 非空\n    .build()\n// create_from_card(&card).await → A2AClient<Box<dyn Transport>>',
+      },
+      {
+        name: 'AuthHeaderInterceptor',
+        path: 'crates/openjiuwen-core/src/extension/a2a/client/http/a2a_http_clients.rs:109',
+        desc: 'auth 拦截器（CallInterceptor 实现，镜像 Java A2aDynamicAuthHttpClient.applyAuthHeaders）：把 A2aClientConfig.auth_headers 注入每次出站 A2A 调用。config 在 Arc 后每 before() 现读——调用方原地改共享 config（token 轮换）即可生效，无需重建 client（Java 包装器每请求 config.getAuthHeaders() 的同一"动态"契约）。',
+        descLinks: { A2aClientConfig: 'type-a2a-client-config' },
+        code: 'pub struct AuthHeaderInterceptor {\n    config: Arc<A2aClientConfig>,\n}\n// new(config: Arc<A2aClientConfig>) -> Self\n// impl CallInterceptor：before() 把 auth_headers 注入 ServiceParams',
+      },
+      {
+        name: 'Client',
+        path: 'reqwest_sdk::Client（reqwest 0.13 三方类型，非本仓）',
+        desc: 'A2A JSON-RPC 传输用的 reqwest HTTP client（build_http_client 的返回类型）：timeout 全请求生效（Java 每调用超时语义）；TLS 分支——非 https 跳过 / verify_ssl=false trust-all / +ssl_cert 追加 PEM 根 / 默认系统根。',
+        code: '// reqwest_sdk = a2a SDK re-export 的 reqwest 0.13\npub fn build_http_client(config: &A2aClientConfig, timeout: Duration)\n    -> Result<reqwest_sdk::Client, BaseError>',
+      },
+    ],
+  },
+
+  {
+    id: 'type-lf-a2a-client',
+    module: '内部类',
+    name: 'LfA2aClient（LF A2A client）',
+    method: '类型',
+    path: 'crates/openjiuwen-core/src/extension/a2a/client/a2a_remote_client.rs:64',
+    summary: '基于 a2a_client_lf 的 A2A client 包装（A2aClient 生产唯一实现，A2aRemoteClient 的字段类型）。',
+    detail: '基于 a2a_client_lf 的 A2A client 包装：\n'
+      + '1. A2aClient 的生产唯一实现（impl 在 :216）；A2aRemoteClient 持有 Arc<LfA2aClient> 作更高层门面；\n'
+      + '2. inner 惰性构造：首次使用才建 LF client（传输工厂经 build_client_factory 装配，见 A2A HTTP 客户端构造 页），destroy 后回 None；\n'
+      + '3. discovery：Some(DiscoveryRequest) = 发现模式——按 agent 名每次建 SDK client 时经 resolver 解析远端卡（agent_name + resolver）；None = 固定卡直连模式。',
+    detailLinks: { A2aClient: 'type-a2a-client', A2aRemoteClient: 'type-a2a-remote-client', DiscoveryRequest: { id: 'type-lf-a2a-client', def: 'DiscoveryRequest' }, 'A2A HTTP 客户端构造': 'fn-a2a-http-clients' },
+    fresh: true,
+    highlight: true,
+    top: 19,
+    request: [],
+    response: [],
+    fields: [
+      { name: 'config', type: 'Arc<A2aClientConfig>', typeLinks: { A2aClientConfig: 'type-a2a-client-config' }, desc: 'A2A client 配置（Arc 共享）' },
+      { name: 'inner', type: 'Mutex<Option<A2AClient<Box<dyn Transport>>>>', typeLinks: { A2AClient: { id: 'type-a2a-lf-sdk', def: 'A2AClient' }, Transport: { id: 'type-a2a-lf-sdk', def: 'Transport' } }, desc: '惰性 LF client：首次使用才建、destroy 后回 None' },
+      { name: 'discovery', type: 'Option<DiscoveryRequest>', typeLinks: { DiscoveryRequest: { id: 'type-lf-a2a-client', def: 'DiscoveryRequest' } }, desc: '发现模式（agent_name + resolver）；None = 固定卡直连' },
+    ],
+    defsTitle: '相关定义',
+    defs: [
+      {
+        name: 'DiscoveryRequest',
+        path: 'crates/openjiuwen-core/src/extension/a2a/client/a2a_remote_client.rs:59',
+        desc: '【私有】镜像 Java A2ARemoteClient.DiscoveryRequest——per-invoke 卡发现模式：每次构建 SDK client 时按 agent 名经 resolver 解析远端卡（well-known URI 或宿主 resolver），替代固定卡直连。',
+        descLinks: { AgentCardResolver: 'type-agent-card-resolver' },
+        code: 'struct DiscoveryRequest {\n    agent_name: String,\n    resolver: Arc<dyn AgentCardResolver>,\n}',
+      },
+    ],
+    methodsGroups: [
+      {
+        title: 'impl LfA2aClient（自身方法）',
+        rows: [
+          { name: 'new(config)', params: 'A2aClientConfig', paramsLinks: { A2aClientConfig: 'type-a2a-client-config' }, returns: 'Self', desc: '固定卡直连模式构造（:74，discovery=None）' },
+          { name: 'new_with_agent_card_resolver(config, agent_name, resolver)', params: 'A2aClientConfig, String, Arc<dyn AgentCardResolver>', paramsLinks: { A2aClientConfig: 'type-a2a-client-config', AgentCardResolver: 'type-agent-card-resolver' }, returns: 'Self', desc: '发现模式构造（:92）——每次建 SDK client 经 resolver 解析远端卡' },
+          { name: 'is_discovery_mode()', params: '无', returns: 'bool', desc: '是否发现模式（:115）' },
+        ],
+      },
+      {
+        title: 'impl A2aClient for LfA2aClient（trait 实现）',
+        rows: [
+          { name: 'send_streaming(request, timeout)', params: '&Value, f32', returns: 'Result<A2aEventStream, BaseError>', returnsLinks: { A2aEventStream: { id: 'type-a2a-event', def: 'A2aEventStream' } }, desc: '（:218）build_send_message_request 组 req → 锁内惰性建 client（discovery 模式每次调用先 take 丢缓存、fresh 解析卡——镜像 Java 每 invoke 新建 SDK client）→ send_streaming_message + timeout 超时（ToolExecutionError）→ BoxStream<StreamResponse> map 为 A2aEventStream（stream_response_to_event 逐变体序列化）——锁只在发流调用期间持有，流是 \'static 不借 guard', descLinks: { A2aClient: 'type-a2a-client', StreamResponse: { id: 'type-a2a-lf-sdk', def: 'StreamResponse' }, A2aEventStream: { id: 'type-a2a-event', def: 'A2aEventStream' }, ToolExecutionError: 'type-status-code' } },
+          { name: 'send_message(request, timeout)', params: '&Value, f32', returns: 'Result<String, BaseError>', desc: '（:263）跑完 send_streaming 收集全部事件 → collect_final_text 取最终文本（*_chunk 过滤）——中途错误直接 Err', descLinks: { A2aClient: 'type-a2a-client' } },
+          { name: 'get_task(task_id, timeout)', params: '&str, f32', returns: 'Result<Value, BaseError>', desc: '（:274）空白 id → ParamError "taskId is required"（镜像 Java 抛 IllegalArgumentException）；GetTaskRequest + 锁内短请求（惰性建 client + 超时 ToolExecutionError）+ serde 序列化', descLinks: { A2aClient: 'type-a2a-client', ToolExecutionError: 'type-status-code' } },
+          { name: 'cancel_task(task_id, timeout)', params: '&str, f32', returns: 'Result<Value, BaseError>', desc: '（:317）空白 id → Ok(JSON false)（镜像 Java warn + 返回 false——宿主读"未取消"）；CancelTaskRequest + 锁内短请求 + 超时 + 序列化', descLinks: { A2aClient: 'type-a2a-client' } },
+          { name: 'destroy()', params: '无', returns: 'Result<(), BaseError>', desc: '（:355）锁内 drop inner——LF client 持有传输（reqwest 连接池），drop 即关池（A2AClient 无显式 close，destroy 需 &mut 故直接 drop）；debug 日志后 Ok', descLinks: { A2aClient: 'type-a2a-client' } },
+          { name: 'endpoint()', params: '无', returns: '&str', desc: '（:362）config.endpoint 直读', descLinks: { A2aClient: 'type-a2a-client' } },
+        ],
+      },
+      {
+        title: '相关函数（模块级辅助）',
+        rows: [
+          { name: 'stream_response_to_event(ev)', params: 'StreamResponse', paramsLinks: { StreamResponse: { id: 'type-a2a-lf-sdk', def: 'StreamResponse' } }, returns: 'Result<A2aEvent, BaseError>', returnsLinks: { A2aEvent: 'type-a2a-event' }, desc: '【模块级 :379】四变体（Task / Message / StatusUpdate / ArtifactUpdate）serde 序列化为 A2aEvent tagged enum——失败 ToolExecutionError（"ser {kind}: …"）' },
+          { name: 'a2a_error_to_base(e, context)', params: 'A2AError, &str', paramsLinks: { A2AError: { id: 'type-a2a-lf-sdk', def: 'A2AError' } }, returns: 'BaseError', desc: '【模块级 :412】debug 日志（code + message）后包成 ToolExecutionError："a2a {context} failed: code=… message=…"' },
+          { name: 'timeout_secs(secs)', params: 'f32', returns: 'Option<Duration>', desc: '【模块级 :426】<=0 无超时（None）；否则 from_secs_f32——send_streaming 等用它与 tokio::time::timeout 配合' },
+        ],
+      },
+    ],
+    privateMethodsTitle: '私有辅助（1）',
+    privateMethods: [
+      { name: 'build_client()', params: '无', returns: 'Result<A2AClient<Box<dyn Transport>>, BaseError>', returnsLinks: { A2AClient: { id: 'type-a2a-lf-sdk', def: 'A2AClient' }, Transport: { id: 'type-a2a-lf-sdk', def: 'Transport' } }, desc: '（async，:122）惰性构建 LF SDK client：discovery 模式经 resolver 按 agent 名取卡（失败 RemoteAgentExecutionError）；固定卡模式优先 config.card（openjiuwen_agent_card_to_a2a 转换，无则 placeholder 卡——镜像 Java 把本地 agent 描述/参数折进广告卡）；然后 build_client_factory(&self.config, Duration::from_secs_f32(DEFAULT_TIMEOUT))?（TLS + auth-header 拦截器——不用 SDK 裸客户端）→ factory.create_from_card(&card).await', descLinks: { RemoteAgentExecutionError: 'type-status-code', build_client_factory: { id: 'fn-a2a-http-clients', method: 'build_client_factory' } } },
+    ],
+    java: {
+      name: 'LfA2aClient（对应 a2a_client_lf 包装）',
+      location: 'A2A 传输底层（build_client 产物）',
+      def: 'a2a-client-lf（三方 crate）',
+      note: 'A2aClient 生产唯一实现；A2aRemoteClient 持有它做更高层门面（发现 / base_url 注入 / 启停）。',
+    },
+    examples: [
+      {
+        text: 'send_streaming 用法骨架：build_send_message_request 组请求 → 锁内惰性建 client（discovery 模式每次先 take 丢缓存、fresh 解析卡）→ send_streaming_message + timeout（超时 ToolExecutionError）→ BoxStream map 为 A2aEventStream。锁只在发流调用期间持有——返回的流是 \'static 不借 guard（与 MCP client 的锁模式一致）；真实逐事件消费在 a2a_client_task_support 的 send_streaming_with_poll_interval。\n\n'
+          + '为什么 discovery 模式每次要 take 旧的：集群多 pod + sticky-url 漂移——同一 agent 名背后多个 pod（demo 里 navi 起两个实例：8083 cluster-mock / 8084 cluster-mock,cluster-mock-b），每次 invoke 现解析到"当前应连的 pod"（pod 重启/漂移/恢复链路会换 endpoint）。旧 client 连的是旧 pod、必须重建；直连模式 endpoint 写死在 config.url 不变，is_none() 恒 false 复用同一 client。旧 client 被 take 后 drop——它持有的 reqwest 连接池随之释放。类比：直连 = 会议室固定；发现 = 每次出门问前台换到哪间，旧通行证当场作废换新证。',
+        links: { A2aEventStream: { id: 'type-a2a-event', def: 'A2aEventStream' }, StreamResponse: { id: 'type-a2a-lf-sdk', def: 'StreamResponse' }, build_send_message_request: { id: 'fn-a2a-transformer', method: 'build_send_message_request' }, send_streaming_with_poll_interval: { id: 'fn-a2a-client-stream-support', method: 'send_streaming_with_poll_interval' } },
+        code: '// impl A2aClient for LfA2aClient::send_streaming（:218）\nasync fn send_streaming(&self, request: &Value, timeout: f32) -> Result<A2aEventStream, BaseError> {\n    let req = transformer::build_send_message_request(request)?;   // 组 SendMessageRequest\n    let stream = {\n        let mut guard = self.inner.lock().await;                    // 锁内惰性建 client\n        if self.discovery.is_some() { guard.take(); }               // 发现模式：每次 fresh 解析卡\n        if guard.is_none() { *guard = Some(self.build_client().await?); }\n        let client = guard.as_ref().expect("client initialized");\n        let fut = client.send_streaming_message(&req);\n        match timeout_secs(timeout) {\n            Some(secs) => tokio::time::timeout(secs, fut).await.map_err(|_| build_error(\n                StatusCode::ToolExecutionError,\n                format!("a2a send_streaming timed out after {timeout}s")))??,\n            None => fut.await,\n        }.map_err(|e| a2a_error_to_base(e, "send_streaming_message"))?\n        // BoxStream<\'static>——不借 guard，锁在此释放\n    };\n    let mapped = stream.map(move |item| match item {\n        Ok(ev) => stream_response_to_event(ev),\n        Err(e) => Err(a2a_error_to_base(e, "stream item")),\n    });\n    Ok(Box::pin(mapped))\n}',
+      },
+    ],
+  },
+
   {
     id: 'type-a2a-remote-client',
     module: '外部接口',
@@ -1364,16 +1719,16 @@ const DOC_CORE_A2A = [
       + 'stream(inputs, timeout) 的名字容易误解：RemoteClient trait 的当前签名返回 Result<Vec<RemoteStreamFrame>, BaseError>，所以本方法会先收集远端事件，再一次性返回 Vec，并不是调用方逐项 poll 的 Rust Stream。每个 frame 携带原始 wire event，最后一帧 done=true；远端没有任何事件时会合成一个 payload=None、done=true 的结束帧。StreamingRemoteAgent 会再把这些 frame 转成宿主事件并合并最终结果。\n\n'
       + 'with_base_url(base_url) 设置的是结果附带的远端服务基地址，用于 sticky-url/恢复链路；它不会修改真正请求使用的 config.url。cancel_task(task_id) 使用固定 A2A 默认 timeout，底层取消请求成功就返回 true。A2aRemoteClient 不执行 Agent Card 发现；调用方应先通过 resolver 取得并选择 endpoint，再写入 RemoteClientConfig.url。',
     detailLinks: {
-      RemoteClient: { id: 'type-a2a-remote-client', def: 'RemoteClient trait' },
+      RemoteClient: 'type-remote-client',
       StreamingRemoteAgent: 'type-streaming-remote-agent',
       Agent: 'type-agent-card',
       A2aClientConfig: 'type-a2a-client-config',
       resolver: 'type-agent-card-resolver',
       WellKnownAgentCardResolver: 'type-well-known-agent-card-resolver',
       BaseError: 'type-base-error',
-      registry: 'fn-register-remote-agent',
-      RemoteClientConfig: { id: 'type-a2a-remote-client', def: 'RemoteClientConfig（A2A 使用字段）' },
-      LfA2aClient: { id: 'type-a2a-remote-client', def: 'LfA2aClient' },
+      registry: { id: 'fn-chain-register-remote-da', method: 'registry' },
+      RemoteClientConfig: 'type-remote-client-config',
+      LfA2aClient: 'type-lf-a2a-client',
       RemoteInvokeResult: { id: 'type-a2a-remote-client', def: 'RemoteInvokeResult' },
       RemoteStreamFrame: { id: 'type-a2a-remote-client', def: 'RemoteStreamFrame' },
     },
@@ -1383,8 +1738,8 @@ const DOC_CORE_A2A = [
     request: [],
     response: [],
     fields: [
-      { name: 'config', type: 'RemoteClientConfig', typeLinks: { RemoteClientConfig: { id: 'type-a2a-remote-client', def: 'RemoteClientConfig（A2A 使用字段）' } }, desc: '构造时绑定的远端配置；包含 endpoint、标识、认证、TLS 和 kwargs，之后可通过 config() 借用读取' },
-      { name: 'client', type: 'Arc<LfA2aClient>', typeLinks: { LfA2aClient: { id: 'type-a2a-remote-client', def: 'LfA2aClient' } }, desc: '实际执行 A2A JSON-RPC/SSE 的共享 LF client，由 new 根据 config 构造' },
+      { name: 'config', type: 'RemoteClientConfig', typeLinks: { RemoteClientConfig: 'type-remote-client-config' }, desc: '构造时绑定的远端配置；包含 endpoint、标识、认证、TLS 和 kwargs，之后可通过 config() 借用读取' },
+      { name: 'client', type: 'Arc<LfA2aClient>', typeLinks: { LfA2aClient: 'type-lf-a2a-client' }, desc: '实际执行 A2A JSON-RPC/SSE 的共享 LF client，由 new 根据 config 构造' },
       { name: 'base_url', type: 'Option<String>', desc: '写入合并结果的 remote_base_url；默认 None，只有 with_base_url 会设置，不会由 url 自动推导' },
       { name: 'started', type: 'Mutex<bool>', desc: '本地生命周期标志；默认 false，调用 invoke/stream/cancel_task 时自动变为 true' },
     ],
@@ -1392,9 +1747,9 @@ const DOC_CORE_A2A = [
       {
         title: '固有方法（impl A2aRemoteClient）',
         rows: [
-          { name: 'new(config)', params: 'RemoteClientConfig', paramsLinks: { RemoteClientConfig: { id: 'type-a2a-remote-client', def: 'RemoteClientConfig（A2A 使用字段）' } }, returns: 'Result<Self, BaseError>', returnsLinks: { BaseError: 'type-base-error' }, desc: '校验 url 非空并构造 LF client；不发网络请求，也不验证远端是否可达' },
+          { name: 'new(config)', params: 'RemoteClientConfig', paramsLinks: { RemoteClientConfig: 'type-remote-client-config' }, returns: 'Result<Self, BaseError>', returnsLinks: { BaseError: 'type-base-error' }, desc: '校验 url 非空并构造 LF client；不发网络请求，也不验证远端是否可达' },
           { name: 'with_base_url(base_url)', params: 'String', returns: 'Self', desc: '链式设置结果中的 remote_base_url；不改变请求 endpoint' },
-          { name: 'config()', params: '无', returns: '&RemoteClientConfig', returnsLinks: { RemoteClientConfig: { id: 'type-a2a-remote-client', def: 'RemoteClientConfig（A2A 使用字段）' } }, desc: '借用读取构造时绑定的配置' },
+          { name: 'config()', params: '无', returns: '&RemoteClientConfig', returnsLinks: { RemoteClientConfig: 'type-remote-client-config' }, desc: '借用读取构造时绑定的配置' },
         ],
       },
       {
@@ -1415,19 +1770,6 @@ const DOC_CORE_A2A = [
     ],
     defsTitle: '配置与返回形态',
     defs: [
-      {
-        name: 'RemoteClient trait',
-        path: 'crates/openjiuwen-core/src/runner/drunner/remoteclient/mod.rs:274',
-        desc: 'A2aRemoteClient 实现的统一远端传输协议；同一 trait 也允许 MQ 等其他实现。生命周期和调用方法均为异步，stream 当前返回收集后的 Vec。',
-        code: 'protocol()\nstart() / stop() / is_started() / is_stopped()\ninvoke(inputs, timeout)\nstream(inputs, timeout)\ncancel_task(task_id)',
-      },
-      {
-        name: 'RemoteClientConfig（A2A 使用字段）',
-        path: 'crates/openjiuwen-core/src/runner/drunner/remoteclient/mod.rs:94',
-        desc: 'A2aRemoteClient 主要消费下列连接字段；protocol/type/topic 等字段不会改变该具体类型的 protocol() 返回值。',
-        code: 'id             → 诊断与 agent_name 回退\nname           → trace 中的 agent_name（为空回退 id）\nurl            → 必需；A2A JSON-RPC endpoint\nauth_headers   → 出站请求 headers\nverify_ssl     → TLS 校验，默认 true\nssl_cert       → 额外 CA PEM 路径\nkwargs["card"] → 可选本地 Agent Card JSON',
-        codeLinks: { AgentCard: 'type-agent-card' },
-      },
       {
         name: 'invoke 与 stream 的差异',
         path: 'crates/openjiuwen-core/src/runner/drunner/remoteclient/mod.rs:577',
@@ -1450,13 +1792,6 @@ const DOC_CORE_A2A = [
         code: 'pub struct RemoteStreamFrame {\n    pub payload: Option<serde_json::Value>,\n    pub done: Option<bool>,\n    pub error: Option<String>,\n}',
       },
       {
-        name: 'LfA2aClient',
-        path: 'crates/openjiuwen-core/src/extension/a2a/client/a2a_remote_client.rs:64',
-        desc: '基于 a2a_client_lf 的 A2A client 包装（A2aRemoteClient 的字段类型）：config（Arc<A2aClientConfig>）+ inner（惰性构造的 LF client，首次使用才建、destroy 后回 None）+ discovery（可选——按 agent 名每次建 SDK client 时经 resolver 解析远端卡，None = 固定卡直连模式）。',
-        descLinks: { A2aClientConfig: 'type-a2a-client-config' },
-        code: 'pub struct LfA2aClient {\n    config: Arc<A2aClientConfig>,\n    inner: Mutex<Option<A2AClient<Box<dyn Transport>>>>,\n    discovery: Option<DiscoveryRequest>,\n}',
-      },
-      {
         name: 'ProtocolEnum',
         path: 'crates/openjiuwen-core/src/runner/drunner/remoteclient/mod.rs:57',
         desc: '远端传输协议枚举：Mq / A2a——as_str() / from_str(s) 小写互转（"mq" / "a2a"）。A2aRemoteClient.protocol() 固定返回 A2a。\n\n'
@@ -1467,7 +1802,7 @@ const DOC_CORE_A2A = [
     examples: [
       {
         text: '固定 endpoint 的直接调用示例。调用 RemoteClient trait 方法时需要把 trait 引入作用域；new 只创建 client，真正网络访问发生在 invoke。',
-        links: { RemoteClient: { id: 'type-a2a-remote-client', def: 'RemoteClient trait' }, WellKnownAgentCardResolver: 'type-well-known-agent-card-resolver' },
+        links: { RemoteClient: 'type-remote-client', WellKnownAgentCardResolver: 'type-well-known-agent-card-resolver' },
         code: 'use std::collections::HashMap;\nuse openjiuwen_core::runner::drunner::remoteclient::{\n    A2aRemoteClient,\n    ProtocolEnum,\n    RemoteClient,\n    RemoteClientConfig,\n};\n\nlet config = RemoteClientConfig::builder()\n    .id("navigation-agent")\n    .name("Navigation Agent")\n    .protocol(ProtocolEnum::A2a)\n    .url("https://navigation.example.com/a2a/jsonrpc/")\n    .verify_ssl(true)\n    .build();\n\nlet client = A2aRemoteClient::new(config)?\n    .with_base_url("https://navigation.example.com".to_string());\n\nlet mut inputs = HashMap::new();\ninputs.insert(\n    "query".to_string(),\n    serde_json::json!("导航到机场"),\n);\nlet result = client.invoke(inputs, 60.0).await?;\nclient.stop().await?;',
       },
       {
@@ -1497,6 +1832,101 @@ const DOC_CORE_A2A = [
   },
 
   {
+    id: 'type-a2a-client',
+    module: '外部接口',
+    name: 'A2aClient（A2A client 协议）',
+    method: '类型',
+    path: 'crates/openjiuwen-core/src/extension/a2a/mod.rs:226',
+    highlight: true,
+    top: 29,
+    summary: 'A2A client trait（Send + Sync）：send_streaming / send_message / get_task / cancel_task / destroy / endpoint 六个抽象面。',
+    detail: 'A2A client 协议（extension/a2a/mod.rs:226，生产唯一实现是 LfA2aClient——注意 A2aRemoteClient 并不实现本 trait，它持有 Arc<LfA2aClient> 作更高层门面）：\n'
+      + '1. 方法名对齐 a2a_client_lf::A2AClient——具体实现是薄包装，后端可整体替换而不动 trait；6 个方法**全部无默认实现**，实现者必须逐个提供；\n'
+      + '2. send_streaming(request, timeout_seconds) 发消息并流回事件（SSE），每帧一个 A2aEvent；request 是宿主 inputs（{"query", "conversation_id"}），实际 SendMessageRequest 由 transformer 构建；\n'
+      + '3. build_client(config)（mod.rs:270）是构造入口：A2aClientConfig → Arc<dyn A2aClient>（当前恒为 LfA2aClient，保留函数形态以镜像 mcp create_client 并留传输分发余地）。\n\n'
+      + '为什么自建 trait 而不是直接用 a2a_client_lf::A2AClient：SDK 的 A2AClient 是泛型 struct（A2AClient<T: Transport>），方法暴露 SDK wire 类型（StreamResponse / A2AError / Task）；本仓对上 JNI / PyO3 需要统一 A2aEvent + BaseError——trait 充当类型墙与后端可替换面（方法名对齐只为薄包装），LfA2aClient 内部做映射（stream_response_to_event）。',
+    detailLinks: { A2aRemoteClient: 'type-a2a-remote-client', A2aEvent: 'type-a2a-event', LfA2aClient: 'type-lf-a2a-client', SendMessageRequest: { id: 'type-a2a-lf-sdk', def: 'SendMessageRequest' }, A2aClientConfig: 'type-a2a-client-config' },
+    fresh: true,
+    request: [],
+    response: [],
+    methods: [
+      { name: 'send_streaming(request, timeout_seconds)', params: '&Value, f32', returns: 'Result<A2aEventStream, BaseError>', returnsLinks: { A2aEventStream: { id: 'type-a2a-event', def: 'A2aEventStream' } }, desc: '【无默认实现】（async）发消息并流回事件（SSE）；每帧一个 A2aEvent', descLinks: { A2aEvent: 'type-a2a-event' } },
+      { name: 'send_message(request, timeout_seconds)', params: '&Value, f32', returns: 'Result<String, BaseError>', desc: '【无默认实现】（async）非流式发送：跑完 send_streaming 取最终文本（*_chunk artifact 已过滤——镜像 Python A2ASSECallTool.invoke 的 last_text 逻辑）' },
+      { name: 'get_task(task_id, timeout)', params: '&str, f32', returns: 'Result<serde_json::Value, BaseError>', desc: '【无默认实现】（async）tasks/get 查询任务，返回原始 Task JSON' },
+      { name: 'cancel_task(task_id, timeout)', params: '&str, f32', returns: 'Result<serde_json::Value, BaseError>', desc: '【无默认实现】（async）tasks/cancel 取消任务，返回 cancelled Task JSON' },
+      { name: 'destroy()', params: '无', returns: 'Result<(), BaseError>', desc: '【无默认实现】（async）拆除传输（镜像 Python client.close()）' },
+      { name: 'endpoint()', params: '无', returns: '&str', desc: '【无默认实现】已配置的端点 URL' },
+    ],
+    java: {
+      name: 'A2aClient（对应 a2a_client_lf::A2AClient）',
+      location: 'A2A client 建连面（build_client 构造）',
+      def: 'a2a-client-lf（三方 crate，方法名对齐源）',
+      note: 'rust trait 方法名对齐 a2a_client_lf::A2AClient——LfA2aClient 薄包装即可，后端可替换。',
+    },
+  },
+
+  {
+    id: 'fn-remote-a2a-stream-bridge',
+    module: '内部类',
+    name: 'RemoteA2aStreamBridge（远端 A2A 流桥）',
+    method: '函数',
+    path: 'crates/openjiuwen-core/src/duplexagent/remote_a2a_stream_bridge.rs:169',
+    summary: 'A2A 帧 → SA 工具列的转发桥：按 tool_call_id 槽位绑定 emitter，宿主形状事件转 text_delta、终态输出 flush。',
+    detail: 'A2A 帧 → SA 工具列的转发桥：\n'
+      + '1. 槽位制：bind 按 tool_call_id 绑定「一次工具调用 + emitter」，barge 重叠轮各自持槽互不干扰（任意 OS 线程可 bind）；clear 按 call 清理（finally / RAII drop 语义）、clear_all 供测试与进程拆除；\n'
+      + '2. 转发：forward_host_event 把宿主形状 A2A 事件（A2ATransformer.fromA2aResponse map）以 tool_result_text_delta 转发进工具列；_for_call 变体路由到显式 tool_call_id 槽；\n'
+      + '3. flush：flush_final_output / _for_call 把终态输出作为增量推出（tracker.applySnapshot 语义——快照 chunk 每流只发一次，同文本已流式过则为空）。',
+    detailLinks: { A2ATransformer: 'fn-a2a-transformer' },
+    fresh: true,
+    highlight: true,
+    top: 21,
+    request: [],
+    response: [],
+    methods: [
+      { name: 'set_live_push_handler(handler)', params: 'Option<LivePushHandler>', paramsLinks: { LivePushHandler: { id: 'fn-remote-a2a-stream-bridge', def: 'LivePushHandler' } }, returns: '()', desc: '安装进程级 live SSE push 处理器（宿主桥 OnLoad 调用，:72）' },
+      { name: 'bind(...)', params: '一次工具调用 + emitter', returns: '()', desc: '绑定一个 tool_call_id 槽 + emitter 供 A2A 帧转发（:78，任意 OS 线程）；barge 重叠轮各自持槽' },
+      { name: 'clear(tool_call_id)', params: '&str', returns: '()', desc: '清理单槽（:101）——始终在 finally / RAII drop 中按 call 调' },
+      { name: 'clear_all()', params: '无', returns: '()', desc: '清全部槽（:115，测试 / 进程拆除；日常优先按 call clear）' },
+      { name: 'has_emitter()', params: '无', returns: 'bool', desc: '是否任一槽持有 emitter（:120）' },
+      { name: 'forward_host_event(event, fallback_tool_name)', params: '&Value, &str', returns: '()', desc: '宿主形状事件 → tool_result_text_delta 进工具列（:169）' },
+      { name: 'forward_host_event_for_call(...)', params: '事件 + 显式 tool_call_id', returns: '()', desc: 'forward_host_event 的显式槽位路由版（:174）' },
+      { name: 'flush_final_output(result, fallback_tool_name)', params: '&Value, &str', returns: '()', desc: '终态输出以增量推出（:281）——tracker.applySnapshot 语义（每流一次快照 chunk，同文本已流式为空白）' },
+      { name: 'flush_final_output_for_call(...)', params: '结果 + 显式 tool_call_id', returns: '()', desc: 'flush_final_output 的显式槽位路由版（:286）——execute_remote_a2a_streaming 结算时按 call flush' },
+    ],
+    privateMethods: [
+      { name: 'slot_key(tool_call_id)', params: '&str', returns: 'String', desc: '槽键（:128）：空 call id 折叠为 "_anon"（legacy 单工具路径）' },
+      { name: 'resolve_slot_key(map, preferred_call_id, fallback_tool_name)', params: '&HashMap<String, BridgeState>, Option<&str>, &str', paramsLinks: { BridgeState: { id: 'fn-remote-a2a-stream-bridge', def: 'BridgeState' } }, returns: 'Option<String>', desc: '选槽（:139）：显式 call_id 命中优先 → 唯一槽 → 工具名唯一匹配；绝不跨 barge 重叠槽猜测' },
+      { name: 'invoke_live_push(session_id, tool_call_id, tool_name, delta, display_style)', params: '&str, &str, &str, &str, Option<&str>', returns: 'bool', desc: '调 live SSE push 处理器（:381）；空 session / 空 delta 直接 false' },
+      { name: 'should_forward_to_tool_column(event)', params: '&Value', returns: 'bool', desc: '转发过滤（:401）：无 result_type 转发；delegation_progress 仅 working/cancelled 阶段；answer/complete/completed 转发；display_style=result 兜底' },
+      { name: 'is_answer_complete_type(result_type)', params: '&str', returns: 'bool', desc: 'answer / complete / completed 判定（:451，忽略大小写）' },
+      { name: 'collect_metadata(event)', params: '&Value', returns: 'HashMap<String, String>', desc: '合并 metadata / _meta / artifact metadata（:457，putIfAbsent 序）' },
+      { name: 'extract_artifact_text(event)', params: '&Value', returns: 'Option<String>', desc: '取文本（:493）：output → response → artifacts parts 拼接' },
+      { name: 'extract_text_from_parts(parts)', params: '&Value', returns: 'Option<String>', desc: 'parts 提取（:528）：委托 a2a_map_utils::extract_text_from_parts' },
+      { name: 'resolve_display_style(event)', params: '&Value', returns: 'Option<String>', desc: 'display_style（:532）：metadata → artifact metadata' },
+      { name: 'scalar_non_blank_string(v)', params: '&Value', returns: 'Option<String>', desc: '任意标量非空白字符串化（:554，String.valueOf 语义）' },
+      { name: 'resolve_artifact_status(event)', params: '&Value', returns: 'Option<i64>', desc: 'status 解析（:573）：Number 截断 intValue / 字符串 Integer.parseInt' },
+      { name: 'first_status_raw(event)', params: '&Value', returns: 'Option<&Value>', desc: 'status 原始值读取（:582）：metadata → _meta → artifact metadata' },
+      { name: 'bridges()', params: '无', returns: '&\'static Mutex<HashMap<String, BridgeState>>', returnsLinks: { BridgeState: { id: 'fn-remote-a2a-stream-bridge', def: 'BridgeState' } }, desc: '进程级槽表访问器（:61）：函数内 static CELL + OnceLock 惰性初始化——bind 写、clear/clear_all 删、forward/flush/has_emitter 读；进程内跨线程共享（Mutex 而非 thread_local）' },
+      { name: 'live_push_slot()', params: '无', returns: '&\'static Mutex<Option<LivePushHandler>>', returnsLinks: { LivePushHandler: { id: 'fn-remote-a2a-stream-bridge', def: 'LivePushHandler' } }, desc: '进程级 live push 单槽位访问器（:66）：函数内 static CELL + OnceLock——set_live_push_handler 写、invoke_live_push 读' },
+    ],
+    defsTitle: '相关定义',
+    defs: [
+      {
+        name: 'LivePushHandler',
+        path: 'remote_a2a_stream_bridge.rs:33',
+        desc: '进程级 live SSE push 处理器类型别名：(session_id, tool_call_id, tool_name, delta, display_style) -> 是否接受——demo 侧（LiveChatToolColumnHub）安装；命中时 delta 直达客户端，避免写 emitter 后又被 streamAgentToClient 排干造成双发。',
+        code: 'pub type LivePushHandler =\n    Arc<dyn Fn(&str, &str, &str, &str, Option<&str>) -> bool + Send + Sync + \'static>;',
+      },
+      {
+        name: 'BridgeState',
+        path: 'remote_a2a_stream_bridge.rs:36',
+        desc: '单槽状态：emitter（会话流发射器，可 None）+ session_id / tool_call_id / tool_name + tracker（RemoteToolStreamTracker 流身份与去重）——bind 时创建、clear 时移除。',
+        code: 'struct BridgeState {\n    emitter: Option<Arc<AgentStreamEventEmitter>>,\n    session_id: String,\n    tool_call_id: String,\n    tool_name: String,\n    tracker: RemoteToolStreamTracker,\n}',
+      },
+    ],
+  },
+
+  {
     id: 'fn-a2a-client-stream-support',
     module: '内部类',
     name: 'A2A client 流生命周期（a2a_client_task_support）',
@@ -1507,21 +1937,23 @@ const DOC_CORE_A2A = [
       + '1. wire client 只暴露 SSE 事件，本层补框架级生命周期——精确可释放态判定、周期 tasks/get 兜底（WORKING 快照中未见过的 artifact 回放为流中增量，镜像 Java forwardNewWorkingArtifactsFromTask）、超时/错误恢复、薄 input_required 事件富化（从远端 TaskStore 补全）；\n'
       + '2. 路由键剥离：HOST_TOOL_CALL_ID_KEY（_ojw_host_tool_call_id，JVM AbilityManager 加的工具栏槽位路由键）在请求上 wire 前剥离，绝不作为 A2A 元数据泄露到远端；\n'
       + '3. 轮询间隔：DEFAULT_GET_TASK_POLL_INTERVAL 500ms、下限 100ms（镜像 Java MIN_GET_TASK_POLL_INTERVAL_MILLIS）；env OPENJIUWEN_A2A_GET_TASK_POLL_INTERVAL_SECONDS 可调（core 无 JVM property，读 upper-snake env）。',
-    detailLinks: { A2aEvent: 'type-a2a-event' },
+    detailLinks: { A2aEvent: 'type-a2a-event', A2aRemoteClient: 'type-a2a-remote-client', TaskStore: { id: 'type-a2a-lf-sdk', def: 'TaskStore' } },
     fresh: true,
+    highlight: true,
+    top: 20,
     request: [],
     response: [],
     methods: [
       { name: 'resolve_get_task_poll_interval()', params: '无', returns: 'Duration', desc: '解析 tasks/get 轮询间隔（:40）：env 秒数（小数）→ 毫秒，缺省 500ms、下限 100ms——镜像 Java resolveGetTaskPollIntervalMillis' },
-      { name: 'send_streaming(client, request, timeout_seconds)', params: 'Arc<dyn A2aClient>, &serde_json::Value, f32', returns: 'Result<A2aEventStream, BaseError>', desc: '包装 wire 流 + 框架级生命周期（:63，client_stream 别名调用面）：返回流保持原事件形状，可释放快照以 A2aEvent::Task 呈现（JNI/Python 宿主无需第二套恢复协议）' },
+      { name: 'send_streaming(client, request, timeout_seconds)', params: 'Arc<dyn A2aClient>, &serde_json::Value, f32', paramsLinks: { A2aClient: 'type-a2a-client' }, returns: 'Result<A2aEventStream, BaseError>', returnsLinks: { A2aEventStream: { id: 'type-a2a-event', def: 'A2aEventStream' } }, desc: '包装 wire 流 + 框架级生命周期（:63，client_stream 别名调用面）：返回流保持原事件形状，可释放快照以 A2aEvent::Task 呈现（JNI/Python 宿主无需第二套恢复协议）' },
     ],
     privateMethods: [
-      { name: 'send_streaming_with_poll_interval(client, request, timeout_seconds, poll_interval)', params: 'Arc<dyn A2aClient>, &Value, f32, Duration', returns: 'Result<A2aEventStream, BaseError>', desc: '【主驱动 :98】剥离路由键 → client.send_streaming → deadline 超时 → 事件循环（forward_to_tool_column 转发、已见 artifact 维护、terminal 判定）→ tasks/get 轮询兜底（Releasable 产出 / Working 回放增量）→ input_required 富化' },
-      { name: 'forward_to_tool_column(item, host_tool_call_id)', params: '&Result<A2aEvent, BaseError>, Option<&str>', returns: '()', desc: 'wire 事件转宿主形状后经 remote_a2a_stream_bridge 转发工具列（:249）；host_tool_call_id 在 barge 多槽时钉精确槽位，None 回退唯一槽解析' },
+      { name: 'send_streaming_with_poll_interval(client, request, timeout_seconds, poll_interval)', params: 'Arc<dyn A2aClient>, &Value, f32, Duration', paramsLinks: { A2aClient: 'type-a2a-client' }, returns: 'Result<A2aEventStream, BaseError>', returnsLinks: { A2aEventStream: { id: 'type-a2a-event', def: 'A2aEventStream' } }, desc: '【主驱动 :98】剥离路由键 → client.send_streaming → deadline 超时 → 事件循环（forward_to_tool_column 转发、已见 artifact 维护、terminal 判定）→ tasks/get 轮询兜底（Releasable 产出 / Working 回放增量）→ input_required 富化' },
+      { name: 'forward_to_tool_column(item, host_tool_call_id)', params: '&Result<A2aEvent, BaseError>, Option<&str>', paramsLinks: { A2aEvent: 'type-a2a-event' }, returns: '()', desc: 'wire 事件转宿主形状后经 remote_a2a_stream_bridge 转发工具列（:249）；host_tool_call_id 在 barge 多槽时钉精确槽位，None 回退唯一槽解析', descLinks: { remote_a2a_stream_bridge: 'fn-remote-a2a-stream-bridge' } },
       { name: 'needs_input_required_enrichment(events)', params: '&[serde_json::Value]', returns: 'bool', desc: '合并结果 result_type=input_required 且非 gated 时判定需要富化（:264）' },
-      { name: 'fetch_releasable_task(client, task_id, timeout_seconds)', params: '&dyn A2aClient, Option<&str>, f32', returns: 'Option<serde_json::Value>', desc: '一次性 tasks/get 兜底（:276）：返回可释放快照（终态 / input-required），否则 None' },
-      { name: 'poll_task_snapshot(client, task_id, timeout_seconds)', params: '&dyn A2aClient, Option<&str>, f32', returns: 'TaskSnapshot', desc: '单轮 tasks/get 轮询（:312）：三态 Releasable（终态/挂起，等待结束）/ Working（继续干活，看有无新 artifact）/ Miss（无 task_id 或调用失败）' },
-      { name: 'working_artifact_update_events(task, seen_artifact_ids)', params: '&serde_json::Value, &HashSet<String>', returns: 'Vec<A2aEvent>', desc: 'WORKING 快照中未见过的 artifact → artifact_update 事件回放（:338，final=false）——镜像 Java workingArtifactUpdatesFromTask + artifactToMappedUpdateEvent' },
+      { name: 'fetch_releasable_task(client, task_id, timeout_seconds)', params: '&dyn A2aClient, Option<&str>, f32', paramsLinks: { A2aClient: 'type-a2a-client' }, returns: 'Option<serde_json::Value>', desc: '一次性 tasks/get 兜底（:276）：返回可释放快照（终态 / input-required），否则 None' },
+      { name: 'poll_task_snapshot(client, task_id, timeout_seconds)', params: '&dyn A2aClient, Option<&str>, f32', paramsLinks: { A2aClient: 'type-a2a-client' }, returns: 'TaskSnapshot', desc: '单轮 tasks/get 轮询（:312）：三态 Releasable（终态/挂起，等待结束）/ Working（继续干活，看有无新 artifact）/ Miss（无 task_id 或调用失败）' },
+      { name: 'working_artifact_update_events(task, seen_artifact_ids)', params: '&serde_json::Value, &HashSet<String>', returns: 'Vec<A2aEvent>', returnsLinks: { A2aEvent: 'type-a2a-event' }, desc: 'WORKING 快照中未见过的 artifact → artifact_update 事件回放（:338，final=false）——镜像 Java workingArtifactUpdatesFromTask + artifactToMappedUpdateEvent' },
       { name: 'extend_seen_artifact_ids(wire, seen)', params: '&serde_json::Value, &mut HashSet<String>', returns: '()', desc: '从 wire 事件（artifact / artifacts / artifact_update / task.artifacts）扩展已见 artifact id 集合（:395）' },
       { name: 'collect_artifact_ids(value, seen)', params: 'Option<&serde_json::Value>, &mut HashSet<String>', returns: '()', desc: '递归收集 artifactId / artifact_id（:410）' },
       { name: 'timeout_duration(timeout_seconds)', params: 'f32', returns: 'Option<Duration>', desc: '超时秒转 Duration（:431）；<=0 无超时' },
@@ -1533,6 +1965,7 @@ const DOC_CORE_A2A = [
         name: 'DEFAULT_GET_TASK_POLL_INTERVAL',
         path: 'a2a_client_task_support.rs:31',
         desc: 'tasks/get 轮询默认间隔 500ms——镜像 Java A2A client 等 SSE 期间每 500ms 查 TaskStore。',
+        descLinks: { TaskStore: { id: 'type-a2a-lf-sdk', def: 'TaskStore' } },
         code: 'pub const DEFAULT_GET_TASK_POLL_INTERVAL: Duration = Duration::from_millis(500);',
       },
       {
@@ -1552,6 +1985,20 @@ const DOC_CORE_A2A = [
         path: 'a2a_client_task_support.rs:306',
         desc: '单轮 tasks/get 轮询的三态结果：Releasable（终态/input-required，等待结束，产出 Task 事件）/ Working（仍在干活，交 working_artifact_update_events 判定增量）/ Miss（无 task_id 或调用失败，本轮无事）。',
         code: 'enum TaskSnapshot {\n    Releasable(serde_json::Value),\n    Working(serde_json::Value),\n    Miss,\n}',
+      },
+    ],
+    examples: [
+      {
+        exId: 'poll-steps',
+        text: '**send_streaming_with_poll_interval 详解（:98，主驱动）**\n'
+          + '① 前置：剥离 HOST_TOOL_CALL_ID_KEY 路由键（绝不进 wire）→ client.send_streaming 拿真实 SSE 流 → deadline（timeout 秒后）→ interval_at(poll_interval) 起轮询钟（MissedTickBehavior::Skip 防积压）；\n'
+          + '② 三分支 select 循环：SSE 事件到达——extract_task_id 抓 id、extend_seen_artifact_ids 记账、yield 原事件；releasable 时若 input_required 且 needs_input_required_enrichment 判富化 → fetch_releasable_task 拉完整快照 yield Task 后 break；Err 时先 fetch_releasable_task 兜底（拉到就 yield Task 收尾）否则 yield Err；流尽置 source_ended；\n'
+          + '③ poll.tick（有 task_id 时）——poll_task_snapshot 单轮 tasks/get 兜底：Releasable → yield Task break；Working → working_artifact_update_events 把未见过的 artifact 回放为增量（镜像 Java forwardNewWorkingArtifactsFromTask，delegation_progress 不用憋到终态帧）；Miss 无事；\n'
+          + '④ wait_for_deadline——超时前的最后一次 poll_task_snapshot（同 Java 报超时前的 final poll）：可释放快照正常结算（不失败），Working 增量照转，最后 yield RemoteAgentExecutionTimeout 收尾；\n'
+          + '⑤ 外层 forwarded 流：逐事件 forward_to_tool_column 转发 SA 工具列（host_tool_call_id 钉 barge 精确槽位，None 回退唯一槽解析）后原样 yield。\n\n'
+          + '两层 stream! 的关系（洋葱式）：coordinated 是芯——把 SSE 源流 + tasks/get 轮询 + 超时三分支合成一条"协调后"的事件流；forwarded 是壳——逐事件先 forward_to_tool_column 旁路转发再原样 yield，事件本身一字不改。stream! 宏是惰性的：里面的代码只有被 next().await poll 时才执行，所以 coordinated 从未被直接消费，是 forwarded 的循环在逐个拉它。分两层是单一职责：芯管"事件从哪来、怎么兜底"，壳管"事件去哪展示"（旁路是纯 side effect，且 host_tool_call_id 是 ① 从 request 剥下的外层上下文，不属于流内部状态）。Box::pin 的作用：select! 与被 while let 拉取的流都要满足 Unpin，async 流默认不 Unpin——Box::pin 钉在堆上固定地址才能被安全拉取。',
+        links: { A2aEvent: 'type-a2a-event', HOST_TOOL_CALL_ID_KEY: { id: 'fn-a2a-client-stream-support', def: 'HOST_TOOL_CALL_ID_KEY' }, extend_seen_artifact_ids: { id: 'fn-a2a-client-stream-support', method: 'extend_seen_artifact_ids' }, needs_input_required_enrichment: { id: 'fn-a2a-client-stream-support', method: 'needs_input_required_enrichment' }, fetch_releasable_task: { id: 'fn-a2a-client-stream-support', method: 'fetch_releasable_task' }, poll_task_snapshot: { id: 'fn-a2a-client-stream-support', method: 'poll_task_snapshot' }, working_artifact_update_events: { id: 'fn-a2a-client-stream-support', method: 'working_artifact_update_events' }, wait_for_deadline: { id: 'fn-a2a-client-stream-support', method: 'wait_for_deadline' }, forward_to_tool_column: { id: 'fn-a2a-client-stream-support', method: 'forward_to_tool_column' } },
+        code: '// :98 主驱动（完整版）\nasync fn send_streaming_with_poll_interval(\n    client: Arc<dyn A2aClient>,\n    request: &Value,\n    timeout_seconds: f32,\n    poll_interval: Duration,\n) -> Result<A2aEventStream, BaseError> {\n    // ① 剥 JVM 工具栏路由键——绝不进 wire\n    let host_tool_call_id = request\n        .as_object()\n        .and_then(|obj| obj.get(HOST_TOOL_CALL_ID_KEY))\n        .and_then(Value::as_str)\n        .map(str::to_string);\n    let wire_request = match request.as_object() {\n        Some(obj) if host_tool_call_id.is_some() => {\n            let mut stripped = obj.clone();\n            stripped.remove(HOST_TOOL_CALL_ID_KEY);\n            Value::Object(stripped)\n        }\n        _ => request.clone(),\n    };\n\n    // 真实 SSE 流 + 超时截止点 + 轮询钟\n    let source = client.send_streaming(&wire_request, timeout_seconds).await?;\n    let deadline = timeout_duration(timeout_seconds).map(|d| Instant::now() + d);\n    let get_task_timeout = timeout_seconds;\n\n    let coordinated = stream! {\n        let mut source = source;\n        let mut task_id: Option<String> = None;\n        let mut observed_events = Vec::new();\n        let mut seen_artifact_ids: HashSet<String> = HashSet::new();\n        let mut source_ended = false;\n        let mut poll = time::interval_at(Instant::now() + poll_interval, poll_interval);\n        poll.set_missed_tick_behavior(MissedTickBehavior::Skip);\n\n        loop {\n            tokio::select! {\n                // ② SSE 事件分支\n                item = source.next(), if !source_ended => {\n                    match item {\n                        Some(Ok(event)) => {\n                            if let Some(id) = extract_task_id(&event) {\n                                task_id = Some(id);\n                            }\n                            let input_required = is_input_required_client_event(&event);\n                            let releasable = is_releasable_client_event(&event);\n                            let wire = client_event_to_map(&event);\n                            extend_seen_artifact_ids(&wire, &mut seen_artifact_ids);\n                            observed_events.push(wire);\n                            yield Ok(event);\n                            if releasable {\n                                // 薄 input_required 事件：拉完整快照富化\n                                if input_required && needs_input_required_enrichment(&observed_events) {\n                                    if let Some(task) = fetch_releasable_task(\n                                        client.as_ref(), task_id.as_deref(), get_task_timeout).await {\n                                        yield Ok(A2aEvent::Task { task });\n                                    }\n                                }\n                                break;\n                            }\n                        }\n                        Some(Err(error)) => {\n                            // 出错先兜底：还能拉到可释放快照就以 Task 正常收尾\n                            if let Some(task) = fetch_releasable_task(\n                                client.as_ref(), task_id.as_deref(), get_task_timeout).await {\n                                yield Ok(A2aEvent::Task { task });\n                                break;\n                            }\n                            yield Err(error);\n                            break;\n                        }\n                        None => source_ended = true,\n                    }\n                }\n                // ③ 周期 tasks/get 兜底（有 task_id 才轮询）\n                _ = poll.tick(), if task_id.is_some() => {\n                    match poll_task_snapshot(client.as_ref(), task_id.as_deref(), get_task_timeout).await {\n                        TaskSnapshot::Releasable(task) => {\n                            yield Ok(A2aEvent::Task { task });\n                            break;\n                        }\n                        TaskSnapshot::Working(task) => {\n                            // 未见过的 artifact 回放为流中增量（delegation_progress 不用憋到终态帧）\n                            let updates = working_artifact_update_events(&task, &seen_artifact_ids);\n                            for event in updates {\n                                let wire = client_event_to_map(&event);\n                                extend_seen_artifact_ids(&wire, &mut seen_artifact_ids);\n                                observed_events.push(wire);\n                                yield Ok(event);\n                            }\n                        }\n                        TaskSnapshot::Miss => {}\n                    }\n                }\n                // ④ 超时：报错前的最后一次轮询\n                _ = wait_for_deadline(deadline) => {\n                    match poll_task_snapshot(client.as_ref(), task_id.as_deref(), get_task_timeout).await {\n                        TaskSnapshot::Releasable(task) => {\n                            yield Ok(A2aEvent::Task { task });\n                            break;\n                        }\n                        TaskSnapshot::Working(task) => {\n                            let updates = working_artifact_update_events(&task, &seen_artifact_ids);\n                            for event in updates {\n                                let wire = client_event_to_map(&event);\n                                extend_seen_artifact_ids(&wire, &mut seen_artifact_ids);\n                                observed_events.push(wire);\n                                yield Ok(event);\n                            }\n                        }\n                        TaskSnapshot::Miss => {}\n                    }\n                    yield Err(build_error(\n                        StatusCode::RemoteAgentExecutionTimeout,\n                        format!("A2A stream timed out after {timeout_seconds}s"),\n                    ));\n                    break;\n                }\n            }\n        }\n    };\n\n    // ⑤ 逐事件转发 SA 工具列后原样产出\n    let forwarded = stream! {\n        let mut pinned = Box::pin(coordinated);\n        while let Some(item) = pinned.next().await {\n            forward_to_tool_column(&item, host_tool_call_id.as_deref());\n            yield item;\n        }\n    };\n    Ok(Box::pin(forwarded))\n}',
       },
     ],
   },
@@ -2322,6 +2769,17 @@ const DOC_CORE_A2A = [
       { name: 'StatusUpdate { event }', type: 'Value', desc: '纯状态更新（无 artifact）' },
       { name: 'ArtifactUpdate { event }', type: 'Value', desc: 'artifact 更新（artifact_id / parts）' },
     ],
+    defsTitle: '相关定义',
+    defs: [
+      {
+        name: 'A2aEventStream',
+        path: 'crates/openjiuwen-core/src/extension/a2a/mod.rs:108',
+        desc: 'A2A 流事件的类型别名：Pin<Box<dyn Stream<Item = Result<A2aEvent, BaseError>> + Send>>——send_streaming / invoke 返回流的统一形状（每帧 = Ok(事件) / Err(错误)）。',
+        descLinks: { A2aEvent: 'type-a2a-event' },
+        code: 'pub type A2aEventStream = Pin<Box<dyn Stream<Item = Result<A2aEvent, BaseError>> + Send>>;',
+        codeLinks: { A2aEvent: 'type-a2a-event' },
+      },
+    ],
     examples: [
       {
         exId: 'a2aevent-shape',
@@ -2342,9 +2800,9 @@ const DOC_CORE_A2A = [
     summary: 'A2A client 配置：endpoint + streaming / verify_ssl / ssl_cert / auth_headers / card（镜像 Java RemoteClientConfig）。',
     detail: 'A2A client 配置（A2aRemoteClient 建连的配置面，serde Deserialize 反序列化产物）：\n'
       + '1. endpoint 是远端 agent 的 JSON-RPC URL；streaming 默认 true（SSE）——false 时 send_streaming 仍可用（LF SDK 对非流式 message/send 合成单事件）；\n'
-      + '2. TLS / auth 三字段镜像 Java RemoteClientConfig：verify_ssl（默认 true，false 走 trust-all 显式豁免）、ssl_cert（PEM CA 路径而非证书体，经 validate_cert_path 沙箱校验）、auth_headers（每请求注入，逐请求重读——轮换 token 无需重建 client）；\n'
+      + '2. TLS / auth 三字段镜像 Java RemoteClientConfig：verify_ssl（默认 true，false 走 trust-all 显式豁免）、ssl_cert（PEM CA 路径而非证书体，经 validate_cert_path 沙箱校验）、auth_headers（每请求注入，逐请求重读——轮换 token 无需重建 client）——应用点见 A2A HTTP 客户端构造 页（build_http_client 消费 TLS 字段、AuthHeaderInterceptor 注入 auth 头）；\n'
       + '3. card：本地 openjiuwen AgentCard JSON（config.kwargs.card），用于构造 A2A client 卡（镜像 Java A2AAgentCardAdapter.toA2aAgentCard）；None 时回退占位卡。',
-    detailLinks: { A2aRemoteClient: 'type-a2a-remote-client', 'openjiuwen AgentCard': 'type-agent-card' },
+    detailLinks: { A2aRemoteClient: 'type-a2a-remote-client', 'openjiuwen AgentCard': 'type-agent-card', 'A2A HTTP 客户端构造': 'fn-a2a-http-clients' },
     fresh: true,
     highlight: true,
     top: 8,
@@ -2372,15 +2830,47 @@ const DOC_CORE_A2A = [
     summary: 'agent 流事件发射器：会话 + reply 绑定 + 文本块 / 工具调用开启状态机。',
     detail: 'agent 流事件发射器（JNI 流回调用绑定）：\n'
       + '1. reply_id → 活动 JNI streamCb 绑定（live drain 不回退）；\n'
-      + '2. agent_started / model_call_open / text_block_open：开启状态原子标志；\n'
-      + '3. open_tool_calls / open_tool_results / streamed_tool_result_ids：工具调用与结果簿记。',
+      + '2. agent_started / model_call_open / text_block_open：开启状态原子标志（compare_exchange 守卫，重复调用只发一次）；\n'
+      + '3. open_tool_calls / open_tool_results / streamed_tool_result_ids：工具调用与结果簿记（去重 / 兜底判定）。\n\n'
+      + '持 Arc<AgentSession>（共享会话内层）而非 AgentSessionApi——后者不可 Clone；emitter 只需读 agent-events 标志与写折叠 OutputSchema 帧，两者内层都暴露。',
+    detailLinks: { AgentSession: 'type-agent-session', AgentSessionApi: 'type-agent-session-api', OutputSchema: 'type-output-schema', ParallelControllerStream: 'type-parallel-controller-stream' },
     fresh: true,
     request: [],
     response: [],
     fields: [
-      { name: 'session / reply_id', type: 'Arc<AgentSession> / String', desc: '会话与回复绑定' },
-      { name: 'agent_started / model_call_open / text_block_open', type: 'AtomicBool', desc: '开启状态标志' },
-      { name: 'open_tool_calls / open_tool_results / streamed_tool_result_ids', type: 'Mutex<HashSet<String>>', desc: '工具调用 / 结果簿记' },
+      { name: 'session', type: 'Arc<AgentSession>', typeLinks: { AgentSession: 'type-agent-session' }, desc: '共享会话内层（读 agent-events 标志 + 写流帧；ParallelControllerStream 读的同一活句柄）', descLinks: { ParallelControllerStream: 'type-parallel-controller-stream' } },
+      { name: 'reply_id', type: 'String', desc: '回复流标识（new 时绑定 JNI streamCb，reply_id() 读）' },
+      { name: 'agent_started / model_call_open / text_block_open', type: 'AtomicBool', desc: '开启状态机标志' },
+      { name: 'open_tool_calls / open_tool_results', type: 'Mutex<HashSet<String>>', desc: '工具调用 / 结果开启簿记（insert/remove 去重）' },
+      { name: 'streamed_tool_result_ids', type: 'Mutex<HashSet<String>>', desc: '已流式过的工具结果 id（fallback 文本判定）' },
+    ],
+    methods: [
+      { name: 'maybe_create(session)', params: '&AgentSessionApi', paramsLinks: { AgentSessionApi: 'type-agent-session-api' }, returns: 'Option<Self>', desc: '条件构造（:79）：session 开启 agent events 才建（否则 None——镜像 Java maybeCreate）；clone 共享内层 Arc，不占 AgentSessionApi 所有权', descLinks: { AgentSessionApi: 'type-agent-session-api' } },
+      { name: 'reply_id()', params: '无', returns: '&str', desc: '回复标识访问器（:86）' },
+      { name: 'agent_start()', params: '无', returns: '()', desc: 'AGENT_START（:96）：compare_exchange(false→true) 守卫，只发一次' },
+      { name: 'agent_result(result)', params: 'Map<String, Value>', returns: '()', desc: 'AGENT_RESULT（:106）：无条件写（payload 带 apply=snapshot）' },
+      { name: 'agent_end()', params: '无', returns: '()', desc: 'AGENT_END（:110）：先 close_open_blocks 关残余块，再发结束事件' },
+      { name: 'model_call_start()', params: '无', returns: '()', desc: 'MODEL_CALL_START（:115）：agent_start + close_text_block + CE 守卫' },
+      { name: 'model_call_end(usage)', params: 'Map<String, Value>', returns: '()', desc: 'MODEL_CALL_END（:127）：close_text_block + CE(true→false) 守卫（usage 非空才带）' },
+      { name: 'text_delta(text)', params: '&str', returns: '()', desc: '文本增量 3 参便捷版（:139）→ _with_seq(None, APPLY_DELTA)——镜像 Java textDelta(String)' },
+      { name: 'text_delta_with_seq(text, seq, apply)', params: '&str, Option<i64>, Option<&str>', returns: '()', desc: '全参文本增量（:147）：空白跳过；自动 model_call_start + text_block_start(CE)；seq/apply 落在 wire 载荷（仓库外契约，rust 无回读）——镜像 Java textDelta(String, Long, String)' },
+      { name: 'tool_call_start(tool_call_id, tool_name)', params: '&str, &str', returns: '()', desc: 'TOOL_CALL_START（:171）：agent_start；空白 no-op；open_tool_calls insert 去重（重复调用不发）' },
+      { name: 'tool_call_end(tool_call_id, tool_name)', params: '&str, &str', returns: '()', desc: 'TOOL_CALL_END（:190）：空白 no-op；remove 成功才写' },
+      { name: 'tool_result_start(tool_call_id, tool_name)', params: '&str, &str', returns: '()', desc: 'TOOL_RESULT_START（:203）：agent_start；空白 no-op；open_tool_results insert 去重' },
+      { name: 'tool_result_text_delta(tool_call_id, tool_name, text, display_style, status)', params: '&str, &str, &str, Option<&str>, Option<i64>', returns: '()', desc: '工具结果文本增量 6 参便捷版（:224）→ _with_seq(None, delta)' },
+      { name: 'tool_result_text_delta_with_seq(tool_call_id, tool_name, text, display_style, status, seq, apply)', params: '&str, &str, &str, Option<&str>, Option<i64>, Option<i64>, Option<&str>', returns: '()', desc: '全参工具结果增量（:247）：空白跳过；tool_result_start + streamed_tool_result_ids 登记 + 写全参事件' },
+      { name: 'tool_result_text_delta_simple(tool_call_id, tool_name, text)', params: '&str, &str, &str', returns: '()', desc: '便捷版（:280）：无 display_style / status' },
+      { name: 'tool_result_end(tool_call_id, tool_name, state)', params: '&str, &str, &str', returns: '()', desc: 'TOOL_RESULT_END（:284）：空白 no-op；open_tool_results remove 失败不发' },
+      { name: 'tool_result_fallback_text(tool_call_id, tool_name, text)', params: '&str, &str, &str', returns: '()', desc: '兜底文本（:301）：仅当该 tool result 未流式过才发（streamed_tool_result_ids 判定）——镜像 Java toolResultFallbackText' },
+      { name: 'close()', params: '无', returns: '()', desc: '强制关块（:345，drop guard 语义）：close_open_blocks——镜像 Java finalizer 路径（调用方未 agent_end 直接拆除时用）' },
+    ],
+    privateMethodsTitle: '私有辅助（5）',
+    privateMethods: [
+      { name: 'new(session, reply_id)', params: 'Arc<AgentSession>, String', paramsLinks: { AgentSession: 'type-agent-session' }, returns: 'Self', desc: '构造（:59）：notify_reply_id_bound 绑定 reply_id → 活动 JNI streamCb（live drain 不回退到最新 barge 回调）' },
+      { name: 'next_reply_id()', params: '无', returns: 'String', desc: '（:29）32 hex 无横线 UUID——镜像 Java UUID.randomUUID().toString().replace("-", "")（用 replace 而非 simple()，压缩行为与 Java 一致）' },
+      { name: 'write(event)', params: 'AgentStreamEvent', paramsLinks: { AgentStreamEvent: 'type-agent-stream-event' }, returns: '()', desc: '（:90）折叠写 OutputSchema 帧（write_agent_stream_event_inner），失败 warn 不抛', descLinks: { OutputSchema: 'type-output-schema' } },
+      { name: 'close_text_block()', params: '无', returns: '()', desc: '（:316）CE(true→false) 守卫发 text_block_end' },
+      { name: 'close_open_blocks()', params: '无', returns: '()', desc: '（:329）关文本块 + 关 model_call（发空 usage 的 model_call_end）' },
     ],
   },
 
@@ -2582,6 +3072,19 @@ const DOC_CORE_A2A = [
         code: 'pub struct Artifact {\n    pub artifact_id: ArtifactId,\n    pub name: Option<String>,\n    pub description: Option<String>,\n    pub parts: Vec<Part>,\n    pub metadata: Option<HashMap<String, Value>>,\n    pub extensions: Option<Vec<ArtifactExtension>>,\n}',
       },
       {
+        name: 'A2AClient',
+        path: 'a2a-client-lf（Cargo 包 a2a_client_lf，client 侧 SDK）',
+        desc: 'client 侧 SDK 的客户端类型（泛型 T: Transport）：send_streaming_message / get_task / cancel_task 等。本仓 LfA2aClient.inner 以 A2AClient<Box<dyn Transport>> 惰性持有（首次使用构建、destroy 时 drop 关连接池）。',
+        descLinks: { LfA2aClient: 'type-lf-a2a-client' },
+        code: 'A2AClient<Box<dyn Transport>>\n// send_streaming_message(req) → BoxStream<Result<StreamResponse, A2AError>>\n// get_task(req) / cancel_task(req) → 请求/响应',
+      },
+      {
+        name: 'Transport',
+        path: 'a2a-client-lf（Cargo 包 a2a_client_lf，client 侧 SDK）',
+        desc: 'a2a_client_lf 的底层传输 trait：A2AClient 的泛型参数（本仓以 Box<dyn Transport> 擦除）——LF client 持有传输（reqwest 连接池），drop 即关池。',
+        code: 'pub trait Transport { /* 底层传输面，A2AClient 的泛型参数 */ }',
+      },
+      {
         name: 'SendMessageRequest',
         path: 'a2a-lf-0.3.1/src/types.rs:453',
         desc: 'message/send 请求信封（build_send_message_request 的产物）：message（role / parts / context_id / task_id / metadata）+ configuration / metadata / tenant 三个可选槽（serde 缺省跳过）。',
@@ -2621,6 +3124,24 @@ const DOC_CORE_A2A = [
         code: 'pub struct ListTasksRequest {\n    pub context_id: Option<String>,\n    pub status: Option<TaskState>,\n    pub page_size: Option<i32>,\n    pub page_token: Option<String>,\n    pub history_length: Option<i32>,\n    pub status_timestamp_after: Option<DateTime<Utc>>,\n    pub include_artifacts: Option<bool>,\n    pub tenant: Option<String>,\n}',
       },
       {
+        name: 'ServiceParams',
+        path: 'a2a-server-lf-0.4.0/src/middleware.rs:10',
+        desc: '服务参数表——类型别名 HashMap<String, Vec<String>>（多值条目）：SDK 把请求头/服务参数展平为此形状；AuthHeaderInterceptor.before 往它注入 auth_headers。',
+        code: 'pub type ServiceParams = HashMap<String, Vec<String>>;',
+      },
+      {
+        name: 'CallInterceptor',
+        path: 'a2a-client-lf-0.2.4/src/middleware.rs:12',
+        desc: '客户端级请求/响应修改拦截器（SDK trait）：before 按注册顺序调用（可改 ServiceParams，如注入 auth 头）、after 逆序调用——两个方法都有默认空实现。本仓 AuthHeaderInterceptor 实现它（只覆写 before）。',
+        code: 'pub trait CallInterceptor: Send + Sync {\n    async fn before(&self, method: &str, params: &mut ServiceParams) -> Result<(), A2AError>; // 有默认实现\n    async fn after(&self, method: &str, result: &Result<(), A2AError>) -> Result<(), A2AError>;  // 有默认实现\n}',
+      },
+      {
+        name: 'AuthInterceptor',
+        path: 'a2a-client-lf-0.2.4/src/auth.rs:52',
+        desc: 'SDK 自带的鉴权注入拦截器（CallInterceptor 实现）：bearer(token) 注入 Authorization: Bearer …；custom(header_name, header_value) 自定义头——本仓 AuthHeaderInterceptor.before 与它同形状（append 到多值条目）。',
+        code: 'pub struct AuthInterceptor {\n    header_name: String,\n    header_value: String,\n}\n// bearer(token) / custom(header_name, header_value)',
+      },
+      {
         name: 'AgentCard',
         path: 'a2a-lf-0.3.1/src/agent_card.rs:16',
         desc: '协议 agent 卡（A2A spec AgentCard 的 rust 建模）——注意与 openjiuwen single_agent::AgentCard 是两种卡。本仓 build_card_from_json / echo_agent_card 构造它；卡发现端点 /.well-known/agent-card.json 原样返回。',
@@ -2642,19 +3163,172 @@ const DOC_CORE_A2A = [
     ],
   },
   {
+    id: 'fn-remote-a2a-progress-speak-bridge',
+    module: '内部类',
+    name: 'RemoteA2aProgressSpeakBridge（远端 A2A 进度发言桥）',
+    method: '函数',
+    path: 'crates/openjiuwen-core/src/duplexagent/delegation/remote_a2a_progress_speak_bridge.rs:299',
+    highlight: true,
+    top: 17,
+    summary: 'mid-flight 远端委派进度的 speak / commit 桥：delegation_progress 事件转发到 SA 发言与共享历史提交。',
+    detail: 'mid-flight 远端委派进度 speak / commit 桥（镜像 Java RemoteA2aProgressSpeakBridge）：\n'
+      + '1. A2A 流事件携带 delegation_progress 元数据时，转发到 SA speak / context-commit 路径——mid-flight 进度 U* 到达用户与共享历史（Java 在 RemoteA2aToolExecutor.execute 的事件回调调用；rust 在 A2A 事件 seam 暴露同款入口）；\n'
+      + '2. 事件解析 / 发布是独立模块（remote_a2a_progress_event_parser / remote_delegation_progress_event_publisher），保持一 rust 文件一 Java 类的树形对齐。',
+    fresh: true,
+    request: [],
+    response: [],
+    methods: [
+      { name: 'forward(event, agent, session, emitter, tool_name, context_engine)', nameLinks: { 'forward(event, agent, session, emitter, tool_name, context_engine)': { id: 'fn-remote-a2a-progress-speak-bridge', ex: 'fw-filter' } }, params: '&Value, Option<&dyn DuplexHostAgent>, Option<&AgentSessionApi>, Option<&AgentStreamEventEmitter>, &str, Option<&Arc<Mutex<ContextEngine>>>', paramsLinks: { DuplexHostAgent: 'type-duplex-host-agent', AgentSessionApi: 'type-agent-session-api', AgentStreamEventEmitter: 'type-agent-stream-event-emitter', ContextEngine: 'type-context-engine' }, returns: '()', desc: '（async）主入口（:299）：过滤链五道门（非 *-agent 工具 / 解析失败 / stale working / 终态标记 / in-flight 过滤）+ 分发链两条路（MCP 任务进度 handle_mcp_task_commit、其余 handle_synthetic_speak）——方法名可点跳下方详解' },
+      { name: 'handle_terminal_mcp_cancelled_from_tool_result(agent, session, tool_result, tool_name, call_id, context_engine)', params: 'Option<&dyn DuplexHostAgent>, &AgentSessionApi, &Value, &str, &str, Option<&Arc<Mutex<ContextEngine>>>', paramsLinks: { DuplexHostAgent: 'type-duplex-host-agent', AgentSessionApi: 'type-agent-session-api', ContextEngine: 'type-context-engine' }, returns: '()', desc: '（async，:216）superseded MCP 任务关闭原 deferred A2A（result_type=answer）：非 mcp_cancelled tool_result 直接返回；build_cancelled_payload_from_tool_result 组 payload；mark_terminal + handle_mcp_task_commit——镜像 Java handleTerminalMcpCancelledFromToolResult' },
+    ],
+    examplesTitle: '方法详解',
+    examples: [
+      {
+        exId: 'fw-filter',
+        text: '**forward 过滤链（:307-343）——五道门，任何一道不满足就静默返回**：\n'
+          + '为什么会有这些帧：调用点（execute_remote_a2a_streaming 的 drain 循环）对每帧带 payload 的流事件无条件调 forward——远端流混着 answer 增量 / 普通 artifact / delegation_progress，分类知识在桥层（镜像 Java 事件回调同款 seam），两道门把无关帧廉价拦下。\n'
+          + '**① 非远端工具**：tool_name 不是 *-agent 直接返回（防御性门——任何调用方误调都是 no-op）；\n'
+          + '**② 解析**：parse_progress_payload(event, tool_name, sa_session_id) 解析失败返回（非 delegation_progress 事件在此拦下——delegation_progress = 远端委派任务的进行中进度：被插嘴转后台的 DA 与异步 MCP 任务执行中都会发）；\n'
+          + '**③ stale（陈旧）working 跳过**：stage=working 且 lifecycle 已终态——终态之后迟到的 working 帧已过时，丢弃（否则 UI 状态倒退、pending 被重新按 working 保存）\n'
+          + '**④ 终态标记**：payload.is_terminal() → lifecycle.mark_terminal（标记先于一切分发，即使后续门不通过也保留）；\n'
+          + '**⑤ in-flight 过滤**：should_handle_in_flight_progress 不处理 completed / failed——它们经工具返回值回流（answer via tool return），不走进度路由。',
+        links: { RemoteDelegationProgressPayload: { id: 'type-duplex-controller-api', def: 'RemoteDelegationProgressPayload' } },
+        code: 'if !delegation_tool_args_util::is_remote_agent_tool(tool_name) {\n    return;                                         // ① 非远端工具\n}\nlet sa_session_id = session.map(|s| s.session_id().to_string());\nlet Some(payload) = parse_progress_payload(event, tool_name, sa_session_id.as_deref())\n    else { return; };                                // ② 解析失败\n\nif RemoteDelegationProgressPayload::STAGE_WORKING.eq_ignore_ascii_case(&payload.stage) {\n    if let Some(mcp_task_id) = payload.mcp_task_id.as_deref() {\n        if lifecycle::is_terminal(mcp_task_id) {\n            return;                                  // ③ stale working 跳过\n        }\n    }\n}\nif payload.is_terminal() {\n    if let Some(mcp_task_id) = payload.mcp_task_id.as_deref() {\n        lifecycle::mark_terminal(mcp_task_id, &payload.stage);  // ④ 终态标记\n    }\n}\nif !should_handle_in_flight_progress(&payload.stage) {\n    // completed / failed：answer via tool return，不走进度路由      // ⑤\n    return;\n}',
+      },
+      {
+        exId: 'fw-dispatch',
+        text: '**forward 分发链（:344-373）——过滤后的两条路**：\n'
+          + '**⑥ session 门**：SA session 必须存在才 commit（lifecycle 标记在 ④ 已执行，不受此门影响）；\n'
+          + '**⑦ MCP 任务进度**（is_mcp_task_progress()）：stage=working 且宿主 policy ignore_working_progress → 跳过（demo 配置源在两种模式都生效）；否则 handle_mcp_task_commit；\n'
+          + '**⑧ 其他**：handle_synthetic_speak——publisher.publish 发布用户可见发言。',
+        links: { RemoteDelegationProgressPayload: { id: 'type-duplex-controller-api', def: 'RemoteDelegationProgressPayload' } },
+        code: '// Java forward：SA session 必须存在才 commit（lifecycle 标记上面已执行）\nlet Some(session) = session else {\n    return;                                          // ⑥ session 门\n};\nif payload.is_mcp_task_progress() {\n    // ⑦ MCP 任务进度：working 且 ignore_working_progress → 跳过\n    if STAGE_WORKING.eq_ignore_ascii_case(&payload.stage)\n        && agent.and_then(|h| h.background_completion_policy())\n            .map(|p| p.ignores_working_progress()).unwrap_or(false)\n    {\n        return;\n    }\n    handle_mcp_task_commit(agent, Some(session), &payload, emitter, context_engine).await;\n} else {\n    handle_synthetic_speak(agent, Some(session), &payload);  // ⑧ 合成发言\n}',
+      },
+      {
+        exId: 'mcp-commit-detail',
+        text: '**handle_mcp_task_commit 详解（:154-188，私有）——MCP 任务进度提交四步**：\n'
+          + '**① emitter 增量**：payload.message 非空且 emitter 存在 → emitter.text_delta(text)（前端流上看到进度文本）；\n'
+          + '**② 异步发布**：publish_async_progress(agent, payload)——sink 取自宿主 agent（host 角色）的 get_mcp_async_task_result_sink，按 sa_session_id 发布进度 map，UI 经宿主异步任务 sink 订阅收到（非流式进度通道，与 ① 的 emitter 流式帧是两条路）；注意 agent 是 DuplexHostAgent——宿主协议，system / media 均可扮演（本链即 progress_host = controller.host_agent()），类型本身不区分 SA/DA；\n'
+          + '**③ 上下文提交**：commit_progress_context——formatter 合成用户问 + U/A 对入共享历史（context_engine 缺失则跳过 U/A commit）；注意进此步的 stage 只有 working / cancelled（completed/failed 已被 ⑤ 拦下走工具返回值），且 A 是合成的——role=assistant、content 直接取 payload.message 进度文本、无 tool_calls，不是 LLM 推理产物（后台完成 U/A 对，按 progress-{mcp_task_id} task_ref 挂到对应后台任务，不混入主线轮次）；\n'
+          + '**④ pending 更新**：session 存在 → update_pending_delegation（working 保存 / cancelled 清理）。\n'
+          + '四步完成后打 [REMOTE-A2A-PROGRESS] committed 日志（stage / mcpTaskId / a2aTaskId / toolName 四元组）。',
+        links: { update_pending_delegation: { id: 'fn-remote-a2a-progress-speak-bridge', method: 'update_pending_delegation' }, commit_progress_context: { id: 'fn-remote-a2a-progress-speak-bridge', method: 'commit_progress_context' }, publish_async_progress: { id: 'fn-remote-delegation-progress-publisher', method: 'publish_async_progress' }, get_mcp_async_task_result_sink: 'type-duplex-host-agent' },
+        code: 'let answer_text = payload.message.clone();\n// ① emitter 增量（message 非空且有 emitter）\nif let Some(emitter) = emitter {\n    if let Some(text) = answer_text.as_deref() {\n        if !text.trim().is_empty() {\n            emitter.text_delta(text);\n        }\n    }\n}\npublish_async_progress(agent, payload);              // ② 异步发布\ncommit_progress_context(                             // ③ U/A commit\n    agent, session, payload, answer_text.as_deref(), context_engine,\n).await;\nif let Some(session) = session {\n    update_pending_delegation(session, payload);      // ④ pending 更新\n}',
+      },
+      {
+        exId: 'synth-speak-detail',
+        text: '**handle_synthetic_speak 详解（:192-204，私有）——非 MCP 进度的合成发言**：\n'
+          + '委托 RemoteDelegationProgressEventPublisher.publish（agent / session / payload 直传）——把进度 U* 以合成发言形式发布给用户；发布后打 [REMOTE-A2A-PROGRESS] published speak 日志。\n\n'
+          + '与 handle_mcp_task_commit 的分工：MCP 任务进度 = 有 mcp_task_id 的完整提交链（emitter 增量 + 异步发布 + U/A commit + pending 更新四步）；合成发言 = 无 MCP 任务归属的进度只做发布（不写上下文、不动 pending）。',
+        links: { RemoteDelegationProgressEventPublisher: 'fn-remote-delegation-progress-publisher' },
+        code: 'fn handle_synthetic_speak(\n    agent: Option<&dyn DuplexHostAgent>,\n    session: Option<&AgentSessionApi>,\n    payload: &RemoteDelegationProgressPayload,\n) {\n    publish(agent, session, payload);   // RemoteDelegationProgressEventPublisher::publish\n    log::info!(\n        "[REMOTE-A2A-PROGRESS] published speak stage={}, mcpTaskId={}, toolName={}",\n        payload.stage,\n        payload.mcp_task_id.as_deref().unwrap_or("null"),\n        payload.tool_name.as_deref().unwrap_or("")\n    );\n}',
+      },
+    ],
+    privateMethodsTitle: '私有辅助（7）',
+    privateMethods: [
+      { name: 'commit_progress_context(agent, session, payload, answer_text, context_engine)', params: 'Option<&dyn DuplexHostAgent>, Option<&AgentSessionApi>, &RemoteDelegationProgressPayload, Option<&str>, Option<&Arc<Mutex<ContextEngine>>>', paramsLinks: { DuplexHostAgent: 'type-duplex-host-agent', AgentSessionApi: 'type-agent-session-api', RemoteDelegationProgressPayload: { id: 'type-duplex-controller-api', def: 'RemoteDelegationProgressPayload' }, ContextEngine: 'type-context-engine' }, returns: '()', desc: '（async，:41）进度上下文提交：解析共享 buffer → formatter 合成用户问 → commit_background_completion_ua_pair 提交 U/A 对（engine/session 缺一直接返回；rust 显式 update_context 写回 clone——镜像 Java commitProgressContext 的就地变更）' },
+      { name: 'update_pending_delegation(session, payload)', params: '&AgentSessionApi, &RemoteDelegationProgressPayload', paramsLinks: { AgentSessionApi: 'type-agent-session-api', RemoteDelegationProgressPayload: { id: 'type-duplex-controller-api', def: 'RemoteDelegationProgressPayload' } }, returns: '()', desc: '（:91）pending delegation 状态更新——镜像 Java updatePendingDelegation：cancelled → mcp 对齐则 clear；working → builder 组 PendingRemoteDelegation 保存（tool_name 为空直接返回——无远端身份登记无意义）。这是进度桥的增量更新面（rust 生产唯一 save 点；建行由发起侧 DuplexDelegationSession::upsert_pending 负责）：a2a/mcp 任务号与最新提示往往第一条进度消息才带回来（首帧通常即 working），payload 缺字段回退 existing 旧值——该委派后续进入 input-required（DA 反问用户）时宿主凭快照恢复路由与续答', descLinks: { PendingRemoteDelegation: 'type-pending-remote-delegation' } },
+      { name: 'handle_mcp_task_commit(agent, session, payload, emitter, context_engine)', nameLinks: { 'handle_mcp_task_commit(agent, session, payload, emitter, context_engine)': { id: 'fn-remote-a2a-progress-speak-bridge', ex: 'mcp-commit-detail' } }, params: 'Option<&dyn DuplexHostAgent>, Option<&AgentSessionApi>, &RemoteDelegationProgressPayload, Option<&AgentStreamEventEmitter>, Option<&Arc<Mutex<ContextEngine>>>', paramsLinks: { DuplexHostAgent: 'type-duplex-host-agent', AgentSessionApi: 'type-agent-session-api', RemoteDelegationProgressPayload: { id: 'type-duplex-controller-api', def: 'RemoteDelegationProgressPayload' }, AgentStreamEventEmitter: 'type-agent-stream-event-emitter', ContextEngine: 'type-context-engine' }, returns: '()', desc: '（async，:154）MCP 任务进度提交——镜像 Java handleMcpTaskCommit：emitter 文本增量（message 非空时）+ publish_async_progress + commit_progress_context + update_pending_delegation 四步——方法名可点跳下方详解' },
+      { name: 'handle_synthetic_speak(agent, session, payload)', nameLinks: { 'handle_synthetic_speak(agent, session, payload)': { id: 'fn-remote-a2a-progress-speak-bridge', ex: 'synth-speak-detail' } }, params: 'Option<&dyn DuplexHostAgent>, Option<&AgentSessionApi>, &RemoteDelegationProgressPayload', paramsLinks: { DuplexHostAgent: 'type-duplex-host-agent', AgentSessionApi: 'type-agent-session-api', RemoteDelegationProgressPayload: { id: 'type-duplex-controller-api', def: 'RemoteDelegationProgressPayload' } }, returns: '()', desc: '（:192）合成 speak：非 MCP 进度 → 委托 RemoteDelegationProgressEventPublisher.publish 发布用户可见发言——镜像 Java handleSyntheticSpeak——方法名可点跳下方详解', descLinks: { RemoteDelegationProgressEventPublisher: 'fn-remote-delegation-progress-publisher' } },
+      { name: 'build_cancelled_payload_from_tool_result(session, tool_result, tool_name, call_id)', params: '&AgentSessionApi, &Value, &str, &str', paramsLinks: { AgentSessionApi: 'type-agent-session-api' }, returns: 'Option<RemoteDelegationProgressPayload>', returnsLinks: { RemoteDelegationProgressPayload: { id: 'type-duplex-controller-api', def: 'RemoteDelegationProgressPayload' } }, desc: '（:242）从合并 tool result 组 cancelled payload：output message + _meta.mcp_task_id 必填；a2a_task_id 取 _meta.a2a_task_id 或顶层 task_id' },
+      { name: 'first_non_blank(a, b) / string_or_null(value)', params: 'Option<String>, Option<String> / Option<&Value>', returns: 'Option<String>', desc: '（:271 / :279）文本取值辅助' },
+    ],
+    java: {
+      name: 'RemoteA2aProgressSpeakBridge',
+      location: '远端 A2A 进度事件 seam（mid-flight progress）',
+      def: 'openjiuwen_extension/.../core/duplexagent/delegation/RemoteA2aProgressSpeakBridge.java',
+      note: 'Java 在 RemoteA2aToolExecutor.execute 的事件回调调 forward；rust 在 execute_remote_a2a_streaming 的 drain 帧循环调同款入口（live callback context 的 rust 版是 AsyncTaskKwargs + react_round_context emitter）。',
+    },
+  },
+
+  {
+    id: 'type-pending-remote-delegation',
+    module: '内部数据结构',
+    name: 'PendingRemoteDelegation（挂起远端委派）',
+    method: '类型',
+    path: 'crates/openjiuwen-core/src/duplexagent/delegation/pending_remote_delegation.rs:15',
+    highlight: true,
+    top: 3,
+    summary: '挂起在 input-required 态的远端 agent A2A 任务快照（镜像 Java PendingRemoteDelegation）。',
+    detail: '挂起远端委派快照（镜像 Java PendingRemoteDelegation）：\n'
+      + '1. 跟踪「悬置在 input-required 态」的远端 agent A2A 任务——框架持久化 DTO（应用 / demo 代码应经 DuplexDelegationSession 用 PendingRemoteView）；\n'
+      + '2. working 进度事件 → 进度桥的 update_pending_delegation 持续更新快照（远端身份 / a2a·mcp 任务号 / 子会话 / 最新提示），cancelled → mcp 对齐则 clear——当该委派后续进入 input-required（DA 反问用户）时，宿主凭此快照恢复路由与续答；\n'
+      + '3. 字段全私有经访问器读；to_map / from_map 序列化往返；builder 链式构造（created_at_ms 缺省为当前毫秒，build() 校验 remoteAgentId 非空白）。',
+    fresh: true,
+    request: [],
+    response: [],
+    fields: [
+      { name: 'remote_agent_id', type: 'String（私有）', desc: '远端 agent 标识（builder 必填，空白 build 报错）' },
+      { name: 'a2a_task_id / mcp_task_id', type: 'Option<String>（私有）', desc: 'A2A 任务号 / MCP 任务号' },
+      { name: 'child_conversation_id', type: 'Option<String>（私有）', desc: '子会话 id（宿主会话 + 远端 agent 的稳定拼接）' },
+      { name: 'pending_prompt / remote_base_url', type: 'Option<String>（私有）', desc: '挂起提示文本 / 远端基地址' },
+      { name: 'async_mcp_in_flight / created_at_ms', type: 'bool / i64（私有）', desc: '异步 MCP 进行中标记 / 创建毫秒时间戳' },
+    ],
+    methods: [
+      { name: 'remote_agent_id() / a2a_task_id() / child_conversation_id() / pending_prompt() / remote_base_url() / mcp_task_id()', params: '无', returns: '&str / Option<&str>', desc: '访问器族（:27-44）' },
+      { name: 'is_async_mcp_in_flight() / created_at_ms()', params: '无', returns: 'bool / i64', desc: '标记与时间戳访问器（:45 / :48）' },
+      { name: 'build_child_conversation_id(parent_session_id, agent_id)', params: '&str, &str', returns: 'String', desc: '稳定子会话 id（:54）：宿主会话 + 远端 agent 拼接——镜像 Java buildChildConversationId' },
+      { name: 'to_map()', params: '无', returns: 'Map<String, Value>', desc: '序列化（:69）' },
+      { name: 'from_map(raw)', params: '&Value', returns: 'Option<Self>', desc: '反序列化（:123）：非法返回 None' },
+      { name: 'builder()', params: '无', returns: 'PendingRemoteDelegationBuilder', returnsLinks: { PendingRemoteDelegationBuilder: { id: 'type-pending-remote-delegation', def: 'PendingRemoteDelegationBuilder' } }, desc: 'Builder 构造入口（:143）' },
+    ],
+    defsTitle: '相关定义',
+    defs: [
+      {
+        name: 'PendingRemoteDelegationBuilder',
+        path: 'pending_remote_delegation.rs:148',
+        desc: 'Builder（Default 派生）：created_at_ms 缺省为当前毫秒；8 个 setter；build() 校验 remoteAgentId 非空白（空白 → Error "remoteAgentId is required"）。',
+        code: 'impl Default for PendingRemoteDelegationBuilder { /* created_at_ms: now_millis(), 其余 None/false */ }\n\nbuilder.remote_agent_id(id)\n    .a2a_task_id(a2a)\n    .mcp_task_id(mcp)\n    .child_conversation_id(Some(child))\n    .pending_prompt(Some(prompt))\n    .remote_base_url(base)\n    .async_mcp_in_flight(true)\n    .build()   // Result<PendingRemoteDelegation, BaseError>',
+      },
+    ],
+    java: {
+      name: 'PendingRemoteDelegation',
+      location: '远端委派挂起注册（input-required 恢复）',
+      def: 'openjiuwen_extension/.../core/duplexagent/delegation/PendingRemoteDelegation.java',
+      note: 'java build() 抛异常（blank remoteAgentId），rust 以 Result 承载；访问语义 1:1。',
+    },
+  },
+
+  {
+    id: 'fn-remote-delegation-progress-publisher',
+    module: '内部类',
+    name: 'RemoteDelegationProgressEventPublisher（远端委派进度事件发布器）',
+    method: '函数',
+    path: 'crates/openjiuwen-core/src/duplexagent/delegation/remote_delegation_progress_event_publisher.rs:27',
+    summary: '远端委派进度发布：合成发言 publish / 异步任务 sink 发布 publish_async_progress 两条路。',
+    detail: '远端委派进度发布（镜像 Java RemoteDelegationProgressEventPublisher）——两条发布路：\n'
+      + '1. publish：合成发言——走宿主 controller 的 publish_remote_delegation_progress（合成 InputEvent 入队，fire-and-forget）；\n'
+      + '2. publish_async_progress：异步任务 sink 按 sa_session_id 发布进度 map（UI 经宿主 McpAsyncTaskResultSink 订阅收到）。\n\n'
+      + 'Java 把 ctx AgentSessionApi 直接传进 controller.publishRemoteDelegationProgress；rust controller 面收窄为 task-scoped 门面，发布时解析当前 task-scoped session（rust 适配——ctx session 在 JNI / 直驱 seam 不可跨界）。',
+    detailLinks: { McpAsyncTaskResultSink: 'type-mcp-async-task-result-sink' },
+    fresh: true,
+    request: [],
+    response: [],
+    methods: [
+      { name: 'publish(agent, session, payload)', params: 'Option<&dyn DuplexHostAgent>, Option<&AgentSessionApi>, &RemoteDelegationProgressPayload', paramsLinks: { DuplexHostAgent: 'type-duplex-host-agent', AgentSessionApi: 'type-agent-session-api', RemoteDelegationProgressPayload: { id: 'type-duplex-controller-api', def: 'RemoteDelegationProgressPayload' } }, returns: '()', desc: '（:27）合成发言发布：session None 返回；host / controller 缺失 warn 返回；解析 current_task_scoped_session；formatter 经 host 的 progress_query_formatter_source 解析；controller.publish_remote_delegation_progress(&task_scoped, payload, Some(formatter))；打 [REMOTE-A2A-PROGRESS] routed 日志' },
+      { name: 'resolve_async_task_sink(agent)', params: 'Option<&dyn DuplexHostAgent>', paramsLinks: { DuplexHostAgent: 'type-duplex-host-agent' }, returns: 'Option<Arc<dyn McpAsyncTaskResultSink>>', returnsLinks: { McpAsyncTaskResultSink: 'type-mcp-async-task-result-sink' }, desc: '（:73）宿主 sink 解析：host.get_mcp_async_task_result_sink()——镜像 Java resolveAsyncTaskSink（Java 先 controller 再 sink；rust 经宿主面直取）' },
+      { name: 'publish_async_progress(agent, payload)', params: 'Option<&dyn DuplexHostAgent>, &RemoteDelegationProgressPayload', paramsLinks: { DuplexHostAgent: 'type-duplex-host-agent', RemoteDelegationProgressPayload: { id: 'type-duplex-controller-api', def: 'RemoteDelegationProgressPayload' } }, returns: '()', desc: '（:81）异步进度发布：sink 缺失返回；sa_session_id 空白返回；sink.publish(&sa_session_id, to_progress_map())——UI 经宿主异步任务 sink 订阅收到' },
+      { name: 'progress_task_ref(payload)', params: '&RemoteDelegationProgressPayload', paramsLinks: { RemoteDelegationProgressPayload: { id: 'type-duplex-controller-api', def: 'RemoteDelegationProgressPayload' } }, returns: 'String', desc: '（:94）任务引用键：mcp_task_id 非空 → "progress-{id}"；否则 "progress-{stage}"（U/A commit 的 task_ref 用）' },
+    ],
+    java: {
+      name: 'RemoteDelegationProgressEventPublisher',
+      location: '远端委派进度 seam（合成发言 / 异步进度）',
+      def: 'openjiuwen_extension/.../core/duplexagent/delegation/RemoteDelegationProgressEventPublisher.java',
+      note: 'Java publish 把 ctx session 直接传入 controller；rust 解析当前 task-scoped session（controller 面收窄的适配）。',
+    },
+  },
+
+  {
     id: 'fn-execute-remote-a2a-streaming',
     module: '外部接口',
     name: 'execute_remote_a2a_streaming()（流式执行远端 A2A）',
     method: '函数',
-    path: 'crates/openjiuwen-core/src/duplexagent/ability/remote_a2a_tool_executor.rs:169',
+    path: 'crates/openjiuwen-core/src/duplexagent/ability/remote_a2a_tool_executor.rs:172',
+    highlight: true,
+    top: 27,
     summary: '按 agent_id 查找已注册的流式远端 agent，直接驱动 A2A 调用、转发进度并构造工具执行结果。',
     detail: '这是独立的公开异步函数，也是 Ability::Agent 的 Rust 直连执行面；调用点位于 DuplexMcpToolAdapter。它与 HostDelegationRail 不是同一个接口：HostDelegationRail 在工具调用前后维护委派状态，本函数负责真正调用远端，rail 不会直接调用本函数。\n\n'
-      + '执行流程：\n'
-      + '1. 用 agent_id 查询进程级 remote-agent registry；未注册，或命中的 A2aCapableRemoteAgent 未启用 streaming 时返回 Ok(None)，由上层回退到基础 AbilityManager 的宿主分发路径；\n'
-      + '2. 克隆 ToolCall 并解析 arguments。conversation_id 缺失且传入 Session 时，补为 session_id:tool_call_id；存在非空 call id 时补 _ojw_host_tool_call_id，但不覆盖调用方已有值；\n'
-      + '3. 调用 A2aCapableRemoteAgent::invoke_streaming。函数建立容量 64 的有界通道，并用 tokio::join! 在同一 task 中同时驱动远端调用和消费 frame：既保留调用线程上的 session 解析上下文，也避免发送方因通道填满而死锁；\n'
-      + '4. 每个带 payload 的 frame 都会 best-effort 转交远端 A2A 进度桥；进度转发失败不改变主调用结果；\n'
-      + '5. 远端调用结束后刷新最终 tool-column output，把合并结果格式化为 ToolMessage，最终返回 ToolExecutionEntry。远端执行失败则返回携带 AgentToolExecutionError 和错误 ToolMessage 的 AbilityExecutionError。',
+      + '执行流程五步（逐段代码见下方"执行流程"示例框）：① registry 查表（未命中 / 非流式 → Ok(None) 回退）→ ② 克隆并补齐参数（conversation_id 兜底 + _ojw_host_tool_call_id 注入）→ ③ 64 容量通道 + tokio::join! 同任务直驱 → ④ 进度桥 best-effort 转发 → ⑤ flush + ToolMessage / AbilityExecutionError 结算。',
     detailLinks: {
       'Ability::Agent': 'type-base-ability-manager',
       DuplexMcpToolAdapter: 'type-duplex-mcp-tool-adapter',
@@ -2666,17 +3340,20 @@ const DOC_CORE_A2A = [
       ToolMessage: 'type-tool-message',
       AgentToolExecutionError: 'type-status-code',
       AbilityManager: 'type-base-ability-manager',
+      ToolExecutionEntry: { id: 'type-duplex-mcp-tool-adapter', def: 'ToolExecutionEntry' },
+      AbilityExecutionError: 'type-ability-execution-error',
     },
     fresh: true,
     request: [
       { name: 'tool_call', type: '&ToolCall', required: true, link: 'type-tool-call', desc: '模型生成的远端 agent 工具调用；函数会克隆后再补默认参数，不修改原值' },
-      { name: 'session', type: 'Option<&Session>', required: true, link: 'type-session', desc: '可选基础会话；仅在 arguments 缺少 conversation_id 时用于生成回退值' },
+      { name: 'session', type: 'Option<&Session>', required: false, link: 'type-session', desc: '可选基础会话；仅在 arguments 缺少 conversation_id 时用于生成回退值' },
       { name: 'agent_id', type: '&str', required: true, desc: 'remote-agent registry 查询键；通常取 AgentCard.id，id 为空时由调用方改用 name', descLinks: { AgentCard: 'type-agent-card' } },
+      { name: 'invoke_kwargs', type: '&AsyncTaskKwargs', required: true, link: { id: 'type-async-mcp-tool', def: 'AsyncTaskKwargs' }, desc: '进度帧转发的类型化调用上下文：controller（→ host_agent / context_engine 活句柄）与 session——每个进度帧经 RemoteA2aProgressSpeakBridge::forward 用同一 live callback context 发布 UI 事件并提交合成 U/A 对（Java 侧传 live AgentCallbackContext 的同款语义）', descLinks: { RemoteA2aProgressSpeakBridge: 'fn-remote-a2a-progress-speak-bridge' } },
     ],
     response: [
-      { name: '命中并完成', type: 'Ok(Some(ToolExecutionEntry))', desc: 'result 保存远端合并结果，tool_message 保存供 ReAct 上下文消费的 ToolMessage', typeLinks: { ToolMessage: 'type-tool-message' } },
+      { name: '命中并完成', type: 'Ok(Some(ToolExecutionEntry))', desc: 'result 保存远端合并结果，tool_message 保存供 ReAct 上下文消费的 ToolMessage', typeLinks: { ToolExecutionEntry: { id: 'type-duplex-mcp-tool-adapter', def: 'ToolExecutionEntry' }, ToolMessage: 'type-tool-message' } },
       { name: '不能直连', type: 'Ok(None)', desc: 'registry 未命中或 streaming 关闭；这不是“远端返回空结果”，调用方必须执行回退路径' },
-      { name: '远端失败', type: 'Err(AbilityExecutionError)', desc: '错误状态为 AgentToolExecutionError，并携带与本次 call id 对齐的错误 ToolMessage', typeLinks: { AgentToolExecutionError: 'type-status-code', ToolMessage: 'type-tool-message' } },
+      { name: '远端失败', type: 'Err(AbilityExecutionError)', desc: '错误状态为 AgentToolExecutionError，并携带与本次 call id 对齐的错误 ToolMessage', typeLinks: { AbilityExecutionError: 'type-ability-execution-error', AgentToolExecutionError: 'type-status-code', ToolMessage: 'type-tool-message' } },
     ],
     defsTitle: '边界与协作关系',
     defs: [
@@ -2691,70 +3368,48 @@ const DOC_CORE_A2A = [
         name: '与 HostDelegationRail 的分工',
         path: 'crates/openjiuwen-core/src/duplexagent/delegation/remote_agent_delegation_rail.rs:105',
         desc: '两者围绕同一次远端工具调用协作，但没有互相调用关系。rail 包围工具正文并维护 sticky conversation / pending / in-flight / 后台完成状态；本函数只负责 registry 查找、A2A streaming、进度桥和最终 ToolMessage。',
+        descLinks: { ToolMessage: 'type-tool-message' },
         code: 'HostDelegationRail::before_tool_call\n  → DuplexMcpToolAdapter\n    → execute_remote_a2a_streaming\n  → HostDelegationRail::after_tool_call',
         codeLinks: { HostDelegationRail: 'type-host-delegation-rail', DuplexMcpToolAdapter: 'type-duplex-mcp-tool-adapter' },
       },
     ],
+    examplesTitle: '执行流程（逐段代码）',
     examples: [
+      {
+        exId: 'res-step1',
+        text: '**① registry 查表（get_remote_agent）**：用 agent_id 查询进程级 remote-agent registry；未注册，或命中的 A2aCapableRemoteAgent 未启用 streaming 时返回 Ok(None)，由上层回退到基础 AbilityManager 的宿主分发路径。',
+        links: { get_remote_agent: { id: 'fn-chain-register-remote-da', method: 'get_remote_agent' }, A2aCapableRemoteAgent: 'type-a2a-capable-remote-agent' },
+        code: 'let Some(agent) = get_remote_agent(agent_id) else {\n    return Ok(None);\n};\nif !agent.is_streaming_enabled() {\n    return Ok(None);\n}',
+      },
+      {
+        exId: 'res-step2',
+        text: '**② 克隆并补齐参数**：克隆 ToolCall 并解析 arguments。conversation_id 缺失且传入 Session 时，补为 session_id:tool_call_id；存在非空 call id 时补 _ojw_host_tool_call_id，但不覆盖调用方已有值。',
+        links: { ToolCall: 'type-tool-call', Session: 'type-session' },
+        code: 'let mut tc = tool_call.clone();\nlet mut args = parse_tool_args(&tc.arguments);\nif let Some(obj) = args.as_object_mut() {\n    if !obj.get("conversation_id").and_then(|v| v.as_str())\n        .map(|s| !s.trim().is_empty()).unwrap_or(false)\n    {\n        if let Some(session_id) = session\n            .map(|s| s.get_session_id().to_string())\n            .filter(|s| !s.trim().is_empty())\n        {\n            let call_id = tc.id.as_deref().unwrap_or("null"); // 空 call id → 字面 "null"\n            obj.insert("conversation_id".to_string(),\n                Value::String(format!("{session_id}:{call_id}")));\n        }\n    }\n}\nif let Some(id) = tc.id.as_deref().filter(|s| !s.trim().is_empty()) {\n    if let Some(obj) = args.as_object_mut() {\n        // 防御性注入：or_insert_with 不覆盖调用方已有值\n        obj.entry("_ojw_host_tool_call_id".to_string())\n            .or_insert_with(|| Value::String(id.to_string()));\n    }\n}',
+      },
+      {
+        exId: 'res-step3',
+        text: '**③ 通道 + join! 直驱**：调用 A2aCapableRemoteAgent::invoke_streaming。函数建立容量 64 的有界通道，并用 tokio::join! 在同一 task 中同时驱动远端调用和消费 frame：既保留调用线程上的 session 解析上下文，也避免发送方因通道填满而死锁。',
+        links: { 'A2aCapableRemoteAgent::invoke_streaming': 'type-a2a-capable-remote-agent' },
+        code: 'let (tx, mut rx) = futures::channel::mpsc::channel::<RemoteStreamFrame>(64);\nlet invoke = agent.invoke_streaming(inputs, tx);\n\n// drain 与 invoke 在同一个 task 上 join!——transport provider 的\n// agentCardResolver 读 thread-local session 状态，帧处理不能跳去 worker；\n// 同时只有交替轮询才能防有界通道灌满死锁（invoke 边产 drain 边销）\nlet drain = async {\n    while let Some(frame) = rx.next().await {\n        if let Some(payload) = &frame.payload {\n            remote_a2a_progress_speak_bridge::forward(/* ... */).await;\n        }\n    }\n};\n// join! 返回 (invoke 输出, drain 输出) 的元组：\n//   invoke 本身是 future（async fn 惰性构造，此时尚未执行，tx 已被 move 入内）；\n//     join! 轮询完成后其 Output = Result<RemoteInvokeResult, BaseError> → merged\n//   drain → ()（块最后一项是 while 循环——语句非尾表达式，块值 = ()；\n//     tx drop 后 rx 取 None 退出循环）\nlet (merged, ()) = tokio::join!(invoke, drain);',
+      },
+      {
+        exId: 'res-step4',
+        text: '**④ 进度桥 best-effort**：每个带 payload 的 frame 都会 best-effort 转交 RemoteA2aProgressSpeakBridge::forward；进度转发失败不改变主调用结果。',
+        links: { RemoteA2aProgressSpeakBridge: 'fn-remote-a2a-progress-speak-bridge' },
+        code: 'if let Some(payload) = &frame.payload {\n    remote_a2a_progress_speak_bridge::forward(\n        payload,\n        progress_host.as_deref(),                        // invoke_kwargs.controller → host_agent()\n        progress_session.as_ref().map(|s| s.get_inner()), // invoke_kwargs.session（task-scoped）\n        progress_emitter.as_deref(),                     // react_round_context 流事件发射器\n        &tool_name,\n        progress_context_engine.as_ref(),                // controller.context_engine()\n    )\n    .await;\n}',
+      },
+      {
+        exId: 'res-step5',
+        text: '**⑤ 结算**：远端调用结束后刷新最终 tool-column output，把合并结果格式化为 ToolMessage，最终返回 ToolExecutionEntry。远端执行失败则返回携带 AgentToolExecutionError 和错误 ToolMessage 的 AbilityExecutionError。',
+        links: { ToolMessage: 'type-tool-message', ToolExecutionEntry: { id: 'type-duplex-mcp-tool-adapter', def: 'ToolExecutionEntry' }, AgentToolExecutionError: 'type-status-code', AbilityExecutionError: 'type-ability-execution-error' },
+        code: 'let merged = merged.map_err(|e| {\n    let detail = e.message();\n    build_remote_execution_error(tool_call,\n        &format!("Agent execution error: {detail}"))\n})?;\nlet merged_value = serde_json::to_value(&merged).unwrap_or(Value::Null);\n// 镜像 Java：invoke 返回后立刻 flush——barge 场景只有 merged map 的 COMPLETE 也到 SSE\nremote_a2a_stream_bridge::flush_final_output_for_call(\n    &merged_value, &tool_name, tc.id.as_deref());\nlet unwrapped = merged_value.as_object()\n    .map(|m| super::tool_call_json_support::stringify_remote_result(m))\n    .unwrap_or_else(|| merged_value.clone());\nlet content = super::tool_call_json_support::format_tool_result_content(&unwrapped);\nlet tool_message = ToolMessage::new(tc.id.as_deref().unwrap_or(""), &content);\nOk(Some(ToolExecutionEntry {\n    result: merged_value,\n    tool_message: Some(tool_message),\n}))',
+      },
       {
         text: '通常不需要业务代码直接调用；DuplexMcpToolAdapter 在 Ability::Agent 分支自动执行下面的三态处理。直接调用前必须先用相同 agent_id 注册 A2aCapableRemoteAgent，否则只会得到 Ok(None)。',
-        links: { DuplexMcpToolAdapter: 'type-duplex-mcp-tool-adapter', 'Ability::Agent': 'type-base-ability-manager', A2aCapableRemoteAgent: 'type-a2a-capable-remote-agent', register_remote_agent: 'fn-register-remote-agent' },
+        links: { DuplexMcpToolAdapter: 'type-duplex-mcp-tool-adapter', 'Ability::Agent': 'type-base-ability-manager', A2aCapableRemoteAgent: 'type-a2a-capable-remote-agent', register_remote_agent: { id: 'fn-chain-register-remote-da', method: 'register_remote_agent' } },
         code: 'let call = ToolCall::new(\n    "call-42",\n    "navigation-agent",\n    r#"{\"query\":\"带我去机场\"}"#,\n);\n\nmatch execute_remote_a2a_streaming(&call, Some(session), "navigation-agent").await? {\n    Some(entry) => use_remote_result(entry),\n    None => run_host_fallback(&call).await?,\n}',
         codeLinks: { ToolCall: 'type-tool-call', execute_remote_a2a_streaming: 'fn-execute-remote-a2a-streaming' },
-      },
-    ],
-  },
-
-  {
-    id: 'fn-register-remote-agent',
-    module: '外部接口',
-    name: 'register_remote_agent()（远端 agent 注册）',
-    method: '函数',
-    path: 'crates/openjiuwen-core/src/runner/drunner/remoteclient/remote_agent_registry.rs:23',
-    summary: '把 A2aCapableRemoteAgent facade 按 agent id 写入进程级远端执行 registry，供 Ability::Agent 的 Rust A2A 直连路径查找。',
-    detail: 'register_remote_agent(agent_id, agent) 注册的是“可执行的远端 Agent facade”，不是 A2aRemoteClient 本身，也不是发现器或 Agent Card。registry 类型为进程级 OnceLock<Mutex<HashMap<String, Arc<dyn A2aCapableRemoteAgent>>>>；常见元素是包装 RemoteClient 的 StreamingRemoteAgent。注册只修改内存，不发网络请求。\n\n'
-      + 'agent_id 会先 trim，去掉首尾空白后作为区分大小写的 key；空白 id 静默忽略。相同 key 再注册会替换 registry 中的旧 Arc，不返回旧对象或是否替换。registry 持有强引用；仅当 registry 和其他持有者都释放后，facade 才会析构。若 Mutex 已 poisoned，当前实现也会静默放弃注册而不返回错误。\n\n'
-      + 'get_remote_agent 使用相同的 trim 规则并克隆命中的 Arc。远端 Ability 执行时，Rust 直连路径先按 AgentCard id 查询 registry：未命中或 facade.is_streaming_enabled()=false 时返回 None，让调用方回退宿主分发；命中且允许流式时调用 invoke_streaming。\n\n'
-      + 'unregister_remote_agent 只删除 registry 引用，返回 ()，不会调用 facade.stop()。若需要停止固定 transport，应先 get_remote_agent、await stop()，再 unregister。注册执行 facade 也不会自动把 Agent 暴露给模型；模型可见性仍需通过 BaseAbilityManager::add_agent(openjiuwen AgentCard) 建立，且两侧必须使用同一个 id。',
-    detailLinks: {
-      A2aCapableRemoteAgent: 'type-a2a-capable-remote-agent',
-      A2aRemoteClient: 'type-a2a-remote-client',
-      StreamingRemoteAgent: 'type-streaming-remote-agent',
-      RemoteClient: { id: 'type-a2a-remote-client', def: 'RemoteClient trait' },
-      'Ability::Agent': 'type-base-ability-manager',
-      AgentCard: 'type-agent-card',
-      BaseAbilityManager: 'type-base-ability-manager',
-    },
-    fresh: true,
-    request: [
-      { name: 'agent_id', type: '&str', required: true, desc: 'trim 后作为 registry key；空白值不注册，区分大小写，相同 key 替换旧 facade' },
-      { name: 'agent', type: 'Arc<dyn A2aCapableRemoteAgent>', required: true, link: 'type-a2a-capable-remote-agent', desc: '可执行 facade；通常是 Arc<StreamingRemoteAgent> 擦除为 trait object' },
-    ],
-    response: [
-      { name: '—', type: '()', desc: '没有错误、替换结果或注册句柄；空 id 和 registry 锁失败都会静默返回' },
-    ],
-    defsTitle: 'Registry 操作与能力边界',
-    defs: [
-      {
-        name: '配套函数',
-        path: 'crates/openjiuwen-core/src/runner/drunner/remoteclient/remote_agent_registry.rs:23',
-        desc: '三个函数使用相同的 trim 规则；查询克隆 Arc，注销不调用 stop。',
-        code: 'register_remote_agent(id, facade) → 写入或替换，返回 ()\nget_remote_agent(id)              → Option<Arc<dyn A2aCapableRemoteAgent>>\nunregister_remote_agent(id)       → 删除，返回 ()',
-        codeLinks: { A2aCapableRemoteAgent: 'type-a2a-capable-remote-agent' },
-      },
-      {
-        name: '执行注册与模型暴露',
-        path: 'crates/openjiuwen-core/src/duplexagent/ability/remote_a2a_tool_executor.rs:158',
-        desc: '两类注册不可互相替代，只有 id 对齐时，模型生成的 Agent 工具调用才能命中对应远端 transport。',
-        code: 'BaseAbilityManager::add_agent(openjiuwen AgentCard)\n  → 模型知道“可以调用谁”\n\nregister_remote_agent(id, facade)\n  → 执行器知道“怎样调用远端”',
-        codeLinks: { BaseAbilityManager: 'type-base-ability-manager', AgentCard: 'type-agent-card' },
-      },
-    ],
-    examples: [
-      {
-        text: '假设 client 已经是 Arc<dyn RemoteClient>。先用 StreamingRemoteAgent 包装成统一 facade，再注册；清理时先 stop，随后删除 registry 引用。',
-        links: { RemoteClient: { id: 'type-a2a-remote-client', def: 'RemoteClient trait' }, StreamingRemoteAgent: 'type-streaming-remote-agent', A2aCapableRemoteAgent: 'type-a2a-capable-remote-agent' },
-        code: 'use std::sync::Arc;\nuse openjiuwen_core::runner::drunner::remoteclient::{\n    get_remote_agent,\n    register_remote_agent,\n    unregister_remote_agent,\n    A2aCapableRemoteAgent,\n    StreamingRemoteAgent,\n};\n\nlet agent_id = "navigation-agent";\nlet remote: Arc<dyn A2aCapableRemoteAgent> = Arc::new(\n    StreamingRemoteAgent::new(\n        agent_id.to_string(),\n        true,\n        client,\n    ),\n);\nregister_remote_agent(agent_id, remote);\n\nassert!(get_remote_agent(agent_id).is_some());\nif let Some(remote) = get_remote_agent(agent_id) {\n    remote.stop().await?;\n}\nunregister_remote_agent(agent_id);',
       },
     ],
   },
