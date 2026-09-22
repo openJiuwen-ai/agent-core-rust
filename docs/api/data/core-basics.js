@@ -675,6 +675,8 @@ const DOC_CORE_BASICS = [
     name: 'StatusCode（框架状态码枚举）',
     method: '类型',
     path: 'crates/openjiuwen-core/src/common/exception.rs:7',
+    highlight: true,
+    top: 9,
     summary: '框架状态码枚举（约 270 个变体按模块分段）：code() 数字码 + name() 变体名 + errmsg() 默认错误文案模板。',
     detail: '框架状态码枚举，BaseError 的主语义标识。\n\n'
       + '约 270 个变体按模块分段：Workflow（100xxx）/ Component（101xxx）/ Runner / Tool / SysOperation / Model / A2A / MCP 等；Success=0、Error=-1。\n\n'
