@@ -569,6 +569,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(duplex_handoff_globals)]
     async fn runner_handler_deferred_handoff_trio_mirrors_java() {
         let handler = RunnerA2aAgentHandler::new("navi");
         let id = "handler-deferred-test";

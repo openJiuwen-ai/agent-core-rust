@@ -1309,6 +1309,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial(remote_a2a_cancel_handler)]
     fn cancel_quietly_no_handler_logs_only() {
         // Without an injected handler the cancellation degrades to a log line
         // (non-JNI host). Must not panic, and must not invoke anything.
@@ -1322,6 +1323,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial(remote_a2a_cancel_handler)]
     fn cancel_quietly_forwards_to_injected_handler() {
         // The JNI bridge injects a handler that forwards to Java
         // `Runner.resourceMgr().getAgent(remoteAgentId).cancelRemoteTask`.

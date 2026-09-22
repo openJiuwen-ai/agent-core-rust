@@ -551,6 +551,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(duplex_handoff_globals)]
     async fn after_tool_call_empty_tools_is_noop() {
         // A rail firing for an unrelated tool / no tool result must not touch
         // the settle registry, bridge, or force-finish channel.
@@ -568,6 +569,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(duplex_handoff_globals)]
     async fn after_tool_call_rejected_result_is_noop() {
         // A *rejected* resume (missing fields / rejected) carries a plain
         // `output` without the "已将用户回复送回" marker — no handoff.
@@ -592,6 +594,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(duplex_handoff_globals)]
     async fn after_tool_call_success_registers_settle_bridge_and_force_finish() {
         settle::clear_all();
         async_delegation_bridge_registry::default_registry().clear_for_tests();
@@ -650,6 +653,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(duplex_handoff_globals)]
     async fn after_tool_call_blank_a2a_id_is_noop() {
         let session = delegate_session();
         let mut ctx = AgentCallbackContext::new();
@@ -665,6 +669,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(duplex_handoff_globals)]
     async fn after_tool_call_non_delegate_session_is_noop() {
         // Host (SA) sessions must skip the delegate-only handoff entirely.
         let session = AgentSessionApi::with_id(Some("sa-1"));
