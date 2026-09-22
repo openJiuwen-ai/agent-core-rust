@@ -18,9 +18,17 @@ int main() {
         openjiuwen::Agent agent(runtime, {
             "cpp-tool-demo", "Weather assistant", "Uses a C++ weather tool", "", ""
         });
+        // See react_stream.cpp: `model_client_config` is required for LLM
+        // init, and the top-level `model_name` is what the ReAct loop reads
+        // when building the request body — both must be present.
         const std::string config =
-            std::string{"{\"model_provider\":\"openai\",\"api_base\":\""} + api_base +
-            "\",\"api_key\":\"" + api_key + "\",\"model_name\":\"" + model + "\"}";
+            std::string{"{\"model_name\":\""} + model +
+            "\",\"model_provider\":\"openai\",\"api_base\":\"" + api_base +
+            "\",\"api_key\":\"" + api_key + "\","
+            "\"model_client_config\":{\"client_id\":\"cpp-tool-demo\","
+            "\"client_provider\":\"openai\",\"api_key\":\"" + api_key +
+            "\",\"api_base\":\"" + api_base + "\"},"
+            "\"model_config_obj\":{\"model_name\":\"" + model + "\"}}";
         agent.configure(config);
 
         agent.add_tool({
