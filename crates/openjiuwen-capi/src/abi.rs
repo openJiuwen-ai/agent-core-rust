@@ -86,12 +86,27 @@ pub type OpenJiuwenToolInvokeFn = unsafe extern "C" fn(
 
 pub type OpenJiuwenUserdataDestroyFn = unsafe extern "C" fn(userdata: *mut c_void);
 
+pub type OpenJiuwenTraceFlushFn = unsafe extern "C" fn(
+    userdata: *mut c_void,
+    task_id: OpenJiuwenStringView,
+    spans: OpenJiuwenJsonView,
+);
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct OpenJiuwenToolCallbacks {
     pub struct_size: u32,
     pub userdata: *mut c_void,
     pub invoke: Option<OpenJiuwenToolInvokeFn>,
+    pub destroy: Option<OpenJiuwenUserdataDestroyFn>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct OpenJiuwenTraceCallbacks {
+    pub struct_size: u32,
+    pub userdata: *mut c_void,
+    pub flush: Option<OpenJiuwenTraceFlushFn>,
     pub destroy: Option<OpenJiuwenUserdataDestroyFn>,
 }
 

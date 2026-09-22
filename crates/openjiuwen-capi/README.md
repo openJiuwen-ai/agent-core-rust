@@ -5,7 +5,26 @@ header-only C++17 wrapper. All C and C++ binding code lives in this crate.
 
 The exported names follow the Rust surface where practical:
 `runtime_new/start/stop`, `react_agent_new/configure/invoke/stream/card/add_tool`,
-and `agent_stream_poll/cancel`.
+`agent_stream_poll/cancel`, and the resource, workflow-config, trace, cancel,
+and interaction-response facades described below.
+
+## Additional core capability facades
+
+- `openjiuwen_resource_*` registers callback tools in the process-global Rust
+  `ResourceMgr`. `openjiuwen_react_agent_add_registered_tool` attaches one to
+  an agent by name.
+- `openjiuwen_workflow_*` builds and serializes the Rust `WorkflowConfig` /
+  `WorkflowSpec` representation. It does not claim to execute workflows: the
+  workflow engine is still retained outside the Rust core.
+- `openjiuwen_trace_*` records external spans, pages task IDs, reads task spans,
+  and installs one process-global sidecar callback. Times use Unix epoch
+  milliseconds.
+- `openjiuwen_react_agent_cancel` cancels matching active invocations. A blank
+  task or session ID is a wildcard; task IDs are read from input JSON's
+  `task_id` (or `taskId`) field.
+- `openjiuwen_react_agent_submit_user_input_response` writes JSON interaction
+  input through the session checkpointer so the next run of that session can
+  recover it.
 
 ## Build
 

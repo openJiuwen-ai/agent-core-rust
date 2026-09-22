@@ -65,6 +65,7 @@ typedef struct openjiuwen_error {
 typedef struct openjiuwen_runtime openjiuwen_runtime;
 typedef struct openjiuwen_react_agent openjiuwen_react_agent;
 typedef struct openjiuwen_agent_stream openjiuwen_agent_stream;
+typedef struct openjiuwen_workflow openjiuwen_workflow;
 
 typedef struct openjiuwen_runtime_options {
     uint32_t struct_size;
@@ -109,6 +110,18 @@ typedef struct openjiuwen_tool_callbacks {
     openjiuwen_tool_invoke_fn invoke;
     openjiuwen_userdata_destroy_fn destroy;
 } openjiuwen_tool_callbacks;
+
+typedef void (*openjiuwen_trace_flush_fn)(
+    void* userdata,
+    openjiuwen_string_view task_id,
+    openjiuwen_json_view spans);
+
+typedef struct openjiuwen_trace_callbacks {
+    uint32_t struct_size;
+    void* userdata;
+    openjiuwen_trace_flush_fn flush;
+    openjiuwen_userdata_destroy_fn destroy;
+} openjiuwen_trace_callbacks;
 
 typedef enum openjiuwen_stream_event_type {
     OPENJIUWEN_STREAM_EVENT_CHUNK = 1,
@@ -172,6 +185,20 @@ OPENJIUWEN_API openjiuwen_status openjiuwen_react_agent_add_tool(
     const openjiuwen_tool_card* card,
     const openjiuwen_tool_callbacks* callbacks,
     openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_react_agent_add_registered_tool(
+    openjiuwen_react_agent* agent,
+    openjiuwen_string_view name,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_react_agent_cancel(
+    openjiuwen_react_agent* agent,
+    openjiuwen_string_view task_id,
+    openjiuwen_string_view session_id,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_react_agent_submit_user_input_response(
+    openjiuwen_react_agent* agent,
+    openjiuwen_string_view session_id,
+    openjiuwen_json_view response,
+    openjiuwen_error* error);
 OPENJIUWEN_API openjiuwen_status openjiuwen_react_agent_stream(
     openjiuwen_react_agent* agent,
     openjiuwen_json_view inputs,
@@ -190,6 +217,69 @@ OPENJIUWEN_API openjiuwen_status openjiuwen_agent_stream_cancel(
     openjiuwen_error* error);
 OPENJIUWEN_API void openjiuwen_agent_stream_event_free(openjiuwen_stream_event* event);
 OPENJIUWEN_API void openjiuwen_agent_stream_free(openjiuwen_agent_stream* stream);
+
+/* Process-global ResourceMgr facade. Callback ownership transfers on success. */
+OPENJIUWEN_API openjiuwen_status openjiuwen_resource_register_tool(
+    openjiuwen_runtime* runtime,
+    const openjiuwen_tool_card* card,
+    const openjiuwen_tool_callbacks* callbacks,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_resource_unregister_tool(
+    openjiuwen_runtime* runtime,
+    openjiuwen_string_view name,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_resource_list_tools(
+    openjiuwen_runtime* runtime,
+    openjiuwen_owned_json* output,
+    openjiuwen_error* error);
+
+/* WorkflowConfig/WorkflowSpec builder. Rust workflow execution is not exposed. */
+OPENJIUWEN_API openjiuwen_status openjiuwen_workflow_new(
+    openjiuwen_json_view config,
+    openjiuwen_workflow** output,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_workflow_add_component(
+    openjiuwen_workflow* workflow,
+    openjiuwen_json_view component,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_workflow_add_connect(
+    openjiuwen_workflow* workflow,
+    openjiuwen_string_view source,
+    openjiuwen_string_view target,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_workflow_add_condition_connect(
+    openjiuwen_workflow* workflow,
+    openjiuwen_string_view source,
+    openjiuwen_string_view target,
+    openjiuwen_string_view condition,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_workflow_config(
+    const openjiuwen_workflow* workflow,
+    openjiuwen_owned_json* output,
+    openjiuwen_error* error);
+OPENJIUWEN_API void openjiuwen_workflow_free(openjiuwen_workflow* workflow);
+
+/* Process-global task trace facade. Times are Unix epoch milliseconds. */
+OPENJIUWEN_API openjiuwen_status openjiuwen_trace_record_external_span(
+    openjiuwen_string_view task_id,
+    openjiuwen_string_view trace_id,
+    openjiuwen_string_view name,
+    int64_t start_time_ms,
+    int64_t end_time_ms,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_trace_list_task_ids(
+    size_t offset,
+    size_t limit,
+    openjiuwen_owned_json* output,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_trace_get_task_spans(
+    openjiuwen_string_view task_id,
+    openjiuwen_owned_json* output,
+    openjiuwen_error* error);
+/* Passing NULL unregisters the current flusher. */
+OPENJIUWEN_API openjiuwen_status openjiuwen_trace_register_sidecar_flusher(
+    const openjiuwen_trace_callbacks* callbacks,
+    openjiuwen_error* error);
 
 #ifdef __cplusplus
 }

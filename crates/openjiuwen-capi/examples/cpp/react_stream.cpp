@@ -19,9 +19,20 @@ int main() {
             "cpp-stream-demo", "C++ streaming agent", "C++ to Rust streaming demo", "", ""
         });
 
+        // `model_client_config` is what `ensure_llm` reads to build the LLM
+        // client; without it configuring succeeds but the first run fails with
+        // "model_client_config is required". The top-level `model_name` is a
+        // separate field that the ReAct loop reads when building the request
+        // body (react_agent.rs), so both must be set — a nested config alone
+        // sends an empty `model` and the provider rejects it.
         const std::string config =
-            std::string{"{\"model_provider\":\"openai\",\"api_base\":\""} + api_base +
-            "\",\"api_key\":\"" + api_key + "\",\"model_name\":\"" + model + "\"}";
+            std::string{"{\"model_name\":\""} + model +
+            "\",\"model_provider\":\"openai\",\"api_base\":\"" + api_base +
+            "\",\"api_key\":\"" + api_key + "\","
+            "\"model_client_config\":{\"client_id\":\"cpp-stream-demo\","
+            "\"client_provider\":\"openai\",\"api_key\":\"" + api_key +
+            "\",\"api_base\":\"" + api_base + "\"},"
+            "\"model_config_obj\":{\"model_name\":\"" + model + "\"}}";
         agent.configure(config);
 
         auto stream = agent.stream(R"({"query":"用三句话介绍 openJiuwen"})");
