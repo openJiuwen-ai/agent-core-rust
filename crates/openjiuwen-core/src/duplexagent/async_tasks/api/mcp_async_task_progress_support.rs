@@ -46,6 +46,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(mcp_progress_holder)]
     async fn resolve_prefers_round_tls_over_holder() {
         let id = unique_id("tls");
         let tls_payload = McpAsyncTaskProgressPayload::builder()
@@ -72,6 +73,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(mcp_progress_holder)]
     async fn resolve_polls_holder_when_tls_empty() {
         let id = unique_id("poll");
         react_round_context::bind_task_scope(Some(id.clone()), async {
@@ -91,6 +93,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(mcp_progress_holder)]
     async fn after_settled_clears_holder_and_releases_input_required_latch() {
         let id = unique_id("latch");
         McpAsyncTaskProgressHolder::capture(

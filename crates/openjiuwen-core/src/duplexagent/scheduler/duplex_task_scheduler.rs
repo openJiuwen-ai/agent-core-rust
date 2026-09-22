@@ -1188,6 +1188,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(duplex_handoff_globals)]
     async fn notify_background_completion_fails_deferred_a2a_settle() {
         let s = make_scheduler(false, 5).await;
         let cp = cockpit("sess-1");

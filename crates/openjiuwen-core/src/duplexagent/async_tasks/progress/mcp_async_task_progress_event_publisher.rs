@@ -139,6 +139,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(mcp_progress_holder)]
     async fn publish_dispatches_via_controller_and_captures_holder() {
         let published: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(vec![]));
         let ctrl = RecordingController {
@@ -167,6 +168,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(mcp_progress_holder)]
     async fn publish_registers_latch_when_input_required() {
         let published: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(vec![]));
         let ctrl = RecordingController {
@@ -275,6 +277,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(mcp_progress_holder)]
     async fn publish_resolves_custom_formatter_from_bound_host() {
         let published: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(vec![]));
         let query_texts: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(vec![]));
@@ -312,6 +315,7 @@ mod tests {
     /// `ignore_working_progress` policy on the bound host drops a `working`
     /// round before capture/latch/publish (mirrors Java shouldSkipWorkingProgress).
     #[tokio::test]
+    #[serial_test::serial(mcp_progress_holder)]
     async fn publish_skips_working_when_host_policy_ignores_it() {
         let published: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(vec![]));
         let query_texts: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(vec![]));
