@@ -38,8 +38,12 @@ int main() {
         auto stream = agent.stream(R"({"query":"用三句话介绍 openJiuwen"})");
         while (auto event = stream.poll(std::chrono::seconds(30))) {
             std::cout << event->payload << '\n';
-            if (event->terminal()) break;
+            if (event->terminal()) {
+                return event->type == openjiuwen::StreamEventType::Completed ? 0 : 1;
+            }
         }
+        std::cerr << "Stream closed or polling timed out before completion\n";
+        return 1;
     } catch (const openjiuwen::Error& error) {
         std::cerr << "OpenJiuwen error " << error.code() << ": " << error.what() << '\n';
         return 1;

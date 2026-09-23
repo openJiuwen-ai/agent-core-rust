@@ -2,8 +2,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
+use openjiuwen_core::common::exception::BaseError;
 use openjiuwen_core::foundation::tool::tool_card::ToolCard;
 use openjiuwen_core::session::session::create_agent_session;
+use openjiuwen_core::session::stream::OutputSchema;
 use openjiuwen_core::single_agent::agent_card::AgentCard;
 use openjiuwen_core::single_agent::base::BaseAgent;
 use openjiuwen_core::single_agent::react_agent::ReActAgent;
@@ -284,7 +286,7 @@ pub unsafe fn stream(
 
     let task = agent.runtime.runtime.spawn(async move {
         let mut session = create_agent_session(session_id.as_deref(), Some(&agent_id));
-        let mut stream_rx = match session.take_stream_rx() {
+        let stream_rx = match session.take_stream_rx() {
             Some(rx) => rx,
             None => {
                 let _ = sender_for_task.send(StreamMessage {
@@ -299,65 +301,7 @@ pub unsafe fn stream(
             let mut agent = agent_ref.lock().await;
             agent.react_loop_stream(&mut session, &query).await
         });
-        let abort = agent_task.abort_handle();
-        let mut abort_guard = AbortOnDrop(Some(abort));
-        tokio::pin!(agent_task);
-
-        let result = loop {
-            tokio::select! {
-                chunk = stream_rx.recv() => {
-                    match chunk {
-                        Some(chunk) => {
-                            if sender_for_task.send(StreamMessage {
-                                type_: OpenJiuwenStreamEventType::Chunk,
-                                payload: serde_json::json!({
-                                    "type": chunk.type_,
-                                    "index": chunk.index,
-                                    "payload": chunk.payload,
-                                }),
-                            }).is_err() {
-                                return;
-                            }
-                        }
-                        None => {
-                            break Err("stream channel closed before agent completed".to_string())
-                        }
-                    }
-                }
-                joined = &mut agent_task => {
-                    abort_guard.0 = None;
-                    break match joined {
-                        Ok(Ok(value)) => Ok(value),
-                        Ok(Err(error)) => Err(error.message().to_string()),
-                        Err(error) if error.is_cancelled() => Err("stream cancelled".to_string()),
-                        Err(error) => Err(error.to_string()),
-                    };
-                }
-            }
-        };
-
-        while let Ok(chunk) = stream_rx.try_recv() {
-            let _ = sender_for_task.send(StreamMessage {
-                type_: OpenJiuwenStreamEventType::Chunk,
-                payload: serde_json::json!({
-                    "type": chunk.type_,
-                    "index": chunk.index,
-                    "payload": chunk.payload,
-                }),
-            });
-        }
-
-        let message = match result {
-            Ok(value) => StreamMessage {
-                type_: OpenJiuwenStreamEventType::Completed,
-                payload: value,
-            },
-            Err(message) => StreamMessage {
-                type_: OpenJiuwenStreamEventType::Error,
-                payload: serde_json::json!({"message": message}),
-            },
-        };
-        let _ = sender_for_task.send(message);
+        forward_stream(stream_rx, agent_task, &sender_for_task).await;
         remove_run(&active_for_task, run_id);
     });
 
@@ -377,6 +321,73 @@ pub unsafe fn stream(
         sender,
         abort: task.abort_handle(),
     })
+}
+
+async fn forward_stream(
+    mut stream_rx: tokio::sync::mpsc::Receiver<OutputSchema>,
+    mut agent_task: tokio::task::JoinHandle<Result<serde_json::Value, BaseError>>,
+    sender: &mpsc::Sender<StreamMessage>,
+) {
+    let mut abort_guard = AbortOnDrop(Some(agent_task.abort_handle()));
+    let mut stream_closed = false;
+    let result = loop {
+        tokio::select! {
+            chunk = stream_rx.recv(), if !stream_closed => {
+                match chunk {
+                    Some(chunk) => {
+                        if sender.send(StreamMessage {
+                            type_: OpenJiuwenStreamEventType::Chunk,
+                            payload: serde_json::json!({
+                                "type": chunk.type_,
+                                "index": chunk.index,
+                                "payload": chunk.payload,
+                            }),
+                        }).is_err() {
+                            return;
+                        }
+                    }
+                    None => {
+                        // Dropping the session closes this channel before the
+                        // agent's JoinHandle necessarily becomes ready. Only
+                        // the task result determines success or failure.
+                        stream_closed = true;
+                    }
+                }
+            }
+            joined = &mut agent_task => {
+                abort_guard.0 = None;
+                break match joined {
+                    Ok(Ok(value)) => Ok(value),
+                    Ok(Err(error)) => Err(error.message().to_string()),
+                    Err(error) if error.is_cancelled() => Err("stream cancelled".to_string()),
+                    Err(error) => Err(error.to_string()),
+                };
+            }
+        }
+    };
+
+    while let Ok(chunk) = stream_rx.try_recv() {
+        let _ = sender.send(StreamMessage {
+            type_: OpenJiuwenStreamEventType::Chunk,
+            payload: serde_json::json!({
+                "type": chunk.type_,
+                "index": chunk.index,
+                "payload": chunk.payload,
+            }),
+        });
+    }
+
+    let message = match result {
+        Ok(value) => StreamMessage {
+            type_: OpenJiuwenStreamEventType::Completed,
+            payload: value,
+        },
+        Err(message) => StreamMessage {
+            type_: OpenJiuwenStreamEventType::Error,
+            payload: serde_json::json!({"message": message}),
+        },
+    };
+    let _ = sender.send(message);
 }
 
 fn task_id_from_inputs(inputs: &serde_json::Value) -> String {
@@ -408,5 +419,123 @@ fn join_error(error: tokio::task::JoinError) -> String {
         "agent run cancelled".to_string()
     } else {
         error.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openjiuwen_core::common::exception::{build_error, StatusCode};
+    use serde_json::json;
+
+    async fn finish_after_channel_close(
+        result: Result<serde_json::Value, BaseError>,
+    ) -> Vec<StreamMessage> {
+        let (stream_tx, stream_rx) = tokio::sync::mpsc::channel(2);
+        stream_tx
+            .send(OutputSchema::llm_output("answer"))
+            .await
+            .unwrap();
+        drop(stream_tx);
+        let (finish_tx, finish_rx) = tokio::sync::oneshot::channel();
+        let agent_task = tokio::spawn(async move {
+            finish_rx.await.unwrap();
+            result
+        });
+        let (sender, receiver) = mpsc::channel();
+        let forwarding = forward_stream(stream_rx, agent_task, &sender);
+        tokio::pin!(forwarding);
+
+        // Force EOF to be observed while the agent result is still pending.
+        // No sleep or scheduler-dependent race is needed to reproduce the bug.
+        tokio::select! {
+            biased;
+            _ = &mut forwarding => panic!("channel EOF must not finish the agent run"),
+            _ = std::future::ready(()) => {}
+        }
+        finish_tx.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), forwarding)
+            .await
+            .unwrap();
+        receiver.try_iter().collect()
+    }
+
+    #[tokio::test]
+    async fn closed_stream_waits_for_completed_result() {
+        let result = json!({"output": "answer"});
+        let events = finish_after_channel_close(Ok(result.clone())).await;
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].type_, OpenJiuwenStreamEventType::Chunk);
+        assert_eq!(events[0].payload["payload"]["content"], "answer");
+        assert_eq!(events[1].type_, OpenJiuwenStreamEventType::Completed);
+        assert_eq!(events[1].payload, result);
+    }
+
+    #[tokio::test]
+    async fn closed_stream_preserves_agent_error() {
+        let error = build_error(StatusCode::ToolExecutionError, "tool failed");
+        let expected = error.message().to_string();
+        let events = finish_after_channel_close(Err(error)).await;
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[1].type_, OpenJiuwenStreamEventType::Error);
+        assert_eq!(events[1].payload["message"], expected);
+    }
+
+    #[tokio::test]
+    async fn completed_agent_flushes_buffered_chunks_before_terminal_event() {
+        let (stream_tx, stream_rx) = tokio::sync::mpsc::channel(2);
+        stream_tx
+            .send(OutputSchema::llm_output("first"))
+            .await
+            .unwrap();
+        stream_tx
+            .send(OutputSchema::llm_output("second"))
+            .await
+            .unwrap();
+        let task = tokio::spawn(async { Ok(json!({"output": "firstsecond"})) });
+        let (sender, receiver) = mpsc::channel();
+        // Keep the channel open: completion must not wait for EOF.
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            forward_stream(stream_rx, task, &sender),
+        )
+        .await
+        .unwrap();
+        drop(stream_tx);
+        let events: Vec<_> = receiver.try_iter().collect();
+        assert_eq!(events.len(), 3);
+        assert_eq!(events[0].type_, OpenJiuwenStreamEventType::Chunk);
+        assert_eq!(events[0].payload["payload"]["content"], "first");
+        assert_eq!(events[1].type_, OpenJiuwenStreamEventType::Chunk);
+        assert_eq!(events[1].payload["payload"]["content"], "second");
+        assert_eq!(events[2].type_, OpenJiuwenStreamEventType::Completed);
+    }
+
+    #[tokio::test]
+    async fn closed_stream_preserves_task_panic_and_cancellation() {
+        for cancel in [false, true] {
+            let (stream_tx, stream_rx) = tokio::sync::mpsc::channel(1);
+            drop(stream_tx);
+            let task = tokio::spawn(async { panic!("agent task panicked") });
+            if cancel {
+                task.abort();
+            }
+            let (sender, receiver) = mpsc::channel();
+            tokio::time::timeout(
+                Duration::from_secs(2),
+                forward_stream(stream_rx, task, &sender),
+            )
+            .await
+            .unwrap();
+            let events: Vec<_> = receiver.try_iter().collect();
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0].type_, OpenJiuwenStreamEventType::Error);
+            let message = events[0].payload["message"].as_str().unwrap();
+            assert!(message.contains(if cancel {
+                "stream cancelled"
+            } else {
+                "agent task panicked"
+            }));
+        }
     }
 }

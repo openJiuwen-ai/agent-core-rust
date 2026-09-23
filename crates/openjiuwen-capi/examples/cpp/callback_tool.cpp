@@ -46,8 +46,12 @@ int main() {
             R"({"query":"北京今天温度是多少？如果超过25度提醒我注意防晒。"})");
         while (auto event = stream.poll(std::chrono::seconds(30))) {
             std::cout << event->payload << '\n';
-            if (event->terminal()) break;
+            if (event->terminal()) {
+                return event->type == openjiuwen::StreamEventType::Completed ? 0 : 1;
+            }
         }
+        std::cerr << "Stream closed or polling timed out before completion\n";
+        return 1;
     } catch (const openjiuwen::Error& error) {
         std::cerr << "OpenJiuwen error " << error.code() << ": " << error.what() << '\n';
         return 1;
