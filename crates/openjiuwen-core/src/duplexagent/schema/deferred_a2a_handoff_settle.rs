@@ -309,6 +309,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    #[serial_test::serial(duplex_handoff_globals)]
     async fn register_complete_await_round_trip() {
         let _rx = register("task-A");
         assert!(has_pending("task-A"));
@@ -321,6 +322,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(duplex_handoff_globals)]
     async fn register_concurrent_complete_resolves_awaiter() {
         let _rx = register("task-B");
         let awaiter = tokio::spawn(async { await_result("task-B", Duration::from_secs(2)).await });
@@ -339,6 +341,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(duplex_handoff_globals)]
     async fn await_timeout_returns_none_and_removes() {
         let _rx = register("task-T");
         let v = await_result("task-T", Duration::from_millis(50)).await;
@@ -377,6 +380,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(duplex_handoff_globals)]
     async fn host_task_bind_resolves_outside_task_local() {
         // Do not call clear_all() — it wipes the process-wide pending map and
         // races sibling deferred-settle tests under cargo's parallel runner.

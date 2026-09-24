@@ -426,7 +426,7 @@ mod mcp_tests {
     async fn mcp_tool_invoke_delegates_to_client() {
         let client = Arc::new(MockMcpClient::new("navigation completed"));
         let card = mcp_card();
-        let tool = McpTool::new(client.clone(), card, "test.browser_navigate".to_string());
+        let tool = McpTool::new(client.clone(), card, "test.browser_navigate".to_string(), None);
         let result = tool.invoke(serde_json::json!({"url": "https://example.com"})).await.unwrap();
         assert_eq!(result["result"], "navigation completed");
         assert_eq!(*client.last_tool.lock().unwrap(), Some("browser_navigate".to_string()));
@@ -439,7 +439,7 @@ mod mcp_tests {
         let mut card = mcp_card();
         card.base.name = "test_tool".to_string();
         card.base.description = "test".to_string();
-        let tool = McpTool::new(client.clone(), card, "test.test_tool".to_string());
+        let tool = McpTool::new(client.clone(), card, "test.test_tool".to_string(), None);
         let result = tool.invoke(serde_json::Value::Null).await.unwrap();
         assert!(result["result"] == "ok");
         let args = client.last_args.lock().unwrap().clone().unwrap();
@@ -453,7 +453,7 @@ mod mcp_tests {
         let mut card = mcp_card();
         card.base.name = "test_tool".to_string();
         card.base.description = "test".to_string();
-        let tool = McpTool::new(client, card, "test.test_tool".to_string());
+        let tool = McpTool::new(client, card, "test.test_tool".to_string(), None);
         let chunks = tool.invoke_as_stream(serde_json::json!({})).await;
         assert_eq!(chunks.len(), 1);
         assert!(chunks[0].is_err());
@@ -464,7 +464,7 @@ mod mcp_tests {
     async fn mcp_tool_get_card() {
         let client = Arc::new(MockMcpClient::new("ok"));
         let card = mcp_card();
-        let tool = McpTool::new(client, card, "test.browser_navigate".to_string());
+        let tool = McpTool::new(client, card, "test.browser_navigate".to_string(), None);
         assert_eq!(tool.card().name(), "browser_navigate");
         assert_eq!(tool.card().description(), "Navigate to URL");
     }

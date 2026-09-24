@@ -81,6 +81,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial(mcp_progress_holder)]
     fn capture_peek_poll_clear_lifecycle() {
         let id = unique_id("mcp");
         assert!(McpAsyncTaskProgressHolder::peek(&id).is_none());
@@ -94,6 +95,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial(mcp_progress_holder)]
     fn clear_removes_entry() {
         let id = unique_id("clr");
         McpAsyncTaskProgressHolder::capture(&payload(&id));
@@ -102,6 +104,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial(mcp_progress_holder)]
     fn blank_id_is_noop() {
         McpAsyncTaskProgressHolder::capture(&payload(""));
         assert!(McpAsyncTaskProgressHolder::peek("").is_none());

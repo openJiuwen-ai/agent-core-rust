@@ -1,0 +1,12 @@
+name: Coding runtime contracts
+on:
+  push:
+  pull_request:
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Core and harness checks
+        run: bash scripts/check-coding.sh

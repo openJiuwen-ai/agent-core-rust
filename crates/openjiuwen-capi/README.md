@@ -1,0 +1,51 @@
+# openjiuwen-capi
+
+`openjiuwen-capi` exposes `openjiuwen-core` through a stable C ABI and a
+header-only C++17 wrapper. All C and C++ binding code lives in this crate.
+
+The exported names follow the Rust surface where practical:
+`runtime_new/start/stop`, `react_agent_new/configure/invoke/stream/card/add_tool`,
+`agent_stream_poll/cancel`, and the resource, workflow-config, trace, cancel,
+and interaction-response facades described below.
+
+## Additional core capability facades
+
+- `openjiuwen_resource_*` registers callback tools in the process-global Rust
+  `ResourceMgr`. `openjiuwen_react_agent_add_registered_tool` attaches one to
+  an agent by name.
+- `openjiuwen_workflow_*` builds and serializes the Rust `WorkflowConfig` /
+  `WorkflowSpec` representation. It does not claim to execute workflows: the
+  workflow engine is still retained outside the Rust core.
+- `openjiuwen_trace_*` records external spans, pages task IDs, reads task spans,
+  and installs one process-global sidecar callback. Times use Unix epoch
+  milliseconds.
+- `openjiuwen_react_agent_cancel` cancels matching active invocations. A blank
+  task or session ID is a wildcard; task IDs are read from input JSON's
+  `task_id` (or `taskId`) field.
+- `openjiuwen_react_agent_submit_user_input_response` writes JSON interaction
+  input through the session checkpointer so the next run of that session can
+  recover it.
+
+## Build
+
+```sh
+cargo build -p openjiuwen-capi
+cmake -S crates/openjiuwen-capi -B target/openjiuwen-capi-cmake \
+  -DOPENJIUWEN_CAPI_LIBRARY="$PWD/target/debug/libopenjiuwen_capi.dylib"
+cmake --build target/openjiuwen-capi-cmake
+```
+
+Use `.so` on Linux and `.dll`/the import library on Windows.
+
+## Boundary model
+
+- Rust structs with stable fields map to C structs.
+- `serde_json::Value` maps to `openjiuwen_json_view`/`openjiuwen_owned_json`.
+- Rust-owned buffers must be released with the matching OpenJiuwen free function.
+- C callers must zero-initialize owned output and error structs before first use.
+- C++ tool callbacks transfer their callback object to the agent after
+  `Agent::add_tool` succeeds; it is destroyed with the Rust tool instance.
+- Streaming is pull based. `poll()` returns chunks and one terminal event.
+
+The C++ examples that contact a model read `OPENJIUWEN_API_BASE`,
+`OPENJIUWEN_API_KEY`, and `OPENJIUWEN_MODEL` from the environment.

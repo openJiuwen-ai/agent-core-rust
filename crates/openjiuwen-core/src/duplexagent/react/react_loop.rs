@@ -461,7 +461,14 @@ impl ReactLoop {
         // Java's engine hands out the live object, so the seed above is
         // immediately visible to a concurrent `run_from_pending`/barge that
         // re-fetches `getContext`; write the clone back to mirror that.
-        context_engine.update_context(model_context.session_id(), model_context.clone());
+        let shared_context_key = model_context.session_id().to_string();
+        if let Some(shared) = context_engine.get_context(&shared_context_key).cloned() {
+            super::reactloop::react_context_write_support::merge_remote_progress_from_shared(
+                &mut model_context,
+                &shared,
+            );
+        }
+        context_engine.update_context(&shared_context_key, model_context.clone());
         let tools = ability_manager.list_tool_info();
         // Same ctx-snapshot pattern as `run`: the callback context borrows a
         // clone while `model_context` is owned mutably for the railed call
@@ -503,7 +510,13 @@ impl ReactLoop {
         .map_err(|e| format!("invoke_plan_model_only failed: {}", e))?;
         // Write back again so rail writeback (apply_rail_context) on the clone
         // reaches the engine entry for the pending hand-off.
-        context_engine.update_context(model_context.session_id(), model_context.clone());
+        if let Some(shared) = context_engine.get_context(&shared_context_key).cloned() {
+            super::reactloop::react_context_write_support::merge_remote_progress_from_shared(
+                &mut model_context,
+                &shared,
+            );
+        }
+        context_engine.update_context(&shared_context_key, model_context.clone());
         let ai_message = railed.ok_or_else(|| {
             "invoke_plan_model_only failed: model call skipped by rail (force finish)".to_string()
         })?;
@@ -934,6 +947,14 @@ impl ReactLoop {
         .await;
         if let Some(engine) = context_engine {
             let mut ce = engine.lock().await;
+            if !rrc::is_background_completion_round() {
+                if let Some(shared) = ce.get_context(ua_target.session_id()).cloned() {
+                    super::reactloop::react_context_write_support::merge_remote_progress_from_shared(
+                        &mut ua_target,
+                        &shared,
+                    );
+                }
+            }
             ce.update_context(ua_target.session_id(), ua_target.clone());
         }
         if ua_atomicity {
@@ -989,12 +1010,20 @@ impl ReactLoop {
     pub(crate) async fn sync_engine_after_commit(
         context_engine: Option<&Arc<tokio::sync::Mutex<ContextEngine>>>,
         context_key: &str,
-        model_context: &ModelContext,
+        model_context: &mut ModelContext,
     ) {
         let Some(engine) = context_engine else {
             return;
         };
         let mut ce = engine.lock().await;
+        if !rrc::is_background_completion_round() {
+            if let Some(shared) = ce.get_context(context_key).cloned() {
+                super::reactloop::react_context_write_support::merge_remote_progress_from_shared(
+                    model_context,
+                    &shared,
+                );
+            }
+        }
         ce.update_context(context_key, model_context.clone());
     }
 
@@ -1266,6 +1295,12 @@ impl ReactLoop {
             // finally: write the loop's context back, then save (2c-β-10).
             {
                 let mut ce = context_engine.lock().await;
+                if let Some(shared) = ce.get_context(&context_key).cloned() {
+                    super::reactloop::react_context_write_support::merge_remote_progress_from_shared(
+                        &mut model_context,
+                        &shared,
+                    );
+                }
                 ce.update_context(&context_key, model_context.clone());
                 let _ = ce.save_contexts_for_agent_session(session).await;
             }
@@ -1298,6 +1333,12 @@ impl ReactLoop {
         .await;
         {
             let mut ce = context_engine.lock().await;
+            if let Some(shared) = ce.get_context(&context_key).cloned() {
+                super::reactloop::react_context_write_support::merge_remote_progress_from_shared(
+                    &mut model_context,
+                    &shared,
+                );
+            }
             ce.update_context(&context_key, model_context.clone());
             let _ = ce.save_contexts_for_agent_session(session).await;
         }
@@ -1370,6 +1411,12 @@ impl ReactLoop {
             .await;
             {
                 let mut ce = context_engine.lock().await;
+                if let Some(shared) = ce.get_context(session.session_id()).cloned() {
+                    super::reactloop::react_context_write_support::merge_remote_progress_from_shared(
+                        &mut model_context,
+                        &shared,
+                    );
+                }
                 ce.update_context(session.session_id(), model_context.clone());
             }
             // Same package as execute_loop: preregister before mark_first_a so
@@ -1444,6 +1491,12 @@ impl ReactLoop {
             // finally: write the loop's context back, then save (2c-β-10).
             {
                 let mut ce = context_engine.lock().await;
+                if let Some(shared) = ce.get_context(session.session_id()).cloned() {
+                    super::reactloop::react_context_write_support::merge_remote_progress_from_shared(
+                        &mut model_context,
+                        &shared,
+                    );
+                }
                 ce.update_context(session.session_id(), model_context.clone());
                 let _ = ce.save_contexts_for_agent_session(session).await;
             }
@@ -1476,6 +1529,12 @@ impl ReactLoop {
         .await;
         {
             let mut ce = context_engine.lock().await;
+            if let Some(shared) = ce.get_context(session.session_id()).cloned() {
+                super::reactloop::react_context_write_support::merge_remote_progress_from_shared(
+                    &mut model_context,
+                    &shared,
+                );
+            }
             ce.update_context(session.session_id(), model_context.clone());
             let _ = ce.save_contexts_for_agent_session(session).await;
         }

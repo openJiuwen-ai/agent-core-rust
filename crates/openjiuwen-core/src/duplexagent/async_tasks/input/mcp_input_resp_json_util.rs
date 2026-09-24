@@ -422,6 +422,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(mcp_pending_registry)]
     async fn try_complete_pending_completes_registry() {
         // try_complete_pending resolves the process-wide singleton, so test
         // against it and clean up after.
@@ -475,6 +476,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(mcp_pending_registry)]
     async fn try_complete_pending_rejects_when_probe_finds_terminal_task() {
         let singleton = McpPendingInputRegistry::instance();
         singleton.clear_for_tests();
@@ -508,6 +510,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(mcp_pending_registry)]
     async fn try_complete_pending_succeeds_when_probe_sees_input_required() {
         let singleton = McpPendingInputRegistry::instance();
         singleton.clear_for_tests();

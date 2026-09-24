@@ -22,6 +22,7 @@ use serde_json::Value;
 use crate::duplexagent::base::{DuplexControllerApi, DuplexHostAgent};
 use crate::duplexagent::delegation::in_flight_delegation::InFlightDelegation;
 use crate::duplexagent::delegation::in_flight_delegation_registry::InFlightDelegationRegistry;
+use crate::duplexagent::delegation::superseded_host_task_store::SupersededHostTaskStore;
 use crate::duplexagent::schema::background_delegation_handoff::BackgroundDelegationHandoff;
 use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
 use crate::duplexagent::schema::react_round_context as rrc;
@@ -50,6 +51,16 @@ pub fn has_committed_synthetic_placeholder(
         if InFlightDelegationRegistry::get(session, call_id)
             .is_some_and(|d| d.is_placeholder_committed())
         {
+            return true;
+        }
+        // Rust stores each running ReAct turn in its own ModelContext value.
+        // A newer turn commits the synthetic T/A into the shared engine and
+        // marks this call abandoned, while the older tool callback still sees
+        // its pre-barge context snapshot. Java shares the live ModelContext
+        // object, so its transcript scan sees the just-committed placeholder.
+        // The abandoned-call marker is written only after `commitPlaceholder`
+        // succeeds; use it as the equivalent cross-snapshot proof.
+        if SupersededHostTaskStore::is_abandoned_call(session, call_id) {
             return true;
         }
     }
@@ -152,4 +163,38 @@ pub fn suppress_tool_result_and_force_finish(ctx: &mut AgentCallbackContext) {
     ctx.extra
         .insert(InFlightDelegationKeys::SUPPRESS_TOOL_RESULT.to_string(), Value::Bool(true));
     ctx.request_force_finish(BackgroundDelegationHandoff::force_finish_result().into());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn abandoned_call_proves_placeholder_across_context_snapshots() {
+        let session_id = format!(
+            "placeholder-abandoned-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        );
+        let session = AgentSessionApi::with_id(Some(&session_id));
+        let ctx = AgentCallbackContext::new();
+        assert!(!has_committed_synthetic_placeholder(
+            &ctx,
+            Some(&session),
+            "call-1"
+        ));
+
+        SupersededHostTaskStore::mark(
+            &session,
+            Some("host-1"),
+            Some(&["call-1".to_string()]),
+        );
+        assert!(has_committed_synthetic_placeholder(
+            &ctx,
+            Some(&session),
+            "call-1"
+        ));
+
+        SupersededHostTaskStore::clear_session(&session_id);
+    }
 }

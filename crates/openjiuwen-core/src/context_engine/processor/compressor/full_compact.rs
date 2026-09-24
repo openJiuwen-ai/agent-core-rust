@@ -9,11 +9,9 @@
 //! re-injected with a boundary marker, the recent messages are retained, and
 //! state snapshots (skills / task_status / plan_mode) are re-injected.
 //!
-//! Session-state access (`as_session_state`) is not yet on `ProcessorContext`;
-//! the session-memory and reinjection paths that need it carry `SESSION-TODO`
-//! markers and run best-effort (empty state -> no-op). The
-//! `find_message_index_by_context_message_id` lookup is implemented as a
-//! private best-effort scan over message metadata.
+//! Runtime/product snapshots are read through ProcessorContext::session_state.
+//! Session-memory anchor mutation still has separate SESSION-TODO integration
+//! points; it does not prevent deterministic state reinjection.
 
 // Several utility functions are faithfully ported from Java's
 // FullCompactProcessorUtil even though they are not called from the active
@@ -269,16 +267,9 @@ fn find_message_index_by_context_message_id(
     None
 }
 
-/// Best-effort session-state reader. Returns an empty map because
-/// `ProcessorContext` does not yet expose `SessionState`.
-///
-/// SESSION-TODO: Java's `FullCompactProcessorUtil.getSessionState(context)`
-/// calls `session.getState("context")` on the session ref obtained via
-/// `context.sessionRef()` (only when `context instanceof SessionModelContext`).
-/// Integrator should add `fn as_session_state(&self) -> Option<&dyn SessionState>`
-/// to `ProcessorContext` (read-only), then replace this with the real read.
-fn get_session_state_best_effort(_context: &dyn ProcessorContext) -> HashMap<String, Value> {
-    HashMap::new()
+/// Read the run-local snapshot supplied by the runtime/product adapter.
+fn get_session_state_best_effort(context: &dyn ProcessorContext) -> HashMap<String, Value> {
+    context.session_state()
 }
 
 /// Render a `Value` the way Java's `String.valueOf(Object)` would: `Value::Null`
@@ -886,6 +877,7 @@ pub struct FullCompactProcessor {
     session_memory_intro: String,
     state_reinjector: FullCompactStateReinjector,
     model: Option<Arc<Model>>,
+    require_model_summary: bool,
     model_name: String,
 }
 
@@ -962,9 +954,15 @@ impl FullCompactProcessor {
             session_memory_marker,
             session_memory_intro,
             state_reinjector,
+            require_model_summary: false,
             model,
             model_name,
         })
+    }
+
+    /// Explicit compression reports provider failure instead of a fallback transcript.
+    pub(crate) fn require_model_summary(&mut self) {
+        self.require_model_summary = true;
     }
 
     pub fn config(&self) -> &FullCompactProcessorConfig {
@@ -1208,7 +1206,13 @@ impl FullCompactProcessor {
     async fn generate_summary(&self, messages: &[BaseMessage]) -> String {
         let model = match self.model.as_ref() {
             Some(m) => m,
-            None => return self.build_fallback_summary(messages),
+            None => {
+                return if self.require_model_summary {
+                    String::new()
+                } else {
+                    self.build_fallback_summary(messages)
+                }
+            }
         };
         let prompt_messages = vec![
             system_msg(BASE_COMPACT_PROMPT),
@@ -1221,13 +1225,21 @@ impl FullCompactProcessor {
                 let content = a.content_str().trim().to_string();
                 if content.is_empty() {
                     log::warn!("[FullCompact] LLM returned empty summary, falling back");
-                    return self.build_fallback_summary(messages);
+                    return if self.require_model_summary {
+                        String::new()
+                    } else {
+                        self.build_fallback_summary(messages)
+                    };
                 }
                 format_summary(&content)
             }
             Err(e) => {
                 log::warn!("[FullCompact] LLM summary generation failed: {}", e);
-                self.build_fallback_summary(messages)
+                if self.require_model_summary {
+                    String::new()
+                } else {
+                    self.build_fallback_summary(messages)
+                }
             }
         }
     }
@@ -1589,6 +1601,14 @@ impl FullCompactProcessor {
         }
         let active: HashSet<&str> = builder_names.iter().copied().collect();
         let mut state_messages = Vec::new();
+        // Deterministic constraints must not depend on semantic recall. Keep
+        // their complete values rather than silently truncating a permission.
+        let state = context.session_state();
+        for key in ["project_rules", "todo", "pending_interrupts", "child_runs"] {
+            if let Some(value) = state.get(key) {
+                state_messages.push(self.make_state_message(key, &value.to_string()));
+            }
+        }
         for spec in self.state_reinjector.iter_builders() {
             if !active.contains(spec.name.as_str()) {
                 continue;
@@ -2431,5 +2451,74 @@ mod tests {
         let copied = copy_messages(&original);
         assert_eq!(copied.len(), 1);
         assert_eq!(copied[0].content_str(), "a");
+    }
+}
+
+#[cfg(test)]
+mod coding_state_tests {
+    use super::*;
+    struct RuntimeContext {
+        state: HashMap<String, Value>,
+        messages: Vec<BaseMessage>,
+    }
+    impl ProcessorContext for RuntimeContext {
+        fn session_state(&self) -> HashMap<String, Value> {
+            self.state.clone()
+        }
+        fn messages(&self) -> &[BaseMessage] {
+            &self.messages
+        }
+        fn set_messages(&mut self, messages: Vec<BaseMessage>) {
+            self.messages = messages;
+        }
+        fn session_id(&self) -> &str {
+            "coding"
+        }
+        fn workspace_dir(&self) -> &str {
+            ""
+        }
+        fn as_offload_capable(
+            &mut self,
+        ) -> Option<&mut dyn crate::context_engine::schema::OffloadCapableContext> {
+            None
+        }
+    }
+    #[test]
+    fn coding_state_roundtrip_and_reinjection() {
+        let state: HashMap<String, Value> = HashMap::from([
+            (
+                "project_rules".into(),
+                serde_json::json!(["never write outside workspace"]),
+            ),
+            ("todo".into(), serde_json::json!(["finish pending change"])),
+            (
+                "pending_interrupts".into(),
+                serde_json::json!(["approval-42"]),
+            ),
+            ("child_runs".into(), serde_json::json!(["child-1"])),
+        ]);
+        // Runtime state belongs to the durable snapshot, not the legacy public SessionSnapshot.
+        let restored = serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+        let fresh = RuntimeContext {
+            state: restored,
+            messages: Vec::new(),
+        };
+        let message: BaseMessage =
+            serde_json::from_value(serde_json::json!({"role":"user","content":"continue"}))
+                .unwrap();
+        let processor = FullCompactProcessor::new(FullCompactProcessorConfig::default()).unwrap();
+        let messages = processor.build_reinjected_state_messages(
+            &fresh,
+            std::slice::from_ref(&message),
+            &[],
+            &message,
+            None,
+            &[],
+        );
+        let text = serde_json::to_string(&messages).unwrap();
+        assert!(text.contains("never write outside workspace"));
+        assert!(text.contains("finish pending change"));
+        assert!(text.contains("approval-42"));
+        assert!(text.contains("child-1"));
     }
 }

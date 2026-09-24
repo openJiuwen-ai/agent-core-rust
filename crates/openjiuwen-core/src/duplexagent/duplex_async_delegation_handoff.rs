@@ -306,6 +306,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial(duplex_handoff_globals)]
     fn refresh_bridge_preserves_fields_and_updates_a2a() {
         let mcp = unique("mcp");
         let ds = unique("ds");
@@ -322,6 +323,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial(duplex_handoff_globals)]
     fn refresh_bridge_missing_row_is_noop() {
         let mcp = unique("mcp-missing");
         DuplexAsyncDelegationHandoff::refresh_bridge_a2a_task_id(&mcp, "no-such-ds", "a2a");
@@ -329,6 +331,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial(duplex_handoff_globals)]
     fn a2a_task_id_for_mcp_blank_a2a_returns_none() {
         let mcp = unique("mcp");
         assert!(DuplexAsyncDelegationHandoff::a2a_task_id_for_mcp(&mcp).is_none());
@@ -338,6 +341,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial(duplex_handoff_globals)]
     fn mcp_task_id_for_delegate_session_returns_bridged_mcp() {
         let mcp = unique("mcp");
         let ds = unique("ds");
@@ -366,6 +370,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial(duplex_handoff_globals)]
     fn resolve_delegate_session_prefers_bridge_then_synthesizes() {
         let mcp = unique("mcp");
         let ds = unique("ds");

@@ -471,13 +471,16 @@ pub(crate) async fn apply_outcome(
             // speak-bridge terminal commit (async UI + shared U/A commit +
             // pending cleanup), then registry complete + suppress/force-finish.
             let host = ctx.agent.and_then(|a| a.as_duplex_host_agent());
+            let context_engine = host
+                .and_then(|host| host.duplex_controller_arc())
+                .map(|controller| Arc::clone(controller.context_engine()));
             super::remote_a2a_progress_speak_bridge::handle_terminal_mcp_cancelled_from_tool_result(
                 host,
                 session,
                 mcp_tool_result,
                 mcp_tool_name,
                 mcp_call_id,
-                None,
+                context_engine.as_ref(),
             )
             .await;
             InFlightDelegationRegistry::complete(session, mcp_call_id);
@@ -1306,6 +1309,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial(remote_a2a_cancel_handler)]
     fn cancel_quietly_no_handler_logs_only() {
         // Without an injected handler the cancellation degrades to a log line
         // (non-JNI host). Must not panic, and must not invoke anything.
@@ -1319,6 +1323,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial(remote_a2a_cancel_handler)]
     fn cancel_quietly_forwards_to_injected_handler() {
         // The JNI bridge injects a handler that forwards to Java
         // `Runner.resourceMgr().getAgent(remoteAgentId).cancelRemoteTask`.

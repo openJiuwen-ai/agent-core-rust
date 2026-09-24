@@ -32,8 +32,8 @@ pub struct RailWriteback {
     pub inputs: Option<Value>,
 }
 
-fn by_call() -> &'static Mutex<HashMap<String, RailWriteback>> {
-    static BY_CALL: OnceLock<Mutex<HashMap<String, RailWriteback>>> = OnceLock::new();
+fn by_call() -> &'static Mutex<HashMap<(String, String), RailWriteback>> {
+    static BY_CALL: OnceLock<Mutex<HashMap<(String, String), RailWriteback>>> = OnceLock::new();
     BY_CALL.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -209,7 +209,7 @@ pub fn stash_for_call(call_id: impl Into<String>, writeback: RailWriteback) {
         return;
     }
     if let Ok(mut map) = by_call().lock() {
-        let entry = map.entry(call_id).or_default();
+        let entry = map.entry((scope_key(), call_id)).or_default();
         if writeback.suppress_tool_result {
             entry.suppress_tool_result = true;
         }
@@ -278,7 +278,10 @@ fn take_for_call(call_id: &str) -> Option<RailWriteback> {
     if call_id.trim().is_empty() {
         return None;
     }
-    by_call().lock().ok()?.remove(call_id)
+    by_call()
+        .lock()
+        .ok()?
+        .remove(&(scope_key(), call_id.to_owned()))
 }
 
 /// Drain force-finish intended for the ReactLoop parent ctx (Java
@@ -334,6 +337,9 @@ pub fn clear_scope(task_id: &str) {
     if task_id.trim().is_empty() {
         return;
     }
+    if let Ok(mut m) = by_call().lock() {
+        m.retain(|(scope, _), _| scope != task_id);
+    }
     if let Ok(mut m) = pending_inputs().lock() {
         m.remove(task_id);
     }
@@ -366,8 +372,9 @@ pub fn call_id_from_inputs(inputs: &Value) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn pending_inputs_writeback_replaces_ctx_inputs() {
+    #[tokio::test]
+    async fn pending_inputs_writeback_replaces_ctx_inputs() {
+        crate::duplexagent::schema::react_round_context::bind_task_scope(Some("test:pending_inputs_writeback_replaces_ctx_inputs".into()), async {
         let mut ctx = AgentCallbackContext::default();
         ctx.inputs = serde_json::json!({"messages": [], "response": null});
         stash_inputs(serde_json::json!({
@@ -385,6 +392,7 @@ mod tests {
         let before = ctx.inputs.clone();
         apply_pending_inputs(&mut ctx);
         assert_eq!(ctx.inputs, before);
+    }).await;
     }
 
     /// A Java rail's `ctx.getExtra()` mutations must survive the JNI ctx
@@ -395,63 +403,75 @@ mod tests {
     ///
     /// The pending slot is process-global (like every other channel here), so
     /// drain it first — a sibling test may have left a value behind.
-    #[test]
-    fn pending_extra_writeback_merges_onto_ctx_and_preserves_rust_keys() {
-        let mut ctx = AgentCallbackContext::default();
-        apply_pending_extra(&mut ctx);
-        ctx.extra.clear();
-        ctx.extra
-            .insert("model_call_id".to_string(), Value::from("mc-1"));
+    #[tokio::test]
+    async fn pending_extra_writeback_merges_onto_ctx_and_preserves_rust_keys() {
+        crate::duplexagent::schema::react_round_context::bind_task_scope(
+            Some("test:pending_extra_writeback_merges_onto_ctx_and_preserves_rust_keys".into()),
+            async {
+                let mut ctx = AgentCallbackContext::default();
+                apply_pending_extra(&mut ctx);
+                ctx.extra.clear();
+                ctx.extra
+                    .insert("model_call_id".to_string(), Value::from("mc-1"));
 
-        stash_extra(HashMap::from([(
-            "_da_first_round_plan_emitted".to_string(),
-            Value::Bool(true),
-        )]));
-        apply_pending_extra(&mut ctx);
+                stash_extra(HashMap::from([(
+                    "_da_first_round_plan_emitted".to_string(),
+                    Value::Bool(true),
+                )]));
+                apply_pending_extra(&mut ctx);
 
-        assert_eq!(
-            ctx.extra.get("_da_first_round_plan_emitted"),
-            Some(&Value::Bool(true)),
-            "rail seal must cross back"
-        );
-        assert_eq!(
-            ctx.extra.get("model_call_id"),
-            Some(&Value::from("mc-1")),
-            "merge must not drop rust-owned keys the Java side never carried"
-        );
+                assert_eq!(
+                    ctx.extra.get("_da_first_round_plan_emitted"),
+                    Some(&Value::Bool(true)),
+                    "rail seal must cross back"
+                );
+                assert_eq!(
+                    ctx.extra.get("model_call_id"),
+                    Some(&Value::from("mc-1")),
+                    "merge must not drop rust-owned keys the Java side never carried"
+                );
 
-        // Drained: a second apply changes nothing.
-        let before = ctx.extra.clone();
-        apply_pending_extra(&mut ctx);
-        assert_eq!(ctx.extra, before);
+                // Drained: a second apply changes nothing.
+                let before = ctx.extra.clone();
+                apply_pending_extra(&mut ctx);
+                assert_eq!(ctx.extra, before);
+            },
+        )
+        .await;
     }
 
     /// Model-call rails (`afterModelCall`) have no tool call id, so the extra
     /// writeback must not be gated behind the per-call map.
-    #[test]
-    fn stash_for_call_routes_extra_even_without_a_call_id() {
-        let mut ctx = AgentCallbackContext::default();
-        apply_pending_extra(&mut ctx);
-        ctx.extra.clear();
-        stash_for_call(
-            "",
-            RailWriteback {
-                force_finish: None,
-                suppress_tool_result: false,
-                extra: HashMap::from([(
-                    "stash_for_call_routes_extra_seen".to_string(),
-                    Value::Bool(true),
-                )]),
-                tool_result: None,
-                tool_msg: None,
-                inputs: None,
+    #[tokio::test]
+    async fn stash_for_call_routes_extra_even_without_a_call_id() {
+        crate::duplexagent::schema::react_round_context::bind_task_scope(
+            Some("test:stash_for_call_routes_extra_even_without_a_call_id".into()),
+            async {
+                let mut ctx = AgentCallbackContext::default();
+                apply_pending_extra(&mut ctx);
+                ctx.extra.clear();
+                stash_for_call(
+                    "",
+                    RailWriteback {
+                        force_finish: None,
+                        suppress_tool_result: false,
+                        extra: HashMap::from([(
+                            "stash_for_call_routes_extra_seen".to_string(),
+                            Value::Bool(true),
+                        )]),
+                        tool_result: None,
+                        tool_msg: None,
+                        inputs: None,
+                    },
+                );
+                apply_pending_extra(&mut ctx);
+                assert_eq!(
+                    ctx.extra.get("stash_for_call_routes_extra_seen"),
+                    Some(&Value::Bool(true))
+                );
             },
-        );
-        apply_pending_extra(&mut ctx);
-        assert_eq!(
-            ctx.extra.get("stash_for_call_routes_extra_seen"),
-            Some(&Value::Bool(true))
-        );
+        )
+        .await;
     }
 
     /// A model-call rail's `requestForceFinish` must reach the live Rust ctx.
@@ -573,5 +593,54 @@ mod tests {
             .lock()
             .unwrap()
             .contains_key("task-abandoned"));
+    }
+    #[tokio::test]
+    async fn cancelled_scope_reaps_undrained_writebacks() {
+        use crate::duplexagent::schema::react_round_context as rrc;
+        let result = tokio::time::timeout(
+            std::time::Duration::from_millis(10),
+            rrc::bind_task_scope(Some("task-cancelled-writeback".into()), async {
+                stash_extra(HashMap::from([("left".into(), Value::Bool(true))]));
+                std::future::pending::<()>().await;
+            }),
+        )
+        .await;
+        assert!(result.is_err());
+        assert!(!pending_extra()
+            .lock()
+            .unwrap()
+            .contains_key("task-cancelled-writeback"));
+    }
+    #[tokio::test]
+    async fn identical_tool_call_ids_are_isolated_by_run_scope() {
+        use crate::duplexagent::schema::react_round_context as rrc;
+        rrc::bind_task_scope(Some("tool-owner-a".into()), async {
+            stash_for_call(
+                "same-call",
+                RailWriteback {
+                    tool_result: Some(Value::from("a")),
+                    ..Default::default()
+                },
+            );
+            rrc::bind_task_scope(Some("tool-owner-b".into()), async {
+                stash_for_call(
+                    "same-call",
+                    RailWriteback {
+                        tool_result: Some(Value::from("b")),
+                        ..Default::default()
+                    },
+                );
+                assert_eq!(
+                    take_for_call("same-call").unwrap().tool_result,
+                    Some(Value::from("b"))
+                );
+            })
+            .await;
+            assert_eq!(
+                take_for_call("same-call").unwrap().tool_result,
+                Some(Value::from("a"))
+            );
+        })
+        .await;
     }
 }

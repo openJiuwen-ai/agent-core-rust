@@ -1,0 +1,856 @@
+//! Stable C ABI for `openjiuwen-core` plus header-only C++ wrappers.
+
+mod abi;
+mod agent;
+mod callback_tool;
+mod resource;
+mod runtime;
+mod trace;
+mod workflow;
+
+pub use abi::*;
+pub use agent::{OpenJiuwenAgentStream, OpenJiuwenReactAgent};
+pub use runtime::OpenJiuwenRuntime;
+pub use workflow::OpenJiuwenWorkflow;
+
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::ptr;
+use std::time::Duration;
+
+fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(message) = payload.downcast_ref::<&str>() {
+        (*message).to_string()
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        "Rust panic crossed the OpenJiuwen C API boundary".to_string()
+    }
+}
+
+unsafe fn boundary<F>(error: *mut OpenJiuwenError, body: F) -> i32
+where
+    F: FnOnce() -> Result<i32, (i32, String)>,
+{
+    clear_error(error);
+    match catch_unwind(AssertUnwindSafe(body)) {
+        Ok(Ok(status)) => status,
+        Ok(Err((code, message))) => {
+            set_error(error, code, message);
+            code
+        }
+        Err(payload) => {
+            set_error(error, STATUS_INTERNAL_ERROR, panic_message(payload));
+            STATUS_INTERNAL_ERROR
+        }
+    }
+}
+
+fn invalid(message: impl Into<String>) -> (i32, String) {
+    (STATUS_INVALID_ARGUMENT, message.into())
+}
+
+#[no_mangle]
+pub extern "C" fn openjiuwen_abi_version() -> u32 {
+    ABI_VERSION
+}
+
+#[no_mangle]
+pub extern "C" fn openjiuwen_library_version() -> OpenJiuwenStringView {
+    static VERSION: &str = env!("CARGO_PKG_VERSION");
+    OpenJiuwenStringView {
+        data: VERSION.as_ptr(),
+        size: VERSION.len(),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_owned_string_free(value: *mut OpenJiuwenOwnedString) {
+    if let Some(value) = value.as_mut() {
+        free_owned_string(value);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_owned_json_free(value: *mut OpenJiuwenOwnedJson) {
+    if let Some(value) = value.as_mut() {
+        free_owned_json(value);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_error_free(error: *mut OpenJiuwenError) {
+    clear_error(error);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_owned_json_clone(
+    value: OpenJiuwenJsonView,
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let bytes = view_bytes(value.data, value.size).map_err(|e| (STATUS_INVALID_ARGUMENT, e))?;
+        write_json_bytes(output, bytes).map_err(|e| (STATUS_INVALID_JSON, e))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_error_set_message(
+    error: *mut OpenJiuwenError,
+    code: i32,
+    message: OpenJiuwenStringView,
+) -> i32 {
+    let message = match string_from_view(message) {
+        Ok(message) => message,
+        Err(_) => return STATUS_INVALID_ARGUMENT,
+    };
+    set_error(error, code, message);
+    STATUS_OK
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_runtime_new(
+    options: *const OpenJiuwenRuntimeOptions,
+    output: *mut *mut OpenJiuwenRuntime,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let output = output
+            .as_mut()
+            .ok_or_else(|| invalid("runtime output is null"))?;
+        *output = ptr::null_mut();
+        let options = options.as_ref();
+        let inner = runtime::RuntimeInner::new(options).map_err(|e| (STATUS_INTERNAL_ERROR, e))?;
+        *output = Box::into_raw(Box::new(OpenJiuwenRuntime {
+            inner: std::sync::Arc::new(inner),
+        }));
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_runtime_start(
+    runtime: *mut OpenJiuwenRuntime,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let runtime = runtime.as_ref().ok_or_else(|| invalid("runtime is null"))?;
+        runtime.inner.start();
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_runtime_stop(runtime: *mut OpenJiuwenRuntime) {
+    if let Some(runtime) = runtime.as_ref() {
+        runtime.inner.stop();
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_runtime_free(runtime: *mut OpenJiuwenRuntime) {
+    if !runtime.is_null() {
+        drop(Box::from_raw(runtime));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_react_agent_new(
+    runtime: *mut OpenJiuwenRuntime,
+    card: *const OpenJiuwenAgentCard,
+    output: *mut *mut OpenJiuwenReactAgent,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let runtime = runtime.as_ref().ok_or_else(|| invalid("runtime is null"))?;
+        let card = card.as_ref().ok_or_else(|| invalid("agent card is null"))?;
+        let output = output
+            .as_mut()
+            .ok_or_else(|| invalid("agent output is null"))?;
+        *output = ptr::null_mut();
+        let card = agent::build_agent_card(card).map_err(|e| (STATUS_INVALID_ARGUMENT, e))?;
+        let agent = openjiuwen_core::single_agent::react_agent::ReActAgent::new(card);
+        use openjiuwen_core::single_agent::base::BaseAgent;
+        let id = agent.card().id().to_string();
+        *output = Box::into_raw(Box::new(OpenJiuwenReactAgent {
+            runtime: runtime.inner.clone(),
+            agent: std::sync::Arc::new(tokio::sync::Mutex::new(agent)),
+            id,
+            active_runs: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            next_run_id: std::sync::atomic::AtomicU64::new(1),
+        }));
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_react_agent_configure(
+    agent: *mut OpenJiuwenReactAgent,
+    config: OpenJiuwenJsonView,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let agent = agent.as_ref().ok_or_else(|| invalid("agent is null"))?;
+        agent::configure(agent, config).map_err(|e| (STATUS_INVALID_JSON, e))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_react_agent_invoke(
+    agent: *mut OpenJiuwenReactAgent,
+    inputs: OpenJiuwenJsonView,
+    options: *const OpenJiuwenInvokeOptions,
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let agent = agent.as_ref().ok_or_else(|| invalid("agent is null"))?;
+        let value = agent::invoke(agent, inputs, options.as_ref()).map_err(|message| {
+            let status = if message == "agent run cancelled" {
+                STATUS_CANCELLED
+            } else {
+                STATUS_INTERNAL_ERROR
+            };
+            (status, message)
+        })?;
+        write_json(output, &value).map_err(|e| (STATUS_INTERNAL_ERROR, e))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_react_agent_card(
+    agent: *const OpenJiuwenReactAgent,
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let agent = agent.as_ref().ok_or_else(|| invalid("agent is null"))?;
+        let value = agent::card(agent);
+        write_json(output, &value).map_err(|e| (STATUS_INTERNAL_ERROR, e))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_react_agent_add_tool(
+    agent: *mut OpenJiuwenReactAgent,
+    card: *const OpenJiuwenToolCard,
+    callbacks: *const OpenJiuwenToolCallbacks,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let agent = agent.as_ref().ok_or_else(|| invalid("agent is null"))?;
+        let card = card.as_ref().ok_or_else(|| invalid("tool card is null"))?;
+        let callbacks = callbacks
+            .as_ref()
+            .ok_or_else(|| invalid("tool callbacks are null"))?;
+        agent::add_tool(agent, card, *callbacks).map_err(|e| (STATUS_INVALID_ARGUMENT, e))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_resource_register_tool(
+    runtime: *mut OpenJiuwenRuntime,
+    card: *const OpenJiuwenToolCard,
+    callbacks: *const OpenJiuwenToolCallbacks,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let runtime = runtime.as_ref().ok_or_else(|| invalid("runtime is null"))?;
+        let card = card.as_ref().ok_or_else(|| invalid("tool card is null"))?;
+        let callbacks = callbacks
+            .as_ref()
+            .ok_or_else(|| invalid("tool callbacks are null"))?;
+        resource::register_tool(&runtime.inner, card, *callbacks)
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_resource_unregister_tool(
+    runtime: *mut OpenJiuwenRuntime,
+    name: OpenJiuwenStringView,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let runtime = runtime.as_ref().ok_or_else(|| invalid("runtime is null"))?;
+        let name = string_from_view(name).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        resource::unregister_tool(&runtime.inner, &name)
+            .map_err(|message| (STATUS_NOT_FOUND, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_resource_list_tools(
+    runtime: *mut OpenJiuwenRuntime,
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let runtime = runtime.as_ref().ok_or_else(|| invalid("runtime is null"))?;
+        let value = serde_json::json!(resource::list_tools(&runtime.inner));
+        write_json(output, &value).map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_react_agent_add_registered_tool(
+    agent: *mut OpenJiuwenReactAgent,
+    name: OpenJiuwenStringView,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let agent = agent.as_ref().ok_or_else(|| invalid("agent is null"))?;
+        let name = string_from_view(name).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        agent::add_registered_tool(agent, &name).map_err(|message| (STATUS_NOT_FOUND, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_react_agent_cancel(
+    agent: *mut OpenJiuwenReactAgent,
+    task_id: OpenJiuwenStringView,
+    session_id: OpenJiuwenStringView,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let agent = agent.as_ref().ok_or_else(|| invalid("agent is null"))?;
+        let task_id =
+            string_from_view(task_id).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        let session_id =
+            string_from_view(session_id).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        let cancelled = agent::cancel(agent, &task_id, &session_id)
+            .map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        if cancelled {
+            Ok(STATUS_OK)
+        } else {
+            Err((
+                STATUS_NOT_FOUND,
+                "matching active agent run not found".to_string(),
+            ))
+        }
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_react_agent_submit_user_input_response(
+    agent: *mut OpenJiuwenReactAgent,
+    session_id: OpenJiuwenStringView,
+    response: OpenJiuwenJsonView,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let agent = agent.as_ref().ok_or_else(|| invalid("agent is null"))?;
+        let session_id =
+            string_from_view(session_id).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        let response =
+            json_from_view(response).map_err(|message| (STATUS_INVALID_JSON, message))?;
+        agent::submit_user_input_response(agent, &session_id, response)
+            .map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_workflow_new(
+    config: OpenJiuwenJsonView,
+    output: *mut *mut OpenJiuwenWorkflow,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let output = output
+            .as_mut()
+            .ok_or_else(|| invalid("workflow output is null"))?;
+        *output = ptr::null_mut();
+        let config = json_from_view(config).map_err(|message| (STATUS_INVALID_JSON, message))?;
+        let workflow = workflow::OpenJiuwenWorkflow::from_json(config)
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        *output = Box::into_raw(Box::new(workflow));
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_workflow_add_component(
+    workflow: *mut OpenJiuwenWorkflow,
+    component: OpenJiuwenJsonView,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let workflow = workflow
+            .as_ref()
+            .ok_or_else(|| invalid("workflow is null"))?;
+        let component =
+            json_from_view(component).map_err(|message| (STATUS_INVALID_JSON, message))?;
+        workflow
+            .add_component(component)
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_workflow_add_connect(
+    workflow: *mut OpenJiuwenWorkflow,
+    source: OpenJiuwenStringView,
+    target: OpenJiuwenStringView,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let workflow = workflow
+            .as_ref()
+            .ok_or_else(|| invalid("workflow is null"))?;
+        let source =
+            string_from_view(source).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        let target =
+            string_from_view(target).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        workflow
+            .add_connect(source, target)
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_workflow_add_condition_connect(
+    workflow: *mut OpenJiuwenWorkflow,
+    source: OpenJiuwenStringView,
+    target: OpenJiuwenStringView,
+    condition: OpenJiuwenStringView,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let workflow = workflow
+            .as_ref()
+            .ok_or_else(|| invalid("workflow is null"))?;
+        let source =
+            string_from_view(source).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        let target =
+            string_from_view(target).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        let condition =
+            string_from_view(condition).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        workflow
+            .add_condition_connect(source, target, condition)
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_workflow_config(
+    workflow: *const OpenJiuwenWorkflow,
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let workflow = workflow
+            .as_ref()
+            .ok_or_else(|| invalid("workflow is null"))?;
+        let config = workflow
+            .to_json()
+            .map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        write_json(output, &config).map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_workflow_free(workflow: *mut OpenJiuwenWorkflow) {
+    if !workflow.is_null() {
+        drop(Box::from_raw(workflow));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_trace_record_external_span(
+    task_id: OpenJiuwenStringView,
+    trace_id: OpenJiuwenStringView,
+    name: OpenJiuwenStringView,
+    start_time_ms: i64,
+    end_time_ms: i64,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let task_id =
+            string_from_view(task_id).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        let trace_id =
+            string_from_view(trace_id).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        let name = string_from_view(name).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        trace::record_external_span(task_id, trace_id, name, start_time_ms, end_time_ms)
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_trace_list_task_ids(
+    offset: usize,
+    limit: usize,
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let value = trace::list_task_ids(offset, limit)
+            .map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        write_json(output, &value).map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_trace_get_task_spans(
+    task_id: OpenJiuwenStringView,
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let task_id =
+            string_from_view(task_id).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        let value = trace::task_spans(&task_id)
+            .map_err(|message| (STATUS_INTERNAL_ERROR, message))?
+            .ok_or_else(|| {
+                (
+                    STATUS_NOT_FOUND,
+                    format!("trace task '{task_id}' not found"),
+                )
+            })?;
+        write_json(output, &value).map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_trace_register_sidecar_flusher(
+    callbacks: *const OpenJiuwenTraceCallbacks,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        trace::register_flusher(callbacks.as_ref().copied())
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_react_agent_stream(
+    agent: *mut OpenJiuwenReactAgent,
+    inputs: OpenJiuwenJsonView,
+    options: *const OpenJiuwenInvokeOptions,
+    output: *mut *mut OpenJiuwenAgentStream,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let agent = agent.as_ref().ok_or_else(|| invalid("agent is null"))?;
+        let output = output
+            .as_mut()
+            .ok_or_else(|| invalid("stream output is null"))?;
+        *output = ptr::null_mut();
+        let stream =
+            agent::stream(agent, inputs, options.as_ref()).map_err(|e| (STATUS_INVALID_JSON, e))?;
+        *output = Box::into_raw(Box::new(stream));
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_agent_stream_poll(
+    stream: *mut OpenJiuwenAgentStream,
+    timeout_ms: u64,
+    output: *mut OpenJiuwenStreamEvent,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let stream = stream.as_ref().ok_or_else(|| invalid("stream is null"))?;
+        let output = output
+            .as_mut()
+            .ok_or_else(|| invalid("event output is null"))?;
+        free_owned_json(&mut output.payload);
+        let receiver = stream.receiver.lock().map_err(|_| {
+            (
+                STATUS_INTERNAL_ERROR,
+                "stream receiver lock poisoned".to_string(),
+            )
+        })?;
+        let message = if timeout_ms == 0 {
+            receiver
+                .recv()
+                .map_err(|_| (STATUS_CLOSED, "stream closed".to_string()))?
+        } else {
+            match receiver.recv_timeout(Duration::from_millis(timeout_ms)) {
+                Ok(message) => message,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return Ok(STATUS_TIMEOUT),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Ok(STATUS_CLOSED),
+            }
+        };
+        output.struct_size = std::mem::size_of::<OpenJiuwenStreamEvent>() as u32;
+        output.type_ = message.type_;
+        output.payload = owned_json(&message.payload).map_err(|e| (STATUS_INTERNAL_ERROR, e))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_agent_stream_cancel(
+    stream: *mut OpenJiuwenAgentStream,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let stream = stream.as_ref().ok_or_else(|| invalid("stream is null"))?;
+        stream.abort.abort();
+        let _ = stream.sender.send(agent::StreamMessage {
+            type_: OpenJiuwenStreamEventType::Cancelled,
+            payload: serde_json::json!({"message": "stream cancelled"}),
+        });
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_agent_stream_event_free(event: *mut OpenJiuwenStreamEvent) {
+    if let Some(event) = event.as_mut() {
+        free_owned_json(&mut event.payload);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_agent_stream_free(stream: *mut OpenJiuwenAgentStream) {
+    if !stream.is_null() {
+        drop(Box::from_raw(stream));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_react_agent_free(agent: *mut OpenJiuwenReactAgent) {
+    if !agent.is_null() {
+        drop(Box::from_raw(agent));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn owned_json_roundtrip() {
+        let value = serde_json::json!({"hello": "world"});
+        let mut owned = owned_json(&value).unwrap();
+        let bytes = unsafe { take_owned_json(&mut owned) };
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+            value
+        );
+        assert!(owned.data.is_null());
+    }
+
+    #[test]
+    fn runtime_and_agent_lifecycle() {
+        unsafe {
+            let mut error = OpenJiuwenError::default();
+            let mut runtime = ptr::null_mut();
+            assert_eq!(
+                openjiuwen_runtime_new(ptr::null(), &mut runtime, &mut error),
+                STATUS_OK
+            );
+            assert_eq!(openjiuwen_runtime_start(runtime, &mut error), STATUS_OK);
+
+            let id = b"test-agent";
+            let name = b"Test";
+            let description = b"C API test";
+            let card = OpenJiuwenAgentCard {
+                struct_size: std::mem::size_of::<OpenJiuwenAgentCard>() as u32,
+                id: OpenJiuwenStringView {
+                    data: id.as_ptr(),
+                    size: id.len(),
+                },
+                name: OpenJiuwenStringView {
+                    data: name.as_ptr(),
+                    size: name.len(),
+                },
+                description: OpenJiuwenStringView {
+                    data: description.as_ptr(),
+                    size: description.len(),
+                },
+                input_params: OpenJiuwenJsonView::default(),
+                output_params: OpenJiuwenJsonView::default(),
+            };
+            let mut agent = ptr::null_mut();
+            assert_eq!(
+                openjiuwen_react_agent_new(runtime, &card, &mut agent, &mut error),
+                STATUS_OK
+            );
+            let mut card_json = OpenJiuwenOwnedJson::default();
+            assert_eq!(
+                openjiuwen_react_agent_card(agent, &mut card_json, &mut error),
+                STATUS_OK
+            );
+            let bytes = take_owned_json(&mut card_json);
+            let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(value["id"], "test-agent");
+
+            openjiuwen_react_agent_free(agent);
+            openjiuwen_runtime_stop(runtime);
+            openjiuwen_runtime_free(runtime);
+            openjiuwen_error_free(&mut error);
+        }
+    }
+
+    #[test]
+    fn stream_without_model_reports_terminal_error() {
+        unsafe {
+            let mut error = OpenJiuwenError::default();
+            let mut runtime = ptr::null_mut();
+            assert_eq!(
+                openjiuwen_runtime_new(ptr::null(), &mut runtime, &mut error),
+                STATUS_OK
+            );
+            assert_eq!(openjiuwen_runtime_start(runtime, &mut error), STATUS_OK);
+
+            let id = b"stream-test";
+            let name = b"Stream test";
+            let card = OpenJiuwenAgentCard {
+                struct_size: std::mem::size_of::<OpenJiuwenAgentCard>() as u32,
+                id: OpenJiuwenStringView {
+                    data: id.as_ptr(),
+                    size: id.len(),
+                },
+                name: OpenJiuwenStringView {
+                    data: name.as_ptr(),
+                    size: name.len(),
+                },
+                description: OpenJiuwenStringView::default(),
+                input_params: OpenJiuwenJsonView::default(),
+                output_params: OpenJiuwenJsonView::default(),
+            };
+            let mut agent = ptr::null_mut();
+            assert_eq!(
+                openjiuwen_react_agent_new(runtime, &card, &mut agent, &mut error),
+                STATUS_OK
+            );
+
+            let inputs = br#"{"query":"hello"}"#;
+            let mut stream = ptr::null_mut();
+            assert_eq!(
+                openjiuwen_react_agent_stream(
+                    agent,
+                    OpenJiuwenJsonView {
+                        data: inputs.as_ptr(),
+                        size: inputs.len(),
+                    },
+                    ptr::null(),
+                    &mut stream,
+                    &mut error,
+                ),
+                STATUS_OK
+            );
+            let mut terminal = None;
+            for _ in 0..8 {
+                let mut event = OpenJiuwenStreamEvent::default();
+                let status = openjiuwen_agent_stream_poll(stream, 2_000, &mut event, &mut error);
+                assert_eq!(status, STATUS_OK);
+                if event.type_ != OpenJiuwenStreamEventType::Chunk {
+                    terminal = Some(event.type_);
+                }
+                openjiuwen_agent_stream_event_free(&mut event);
+                if terminal.is_some() {
+                    break;
+                }
+            }
+            assert_eq!(terminal, Some(OpenJiuwenStreamEventType::Error));
+
+            openjiuwen_agent_stream_free(stream);
+            openjiuwen_react_agent_free(agent);
+            openjiuwen_runtime_free(runtime);
+            openjiuwen_error_free(&mut error);
+        }
+    }
+
+    #[test]
+    fn workflow_and_trace_facades_roundtrip() {
+        unsafe {
+            trace::clear_for_test();
+            let mut error = OpenJiuwenError::default();
+            let config = br#"{"card":{"id":"wf-test"}}"#;
+            let mut workflow = ptr::null_mut();
+            assert_eq!(
+                openjiuwen_workflow_new(
+                    OpenJiuwenJsonView {
+                        data: config.as_ptr(),
+                        size: config.len(),
+                    },
+                    &mut workflow,
+                    &mut error,
+                ),
+                STATUS_OK
+            );
+
+            let component = br#"{"id":"node-1","type":"input"}"#;
+            assert_eq!(
+                openjiuwen_workflow_add_component(
+                    workflow,
+                    OpenJiuwenJsonView {
+                        data: component.as_ptr(),
+                        size: component.len(),
+                    },
+                    &mut error,
+                ),
+                STATUS_OK
+            );
+            let mut output = OpenJiuwenOwnedJson::default();
+            assert_eq!(
+                openjiuwen_workflow_config(workflow, &mut output, &mut error),
+                STATUS_OK
+            );
+            let value: serde_json::Value =
+                serde_json::from_slice(&take_owned_json(&mut output)).unwrap();
+            assert_eq!(value["spec"]["comp_configs"]["node-1"]["type"], "input");
+            openjiuwen_workflow_free(workflow);
+
+            let task_id = b"task-1";
+            let trace_id = b"trace-1";
+            let name = b"external";
+            assert_eq!(
+                openjiuwen_trace_record_external_span(
+                    OpenJiuwenStringView {
+                        data: task_id.as_ptr(),
+                        size: task_id.len(),
+                    },
+                    OpenJiuwenStringView {
+                        data: trace_id.as_ptr(),
+                        size: trace_id.len(),
+                    },
+                    OpenJiuwenStringView {
+                        data: name.as_ptr(),
+                        size: name.len(),
+                    },
+                    100,
+                    125,
+                    &mut error,
+                ),
+                STATUS_OK
+            );
+            assert_eq!(
+                openjiuwen_trace_get_task_spans(
+                    OpenJiuwenStringView {
+                        data: task_id.as_ptr(),
+                        size: task_id.len(),
+                    },
+                    &mut output,
+                    &mut error,
+                ),
+                STATUS_OK
+            );
+            let spans: serde_json::Value =
+                serde_json::from_slice(&take_owned_json(&mut output)).unwrap();
+            assert_eq!(spans[0]["elapsed_time_ms"], 25);
+            openjiuwen_error_free(&mut error);
+        }
+    }
+}

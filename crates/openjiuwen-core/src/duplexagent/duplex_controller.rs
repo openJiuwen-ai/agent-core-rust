@@ -2248,6 +2248,104 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stream_parallel_ends_on_handoff_round_task_completion() {
+        // Regression verification of the Java round-end guarantee that makes
+        // the A2A executor's AGENT_END grace unnecessary: a barge/handoff
+        // round ends with a TASK_COMPLETION chunk whose payload carries a
+        // NON-SETTLING handoff result (background_delegation_handoff). The
+        // pipeline stamps it with the round task id (= stream_task_id, see
+        // RoutingEventHandler), and ParallelControllerStream must treat it as
+        // end-of-stream — so the A2A driver breaks on Ok(None) and settles
+        // via the deferred/U*d chain instead of waiting for the 2s grace.
+        let ctrl = Arc::new(make_controller().await);
+        let agent_id = ctrl.card().id().to_string();
+        let session_id = "stream-handoff-sid";
+        let session = Arc::new(TaskScopedAgentSessionApi::from_inner(Arc::new(
+            AgentSessionApi::with_id(Some(session_id)),
+        )));
+        ctrl.event_queue()
+            .subscribe(&agent_id, session_id)
+            .await
+            .unwrap();
+
+        // Executor that mimics the barge handoff round end: TASK_COMPLETION
+        // with a non-settling handoff result payload.
+        struct HandoffRoundExecutor;
+        #[async_trait]
+        impl crate::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor
+            for HandoffRoundExecutor
+        {
+            async fn execute_ability(
+                &self,
+                _task_id: &str,
+                _session: Arc<TaskScopedAgentSessionApi>,
+            ) -> Result<Vec<ControllerOutputChunk>, String> {
+                Ok(vec![ControllerOutputChunk::new(
+                    0,
+                    crate::controller::schema::controller_output::ControllerOutputPayload::task_completion(
+                        vec![crate::controller::schema::data_frame::DataFrame::json(json!({
+                            "result_type": "background_delegation_handoff",
+                            "output": "handoff close"
+                        }))],
+                    ),
+                )
+                .with_last_chunk()])
+            }
+        }
+        ctrl.add_task_executor("react", Arc::new(HandoffRoundExecutor))
+            .await;
+
+        let (handler, _react_loop) = make_routing_handler(&ctrl).await;
+        ctrl.set_event_handler(Arc::new(handler)).await;
+        ctrl.start().await;
+
+        let inputs = InputEvent::from_text("barge");
+        let mut stream = Arc::clone(&ctrl)
+            .stream(inputs, Arc::clone(&session), None)
+            .await
+            .expect("stream opens");
+
+        use futures::StreamExt;
+        // The round-end TASK_COMPLETION chunk is yielded once, stamped with
+        // the round task id (= stream_task_id)…
+        let yielded = stream.next().await.expect("next ok").expect("chunk yielded");
+        assert_eq!(
+            yielded.controller_payload.type_, "task_completion",
+            "handoff round still ends with a TASK_COMPLETION chunk"
+        );
+        assert!(
+            yielded
+                .controller_payload
+                .metadata
+                .as_ref()
+                .and_then(|m| m.get(parallel_support::TASK_ID_METADATA_KEY))
+                .and_then(|v| v.as_str())
+                .is_some(),
+            "chunk stamped with the round task id (= stream_task_id)"
+        );
+        // …and then the stream ENDS (finish_after_next). The A2A driver loop
+        // breaks on Ok(None) — no AGENT_END grace involved.
+        assert!(
+            stream.next().await.expect("next ok").is_none(),
+            "parallel stream must end after the round-end terminal chunk"
+        );
+        // Ref release runs through the spawned finish_stream — poll briefly
+        // (same pattern as the drop-based ref test).
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            if SessionStreamRefRegistry::get_ref_count(session_id) == 0 {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "stream ref released when the stream ended on the terminal chunk"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        ctrl.stop().await;
+    }
+
+    #[tokio::test]
     async fn stream_non_parallel_drains_completion_signal() {
         // Non-parallel branch (java `super.stream` fallback): no react task
         // is created (NoOpEventHandler), so `ensure_session_completion_signal`

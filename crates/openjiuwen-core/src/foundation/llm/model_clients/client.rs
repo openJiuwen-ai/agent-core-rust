@@ -135,6 +135,9 @@ pub fn messages_to_log_json(messages: &[BaseMessage]) -> String {
 /// Trait for LLM model clients.
 #[async_trait]
 pub trait BaseModelClient: Send + Sync {
+    /// Optional durable-runtime diagnostics. Existing client implementations require no changes.
+    fn enable_runtime_diagnostics(&mut self) {}
+
     async fn invoke(
         &self,
         model: &str,
@@ -412,6 +415,7 @@ pub struct OpenAIModelClient {
     model_config: ModelRequestConfig,
     model_client_config: ModelClientConfig,
     http_client: reqwest::Client,
+    runtime_diagnostics: bool,
 }
 
 impl OpenAIModelClient {
@@ -454,6 +458,7 @@ impl OpenAIModelClient {
             model_config,
             model_client_config,
             http_client,
+            runtime_diagnostics: false,
         })
     }
 
@@ -677,14 +682,7 @@ impl OpenAIModelClient {
                 .collect()
         });
 
-        let usage = response_json.get("usage").map(|u| {
-            crate::foundation::llm::usage::UsageMetadata::new(
-                u.get("prompt_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
-                u.get("completion_tokens")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0),
-            )
-        });
+        let usage = response_json.get("usage").map(Self::parse_usage_metadata);
 
         Ok(AssistantMessage {
             role: "assistant".to_string(),
@@ -707,10 +705,177 @@ impl OpenAIModelClient {
             parser_content: None,
         })
     }
+
+    /// Normalize usage returned by OpenAI-compatible providers.
+    ///
+    /// OpenAI and vLLM expose prompt-cache hits as
+    /// `prompt_tokens_details.cached_tokens`. Some compatible gateways use
+    /// the Responses-style `input_tokens_details` object; DeepSeek and some
+    /// gateways expose a top-level cache-hit/cache-read counter. Keep those
+    /// aliases here so both streaming and non-streaming calls feed the same
+    /// durable usage metadata.
+    fn parse_usage_metadata(
+        usage: &serde_json::Value,
+    ) -> crate::foundation::llm::usage::UsageMetadata {
+        let input_tokens = usage
+            .get("prompt_tokens")
+            .or_else(|| usage.get("input_tokens"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let output_tokens = usage
+            .get("completion_tokens")
+            .or_else(|| usage.get("output_tokens"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let cache_tokens = [
+            "/prompt_tokens_details/cached_tokens",
+            "/prompt_tokens_details/cache_read_tokens",
+            "/input_tokens_details/cached_tokens",
+            "/input_tokens_details/cache_read_tokens",
+            "/prompt_cache_hit_tokens",
+            "/cache_read_input_tokens",
+            "/cache_read_tokens",
+            "/cached_tokens",
+            "/cache_tokens",
+        ]
+        .iter()
+        .find_map(|pointer| usage.pointer(pointer).and_then(|v| v.as_u64()))
+        .unwrap_or(0)
+        .min(input_tokens);
+        let mut metadata =
+            crate::foundation::llm::usage::UsageMetadata::new(input_tokens, output_tokens);
+        metadata.total_tokens = usage
+            .get("total_tokens")
+            .and_then(|v| v.as_u64())
+            .filter(|total| *total > 0)
+            .unwrap_or(input_tokens.saturating_add(output_tokens));
+        metadata.cache_tokens = cache_tokens;
+        metadata
+    }
+}
+
+/// Structured, credential-free errors; response bodies and request URLs can
+/// contain secrets and must not be copied into checkpoints or event payloads.
+fn provider_http_error(status: reqwest::StatusCode) -> BaseError {
+    crate::common::exception::build_error_with_params(
+        StatusCode::ModelCallFailed,
+        format!("LLM HTTP error {}", status.as_u16()),
+        std::collections::HashMap::from([
+            ("http_status".into(), serde_json::json!(status.as_u16())),
+            (
+                "retriable".into(),
+                serde_json::json!(
+                    status.as_u16() == 429 || status.as_u16() == 408 || status.is_server_error()
+                ),
+            ),
+        ]),
+    )
+}
+
+fn classify_provider_http_error(
+    status: reqwest::StatusCode,
+    body: &serde_json::Value,
+) -> BaseError {
+    let mut error = provider_http_error(status);
+    // Only persist fixed categories. Provider messages may echo prompts or secrets.
+    let code = body
+        .pointer("/error/code")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let message = body
+        .pointer("/error/message")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+        .to_lowercase();
+    let reason = match code {
+        "tool_use_failed" | "tool_call_generation_failed" => Some("tool_generation_failed"),
+        "unsupported_parameter" | "unsupported_value" => Some("unsupported_parameter"),
+        "invalid_function_parameters" | "invalid_tool_schema" => Some("invalid_tool_schema"),
+        "model_not_found" => Some("model_not_found"),
+        "context_length_exceeded" => Some("context_length_exceeded"),
+        "content_filter" | "content_policy_violation" => Some("content_policy_violation"),
+        _ if message.contains("invalid schema") => Some("invalid_tool_schema"),
+        _ if message.contains("tool_calls")
+            && (message.contains("tool_call_id") || message.contains("must be followed")) =>
+        {
+            Some("invalid_tool_history")
+        }
+        _ => None,
+    };
+    if let Some(reason) = reason {
+        let mut params = error.params().clone();
+        params.insert("provider_reason".into(), serde_json::json!(reason));
+        if reason == "tool_generation_failed" && status.as_u16() == 400 {
+            params.insert("retriable".into(), serde_json::json!(true));
+        }
+        error = crate::common::exception::build_error_with_params(
+            StatusCode::ModelCallFailed,
+            error.message(),
+            params,
+        );
+    }
+    error
+}
+
+async fn provider_response_error(mut response: reqwest::Response) -> BaseError {
+    let status = response.status();
+    let mut bytes = Vec::new();
+    // Bound diagnostic parsing and discard raw bodies after classification.
+    while let Ok(Some(chunk)) = response.chunk().await {
+        if bytes.len() + chunk.len() > 16384 {
+            break;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let body = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+    classify_provider_http_error(status, &body)
+}
+fn provider_transport_error(error: &reqwest::Error) -> BaseError {
+    crate::common::exception::build_error_with_params(
+        StatusCode::ModelCallFailed,
+        "LLM transport failed",
+        std::collections::HashMap::from([(
+            "retriable".into(),
+            serde_json::json!(error.is_timeout() || error.is_connect() || error.is_body()),
+        )]),
+    )
+}
+
+fn transport_error(error: reqwest::Error, runtime: bool, operation: &str) -> BaseError {
+    if runtime {
+        return provider_transport_error(&error);
+    }
+    log::error!("LLM {}: {}", operation, error);
+    build_error_with_cause(
+        StatusCode::ModelCallFailed,
+        format!("LLM {}: {}", operation, error),
+        error,
+    )
+}
+async fn response_error(response: reqwest::Response, runtime: bool, streaming: bool) -> BaseError {
+    if runtime {
+        return provider_response_error(response).await;
+    }
+    let status = response.status();
+    let body = response.text().await.unwrap_or_default();
+    let label = if streaming {
+        "LLM API stream error"
+    } else {
+        "LLM API error"
+    };
+    log::error!("{}: status={}, body={}", label, status, body);
+    build_error(
+        StatusCode::ModelCallFailed,
+        format!("{}: status={}, body={}", label, status, body),
+    )
 }
 
 #[async_trait]
 impl BaseModelClient for OpenAIModelClient {
+    fn enable_runtime_diagnostics(&mut self) {
+        self.runtime_diagnostics = true;
+    }
+
     async fn invoke(
         &self,
         model: &str,
@@ -720,23 +885,13 @@ impl BaseModelClient for OpenAIModelClient {
         let body = self.build_request_body(model, messages, tools, false);
         let request = self.build_request(&body);
 
-        let response = request.send().await.map_err(|e| {
-            log::error!("LLM invoke request failed: {}", e);
-            build_error_with_cause(
-                StatusCode::ModelCallFailed,
-                format!("LLM invoke request failed: {}", e),
-                e,
-            )
-        })?;
+        let response = request
+            .send()
+            .await
+            .map_err(|e| transport_error(e, self.runtime_diagnostics, "invoke request failed"))?;
 
         if !response.status().is_success() {
-            let status = response.status();
-            let error_text = response.text().await.unwrap_or_default();
-            log::error!("LLM API error: status={}, body={}", status, error_text);
-            return Err(build_error(
-                StatusCode::ModelCallFailed,
-                format!("LLM API error: status={}, body={}", status, error_text),
-            ));
+            return Err(response_error(response, self.runtime_diagnostics, false).await);
         }
 
         let response_json: serde_json::Value = response.json().await.map_err(|e| {
@@ -772,23 +927,13 @@ impl BaseModelClient for OpenAIModelClient {
             self.build_request_body_with_config(model, messages, tools, false, &request_config);
         let request = self.build_request(&body);
 
-        let response = request.send().await.map_err(|e| {
-            log::error!("LLM invoke request failed: {}", e);
-            build_error_with_cause(
-                StatusCode::ModelCallFailed,
-                format!("LLM invoke request failed: {}", e),
-                e,
-            )
-        })?;
+        let response = request
+            .send()
+            .await
+            .map_err(|e| transport_error(e, self.runtime_diagnostics, "invoke request failed"))?;
 
         if !response.status().is_success() {
-            let status = response.status();
-            let error_text = response.text().await.unwrap_or_default();
-            log::error!("LLM API error: status={}, body={}", status, error_text);
-            return Err(build_error(
-                StatusCode::ModelCallFailed,
-                format!("LLM API error: status={}, body={}", status, error_text),
-            ));
+            return Err(response_error(response, self.runtime_diagnostics, false).await);
         }
 
         let response_json: serde_json::Value = response.json().await.map_err(|e| {
@@ -815,25 +960,20 @@ impl BaseModelClient for OpenAIModelClient {
             self.build_request_body_with_config(model, messages, tools, true, &request_config);
         let request = self.build_request(&body);
 
+        let runtime_diagnostics = self.runtime_diagnostics;
         // Use reqwest's built-in SSE stream support via bytes_stream
         let stream = async_stream::stream! {
             let response = request.send().await;
             let response = match response {
                 Ok(r) => r,
                 Err(e) => {
-                    log::error!("LLM stream request failed: {}", e);
-                    yield Err(build_error_with_cause(StatusCode::ModelCallFailed,
-                        format!("LLM stream request failed: {}", e), e));
+                    yield Err(transport_error(e, runtime_diagnostics, "stream request failed"));
                     return;
                 }
             };
 
             if !response.status().is_success() {
-                let status = response.status();
-                let error_text = response.text().await.unwrap_or_default();
-                log::error!("LLM API stream error: status={}, body={}", status, error_text);
-                yield Err(build_error(StatusCode::ModelCallFailed,
-                    format!("LLM API stream error: status={}, body={}", status, error_text)));
+                yield Err(response_error(response, runtime_diagnostics, true).await);
                 return;
             }
 
@@ -848,9 +988,7 @@ impl BaseModelClient for OpenAIModelClient {
                 let bytes = match chunk_result {
                     Ok(b) => b,
                     Err(e) => {
-                        log::error!("LLM stream read error: {}", e);
-                        yield Err(build_error_with_cause(StatusCode::ModelCallFailed,
-                            format!("LLM stream read error: {}", e), e));
+                        yield Err(transport_error(e, runtime_diagnostics, "stream read error"));
                         return;
                     }
                 };
@@ -923,10 +1061,7 @@ impl BaseModelClient for OpenAIModelClient {
                             }
 
                             if let Some(usage) = json.get("usage") {
-                                let metadata = crate::foundation::llm::usage::UsageMetadata::new(
-                                    usage.get("prompt_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
-                                    usage.get("completion_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
-                                );
+                                let metadata = OpenAIModelClient::parse_usage_metadata(usage);
                                 yield Ok(AssistantMessageChunk {
                                     content: None,
                                     reasoning_content: None,
@@ -1055,9 +1190,7 @@ mod tests {
         assert!(line.contains("model_call_id=mid-fg-1"));
         assert!(line.contains("taskId=task-1"));
         assert!(line.contains(r#"messages=[{"role":"user","content":"hello"}]"#));
-        assert!(line.contains(
-            r#"tools=[{"type":"function","function":{"name":"poi_search"}}]"#
-        ));
+        assert!(line.contains(r#"tools=[{"type":"function","function":{"name":"poi_search"}}]"#));
     }
 
     /// Mirrors java
@@ -1075,15 +1208,7 @@ mod tests {
 
     #[test]
     fn format_wire_in_background_round_sets_fg_false() {
-        let line = format_wire_in(
-            false,
-            "bg_model",
-            "OpenAI",
-            "mid-bg",
-            "task-bg",
-            "[]",
-            "[]",
-        );
+        let line = format_wire_in(false, "bg_model", "OpenAI", "mid-bg", "task-bg", "[]", "[]");
         assert!(line.contains("fg=false"));
         assert!(line.contains("model_name=bg_model"));
         assert!(line.contains("model_call_id=mid-bg"));
@@ -1313,6 +1438,125 @@ mod tests {
             false,
             &ModelRequestConfig::new("gpt-4"),
         );
-        assert!(body.get("tool_choice").is_none(), "no tool_choice without tools");
+        assert!(
+            body.get("tool_choice").is_none(),
+            "no tool_choice without tools"
+        );
+    }
+
+    #[test]
+    fn parse_usage_metadata_preserves_prompt_cache_hits() {
+        let usage = serde_json::json!({
+            "prompt_tokens": 100,
+            "completion_tokens": 20,
+            "total_tokens": 120,
+            "prompt_tokens_details": {"cached_tokens": 75}
+        });
+
+        let metadata = OpenAIModelClient::parse_usage_metadata(&usage);
+
+        assert_eq!(metadata.input_tokens, 100);
+        assert_eq!(metadata.output_tokens, 20);
+        assert_eq!(metadata.total_tokens, 120);
+        assert_eq!(metadata.cache_tokens, 75);
+    }
+
+    #[test]
+    fn parse_usage_metadata_accepts_compatible_cache_aliases_and_clamps_hits() {
+        for usage in [
+            serde_json::json!({
+                "input_tokens": 80,
+                "output_tokens": 5,
+                "input_tokens_details": {"cached_tokens": 48}
+            }),
+            serde_json::json!({
+                "prompt_tokens": 80,
+                "completion_tokens": 5,
+                "prompt_cache_hit_tokens": 48,
+                "prompt_cache_miss_tokens": 32
+            }),
+        ] {
+            let metadata = OpenAIModelClient::parse_usage_metadata(&usage);
+            assert_eq!(metadata.input_tokens, 80);
+            assert_eq!(metadata.output_tokens, 5);
+            assert_eq!(metadata.total_tokens, 85);
+            assert_eq!(metadata.cache_tokens, 48);
+        }
+
+        let malformed = serde_json::json!({
+            "prompt_tokens": 10,
+            "completion_tokens": 1,
+            "prompt_tokens_details": {"cached_tokens": 99}
+        });
+        assert_eq!(
+            OpenAIModelClient::parse_usage_metadata(&malformed).cache_tokens,
+            10
+        );
+    }
+
+    #[test]
+    fn invoke_response_carries_cache_hits_into_assistant_usage() {
+        let response = serde_json::json!({
+            "choices": [{
+                "message": {"role": "assistant", "content": "ok"},
+                "finish_reason": "stop"
+            }],
+            "usage": {
+                "prompt_tokens": 40,
+                "completion_tokens": 2,
+                "total_tokens": 42,
+                "prompt_tokens_details": {"cached_tokens": 30}
+            }
+        });
+
+        let message = OpenAIModelClient::parse_invoke_response(&response).unwrap();
+        let usage = message.usage_metadata.unwrap();
+        assert_eq!(usage.input_tokens, 40);
+        assert_eq!(usage.cache_tokens, 30);
+    }
+}
+
+#[cfg(test)]
+mod coding_provider_errors {
+    use super::*;
+    #[test]
+    fn http_400_diagnostics_are_safe_and_only_generation_errors_retry() {
+        let status = reqwest::StatusCode::BAD_REQUEST;
+        for (code, reason, retry) in [
+            ("tool_use_failed", "tool_generation_failed", true),
+            ("invalid_function_parameters", "invalid_tool_schema", false),
+            ("unsupported_parameter", "unsupported_parameter", false),
+        ] {
+            let error = classify_provider_http_error(
+                status,
+                &serde_json::json!({
+                    "error":{"code":code,"message":"api_key=secret private project contents"}
+                }),
+            );
+            assert_eq!(error.params()["provider_reason"], serde_json::json!(reason));
+            assert_eq!(error.params()["retriable"], serde_json::json!(retry));
+            assert!(!format!("{error:?}").contains("secret"));
+        }
+        let error = classify_provider_http_error(
+            status,
+            &serde_json::json!({"error":{"code":"secret","message":"secret"}}),
+        );
+        assert!(!error.params().contains_key("provider_reason"));
+        assert_eq!(error.params()["retriable"], serde_json::json!(false));
+    }
+    #[test]
+    fn http_errors_classify_retry_without_response_bodies() {
+        for (status, retry) in [
+            (400, false),
+            (401, false),
+            (408, true),
+            (429, true),
+            (500, true),
+            (503, true),
+        ] {
+            let error = provider_http_error(reqwest::StatusCode::from_u16(status).unwrap());
+            assert_eq!(error.params()["http_status"], serde_json::json!(status));
+            assert_eq!(error.params()["retriable"], serde_json::json!(retry));
+        }
     }
 }
