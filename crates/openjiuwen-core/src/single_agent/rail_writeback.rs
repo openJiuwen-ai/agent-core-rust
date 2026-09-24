@@ -287,6 +287,24 @@ pub fn take_parent_force_finish() -> Option<Value> {
     parent_force_finish().lock().ok()?.remove(&scope_key())
 }
 
+/// Stash a force-finish requested by a *model-call* rail (`before_model_call`
+/// / `after_model_call`), drained by [`apply_model_call_force_finish`] right
+/// after the kernel fires those events.
+///
+/// Rust rail hooks receive `&AgentCallbackContext` (Java rails mutate the one
+/// shared ctx in-process), so this slot is the write-back channel that makes a
+/// rail-owned force-finish observable to the loop — the in-process analogue of
+/// what the JNI bridge does through [`RailWriteback.force_finish`] with an
+/// empty call id. Keyed by [`scope_key`], like every other slot.
+pub fn stash_model_call_force_finish(ff: Value) {
+    if ff.is_null() {
+        return;
+    }
+    if let Ok(mut map) = model_call_force_finish().lock() {
+        map.insert(scope_key(), ff);
+    }
+}
+
 /// Apply + clear a model-call rail's force-finish onto the live Rust ctx.
 ///
 /// Call right after firing `BEFORE_MODEL_CALL` / `AFTER_MODEL_CALL` so

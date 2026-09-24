@@ -337,6 +337,61 @@ impl ReActAgent {
         }
     }
 
+    /// Read rail-mutated `ModelCallInputs` (messages / tools) back off
+    /// `ctx.inputs` and return the request the rails actually asked for.
+    ///
+    /// Java's before-model rails rewrite the shared ctx in-process
+    /// (`inputs.setMessages` / `inputs.setTools`) and ReactLoop sees the
+    /// mutation directly. The Rust mirror is `ctx.inputs`: a rail stashes the
+    /// rewritten payload through `rail_writeback::stash_inputs` and the
+    /// callback manager applies it onto the live ctx right after the rail
+    /// returns (duplex `railed_call_model` applies the same via
+    /// `apply_rail_context`). The plain single-agent loop previously ignored
+    /// it — this readback is what makes message/tool rails live here.
+    ///
+    /// Falls back to the originals whenever the payload is absent, identical
+    /// to what `prepare_model_call_inputs` stored, or fails to deserialize —
+    /// a broken rail must never break the model call.
+    fn rail_adjusted_request(
+        ctx: &AgentCallbackContext<'_>,
+        messages: &[BaseMessage],
+        tools: Option<&[ToolInfo]>,
+    ) -> (Vec<BaseMessage>, Option<Vec<ToolInfo>>) {
+        let mut out_messages = messages.to_vec();
+        let mut out_tools = tools.map(<[ToolInfo]>::to_vec);
+        let Ok(inputs) = serde_json::from_value::<ModelCallInputs>(ctx.inputs.clone()) else {
+            return (out_messages, out_tools);
+        };
+        let originals: Vec<serde_json::Value> = messages
+            .iter()
+            .map(|m| serde_json::to_value(m).unwrap_or(serde_json::Value::Null))
+            .collect();
+        if !inputs.messages.is_empty() && inputs.messages != originals {
+            if let Ok(mutated) =
+                serde_json::from_value::<Vec<BaseMessage>>(serde_json::Value::Array(
+                    inputs.messages.clone(),
+                ))
+            {
+                out_messages = mutated;
+            }
+        }
+        if let Some(raw) = &inputs.tools {
+            let original_tools: Option<Vec<serde_json::Value>> = tools.map(|ts| {
+                ts.iter()
+                    .map(|t| serde_json::to_value(t).unwrap_or(serde_json::Value::Null))
+                    .collect()
+            });
+            if Some(raw) != original_tools.as_ref() {
+                if let Ok(mutated) = serde_json::from_value::<Vec<ToolInfo>>(
+                    serde_json::Value::Array(raw.clone()),
+                ) {
+                    out_tools = Some(mutated);
+                }
+            }
+        }
+        (out_messages, out_tools)
+    }
+
     /// Fire AFTER_MODEL_CALL (mirrors `RailExecutor::fire_after_safely`).
     async fn fire_after_model(
         ctx: &mut AgentCallbackContext<'_>,
@@ -366,12 +421,20 @@ impl ReActAgent {
             ctx.exception = None;
 
             ctx.fire(AgentCallbackEvent::BeforeModelCall, firer).await;
+            // Drain a model-call rail's write-back force-finish (rails receive
+            // `&ctx` and cannot request one directly — see
+            // [`rail_writeback::stash_model_call_force_finish`]).
+            crate::single_agent::rail_writeback::apply_model_call_force_finish(ctx);
             if ctx.has_force_finish_request() {
                 Self::fire_after_model(ctx, firer).await;
                 return Ok(None); // Skipped (force-finish before body).
             }
+            // A before-model rail may rewrite messages/tools (java
+            // `inputs.setMessages/setTools`); read the mutation back so the
+            // request actually carries it.
+            let (messages, tools) = Self::rail_adjusted_request(ctx, messages, tools);
 
-            match llm.invoke(model_name, messages, tools).await {
+            match llm.invoke(model_name, &messages, tools.as_deref()).await {
                 Ok(ai_message) => {
                     Self::stash_model_response(ctx, &ai_message);
                     Self::fire_after_model(ctx, firer).await;
@@ -447,15 +510,22 @@ impl ReActAgent {
             ctx.exception = None;
 
             ctx.fire(AgentCallbackEvent::BeforeModelCall, firer).await;
+            // Drain a model-call rail's write-back force-finish (see
+            // `railed_model_call`).
+            crate::single_agent::rail_writeback::apply_model_call_force_finish(ctx);
             if ctx.has_force_finish_request() {
                 Self::fire_after_model(ctx, firer).await;
                 return Ok(None);
             }
+            // A before-model rail may rewrite messages/tools (java
+            // `inputs.setMessages/setTools`); read the mutation back so the
+            // request actually carries it.
+            let (messages, tools) = Self::rail_adjusted_request(ctx, messages, tools);
 
             // Body: drain the chunk stream, writing each to the session stream
             // and accumulating into a merged AssistantMessage.
             let mut accumulated = AssistantMessageChunk::empty();
-            let mut stream = llm.stream(model_name, messages, tools);
+            let mut stream = llm.stream(model_name, &messages, tools.as_deref());
             let mut stream_err: Option<BaseError> = None;
             use futures::StreamExt;
             while let Some(chunk_result) = stream.next().await {
@@ -2092,5 +2162,76 @@ mod tests {
                 AgentCallbackEvent::AfterInvoke,
             ]
         );
+    }
+
+    fn plain_message(role: &str, content: &str) -> BaseMessage {
+        BaseMessage {
+            role: role.to_string(),
+            content: serde_json::json!(content),
+            name: None,
+            tool_call_id: None,
+            tool_calls: None,
+            reasoning_content: None,
+            metadata: None,
+        }
+    }
+
+    #[test]
+    fn rail_adjusted_request_applies_stashed_mutations() {
+        let mut ctx = AgentCallbackContext::new();
+        // The stash channel: a rail rewrote the user message and pruned the
+        // tool list (as apply_pending_inputs would land it on ctx.inputs).
+        ctx.inputs = serde_json::to_value(crate::single_agent::rail::ModelCallInputs {
+            messages: vec![
+                serde_json::json!({"role": "system", "content": "sys"}),
+                serde_json::json!({"role": "user", "content": "rewritten"}),
+            ],
+            tools: Some(vec![serde_json::json!({"name": "kept_tool"})]),
+            model_context: None,
+            response: None,
+        })
+        .unwrap();
+        let messages = vec![
+            plain_message("system", "sys"),
+            plain_message("user", "original"),
+        ];
+        let tools = vec![
+            ToolInfo::new("kept_tool", "", serde_json::json!({})),
+            ToolInfo::new("pruned_tool", "", serde_json::json!({})),
+        ];
+        let (out_messages, out_tools) =
+            ReActAgent::rail_adjusted_request(&ctx, &messages, Some(&tools));
+        assert_eq!(out_messages[1].content.as_str(), Some("rewritten"));
+        let out_tools = out_tools.unwrap();
+        assert_eq!(out_tools.len(), 1);
+        assert_eq!(out_tools[0].name, "kept_tool");
+    }
+
+    #[test]
+    fn rail_adjusted_request_passes_through_unmutated_inputs() {
+        // No stash (ctx.inputs is not a ModelCallInputs payload): the
+        // original request is used verbatim.
+        let ctx = AgentCallbackContext::new();
+        let messages = vec![plain_message("user", "original")];
+        let tools = vec![ToolInfo::new("t1", "", serde_json::json!({}))];
+        let (out_messages, out_tools) =
+            ReActAgent::rail_adjusted_request(&ctx, &messages, Some(&tools));
+        assert_eq!(out_messages[0].content.as_str(), Some("original"));
+        assert_eq!(out_tools.unwrap().len(), 1);
+    }
+
+    #[test]
+    fn model_call_force_finish_stash_drains_onto_ctx() {
+        use crate::single_agent::rail_writeback;
+        let mut ctx = AgentCallbackContext::new();
+        assert!(!ctx.has_force_finish_request());
+        rail_writeback::stash_model_call_force_finish(serde_json::json!({
+            "output": "您还没有导航记录。",
+            "result_type": "answer",
+        }));
+        rail_writeback::apply_model_call_force_finish(&mut ctx);
+        assert!(ctx.has_force_finish_request());
+        let finish = ctx.consume_force_finish().unwrap();
+        assert_eq!(finish.result["result_type"], "answer");
     }
 }
