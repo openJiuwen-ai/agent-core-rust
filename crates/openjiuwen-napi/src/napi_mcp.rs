@@ -32,12 +32,12 @@ use openjiuwen_core::foundation::tool::mcp::McpTool;
 use openjiuwen_core::foundation::tool::Tool;
 // `BaseAgent` brings `ability_manager_mut()` into scope on the ReAct agent.
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::single_agent::base::BaseAgent;
+use openjiuwen_core::agents::BaseAgent;
 // `ReActAgent` names the concrete agent type behind the registry's
 // `Arc<tokio::sync::Mutex<ReActAgent>>` — needed by the async-attach helper's
 // signature (the sync path resolves it via registry's return type only).
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::single_agent::react_agent::ReActAgent;
+use openjiuwen_core::agents::ReActAgent;
 
 // ============================================================
 // Registry (host-testable — no NAPI FFI)

@@ -12,7 +12,7 @@ use pyo3::types::{PyDict, PyList};
 use openjiuwen_core::foundation::llm::message::{AssistantMessage, UserMessage};
 use openjiuwen_core::session::session::{create_agent_session, Session};
 use openjiuwen_core::session::stream::OutputSchema;
-use openjiuwen_core::single_agent::base::BaseAgent;
+use openjiuwen_core::agents::BaseAgent;
 
 mod a2a;
 mod a2a_server;
@@ -968,7 +968,7 @@ impl PyShellOperation {
 #[pyclass(name = "ReActAgentConfig")]
 #[derive(Clone)]
 pub struct PyReActAgentConfig {
-    inner: openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig,
+    inner: openjiuwen_core::agents::ReActAgentConfig,
 }
 
 #[pymethods]
@@ -976,7 +976,7 @@ impl PyReActAgentConfig {
     #[new]
     fn new() -> Self {
         Self {
-            inner: openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig::new(),
+            inner: openjiuwen_core::agents::ReActAgentConfig::new(),
         }
     }
 
@@ -1095,12 +1095,12 @@ pub struct PyReActAgent {
 impl PyReActAgent {
     #[new]
     fn new(card: &PyAgentCard) -> Self {
-        let agent_card = openjiuwen_core::single_agent::agent_card::AgentCard::new(
+        let agent_card = openjiuwen_core::agents::AgentCard::new(
             &card.id,
             &card.name,
             &card.description,
         );
-        let agent = openjiuwen_core::single_agent::react_agent::ReActAgent::new(agent_card);
+        let agent = openjiuwen_core::agents::ReActAgent::new(agent_card);
         let id = agent.card().id().to_string();
         register_agent(&id, agent);
         Self { agent_id: id }

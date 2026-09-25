@@ -18,10 +18,10 @@ use openjiuwen_core::controller::modules::task_executor::{
 use openjiuwen_core::controller::schema::controller_output::ControllerOutputChunk;
 use openjiuwen_core::controller::schema::event::InputEvent;
 use openjiuwen_core::session::session::{create_agent_session, Session};
-use openjiuwen_core::single_agent::agent_card::AgentCard;
-use openjiuwen_core::single_agent::base::BaseAgent;
-use openjiuwen_core::single_agent::controller_agent::ControllerAgent;
-use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
+use openjiuwen_core::agents::AgentCard;
+use openjiuwen_core::agents::BaseAgent;
+use openjiuwen_core::agents::ControllerAgent;
+use openjiuwen_core::agents::ReActAgentConfig;
 
 use crate::helpers::*;
 use openjiuwen_core::extension::a2a::agent_registry::{

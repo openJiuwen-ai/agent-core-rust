@@ -8,7 +8,7 @@
 //!   `Vec<ProcessorSpec>`。
 
 use openjiuwen_core::context_engine::schema::ProcessorSpec;
-use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
+use openjiuwen_core::agents::ReActAgentConfig;
 
 #[test]
 fn default_values() {

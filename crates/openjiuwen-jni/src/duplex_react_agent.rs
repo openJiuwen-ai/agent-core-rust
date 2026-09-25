@@ -54,12 +54,12 @@ use openjiuwen_core::session::agent_session::{
     AgentCard as SessionAgentCard, AgentSessionApi, TaskScopedAgentSessionApi,
 };
 use openjiuwen_core::session::session::create_agent_session;
-use openjiuwen_core::single_agent::ability::AbilityManager;
-use openjiuwen_core::single_agent::agent_card::AgentCard;
-use openjiuwen_core::single_agent::base::BaseAgent;
-use openjiuwen_core::single_agent::rail::AgentCallbackEvent;
-use openjiuwen_core::single_agent::rail::{AgentCallbackContext, SessionRef};
-use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
+use openjiuwen_core::agents::AbilityManager;
+use openjiuwen_core::agents::AgentCard;
+use openjiuwen_core::agents::BaseAgent;
+use openjiuwen_core::agents::rail::AgentCallbackEvent;
+use openjiuwen_core::agents::rail::{AgentCallbackContext, SessionRef};
+use openjiuwen_core::agents::ReActAgentConfig;
 
 use crate::helpers::*;
 use crate::jni_callback_duplex_task_executor::JniDuplexTaskExecutorBridge;
@@ -1140,7 +1140,7 @@ pub extern "system" fn duplex_native_register_callback(
         }
     };
 
-    let rail_box: Box<dyn openjiuwen_core::single_agent::rail::AgentRail> = Box::new(rail);
+    let rail_box: Box<dyn openjiuwen_core::agents::rail::AgentRail> = Box::new(rail);
     let result =
         crate::TOKIO_RUNTIME.block_on(async { agent_arc.register_rail_shared(rail_box).await });
 

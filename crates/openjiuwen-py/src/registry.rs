@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use openjiuwen_core::single_agent::react_agent::ReActAgent;
+use openjiuwen_core::agents::ReActAgent;
 
 lazy_static::lazy_static! {
     pub static ref AGENT_REGISTRY: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<ReActAgent>>>>> =

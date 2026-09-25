@@ -1,4 +1,4 @@
-//! External-consumer regressions: implementations use only the original API.
+//! External-consumer regressions: implementations use only the public `agents` facade.
 use async_trait::async_trait;
 use futures::{Stream, StreamExt};
 use openjiuwen_core::{
@@ -20,11 +20,7 @@ use openjiuwen_core::{
     },
     runner::runner::Runner,
     session::checkpointer::SessionSnapshot,
-    single_agent::{
-        ability::{AbilityManager, BaseAbilityManager},
-        agent_callback_manager::AgentCallback,
-        rail::AgentCallbackContext,
-    },
+    agents::{AbilityManager, AgentCallback, BaseAbilityManager, rail::AgentCallbackContext},
 };
 use serde_json::{json, Value};
 use std::{collections::HashMap, pin::Pin, sync::Arc};

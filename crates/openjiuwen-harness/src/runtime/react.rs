@@ -126,14 +126,14 @@ impl ReactAgentFactory for RefreshingFactory {
     fn create(
         &self,
         context: &ToolExecutionContext,
-    ) -> Result<openjiuwen_core::single_agent::react_agent::ReActAgent> {
+    ) -> Result<openjiuwen_core::agents::ReActAgent> {
         self.create.create(context)
     }
 
     fn refresh_model(
         &self,
         context: &ToolExecutionContext,
-        agent: &mut openjiuwen_core::single_agent::react_agent::ReActAgent,
+        agent: &mut openjiuwen_core::agents::ReActAgent,
     ) -> Result<()> {
         self.refresh.refresh_model(context, agent)
     }

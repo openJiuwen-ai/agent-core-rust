@@ -6,10 +6,10 @@ use openjiuwen_core::common::exception::BaseError;
 use openjiuwen_core::foundation::tool::tool_card::ToolCard;
 use openjiuwen_core::session::session::create_agent_session;
 use openjiuwen_core::session::stream::OutputSchema;
-use openjiuwen_core::single_agent::agent_card::AgentCard;
-use openjiuwen_core::single_agent::base::BaseAgent;
-use openjiuwen_core::single_agent::react_agent::ReActAgent;
-use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
+use openjiuwen_core::agents::AgentCard;
+use openjiuwen_core::agents::BaseAgent;
+use openjiuwen_core::agents::ReActAgent;
+use openjiuwen_core::agents::ReActAgentConfig;
 
 use crate::abi::{
     json_from_view, string_from_view, OpenJiuwenAgentCard, OpenJiuwenInvokeOptions,

@@ -37,13 +37,13 @@ use openjiuwen_core::foundation::tool::tool_card::ToolCard;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use openjiuwen_core::session::session::create_agent_session;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::single_agent::agent_card::AgentCard;
+use openjiuwen_core::agents::AgentCard;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::single_agent::base::BaseAgent;
+use openjiuwen_core::agents::BaseAgent;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::single_agent::react_agent::ReActAgent;
+use openjiuwen_core::agents::ReActAgent;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
+use openjiuwen_core::agents::ReActAgentConfig;
 
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use crate::helpers::{
@@ -414,7 +414,7 @@ pub fn m2_property_descriptors() -> Vec<napi_property_descriptor> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use openjiuwen_core::single_agent::agent_card::AgentCard;
+    use openjiuwen_core::agents::AgentCard;
 
     #[test]
     fn parse_query_reads_query_field() {

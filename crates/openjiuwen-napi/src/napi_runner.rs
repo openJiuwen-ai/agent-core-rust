@@ -336,7 +336,7 @@ use openjiuwen_core::session::session::create_agent_session;
 // `BaseAgent` is unused here (controller path uses `controller().stream`), but
 // kept for parity with jni_runner — conditional allow silences it on host.
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::single_agent::base::BaseAgent;
+use openjiuwen_core::agents::BaseAgent;
 
 // Reuse the M3 callback-tool tsfn builder + Tool impl so `addCallbackTool`
 // registers the SAME bridge type the agent-level path does.

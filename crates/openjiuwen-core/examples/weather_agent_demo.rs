@@ -4,13 +4,10 @@
 //! cargo run --locked -p openjiuwen-core --example weather_agent_demo
 
 use openjiuwen_core::{
+    agents::{AgentCard, BaseAgent, ReActAgent, ReActAgentConfig},
     foundation::tool::{LocalFunction, ToolCard},
     runner::runner::{AgentRef, Runner},
     session::session::create_agent_session,
-    single_agent::{
-        agent_card::AgentCard, base::BaseAgent, react_agent::ReActAgent,
-        react_agent_config::ReActAgentConfig,
-    },
 };
 use serde_json::json;
 use std::{env, sync::Arc};

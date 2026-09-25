@@ -31,7 +31,7 @@ use openjiuwen_core::runner::resource::ResourceMgr as RustResourceMgr;
 use openjiuwen_core::runner::runner::Runner;
 use openjiuwen_core::runner::runner_config::RunnerConfig as RustRunnerConfig;
 use openjiuwen_core::session::session::create_agent_session;
-use openjiuwen_core::single_agent::base::BaseAgent;
+use openjiuwen_core::agents::BaseAgent;
 
 use crate::helpers::*;
 use crate::jni_callback_tool::JniCallbackTool;

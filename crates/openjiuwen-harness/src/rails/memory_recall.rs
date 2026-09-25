@@ -6,12 +6,11 @@ use crate::{
 };
 use async_trait::async_trait;
 use openjiuwen_core::{
-    foundation::llm::message::BaseMessage,
-    single_agent::{
-        agent_callback_manager::AgentCallback,
-        base::BaseAgent,
+    agents::{
+        AgentCallback, BaseAgent,
         rail::{AgentCallbackContext, AgentCallbackEvent, InvokeInputs, ModelCallInputs},
     },
+    foundation::llm::message::BaseMessage,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -75,7 +74,7 @@ impl crate::runtime::HarnessRailFactory for MemoryRecallRailFactory {
     fn install(
         &self,
         context: &ToolExecutionContext,
-        agent: &mut openjiuwen_core::single_agent::react_agent::ReActAgent,
+        agent: &mut openjiuwen_core::agents::ReActAgent,
     ) -> Result<()> {
         Arc::new(MemoryRecallCallback::new(
             self.service.clone(),

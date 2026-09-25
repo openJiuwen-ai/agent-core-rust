@@ -10,12 +10,12 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 
 use openjiuwen_core::foundation::tool::tool_card::ToolCard;
-use openjiuwen_core::single_agent::agent_callback_manager::AgentCallback;
-use openjiuwen_core::single_agent::agent_card::AgentCard;
-use openjiuwen_core::single_agent::base::BaseAgent;
-use openjiuwen_core::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail, AgentRef};
-use openjiuwen_core::single_agent::react_agent::ReActAgent;
-use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
+use openjiuwen_core::agents::AgentCallback;
+use openjiuwen_core::agents::AgentCard;
+use openjiuwen_core::agents::BaseAgent;
+use openjiuwen_core::agents::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail, AgentRef};
+use openjiuwen_core::agents::ReActAgent;
+use openjiuwen_core::agents::ReActAgentConfig;
 
 /// 记录 init/uninit 被调用的 rail。
 struct TrackingRail {

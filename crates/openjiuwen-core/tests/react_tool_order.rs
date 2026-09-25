@@ -16,12 +16,7 @@ use openjiuwen_core::{
         tool::{tool_info::ToolInfo, LocalFunction, ToolCard},
     },
     session::session::create_agent_session,
-    single_agent::{
-        ability::{Ability, AbilityManager, BaseAbilityManager},
-        agent_card::AgentCard,
-        base::BaseAgent,
-        react_agent::ReActAgent,
-    },
+    agents::{Ability, AbilityManager, AgentCard, BaseAgent, BaseAbilityManager, ReActAgent},
 };
 use serde_json::json;
 

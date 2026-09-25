@@ -5,7 +5,7 @@ use crate::{
     services::workspace::{error, io, revision},
     tools::files::FileService,
 };
-use openjiuwen_core::single_agent::skills::SkillManager;
+use openjiuwen_core::agents::skills::SkillManager;
 use serde::{Deserialize, Serialize};
 use std::{fs, path::PathBuf};
 #[derive(Clone, Debug, Serialize, Deserialize)]

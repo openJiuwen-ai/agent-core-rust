@@ -63,14 +63,14 @@ use openjiuwen_core::controller::modules::react_task_executor::ReactTaskExecutor
 use openjiuwen_core::controller::schema::event::InputEvent;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use openjiuwen_core::session::session::create_agent_session;
-use openjiuwen_core::single_agent::agent_card::AgentCard;
+use openjiuwen_core::agents::AgentCard;
 // `ControllerAgent` is consumed only by the ohos-gated `controller_create_cb`.
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::single_agent::controller_agent::ControllerAgent;
+use openjiuwen_core::agents::ControllerAgent;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
+use openjiuwen_core::agents::ReActAgentConfig;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::single_agent::base::BaseAgent;
+use openjiuwen_core::agents::BaseAgent;
 
 // ============================================================
 // Pure-logic helpers (host-testable — no NAPI FFI)

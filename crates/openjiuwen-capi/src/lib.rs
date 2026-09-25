@@ -170,8 +170,8 @@ pub unsafe extern "C" fn openjiuwen_react_agent_new(
             .ok_or_else(|| invalid("agent output is null"))?;
         *output = ptr::null_mut();
         let card = agent::build_agent_card(card).map_err(|e| (STATUS_INVALID_ARGUMENT, e))?;
-        let agent = openjiuwen_core::single_agent::react_agent::ReActAgent::new(card);
-        use openjiuwen_core::single_agent::base::BaseAgent;
+        let agent = openjiuwen_core::agents::ReActAgent::new(card);
+        use openjiuwen_core::agents::BaseAgent;
         let id = agent.card().id().to_string();
         *output = Box::into_raw(Box::new(OpenJiuwenReactAgent {
             runtime: runtime.inner.clone(),

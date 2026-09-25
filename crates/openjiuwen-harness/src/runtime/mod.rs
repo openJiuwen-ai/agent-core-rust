@@ -1,12 +1,12 @@
 //! Stable harness runtime facade.
 
-pub use openjiuwen_core::single_agent::runtime::react::{
+pub use openjiuwen_core::agents::runtime::react::{
     ReactAgentFactory, ReactRuntime, ReactRuntimeConfig,
 };
-pub use openjiuwen_core::single_agent::runtime::*;
+pub use openjiuwen_core::agents::runtime::*;
 
 use crate::schema::HarnessBindOptions;
-use openjiuwen_core::single_agent::react_agent::ReActAgent;
+use openjiuwen_core::agents::ReActAgent;
 use std::sync::Arc;
 
 pub mod react;

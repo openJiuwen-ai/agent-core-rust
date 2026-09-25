@@ -12,6 +12,9 @@ pub mod operator;
 pub mod plugin;
 pub mod runner;
 pub mod session;
-pub mod single_agent;
 pub mod sys_operation;
 pub mod workflow;
+
+/// Public agent facade — the only external access to `single_agent`.
+pub mod agents;
+mod single_agent;

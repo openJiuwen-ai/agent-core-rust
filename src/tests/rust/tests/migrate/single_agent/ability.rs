@@ -13,12 +13,11 @@
 use openjiuwen_core::foundation::llm::message::ToolMessage;
 use openjiuwen_core::foundation::llm::tool_call::ToolCall;
 use openjiuwen_core::foundation::tool::tool_card::ToolCard;
-use openjiuwen_core::single_agent::ability::{
-    normalize_python_like_json, parse_tool_args, Ability, AbilityManager, BaseAbilityManager,
+use openjiuwen_core::agents::{
+    normalize_python_like_json, parse_tool_args, Ability, AbilityExecutionError, AbilityManager,
+    AgentCard, BaseAbilityManager,
 };
-use openjiuwen_core::single_agent::ability_execution_error::AbilityExecutionError;
-use openjiuwen_core::single_agent::agent_card::AgentCard;
-use openjiuwen_core::single_agent::rail::AgentCallbackContext;
+use openjiuwen_core::agents::rail::AgentCallbackContext;
 use openjiuwen_core::common::exception::StatusCode;
 
 // ==================== AbilityManagerTest ====================
