@@ -1884,7 +1884,7 @@ fn _rust(_py: Python<'_>, m: &PyModule) -> PyResult<()> {
     // error! from the Rust core actually emit to stderr (→ backend.log). Compile-
     // time ceiling via max_level_* features; runtime level via RUST_LOG (default
     // debug). Idempotent — safe to call again from JNI_OnLoad in another host.
-    openjiuwen_core::logging::init();
+    openjiuwen_core::common::logging::init();
     log::info!("openjiuwenrust._rust PyO3 module loaded");
     m.add_class::<PyStatusCode>()?;
     m.add_class::<PyTaskStatus>()?;

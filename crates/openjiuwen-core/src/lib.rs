@@ -7,7 +7,6 @@ pub mod duplexagent;
 pub mod extension;
 pub mod foundation;
 pub mod graph;
-pub mod logging;
 pub mod operator;
 pub mod plugin;
 pub mod runner;

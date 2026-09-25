@@ -15,7 +15,7 @@ use openjiuwen_core::extension::a2a::{build_client, A2aClient, A2aClientConfig};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    openjiuwen_core::logging::init();
+    openjiuwen_core::common::logging::init();
 
     let mut endpoint = "http://127.0.0.1:8001/a2a/jsonrpc/".to_string();
     let mut query = "从北京到天津多远".to_string();
