@@ -19,8 +19,8 @@ use std::collections::HashMap;
 use futures::StreamExt;
 use serde_json::{Value, json};
 
-use openjiuwen_core::foundation::llm::chunk::AssistantMessageChunk;
-use openjiuwen_core::foundation::llm::message::AssistantMessage;
+use openjiuwen_core::models::AssistantMessageChunk;
+use openjiuwen_core::models::AssistantMessage;
 use openjiuwen_core::operator::llm_call::LLMCallOperator;
 use openjiuwen_core::operator::Operator;
 

@@ -98,7 +98,7 @@ impl ReactHarnessFactory {
         self.state_provider = Some(provider);
     }
 
-    pub fn schemas_mut(&mut self) -> &mut [openjiuwen_core::foundation::tool::tool_info::ToolInfo] {
+    pub fn schemas_mut(&mut self) -> &mut [openjiuwen_core::tools::ToolInfo] {
         self.catalog.schemas_mut()
     }
 

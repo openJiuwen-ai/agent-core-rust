@@ -1,9 +1,7 @@
 //! Run with: cargo run -p openjiuwen-harness --example durable_batch
 use async_trait::async_trait;
-use openjiuwen_core::foundation::{
-    llm::tool_call::ToolCall,
-    tool::{function::LocalFunction, tool_card::ToolCard},
-};
+use openjiuwen_core::models::ToolCall;
+use openjiuwen_core::tools::{LocalFunction, ToolCard};
 use openjiuwen_harness::runtime::{
     executor::DurableToolExecutor, lease::SystemLeaseClock, store::InMemorySessionStore, *,
 };

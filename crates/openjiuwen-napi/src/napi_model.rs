@@ -16,16 +16,16 @@ use openjiuwen_core::common::exception::{BaseError, StatusCode, build_error};
 // Only the ohos-gated `napi_model_surface` consumes these (they appear in the
 // callback impl helpers); a host build compiles them out → conditional allow.
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::foundation::llm::chunk::AssistantMessageChunk;
+use openjiuwen_core::models::AssistantMessageChunk;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::foundation::llm::message::BaseMessage;
-use openjiuwen_core::foundation::llm::model::Model;
+use openjiuwen_core::models::BaseMessage;
+use openjiuwen_core::models::Model;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::foundation::llm::model_call_id_context;
+use openjiuwen_core::models::{model_call_id_context};
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
+use openjiuwen_core::models::{ModelClientConfig, ModelRequestConfig};
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::foundation::tool::tool_info::ToolInfo;
+use openjiuwen_core::tools::ToolInfo;
 
 // ============================================================
 // Registry (host-testable — no NAPI FFI)
@@ -380,8 +380,8 @@ unsafe fn get_bool(env: napi_env, argv: &[napi_value], idx: usize, default: bool
     b
 }
 
-use openjiuwen_core::foundation::llm::model::Model as CoreModel;
-use openjiuwen_core::foundation::llm::model_request_config::ModelRequestConfig as CoreReq;
+use openjiuwen_core::models::Model as CoreModel;
+use openjiuwen_core::models::ModelRequestConfig as CoreReq;
 
 /// Build messages + tools from their JSON strings, then invoke.
 /// Returns `(messages, tools, override_config)`.

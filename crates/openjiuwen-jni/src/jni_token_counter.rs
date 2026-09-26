@@ -14,8 +14,8 @@ use jni::objects::{JClass, JString};
 use jni::sys::jint;
 use jni::JNIEnv;
 
-use openjiuwen_core::foundation::llm::message::BaseMessage;
-use openjiuwen_core::foundation::tool::tool_info::ToolInfo;
+use openjiuwen_core::models::BaseMessage;
+use openjiuwen_core::tools::ToolInfo;
 
 use crate::helpers::*;
 

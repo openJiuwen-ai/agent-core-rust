@@ -8,10 +8,7 @@ use crate::{
     },
 };
 use async_trait::async_trait;
-use openjiuwen_core::foundation::tool::{
-    mcp::{stdio_client::StdioMcpClient, McpClient, McpServerConfig},
-    tool_card::ToolCard,
-};
+use openjiuwen_core::tools::{StdioMcpClient, McpClient, McpServerConfig, ToolCard};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::PathBuf, process::Stdio, sync::Arc, time::Duration};
 use tokio::{io::AsyncReadExt, process::Command};

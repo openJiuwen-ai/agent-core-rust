@@ -4,7 +4,7 @@
 //! holds a `long handle` into `MCP_REGISTRY`; each method calls the matching
 //! native here, which `block_on`s the async Rust method on `TOKIO_RUNTIME`.
 //!
-//! `nativeCreate` dispatches to [`openjiuwen_core::foundation::tool::mcp::create_client`],
+//! `nativeCreate` dispatches to [`openjiuwen_core::tools::create_client`],
 //! which picks `StdioMcpClient` or `StreamableHttpMcpClient` by
 //! `client_type`. The registry holds `Arc<dyn McpClient>` so both transports
 //! share one handle table.
@@ -22,7 +22,7 @@ use jni::JNIEnv;
 use lazy_static::lazy_static;
 use tokio::sync::Mutex;
 
-use openjiuwen_core::foundation::tool::mcp::{McpClient, McpServerConfig, McpToolCard, NO_TIMEOUT};
+use openjiuwen_core::tools::{McpClient, McpServerConfig, McpToolCard, NO_TIMEOUT};
 
 const CLASS_PATH: &str = "com/openjiuwen/jni/JniMcpClient";
 
@@ -82,7 +82,7 @@ pub extern "system" fn nativeCreate(
             return 0;
         }
     };
-    let client = match openjiuwen_core::foundation::tool::mcp::create_client(config) {
+    let client = match openjiuwen_core::tools::create_client(config) {
         Ok(c) => c,
         Err(e) => {
             log::error!("JniMcpClient.nativeCreate: create_client failed: {}", e.message());
@@ -231,7 +231,7 @@ pub extern "system" fn nativeDestroy(mut _env: JNIEnv, _class: JClass, handle: j
 /// Register JniMcpClient native methods — called from JNI_OnLoad.
 fn mcp_native_set_request_timeout_seconds(_env: &mut JNIEnv, _obj: JObject, seconds: jlong) {
     if seconds > 0 {
-        openjiuwen_core::foundation::tool::mcp::client::sdk_mcp_client::set_request_timeout_override_seconds(seconds as u64);
+        openjiuwen_core::tools::set_request_timeout_override_seconds(seconds as u64);
     }
 }
 

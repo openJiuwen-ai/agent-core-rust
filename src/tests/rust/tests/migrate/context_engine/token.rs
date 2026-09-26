@@ -12,8 +12,8 @@
 //!   保留。
 
 use openjiuwen_core::context_engine::token::{SimpleTokenCounter, TokenCounter};
-use openjiuwen_core::foundation::llm::message::BaseMessage;
-use openjiuwen_core::foundation::tool::tool_info::ToolInfo;
+use openjiuwen_core::models::BaseMessage;
+use openjiuwen_core::tools::ToolInfo;
 
 fn msg(role: &str, content: &str) -> BaseMessage {
     BaseMessage {

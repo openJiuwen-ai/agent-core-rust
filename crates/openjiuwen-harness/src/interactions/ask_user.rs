@@ -6,8 +6,8 @@ use crate::{
     },
 };
 use async_trait::async_trait;
-use openjiuwen_core::foundation::llm::tool_call::ToolCall;
-use openjiuwen_core::foundation::tool::tool_info::ToolInfo;
+use openjiuwen_core::models::ToolCall;
+use openjiuwen_core::tools::ToolInfo;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::{collections::BTreeSet, sync::Arc};

@@ -48,8 +48,8 @@ use openjiuwen_core::duplexagent::react::react_task_executor::ReActTaskExecutor;
 use openjiuwen_core::duplexagent::scheduler::duplex_task_executor::PendingFirstDuplexTaskExecutor;
 use openjiuwen_core::duplexagent::schema::background_delegation_completion_payload::BackgroundDelegationCompletionPayload;
 use openjiuwen_core::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
-use openjiuwen_core::foundation::llm::tool_call::ToolCall;
-use openjiuwen_core::foundation::tool::tool_card::ToolCard;
+use openjiuwen_core::models::ToolCall;
+use openjiuwen_core::tools::ToolCard;
 use openjiuwen_core::session::agent_session::{
     AgentCard as SessionAgentCard, AgentSessionApi, TaskScopedAgentSessionApi,
 };

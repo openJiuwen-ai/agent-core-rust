@@ -5,15 +5,17 @@ pub mod context_engine;
 pub mod controller;
 pub mod duplexagent;
 pub mod extension;
-pub mod foundation;
 pub mod graph;
+pub mod models;
 pub mod operator;
 pub mod plugin;
 pub mod runner;
 pub mod session;
 pub mod sys_operation;
+pub mod tools;
 pub mod workflow;
 
 /// Public agent facade — the only external access to `single_agent`.
 pub mod agents;
+mod foundation;
 mod single_agent;

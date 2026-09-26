@@ -29,9 +29,9 @@ use openjiuwen_core::context_engine::engine::ContextEngine;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use openjiuwen_core::context_engine::schema::ContextStats;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::foundation::llm::message::BaseMessage;
+use openjiuwen_core::models::BaseMessage;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::foundation::tool::tool_info::ToolInfo;
+use openjiuwen_core::tools::ToolInfo;
 
 // ============================================================
 // Registry + pure-logic helpers (host-testable — no NAPI FFI)
@@ -192,7 +192,7 @@ mod tests {
         // built as struct literals (BaseMessage's fields are all pub), the
         // same shape `schema.rs`'s own tests use.
         use openjiuwen_core::context_engine::context::ModelContext;
-        use openjiuwen_core::foundation::llm::message::BaseMessage;
+        use openjiuwen_core::models::BaseMessage;
         use serde_json::Value;
         let mut ctx = ModelContext::new("test-sess", 100);
         fn msg(role: &str, content: &str) -> BaseMessage {

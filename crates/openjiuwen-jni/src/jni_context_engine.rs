@@ -35,8 +35,8 @@ use openjiuwen_core::context_engine::context::ModelContext;
 use openjiuwen_core::context_engine::context_engine_config::ContextEngineConfig;
 use openjiuwen_core::context_engine::engine::ContextEngine;
 use openjiuwen_core::context_engine::schema::{ContextStats, ContextWindow, ProcessorSpec};
-use openjiuwen_core::foundation::llm::message::BaseMessage;
-use openjiuwen_core::foundation::tool::tool_info::ToolInfo;
+use openjiuwen_core::models::BaseMessage;
+use openjiuwen_core::tools::ToolInfo;
 
 use crate::helpers::*;
 

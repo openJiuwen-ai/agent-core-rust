@@ -10,7 +10,7 @@ use openjiuwen_core::controller::schema::controller_output::{
     ControllerOutput, ControllerOutputChunk, ControllerOutputPayload,
 };
 use openjiuwen_core::controller::schema::data_frame::DataFrame;
-use openjiuwen_core::foundation::tool::tool_card::ToolCard;
+use openjiuwen_core::tools::ToolCard;
 // `RustRunnerConfig` is consumed only by the ohos-gated `runner_set_config_cb`.
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use openjiuwen_core::runner::runner_config::RunnerConfig as RustRunnerConfig;
@@ -212,7 +212,7 @@ mod tests {
 // `Tool`/`Arc` are consumed by `register_callback_tool` (host-callable — the
 // tokio tests exercise it). `Runner` is consumed unconditionally above.
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::foundation::tool::tool_card::Tool;
+use openjiuwen_core::tools::Tool;
 
 /// Register a callback tool into `Runner::global()` under both its card id
 /// and card name with `tag` (mirrors Java `ResourceMgr.addTool`, which keys
@@ -248,7 +248,7 @@ pub(crate) async fn register_callback_tool(
 mod register_callback_tool_tests {
     use super::*;
     use openjiuwen_core::common::exception::BaseError;
-    use openjiuwen_core::foundation::tool::tool_card::ToolCard;
+    use openjiuwen_core::tools::ToolCard;
     use openjiuwen_core::runner::base::TagMatchStrategy;
 
     struct MockTool {
@@ -664,7 +664,7 @@ pub unsafe extern "C" fn runner_add_callback_tool_cb(
     let Some(tsfn) = create_tsfn(env, callback) else {
         return napi_error_json(env, "Failed to create thread-safe function", ERR_AGENT_NOT_FOUND);
     };
-    let tool: std::sync::Arc<dyn openjiuwen_core::foundation::tool::tool_card::Tool> =
+    let tool: std::sync::Arc<dyn openjiuwen_core::tools::Tool> =
         std::sync::Arc::new(NapiCallbackTool::new(card, tsfn));
 
     // Register into the global Runner (both keys + tag). Mirrors jni

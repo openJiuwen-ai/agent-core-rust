@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
-use openjiuwen_core::foundation::tool::tool_card::ToolCard;
+use openjiuwen_core::tools::ToolCard;
 use openjiuwen_core::agents::AgentCallback;
 use openjiuwen_core::agents::AgentCard;
 use openjiuwen_core::agents::BaseAgent;

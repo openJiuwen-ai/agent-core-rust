@@ -8,9 +8,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
-use openjiuwen_core::foundation::llm::{
-    CustomModelEvent, CustomModelEventSink, CustomModelRequest,
-};
+use openjiuwen_core::models::{CustomModelEvent, CustomModelEventSink, CustomModelRequest};
 
 struct PendingCall {
     client_id: String,
@@ -111,7 +109,7 @@ pub(crate) fn clear_custom_model_bridge() -> usize {
         calls.clear();
         count
     };
-    let handler_count = openjiuwen_core::foundation::llm::clear_custom_models();
+    let handler_count = openjiuwen_core::models::clear_custom_models();
     pending_count + handler_count
 }
 
@@ -126,9 +124,7 @@ mod napi_custom_model_surface {
         napi_threadsafe_function_release_mode, napi_value, NapiThreadsafeFunction,
         NAPI_AUTO_LENGTH,
     };
-    use openjiuwen_core::foundation::llm::{
-        register_custom_model, unregister_custom_model, CancelOutcome, CustomModelHandler,
-    };
+    use openjiuwen_core::models::{register_custom_model, unregister_custom_model, CancelOutcome, CustomModelHandler};
     use std::os::raw::c_char;
 
     struct DispatchPayload {
@@ -418,7 +414,7 @@ pub fn custom_model_property_descriptors() -> Vec<crate::napi_property_descripto
 #[cfg(test)]
 mod tests {
     use super::*;
-    use openjiuwen_core::foundation::llm::AssistantMessageChunk;
+    use openjiuwen_core::models::{AssistantMessageChunk};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]

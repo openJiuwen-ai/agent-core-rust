@@ -3,7 +3,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use openjiuwen_core::common::exception::BaseError;
-use openjiuwen_core::foundation::tool::tool_card::ToolCard;
+use openjiuwen_core::tools::ToolCard;
 use openjiuwen_core::session::session::create_agent_session;
 use openjiuwen_core::session::stream::OutputSchema;
 use openjiuwen_core::agents::AgentCard;

@@ -9,7 +9,7 @@ use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 
-use openjiuwen_core::foundation::llm::message::{AssistantMessage, UserMessage};
+use openjiuwen_core::models::{AssistantMessage, UserMessage};
 use openjiuwen_core::session::session::{create_agent_session, Session};
 use openjiuwen_core::session::stream::OutputSchema;
 use openjiuwen_core::agents::BaseAgent;
@@ -373,7 +373,7 @@ impl PyToolInfo {
 #[pyclass(name = "ModelClientConfig")]
 #[derive(Clone)]
 pub struct PyModelClientConfig {
-    inner: openjiuwen_core::foundation::llm::model_request_config::ModelClientConfig,
+    inner: openjiuwen_core::models::ModelClientConfig,
 }
 
 #[pymethods]
@@ -388,7 +388,7 @@ impl PyModelClientConfig {
         custom_headers: Option<&PyDict>,
     ) -> Self {
         let mut config =
-            openjiuwen_core::foundation::llm::model_request_config::ModelClientConfig::new(
+            openjiuwen_core::models::ModelClientConfig::new(
                 client_provider,
                 api_key,
                 api_base,
@@ -422,7 +422,7 @@ impl PyModelClientConfig {
 #[pyclass(name = "ModelRequestConfig")]
 #[derive(Clone)]
 pub struct PyModelRequestConfig {
-    inner: openjiuwen_core::foundation::llm::model_request_config::ModelRequestConfig,
+    inner: openjiuwen_core::models::ModelRequestConfig,
 }
 
 #[pymethods]
@@ -431,7 +431,7 @@ impl PyModelRequestConfig {
     #[pyo3(signature = (model, temperature=0.7, top_p=0.1, max_tokens=None))]
     fn new(model: &str, temperature: f64, top_p: f64, max_tokens: Option<u32>) -> Self {
         let mut config =
-            openjiuwen_core::foundation::llm::model_request_config::ModelRequestConfig::new(model);
+            openjiuwen_core::models::ModelRequestConfig::new(model);
         config.temperature = temperature;
         config.top_p = top_p;
         config.max_tokens = max_tokens;
@@ -1352,7 +1352,7 @@ impl PyAbilityManager {
         let mut agent = agent_arc.blocking_lock();
 
         let params = card.input_params.clone();
-        let rust_card = openjiuwen_core::foundation::tool::tool_card::ToolCard::new(
+        let rust_card = openjiuwen_core::tools::ToolCard::new(
             card.id(),
             card.name(),
             card.description(),
@@ -1373,7 +1373,7 @@ impl PyAbilityManager {
         // Build Rust ToolCard from Python ToolCard
         let py_card = py_tool.card.clone();
         let params = py_card.input_params.clone();
-        let rust_card = openjiuwen_core::foundation::tool::tool_card::ToolCard::new(
+        let rust_card = openjiuwen_core::tools::ToolCard::new(
             &py_card.id,
             &py_card.name,
             &py_card.description,
@@ -1697,7 +1697,7 @@ impl PyResourceMgr {
         // 1. Extract the ToolCard from tool.card
         let card_obj = tool.getattr(intern!(py, "card"))?;
         let py_card: PyToolCard = card_obj.extract()?;
-        let rust_card = openjiuwen_core::foundation::tool::tool_card::ToolCard::new(
+        let rust_card = openjiuwen_core::tools::ToolCard::new(
             py_card.id(),
             py_card.name(),
             py_card.description(),

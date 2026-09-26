@@ -46,8 +46,8 @@ use openjiuwen_core::common::exception::BaseError;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use openjiuwen_core::common::exception::{StatusCode, build_error};
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::foundation::tool::tool_card::Tool;
-use openjiuwen_core::foundation::tool::tool_card::ToolCard;
+use openjiuwen_core::tools::Tool;
+use openjiuwen_core::tools::ToolCard;
 
 // ============================================================
 // Pure-logic / host-testable pieces (no NAPI FFI)

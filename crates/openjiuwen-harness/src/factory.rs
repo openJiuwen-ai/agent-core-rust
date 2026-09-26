@@ -4,7 +4,7 @@ use crate::runtime::{
     ContextStateProvider, ContextualTool, ErrorKind, HarnessRailFactory, ReactAgentFactory,
     ReactRuntimeConfig, Result, RuntimeError,
 };
-use openjiuwen_core::foundation::tool::tool_info::ToolInfo;
+use openjiuwen_core::tools::ToolInfo;
 use std::{collections::BTreeSet, sync::Arc};
 
 pub use crate::runtime::react::ReactHarnessFactory;

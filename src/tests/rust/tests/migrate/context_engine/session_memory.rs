@@ -24,8 +24,8 @@ use openjiuwen_core::context_engine::session_memory::{
     invalidate_session_memory_anchor, normalized_runtime, should_update,
     truncate_context_window_to_completed_api_round, update_session_memory_runtime,
 };
-use openjiuwen_core::foundation::llm::message::BaseMessage;
-use openjiuwen_core::foundation::llm::tool_call::ToolCall;
+use openjiuwen_core::models::BaseMessage;
+use openjiuwen_core::models::ToolCall;
 
 fn msg(role: &str, content: &str) -> BaseMessage {
     BaseMessage {

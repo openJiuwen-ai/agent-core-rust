@@ -22,7 +22,7 @@ use openjiuwen_core::context_engine::schema::{
     CONTEXT_COMPRESSION_STATE_TYPE, ContextCompressionMetric, ContextCompressionSaved,
     ContextCompressionState, ContextStats, ContextWindow,
 };
-use openjiuwen_core::foundation::llm::message::BaseMessage;
+use openjiuwen_core::models::BaseMessage;
 use std::collections::HashMap;
 
 fn ctx_msg(role: &str, content: &str) -> BaseMessage {
@@ -176,7 +176,7 @@ fn context_window_get_messages_combines_system_and_context() {
 
 #[test]
 fn context_window_get_tool_list_returns_tools() {
-    let tool = openjiuwen_core::foundation::tool::tool_info::ToolInfo::new(
+    let tool = openjiuwen_core::tools::ToolInfo::new(
         "t",
         "d",
         serde_json::json!({"type": "object"}),

@@ -29,8 +29,8 @@ use serde_json::Value;
 use openjiuwen_core::context_engine::context::ModelContext;
 use openjiuwen_core::context_engine::context_engine_config::ContextEngineConfig;
 use openjiuwen_core::context_engine::context_message_buffer::ContextMessageBuffer;
-use openjiuwen_core::foundation::llm::message::BaseMessage;
-use openjiuwen_core::foundation::llm::tool_call::ToolCall;
+use openjiuwen_core::models::BaseMessage;
+use openjiuwen_core::models::ToolCall;
 
 fn user_msg(content: &str) -> BaseMessage {
     msg("user", content)

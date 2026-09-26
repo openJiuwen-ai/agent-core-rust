@@ -17,14 +17,12 @@ use jni::sys::{jboolean, jint, jstring};
 use jni::JNIEnv;
 
 use openjiuwen_core::common::exception::BaseError;
-use openjiuwen_core::foundation::llm::chunk::AssistantMessageChunk;
-use openjiuwen_core::foundation::llm::message::BaseMessage;
-use openjiuwen_core::foundation::llm::model::Model;
-use openjiuwen_core::foundation::llm::model_call_id_context;
-use openjiuwen_core::foundation::llm::model_request_config::{
-    ModelClientConfig, ModelRequestConfig,
-};
-use openjiuwen_core::foundation::tool::tool_info::ToolInfo;
+use openjiuwen_core::models::AssistantMessageChunk;
+use openjiuwen_core::models::BaseMessage;
+use openjiuwen_core::models::Model;
+use openjiuwen_core::models::{model_call_id_context};
+use openjiuwen_core::models::{ModelClientConfig, ModelRequestConfig};
+use openjiuwen_core::tools::ToolInfo;
 
 use crate::helpers::*;
 

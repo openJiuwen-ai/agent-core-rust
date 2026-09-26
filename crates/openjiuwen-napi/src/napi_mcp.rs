@@ -7,7 +7,7 @@
 //! methods are async; we drive them on `crate::TOKIO_RUNTIME` and block the
 //! calling thread for a synchronous return (ArkTS callers are synchronous).
 //!
-//! `mcpCreate` dispatches to `openjiuwen_core::foundation::tool::mcp::create_client`,
+//! `mcpCreate` dispatches to `openjiuwen_core::tools::create_client`,
 //! which picks `StdioMcpClient` or `StreamableHttpMcpClient` by `client_type`.
 //! The registry holds `Arc<dyn McpClient>` so both transports share one
 //! handle table. JSON is the boundary format (config in, tool-list / call-
@@ -22,14 +22,14 @@ use std::sync::{Arc, Mutex};
 // imported for parity with jni_mcp but not directly referenced (timeouts are
 // read as i32 from ArkTS then cast to f32).
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::foundation::tool::mcp::{McpClient, McpServerConfig};
+use openjiuwen_core::tools::{McpClient, McpServerConfig};
 // `McpTool` is consumed only by the ohos-gated `mcp_attach_to_agent_cb` to
 // wrap each listed MCP tool as a `Tool` and register it on the agent.
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::foundation::tool::mcp::McpTool;
+use openjiuwen_core::tools::McpTool;
 // `Tool` is needed for the `Arc<dyn Tool>` the agent's `add_tool` consumes.
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::foundation::tool::Tool;
+use openjiuwen_core::tools::{Tool};
 // `BaseAgent` brings `ability_manager_mut()` into scope on the ReAct agent.
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use openjiuwen_core::agents::BaseAgent;
@@ -128,11 +128,11 @@ mod tests {
         async fn disconnect(&self, _t: f32) -> Result<bool, openjiuwen_core::common::exception::BaseError> {
             Ok(true)
         }
-        async fn list_tools(&self, _t: f32) -> Result<Vec<openjiuwen_core::foundation::tool::mcp::McpToolCard>, openjiuwen_core::common::exception::BaseError> {
+        async fn list_tools(&self, _t: f32) -> Result<Vec<openjiuwen_core::tools::McpToolCard>, openjiuwen_core::common::exception::BaseError> {
             Ok(vec![])
         }
-        async fn call_tool(&self, _n: &str, _a: &serde_json::Value, _t: f32) -> Result<openjiuwen_core::foundation::tool::mcp::McpToolResult, openjiuwen_core::common::exception::BaseError> {
-            Ok(openjiuwen_core::foundation::tool::mcp::McpToolResult::Text("ok".to_string()))
+        async fn call_tool(&self, _n: &str, _a: &serde_json::Value, _t: f32) -> Result<openjiuwen_core::tools::McpToolResult, openjiuwen_core::common::exception::BaseError> {
+            Ok(openjiuwen_core::tools::McpToolResult::Text("ok".to_string()))
         }
         fn server_path(&self) -> &str {
             "mock"
@@ -245,7 +245,7 @@ pub unsafe extern "C" fn mcp_create_cb(env: napi_env, info: napi_callback_info) 
             return out;
         }
     };
-    let client = match openjiuwen_core::foundation::tool::mcp::create_client(config) {
+    let client = match openjiuwen_core::tools::create_client(config) {
         Ok(c) => c,
         Err(e) => {
             log::error!("mcpCreate: create_client failed: {}", e.message());
