@@ -457,3 +457,22 @@ mod tests {
         assert_eq!(out.payload["k"], 42);
     }
 }
+
+// —— migrate_tests：原 src/tests/rust/tests/migrate/session/stream.rs 的
+// CustomSchema 用例挪入（session 子模块收 pub(crate)）——
+#[cfg(test)]
+mod migrate_tests {
+    use super::*;
+    use serde_json::{Map, json};
+
+    #[test]
+    fn custom_schema_properties() {
+        let mut m = Map::new();
+        m.insert("name".into(), json!("Alice"));
+        m.insert("age".into(), json!(30));
+        let schema = CustomSchema::from_map(m);
+        assert_eq!(schema.get("name"), Some(&json!("Alice")));
+        assert_eq!(schema.get("age"), Some(&json!(30)));
+        assert_eq!(schema.get("non_existent"), None);
+    }
+}

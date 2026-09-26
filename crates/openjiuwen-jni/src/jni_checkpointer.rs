@@ -22,7 +22,7 @@ use jni::objects::{JString, JValue};
 use jni::JNIEnv;
 
 use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
-use openjiuwen_core::session::checkpointer::{Checkpointer, SessionSnapshot};
+use openjiuwen_core::session::{Checkpointer, SessionSnapshot};
 
 /// Checkpointer backed by a Java `BaseKVStore` held via a `GlobalRef`.
 ///
@@ -195,7 +195,7 @@ const CLASS_PATH: &str = "com/openjiuwen/jni/JniCheckpointer";
 ///
 /// Wraps the Java KV store in a `GlobalRef`, builds a `JniKvStoreCheckpointer`,
 /// and installs it as the process-global default via
-/// `openjiuwen_core::session::checkpointer::set_default_checkpointer`.
+/// `openjiuwen_core::session::set_default_checkpointer`.
 /// Every subsequent `Session::new` picks it up automatically.
 ///
 /// Signature: `(Lcom/openjiuwen/spi/store/BaseKVStore;)V`
@@ -217,7 +217,7 @@ pub extern "system" fn native_set_default_checkpointer(
         }
     };
     let cp = JniKvStoreCheckpointer::new(global_ref);
-    openjiuwen_core::session::checkpointer::set_default_checkpointer(std::sync::Arc::new(cp));
+    openjiuwen_core::session::set_default_checkpointer(std::sync::Arc::new(cp));
     log::info!("JniCheckpointer.setDefault: checkpointer installed");
 }
 

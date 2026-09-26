@@ -35,7 +35,7 @@ use std::os::raw::c_char;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use openjiuwen_core::tools::ToolCard;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::session::session::create_agent_session;
+use openjiuwen_core::session::create_agent_session;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use openjiuwen_core::agents::AgentCard;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]

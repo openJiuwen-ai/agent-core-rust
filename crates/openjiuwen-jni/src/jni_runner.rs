@@ -30,7 +30,7 @@ use openjiuwen_core::tools::{Tool, ToolCard};
 use openjiuwen_core::runner::resource::ResourceMgr as RustResourceMgr;
 use openjiuwen_core::runner::runner::Runner;
 use openjiuwen_core::runner::runner_config::RunnerConfig as RustRunnerConfig;
-use openjiuwen_core::session::session::create_agent_session;
+use openjiuwen_core::session::create_agent_session;
 use openjiuwen_core::agents::BaseAgent;
 
 use crate::helpers::*;

@@ -23,7 +23,7 @@ use openjiuwen_core::controller::modules::task_executor::{
 };
 use openjiuwen_core::controller::modules::task_manager::AsyncTaskManager;
 use openjiuwen_core::controller::schema::controller_output::ControllerOutputChunk;
-use openjiuwen_core::session::session::Session;
+use openjiuwen_core::session::Session;
 use openjiuwen_core::agents::BaseAbilityManager;
 
 /// 最小可用的 TaskExecutor 依赖（测试用一次性构造）。

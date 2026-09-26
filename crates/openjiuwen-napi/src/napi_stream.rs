@@ -58,9 +58,9 @@ use std::os::raw::c_char;
 
 // `create_agent_session` is consumed only by the ohos-gated `stream_cb`.
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::session::session::create_agent_session;
+use openjiuwen_core::session::create_agent_session;
 // `OutputSchema` is consumed unconditionally (StreamChunk::from_schema + tests).
-use openjiuwen_core::session::stream::OutputSchema;
+use openjiuwen_core::session::OutputSchema;
 
 // `extract_*`/`new_string`/`napi_error_json` are consumed only by the
 // ohos-gated `stream_cb`; the host build compiles them out, so conditional
@@ -133,7 +133,7 @@ pub(crate) fn parse_stream_query(inputs_str: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use openjiuwen_core::session::stream::OutputSchema;
+    use openjiuwen_core::session::OutputSchema;
 
     fn schema_with(type_: &str, payload: serde_json::Value) -> OutputSchema {
         OutputSchema {

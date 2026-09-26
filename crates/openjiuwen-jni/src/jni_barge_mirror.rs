@@ -15,7 +15,7 @@ use jni::JNIEnv;
 use openjiuwen_core::duplexagent::delegation::InFlightDelegationRegistry;
 use openjiuwen_core::duplexagent::delegation::SupersededHostTaskStore;
 use openjiuwen_core::duplexagent::DuplexDelegationSession;
-use openjiuwen_core::session::agent_session::AgentSessionApi;
+use openjiuwen_core::session::AgentSessionApi;
 
 use crate::helpers::{extract_jstring, new_jstring};
 use crate::jni_agent_session::find_live_session;

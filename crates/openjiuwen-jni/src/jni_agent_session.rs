@@ -18,8 +18,8 @@ use jni::JNIEnv;
 use serde_json::{Map, Value};
 
 use openjiuwen_core::duplexagent::delegation::superseded_host_task_store::SupersededHostTaskStore;
-use openjiuwen_core::session::agent_session::{AgentSessionApi, TaskScopedAgentSessionApi};
-use openjiuwen_core::session::stream::OutputSchema;
+use openjiuwen_core::session::{AgentSessionApi, TaskScopedAgentSessionApi};
+use openjiuwen_core::session::OutputSchema;
 
 use crate::helpers::{extract_jstring, new_jstring};
 use openjiuwen_core::extension::a2a::agent_registry::list_duplex_react_agents;
@@ -96,7 +96,7 @@ pub extern "system" fn native_write_stream_by_session_id(
     // and SA never sees gray status / bold result segments.
     openjiuwen_core::duplexagent::stream::agent_stream_session_support::ensure_stream_modes(
         session.get_inner(),
-        &[openjiuwen_core::session::stream::StreamMode::Output],
+        &[openjiuwen_core::session::StreamMode::Output],
     );
     if let Err(e) = session.write_stream_sync(schema) {
         log::warn!(

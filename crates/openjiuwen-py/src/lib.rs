@@ -10,8 +10,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 
 use openjiuwen_core::models::{AssistantMessage, UserMessage};
-use openjiuwen_core::session::session::{create_agent_session, Session};
-use openjiuwen_core::session::stream::OutputSchema;
+use openjiuwen_core::session::{create_agent_session, Session};
+use openjiuwen_core::session::OutputSchema;
 use openjiuwen_core::agents::BaseAgent;
 
 mod a2a;

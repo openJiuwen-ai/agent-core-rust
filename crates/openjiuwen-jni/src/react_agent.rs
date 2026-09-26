@@ -3,7 +3,7 @@ use jni::sys::{jint, jstring};
 use jni::JNIEnv;
 
 use openjiuwen_core::tools::ToolCard;
-use openjiuwen_core::session::session::create_agent_session;
+use openjiuwen_core::session::create_agent_session;
 use openjiuwen_core::agents::AgentCard;
 use openjiuwen_core::agents::BaseAgent;
 use openjiuwen_core::agents::ReActAgent;

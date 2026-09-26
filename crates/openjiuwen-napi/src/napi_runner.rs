@@ -332,7 +332,7 @@ mod napi_runner_surface {
 use super::*;
 // `create_agent_session`/`InputEvent` are consumed by the runAgent callbacks.
 use openjiuwen_core::controller::schema::event::InputEvent;
-use openjiuwen_core::session::session::create_agent_session;
+use openjiuwen_core::session::create_agent_session;
 // `BaseAgent` is unused here (controller path uses `controller().stream`), but
 // kept for parity with jni_runner — conditional allow silences it on host.
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]

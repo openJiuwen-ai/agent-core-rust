@@ -474,7 +474,7 @@ impl openjiuwen_core::models::BaseModelClient for CountModel {
 }
 #[tokio::test]
 async fn native_react_parent_child_share_budget_invoke_and_stream() {
-    use openjiuwen_core::{models::{Model, ModelClientConfig}, session::session::create_agent_session, agents::{AgentCard, ReActAgent}};
+    use openjiuwen_core::{models::{Model, ModelClientConfig}, session::create_agent_session, agents::{AgentCard, ReActAgent}};
     for streaming in [false, true] {
         let f = Fixture::new(1, 3, 1);
         let c = f.registry.spawn(&f.ctx, child(&f.ctx, "one")).unwrap();
