@@ -7,7 +7,7 @@
 //! - `configure_context_processors`：Java 用 `List<String>`，Rust 用
 //!   `Vec<ProcessorSpec>`。
 
-use openjiuwen_core::context_engine::schema::ProcessorSpec;
+use openjiuwen_core::context::ProcessorSpec;
 use openjiuwen_core::agents::ReActAgentConfig;
 
 #[test]

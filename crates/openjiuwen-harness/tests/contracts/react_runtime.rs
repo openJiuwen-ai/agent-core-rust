@@ -1,5 +1,5 @@
 use super::*;
-use openjiuwen_core::{models::{AssistantMessage, BaseMessage, Model, ModelClientConfig}, tools::{ToolInfo}, single_agent::{agent_card::AgentCard, react_agent::ReActAgent}};
+use openjiuwen_core::{models::{AssistantMessage, BaseMessage, Model, ModelClientConfig}, tools::{ToolInfo}, agents::{AgentCard, ReActAgent}};
 use openjiuwen_harness::{
     factory::ReactHarnessFactory,
     rails::MemoryRecallRailFactory,
@@ -489,7 +489,7 @@ async fn durable_tool_drop_requires_reconciliation_and_never_replays_effect() {
 #[tokio::test]
 #[ignore = "requires JIUWEN_MODEL_API_KEY, JIUWEN_MODEL_URL, JIUWEN_MODEL_NAME and network"]
 async fn live_native_model_runtime_smoke() {
-    use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
+    use openjiuwen_core::agents::ReActAgentConfig;
     let key = std::env::var("JIUWEN_MODEL_API_KEY").expect("JIUWEN_MODEL_API_KEY");
     let url = std::env::var("JIUWEN_MODEL_URL").expect("JIUWEN_MODEL_URL");
     let name = std::env::var("JIUWEN_MODEL_NAME").expect("JIUWEN_MODEL_NAME");
@@ -1496,122 +1496,4 @@ async fn progressive_schema_selection_updates_at_boundaries_without_expanding_au
             .collect::<Vec<_>>(),
         vec!["write"]
     );
-}
-
-#[tokio::test]
-async fn context_pipeline_archives_history_and_preserves_active_tool_pairs_after_restart() {
-    use openjiuwen_core::{
-        context_engine::processor::compressor::full_compact::FullCompactProcessorConfig,
-        single_agent::runtime::{
-            budget::{ByteTokenCounter, RequestBudget},
-            context_pipeline,
-        },
-    };
-    let temp = Temp::new();
-    let ctx = context(&temp.0);
-    let mut snapshot = ExecutionSnapshot::new(&ctx, vec![]);
-    let msg = |role: &str, content: String| -> BaseMessage {
-        serde_json::from_value(serde_json::json!({"role":role,"content":content})).unwrap()
-    };
-    snapshot
-        .messages
-        .push(msg("system", "Keep project rules and todo".into()));
-    for i in 0..40 {
-        snapshot.messages.push(msg(
-            "user",
-            format!("Question {i}: {}", "historical detail ".repeat(30)),
-        ));
-        snapshot
-            .messages
-            .push(msg("assistant", format!("Answer {i}: durable tool fact")));
-    }
-    snapshot
-        .messages
-        .push(msg("user", "Continue coding".into()));
-    let mut call = msg("assistant", "".into());
-    call.tool_calls = Some(vec![ToolCall::new("pending-1", "write", "{}")]);
-    snapshot.messages.push(call);
-    let tail = serde_json::to_value(&snapshot.messages[81..]).unwrap();
-    let budget = RequestBudget {
-        context_tokens: 8000,
-        output_tokens: 1000,
-        counter: Arc::new(ByteTokenCounter),
-    };
-    assert!(context_pipeline::prepare(
-        &mut snapshot,
-        &[],
-        &budget,
-        "",
-        FullCompactProcessorConfig::default()
-    )
-    .await
-    .unwrap());
-    assert_eq!(
-        snapshot.messages[0].content_str(),
-        "Keep project rules and todo"
-    );
-    let restored: ExecutionSnapshot =
-        serde_json::from_value(serde_json::to_value(&snapshot).unwrap()).unwrap();
-    let handle = restored.compression["latest_archive"].as_str().unwrap();
-    let archive = context_pipeline::reload_archive(&restored, handle).unwrap();
-    assert!(archive[0].content_str().contains("Question 0"));
-    assert_eq!(archive.len(), 80);
-    let n = restored.messages.len();
-    assert_eq!(
-        serde_json::to_value(&restored.messages[n - 2..]).unwrap(),
-        tail
-    );
-    assert!(context_pipeline::reload_archive(&restored, "missing").is_err());
-}
-
-#[tokio::test]
-async fn durable_large_tool_offload_preserves_pair_and_original_handle() {
-    use openjiuwen_core::{
-        context_engine::processor::compressor::full_compact::FullCompactProcessorConfig,
-        single_agent::runtime::{
-            budget::{ByteTokenCounter, RequestBudget},
-            context_pipeline,
-        },
-    };
-    let temp = Temp::new();
-    let mut snapshot = ExecutionSnapshot::new(&context(&temp.0), vec![]);
-    let msg = |value| -> BaseMessage { serde_json::from_value(value).unwrap() };
-    snapshot.messages = vec![
-        msg(serde_json::json!({"role":"user","content":"Run tests"})),
-        msg(
-            serde_json::json!({"role":"assistant","content":"","tool_calls":[{"id":"shell-1","name":"shell","arguments":"{}","type":"function"}]}),
-        ),
-        msg(
-            serde_json::json!({"role":"tool","tool_call_id":"shell-1","content":"test facts ".repeat(3000)}),
-        ),
-    ];
-    let budget = RequestBudget {
-        context_tokens: 8000,
-        output_tokens: 1000,
-        counter: Arc::new(ByteTokenCounter),
-    };
-    assert!(context_pipeline::prepare(
-        &mut snapshot,
-        &[],
-        &budget,
-        "",
-        FullCompactProcessorConfig::default()
-    )
-    .await
-    .unwrap());
-    assert_eq!(
-        snapshot.messages[1].tool_calls.as_ref().unwrap()[0]
-            .id
-            .as_deref(),
-        Some("shell-1")
-    );
-    assert_eq!(
-        snapshot.messages[2].tool_call_id.as_deref(),
-        Some("shell-1")
-    );
-    let archives = snapshot.compression["archives"].as_object().unwrap();
-    assert_eq!(archives.len(), 1);
-    let original =
-        context_pipeline::reload_archive(&snapshot, archives.keys().next().unwrap()).unwrap();
-    assert_eq!(original[0].content_str(), "test facts ".repeat(3000));
 }

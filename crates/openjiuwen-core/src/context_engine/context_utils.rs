@@ -518,3 +518,174 @@ mod tests {
         assert!(find_last_n_dialogue_round(&msgs, 1) >= 0);
     }
 }
+
+// —— migrate_tests：原 src/tests/rust/tests/migrate/context_engine/context.rs 的
+// ContextUtils 部分挪入（context_engine 收私有化；迁移自 Java ContextUtilsTest；
+// formatReloadedMessages 无 Rust 对应，跳过）——
+#[cfg(test)]
+mod migrate_tests {
+    use super::*;
+
+    fn msg(role: &str, content: &str) -> BaseMessage {
+        BaseMessage {
+            role: role.to_string(),
+            content: serde_json::Value::String(content.to_string()),
+            name: None,
+            tool_call_id: None,
+            tool_calls: None,
+            reasoning_content: None,
+            metadata: None,
+        }
+    }
+
+    fn user_msg(content: &str) -> BaseMessage {
+        msg("user", content)
+    }
+
+    fn assistant_msg(content: &str) -> BaseMessage {
+        msg("assistant", content)
+    }
+
+    fn assistant_with_tool_call(id: &str, name: &str) -> BaseMessage {
+        BaseMessage {
+            role: "assistant".to_string(),
+            content: serde_json::Value::String(String::new()),
+            name: None,
+            tool_call_id: None,
+            tool_calls: Some(vec![ToolCall::new(id, name, "{}")]),
+            reasoning_content: None,
+            metadata: None,
+        }
+    }
+
+    fn tool_msg(tool_call_id: &str, content: &str) -> BaseMessage {
+        BaseMessage {
+            role: "tool".to_string(),
+            content: serde_json::Value::String(content.to_string()),
+            name: None,
+            tool_call_id: Some(tool_call_id.to_string()),
+            tool_calls: None,
+            reasoning_content: None,
+            metadata: None,
+        }
+    }
+
+    fn contents(msgs: &[BaseMessage]) -> Vec<String> {
+        msgs.iter().map(|m| m.content_str()).collect()
+    }
+
+    #[test]
+    fn find_last_ai_message_without_tool_call_finds_correct_index() {
+        let msgs = vec![
+            user_msg("hi"),
+            assistant_msg("hello"),
+            user_msg("question"),
+            assistant_msg("answer"),
+        ];
+        let result = find_last_ai_message_without_tool_call(&msgs);
+        assert_eq!(result, Some(3));
+    }
+
+    #[test]
+    fn find_last_ai_message_without_tool_call_empty_when_all_have_tool_calls() {
+        let msgs = vec![user_msg("hi"), assistant_with_tool_call("1", "test")];
+        let result = find_last_ai_message_without_tool_call(&msgs);
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn replace_messages_replaces_range() {
+        let msgs = vec![user_msg("a"), user_msg("b"), user_msg("c"), user_msg("d")];
+        let replacements = vec![user_msg("X")];
+        let result = replace_messages(&msgs, &replacements, 1, 2);
+        assert_eq!(
+            contents(&result),
+            vec!["a".to_string(), "X".to_string(), "d".to_string()]
+        );
+    }
+
+    #[test]
+    fn find_all_dialogue_round_identifies_two_rounds() {
+        let msgs = vec![
+            user_msg("q1"),
+            assistant_msg("a1"),
+            user_msg("q2"),
+            assistant_msg("a2"),
+        ];
+        let rounds = find_all_dialogue_round(&msgs);
+        assert_eq!(rounds.len(), 2);
+    }
+
+    #[test]
+    fn find_all_dialogue_round_merges_contiguous_user_blocks() {
+        let msgs = vec![
+            user_msg("q1"),
+            user_msg("q1-1"),
+            assistant_msg("a1"),
+            user_msg("q2"),
+            user_msg("q2-1"),
+        ];
+        let rounds = find_all_dialogue_round(&msgs);
+        // 反向遍历：最后一轮在前，助手指标为 -1 表示不完整轮。
+        assert_eq!(rounds.len(), 2);
+        assert_eq!(rounds[0], [3, -1]);
+        assert_eq!(rounds[1], [0, 2]);
+    }
+
+    #[test]
+    fn find_last_n_dialogue_round_returns_correct_start_index() {
+        let msgs = vec![
+            user_msg("q1"),
+            assistant_msg("a1"),
+            user_msg("q2"),
+            assistant_msg("a2"),
+            user_msg("q3"),
+            assistant_msg("a3"),
+        ];
+        let idx = find_last_n_dialogue_round(&msgs, 2);
+        assert_eq!(idx, 2);
+    }
+
+    #[test]
+    fn resolve_tool_call_and_name_from_message() {
+        let msgs = vec![
+            assistant_with_tool_call("tc-1", "grep"),
+            tool_msg("tc-1", "result"),
+        ];
+        let resolved = resolve_tool_call_from_message(1, &msgs);
+        assert!(resolved.is_some());
+        assert_eq!(resolved.unwrap().name, "grep");
+        let name = resolve_tool_name_from_message(1, &msgs);
+        assert_eq!(name.as_deref(), Some("grep"));
+    }
+
+    #[test]
+    fn resolve_context_max_prefers_explicit_fallback_then_mapping() {
+        let mut map = HashMap::new();
+        map.insert("mapped-model".to_string(), 456);
+        // 显式 fallback 优先。
+        assert_eq!(
+            resolve_context_max(Some("mapped-model"), Some(123), Some(&map)),
+            123
+        );
+        // fallback 为 None → 用映射。
+        assert_eq!(resolve_context_max(Some("mapped-model"), None, Some(&map)), 456);
+        // 内置模型表。
+        assert!(resolve_context_max(Some("gpt-4o"), None, None) > 0);
+        // 默认值。
+        assert_eq!(resolve_context_max(None, None, None), DEFAULT_CONTEXT_MAX_TOKENS);
+    }
+
+    #[test]
+    fn is_compression_processor_detects_compressor_types() {
+        assert!(is_compression_processor(
+            "RoundLevelCompressor",
+            "com.openjiuwen.core.context.processor.compressor"
+        ));
+        assert!(is_compression_processor("MicroCompactProcessor", ""));
+        assert!(!is_compression_processor(
+            "MessageOffloader",
+            "com.openjiuwen.core.context.processor.offloader"
+        ));
+    }
+}

@@ -35,7 +35,7 @@ use jni::JNIEnv;
 use std::sync::Arc;
 
 use openjiuwen_core::common::exception::BaseError;
-use openjiuwen_core::context_engine::context_engine_config::ContextEngineConfig;
+use openjiuwen_core::context::ContextEngineConfig;
 use openjiuwen_core::controller::schema::controller_output::ControllerOutputChunk;
 use openjiuwen_core::controller::schema::controller_output_converter::ControllerOutputConverter;
 use openjiuwen_core::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;

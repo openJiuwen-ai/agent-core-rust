@@ -435,3 +435,90 @@ mod tests {
         assert_eq!(back.processor_type, "DialogueCompressor");
     }
 }
+
+// —— migrate_tests（compression 部分）：原
+// src/tests/rust/tests/migrate/context_engine/schema.rs 的 ContextCompressionState
+// 4 用例挪入（context_engine 收私有化；迁移自 Java ContextCompressionStateTest）——
+#[cfg(test)]
+mod migrate_tests {
+    use super::*;
+
+    #[test]
+    fn compression_metric_defaults() {
+        let metric = ContextCompressionMetric::default();
+        assert!(metric.time.is_none());
+        assert_eq!(metric.messages, 0);
+        assert_eq!(metric.tokens, 0);
+        assert!(metric.context_percent.is_none());
+    }
+
+    #[test]
+    fn compression_saved_defaults() {
+        let saved = ContextCompressionSaved::default();
+        assert_eq!(saved.messages, 0);
+        assert_eq!(saved.tokens, 0);
+        assert_eq!(saved.percent, 0.0);
+    }
+
+    #[test]
+    fn compression_state_defaults() {
+        let state = ContextCompressionState::default();
+        assert_eq!(state.type_, CONTEXT_COMPRESSION_STATE_TYPE);
+        assert_eq!(state.processor, "");
+        assert_eq!(state.model, "");
+        assert_eq!(state.statistic, ContextStats::default());
+        assert_eq!(state.summary, "");
+        assert!(state.after.is_none());
+        assert!(state.saved.is_none());
+        assert!(state.duration_ms.is_none());
+        assert!(state.context_max.is_none());
+        assert!(state.error.is_none());
+    }
+
+    #[test]
+    fn compression_state_json_properties_align_with_python_schema() {
+        let state = ContextCompressionState {
+            operation_id: Some("op-1".to_string()),
+            status: Some("completed".to_string()),
+            phase: Some("active_compress".to_string()),
+            processor: "RoundLevelCompressor".to_string(),
+            model: "demo-model".to_string(),
+            before: Some(ContextCompressionMetric {
+                time: Some("2026-05-08T12:00:00.000+08:00".to_string()),
+                messages: 10,
+                tokens: 2000,
+                context_percent: Some(10),
+            }),
+            after: Some(ContextCompressionMetric {
+                time: None,
+                messages: 4,
+                tokens: 500,
+                context_percent: Some(2),
+            }),
+            statistic: ContextStats {
+                total_messages: 4,
+                total_tokens: 500,
+                ..ContextStats::default()
+            },
+            saved: Some(ContextCompressionSaved {
+                messages: 6,
+                tokens: 1500,
+                percent: 75.0,
+            }),
+            duration_ms: Some(1234),
+            context_max: Some(20000),
+            summary: "compressed".to_string(),
+            error: Some("none".to_string()),
+            ..ContextCompressionState::default()
+        };
+
+        let json = serde_json::to_string(&state).unwrap();
+        assert!(json.contains("\"operation_id\":\"op-1\""));
+        assert!(json.contains("\"duration_ms\":1234"));
+        assert!(json.contains("\"context_max\":20000"));
+        assert!(json.contains("\"context_percent\":10"));
+        assert_eq!(state.status.as_deref(), Some("completed"));
+        assert_eq!(state.phase.as_deref(), Some("active_compress"));
+        assert_eq!(state.saved.as_ref().unwrap().percent, 75.0);
+    }
+}

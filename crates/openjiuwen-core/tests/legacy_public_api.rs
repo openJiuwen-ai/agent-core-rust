@@ -1,11 +1,7 @@
 //! External-consumer regressions: implementations use only the public `agents` facade.
 use async_trait::async_trait;
 use futures::{Stream, StreamExt};
-use openjiuwen_core::{common::exception::BaseError, context_engine::{
-        context::ModelContext,
-        processor::base::ProcessorContext,
-        schema::{OffloadCapableContext, StatefulContext},
-    }, models::{AssistantMessage, AssistantMessageChunk, BaseMessage, BaseModelClient, Model, ModelClientConfig, ToolCall}, tools::{Tool, ToolCard, ToolInfo}, runner::runner::Runner, session::checkpointer::SessionSnapshot, agents::{AbilityManager, AgentCallback, BaseAbilityManager, rail::AgentCallbackContext}};
+use openjiuwen_core::{common::exception::BaseError, context::{ModelContext, ProcessorContext, OffloadCapableContext, StatefulContext}, models::{AssistantMessage, AssistantMessageChunk, BaseMessage, BaseModelClient, Model, ModelClientConfig, ToolCall}, tools::{Tool, ToolCard, ToolInfo}, runner::runner::Runner, session::checkpointer::SessionSnapshot, agents::{AbilityManager, AgentCallback, BaseAbilityManager, rail::AgentCallbackContext}};
 use serde_json::{json, Value};
 use std::{collections::HashMap, pin::Pin, sync::Arc};
 

@@ -13,8 +13,8 @@ use async_trait::async_trait;
 use futures::Stream;
 use futures::StreamExt;
 
-use openjiuwen_core::context_engine::context_engine_config::ContextEngineConfig;
-use openjiuwen_core::context_engine::engine::ContextEngine;
+use openjiuwen_core::context::ContextEngineConfig;
+use openjiuwen_core::context::ContextEngine;
 use openjiuwen_core::controller::config::ControllerConfig;
 use openjiuwen_core::controller::modules::event_queue::EventQueue;
 use openjiuwen_core::controller::modules::task_executor::{

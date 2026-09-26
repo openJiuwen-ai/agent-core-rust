@@ -746,3 +746,39 @@ mod tests {
         let _ = std::fs::remove_file(&resolved);
     }
 }
+
+// —— migrate_tests（offload 部分）：原
+// src/tests/rust/tests/migrate/context_engine/schema.rs 的 OffloadMessages
+// 3 用例挪入（context_engine 收私有化；迁移自 Java OffloadMessagesTest）——
+#[cfg(test)]
+mod migrate_tests {
+    use super::*;
+
+    #[test]
+    fn create_offload_message_marks_user_offload_metadata() {
+        let extra = HashMap::new();
+        let msg = create_offload_message("user", "test content", "handle1", "in_memory", &extra);
+        assert_eq!(msg.role, "user");
+        assert_eq!(msg.content_str(), "test content");
+        assert!(is_offload_message(&msg));
+        let meta = msg.metadata.as_ref().unwrap().as_object().unwrap();
+        assert_eq!(meta.get("offload_handle").and_then(|v| v.as_str()), Some("handle1"));
+        assert_eq!(meta.get("offload_type").and_then(|v| v.as_str()), Some("in_memory"));
+    }
+
+    #[test]
+    fn create_offload_message_preserves_role_for_unknown() {
+        let extra = HashMap::new();
+        let msg = create_offload_message("tool", "tool result", "handle4", "in_memory", &extra);
+        assert_eq!(msg.role, "tool");
+        assert!(is_offload_message(&msg));
+    }
+
+    #[test]
+    fn create_offload_message_carries_metadata_map() {
+        let extra = HashMap::new();
+        let msg = create_offload_message("assistant", "summarized", "handle2", "in_memory", &extra);
+        assert!(msg.metadata.is_some());
+        assert_eq!(msg.role, "assistant");
+    }
+}

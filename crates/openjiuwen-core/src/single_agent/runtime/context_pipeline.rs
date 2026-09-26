@@ -305,3 +305,160 @@ async fn offload(
     .into();
     Ok(true)
 }
+
+// —— migrate_tests：原 openjiuwen-harness/tests/contracts/react_runtime.rs 的两个
+// context_pipeline 契约用例挪入（context_engine 收私有化后 FullCompactProcessorConfig
+// 不再对外可见，而 context_pipeline 此前无内部覆盖；迁移自 Java
+// FullCompactProcessorTest 的宏观语义对照）——
+#[cfg(test)]
+mod migrate_tests {
+    use super::*;
+    use super::budget::ByteTokenCounter;
+    use crate::foundation::llm::tool_call::ToolCall;
+    use std::sync::Arc;
+
+    struct Temp(std::path::PathBuf);
+    impl Temp {
+        fn new() -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("ctxp-migrate-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Temp(dir)
+        }
+    }
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn context(root: &std::path::Path) -> ToolExecutionContext {
+        ToolExecutionContext {
+            identity: RunIdentity {
+                session_id: "s".into(),
+                run_id: "r".into(),
+                agent_id: "a".into(),
+                parent_run_id: None,
+            },
+            workspace: WorkspaceBinding {
+                backend: ExecutionBackend::LocalControlled,
+                project_id: "p".into(),
+                repo_id: Some("repo".into()),
+                worktree_id: None,
+                root: root.to_path_buf(),
+                cwd: root.to_path_buf(),
+                data_dir: root.join("data"),
+                temp_dir: root.join("temp"),
+                branch: None,
+            },
+            allowed_tools: std::collections::BTreeSet::from(["write".to_string()]),
+            deadline: None,
+            cancel: Cancellation::default(),
+            events: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn context_pipeline_archives_history_and_preserves_active_tool_pairs_after_restart() {
+        let temp = Temp::new();
+        let ctx = context(&temp.0);
+        let mut snapshot = ExecutionSnapshot::new(&ctx, vec![]);
+        let msg = |role: &str, content: String| -> BaseMessage {
+            serde_json::from_value(serde_json::json!({"role":role,"content":content})).unwrap()
+        };
+        snapshot
+            .messages
+            .push(msg("system", "Keep project rules and todo".into()));
+        for i in 0..40 {
+            snapshot.messages.push(msg(
+                "user",
+                format!("Question {i}: {}", "historical detail ".repeat(30)),
+            ));
+            snapshot
+                .messages
+                .push(msg("assistant", format!("Answer {i}: durable tool fact")));
+        }
+        snapshot
+            .messages
+            .push(msg("user", "Continue coding".into()));
+        let mut call = msg("assistant", "".into());
+        call.tool_calls = Some(vec![ToolCall::new("pending-1", "write", "{}")]);
+        snapshot.messages.push(call);
+        let tail = serde_json::to_value(&snapshot.messages[81..]).unwrap();
+        let budget = RequestBudget {
+            context_tokens: 8000,
+            output_tokens: 1000,
+            counter: Arc::new(ByteTokenCounter),
+        };
+        assert!(prepare(
+            &mut snapshot,
+            &[],
+            &budget,
+            "",
+            FullCompactProcessorConfig::default()
+        )
+        .await
+        .unwrap());
+        assert_eq!(
+            snapshot.messages[0].content_str(),
+            "Keep project rules and todo"
+        );
+        let restored: ExecutionSnapshot =
+            serde_json::from_value(serde_json::to_value(&snapshot).unwrap()).unwrap();
+        let handle = restored.compression["latest_archive"].as_str().unwrap();
+        let archive = reload_archive(&restored, handle).unwrap();
+        assert!(archive[0].content_str().contains("Question 0"));
+        assert_eq!(archive.len(), 80);
+        let n = restored.messages.len();
+        assert_eq!(
+            serde_json::to_value(&restored.messages[n - 2..]).unwrap(),
+            tail
+        );
+        assert!(reload_archive(&restored, "missing").is_err());
+    }
+
+    #[tokio::test]
+    async fn durable_large_tool_offload_preserves_pair_and_original_handle() {
+        let temp = Temp::new();
+        let mut snapshot = ExecutionSnapshot::new(&context(&temp.0), vec![]);
+        let msg = |value| -> BaseMessage { serde_json::from_value(value).unwrap() };
+        snapshot.messages = vec![
+            msg(serde_json::json!({"role":"user","content":"Run tests"})),
+            msg(
+                serde_json::json!({"role":"assistant","content":"","tool_calls":[{"id":"shell-1","name":"shell","arguments":"{}","type":"function"}]}),
+            ),
+            msg(
+                serde_json::json!({"role":"tool","tool_call_id":"shell-1","content":"test facts ".repeat(3000)}),
+            ),
+        ];
+        let budget = RequestBudget {
+            context_tokens: 8000,
+            output_tokens: 1000,
+            counter: Arc::new(ByteTokenCounter),
+        };
+        assert!(prepare(
+            &mut snapshot,
+            &[],
+            &budget,
+            "",
+            FullCompactProcessorConfig::default()
+        )
+        .await
+        .unwrap());
+        assert_eq!(
+            snapshot.messages[1].tool_calls.as_ref().unwrap()[0]
+                .id
+                .as_deref(),
+            Some("shell-1")
+        );
+        assert_eq!(
+            snapshot.messages[2].tool_call_id.as_deref(),
+            Some("shell-1")
+        );
+        let archives = snapshot.compression["archives"].as_object().unwrap();
+        assert_eq!(archives.len(), 1);
+        let original =
+            reload_archive(&snapshot, archives.keys().next().unwrap()).unwrap();
+        assert_eq!(original[0].content_str(), "test facts ".repeat(3000));
+    }
+}

@@ -18,16 +18,16 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::context_engine::context_engine_config::ContextEngineConfig;
+use openjiuwen_core::context::ContextEngineConfig;
 // `ContextEngine`/`ModelContext`/`BaseMessage`/`ToolInfo`/schema types are
 // consumed only by the ohos-gated surface + the stats builder; host build
 // compiles them out, so conditional allow.
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::context_engine::context::ModelContext;
+use openjiuwen_core::context::ModelContext;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::context_engine::engine::ContextEngine;
+use openjiuwen_core::context::ContextEngine;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::context_engine::schema::ContextStats;
+use openjiuwen_core::context::ContextStats;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use openjiuwen_core::models::BaseMessage;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
@@ -191,7 +191,7 @@ mod tests {
         // layer tracks `context_id` itself in `ContextEntry`). Messages are
         // built as struct literals (BaseMessage's fields are all pub), the
         // same shape `schema.rs`'s own tests use.
-        use openjiuwen_core::context_engine::context::ModelContext;
+        use openjiuwen_core::context::ModelContext;
         use openjiuwen_core::models::BaseMessage;
         use serde_json::Value;
         let mut ctx = ModelContext::new("test-sess", 100);
@@ -357,7 +357,7 @@ pub unsafe extern "C" fn ce_create_context_cb(
         );
     };
 
-    let specs: Vec<openjiuwen_core::context_engine::schema::ProcessorSpec> =
+    let specs: Vec<openjiuwen_core::context::ProcessorSpec> =
         parse_json(&processors_str).unwrap_or_default();
     let history: Vec<BaseMessage> = parse_json(&history_str).unwrap_or_default();
 
@@ -667,7 +667,7 @@ pub unsafe extern "C" fn ce_context_get_context_window_cb(
         HashMap::new()
     };
 
-    let window: openjiuwen_core::context_engine::schema::ContextWindow = TOKIO_RUNTIME.block_on(async {
+    let window: openjiuwen_core::context::ContextWindow = TOKIO_RUNTIME.block_on(async {
         let mut ctx = entry.context.lock().await;
         // get_context_window asserts window/round > 0 when Some; pass through
         // only strictly-positive values (None = use config default).
