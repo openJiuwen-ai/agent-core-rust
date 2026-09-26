@@ -22,6 +22,9 @@ pub use crate::foundation::llm::model_request_config::{
 // —— 模型客户端（llm::client；OpenAIModelClient 经 llm 根放行，见下行 custom-model 组）——
 pub use crate::foundation::llm::client::BaseModelClient;
 
+// —— 请求日志（model_clients 深路径；src-tauri bbp_demo_logging 消费）——
+pub use crate::foundation::llm::model_clients::model_call_id_aware_openai_compatible_model_client::log_before_request_ready;
+
 // —— 输出解析（llm::output_parser / llm::json_output_parser）——
 pub use crate::foundation::llm::json_output_parser::JsonOutputParser;
 pub use crate::foundation::llm::output_parser::BaseOutputParser;

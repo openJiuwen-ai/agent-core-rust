@@ -29,16 +29,23 @@ pub use crate::single_agent::interrupt::{
 pub use crate::single_agent::legacy::config::ConstrainConfig;
 pub use crate::single_agent::prompt_builder::{PromptMode, PromptSection, SystemPromptBuilder};
 // JNI 桥（openjiuwen-jni）实现 rail 回调时需要的写回通道，外部实际有消费方。
+// stash_inputs / stash_extra / *_force_finish 等是 rail 实现方的完整写回
+// 通道（pending inputs/extra 在 manager execute 后统一 apply，模型调用级
+// force-finish 在 railed model-call 路径 drain）——jiuwenva-host 的
+// TokenTracking / ContextLength / 导航 rails 都在这条通道上。
 pub use crate::single_agent::rail_writeback::{
-    call_id_from_inputs, stash_context_messages, stash_for_call, RailWriteback,
+    apply_model_call_force_finish, apply_pending_extra, apply_pending_inputs, call_id_from_inputs,
+    stash_context_messages, stash_extra, stash_for_call, stash_inputs,
+    stash_model_call_force_finish, take_parent_force_finish, RailWriteback,
 };
 
 // —— 保留分组的两组 ——
 pub mod rail {
     pub use crate::single_agent::rail::{
-        fire_rail_event, AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail,
-        AgentRef, InvokeInputs, ModelCallInputs, RailError, RailExecutor, RailOutcome,
-        RetryRequest, SessionRef, ToolCallInputs,
+        fire_rail_event, ForceFinishRequest, AgentCallbackContext, AgentCallbackEvent,
+        AgentCallbackFirer, AgentRail, AgentRef, InvokeInputs, ModelCallInputs, RailError,
+        RailExecutor, RailOutcome,
+        RetryRequest, SessionRef, ToolCallInputs, ToolCallInputsWithMeta,
     };
 }
 pub mod skills {

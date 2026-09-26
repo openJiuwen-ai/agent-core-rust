@@ -16,10 +16,12 @@ pub use crate::foundation::tool::function::LocalFunction;
 
 // —— MCP（tool::mcp 根 + client/task 深路径拍平）——
 pub use crate::foundation::tool::mcp::{
-    create_client, McpClient, McpServerConfig, McpTool, McpToolCard, McpToolResult, NO_TIMEOUT,
+    create_client, create_client_with_task_view, McpClient, McpServerConfig, McpTool, McpToolCard,
+    McpToolResult, NO_TIMEOUT,
 };
 pub use crate::foundation::tool::mcp::client::sdk_mcp_client::set_request_timeout_override_seconds;
 pub use crate::foundation::tool::mcp::stdio_client::StdioMcpClient;
 pub use crate::foundation::tool::mcp::task::mcp_task_metadata::task_support_from_tool_map;
 pub use crate::foundation::tool::mcp::task::mcp_task_support_mode::McpTaskSupportMode;
-pub use crate::foundation::tool::mcp::task::mcp_task_tool_cards::register_task_support;
+pub use crate::foundation::tool::mcp::task::mcp_task_tool_cards::{register_task_support, upgrade};
+pub use crate::foundation::tool::mcp::task::{McpTaskClient, McpTaskClientCapabilities, McpTaskState};
