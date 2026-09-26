@@ -7,7 +7,7 @@ use jni::objects::{GlobalRef, JObject, JString, JValue};
 use jni::JNIEnv;
 use serde_json::{json, Map, Value};
 
-use openjiuwen_core::controller::task::Task;
+use openjiuwen_core::controller::Task;
 use openjiuwen_core::duplexagent::matcher::match_context::MatchContext;
 use openjiuwen_core::duplexagent::matcher::match_result::MatchResult;
 use openjiuwen_core::duplexagent::matcher::task_matcher::TaskMatcher;

@@ -2,7 +2,7 @@
 //!
 //! The task-management behaviour (add/get/update, priority index, parent-child
 //! hierarchy, deep-copy snapshots, state persistence) lives in Rust at
-//! `openjiuwen_core::controller::modules::task_manager` (`AsyncTaskManager`).
+//! `openjiuwen_core::controller::AsyncTaskManager`.
 //! The Java `JniTaskManager` / `TaskManager` is a thin delegation shell: it
 //! serialises `Task` / `TaskFilter` / `TaskManagerState` / `ControllerConfig`
 //! to JSON, calls the native method with a registry handle, and deserialises
@@ -34,9 +34,9 @@ use jni::sys::jstring;
 use jni::JNIEnv;
 use serde_json::Value;
 
-use openjiuwen_core::controller::config::ControllerConfig;
-use openjiuwen_core::controller::modules::task_manager::{AsyncTaskManager, TaskManagerState};
-use openjiuwen_core::controller::task::{Task, TaskFilter, TaskStatus};
+use openjiuwen_core::controller::ControllerConfig;
+use openjiuwen_core::controller::{AsyncTaskManager, TaskManagerState};
+use openjiuwen_core::controller::{Task, TaskFilter, TaskStatus};
 
 use crate::helpers::*;
 

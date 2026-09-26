@@ -17,11 +17,9 @@ use jni::objects::{JClass, JObject, JString};
 use jni::sys::jstring;
 use jni::JNIEnv;
 
-use openjiuwen_core::controller::schema::controller_output::{
-    ControllerOutput, ControllerOutputChunk, ControllerOutputPayload,
-};
-use openjiuwen_core::controller::schema::data_frame::DataFrame;
-use openjiuwen_core::controller::schema::event::InputEvent;
+use openjiuwen_core::controller::{ControllerOutput, ControllerOutputChunk, ControllerOutputPayload};
+use openjiuwen_core::controller::DataFrame;
+use openjiuwen_core::controller::InputEvent;
 use openjiuwen_core::tools::{task_support_from_tool_map};
 use openjiuwen_core::tools::McpTaskSupportMode;
 use openjiuwen_core::tools::{register_task_support};

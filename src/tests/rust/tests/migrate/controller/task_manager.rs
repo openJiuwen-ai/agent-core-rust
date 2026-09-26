@@ -1,6 +1,6 @@
 //! 迁移自 `TaskManagerTest.java`。
 //!
-//! Rust 侧被测对象：`openjiuwen_core::controller::modules::task_manager::AsyncTaskManager`
+//! Rust 侧被测对象：`openjiuwen_core::controller::AsyncTaskManager`
 //! （内部为 `tokio::sync::Mutex<TaskManager>`，对应 Java 的 `TaskManager` +
 //! `ReentrantLock`）。所有方法均为 async，测试用 `#[tokio::test]`。
 
@@ -9,9 +9,9 @@ use std::collections::HashSet;
 
 use futures::future::join_all;
 
-use openjiuwen_core::controller::config::ControllerConfig;
-use openjiuwen_core::controller::modules::task_manager::AsyncTaskManager;
-use openjiuwen_core::controller::task::{Task, TaskFilter, TaskStatus};
+use openjiuwen_core::controller::ControllerConfig;
+use openjiuwen_core::controller::AsyncTaskManager;
+use openjiuwen_core::controller::{Task, TaskFilter, TaskStatus};
 
 fn make_task(
     session_id: &str,

@@ -6,10 +6,8 @@
 //! `runnerRunAgentStreaming` for agent execution, `runnerGenerateWorkflowKey`
 //! and `runnerAddCallbackTool` for tool dispatch.
 
-use openjiuwen_core::controller::schema::controller_output::{
-    ControllerOutput, ControllerOutputChunk, ControllerOutputPayload,
-};
-use openjiuwen_core::controller::schema::data_frame::DataFrame;
+use openjiuwen_core::controller::{ControllerOutput, ControllerOutputChunk, ControllerOutputPayload};
+use openjiuwen_core::controller::DataFrame;
 use openjiuwen_core::tools::ToolCard;
 // `RustRunnerConfig` is consumed only by the ohos-gated `runner_set_config_cb`.
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
@@ -331,7 +329,7 @@ mod napi_runner_surface {
 
 use super::*;
 // `create_agent_session`/`InputEvent` are consumed by the runAgent callbacks.
-use openjiuwen_core::controller::schema::event::InputEvent;
+use openjiuwen_core::controller::InputEvent;
 use openjiuwen_core::session::create_agent_session;
 // `BaseAgent` is unused here (controller path uses `controller().stream`), but
 // kept for parity with jni_runner — conditional allow silences it on host.

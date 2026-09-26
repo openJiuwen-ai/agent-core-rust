@@ -9,14 +9,12 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use futures::Stream;
 use openjiuwen_core::common::exception::BaseError;
-use openjiuwen_core::controller::config::ControllerConfig;
-use openjiuwen_core::controller::modules::event_handler::{EventHandler, EventHandlerInput};
-use openjiuwen_core::controller::modules::react_task_executor::ReactTaskExecutor;
-use openjiuwen_core::controller::modules::task_executor::{
-    CancelCheckResult, PauseCheckResult, TaskExecutor, TaskExecutorDependencies,
-};
-use openjiuwen_core::controller::schema::controller_output::ControllerOutputChunk;
-use openjiuwen_core::controller::schema::event::InputEvent;
+use openjiuwen_core::controller::ControllerConfig;
+use openjiuwen_core::controller::{EventHandler, EventHandlerInput};
+use openjiuwen_core::controller::ReactTaskExecutor;
+use openjiuwen_core::controller::{CancelCheckResult, PauseCheckResult, TaskExecutor, TaskExecutorDependencies};
+use openjiuwen_core::controller::ControllerOutputChunk;
+use openjiuwen_core::controller::InputEvent;
 use openjiuwen_core::session::{create_agent_session, Session};
 use openjiuwen_core::agents::AgentCard;
 use openjiuwen_core::agents::BaseAgent;

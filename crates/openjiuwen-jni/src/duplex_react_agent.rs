@@ -36,8 +36,8 @@ use std::sync::Arc;
 
 use openjiuwen_core::common::exception::BaseError;
 use openjiuwen_core::context::ContextEngineConfig;
-use openjiuwen_core::controller::schema::controller_output::ControllerOutputChunk;
-use openjiuwen_core::controller::schema::controller_output_converter::ControllerOutputConverter;
+use openjiuwen_core::controller::ControllerOutputChunk;
+use openjiuwen_core::controller::ControllerOutputConverter;
 use openjiuwen_core::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
 use openjiuwen_core::duplexagent::base::{DuplexControllerApi, DuplexHostAgent};
 use openjiuwen_core::duplexagent::duplex_controller::StreamFrame;

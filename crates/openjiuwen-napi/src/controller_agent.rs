@@ -52,15 +52,15 @@
 // final surface owns the agent by value (`ControllerAgent::new` → register by
 // value), so the import is gone.
 
-use openjiuwen_core::controller::config::ControllerConfig;
+use openjiuwen_core::controller::ControllerConfig;
 // `ControllerAgent`/`AgentCard`/`InputEvent`/`create_agent_session`/`ReactTaskExecutor`/
 // `TaskExecutor` deps are consumed only by the ohos-gated surface.
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::controller::modules::task_executor::{TaskExecutor, TaskExecutorDependencies};
+use openjiuwen_core::controller::{TaskExecutor, TaskExecutorDependencies};
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::controller::modules::react_task_executor::ReactTaskExecutor;
+use openjiuwen_core::controller::ReactTaskExecutor;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::controller::schema::event::InputEvent;
+use openjiuwen_core::controller::InputEvent;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use openjiuwen_core::session::create_agent_session;
 use openjiuwen_core::agents::AgentCard;

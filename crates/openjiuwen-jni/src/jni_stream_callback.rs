@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use jni::objects::JValue;
 
 use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
-use openjiuwen_core::controller::schema::controller_output::ControllerOutputChunk;
+use openjiuwen_core::controller::ControllerOutputChunk;
 use openjiuwen_core::duplexagent::stream::agent_stream_event::AgentStreamEvent;
 use openjiuwen_core::duplexagent::stream::agent_stream_session_support as stream_support;
 use openjiuwen_core::session::OutputSchema;

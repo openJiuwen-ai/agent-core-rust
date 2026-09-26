@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use jni::objects::{GlobalRef, JString, JValue};
-use openjiuwen_core::controller::modules::task_executor::{CancelCheckResult, PauseCheckResult};
-use openjiuwen_core::controller::modules::task_manager::AsyncTaskManager;
-use openjiuwen_core::controller::schema::controller_output::ControllerOutputChunk;
-use openjiuwen_core::controller::task::TaskFilter;
+use openjiuwen_core::controller::{CancelCheckResult, PauseCheckResult};
+use openjiuwen_core::controller::AsyncTaskManager;
+use openjiuwen_core::controller::ControllerOutputChunk;
+use openjiuwen_core::controller::TaskFilter;
 use openjiuwen_core::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor;
 use openjiuwen_core::session::TaskScopedAgentSessionApi;
 

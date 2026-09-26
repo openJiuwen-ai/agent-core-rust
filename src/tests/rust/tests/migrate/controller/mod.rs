@@ -1,22 +1,27 @@
 //! `controller` 模块测试（迁移自
 //! `openjiuwen_src/src/test/java/com/openjiuwen/core/controller`）。
 //!
-//! 被测对象在 Rust 侧 `openjiuwen_core::controller` 中均有对应实现，测试直接
-//! `use openjiuwen_core::controller::...` 调用真实 API（`#[cfg(test)] mod` 内组织）。
+//! controller 子模块已收 `pub(crate)`（2026-09，见 docs/jiuwen-core-agents门面-方案与计划.md
+//! §15），外部统一经 `openjiuwen_core::controller::` 摊平门面访问；依赖 crate 内部
+//! 类型的用例随之挪入对应源文件 `#[cfg(test)] mod migrate_tests`：
+//! - `task_executor_registry.rs` → crate 内 `task_executor::migrate_tests`
+//!   （`TaskExecutorRegistry` 为 test-only 接口，随之收私有）
+//!
+//! 本目录仅保留纯门面项用例：[`task_manager`]（`AsyncTaskManager` /
+//! `ControllerConfig` / `Task` / `TaskFilter` / `TaskStatus` 均为门面项）。
 
 pub mod task_manager;
-pub mod task_executor_registry;
 
 // ---------------------------------------------------------------------------
 // 迁移说明
 // ---------------------------------------------------------------------------
 //
-// ## 已迁移（Java 类 → 本模块测试文件）
-// - `TaskManagerTest.java`             → `task_manager.rs`
-//   （Rust 侧对应 `openjiuwen_core::controller::modules::task_manager::AsyncTaskManager`，
+// ## 已迁移（Java 类 → 去向）
+// - `TaskManagerTest.java`             → 本目录 `task_manager.rs`
+//   （Rust 侧对应 `openjiuwen_core::controller::AsyncTaskManager` 摊平门面，
 //   含顺序 + 并发两类用例）
-// - `TaskExecutorRegistryTest.java`    → `task_executor_registry.rs`
-//   （Rust 侧对应 `openjiuwen_core::controller::modules::task_executor::TaskExecutorRegistry`）
+// - `TaskExecutorRegistryTest.java`    → crate 内 `task_executor::migrate_tests`
+//   （Rust 侧对应 `TaskExecutorRegistry`，test-only 接口收私有后测试随之挪入）
 //
 // ## 跳过及原因
 // - `EventHandlerWithIntentRecognitionTest.java`：该测试重度依赖 Mockito 对
