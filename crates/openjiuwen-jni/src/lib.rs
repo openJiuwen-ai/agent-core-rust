@@ -69,7 +69,7 @@ pub extern "system" fn JNI_OnLoad(
 
     // Dual logger: stderr (sa_java_core.log) + JUL (demo run*.log) for
     // first-class tags ([LLM-*]/[CHECKPOINT-*]/…). Replaces bare
-    // openjiuwen_core::logging::init() so the first logger wins with JUL.
+    // openjiuwen_core::common::logging::init() so the first logger wins with JUL.
     jni_jul_log::install();
 
     let vm = unsafe { JavaVM::from_raw(vm_ptr) }

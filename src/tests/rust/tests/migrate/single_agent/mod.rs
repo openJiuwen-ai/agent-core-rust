@@ -1,7 +1,7 @@
 //! 迁移自 `openjiuwen_src/src/test/java/com/openjiuwen/core/singleagent/**` 的单元测试。
 //!
-//! 被测对象在 Rust 侧 `openjiuwen_core::single_agent` 中均已存在对应实现，本模块按被测 Rust
-//! 模块分子文件迁移，测试直接 `use openjiuwen_core::single_agent::...` 调用真实 API。
+//! 被测对象在 Rust 侧 `openjiuwen_core::agents` 门面中均已存在对应实现，本模块按被测 Rust
+//! 模块分子文件迁移，测试直接 `use openjiuwen_core::agents::...` 调用真实 API。
 
 pub mod ability;
 pub mod agent_card;

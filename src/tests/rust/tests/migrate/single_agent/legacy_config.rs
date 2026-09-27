@@ -3,7 +3,7 @@
 //! Java 用 `IllegalArgumentException` 拒绝 0 值；Rust 的 `ConstrainConfig` 在 0 值时
 //! `panic!`（消息与 Java Pydantic 校验消息一致），因此用 `#[should_panic]` 断言。
 
-use openjiuwen_core::single_agent::legacy::config::ConstrainConfig;
+use openjiuwen_core::agents::ConstrainConfig;
 
 #[test]
 #[should_panic(expected = "Input should be greater than 0")]

@@ -1,7 +1,7 @@
 //! Real embedding smoke: set JIUWEN_EMBEDDING_{URL,MODEL,DIMENSION,API_KEY}.
 //! Writes a sample memory under a fresh temporary directory; prints no credentials.
 use async_trait::async_trait;
-use openjiuwen_core::foundation::llm::tool_call::ToolCall;
+use openjiuwen_core::models::ToolCall;
 use openjiuwen_harness::{
     runtime::{executor::DurableToolExecutor, store::InMemorySessionStore, *},
     services::memory::*,

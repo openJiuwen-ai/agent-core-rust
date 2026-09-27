@@ -13,11 +13,11 @@ use std::sync::Arc;
 
 use jni::objects::{JObject, JString, JValue};
 use jni::JNIEnv;
-use openjiuwen_core::context_engine::session_history_loader::SessionHistoryLoader;
+use openjiuwen_core::context::SessionHistoryLoader;
 use openjiuwen_core::duplexagent::schema::synthetic_ta_content::{
     DefaultInFlightPlaceholderFormatter, InFlightPlaceholderContent, InFlightPlaceholderFormatter,
 };
-use openjiuwen_core::foundation::llm::message::BaseMessage;
+use openjiuwen_core::models::BaseMessage;
 
 /// Rust in-flight placeholder formatter delegating to the bound Java host's
 /// `ReactRuntimeConfig.getInFlightSyntheticTaFormatter()`.

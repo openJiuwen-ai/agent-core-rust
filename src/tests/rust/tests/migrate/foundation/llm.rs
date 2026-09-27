@@ -20,10 +20,10 @@
 use futures::{Stream, StreamExt};
 use std::pin::Pin;
 
-use openjiuwen_core::foundation::llm::json_output_parser::JsonOutputParser;
-use openjiuwen_core::foundation::llm::merge_utils::{merge_maps, merge_parser_content};
-use openjiuwen_core::foundation::llm::model_request_config::{ModelClientConfig, ProviderType};
-use openjiuwen_core::foundation::llm::output_parser::BaseOutputParser;
+use openjiuwen_core::models::JsonOutputParser;
+use openjiuwen_core::models::{merge_maps, merge_parser_content};
+use openjiuwen_core::models::{ModelClientConfig, ProviderType};
+use openjiuwen_core::models::BaseOutputParser;
 
 /// 收集流式解析结果，等价于 Java `collectStreamResults`。
 fn collect_stream_results(

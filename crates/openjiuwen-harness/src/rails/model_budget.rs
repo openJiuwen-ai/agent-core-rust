@@ -3,9 +3,8 @@ use crate::{
     runtime::{ErrorKind, HarnessRailFactory, Result, RuntimeError, ToolExecutionContext},
     subagents::ModelCallBudget,
 };
-use openjiuwen_core::single_agent::{
-    agent_callback_manager::AgentCallback,
-    base::BaseAgent,
+use openjiuwen_core::agents::{
+    AgentCallback, BaseAgent,
     rail::{AgentCallbackContext, AgentCallbackEvent, InvokeInputs},
 };
 use std::sync::{
@@ -39,7 +38,7 @@ impl HarnessRailFactory for ModelBudgetRailFactory {
     fn install(
         &self,
         context: &ToolExecutionContext,
-        agent: &mut openjiuwen_core::single_agent::react_agent::ReActAgent,
+        agent: &mut openjiuwen_core::agents::ReActAgent,
     ) -> Result<()> {
         Arc::new(ModelBudgetCallback::new(
             self.budget.clone(),

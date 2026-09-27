@@ -1,21 +1,9 @@
 use super::*;
-use openjiuwen_core::{
-    common::exception::BaseError,
-    foundation::llm::{
-        chunk::AssistantMessageChunk,
-        client::BaseModelClient,
-        message::{AssistantMessage, BaseMessage},
-        model::Model,
-        model_request_config::ModelClientConfig,
-    },
-    foundation::tool::tool_info::ToolInfo,
-    session::session::create_agent_session,
-    single_agent::{
-        agent_callback_manager::AgentCallback,
+use openjiuwen_core::{common::exception::BaseError, models::{AssistantMessageChunk, BaseModelClient, AssistantMessage, BaseMessage, Model, ModelClientConfig}, tools::{ToolInfo}, session::create_agent_session, agents::{
+        AgentCallback,
         rail::{AgentCallbackContext, AgentCallbackEvent, ModelCallInputs},
-        react_agent::ReActAgent,
-    },
-};
+        ReActAgent,
+    }};
 use openjiuwen_harness::{rails::memory_recall::*, tools::memory::*};
 use std::{sync::Mutex, time::Duration};
 
@@ -355,7 +343,7 @@ impl BaseModelClient for CaptureModel {
 }
 #[tokio::test]
 async fn ordinary_react_invoke_and_stream_receive_run_local_memory() {
-    use openjiuwen_core::single_agent::agent_card::AgentCard;
+    use openjiuwen_core::agents::AgentCard;
     for (streaming, cancelled) in [(false, false), (true, false), (false, true), (true, true)] {
         let temp = Temp::new();
         let service = memory(&temp.0);

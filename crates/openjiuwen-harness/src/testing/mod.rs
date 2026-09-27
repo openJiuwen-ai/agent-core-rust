@@ -1,16 +1,6 @@
 //! Shared deterministic provider for B/C contract tests. Use with ReactRuntime;
 //! stream exercises the native aggregation path, never returns Unsupported.
-use openjiuwen_core::{
-    common::exception::{build_error, BaseError, StatusCode},
-    foundation::{
-        llm::{
-            chunk::AssistantMessageChunk,
-            client::BaseModelClient,
-            message::{AssistantMessage, BaseMessage},
-        },
-        tool::tool_info::ToolInfo,
-    },
-};
+use openjiuwen_core::{common::exception::{build_error, BaseError, StatusCode}, models::{AssistantMessageChunk, BaseModelClient, AssistantMessage, BaseMessage}, tools::{ToolInfo}};
 use std::{
     collections::VecDeque,
     pin::Pin,

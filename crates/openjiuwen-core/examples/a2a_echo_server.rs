@@ -12,7 +12,7 @@ use openjiuwen_core::extension::a2a::server::serve_echo;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    openjiuwen_core::logging::init();
+    openjiuwen_core::common::logging::init();
     let addr: SocketAddr = "127.0.0.1:9999".parse()?;
     let endpoint = format!("http://{addr}/a2a/jsonrpc/");
     println!("[echo-server] serving demo echo A2A server on {addr} (endpoint {endpoint})");

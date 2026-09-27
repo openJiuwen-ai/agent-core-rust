@@ -1,7 +1,7 @@
 //! Coding memory tools: scope comes from the trusted execution context, never args.
 use crate::{runtime::*, services::memory::*};
 use async_trait::async_trait;
-use openjiuwen_core::foundation::tool::tool_card::ToolCard;
+use openjiuwen_core::tools::ToolCard;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};

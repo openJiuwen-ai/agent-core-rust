@@ -6,11 +6,9 @@
 //! `runnerRunAgentStreaming` for agent execution, `runnerGenerateWorkflowKey`
 //! and `runnerAddCallbackTool` for tool dispatch.
 
-use openjiuwen_core::controller::schema::controller_output::{
-    ControllerOutput, ControllerOutputChunk, ControllerOutputPayload,
-};
-use openjiuwen_core::controller::schema::data_frame::DataFrame;
-use openjiuwen_core::foundation::tool::tool_card::ToolCard;
+use openjiuwen_core::controller::{ControllerOutput, ControllerOutputChunk, ControllerOutputPayload};
+use openjiuwen_core::controller::DataFrame;
+use openjiuwen_core::tools::ToolCard;
 // `RustRunnerConfig` is consumed only by the ohos-gated `runner_set_config_cb`.
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use openjiuwen_core::runner::runner_config::RunnerConfig as RustRunnerConfig;
@@ -212,7 +210,7 @@ mod tests {
 // `Tool`/`Arc` are consumed by `register_callback_tool` (host-callable — the
 // tokio tests exercise it). `Runner` is consumed unconditionally above.
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::foundation::tool::tool_card::Tool;
+use openjiuwen_core::tools::Tool;
 
 /// Register a callback tool into `Runner::global()` under both its card id
 /// and card name with `tag` (mirrors Java `ResourceMgr.addTool`, which keys
@@ -248,7 +246,7 @@ pub(crate) async fn register_callback_tool(
 mod register_callback_tool_tests {
     use super::*;
     use openjiuwen_core::common::exception::BaseError;
-    use openjiuwen_core::foundation::tool::tool_card::ToolCard;
+    use openjiuwen_core::tools::ToolCard;
     use openjiuwen_core::runner::base::TagMatchStrategy;
 
     struct MockTool {
@@ -331,12 +329,12 @@ mod napi_runner_surface {
 
 use super::*;
 // `create_agent_session`/`InputEvent` are consumed by the runAgent callbacks.
-use openjiuwen_core::controller::schema::event::InputEvent;
-use openjiuwen_core::session::session::create_agent_session;
+use openjiuwen_core::controller::InputEvent;
+use openjiuwen_core::session::create_agent_session;
 // `BaseAgent` is unused here (controller path uses `controller().stream`), but
 // kept for parity with jni_runner — conditional allow silences it on host.
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::single_agent::base::BaseAgent;
+use openjiuwen_core::agents::BaseAgent;
 
 // Reuse the M3 callback-tool tsfn builder + Tool impl so `addCallbackTool`
 // registers the SAME bridge type the agent-level path does.
@@ -664,7 +662,7 @@ pub unsafe extern "C" fn runner_add_callback_tool_cb(
     let Some(tsfn) = create_tsfn(env, callback) else {
         return napi_error_json(env, "Failed to create thread-safe function", ERR_AGENT_NOT_FOUND);
     };
-    let tool: std::sync::Arc<dyn openjiuwen_core::foundation::tool::tool_card::Tool> =
+    let tool: std::sync::Arc<dyn openjiuwen_core::tools::Tool> =
         std::sync::Arc::new(NapiCallbackTool::new(card, tsfn));
 
     // Register into the global Runner (both keys + tag). Mirrors jni

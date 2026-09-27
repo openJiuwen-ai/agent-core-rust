@@ -7,7 +7,7 @@ use crate::{
     services::workspace::{check, error},
 };
 use async_trait::async_trait;
-use openjiuwen_core::foundation::tool::tool_card::ToolCard;
+use openjiuwen_core::tools::ToolCard;
 use serde_json::{json, Value};
 use std::{path::Path, sync::Arc};
 pub struct CodingTool {

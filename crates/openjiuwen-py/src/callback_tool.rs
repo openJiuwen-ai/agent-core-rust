@@ -3,7 +3,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
-use openjiuwen_core::foundation::tool::tool_card::{Tool, ToolCard};
+use openjiuwen_core::tools::{Tool, ToolCard};
 
 /// CallbackTool — wraps a Python callable as a Rust Tool.
 ///

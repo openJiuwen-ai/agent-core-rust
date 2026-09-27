@@ -35,9 +35,9 @@ use jni::JNIEnv;
 use std::sync::Arc;
 
 use openjiuwen_core::common::exception::BaseError;
-use openjiuwen_core::context_engine::context_engine_config::ContextEngineConfig;
-use openjiuwen_core::controller::schema::controller_output::ControllerOutputChunk;
-use openjiuwen_core::controller::schema::controller_output_converter::ControllerOutputConverter;
+use openjiuwen_core::context::ContextEngineConfig;
+use openjiuwen_core::controller::ControllerOutputChunk;
+use openjiuwen_core::controller::ControllerOutputConverter;
 use openjiuwen_core::duplexagent::async_tasks::api::mcp_async_task_progress_payload::McpAsyncTaskProgressPayload;
 use openjiuwen_core::duplexagent::base::{DuplexControllerApi, DuplexHostAgent};
 use openjiuwen_core::duplexagent::duplex_controller::StreamFrame;
@@ -48,18 +48,16 @@ use openjiuwen_core::duplexagent::react::react_task_executor::ReActTaskExecutor;
 use openjiuwen_core::duplexagent::scheduler::duplex_task_executor::PendingFirstDuplexTaskExecutor;
 use openjiuwen_core::duplexagent::schema::background_delegation_completion_payload::BackgroundDelegationCompletionPayload;
 use openjiuwen_core::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
-use openjiuwen_core::foundation::llm::tool_call::ToolCall;
-use openjiuwen_core::foundation::tool::tool_card::ToolCard;
-use openjiuwen_core::session::agent_session::{
-    AgentCard as SessionAgentCard, AgentSessionApi, TaskScopedAgentSessionApi,
-};
-use openjiuwen_core::session::session::create_agent_session;
-use openjiuwen_core::single_agent::ability::AbilityManager;
-use openjiuwen_core::single_agent::agent_card::AgentCard;
-use openjiuwen_core::single_agent::base::BaseAgent;
-use openjiuwen_core::single_agent::rail::AgentCallbackEvent;
-use openjiuwen_core::single_agent::rail::{AgentCallbackContext, SessionRef};
-use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
+use openjiuwen_core::models::ToolCall;
+use openjiuwen_core::tools::ToolCard;
+use openjiuwen_core::session::{AgentCard as SessionAgentCard, AgentSessionApi, TaskScopedAgentSessionApi};
+use openjiuwen_core::session::create_agent_session;
+use openjiuwen_core::agents::AbilityManager;
+use openjiuwen_core::agents::AgentCard;
+use openjiuwen_core::agents::BaseAgent;
+use openjiuwen_core::agents::rail::AgentCallbackEvent;
+use openjiuwen_core::agents::rail::{AgentCallbackContext, SessionRef};
+use openjiuwen_core::agents::ReActAgentConfig;
 
 use crate::helpers::*;
 use crate::jni_callback_duplex_task_executor::JniDuplexTaskExecutorBridge;
@@ -1140,7 +1138,7 @@ pub extern "system" fn duplex_native_register_callback(
         }
     };
 
-    let rail_box: Box<dyn openjiuwen_core::single_agent::rail::AgentRail> = Box::new(rail);
+    let rail_box: Box<dyn openjiuwen_core::agents::rail::AgentRail> = Box::new(rail);
     let result =
         crate::TOKIO_RUNTIME.block_on(async { agent_arc.register_rail_shared(rail_box).await });
 

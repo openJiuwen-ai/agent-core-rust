@@ -46,8 +46,8 @@ use openjiuwen_core::common::exception::BaseError;
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
 use openjiuwen_core::common::exception::{StatusCode, build_error};
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::foundation::tool::tool_card::Tool;
-use openjiuwen_core::foundation::tool::tool_card::ToolCard;
+use openjiuwen_core::tools::Tool;
+use openjiuwen_core::tools::ToolCard;
 
 // ============================================================
 // Pure-logic / host-testable pieces (no NAPI FFI)
@@ -112,7 +112,7 @@ use std::os::raw::c_char;
 use crate::helpers::{extract_string, napi_error_json, new_string};
 use crate::registry::get_react_agent;
 // `ability_manager_mut` comes from the `BaseAgent` trait — must be in scope.
-use openjiuwen_core::single_agent::base::BaseAgent;
+use openjiuwen_core::agents::BaseAgent;
 
 /// `addCallbackTool(agentId, toolCardJson, arkTsCallback) -> "added_callback_{name}"`.
 ///

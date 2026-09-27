@@ -25,12 +25,12 @@ use futures::Stream;
 use serde_json::Value;
 
 use openjiuwen_core::common::exception::{BaseError, StatusCode, build_error};
-use openjiuwen_core::foundation::llm::chunk::AssistantMessageChunk;
-use openjiuwen_core::foundation::llm::client::BaseModelClient;
-use openjiuwen_core::foundation::llm::message::{AssistantMessage, BaseMessage};
-use openjiuwen_core::foundation::llm::model::Model;
-use openjiuwen_core::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
-use openjiuwen_core::foundation::tool::tool_info::ToolInfo;
+use openjiuwen_core::models::AssistantMessageChunk;
+use openjiuwen_core::models::BaseModelClient;
+use openjiuwen_core::models::{AssistantMessage, BaseMessage};
+use openjiuwen_core::models::Model;
+use openjiuwen_core::models::{ModelClientConfig, ModelRequestConfig};
+use openjiuwen_core::tools::ToolInfo;
 use openjiuwen_core::session::SessionApi;
 
 /// Java `OperatorTestSupport.TrackingSession` 的等价实现。

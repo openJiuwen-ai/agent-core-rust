@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
-use openjiuwen_core::foundation::tool::tool_card::{Tool, ToolCard};
+use openjiuwen_core::tools::{Tool, ToolCard};
 
 use crate::abi::{
     take_owned_json, OpenJiuwenError, OpenJiuwenJsonView, OpenJiuwenOwnedJson,

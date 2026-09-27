@@ -3,7 +3,7 @@
 //! The canonical scheduling behaviour (scheduled-executor lifecycle, the
 //! SUBMITTED-task scan loop, concurrent task execution, streaming output,
 //! pause/cancel with task interruption) lives in Rust at
-//! `openjiuwen_core::controller::modules::task_scheduler` (`TaskScheduler`) and
+//! `openjiuwen_core::controller::TaskScheduler` and
 //! is unit-tested there. The Java `JniTaskScheduler` / `TaskScheduler` is a thin
 //! delegation shell: it calls the native method with a registry handle. No
 //! behavioural logic lives in Java (core rule: Rust implements behaviour, Java
@@ -30,7 +30,7 @@ use jni::objects::{JClass, JString};
 use jni::sys::jstring;
 use jni::JNIEnv;
 
-use openjiuwen_core::controller::config::ControllerConfig;
+use openjiuwen_core::controller::ControllerConfig;
 
 use crate::helpers::*;
 

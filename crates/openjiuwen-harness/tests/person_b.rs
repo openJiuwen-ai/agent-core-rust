@@ -634,7 +634,7 @@ async fn mcp_core_transport_ownership_error_and_cancellation() {
 #[tokio::test]
 async fn durable_gate_denial_and_file_tool_success() {
     use async_trait::async_trait;
-    use openjiuwen_core::foundation::llm::tool_call::ToolCall;
+    use openjiuwen_core::models::ToolCall;
     use openjiuwen_harness::runtime::{executor::DurableToolExecutor, store::InMemorySessionStore};
     struct Deny;
     #[async_trait]
@@ -1124,7 +1124,7 @@ async fn file_tool_synchronizes_lsp_and_child_resources_release() {
 #[tokio::test]
 async fn durable_suspend_restart_original_file_call_once() {
     use async_trait::async_trait;
-    use openjiuwen_core::foundation::llm::tool_call::ToolCall;
+    use openjiuwen_core::models::ToolCall;
     use openjiuwen_harness::runtime::{executor::DurableToolExecutor, store::SqliteSessionStore};
     struct Suspend;
     #[async_trait]
@@ -1200,7 +1200,7 @@ fn persisted_binding_detects_replaced_non_git_directory() {
 #[tokio::test]
 async fn published_file_receipt_failure_requires_reconciliation() {
     use async_trait::async_trait;
-    use openjiuwen_core::foundation::llm::tool_call::ToolCall;
+    use openjiuwen_core::models::ToolCall;
     use openjiuwen_harness::runtime::{executor::DurableToolExecutor, store::InMemorySessionStore};
     struct Allow;
     #[async_trait]

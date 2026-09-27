@@ -3,7 +3,7 @@
 //!
 //! This is the Python-side analogue of `openjiuwen-jni/src/jni_mcp.rs` (which
 //! bridges the same Rust core to Java via JNI). Both wrap
-//! [`openjiuwen_core::foundation::tool::mcp::create_client`], which picks
+//! [`openjiuwen_core::tools::create_client`], which picks
 //! `StdioMcpClient` or `StreamableHttpMcpClient` by `client_type`.
 //!
 //! ## Why sync methods (not `future_into_py` awaitables)
@@ -47,7 +47,7 @@ use std::sync::Arc;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 
-use openjiuwen_core::foundation::tool::mcp::{McpClient, McpServerConfig, NO_TIMEOUT};
+use openjiuwen_core::tools::{McpClient, McpServerConfig, NO_TIMEOUT};
 
 /// Python-facing MCP client handle.
 ///
@@ -75,7 +75,7 @@ impl PyMcpClient {
             PyRuntimeError::new_err(format!("PyMcpClient: parse config failed: {}", e))
         })?;
         let server_name = config.server_name.clone();
-        let client = openjiuwen_core::foundation::tool::mcp::create_client(config)
+        let client = openjiuwen_core::tools::create_client(config)
             .map_err(|e| PyRuntimeError::new_err(format!("PyMcpClient: create_client failed: {}", e.message())))?;
         Ok(Self {
             client,

@@ -430,3 +430,116 @@ mod tests {
         );
     }
 }
+
+// —— migrate_tests：原 src/tests/rust/tests/migrate/context_engine/context.rs 的
+// ContextMessageBuffer 部分挪入（context_engine 收私有化；迁移自 Java
+// ContextMessageBufferTest）——
+#[cfg(test)]
+mod migrate_tests {
+    use super::*;
+
+    fn msg(role: &str, content: &str) -> BaseMessage {
+        BaseMessage {
+            role: role.to_string(),
+            content: serde_json::Value::String(content.to_string()),
+            name: None,
+            tool_call_id: None,
+            tool_calls: None,
+            reasoning_content: None,
+            metadata: None,
+        }
+    }
+
+    fn user_msg(content: &str) -> BaseMessage {
+        msg("user", content)
+    }
+
+    fn assistant_msg(content: &str) -> BaseMessage {
+        msg("assistant", content)
+    }
+
+    fn contents(msgs: &[BaseMessage]) -> Vec<String> {
+        msgs.iter().map(|m| m.content_str()).collect()
+    }
+
+    #[test]
+    fn buffer_new_with_messages_reports_correct_size() {
+        let buffer = ContextMessageBuffer::from_history(
+            vec![user_msg("hello"), assistant_msg("hi")],
+            None,
+        );
+        assert_eq!(buffer.size(), 2);
+    }
+
+    #[test]
+    fn buffer_add_back_appends() {
+        let mut buffer = ContextMessageBuffer::new();
+        buffer.add_back(&[user_msg("hello")]);
+        assert_eq!(buffer.size(), 1);
+        buffer.add_back(&[assistant_msg("hi")]);
+        assert_eq!(buffer.size(), 2);
+    }
+
+    #[test]
+    fn buffer_get_back_returns_all_when_size_none() {
+        let buffer = ContextMessageBuffer::from_history(
+            vec![user_msg("a"), user_msg("b"), user_msg("c")],
+            None,
+        );
+        assert_eq!(buffer.get_back(None, true).len(), 3);
+    }
+
+    #[test]
+    fn buffer_get_back_returns_last_n_with_history() {
+        let buffer = ContextMessageBuffer::from_history(
+            vec![user_msg("a"), user_msg("b"), user_msg("c")],
+            None,
+        );
+        let result = buffer.get_back(Some(2), true);
+        assert_eq!(contents(&result), vec!["b".to_string(), "c".to_string()]);
+    }
+
+    #[test]
+    fn buffer_pop_back_removes_last_n_with_history() {
+        let mut buffer = ContextMessageBuffer::from_history(
+            vec![user_msg("a"), user_msg("b"), user_msg("c")],
+            None,
+        );
+        let popped = buffer.pop_back(Some(2), true);
+        assert_eq!(popped.len(), 2);
+        assert_eq!(buffer.size(), 1);
+        assert_eq!(contents(&buffer.get_back_all()), vec!["a"]);
+    }
+
+    #[test]
+    fn buffer_set_messages_replaces_non_history() {
+        let mut buffer = ContextMessageBuffer::new();
+        buffer.add_back(&[user_msg("old")]);
+        buffer.set_messages(vec![user_msg("new1"), user_msg("new2")], true);
+        assert_eq!(buffer.size(), 2);
+        assert_eq!(
+            contents(&buffer.get_back_all()),
+            vec!["new1".to_string(), "new2".to_string()]
+        );
+    }
+
+    #[test]
+    fn buffer_respects_max_buffer_size_by_resizing() {
+        let mut buffer = ContextMessageBuffer::from_history(Vec::new(), Some(3));
+        buffer.add_back(&[user_msg("a"), user_msg("b"), user_msg("c")]);
+        assert_eq!(buffer.size(), 3);
+        buffer.add_back(&[user_msg("d")]);
+        // 触发 if_need_resize，仍保持 3。
+        assert_eq!(buffer.size(), 3);
+    }
+
+    #[test]
+    fn buffer_rebuild_replaces_all() {
+        let mut buffer = ContextMessageBuffer::from_history(
+            vec![user_msg("a"), user_msg("b")],
+            None,
+        );
+        buffer.rebuild(vec![user_msg("x"), user_msg("y"), user_msg("z")]);
+        assert_eq!(buffer.size(), 3);
+    }
+}

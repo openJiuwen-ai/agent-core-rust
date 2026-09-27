@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::json;
 
-use openjiuwen_core::single_agent::skills::{
+use openjiuwen_core::agents::skills::{
     GitHubTree, Skill, SkillManager, SkillUtil,
 };
 

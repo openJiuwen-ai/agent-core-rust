@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
-use openjiuwen_core::foundation::tool::tool_card::ToolCard;
-use openjiuwen_core::single_agent::rail::{
+use openjiuwen_core::tools::ToolCard;
+use openjiuwen_core::agents::rail::{
     fire_rail_event, AgentCallbackContext, AgentCallbackEvent, AgentCallbackFirer, AgentRail,
     InvokeInputs, ModelCallInputs, RailError, RailExecutor, RailOutcome, RetryRequest,
     ToolCallInputs,

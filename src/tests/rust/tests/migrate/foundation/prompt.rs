@@ -4,7 +4,8 @@
 //!
 //! ## 迁移说明 / 差异
 //! Java 测试覆盖 `PromptTemplate`、`PromptAssembler`、`TextableVariable`、
-//! `DictableVariable`、`Variable` 多个类。Rust 侧 `openjiuwen_core::foundation::prompt::template`
+//! `DictableVariable`、`Variable` 多个类。Rust 侧 `openjiuwen_core::models::PromptTemplate`
+//! （实现于 crate 私有的 `foundation::prompt::template`）
 //! 仅实现了最小化的 `PromptTemplate`（`content` 字符串 + `new` + `format`），
 //! 且占位符语法为单花括号 `{key}`（Java 为双花括号 `{{key}}`，并支持自定义定界符）。
 //! 因此：
@@ -13,7 +14,7 @@
 //! - 跳过：`PromptAssembler`、`TextableVariable`、`DictableVariable`、`Variable`
 //!   及其 `getInputKeys`/`eval`/`update`/`toMessages` 等 —— Rust 未迁移这些类。
 
-use openjiuwen_core::foundation::prompt::template::PromptTemplate;
+use openjiuwen_core::models::PromptTemplate;
 
 #[cfg(test)]
 mod prompt_template_tests {

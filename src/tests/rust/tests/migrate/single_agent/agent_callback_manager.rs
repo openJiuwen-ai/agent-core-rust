@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
-use openjiuwen_core::single_agent::agent_callback_manager::{AgentCallback, AgentCallbackManager};
-use openjiuwen_core::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail};
+use openjiuwen_core::agents::{AgentCallback, AgentCallbackManager};
+use openjiuwen_core::agents::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail};
 
 /// 记录事件并指定优先级的 rail。
 struct RecordingRail {

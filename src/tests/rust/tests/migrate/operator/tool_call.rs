@@ -23,8 +23,8 @@ use futures::StreamExt;
 use serde_json::{Value, json};
 
 use openjiuwen_core::common::exception::{BaseError, StatusCode, build_error};
-use openjiuwen_core::foundation::llm::message::ToolMessage;
-use openjiuwen_core::foundation::tool::tool_card::{Tool, ToolCard};
+use openjiuwen_core::models::ToolMessage;
+use openjiuwen_core::tools::{Tool, ToolCard};
 use openjiuwen_core::operator::Operator;
 use openjiuwen_core::operator::tool_call::tool_call_operator::ToolCallOperator;
 use openjiuwen_core::operator::tool_call::tool_execution_result::ToolExecutionResult;

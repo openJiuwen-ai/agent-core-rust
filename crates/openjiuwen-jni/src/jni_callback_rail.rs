@@ -38,7 +38,7 @@ use jni::objects::JValue;
 use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
 use openjiuwen_core::duplexagent::schema::deferred_a2a_handoff_settle;
 use openjiuwen_core::duplexagent::schema::react_round_context as rrc;
-use openjiuwen_core::single_agent::rail::{
+use openjiuwen_core::agents::rail::{
     AgentCallbackContext, AgentCallbackEvent, AgentRail, SessionRef,
 };
 use serde_json::{json, Map, Value};
@@ -387,7 +387,7 @@ fn stash_java_rail_writeback(json: &str, inputs_json: &str) {
     // it actually wrote. ReactLoop drains this onto the live ModelContext right
     // after the fire returns.
     if let Some(messages) = value.get("context_messages").filter(|v| v.is_array()) {
-        openjiuwen_core::single_agent::rail_writeback::stash_context_messages(messages.clone());
+        openjiuwen_core::agents::stash_context_messages(messages.clone());
     }
     if !suppress
         && force_finish.is_none()
@@ -405,12 +405,12 @@ fn stash_java_rail_writeback(json: &str, inputs_json: &str) {
         .to_string();
     if call_id.trim().is_empty() {
         if let Ok(inputs_v) = serde_json::from_str::<serde_json::Value>(inputs_json) {
-            call_id = openjiuwen_core::single_agent::rail_writeback::call_id_from_inputs(&inputs_v);
+            call_id = openjiuwen_core::agents::call_id_from_inputs(&inputs_v);
         }
     }
-    openjiuwen_core::single_agent::rail_writeback::stash_for_call(
+    openjiuwen_core::agents::stash_for_call(
         call_id,
-        openjiuwen_core::single_agent::rail_writeback::RailWriteback {
+        openjiuwen_core::agents::RailWriteback {
             force_finish,
             suppress_tool_result: suppress,
             extra,

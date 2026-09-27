@@ -9,7 +9,7 @@ use crate::{
     services::worktree::WorktreeService,
 };
 use async_trait::async_trait;
-use openjiuwen_core::foundation::tool::tool_card::ToolCard;
+use openjiuwen_core::tools::ToolCard;
 use serde_json::{json, Value};
 use std::{path::Path, sync::Arc};
 #[derive(Clone)]
@@ -102,7 +102,7 @@ impl ServiceTool {
     /// concrete tool adapters to product-level wrappers.
     pub fn schemas(
         service: &Service,
-    ) -> Vec<openjiuwen_core::foundation::tool::tool_info::ToolInfo> {
+    ) -> Vec<openjiuwen_core::tools::ToolInfo> {
         Self::all(service.clone())
             .into_iter()
             .map(|tool| tool.card().tool_info())

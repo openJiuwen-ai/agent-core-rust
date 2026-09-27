@@ -17,21 +17,19 @@ use jni::objects::{JClass, JObject, JString};
 use jni::sys::jstring;
 use jni::JNIEnv;
 
-use openjiuwen_core::controller::schema::controller_output::{
-    ControllerOutput, ControllerOutputChunk, ControllerOutputPayload,
-};
-use openjiuwen_core::controller::schema::data_frame::DataFrame;
-use openjiuwen_core::controller::schema::event::InputEvent;
-use openjiuwen_core::foundation::tool::mcp::task::mcp_task_metadata::task_support_from_tool_map;
-use openjiuwen_core::foundation::tool::mcp::task::mcp_task_support_mode::McpTaskSupportMode;
-use openjiuwen_core::foundation::tool::mcp::task::mcp_task_tool_cards::register_task_support;
-use openjiuwen_core::foundation::tool::mcp::{McpTool, McpToolCard};
-use openjiuwen_core::foundation::tool::tool_card::{Tool, ToolCard};
+use openjiuwen_core::controller::{ControllerOutput, ControllerOutputChunk, ControllerOutputPayload};
+use openjiuwen_core::controller::DataFrame;
+use openjiuwen_core::controller::InputEvent;
+use openjiuwen_core::tools::{task_support_from_tool_map};
+use openjiuwen_core::tools::McpTaskSupportMode;
+use openjiuwen_core::tools::{register_task_support};
+use openjiuwen_core::tools::{McpTool, McpToolCard};
+use openjiuwen_core::tools::{Tool, ToolCard};
 use openjiuwen_core::runner::resource::ResourceMgr as RustResourceMgr;
 use openjiuwen_core::runner::runner::Runner;
 use openjiuwen_core::runner::runner_config::RunnerConfig as RustRunnerConfig;
-use openjiuwen_core::session::session::create_agent_session;
-use openjiuwen_core::single_agent::base::BaseAgent;
+use openjiuwen_core::session::create_agent_session;
+use openjiuwen_core::agents::BaseAgent;
 
 use crate::helpers::*;
 use crate::jni_callback_tool::JniCallbackTool;
@@ -447,7 +445,7 @@ pub extern "system" fn runner_native_register_mcp_tools(
 
 /// Register native [`McpTool`] instances for each card JSON entry.
 pub(crate) async fn register_mcp_tools_for_client(
-    client: std::sync::Arc<dyn openjiuwen_core::foundation::tool::mcp::McpClient>,
+    client: std::sync::Arc<dyn openjiuwen_core::tools::McpClient>,
     tools_json: &str,
     tag: &str,
 ) -> Result<usize, String> {
@@ -626,7 +624,7 @@ mod tests {
     struct MockMcpClient;
 
     #[async_trait::async_trait]
-    impl openjiuwen_core::foundation::tool::mcp::McpClient for MockMcpClient {
+    impl openjiuwen_core::tools::McpClient for MockMcpClient {
         async fn connect(&self, _retry_times: u32, _timeout: f32) -> Result<bool, BaseError> {
             Ok(true)
         }
@@ -641,8 +639,8 @@ mod tests {
             _tool_name: &str,
             _arguments: &serde_json::Value,
             _timeout: f32,
-        ) -> Result<openjiuwen_core::foundation::tool::mcp::McpToolResult, BaseError> {
-            Ok(openjiuwen_core::foundation::tool::mcp::McpToolResult::Text(
+        ) -> Result<openjiuwen_core::tools::McpToolResult, BaseError> {
+            Ok(openjiuwen_core::tools::McpToolResult::Text(
                 "ok".into(),
             ))
         }
@@ -664,7 +662,7 @@ mod tests {
             "execution": {"taskSupport": "required"}
         }])
         .to_string();
-        let client: std::sync::Arc<dyn openjiuwen_core::foundation::tool::mcp::McpClient> =
+        let client: std::sync::Arc<dyn openjiuwen_core::tools::McpClient> =
             std::sync::Arc::new(MockMcpClient);
 
         let count = register_mcp_tools_for_client(client, &tools_json, tag)

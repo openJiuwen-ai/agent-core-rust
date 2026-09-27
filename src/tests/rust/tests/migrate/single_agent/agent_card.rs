@@ -7,8 +7,8 @@
 
 use serde_json::json;
 
-use openjiuwen_core::controller::task::TaskStatus;
-use openjiuwen_core::single_agent::agent_card::{AgentCard, AgentResult, Artifact, Part};
+use openjiuwen_core::controller::TaskStatus;
+use openjiuwen_core::agents::{AgentCard, AgentResult, Artifact, Part};
 
 // ==================== AgentCard ====================
 

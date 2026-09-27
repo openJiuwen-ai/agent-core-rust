@@ -438,47 +438,43 @@ async fn scheduler_unknown_queued_restart_never_replays_start() {
 
 struct CountModel(Arc<AtomicUsize>);
 #[async_trait]
-impl openjiuwen_core::foundation::llm::client::BaseModelClient for CountModel {
+impl openjiuwen_core::models::BaseModelClient for CountModel {
     async fn invoke(
         &self,
         _: &str,
-        _: &[openjiuwen_core::foundation::llm::message::BaseMessage],
-        _: Option<&[openjiuwen_core::foundation::tool::tool_info::ToolInfo]>,
+        _: &[openjiuwen_core::models::BaseMessage],
+        _: Option<&[openjiuwen_core::tools::ToolInfo]>,
     ) -> std::result::Result<
-        openjiuwen_core::foundation::llm::message::AssistantMessage,
+        openjiuwen_core::models::AssistantMessage,
         openjiuwen_core::common::exception::BaseError,
     > {
         self.0.fetch_add(1, Ordering::SeqCst);
-        Ok(openjiuwen_core::foundation::llm::message::AssistantMessage::new("done"))
+        Ok(openjiuwen_core::models::AssistantMessage::new("done"))
     }
     fn stream(
         &self,
         _: &str,
-        _: &[openjiuwen_core::foundation::llm::message::BaseMessage],
-        _: Option<&[openjiuwen_core::foundation::tool::tool_info::ToolInfo]>,
+        _: &[openjiuwen_core::models::BaseMessage],
+        _: Option<&[openjiuwen_core::tools::ToolInfo]>,
     ) -> std::pin::Pin<
         Box<
             dyn futures::Stream<
                     Item = std::result::Result<
-                        openjiuwen_core::foundation::llm::chunk::AssistantMessageChunk,
+                        openjiuwen_core::models::AssistantMessageChunk,
                         openjiuwen_core::common::exception::BaseError,
                     >,
                 > + Send,
         >,
     > {
         self.0.fetch_add(1, Ordering::SeqCst);
-        let mut chunk = openjiuwen_core::foundation::llm::chunk::AssistantMessageChunk::empty();
+        let mut chunk = openjiuwen_core::models::AssistantMessageChunk::empty();
         chunk.content = Some("done".into());
         Box::pin(futures::stream::iter(vec![Ok(chunk)]))
     }
 }
 #[tokio::test]
 async fn native_react_parent_child_share_budget_invoke_and_stream() {
-    use openjiuwen_core::{
-        foundation::llm::{model::Model, model_request_config::ModelClientConfig},
-        session::session::create_agent_session,
-        single_agent::{agent_card::AgentCard, react_agent::ReActAgent},
-    };
+    use openjiuwen_core::{models::{Model, ModelClientConfig}, session::create_agent_session, agents::{AgentCard, ReActAgent}};
     for streaming in [false, true] {
         let f = Fixture::new(1, 3, 1);
         let c = f.registry.spawn(&f.ctx, child(&f.ctx, "one")).unwrap();

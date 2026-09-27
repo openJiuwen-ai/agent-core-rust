@@ -5,8 +5,8 @@
 use serde_json::json;
 
 use openjiuwen_core::common::exception::{BaseError, StatusCode};
-use openjiuwen_core::foundation::llm::tool_call::ToolCall;
-use openjiuwen_core::single_agent::interrupt::{
+use openjiuwen_core::models::ToolCall;
+use openjiuwen_core::agents::{
     InterruptRequest, ToolCallInterruptRequest, ToolInterruptEntry, ToolInterruptError,
     ToolInterruptionState,
 };

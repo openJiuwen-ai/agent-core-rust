@@ -1,6 +1,6 @@
 //! Run A's durable executor with real B file/shell tools in a disposable project.
 use async_trait::async_trait;
-use openjiuwen_core::foundation::llm::tool_call::ToolCall;
+use openjiuwen_core::models::ToolCall;
 use openjiuwen_harness::{
     runtime::{executor::DurableToolExecutor, store::InMemorySessionStore, *},
     services::workspace::WorkspaceService,

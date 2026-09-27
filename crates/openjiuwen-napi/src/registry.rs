@@ -19,8 +19,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use openjiuwen_core::single_agent::controller_agent::ControllerAgent;
-use openjiuwen_core::single_agent::react_agent::ReActAgent;
+use openjiuwen_core::agents::ControllerAgent;
+use openjiuwen_core::agents::ReActAgent;
 
 lazy_static::lazy_static! {
     /// ReAct agent registry. Keyed by agent id (the string returned by
@@ -116,7 +116,7 @@ pub fn clear_controller_agent_registry() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use openjiuwen_core::single_agent::agent_card::AgentCard;
+    use openjiuwen_core::agents::AgentCard;
 
     #[test]
     fn react_agent_registry_roundtrip() {

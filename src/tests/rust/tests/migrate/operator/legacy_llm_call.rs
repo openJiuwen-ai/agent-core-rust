@@ -29,7 +29,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 use openjiuwen_core::common::exception::BaseError;
-use openjiuwen_core::foundation::llm::message::{AssistantMessage, BaseMessage};
+use openjiuwen_core::models::{AssistantMessage, BaseMessage};
 use openjiuwen_core::operator::legacy::llm_call::llm_call::LLMCall;
 use openjiuwen_core::operator::legacy::llm_call::LegacyOptimizerCallback;
 

@@ -112,7 +112,7 @@ fn forward_to_jul(target: &str, level: Level, message: &str) {
 
 /// Install dual stderr+JUL logger. Call from `JNI_OnLoad` **after**
 /// [`crate::JVM_RAW`] is set, and **instead of**
-/// [`openjiuwen_core::logging::init`] (first logger wins).
+/// [`openjiuwen_core::common::logging::init`] (first logger wins).
 pub fn install() {
     let inner =
         env_logger::Builder::from_env(env_logger::Env::default().filter_or("RUST_LOG", "debug"))
@@ -123,7 +123,7 @@ pub fn install() {
         log::info!("openjiuwen-jni JUL dual logger installed");
     } else {
         // Another backend already won — keep whatever is installed.
-        let _ = openjiuwen_core::logging::init();
+        let _ = openjiuwen_core::common::logging::init();
         log::warn!("openjiuwen-jni JUL dual logger skipped (logger already set)");
     }
 }

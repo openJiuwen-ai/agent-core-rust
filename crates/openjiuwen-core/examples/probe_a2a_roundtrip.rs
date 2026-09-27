@@ -17,7 +17,7 @@ use openjiuwen_core::extension::a2a::{build_client, A2aClient, A2aClientConfig, 
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    openjiuwen_core::logging::init();
+    openjiuwen_core::common::logging::init();
 
     let mut query = "hello".to_string();
     let mut args = std::env::args().skip(1);

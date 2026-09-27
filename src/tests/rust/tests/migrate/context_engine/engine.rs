@@ -1,7 +1,7 @@
 //! engine 模块测试迁移。
 //!
 //! 迁移自 Java `context/ContextEngineTest.java` → Rust `ContextEngine`
-//! （`openjiuwen_core::context_engine::engine`）的可迁移部分。
+//! （`openjiuwen_core::context::ContextEngine`）的可迁移部分。
 //!
 //! ## 迁移说明 / 差异
 //! - Java `createContext(ctxId, session, specs, history, counter)` 元组；Rust
@@ -17,10 +17,10 @@
 //!   - `context_id dots replaced`：Rust `create_context` 不归一化 context_id 中的
 //!     点（由 `set_context_id` 由调用方控制），跳过。
 
-use openjiuwen_core::context_engine::context_engine_config::ContextEngineConfig;
-use openjiuwen_core::context_engine::engine::{ContextEngine, has_processor, register_processor};
-use openjiuwen_core::context_engine::processor::base::ContextProcessor;
-use openjiuwen_core::context_engine::schema::ProcessorSpec;
+use openjiuwen_core::context::ContextEngineConfig;
+use openjiuwen_core::context::{ContextEngine, has_processor, register_processor};
+use openjiuwen_core::context::ContextProcessor;
+use openjiuwen_core::context::ProcessorSpec;
 use std::sync::Arc;
 
 struct EchoProc;

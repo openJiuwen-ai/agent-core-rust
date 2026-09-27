@@ -10,15 +10,14 @@
 //!   （调用不 panic，且 description 不变）。
 //! - MCP 客户端 / `Runner.resourceMgr` 全局注册表等集成场景不迁移。
 
-use openjiuwen_core::foundation::llm::message::ToolMessage;
-use openjiuwen_core::foundation::llm::tool_call::ToolCall;
-use openjiuwen_core::foundation::tool::tool_card::ToolCard;
-use openjiuwen_core::single_agent::ability::{
-    normalize_python_like_json, parse_tool_args, Ability, AbilityManager, BaseAbilityManager,
+use openjiuwen_core::models::ToolMessage;
+use openjiuwen_core::models::ToolCall;
+use openjiuwen_core::tools::ToolCard;
+use openjiuwen_core::agents::{
+    normalize_python_like_json, parse_tool_args, Ability, AbilityExecutionError, AbilityManager,
+    AgentCard, BaseAbilityManager,
 };
-use openjiuwen_core::single_agent::ability_execution_error::AbilityExecutionError;
-use openjiuwen_core::single_agent::agent_card::AgentCard;
-use openjiuwen_core::single_agent::rail::AgentCallbackContext;
+use openjiuwen_core::agents::rail::AgentCallbackContext;
 use openjiuwen_core::common::exception::StatusCode;
 
 // ==================== AbilityManagerTest ====================
@@ -248,7 +247,7 @@ async fn execute_single_tool_call_invokes_registered_tool() {
     let mut mgr = BaseAbilityManager::new();
     let card = ToolCard::new("echo", "echo", "returns input");
     let func =
-        openjiuwen_core::foundation::tool::function::LocalFunction::new(card, |inputs| Ok(inputs));
+        openjiuwen_core::tools::LocalFunction::new(card, |inputs| Ok(inputs));
     mgr.add_tool(std::sync::Arc::new(func));
     let tc = ToolCall::new("tc-1", "echo", r#"{"msg": "hi"}"#);
     let entry = mgr.execute_single_tool_call(&tc, None, None).await.unwrap();

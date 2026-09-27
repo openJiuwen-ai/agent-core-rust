@@ -2,12 +2,12 @@ use jni::objects::{JClass, JObject, JString};
 use jni::sys::{jint, jstring};
 use jni::JNIEnv;
 
-use openjiuwen_core::foundation::tool::tool_card::ToolCard;
-use openjiuwen_core::session::session::create_agent_session;
-use openjiuwen_core::single_agent::agent_card::AgentCard;
-use openjiuwen_core::single_agent::base::BaseAgent;
-use openjiuwen_core::single_agent::react_agent::ReActAgent;
-use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
+use openjiuwen_core::tools::ToolCard;
+use openjiuwen_core::session::create_agent_session;
+use openjiuwen_core::agents::AgentCard;
+use openjiuwen_core::agents::BaseAgent;
+use openjiuwen_core::agents::ReActAgent;
+use openjiuwen_core::agents::ReActAgentConfig;
 
 use crate::helpers::*;
 use crate::jni_callback_rail::JniCallbackRail;
@@ -350,7 +350,7 @@ pub extern "system" fn native_register_callback(
     callback: JObject,
     priority: jint,
 ) {
-    use openjiuwen_core::single_agent::rail::AgentCallbackEvent;
+    use openjiuwen_core::agents::rail::AgentCallbackEvent;
 
     let agent_id = get_agent_id_from_obj(&mut env, &obj);
     let event = match event_ordinal {
@@ -400,7 +400,7 @@ pub extern "system" fn native_register_callback(
 
     // register_rail is async; block on the tokio runtime (same pattern as
     // native_invoke). The rail is boxed and pushed into the agent's rails vec.
-    let rail_box: Box<dyn openjiuwen_core::single_agent::rail::AgentRail> = Box::new(rail);
+    let rail_box: Box<dyn openjiuwen_core::agents::rail::AgentRail> = Box::new(rail);
     let _ = crate::TOKIO_RUNTIME.block_on(async {
         let mut agent = agent_arc.lock().await;
         agent.register_rail(rail_box).await

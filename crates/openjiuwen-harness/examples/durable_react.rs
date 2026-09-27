@@ -1,14 +1,5 @@
 //! cargo run -p openjiuwen-harness --features test-support --example durable_react
-use openjiuwen_core::{
-    foundation::{
-        llm::{
-            message::AssistantMessage, model::Model, model_request_config::ModelClientConfig,
-            tool_call::ToolCall,
-        },
-        tool::tool_info::ToolInfo,
-    },
-    single_agent::{agent_card::AgentCard, react_agent::ReActAgent},
-};
+use openjiuwen_core::{models::{AssistantMessage, Model, ModelClientConfig, ToolCall}, tools::{ToolInfo}, single_agent::{agent_card::AgentCard, react_agent::ReActAgent}};
 use openjiuwen_harness::{
     runtime::{store::InMemorySessionStore, *},
     testing::ScriptedModel,

@@ -98,7 +98,7 @@ impl ReactHarnessFactory {
         self.state_provider = Some(provider);
     }
 
-    pub fn schemas_mut(&mut self) -> &mut [openjiuwen_core::foundation::tool::tool_info::ToolInfo] {
+    pub fn schemas_mut(&mut self) -> &mut [openjiuwen_core::tools::ToolInfo] {
         self.catalog.schemas_mut()
     }
 
@@ -126,14 +126,14 @@ impl ReactAgentFactory for RefreshingFactory {
     fn create(
         &self,
         context: &ToolExecutionContext,
-    ) -> Result<openjiuwen_core::single_agent::react_agent::ReActAgent> {
+    ) -> Result<openjiuwen_core::agents::ReActAgent> {
         self.create.create(context)
     }
 
     fn refresh_model(
         &self,
         context: &ToolExecutionContext,
-        agent: &mut openjiuwen_core::single_agent::react_agent::ReActAgent,
+        agent: &mut openjiuwen_core::agents::ReActAgent,
     ) -> Result<()> {
         self.refresh.refresh_model(context, agent)
     }

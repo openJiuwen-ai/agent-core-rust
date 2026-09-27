@@ -2,7 +2,7 @@
 //!
 //! The pub/sub behaviour (per-topic broadcast channels, subscribe/unsubscribe,
 //! synchronous publish with a brief drain wait) lives in Rust at
-//! `openjiuwen_core::controller::modules::event_queue` (`EventQueue`). The Java
+//! `openjiuwen_core::controller::EventQueue`. The Java
 //! `JniEventQueue` / `EventQueue` is a thin delegation shell: it serialises the
 //! `ControllerConfig` / `Event` to JSON, calls the native method with a registry
 //! handle, and the Rust side does the dispatch. No behavioural logic lives in
@@ -30,12 +30,9 @@ use jni::sys::jstring;
 use jni::JNIEnv;
 use serde_json::Value;
 
-use openjiuwen_core::controller::config::ControllerConfig;
-use openjiuwen_core::controller::modules::event_queue::EventQueue;
-use openjiuwen_core::controller::schema::event::{
-    ControllerEvent, Event, EventType, FollowUpEvent, InputEvent, TaskCompletionEvent,
-    TaskFailedEvent, TaskInteractionEvent,
-};
+use openjiuwen_core::controller::ControllerConfig;
+use openjiuwen_core::controller::EventQueue;
+use openjiuwen_core::controller::{ControllerEvent, Event, EventType, FollowUpEvent, InputEvent, TaskCompletionEvent, TaskFailedEvent, TaskInteractionEvent};
 
 use crate::helpers::*;
 

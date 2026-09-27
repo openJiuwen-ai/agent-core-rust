@@ -7,8 +7,8 @@
 //! - `configure_context_processors`：Java 用 `List<String>`，Rust 用
 //!   `Vec<ProcessorSpec>`。
 
-use openjiuwen_core::context_engine::schema::ProcessorSpec;
-use openjiuwen_core::single_agent::react_agent_config::ReActAgentConfig;
+use openjiuwen_core::context::ProcessorSpec;
+use openjiuwen_core::agents::ReActAgentConfig;
 
 #[test]
 fn default_values() {
@@ -108,7 +108,7 @@ fn configure_model_client_updates_existing_model_config() {
     // Java `testConfigureModelClientUpdatesExistingModelConfig`。
     let mut config = ReActAgentConfig::new();
     config.model_config_obj =
-        Some(openjiuwen_core::foundation::llm::model_request_config::ModelRequestConfig::new("old-model"));
+        Some(openjiuwen_core::models::ModelRequestConfig::new("old-model"));
     config.configure_model_client("openai", "key", "url", "new-model", true);
     let mc = config.model_config_obj.as_ref().expect("model config present");
     assert_eq!(mc.model_name, "new-model");

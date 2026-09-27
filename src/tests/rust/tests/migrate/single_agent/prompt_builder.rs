@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use openjiuwen_core::single_agent::prompt_builder::{PromptMode, PromptSection, SystemPromptBuilder};
+use openjiuwen_core::agents::{PromptMode, PromptSection, SystemPromptBuilder};
 
 fn section(name: &str, content: &str, priority: i32) -> PromptSection {
     PromptSection::new(

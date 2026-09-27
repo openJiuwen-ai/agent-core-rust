@@ -452,11 +452,14 @@ impl ReActAgent {
             ctx.exception = None;
 
             ctx.fire(AgentCallbackEvent::BeforeModelCall, firer).await;
+            // Drain a model-call rail's write-back force-finish (rails receive
+            // `&ctx` and cannot request one directly — see
+            // [`rail_writeback::stash_model_call_force_finish`]).
+            crate::single_agent::rail_writeback::apply_model_call_force_finish(ctx);
             if ctx.has_force_finish_request() {
                 Self::fire_after_model(ctx, firer).await;
                 return Ok(None); // Skipped (force-finish before body).
             }
-
             let (mut messages, tools) = Self::effective_model_inputs(ctx, messages, tools)?;
             if let Some(budget) = budget {
                 let removed = budget
@@ -582,11 +585,13 @@ impl ReActAgent {
             ctx.exception = None;
 
             ctx.fire(AgentCallbackEvent::BeforeModelCall, firer).await;
+            // Drain a model-call rail's write-back force-finish (see
+            // `railed_model_call`).
+            crate::single_agent::rail_writeback::apply_model_call_force_finish(ctx);
             if ctx.has_force_finish_request() {
                 Self::fire_after_model(ctx, firer).await;
                 return Ok(None);
             }
-
             // Body: drain the chunk stream, writing each to the session stream
             // and accumulating into a merged AssistantMessage.
             let mut accumulated = AssistantMessageChunk::empty();
@@ -2572,6 +2577,33 @@ mod tests {
                 AgentCallbackEvent::AfterInvoke,
             ]
         );
+    }
+
+    fn plain_message(role: &str, content: &str) -> BaseMessage {
+        BaseMessage {
+            role: role.to_string(),
+            content: serde_json::json!(content),
+            name: None,
+            tool_call_id: None,
+            tool_calls: None,
+            reasoning_content: None,
+            metadata: None,
+        }
+    }
+
+    #[test]
+    fn model_call_force_finish_stash_drains_onto_ctx() {
+        use crate::single_agent::rail_writeback;
+        let mut ctx = AgentCallbackContext::new();
+        assert!(!ctx.has_force_finish_request());
+        rail_writeback::stash_model_call_force_finish(serde_json::json!({
+            "output": "您还没有导航记录。",
+            "result_type": "answer",
+        }));
+        rail_writeback::apply_model_call_force_finish(&mut ctx);
+        assert!(ctx.has_force_finish_request());
+        let finish = ctx.consume_force_finish().unwrap();
+        assert_eq!(finish.result["result_type"], "answer");
     }
 }
 
