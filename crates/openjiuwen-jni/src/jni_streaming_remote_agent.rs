@@ -31,7 +31,7 @@ use jni::JNIEnv;
 use serde::Deserialize;
 
 use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
-use openjiuwen_core::runner::drunner::remoteclient::{
+use openjiuwen_core::remote_agent_access::{
     register_remote_agent, unregister_remote_agent, A2aCapableRemoteAgent, A2aRemoteClient,
     A2aTransportProvider, RemoteClientConfig, RemoteStreamFrame, ResolvedTransport,
     StreamingRemoteAgent,

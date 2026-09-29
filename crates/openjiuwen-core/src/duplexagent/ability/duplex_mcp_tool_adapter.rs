@@ -29,7 +29,7 @@ use crate::foundation::tool::mcp::task::{
 };
 use crate::foundation::tool::tool_card::{Tool, ToolCard};
 use crate::foundation::tool::tool_info::ToolInfo;
-use crate::runner::base::TagMatchStrategy;
+use crate::common::TagMatchStrategy;
 use crate::runner::resource::ResourceMgr;
 use crate::runner::runner::Runner;
 use crate::session::agent_session::TaskScopedAgentSessionApi;

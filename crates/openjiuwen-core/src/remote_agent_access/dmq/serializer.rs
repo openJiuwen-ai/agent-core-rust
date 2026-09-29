@@ -32,7 +32,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use serde_json::Value;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::runner::drunner::dmessage_queue::message::DmqMessage;
+use crate::remote_agent_access::dmq::message::DmqMessage;
 
 /// Maximum recursion depth for payload serialization / deserialization.
 /// Mirrors java `MessageSerializer.MAX_RECURSE_DEPTH = 10`. (Serde enforces
@@ -218,7 +218,7 @@ pub fn serialize_payload(payload: &Value, depth: u32) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runner::drunner::dmessage_queue::message::{
+    use crate::remote_agent_access::dmq::message::{
         DMessageType, DmqMessage, DmqRequestMessage, DmqResponseMessage, ResultType,
     };
     use serde_json::json;

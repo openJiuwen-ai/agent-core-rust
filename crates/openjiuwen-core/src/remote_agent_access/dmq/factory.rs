@@ -8,7 +8,7 @@
 //! The `extensions` package is a separate proposal (not sunk yet), and rust
 //! does not do runtime class loading — so the Pulsar route here uses a
 //! trait-provider registry (the same shape as
-//! [`crate::runner::drunner::remoteclient::RemoteClientFactory`]): an extension crate
+//! [`crate::remote_agent_access::remoteclient::RemoteClientFactory`]): an extension crate
 //! registers a [`PulsarMessageQueueProvider`] when it sinks, and the factory
 //! looks it up. Until then, requesting Pulsar errors with
 //! `MessageQueueInitiationError` ("pulsar extension not registered"),
@@ -22,8 +22,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use serde_json::Value;
 
 use crate::common::exception::{build_error_with_kv, BaseError, StatusCode};
-use crate::runner::drunner::dmessage_queue::fake::{DmqMessageQueue, FakeMessageQueue};
-use crate::runner::runner_config::{MessageQueueConfig, MessageQueueType, PulsarConfig};
+use crate::remote_agent_access::dmq::fake::{DmqMessageQueue, FakeMessageQueue};
+use crate::common::runner_config::{MessageQueueConfig, MessageQueueType, PulsarConfig};
 
 /// Provider that constructs a Pulsar-backed [`DmqMessageQueue`] from a
 /// [`PulsarConfig`]. Registered by the (future) `extensions` crate when the
@@ -116,7 +116,7 @@ fn create_pulsar(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runner::runner_config::{MessageQueueConfig, MessageQueueType, PulsarConfig};
+    use crate::common::runner_config::{MessageQueueConfig, MessageQueueType, PulsarConfig};
 
     struct StubProvider;
     impl PulsarMessageQueueProvider for StubProvider {

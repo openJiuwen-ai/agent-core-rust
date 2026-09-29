@@ -14,7 +14,7 @@
 //! - Java `MqRemoteClient` reaches the MQ + reply subscription via the
 //!   `DistributedRunner` static holder (`DistributedRunner.ensureStarted()`,
 //!   `.messageQueue()`, `.replySubscription()`). Rust mirrors that exactly —
-//!   [`distributed_runner`](super::distributed_runner) exposes the same static
+//!   [`bus`](crate::remote_agent_access::dmq::bus) exposes the same static
 //!   accessor surface.
 //! - Java `invoke(Map, Double): Object` → rust
 //!   `async invoke(inputs, timeout) -> RemoteInvokeResult` (the trait's
@@ -37,8 +37,8 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::runner::drunner::distributed_runner;
-use crate::runner::drunner::dmessage_queue::message::{
+use crate::remote_agent_access::dmq::bus;
+use crate::remote_agent_access::dmq::message::{
     DMessageType, DmqMessage, DmqRequestMessage,
 };
 use super::{
@@ -67,12 +67,12 @@ impl MqRemoteClient {
     }
 
     /// Lazy start (mirrors `ensureStarted`). Pulls the message queue + reply
-    /// subscription from the [`distributed_runner`] static holder.
+    /// subscription from the [`bus`] static holder.
     async fn ensure_started(&self) {
         if self.started.load(Ordering::SeqCst) {
             return;
         }
-        distributed_runner::ensure_started().await;
+        bus::ensure_started().await;
         self.started.store(true, Ordering::SeqCst);
     }
 
@@ -136,7 +136,7 @@ impl MqRemoteClient {
     /// `sendStopMessage`). Best-effort — `produce_message` is fire-and-forget
     /// pub-sub (returns `()`); java logs failures + continues, so do we.
     async fn send_stop_message(&self, message_id: &str, reply_topic: &str, request_timeout: f64) {
-        let Some(mq) = distributed_runner::message_queue().await else {
+        let Some(mq) = bus::message_queue().await else {
             return;
         };
         let stop = self.build_stop_message(message_id, reply_topic, request_timeout);
@@ -181,12 +181,12 @@ impl RemoteClient for MqRemoteClient {
         let effective_timeout = if timeout > 0.0 {
             timeout
         } else {
-            distributed_runner::request_timeout().await
+            bus::request_timeout().await
         };
 
         let (mq, reply_sub) = match (
-            distributed_runner::message_queue().await,
-            distributed_runner::reply_subscription().await,
+            bus::message_queue().await,
+            bus::reply_subscription().await,
         ) {
             (Some(mq), Some(rs)) => (mq, rs),
             _ => {
@@ -236,7 +236,7 @@ impl RemoteClient for MqRemoteClient {
                 // NOT on `TimeoutException`. Map by status code: timeout ->
                 // no STOP; cancel / queue-full -> STOP.
                 if e.status() != StatusCode::RemoteAgentExecutionTimeout {
-                    let req_timeout = distributed_runner::request_timeout().await;
+                    let req_timeout = bus::request_timeout().await;
                     self.send_stop_message(&message_id, &reply_topic, req_timeout)
                         .await;
                 }
@@ -255,12 +255,12 @@ impl RemoteClient for MqRemoteClient {
         let effective_timeout = if timeout > 0.0 {
             timeout
         } else {
-            distributed_runner::request_timeout().await
+            bus::request_timeout().await
         };
 
         let (mq, reply_sub) = match (
-            distributed_runner::message_queue().await,
-            distributed_runner::reply_subscription().await,
+            bus::message_queue().await,
+            bus::reply_subscription().await,
         ) {
             (Some(mq), Some(rs)) => (mq, rs),
             _ => {
@@ -327,7 +327,7 @@ impl RemoteClient for MqRemoteClient {
                 last.done = Some(true);
             }
         } else if err_status != Some(StatusCode::RemoteAgentExecutionTimeout) {
-            let req_timeout = distributed_runner::request_timeout().await;
+            let req_timeout = bus::request_timeout().await;
             self.send_stop_message(&message_id, &reply_topic, req_timeout)
                 .await;
         }
@@ -368,9 +368,9 @@ impl RemoteClientProvider for MqRemoteClientProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runner::drunner::distributed_runner;
-    use crate::runner::drunner::dmessage_queue::message::{DmqMessage, DmqResponseMessage};
-    use crate::runner::drunner::remoteclient::{
+    use crate::remote_agent_access::dmq::bus;
+    use crate::remote_agent_access::dmq::message::{DmqMessage, DmqResponseMessage};
+    use crate::remote_agent_access::remoteclient::{
         ProtocolEnum, RemoteClient, RemoteClientConfig, RemoteClientProvider,
     };
     use serde_json::json;
@@ -386,7 +386,7 @@ mod tests {
     #[tokio::test]
     #[serial_test::serial]
     async fn client_protocol_is_mq_and_lifecycle() {
-        distributed_runner::stop().await;
+        bus::stop().await;
         let cfg = RemoteClientConfig::builder()
             .id("agent-1")
             .topic("agent-1")
@@ -399,7 +399,7 @@ mod tests {
         assert!(client.is_started());
         client.stop().await.unwrap();
         assert!(!client.is_started());
-        distributed_runner::stop().await;
+        bus::stop().await;
     }
 
     #[tokio::test]
@@ -457,13 +457,13 @@ mod tests {
     async fn invoke_roundtrip_via_fake_mq() {
         // Drive a full invoke through the global runner with a fake MQ that
         // has an agent-topic responder installed.
-        distributed_runner::stop().await;
+        bus::stop().await;
         // Use the default-config ensure_started (FakeMessageQueue + default
         // distributed config). This builds its OWN fake MQ + reply sub in the
         // runner state — we then subscribe an agent topic on that same MQ.
-        distributed_runner::ensure_started().await;
-        let mq = distributed_runner::message_queue().await.expect("mq");
-        let reply_sub = distributed_runner::reply_subscription().await.expect("rs");
+        bus::ensure_started().await;
+        let mq = bus::message_queue().await.expect("mq");
+        let reply_sub = bus::reply_subscription().await.expect("rs");
         let reply_topic = reply_sub.topic().to_string();
 
         // Get the agent's topic from the default config (reply_topic is
@@ -514,6 +514,6 @@ mod tests {
             .expect("invoke errored");
         assert_eq!(result.get("result"), Some(&json!({"answer": 42})));
 
-        distributed_runner::stop().await;
+        bus::stop().await;
     }
 }

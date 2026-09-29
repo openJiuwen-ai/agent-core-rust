@@ -2,8 +2,8 @@
 //!
 //! Ported from `com.openjiuwen.core.runner.base.{Tag, TagMatchStrategy,
 //! TagUpdateStrategy}`. `TagMatchStrategy` + `tags_match` move here from the
-//! former `base.rs` (consumers reach them via `crate::runner::base::...` —
-//! the `mod.rs` re-exports keep those paths working).
+//! former `base.rs` (consumers reach them via `crate::common::...` —
+//! the `common/mod.rs` re-exports keep those paths working).
 
 /// Tag type constants for categorizing and filtering resources (java `Tag`
 /// final class of static constants).

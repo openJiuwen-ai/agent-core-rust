@@ -27,7 +27,7 @@ use openjiuwen_core::tools::{McpTool, McpToolCard};
 use openjiuwen_core::tools::{Tool, ToolCard};
 use openjiuwen_core::runner::resource::ResourceMgr as RustResourceMgr;
 use openjiuwen_core::runner::runner::Runner;
-use openjiuwen_core::runner::runner_config::RunnerConfig as RustRunnerConfig;
+use openjiuwen_core::common::runner_config::RunnerConfig as RustRunnerConfig;
 use openjiuwen_core::session::create_agent_session;
 use openjiuwen_core::agents::BaseAgent;
 
@@ -544,7 +544,7 @@ pub(crate) async fn register_callback_tool(
 mod tests {
     use super::*;
     use openjiuwen_core::common::exception::BaseError;
-    use openjiuwen_core::runner::base::TagMatchStrategy;
+    use openjiuwen_core::common::TagMatchStrategy;
 
     struct MockTool {
         card: ToolCard,

@@ -7,11 +7,11 @@ use futures::Stream;
 use tokio::sync::RwLock;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::runner::base::{Error as RError, Ok as ROk, Result as RResult};
+use crate::common::result::{Error as RError, Ok as ROk, Result as RResult};
 use crate::runner::callback::CallbackFramework;
 use crate::runner::mq::LocalMessageQueue;
 use crate::runner::resource::ResourceMgr;
-use crate::runner::runner_config::{get_runner_config, set_runner_config, RunnerConfig};
+use crate::common::runner_config::{get_runner_config, set_runner_config, RunnerConfig};
 use crate::session::checkpointer::{
     get_default_checkpointer, set_default_checkpointer, CheckpointerFactory,
 };
@@ -115,7 +115,7 @@ impl Runner {
     /// return `true`. The distributed variant (`Runner.distPubsub()`) is wired
     /// at the JNI/PyO3 layer per `RunnerConfig.distributed_config` (the rust
     /// core exposes [`MessageQueueInMemory`] for in-memory pub-sub).
-    pub fn pubsub() -> LocalMessageQueue {
+    pub(crate) fn pubsub() -> LocalMessageQueue {
         static PUBSUB: OnceLock<LocalMessageQueue> = OnceLock::new();
         PUBSUB.get_or_init(LocalMessageQueue::new).clone()
     }
@@ -436,7 +436,7 @@ impl Runner {
 mod tests {
     use super::*;
     use crate::runner::resource::AgentFactory;
-    use crate::runner::runner_config::MessageQueueType;
+    use crate::common::runner_config::MessageQueueType;
     use crate::single_agent::ability::BaseAbilityManager;
     use crate::single_agent::agent_card::AgentCard;
     use crate::single_agent::prompt_builder::SystemPromptBuilder;
@@ -546,7 +546,7 @@ mod tests {
         let mut cfg = RunnerConfig::default_config();
         cfg.env_prefix = "runner-test".to_string();
         cfg.distributed_config.message_queue_config =
-            crate::runner::runner_config::MessageQueueConfig::new(MessageQueueType::Fake);
+            crate::common::runner_config::MessageQueueConfig::new(MessageQueueType::Fake);
         Runner::set_config(cfg);
         let got = Runner::get_config();
         assert_eq!(got.env_prefix, "runner-test");

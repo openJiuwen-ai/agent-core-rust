@@ -22,7 +22,7 @@ pub mod in_flight_delegation_keys;
 pub mod in_flight_synthetic_ta_formatter;
 pub mod message_metadata_keys;
 pub mod message_stamper;
-pub mod pending_remote_delegation_keys;
+pub use crate::common::pending_remote_delegation_keys;
 pub mod pending_remote_view;
 pub mod progress_query_formatter_resolver;
 pub mod progress_query_formatter_source;

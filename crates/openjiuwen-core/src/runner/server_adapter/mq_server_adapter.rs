@@ -34,13 +34,13 @@ use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::runner::drunner::distributed_runner;
-use crate::runner::drunner::dmessage_queue::fake::{DmqMessageQueue, DmqSubscription};
-use crate::runner::drunner::dmessage_queue::message::{
+use crate::remote_agent_access::dmq::bus;
+use crate::remote_agent_access::dmq::fake::{DmqMessageQueue, DmqSubscription};
+use crate::remote_agent_access::dmq::message::{
     DMessageType, DmqMessage, DmqRequestMessage,
 };
-use crate::runner::drunner::server_adapter::message_task::MessageTask;
-use crate::runner::drunner::server_adapter::mq_message_utils;
+use crate::runner::server_adapter::message_task::MessageTask;
+use crate::runner::server_adapter::mq_message_utils;
 
 /// Handlers the server adapter invokes per request. Mirrors the two java
 /// `Function<Map, Object>` / `Function<Map, Iterator<Object>>` callbacks
@@ -109,8 +109,8 @@ impl MqServerAdapter {
         if self.active.swap(true, Ordering::SeqCst) {
             return Ok(());
         }
-        distributed_runner::ensure_started().await;
-        let mq = distributed_runner::message_queue().await.ok_or_else(|| {
+        bus::ensure_started().await;
+        let mq = bus::message_queue().await.ok_or_else(|| {
             build_error(
                 StatusCode::MessageQueueInitiationError,
                 format!(
@@ -147,7 +147,7 @@ impl MqServerAdapter {
         let sub = self.subscription.lock().await.take();
         if let Some(sub) = sub {
             sub.deactivate().await;
-            if let Some(mq) = distributed_runner::message_queue().await {
+            if let Some(mq) = bus::message_queue().await {
                 mq.unsubscribe(&self.topic).await;
             }
         }
@@ -324,10 +324,10 @@ impl MqServerAdapter {
     async fn produce_response(
         &self,
         message: &DmqRequestMessage,
-        response: crate::runner::drunner::dmessage_queue::message::DmqResponseMessage,
+        response: crate::remote_agent_access::dmq::message::DmqResponseMessage,
     ) -> Result<(), BaseError> {
         let reply_topic = message.reply_topic.clone();
-        let Some(mq) = distributed_runner::message_queue().await else {
+        let Some(mq) = bus::message_queue().await else {
             return Err(build_error(
                 StatusCode::MessageQueueInitiationError,
                 format!(
@@ -425,9 +425,9 @@ impl CancelCause {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runner::drunner::distributed_runner;
-    use crate::runner::drunner::dmessage_queue::fake::FakeMessageQueue;
-    use crate::runner::drunner::dmessage_queue::message::DmqRequestMessage;
+    use crate::remote_agent_access::dmq::bus;
+    use crate::remote_agent_access::dmq::fake::FakeMessageQueue;
+    use crate::remote_agent_access::dmq::message::DmqRequestMessage;
     use serde_json::json;
     use std::time::Duration;
     use tokio::sync::Mutex as TokioMutex;
@@ -460,13 +460,13 @@ mod tests {
     #[tokio::test]
     #[serial_test::serial]
     async fn invoke_sends_batch_response_to_reply_topic() {
-        distributed_runner::stop().await;
-        distributed_runner::ensure_started().await;
-        let mq = distributed_runner::message_queue().await.expect("mq");
+        bus::stop().await;
+        bus::ensure_started().await;
+        let mq = bus::message_queue().await.expect("mq");
 
         // Subscribe a reply collector on the reply topic to capture the
         // response the adapter produces.
-        let reply_sub = distributed_runner::reply_subscription().await.expect("rs");
+        let reply_sub = bus::reply_subscription().await.expect("rs");
         let reply_topic = reply_sub.topic().to_string();
 
         let invocations = Arc::new(TokioMutex::new(Vec::new()));
@@ -501,16 +501,16 @@ mod tests {
         assert_eq!(calls.len(), 1);
 
         adapter.stop().await;
-        distributed_runner::stop().await;
+        bus::stop().await;
     }
 
     #[tokio::test]
     #[serial_test::serial]
     async fn stream_sends_chunks_then_final() {
-        distributed_runner::stop().await;
-        distributed_runner::ensure_started().await;
-        let mq = distributed_runner::message_queue().await.expect("mq");
-        let reply_sub = distributed_runner::reply_subscription().await.expect("rs");
+        bus::stop().await;
+        bus::ensure_started().await;
+        let mq = bus::message_queue().await.expect("mq");
+        let reply_sub = bus::reply_subscription().await.expect("rs");
         let reply_topic = reply_sub.topic().to_string();
 
         let handlers: Arc<dyn MqServerHandlers> = Arc::new(EchoHandler {
@@ -549,6 +549,6 @@ mod tests {
         assert_eq!(bodies[1], json!({"q": "stream"}));
 
         adapter.stop().await;
-        distributed_runner::stop().await;
+        bus::stop().await;
     }
 }

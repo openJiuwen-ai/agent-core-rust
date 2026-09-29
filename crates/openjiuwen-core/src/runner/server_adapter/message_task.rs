@@ -6,7 +6,7 @@
 
 use tokio::task::JoinHandle;
 
-use crate::runner::drunner::dmessage_queue::message::DmqRequestMessage;
+use crate::remote_agent_access::dmq::message::DmqRequestMessage;
 
 /// A distributed request + its in-flight worker task.
 pub struct MessageTask {

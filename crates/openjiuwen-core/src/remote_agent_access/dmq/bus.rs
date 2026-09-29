@@ -21,10 +21,10 @@ use std::sync::{Arc, OnceLock};
 
 use tokio::sync::Mutex;
 
-use crate::runner::drunner::dmessage_queue::dsubscription::ReplyTopicSubscription;
-use crate::runner::drunner::dmessage_queue::factory::create as create_message_queue;
-use crate::runner::drunner::dmessage_queue::fake::DmqMessageQueue;
-use crate::runner::runner_config::{DistributedConfig, MessageQueueConfig, MessageQueueType};
+use crate::remote_agent_access::dmq::dsubscription::ReplyTopicSubscription;
+use crate::remote_agent_access::dmq::factory::create as create_message_queue;
+use crate::remote_agent_access::dmq::fake::DmqMessageQueue;
+use crate::common::runner_config::{DistributedConfig, MessageQueueConfig, MessageQueueType};
 
 /// Default request timeout (seconds) when the distributed config is unset.
 const DEFAULT_REQUEST_TIMEOUT: f64 = 30.0;
@@ -72,7 +72,7 @@ pub async fn ensure_started_with_config(config: DistributedConfig) -> bool {
                 e.message()
             );
             Arc::new(
-                crate::runner::drunner::dmessage_queue::fake::FakeMessageQueue::with_defaults(),
+                crate::remote_agent_access::dmq::fake::FakeMessageQueue::with_defaults(),
             ) as Arc<dyn DmqMessageQueue>
         }
     };

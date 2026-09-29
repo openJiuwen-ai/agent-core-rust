@@ -33,7 +33,7 @@ use crate::duplexagent::remote_a2a_stream_bridge;
 use crate::duplexagent::schema::react_round_context;
 use crate::foundation::llm::message::ToolMessage;
 use crate::foundation::llm::tool_call::ToolCall;
-use crate::runner::drunner::remoteclient::{
+use crate::remote_agent_access::{
     get_remote_agent, A2aCapableRemoteAgent, RemoteStreamFrame,
 };
 use crate::session::session::Session;

@@ -9,6 +9,7 @@ pub mod graph;
 pub mod models;
 pub mod operator;
 pub mod plugin;
+pub mod remote_agent_access;
 pub mod runner;
 pub mod session;
 pub mod sys_operation;

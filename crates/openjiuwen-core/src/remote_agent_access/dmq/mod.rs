@@ -23,6 +23,7 @@
 //! - `dsubscription` — `ReplyTopicSubscription` / `ResponseCollector` /
 //!   `CancelEvent` / `CancelReason`.
 
+pub mod bus;
 pub mod dsubscription;
 pub mod factory;
 pub mod fake;

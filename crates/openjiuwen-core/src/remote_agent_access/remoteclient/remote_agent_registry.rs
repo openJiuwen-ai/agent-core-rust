@@ -56,7 +56,7 @@ mod tests {
 
     use super::*;
     use crate::common::exception::BaseError;
-    use crate::runner::drunner::remoteclient::{RemoteInvokeResult, RemoteStreamFrame};
+    use crate::remote_agent_access::remoteclient::{RemoteInvokeResult, RemoteStreamFrame};
 
     struct FakeAgent;
     #[async_trait::async_trait]

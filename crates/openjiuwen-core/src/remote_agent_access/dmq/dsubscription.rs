@@ -35,10 +35,10 @@ use tokio::sync::{mpsc, Mutex};
 use tokio::task::JoinHandle;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::runner::drunner::dmessage_queue::fake::{
+use crate::remote_agent_access::dmq::fake::{
     DmqMessageHandler, DmqMessageQueue, DmqSubscription,
 };
-use crate::runner::drunner::dmessage_queue::message::{DmqMessage, DmqResponseMessage, ResultType};
+use crate::remote_agent_access::dmq::message::{DmqMessage, DmqResponseMessage, ResultType};
 
 // =========================================================================
 // CancelReason / CancelEvent
@@ -702,8 +702,8 @@ fn normalize_request_id(request_id: Option<String>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runner::drunner::dmessage_queue::fake::FakeMessageQueue;
-    use crate::runner::drunner::dmessage_queue::message::{DmqResponseMessage, ResultType};
+    use crate::remote_agent_access::dmq::fake::FakeMessageQueue;
+    use crate::remote_agent_access::dmq::message::{DmqResponseMessage, ResultType};
     use futures::StreamExt;
     use serde_json::json;
     use std::time::Duration;

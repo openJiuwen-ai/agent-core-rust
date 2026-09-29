@@ -67,8 +67,8 @@ pub struct PulsarConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MessageQueueConfig {
     /// Wire key is `type` (java `MessageQueueConfig.type`) — the rust `type_`
-    /// ident must not leak into the JSON, same convention as
-    /// [`crate::session::stream::OutputSchema`].
+    /// ident must not leak into the JSON, same convention as the `OutputSchema`
+    /// type in `session::stream`.
     #[serde(rename = "type", default = "default_mq_type")]
     pub type_: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

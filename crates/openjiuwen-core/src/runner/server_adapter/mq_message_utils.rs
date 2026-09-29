@@ -9,7 +9,7 @@
 use serde_json::Value;
 
 use crate::common::exception::BaseError;
-use crate::runner::drunner::dmessage_queue::message::{
+use crate::remote_agent_access::dmq::message::{
     DMessageType, DmqRequestMessage, DmqResponseMessage, ResultType,
 };
 

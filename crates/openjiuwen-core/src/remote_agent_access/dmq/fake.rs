@@ -43,7 +43,7 @@ use std::sync::Arc;
 use tokio::sync::{mpsc, Mutex};
 use tokio::task::JoinHandle;
 
-use crate::runner::drunner::dmessage_queue::message::DmqMessage;
+use crate::remote_agent_access::dmq::message::DmqMessage;
 
 /// Default queue capacity (mirrors java
 /// `MessageQueueInMemory` default `queueMaxSize = 10000`).
@@ -298,7 +298,7 @@ impl DmqSubscription for FakeSubscription {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runner::drunner::dmessage_queue::message::{
+    use crate::remote_agent_access::dmq::message::{
         DmqMessage, DmqRequestMessage, DmqResponseMessage,
     };
     use serde_json::json;

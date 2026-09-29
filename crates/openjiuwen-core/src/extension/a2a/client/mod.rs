@@ -6,7 +6,6 @@ pub mod a2a_remote_client;
 pub mod discovery;
 pub mod http;
 pub mod jiuwen_a2a_remote_client_factory;
-pub mod jiuwen_a2a_remote_client_provider;
 pub mod merge;
 
 pub use a2a_remote_client::LfA2aClient;

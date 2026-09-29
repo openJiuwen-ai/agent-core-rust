@@ -1591,8 +1591,8 @@ impl PyRunnerConfig {
     fn to_rust_config(
         &self,
         py: Python<'_>,
-    ) -> PyResult<openjiuwen_core::runner::runner_config::RunnerConfig> {
-        let mut cfg = openjiuwen_core::runner::runner_config::RunnerConfig::default_config();
+    ) -> PyResult<openjiuwen_core::common::runner_config::RunnerConfig> {
+        let mut cfg = openjiuwen_core::common::runner_config::RunnerConfig::default_config();
         cfg.distributed_mode = self.distributed_mode;
         if let Some(cc) = &self.checkpointer_config {
             let cc_borrow = cc.borrow(py);

@@ -19,7 +19,7 @@ use a2a::{Message, Part, Role, SendMessageRequest};
 use serde_json::{Map, Value};
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::duplexagent::schema::pending_remote_delegation_keys::PendingRemoteDelegationKeys;
+use crate::common::pending_remote_delegation_keys::PendingRemoteDelegationKeys;
 use crate::extension::a2a::client::merge::a2a_merge_tool_gate::has_gated_metadata;
 use crate::extension::a2a::common::a2a_map_utils::{
     extract_text_from_parts, first_non_blank, map_or_empty, string_or_none,

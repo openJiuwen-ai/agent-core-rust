@@ -35,8 +35,7 @@ use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::duplexagent::remote_a2a_stream_bridge;
-use crate::duplexagent::schema::pending_remote_delegation_keys::PendingRemoteDelegationKeys;
+use crate::common::pending_remote_delegation_keys::PendingRemoteDelegationKeys;
 use crate::extension::a2a::client::LfA2aClient;
 use crate::extension::a2a::common::a2a_json_trace_log;
 use crate::extension::a2a::common::a2a_timing_log;
@@ -44,7 +43,29 @@ use crate::extension::a2a::{
     client_stream, event_merger, spec_mapper, transformer, A2aClient, A2aClientConfig,
     DEFAULT_TIMEOUT as A2A_DEFAULT_TIMEOUT,
 };
-use crate::runner::base::{tags_match, TagMatchStrategy};
+use crate::common::{tags_match, TagMatchStrategy};
+
+// ---------------------------------------------------------------------------
+// Final-output flush hook（依赖倒置：本模块不回指 duplexagent）
+// ---------------------------------------------------------------------------
+
+/// Process-wide hook that forwards a merged final output to the duplexagent
+/// stream bridge. Installed by `remote_a2a_stream_bridge::bind` before any
+/// streaming invoke runs; no-op until installed (mirrors the
+/// `RemoteClientFactory::global()` OnceLock pattern). This inverts the former
+/// direct call into `duplexagent`, keeping `remote_agent_access` free of any
+/// upward dependency.
+static FINAL_OUTPUT_FLUSH_HOOK: OnceLock<
+    Arc<dyn Fn(&serde_json::Value, &str, Option<&str>) + Send + Sync>,
+> =
+    OnceLock::new();
+
+/// Install the final-output flush hook (idempotent; first installation wins).
+pub fn set_final_output_flush_hook(
+    hook: Arc<dyn Fn(&serde_json::Value, &str, Option<&str>) + Send + Sync>,
+) {
+    let _ = FINAL_OUTPUT_FLUSH_HOOK.set(hook);
+}
 
 // ---------------------------------------------------------------------------
 // ProtocolEnum
@@ -672,7 +693,9 @@ impl RemoteClient for A2aRemoteClient {
             .as_object()
             .and_then(|o| o.get(client_stream::HOST_TOOL_CALL_ID_KEY))
             .and_then(serde_json::Value::as_str);
-        remote_a2a_stream_bridge::flush_final_output_for_call(&merged_value, "", host_tool_call_id);
+        if let Some(hook) = FINAL_OUTPUT_FLUSH_HOOK.get() {
+            hook(&merged_value, "", host_tool_call_id);
+        }
         Ok(map)
     }
 
@@ -1163,7 +1186,7 @@ mod tests {
 
     #[test]
     fn remote_tags_match_delegates_to_base() {
-        let s = crate::runner::base::TagMatchStrategy::All;
+        let s = crate::common::TagMatchStrategy::All;
         assert!(remote_tags_match(&["t1".into()], &[], &s));
         assert!(remote_tags_match(
             &["t1".into(), "t2".into()],

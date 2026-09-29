@@ -14,7 +14,7 @@ use futures::{Stream, StreamExt};
 use serde_json::Value;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::runner::drunner::server_adapter::mq_server_adapter::{
+use crate::runner::server_adapter::mq_server_adapter::{
     MqServerAdapter, MqServerHandlers,
 };
 use crate::runner::runner::{AgentRef, Runner};
@@ -188,7 +188,7 @@ impl MqServerHandlers for AgentHandlers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runner::drunner::distributed_runner;
+    use crate::remote_agent_access::dmq::bus;
 
     #[test]
     fn new_sets_fields() {
@@ -208,13 +208,13 @@ mod tests {
     #[tokio::test]
     #[serial_test::serial]
     async fn start_stop_lifecycle() {
-        distributed_runner::stop().await;
-        distributed_runner::ensure_started().await;
+        bus::stop().await;
+        bus::ensure_started().await;
         let a = AgentAdapter::new("agent-9", None);
         a.start().await.unwrap();
         assert!(a.is_started());
         a.stop().await;
         assert!(!a.is_started());
-        distributed_runner::stop().await;
+        bus::stop().await;
     }
 }
