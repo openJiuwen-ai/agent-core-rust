@@ -1,7 +1,7 @@
 //! cargo run -p openjiuwen-harness --features test-support --example durable_react
 use openjiuwen_core::{
+    agents::{AgentCard, ReActAgent},
     models::{AssistantMessage, Model, ModelClientConfig, ToolCall},
-    single_agent::{agent_card::AgentCard, react_agent::ReActAgent},
     tools::ToolInfo,
 };
 use openjiuwen_harness::{
