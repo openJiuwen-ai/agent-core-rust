@@ -1,5 +1,9 @@
 use super::*;
-use openjiuwen_core::{models::{AssistantMessage, BaseMessage, Model, ModelClientConfig}, tools::{ToolInfo}, agents::{AgentCard, ReActAgent}};
+use openjiuwen_core::{
+    agents::{AgentCard, ReActAgent},
+    models::{AssistantMessage, BaseMessage, Model, ModelClientConfig},
+    tools::ToolInfo,
+};
 use openjiuwen_harness::{
     factory::ReactHarnessFactory,
     rails::MemoryRecallRailFactory,
@@ -260,7 +264,10 @@ async fn oversized_schema_fails_before_provider() {
 }
 #[tokio::test]
 async fn model_cancellation_waits_and_session_fences_other_worker() {
-    use openjiuwen_core::{common::exception::BaseError, models::{AssistantMessageChunk, BaseModelClient}};
+    use openjiuwen_core::{
+        common::exception::BaseError,
+        models::{AssistantMessageChunk, BaseModelClient},
+    };
     struct Pending(Arc<tokio::sync::Notify>);
     #[async_trait]
     impl BaseModelClient for Pending {
@@ -733,7 +740,10 @@ async fn invalid_model_tool_batches_stop_after_bounded_repair_attempts() {
 
 #[tokio::test]
 async fn model_transient_retry_does_not_reexecute_completed_tools() {
-    use openjiuwen_core::{common::exception::{build_error_with_params, BaseError, StatusCode}, models::{AssistantMessageChunk, BaseModelClient}};
+    use openjiuwen_core::{
+        common::exception::{build_error_with_params, BaseError, StatusCode},
+        models::{AssistantMessageChunk, BaseModelClient},
+    };
     #[derive(Clone)]
     struct Retry(Arc<AtomicUsize>);
     impl Retry {
@@ -1147,7 +1157,10 @@ async fn durable_orchestration_cancel_finishes_without_host_recovery() {
 
 #[tokio::test]
 async fn queued_input_during_final_model_is_applied_before_completed_event() {
-    use openjiuwen_core::{common::exception::BaseError, models::{AssistantMessageChunk, BaseModelClient}};
+    use openjiuwen_core::{
+        common::exception::BaseError,
+        models::{AssistantMessageChunk, BaseModelClient},
+    };
     struct Delayed {
         started: Arc<tokio::sync::Notify>,
         release: Arc<tokio::sync::Notify>,
