@@ -26,7 +26,6 @@ pub use crate::single_agent::interrupt::{
     InterruptRequest, ToolCallInterruptRequest, ToolInterruptEntry, ToolInterruptError,
     ToolInterruptionState,
 };
-pub use crate::single_agent::legacy::config::ConstrainConfig;
 pub use crate::single_agent::prompt_builder::{PromptMode, PromptSection, SystemPromptBuilder};
 // JNI 桥（openjiuwen-jni）实现 rail 回调时需要的写回通道，外部实际有消费方。
 // stash_inputs / stash_extra / *_force_finish 等是 rail 实现方的完整写回

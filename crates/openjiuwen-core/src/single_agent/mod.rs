@@ -5,7 +5,6 @@ pub mod agent_card;
 pub mod base;
 pub mod controller_agent;
 pub mod interrupt;
-pub mod legacy;
 pub mod prompt_builder;
 pub mod rail;
 pub mod rail_writeback;
