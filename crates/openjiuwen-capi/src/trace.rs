@@ -116,6 +116,15 @@ pub fn task_spans(task_id: &str) -> Result<Option<Value>, String> {
     Ok(state.spans.get(task_id).cloned().map(Value::Array))
 }
 
+pub fn clear_task(task_id: &str) -> Result<(), String> {
+    let mut state = store()
+        .lock()
+        .map_err(|_| "trace store lock poisoned".to_string())?;
+    state.spans.remove(task_id);
+    state.task_order.retain(|id| id != task_id);
+    Ok(())
+}
+
 pub fn register_flusher(callbacks: Option<OpenJiuwenTraceCallbacks>) -> Result<(), String> {
     let mut state = store()
         .lock()

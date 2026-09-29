@@ -16,6 +16,11 @@ async-trait = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
 
+[dev-dependencies]
+# Test-only: the prompt-hook end-to-end test stubs a
+# `BaseModelClient`, which needs the `Stream` trait.
+futures = { workspace = true }
+
 [features]
 default = ["max_level_debug"]
 max_level_off = ["openjiuwen-core/max_level_off"]

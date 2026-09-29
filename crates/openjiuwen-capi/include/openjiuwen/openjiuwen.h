@@ -66,6 +66,8 @@ typedef struct openjiuwen_runtime openjiuwen_runtime;
 typedef struct openjiuwen_react_agent openjiuwen_react_agent;
 typedef struct openjiuwen_agent_stream openjiuwen_agent_stream;
 typedef struct openjiuwen_workflow openjiuwen_workflow;
+typedef struct openjiuwen_component openjiuwen_component;
+typedef struct openjiuwen_prompt_hook openjiuwen_prompt_hook;
 
 typedef struct openjiuwen_runtime_options {
     uint32_t struct_size;
@@ -233,7 +235,9 @@ OPENJIUWEN_API openjiuwen_status openjiuwen_resource_list_tools(
     openjiuwen_owned_json* output,
     openjiuwen_error* error);
 
-/* WorkflowConfig/WorkflowSpec builder. Rust workflow execution is not exposed. */
+/* WorkflowConfig/WorkflowSpec builder + capi-side execution engine.
+ * `workflow_run` / `workflow_run_stream` execute the built graph inside the
+ * C ABI layer; openjiuwen-core deliberately keeps its engine in Java (R-2/R-3). */
 OPENJIUWEN_API openjiuwen_status openjiuwen_workflow_new(
     openjiuwen_json_view config,
     openjiuwen_workflow** output,
@@ -276,9 +280,204 @@ OPENJIUWEN_API openjiuwen_status openjiuwen_trace_get_task_spans(
     openjiuwen_string_view task_id,
     openjiuwen_owned_json* output,
     openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_trace_clear_task(
+    openjiuwen_string_view task_id,
+    openjiuwen_error* error);
 /* Passing NULL unregisters the current flusher. */
 OPENJIUWEN_API openjiuwen_status openjiuwen_trace_register_sidecar_flusher(
     const openjiuwen_trace_callbacks* callbacks,
+    openjiuwen_error* error);
+
+/* ---- Component (C-ABI replacement for the C++ `Component` vtable) ---- */
+
+/* Primary entry: C++ `Component::Run(ComponentIOInfos, RuntimeContext)`.
+ * `input` is `{"input": <payload>, "_config": <node config>}` when the node
+ * carries a `config`, otherwise the bare payload. Write the component result
+ * JSON to `output`. At least one of `run` / `process_stream_input` is required. */
+typedef openjiuwen_status (*openjiuwen_component_run_fn)(
+    void* userdata,
+    openjiuwen_json_view input,
+    openjiuwen_owned_json* output,
+    openjiuwen_error* error);
+
+/* C++ `Component::ProcessStreamInput`. Optional: the old base class supplied a
+ * default implementation and concrete components did not override it, so a
+ * missing hook passes the payload through unchanged. */
+typedef openjiuwen_status (*openjiuwen_component_process_fn)(
+    void* userdata,
+    openjiuwen_json_view input,
+    openjiuwen_owned_json* output,
+    openjiuwen_error* error);
+
+typedef openjiuwen_status (*openjiuwen_component_filter_fn)(
+    void* userdata,
+    openjiuwen_owned_json* output,
+    openjiuwen_error* error);
+
+typedef openjiuwen_status (*openjiuwen_component_notify_cancel_fn)(
+    void* userdata,
+    openjiuwen_error* error);
+
+typedef openjiuwen_status (*openjiuwen_component_notify_timeout_fn)(
+    void* userdata,
+    int64_t timeout_ms,
+    openjiuwen_error* error);
+
+/* Each field maps 1:1 onto a C++ `Component` virtual, in declaration order.
+ * `run` is the primary entry; `process_stream_input` is the streaming fallback.
+ * At least one of the two must be set. The rest are optional and a missing hook
+ * is a no-op success. `destroy` runs exactly once, when the last handle
+ * reference is released. */
+typedef struct openjiuwen_component_callbacks {
+    uint32_t struct_size;
+    void* userdata;
+    openjiuwen_component_run_fn run;
+    openjiuwen_component_process_fn process_stream_input;
+    openjiuwen_component_filter_fn get_stream_filter;
+    openjiuwen_component_notify_cancel_fn notify_cancel;
+    openjiuwen_component_notify_timeout_fn notify_timeout;
+    openjiuwen_userdata_destroy_fn destroy;
+} openjiuwen_component_callbacks;
+
+/* ---- Prompt hook (C-ABI counterpart of C++ `RegisterPromptHook`) ---- */
+
+/* Fired before every model call with the outgoing `ModelCallInputs` JSON.
+ * Write the (possibly rewritten) object to `output` to replace the prompt;
+ * leave `output` empty for "no modification". Returning a non-OK status is
+ * recorded and the call proceeds unmodified (a hook never breaks the loop). */
+typedef openjiuwen_status (*openjiuwen_prompt_hook_fn)(
+    void* userdata,
+    openjiuwen_json_view inputs,
+    openjiuwen_owned_json* output,
+    openjiuwen_error* error);
+
+typedef struct openjiuwen_prompt_hook_callbacks {
+    uint32_t struct_size;
+    void* userdata;
+    openjiuwen_prompt_hook_fn before_model_call;
+    openjiuwen_userdata_destroy_fn destroy;
+} openjiuwen_prompt_hook_callbacks;
+
+/* ---- Workflow run events ---- */
+
+/* `payload` is {"phase":"node_start"|"node_end","node":...,"input"|"output":...}.
+ * Return OPENJIUWEN_STATUS_OK to continue, OPENJIUWEN_STATUS_CANCELLED to stop.
+ * `userdata` ownership transfers for the duration of the run; `destroy` (when
+ * set) runs as the run call returns. */
+typedef openjiuwen_status (*openjiuwen_workflow_event_fn)(
+    void* userdata,
+    openjiuwen_json_view payload);
+
+typedef struct openjiuwen_workflow_run_callbacks {
+    uint32_t struct_size;
+    void* userdata;
+    openjiuwen_workflow_event_fn on_event;
+    openjiuwen_userdata_destroy_fn destroy;
+} openjiuwen_workflow_run_callbacks;
+
+/* ---- Component lifecycle ---- */
+
+OPENJIUWEN_API openjiuwen_status openjiuwen_component_new(
+    openjiuwen_string_view id,
+    openjiuwen_string_view name,
+    openjiuwen_string_view kind,
+    const openjiuwen_component_callbacks* callbacks,
+    openjiuwen_component** output,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_component_info(
+    const openjiuwen_component* component,
+    openjiuwen_owned_json* output,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_component_run(
+    const openjiuwen_component* component,
+    openjiuwen_json_view input,
+    openjiuwen_owned_json* output,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_component_process_stream_input(
+    const openjiuwen_component* component,
+    openjiuwen_json_view input,
+    openjiuwen_owned_json* output,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_component_get_stream_filter(
+    const openjiuwen_component* component,
+    openjiuwen_owned_json* output,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_component_notify_cancel(
+    const openjiuwen_component* component,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_component_notify_timeout(
+    const openjiuwen_component* component,
+    int64_t timeout_ms,
+    openjiuwen_error* error);
+OPENJIUWEN_API void openjiuwen_component_free(openjiuwen_component* component);
+
+/* ---- Component / workflow registry ---- */
+/* openjiuwen-core stubs ResourceMgr workflow registration ("engine retained in
+ * java per R-2/R-3") and has no component type, so these two registries live in
+ * the C ABI layer. Agents still resolve through ResourceMgr. */
+
+OPENJIUWEN_API openjiuwen_status openjiuwen_resource_register_component(
+    const openjiuwen_component* component,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_resource_unregister_component(
+    openjiuwen_string_view id,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_resource_list_components(
+    openjiuwen_owned_json* output,
+    openjiuwen_error* error);
+/* `config` is the builder JSON (as returned by openjiuwen_workflow_config). */
+OPENJIUWEN_API openjiuwen_status openjiuwen_resource_register_workflow(
+    openjiuwen_string_view workflow_id,
+    openjiuwen_json_view config,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_resource_unregister_workflow(
+    openjiuwen_string_view workflow_id,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_resource_list_workflows(
+    openjiuwen_owned_json* output,
+    openjiuwen_error* error);
+
+/* ---- Prompt hook lifecycle ---- */
+
+OPENJIUWEN_API openjiuwen_status openjiuwen_prompt_hook_register(
+    const openjiuwen_react_agent* agent,
+    const openjiuwen_prompt_hook_callbacks* callbacks,
+    openjiuwen_prompt_hook** output,
+    openjiuwen_error* error);
+/* 0 disables the hook without freeing it; the hook then stops being consulted. */
+OPENJIUWEN_API openjiuwen_status openjiuwen_prompt_hook_set_enabled(
+    const openjiuwen_prompt_hook* hook,
+    int32_t enabled,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_prompt_hook_info(
+    const openjiuwen_prompt_hook* hook,
+    openjiuwen_owned_json* output,
+    openjiuwen_error* error);
+OPENJIUWEN_API void openjiuwen_prompt_hook_free(openjiuwen_prompt_hook* hook);
+
+/* ---- Workflow execution ---- */
+/* Node contract: {"id":..., "type":"input"|"output"|"component"|"agent"|
+ * "workflow"|"passthrough", "ref":..., "config":{...}}. Edges come from
+ * openjiuwen_workflow_add_connect / _add_condition_connect; a conditional edge
+ * fires when the source node's output selects that branch via "_branch"/"branch".
+ * Sub-workflow nesting is bounded by workflow_max_nesting_depth. */
+
+OPENJIUWEN_API openjiuwen_status openjiuwen_workflow_add_start_node(
+    openjiuwen_workflow* workflow,
+    openjiuwen_string_view node_id,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_workflow_run(
+    const openjiuwen_workflow* workflow,
+    const openjiuwen_runtime* runtime,
+    openjiuwen_json_view input,
+    openjiuwen_owned_json* output,
+    openjiuwen_error* error);
+OPENJIUWEN_API openjiuwen_status openjiuwen_workflow_run_stream(
+    const openjiuwen_workflow* workflow,
+    const openjiuwen_runtime* runtime,
+    openjiuwen_json_view input,
+    const openjiuwen_workflow_run_callbacks* callbacks,
+    openjiuwen_owned_json* output,
     openjiuwen_error* error);
 
 #ifdef __cplusplus
