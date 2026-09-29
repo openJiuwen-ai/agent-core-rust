@@ -56,7 +56,7 @@ use crate::extension::a2a::stream_settle::{
 use crate::session::session::create_agent_session;
 use crate::session::stream::StreamMode;
 
-use crate::extension::a2a::agent_registry::{get_controller_agent, get_duplex_react_agent, get_react_agent};
+use crate::duplexagent::agent_registry::{get_controller_agent, get_duplex_react_agent, get_react_agent};
 use crate::extension::a2a::duplex_agent_handler::{
     drive_duplex_react_agent, is_deferred_input_required_type, is_settling_complete_type,
     settle_duplex_stream_end,
@@ -318,7 +318,7 @@ mod tests {
     /// model call, but never with the not-found error).
     #[tokio::test]
     async fn drive_agent_finds_duplex_registry_agents() {
-        use crate::extension::a2a::agent_registry::{register_duplex_react_agent, remove_duplex_react_agent};
+        use crate::duplexagent::agent_registry::{register_duplex_react_agent, remove_duplex_react_agent};
         use crate::duplexagent::duplex_react_agent::DuplexReActAgent;
         use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
         use crate::single_agent::agent_card::AgentCard;

@@ -22,7 +22,6 @@ use serde_json::Value;
 use tokio::sync::watch;
 use tokio::task_local;
 
-const RESULT_TYPE_DELEGATION_PROGRESS: &str = "delegation_progress";
 /// Java system-property key (`-Dopenjiuwen.a2a.deferred-handoff-timeout-seconds=…`).
 /// The property itself is consumed by the JNI Java shell
 /// (`DuplexAsyncDelegationHandoff.resolveDeferredHandoffTimeoutSeconds`), which
@@ -271,15 +270,7 @@ pub fn clear_all() {
 
 /// Whether a result-type value denotes delegation progress - mirrors Java
 /// `isDelegationProgressType` (case-insensitive, trimmed).
-pub fn is_delegation_progress_type(result_type: Option<&Value>) -> bool {
-    result_type
-        .and_then(|v| v.as_str())
-        .map(|s| {
-            s.trim()
-                .eq_ignore_ascii_case(RESULT_TYPE_DELEGATION_PROGRESS)
-        })
-        .unwrap_or(false)
-}
+pub use crate::common::result_type_keys::is_delegation_progress_type;
 
 /// Inject the timeout override from the JNI shell (Java system property
 /// `openjiuwen.a2a.deferred-handoff-timeout-seconds`). First call wins —

@@ -8,7 +8,7 @@
 //! enrichment of a thin `input_required` event from the remote TaskStore.
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use async_stream::stream;
@@ -16,8 +16,7 @@ use futures::{future, StreamExt};
 use tokio::time::{self, Instant, MissedTickBehavior};
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::duplexagent::remote_a2a_stream_bridge;
-use crate::duplexagent::schema::gated_tool_call_keys::GatedToolCallKeys;
+use crate::common::gated_tool_call_keys::GatedToolCallKeys;
 
 use crate::extension::a2a::common::a2a_transformer::{
     extract_task_id, is_input_required_client_event, is_releasable_client_event, is_releasable_task,
@@ -25,6 +24,26 @@ use crate::extension::a2a::common::a2a_transformer::{
 use crate::extension::a2a::common::a2a_transformer_host_event::to_host_event;
 use crate::extension::a2a::event_merger::{client_event_to_map, merge_raw_events};
 use crate::extension::a2a::{A2aClient, A2aEvent, A2aEventStream};
+
+// ---------------------------------------------------------------------------
+// Host-event forward hook（依赖倒置：本模块不回指 duplexagent）
+// ---------------------------------------------------------------------------
+
+/// Process-wide hook that forwards a host-shaped event into the duplexagent
+/// stream bridge. Installed by `remote_a2a_stream_bridge::bind` before any
+/// streaming invoke runs; no-op until installed. This inverts the former
+/// direct call into `duplexagent`, keeping `extension::a2a::client` free of
+/// any upward dependency.
+static HOST_EVENT_FORWARD_HOOK: OnceLock<
+    Arc<dyn Fn(&serde_json::Value, &str, Option<&str>) + Send + Sync>,
+> = OnceLock::new();
+
+/// Install the host-event forward hook (idempotent; first installation wins).
+pub fn set_host_event_forward_hook(
+    hook: Arc<dyn Fn(&serde_json::Value, &str, Option<&str>) + Send + Sync>,
+) {
+    let _ = HOST_EVENT_FORWARD_HOOK.set(hook);
+}
 
 /// Java's A2A client checks TaskStore every 500 ms while waiting for SSE.
 pub const DEFAULT_GET_TASK_POLL_INTERVAL: Duration = Duration::from_millis(500);
@@ -257,7 +276,9 @@ fn forward_to_tool_column(item: &Result<A2aEvent, BaseError>, host_tool_call_id:
         A2aEvent::ArtifactUpdate { event } => serde_json::json!({ "artifact_update": event }),
     };
     if let Some(host) = to_host_event(&wire) {
-        remote_a2a_stream_bridge::forward_host_event_for_call(&host, "", host_tool_call_id);
+        if let Some(hook) = HOST_EVENT_FORWARD_HOOK.get() {
+            hook(&host, "", host_tool_call_id);
+        }
     }
 }
 

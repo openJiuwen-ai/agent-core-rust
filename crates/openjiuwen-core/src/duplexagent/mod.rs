@@ -6,6 +6,7 @@
 //! matcher, coordinator, async, delegation, react, scheduler, and top-level
 //! controllers (added in later phases).
 
+pub mod agent_registry;
 pub mod ability;
 pub mod async_tasks;
 pub mod base;

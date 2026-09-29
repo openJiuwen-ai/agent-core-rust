@@ -14,7 +14,7 @@ use openjiuwen_core::common::exception::BaseError;
 use openjiuwen_core::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink;
 use serde_json::Value;
 
-use openjiuwen_core::extension::a2a::agent_registry::get_duplex_react_agent;
+use openjiuwen_core::duplexagent::agent_registry::get_duplex_react_agent;
 
 const BRIDGE_CLASS: &str = "com/openjiuwen/jni/JniMcpAsyncTaskResultSinkBridge";
 

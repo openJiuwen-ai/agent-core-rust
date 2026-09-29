@@ -8,8 +8,8 @@
 
 use serde_json::Value;
 
-use crate::duplexagent::schema::deferred_a2a_handoff_settle::is_delegation_progress_type;
-use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
+use crate::common::remote_delegation_stage_keys::STAGE_WORKING;
+use crate::common::result_type_keys::is_delegation_progress_type;
 use crate::extension::a2a::client::merge::a2a_merge_route_hints as hints;
 use crate::extension::a2a::client::merge::a2a_merge_tool_gate::is_gated_artifact;
 use crate::extension::a2a::common::a2a_map_utils::extract_text_from_parts;
@@ -198,7 +198,7 @@ pub(crate) fn is_working_delegation_artifact_update(event: &Value) -> bool {
         .unwrap_or("");
     let result_type = metadata.get("result_type");
     is_delegation_progress_type(result_type)
-        && RemoteDelegationProgressPayload::STAGE_WORKING.eq_ignore_ascii_case(stage)
+        && STAGE_WORKING.eq_ignore_ascii_case(stage)
 }
 
 #[cfg(test)]

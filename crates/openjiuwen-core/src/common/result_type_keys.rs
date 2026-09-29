@@ -2,6 +2,8 @@
 //! (`MergedA2aResult`, host rails). Handoff / gated / progress use their own
 //! keys. Mirrors Java `ResultTypeKeys`.
 
+use serde_json::Value;
+
 /// Common `result_type` wire values on tool / A2A settle maps
 /// (`MergedA2aResult`, host rails). Handoff / gated / progress use their own
 /// keys. Mirrors Java `ResultTypeKeys`.
@@ -29,6 +31,24 @@ impl ResultTypeKeys {
     pub fn is_input_required(result_type: Option<&str>) -> bool {
         result_type.is_some_and(|s| s.eq_ignore_ascii_case(Self::INPUT_REQUIRED))
     }
+}
+
+/// Wire value for remote-delegation progress `result_type` (java
+/// `DeferredA2aHandoffSettle.RESULT_TYPE_DELEGATION_PROGRESS` private const,
+/// sunk together with its only consumer).
+const RESULT_TYPE_DELEGATION_PROGRESS: &str = "delegation_progress";
+
+/// True when `result_type` marks a mid-flight remote-delegation progress
+/// frame. Mirrors Java `DeferredA2aHandoffSettle.isDelegationProgressType`:
+/// compares the trimmed raw string case-insensitively.
+pub fn is_delegation_progress_type(result_type: Option<&Value>) -> bool {
+    result_type
+        .and_then(|v| v.as_str())
+        .map(|s| {
+            s.trim()
+                .eq_ignore_ascii_case(RESULT_TYPE_DELEGATION_PROGRESS)
+        })
+        .unwrap_or(false)
 }
 
 #[cfg(test)]

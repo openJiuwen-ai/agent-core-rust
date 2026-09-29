@@ -6,7 +6,7 @@
 
 use serde_json::{Map, Value};
 
-use crate::duplexagent::schema::gated_tool_call_keys::GatedToolCallKeys;
+use crate::common::gated_tool_call_keys::GatedToolCallKeys;
 
 /// Mirrors Java `MergedA2aResult` (public fields, same names + normalization).
 #[derive(Debug, Clone, Default)]

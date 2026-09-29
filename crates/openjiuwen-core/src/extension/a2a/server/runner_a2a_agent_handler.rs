@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::duplexagent::schema::deferred_a2a_handoff_settle as deferred_a2a_settle;
-use crate::extension::a2a::agent_registry::get_duplex_react_agent;
+use crate::duplexagent::agent_registry::get_duplex_react_agent;
 use crate::extension::a2a::server::{
     a2a_task_execution_registry, A2AError, A2aAgentHandler, A2aRequestContext, StreamResponse,
     TaskState,

@@ -92,6 +92,15 @@ pub fn bind(
             flush_final_output_for_call(result, fallback_tool_name, tool_call_id);
         },
     ));
+    // Idempotently install the process-wide host-event forward hook. This
+    // inverts extension/a2a/client's former direct call into this module
+    // (same dependency direction as above). Timing is safe for the same
+    // reason: every streaming invoke binds before any A2A event is consumed.
+    let _ = crate::extension::a2a::client::a2a_client_task_support::set_host_event_forward_hook(
+        Arc::new(|event, fallback_tool_name, tool_call_id| {
+            forward_host_event_for_call(event, fallback_tool_name, tool_call_id);
+        }),
+    );
     let key = slot_key(tool_call_id);
     let mut guard = bridges().lock().unwrap_or_else(|e| e.into_inner());
     guard.insert(

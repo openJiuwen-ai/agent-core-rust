@@ -14,7 +14,7 @@ pub mod deferred_a2a_handoff_settle;
 pub mod gated_cancel_side;
 pub mod gated_tool_barge_cancel_support;
 pub mod gated_tool_call;
-pub mod gated_tool_call_keys;
+pub use crate::common::gated_tool_call_keys;
 pub mod gated_tool_call_registry;
 pub mod gated_tool_call_status;
 pub mod gated_tool_cancel_ta_formatter;
@@ -29,7 +29,7 @@ pub mod progress_query_formatter_source;
 pub mod react_round_context;
 pub mod remote_delegation_progress_payload;
 pub mod remote_delegation_progress_query_formatter;
-pub mod result_type_keys;
+pub use crate::common::result_type_keys;
 pub mod synthetic_ta_content;
 
 pub use gated_tool_call_keys::GatedToolCallKeys;

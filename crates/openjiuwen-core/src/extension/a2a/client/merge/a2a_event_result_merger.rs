@@ -7,8 +7,8 @@
 
 use serde_json::{Map, Value};
 
-use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
-use crate::duplexagent::schema::result_type_keys::ResultTypeKeys;
+use crate::common::result_type_keys::ResultTypeKeys;
+use crate::common::remote_delegation_stage_keys::{STAGE_CANCELLED, STAGE_FAILED};
 use crate::extension::a2a::client::a2a_client_spec_mapper::extract_task_id_from_map;
 use crate::extension::a2a::client::merge::a2a_merge_event_walk::{
     extract_envelope_text, is_status_display_metadata, scan as walk_scan, EventWalk,
@@ -45,9 +45,9 @@ pub fn merge_raw_events(events: &[Value]) -> Value {
     } else if route_hints.has_completed() {
         build_completed(events, &walk)
     } else if route_hints.has_failed() {
-        build_unsuccessful(events, &walk, RemoteDelegationProgressPayload::STAGE_FAILED, true)
+        build_unsuccessful(events, &walk, STAGE_FAILED, true)
     } else if route_hints.has_canceled() {
-        build_unsuccessful(events, &walk, RemoteDelegationProgressPayload::STAGE_CANCELLED, false)
+        build_unsuccessful(events, &walk, STAGE_CANCELLED, false)
     } else {
         build_in_progress(events, &walk)
     };
@@ -189,10 +189,10 @@ fn apply_failure(merged: &mut MergedA2aResult, events: &[Value]) {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false)
                 || stage.as_deref().is_some_and(|s| {
-                    s.eq_ignore_ascii_case(RemoteDelegationProgressPayload::STAGE_FAILED)
+                    s.eq_ignore_ascii_case(STAGE_FAILED)
                 });
             let cancelled = stage.as_deref().is_some_and(|s| {
-                s.eq_ignore_ascii_case(RemoteDelegationProgressPayload::STAGE_CANCELLED)
+                s.eq_ignore_ascii_case(STAGE_CANCELLED)
             });
             if !failed && !cancelled {
                 continue;
@@ -202,9 +202,9 @@ fn apply_failure(merged: &mut MergedA2aResult, events: &[Value]) {
                 merged.status = Some("failed".to_string());
             }
             let default_stage = if failed {
-                RemoteDelegationProgressPayload::STAGE_FAILED
+                STAGE_FAILED
             } else {
-                stage.as_deref().unwrap_or(RemoteDelegationProgressPayload::STAGE_CANCELLED)
+                stage.as_deref().unwrap_or(STAGE_CANCELLED)
             };
             merged.meta = merge_terminal_meta(merged.meta.clone(), &metadata, default_stage);
             return;

@@ -22,7 +22,7 @@ use openjiuwen_core::agents::ControllerAgent;
 use openjiuwen_core::agents::ReActAgentConfig;
 
 use crate::helpers::*;
-use openjiuwen_core::extension::a2a::agent_registry::{
+use openjiuwen_core::duplexagent::agent_registry::{
     get_controller_agent, register_controller_agent, remove_controller_agent,
 };
 

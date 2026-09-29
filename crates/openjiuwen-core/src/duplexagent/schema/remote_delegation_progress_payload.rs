@@ -37,11 +37,18 @@ pub struct RemoteDelegationProgressPayload {
 }
 
 impl RemoteDelegationProgressPayload {
-    pub const STAGE_WORKING: &'static str = "working";
-    pub const STAGE_INPUT_REQUIRED: &'static str = "input_required";
-    pub const STAGE_COMPLETED: &'static str = "completed";
-    pub const STAGE_CANCELLED: &'static str = "cancelled";
-    pub const STAGE_FAILED: &'static str = "failed";
+    // STAGE_* 单一真源在 `common::remote_delegation_stage_keys`，此处为别名
+    // （duplexagent 内部与 a2a server 面的 `::STAGE_*` 调用零改动）。
+    pub const STAGE_WORKING: &'static str =
+        crate::common::remote_delegation_stage_keys::STAGE_WORKING;
+    pub const STAGE_INPUT_REQUIRED: &'static str =
+        crate::common::remote_delegation_stage_keys::STAGE_INPUT_REQUIRED;
+    pub const STAGE_COMPLETED: &'static str =
+        crate::common::remote_delegation_stage_keys::STAGE_COMPLETED;
+    pub const STAGE_CANCELLED: &'static str =
+        crate::common::remote_delegation_stage_keys::STAGE_CANCELLED;
+    pub const STAGE_FAILED: &'static str =
+        crate::common::remote_delegation_stage_keys::STAGE_FAILED;
     pub const SYNTHETIC_USER_QUERY_PREFIX: &'static str = "远程委派进度通知：";
 
     pub fn new(sa_session_id: impl Into<String>, stage: impl Into<String>) -> Self {

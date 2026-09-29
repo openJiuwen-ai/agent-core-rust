@@ -6,7 +6,7 @@
 //! card into an *external* registry, which rust has no concept of — the rust
 //! registry is the internal lookup table the server resolves agents through
 //! (report: "rust 无外部注册概念…能力等价"). Java `AgentRegistryService`'s
-//! mirror is [`super::agent_registry_service`].
+//! rust mirror lives beside the a2a server registry (`agent_registry_service`).
 //!
 //! Sunk from `openjiuwen-jni/src/registry.rs` (path ② of the A2A alignment):
 //! the registry stores core types (`DuplexReActAgent` / `ControllerAgent` /

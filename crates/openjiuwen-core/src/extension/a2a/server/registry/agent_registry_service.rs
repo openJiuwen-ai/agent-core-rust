@@ -7,7 +7,7 @@
 //! `AgentRegistry` implementations, so the loop body never executes.
 //!
 //! Rust has no external-registry concept: agent registration lives in the
-//! internal lookup table in [`super::agent_registry`] (the JNI bridge forwards
+//! internal lookup table in `duplexagent::agent_registry` (the JNI bridge forwards
 //! native registrations there, and `RustA2aExecutor` resolves `agent_id`
 //! through it). No rust twin exists (report: AgentRegistryService card —
 //! "rust 无外部注册概念…合理缺失/能力等价"). This file is the name-mirror

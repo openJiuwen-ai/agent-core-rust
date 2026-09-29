@@ -33,7 +33,7 @@ use openjiuwen_core::agents::BaseAgent;
 
 use crate::helpers::*;
 use crate::jni_callback_tool::JniCallbackTool;
-use openjiuwen_core::extension::a2a::agent_registry::{get_controller_agent, get_react_agent};
+use openjiuwen_core::duplexagent::agent_registry::{get_controller_agent, get_react_agent};
 
 const CLASS_PATH: &str = "com/openjiuwen/jni/JniRunner";
 

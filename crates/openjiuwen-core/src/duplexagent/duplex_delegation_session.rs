@@ -30,7 +30,7 @@ use crate::duplexagent::schema::gated_tool_call_status::GatedToolCallStatus;
 use crate::duplexagent::schema::message_metadata_keys::MessageMetadataKeys;
 use crate::duplexagent::schema::pending_remote_delegation_keys::PendingRemoteDelegationKeys;
 use crate::duplexagent::schema::pending_remote_view::PendingRemoteView;
-use crate::extension::a2a::agent_registry;
+use crate::duplexagent::agent_registry;
 use crate::session::agent_session::{AgentSessionApi, TaskScopedAgentSessionApi};
 
 /// Public facade - mirrors Java `DuplexDelegationSession`.
