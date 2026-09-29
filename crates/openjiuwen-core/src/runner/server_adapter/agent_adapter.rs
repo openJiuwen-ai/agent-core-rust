@@ -17,7 +17,7 @@ use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::runner::server_adapter::mq_server_adapter::{
     MqServerAdapter, MqServerHandlers,
 };
-use crate::runner::runner::{AgentRef, Runner};
+use crate::runner::{AgentRef, Runner};
 use crate::session::stream::OutputSchema;
 
 /// Exposes a local agent over the distributed-runner MQ transport. Mirrors

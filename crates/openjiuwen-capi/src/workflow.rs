@@ -3,7 +3,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Mutex;
 
-use openjiuwen_core::runner::runner::Runner;
+use openjiuwen_core::runner::Runner;
 use openjiuwen_core::workflow::{WorkflowConfig, WorkflowSpec};
 use serde_json::{json, Map, Value};
 

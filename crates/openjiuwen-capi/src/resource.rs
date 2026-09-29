@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use openjiuwen_core::common::TagMatchStrategy;
-use openjiuwen_core::runner::runner::Runner;
+use openjiuwen_core::runner::Runner;
 
 use crate::abi::{OpenJiuwenToolCallbacks, OpenJiuwenToolCard};
 use crate::agent::build_tool_card;

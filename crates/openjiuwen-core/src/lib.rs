@@ -1,4 +1,17 @@
 //! openjiuwen-core — Rust rewrite of the openjiuwen Python agent framework.
+//!
+//! # 模块分层（依赖单向，自底向上）
+//!
+//! 1. 基建：`common`（异常/配置/tag/result）、`tools`（门面）、
+//!    `global_tool_registry`（进程级工具读端口，安装自 `Runner::global()`）
+//! 2. 领域私有层：`foundation` / `context_engine` / `single_agent`（经
+//!    `agents` 门面）/ `session`
+//! 3. 协议与编排：`extension`（a2a 等）、`remote_agent_access`（远程
+//!    agent 访问栈）、`duplexagent`、`controller`、`workflow`、`graph`、
+//!    `operator`、`plugin`
+//! 4. 执行入口：`runner` —— **仅 FFI（jni/napi/py/capi）、示例与集成
+//!    测试消费**；crate 内生产代码不回指（读工具走
+//!    `global_tool_registry`，读会话走 `session`；cfg(test) 除外）。
 
 pub mod common;
 pub mod context;

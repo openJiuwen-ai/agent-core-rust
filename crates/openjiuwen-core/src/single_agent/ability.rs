@@ -687,7 +687,7 @@ impl ToolExecutor for BaseAbilityManager {
 
 #[cfg(test)]
 mod tests {
-    use crate::runner::runner::Runner;
+    use crate::runner::Runner;
 
     use super::*;
     use crate::foundation::tool::function::LocalFunction;

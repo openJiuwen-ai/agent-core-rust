@@ -28,8 +28,10 @@ use tokio::sync::mpsc;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
-use crate::runner::mq::handler::AsyncMessageHandler;
-use crate::runner::mq::message::TypedMessage;
+use super::handler::AsyncMessageHandler;
+use super::message::TypedMessage;
+#[cfg(test)]
+use super::message::{HandlerResponse, InvokeQueueMessage, StreamQueueMessage};
 
 /// Default queue capacity (mirrors java default `queueMaxSize = 10000`).
 pub const DEFAULT_QUEUE_MAX_SIZE: usize = 10_000;
@@ -341,7 +343,6 @@ impl Default for LocalMessageQueue {
 mod tests {
     use super::*;
     use crate::common::exception::BaseError;
-    use crate::runner::mq::message::{HandlerResponse, InvokeQueueMessage, StreamQueueMessage};
     use futures::StreamExt;
     use std::time::Duration;
 

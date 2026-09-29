@@ -9,7 +9,7 @@
 //! type at the subscription site decides how to route the result.
 
 use crate::common::exception::BaseError;
-use crate::runner::mq::message::HandlerResponse;
+use super::message::HandlerResponse;
 use serde_json::Value;
 
 /// Asynchronous message handler.

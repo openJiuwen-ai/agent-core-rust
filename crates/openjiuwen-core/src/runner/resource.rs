@@ -759,7 +759,7 @@ impl ResourceMgr {
         // Contract: every SdkMcpClient creation path must install the
         // reconnect hook here (java defaultOnReconnect marks a reconnected
         // server's tools stale so they get re-listed on next use).
-        let mgr = crate::runner::runner::Runner::global();
+        let mgr = super::runner::Runner::global();
         client
             .set_reconnect_hook(Some(Arc::new(move |server_id: String| {
                 let mgr = Arc::clone(&mgr);

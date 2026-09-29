@@ -9,8 +9,10 @@ use tokio::sync::RwLock;
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::common::result::{Error as RError, Ok as ROk, Result as RResult};
 use crate::runner::callback::CallbackFramework;
-use crate::runner::mq::LocalMessageQueue;
-use crate::runner::resource::ResourceMgr;
+use super::mq::LocalMessageQueue;
+use super::resource::ResourceMgr;
+#[cfg(test)]
+use super::resource::AgentFactory;
 use crate::common::runner_config::{get_runner_config, set_runner_config, RunnerConfig};
 use crate::session::checkpointer::{
     get_default_checkpointer, set_default_checkpointer, CheckpointerFactory,
@@ -446,7 +448,6 @@ impl Runner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runner::resource::AgentFactory;
     use crate::common::runner_config::MessageQueueType;
     use crate::single_agent::ability::BaseAbilityManager;
     use crate::single_agent::agent_card::AgentCard;

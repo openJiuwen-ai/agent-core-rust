@@ -197,7 +197,7 @@ pub unsafe fn add_tool(
 }
 
 pub fn add_registered_tool(agent: &OpenJiuwenReactAgent, name: &str) -> Result<(), String> {
-    let manager = openjiuwen_core::runner::runner::Runner::resource_mgr();
+    let manager = openjiuwen_core::runner::Runner::resource_mgr();
     let tool = agent
         .runtime
         .runtime

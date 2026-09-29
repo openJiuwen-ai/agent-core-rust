@@ -5,7 +5,7 @@
 //!
 //! ## Why drunner has its own MQ trait (does not reuse base `mq`)
 //!
-//! The base [`crate::runner::mq::MessageQueueBase`] is a request-response
+//! The base `MessageQueueBase` in the runner `mq` module is a request-response
 //! abstraction: `produce_message(topic, TypedMessage)` where `TypedMessage` is
 //! `Invoke`/`Stream` carrying a `oneshot` response channel, and the
 //! subscription consumer invokes `handler.handle(payload) -> HandlerResponse`

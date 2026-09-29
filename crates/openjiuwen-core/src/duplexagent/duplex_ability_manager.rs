@@ -718,7 +718,7 @@ mod tests {
     use crate::foundation::tool::function::LocalFunction;
     use crate::foundation::tool::mcp::task::McpTaskClient;
     use crate::foundation::tool::mcp::{McpClient, McpTool, McpToolCard, McpToolResult};
-    use crate::runner::runner::Runner;
+    use crate::runner::Runner;
     use crate::session::agent_session::{AgentCard as SessionAgentCard, AgentSessionApi};
     use crate::single_agent::rail::AgentRef;
     use async_trait::async_trait;

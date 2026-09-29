@@ -26,13 +26,13 @@ impl RuntimeInner {
 
     pub fn start(&self) {
         if !self.started.swap(true, Ordering::SeqCst) {
-            openjiuwen_core::runner::runner::Runner::start();
+            openjiuwen_core::runner::Runner::start();
         }
     }
 
     pub fn stop(&self) {
         if self.started.swap(false, Ordering::SeqCst) {
-            openjiuwen_core::runner::runner::Runner::stop();
+            openjiuwen_core::runner::Runner::stop();
         }
     }
 }
@@ -40,7 +40,7 @@ impl RuntimeInner {
 impl Drop for RuntimeInner {
     fn drop(&mut self) {
         if self.started.swap(false, Ordering::SeqCst) {
-            openjiuwen_core::runner::runner::Runner::stop();
+            openjiuwen_core::runner::Runner::stop();
         }
     }
 }

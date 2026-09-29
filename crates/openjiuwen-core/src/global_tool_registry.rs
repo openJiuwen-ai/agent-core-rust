@@ -14,7 +14,7 @@ use std::sync::{Arc, OnceLock};
 use tokio::sync::RwLock;
 
 use crate::common::TagMatchStrategy;
-use crate::runner::resource::ResourceMgr;
+use crate::runner::ResourceMgr;
 use crate::tools::Tool;
 
 /// Read-only tool-query port (mirrors Java `Runner.resourceMgr().getTool*`).
