@@ -1,0 +1,61 @@
+# Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
+#
+# 路线 B' shim 的 OHOS 侧构建骨架（aarch64-unknown-linux-ohos + libc++）。
+#
+# 目录约定：
+#   include/   —— 本仓新增的两个头（common/hook/PromptHook.h、llm/Message.h：
+#                 tvservice 引用但 jiuwen-lite 缺失）。jiuwen-lite 15 头在 tvservice 仓
+#                 third_party/jiuwen-lite/include（原样使用，不入本仓），OHOS 树内接入时
+#                 两处 include 合并为对外编译面（build-host.sh / wsl-shim-ohos.sh 即如此组装）。
+#   src/       —— shim 实现（转发到 libopenjiuwen_capi.so 的 C ABI）
+#
+# tvservice 接入（实际采用"预编译库"路线，详见本目录 README「tvservice 接入」）：
+#   产物 libjiuwen_core.z.so（shim）+ libopenjiuwen_capi.so 两个预编译库放 tvservice 仓
+#   third_party/jiuwen-lite/lib/arm64-v8a/，BUILD.gn 两个 ohos_prebuilt_shared_library。
+#   本文件为"OHOS 树内源码编译"备选骨架。
+# 注意：本文件为骨架（未在 OHOS 构建树上验证），OHOS 侧首次接入时需按
+# 实际 gn 环境微调 deps / part_name / subsystem。
+
+import("//build/ohos.gni")
+
+config("jiuwen_core_shim_public_config") {
+  include_dirs = [ "include" ]
+}
+
+ohos_shared_library("jiuwen_core_shim") {
+  sources = [
+    "src/agent_bridge.cpp",
+    "src/anyvalue.cpp",
+    "src/component_bridge.cpp",
+    "src/message.cpp",
+    "src/prompt_hook_bridge.cpp",
+    "src/registry.cpp",
+    "src/tool_bridge.cpp",
+    "src/trace_bridge.cpp",
+    "src/workflow_bridge.cpp",
+  ]
+
+  public_configs = [ ":jiuwen_core_shim_public_config" ]
+
+  # 与原 libjiuwen_core.z.so 一致：默认隐藏，仅 SET_VISIBLE 符号导出
+  cflags_cc = [
+    "-fvisibility=hidden",
+    "-std=c++17",
+  ]
+
+  include_dirs = [
+    # nlohmann/json.hpp（llm/Message.h 依赖；沿用 tvservice 的 third_party 目录）
+    "//foundation/multimedia/tvservice/services/server/third_party",
+    # openjiuwen C 头（capi 预编译库随附 include）
+    "//foundation/multimedia/tvservice/services/server/third_party/openjiuwen-capi/include",
+  ]
+
+  # capi 预编译库（ohos_prebuilt_shared_library("openjiuwen_capi")，
+  # 产物 libopenjiuwen_capi.so 已在设备 /system/lib64 验证 59 导出）
+  deps = [
+    "//foundation/multimedia/tvservice/services/server/third_party/openjiuwen-capi:openjiuwen_capi",
+  ]
+
+  part_name = "multimedia_tvservice"
+  subsystem_name = "multimedia"
+}

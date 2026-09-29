@@ -13,6 +13,15 @@ pub const STATUS_INTERNAL_ERROR: i32 = -4;
 pub const STATUS_CALLBACK_ERROR: i32 = -5;
 pub const STATUS_CANCELLED: i32 = -6;
 
+pub fn validate_struct_size(actual: u32, expected: usize, name: &str) -> Result<(), String> {
+    if (actual as usize) < expected {
+        return Err(format!(
+            "{name}.struct_size is too small: got {actual}, need at least {expected}"
+        ));
+    }
+    Ok(())
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct OpenJiuwenStringView {
@@ -107,6 +116,104 @@ pub struct OpenJiuwenTraceCallbacks {
     pub struct_size: u32,
     pub userdata: *mut c_void,
     pub flush: Option<OpenJiuwenTraceFlushFn>,
+    pub destroy: Option<OpenJiuwenUserdataDestroyFn>,
+}
+
+/// `Component::Run(ComponentIOInfos, RuntimeContext)` — the workflow-node
+/// execution entry, and the *first* virtual the old C++ base class declared.
+///
+/// `input` is `{"input": …, "_config": …}`; write the component result JSON to
+/// `output`.
+pub type OpenJiuwenComponentRunFn = unsafe extern "C" fn(
+    userdata: *mut c_void,
+    input: OpenJiuwenJsonView,
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32;
+
+/// `Component::ProcessStreamInput(StreamData, RuntimeContext)` — the streaming
+/// path. In the old C++ library this had a default implementation and virtually
+/// every concrete component left it alone (the derived classes only overrode
+/// `Run`), so it is optional here.
+pub type OpenJiuwenComponentProcessFn = unsafe extern "C" fn(
+    userdata: *mut c_void,
+    input: OpenJiuwenJsonView,
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32;
+
+pub type OpenJiuwenComponentFilterFn = unsafe extern "C" fn(
+    userdata: *mut c_void,
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32;
+
+pub type OpenJiuwenComponentNotifyCancelFn =
+    unsafe extern "C" fn(userdata: *mut c_void, error: *mut OpenJiuwenError) -> i32;
+
+pub type OpenJiuwenComponentNotifyTimeoutFn = unsafe extern "C" fn(
+    userdata: *mut c_void,
+    timeout_ms: i64,
+    error: *mut OpenJiuwenError,
+) -> i32;
+
+/// C-ABI replacement for the C++ `Component` vtable.
+///
+/// Field order mirrors the old C++ class: `run` is the primary virtual
+/// (workflow-node execution), the remaining four are the inherited defaults that
+/// most concrete components never overrode. `destroy` stands in for the
+/// destructor and is kept last, matching the other callback bundles in this
+/// header.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct OpenJiuwenComponentCallbacks {
+    pub struct_size: u32,
+    pub userdata: *mut c_void,
+    /// Primary entry: `Component::Run`. At least one of `run` /
+    /// `process_stream_input` must be set.
+    pub run: Option<OpenJiuwenComponentRunFn>,
+    pub process_stream_input: Option<OpenJiuwenComponentProcessFn>,
+    pub get_stream_filter: Option<OpenJiuwenComponentFilterFn>,
+    pub notify_cancel: Option<OpenJiuwenComponentNotifyCancelFn>,
+    pub notify_timeout: Option<OpenJiuwenComponentNotifyTimeoutFn>,
+    pub destroy: Option<OpenJiuwenUserdataDestroyFn>,
+}
+
+/// Hook invoked before every model call. `inputs` is the outgoing
+/// `ModelCallInputs` JSON; write the (possibly rewritten) object to `output` to
+/// replace the prompt. Leaving `output` empty means "no modification".
+pub type OpenJiuwenPromptHookFn = unsafe extern "C" fn(
+    userdata: *mut c_void,
+    inputs: OpenJiuwenJsonView,
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct OpenJiuwenPromptHookCallbacks {
+    pub struct_size: u32,
+    pub userdata: *mut c_void,
+    pub before_model_call: Option<OpenJiuwenPromptHookFn>,
+    pub destroy: Option<OpenJiuwenUserdataDestroyFn>,
+}
+
+/// `workflow_run_stream` event sink. `payload` is
+/// `{"phase": "node_start"|"node_end", "node": …, "input"|"output": …}`.
+/// Return `OPENJIUWEN_STATUS_OK` to continue or `OPENJIUWEN_STATUS_CANCELLED`
+/// to stop the run.
+pub type OpenJiuwenWorkflowEventFn =
+    unsafe extern "C" fn(userdata: *mut c_void, payload: OpenJiuwenJsonView) -> i32;
+
+/// Per-call callback bundle for `workflow_run_stream`. `userdata` ownership
+/// transfers for the duration of the call; `destroy` (when set) runs as the
+/// call returns.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct OpenJiuwenWorkflowRunCallbacks {
+    pub struct_size: u32,
+    pub userdata: *mut c_void,
+    pub on_event: Option<OpenJiuwenWorkflowEventFn>,
     pub destroy: Option<OpenJiuwenUserdataDestroyFn>,
 }
 

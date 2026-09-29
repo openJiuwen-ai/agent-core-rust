@@ -3,6 +3,9 @@
 mod abi;
 mod agent;
 mod callback_tool;
+mod component;
+mod prompt_hook;
+mod registry;
 mod resource;
 mod runtime;
 mod trace;
@@ -10,11 +13,15 @@ mod workflow;
 
 pub use abi::*;
 pub use agent::{OpenJiuwenAgentStream, OpenJiuwenReactAgent};
+pub use component::OpenJiuwenComponent;
+pub use prompt_hook::OpenJiuwenPromptHook;
 pub use runtime::OpenJiuwenRuntime;
 pub use workflow::OpenJiuwenWorkflow;
 
+use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
+use std::sync::Arc;
 use std::time::Duration;
 
 fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
@@ -177,6 +184,11 @@ pub unsafe extern "C" fn openjiuwen_react_agent_new(
             runtime: runtime.inner.clone(),
             agent: std::sync::Arc::new(tokio::sync::Mutex::new(agent)),
             id,
+            prompt_hook_rail_installed: std::sync::atomic::AtomicBool::new(false),
+            prompt_hook_rail_lock: std::sync::Mutex::new(()),
+            prompt_hook_identity: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(
+                agent::next_prompt_hook_agent_id(),
+            )),
             active_runs: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             next_run_id: std::sync::atomic::AtomicU64::new(1),
         }));
@@ -528,6 +540,19 @@ pub unsafe extern "C" fn openjiuwen_trace_get_task_spans(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn openjiuwen_trace_clear_task(
+    task_id: OpenJiuwenStringView,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let task_id =
+            string_from_view(task_id).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        trace::clear_task(&task_id).map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn openjiuwen_trace_register_sidecar_flusher(
     callbacks: *const OpenJiuwenTraceCallbacks,
     error: *mut OpenJiuwenError,
@@ -853,4 +878,489 @@ mod tests {
             openjiuwen_error_free(&mut error);
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Component surface (C-ABI replacement for the C++ `Component` vtable)
+// ---------------------------------------------------------------------------
+//
+// Handles are `Box<Arc<T>>` behind an opaque pointer so the registry can hold a
+// second reference without the raw-pointer reference-count dance.
+
+/// Borrow the `Arc` behind an opaque component handle.
+unsafe fn component_arc<'a>(
+    component: *const OpenJiuwenComponent,
+) -> Option<&'a Arc<OpenJiuwenComponent>> {
+    (component as *const Arc<OpenJiuwenComponent>).as_ref()
+}
+
+/// Borrow the `Arc` behind an opaque prompt-hook handle.
+unsafe fn prompt_hook_arc<'a>(
+    hook: *const OpenJiuwenPromptHook,
+) -> Option<&'a Arc<OpenJiuwenPromptHook>> {
+    (hook as *const Arc<OpenJiuwenPromptHook>).as_ref()
+}
+
+/// Map a workflow-run failure onto a status code, unwrapping the cancel sentinel.
+fn run_error(message: String) -> (i32, String) {
+    match message.strip_prefix(workflow::CANCELLED) {
+        Some(rest) => (
+            STATUS_CANCELLED,
+            rest.trim_start_matches([':', ' ']).to_string(),
+        ),
+        None => (STATUS_INTERNAL_ERROR, message),
+    }
+}
+
+/// Event sink for `openjiuwen_workflow_run_stream`.
+struct WorkflowSink {
+    userdata: *mut c_void,
+    on_event: Option<OpenJiuwenWorkflowEventFn>,
+}
+
+// SAFETY: the callbacks may be invoked from any thread by the ABI contract.
+unsafe impl Send for WorkflowSink {}
+unsafe impl Sync for WorkflowSink {}
+
+impl WorkflowSink {
+    fn new(callbacks: OpenJiuwenWorkflowRunCallbacks) -> Self {
+        Self {
+            userdata: callbacks.userdata,
+            on_event: callbacks.on_event,
+        }
+    }
+
+    /// `false` when the sink asked the run to stop.
+    fn emit(&self, event: serde_json::Value) -> bool {
+        let Some(on_event) = self.on_event else {
+            return true;
+        };
+        let Ok(bytes) = serde_json::to_vec(&event) else {
+            return true;
+        };
+        let payload = OpenJiuwenJsonView {
+            data: bytes.as_ptr(),
+            size: bytes.len(),
+        };
+        // SAFETY: `userdata` is owned by the caller for the whole call.
+        unsafe { on_event(self.userdata, payload) == STATUS_OK }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_component_new(
+    id: OpenJiuwenStringView,
+    name: OpenJiuwenStringView,
+    kind: OpenJiuwenStringView,
+    callbacks: *const OpenJiuwenComponentCallbacks,
+    output: *mut *mut OpenJiuwenComponent,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let output = output
+            .as_mut()
+            .ok_or_else(|| invalid("component output is null"))?;
+        *output = ptr::null_mut();
+        let id = string_from_view(id).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        let name = string_from_view(name).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        let kind = string_from_view(kind).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        if callbacks.is_null() {
+            return Err(invalid("component callbacks are null"));
+        }
+        let callbacks_size = *(callbacks as *const u32);
+        validate_struct_size(
+            callbacks_size,
+            std::mem::size_of::<OpenJiuwenComponentCallbacks>(),
+            "component callbacks",
+        )
+        .map_err(|message| invalid(message))?;
+        let callbacks = &*callbacks;
+        let component = OpenJiuwenComponent::new(id, name, kind, *callbacks)
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        *output = Box::into_raw(Box::new(Arc::new(component))) as *mut OpenJiuwenComponent;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_component_info(
+    component: *const OpenJiuwenComponent,
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let component = component_arc(component).ok_or_else(|| invalid("component is null"))?;
+        write_json(output, &component.to_json())
+            .map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+/// Execute the component's `Run` entry — the workflow-node execution path, and
+/// the virtual that concrete C++ components actually override.
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_component_run(
+    component: *const OpenJiuwenComponent,
+    input: OpenJiuwenJsonView,
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let component = component_arc(component).ok_or_else(|| invalid("component is null"))?;
+        let input = json_from_view(input).map_err(|message| (STATUS_INVALID_JSON, message))?;
+        let result = component
+            .run(&input)
+            .map_err(|message| (STATUS_CALLBACK_ERROR, message))?;
+        write_json(output, &result).map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_component_process_stream_input(
+    component: *const OpenJiuwenComponent,
+    input: OpenJiuwenJsonView,
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let component = component_arc(component).ok_or_else(|| invalid("component is null"))?;
+        let input = json_from_view(input).map_err(|message| (STATUS_INVALID_JSON, message))?;
+        let result = component
+            .process_stream_input(&input)
+            .map_err(|message| (STATUS_CALLBACK_ERROR, message))?;
+        write_json(output, &result).map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_component_get_stream_filter(
+    component: *const OpenJiuwenComponent,
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let component = component_arc(component).ok_or_else(|| invalid("component is null"))?;
+        let filter = component
+            .stream_filter()
+            .map_err(|message| (STATUS_CALLBACK_ERROR, message))?;
+        write_json(output, &filter).map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_component_notify_cancel(
+    component: *const OpenJiuwenComponent,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let component = component_arc(component).ok_or_else(|| invalid("component is null"))?;
+        component
+            .notify_cancel()
+            .map_err(|message| (STATUS_CALLBACK_ERROR, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_component_notify_timeout(
+    component: *const OpenJiuwenComponent,
+    timeout_ms: i64,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let component = component_arc(component).ok_or_else(|| invalid("component is null"))?;
+        component
+            .notify_timeout(timeout_ms)
+            .map_err(|message| (STATUS_CALLBACK_ERROR, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_component_free(component: *mut OpenJiuwenComponent) {
+    if !component.is_null() {
+        drop(Box::from_raw(component as *mut Arc<OpenJiuwenComponent>));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Component / workflow registry
+//
+// `ResourceMgr::add_workflow` is a hard `ConfigError` stub in the Rust core
+// ("workflow engine retained in java per R-2/R-3") and the core has no component
+// type at all, so these two registries live in the C ABI layer. Agents keep
+// resolving through `ResourceMgr`.
+// ---------------------------------------------------------------------------
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_resource_register_component(
+    component: *const OpenJiuwenComponent,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let component = component_arc(component).ok_or_else(|| invalid("component is null"))?;
+        registry::register_component(component.clone());
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_resource_unregister_component(
+    id: OpenJiuwenStringView,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let id = string_from_view(id).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        if registry::unregister_component(&id) {
+            Ok(STATUS_OK)
+        } else {
+            Err((
+                STATUS_NOT_FOUND,
+                format!("component '{id}' is not registered"),
+            ))
+        }
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_resource_list_components(
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let components = serde_json::Value::Array(
+            registry::list_components()
+                .iter()
+                .filter_map(|id| registry::get_component(id))
+                .map(|component| component.to_json())
+                .collect(),
+        );
+        write_json(output, &components).map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_resource_register_workflow(
+    workflow_id: OpenJiuwenStringView,
+    config: OpenJiuwenJsonView,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let workflow_id =
+            string_from_view(workflow_id).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        if workflow_id.is_empty() {
+            return Err(invalid("workflow id must not be empty"));
+        }
+        let config = json_from_view(config).map_err(|message| (STATUS_INVALID_JSON, message))?;
+        let workflow = OpenJiuwenWorkflow::from_json(config)
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        registry::register_workflow(&workflow_id, Arc::new(workflow));
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_resource_unregister_workflow(
+    workflow_id: OpenJiuwenStringView,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let workflow_id =
+            string_from_view(workflow_id).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        if registry::unregister_workflow(&workflow_id) {
+            Ok(STATUS_OK)
+        } else {
+            Err((
+                STATUS_NOT_FOUND,
+                format!("workflow '{workflow_id}' is not registered"),
+            ))
+        }
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_resource_list_workflows(
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let workflows = serde_json::Value::Array(
+            registry::list_workflows()
+                .into_iter()
+                .map(serde_json::Value::String)
+                .collect(),
+        );
+        write_json(output, &workflows).map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Prompt hook (C ABI counterpart of the C++ `RegisterPromptHook`)
+// ---------------------------------------------------------------------------
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_prompt_hook_register(
+    agent: *const OpenJiuwenReactAgent,
+    callbacks: *const OpenJiuwenPromptHookCallbacks,
+    output: *mut *mut OpenJiuwenPromptHook,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let output = output
+            .as_mut()
+            .ok_or_else(|| invalid("prompt hook output is null"))?;
+        *output = ptr::null_mut();
+        let agent = agent.as_ref().ok_or_else(|| invalid("agent is null"))?;
+        if callbacks.is_null() {
+            return Err(invalid("prompt hook callbacks are null"));
+        }
+        let callbacks_size = *(callbacks as *const u32);
+        validate_struct_size(
+            callbacks_size,
+            std::mem::size_of::<OpenJiuwenPromptHookCallbacks>(),
+            "prompt hook callbacks",
+        )
+        .map_err(|message| invalid(message))?;
+        let callbacks = &*callbacks;
+        let hook = prompt_hook::register(agent, callbacks)
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        *output = Box::into_raw(Box::new(Arc::new(hook))) as *mut OpenJiuwenPromptHook;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_prompt_hook_set_enabled(
+    hook: *const OpenJiuwenPromptHook,
+    enabled: i32,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let hook = prompt_hook_arc(hook).ok_or_else(|| invalid("prompt hook is null"))?;
+        hook.set_enabled(enabled != 0);
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_prompt_hook_info(
+    hook: *const OpenJiuwenPromptHook,
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let hook = prompt_hook_arc(hook).ok_or_else(|| invalid("prompt hook is null"))?;
+        write_json(output, &hook.to_json()).map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_prompt_hook_free(hook: *mut OpenJiuwenPromptHook) {
+    if !hook.is_null() {
+        drop(Box::from_raw(hook as *mut Arc<OpenJiuwenPromptHook>));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Workflow execution
+// ---------------------------------------------------------------------------
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_workflow_add_start_node(
+    workflow: *mut OpenJiuwenWorkflow,
+    node_id: OpenJiuwenStringView,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let workflow = workflow
+            .as_ref()
+            .ok_or_else(|| invalid("workflow is null"))?;
+        let node_id =
+            string_from_view(node_id).map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        workflow
+            .add_start_node(node_id)
+            .map_err(|message| (STATUS_INVALID_ARGUMENT, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_workflow_run(
+    workflow: *const OpenJiuwenWorkflow,
+    runtime: *const OpenJiuwenRuntime,
+    input: OpenJiuwenJsonView,
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    boundary(error, || {
+        let workflow = workflow
+            .as_ref()
+            .ok_or_else(|| invalid("workflow is null"))?;
+        let runtime = runtime.as_ref().ok_or_else(|| invalid("runtime is null"))?;
+        let input = json_from_view(input).map_err(|message| (STATUS_INVALID_JSON, message))?;
+        let result = workflow
+            .run(&runtime.inner, input, None)
+            .map_err(run_error)?;
+        write_json(output, &result).map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        Ok(STATUS_OK)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openjiuwen_workflow_run_stream(
+    workflow: *const OpenJiuwenWorkflow,
+    runtime: *const OpenJiuwenRuntime,
+    input: OpenJiuwenJsonView,
+    callbacks: *const OpenJiuwenWorkflowRunCallbacks,
+    output: *mut OpenJiuwenOwnedJson,
+    error: *mut OpenJiuwenError,
+) -> i32 {
+    let callbacks = if callbacks.is_null() {
+        None
+    } else {
+        let callbacks_size = *(callbacks as *const u32);
+        if let Err(message) = validate_struct_size(
+            callbacks_size,
+            std::mem::size_of::<OpenJiuwenWorkflowRunCallbacks>(),
+            "workflow run callbacks",
+        ) {
+            set_error(error, STATUS_INVALID_ARGUMENT, message);
+            return STATUS_INVALID_ARGUMENT;
+        }
+        Some(*callbacks)
+    };
+    let status = boundary(error, || {
+        let workflow = workflow
+            .as_ref()
+            .ok_or_else(|| invalid("workflow is null"))?;
+        let runtime = runtime.as_ref().ok_or_else(|| invalid("runtime is null"))?;
+        let input = json_from_view(input).map_err(|message| (STATUS_INVALID_JSON, message))?;
+        let sink = callbacks.map(WorkflowSink::new);
+        let result = match sink.as_ref() {
+            Some(sink) => {
+                let emit = |event| sink.emit(event);
+                workflow
+                    .run(&runtime.inner, input, Some(&emit))
+                    .map_err(run_error)?
+            }
+            None => workflow
+                .run(&runtime.inner, input, None)
+                .map_err(run_error)?,
+        };
+        write_json(output, &result).map_err(|message| (STATUS_INTERNAL_ERROR, message))?;
+        Ok(STATUS_OK)
+    });
+    // `userdata` ownership transfers for the duration of this call only.
+    if let Some(callbacks) = callbacks {
+        if let Some(destroy) = callbacks.destroy {
+            destroy(callbacks.userdata);
+        }
+    }
+    status
 }

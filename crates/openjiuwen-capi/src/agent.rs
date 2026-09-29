@@ -2,14 +2,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
-use openjiuwen_core::common::exception::BaseError;
-use openjiuwen_core::tools::ToolCard;
-use openjiuwen_core::session::create_agent_session;
-use openjiuwen_core::session::OutputSchema;
 use openjiuwen_core::agents::AgentCard;
 use openjiuwen_core::agents::BaseAgent;
 use openjiuwen_core::agents::ReActAgent;
 use openjiuwen_core::agents::ReActAgentConfig;
+use openjiuwen_core::common::exception::BaseError;
+use openjiuwen_core::session::create_agent_session;
+use openjiuwen_core::session::OutputSchema;
+use openjiuwen_core::tools::ToolCard;
 
 use crate::abi::{
     json_from_view, string_from_view, OpenJiuwenAgentCard, OpenJiuwenInvokeOptions,
@@ -18,10 +18,21 @@ use crate::abi::{
 use crate::callback_tool::CallbackTool;
 use crate::runtime::RuntimeInner;
 
+static NEXT_PROMPT_HOOK_AGENT_ID: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn next_prompt_hook_agent_id() -> u64 {
+    NEXT_PROMPT_HOOK_AGENT_ID.fetch_add(1, Ordering::Relaxed)
+}
+
 pub struct OpenJiuwenReactAgent {
     pub runtime: Arc<RuntimeInner>,
     pub agent: Arc<tokio::sync::Mutex<ReActAgent>>,
     pub id: String,
+    /// Per-handle guard for prompt-hook rail installation. The rail belongs to
+    /// this concrete agent instance, not to its card id.
+    pub(crate) prompt_hook_rail_installed: std::sync::atomic::AtomicBool,
+    pub(crate) prompt_hook_rail_lock: Mutex<()>,
+    pub(crate) prompt_hook_identity: Arc<AtomicU64>,
     pub(crate) active_runs: Arc<Mutex<Vec<ActiveRun>>>,
     pub(crate) next_run_id: AtomicU64,
 }
