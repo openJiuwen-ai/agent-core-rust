@@ -35,9 +35,8 @@ use crate::foundation::tool::mcp::task::{
     mcp_task_client::McpTaskClient, McpTaskClientCapabilities, McpTaskState,
 };
 use crate::foundation::tool::mcp::{McpClient, McpToolCard, McpToolResult, NO_TIMEOUT};
-use crate::runner::runner::Runner;
 
-type OnReconnect = Arc<dyn Fn(String) + Send + Sync>;
+pub type OnReconnect = Arc<dyn Fn(String) + Send + Sync>;
 
 /// Unified MCP client facade mirroring Java `SdkMcpClient`.
 pub struct SdkMcpClient {
@@ -112,20 +111,12 @@ impl SdkMcpClient {
             }
         };
         let task_client = McpTaskClient::new(Arc::clone(&inner));
-        let resource_mgr = Runner::resource_mgr();
-        let default_on_reconnect: OnReconnect = Arc::new(move |server_id: String| {
-            let mgr = Arc::clone(&resource_mgr);
-            tokio::spawn(async move {
-                let mut guard = mgr.write().await;
-                guard.mark_mcp_tool_server_needs_refresh(&server_id);
-            });
-        });
         Ok(Arc::new(Self {
             config,
             inner,
             task_client,
             lock: Mutex::new(()),
-            on_reconnect: RwLock::new(Some(default_on_reconnect)),
+            on_reconnect: RwLock::new(None),
         }))
     }
 
@@ -250,6 +241,10 @@ fn parse_seconds(raw: &str) -> Option<u64> {
 
 #[async_trait]
 impl McpClient for SdkMcpClient {
+    async fn set_reconnect_hook(&self, cb: Option<OnReconnect>) {
+        self.set_on_reconnect(cb).await;
+    }
+
     async fn connect(&self, retry_times: u32, timeout: f32) -> Result<bool, BaseError> {
         let _guard = self.lock.lock().await;
         self.inner.connect(retry_times, timeout).await

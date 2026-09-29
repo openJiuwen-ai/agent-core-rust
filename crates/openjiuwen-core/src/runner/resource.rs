@@ -685,7 +685,7 @@ impl ResourceMgr {
     /// Composite MCP tool id: `serverId.serverName.toolName` (mirrors Java
     /// `ToolMgr.generateMcpToolId`).
     pub fn generate_mcp_tool_id(server_id: &str, server_name: &str, tool_name: &str) -> String {
-        format!("{}.{}.{}", server_id, server_name, tool_name)
+        crate::foundation::tool::mcp::generate_mcp_tool_id(server_id, server_name, tool_name)
     }
 
     /// Add an MCP server: validate the config, create + connect a client, list
@@ -756,6 +756,19 @@ impl ResourceMgr {
         expiry_time: Option<f64>,
     ) -> Result<String, BaseError> {
         let (client, task_client) = create_client_with_task_view(config.clone())?;
+        // Contract: every SdkMcpClient creation path must install the
+        // reconnect hook here (java defaultOnReconnect marks a reconnected
+        // server's tools stale so they get re-listed on next use).
+        let mgr = crate::runner::runner::Runner::global();
+        client
+            .set_reconnect_hook(Some(Arc::new(move |server_id: String| {
+                let mgr = Arc::clone(&mgr);
+                tokio::spawn(async move {
+                    let mut guard = mgr.write().await;
+                    guard.mark_mcp_tool_server_needs_refresh(&server_id);
+                });
+            })))
+            .await;
         let connected = client.connect(1, NO_TIMEOUT).await.map_err(|e| {
             build_error(
                 StatusCode::ResourceMcpServerConnectionError,
@@ -1057,6 +1070,28 @@ impl ResourceMgr {
 impl Default for ResourceMgr {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+
+/// Read-only tool-query port impl — lets `global_tool_registry` serve the
+/// same `ResourceMgr` instance without callers depending on `runner`.
+impl crate::global_tool_registry::GlobalToolRegistry for ResourceMgr {
+    fn get_tool(&self, name: &str) -> Option<Arc<dyn Tool>> {
+        ResourceMgr::get_tool(self, name)
+    }
+
+    fn get_tool_with_tag(
+        &self,
+        name: &str,
+        query_tags: &[String],
+        strategy: TagMatchStrategy,
+    ) -> Option<Arc<dyn Tool>> {
+        ResourceMgr::get_tool_with_tag(self, name, query_tags, strategy)
+    }
+
+    fn get_mcp_tool(&self, tool_name: &str, server_id: &str) -> Option<Arc<dyn Tool>> {
+        ResourceMgr::get_mcp_tool(self, tool_name, server_id)
     }
 }
 

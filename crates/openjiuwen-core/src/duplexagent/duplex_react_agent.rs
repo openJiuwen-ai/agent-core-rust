@@ -49,7 +49,7 @@ use crate::duplexagent::schema::gated_tool_barge_cancel_support::GatedBargeCance
 use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
 use crate::duplexagent::schema::synthetic_ta_content::InFlightPlaceholderFormatter;
 use crate::foundation::tool::tool_card::ToolCard;
-use crate::runner::runner::Runner;
+use crate::session::checkpointer::get_default_checkpointer;
 use crate::session::agent_session::{
     AgentCard as SessionAgentCard, AgentSessionApi, TaskScopedAgentSessionApi,
 };
@@ -243,13 +243,20 @@ impl DuplexReActAgent {
 
     /// Release a session's resources. Mirrors java `releaseSession(sessionId)`:
     /// unsubscribe the controller's event queue for this (agent, session) pair
-    /// and clear persisted state via `Runner::release`.
+    /// and clear persisted state via the default checkpointer.
     pub async fn release_session(&self, session_id: &str) {
         self.controller
             .event_queue()
             .unsubscribe(self.card.id(), session_id)
             .await;
-        Runner::release(session_id).await;
+        let cp = get_default_checkpointer();
+        if let Err(e) = cp.release(session_id).await {
+            log::warn!(
+                "release_session({}): checkpointer release failed: {}",
+                session_id,
+                e.message()
+            );
+        }
     }
 
     /// Batch-execute via the controller + convert to the invoke-result contract.

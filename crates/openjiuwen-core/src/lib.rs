@@ -6,6 +6,7 @@ pub mod controller;
 pub mod duplexagent;
 pub mod extension;
 pub mod graph;
+pub mod global_tool_registry;
 pub mod models;
 pub mod operator;
 pub mod plugin;

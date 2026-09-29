@@ -66,6 +66,8 @@ use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::common::utils::format_with_schema;
 use crate::foundation::tool::tool_card::{Tool, ToolCard};
 
+use crate::foundation::tool::mcp::client::sdk_mcp_client::OnReconnect;
+
 /// Default no-timeout sentinel (mirrors Python `NO_TIMEOUT`).
 pub const NO_TIMEOUT: f32 = -1.0;
 
@@ -94,8 +96,21 @@ impl McpToolResult {
 /// All methods are async and take a timeout in seconds (`NO_TIMEOUT` = no
 /// timeout). Implementations bridge to the rmcp crate (Rust) or to a host
 /// SDK (Java/Python) via the binding layer.
+/// Composite MCP tool id: `serverId.serverName.toolName` (mirrors Java
+/// `ToolMgr.generateMcpToolId`).
+pub fn generate_mcp_tool_id(server_id: &str, server_name: &str, tool_name: &str) -> String {
+    format!("{}.{}.{}", server_id, server_name, tool_name)
+}
+
 #[async_trait]
 pub trait McpClient: Send + Sync {
+    /// Install a reconnect hook. Optional - the default no-op suits
+    /// implementations without reconnection callbacks; `SdkMcpClient`
+    /// overrides it to delegate to its own `set_on_reconnect`. The
+    /// process-wide default wiring lives in `ResourceMgr::add_mcp_server`
+    /// (see the contract note there); java origin: `SdkMcpClient.setOnReconnect`.
+    async fn set_reconnect_hook(&self, _cb: Option<OnReconnect>) {}
+
     /// Connect to the MCP server. Returns true on success.
     async fn connect(&self, retry_times: u32, timeout: f32) -> Result<bool, BaseError>;
 

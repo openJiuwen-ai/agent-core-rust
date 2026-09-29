@@ -41,7 +41,8 @@ pub use agent_session::{AgentCard, AgentSession, AgentSessionApi, TaskScopedAgen
 // checkpointer（jni 桥实现 Checkpointer / 调 set_default_checkpointer；
 // SharedCheckpointer 为 set_default_checkpointer 参数与 Session::checkpointer 签名）
 pub use checkpointer::{
-    Checkpointer, SessionSnapshot, SharedCheckpointer, set_default_checkpointer,
+    Checkpointer, SessionSnapshot, SharedCheckpointer, get_default_checkpointer,
+    set_default_checkpointer,
 };
 
 // interact() 的返回类型

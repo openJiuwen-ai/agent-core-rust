@@ -10,7 +10,7 @@ use crate::controller::base::Controller;
 use crate::controller::config::ControllerConfig;
 use crate::controller::modules::event_handler::EventHandler;
 use crate::controller::schema::event::InputEvent;
-use crate::runner::runner::Runner;
+use crate::session::checkpointer::get_default_checkpointer;
 use crate::session::agent_session::AgentSessionApi;
 use crate::session::session::{create_agent_session, Session};
 use crate::session::stream::OutputSchema;
@@ -103,13 +103,20 @@ impl ControllerAgent {
 
     /// Release session resources. Mirrors java `releaseSession(sessionId)`:
     /// unsubscribe the controller's event queue for this (agent, session) pair
-    /// and clear the session's persisted state via `Runner::release`.
+    /// and clear the session's persisted state via the default checkpointer.
     pub async fn release_session(&self, session_id: &str) {
         self.controller
             .event_queue()
             .unsubscribe(self.card.id(), session_id)
             .await;
-        Runner::release(session_id).await;
+        let cp = get_default_checkpointer();
+        if let Err(e) = cp.release(session_id).await {
+            log::warn!(
+                "release_session({}): checkpointer release failed: {}",
+                session_id,
+                e.message()
+            );
+        }
     }
 
     /// Convert a `Session` to an `AgentSessionApi`. Mirrors java
