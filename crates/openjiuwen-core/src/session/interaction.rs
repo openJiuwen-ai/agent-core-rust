@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex};
 use crate::common::constants::{INTERACTION, INTERACTIVE_INPUT};
 use crate::common::exception::{build_error, build_error_with_kv, BaseError, StatusCode};
 use crate::graph::{GraphInterrupt, Interrupt};
-use crate::session::checkpointer::{CheckpointSession, Checkpointer};
+use crate::store::checkpoint::{CheckpointSession, Checkpointer};
 use crate::session::internal::BaseSession;
-use crate::session::state_traits::State;
+use crate::session::state_traits::{RecoverableState, State};
 use crate::session::stream::OutputSchema;
 
 /// Interactive input - user feedback for interrupted workflows/tools.
@@ -206,8 +206,8 @@ impl std::error::Error for AgentInterrupt {}
 /// interrupt façade over the checkpointer + error.
 #[derive(Clone)]
 pub struct SimpleAgentInteraction {
-    checkpointer: Option<Arc<dyn crate::session::checkpointer::Checkpointer>>,
-    snapshot_builder: Arc<dyn Fn() -> crate::session::checkpointer::SessionSnapshot + Send + Sync>,
+    checkpointer: Option<Arc<dyn crate::store::checkpoint::Checkpointer>>,
+    snapshot_builder: Arc<dyn Fn() -> crate::store::checkpoint::SessionSnapshot + Send + Sync>,
 }
 
 impl SimpleAgentInteraction {
@@ -215,9 +215,9 @@ impl SimpleAgentInteraction {
     /// builder is invoked at interrupt time to snapshot the live messages
     /// (mirrors Java's `agentStore.save(session)` reading session.state()).
     pub fn new(
-        checkpointer: Option<Arc<dyn crate::session::checkpointer::Checkpointer>>,
+        checkpointer: Option<Arc<dyn crate::store::checkpoint::Checkpointer>>,
         snapshot_builder: Arc<
-            dyn Fn() -> crate::session::checkpointer::SessionSnapshot + Send + Sync,
+            dyn Fn() -> crate::store::checkpoint::SessionSnapshot + Send + Sync,
         >,
     ) -> Self {
         Self {
@@ -563,7 +563,7 @@ mod tests {
 
     // ---- BaseSession mock for interaction tests ----
     use crate::session::callback::CallbackManager;
-    use crate::session::checkpointer::SharedCheckpointer;
+    use crate::store::checkpoint::SharedCheckpointer;
     use crate::session::config::Config;
     use crate::session::state::SessionState;
     use crate::session::stream_emitter::StreamWriterManager;
@@ -639,11 +639,17 @@ mod tests {
         fn session_id(&self) -> &str {
             &self.session_id
         }
-        fn state(&self) -> &dyn State {
-            &*self.state
+        fn state_map(&self) -> Map<String, Value> {
+            self.state.get_state()
         }
-        fn config(&self) -> &Config {
-            &self.config
+        fn set_state_map(&self, state: Map<String, Value>) {
+            self.state.set_state(state)
+        }
+        fn update_state(&self, data: Map<String, Value>) -> Result<(), BaseError> {
+            self.state.update(data)
+        }
+        fn force_delete_workflow_state(&self) -> bool {
+            self.config.force_delete_workflow_state()
         }
     }
     impl BaseSession for MockWorkflowSession {
@@ -659,6 +665,12 @@ mod tests {
         fn checkpointer(&self) -> Option<&SharedCheckpointer> {
             None
         }
+        fn config(&self) -> &Config {
+            &self.config
+        }
+        fn state(&self) -> &dyn State {
+            &*self.state
+        }
         fn shared_state(&self) -> Arc<dyn State> {
             self.state.clone()
         }
@@ -673,11 +685,17 @@ mod tests {
         fn session_id(&self) -> &str {
             &self.session_id
         }
-        fn state(&self) -> &dyn State {
-            &*self.state
+        fn state_map(&self) -> Map<String, Value> {
+            self.state.get_state()
         }
-        fn config(&self) -> &Config {
-            &self.config
+        fn set_state_map(&self, state: Map<String, Value>) {
+            self.state.set_state(state)
+        }
+        fn update_state(&self, data: Map<String, Value>) -> Result<(), BaseError> {
+            self.state.update(data)
+        }
+        fn force_delete_workflow_state(&self) -> bool {
+            self.config.force_delete_workflow_state()
         }
     }
     impl BaseSession for MockSession {
@@ -692,6 +710,12 @@ mod tests {
         }
         fn checkpointer(&self) -> Option<&SharedCheckpointer> {
             None
+        }
+        fn config(&self) -> &Config {
+            &self.config
+        }
+        fn state(&self) -> &dyn State {
+            &*self.state
         }
         fn shared_state(&self) -> Arc<dyn State> {
             self.state.clone()
@@ -854,8 +878,8 @@ mod tests {
     #[tokio::test]
     async fn simple_interaction_raises_interrupt() {
         // No checkpointer — still raises the interrupt (save is skipped).
-        let builder: Arc<dyn Fn() -> crate::session::checkpointer::SessionSnapshot + Send + Sync> =
-            Arc::new(|| crate::session::checkpointer::SessionSnapshot::from_messages(&[]));
+        let builder: Arc<dyn Fn() -> crate::store::checkpoint::SessionSnapshot + Send + Sync> =
+            Arc::new(|| crate::store::checkpoint::SessionSnapshot::from_messages(&[]));
         let interaction = SimpleAgentInteraction::new(None, builder);
         let result = interaction
             .wait_user_inputs("s1", Some("reply please"))
@@ -868,7 +892,7 @@ mod tests {
     #[tokio::test]
     async fn simple_interaction_persists_then_interrupts() {
         use crate::models::message::BaseMessage;
-        use crate::session::checkpointer::inmemory::InMemoryCheckpointer;
+        use crate::store::checkpoint::inmemory::InMemoryCheckpointer;
         use async_trait::async_trait;
         use std::sync::Mutex;
 
@@ -876,11 +900,11 @@ mod tests {
         struct Recording(InMemoryCheckpointer, Mutex<Vec<String>>);
 
         #[async_trait]
-        impl crate::session::checkpointer::Checkpointer for Recording {
+        impl crate::store::checkpoint::Checkpointer for Recording {
             async fn save(
                 &self,
                 session_id: &str,
-                snapshot: &crate::session::checkpointer::SessionSnapshot,
+                snapshot: &crate::store::checkpoint::SessionSnapshot,
             ) -> Result<(), BaseError> {
                 self.1.lock().unwrap().push(session_id.to_string());
                 self.0.save(session_id, snapshot).await
@@ -888,7 +912,7 @@ mod tests {
             async fn recover(
                 &self,
                 session_id: &str,
-            ) -> Result<Option<crate::session::checkpointer::SessionSnapshot>, BaseError>
+            ) -> Result<Option<crate::store::checkpoint::SessionSnapshot>, BaseError>
             {
                 self.0.recover(session_id).await
             }
@@ -907,15 +931,15 @@ mod tests {
             metadata: None,
         }];
         let messages_for_closure = messages.clone();
-        let builder: Arc<dyn Fn() -> crate::session::checkpointer::SessionSnapshot + Send + Sync> =
+        let builder: Arc<dyn Fn() -> crate::store::checkpoint::SessionSnapshot + Send + Sync> =
             Arc::new(move || {
-                crate::session::checkpointer::SessionSnapshot::from_messages(&messages_for_closure)
+                crate::store::checkpoint::SessionSnapshot::from_messages(&messages_for_closure)
             });
         let recorded = Arc::new(Recording(
             InMemoryCheckpointer::new(),
             Mutex::new(Vec::new()),
         ));
-        let cp: Arc<dyn crate::session::checkpointer::Checkpointer> = recorded.clone();
+        let cp: Arc<dyn crate::store::checkpoint::Checkpointer> = recorded.clone();
         let interaction = SimpleAgentInteraction::new(Some(cp), builder);
 
         let result = interaction.wait_user_inputs("s-int", Some("reply")).await;

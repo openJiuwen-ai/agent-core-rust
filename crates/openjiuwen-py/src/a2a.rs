@@ -3,7 +3,7 @@
 //!
 //! Python-side analogue of `openjiuwen-jni/src/jni_a2a.rs` (which bridges the
 //! same Rust core to Java via JNI). Both wrap
-//! [`openjiuwen_core::extension::a2a::build_client`], which builds an
+//! [`openjiuwen_core::a2a::build_client`], which builds an
 //! `LfA2aClient` (a2a_client_lf-backed, JSON-RPC over HTTP + SSE streaming).
 //!
 //! ## Sync vs streaming methods
@@ -32,7 +32,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use tokio::sync::mpsc;
 
-use openjiuwen_core::extension::a2a::{
+use openjiuwen_core::a2a::{
     A2aClient, A2aClientConfig, A2aEvent, A2aEventStream, DEFAULT_TIMEOUT, NO_TIMEOUT,
 };
 
@@ -55,7 +55,7 @@ impl PyA2aClient {
             PyRuntimeError::new_err(format!("PyA2aClient: parse config failed: {}", e))
         })?;
         let endpoint = config.endpoint.clone();
-        let client = openjiuwen_core::extension::a2a::build_client(config);
+        let client = openjiuwen_core::a2a::build_client(config);
         Ok(Self { client, endpoint })
     }
 

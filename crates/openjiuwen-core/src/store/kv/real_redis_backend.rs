@@ -1,0 +1,185 @@
+//! Real `redis::Client` backend + the minimal async Redis SPI it implements.
+//!
+//! Migrated 2026-09-30 from `a2a/server/tasks/redis_a2a_task_store.rs` (plan
+//! §5.4): this type is a redis client wrapper — storage-domain infrastructure —
+//! so it belongs in `store/kv`, not under the a2a protocol tree. Keeping the
+//! `RedisBackend` SPI here (next to its only real impl) preserves the
+//! dependency direction `a2a → store` (the a2a task store consumes this
+//! module); the reverse edge `store → a2a` is gone.
+//!
+//! The SPI mirrors the `store/kv` `RedisClient`/`InProcessRedisClient` split
+//! (core rule: Rust owns behavior, the host binding is a thin glue layer) but
+//! is tailored to `async` + `String` values (a2a tasks are always JSON
+//! strings). The test double (`InMemoryBackend`) stays with the a2a task
+//! store's tests.
+
+use async_trait::async_trait;
+
+use crate::common::exception::{build_error, BaseError, StatusCode};
+
+/// Minimal Redis SPI — the subset of `BaseKVStore` the a2a task store needs,
+/// but tailored to `async` + `String` values (tasks are always JSON strings).
+///
+/// Real impl: [`RealRedisBackend`] (`redis::Client`). Test impl: in-process
+/// `HashMap` (lives with the a2a task store's tests).
+#[async_trait]
+pub trait RedisBackend: Send + Sync {
+    /// `SET key value` — overwrite unconditionally (used by `update`).
+    async fn set(&self, key: &str, value: &str) -> Result<(), BackendError>;
+
+    /// `SET key value NX` — set only if absent. Returns `true` if set, `false`
+    /// if the key already existed (used by `create`).
+    async fn set_nx(&self, key: &str, value: &str) -> Result<bool, BackendError>;
+
+    /// `GET key` — `None` if absent.
+    async fn get(&self, key: &str) -> Result<Option<String>, BackendError>;
+
+    /// `DEL key`.
+    async fn del(&self, key: &str) -> Result<(), BackendError>;
+
+    /// `SCAN MATCH prefix*` → all `(key, value)` pairs whose key starts with
+    /// `prefix`. Mirrors Java `RedisStore.getByPrefix`.
+    async fn scan_prefix(&self, prefix: &str) -> Result<Vec<(String, String)>, BackendError>;
+}
+
+/// Backend errors → surfaced as `A2AError::internal` (create/update; the
+/// `From` impl lives with the a2a task store, the consumer) or `BaseError`
+/// (the JNI `set_task_store` wiring).
+#[derive(Debug, thiserror::Error)]
+pub enum BackendError {
+    #[error("redis error: {0}")]
+    Redis(String),
+    #[error("serde error: {0}")]
+    Serde(String),
+}
+
+impl BackendError {
+    /// Lift a `serde_json::Error` into `BackendError::Serde` (the variant takes
+    /// a `String`, so `.map_err(BackendError::from_serde)` works in one call).
+    pub(crate) fn from_serde(e: serde_json::Error) -> Self {
+        BackendError::Serde(e.to_string())
+    }
+}
+
+impl From<BackendError> for BaseError {
+    fn from(e: BackendError) -> Self {
+        build_error(StatusCode::SysOperationError, e.to_string())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Real redis backend
+// ---------------------------------------------------------------------------
+
+/// Real `redis::Client`-backed [`RedisBackend`]. Each command opens a
+/// connection from the pool (`get_async_connection`), matching Java's
+/// per-call Jedis usage.
+pub struct RealRedisBackend {
+    client: redis::Client,
+}
+
+impl RealRedisBackend {
+    pub fn new(client: redis::Client) -> Self {
+        Self { client }
+    }
+}
+
+#[async_trait]
+impl RedisBackend for RealRedisBackend {
+    async fn set(&self, key: &str, value: &str) -> Result<(), BackendError> {
+        use redis::AsyncCommands;
+        let mut conn = self
+            .client
+            .get_async_connection()
+            .await
+            .map_err(|e| BackendError::Redis(e.to_string()))?;
+        conn.set::<_, _, ()>(key, value)
+            .await
+            .map_err(|e| BackendError::Redis(e.to_string()))?;
+        Ok(())
+    }
+
+    async fn set_nx(&self, key: &str, value: &str) -> Result<bool, BackendError> {
+        use redis::AsyncCommands;
+        let mut conn = self
+            .client
+            .get_async_connection()
+            .await
+            .map_err(|e| BackendError::Redis(e.to_string()))?;
+        // SET key value NX → returns Some(()) if set, None if key existed.
+        let res: Option<()> = conn
+            .set_nx(key, value)
+            .await
+            .map_err(|e| BackendError::Redis(e.to_string()))?;
+        Ok(res.is_some())
+    }
+
+    async fn get(&self, key: &str) -> Result<Option<String>, BackendError> {
+        use redis::AsyncCommands;
+        let mut conn = self
+            .client
+            .get_async_connection()
+            .await
+            .map_err(|e| BackendError::Redis(e.to_string()))?;
+        let res: Option<String> = conn
+            .get(key)
+            .await
+            .map_err(|e| BackendError::Redis(e.to_string()))?;
+        Ok(res)
+    }
+
+    async fn del(&self, key: &str) -> Result<(), BackendError> {
+        use redis::AsyncCommands;
+        let mut conn = self
+            .client
+            .get_async_connection()
+            .await
+            .map_err(|e| BackendError::Redis(e.to_string()))?;
+        conn.del::<_, ()>(key)
+            .await
+            .map_err(|e| BackendError::Redis(e.to_string()))?;
+        Ok(())
+    }
+
+    async fn scan_prefix(&self, prefix: &str) -> Result<Vec<(String, String)>, BackendError> {
+        use redis::AsyncCommands;
+        let mut conn = self
+            .client
+            .get_async_connection()
+            .await
+            .map_err(|e| BackendError::Redis(e.to_string()))?;
+        // SCAN with MATCH pattern — iterate the cursor until done. redis-rs
+        // exposes `scan` iterator but it borrows the connection; use the raw
+        // SCAN command via `redis::cmd` to avoid the borrow.
+        let pattern = format!("{prefix}*");
+        let mut out: Vec<(String, String)> = Vec::new();
+        let mut cursor: u64 = 0;
+        loop {
+            let (next_cursor, keys): (u64, Vec<String>) = redis::cmd("SCAN")
+                .arg(cursor)
+                .arg("MATCH")
+                .arg(&pattern)
+                .arg("COUNT")
+                .arg(200)
+                .query_async(&mut conn)
+                .await
+                .map_err(|e| BackendError::Redis(e.to_string()))?;
+            if !keys.is_empty() {
+                let vals: Vec<Option<String>> = conn
+                    .mget(&keys)
+                    .await
+                    .map_err(|e| BackendError::Redis(e.to_string()))?;
+                for (k, v) in keys.into_iter().zip(vals.into_iter()) {
+                    if let Some(s) = v {
+                        out.push((k, s));
+                    }
+                }
+            }
+            if next_cursor == 0 {
+                break;
+            }
+            cursor = next_cursor;
+        }
+        Ok(out)
+    }
+}

@@ -2,23 +2,25 @@
 //!
 //! # 模块分层（依赖单向，自底向上）
 //!
-//! 1. 基建：`common`（异常/配置/tag/result）、`tools`（门面）、
-//!    `global_tool_registry`（进程级工具读端口，安装自 `Runner::global()`）
+//! 1. 基建：`common`（异常/配置/tag/result）、`store`（kv + checkpoint
+//!    持久化基建）、`tools`（门面）、`global_tool_registry`（进程级工具
+//!    读端口，安装自 `Runner::global()`）
 //! 2. 领域私有层：`context_engine` / `single_agent`（经
 //!    `agents` 门面）/ `session`（原 `foundation` 已物理并入顶层
-//!    `models` / `tools` 门面，见《jiuwen-core-foundation拆解-方案与计划》）
-//! 3. 协议与编排：`extension`（a2a 等）、`remote_agent_access`（远程
+//!    `models` / `tools` 门面，见《jiuwen-core-foundation拆解-方案与计划》；
+//!    原 `session/checkpointer` 已物理并入 `store/checkpoint`）
+//! 3. 协议与编排：`a2a`、`remote_agent_access`（远程
 //!    agent 访问栈）、`duplexagent`、`controller`、`workflow`、`graph`、
 //!    `operator`、`plugin`
 //! 4. 执行入口：`runner` —— **仅 FFI（jni/napi/py/capi）、示例与集成
 //!    测试消费**；crate 内生产代码不回指（读工具走
 //!    `global_tool_registry`，读会话走 `session`；cfg(test) 除外）。
 
+pub mod a2a;
 pub mod common;
 pub mod context;
 pub mod controller;
 pub mod duplexagent;
-pub mod extension;
 pub mod graph;
 pub mod global_tool_registry;
 pub mod models;
@@ -27,6 +29,7 @@ pub mod plugin;
 pub mod remote_agent_access;
 pub mod runner;
 pub mod session;
+pub mod store;
 pub mod sys_operation;
 pub mod tools;
 pub mod workflow;

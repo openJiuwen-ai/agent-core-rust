@@ -2,7 +2,6 @@
 // crate 内部 `crate::session::xxx::` 深路径不受影响。
 pub(crate) mod agent_session;
 pub(crate) mod callback;
-pub(crate) mod checkpointer;
 pub(crate) mod config;
 pub(crate) mod constants;
 pub(crate) mod context_holder;
@@ -38,12 +37,9 @@ pub use config::{AgentConfigMeta, Config};
 // 见 task_scoped_agent_session_api）
 pub use agent_session::{AgentCard, AgentSession, AgentSessionApi, TaskScopedAgentSessionApi};
 
-// checkpointer（jni 桥实现 Checkpointer / 调 set_default_checkpointer；
-// SharedCheckpointer 为 set_default_checkpointer 参数与 Session::checkpointer 签名）
-pub use checkpointer::{
-    Checkpointer, SessionSnapshot, SharedCheckpointer, get_default_checkpointer,
-    set_default_checkpointer,
-};
+// checkpointer 已物理迁往 `crate::store::checkpoint`（2026-09-30，extension 层
+// 拆除）：门面不再转发 Checkpointer/SessionSnapshot/SharedCheckpointer/
+// get|set_default_checkpointer —— 消费方直调 `openjiuwen_core::store::checkpoint::`。
 
 // interact() 的返回类型
 pub use interaction::AgentInterrupt;

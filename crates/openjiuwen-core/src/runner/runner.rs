@@ -14,7 +14,7 @@ use super::resource::ResourceMgr;
 #[cfg(test)]
 use super::resource::AgentFactory;
 use crate::common::runner_config::{get_runner_config, set_runner_config, RunnerConfig};
-use crate::session::checkpointer::{
+use crate::store::checkpoint::{
     get_default_checkpointer, set_default_checkpointer, CheckpointerFactory,
 };
 use crate::session::session::Session;
@@ -216,9 +216,9 @@ impl Runner {
         if REGISTERED.get().is_some() {
             return;
         }
-        use crate::session::checkpointer::inmemory::InMemoryCheckpointerProvider;
-        use crate::session::checkpointer::persistence::PersistenceCheckpointerProvider;
-        use crate::session::checkpointer::{TYPE_IN_MEMORY, TYPE_PERSISTENCE};
+        use crate::store::checkpoint::inmemory::InMemoryCheckpointerProvider;
+        use crate::store::checkpoint::persistence::PersistenceCheckpointerProvider;
+        use crate::store::checkpoint::{TYPE_IN_MEMORY, TYPE_PERSISTENCE};
         // `register` is "first wins" — only insert if the slot is empty so a
         // host-registered provider (e.g. an injected persistence provider with
         // a real KV store) isn't clobbered.

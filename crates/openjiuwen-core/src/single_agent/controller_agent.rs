@@ -10,7 +10,7 @@ use crate::controller::base::Controller;
 use crate::controller::config::ControllerConfig;
 use crate::controller::modules::event_handler::EventHandler;
 use crate::controller::schema::event::InputEvent;
-use crate::session::checkpointer::get_default_checkpointer;
+use crate::store::checkpoint::get_default_checkpointer;
 use crate::session::agent_session::AgentSessionApi;
 use crate::session::session::{create_agent_session, Session};
 use crate::session::stream::OutputSchema;

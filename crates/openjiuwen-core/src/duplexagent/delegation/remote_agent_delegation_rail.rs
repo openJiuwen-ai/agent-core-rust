@@ -29,8 +29,8 @@ use crate::duplexagent::schema::background_delegation_handoff::BackgroundDelegat
 use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
 use crate::duplexagent::schema::pending_remote_delegation_keys::PendingRemoteDelegationKeys;
 use crate::duplexagent::schema::react_round_context as rrc;
-use crate::extension::a2a::client::a2a_remote_client::LfA2aClient;
-use crate::extension::a2a::{A2aClient, A2aClientConfig};
+use crate::a2a::client::a2a_remote_client::LfA2aClient;
+use crate::a2a::{A2aClient, A2aClientConfig};
 
 /// Result-type protocol constants — mirrors gold `ResultTypeKeys`.
 pub mod result_type_keys {

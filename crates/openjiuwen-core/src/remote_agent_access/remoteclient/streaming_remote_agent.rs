@@ -9,7 +9,7 @@ use futures::SinkExt;
 
 use crate::common::exception::{build_error, build_error_with_kv, BaseError, StatusCode};
 use crate::common::pending_remote_delegation_keys::PendingRemoteDelegationKeys;
-use crate::extension::a2a::{spec_mapper, transformer};
+use crate::a2a::{spec_mapper, transformer};
 
 use super::{
     A2aCapableRemoteAgent, ProtocolEnum, RemoteClient, RemoteInvokeResult, RemoteStreamFrame,

@@ -72,7 +72,7 @@ use crate::models::message::BaseMessage;
 use crate::session::agent_session::{
     AgentSessionApi, SessionStreamRefRegistry, TaskScopedAgentSessionApi,
 };
-use crate::session::checkpointer::SessionSnapshot;
+use crate::store::checkpoint::SessionSnapshot;
 use crate::session::stream::OutputSchema;
 use crate::single_agent::ability::BaseAbilityManager;
 use crate::single_agent::agent_card::AgentCard;

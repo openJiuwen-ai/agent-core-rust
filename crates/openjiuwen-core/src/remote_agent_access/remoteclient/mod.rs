@@ -36,10 +36,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::common::pending_remote_delegation_keys::PendingRemoteDelegationKeys;
-use crate::extension::a2a::client::LfA2aClient;
-use crate::extension::a2a::common::a2a_json_trace_log;
-use crate::extension::a2a::common::a2a_timing_log;
-use crate::extension::a2a::{
+use crate::a2a::client::LfA2aClient;
+use crate::a2a::common::a2a_json_trace_log;
+use crate::a2a::common::a2a_timing_log;
+use crate::a2a::{
     client_stream, event_merger, spec_mapper, transformer, A2aClient, A2aClientConfig,
     DEFAULT_TIMEOUT as A2A_DEFAULT_TIMEOUT,
 };

@@ -23,21 +23,21 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
-use serde_json::Map;
+use serde_json::{Map, Value};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::common::schema::BaseCard;
 use crate::session::callback::CallbackManager;
-use crate::session::checkpointer::{
+use crate::store::checkpoint::{
     get_default_checkpointer, CheckpointSession, SessionSnapshot, SharedCheckpointer,
 };
 use crate::session::config::{AgentConfigMeta, Config};
 use crate::session::interaction::{AgentInterrupt, SimpleAgentInteraction};
 use crate::session::internal::{BaseSession, WorkflowSession};
 use crate::session::state::SessionState;
-use crate::session::state_traits::{InMemoryState, State};
+use crate::session::state_traits::{InMemoryState, RecoverableState, State};
 use crate::session::stream::{OutputSchema, StreamMode};
 use crate::session::stream_emitter::StreamWriterManager;
 use crate::session::tracer::span::{SpanKind, TraceAgentSpan};
@@ -303,11 +303,17 @@ impl CheckpointSession for AgentSession {
     fn session_id(&self) -> &str {
         &self.session_id
     }
-    fn state(&self) -> &dyn State {
-        self.state.as_ref()
+    fn state_map(&self) -> Map<String, Value> {
+        self.state.get_state()
     }
-    fn config(&self) -> &Config {
-        &self.config
+    fn set_state_map(&self, state: Map<String, Value>) {
+        self.state.set_state(state)
+    }
+    fn update_state(&self, data: Map<String, Value>) -> Result<(), BaseError> {
+        self.state.update(data)
+    }
+    fn force_delete_workflow_state(&self) -> bool {
+        self.config.force_delete_workflow_state()
     }
 }
 
@@ -323,6 +329,12 @@ impl BaseSession for AgentSession {
     }
     fn checkpointer(&self) -> Option<&SharedCheckpointer> {
         Some(&self.checkpointer)
+    }
+    fn config(&self) -> &Config {
+        &self.config
+    }
+    fn state(&self) -> &dyn State {
+        self.state.as_ref()
     }
     fn shared_state(&self) -> Arc<dyn State> {
         self.state.clone()
@@ -667,7 +679,7 @@ impl AgentSessionApi {
     /// Checkpoint via checkpointer `post_agent_execute` (mirrors Java
     /// `runCheckpoint` → `postAgentExecute`).
     pub fn run_checkpoint_post_agent_execute(&self) -> Result<(), BaseError> {
-        use crate::session::checkpointer::CheckpointSession;
+        use crate::store::checkpoint::CheckpointSession;
         let inner = self.get_inner();
         let session_ref: &dyn CheckpointSession = inner.as_ref();
         inner.checkpointer_typed().post_agent_execute(session_ref)
@@ -1195,7 +1207,7 @@ mod tests {
 
     #[tokio::test]
     async fn interact_raises_interrupt_and_persists() {
-        use crate::session::checkpointer::inmemory::InMemoryCheckpointer;
+        use crate::store::checkpoint::inmemory::InMemoryCheckpointer;
         let api = AgentSessionApi::with_id(Some("interact-s"));
         // Install a real checkpointer on the inner (default is in-memory anyway).
         let _ = api.get_inner().checkpointer_typed();

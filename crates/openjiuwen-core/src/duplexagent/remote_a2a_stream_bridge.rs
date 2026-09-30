@@ -27,7 +27,7 @@ use serde_json::Value;
 
 use crate::duplexagent::base::remote_tool_stream_tracker::RemoteToolStreamTracker;
 use crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter;
-use crate::extension::a2a::common::a2a_map_utils;
+use crate::a2a::common::a2a_map_utils;
 
 /// `(session_id, tool_call_id, tool_name, delta, display_style) -> accepted`
 pub type LivePushHandler =
@@ -96,7 +96,7 @@ pub fn bind(
     // inverts extension/a2a/client's former direct call into this module
     // (same dependency direction as above). Timing is safe for the same
     // reason: every streaming invoke binds before any A2A event is consumed.
-    let _ = crate::extension::a2a::client::a2a_client_task_support::set_host_event_forward_hook(
+    let _ = crate::a2a::client::a2a_client_task_support::set_host_event_forward_hook(
         Arc::new(|event, fallback_tool_name, tool_call_id| {
             forward_host_event_for_call(event, fallback_tool_name, tool_call_id);
         }),

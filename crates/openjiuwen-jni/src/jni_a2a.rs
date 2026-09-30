@@ -4,7 +4,7 @@
 //! calls the matching native here, which `block_on`s the async Rust method on
 //! `TOKIO_RUNTIME`.
 //!
-//! `nativeCreate` dispatches to [`openjiuwen_core::extension::a2a::build_client`],
+//! `nativeCreate` dispatches to [`openjiuwen_core::a2a::build_client`],
 //! which builds an `LfA2aClient` (a2a_client_lf-backed). The registry holds
 //! `Arc<dyn A2aClient>`.
 //!
@@ -35,15 +35,15 @@ use tokio::sync::oneshot;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
-use openjiuwen_core::extension::a2a::json_rpc_transport_wrapper::{
+use openjiuwen_core::a2a::json_rpc_transport_wrapper::{
     handle_jsonrpc_request, DispatchResult,
 };
-use openjiuwen_core::extension::a2a::server::{
+use openjiuwen_core::a2a::server::{
     build_card_from_json, serve_with_shutdown, DefaultRequestHandler, InMemoryTaskStore,
 };
-use openjiuwen_core::extension::a2a::{A2aClient, A2aClientConfig};
+use openjiuwen_core::a2a::{A2aClient, A2aClientConfig};
 
-use openjiuwen_core::extension::a2a::executor::RustA2aExecutor;
+use openjiuwen_core::a2a::executor::RustA2aExecutor;
 
 const CLASS_PATH: &str = "com/openjiuwen/jni/JniA2aClient";
 
@@ -124,7 +124,7 @@ pub extern "system" fn a2a_native_create(
             return 0;
         }
     };
-    let client = openjiuwen_core::extension::a2a::build_client(config);
+    let client = openjiuwen_core::a2a::build_client(config);
     crate::TOKIO_RUNTIME.block_on(async { register(client).await }) as jlong
 }
 
@@ -343,7 +343,7 @@ async fn get_or_build_handler(agent_id: &str) -> Arc<DefaultRequestHandler> {
 /// or an error message string (the Java side logs + falls back to in-memory).
 async fn set_server_task_store(agent_id: &str, redis_url: &str) -> Result<(), String> {
     let store =
-        openjiuwen_core::extension::a2a::task_store::RedisA2aTaskStore::from_redis_url(redis_url)
+        openjiuwen_core::a2a::task_store::RedisA2aTaskStore::from_redis_url(redis_url)
             .map_err(|e| e.to_string())?;
     let mut reg = SERVER_HANDLER_REGISTRY.lock().await;
     let executor = RustA2aExecutor::new(agent_id);
@@ -786,7 +786,7 @@ pub extern "system" fn a2a_native_fetch_agent_card(
         Err(_) => None,
     };
     let result = crate::TOKIO_RUNTIME.block_on(async {
-        openjiuwen_core::extension::a2a::discovery::fetch_well_known_agent_card(
+        openjiuwen_core::a2a::discovery::fetch_well_known_agent_card(
             &base,
             path.as_deref(),
             auth_headers.as_ref(),
@@ -827,7 +827,7 @@ pub extern "system" fn a2a_native_resolve_service_base_url(
             Err(_) => return std::ptr::null_mut(),
         }
     };
-    match openjiuwen_core::extension::a2a::transformer::resolve_service_base_url(&card) {
+    match openjiuwen_core::a2a::transformer::resolve_service_base_url(&card) {
         Ok(base) => match env.new_string(&base) {
             Ok(s) => s.into_raw(),
             Err(_) => std::ptr::null_mut(),
@@ -851,7 +851,7 @@ pub extern "system" fn a2a_native_normalize_json_rpc_url(
         Ok(s) => s.into(),
         Err(_) => return std::ptr::null_mut(),
     };
-    let normalized = openjiuwen_core::extension::a2a::transformer::normalize_json_rpc_url(&raw);
+    let normalized = openjiuwen_core::a2a::transformer::normalize_json_rpc_url(&raw);
     match env.new_string(&normalized) {
         Ok(s) => s.into_raw(),
         Err(_) => std::ptr::null_mut(),
@@ -884,11 +884,11 @@ pub extern "system" fn a2a_native_from_agent_card(
     // from_agent_card expects an a2a::AgentCard (typed). The host passes a
     // wire-map, so round-trip via to_agent_card first when needed. Most callers
     // already hold a typed card JSON (SDK serialize), which to_agent_card parses.
-    let typed = match openjiuwen_core::extension::a2a::transformer::to_agent_card(&card) {
+    let typed = match openjiuwen_core::a2a::transformer::to_agent_card(&card) {
         Ok(c) => c,
         Err(e) => return jni_error_string(&mut env, &e.to_string()),
     };
-    let map = openjiuwen_core::extension::a2a::transformer::from_agent_card(&typed);
+    let map = openjiuwen_core::a2a::transformer::from_agent_card(&typed);
     let out = match serde_json::to_string(&map) {
         Ok(s) => s,
         Err(e) => {
@@ -932,7 +932,7 @@ pub extern "system" fn a2a_native_to_a2a_agent_card_map(
             Err(e) => return jni_error_string(&mut env, &format!("cardJson parse failed: {e}")),
         }
     };
-    let a2a_card = match openjiuwen_core::extension::a2a::transformer::openjiuwen_agent_card_to_a2a(
+    let a2a_card = match openjiuwen_core::a2a::transformer::openjiuwen_agent_card_to_a2a(
         &card, &endpoint,
     ) {
         Some(c) => c,
@@ -972,7 +972,7 @@ pub extern "system" fn a2a_native_build_json_rpc_card(
         Err(e) => return jni_error_string(&mut env, &format!("inputsJson parse failed: {e}")),
     };
     let card =
-        match openjiuwen_core::extension::a2a::sdk_agent_card_factory::build_json_rpc_card_from_json(
+        match openjiuwen_core::a2a::sdk_agent_card_factory::build_json_rpc_card_from_json(
             &inputs,
         ) {
             Ok(m) => m,
@@ -1001,7 +1001,7 @@ pub extern "system" fn a2a_native_append_json_rpc_path(
         Ok(s) => s.into(),
         Err(_) => return std::ptr::null_mut(),
     };
-    let out = openjiuwen_core::extension::a2a::transformer::append_json_rpc_path(&raw);
+    let out = openjiuwen_core::a2a::transformer::append_json_rpc_path(&raw);
     match env.new_string(&out) {
         Ok(s) => s.into_raw(),
         Err(_) => std::ptr::null_mut(),
@@ -1034,7 +1034,7 @@ pub extern "system" fn a2a_native_merge_raw_events(
             Err(e) => return jni_error_string(&mut env, &format!("eventsJson parse failed: {e}")),
         }
     };
-    let merged = openjiuwen_core::extension::a2a::transformer::merge_raw_events(&events);
+    let merged = openjiuwen_core::a2a::transformer::merge_raw_events(&events);
     let out = match serde_json::to_string(&merged) {
         Ok(s) => s,
         Err(e) => return jni_error_string(&mut env, &format!("merge serialize failed: {e}")),

@@ -1,5 +1,5 @@
 //! PyO3 bridge for the Rust A2A **server** — exposes the axum server in
-//! `openjiuwen_core::extension::a2a::server` as the `A2aServer` pyclass, backed
+//! `openjiuwen_core::a2a::server` as the `A2aServer` pyclass, backed
 //! by a Python-callback `AgentExecutor` that drives the host's
 //! `invoke_handler`/`stream_handler`.
 //!
@@ -64,7 +64,7 @@ use pyo3::types::PyDict;
 use tokio::sync::{mpsc, oneshot};
 use tokio_stream::wrappers::ReceiverStream;
 
-use openjiuwen_core::extension::a2a::server::{
+use openjiuwen_core::a2a::server::{
     self, A2AError, AgentCard, AgentExecutor, Artifact, ExecutorContext, Message, Part, Role,
     StreamResponse, Task, TaskArtifactUpdateEvent, TaskState, TaskStatus,
 };

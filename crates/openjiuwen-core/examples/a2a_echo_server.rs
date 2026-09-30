@@ -8,7 +8,7 @@
 
 use std::net::SocketAddr;
 
-use openjiuwen_core::extension::a2a::server::serve_echo;
+use openjiuwen_core::a2a::server::serve_echo;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {

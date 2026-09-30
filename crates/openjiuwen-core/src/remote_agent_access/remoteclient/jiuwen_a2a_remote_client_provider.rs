@@ -17,7 +17,7 @@
 //! This file is the name-mirror documenting that mapping
 //! (report: JiuwenA2aRemoteClientProvider card, java-only/done).
 
-pub use crate::extension::a2a::client::a2a_remote_client::LfA2aClient;
+pub use crate::a2a::client::a2a_remote_client::LfA2aClient;
 pub use crate::remote_agent_access::remoteclient::{
     A2aRemoteClient, A2aRemoteClientProvider, RemoteClientConfig, RemoteClientFactory,
 };

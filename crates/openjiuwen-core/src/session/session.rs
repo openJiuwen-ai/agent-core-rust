@@ -1,15 +1,16 @@
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::common::exception::BaseError;
-use crate::session::checkpointer::{CheckpointSession, Checkpointer, SharedCheckpointer};
+use crate::store::checkpoint::{CheckpointSession, Checkpointer, SharedCheckpointer};
 use crate::session::config::Config;
 use crate::session::session_api::SessionApi;
 use crate::session::state::SessionState;
-use crate::session::state_traits::State;
+use crate::session::state_traits::{RecoverableState, State};
 use crate::session::stream::OutputSchema;
 
 /// Session — represents a single agent conversation session.
@@ -44,12 +45,20 @@ impl CheckpointSession for Session {
         &self.session_id
     }
 
-    fn state(&self) -> &dyn State {
-        &self.state
+    fn state_map(&self) -> Map<String, Value> {
+        self.state.get_state()
     }
 
-    fn config(&self) -> &Config {
-        &self.config
+    fn set_state_map(&self, state: Map<String, Value>) {
+        self.state.set_state(state)
+    }
+
+    fn update_state(&self, data: Map<String, Value>) -> Result<(), BaseError> {
+        self.state.update(data)
+    }
+
+    fn force_delete_workflow_state(&self) -> bool {
+        self.config.force_delete_workflow_state()
     }
 
     fn agent_id(&self) -> &str {
@@ -66,7 +75,7 @@ impl Session {
         // Auto-pick up the process-global default checkpointer (installed by
         // a binding host at startup, or falls back to in-memory). A caller
         // can still override per-session via `set_checkpointer`.
-        let checkpointer = Some(crate::session::checkpointer::get_default_checkpointer());
+        let checkpointer = Some(crate::store::checkpoint::get_default_checkpointer());
         Self {
             session_id: id,
             config: Config::new(),
@@ -195,6 +204,12 @@ mod tests {
     }
 
     #[test]
+    fn session_new_auto_picks_global_default() {
+        let session = Session::new(Some("cp-auto-test"));
+        assert!(session.checkpointer().is_some());
+    }
+
+    #[test]
     fn session_new_custom_id() {
         let session = Session::new(Some("my-session"));
         assert_eq!(session.get_session_id(), "my-session");
@@ -234,12 +249,11 @@ mod tests {
     #[test]
     fn session_state() {
         let session = Session::new(None);
-        session
-            .update_state(&HashMap::from([(
-                "key".to_string(),
-                serde_json::json!("value"),
-            )]))
-            .unwrap();
+        SessionApi::update_state(
+            &session,
+            &HashMap::from([("key".to_string(), serde_json::json!("value"))]),
+        )
+        .unwrap();
         assert_eq!(
             session.get_state("key").unwrap(),
             serde_json::json!("value")

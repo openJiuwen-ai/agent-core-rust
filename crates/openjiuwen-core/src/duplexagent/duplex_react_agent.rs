@@ -49,7 +49,7 @@ use crate::duplexagent::schema::gated_tool_barge_cancel_support::GatedBargeCance
 use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
 use crate::duplexagent::schema::synthetic_ta_content::InFlightPlaceholderFormatter;
 use crate::tools::tool_card::ToolCard;
-use crate::session::checkpointer::get_default_checkpointer;
+use crate::store::checkpoint::get_default_checkpointer;
 use crate::session::agent_session::{
     AgentCard as SessionAgentCard, AgentSessionApi, TaskScopedAgentSessionApi,
 };
