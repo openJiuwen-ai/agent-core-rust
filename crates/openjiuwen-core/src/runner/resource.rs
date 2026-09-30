@@ -3,17 +3,17 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::foundation::llm::Model;
-use crate::foundation::prompt::PromptTemplate;
-use crate::foundation::tool::mcp::task::McpTaskClientCapabilities;
-use crate::foundation::tool::mcp::{
+use crate::models::Model;
+use crate::models::prompt_template::PromptTemplate;
+use crate::tools::mcp::task::McpTaskClientCapabilities;
+use crate::tools::mcp::{
     create_client_with_task_view, McpClient, McpServerConfig, McpTool, NO_TIMEOUT,
 };
-use crate::foundation::tool::mcp::mcp_server_config_utils::{
+use crate::tools::mcp::mcp_server_config_utils::{
     normalize_identity, same_connection_config,
 };
-use crate::foundation::tool::tool_card::Tool;
-use crate::foundation::tool::tool_info::ToolInfo;
+use crate::tools::tool_card::Tool;
+use crate::tools::tool_info::ToolInfo;
 use crate::common::result::{Error as RError, Ok as ROk, Result as RResult};
 use crate::common::{tags_match, TagMatchStrategy};
 use crate::single_agent::agent_card::AgentCard;
@@ -236,7 +236,7 @@ pub struct McpServerResource {
     pub client: Arc<dyn McpClient>,
     /// Task-capability view of the same client, carried from the creation
     /// point (`Some` only for the sse / streamable_http facade path — see
-    /// [`McpClientProvider::create_with_task_view`](crate::foundation::tool::mcp::McpClientProvider::create_with_task_view)).
+    /// [`McpClientProvider::create_with_task_view`](crate::tools::mcp::McpClientProvider::create_with_task_view)).
     /// The duplex mcp.task chain uses this view (the facade's own task impl
     /// with lock / timeout / reconnect + read retry) instead of re-wrapping
     /// the erased client.
@@ -276,11 +276,11 @@ pub struct ResourceMgr {
     sys_operations: TaggedRegistry<Arc<SysOperationRuntime>>,
     agents: TaggedRegistry<AgentEntry>,
     /// Model registry (mirrors Java `ResourceMgr` model registry). Dormant - no
-    /// current Rust caller; `Model` is sunk to `foundation::llm`, so the
+    /// current Rust caller; `Model` is sunk to `models`, so the
     /// capability lives in Rust per "全部 java 能力下沉 rust".
     models: TaggedRegistry<Arc<Model>>,
     /// Prompt-template registry (mirrors Java `ResourceMgr` prompt registry).
-    /// Dormant; `PromptTemplate` is sunk to `foundation::prompt`.
+    /// Dormant; `PromptTemplate` is sunk to `models::prompt_template`.
     prompts: TaggedRegistry<Arc<PromptTemplate>>,
     /// MCP server resources keyed by `server_id` (mirrors Java
     /// `ToolMgr.mcpServerResources`). Holds the live client + discovered tool
@@ -488,7 +488,7 @@ impl ResourceMgr {
 
     // ---- Models (mirrors Java ResourceMgr model registry; dormant) --------
     //
-    // `Model` is sunk to `foundation::llm`, so the model-registry capability
+    // `Model` is sunk to `models`, so the model-registry capability
     // lives in Rust per "全部 java 能力下沉 rust". No current Rust caller
     // (dormant); the Java facade methods (JNI) are deferred until a consumer
     // emerges (marshalling `Model` across JNI is non-trivial for an unused
@@ -541,7 +541,7 @@ impl ResourceMgr {
 
     // ---- Prompts (mirrors Java ResourceMgr prompt registry; dormant) ------
     //
-    // `PromptTemplate` is sunk to `foundation::prompt`; dormant (no Rust
+    // `PromptTemplate` is sunk to `models::prompt_template`; dormant (no Rust
     // caller); Java facade (JNI) deferred (same rationale as models).
 
     /// Add a prompt template under `id` + `tag` (mirrors Java `addPrompt`).
@@ -685,7 +685,7 @@ impl ResourceMgr {
     /// Composite MCP tool id: `serverId.serverName.toolName` (mirrors Java
     /// `ToolMgr.generateMcpToolId`).
     pub fn generate_mcp_tool_id(server_id: &str, server_name: &str, tool_name: &str) -> String {
-        crate::foundation::tool::mcp::generate_mcp_tool_id(server_id, server_name, tool_name)
+        crate::tools::mcp::generate_mcp_tool_id(server_id, server_name, tool_name)
     }
 
     /// Add an MCP server: validate the config, create + connect a client, list
@@ -705,7 +705,7 @@ impl ResourceMgr {
         };
         let ct = config.client_type.as_str();
         if !matches!(ct, "sse" | "stdio" | "streamable_http")
-            && !crate::foundation::tool::mcp::has_provider(ct)
+            && !crate::tools::mcp::has_provider(ct)
         {
             return vec![Arc::new(RError::new(build_error(
                 StatusCode::ResourceMcpServerParamInvalid,
@@ -1099,8 +1099,8 @@ impl crate::global_tool_registry::GlobalToolRegistry for ResourceMgr {
 mod tests {
     use super::*;
     use crate::common::schema::BaseCard;
-    use crate::foundation::tool::function::LocalFunction;
-    use crate::foundation::tool::tool_card::ToolCard;
+    use crate::tools::function::LocalFunction;
+    use crate::tools::tool_card::ToolCard;
     use crate::single_agent::ability::BaseAbilityManager;
     use crate::single_agent::prompt_builder::SystemPromptBuilder;
     use crate::single_agent::rail::AgentRail;
@@ -1108,8 +1108,8 @@ mod tests {
     use futures::Stream;
     use std::pin::Pin;
 
-    use crate::foundation::llm::ModelClientConfig;
-    use crate::foundation::tool::mcp::{
+    use crate::models::ModelClientConfig;
+    use crate::tools::mcp::{
         register_provider, McpClient, McpClientProvider, McpToolCard, McpToolResult,
     };
     use crate::session::session::Session;

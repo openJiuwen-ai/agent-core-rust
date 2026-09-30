@@ -11,7 +11,7 @@
 //! no-op identity transform); `extract_query_from_tool_args` takes the raw
 //! `&str` arguments payload directly.
 
-use crate::foundation::llm::tool_call::ToolCall;
+use crate::models::tool_call::ToolCall;
 
 use super::delegation_tool_args_util::parse_args;
 

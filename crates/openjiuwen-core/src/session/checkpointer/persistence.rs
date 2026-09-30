@@ -799,7 +799,7 @@ fn build_kv_store_from_conf(
 mod tests {
     use super::*;
     use crate::extension::store::kv::InProcessRedisClient;
-    use crate::foundation::llm::message::BaseMessage;
+    use crate::models::message::BaseMessage;
     use crate::session::config::Config;
     use crate::session::state::SessionState;
     use crate::session::state_traits::State;

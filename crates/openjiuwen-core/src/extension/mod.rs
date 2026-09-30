@@ -4,7 +4,7 @@
 //! cross-cutting protocol clients/servers (A2A, …) that the ReAct loop consumes
 //! as tools or that expose an agent as a protocol endpoint. Each sub-module is
 //! self-contained: a trait + config + factory in core, wrapped by PyO3 / JNI
-//! bindings in the binding crates (same pattern as `foundation::tool::mcp`).
+//! bindings in the binding crates (same pattern as `tools::mcp`).
 
 pub mod a2a;
 pub mod store;

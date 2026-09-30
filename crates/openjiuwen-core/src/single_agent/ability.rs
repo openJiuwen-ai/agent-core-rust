@@ -3,10 +3,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::foundation::llm::message::ToolMessage;
-use crate::foundation::llm::tool_call::ToolCall;
-use crate::foundation::tool::tool_card::{Tool, ToolCard};
-use crate::foundation::tool::tool_info::ToolInfo;
+use crate::models::message::ToolMessage;
+use crate::models::tool_call::ToolCall;
+use crate::tools::tool_card::{Tool, ToolCard};
+use crate::tools::tool_info::ToolInfo;
 use crate::operator::tool_call::{ToolExecutionResult, ToolExecutor, ToolRegistry};
 use crate::session::session::Session;
 use crate::session::session_api::SessionApi;
@@ -690,8 +690,8 @@ mod tests {
     use crate::runner::Runner;
 
     use super::*;
-    use crate::foundation::tool::function::LocalFunction;
-    use crate::foundation::tool::tool_card::ToolCard;
+    use crate::tools::function::LocalFunction;
+    use crate::tools::tool_card::ToolCard;
 
     #[test]
     fn ability_manager_add() {

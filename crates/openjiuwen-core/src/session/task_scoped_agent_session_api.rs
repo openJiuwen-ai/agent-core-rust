@@ -517,7 +517,7 @@ impl TaskScopedAgentSessionApi {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foundation::llm::message::BaseMessage;
+    use crate::models::message::BaseMessage;
     use crate::session::checkpointer::SessionSnapshot;
     use std::sync::atomic::{AtomicBool, Ordering};
 

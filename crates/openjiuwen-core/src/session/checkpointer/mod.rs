@@ -23,7 +23,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use crate::common::exception::{build_error, build_error_with_kv, BaseError, StatusCode};
-use crate::foundation::llm::message::BaseMessage;
+use crate::models::message::BaseMessage;
 use crate::graph::GraphStore;
 use crate::session::config::Config;
 use crate::session::interaction::InteractiveInput;

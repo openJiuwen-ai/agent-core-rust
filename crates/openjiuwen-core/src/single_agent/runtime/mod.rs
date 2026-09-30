@@ -5,7 +5,7 @@ pub mod executor;
 pub mod lease;
 pub mod react;
 pub mod store;
-use crate::foundation::llm::{message::BaseMessage, tool_call::ToolCall};
+use crate::models::{message::BaseMessage, tool_call::ToolCall};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -398,14 +398,14 @@ pub trait ContextStateProvider: Send + Sync {
     fn tool_schemas(
         &self,
         _identity: &RunIdentity,
-        schemas: Vec<crate::foundation::tool::tool_info::ToolInfo>,
-    ) -> Result<Vec<crate::foundation::tool::tool_info::ToolInfo>> {
+        schemas: Vec<crate::tools::tool_info::ToolInfo>,
+    ) -> Result<Vec<crate::tools::tool_info::ToolInfo>> {
         Ok(schemas)
     }
 }
 
 /// Compatibility adapter reuses the existing foundation Tool implementation.
-pub struct CoreToolAdapter(pub Arc<dyn crate::foundation::tool::tool_card::Tool>);
+pub struct CoreToolAdapter(pub Arc<dyn crate::tools::tool_card::Tool>);
 #[async_trait]
 impl ContextualTool for CoreToolAdapter {
     async fn cancel_and_wait(&self, ctx: &ToolExecutionContext, call_id: &str) -> Result<()> {

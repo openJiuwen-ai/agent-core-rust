@@ -6,7 +6,7 @@ use crate::duplexagent::async_tasks::api::mcp_async_task_contracts::McpAsyncTask
 use crate::duplexagent::async_tasks::input::mcp_pending_input_registry::McpPendingInputRegistry;
 use crate::duplexagent::async_tasks::progress::mcp_async_task_poll_failures;
 use crate::duplexagent::async_tasks::runner::mcp_async_task_context::McpAsyncTaskContext;
-use crate::foundation::tool::mcp::task::{McpTaskClientCapabilities, McpTaskStatus};
+use crate::tools::mcp::task::{McpTaskClientCapabilities, McpTaskStatus};
 
 /// Drop any open `input_resp` waiters for the given async task context.
 pub async fn discard_pending_input(ctx: &McpAsyncTaskContext) {
@@ -51,7 +51,7 @@ pub async fn validate_resume_target(
 mod tests {
     use super::*;
     use crate::common::exception::{build_error, StatusCode};
-    use crate::foundation::tool::mcp::task::mcp_task_state::McpTaskState;
+    use crate::tools::mcp::task::mcp_task_state::McpTaskState;
     use async_trait::async_trait;
 
     struct StubClient {

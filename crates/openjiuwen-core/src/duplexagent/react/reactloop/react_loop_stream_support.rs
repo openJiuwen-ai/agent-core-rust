@@ -17,7 +17,7 @@ use crate::duplexagent::react::background_completion_policy::{
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter;
 use crate::duplexagent::stream::agent_stream_session_support as stream_support;
-use crate::foundation::llm::chunk::AssistantMessageChunk;
+use crate::models::chunk::AssistantMessageChunk;
 use crate::session::agent_session::AgentSessionApi;
 use crate::session::stream::StreamMode;
 use crate::single_agent::ability::AbilityManager;

@@ -18,7 +18,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::foundation::tool::Tool;
+use crate::tools::Tool;
 use crate::operator::tool_call::{ToolExecutor, ToolRegistry};
 use crate::operator::tunable_spec::TunableSpec;
 use crate::operator::Operator;
@@ -280,7 +280,7 @@ impl ToolCallOperator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foundation::tool::ToolCard;
+    use crate::tools::ToolCard;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     struct StubSession;

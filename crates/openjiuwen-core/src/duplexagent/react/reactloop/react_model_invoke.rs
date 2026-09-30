@@ -16,11 +16,11 @@ use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
 use crate::duplexagent::schema::message_stamper as stamper;
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::duplexagent::stream::agent_stream_session_support as stream_support;
-use crate::foundation::llm::chunk::AssistantMessageChunk;
-use crate::foundation::llm::message::{AssistantMessage, BaseMessage, ToolMessage};
-use crate::foundation::llm::model::Model;
-use crate::foundation::llm::tool_call::ToolCall;
-use crate::foundation::tool::tool_info::ToolInfo;
+use crate::models::chunk::AssistantMessageChunk;
+use crate::models::message::{AssistantMessage, BaseMessage, ToolMessage};
+use crate::models::model::Model;
+use crate::models::tool_call::ToolCall;
+use crate::tools::tool_info::ToolInfo;
 use crate::session::stream::StreamMode;
 use crate::single_agent::base::BaseAgent;
 use crate::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent};
@@ -243,7 +243,7 @@ pub(crate) fn read_model_call_response(ctx: &AgentCallbackContext<'_>) -> Option
 
 /// Mirror Java `ReactLoop.bindModelCallId(ctx)`.
 pub(crate) fn bind_model_call_id(ctx: &mut AgentCallbackContext<'_>) {
-    crate::foundation::llm::model_call_id_context::bind(&mut ctx.extra);
+    crate::models::model_call_id_context::bind(&mut ctx.extra);
 }
 
 /// Mirror Java `ReactLoop.stampModelCallIteration(ctx, iteration)`.
@@ -402,7 +402,7 @@ pub(crate) async fn railed_call_model<'a>(
             ctx.inputs = serde_json::to_value(&inputs).unwrap_or(Value::Null);
         }
     }
-    crate::foundation::llm::model_call_id_context::clear();
+    crate::models::model_call_id_context::clear();
     Ok(response)
 }
 
@@ -503,7 +503,7 @@ pub(crate) async fn invoke_model_body(
     stream_tracker: &mut RemoteToolStreamTracker,
     ctx: &AgentCallbackContext<'_>,
 ) -> Result<AssistantMessage, crate::common::exception::BaseError> {
-    use crate::foundation::llm::message::AssistantMessage;
+    use crate::models::message::AssistantMessage;
     use futures::StreamExt;
     let (messages, tool_list_owned) =
         resolve_body_inputs(model, runtime_config, model_context, tools, ctx);
@@ -639,16 +639,16 @@ mod tests_moved {
     use super::*;
     use crate::duplexagent::react::react_loop::ReactLoop;
     use crate::duplexagent::schema::react_round_context as rrc;
-    use crate::foundation::llm::chunk::AssistantMessageChunk;
-    use crate::foundation::llm::message::{AssistantMessage, BaseMessage, ToolMessage};
-    use crate::foundation::llm::tool_call::ToolCall;
-    use crate::foundation::llm::usage::UsageMetadata;
+    use crate::models::chunk::AssistantMessageChunk;
+    use crate::models::message::{AssistantMessage, BaseMessage, ToolMessage};
+    use crate::models::tool_call::ToolCall;
+    use crate::models::usage::UsageMetadata;
     use crate::session::agent_session::AgentSessionApi;
     use ::serde_json::Value;
 
     /// Build a `BaseMessage` literal for tests (all roles are one struct).
-    fn msg(role: &str, content: &str) -> crate::foundation::llm::message::BaseMessage {
-        crate::foundation::llm::message::BaseMessage {
+    fn msg(role: &str, content: &str) -> crate::models::message::BaseMessage {
+        crate::models::message::BaseMessage {
             role: role.to_string(),
             content: Value::String(content.to_string()),
             name: None,

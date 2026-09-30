@@ -87,7 +87,7 @@ mod tests {
     use super::*;
     use crate::context_engine::context::ModelContext;
     use crate::controller::schema::event::{Event, EventType};
-    use crate::foundation::llm::{AssistantMessage, UserMessage};
+    use crate::models::{AssistantMessage, UserMessage};
     use std::time::Duration;
 
     fn pending() -> LlmPendingResult {

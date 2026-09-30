@@ -10,7 +10,7 @@ use crate::context_engine::context_utils::resolve_tool_name_from_message;
 use crate::context_engine::processor::base::{ProcessResult, ProcessorContext};
 use crate::context_engine::processor::{ContextEvent, ContextProcessor};
 use crate::context_engine::session_memory::group_completed_api_rounds;
-use crate::foundation::llm::message::BaseMessage;
+use crate::models::message::BaseMessage;
 use serde_json::Value;
 
 /// Configuration for [`MicroCompactProcessor`]. Mirrors Java `MicroCompactProcessorConfig`.
@@ -214,8 +214,8 @@ impl ContextProcessor for MicroCompactProcessor {
 mod tests {
     use super::*;
     use crate::context_engine::processor::base::ProcessorContext;
-    use crate::foundation::llm::message::BaseMessage;
-    use crate::foundation::llm::tool_call::ToolCall;
+    use crate::models::message::BaseMessage;
+    use crate::models::tool_call::ToolCall;
     use std::cell::RefCell;
     use std::collections::HashMap;
 

@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::context_engine::context::ModelContext;
 use crate::context_engine::engine::ContextEngine;
-use crate::foundation::llm::BaseMessage;
+use crate::models::BaseMessage;
 use crate::session::agent_session::AgentSessionApi;
 
 /// Limit mirrored from Java `DEFAULT_HISTORY_MESSAGE_LIMIT`.

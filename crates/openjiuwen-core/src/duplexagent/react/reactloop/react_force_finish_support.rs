@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 use crate::duplexagent::delegation::superseded_host_task_store::SupersededHostTaskStore;
 use crate::duplexagent::schema::gated_tool_call_registry::default_registry as gated_registry;
 use crate::duplexagent::schema::react_round_context as rrc;
-use crate::foundation::llm::message::{AssistantMessage, ToolMessage};
+use crate::models::message::{AssistantMessage, ToolMessage};
 use crate::session::agent_session::AgentSessionApi;
 use crate::single_agent::rail::AgentCallbackContext;
 
@@ -217,7 +217,7 @@ pub(crate) async fn maybe_commit_foreground_ua_before_force_finish(
     context: &mut crate::context_engine::context::ModelContext,
     ctx: &crate::single_agent::rail::AgentCallbackContext<'_>,
     query: &str,
-    ai_message: Option<&crate::foundation::llm::message::AssistantMessage>,
+    ai_message: Option<&crate::models::message::AssistantMessage>,
     forced: Option<&serde_json::Value>,
     ua_pair_committed: bool,
     session_id: &str,
@@ -356,14 +356,14 @@ mod tests_moved {
     use crate::duplexagent::react::react_loop::ReactLoop;
     use crate::duplexagent::react::react_loop::FORCE_FINISH_TA_ASSISTANT;
     use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
-    use crate::foundation::llm::message::{AssistantMessage, BaseMessage, ToolMessage};
-    use crate::foundation::llm::tool_call::ToolCall;
-    use crate::foundation::tool::tool_info::ToolInfo;
+    use crate::models::message::{AssistantMessage, BaseMessage, ToolMessage};
+    use crate::models::tool_call::ToolCall;
+    use crate::tools::tool_info::ToolInfo;
     use ::serde_json::Value;
 
     /// Build a `BaseMessage` literal for tests (all roles are one struct).
-    fn msg(role: &str, content: &str) -> crate::foundation::llm::message::BaseMessage {
-        crate::foundation::llm::message::BaseMessage {
+    fn msg(role: &str, content: &str) -> crate::models::message::BaseMessage {
+        crate::models::message::BaseMessage {
             role: role.to_string(),
             content: Value::String(content.to_string()),
             name: None,
@@ -468,7 +468,7 @@ mod tests_moved {
 
     #[test]
     fn resolve_tool_name_for_call_falls_back_to_tool() {
-        use crate::foundation::llm::message::ToolMessage;
+        use crate::models::message::ToolMessage;
         let tm = ToolMessage::new("call_1", "some result");
         assert_eq!(
             super::super::super::reactloop::react_force_finish_support::resolve_tool_name_for_call(
@@ -481,7 +481,7 @@ mod tests_moved {
     #[test]
     fn resolve_tool_name_for_call_uses_metadata() {
         use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
-        use crate::foundation::llm::message::ToolMessage;
+        use crate::models::message::ToolMessage;
         let mut tm = ToolMessage::new("call_1", "result");
         tm.metadata = Some(serde_json::json!({
             InFlightDelegationKeys::METADATA_TOOL_NAME: "search_poi"

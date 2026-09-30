@@ -4,8 +4,9 @@
 //!
 //! 1. 基建：`common`（异常/配置/tag/result）、`tools`（门面）、
 //!    `global_tool_registry`（进程级工具读端口，安装自 `Runner::global()`）
-//! 2. 领域私有层：`foundation` / `context_engine` / `single_agent`（经
-//!    `agents` 门面）/ `session`
+//! 2. 领域私有层：`context_engine` / `single_agent`（经
+//!    `agents` 门面）/ `session`（原 `foundation` 已物理并入顶层
+//!    `models` / `tools` 门面，见《jiuwen-core-foundation拆解-方案与计划》）
 //! 3. 协议与编排：`extension`（a2a 等）、`remote_agent_access`（远程
 //!    agent 访问栈）、`duplexagent`、`controller`、`workflow`、`graph`、
 //!    `operator`、`plugin`
@@ -33,5 +34,4 @@ pub mod workflow;
 /// Public agent facade — the only external access to `single_agent`.
 pub mod agents;
 mod context_engine;
-mod foundation;
 mod single_agent;

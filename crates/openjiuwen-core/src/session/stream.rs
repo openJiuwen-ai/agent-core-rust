@@ -170,7 +170,7 @@ impl OutputSchema {
         )
     }
 
-    pub fn llm_usage(usage: &crate::foundation::llm::usage::UsageMetadata) -> Self {
+    pub fn llm_usage(usage: &crate::models::usage::UsageMetadata) -> Self {
         Self::new("llm_usage", 0, usage.to_json())
     }
 
@@ -308,7 +308,7 @@ impl WorkflowChunk for CustomSchema {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foundation::llm::usage::UsageMetadata;
+    use crate::models::usage::UsageMetadata;
 
     #[test]
     fn output_schema_llm_output() {

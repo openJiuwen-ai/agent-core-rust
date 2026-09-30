@@ -1,0 +1,181 @@
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+
+use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::common::schema::BaseCard;
+use crate::tools::tool_info::ToolInfo;
+
+/// Tool card — metadata for a tool (extends BaseCard).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ToolCard {
+    #[serde(flatten)]
+    pub base: BaseCard,
+    #[serde(default)]
+    pub input_params: serde_json::Value,
+    #[serde(default)]
+    pub properties: serde_json::Value,
+}
+
+impl ToolCard {
+    pub fn new(id: &str, name: &str, description: &str) -> Self {
+        Self {
+            base: BaseCard::with_id(id, name, description),
+            input_params: serde_json::Value::Object(serde_json::Map::new()),
+            properties: serde_json::Value::Object(serde_json::Map::new()),
+        }
+    }
+
+    pub fn with_params(mut self, params: serde_json::Value) -> Self {
+        self.input_params = params;
+        self
+    }
+
+    pub fn id(&self) -> &str {
+        &self.base.id
+    }
+    pub fn name(&self) -> &str {
+        &self.base.name
+    }
+    pub fn description(&self) -> &str {
+        &self.base.description
+    }
+
+    pub fn tool_info(&self) -> ToolInfo {
+        // Mirror java ToolCard.toolInfo(): blank-fallback name -> id, blank desc -> "".
+        let name = if self.base.name.trim().is_empty() {
+            self.base.id.clone()
+        } else {
+            self.base.name.clone()
+        };
+        let description = if self.base.description.trim().is_empty() {
+            String::new()
+        } else {
+            self.base.description.clone()
+        };
+        ToolInfo {
+            type_: "function".to_string(),
+            name,
+            description,
+            parameters: self.input_params.clone(),
+        }
+    }
+}
+
+/// Tool trait — the core interface for tool execution.
+///
+/// Each tool has a card (identity) and two execution modes:
+/// - `invoke`: batch execution, returns final result
+/// - `stream`: streaming execution, yields incremental results
+#[async_trait]
+pub trait Tool: Send + Sync {
+    fn card(&self) -> &ToolCard;
+
+    async fn invoke(&self, inputs: serde_json::Value) -> Result<serde_json::Value, BaseError>;
+
+    /// Context-aware execution for coding sessions. Existing stateless tools
+    /// remain compatible; workspace/process tools override this to consume the
+    /// binding, cancellation, deadline and internal event sink.
+    async fn invoke_with_context(
+        &self,
+        _context: &crate::single_agent::runtime::ToolExecutionContext,
+        inputs: serde_json::Value,
+    ) -> Result<serde_json::Value, BaseError> {
+        self.invoke(inputs).await
+    }
+
+    /// Idempotent process/task termination acknowledgement for coding runtimes.
+    /// Workspace/process adapters override this and await their owned work.
+    async fn cancel_with_context(
+        &self,
+        _context: &crate::single_agent::runtime::ToolExecutionContext,
+        _call_id: &str,
+    ) -> Result<(), BaseError> {
+        Err(build_error(
+            StatusCode::AgentTaskNotSupport,
+            "tool termination adapter is not installed",
+        ))
+    }
+
+    /// Streaming execution — default implementation invokes once and yields the result.
+    /// Override for tools that support incremental output.
+    async fn invoke_as_stream(
+        &self,
+        inputs: serde_json::Value,
+    ) -> Vec<Result<serde_json::Value, BaseError>> {
+        vec![self.invoke(inputs).await]
+    }
+
+    /// Checked downcast to the backing `McpTool`, mirroring Java
+    /// `tool instanceof McpTool`. Default `None`; `McpTool` overrides to
+    /// `Some(self)`. Used by the duplex ability manager's mcp.task
+    /// direct-connection chain to resolve the MCP client and build an
+    /// `AsyncMcpTool` wrapper. Non-`Any` (avoids the `'static`/TypeId downcast
+    /// traps) - same pattern as `SessionRef::as_agent_session_api` /
+    /// `AgentRef::as_duplex_host_agent`.
+    fn as_mcp_tool(&self) -> Option<&crate::tools::mcp::McpTool> {
+        None
+    }
+
+    /// Checked downcast to the backing `AsyncMcpTool`, mirroring Java
+    /// `tool instanceof AsyncMcpTool`. Default `None`; `AsyncMcpTool` overrides
+    /// to `Some(self)`. Used by the duplex ability manager to invoke an already
+    /// task-capable tool directly with MCP kwargs.
+    fn as_async_mcp_tool(
+        &self,
+    ) -> Option<&crate::duplexagent::async_tasks::tool::async_mcp_tool::AsyncMcpTool> {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tool_card_new() {
+        let card = ToolCard::new("t1", "search", "search the web");
+        assert_eq!(card.id(), "t1");
+        assert_eq!(card.name(), "search");
+        assert_eq!(card.description(), "search the web");
+        assert!(card.input_params.is_object());
+    }
+
+    #[test]
+    fn tool_card_with_params() {
+        let params = serde_json::json!({"type": "object", "properties": {"q": {"type": "string"}}});
+        let card = ToolCard::new("t1", "search", "desc").with_params(params.clone());
+        assert_eq!(card.input_params, params);
+    }
+
+    #[test]
+    fn tool_card_tool_info() {
+        let card = ToolCard::new("t1", "calculator", "do math")
+            .with_params(serde_json::json!({"type": "object"}));
+        let info = card.tool_info();
+        assert_eq!(info.name, "calculator");
+        assert_eq!(info.description, "do math");
+    }
+
+    #[test]
+    fn tool_card_tool_info_blank_fallback() {
+        // name blank -> fallback id; desc blank -> "" (mirrors java ToolCard.toolInfo)
+        let card = ToolCard::new("t1", "", "   ");
+        let info = card.tool_info();
+        assert_eq!(info.name, "t1");
+        assert_eq!(info.description, "");
+        // name/desc non-blank -> used as-is
+        let card2 = ToolCard::new("t1", "calc", "do math");
+        let info2 = card2.tool_info();
+        assert_eq!(info2.name, "calc");
+        assert_eq!(info2.description, "do math");
+    }
+
+    #[test]
+    fn tool_card_serde_roundtrip() {
+        let card =
+            ToolCard::new("t1", "test", "desc").with_params(serde_json::json!({"type": "object"}));
+        let json = serde_json::to_string(&card).unwrap();
+        let back: ToolCard = serde_json::from_str(&json).unwrap();
+        assert_eq!(card, back);
+    }
+}

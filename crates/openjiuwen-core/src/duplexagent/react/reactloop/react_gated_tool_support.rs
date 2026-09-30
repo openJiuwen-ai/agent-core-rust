@@ -10,8 +10,8 @@ use serde_json::Value;
 use crate::duplexagent::schema::gated_tool_call_keys::GatedToolCallKeys;
 use crate::duplexagent::schema::gated_tool_call_registry::default_registry as gated_registry;
 use crate::duplexagent::schema::react_round_context as rrc;
-use crate::foundation::llm::message::{AssistantMessage, ToolMessage};
-use crate::foundation::llm::tool_call::ToolCall;
+use crate::models::message::{AssistantMessage, ToolMessage};
+use crate::models::tool_call::ToolCall;
 use crate::session::agent_session::AgentSessionApi;
 use crate::single_agent::rail::AgentCallbackContext;
 
@@ -96,7 +96,7 @@ pub(crate) fn resolve_gated_resume_user_query(
 /// non-blank tool-call ids of an assistant turn (preserving first-seen order).
 /// Java adds the RAW id — only the blank check applies, no trim.
 pub(crate) fn tool_call_ids_of(
-    assistant: &crate::foundation::llm::message::AssistantMessage,
+    assistant: &crate::models::message::AssistantMessage,
 ) -> HashSet<String> {
     let mut ids = HashSet::new();
     if let Some(calls) = &assistant.tool_calls {
@@ -254,14 +254,14 @@ mod tests_moved {
     use super::*;
     use crate::duplexagent::react::react_loop::ReactLoop;
     use crate::duplexagent::schema::gated_tool_call_keys::GatedToolCallKeys;
-    use crate::foundation::llm::message::{AssistantMessage, ToolMessage};
-    use crate::foundation::llm::tool_call::ToolCall;
+    use crate::models::message::{AssistantMessage, ToolMessage};
+    use crate::models::tool_call::ToolCall;
     use ::serde_json::Value;
     use ::std::collections::HashSet;
 
     /// Build a `BaseMessage` literal for tests (all roles are one struct).
-    fn msg(role: &str, content: &str) -> crate::foundation::llm::message::BaseMessage {
-        crate::foundation::llm::message::BaseMessage {
+    fn msg(role: &str, content: &str) -> crate::models::message::BaseMessage {
+        crate::models::message::BaseMessage {
             role: role.to_string(),
             content: Value::String(content.to_string()),
             name: None,

@@ -945,7 +945,7 @@ mod tests {
 
     use super::*;
     use crate::duplexagent::schema::pending_remote_delegation_keys::PendingRemoteDelegationKeys;
-    use crate::foundation::llm::BaseMessage;
+    use crate::models::BaseMessage;
 
     fn session(id: &str) -> AgentSessionApi {
         AgentSessionApi::with_id(Some(id))
@@ -1238,10 +1238,10 @@ mod tests {
 
     #[tokio::test]
     async fn host_rail_before_injects_conversation_id_and_registers() {
-        use crate::foundation::llm::tool_call::ToolCall;
+        use crate::models::tool_call::ToolCall;
         // Build a ctx whose inputs is a remote `*-agent` ToolCallInputs.
         let s = session("sa-host");
-        let tool_call = crate::foundation::llm::tool_call::ToolCall {
+        let tool_call = crate::models::tool_call::ToolCall {
             id: Some("c1".into()),
             type_: "function".into(),
             name: "navi-agent".into(),
@@ -1287,7 +1287,7 @@ mod tests {
 
     #[tokio::test]
     async fn worker_rail_before_registers_local_tool() {
-        use crate::foundation::llm::tool_call::ToolCall;
+        use crate::models::tool_call::ToolCall;
         let s = session("da-worker");
         let tool_call = ToolCall {
             id: Some("wc1".into()),

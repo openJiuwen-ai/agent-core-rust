@@ -4,7 +4,7 @@
 use serde_json::{Map, Value};
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::foundation::llm::tool_call::ToolCall;
+use crate::models::tool_call::ToolCall;
 
 pub struct MatcherToolCallUtils {
     _private: (),

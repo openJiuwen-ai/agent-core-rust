@@ -17,8 +17,8 @@ use regex::Regex;
 use serde_json::{Map, Value};
 use std::sync::LazyLock;
 
-use crate::foundation::llm::message::AssistantMessage;
-use crate::foundation::llm::tool_call::ToolCall;
+use crate::models::message::AssistantMessage;
+use crate::models::tool_call::ToolCall;
 
 static TOOL_CALL_BLOCK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?is)<tool_call\s*>(.*?)</tool_call\s*>").unwrap());

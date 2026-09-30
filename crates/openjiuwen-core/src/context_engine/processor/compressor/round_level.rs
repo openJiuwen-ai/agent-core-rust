@@ -28,11 +28,11 @@ use crate::context_engine::context_utils::{
 use crate::context_engine::processor::base::{ProcessResult, ProcessorContext};
 use crate::context_engine::processor::{ContextEvent, ContextProcessor};
 use crate::context_engine::schema::ContextWindow;
-use crate::foundation::llm::json_output_parser::JsonOutputParser;
-use crate::foundation::llm::message::BaseMessage;
-use crate::foundation::llm::model::Model;
-use crate::foundation::llm::output_parser::BaseOutputParser;
-use crate::foundation::tool::tool_info::ToolInfo;
+use crate::models::json_output_parser::JsonOutputParser;
+use crate::models::message::BaseMessage;
+use crate::models::model::Model;
+use crate::models::output_parser::BaseOutputParser;
+use crate::tools::tool_info::ToolInfo;
 
 /// Metadata key under which the round-level compress level is stored.
 const COMPRESS_LEVEL: &str = "compress_level";
@@ -1753,7 +1753,7 @@ impl ContextProcessor for RoundLevelCompressor {
 mod tests {
     use super::*;
     use crate::context_engine::processor::base::ProcessorContext;
-    use crate::foundation::llm::tool_call::ToolCall;
+    use crate::models::tool_call::ToolCall;
 
     fn user_msg(content: &str) -> BaseMessage {
         BaseMessage {
@@ -2520,7 +2520,7 @@ mod tests {
 
     #[test]
     fn count_tools_tokens_best_effort_sums_estimates() {
-        use crate::foundation::tool::tool_info::ToolInfo;
+        use crate::tools::tool_info::ToolInfo;
         let tool = ToolInfo::new(
             "grep",
             "search files",
@@ -2532,7 +2532,7 @@ mod tests {
 
     #[test]
     fn serialize_tool_returns_json_string() {
-        use crate::foundation::tool::tool_info::ToolInfo;
+        use crate::tools::tool_info::ToolInfo;
         let tool = ToolInfo::new(
             "t",
             "d",

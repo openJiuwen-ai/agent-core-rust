@@ -29,7 +29,7 @@ use crate::duplexagent::schema::message_stamper::{
     stamp_assistant, stamp_background_completion_assistant, stamp_background_completion_list,
     stamp_background_completion_user, stamp_list, stamp_progress_event_ids, stamp_user,
 };
-use crate::foundation::llm::BaseMessage;
+use crate::models::BaseMessage;
 
 use super::ua_commit_listener::UaCommitListener;
 
@@ -500,7 +500,7 @@ mod tests {
     #[tokio::test]
     async fn commit_ua_pair_persists_to_shared_buffer_when_enabled() {
         use crate::duplexagent::ua::session_shared_context_buffer;
-        use crate::foundation::llm::tool_call::ToolCall;
+        use crate::models::tool_call::ToolCall;
 
         let was = is_checkpoint_persist_enabled();
         set_checkpoint_persist_enabled(true);

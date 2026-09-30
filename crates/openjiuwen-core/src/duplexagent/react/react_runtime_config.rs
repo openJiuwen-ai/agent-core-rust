@@ -18,7 +18,7 @@ use crate::duplexagent::schema::remote_delegation_progress_query_formatter::Remo
 use crate::duplexagent::schema::synthetic_ta_content::{
     DefaultInFlightPlaceholderFormatter, InFlightPlaceholderFormatter,
 };
-use crate::foundation::llm::BaseMessage;
+use crate::models::BaseMessage;
 use crate::single_agent::react_agent_config::ReActAgentConfig;
 
 use super::background_completion_policy::BackgroundCompletionPolicyBuilder;

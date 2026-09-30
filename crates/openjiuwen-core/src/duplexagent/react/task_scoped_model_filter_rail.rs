@@ -19,7 +19,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 use crate::duplexagent::schema::message_metadata_keys::MessageMetadataKeys;
-use crate::foundation::llm::BaseMessage;
+use crate::models::BaseMessage;
 use crate::single_agent::rail::{AgentCallbackContext, AgentRail};
 
 /// Convenience alias for the ephemeral-marker key (mirrors the Java

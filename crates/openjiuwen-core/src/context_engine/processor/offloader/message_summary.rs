@@ -30,10 +30,10 @@ use crate::context_engine::processor::offloader::message_offloader::{
     MessageOffloader, MessageOffloaderConfig, OffloadTarget,
 };
 use crate::context_engine::schema::ContextEvent;
-use crate::foundation::llm::message::BaseMessage;
-use crate::foundation::llm::model::Model;
-use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
-use crate::foundation::llm::tool_call::ToolCall;
+use crate::models::message::BaseMessage;
+use crate::models::model::Model;
+use crate::models::model_request_config::{ModelClientConfig, ModelRequestConfig};
+use crate::models::tool_call::ToolCall;
 
 /// Appended to the middle of a smartly-truncated payload to mark the elision.
 /// Mirrors Java `MessageSummaryOffloader.TRUNCATED_MARKER`.

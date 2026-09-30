@@ -24,7 +24,7 @@
 //! - [`stream_mapper`]: pure controller/react chunk → [`server::StreamResponse`]
 //!   mapping used by host A2A executors (JNI `RustA2aExecutor`).
 //!
-//! ## Host bindings (same pattern as `foundation::tool::mcp`)
+//! ## Host bindings (same pattern as `tools::mcp`)
 //! - PyO3: `openjiuwen-py/src/a2a.rs` (`PyA2aClient` pyclass).
 //! - JNI: `openjiuwen-jni/src/jni_a2a.rs` (`JniA2aClient` Java wrapper + handle registry).
 //!
@@ -261,7 +261,7 @@ pub trait A2aClient: Send + Sync {
 
 /// Factory: build a boxed A2A client from a config. Currently always
 /// [`client::LfA2aClient`]; kept as a function (not `LfA2aClient::new` direct)
-/// to mirror `foundation::tool::mcp::create_client` and leave room for future
+/// to mirror `tools::mcp::create_client` and leave room for future
 /// transport dispatch.
 pub fn build_client(config: A2aClientConfig) -> Arc<dyn A2aClient> {
     Arc::new(client::LfA2aClient::new(config))

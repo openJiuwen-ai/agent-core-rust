@@ -210,8 +210,8 @@ mod tests {
     use crate::controller::schema::event::{Event, EventType};
     use crate::controller::task::Task;
     use crate::duplexagent::matcher::{MatchContext, MatchResult, TaskMatcher};
-    use crate::foundation::llm::tool_call::ToolCall;
-    use crate::foundation::llm::{AssistantMessage, UserMessage};
+    use crate::models::tool_call::ToolCall;
+    use crate::models::{AssistantMessage, UserMessage};
     use std::collections::HashMap;
     use std::time::Duration;
 

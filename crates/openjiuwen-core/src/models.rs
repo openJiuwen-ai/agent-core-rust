@@ -1,46 +1,67 @@
-//! `models` 公开门面 — LLM 侧外部访问的唯一入口。
+//! `models` — LLM 侧模块根兼门面（物理实现 `src/models/`，本文件即 `models` 模块根）。
 //!
-//! 原 `openjiuwen_core::foundation::llm::…` / `foundation::prompt::…` 路径收窄为
-//! `openjiuwen_core::models::…`（方案见 docs《jiuwen-core-agents门面-方案与计划》§12）。
-//! 门面清单即对外 API：未列出的 pub 项从此外部不可达；将来新增消费时在此加一行
-//! re-export 即可（零破坏）。
+//! 原 `foundation::llm` 已物理并入此处，`foundation::prompt` 拍平为
+//! `src/models/prompt_template.rs`（方案见 hupii_docs《jiuwen-core-foundation拆解-方案与计划》）。
+//! 可见性分层：子模块一律 `pub(crate)`（crate 内深路径可达），对外只走下方
+//! "公开门面清单"；原 llm 根 re-export 清单中门面未收录的条目已随合并裁撤，
+//! 仅保留 crate 内实际使用的浅路径别名。外部路径即 `openjiuwen_core::models::…`。
 //!
-//! `model_call_id_context` 为整模块放行（ThreadLocal set/get/clear，
-//! 同第一期 `runtime` 先例），用法：`models::model_call_id_context::set(&id)`。
+//! `model_call_id_context` 为整模块放行（ThreadLocal set/get/clear），
+//! 用法：`models::model_call_id_context::set(&id)`。
 
-// —— 消息与分块（llm::message / llm::chunk）——
-pub use crate::foundation::llm::chunk::AssistantMessageChunk;
-pub use crate::foundation::llm::message::{AssistantMessage, BaseMessage, ToolMessage, UserMessage};
-pub use crate::foundation::llm::tool_call::ToolCall;
+// —— 子模块声明（pub(crate)：crate 内深路径可达；对外只走下方门面清单）——
+pub(crate) mod base_model_info;
+pub(crate) mod chunk;
+pub(crate) mod generation;
+pub(crate) mod inference_affinity_model;
+pub(crate) mod json_output_parser;
+pub(crate) mod markdown;
+pub(crate) mod markdown_output_parser;
+pub(crate) mod merge_utils;
+pub(crate) mod message;
+pub(crate) mod message_chunk;
+pub(crate) mod model;
+pub(crate) mod model_clients;
+pub(crate) mod model_config;
+pub(crate) mod model_request_config;
+pub(crate) mod output_parser;
+pub(crate) mod prompt_template;
+pub(crate) mod tool_call;
+pub(crate) mod usage;
 
-// —— 模型与配置（llm::model / llm::model_request_config）——
-pub use crate::foundation::llm::model::Model;
-pub use crate::foundation::llm::model_request_config::{
-    ModelClientConfig, ModelRequestConfig, ProviderType,
-};
+// —— 整模块放行（ThreadLocal set/get/clear，外部路径 models::model_call_id_context）——
+pub mod model_call_id_context;
 
-// —— 模型客户端（llm::client；OpenAIModelClient 经 llm 根放行，见下行 custom-model 组）——
-pub use crate::foundation::llm::client::BaseModelClient;
+// —— crate 内浅路径/深别名（原 llm 根 backward-compat 组；仅保留实际使用者）——
+pub(crate) use model_clients::{client, dash_scope_client, inference_affinity_client};
 
-// —— 请求日志（model_clients 深路径；src-tauri bbp_demo_logging 消费）——
-pub use crate::foundation::llm::model_clients::model_call_id_aware_openai_compatible_model_client::log_before_request_ready;
+// —— 公开门面清单（对外 API；原 foundation 时代 models.rs 门面逐条平移）——
 
-// —— 输出解析（llm::output_parser / llm::json_output_parser）——
-pub use crate::foundation::llm::json_output_parser::JsonOutputParser;
-pub use crate::foundation::llm::output_parser::BaseOutputParser;
+// 消息与分块
+pub use chunk::AssistantMessageChunk;
+pub use message::{AssistantMessage, BaseMessage, ToolMessage, UserMessage};
+pub use tool_call::ToolCall;
 
-// —— 合并工具（llm::merge_utils）——
-pub use crate::foundation::llm::merge_utils::{merge_maps, merge_parser_content};
+// 模型与配置
+pub use model::Model;
+pub use model_request_config::{ModelClientConfig, ModelRequestConfig, ProviderType};
 
-// —— 自定义模型注册面（llm 根 re-export）——
-pub use crate::foundation::llm::{
+// 模型客户端（OpenAIModelClient 同出 client 组；custom-model 注册面经 function_client）
+pub use model_clients::client::{BaseModelClient, OpenAIModelClient};
+pub use model_clients::function_client::{
     clear_custom_models, register_custom_model, unregister_custom_model, CancelOutcome,
     CustomModelEvent, CustomModelEventSink, CustomModelHandler, CustomModelRequest,
-    OpenAIModelClient,
 };
 
-// —— 模型调用 ID 上下文（整模块放行，ThreadLocal set/get/clear）——
-pub use crate::foundation::llm::model_call_id_context;
+// 请求日志（model_clients 深路径；src-tauri bbp_demo_logging 消费）
+pub use model_clients::model_call_id_aware_openai_compatible_model_client::log_before_request_ready;
 
-// —— prompt（拍板 #1：唯一外部消费项拍平进门面根）——
-pub use crate::foundation::prompt::template::PromptTemplate;
+// 输出解析
+pub use json_output_parser::JsonOutputParser;
+pub use output_parser::BaseOutputParser;
+
+// 合并工具
+pub use merge_utils::{merge_maps, merge_parser_content};
+
+// prompt（拍平进门面根，物理 src/models/prompt_template.rs）
+pub use prompt_template::PromptTemplate;

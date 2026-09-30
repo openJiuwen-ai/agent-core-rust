@@ -437,7 +437,7 @@ impl Clone for ContextEngine {
 mod tests {
     use super::*;
     use crate::context_engine::context_engine_config::ContextEngineConfig;
-    use crate::foundation::llm::message::BaseMessage;
+    use crate::models::message::BaseMessage;
 
     #[test]
     fn context_engine_create_context() {

@@ -686,7 +686,7 @@ impl CheckpointerProvider for InMemoryCheckpointerProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foundation::llm::message::BaseMessage;
+    use crate::models::message::BaseMessage;
     use crate::session::config::Config;
     use crate::session::state::SessionState;
     use crate::session::state_traits::State;

@@ -20,11 +20,11 @@ use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::context_engine::context_utils::{estimate_message_tokens, replace_messages};
 use crate::context_engine::processor::base::{ProcessResult, ProcessorContext};
 use crate::context_engine::processor::{ContextEvent, ContextProcessor};
-use crate::foundation::llm::json_output_parser::JsonOutputParser;
-use crate::foundation::llm::message::{AssistantMessage, BaseMessage};
-use crate::foundation::llm::model::Model;
-use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
-use crate::foundation::llm::output_parser::BaseOutputParser;
+use crate::models::json_output_parser::JsonOutputParser;
+use crate::models::message::{AssistantMessage, BaseMessage};
+use crate::models::model::Model;
+use crate::models::model_request_config::{ModelClientConfig, ModelRequestConfig};
+use crate::models::output_parser::BaseOutputParser;
 
 /// Marker prefixing every compressed dialogue-memory block (mirrors java
 /// `DIALOGUE_MEMORY_BLOCK_MARKER`).
@@ -926,7 +926,7 @@ impl ContextProcessor for DialogueCompressor {
 mod tests {
     use super::*;
     use crate::context_engine::processor::base::ProcessorContext;
-    use crate::foundation::llm::tool_call::ToolCall;
+    use crate::models::tool_call::ToolCall;
 
     /// Minimal `ProcessorContext` for unit tests (no offload buffer, no token
     /// counter -> falls back to `estimate_message_tokens`). Copied from

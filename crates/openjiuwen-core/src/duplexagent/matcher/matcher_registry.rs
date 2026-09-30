@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
 use crate::controller::task::Task;
-use crate::foundation::llm::tool_call::ToolCall;
-use crate::foundation::llm::BaseMessage;
+use crate::models::tool_call::ToolCall;
+use crate::models::BaseMessage;
 
 use super::match_context::MatchContext;
 use super::match_result::MatchResult;

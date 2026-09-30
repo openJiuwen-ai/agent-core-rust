@@ -20,7 +20,7 @@
 use std::sync::Arc;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::foundation::tool::mcp::task::McpTaskClientCapabilities;
+use crate::tools::mcp::task::McpTaskClientCapabilities;
 
 /// Require that the supplied task client is present, else build the java-style
 /// `TOOL_MCP_CLIENT_NOT_SUPPORTED` error. Mirrors Java
@@ -48,8 +48,8 @@ pub fn require_capabilities(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foundation::tool::mcp::task::McpTaskState;
-    use crate::foundation::tool::mcp::task::McpTaskStatus;
+    use crate::tools::mcp::task::McpTaskState;
+    use crate::tools::mcp::task::McpTaskStatus;
     use async_trait::async_trait;
     use std::sync::atomic::{AtomicUsize, Ordering};
 

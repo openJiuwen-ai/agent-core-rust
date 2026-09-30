@@ -17,7 +17,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 use crate::context_engine::schema::{ContextEvent, ContextWindow};
-use crate::foundation::llm::message::BaseMessage;
+use crate::models::message::BaseMessage;
 
 /// Result from a processor hook. Contains processed messages and/or a modified
 /// context window. Mirrors Java `ContextProcessor.ProcessResult`.
@@ -386,7 +386,7 @@ pub fn create_offload_message(
         name,
         tool_call_id,
         tool_calls: tool_calls.and_then(|v| {
-            serde_json::from_value::<Vec<crate::foundation::llm::tool_call::ToolCall>>(v).ok()
+            serde_json::from_value::<Vec<crate::models::tool_call::ToolCall>>(v).ok()
         }),
         reasoning_content,
         metadata: Some(Value::Object(metadata)),

@@ -20,9 +20,9 @@ use crate::controller::modules::task_manager::AsyncTaskManager;
 use crate::controller::schema::data_frame::DataFrame;
 use crate::controller::schema::event::InputEvent;
 use crate::controller::schema::intent::Intent;
-use crate::foundation::llm::message::{AssistantMessage, BaseMessage, SystemMessage, UserMessage};
-use crate::foundation::llm::model::Model;
-use crate::foundation::tool::tool_info::ToolInfo;
+use crate::models::message::{AssistantMessage, BaseMessage, SystemMessage, UserMessage};
+use crate::models::model::Model;
+use crate::tools::tool_info::ToolInfo;
 
 /// Functional interface for obtaining a [`Model`] instance (mirrors java
 /// `IntentRecognizer.ModelProvider`). Avoids a direct dependency on the runner.
@@ -336,7 +336,7 @@ fn schemas_to_tool_info(schemas: &[Value]) -> Vec<ToolInfo> {
 mod tests {
     use super::*;
     use crate::controller::schema::event::EventType;
-    use crate::foundation::llm::tool_call::ToolCall;
+    use crate::models::tool_call::ToolCall;
 
     #[tokio::test]
     async fn prepare_user_message_empty_tasks() {

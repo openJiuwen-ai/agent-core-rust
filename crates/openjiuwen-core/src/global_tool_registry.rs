@@ -1,4 +1,4 @@
-//! 进程级全局工具注册表端口 —— single_agent / duplexagent / foundation
+//! 进程级全局工具注册表端口 —— single_agent / duplexagent / tools::mcp
 //! 读工具的统一入口（Java origin：`Runner.resourceMgr().getTool*` 的静态
 //! 访问习惯）。
 //!

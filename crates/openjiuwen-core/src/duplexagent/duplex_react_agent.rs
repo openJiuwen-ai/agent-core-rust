@@ -48,7 +48,7 @@ use crate::duplexagent::scheduler::routing_event_handler::RoutingEventHandler;
 use crate::duplexagent::schema::gated_tool_barge_cancel_support::GatedBargeCancelHandler;
 use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
 use crate::duplexagent::schema::synthetic_ta_content::InFlightPlaceholderFormatter;
-use crate::foundation::tool::tool_card::ToolCard;
+use crate::tools::tool_card::ToolCard;
 use crate::session::checkpointer::get_default_checkpointer;
 use crate::session::agent_session::{
     AgentCard as SessionAgentCard, AgentSessionApi, TaskScopedAgentSessionApi,
@@ -969,7 +969,7 @@ impl DuplexReActAgent {
     pub async fn execute_tools(
         &self,
         ctx: &crate::single_agent::rail::AgentCallbackContext<'_>,
-        tool_calls: &[crate::foundation::llm::tool_call::ToolCall],
+        tool_calls: &[crate::models::tool_call::ToolCall],
         session: Option<&Session>,
         tag: Option<&str>,
     ) -> Vec<crate::single_agent::ability::ToolExecutionEntry> {
@@ -1451,7 +1451,7 @@ mod tests {
 
     #[tokio::test]
     async fn register_rail_shared_folds_tools_into_ability_manager() {
-        use crate::foundation::tool::tool_card::ToolCard;
+        use crate::tools::tool_card::ToolCard;
         use crate::single_agent::rail::{AgentCallbackContext, AgentRail};
         use async_trait::async_trait;
 
@@ -1489,7 +1489,7 @@ mod tests {
             AbstractTaskMatcher, MatchContext, MatchResult, TaskMatcher,
         };
         use crate::duplexagent::scheduler::duplex_task_executor::DuplexTaskExecutor;
-        use crate::foundation::llm::tool_call::ToolCall;
+        use crate::models::tool_call::ToolCall;
         use crate::session::agent_session::TaskScopedAgentSessionApi;
         use async_trait::async_trait;
         use std::sync::Arc;

@@ -106,9 +106,9 @@ impl AgentRail for InFlightLocalToolInterruptRail {
         // tool-result-only shape).
         if matches!(outcome, AfterToolCallOutcome::Completed) && !had_placeholder {
             let stashed = if let Some(tm) = inputs.base.tool_msg.as_ref() {
-                serde_json::from_value::<crate::foundation::llm::message::ToolMessage>(tm.clone())
+                serde_json::from_value::<crate::models::message::ToolMessage>(tm.clone())
                     .ok()
-                    .map(|tool_message| crate::foundation::llm::message::BaseMessage {
+                    .map(|tool_message| crate::models::message::BaseMessage {
                         role: "tool".to_string(),
                         content: tool_message.content.clone(),
                         name: tool_message.name.clone(),
@@ -123,7 +123,7 @@ impl AgentRail for InFlightLocalToolInterruptRail {
                     .tool_result
                     .as_ref()
                     .filter(|v| !v.is_null())
-                    .map(|tool_result| crate::foundation::llm::message::BaseMessage {
+                    .map(|tool_result| crate::models::message::BaseMessage {
                         role: "tool".to_string(),
                         // Java: `toolResult instanceof String ? (String) toolResult
                         // : String.valueOf(toolResult)`.

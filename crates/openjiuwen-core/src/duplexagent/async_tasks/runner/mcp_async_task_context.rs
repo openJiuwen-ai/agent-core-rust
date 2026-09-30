@@ -60,7 +60,7 @@ use crate::duplexagent::duplex_controller::{DuplexController, ParallelController
 use crate::duplexagent::schema::async_delegation_bridge::AsyncDelegationBridge;
 use crate::duplexagent::schema::async_delegation_bridge_registry::default_registry as delegation_default_registry;
 use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
-use crate::foundation::llm::message::BaseMessage;
+use crate::models::message::BaseMessage;
 use crate::session::agent_session::{SessionStreamRefRegistry, TaskScopedAgentSessionApi};
 use crate::session::checkpointer::SessionSnapshot;
 

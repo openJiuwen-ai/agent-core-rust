@@ -3,7 +3,7 @@
 
 use indexmap::IndexMap;
 
-use crate::foundation::tool::tool_info::ToolInfo;
+use crate::tools::tool_info::ToolInfo;
 
 /// Judge how rich a tool's JSON schema is: #properties in `parameters.properties`
 /// else #parameters. Mirrors Java `schemaRichness`.

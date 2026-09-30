@@ -23,7 +23,7 @@
 //! [`drain_front`](Self::drain_front), [`replace_all`](Self::replace_all),
 //! [`clear`](Self::clear), [`size`](Self::size)).
 
-use crate::foundation::llm::message::BaseMessage;
+use crate::models::message::BaseMessage;
 
 /// Manages the context message buffer, supporting history tracking and size
 /// limits. Mirrors Java `ContextMessageBuffer`.

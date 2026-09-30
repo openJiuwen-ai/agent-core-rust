@@ -1054,7 +1054,7 @@ impl AgentGroupSessionApi {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foundation::llm::message::BaseMessage;
+    use crate::models::message::BaseMessage;
 
     fn sample_messages() -> Vec<BaseMessage> {
         vec![BaseMessage {

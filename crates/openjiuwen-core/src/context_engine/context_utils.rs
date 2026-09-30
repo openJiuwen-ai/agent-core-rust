@@ -11,8 +11,8 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::foundation::llm::message::BaseMessage;
-use crate::foundation::llm::tool_call::ToolCall;
+use crate::models::message::BaseMessage;
+use crate::models::tool_call::ToolCall;
 
 /// Metadata key under which a per-message context id is stored.
 pub const CONTEXT_MESSAGE_ID_KEY: &str = "context_message_id";
@@ -350,7 +350,7 @@ pub fn uuid_like_id() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foundation::llm::message::BaseMessage;
+    use crate::models::message::BaseMessage;
     use serde_json::Value;
 
     fn msg(role: &str, content: &str) -> BaseMessage {

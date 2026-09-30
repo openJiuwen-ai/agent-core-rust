@@ -32,9 +32,9 @@ use crate::context_engine::processor::{ContextEvent, ContextProcessor};
 use crate::context_engine::session_memory::{
     find_last_completed_api_round_end, group_completed_api_rounds,
 };
-use crate::foundation::llm::message::{AssistantMessage, BaseMessage};
-use crate::foundation::llm::model::Model;
-use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
+use crate::models::message::{AssistantMessage, BaseMessage};
+use crate::models::model::Model;
+use crate::models::model_request_config::{ModelClientConfig, ModelRequestConfig};
 
 // ---------------------------------------------------------------------------
 // Markers and prompt constants (mirror Java static fields).
@@ -1736,7 +1736,7 @@ impl ContextProcessor for FullCompactProcessor {
 mod tests {
     use super::*;
     use crate::context_engine::processor::base::ProcessorContext;
-    use crate::foundation::llm::tool_call::ToolCall;
+    use crate::models::tool_call::ToolCall;
 
     struct MockCtx {
         messages: Vec<BaseMessage>,

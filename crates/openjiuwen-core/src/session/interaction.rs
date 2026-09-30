@@ -867,7 +867,7 @@ mod tests {
 
     #[tokio::test]
     async fn simple_interaction_persists_then_interrupts() {
-        use crate::foundation::llm::message::BaseMessage;
+        use crate::models::message::BaseMessage;
         use crate::session::checkpointer::inmemory::InMemoryCheckpointer;
         use async_trait::async_trait;
         use std::sync::Mutex;

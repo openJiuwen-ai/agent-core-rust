@@ -64,7 +64,7 @@ impl log::Log for HilogLogger {
         };
 
         // Format: "<target>: <message>" so the record's origin (e.g.
-        // "openjiuwen_core::foundation::llm::client", "reqwest") is visible,
+        // "openjiuwen_core::models::model_clients::client", "reqwest") is visible,
         // making it easy to attribute HTTP/TLS errors to the emitting crate.
         let target = record.target();
         let msg = record.args();

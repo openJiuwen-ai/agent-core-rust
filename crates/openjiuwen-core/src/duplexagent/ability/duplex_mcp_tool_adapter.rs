@@ -22,13 +22,13 @@ use crate::duplexagent::async_tasks::api::mcp_async_task_prompt_config::McpAsync
 use crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink;
 use crate::duplexagent::async_tasks::tool::async_mcp_tool::{AsyncMcpTool, AsyncTaskKwargs};
 use crate::duplexagent::base::duplex_host_agent::DuplexHostAgent;
-use crate::foundation::llm::message::ToolMessage;
-use crate::foundation::llm::tool_call::ToolCall;
-use crate::foundation::tool::mcp::task::{
+use crate::models::message::ToolMessage;
+use crate::models::tool_call::ToolCall;
+use crate::tools::mcp::task::{
     upgrade, McpTaskClient, McpTaskClientCapabilities,
 };
-use crate::foundation::tool::tool_card::{Tool, ToolCard};
-use crate::foundation::tool::tool_info::ToolInfo;
+use crate::tools::tool_card::{Tool, ToolCard};
+use crate::tools::tool_info::ToolInfo;
 use crate::common::TagMatchStrategy;
 use crate::session::agent_session::TaskScopedAgentSessionApi;
 use crate::session::session::Session;

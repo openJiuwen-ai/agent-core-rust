@@ -27,7 +27,7 @@ use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKey
 use crate::duplexagent::ua::session_shared_context_buffer;
 use crate::duplexagent::schema::message_metadata_keys::MessageMetadataKeys;
 use crate::duplexagent::schema::react_round_context as rrc;
-use crate::foundation::llm::message::BaseMessage;
+use crate::models::message::BaseMessage;
 use crate::single_agent::rail::{AgentCallbackContext, AgentRail};
 
 /// Which shared-buffer history to merge — mirrors Java
@@ -279,7 +279,7 @@ fn is_ephemeral_value(message: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foundation::llm::tool_call::ToolCall;
+    use crate::models::tool_call::ToolCall;
 
     fn synthetic_meta() -> serde_json::Value {
         serde_json::json!({

@@ -32,7 +32,7 @@ use crate::duplexagent::delegation::remote_delegation_progress_event_publisher::
 use crate::duplexagent::schema::progress_query_formatter_resolver::resolve_remote_formatter;
 use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
 use crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter;
-use crate::foundation::llm::message::BaseMessage;
+use crate::models::message::BaseMessage;
 use crate::session::agent_session::AgentSessionApi;
 
 /// Commit the progress U*A* pair into the shared context — mirrors Java

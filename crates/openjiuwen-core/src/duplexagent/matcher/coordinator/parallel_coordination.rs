@@ -56,7 +56,7 @@ mod tests {
             _result: &crate::duplexagent::matcher::MatchResult,
             _context: &crate::duplexagent::matcher::MatchContext,
             _task: &crate::controller::task::Task,
-        ) -> Vec<crate::foundation::llm::tool_call::ToolCall> {
+        ) -> Vec<crate::models::tool_call::ToolCall> {
             Vec::new()
         }
     }
