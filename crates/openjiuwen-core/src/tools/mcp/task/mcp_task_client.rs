@@ -22,8 +22,8 @@
 //! creation point ([`McpClientProvider::create_with_task_view`](crate::tools::mcp::McpClientProvider::create_with_task_view)),
 //! and the duplex adapter prefers it. When no task view was carried (stdio /
 //! openapi / playwright / custom providers), the adapter wraps the erased
-//! `Arc<dyn McpClient>` in this type so
-//! [`AsyncMcpTool`](crate::duplexagent::async_tasks::tool::AsyncMcpTool) can
+//! `Arc<dyn McpClient>` in this type so the task-capable tool handle
+//! ([`McpTaskToolHandle`](crate::tools::mcp::McpTaskToolHandle)) can
 //! still drive task RPC without the Java reflection bridge.
 
 use async_trait::async_trait;

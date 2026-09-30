@@ -14,30 +14,13 @@ use std::{
     sync::Arc,
 };
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub struct RunIdentity {
-    pub session_id: String,
-    pub run_id: String,
-    pub agent_id: String,
-    pub parent_run_id: Option<String>,
-}
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub enum ExecutionBackend {
-    LocalControlled,
-    Sandbox { id: String },
-}
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub struct WorkspaceBinding {
-    pub backend: ExecutionBackend,
-    pub project_id: String,
-    pub repo_id: Option<String>,
-    pub worktree_id: Option<String>,
-    pub root: std::path::PathBuf,
-    pub cwd: std::path::PathBuf,
-    pub data_dir: std::path::PathBuf,
-    pub temp_dir: std::path::PathBuf,
-    pub branch: Option<String>,
-}
+// —— 工具执行语境七类型已下沉 `tools::tool_exec_context`（2026-09-30，§5.2）：
+// Tool trait 的 context 方法签名表达这些类型，归属随接口；runtime 原路径
+// re-export，内部消费方（store/context_pipeline/react/lease/executor）不动。
+pub use crate::tools::tool_exec_context::{
+    Cancellation, EventSink, ExecutionBackend, RunIdentity, RuntimeEvent, ToolExecutionContext,
+    WorkspaceBinding,
+};
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum RunState {
     Queued,
@@ -94,53 +77,12 @@ pub enum ToolOutcome {
     Suspended { interrupt_id: String },
     Cancelled,
 }
-/// watch retains cancellation for late subscribers and cannot lose a wakeup.
-#[derive(Clone, Debug)]
-pub struct Cancellation(Arc<tokio::sync::watch::Sender<bool>>);
-impl Default for Cancellation {
-    fn default() -> Self {
-        Self(Arc::new(tokio::sync::watch::channel(false).0))
-    }
-}
-impl Cancellation {
-    pub fn cancel(&self) {
-        self.0.send_replace(true);
-    }
-    pub fn is_cancelled(&self) -> bool {
-        *self.0.borrow()
-    }
-    pub async fn cancelled(&self) {
-        let mut rx = self.0.subscribe();
-        let _ = rx.wait_for(|v| *v).await;
-    }
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct RuntimeEvent {
-    pub sequence: u64,
-    pub identity: RunIdentity,
-    pub kind: String,
-    pub call_id: Option<String>,
-    #[serde(default)]
-    pub payload: Value,
-}
 /// Durable text delivery; errors stop streaming rather than lose replay data.
 pub trait ModelTextSink: Send + Sync {
     fn text(&self, text: &str) -> Result<()>;
     fn reset(&self) -> Result<()> {
         Ok(())
     }
-}
-pub trait EventSink: Send + Sync {
-    fn emit(&self, event: &RuntimeEvent);
-}
-#[derive(Clone)]
-pub struct ToolExecutionContext {
-    pub identity: RunIdentity,
-    pub workspace: WorkspaceBinding,
-    pub allowed_tools: BTreeSet<String>,
-    pub deadline: Option<tokio::time::Instant>,
-    pub cancel: Cancellation,
-    pub events: Option<Arc<dyn EventSink>>,
 }
 #[async_trait]
 pub trait ToolGate: Send + Sync {

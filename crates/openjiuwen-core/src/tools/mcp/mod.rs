@@ -43,6 +43,7 @@ pub mod client;
 pub mod mcp_transport_failures;
 pub mod mcp_server_config;
 pub mod mcp_server_config_utils;
+pub mod mcp_task_tool_handle;
 pub mod mcp_tool_card;
 pub mod mcp_invoke_result_normalizer;
 pub mod openapi_client;
@@ -54,6 +55,7 @@ pub mod streamable_http_client;
 pub mod task;
 
 pub use mcp_server_config::McpServerConfig;
+pub use mcp_task_tool_handle::McpTaskToolHandle;
 pub use mcp_tool_card::McpToolCard;
 
 use std::collections::HashMap;

@@ -70,8 +70,8 @@ impl std::fmt::Display for StreamMode {
 
 /// Output schema — standard stream chunk format.
 ///
-/// Wire key is `type` (java `OutputSchema.type`), same convention as
-/// [`crate::controller::schema::ControllerOutputChunk`]. Without the rename the
+/// Wire key is `type` (java `OutputSchema.type`), same convention as the
+/// controller-side output chunk. Without the rename the
 /// JNI `StreamFrame::Raw` path shipped `{"type_":...}`, and java's Jackson
 /// `hydrateControllerChunk` rejected the frame as an unrecognized field before
 /// the `maybeHydrateOutputSchema` fallback could read it.

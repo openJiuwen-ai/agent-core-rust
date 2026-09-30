@@ -13,45 +13,20 @@
 //! (the `&Arc<dyn McpClient>` view plus the `&Arc<dyn McpTaskClientCapabilities>`
 //! view). Java's `AsyncMcpClients.requireCapabilities(mcpClient)` collapses to
 //! "the caller already proved the client is task-capable by handing us the
-//! second trait view"; this module retains the java guard helper to surface
-//! the `TOOL_MCP_CLIENT_NOT_SUPPORTED` error when a non-task-capable client
-//! is supplied.
+//! second trait view"; the guard helper itself lives with the data view in
+//! [`crate::tools::mcp::mcp_task_tool_handle`] (2026-09-30 §5.3) — this module
+//! re-exports it at the original path.
 
-use std::sync::Arc;
-
-use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::tools::mcp::task::McpTaskClientCapabilities;
-
-/// Require that the supplied task client is present, else build the java-style
-/// `TOOL_MCP_CLIENT_NOT_SUPPORTED` error. Mirrors Java
-/// `AsyncMcpClients.requireCapabilities(McpClient)`.
-///
-/// Java: `if (client instanceof McpTaskClientCapabilities) return ...; throw`.
-/// Rust: the task client is supplied explicitly (no `instanceof`), so this is a
-/// presence check with the same error classification.
-pub fn require_capabilities(
-    task_client: Option<&Arc<dyn McpTaskClientCapabilities>>,
-    client_name: &str,
-) -> Result<Arc<dyn McpTaskClientCapabilities>, BaseError> {
-    match task_client {
-        Some(c) => Ok(Arc::clone(c)),
-        None => Err(build_error(
-            StatusCode::ToolMcpClientNotSupported,
-            format!(
-                "reason=MCP client does not implement McpTaskClientCapabilities: {}",
-                client_name
-            ),
-        )),
-    }
-}
+pub use crate::tools::mcp::mcp_task_tool_handle::require_capabilities;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::mcp::task::McpTaskState;
-    use crate::tools::mcp::task::McpTaskStatus;
+    use crate::common::exception::BaseError;
+    use crate::tools::mcp::task::{McpTaskClientCapabilities, McpTaskState, McpTaskStatus};
     use async_trait::async_trait;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
 
     /// A trivial task-capable client used only to exercise the presence guard.
     struct StubTaskClient {

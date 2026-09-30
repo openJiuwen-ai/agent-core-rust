@@ -3,4 +3,4 @@
 
 pub mod async_mcp_tool;
 
-pub use async_mcp_tool::{AsyncMcpTool, AsyncTaskKwargs};
+pub use async_mcp_tool::{invoke_mcp_task_tool, AsyncMcpTool, AsyncTaskKwargs};

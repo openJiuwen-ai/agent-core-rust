@@ -4,10 +4,13 @@
 //! Mirrors Java `com.openjiuwen.core.duplexagent.async.tool.AsyncMcpTool`
 //! (which `extends McpTool` and overrides `invoke` to branch between a
 //! step-wise **task** mode and a direct `tools/call`). Rust has no subclass:
-//! [`AsyncMcpTool`] is a standalone struct holding the MCP card + the two
-//! client trait views (base [`McpClient`] + [`McpTaskClientCapabilities`]),
-//! implementing [`Tool`] for the direct path and exposing a typed
-//! [`AsyncMcpTool::invoke_with_kwargs`] for the task path.
+//! [`AsyncMcpTool`] wraps the tools-layer data view [`McpTaskToolHandle`]
+//! (extension card + LLM-facing card + the two client trait views, base
+//! [`McpClient`] + [`McpTaskClientCapabilities`]) and implements [`Tool`] for
+//! the direct path. The task orchestration is the free function
+//! [`invoke_mcp_task_tool`] over the handle, which the duplex ability manager
+//! reaches through `Tool::as_mcp_task_tool` — the handle lives in `tools/mcp`
+//! so the `Tool` trait hook stays downward (2026-09-30, §5.3).
 //!
 //! ## Java kwargs → Rust typed kwargs
 //!
@@ -47,7 +50,6 @@ use crate::common::utils::{format_with_schema_full, remove_none_values};
 use crate::duplexagent::async_tasks::api::mcp_async_task_contracts::McpAsyncTaskContracts as C;
 use crate::duplexagent::async_tasks::api::mcp_async_task_prompt_config::McpAsyncTaskPromptConfig;
 use crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink;
-use crate::duplexagent::async_tasks::client::async_mcp_clients::require_capabilities;
 use crate::duplexagent::async_tasks::runner::mcp_async_task_context::McpAsyncTaskContext;
 use crate::duplexagent::async_tasks::runner::mcp_async_task_runner;
 use crate::duplexagent::duplex_controller::DuplexController;
@@ -57,6 +59,7 @@ use crate::duplexagent::schema::pending_remote_delegation_keys::PendingRemoteDel
 use crate::duplexagent::schema::result_type_keys::ResultTypeKeys;
 use crate::tools::mcp::client::sdk_mcp_tool_result_mapper as result_mapper;
 use crate::tools::mcp::mcp_invoke_result_normalizer as normalizer;
+use crate::tools::mcp::mcp_task_tool_handle::McpTaskToolHandle;
 use crate::tools::mcp::task::{
     McpTaskClientCapabilities, McpTaskSupportMode, McpTaskToolCard,
 };
@@ -65,12 +68,12 @@ use crate::tools::tool_card::Tool;
 use crate::tools::tool_card::ToolCard;
 use crate::session::agent_session::TaskScopedAgentSessionApi;
 
-/// Typed kwargs for [`AsyncMcpTool::invoke_with_kwargs`]. Mirrors the Java
-/// `kwargs` map: object kwargs (controller / sink / session / prompts) become
-/// `Arc<…>` fields; `Value`-shaped kwargs (`mcp_request_meta`,
-/// `mcp_response_meta_sink`, `mcp_timeout`, `force_mcp_tasks`) become native
-/// Rust types. All fields mirror the java `kwargsValue(kwargs, KEY, type)`
-/// lookups in `AsyncMcpTool.invoke`.
+/// Typed kwargs for [`invoke_mcp_task_tool`]. Mirrors the Java `kwargs` map:
+/// object kwargs (controller / sink / session / prompts) become `Arc<…>`
+/// fields; `Value`-shaped kwargs (`mcp_request_meta`, `mcp_response_meta_sink`,
+/// `mcp_timeout`, `force_mcp_tasks`) become native Rust types. All fields
+/// mirror the java `kwargsValue(kwargs, KEY, type)` lookups in
+/// `AsyncMcpTool.invoke`.
 #[derive(Clone)]
 pub struct AsyncTaskKwargs {
     /// `_mcp_async_task_controller` (java `Controller`).
@@ -122,16 +125,9 @@ impl Default for AsyncTaskKwargs {
 /// Duplex extension of `McpTool` with MCP `_meta`, task polling, and async
 /// task support. Mirrors Java `AsyncMcpTool extends McpTool`.
 pub struct AsyncMcpTool {
-    /// The extension tool card (carries `task_support`).
-    pub card: McpTaskToolCard,
-    /// LLM/registry-facing card (mirrors java `McpTool` → `ToolCard` bridge).
-    tool_card: ToolCard,
-    /// Base MCP client view (for the direct `tools/call` path via
-    /// `McpTaskClientCapabilities::call_tool_with_meta`, which the task client
-    /// also implements — mirrors java `taskClient.callTool`).
-    client: Arc<dyn McpClient>,
-    /// Task-capable client view (step-wise task RPC).
-    task_client: Arc<dyn McpTaskClientCapabilities>,
+    /// Tools-layer data view (cards + client views) surfaced through
+    /// `Tool::as_mcp_task_tool`; all orchestration below drives this handle.
+    handle: McpTaskToolHandle,
 }
 
 impl AsyncMcpTool {
@@ -139,382 +135,378 @@ impl AsyncMcpTool {
     /// calls `AsyncMcpClients.requireCapabilities(mcpClient)` (an
     /// `instanceof` cast of the *same* client); Rust has no cross-trait
     /// downcast, so the caller supplies both trait views of the one client and
-    /// this ctor guards the task view via [`require_capabilities`].
+    /// the handle ctor guards the task view via `require_capabilities`.
     pub fn new(
         client: Arc<dyn McpClient>,
         card: McpTaskToolCard,
         task_client: Option<Arc<dyn McpTaskClientCapabilities>>,
     ) -> Result<Self, BaseError> {
-        let task_client = require_capabilities(task_client.as_ref(), card.base.name())?;
-        let tool_id = if card.base.id().is_empty() {
-            card.base.name().to_string()
-        } else {
-            card.base.id().to_string()
-        };
-        let mut tool_card = ToolCard::new(&tool_id, card.base.name(), card.base.description());
-        tool_card.input_params = card.base.input_params.clone();
         Ok(Self {
-            card,
-            tool_card,
-            client,
-            task_client,
+            handle: McpTaskToolHandle::new(client, card, task_client)?,
         })
+    }
+
+    /// The tools-layer data view behind this wrapper.
+    pub fn handle(&self) -> &McpTaskToolHandle {
+        &self.handle
     }
 
     /// The backing MCP client (mirrors java `AsyncMcpClients.resolveClient`).
     pub fn client(&self) -> &Arc<dyn McpClient> {
-        &self.client
+        self.handle.client()
     }
 
     /// The task-capable client view.
     pub fn task_client(&self) -> &Arc<dyn McpTaskClientCapabilities> {
-        &self.task_client
+        self.handle.task_client()
     }
+}
 
-    /// Full `invoke(inputs, kwargs)` entry point — mirrors java
-    /// `AsyncMcpTool.invoke`. Branches task-mode vs direct-mode, normalizes the
-    /// raw result, and drains `response_meta` into the kwargs sink. The direct
-    /// [`Tool::invoke`] path delegates here with default kwargs (no task
-    /// config ⇒ direct call).
-    pub async fn invoke_with_kwargs(
-        &self,
-        inputs: Value,
-        kwargs: AsyncTaskKwargs,
-    ) -> Result<Value, BaseError> {
-        let inputs_ref = if inputs.is_null() || !inputs.is_object() {
-            Value::Object(Map::new())
-        } else {
-            inputs
-        };
+/// Full `invoke(inputs, kwargs)` entry point — mirrors java
+/// `AsyncMcpTool.invoke`. Branches task-mode vs direct-mode, normalizes the
+/// raw result, and drains `response_meta` into the kwargs sink. The direct
+/// [`Tool::invoke`] path delegates here with default kwargs (no task
+/// config ⇒ direct call).
+pub async fn invoke_mcp_task_tool(
+    handle: &McpTaskToolHandle,
+    inputs: Value,
+    kwargs: AsyncTaskKwargs,
+) -> Result<Value, BaseError> {
+    let inputs_ref = if inputs.is_null() || !inputs.is_object() {
+        Value::Object(Map::new())
+    } else {
+        inputs
+    };
 
-        let mut arguments = inputs_ref;
-        let input_params = &self.card.base.input_params;
-        if !input_params.is_null() && input_params.is_object() {
-            if !input_params.as_object().unwrap().is_empty() {
-                let skip_validate = kwargs.skip_inputs_validate;
-                // Mirrors java `formatWithSchema(arguments, inputParams,
-                // /*skipNoneValue=*/ false, skipValidate)`. The separate
-                // `removeNoneValues` below applies skip_none_value after.
-                let formatted =
-                    format_with_schema_full(&arguments, input_params, false, skip_validate)
-                        .unwrap_or_else(|_| arguments.clone());
-                arguments = if formatted.is_null() || !formatted.is_object() {
+    let mut arguments = inputs_ref;
+    let input_params = &handle.card.base.input_params;
+    if !input_params.is_null() && input_params.is_object() {
+        if !input_params.as_object().unwrap().is_empty() {
+            let skip_validate = kwargs.skip_inputs_validate;
+            // Mirrors java `formatWithSchema(arguments, inputParams,
+            // /*skipNoneValue=*/ false, skipValidate)`. The separate
+            // `removeNoneValues` below applies skip_none_value after.
+            let formatted =
+                format_with_schema_full(&arguments, input_params, false, skip_validate)
+                    .unwrap_or_else(|_| arguments.clone());
+            arguments = if formatted.is_null() || !formatted.is_object() {
+                Value::Object(Map::new())
+            } else {
+                formatted
+            };
+            if kwargs.skip_none_value {
+                let cleaned = remove_none_values(&arguments);
+                arguments = if cleaned.is_null() || !cleaned.is_object() {
                     Value::Object(Map::new())
                 } else {
-                    formatted
+                    cleaned
                 };
-                if kwargs.skip_none_value {
-                    let cleaned = remove_none_values(&arguments);
-                    arguments = if cleaned.is_null() || !cleaned.is_object() {
-                        Value::Object(Map::new())
-                    } else {
-                        cleaned
-                    };
-                }
             }
         }
+    }
 
-        let request_meta = kwargs.request_meta.clone();
-        let timeout = kwargs
-            .timeout
-            .unwrap_or(crate::tools::mcp::NO_TIMEOUT);
+    let request_meta = kwargs.request_meta.clone();
+    let timeout = kwargs
+        .timeout
+        .unwrap_or(crate::tools::mcp::NO_TIMEOUT);
 
-        let raw_result = if self.requires_task_mode(&kwargs) {
-            let controller = kwargs
-                .controller
-                .as_ref()
-                .ok_or_else(|| {
-                    build_error(
-                        StatusCode::ToolMcpExecutionError,
-                        format!(
-                            "reason=taskSupport requires async MCP task configuration (controller), method=invoke, card={}",
-                            self.card.base.name()
-                        ),
-                    )
-                })?;
-            let async_result = self
-                .maybe_invoke_async_task(
-                    arguments,
-                    request_meta.as_ref(),
-                    kwargs.clone(),
-                    controller.clone(),
-                    kwargs.sink.clone(),
-                    timeout,
-                )
-                .await?;
-            if async_result.is_null() {
-                return Err(build_error(
+    let raw_result = if requires_task_mode(&handle.card, &kwargs) {
+        let controller = kwargs
+            .controller
+            .as_ref()
+            .ok_or_else(|| {
+                build_error(
                     StatusCode::ToolMcpExecutionError,
                     format!(
-                        "reason=async MCP task launch failed, method=invoke, card={}",
-                        self.card.base.name()
+                        "reason=taskSupport requires async MCP task configuration (controller), method=invoke, card={}",
+                        handle.card.base.name()
                     ),
-                ));
-            }
-            async_result
-        } else {
-            self.call_tool_direct(request_meta.as_ref(), &arguments, timeout)
-                .await?
-        };
-
-        // Mirrors java AsyncMcpTool: the SDK `CallToolResult` is first mapped
-        // into the normalized-map contract (`tool_name`/`text`/`content`/
-        // `structured_content`/`is_error`/`_meta`) and only then fed to
-        // `McpInvokeResultNormalizer`; the added aggregate `text` makes
-        // multi-block results resolve to the java-joined text, not a raw array.
-        // Non-`CallToolResult` shapes (task envelopes / bare values) pass
-        // through unchanged.
-        let raw_result = result_mapper::map(self.card.base.name(), &raw_result);
-        let normalized = normalizer::normalize(&raw_result);
-        self.resolve_normalized_invoke_result(normalized, &kwargs)
-    }
-
-    /// Launch an async MCP task. Mirrors current Java `maybeInvokeAsyncTask`
-    /// (BBP has no input_resp short-circuit here; resume is Path C on
-    /// `McpInputRespRail`).
-    #[allow(clippy::too_many_arguments)]
-    async fn maybe_invoke_async_task(
-        &self,
-        arguments: Value,
-        request_meta: Option<&Value>,
-        kwargs: AsyncTaskKwargs,
-        controller: Arc<DuplexController>,
-        sink: Option<Arc<dyn McpAsyncTaskResultSink>>,
-        timeout: f32,
-    ) -> Result<Value, BaseError> {
-        let prompts = kwargs.prompts.clone();
-        let session = kwargs.session.clone();
-
-        let placeholder_task_id = format!("pending-{}", new_placeholder_id());
-        // Java allows a null session: `session == null` reaches the ctx
-        // constructor and every publish/stream surface inside no-ops (the ctx
-        // keeps an `Option` mirroring that). No fail-fast here.
-        let ctx = McpAsyncTaskContext::new(
-            self.card.base.name().to_string(),
-            session,
-            controller,
-            Some(placeholder_task_id.clone()),
-            sink,
-            prompts,
-        );
-        Self::bind_delegation_bridge_if_needed(&ctx, &kwargs).await;
-
-        let initial_task = match self
-            .task_client
-            .create_task(self.card.base.name(), &arguments, request_meta, timeout)
-            .await
-        {
-            Ok(t) => t,
-            Err(e) => {
-                log::error!(
-                    "[MCP-ASYNC] createTask failed tool={}: {}",
-                    self.card.base.name(),
-                    e
-                );
-                ctx.unregister().await;
-                return Ok(Value::Null);
-            }
-        };
-
-        // Fast path: task already terminal with a final result.
-        if initial_task.status.is_terminal() && initial_task.final_result.is_some() {
-            ctx.unregister().await;
-            let direct_content = self.resolve_normalized_invoke_result(
-                normalizer::normalize(initial_task.final_result.as_ref().unwrap()),
-                &kwargs,
-            )?;
-            return Ok(if direct_content.is_null() {
-                serde_json::json!({"output": "", "result_type": ResultTypeKeys::ANSWER})
-            } else {
-                direct_content
-            });
-        }
-
-        let mcp_task_id = initial_task.task_id.clone();
-        ctx.rebind_task_id(Some(mcp_task_id.clone())).await;
-
-        // Spawn the runner on the async executor; bind its handle so
-        // `ctx.cancel()` can abort it. Mirrors java
-        // `ASYNC_TASK_EXECUTOR.execute(() -> { pollUntilTerminal(...); finally
-        // ctx.unregister(); })`.
-        let task_client = Arc::clone(&self.task_client);
-        let ctx_clone = Arc::clone(&ctx);
-        let tool_name = self.card.base.name().clone();
-        let join = tokio::spawn(async move {
-            mcp_async_task_runner::poll_until_terminal(
-                task_client.as_ref(),
-                initial_task,
-                Arc::clone(&ctx_clone),
-                timeout,
-            )
-            .await;
-            ctx_clone.unregister().await;
-        });
-        ctx.bind_executor_thread(join).await;
-
-        log::info!(
-            "[MCP-ASYNC] launched task={} tool={} in background",
-            mcp_task_id,
-            tool_name
-        );
-
-        if ctx.is_delegated_mode().await {
-            if let Some(a2a_task_id) = deferred_a2a_handoff_settle::current_a2a_task_id() {
-                if !a2a_task_id.trim().is_empty() {
-                    deferred_a2a_handoff_settle::register(&a2a_task_id);
-                }
-            }
-            return Ok(async_handoff_placeholder(
-                &mcp_task_id,
-                &format!(
-                    "异步 MCP 任务已启动，进度将通过 A2A 通道送达。任务ID: {}",
-                    mcp_task_id
-                ),
-            ));
-        }
-        Ok(async_placeholder(
-            Some(&mcp_task_id),
-            &format!(
-                "异步任务已启动，结果将通过独立通道送达。任务ID: {}",
-                mcp_task_id
-            ),
-            false,
-        ))
-    }
-
-    /// Wire the delegation bridge when the session id carries the delegate
-    /// infix. Mirrors java `bindDelegationBridgeIfNeeded`.
-    async fn bind_delegation_bridge_if_needed(
-        ctx: &Arc<McpAsyncTaskContext>,
-        kwargs: &AsyncTaskKwargs,
-    ) {
-        let Some(session) = &kwargs.session else {
-            return;
-        };
-        let session_id = session.session_id();
-        if !session_id.contains(PendingRemoteDelegationKeys::DELEGATE_SESSION_INFIX) {
-            return;
-        }
-        let sa_session_id = AsyncDelegationBridge::resolve_sa_session_id(session_id);
-        let remote_agent_id = AsyncDelegationBridge::resolve_remote_agent_id(session_id);
-        let (sa_session_id, remote_agent_id) = match (sa_session_id, remote_agent_id) {
-            (Some(sa), Some(rid)) => (sa, rid),
-            _ => return,
-        };
-        ctx.bind_delegation_bridge(Some(AsyncDelegationBridge {
-            sa_session_id: Some(sa_session_id),
-            delegate_session_id: Some(session_id.to_string()),
-            remote_agent_id: Some(remote_agent_id),
-            a2a_task_id: deferred_a2a_handoff_settle::current_a2a_task_id(),
-            mcp_task_id: None,
-            delegate_call_id: None,
-        }))
-        .await;
-    }
-
-    /// Direct `tools/call` (with optional `_meta`). Mirrors java
-    /// `callToolDirect`. Uses the task client's `call_tool_with_meta` (java
-    /// `taskClient.callTool`) so the `_meta` round-trips.
-    async fn call_tool_direct(
-        &self,
-        request_meta: Option<&Value>,
-        arguments: &Value,
-        timeout: f32,
-    ) -> Result<Value, BaseError> {
-        let meta_empty = match request_meta {
-            None => true,
-            Some(v) => v.is_null() || (v.is_object() && v.as_object().unwrap().is_empty()),
-        };
-        let meta = if meta_empty { None } else { request_meta };
-        self.task_client
-            .call_tool_with_meta(self.card.base.name(), arguments, meta, timeout)
-            .await
-    }
-
-    /// Whether this invocation must use the step-wise task RPC. Mirrors current
-    /// Java `requiresTaskMode`: `force_mcp_tasks` or card `taskSupport=required`.
-    fn requires_task_mode(&self, kwargs: &AsyncTaskKwargs) -> bool {
-        if kwargs.force_mcp_tasks {
-            return true;
-        }
-        let mode = McpTaskSupportMode::from_value(self.card.task_support.as_deref().unwrap_or(""));
-        mode == McpTaskSupportMode::Required
-    }
-
-    /// Drain the normalized `response_meta` into the kwargs sink map.
-    /// Mirrors java `drainIntoSink`. Java mutates the live `response_meta`
-    /// sink `Map`; rust writes through the shared `Arc<Mutex<Map>>`. The java
-    /// `UnsupportedOperationException` (read-only sink) branch collapses (a
-    /// poisoned mutex is logged and skipped, mirroring the java no-op).
-    fn drain_into_sink(&self, kwargs: &AsyncTaskKwargs, response_meta: &Value) {
-        let Some(sink) = &kwargs.response_meta_sink else {
-            return;
-        };
-        if response_meta.is_null()
-            || (response_meta.is_object()
-                && response_meta.as_object().map_or(true, |m| m.is_empty()))
-        {
-            return;
-        }
-        let Value::Object(meta_map) = response_meta else {
-            return;
-        };
-        match sink.lock() {
-            Ok(mut guard) => {
-                for (k, v) in meta_map {
-                    guard.insert(k.clone(), v.clone());
-                }
-            }
-            Err(e) => {
-                log::warn!(
-                    "[MCP-ASYNC] response_meta sink poisoned, skipping drain: {}",
-                    e
-                );
-            }
-        }
-    }
-
-    /// Apply the Java normalizer contract at the invoke boundary: response
-    /// metadata is drained first, then an MCP `is_error`/`isError` result is
-    /// surfaced as `TOOL_MCP_EXECUTION_ERROR` instead of being returned as
-    /// ordinary tool content.
-    fn resolve_normalized_invoke_result(
-        &self,
-        normalized: normalizer::Normalized,
-        kwargs: &AsyncTaskKwargs,
-    ) -> Result<Value, BaseError> {
-        self.drain_into_sink(kwargs, &normalized.response_meta);
-        if normalized.error {
-            let detail = match &normalized.content {
-                Value::String(text) if !text.trim().is_empty() => text.clone(),
-                Value::Null => "MCP tool execution failed".to_string(),
-                value => {
-                    let text = value.to_string();
-                    if text.trim().is_empty() {
-                        "MCP tool execution failed".to_string()
-                    } else {
-                        text
-                    }
-                }
-            };
+                )
+            })?;
+        let async_result = maybe_invoke_async_task(
+            handle,
+            arguments,
+            request_meta.as_ref(),
+            kwargs.clone(),
+            controller.clone(),
+            kwargs.sink.clone(),
+            timeout,
+        )
+        .await?;
+        if async_result.is_null() {
             return Err(build_error(
                 StatusCode::ToolMcpExecutionError,
                 format!(
-                    "reason={}, method=invoke, card={}",
-                    detail, self.card.base.name()
+                    "reason=async MCP task launch failed, method=invoke, card={}",
+                    handle.card.base.name()
                 ),
             ));
         }
-        // Java `content != null ? content : Map.of("output","",
-        // "result_type","answer")`.
-        if normalized.content.is_null() {
-            Ok(serde_json::json!({
-                "output": "",
-                "result_type": ResultTypeKeys::ANSWER,
-            }))
-        } else {
-            Ok(normalized.content)
+        async_result
+    } else {
+        call_tool_direct(handle, request_meta.as_ref(), &arguments, timeout).await?
+    };
+
+    // Mirrors java AsyncMcpTool: the SDK `CallToolResult` is first mapped
+    // into the normalized-map contract (`tool_name`/`text`/`content`/
+    // `structured_content`/`is_error`/`_meta`) and only then fed to
+    // `McpInvokeResultNormalizer`; the added aggregate `text` makes
+    // multi-block results resolve to the java-joined text, not a raw array.
+    // Non-`CallToolResult` shapes (task envelopes / bare values) pass
+    // through unchanged.
+    let raw_result = result_mapper::map(handle.card.base.name(), &raw_result);
+    let normalized = normalizer::normalize(&raw_result);
+    resolve_normalized_invoke_result(handle, normalized, &kwargs)
+}
+
+/// Launch an async MCP task. Mirrors current Java `maybeInvokeAsyncTask`
+/// (BBP has no input_resp short-circuit here; resume is Path C on
+/// `McpInputRespRail`).
+#[allow(clippy::too_many_arguments)]
+async fn maybe_invoke_async_task(
+    handle: &McpTaskToolHandle,
+    arguments: Value,
+    request_meta: Option<&Value>,
+    kwargs: AsyncTaskKwargs,
+    controller: Arc<DuplexController>,
+    sink: Option<Arc<dyn McpAsyncTaskResultSink>>,
+    timeout: f32,
+) -> Result<Value, BaseError> {
+    let prompts = kwargs.prompts.clone();
+    let session = kwargs.session.clone();
+
+    let placeholder_task_id = format!("pending-{}", new_placeholder_id());
+    // Java allows a null session: `session == null` reaches the ctx
+    // constructor and every publish/stream surface inside no-ops (the ctx
+    // keeps an `Option` mirroring that). No fail-fast here.
+    let ctx = McpAsyncTaskContext::new(
+        handle.card.base.name().to_string(),
+        session,
+        controller,
+        Some(placeholder_task_id.clone()),
+        sink,
+        prompts,
+    );
+    bind_delegation_bridge_if_needed(&ctx, &kwargs).await;
+
+    let initial_task = match handle
+        .task_client
+        .create_task(handle.card.base.name(), &arguments, request_meta, timeout)
+        .await
+    {
+        Ok(t) => t,
+        Err(e) => {
+            log::error!(
+                "[MCP-ASYNC] createTask failed tool={}: {}",
+                handle.card.base.name(),
+                e
+            );
+            ctx.unregister().await;
+            return Ok(Value::Null);
         }
+    };
+
+    // Fast path: task already terminal with a final result.
+    if initial_task.status.is_terminal() && initial_task.final_result.is_some() {
+        ctx.unregister().await;
+        let direct_content = resolve_normalized_invoke_result(
+            handle,
+            normalizer::normalize(initial_task.final_result.as_ref().unwrap()),
+            &kwargs,
+        )?;
+        return Ok(if direct_content.is_null() {
+            serde_json::json!({"output": "", "result_type": ResultTypeKeys::ANSWER})
+        } else {
+            direct_content
+        });
+    }
+
+    let mcp_task_id = initial_task.task_id.clone();
+    ctx.rebind_task_id(Some(mcp_task_id.clone())).await;
+
+    // Spawn the runner on the async executor; bind its handle so
+    // `ctx.cancel()` can abort it. Mirrors java
+    // `ASYNC_TASK_EXECUTOR.execute(() -> { pollUntilTerminal(...); finally
+    // ctx.unregister(); })`.
+    let task_client = Arc::clone(&handle.task_client);
+    let ctx_clone = Arc::clone(&ctx);
+    let tool_name = handle.card.base.name().clone();
+    let join = tokio::spawn(async move {
+        mcp_async_task_runner::poll_until_terminal(
+            task_client.as_ref(),
+            initial_task,
+            Arc::clone(&ctx_clone),
+            timeout,
+        )
+        .await;
+        ctx_clone.unregister().await;
+    });
+    ctx.bind_executor_thread(join).await;
+
+    log::info!(
+        "[MCP-ASYNC] launched task={} tool={} in background",
+        mcp_task_id,
+        tool_name
+    );
+
+    if ctx.is_delegated_mode().await {
+        if let Some(a2a_task_id) = deferred_a2a_handoff_settle::current_a2a_task_id() {
+            if !a2a_task_id.trim().is_empty() {
+                deferred_a2a_handoff_settle::register(&a2a_task_id);
+            }
+        }
+        return Ok(async_handoff_placeholder(
+            &mcp_task_id,
+            &format!(
+                "异步 MCP 任务已启动，进度将通过 A2A 通道送达。任务ID: {}",
+                mcp_task_id
+            ),
+        ));
+    }
+    Ok(async_placeholder(
+        Some(&mcp_task_id),
+        &format!(
+            "异步任务已启动，结果将通过独立通道送达。任务ID: {}",
+            mcp_task_id
+        ),
+        false,
+    ))
+}
+
+/// Wire the delegation bridge when the session id carries the delegate
+/// infix. Mirrors java `bindDelegationBridgeIfNeeded`.
+async fn bind_delegation_bridge_if_needed(
+    ctx: &Arc<McpAsyncTaskContext>,
+    kwargs: &AsyncTaskKwargs,
+) {
+    let Some(session) = &kwargs.session else {
+        return;
+    };
+    let session_id = session.session_id();
+    if !session_id.contains(PendingRemoteDelegationKeys::DELEGATE_SESSION_INFIX) {
+        return;
+    }
+    let sa_session_id = AsyncDelegationBridge::resolve_sa_session_id(session_id);
+    let remote_agent_id = AsyncDelegationBridge::resolve_remote_agent_id(session_id);
+    let (sa_session_id, remote_agent_id) = match (sa_session_id, remote_agent_id) {
+        (Some(sa), Some(rid)) => (sa, rid),
+        _ => return,
+    };
+    ctx.bind_delegation_bridge(Some(AsyncDelegationBridge {
+        sa_session_id: Some(sa_session_id),
+        delegate_session_id: Some(session_id.to_string()),
+        remote_agent_id: Some(remote_agent_id),
+        a2a_task_id: deferred_a2a_handoff_settle::current_a2a_task_id(),
+        mcp_task_id: None,
+        delegate_call_id: None,
+    }))
+    .await;
+}
+
+/// Direct `tools/call` (with optional `_meta`). Mirrors java
+/// `callToolDirect`. Uses the task client's `call_tool_with_meta` (java
+/// `taskClient.callTool`) so the `_meta` round-trips.
+async fn call_tool_direct(
+    handle: &McpTaskToolHandle,
+    request_meta: Option<&Value>,
+    arguments: &Value,
+    timeout: f32,
+) -> Result<Value, BaseError> {
+    let meta_empty = match request_meta {
+        None => true,
+        Some(v) => v.is_null() || (v.is_object() && v.as_object().unwrap().is_empty()),
+    };
+    let meta = if meta_empty { None } else { request_meta };
+    handle
+        .task_client
+        .call_tool_with_meta(handle.card.base.name(), arguments, meta, timeout)
+        .await
+}
+
+/// Whether this invocation must use the step-wise task RPC. Mirrors current
+/// Java `requiresTaskMode`: `force_mcp_tasks` or card `taskSupport=required`.
+fn requires_task_mode(card: &McpTaskToolCard, kwargs: &AsyncTaskKwargs) -> bool {
+    if kwargs.force_mcp_tasks {
+        return true;
+    }
+    let mode = McpTaskSupportMode::from_value(card.task_support.as_deref().unwrap_or(""));
+    mode == McpTaskSupportMode::Required
+}
+
+/// Drain the normalized `response_meta` into the kwargs sink map.
+/// Mirrors java `drainIntoSink`. Java mutates the live `response_meta`
+/// sink `Map`; rust writes through the shared `Arc<Mutex<Map>>`. The java
+/// `UnsupportedOperationException` (read-only sink) branch collapses (a
+/// poisoned mutex is logged and skipped, mirroring the java no-op).
+fn drain_into_sink(kwargs: &AsyncTaskKwargs, response_meta: &Value) {
+    let Some(sink) = &kwargs.response_meta_sink else {
+        return;
+    };
+    if response_meta.is_null()
+        || (response_meta.is_object()
+            && response_meta.as_object().map_or(true, |m| m.is_empty()))
+    {
+        return;
+    }
+    let Value::Object(meta_map) = response_meta else {
+        return;
+    };
+    match sink.lock() {
+        Ok(mut guard) => {
+            for (k, v) in meta_map {
+                guard.insert(k.clone(), v.clone());
+            }
+        }
+        Err(e) => {
+            log::warn!(
+                "[MCP-ASYNC] response_meta sink poisoned, skipping drain: {}",
+                e
+            );
+        }
+    }
+}
+
+/// Apply the Java normalizer contract at the invoke boundary: response
+/// metadata is drained first, then an MCP `is_error`/`isError` result is
+/// surfaced as `TOOL_MCP_EXECUTION_ERROR` instead of being returned as
+/// ordinary tool content.
+fn resolve_normalized_invoke_result(
+    handle: &McpTaskToolHandle,
+    normalized: normalizer::Normalized,
+    kwargs: &AsyncTaskKwargs,
+) -> Result<Value, BaseError> {
+    drain_into_sink(kwargs, &normalized.response_meta);
+    if normalized.error {
+        let detail = match &normalized.content {
+            Value::String(text) if !text.trim().is_empty() => text.clone(),
+            Value::Null => "MCP tool execution failed".to_string(),
+            value => {
+                let text = value.to_string();
+                if text.trim().is_empty() {
+                    "MCP tool execution failed".to_string()
+                } else {
+                    text
+                }
+            }
+        };
+        return Err(build_error(
+            StatusCode::ToolMcpExecutionError,
+            format!(
+                "reason={}, method=invoke, card={}",
+                detail,
+                handle.card.base.name()
+            ),
+        ));
+    }
+    // Java `content != null ? content : Map.of("output","",
+    // "result_type","answer")`.
+    if normalized.content.is_null() {
+        Ok(serde_json::json!({
+            "output": "",
+            "result_type": ResultTypeKeys::ANSWER,
+        }))
+    } else {
+        Ok(normalized.content)
     }
 }
 
@@ -561,25 +553,24 @@ fn new_placeholder_id() -> u64 {
 #[async_trait]
 impl Tool for AsyncMcpTool {
     fn card(&self) -> &ToolCard {
-        &self.tool_card
+        &self.handle.tool_card
     }
 
-    fn as_async_mcp_tool(&self) -> Option<&AsyncMcpTool> {
-        Some(self)
+    fn as_mcp_task_tool(&self) -> Option<&McpTaskToolHandle> {
+        Some(&self.handle)
     }
 
     async fn invoke(&self, inputs: Value) -> Result<Value, BaseError> {
         // No-kwargs path == direct tools/call (mirrors java invoke with an
         // empty kwargs map: no task config -> `requiresTaskMode` checks the
         // card + `force_mcp_tasks` only).
-        self.invoke_with_kwargs(inputs, AsyncTaskKwargs::default())
-            .await
+        invoke_mcp_task_tool(&self.handle, inputs, AsyncTaskKwargs::default()).await
     }
 
     async fn invoke_as_stream(&self, _inputs: Value) -> Vec<Result<Value, BaseError>> {
         vec![Err(build_error(
             StatusCode::ToolStreamNotSupported,
-            format!("card={}", self.card.base.name()),
+            format!("card={}", self.handle.card.base.name()),
         ))]
     }
 }
@@ -592,7 +583,7 @@ impl Tool for AsyncMcpTool {
 impl AsyncMcpTool {
     /// Test-only card accessor mirroring `McpToolCard` field reachability.
     pub(crate) fn tool_name(&self) -> &str {
-        self.card.base.name()
+        self.handle.card.base.name()
     }
 }
 
@@ -758,9 +749,9 @@ mod tests {
     fn requires_task_mode_force_flag() {
         let tool = make_tool("any-server", None);
         let mut kw = AsyncTaskKwargs::default();
-        assert!(!tool.requires_task_mode(&kw));
+        assert!(!requires_task_mode(&tool.handle.card, &kw));
         kw.force_mcp_tasks = true;
-        assert!(tool.requires_task_mode(&kw));
+        assert!(requires_task_mode(&tool.handle.card, &kw));
     }
 
     #[test]
@@ -768,18 +759,27 @@ mod tests {
         // Current Java `requiresTaskMode` has no serverId hard rule; media
         // tools only enter task mode via card `taskSupport=required`.
         let tool = make_tool("media-agent-mcp", None);
-        assert!(!tool.requires_task_mode(&AsyncTaskKwargs::default()));
+        assert!(!requires_task_mode(
+            &tool.handle.card,
+            &AsyncTaskKwargs::default()
+        ));
     }
 
     #[test]
     fn requires_task_mode_support_required() {
         let tool = make_tool("any-server", Some("required"));
-        assert!(tool.requires_task_mode(&AsyncTaskKwargs::default()));
+        assert!(requires_task_mode(
+            &tool.handle.card,
+            &AsyncTaskKwargs::default()
+        ));
     }
 
     #[test]
     fn requires_task_mode_support_optional_is_false() {
         let tool = make_tool("any-server", Some("optional"));
-        assert!(!tool.requires_task_mode(&AsyncTaskKwargs::default()));
+        assert!(!requires_task_mode(
+            &tool.handle.card,
+            &AsyncTaskKwargs::default()
+        ));
     }
 }

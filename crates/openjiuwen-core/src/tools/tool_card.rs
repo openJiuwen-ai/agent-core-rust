@@ -77,7 +77,7 @@ pub trait Tool: Send + Sync {
     /// binding, cancellation, deadline and internal event sink.
     async fn invoke_with_context(
         &self,
-        _context: &crate::single_agent::runtime::ToolExecutionContext,
+        _context: &crate::tools::tool_exec_context::ToolExecutionContext,
         inputs: serde_json::Value,
     ) -> Result<serde_json::Value, BaseError> {
         self.invoke(inputs).await
@@ -87,7 +87,7 @@ pub trait Tool: Send + Sync {
     /// Workspace/process adapters override this and await their owned work.
     async fn cancel_with_context(
         &self,
-        _context: &crate::single_agent::runtime::ToolExecutionContext,
+        _context: &crate::tools::tool_exec_context::ToolExecutionContext,
         _call_id: &str,
     ) -> Result<(), BaseError> {
         Err(build_error(
@@ -116,13 +116,16 @@ pub trait Tool: Send + Sync {
         None
     }
 
-    /// Checked downcast to the backing `AsyncMcpTool`, mirroring Java
-    /// `tool instanceof AsyncMcpTool`. Default `None`; `AsyncMcpTool` overrides
-    /// to `Some(self)`. Used by the duplex ability manager to invoke an already
-    /// task-capable tool directly with MCP kwargs.
-    fn as_async_mcp_tool(
-        &self,
-    ) -> Option<&crate::duplexagent::async_tasks::tool::async_mcp_tool::AsyncMcpTool> {
+    /// Checked downcast to the backing [`McpTaskToolHandle`] (the tools-layer
+    /// data view of a task-capable MCP tool: extension card + LLM card +
+    /// the two client trait views). Default `None`; `AsyncMcpTool` overrides
+    /// to `Some(&self.handle)`. Used by the duplex ability manager to invoke
+    /// an already task-capable tool directly with MCP kwargs — the task
+    /// orchestration itself lives in
+    /// `duplexagent::async_tasks::tool::async_mcp_tool::invoke_mcp_task_tool`,
+    /// so the hook stays a data view (no upward edge into duplexagent;
+    /// 2026-09-30 §5.3).
+    fn as_mcp_task_tool(&self) -> Option<&crate::tools::mcp::McpTaskToolHandle> {
         None
     }
 }

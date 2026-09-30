@@ -10,6 +10,7 @@ pub(crate) mod internal;
 pub(crate) mod node_session_api;
 pub(crate) mod session;
 pub(crate) mod session_api;
+pub(crate) mod session_ref;
 pub(crate) mod session_stream_ref_registry;
 pub(crate) mod state;
 pub(crate) mod state_traits;
@@ -46,4 +47,5 @@ pub use interaction::AgentInterrupt;
 
 // —— 既有摊平（保持不变）——
 pub use session_api::SessionApi;
+pub use session_ref::SessionRef;
 pub use session_stream_ref_registry::SessionStreamRefRegistry;

@@ -956,10 +956,10 @@ mod tests {
         let tool: Arc<dyn Tool> = Arc::new(mcp_tool);
         let dup = DuplexAbilityManager::new();
         let resolved = dup.mcp_tool_adapter.resolve_duplex_mcp_tool(&tool);
-        assert!(resolved.as_async_mcp_tool().is_some());
+        assert!(resolved.as_mcp_task_tool().is_some());
         // Cached: a second resolve of the same tool returns the cached wrapper.
         let resolved2 = dup.mcp_tool_adapter.resolve_duplex_mcp_tool(&tool);
-        assert!(resolved2.as_async_mcp_tool().is_some());
+        assert!(resolved2.as_mcp_task_tool().is_some());
         assert_eq!(
             dup.mcp_tool_adapter
                 .duplex_mcp_tool_cache
@@ -995,7 +995,7 @@ mod tests {
         let dup = DuplexAbilityManager::new();
         let resolved = dup.mcp_tool_adapter.resolve_duplex_mcp_tool(&tool);
         let async_tool = resolved
-            .as_async_mcp_tool()
+            .as_mcp_task_tool()
             .expect("must resolve to AsyncMcpTool");
         assert!(
             Arc::ptr_eq(async_tool.task_client(), &carried),
@@ -1011,7 +1011,7 @@ mod tests {
         let tool: Arc<dyn Tool> = Arc::new(func);
         let dup = DuplexAbilityManager::new();
         let resolved = dup.mcp_tool_adapter.resolve_duplex_mcp_tool(&tool);
-        assert!(resolved.as_async_mcp_tool().is_none());
+        assert!(resolved.as_mcp_task_tool().is_none());
         assert!(resolved.as_mcp_tool().is_none());
         assert!(dup
             .mcp_tool_adapter
