@@ -187,7 +187,7 @@ mod tests {
     use super::*;
     use crate::controller::task::Task;
     use crate::duplexagent::matcher::MatchContext;
-    use crate::foundation::llm::tool_call::ToolCall;
+    use crate::models::tool_call::ToolCall;
     use crate::session::agent_session::AgentSessionApi;
     use std::collections::HashMap;
     use std::time::Duration;

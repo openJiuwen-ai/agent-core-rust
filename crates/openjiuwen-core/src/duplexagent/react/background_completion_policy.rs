@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use crate::foundation::tool::ToolInfo;
+use crate::tools::ToolInfo;
 
 pub const BACKGROUND_CONTEXT_PREFIX: &str = "background-";
 

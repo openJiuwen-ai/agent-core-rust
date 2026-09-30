@@ -3,7 +3,7 @@
 //! 设置 MODEL_PROVIDER（可选）、API_KEY、API_BASE、MODEL_NAME，然后运行：
 //! cargo run --locked -p openjiuwen-core --example weather_agent_demo
 
-use openjiuwen_core::{agents::{AgentCard, BaseAgent, ReActAgent, ReActAgentConfig}, tools::{LocalFunction, ToolCard}, runner::runner::{AgentRef, Runner}, session::create_agent_session};
+use openjiuwen_core::{agents::{AgentCard, BaseAgent, ReActAgent, ReActAgentConfig}, tools::{LocalFunction, ToolCard}, runner::{AgentRef, Runner}, session::create_agent_session};
 use serde_json::json;
 use std::{env, sync::Arc};
 

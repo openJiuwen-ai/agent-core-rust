@@ -25,15 +25,15 @@ use openjiuwen_core::tools::McpTaskSupportMode;
 use openjiuwen_core::tools::{register_task_support};
 use openjiuwen_core::tools::{McpTool, McpToolCard};
 use openjiuwen_core::tools::{Tool, ToolCard};
-use openjiuwen_core::runner::resource::ResourceMgr as RustResourceMgr;
-use openjiuwen_core::runner::runner::Runner;
-use openjiuwen_core::runner::runner_config::RunnerConfig as RustRunnerConfig;
+use openjiuwen_core::runner::ResourceMgr as RustResourceMgr;
+use openjiuwen_core::runner::Runner;
+use openjiuwen_core::common::runner_config::RunnerConfig as RustRunnerConfig;
 use openjiuwen_core::session::create_agent_session;
 use openjiuwen_core::agents::BaseAgent;
 
 use crate::helpers::*;
 use crate::jni_callback_tool::JniCallbackTool;
-use openjiuwen_core::extension::a2a::agent_registry::{get_controller_agent, get_react_agent};
+use openjiuwen_core::duplexagent::agent_registry::{get_controller_agent, get_react_agent};
 
 const CLASS_PATH: &str = "com/openjiuwen/jni/JniRunner";
 
@@ -544,7 +544,7 @@ pub(crate) async fn register_callback_tool(
 mod tests {
     use super::*;
     use openjiuwen_core::common::exception::BaseError;
-    use openjiuwen_core::runner::base::TagMatchStrategy;
+    use openjiuwen_core::common::TagMatchStrategy;
 
     struct MockTool {
         card: ToolCard,

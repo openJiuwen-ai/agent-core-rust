@@ -11,9 +11,9 @@ use serde_json::{Map, Value};
 use crate::context_engine::context::ModelContext;
 use crate::duplexagent::schema::message_metadata_keys::MessageMetadataKeys;
 use crate::duplexagent::schema::react_round_context as rrc;
-use crate::foundation::llm::chunk::AssistantMessageChunk;
-use crate::foundation::llm::message::BaseMessage;
-use crate::foundation::llm::tool_call::ToolCall;
+use crate::models::chunk::AssistantMessageChunk;
+use crate::models::message::BaseMessage;
+use crate::models::tool_call::ToolCall;
 use crate::single_agent::rail::{AgentCallbackContext, AgentRef};
 use crate::single_agent::react_agent_config::ReActAgentConfig;
 
@@ -227,10 +227,10 @@ mod tests_moved {
     use super::*;
     use crate::duplexagent::react::react_loop::ReactLoop;
     use crate::duplexagent::schema::gated_tool_call_keys::GatedToolCallKeys;
-    use crate::foundation::llm::chunk::AssistantMessageChunk;
-    use crate::foundation::llm::message::BaseMessage;
-    use crate::foundation::llm::tool_call::ToolCall;
-    use crate::foundation::llm::usage::UsageMetadata;
+    use crate::models::chunk::AssistantMessageChunk;
+    use crate::models::message::BaseMessage;
+    use crate::models::tool_call::ToolCall;
+    use crate::models::usage::UsageMetadata;
     use ::serde_json::Value;
     use ::std::collections::HashSet;
 

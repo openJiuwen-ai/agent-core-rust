@@ -764,10 +764,10 @@ mod tests {
     use crate::duplexagent::scheduler::parallel_event_queue::ParallelEventQueue;
     use crate::duplexagent::schema::gated_tool_barge_cancel_support::GatedBargeCancelHandler;
     use crate::duplexagent::schema::synthetic_ta_content::DefaultInFlightPlaceholderFormatter;
-    use crate::foundation::llm::{
+    use crate::models::{
         AssistantMessage, AssistantMessageChunk, BaseModelClient, Model, ModelClientConfig,
     };
-    use crate::foundation::tool::tool_info::ToolInfo;
+    use crate::tools::tool_info::ToolInfo;
     use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
     use crate::single_agent::agent_card::AgentCard;
     use crate::single_agent::react_agent_config::ReActAgentConfig;
@@ -786,7 +786,7 @@ mod tests {
         async fn invoke(
             &self,
             _model: &str,
-            _messages: &[crate::foundation::llm::BaseMessage],
+            _messages: &[crate::models::BaseMessage],
             _tools: Option<&[ToolInfo]>,
         ) -> Result<AssistantMessage, BaseError> {
             Ok(self.response.clone())
@@ -794,7 +794,7 @@ mod tests {
         fn stream(
             &self,
             _model: &str,
-            _messages: &[crate::foundation::llm::BaseMessage],
+            _messages: &[crate::models::BaseMessage],
             _tools: Option<&[ToolInfo]>,
         ) -> Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>> {
             Box::pin(futures::stream::empty())

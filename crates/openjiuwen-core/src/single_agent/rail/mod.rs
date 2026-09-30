@@ -38,7 +38,7 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
-use crate::foundation::tool::tool_card::ToolCard;
+use crate::tools::tool_card::ToolCard;
 
 mod tool_call_inputs_with_meta;
 

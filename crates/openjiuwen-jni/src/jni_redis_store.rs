@@ -24,9 +24,9 @@ use jni::sys::{jboolean, jint, jstring};
 use jni::JNIEnv;
 use serde_json::Value;
 
-use openjiuwen_core::extension::store::kv::base::BaseKVStore;
-use openjiuwen_core::extension::store::kv::in_process::InProcessRedisClient;
-use openjiuwen_core::extension::store::kv::value::RedisValue;
+use openjiuwen_core::store::kv::base::BaseKVStore;
+use openjiuwen_core::store::kv::in_process::InProcessRedisClient;
+use openjiuwen_core::store::kv::value::RedisValue;
 
 use crate::helpers::{extract_jstring, new_jstring};
 

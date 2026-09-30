@@ -6,10 +6,10 @@ use std::sync::Arc;
 use crate::common::exception::{build_error, BaseError, StatusCode};
 use crate::context_engine::context::ModelContext;
 use crate::context_engine::engine::ContextEngine;
-use crate::foundation::llm::chunk::AssistantMessageChunk;
-use crate::foundation::llm::message::{AssistantMessage, BaseMessage, SystemMessage, ToolMessage};
-use crate::foundation::llm::model::Model;
-use crate::foundation::tool::tool_info::ToolInfo;
+use crate::models::chunk::AssistantMessageChunk;
+use crate::models::message::{AssistantMessage, BaseMessage, SystemMessage, ToolMessage};
+use crate::models::model::Model;
+use crate::tools::tool_info::ToolInfo;
 use crate::session::session::{create_agent_session, Session};
 use crate::session::stream::OutputSchema;
 use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
@@ -1581,8 +1581,8 @@ impl ReActAgent {
 /// may change, but execution still resolves only registered abilities.
 fn effective_tool_call(
     ctx: &AgentCallbackContext<'_>,
-    original: &crate::foundation::llm::tool_call::ToolCall,
-) -> Result<crate::foundation::llm::tool_call::ToolCall, BaseError> {
+    original: &crate::models::tool_call::ToolCall,
+) -> Result<crate::models::tool_call::ToolCall, BaseError> {
     let mut call = original.clone();
     if let Some(name) = ctx.inputs.get("tool_name").and_then(|v| v.as_str()) {
         if name != original.name && name.trim().is_empty() {
@@ -1896,9 +1896,9 @@ mod tests {
         );
     }
     use super::*;
-    use crate::foundation::llm::client::BaseModelClient;
-    use crate::foundation::llm::model_request_config::ModelClientConfig;
-    use crate::foundation::tool::tool_card::ToolCard;
+    use crate::models::client::BaseModelClient;
+    use crate::models::model_request_config::ModelClientConfig;
+    use crate::tools::tool_card::ToolCard;
     use crate::single_agent::prompt_builder::PromptSection;
     use crate::single_agent::rail::SteeringQueue;
     use std::sync::{Arc, Mutex};
@@ -2610,10 +2610,10 @@ mod tests {
 #[cfg(test)]
 mod coding_execution_tests {
     use super::*;
-    use crate::foundation::llm::{
+    use crate::models::{
         client::BaseModelClient, model_request_config::ModelClientConfig, tool_call::ToolCall,
     };
-    use crate::foundation::tool::tool_card::{Tool, ToolCard};
+    use crate::tools::tool_card::{Tool, ToolCard};
     use std::sync::Mutex;
     struct ScriptClient {
         calls: Mutex<usize>,

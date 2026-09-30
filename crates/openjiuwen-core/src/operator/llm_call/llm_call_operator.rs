@@ -30,10 +30,10 @@ use futures::StreamExt;
 use serde_json::Value;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::foundation::llm::message::BaseMessage;
-use crate::foundation::llm::model::Model;
-use crate::foundation::prompt::PromptTemplate;
-use crate::foundation::tool::tool_info::ToolInfo;
+use crate::models::message::BaseMessage;
+use crate::models::model::Model;
+use crate::models::prompt_template::PromptTemplate;
+use crate::tools::tool_info::ToolInfo;
 use crate::operator::tunable_spec::TunableSpec;
 use crate::operator::Operator;
 use crate::operator::OperatorStream;

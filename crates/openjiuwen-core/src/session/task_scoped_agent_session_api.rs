@@ -13,7 +13,7 @@ use tokio::sync::mpsc;
 
 use crate::common::exception::BaseError;
 use crate::session::agent_session::{AgentCard, AgentSessionApi};
-use crate::session::checkpointer::SessionSnapshot;
+use crate::store::checkpoint::SessionSnapshot;
 use crate::session::session_stream_ref_registry::SessionStreamRefRegistry;
 use crate::session::stream::{OutputSchema, StreamMode};
 
@@ -517,8 +517,8 @@ impl TaskScopedAgentSessionApi {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foundation::llm::message::BaseMessage;
-    use crate::session::checkpointer::SessionSnapshot;
+    use crate::models::message::BaseMessage;
+    use crate::store::checkpoint::SessionSnapshot;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     fn sample_messages() -> Vec<BaseMessage> {

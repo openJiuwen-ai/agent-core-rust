@@ -8,8 +8,8 @@
 //! weighted ×8). For production tiktoken-accurate counts, swap in a
 //! jtokkit-backed counter later; the API is stable.
 
-use crate::foundation::llm::message::BaseMessage;
-use crate::foundation::tool::tool_info::ToolInfo;
+use crate::models::message::BaseMessage;
+use crate::tools::tool_info::ToolInfo;
 
 /// Unified token-counting contract. Mirrors Java `TokenCounter`.
 pub trait TokenCounter: Send + Sync {

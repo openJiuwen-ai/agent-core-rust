@@ -23,9 +23,9 @@ use crate::context_engine::context_utils::{estimate_message_tokens, replace_mess
 use crate::context_engine::processor::base::{ProcessResult, ProcessorContext};
 use crate::context_engine::processor::{ContextEvent, ContextProcessor};
 use crate::context_engine::session_memory::group_completed_api_rounds;
-use crate::foundation::llm::message::BaseMessage;
-use crate::foundation::llm::model::Model;
-use crate::foundation::llm::model_request_config::{ModelClientConfig, ModelRequestConfig};
+use crate::models::message::BaseMessage;
+use crate::models::model::Model;
+use crate::models::model_request_config::{ModelClientConfig, ModelRequestConfig};
 
 /// Marker prepended to every wrapped memory block (mirrors java
 /// `CurrentRoundCompressor.SUMMARY_MARKER`).
@@ -1150,8 +1150,8 @@ impl ContextProcessor for CurrentRoundCompressor {
 mod tests {
     use super::*;
     use crate::context_engine::processor::base::ProcessorContext;
-    use crate::foundation::llm::message::BaseMessage;
-    use crate::foundation::llm::tool_call::ToolCall;
+    use crate::models::message::BaseMessage;
+    use crate::models::tool_call::ToolCall;
     use serde_json::Value;
 
     fn user_msg(content: &str) -> BaseMessage {

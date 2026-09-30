@@ -9,8 +9,8 @@ use crate::context_engine::schema::ProcessorSpec;
 use crate::duplexagent::react::background_completion_policy::BackgroundCompletionPolicy;
 use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
 use crate::duplexagent::schema::react_round_context as rrc;
-use crate::foundation::llm::message::BaseMessage;
-use crate::foundation::tool::tool_info::ToolInfo;
+use crate::models::message::BaseMessage;
+use crate::tools::tool_info::ToolInfo;
 use crate::single_agent::react_agent_config::ReActAgentConfig;
 
 /// Fallback system prompt for remote-delegation progress speak rounds.
@@ -268,7 +268,7 @@ mod tests_moved {
     use super::*;
     use crate::duplexagent::react::react_loop::ReactLoop;
     use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
-    use crate::foundation::llm::message::BaseMessage;
+    use crate::models::message::BaseMessage;
     use crate::single_agent::react_agent_config::ReActAgentConfig;
     use ::serde_json::Value;
 
@@ -277,8 +277,8 @@ mod tests_moved {
     }
 
     /// Build a `BaseMessage` literal for tests (all roles are one struct).
-    fn msg(role: &str, content: &str) -> crate::foundation::llm::message::BaseMessage {
-        crate::foundation::llm::message::BaseMessage {
+    fn msg(role: &str, content: &str) -> crate::models::message::BaseMessage {
+        crate::models::message::BaseMessage {
             role: role.to_string(),
             content: Value::String(content.to_string()),
             name: None,

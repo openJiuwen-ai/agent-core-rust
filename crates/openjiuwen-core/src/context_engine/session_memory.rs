@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use crate::context_engine::context_utils::estimate_message_tokens;
 use crate::context_engine::schema::ContextWindow;
-use crate::foundation::llm::message::BaseMessage;
+use crate::models::message::BaseMessage;
 
 /// State key under which a session stores its memory runtime.
 pub const SESSION_MEMORY_STATE_KEY: &str = "__session_memory__";
@@ -248,7 +248,7 @@ pub fn group_completed_api_rounds(messages: &[BaseMessage]) -> Vec<[usize; 2]> {
         }
 
         if message.role == "assistant" {
-            let tool_calls: &[crate::foundation::llm::tool_call::ToolCall] =
+            let tool_calls: &[crate::models::tool_call::ToolCall] =
                 message.tool_calls.as_deref().unwrap_or(&[]);
             if !tool_calls.is_empty() {
                 let mut ids = std::collections::HashSet::new();
@@ -388,8 +388,8 @@ pub fn should_update<S: SessionState + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foundation::llm::message::BaseMessage;
-    use crate::foundation::llm::tool_call::ToolCall;
+    use crate::models::message::BaseMessage;
+    use crate::models::tool_call::ToolCall;
     use serde_json::Value;
 
     fn msg(role: &str, content: &str) -> BaseMessage {
@@ -540,7 +540,7 @@ mod tests {
 #[cfg(test)]
 mod migrate_tests {
     use super::*;
-    use crate::foundation::llm::tool_call::ToolCall;
+    use crate::models::tool_call::ToolCall;
 
     fn msg(role: &str, content: &str) -> BaseMessage {
         BaseMessage {

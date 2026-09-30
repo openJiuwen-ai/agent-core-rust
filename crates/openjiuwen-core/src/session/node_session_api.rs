@@ -20,7 +20,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 
 use crate::common::exception::{build_error_with_kv, BaseError, StatusCode};
-use crate::session::checkpointer::CheckpointSession;
+use crate::store::checkpoint::CheckpointSession;
 use crate::session::interaction::{Interaction, InteractionError, WorkflowInteraction};
 use crate::session::internal::{BaseSession, BaseTraceAdapter, NodeSession};
 use crate::session::state_traits::State;

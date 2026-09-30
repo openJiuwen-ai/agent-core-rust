@@ -9,7 +9,7 @@ use rmcp::ServiceError;
 
 use crate::common::exception::BaseError;
 use crate::duplexagent::async_tasks::api::mcp_async_task_contracts::McpAsyncTaskContracts;
-use crate::foundation::tool::mcp::mcp_transport_failures;
+use crate::tools::mcp::mcp_transport_failures;
 
 /// Mirrors Java `TASK_LOST_MESSAGE` (= `McpAsyncTaskContracts.TASK_LOST_MESSAGE`).
 pub const TASK_LOST_MESSAGE: &str = McpAsyncTaskContracts::TASK_LOST_MESSAGE;

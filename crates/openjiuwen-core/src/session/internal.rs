@@ -25,16 +25,19 @@
 
 use std::sync::{Arc, Mutex};
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::graph::ActorManager;
 use crate::session::callback::CallbackManager;
-use crate::session::checkpointer::{
+use crate::store::checkpoint::{
     get_default_checkpointer, CheckpointSession, SharedCheckpointer,
 };
 use crate::session::config::Config;
-use crate::session::state_traits::{InMemoryState, State, WorkflowCommitState};
+use crate::common::exception::BaseError;
+use crate::session::state_traits::{
+    InMemoryState, RecoverableState, State, WorkflowCommitState,
+};
 use crate::session::stream_emitter::StreamWriterManager;
 use crate::session::tracer::span::SpanKind;
 use crate::session::tracer::tracer::Tracer;
@@ -57,9 +60,17 @@ pub trait BaseSession: CheckpointSession {
     fn stream_writer_manager(&self) -> Option<&StreamWriterManager>;
     fn callback_manager(&self) -> &CallbackManager;
     fn checkpointer(&self) -> Option<&SharedCheckpointer>;
-    /// Owned-`Arc` view of the state. Distinct from `CheckpointSession::state`
-    /// (a borrow) because `NodeSession` must hold an `Arc<dyn State>` for its
-    /// node-scoped (or shared) state field.
+    /// Config view (tracer/agent surface). Lives here, not on
+    /// `CheckpointSession`: after the checkpointer seam narrowed to a
+    /// Value-only view, session-domain types (`Config`) stay on the session
+    /// side of the seam.
+    fn config(&self) -> &Config;
+    /// State view (tracer/agent surface). Same seam reasoning as `config` -
+    /// the checkpointer consumes `state_map`/`set_state_map` Values instead.
+    fn state(&self) -> &dyn State;
+    /// Owned-`Arc` view of the state. Distinct from the `state` accessor
+    /// above (a borrow) because `NodeSession` must hold an `Arc<dyn State>` for
+    /// its node-scoped (or shared) state field.
     fn shared_state(&self) -> Arc<dyn State>;
 
     // ---- Java concrete defaults ----
@@ -300,11 +311,17 @@ impl CheckpointSession for NodeSession {
     fn session_id(&self) -> &str {
         self.parent_session.session_id()
     }
-    fn state(&self) -> &dyn State {
-        &*self.state
+    fn state_map(&self) -> Map<String, Value> {
+        self.state.get_state()
     }
-    fn config(&self) -> &Config {
-        self.parent_session.config()
+    fn set_state_map(&self, state: Map<String, Value>) {
+        self.state.set_state(state)
+    }
+    fn update_state(&self, data: Map<String, Value>) -> Result<(), BaseError> {
+        self.state.update(data)
+    }
+    fn force_delete_workflow_state(&self) -> bool {
+        self.parent_session.config().force_delete_workflow_state()
     }
     fn workflow_id(&self) -> &str {
         &self.workflow_id
@@ -323,6 +340,12 @@ impl BaseSession for NodeSession {
     }
     fn checkpointer(&self) -> Option<&SharedCheckpointer> {
         self.parent_session.checkpointer()
+    }
+    fn config(&self) -> &Config {
+        self.parent_session.config()
+    }
+    fn state(&self) -> &dyn State {
+        &*self.state
     }
     fn shared_state(&self) -> Arc<dyn State> {
         self.state.clone()
@@ -440,11 +463,17 @@ impl CheckpointSession for SubWorkflowSession {
     fn session_id(&self) -> &str {
         self.node.session_id()
     }
-    fn state(&self) -> &dyn State {
-        self.node.state()
+    fn state_map(&self) -> Map<String, Value> {
+        self.node.state_map()
     }
-    fn config(&self) -> &Config {
-        self.node.config()
+    fn set_state_map(&self, state: Map<String, Value>) {
+        self.node.set_state_map(state)
+    }
+    fn update_state(&self, data: Map<String, Value>) -> Result<(), BaseError> {
+        self.node.update_state(data)
+    }
+    fn force_delete_workflow_state(&self) -> bool {
+        self.node.force_delete_workflow_state()
     }
     fn workflow_id(&self) -> &str {
         &self.sub_workflow_id
@@ -457,6 +486,12 @@ impl BaseSession for SubWorkflowSession {
     }
     fn stream_writer_manager(&self) -> Option<&StreamWriterManager> {
         self.node.stream_writer_manager()
+    }
+    fn config(&self) -> &Config {
+        self.node.config()
+    }
+    fn state(&self) -> &dyn State {
+        self.node.state()
     }
     fn callback_manager(&self) -> &CallbackManager {
         self.node.callback_manager()
@@ -629,13 +664,19 @@ impl CheckpointSession for WorkflowSession {
     fn session_id(&self) -> &str {
         &self.session_id
     }
-    fn state(&self) -> &dyn State {
-        &*self.state
+    fn state_map(&self) -> Map<String, Value> {
+        self.state.get_state()
     }
-    fn config(&self) -> &Config {
+    fn set_state_map(&self, state: Map<String, Value>) {
+        self.state.set_state(state)
+    }
+    fn update_state(&self, data: Map<String, Value>) -> Result<(), BaseError> {
+        self.state.update(data)
+    }
+    fn force_delete_workflow_state(&self) -> bool {
         match &self.parent {
-            Some(p) => p.config(),
-            None => &self.config,
+            Some(p) => p.config().force_delete_workflow_state(),
+            None => self.config.force_delete_workflow_state(),
         }
     }
     fn workflow_id(&self) -> &str {
@@ -655,6 +696,15 @@ impl BaseSession for WorkflowSession {
     }
     fn checkpointer(&self) -> Option<&SharedCheckpointer> {
         Some(&self.checkpointer)
+    }
+    fn config(&self) -> &Config {
+        match &self.parent {
+            Some(p) => p.config(),
+            None => &self.config,
+        }
+    }
+    fn state(&self) -> &dyn State {
+        &*self.state
     }
     fn shared_state(&self) -> Arc<dyn State> {
         self.state.clone()
@@ -733,11 +783,17 @@ mod tests {
         fn session_id(&self) -> &str {
             &self.session_id
         }
-        fn state(&self) -> &dyn State {
-            &*self.state
+        fn state_map(&self) -> Map<String, Value> {
+            self.state.get_state()
         }
-        fn config(&self) -> &Config {
-            &self.config
+        fn set_state_map(&self, state: Map<String, Value>) {
+            self.state.set_state(state)
+        }
+        fn update_state(&self, data: Map<String, Value>) -> Result<(), BaseError> {
+            self.state.update(data)
+        }
+        fn force_delete_workflow_state(&self) -> bool {
+            self.config.force_delete_workflow_state()
         }
         fn workflow_id(&self) -> &str {
             &self.workflow_id
@@ -755,6 +811,12 @@ mod tests {
         }
         fn checkpointer(&self) -> Option<&SharedCheckpointer> {
             None
+        }
+        fn config(&self) -> &Config {
+            &self.config
+        }
+        fn state(&self) -> &dyn State {
+            &*self.state
         }
         fn shared_state(&self) -> Arc<dyn State> {
             self.state.clone()
@@ -943,7 +1005,7 @@ mod migrate_tests {
     use serde_json::{Map, json};
 
     use crate::session::agent_session::{AgentGroupSessionApi, AgentSessionApi, WorkflowSessionApi};
-    use crate::session::checkpointer::CheckpointSession;
+    use crate::store::checkpoint::CheckpointSession;
     use super::{BaseSession, NodeSession, WorkflowSession};
     use crate::session::state_traits::{InMemoryState, State};
 

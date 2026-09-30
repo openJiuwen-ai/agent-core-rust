@@ -14,7 +14,7 @@ use crate::context_engine::processor::base::{
     offload_type as offload_type_of, ContextProcessor, ProcessResult, ProcessorContext,
 };
 use crate::context_engine::schema::ContextEvent;
-use crate::foundation::llm::message::BaseMessage;
+use crate::models::message::BaseMessage;
 
 pub const PERSISTED_OUTPUT_TAG: &str = "<persisted-output>";
 pub const PERSISTED_OUTPUT_CLOSING_TAG: &str = "</persisted-output>";

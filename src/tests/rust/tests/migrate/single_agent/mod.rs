@@ -8,7 +8,6 @@ pub mod agent_card;
 pub mod agent_callback_manager;
 pub mod base;
 pub mod interrupt;
-pub mod legacy_config;
 pub mod prompt_builder;
 pub mod rail;
 pub mod react_agent_config;
@@ -37,7 +36,6 @@ pub mod skills;
 // - `agents/ReActAgentConfigTest.java`   → `react_agent_config.rs`
 // - `ReActAgentInterruptRegressionTest.java`（仅 rail 生命周期 init/uninit 部分）→ `base.rs`
 // - `BaseAgentTest.java`（rail/callback/card 注册等不依赖 LLM 的部分）→ `base.rs`
-// - `legacy/config/ConstrainConfigValidationTest.java` → `legacy_config.rs`
 //
 // ## 跳过及原因
 // - `ControllerAgentTest.java`：依赖 Mockito 对 `Controller` 接口打桩，且与 Rust

@@ -16,7 +16,7 @@ use crate::context_engine::processor::offloader::{
     MessageSummaryOffloaderConfig, ToolResultBudgetProcessor, ToolResultBudgetProcessorConfig,
 };
 use crate::context_engine::schema::ProcessorSpec;
-use crate::session::checkpointer::SessionSnapshot;
+use crate::store::checkpoint::SessionSnapshot;
 use crate::session::internal::BaseSession;
 
 // ---------------------------------------------------------------------------
@@ -385,7 +385,7 @@ impl ContextEngine {
     async fn save_snapshot(
         &self,
         session_id: &str,
-        cp: crate::session::checkpointer::SharedCheckpointer,
+        cp: crate::store::checkpoint::SharedCheckpointer,
     ) -> Result<(), BaseError> {
         let messages = match self.contexts.get(session_id) {
             Some(ctx) => ctx.get_messages(),
@@ -437,7 +437,7 @@ impl Clone for ContextEngine {
 mod tests {
     use super::*;
     use crate::context_engine::context_engine_config::ContextEngineConfig;
-    use crate::foundation::llm::message::BaseMessage;
+    use crate::models::message::BaseMessage;
 
     #[test]
     fn context_engine_create_context() {

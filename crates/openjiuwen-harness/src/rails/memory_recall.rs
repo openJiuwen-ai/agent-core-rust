@@ -5,10 +5,13 @@ use crate::{
     tools::memory::{check_context, workspace_scope, MemoryLimits},
 };
 use async_trait::async_trait;
-use openjiuwen_core::{agents::{
-        AgentCallback, BaseAgent,
+use openjiuwen_core::{
+    agents::{
         rail::{AgentCallbackContext, AgentCallbackEvent, InvokeInputs, ModelCallInputs},
-    }, models::{BaseMessage}};
+        AgentCallback, BaseAgent,
+    },
+    models::BaseMessage,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::{

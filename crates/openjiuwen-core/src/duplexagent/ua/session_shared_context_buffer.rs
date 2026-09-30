@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 use std::sync::{LazyLock, RwLock};
 
-use crate::foundation::llm::BaseMessage;
+use crate::models::BaseMessage;
 
 static STORE: LazyLock<RwLock<HashMap<String, HashMap<String, Vec<BaseMessage>>>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));

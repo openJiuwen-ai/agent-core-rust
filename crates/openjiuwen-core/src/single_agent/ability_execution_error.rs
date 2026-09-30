@@ -22,7 +22,7 @@
 use std::fmt;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::foundation::llm::message::ToolMessage;
+use crate::models::message::ToolMessage;
 
 /// Unified exception for ability execution failures.
 ///

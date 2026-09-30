@@ -5,7 +5,7 @@ use crate::context_engine::processor::compressor::full_compact::{
     FullCompactProcessor, FullCompactProcessorConfig,
 };
 use crate::context_engine::processor::{base::ProcessorContext, ContextProcessor};
-use crate::foundation::tool::tool_info::ToolInfo;
+use crate::tools::tool_info::ToolInfo;
 use std::collections::HashMap;
 
 struct Context<'a> {
@@ -314,7 +314,7 @@ async fn offload(
 mod migrate_tests {
     use super::*;
     use super::budget::ByteTokenCounter;
-    use crate::foundation::llm::tool_call::ToolCall;
+    use crate::models::tool_call::ToolCall;
     use std::sync::Arc;
 
     struct Temp(std::path::PathBuf);

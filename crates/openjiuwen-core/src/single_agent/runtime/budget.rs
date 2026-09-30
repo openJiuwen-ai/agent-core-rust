@@ -1,7 +1,7 @@
 //! Complete request budgeting after callback edits. A caller supplies the model's
 //! tokenizer; the default byte counter is a conservative text estimate, not usage.
 use super::*;
-use crate::{context_engine::token::TokenCounter, foundation::tool::tool_info::ToolInfo};
+use crate::{context_engine::token::TokenCounter, tools::tool_info::ToolInfo};
 
 pub struct ByteTokenCounter;
 impl TokenCounter for ByteTokenCounter {
@@ -53,7 +53,7 @@ impl TokenCounter for BpeTokenCounter {
         u32::try_from(self.bpe.encode_ordinary(text).len()).unwrap_or(u32::MAX)
     }
     fn count_messages(&self, messages: &[BaseMessage], model: &str) -> u32 {
-        let wire = crate::foundation::llm::client::convert_messages_to_dict(messages);
+        let wire = crate::models::client::convert_messages_to_dict(messages);
         self.count(&serde_json::to_string(&wire).unwrap(), model)
             .saturating_add(
                 u32::try_from(messages.len())
@@ -164,7 +164,7 @@ mod tests {
         assert_eq!(counter.count("hello", "wrong-model"), u32::MAX);
         let mut message = super::super::react::message("assistant", "".into());
         let baseline = counter.count_messages(&[message.clone()], "gpt-4");
-        message.tool_calls = Some(vec![crate::foundation::llm::tool_call::ToolCall::new(
+        message.tool_calls = Some(vec![crate::models::tool_call::ToolCall::new(
             "call",
             "write",
             r#"{"text":"hello world"}"#,

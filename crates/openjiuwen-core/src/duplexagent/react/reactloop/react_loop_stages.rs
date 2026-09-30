@@ -18,9 +18,9 @@ use crate::duplexagent::react::context_commit_policy::ContextCommitPolicy;
 use crate::duplexagent::react::context_write_phase::ContextWritePhase;
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter;
-use crate::foundation::llm::message::{AssistantMessage, BaseMessage, ToolMessage};
-use crate::foundation::llm::tool_call::ToolCall;
-use crate::foundation::tool::tool_info::ToolInfo;
+use crate::models::message::{AssistantMessage, BaseMessage, ToolMessage};
+use crate::models::tool_call::ToolCall;
+use crate::tools::tool_info::ToolInfo;
 use crate::session::agent_session::AgentSessionApi;
 use crate::single_agent::ability::AbilityManager;
 use crate::single_agent::base::BaseAgent;
@@ -641,14 +641,14 @@ impl<'a> ReactLoopStages<'a> {
 mod tests_moved {
     use super::*;
     use crate::duplexagent::react::react_loop::ReactLoop;
-    use crate::foundation::llm::message::BaseMessage;
+    use crate::models::message::BaseMessage;
     use crate::single_agent::rail::AgentCallbackContext;
     use crate::single_agent::react_agent_config::ReActAgentConfig;
     use ::serde_json::Value;
 
     /// Build a `BaseMessage` literal for tests (all roles are one struct).
-    fn msg(role: &str, content: &str) -> crate::foundation::llm::message::BaseMessage {
-        crate::foundation::llm::message::BaseMessage {
+    fn msg(role: &str, content: &str) -> crate::models::message::BaseMessage {
+        crate::models::message::BaseMessage {
             role: role.to_string(),
             content: Value::String(content.to_string()),
             name: None,

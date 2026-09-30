@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 use serde_json::{Map, Value};
 
-use crate::foundation::llm::message::BaseMessage;
+use crate::models::message::BaseMessage;
 
 use super::message_metadata_keys::MessageMetadataKeys;
 use super::remote_delegation_progress_payload::RemoteDelegationProgressPayload;

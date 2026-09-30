@@ -3,7 +3,6 @@
 pub(crate) mod base;
 pub(crate) mod config;
 pub(crate) mod controller_access;
-pub(crate) mod legacy;
 pub(crate) mod modules;
 pub(crate) mod schema;
 pub(crate) mod task;

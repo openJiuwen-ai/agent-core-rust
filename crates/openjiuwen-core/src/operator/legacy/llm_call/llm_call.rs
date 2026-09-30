@@ -46,11 +46,11 @@ use futures::{Stream, StreamExt};
 use serde_json::Value;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::foundation::llm::chunk::AssistantMessageChunk;
-use crate::foundation::llm::message::{AssistantMessage, BaseMessage};
-use crate::foundation::llm::model::Model;
-use crate::foundation::prompt::PromptTemplate;
-use crate::foundation::tool::tool_info::ToolInfo;
+use crate::models::chunk::AssistantMessageChunk;
+use crate::models::message::{AssistantMessage, BaseMessage};
+use crate::models::model::Model;
+use crate::models::prompt_template::PromptTemplate;
+use crate::tools::tool_info::ToolInfo;
 use crate::operator::legacy::llm_call::LegacyOptimizerCallback;
 use crate::operator::OperatorStream;
 use crate::session::SessionApi;

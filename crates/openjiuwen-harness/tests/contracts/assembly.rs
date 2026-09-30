@@ -1,5 +1,9 @@
 use super::*;
-use openjiuwen_core::{models::{AssistantMessage, Model, ModelClientConfig}, tools::{ToolInfo}, agents::{AgentCard, ReActAgent}};
+use openjiuwen_core::{
+    agents::{AgentCard, ReActAgent},
+    models::{AssistantMessage, Model, ModelClientConfig},
+    tools::ToolInfo,
+};
 use openjiuwen_harness::{
     profiles::coding::CodingProfile,
     runtime::{store::InMemorySessionStore, ReactAgentFactory, ReactRuntimeConfig},

@@ -27,7 +27,7 @@ use serde_json::Value;
 
 use crate::duplexagent::base::remote_tool_stream_tracker::RemoteToolStreamTracker;
 use crate::duplexagent::stream::agent_stream_event_emitter::AgentStreamEventEmitter;
-use crate::extension::a2a::common::a2a_map_utils;
+use crate::a2a::common::a2a_map_utils;
 
 /// `(session_id, tool_call_id, tool_name, delta, display_style) -> accepted`
 pub type LivePushHandler =
@@ -81,6 +81,26 @@ pub fn bind(
     tool_call_id: &str,
     tool_name: &str,
 ) {
+    // Idempotently install the process-wide final-output flush hook. This
+    // inverts remote_agent_access's former direct call into this module
+    // (dependency must stay duplexagent → remote_agent_access, never back).
+    // Timing is safe: bind() runs at the start of every streaming invoke
+    // (react_tool_invoke), and remoteclient's only flush point happens after
+    // collection completes — so the hook is always installed before it fires.
+    let _ = crate::remote_agent_access::set_final_output_flush_hook(Arc::new(
+        |result, fallback_tool_name, tool_call_id| {
+            flush_final_output_for_call(result, fallback_tool_name, tool_call_id);
+        },
+    ));
+    // Idempotently install the process-wide host-event forward hook. This
+    // inverts extension/a2a/client's former direct call into this module
+    // (same dependency direction as above). Timing is safe for the same
+    // reason: every streaming invoke binds before any A2A event is consumed.
+    let _ = crate::a2a::client::a2a_client_task_support::set_host_event_forward_hook(
+        Arc::new(|event, fallback_tool_name, tool_call_id| {
+            forward_host_event_for_call(event, fallback_tool_name, tool_call_id);
+        }),
+    );
     let key = slot_key(tool_call_id);
     let mut guard = bridges().lock().unwrap_or_else(|e| e.into_inner());
     guard.insert(

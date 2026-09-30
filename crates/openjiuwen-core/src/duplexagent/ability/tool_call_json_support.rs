@@ -6,8 +6,8 @@
 
 use serde_json::{Map, Value};
 
-use crate::foundation::llm::message::ToolMessage;
-use crate::foundation::llm::tool_call::ToolCall;
+use crate::models::message::ToolMessage;
+use crate::models::tool_call::ToolCall;
 
 /// Serialize helper used to re-emit canonical JSON.
 fn to_json(value: &Value) -> String {

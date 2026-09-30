@@ -46,7 +46,7 @@ impl ToolCallInputsWithMeta {
     /// `tool_name`, and `tool_args` from the call, leaving both `_meta` maps
     /// unset (java leaves them null). `tool_call` is serialized to a JSON value
     /// to match the `ToolCallInputs.tool_call: Option<Value>` storage shape.
-    pub fn from_tool_call(tool_call: &crate::foundation::llm::tool_call::ToolCall) -> Self {
+    pub fn from_tool_call(tool_call: &crate::models::tool_call::ToolCall) -> Self {
         Self {
             base: ToolCallInputs {
                 tool_call: serde_json::to_value(tool_call).ok(),
@@ -64,7 +64,7 @@ impl ToolCallInputsWithMeta {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foundation::llm::tool_call::ToolCall;
+    use crate::models::tool_call::ToolCall;
 
     /// `ToolCallInputsWithMeta::from_tool_call` seeds the base fields and leaves
     /// both `_meta` maps unset (java `from` leaves them null).

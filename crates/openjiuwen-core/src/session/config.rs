@@ -308,6 +308,16 @@ impl Config {
         self.get_env(key).unwrap_or(default)
     }
 
+    /// Whether workflow checkpoints may be force-cleared on non-interactive
+    /// re-entry (Java `config.getEnv(FORCE_DEL_WORKFLOW_STATE_KEY)`). Confines
+    /// the env key name to the session domain - the checkpointer seam consumes
+    /// a plain bool.
+    pub fn force_delete_workflow_state(&self) -> bool {
+        self.get_env_or(constants::FORCE_DEL_WORKFLOW_STATE_KEY, Value::Bool(false))
+            .as_bool()
+            .unwrap_or(false)
+    }
+
     /// A snapshot copy of all env vars (mirrors `getEnvs()` returning a fresh
     /// `HashMap`).
     pub fn get_envs(&self) -> HashMap<String, Value> {

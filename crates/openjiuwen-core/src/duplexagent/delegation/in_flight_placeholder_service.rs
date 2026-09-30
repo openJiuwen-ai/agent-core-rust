@@ -52,7 +52,7 @@ use crate::duplexagent::schema::synthetic_ta_content::{
 };
 use crate::duplexagent::ua::session_shared_context_buffer;
 use crate::duplexagent::ua::ua_commit_helper::commit_ta_pair;
-use crate::foundation::llm::message::BaseMessage;
+use crate::models::message::BaseMessage;
 use crate::session::agent_session::AgentSessionApi;
 
 /// Overlay mid-loop UA/TA commits from the shared checkpoint buffer (Java
@@ -674,7 +674,7 @@ impl InFlightPlaceholderService {
 mod tests {
     use super::*;
     use crate::context_engine::context_engine_config::ContextEngineConfig;
-    use crate::foundation::llm::tool_call::ToolCall;
+    use crate::models::tool_call::ToolCall;
     use crate::session::agent_session::AgentSessionApi;
     use serde_json::Value;
     use std::sync::atomic::{AtomicUsize, Ordering};

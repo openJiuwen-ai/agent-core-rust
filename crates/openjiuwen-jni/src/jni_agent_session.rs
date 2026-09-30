@@ -22,7 +22,7 @@ use openjiuwen_core::session::{AgentSessionApi, TaskScopedAgentSessionApi};
 use openjiuwen_core::session::OutputSchema;
 
 use crate::helpers::{extract_jstring, new_jstring};
-use openjiuwen_core::extension::a2a::agent_registry::list_duplex_react_agents;
+use openjiuwen_core::duplexagent::agent_registry::list_duplex_react_agents;
 
 const CLASS_PATH: &str = "com/openjiuwen/jni/JniAgentSessionApi";
 

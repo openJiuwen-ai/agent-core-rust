@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 use crate::duplexagent::ability::tool_call_json_support::normalize_tool_calls_for_history;
-use crate::foundation::llm::message::BaseMessage;
+use crate::models::message::BaseMessage;
 use crate::single_agent::rail::{AgentCallbackContext, AgentRail};
 
 /// Foreground/background provider-history sanitize rail (priority 12).
@@ -31,8 +31,8 @@ impl Default for ProviderHistorySanitizeRail {
 /// `sameToolCallArgs` (which compares **only** `arguments`; id/name may
 /// legitimately differ between the original and normalized copies).
 fn same_tool_call_args(
-    left: &[crate::foundation::llm::tool_call::ToolCall],
-    right: &[crate::foundation::llm::tool_call::ToolCall],
+    left: &[crate::models::tool_call::ToolCall],
+    right: &[crate::models::tool_call::ToolCall],
 ) -> bool {
     if left.len() != right.len() {
         return false;

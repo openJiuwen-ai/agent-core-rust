@@ -1591,8 +1591,8 @@ impl PyRunnerConfig {
     fn to_rust_config(
         &self,
         py: Python<'_>,
-    ) -> PyResult<openjiuwen_core::runner::runner_config::RunnerConfig> {
-        let mut cfg = openjiuwen_core::runner::runner_config::RunnerConfig::default_config();
+    ) -> PyResult<openjiuwen_core::common::runner_config::RunnerConfig> {
+        let mut cfg = openjiuwen_core::common::runner_config::RunnerConfig::default_config();
         cfg.distributed_mode = self.distributed_mode;
         if let Some(cc) = &self.checkpointer_config {
             let cc_borrow = cc.borrow(py);
@@ -1641,7 +1641,7 @@ impl PyRunner {
     #[staticmethod]
     fn set_config(py: Python<'_>, config: &PyRunnerConfig) -> PyResult<()> {
         let rust_config = config.to_rust_config(py)?;
-        openjiuwen_core::runner::runner::Runner::set_config(rust_config);
+        openjiuwen_core::runner::Runner::set_config(rust_config);
         Ok(())
     }
 
@@ -1659,7 +1659,7 @@ impl PyRunner {
     /// store and installs it as the process-default checkpointer.
     #[staticmethod]
     fn start() -> PyResult<()> {
-        openjiuwen_core::runner::runner::Runner::start();
+        openjiuwen_core::runner::Runner::start();
         Ok(())
     }
 }
@@ -1716,7 +1716,7 @@ impl PyResourceMgr {
         //    CallbackTool::invoke). GIL is released while we wait so Python
         //    isn't deadlocked if the lock is briefly contended.
         let cb_tool = CallbackTool::new(rust_card, callback);
-        let mgr = openjiuwen_core::runner::runner::Runner::global();
+        let mgr = openjiuwen_core::runner::Runner::global();
         py.allow_threads(|| {
             tokio::task::block_in_place(|| {
                 let mut guard = mgr.blocking_write();
@@ -1745,7 +1745,7 @@ impl PyResourceMgr {
             work_config: card.work_config.to_work_config_json(),
         };
         let id = rust_card.id.clone();
-        let mgr = openjiuwen_core::runner::runner::Runner::global();
+        let mgr = openjiuwen_core::runner::Runner::global();
         // jiuwen_sa calls add_sys_operation from inside initialize() (async),
         // so a tokio runtime context is active; block_in_place lets us take
         // the blocking write lock from this sync #[pymethods] entry.
@@ -1761,7 +1761,7 @@ impl PyResourceMgr {
     /// then `await operation.fs().read_file(...)`. We return a `PySysOperation`
     /// wrapping the live runtime Arc.
     fn get_sys_operation(&self, id: &str) -> Option<PySysOperation> {
-        let mgr = openjiuwen_core::runner::runner::Runner::global();
+        let mgr = openjiuwen_core::runner::Runner::global();
         // Called from async (create_skill_tools) → tokio context active.
         // block_in_place + blocking_read is the safe sync→async-registry pattern.
         let runtime = tokio::task::block_in_place(|| {

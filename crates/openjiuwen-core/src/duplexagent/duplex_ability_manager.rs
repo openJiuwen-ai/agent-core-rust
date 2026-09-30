@@ -60,12 +60,12 @@ use crate::duplexagent::delegation::PendingRemoteDelegation;
 use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
 #[cfg(test)]
 use crate::duplexagent::schema::react_round_context as rrc;
-use crate::foundation::llm::message::ToolMessage;
-use crate::foundation::llm::tool_call::ToolCall;
-use crate::foundation::tool::mcp::task::McpTaskClientCapabilities;
-use crate::foundation::tool::mcp::McpServerConfig;
-use crate::foundation::tool::tool_card::{Tool, ToolCard};
-use crate::foundation::tool::tool_info::ToolInfo;
+use crate::models::message::ToolMessage;
+use crate::models::tool_call::ToolCall;
+use crate::tools::mcp::task::McpTaskClientCapabilities;
+use crate::tools::mcp::McpServerConfig;
+use crate::tools::tool_card::{Tool, ToolCard};
+use crate::tools::tool_info::ToolInfo;
 use crate::session::session::Session;
 use crate::single_agent::ability::{
     parse_tool_args, Ability, AbilityManager, AddAbilityResult, BaseAbilityManager,
@@ -715,10 +715,10 @@ mod tests {
     use super::*;
     use crate::common::exception::BaseError;
     use crate::common::schema::BaseCard;
-    use crate::foundation::tool::function::LocalFunction;
-    use crate::foundation::tool::mcp::task::McpTaskClient;
-    use crate::foundation::tool::mcp::{McpClient, McpTool, McpToolCard, McpToolResult};
-    use crate::runner::runner::Runner;
+    use crate::tools::function::LocalFunction;
+    use crate::tools::mcp::task::McpTaskClient;
+    use crate::tools::mcp::{McpClient, McpTool, McpToolCard, McpToolResult};
+    use crate::runner::Runner;
     use crate::session::agent_session::{AgentCard as SessionAgentCard, AgentSessionApi};
     use crate::single_agent::rail::AgentRef;
     use async_trait::async_trait;

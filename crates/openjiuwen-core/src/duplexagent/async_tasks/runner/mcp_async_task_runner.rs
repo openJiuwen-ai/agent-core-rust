@@ -53,13 +53,13 @@ use crate::duplexagent::async_tasks::progress::mcp_async_task_progress_delivery_
 use crate::duplexagent::async_tasks::runner::mcp_async_task_context::McpAsyncTaskContext;
 use crate::duplexagent::async_tasks::runner::mcp_async_task_prompt_builder as prompt_builder;
 use crate::duplexagent::schema::remote_delegation_progress_payload::RemoteDelegationProgressPayload;
-use crate::foundation::tool::mcp::task::mcp_elicit_support::{
+use crate::tools::mcp::task::mcp_elicit_support::{
     accept as elicit_accept, requested_schema, ElicitFormRequest,
 };
-use crate::foundation::tool::mcp::task::mcp_task_rpc_steps as rpc_steps;
-use crate::foundation::tool::mcp::task::mcp_task_status::McpTaskStatus;
-use crate::foundation::tool::mcp::task::McpTaskStatusMessages;
-use crate::foundation::tool::mcp::task::{McpTaskClientCapabilities, McpTaskState};
+use crate::tools::mcp::task::mcp_task_rpc_steps as rpc_steps;
+use crate::tools::mcp::task::mcp_task_status::McpTaskStatus;
+use crate::tools::mcp::task::McpTaskStatusMessages;
+use crate::tools::mcp::task::{McpTaskClientCapabilities, McpTaskState};
 
 /// Minimum poll interval (ms) - mirrors Java `MIN_POLL_MS`. Caps the
 /// `awaitInputContent` busy-poll cadence.

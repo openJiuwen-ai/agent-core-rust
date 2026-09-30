@@ -46,14 +46,14 @@ use crate::duplexagent::react::context_write_phase::ContextWritePhase;
 use crate::duplexagent::react::react_runtime_config::ReactRuntimeConfig;
 use crate::duplexagent::schema::react_round_context as rrc;
 use crate::duplexagent::ua::{NoOpUaCommitListener, UaCommitListener};
-use crate::foundation::llm::message::AssistantMessage;
-use crate::foundation::llm::message::BaseMessage;
-use crate::foundation::llm::message::ToolMessage;
-use crate::foundation::llm::model::Model;
-use crate::foundation::llm::tool_call::ToolCall;
+use crate::models::message::AssistantMessage;
+use crate::models::message::BaseMessage;
+use crate::models::message::ToolMessage;
+use crate::models::model::Model;
+use crate::models::tool_call::ToolCall;
 #[cfg(test)]
-use crate::foundation::llm::usage::UsageMetadata;
-use crate::foundation::tool::tool_info::ToolInfo;
+use crate::models::usage::UsageMetadata;
+use crate::tools::tool_info::ToolInfo;
 use crate::single_agent::base::BaseAgent;
 use crate::single_agent::rail::{AgentCallbackContext, AgentCallbackEvent, InvokeInputs};
 use crate::single_agent::react_agent_config::ReActAgentConfig;
@@ -62,7 +62,7 @@ use crate::single_agent::react_agent_config::ReActAgentConfig;
 use crate::controller::schema::event::InputEvent;
 use crate::duplexagent::matcher::coordinator::llm_pending_result::LlmPendingResult;
 use crate::duplexagent::matcher::matcher_query_utils::MatcherQueryUtils;
-use crate::foundation::llm::message::UserMessage;
+use crate::models::message::UserMessage;
 
 /// Session global flag: `llm_output` chunks were written during this ReAct run.
 /// Mirrors Java `ReactLoop.REACT_LLM_OUTPUT_STREAMED`.
@@ -1591,9 +1591,9 @@ mod tests {
     use crate::context_engine::context_engine_config::ContextEngineConfig;
     use crate::controller::schema::data_frame::DataFrame;
     use crate::controller::schema::event::{Event, EventType};
-    use crate::foundation::llm::chunk::AssistantMessageChunk;
-    use crate::foundation::llm::client::BaseModelClient;
-    use crate::foundation::llm::model_request_config::ModelClientConfig;
+    use crate::models::chunk::AssistantMessageChunk;
+    use crate::models::client::BaseModelClient;
+    use crate::models::model_request_config::ModelClientConfig;
     use crate::session::agent_session::AgentSessionApi;
     use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
     use async_trait::async_trait;

@@ -3,9 +3,9 @@
 //!
 //! Mirrors Java `com.openjiuwen.core.duplexagent.react.reactloop.ReactToolInvoke`.
 
-use crate::foundation::llm::message::{BaseMessage, ToolMessage};
-use crate::foundation::llm::tool_call::ToolCall;
-use crate::foundation::tool::tool_info::ToolInfo;
+use crate::models::message::{BaseMessage, ToolMessage};
+use crate::models::tool_call::ToolCall;
+use crate::tools::tool_info::ToolInfo;
 use crate::single_agent::rail::AgentCallbackContext;
 
 use super::react_loop_stream_support as stream;
@@ -176,14 +176,14 @@ pub(crate) fn tool_message_to_base(tm: &ToolMessage) -> BaseMessage {
 mod tests_moved {
     use super::*;
     use crate::duplexagent::react::react_loop::ReactLoop;
-    use crate::foundation::llm::message::BaseMessage;
-    use crate::foundation::llm::tool_call::ToolCall;
-    use crate::foundation::tool::tool_info::ToolInfo;
+    use crate::models::message::BaseMessage;
+    use crate::models::tool_call::ToolCall;
+    use crate::tools::tool_info::ToolInfo;
     use ::serde_json::Value;
 
     /// Build a `BaseMessage` literal for tests (all roles are one struct).
-    fn msg(role: &str, content: &str) -> crate::foundation::llm::message::BaseMessage {
-        crate::foundation::llm::message::BaseMessage {
+    fn msg(role: &str, content: &str) -> crate::models::message::BaseMessage {
+        crate::models::message::BaseMessage {
             role: role.to_string(),
             content: Value::String(content.to_string()),
             name: None,

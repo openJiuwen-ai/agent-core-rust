@@ -21,8 +21,8 @@ use crate::context_engine::processor::base::{
     ContextProcessor, OffloadType, ProcessResult, ProcessorContext,
 };
 use crate::context_engine::schema::ContextEvent;
-use crate::foundation::llm::message::BaseMessage;
-use crate::foundation::llm::tool_call::ToolCall;
+use crate::models::message::BaseMessage;
+use crate::models::tool_call::ToolCall;
 
 /// Configuration for [`MessageOffloader`]. Mirrors Java `MessageOffloaderConfig`.
 #[derive(Debug, Clone, serde::Deserialize)]

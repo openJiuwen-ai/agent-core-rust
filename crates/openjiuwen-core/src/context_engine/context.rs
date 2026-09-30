@@ -14,8 +14,8 @@ use crate::context_engine::schema::{
     ContextStats, ContextWindow, OffloadCapableContext, StatefulContext,
 };
 use crate::context_engine::token::TokenCounter;
-use crate::foundation::llm::message::BaseMessage;
-use crate::foundation::tool::tool_info::ToolInfo;
+use crate::models::message::BaseMessage;
+use crate::tools::tool_info::ToolInfo;
 use crate::sys_operation::runtime::SysOperationRuntime;
 
 /// Model context — holds conversation history and manages context window.
@@ -673,7 +673,7 @@ impl StatefulContext for ModelContext {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foundation::llm::message::BaseMessage;
+    use crate::models::message::BaseMessage;
     use async_trait::async_trait;
 
     #[test]

@@ -55,14 +55,14 @@ use crate::duplexagent::schema::async_delegation_bridge::AsyncDelegationBridge;
 use crate::duplexagent::schema::deferred_a2a_handoff_settle;
 use crate::duplexagent::schema::pending_remote_delegation_keys::PendingRemoteDelegationKeys;
 use crate::duplexagent::schema::result_type_keys::ResultTypeKeys;
-use crate::foundation::tool::mcp::client::sdk_mcp_tool_result_mapper as result_mapper;
-use crate::foundation::tool::mcp::mcp_invoke_result_normalizer as normalizer;
-use crate::foundation::tool::mcp::task::{
+use crate::tools::mcp::client::sdk_mcp_tool_result_mapper as result_mapper;
+use crate::tools::mcp::mcp_invoke_result_normalizer as normalizer;
+use crate::tools::mcp::task::{
     McpTaskClientCapabilities, McpTaskSupportMode, McpTaskToolCard,
 };
-use crate::foundation::tool::mcp::McpClient;
-use crate::foundation::tool::tool_card::Tool;
-use crate::foundation::tool::tool_card::ToolCard;
+use crate::tools::mcp::McpClient;
+use crate::tools::tool_card::Tool;
+use crate::tools::tool_card::ToolCard;
 use crate::session::agent_session::TaskScopedAgentSessionApi;
 
 /// Typed kwargs for [`AsyncMcpTool::invoke_with_kwargs`]. Mirrors the Java
@@ -217,7 +217,7 @@ impl AsyncMcpTool {
         let request_meta = kwargs.request_meta.clone();
         let timeout = kwargs
             .timeout
-            .unwrap_or(crate::foundation::tool::mcp::NO_TIMEOUT);
+            .unwrap_or(crate::tools::mcp::NO_TIMEOUT);
 
         let raw_result = if self.requires_task_mode(&kwargs) {
             let controller = kwargs
@@ -674,7 +674,7 @@ mod tests {
 
     fn make_tool(card_server_id: &str, task_support: Option<&str>) -> AsyncMcpTool {
         // Minimal stub tool — client/task_client not exercised by requires_task_mode.
-        use crate::foundation::tool::mcp::McpToolCard;
+        use crate::tools::mcp::McpToolCard;
         use async_trait::async_trait;
         struct NullClient;
         #[async_trait]
@@ -688,7 +688,7 @@ mod tests {
             async fn list_tools(
                 &self,
                 _timeout: f32,
-            ) -> Result<Vec<crate::foundation::tool::mcp::McpToolCard>, BaseError> {
+            ) -> Result<Vec<crate::tools::mcp::McpToolCard>, BaseError> {
                 Ok(Vec::new())
             }
             async fn call_tool(
@@ -696,7 +696,7 @@ mod tests {
                 _t: &str,
                 _a: &Value,
                 _t2: f32,
-            ) -> Result<crate::foundation::tool::mcp::McpToolResult, BaseError> {
+            ) -> Result<crate::tools::mcp::McpToolResult, BaseError> {
                 unreachable!()
             }
             fn server_path(&self) -> &str {
@@ -720,20 +720,20 @@ mod tests {
                 _: &Value,
                 _: Option<&Value>,
                 _: f32,
-            ) -> Result<crate::foundation::tool::mcp::task::McpTaskState, BaseError> {
+            ) -> Result<crate::tools::mcp::task::McpTaskState, BaseError> {
                 unreachable!()
             }
             async fn get_task(
                 &self,
                 _: &str,
-            ) -> Result<crate::foundation::tool::mcp::task::McpTaskState, BaseError> {
+            ) -> Result<crate::tools::mcp::task::McpTaskState, BaseError> {
                 unreachable!()
             }
             async fn submit_task_result(
                 &self,
                 _: &str,
                 _: &Value,
-            ) -> Result<crate::foundation::tool::mcp::task::McpTaskState, BaseError> {
+            ) -> Result<crate::tools::mcp::task::McpTaskState, BaseError> {
                 unreachable!()
             }
             async fn fetch_final_result(&self, _: &str) -> Result<Value, BaseError> {

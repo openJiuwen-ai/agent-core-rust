@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::foundation::llm::tool_call::ToolCall;
+use crate::models::tool_call::ToolCall;
 
 /// Request payload describing a pending tool interruption.
 ///

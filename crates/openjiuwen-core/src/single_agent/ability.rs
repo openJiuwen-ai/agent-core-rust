@@ -3,12 +3,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::common::exception::{build_error, BaseError, StatusCode};
-use crate::foundation::llm::message::ToolMessage;
-use crate::foundation::llm::tool_call::ToolCall;
-use crate::foundation::tool::tool_card::{Tool, ToolCard};
-use crate::foundation::tool::tool_info::ToolInfo;
+use crate::models::message::ToolMessage;
+use crate::models::tool_call::ToolCall;
+use crate::tools::tool_card::{Tool, ToolCard};
+use crate::tools::tool_info::ToolInfo;
 use crate::operator::tool_call::{ToolExecutionResult, ToolExecutor, ToolRegistry};
-use crate::runner::runner::Runner;
 use crate::session::session::Session;
 use crate::session::session_api::SessionApi;
 use crate::single_agent::ability_execution_error::AbilityExecutionError;
@@ -414,7 +413,7 @@ impl AbilityManager for BaseAbilityManager {
             } else if self.allow_global_tools {
                 // Hold the read guard only long enough to clone the Arc, then
                 // drop it before invoking (never await while holding the lock).
-                let mgr = Runner::global();
+                let mgr = crate::global_tool_registry::global();
                 let guard = mgr.read().await;
                 guard.get_tool(tool_name)
             } else {
@@ -502,7 +501,7 @@ impl AbilityManager for BaseAbilityManager {
         let tool: Option<Arc<dyn Tool>> = if let Some(t) = self.tool_instances.get(tool_name) {
             Some(Arc::clone(t))
         } else if self.allow_global_tools {
-            let mgr = Runner::global();
+            let mgr = crate::global_tool_registry::global();
             let guard = mgr.read().await;
             // java honors a `tag` for tagged lookups; the rust ResourceMgr
             // `get_tool` is name-only (tag dispatch not sunk), so the tag is
@@ -688,9 +687,11 @@ impl ToolExecutor for BaseAbilityManager {
 
 #[cfg(test)]
 mod tests {
+    use crate::runner::Runner;
+
     use super::*;
-    use crate::foundation::tool::function::LocalFunction;
-    use crate::foundation::tool::tool_card::ToolCard;
+    use crate::tools::function::LocalFunction;
+    use crate::tools::tool_card::ToolCard;
 
     #[test]
     fn ability_manager_add() {
@@ -756,6 +757,9 @@ mod tests {
 
     #[tokio::test]
     async fn ability_manager_execute_tool_not_found() {
+        // 全局工具注册表为显式初始化（不再随 Runner::global() 惰性创建），
+        // 本测试走全局兜底分支，须先初始化。
+        Runner::global();
         let mgr = BaseAbilityManager::new();
         let tc = ToolCall::new("tc1", "missing", "{}");
         let ctx = AgentCallbackContext::new();
@@ -919,6 +923,8 @@ mod tests {
 
     #[tokio::test]
     async fn execute_single_tool_call_not_found_yields_ability_error() {
+        // 同上：先初始化全局注册表再走全局兜底分支。
+        Runner::global();
         let mgr = BaseAbilityManager::new();
         let tc = ToolCall::new("tc1", "nope", "{}");
         let err = mgr

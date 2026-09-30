@@ -231,6 +231,9 @@ async fn execute_with_empty_list_returns_empty() {
 async fn execute_single_tool_call_not_found() {
     // Java `testExecuteSingleToolCallNotFound` / NullArguments / BlankArguments /
     // InvalidJson：工具未注册 → AbilityExecutionError。
+    // 全局工具注册表改为显式初始化（不再随 Runner::global() 惰性创建），
+    // 本测试走全局兜底分支，须先初始化。
+    openjiuwen_core::runner::Runner::global();
     let mgr = BaseAbilityManager::new();
     for args in ["{}", "", "   ", "not json"] {
         let tc = ToolCall::new("tc-1", "nonexistent-tool", args);

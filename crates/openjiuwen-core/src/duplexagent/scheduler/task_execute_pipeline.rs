@@ -42,9 +42,9 @@ use crate::duplexagent::schema::deferred_a2a_handoff_settle as deferred_a2a_sett
 use crate::duplexagent::schema::in_flight_delegation_keys::InFlightDelegationKeys;
 use crate::context_engine::engine::ContextEngine;
 use crate::duplexagent::react::background_completion_policy::BackgroundCompletionPolicy;
-use crate::foundation::llm::message::BaseMessage;
+use crate::models::message::BaseMessage;
 use crate::session::agent_session::TaskScopedAgentSessionApi;
-use crate::session::checkpointer::SessionSnapshot;
+use crate::store::checkpoint::SessionSnapshot;
 
 /// Mirrors the Java `TaskExecutePipeline` — owns the execute path only.
 pub struct TaskExecutePipeline {

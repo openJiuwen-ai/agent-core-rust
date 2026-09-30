@@ -17,7 +17,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 use crate::common::exception::BaseError;
-use crate::foundation::tool::Tool;
+use crate::tools::Tool;
 use crate::session::SessionApi;
 
 /// Router-mode executor for tool-call batches (Java
@@ -73,7 +73,7 @@ mod tests {
             ) -> Result<ToolExecutionResult, BaseError> {
                 Ok(ToolExecutionResult {
                     result: Value::Null,
-                    tool_message: crate::foundation::llm::message::ToolMessage::new("id", ""),
+                    tool_message: crate::models::message::ToolMessage::new("id", ""),
                 })
             }
         }

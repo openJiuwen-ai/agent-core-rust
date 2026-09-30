@@ -9,11 +9,11 @@
 //! and `UaCommitHelper::commit_ua_pair` both take `&BaseMessage`, so no
 //! subclass bridging is needed.
 //!
-//! `Task` lives in `controller::task`; `ToolCall` in `foundation::llm`.
+//! `Task` lives in `controller::task`; `ToolCall` in `models`.
 
 use crate::controller::task::Task;
-use crate::foundation::llm::tool_call::ToolCall;
-use crate::foundation::llm::BaseMessage;
+use crate::models::tool_call::ToolCall;
+use crate::models::BaseMessage;
 use serde_json::Value;
 
 use super::match_context::MatchContext;

@@ -68,11 +68,11 @@ use crate::duplexagent::schema::remote_delegation_progress_query_formatter::Remo
 use crate::duplexagent::ua::{
     NoOpUaCommitListener, SessionUaGate, UaCommitListener, UaGateListener,
 };
-use crate::foundation::llm::message::BaseMessage;
+use crate::models::message::BaseMessage;
 use crate::session::agent_session::{
     AgentSessionApi, SessionStreamRefRegistry, TaskScopedAgentSessionApi,
 };
-use crate::session::checkpointer::SessionSnapshot;
+use crate::store::checkpoint::SessionSnapshot;
 use crate::session::stream::OutputSchema;
 use crate::single_agent::ability::BaseAbilityManager;
 use crate::single_agent::agent_card::AgentCard;
@@ -1615,7 +1615,7 @@ mod tests {
     use crate::controller::modules::event_handler::EventHandlerInput;
     use crate::duplexagent::matcher::match_context::MatchContext;
     use crate::duplexagent::matcher::AbstractTaskMatcher;
-    use crate::foundation::llm::ToolCall;
+    use crate::models::ToolCall;
     use crate::single_agent::ability::AbilityManager;
     use async_trait::async_trait;
     use serde_json::{json, Value};
@@ -1632,10 +1632,10 @@ mod tests {
     use crate::duplexagent::schema::synthetic_ta_content::{
         DefaultInFlightPlaceholderFormatter, InFlightPlaceholderFormatter,
     };
-    use crate::foundation::llm::{
+    use crate::models::{
         AssistantMessage, AssistantMessageChunk, BaseModelClient, Model, ModelClientConfig,
     };
-    use crate::foundation::tool::tool_info::ToolInfo;
+    use crate::tools::tool_info::ToolInfo;
     use crate::single_agent::react_agent_config::ReActAgentConfig;
     use futures::stream::Stream;
     use std::pin::Pin;
@@ -2048,7 +2048,7 @@ mod tests {
         async fn invoke(
             &self,
             _model: &str,
-            _messages: &[crate::foundation::llm::BaseMessage],
+            _messages: &[crate::models::BaseMessage],
             _tools: Option<&[ToolInfo]>,
         ) -> Result<AssistantMessage, BaseError> {
             Ok(self.response.clone())
@@ -2056,7 +2056,7 @@ mod tests {
         fn stream(
             &self,
             _model: &str,
-            _messages: &[crate::foundation::llm::BaseMessage],
+            _messages: &[crate::models::BaseMessage],
             _tools: Option<&[ToolInfo]>,
         ) -> Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>> {
             Box::pin(futures::stream::empty())

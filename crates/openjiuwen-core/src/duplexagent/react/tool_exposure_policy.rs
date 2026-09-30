@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use crate::foundation::tool::tool_info::ToolInfo;
+use crate::tools::tool_info::ToolInfo;
 
 /// Mirror Java `ToolExposurePolicy.Mode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

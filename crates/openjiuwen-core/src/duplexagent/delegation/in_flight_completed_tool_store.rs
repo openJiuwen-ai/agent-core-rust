@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use crate::foundation::llm::message::BaseMessage;
+use crate::models::message::BaseMessage;
 
 /// Process-wide store; all access is via associated functions.
 pub struct InFlightCompletedToolStore {
@@ -137,7 +137,7 @@ impl InFlightCompletedToolStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foundation::llm::message::BaseMessage;
+    use crate::models::message::BaseMessage;
     use serde_json::Value;
 
     fn tool_msg(call_id: &str, content: &str) -> BaseMessage {

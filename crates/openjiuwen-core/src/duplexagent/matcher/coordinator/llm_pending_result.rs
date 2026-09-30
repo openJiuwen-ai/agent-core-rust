@@ -12,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::context_engine::context::ModelContext;
 use crate::controller::schema::event::Event;
 use crate::controller::task::Task;
-use crate::foundation::llm::{AssistantMessage, UserMessage};
+use crate::models::{AssistantMessage, UserMessage};
 
 #[derive(Clone)]
 pub struct LlmPendingResult {
@@ -100,7 +100,7 @@ fn now_millis() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foundation::llm::tool_call::ToolCall;
+    use crate::models::tool_call::ToolCall;
 
     fn ctx() -> ModelContext {
         ModelContext::new("s1", 200)

@@ -11,8 +11,8 @@ use openjiuwen_core::controller::DataFrame;
 use openjiuwen_core::tools::ToolCard;
 // `RustRunnerConfig` is consumed only by the ohos-gated `runner_set_config_cb`.
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::runner::runner_config::RunnerConfig as RustRunnerConfig;
-use openjiuwen_core::runner::runner::Runner;
+use openjiuwen_core::common::runner_config::RunnerConfig as RustRunnerConfig;
+use openjiuwen_core::runner::Runner;
 
 // ============================================================
 // Pure-logic helpers (host-testable — no NAPI FFI)
@@ -247,7 +247,7 @@ mod register_callback_tool_tests {
     use super::*;
     use openjiuwen_core::common::exception::BaseError;
     use openjiuwen_core::tools::ToolCard;
-    use openjiuwen_core::runner::base::TagMatchStrategy;
+    use openjiuwen_core::common::TagMatchStrategy;
 
     struct MockTool {
         card: ToolCard,

@@ -7,7 +7,7 @@
 //!
 //! Invoked only when the session has no persisted `context` state yet.
 
-use crate::foundation::llm::BaseMessage;
+use crate::models::BaseMessage;
 use crate::session::agent_session::AgentSessionApi;
 
 /// Seed history loader. Returns user/assistant/tool messages only (no system),

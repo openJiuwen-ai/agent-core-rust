@@ -49,7 +49,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 #[cfg_attr(not(target_env = "ohos"), allow(unused_imports))]
-use openjiuwen_core::extension::a2a::{A2aClient, A2aClientConfig, A2aEvent, A2aEventStream};
+use openjiuwen_core::a2a::{A2aClient, A2aClientConfig, A2aEvent, A2aEventStream};
 
 // ============================================================
 // Registry + pure-logic helpers (host-testable — no NAPI FFI)
@@ -210,7 +210,7 @@ mod tests {
     #[test]
     fn stream_channel_bridge_pull_mode() {
         use openjiuwen_core::common::exception::BaseError;
-        use openjiuwen_core::extension::a2a::A2aEvent;
+        use openjiuwen_core::a2a::A2aEvent;
         use serde_json::json;
 
         // A mock driver loop identical to spawn_stream_driver's body, run on
@@ -344,7 +344,7 @@ pub unsafe extern "C" fn a2a_create_cb(env: napi_env, info: napi_callback_info) 
             return int64_value(env, 0);
         }
     };
-    let client = openjiuwen_core::extension::a2a::build_client(config);
+    let client = openjiuwen_core::a2a::build_client(config);
     int64_value(env, register(client) as i64)
 }
 
@@ -567,7 +567,7 @@ pub unsafe extern "C" fn a2a_poll_event_cb(env: napi_env, info: napi_callback_in
             // transformer::client_event_to_map (so ArkTS doesn't need the
             // SDK's ClientEvent mapper — the native poll already returns the
             // mapped form).
-            let mapped = openjiuwen_core::extension::a2a::transformer::client_event_to_map(&ev);
+            let mapped = openjiuwen_core::a2a::transformer::client_event_to_map(&ev);
             ok_or_err(env, &mapped)
         }
         PollOutcome::Event(Err(msg)) => napi_error_json(env, &msg, ERR_A2A),
@@ -641,7 +641,7 @@ pub unsafe extern "C" fn a2a_fetch_agent_card_cb(
         let _ = napi_get_value_int64(env, argv[3], &mut tsecs);
     }
     let result = TOKIO_RUNTIME.block_on(async {
-        openjiuwen_core::extension::a2a::discovery::fetch_well_known_agent_card(
+        openjiuwen_core::a2a::discovery::fetch_well_known_agent_card(
             &base,
             path.as_deref(),
             auth_headers.as_ref(),
@@ -675,7 +675,7 @@ pub unsafe extern "C" fn a2a_merge_events_cb(env: napi_env, info: napi_callback_
             }
         }
     };
-    let merged = openjiuwen_core::extension::a2a::transformer::merge_raw_events(&events);
+    let merged = openjiuwen_core::a2a::transformer::merge_raw_events(&events);
     ok_or_err(env, &merged)
 }
 
@@ -690,7 +690,7 @@ pub unsafe extern "C" fn a2a_from_a2a_response_cb(
     let argc = read_args(env, info, &mut argv);
     let raw = if argc >= 1 { extract_string(env, argv[0]) } else { String::new() };
     let value = parse_json_value(&raw);
-    let result = openjiuwen_core::extension::a2a::transformer::from_a2a_response(&value);
+    let result = openjiuwen_core::a2a::transformer::from_a2a_response(&value);
     ok_or_err(env, &result)
 }
 
@@ -706,7 +706,7 @@ pub unsafe extern "C" fn a2a_resolve_service_base_url_cb(
     let argc = read_args(env, info, &mut argv);
     let raw = if argc >= 1 { extract_string(env, argv[0]) } else { String::new() };
     let card = parse_json_value(&raw);
-    match openjiuwen_core::extension::a2a::transformer::resolve_service_base_url(&card) {
+    match openjiuwen_core::a2a::transformer::resolve_service_base_url(&card) {
         Ok(base) => new_string(env, &base),
         Err(_) => std::ptr::null_mut(),
     }
@@ -722,7 +722,7 @@ pub unsafe extern "C" fn a2a_normalize_json_rpc_url_cb(
     let mut argv: [napi_value; 1] = [std::ptr::null_mut(); 1];
     let argc = read_args(env, info, &mut argv);
     let raw = if argc >= 1 { extract_string(env, argv[0]) } else { String::new() };
-    let normalized = openjiuwen_core::extension::a2a::transformer::normalize_json_rpc_url(&raw);
+    let normalized = openjiuwen_core::a2a::transformer::normalize_json_rpc_url(&raw);
     new_string(env, &normalized)
 }
 
@@ -743,11 +743,11 @@ pub unsafe extern "C" fn a2a_from_agent_card_cb(
         Ok(v) => v,
         Err(e) => return napi_error_json(env, &format!("cardJson parse failed: {e}"), ERR_A2A),
     };
-    let typed = match openjiuwen_core::extension::a2a::transformer::to_agent_card(&card) {
+    let typed = match openjiuwen_core::a2a::transformer::to_agent_card(&card) {
         Ok(c) => c,
         Err(e) => return napi_error_json(env, &e.to_string(), ERR_A2A),
     };
-    let map = openjiuwen_core::extension::a2a::transformer::from_agent_card(&typed);
+    let map = openjiuwen_core::a2a::transformer::from_agent_card(&typed);
     ok_or_err(env, &map)
 }
 
@@ -771,7 +771,7 @@ pub unsafe extern "C" fn a2a_build_send_message_request_cb(
             }
         }
     };
-    match openjiuwen_core::extension::a2a::transformer::build_send_message_request_map(&inputs) {
+    match openjiuwen_core::a2a::transformer::build_send_message_request_map(&inputs) {
         Ok(map) => ok_or_err(env, &map),
         Err(e) => napi_error_json(env, &e.to_string(), ERR_A2A),
     }
@@ -797,7 +797,7 @@ pub unsafe extern "C" fn a2a_from_a2a_message_cb(
             }
         }
     };
-    match openjiuwen_core::extension::a2a::transformer::from_a2a_message(&message) {
+    match openjiuwen_core::a2a::transformer::from_a2a_message(&message) {
         Ok(inputs) => ok_or_err(env, &inputs),
         Err(e) => napi_error_json(env, &e.to_string(), ERR_A2A),
     }
@@ -823,7 +823,7 @@ pub unsafe extern "C" fn a2a_extract_text_from_parts_cb(
     } else {
         serde_json::Value::String(raw.clone())
     };
-    match openjiuwen_core::extension::a2a::transformer::extract_text_from_parts_pub(&value) {
+    match openjiuwen_core::a2a::transformer::extract_text_from_parts_pub(&value) {
         Some(text) => new_string(env, &text),
         None => new_string(env, ""),
     }
@@ -839,7 +839,7 @@ pub unsafe extern "C" fn a2a_append_json_rpc_path_cb(
     let mut argv: [napi_value; 1] = [std::ptr::null_mut(); 1];
     let argc = read_args(env, info, &mut argv);
     let raw = if argc >= 1 { extract_string(env, argv[0]) } else { String::new() };
-    let out = openjiuwen_core::extension::a2a::transformer::append_json_rpc_path(&raw);
+    let out = openjiuwen_core::a2a::transformer::append_json_rpc_path(&raw);
     new_string(env, &out)
 }
 } // end mod napi_a2a_surface (ohos-gated)

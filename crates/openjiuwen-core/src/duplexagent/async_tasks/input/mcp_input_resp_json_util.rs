@@ -17,7 +17,7 @@ use serde_json::{Map, Value};
 use crate::duplexagent::async_tasks::input::mcp_input_resp_completion::McpInputRespCompletion;
 use crate::duplexagent::async_tasks::input::mcp_pending_input_registry::McpPendingInputRegistry;
 use crate::duplexagent::async_tasks::input::mcp_pending_input_resume_guard;
-use crate::foundation::tool::mcp::task::McpTaskClientCapabilities;
+use crate::tools::mcp::task::McpTaskClientCapabilities;
 
 /// Validate `input_resp` against a waiting pending entry and complete the
 /// registry — mirrors Java `tryCompletePending(Map, String,
@@ -235,9 +235,9 @@ mod tests {
     use crate::common::exception::{build_error, StatusCode};
     use crate::duplexagent::async_tasks::api::mcp_async_task_contracts::McpAsyncTaskContracts;
     use crate::duplexagent::async_tasks::input::PendingMcpInput;
-    use crate::foundation::tool::mcp::task::mcp_task_state::McpTaskState;
-    use crate::foundation::tool::mcp::task::McpTaskStatus;
-    use crate::foundation::tool::mcp::task::mcp_elicit_support::form_request;
+    use crate::tools::mcp::task::mcp_task_state::McpTaskState;
+    use crate::tools::mcp::task::McpTaskStatus;
+    use crate::tools::mcp::task::mcp_elicit_support::form_request;
     use async_trait::async_trait;
     use serde_json::json;
     fn extract_content_object_scalar_and_empty() {

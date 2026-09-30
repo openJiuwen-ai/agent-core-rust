@@ -4,7 +4,7 @@
 //! (Java record). The result payload is carried as an opaque `serde_json::Value`
 //! (Java `Object`); the tool message is a typed [`ToolMessage`].
 
-use crate::foundation::llm::message::ToolMessage;
+use crate::models::message::ToolMessage;
 use serde_json::Value;
 
 /// Result wrapper for router-mode tool execution (Java `ToolExecutionResult` record).

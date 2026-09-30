@@ -41,8 +41,8 @@ use crate::duplexagent::ua::ua_commit_helper::{
     commit_ta_pair, commit_ua_pair, commit_ua_pair_text,
 };
 use crate::duplexagent::ua::UaCommitListener;
-use crate::foundation::llm::message::ToolMessage;
-use crate::foundation::llm::{BaseMessage, ToolCall};
+use crate::models::message::ToolMessage;
+use crate::models::{BaseMessage, ToolCall};
 use crate::session::agent_session::TaskScopedAgentSessionApi;
 use crate::session::stream::OutputSchema;
 use crate::single_agent::ability::AbilityManager;
@@ -601,7 +601,7 @@ mod tests {
     use crate::duplexagent::matcher::match_result::MatchResult;
     use crate::duplexagent::matcher::matcher_registry::MatcherRegistry;
     use crate::duplexagent::matcher::task_matcher::TaskMatcher;
-    use crate::foundation::llm::tool_call::ToolCall;
+    use crate::models::tool_call::ToolCall;
     use crate::session::agent_session::{AgentCard, TaskScopedAgentSessionApi};
     use crate::single_agent::ability::{AbilityManager, BaseAbilityManager};
 

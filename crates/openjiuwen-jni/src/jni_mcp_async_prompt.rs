@@ -10,7 +10,7 @@
 use jni::objects::{JObject, JString};
 use jni::JNIEnv;
 
-use openjiuwen_core::extension::a2a::agent_registry::get_duplex_react_agent;
+use openjiuwen_core::duplexagent::agent_registry::get_duplex_react_agent;
 
 /// Register `setDelegateResumeHintTemplate` on [`JniDuplexReActAgent`].
 pub fn register_mcp_async_prompt_methods(env: &mut JNIEnv) {
