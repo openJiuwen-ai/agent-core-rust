@@ -16,6 +16,7 @@
 //! and are re-exported here for call-site convenience.
 
 pub mod base;
+pub mod channels;
 pub mod config;
 pub mod constants;
 pub mod message;
