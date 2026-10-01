@@ -26,19 +26,19 @@ graph + workflow 完整 Rust 化。**9 个阶段 / 39 个 commit**，按依赖�
 ## 阶段 0 任务（本变更当前进度）
 
 - [x] **C01** 架构门禁（`tests/arch_graph_independence.rs`）+ `graph/mod.rs`/`workflow/mod.rs` 头注释修正（R-2/R-3 澄清）+ `docs/align/graph_workflow_pairs.tsv` + 校验脚本 + 本 openspec 变更包
-- [ ] **C02** `StatusCode` 补 `PregelGraphSuperStepExecutionError`（`common/exception.rs` 4 处编辑：变体声明 / `code()` 映射 `112104` / 名称映射 / 消息模板）
+- [x] **C02** `StatusCode` 补 `PregelGraphSuperStepExecutionError`（`common/exception.rs` 4 处编辑：变体声明 / `code()` 映射 `112104` / 名称映射 / 消息模板）
 
 ## 阶段 1 任务
 
-- [ ] **C03** `graph/store/base.rs`：`GraphState`（6 字段强类型）+ `PendingNode`/`PendingError` + async `Store` trait + `create_state` + `GraphStore` 装饰器
-- [ ] **C04** `graph/pregel/constants.rs` + `config.rs`：常量 + `PregelConfig` + `create_inner`（`0` 与 `None` 都填 10000）
-- [ ] **C05** `graph/error.rs` + `pregel/message.rs` + `pregel/base.rs`：`GraphError`（**多中断**）+ `enum Message` + `Channel`/`IRouter`/`PregelNode`/`NodeFn`/`NodeCtx`/`NodeOutcome`（改写现有 `pregel.rs`）
-- [ ] **C06** `graph/hooks.rs`：`GraphHooks` 端口（复用 `global_tool_registry` 先例）
-- [ ] **C07** `pregel/channels.rs`：**CNF barrier** + `ChannelManager`
-- [ ] **C08** `pregel/router.rs`：三个 Router + `Selector` trait
-- [ ] **C09** `pregel/builder.rs`：`BarrierSource` + `add_edge` 三分支
-- [ ] **C10** `pregel/task.rs`：`TaskExecutorPool`（FIRST_EXCEPTION + 取消）+ `NodeTask`（**引入 `tokio-util`**）
-- [ ] **C11** `pregel/engine.rs`：`PregelLoop`（五阶段 + save_state_on_error）+ `Pregel`
+- [x] **C03** `graph/store/base.rs`：`GraphState`（6 字段强类型）+ `PendingNode`/`PendingError` + async `Store` trait + `create_state` + `GraphStore` 装饰器
+- [x] **C04** `graph/pregel/constants.rs` + `config.rs`：常量 + `PregelConfig` + `create_inner`（`0` 与 `None` 都填 10000）
+- [x] **C05** `graph/error.rs` + `pregel/message.rs` + `pregel/base.rs`：`GraphError`（**多中断**）+ `enum Message` + `Channel`/`IRouter`/`PregelNode`/`NodeFn`/`NodeCtx`/`NodeOutcome`（改写现有 `pregel.rs`）
+- [x] **C06** `graph/hooks.rs`：`GraphHooks` 端口（复用 `global_tool_registry` 先例）
+- [x] **C07** `pregel/channels.rs`：**CNF barrier** + `ChannelManager`
+- [x] **C08** `pregel/router.rs`：三个 Router + `Selector` trait
+- [x] **C09** `pregel/builder.rs`：`BarrierSource` + `add_edge` 三分支
+- [x] **C10** `pregel/task.rs`：`TaskExecutorPool`（FIRST_EXCEPTION + 取消）+ `NodeTask`（**引入 `tokio-util`**）
+- [x] **C11** `pregel/engine.rs`：`PregelLoop`（五阶段 + save_state_on_error）+ `Pregel`
 
 **milestone**：§3.11 的 36 用例全绿（`test_pregel` 7 + `test_barrier_cnf` 24 + `test_channel` 3 + `test_task` 2）
 
