@@ -38,30 +38,14 @@ pub use pregel::{GraphInterrupt, Interrupt};
 pub use store::{GraphStore, GraphStoreState, InMemoryStore};
 pub use stream_actor::ActorManager;
 
-// ---- PregelConstants (Java `core.graph.pregel.PregelConstants`) ----
+// ---- PregelConstants (Python `core.graph.pregel.constants`) ----
+//
+// Re-exported at the `graph::` root for backward compatibility: `openjiuwen-capi`
+// reads `graph::MAX_RECURSIVE_LIMIT` directly. New code should prefer
+// `graph::pregel::constants::*`. `MAX_RECURSIVE_LIMIT` is `usize` here (Python's
+// limit is used as a step counter); the capi `as usize` cast remains valid.
 
-pub const START: &str = "__start__";
-pub const END: &str = "__end__";
-pub const MAX_RECURSIVE_LIMIT: i32 = 10000;
-pub const TASK_STATUS_INTERRUPT: &str = "__interrupt__";
-pub const TASK_STATUS_ERROR: &str = "__error__";
-pub const NS_SEPARATOR: &str = ":";
-pub const NS_REPLACE_CHAR: &str = "#";
-pub const NS: &str = "ns";
-pub const PARENT_NS: &str = "parent_ns";
-pub const SESSION_ID: &str = "session_id";
-pub const RECURSION_LIMIT: &str = "recursion_limit";
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pregel_constants() {
-        assert_eq!(TASK_STATUS_INTERRUPT, "__interrupt__");
-        assert_eq!(TASK_STATUS_ERROR, "__error__");
-        assert_eq!(START, "__start__");
-        assert_eq!(END, "__end__");
-        assert_eq!(MAX_RECURSIVE_LIMIT, 10000);
-    }
-}
+pub use pregel::constants::{
+    END, MAX_RECURSIVE_LIMIT, NS, NS_REPLACE_CHAR, NS_SEPARATOR, PARENT_NS, RECURSION_LIMIT,
+    SESSION_ID, START, TASK_STATUS_ERROR, TASK_STATUS_INTERRUPT,
+};
