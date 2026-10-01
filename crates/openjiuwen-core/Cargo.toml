@@ -10,6 +10,8 @@ description = "Rust rewrite of openjiuwen.core — agent framework for embedded 
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
+# CancellationToken —— pregel 节点任务的协作式取消（见 workspace 表注释）。
+tokio-util = { workspace = true }
 reqwest = { workspace = true }
 # 0.13, alias — only extension::a2a::http uses it (SDK-facing client). See the
 # workspace manifest for why the two versions coexist.

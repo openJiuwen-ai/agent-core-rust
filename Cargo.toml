@@ -23,6 +23,11 @@ rust-version = "1.75"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
+# tokio-util: CancellationToken —— 图引擎的协作式取消。
+# Python 用 asyncio.Task.cancel()（CancelledError 在 await 点抛出）；Rust 由
+# NodeTask 在节点体外套 select! 检查 token：取消即丢弃节点 future，任务以
+# GraphError::Cancelled 结束，由 TaskExecutorPool 记为 __error__。
+tokio-util = { version = "0.7", features = ["rt"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "system-proxy"] }
 # reqwest 0.13 under an alias, ONLY for handing a pre-configured client to the
 # a2a-client-lf / a2a-server-lf SDKs (and rmcp), which depend on 0.13 — its

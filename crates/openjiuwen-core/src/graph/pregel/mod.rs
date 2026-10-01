@@ -8,9 +8,13 @@
 //! - [`message`] — `Message` (Python's `Message` / `TriggerMessage` /
 //!   `BarrierMessage` hierarchy as one tagged enum).
 //! - [`base`] — `Channel` / `IRouter` / `PregelNode` / `NodeFn` / `NodeOutcome`.
+//! - [`channels`] — `TriggerChannel` / `BarrierChannel` (CNF barrier) /
+//!   `ChannelManager`.
+//! - [`router`] — `StaticRouter` / `BarrierRouter` / `ConditionalRouter`.
+//! - [`task`] — `TaskExecutorPool` / `NodeTask` (one super-step's execution).
 //!
-//! The remaining sub-modules (channels / router / builder / task / engine) land
-//! in subsequent commits; see the porting design doc §11.7.
+//! The remaining sub-modules (builder / engine) land in subsequent commits; see
+//! the porting design doc §11.7.
 //!
 //! `Interrupt` / `GraphInterrupt` / `GraphError` live in [`crate::graph::error`]
 //! and are re-exported here for call-site convenience.
@@ -21,6 +25,7 @@ pub mod config;
 pub mod constants;
 pub mod message;
 pub mod router;
+pub mod task;
 
 // Re-export the error model (its canonical home is `crate::graph::error`).
 pub use crate::graph::error::{GraphError, GraphInterrupt, Interrupt};
@@ -29,3 +34,4 @@ pub use crate::graph::error::{GraphError, GraphInterrupt, Interrupt};
 pub use base::{Channel, ChannelSnapshot, IRouter, NodeCtx, NodeFn, NodeOutcome, PregelNode};
 pub use config::PregelConfig;
 pub use message::Message;
+pub use task::{NodeTask, TaskExecutorPool};
