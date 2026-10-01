@@ -13,14 +13,17 @@
 //! - [`router`] — `StaticRouter` / `BarrierRouter` / `ConditionalRouter`.
 //! - [`task`] — `TaskExecutorPool` / `NodeTask` (one super-step's execution).
 //! - [`engine`] — `PregelLoop` (super-step loop) / `Pregel` (runnable graph).
+//! - [`builder`] — `PregelBuilder` (assembly DSL; mirrors the upstream layout).
 //!
-//! The remaining sub-module (builder) lands in a subsequent commit; see the
-//! porting design doc §11.7.
+//! The Python package's files are all ported (design doc §11.7, phase 1);
+//! what remains for later phases are the store implementations and the layers
+//! above (`executable` / `vertex` / `graph` / `workflow`).
 //!
 //! `Interrupt` / `GraphInterrupt` / `GraphError` live in [`crate::graph::error`]
 //! and are re-exported here for call-site convenience.
 
 pub mod base;
+pub mod builder;
 pub mod channels;
 pub mod config;
 pub mod constants;
@@ -34,6 +37,7 @@ pub use crate::graph::error::{GraphError, GraphInterrupt, Interrupt};
 
 // Re-export the abstractions so `graph::pregel::X` reads like the Python package.
 pub use base::{Channel, ChannelSnapshot, IRouter, NodeCtx, NodeFn, NodeOutcome, PregelNode};
+pub use builder::{BarrierSource, EdgeEnd, EdgeStart, PregelBuilder};
 pub use config::PregelConfig;
 pub use engine::{AfterStep, Pregel, PregelLoop, PregelRunOutcome};
 pub use message::Message;
