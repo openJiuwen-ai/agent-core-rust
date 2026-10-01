@@ -31,9 +31,9 @@ graph/store/inmemory.py	graph/store/inmemory.rs	aligned
 graph/store/serde.py	-	noport
 
 # ===== graph 根（阶段 3/5）=====
-graph/executable.py	graph/executable.rs	planned
-graph/base.py	graph/executable.rs	planned
-graph/atomic_node.py	graph/executable.rs	planned
+graph/executable.py	graph/executable.rs	aligned
+graph/base.py	graph/executable.rs	aligned
+graph/atomic_node.py	graph/executable.rs	aligned
 graph/vertex.py	graph/vertex.rs	planned
 graph/graph.py	graph/graph.rs	planned
 graph/graph_state.py	-	noport
@@ -47,8 +47,8 @@ graph/visualization/drawable.py	workflow/visualization/drawable.rs	planned
 
 # ===== Rust 侧新增（Python 无逐文件对应）=====
 -	graph/io.rs	planned
--	graph/error.rs	planned
--	graph/hooks.rs	planned
+-	graph/error.rs	aligned
+-	graph/hooks.rs	aligned
 -	graph/stream_topology.rs	planned
 
 # ===== 既有 Rust 骨架（被目录化替换）=====

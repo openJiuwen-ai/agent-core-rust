@@ -20,6 +20,8 @@
 //! # Layout
 //!
 //! Sub-modules mirror the upstream sub-packages:
+//! - [`executable`] — component contract (`Executable` + `ExecutableGraph` +
+//!   atomic nodes, `executable.py`/`base.py`/`atomic_node.py`).
 //! - [`pregel`] — BSP execution engine (`pregel/`).
 //! - [`store`] — graph state persistence (`store/`).
 //! - [`stream_actor`] — inter-node streaming (`stream_actor/`).
@@ -31,12 +33,19 @@
 //! (`ComponentAbility` / `CompIOConfig`) live here in [`io`], not in `workflow`.
 
 pub mod error;
+pub mod executable;
 pub mod hooks;
 pub mod pregel;
 pub mod store;
 pub mod stream_actor;
 
 pub use error::{GraphError, GraphInterrupt, Interrupt};
+// Component contract surface (C14): `Executable` + friends are re-exported at
+// the `graph::` root — the vertex/graph layers and the migrate crate consume
+// them from there.
+pub use executable::{
+    AsyncAtomicNode, AtomicNode, Executable, ExecutableGraph, GraphStream, InputValue, Router,
+};
 // `GraphState` flattened for the checkpoint consumers that already use the
 // `crate::graph::{GraphStore, GraphStoreState}` path (C13).
 pub use store::{GraphState, GraphStore, GraphStoreState, InMemoryStore};
