@@ -27,6 +27,9 @@
 //! - [`pregel`] — BSP execution engine (`pregel/`).
 //! - [`store`] — graph state persistence (`store/`).
 //! - [`stream_actor`] — inter-node streaming (`stream_actor/`).
+//! - [`stream_topology`] — the workflow spec's streaming surface as a trait
+//!   (keeps the arch gate: the manager reads the spec without referencing
+//!   `crate::workflow`).
 //! - [`vertex`] — per-node execution wrapper (`vertex.py`).
 //!
 //! # Dependency rule
@@ -42,6 +45,7 @@ pub mod io;
 pub mod pregel;
 pub mod store;
 pub mod stream_actor;
+pub mod stream_topology;
 pub mod vertex;
 
 pub use error::{GraphError, GraphInterrupt, Interrupt};
@@ -57,7 +61,8 @@ pub use io::{CompIOConfig, ComponentAbility, ExceptionConfig, NodeSpec};
 // `GraphState` flattened for the checkpoint consumers that already use the
 // `crate::graph::{GraphStore, GraphStoreState}` path (C13).
 pub use store::{GraphState, GraphStore, GraphStoreState, InMemoryStore};
-pub use stream_actor::ActorManager;
+pub use stream_actor::{ActorManager, StreamActorManager};
+pub use stream_topology::StreamTopology;
 pub use vertex::Vertex;
 
 // ---- PregelConstants (Python `core.graph.pregel.constants`) ----

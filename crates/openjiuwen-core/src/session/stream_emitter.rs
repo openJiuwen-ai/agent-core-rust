@@ -46,6 +46,11 @@ pub const END_FRAME: &str = "all streaming outputs finish";
 /// yields naturally on a full bounded channel. The close sentinel is pushed by
 /// the emitter (not the queue) so consumers reading via the iterator/output
 /// callback see exactly one END_FRAME per close.
+///
+/// `Clone` (C19): Python hands the queue object around by reference; the
+/// graph's `ActorManager::sub_workflow_stream` returns a fresh handle of the
+/// same channel (sender refcount + shared closed flag).
+#[derive(Clone)]
 pub struct AsyncStreamQueue {
     sender: mpsc::Sender<OutputSchema>,
     is_closed: Arc<AtomicBool>,

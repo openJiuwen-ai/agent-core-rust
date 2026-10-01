@@ -398,7 +398,11 @@ impl StreamActor {
             "Begin to shutdown stream actor task for {}",
             self.node_id
         );
-        if let Some(handle) = self.task.lock().expect("task lock").take() {
+        // Bind the take first: a `MutexGuard` held in the `if let`
+        // scrutinee would live across the await below (non-Send — the
+        // manager spawns this future, C19).
+        let task_handle = self.task.lock().expect("task lock").take();
+        if let Some(handle) = task_handle {
             handle.abort();
             if let Err(join_error) = handle.await {
                 log::debug!(

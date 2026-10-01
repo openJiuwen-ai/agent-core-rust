@@ -40,7 +40,7 @@ graph/graph_state.py	-	noport
 
 # ===== graph/stream_actor（阶段 4）=====
 graph/stream_actor/base.py	graph/stream_actor/base.rs	aligned
-graph/stream_actor/manager.py	graph/stream_actor/manager.rs	planned
+graph/stream_actor/manager.py	graph/stream_actor/manager.rs	aligned
 
 # ===== graph/visualization（阶段 8；Python 侧在 graph 下，Rust 侧归 workflow）=====
 graph/visualization/drawable.py	workflow/visualization/drawable.rs	planned
@@ -49,7 +49,7 @@ graph/visualization/drawable.py	workflow/visualization/drawable.rs	planned
 -	graph/io.rs	aligned
 -	graph/error.rs	aligned
 -	graph/hooks.rs	aligned
--	graph/stream_topology.rs	planned
+-	graph/stream_topology.rs	aligned
 
 # ===== 既有 Rust 骨架（被目录化替换）=====
 -	graph/pregel.rs	superseded

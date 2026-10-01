@@ -25,7 +25,7 @@
 //! | `_sanitize_*` family (434-528) | [`Vertex::sanitize_end_node_inputs`] + `sanitize_node`/`sanitize_stream_node`/`blank_unexecuted_leaf` | C17 |
 //! | `_pre_stream`/`_post_stream`/`_process_chunk` (569-654) | [`Vertex::pre_stream`]/[`Vertex::post_stream`]/[`Vertex::process_chunk`] | C17 |
 //! | `_clear_interactive` (655-658) | [`Vertex::clear_interactive`] | C17 |
-//! | `stream_call` (718-798) | — | C18/C19 (event plumbing + `stream_done` resolution) |
+//! | `stream_call` (718-798) | [`Vertex`]'s [`StreamConsumer`] impl + per-ability gate events | C19 |
 //!
 //! # C17 notes
 //!
@@ -63,12 +63,18 @@
 //!   the rest pass chunks through; the programmatic
 //!   [`StreamTransform::get_by_defined_transformer`](crate::graph::stream_actor::StreamTransform)
 //!   exists for callers holding real closures.
-//! - `_stream_done` (`asyncio.Future`) is a held-open oneshot pair: the sender
-//!   is kept so an unconsumed receiver stays pending exactly like a Future
-//!   nobody resolved. `stream_call` (C18) replaces the pair and resolves it in
-//!   its `finally`; `reset` drops both halves (Python cancels + replaces).
-//!   A resolved receiver consumed by an earlier `call()` re-awaits as done
-//!   (Python re-awaits the same resolved Future).
+//! - `_stream_done` (`asyncio.Future`) is a held-open oneshot pair carrying
+//!   `Result<bool, GraphError>` (the error keeps its control-flow class — an
+//!   interrupting COLLECT re-raises as an interrupt at the awaiting `call`,
+//!   Python's `set_result(exception)` + `raise result`). `stream_call` (C19)
+//!   re-arms the pair under the receiver lock together with the
+//!   `_stream_call_count` increment (Python's event loop makes the two
+//!   statements atomic) and resolves its own generation's sender in the
+//!   `finally` — an aborted `stream_call` drops the sender, and a waiting
+//!   `call()` proceeds on the dropped-receiver branch (Python's cancelled path
+//!   resolves `True`; same observable outcome). `reset` drops both halves
+//!   (Python cancels + replaces). A resolved receiver consumed by an earlier
+//!   `call()` re-awaits as done (Python re-awaits the same resolved Future).
 //! - **C17 sanitize family** (vertex.py:434-528): Python's `_sanitize_leaf`
 //!   has two live branches — `value is None` (batch) and
 //!   `isinstance(value, AsyncGenerator)` (stream-in map). Batch sanitize over
@@ -92,13 +98,32 @@
 //!   `isinstance(message, StreamSchemas)` passthrough becomes a wire-shape
 //!   check (`type` string + `index` u64 + `payload` key); CustomSchema and
 //!   TraceSchema shapes land with their components (C26).
-//! - **C17 event plumbing**: the COLLECT/TRANSFORM strategies' `event.set()`
-//!   after `_pre_stream` (vertex.py:168/179) and the `finally: event.set()`
-//!   exist for `stream_call`'s `await e.wait()` gate — they land with
-//!   `stream_call` (C18/C19) together with `mark_producer_done`'s C15 gap
-//!   note: that method is now wired (vertex.py:705-706) since the
+//! - **C17 event plumbing → landed in C19**: the COLLECT/TRANSFORM strategies
+//!   fire the per-ability gate `Notify` after `_pre_stream` (vertex.py:159/179)
+//!   and [`Vertex::run_executable`]'s tail fires it on every exit path
+//!   (Python's `finally: event.set()`); `Notify`'s stored permit makes
+//!   double-fires harmless, subsuming Python's `if not event.is_set()` guard.
+//!   `mark_producer_done` (vertex.py:705-706) has been wired since the
 //!   [`ActorManager`](crate::graph::stream_actor::ActorManager) trait grew its
 //!   full surface in C17 (design §5.4).
+//! - **C19 `stream_call` gather**: Python spawns one task per ability, gates
+//!   each on `await e.wait()` (serial pre_stream, concurrent bodies), then
+//!   `gather(return_exceptions=True)` and raises the first `Exception`. Rust
+//!   drives the ability futures in a local `FuturesUnordered` (no `'static`
+//!   requirement — the future borrows the vertex) and `tokio::select!`s each
+//!   gate wait against set progress; results are indexed by ability because
+//!   `gather` preserves task order for the first-exception pick while
+//!   `FuturesUnordered` yields completion order. The first `Err` is reported
+//!   through both the done callback and `stream_done`. Python's `except
+//!   CancelledError` three-bucket logging is unportable under tokio abort —
+//!   dropping the set cancels in-flight abilities, and the aborted
+//!   `stream_call` skips its `finally` (module docs of
+//!   [`stream_actor::base`](crate::graph::stream_actor::base)).
+//! - **C19 error split**: Python hands the same exception object to
+//!   `error_callback` and `stream_done.set_result`; `BaseError` is not
+//!   `Clone`, so the future carries the original and the callback gets a
+//!   rebuilt copy (status+message+params; the actor's slot only reads
+//!   presence and `Display`).
 //! - Python's `NODE_EXECUTED` payload carries `state` — but `NodeTask` passes
 //!   `state=None` (pregel/task.py:150-151), so `inputs` is `null` here too;
 //!   `NodeCtx` needs no state field.
@@ -150,13 +175,16 @@
 //!   the `call` path raises.
 
 use std::collections::{BTreeSet, HashMap};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use futures::stream::FuturesUnordered;
 use futures::StreamExt;
 use serde_json::{json, Map, Value};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, Notify};
 
 use crate::common::constants::{CONFIG_KEY, END_NODE_STREAM, INPUTS_KEY, INTERACTIVE_INPUT};
 use crate::common::exception::{build_error, build_error_with_params, BaseError, StatusCode};
@@ -165,7 +193,7 @@ use crate::graph::executable::{AsyncAtomicNode, Executable, GraphStream, InputVa
 use crate::graph::hooks::{self, events};
 use crate::graph::io::{ComponentAbility, NodeSpec};
 use crate::graph::pregel::base::{NodeCtx, NodeFn};
-use crate::graph::stream_actor::{end_frame, StreamCb, StreamTransform};
+use crate::graph::stream_actor::{end_frame, DoneCallback, StreamCb, StreamConsumer, StreamTransform};
 use crate::session::constants::COMP_STREAM_CALL_TIMEOUT_KEY;
 use crate::session::internal::{BaseSession, BaseTraceAdapter, NodeSession};
 use crate::session::stream::OutputSchema;
@@ -265,8 +293,10 @@ pub struct Vertex {
     /// `init` overwrites it from the env config, builtin default -1).
     stream_called_timeout: Mutex<f64>,
     /// The held-open halves of Python's `_stream_done` Future (module docs).
-    stream_done_tx: Mutex<Option<oneshot::Sender<Result<bool, BaseError>>>>,
-    stream_done_rx: Mutex<Option<oneshot::Receiver<Result<bool, BaseError>>>>,
+    /// The payload keeps the error's control-flow class — the awaiting `call`
+    /// re-raises interrupts as interrupts (Python `set_result` + `raise`).
+    stream_done_tx: Mutex<Option<oneshot::Sender<Result<bool, GraphError>>>>,
+    stream_done_rx: Mutex<Option<oneshot::Receiver<Result<bool, GraphError>>>>,
     /// Python `Future.done()` — whether the current `stream_done` resolved.
     stream_done_resolved: AtomicBool,
     call_count: AtomicI64,
@@ -505,7 +535,7 @@ impl Vertex {
         for &ability in &call_ability {
             current_ability = Some(ability);
             if let Err(e) = self
-                .run_executable_with_retry(ability, is_subgraph, config.as_ref())
+                .run_executable_with_retry(ability, is_subgraph, config.as_ref(), None)
                 .await
             {
                 failure = Some(e);
@@ -576,9 +606,11 @@ impl Vertex {
                         // Python: `if isinstance(result, Exception): raise result`
                         Ok(Ok(true)) => {}
                         Ok(Ok(false)) => {}
-                        Ok(Err(e)) => return Err(GraphError::Execution(e)),
-                        // Sender dropped without resolving — unreachable while
-                        // the vertex holds its sender (module docs).
+                        Ok(Err(e)) => return Err(e),
+                        // Sender dropped without resolving — the aborted
+                        // `stream_call` path (shutdown); a waiting `call`
+                        // proceeds, as Python's cancelled path (resolved
+                        // `True`) does (module docs).
                         Err(_recv_dropped) => {}
                     }
                 }
@@ -622,26 +654,30 @@ impl Vertex {
     /// `CancelledError`-is-`BaseException`); everything else — including
     /// [`GraphError::RecursionLimit`], whose Python counterpart
     /// `RecursionError` is an `Exception` subclass — takes the generic arm.
+    ///
+    /// `event` is `stream_call`'s per-ability gate (vertex.py:241) — fired
+    /// inside [`Vertex::run_executable`]; `call` passes `None`.
     async fn run_executable_with_retry(
         &self,
         ability: ComponentAbility,
         is_subgraph: bool,
         config: Option<&Value>,
+        event: Option<&Arc<Notify>>,
     ) -> Result<bool, GraphError> {
         let max_retries = self.node_config_value(|c| Some(c.max_retries)).unwrap_or(0);
         let timeout = self.node_config_value(|c| Some(c.timeout)).unwrap_or(-1.0);
 
         if max_retries < 0 {
-            return self.run_executable(ability, is_subgraph, config).await;
+            return self.run_executable(ability, is_subgraph, config, event).await;
         }
 
         for attempt in 0..=(max_retries as usize) {
             let outcome = if timeout < 0.0 {
-                self.run_executable(ability, is_subgraph, config).await
+                self.run_executable(ability, is_subgraph, config, event).await
             } else {
                 match tokio::time::timeout(
                     std::time::Duration::from_secs_f64(timeout),
-                    self.run_executable(ability, is_subgraph, config),
+                    self.run_executable(ability, is_subgraph, config, event),
                 )
                 .await
                 {
@@ -787,15 +823,22 @@ impl Vertex {
     }
 
     /// Python `_run_executable` (vertex.py:114-236): mark executed, run the
-    /// ability strategy, log by outcome.
+    /// ability strategy, log by outcome. The `finally: event.set()` tail
+    /// (vertex.py:233-235) fires `event` on every exit path — the strategy
+    /// already fired it early on the collect/transform arms; `Notify`'s
+    /// stored permit makes the double-fire harmless (subsumes Python's
+    /// `if not event.is_set()` guard).
     async fn run_executable(
         &self,
         ability: ComponentAbility,
         is_subgraph: bool,
         config: Option<&Value>,
+        event: Option<&Arc<Notify>>,
     ) -> Result<bool, GraphError> {
-        let outcome = self.run_ability_strategy(ability, is_subgraph, config).await;
-        match outcome {
+        let outcome = self
+            .run_ability_strategy(ability, is_subgraph, config, event)
+            .await;
+        let result = match outcome {
             Ok(()) => {
                 log::debug!(
                     target: "openjiuwen::graph",
@@ -828,7 +871,13 @@ impl Vertex {
                 Err(GraphError::Execution(e))
             }
             Err(other) => Err(other),
+        };
+        // Python's `finally` (vertex.py:233-235) — the gate fires on every
+        // exit path.
+        if let Some(event) = event {
+            event.notify_one();
         }
+        result
     }
 
     /// The strategy dispatch inside Python `_run_executable`'s try block.
@@ -837,6 +886,7 @@ impl Vertex {
         ability: ComponentAbility,
         is_subgraph: bool,
         config: Option<&Value>,
+        event: Option<&Arc<Notify>>,
     ) -> Result<(), GraphError> {
         let (session, executable) = self.require_init()?;
         self.mark_node_executed(&session);
@@ -914,14 +964,17 @@ impl Vertex {
                     .await?;
                 Ok(())
             }
-            // Python `collect_strategy` (vertex.py:163-176). Python signals
-            // `event` right after `_pre_stream` so `stream_call`'s
-            // `await e.wait()` unblocks — the event plumbing lands with
-            // `stream_call` (phase 4, C19).
+            // Python `collect_strategy` (vertex.py:157-175). `set_event()`
+            // right after `_pre_stream` (vertex.py:159) is `stream_call`'s
+            // per-ability gate: this ability's generators are parked, the
+            // next one may start.
             ComponentAbility::Collect => {
                 let mut collect_iter = self.pre_stream(ComponentAbility::Collect).await?;
+                if let Some(event) = event {
+                    event.notify_one();
+                }
                 // Sanitize End node COLLECT inputs from unexecuted branch
-                // components (vertex.py:168-173).
+                // components (vertex.py:163-168).
                 if self.is_end_node() {
                     if let InputValue::Map(_) = collect_iter {
                         let stream_schema = self.node_config_value(|c| {
@@ -954,11 +1007,15 @@ impl Vertex {
                 );
                 Ok(())
             }
-            // Python `transform_strategy` (vertex.py:178-191).
+            // Python `transform_strategy` (vertex.py:176-191). Same
+            // `set_event()` right after `_pre_stream` (vertex.py:179).
             ComponentAbility::Transform => {
                 let mut transform_iter = self.pre_stream(ComponentAbility::Transform).await?;
+                if let Some(event) = event {
+                    event.notify_one();
+                }
                 // Sanitize End node TRANSFORM inputs from unexecuted branch
-                // components (vertex.py:183-188).
+                // components (vertex.py:180-185).
                 if self.is_end_node() {
                     if let InputValue::Map(_) = transform_iter {
                         let stream_schema = self.node_config_value(|c| {
@@ -1628,6 +1685,22 @@ impl Vertex {
         }
     }
 
+    /// Python `__trace_component_stream_input_send__` (vertex.py:862-866):
+    /// fire the closing `send=True` stream-input frame once the stream phase
+    /// ends — but only when no batch-in call traced its own inputs (either
+    /// the node has no batch-in ability at all, or one already started).
+    async fn trace_component_stream_input_send(&self) {
+        if !self.trace_enable() {
+            return;
+        }
+        if !self.has_call() || self.is_call_started.load(Ordering::SeqCst) {
+            if let Some(session) = self.node_session() {
+                let adapter = BaseTraceAdapter::new(&*session);
+                trace_component_stream_input(&adapter, Value::Object(Map::new()), true);
+            }
+        }
+    }
+
     /// Python `__trace_component_done__` (vertex.py:834-837).
     async fn trace_component_done(&self) {
         if !self.trace_enable() {
@@ -1851,6 +1924,190 @@ impl NodeFn for Vertex {
     }
 }
 
+// ---- StreamConsumer (Python `stream_call`, vertex.py:718-798) ----
+
+/// Python `stream_call`'s uninitialized-manager error (vertex.py:724-727):
+/// `build_error(GRAPH_VERTEX_STREAM_CALL_ERROR, reason="queue manager is
+/// not initialized", node_id=...)` — the reason is the message, `node_id`
+/// rides in `params` (the `vertex_error` convention).
+fn uninitialized_actor_manager_error(node_id: &str) -> BaseError {
+    let mut params = HashMap::new();
+    params.insert("node_id".to_string(), json!(node_id));
+    build_error_with_params(
+        StatusCode::GraphVertexStreamCallError,
+        "queue manager is not initialized",
+        params,
+    )
+}
+
+/// `stream_call`'s `error_callback` handoff (vertex.py:753): the stream-done
+/// channel keeps the original [`GraphError`] (interrupt class preserved for
+/// the awaiting `call`), the callback gets a rebuilt [`BaseError`] —
+/// `BaseError` is not `Clone` (module docs, C19 error split). `Execution`
+/// copies status+message+params; the non-`BaseError` classes surface as a
+/// `GRAPH_VERTEX_STREAM_CALL_ERROR` carrying their string form.
+fn graph_error_to_base(e: &GraphError) -> BaseError {
+    match e {
+        GraphError::Execution(be) => build_error_with_params(
+            be.status(),
+            be.message().to_string(),
+            be.params().clone(),
+        ),
+        other => build_error(StatusCode::GraphVertexStreamCallError, other.to_string()),
+    }
+}
+
+#[async_trait]
+impl StreamConsumer for Vertex {
+    /// Python `stream_call` (vertex.py:718-798) — the node's streaming
+    /// phase, spawned by `StreamActor::send` (C18).
+    ///
+    /// Count increment + stream-done re-arm form one critical section under
+    /// the rx lock — Python's event loop made the two statements atomic
+    /// against `call`'s `_stream_done` take. The fresh sender stays local to
+    /// this future: an aborted `stream_call` drops it, so a waiting `call`
+    /// takes the recv-dropped no-op branch — the same observable outcome as
+    /// Python's cancelled path resolving `True` (module docs).
+    ///
+    /// Per-ability gating (vertex.py:737-739): each ability runs
+    /// `run_executable_with_retry` with its own [`Notify`] gate and the loop
+    /// blocks on it before starting the next ability — `_pre_stream`
+    /// registration is serial while the ability bodies run concurrently
+    /// (Python `create_task` + `await e.wait()`; here a
+    /// [`FuturesUnordered`] polled alongside the gate, module docs C19).
+    async fn stream_call(
+        &self,
+        event: Arc<Notify>,
+        done_callback: DoneCallback,
+    ) -> Result<(), BaseError> {
+        log::debug!(
+            target: "openjiuwen::graph",
+            "Begin to call stream-in node [{}]",
+            self.node_id
+        );
+        // `self._stream_call_count += 1; self._stream_done = asyncio.Future()`
+        // (vertex.py:721-722) — the rx lock is the atomicity boundary.
+        let tx = {
+            let mut rx_guard = self.stream_done_rx.lock().expect("stream_done_rx lock");
+            self.stream_call_count.fetch_add(1, Ordering::SeqCst);
+            let (tx, rx) = oneshot::channel();
+            *rx_guard = Some(rx);
+            tx
+        };
+        // Python 723-732: the missing-manager guard sits *before* the try, so
+        // its `return` skips the `finally` (no trace frame) — but it does
+        // resolve the future, which `stream_done.done()` observes.
+        if self
+            .node_session()
+            .and_then(|s| s.actor_manager())
+            .is_none()
+        {
+            let error = GraphError::Execution(uninitialized_actor_manager_error(&self.node_id));
+            // Python resolves the future with the error object itself (not a
+            // raise); `call` re-raises it off the channel.
+            let _ = tx.send(Err(error));
+            // Python 728-731 — the unclosed-brace message is upstream's,
+            // reproduced verbatim.
+            log::warn!(
+                target: "openjiuwen::graph",
+                "Failed to call stream-in node [{}, actor_manager is missing",
+                self.node_id
+            );
+            done_callback(uninitialized_actor_manager_error(&self.node_id));
+            self.stream_done_resolved.store(true, Ordering::SeqCst);
+            return Ok(());
+        }
+        let call_abilities = self.stream_abilities();
+        // Gather results are indexed by ability: Python's `gather` preserves
+        // task order when picking the first exception, while
+        // `FuturesUnordered` yields completion order — the index restores
+        // upstream's semantics.
+        let mut results: Vec<Option<Result<bool, GraphError>>> =
+            call_abilities.iter().map(|_| None).collect();
+        let mut tasks: FuturesUnordered<
+            Pin<Box<dyn Future<Output = (usize, Result<bool, GraphError>)> + Send + '_>>,
+        > = FuturesUnordered::new();
+        for (idx, ability) in call_abilities.into_iter().enumerate() {
+            // `e = asyncio.Event(); task = create_task(...); await e.wait()`
+            // (vertex.py:737-739). The gate fires inside `run_executable`
+            // (strategy arm after `_pre_stream`, or the `finally` tail on
+            // every other exit path), so a task can never complete without
+            // having fired its gate.
+            let gate = Arc::new(Notify::new());
+            let task_gate = Arc::clone(&gate);
+            tasks.push(Box::pin(async move {
+                let res = self
+                    .run_executable_with_retry(ability, false, None, Some(&task_gate))
+                    .await;
+                (idx, res)
+            }));
+            let notified = gate.notified();
+            tokio::pin!(notified);
+            loop {
+                tokio::select! {
+                    _ = &mut notified => break,
+                    // A future that completed before its gate was awaited is
+                    // drained here instead of dangling (`None` = this was the
+                    // last task; its gate already fired or it wouldn't be
+                    // done).
+                    item = tasks.next() => match item {
+                        Some((i, res)) => results[i] = Some(res),
+                        None => break,
+                    },
+                }
+            }
+        }
+        // `event.set()` (vertex.py:740) — the outer readiness event; the
+        // actor spawns its processors off this.
+        event.notify_one();
+        // `await asyncio.gather(*tasks, return_exceptions=True)` — the
+        // remaining ability bodies finish concurrently and are drained in
+        // completion order (their indices carry the task order).
+        while let Some((i, res)) = tasks.next().await {
+            results[i] = Some(res);
+        }
+        // `for result in results: if isinstance(result, Exception): raise
+        // result` — first exception in ability (task) order wins.
+        let error = results.into_iter().flatten().find_map(|r| r.err());
+        match &error {
+            None => log::debug!(
+                target: "openjiuwen::graph",
+                "Succeed to call stream-in node [{}]",
+                self.node_id
+            ),
+            Some(e) => {
+                log::error!(
+                    target: "openjiuwen::graph",
+                    "Failed to call stream-in node [{}]: {}",
+                    self.node_id,
+                    e
+                );
+                done_callback(graph_error_to_base(e));
+            }
+        }
+        // `finally` (vertex.py:796-798): resolve the future (`error if error
+        // else True`), then the closing stream-input trace frame.
+        self.stream_done_resolved.store(true, Ordering::SeqCst);
+        let _ = tx.send(match error {
+            Some(e) => Err(e),
+            None => Ok(true),
+        });
+        self.trace_component_stream_input_send().await;
+        Ok(())
+    }
+
+    /// Python `should_handle_message` (vertex.py:805-807) — delegate to the
+    /// inherent probe.
+    fn should_handle_message(&self) -> bool {
+        Vertex::should_handle_message(self)
+    }
+
+    /// Python `is_done` (vertex.py:711-713) — delegate to the inherent probe.
+    fn is_done(&self) -> bool {
+        Vertex::is_done(self)
+    }
+}
+
 // ---- AsyncAtomicNode (Python `_atomic_invoke`) ----
 
 #[async_trait]
@@ -1875,13 +2132,16 @@ mod tests {
     use crate::graph::error::Interrupt;
     use crate::graph::pregel::config::PregelConfig;
     use crate::graph::stream_actor::{not_sub_graph_error, ActorManager};
+    use crate::graph::stream_actor::{StreamActorManager, StreamGraph};
+    use crate::graph::stream_topology::StreamTopology;
     use crate::session::callback::CallbackManager;
-    use crate::session::internal::WorkflowSession;
+    use crate::session::internal::{SubWorkflowSession, WorkflowSession};
     use crate::session::state_traits::{InMemoryState, State, WorkflowCommitState};
     use crate::session::stream::StreamMode;
     use crate::session::stream_emitter::StreamWriterManager;
     use crate::session::stream_emitter::{AsyncStreamQueue, StreamEmitter, StreamWriter};
     use crate::session::tracer::tracer::Tracer;
+    use indexmap::IndexMap;
     use tokio::sync::mpsc;
 
     // ---- fixtures (test_vertex_retry.py:_StubExecutable / _make_session) ----
@@ -2739,6 +2999,14 @@ mod tests {
         transform_chunks: Vec<Value>,
         stream_chunks: Vec<Value>,
         stream_out: Option<Value>,
+        /// C19 hooks: sleep inside `on_collect` before recording (the
+        /// slow-body stand-in for the gate-ordering test), an optional
+        /// `on_transform` failure (taken once), and opt-in draining of the
+        /// collect map's stream leaves (the e2e chunk-content probe).
+        collect_delay_ms: Option<u64>,
+        transform_err: Mutex<Option<GraphError>>,
+        drain_collect: bool,
+        drained: Mutex<Vec<Value>>,
     }
 
     impl StreamStub {
@@ -2749,6 +3017,10 @@ mod tests {
                 collect_fn: Box::new(|_| Ok(Value::Null)),
                 transform_chunks: Vec::new(),
                 stream_chunks: Vec::new(),
+                collect_delay_ms: None,
+                transform_err: Mutex::new(None),
+                drain_collect: false,
+                drained: Mutex::new(Vec::new()),
                 stream_out: None,
             }
         }
@@ -2765,6 +3037,41 @@ mod tests {
         fn collected(&self) -> Vec<Value> {
             self.collected.lock().expect("lock").clone()
         }
+        fn drained(&self) -> Vec<Value> {
+            self.drained.lock().expect("lock").clone()
+        }
+    }
+
+    /// Drain an [`InputValue`]'s stream leaves into plain JSON (arrays of
+    /// chunks) — the e2e probe for what actually flowed through a parked
+    /// generator. Boxed: the walk recurses.
+    fn drain_input(v: InputValue) -> Pin<Box<dyn Future<Output = Value> + Send>> {
+        Box::pin(async move {
+            match v {
+                InputValue::Value(x) => x,
+                InputValue::Stream(mut s) => {
+                    let mut items = Vec::new();
+                    while let Some(item) = s.next().await {
+                        items.push(item.expect("stream item"));
+                    }
+                    Value::Array(items)
+                }
+                InputValue::Map(m) => {
+                    let mut out = Map::new();
+                    for (k, leaf) in m {
+                        out.insert(k, drain_input(leaf).await);
+                    }
+                    Value::Object(out)
+                }
+                InputValue::Array(a) => {
+                    let mut items = Vec::new();
+                    for leaf in a {
+                        items.push(drain_input(leaf).await);
+                    }
+                    Value::Array(items)
+                }
+            }
+        })
     }
 
     #[async_trait]
@@ -2784,7 +3091,15 @@ mod tests {
             _session: Arc<dyn BaseSession>,
             _ctx: Option<&Value>,
         ) -> Result<Value, GraphError> {
+            if let Some(ms) = self.collect_delay_ms {
+                tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+            }
             self.collected.lock().expect("lock").push(summarize_input(&inputs));
+            if self.drain_collect {
+                let drained = drain_input(inputs).await;
+                self.drained.lock().expect("lock").push(drained);
+                return Ok(Value::Null);
+            }
             (self.collect_fn)(inputs)
         }
         async fn on_transform(
@@ -2794,6 +3109,9 @@ mod tests {
             _ctx: Option<&Value>,
         ) -> Result<GraphStream<Value>, GraphError> {
             self.collected.lock().expect("lock").push(summarize_input(&inputs));
+            if let Some(e) = self.transform_err.lock().expect("lock").take() {
+                return Err(e);
+            }
             Ok(value_stream(self.transform_chunks.clone()))
         }
         fn stream_output(&self) -> Option<Value> {
@@ -3407,7 +3725,7 @@ mod tests {
         let vertex = make_stream_vertex("n1", spec, exe.clone(), am.clone());
 
         vertex
-            .run_ability_strategy(ComponentAbility::Transform, false, None)
+            .run_ability_strategy(ComponentAbility::Transform, false, None, None)
             .await
             .expect("transform");
         // on_transform received the consumed map, chunks produced to consumers
@@ -3441,7 +3759,7 @@ mod tests {
         vertex.set_end_node(true);
 
         vertex
-            .run_ability_strategy(ComponentAbility::Transform, false, None)
+            .run_ability_strategy(ComponentAbility::Transform, false, None, None)
             .await
             .expect("transform");
         // data frames ride in payload with an empty type (wire convention),
@@ -3536,7 +3854,7 @@ mod tests {
         vertex.set_end_node(true);
 
         vertex
-            .run_ability_strategy(ComponentAbility::Collect, false, None)
+            .run_ability_strategy(ComponentAbility::Collect, false, None, None)
             .await
             .expect("collect");
         // the stream leaf was replaced by "" before on_collect
@@ -3551,5 +3869,326 @@ mod tests {
         let session = vertex.node_session().expect("session");
         session.state().commit_cmp();
         assert_eq!(session.state().get_outputs(None), Some(json!({"text": ""})));
+    }
+
+    // ---- stream_call (vertex.py:718-798, C19) ----
+
+    /// A `DoneCallback` that captures the error it receives.
+    fn capture_cb() -> (Arc<Mutex<Option<BaseError>>>, DoneCallback) {
+        let slot: Arc<Mutex<Option<BaseError>>> = Arc::new(Mutex::new(None));
+        let sink = Arc::clone(&slot);
+        (
+            slot,
+            Arc::new(move |e| {
+                *sink.lock().expect("lock") = Some(e);
+            }),
+        )
+    }
+
+    /// Take the vertex's armed stream-done receiver (post-`stream_call`).
+    fn take_stream_done_rx(
+        vertex: &Vertex,
+    ) -> oneshot::Receiver<Result<bool, GraphError>> {
+        vertex
+            .stream_done_rx
+            .lock()
+            .expect("stream_done_rx lock")
+            .take()
+            .expect("armed receiver")
+    }
+
+    #[tokio::test]
+    async fn stream_call_without_manager_resolves_error_and_fires_callback() {
+        // Python 723-732: the early return sits before the try — the future
+        // resolves with the error object, the callback fires, and the outer
+        // event is never set.
+        let spec = json!({"io_configs": {}, "abilities": ["collect"], "max_retries": 0});
+        let exe = Arc::new(StreamStub::new());
+        let vertex = make_vertex_on("n1", make_session("n1", spec), exe);
+        let (captured, done_callback) = capture_cb();
+
+        let event = Arc::new(Notify::new());
+        vertex
+            .stream_call(Arc::clone(&event), done_callback)
+            .await
+            .expect("stream_call never raises");
+
+        let captured = captured.lock().expect("lock").take().expect("callback fired");
+        assert_eq!(captured.status(), StatusCode::GraphVertexStreamCallError);
+        assert_eq!(captured.message(), "queue manager is not initialized");
+        assert_eq!(captured.params().get("node_id"), Some(&json!("n1")));
+        // The future resolved with the error itself (Python set_result(error)).
+        match take_stream_done_rx(&vertex).await {
+            Ok(Err(GraphError::Execution(be))) => {
+                assert_eq!(be.status(), StatusCode::GraphVertexStreamCallError);
+                assert_eq!(be.message(), "queue manager is not initialized");
+            }
+            other => panic!("expected the execution error, got {other:?}"),
+        }
+        assert!(vertex.stream_done_resolved.load(Ordering::SeqCst));
+        assert_eq!(vertex.stream_call_count.load(Ordering::SeqCst), 1);
+        // The early return skips event.set() (vertex.py:740 is inside the try).
+        tokio::time::timeout(std::time::Duration::from_millis(50), event.notified())
+            .await
+            .expect_err("the outer event must not fire");
+    }
+
+    #[tokio::test]
+    async fn stream_call_collect_roundtrip_resolves_true() {
+        let am = Arc::new(MockActorManager::new(Box::new(|| {
+            iv_map(vec![("text", const_stream(vec![json!("x")]))])
+        })));
+        let spec = json!({
+            "io_configs": {},
+            "stream_io_configs": {"inputs_schema": {"text": "${s1.out}"}},
+            "abilities": ["collect"],
+            "max_retries": 0
+        });
+        let exe = Arc::new(StreamStub::with_collect(|_| Ok(json!({"ok": 1}))));
+        let vertex = make_stream_vertex("n1", spec, exe.clone(), am.clone());
+        let (captured, done_callback) = capture_cb();
+
+        vertex
+            .stream_call(Arc::new(Notify::new()), done_callback)
+            .await
+            .expect("stream_call");
+
+        assert!(captured.lock().expect("lock").is_none());
+        match take_stream_done_rx(&vertex).await {
+            Ok(Ok(true)) => {}
+            other => panic!("expected the resolved Ok(true), got {other:?}"),
+        }
+        // The collect ability ran through pre_stream (one consume) and
+        // on_collect.
+        assert_eq!(exe.collected(), vec![json!({"text": "<stream>"})]);
+        assert_eq!(am.consumed().len(), 1);
+        assert!(vertex.stream_called());
+    }
+
+    #[tokio::test]
+    async fn stream_call_gates_each_ability_then_fires_outer_event_before_bodies() {
+        // Two stream abilities: pre_stream registration is serial (the second
+        // consume only starts after the first gate fired) while bodies run
+        // concurrently (the slow collect body finishes after the outer event
+        // and after transform's pre_stream).
+        let log: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+        let consume_log = Arc::clone(&log);
+        let am = Arc::new(MockActorManager::new(Box::new(move || {
+            consume_log.lock().expect("lock").push("consume");
+            iv_map(vec![("text", const_stream(vec![json!("x")]))])
+        })));
+        let body_log = Arc::clone(&log);
+        let mut stub = StreamStub::with_collect(move |_| {
+            body_log.lock().expect("lock").push("collect_body");
+            Ok(Value::Null)
+        });
+        stub.collect_delay_ms = Some(50);
+        let exe = Arc::new(stub);
+        let spec = json!({
+            "io_configs": {},
+            "stream_io_configs": {"inputs_schema": {"text": "${s1.out}"}},
+            "abilities": ["collect", "transform"],
+            "max_retries": 0
+        });
+        let vertex = make_stream_vertex("n1", spec, exe, am);
+        let (captured, done_callback) = capture_cb();
+
+        let event = Arc::new(Notify::new());
+        let watched = Arc::clone(&event);
+        let watcher_log = Arc::clone(&log);
+        let watcher =
+            tokio::spawn(async move {
+                watched.notified().await;
+                watcher_log.lock().expect("lock").push("outer_event");
+            });
+        vertex.stream_call(event, done_callback).await.expect("stream_call");
+        watcher.await.expect("watcher");
+
+        assert_eq!(*log.lock().expect("lock"), vec!["consume", "consume", "outer_event", "collect_body"]);
+        assert!(captured.lock().expect("lock").is_none());
+    }
+
+    #[tokio::test]
+    async fn stream_call_reports_first_error_in_ability_order() {
+        // Both stream abilities fail; the slower collect is first in ability
+        // order, so it wins over the fast transform failure (gather's task
+        // order, not completion order — the C19 index tagging).
+        let am = Arc::new(MockActorManager::new(Box::new(|| {
+            iv_map(vec![("text", const_stream(vec![json!("x")]))])
+        })));
+        let mut stub = StreamStub::with_collect(|_| {
+            Err(GraphError::Execution(build_error(
+                StatusCode::WorkflowComponentExecutionError,
+                "collect boom",
+            )))
+        });
+        stub.collect_delay_ms = Some(50);
+        *stub.transform_err.lock().expect("lock") = Some(GraphError::Execution(
+            build_error(StatusCode::WorkflowComponentExecutionError, "transform boom"),
+        ));
+        let exe = Arc::new(stub);
+        let spec = json!({
+            "io_configs": {},
+            "stream_io_configs": {"inputs_schema": {"text": "${s1.out}"}},
+            "abilities": ["collect", "transform"],
+            "max_retries": 0
+        });
+        let vertex = make_stream_vertex("n1", spec, exe, am);
+        let (captured, done_callback) = capture_cb();
+
+        vertex
+            .stream_call(Arc::new(Notify::new()), done_callback)
+            .await
+            .expect("stream_call itself returns Ok");
+
+        let captured = captured.lock().expect("lock").take().expect("callback fired");
+        assert_eq!(captured.message(), "collect boom");
+        match take_stream_done_rx(&vertex).await {
+            Ok(Err(GraphError::Execution(be))) => assert_eq!(be.message(), "collect boom"),
+            other => panic!("expected the execution error, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn call_receives_the_stream_error_from_stream_call() {
+        // call()'s step 3 awaits the stream-done future and re-raises the
+        // resolved error (Python `raise result`, vertex.py:704).
+        let am = Arc::new(MockActorManager::new(Box::new(|| {
+            iv_map(vec![("text", const_stream(vec![json!("x")]))])
+        })));
+        let spec = json!({
+            "io_configs": {},
+            "stream_io_configs": {"inputs_schema": {"text": "${s1.out}"}},
+            "abilities": ["collect"],
+            "max_retries": 0
+        });
+        let exe = Arc::new(StreamStub::with_collect(|_| {
+            Err(GraphError::Execution(build_error(
+                StatusCode::WorkflowComponentExecutionError,
+                "collect boom",
+            )))
+        }));
+        let vertex = Arc::new(make_stream_vertex("n1", spec, exe, am));
+        let (_captured, done_callback) = capture_cb();
+
+        let streamer = Arc::clone(&vertex);
+        let task = tokio::spawn(async move {
+            streamer
+                .stream_call(Arc::new(Notify::new()), done_callback)
+                .await
+        });
+        // call() must observe the armed generation — wait for the count
+        // increment (the first statement pair under the rx lock).
+        while vertex.stream_call_count.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+
+        let err = match vertex.call(None).await {
+            Ok(()) => panic!("expected the stream error at call"),
+            Err(e) => e,
+        };
+        let GraphError::Execution(be) = &err else {
+            panic!("expected Execution error, got {err:?}")
+        };
+        assert_eq!(be.message(), "collect boom");
+        task.await.expect("join").expect("stream_call");
+    }
+
+    /// Field-based [`StreamTopology`] double (the manager tests' `Topo`).
+    struct VTopo {
+        edges: IndexMap<String, Vec<String>>,
+        abilities: HashMap<String, Vec<ComponentAbility>>,
+        groups: IndexMap<String, Vec<Vec<String>>>,
+    }
+
+    impl VTopo {
+        fn new() -> Self {
+            Self {
+                edges: IndexMap::new(),
+                abilities: HashMap::new(),
+                groups: IndexMap::new(),
+            }
+        }
+    }
+
+    impl StreamTopology for VTopo {
+        fn stream_edges(&self) -> &IndexMap<String, Vec<String>> {
+            &self.edges
+        }
+        fn node_abilities(&self, node_id: &str) -> Option<&[ComponentAbility]> {
+            self.abilities.get(node_id).map(|v| v.as_slice())
+        }
+        fn stream_source_groups(&self) -> &IndexMap<String, Vec<Vec<String>>> {
+            &self.groups
+        }
+    }
+
+    #[tokio::test]
+    async fn stream_actor_manager_drives_a_real_vertex_stream_call() {
+        // Full loop over the concrete manager (C19): produce → actor.send →
+        // spawn stream_call → pre_stream parks the generator → chunk + end
+        // route through the processor → on_collect drains → stream_done
+        // resolves → the awaiting call() proceeds.
+        let mut topo = VTopo::new();
+        topo.edges.insert("p".to_string(), vec!["c".to_string()]);
+        topo.abilities.insert(
+            "p".to_string(),
+            vec![ComponentAbility::Stream, ComponentAbility::Invoke],
+        );
+        topo.abilities
+            .insert("c".to_string(), vec![ComponentAbility::Collect]);
+
+        let spec = json!({
+            "io_configs": {},
+            "stream_io_configs": {"inputs_schema": {"text": "${p.text}"}},
+            "abilities": ["collect"],
+            "max_retries": 0
+        });
+        let mut stub = StreamStub::with_collect(|_| Ok(Value::Null));
+        stub.drain_collect = true;
+        let stub = Arc::new(stub);
+        let exe: Arc<dyn Executable> = stub.clone();
+
+        // Wire the manager through a SubWorkflowSession: WorkflowSession's
+        // `set_actor_manager` needs `&mut` (blocked by the manager's own
+        // Weak keeping `Arc::get_mut` unavailable), while SubWorkflowSession
+        // keeps an interior-mutability slot (the `&self` setter, internal.rs).
+        let wf: Arc<dyn BaseSession> = Arc::new(build_session("c", spec));
+        let sub = Arc::new(SubWorkflowSession::new(wf.clone(), "c", None, "test_wf"));
+        let vertex = Arc::new(Vertex::new("c", exe.clone()));
+        let mut graph = StreamGraph::new();
+        let consumer: Arc<dyn StreamConsumer> = vertex.clone();
+        graph.add_stream_consumer(consumer, "c");
+        let manager = {
+            let base: Arc<dyn BaseSession> = sub.clone();
+            Arc::new(StreamActorManager::new(&topo, &graph, false, &base).expect("manager"))
+            // `base` drops here — the manager kept only a Weak.
+        };
+        sub.set_actor_manager(manager.clone());
+        assert!(vertex.init(sub, None));
+
+        // First frame starts the actor: send awaits the readiness event that
+        // stream_call fires only after pre_stream parked the generator.
+        manager
+            .produce("p", json!({"text": "hi"}), ComponentAbility::Stream, true)
+            .await
+            .expect("produce");
+
+        // call() observes the armed generation (count already 1 — send's
+        // readiness wait guarantees the arming happened).
+        assert_eq!(vertex.stream_call_count.load(Ordering::SeqCst), 1);
+        let caller = Arc::clone(&vertex);
+        let call_task = tokio::spawn(async move { caller.call(None).await });
+
+        // End of the producer's stream closes the parked generator; the
+        // collect body then finishes and resolves stream_done.
+        manager
+            .end_message("p", ComponentAbility::Stream)
+            .await
+            .expect("end message");
+
+        call_task.await.expect("join").expect("call");
+        // The routed chunk reached the parked generator leaf.
+        assert_eq!(stub.drained(), vec![json!({"text": ["hi"]})]);
     }
 }

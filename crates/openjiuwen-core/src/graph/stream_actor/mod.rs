@@ -17,7 +17,7 @@
 //!   task lifecycle, `base::StreamProcessor`'s queue → per-path routing state
 //!   machine, and the end-frame/producer-id frame helpers.
 //! - `manager` — the concrete [`ActorManager`] over a reverse stream graph
-//!   (C19, `manager.py`).
+//!   (C19, `manager.py`): [`StreamActorManager`].
 //!
 //! # C17: the vertex-facing streaming surface
 //!
@@ -26,9 +26,9 @@
 //! and `call`'s producer bookkeeping (vertex.py:705-706). Python ducks those
 //! calls through `self._session.actor_manager()` with no interface; Rust
 //! grows the trait to the full call surface (design §5.4/§6.1) so the vertex
-//! compiles against it. The concrete implementation (reverse-graph
-//! construction, `StreamActor`s, source groups) lands with phase 4
-//! (`manager.rs`, C19); until then only test doubles implement it.
+//! compiles against it. The concrete implementation is
+//! [`StreamActorManager`](manager::StreamActorManager) (C19); the session
+//! tests' doubles still implement the trait directly.
 //!
 //! # Divergences (documented)
 //!
@@ -61,8 +61,10 @@ use crate::session::utils::get_by_schema;
 use serde_json::Value;
 
 pub mod base;
+pub mod manager;
 
 pub use base::{DoneCallback, StreamActor, StreamConsumer, StreamGraph, StreamPayload};
+pub use manager::StreamActorManager;
 
 /// Per-chunk callback handed to [`ActorManager::consume`] (Python
 /// `stream_callable`, vertex.py:580-585): the vertex logs each consumed chunk
@@ -71,8 +73,9 @@ pub type StreamCb = Arc<dyn Fn(Value) -> Pin<Box<dyn Future<Output = ()> + Send>
 
 /// Python `StreamTransform` (manager.py:17-25) — stateless chunk
 /// transformers. Python reaches them through the manager's `stream_transform`
-/// property; Rust calls the stateless type directly (the property lands with
-/// the concrete manager, C19).
+/// property; Rust call sites use the associated functions directly and the
+/// property sits on the concrete manager
+/// ([`StreamActorManager::stream_transform`](manager::StreamActorManager)).
 pub struct StreamTransform;
 
 impl StreamTransform {
