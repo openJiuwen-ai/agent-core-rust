@@ -30,11 +30,12 @@
 //! `tests/arch_graph_independence.rs`). The shared execution-surface types
 //! (`ComponentAbility` / `CompIOConfig`) live here in [`io`], not in `workflow`.
 
+pub mod error;
 pub mod pregel;
 pub mod store;
 pub mod stream_actor;
 
-pub use pregel::{GraphInterrupt, Interrupt};
+pub use error::{GraphError, GraphInterrupt, Interrupt};
 pub use store::{GraphStore, GraphStoreState, InMemoryStore};
 pub use stream_actor::ActorManager;
 
