@@ -745,11 +745,43 @@ mod tests {
     struct RecordingActor {
         shutdown_called: Arc<AtomicBool>,
     }
+    #[async_trait::async_trait]
     impl ActorManager for RecordingActor {
         fn shutdown(&self) {
             self.shutdown_called.store(true, Ordering::SeqCst);
         }
         fn await_completion(&self) {}
+        fn sub_workflow_stream(
+            &self,
+        ) -> Result<crate::session::stream_emitter::AsyncStreamQueue, BaseError> {
+            Err(crate::graph::stream_actor::not_sub_graph_error())
+        }
+        fn mark_producer_done(&self, _producer_id: &str) {}
+        async fn produce(
+            &self,
+            _producer_id: &str,
+            _content: Value,
+            _ability: crate::graph::io::ComponentAbility,
+            _first_frame: bool,
+        ) -> Result<(), BaseError> {
+            Ok(())
+        }
+        async fn end_message(
+            &self,
+            _producer_id: &str,
+            _ability: crate::graph::io::ComponentAbility,
+        ) -> Result<(), BaseError> {
+            Ok(())
+        }
+        async fn consume(
+            &self,
+            _consumer_id: &str,
+            _ability: crate::graph::io::ComponentAbility,
+            _schema: Option<&Value>,
+            _cb: Option<crate::graph::stream_actor::StreamCb>,
+        ) -> Result<crate::graph::executable::InputValue, BaseError> {
+            Ok(crate::graph::executable::InputValue::Value(Value::Null))
+        }
     }
 
     /// Test-only base session. Replicates the AgentSession lineage defaults a

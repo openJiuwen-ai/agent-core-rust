@@ -5,25 +5,37 @@
 //! node's [`NodeFn`] (Python `__call__`, wired as `PregelNode.func`) and an
 //! [`AsyncAtomicNode`] (Python's other base class).
 //!
-//! # Scope (design §11.7.2 — C15 is part 1 of 3)
+//! # Scope (design §11.7.2 — C15/C16/C17 are parts 1-3 of 3)
 //!
 //! | Python (`vertex.py`, v0.1.19) | Rust | Phase |
 //! |---|---|---|
 //! | `__init__` (67-85), `init` (87-112) | [`Vertex::new`]/[`Vertex::uninitialized`] + [`Vertex::init`] | C15 |
 //! | `__call__` (364-416) | [`NodeFn`] impl | C15 |
 //! | `_atomic_invoke` (418-419) | [`AsyncAtomicNode::atomic_invoke_impl`] impl | C15 |
-//! | `call` (660-709) | [`Vertex::call`] | C15 (`mark_producer_done` → phase 4, C19) |
+//! | `call` (660-709) | [`Vertex::call`] | C15; `mark_producer_done` (705-706) wired in C17 |
 //! | `_run_executable` INVOKE strategy (129-146, 200-236) | [`Vertex::run_executable`] | C15 |
 //! | `_run_executable_with_retry` (238-287) | [`Vertex::run_executable_with_retry`] — full loop | C16 |
 //! | `_build_timeout_error` (289-330) | [`Vertex::build_timeout_error`] | C16 |
 //! | `_run_error_recovery` (332-362) | [`Vertex::run_error_recovery`] | C16 |
-//! | `_pre_invoke`/`_post_invoke` minimal (421-432, 542-567) | schema-dict path only | C15 (sanitize / mix-mode extend / `_clear_interactive` → C17) |
+//! | `_pre_invoke`/`_post_invoke` (421-432, 542-567) | [`Vertex::pre_invoke`]/[`Vertex::post_invoke`] — full, incl. End sanitize + mix-mode extend + `_clear_interactive` | C17 |
 //! | `_mark_node_executed`/`_is_component_executed` (530-540) | same | C15 |
-//! | trace helpers (809-866) | begin / inputs / outputs / done / error / inner-error | C16 (stream variants → C18) |
+//! | trace helpers (809-866) | begin / inputs / outputs / done / error / inner-error / stream-output | C16 + C17 |
 //! | `is_done`/`_stream_called`/`_stream_abilities`/`should_handle_message`/`reset` (711-716, 800-807, 868-876) | same | C15 |
-//! | `stream_call` (718-798) | — | C18 |
-//! | `_pre_stream`/`_post_stream`/`_process_chunk` (569-654) | — | C17/C18 |
-//! | `_sanitize_*` family (434-528) | — | C17 |
+//! | STREAM/COLLECT/TRANSFORM strategies (148-191) | [`Vertex::run_ability_strategy`] arms | C17 |
+//! | `_sanitize_*` family (434-528) | [`Vertex::sanitize_end_node_inputs`] + `sanitize_node`/`sanitize_stream_node`/`blank_unexecuted_leaf` | C17 |
+//! | `_pre_stream`/`_post_stream`/`_process_chunk` (569-654) | [`Vertex::pre_stream`]/[`Vertex::post_stream`]/[`Vertex::process_chunk`] | C17 |
+//! | `_clear_interactive` (655-658) | [`Vertex::clear_interactive`] | C17 |
+//! | `stream_call` (718-798) | — | C18/C19 (event plumbing + `stream_done` resolution) |
+//!
+//! # C17 notes
+//!
+//! The stream input map is *not* io state: Python's `StreamProcessor`
+//! (`stream_actor/base.py:240-290`) builds it via `rebuild_dict` with a parked
+//! `AsyncGenerator` at each `${ref}` leaf and constants elsewhere, and the
+//! COLLECT/TRANSFORM strategies sanitize that map (vertex.py:172-176/185-189).
+//! Rust models it as [`InputValue`] extended with `Map`/`Array` variants
+//! (batch io-state values stay plain `Value`s — only the null-leaf branch of
+//! `_sanitize_leaf` is live over them).
 //!
 //! # Divergences (documented)
 //!
@@ -44,18 +56,49 @@
 //!   the config at load time, so a malformed spec never reaches the vertex).
 //! - Non-object `inputs_schema`/`outputs_schema` (Python: a live transformer
 //!   object) is unrepresentable through `serde_json::Value`; JSON configs
-//!   cannot carry callables, so the projection path handles every real config
-//!   (the `get_inputs_by_transformer` state method exists for programmatic
-//!   callers and lands with C17's full `pre_invoke`).
+//!   cannot carry callables, so every real config takes the schema-projection
+//!   path. In C17's `pre_stream`/`post_stream` the same split applies
+//!   (vertex.py:575/599-603): a non-dict stream schema *is* Python's defined
+//!   transformer — object schemas take the default (schema) transformer and
+//!   the rest pass chunks through; the programmatic
+//!   [`StreamTransform::get_by_defined_transformer`](crate::graph::stream_actor::StreamTransform)
+//!   exists for callers holding real closures.
 //! - `_stream_done` (`asyncio.Future`) is a held-open oneshot pair: the sender
 //!   is kept so an unconsumed receiver stays pending exactly like a Future
 //!   nobody resolved. `stream_call` (C18) replaces the pair and resolves it in
 //!   its `finally`; `reset` drops both halves (Python cancels + replaces).
 //!   A resolved receiver consumed by an earlier `call()` re-awaits as done
 //!   (Python re-awaits the same resolved Future).
-//! - `mark_producer_done` (vertex.py:705-706) needs the full
-//!   [`ActorManager`](crate::graph::stream_actor::ActorManager) streaming
-//!   surface, which lands in phase 4 (C19); omitted here, restored there.
+//! - **C17 sanitize family** (vertex.py:434-528): Python's `_sanitize_leaf`
+//!   has two live branches — `value is None` (batch) and
+//!   `isinstance(value, AsyncGenerator)` (stream-in map). Batch sanitize over
+//!   `Value` can only hit the null branch (io-state values are plain dicts);
+//!   the generator branch lives in `sanitize_stream_node` over `InputValue`.
+//!   Python's `_sanitize_node` is `async` only to `await value.aclose()` dead
+//!   generators; Rust is sync — replacing a `Stream` leaf drops the boxed
+//!   stream, cancelling it.
+//! - **C17 missing manager**: `_pre_stream`/`_post_stream`/`_process_chunk`
+//!   reach `self._session.actor_manager()` with no None guard (Python
+//!   `AttributeError`s on `None.consume`); Rust reuses `stream_call`'s typed
+//!   `GRAPH_VERTEX_STREAM_CALL_ERROR` "queue manager is not initialized".
+//! - **C17 `should_sanitize_stream_source`**: the trait default (`false` =
+//!   source not known inactive) replaces Python's `getattr(...) is None`
+//!   no-attribute fallback — only duck-typed Python mocks ever hit it (see
+//!   the `stream_actor` module docs).
+//! - **C17 sub-workflow frames**: the queue is `OutputSchema`-typed, so data
+//!   frames ride in `payload` with an empty `type` and the end sentinel uses
+//!   `type = END_FRAME` (wire convention; module docs of
+//!   [`stream_actor`](crate::graph::stream_actor)). Python's
+//!   `isinstance(message, StreamSchemas)` passthrough becomes a wire-shape
+//!   check (`type` string + `index` u64 + `payload` key); CustomSchema and
+//!   TraceSchema shapes land with their components (C26).
+//! - **C17 event plumbing**: the COLLECT/TRANSFORM strategies' `event.set()`
+//!   after `_pre_stream` (vertex.py:168/179) and the `finally: event.set()`
+//!   exist for `stream_call`'s `await e.wait()` gate — they land with
+//!   `stream_call` (C18/C19) together with `mark_producer_done`'s C15 gap
+//!   note: that method is now wired (vertex.py:705-706) since the
+//!   [`ActorManager`](crate::graph::stream_actor::ActorManager) trait grew its
+//!   full surface in C17 (design §5.4).
 //! - Python's `NODE_EXECUTED` payload carries `state` — but `NodeTask` passes
 //!   `state=None` (pregel/task.py:150-151), so `inputs` is `null` here too;
 //!   `NodeCtx` needs no state field.
@@ -106,28 +149,32 @@
 //!   returns the same `GRAPH_VERTEX_EXECUTION_ERROR` "node is not initialized"
 //!   the `call` path raises.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use futures::StreamExt;
 use serde_json::{json, Map, Value};
 use tokio::sync::oneshot;
 
-use crate::common::constants::{CONFIG_KEY, INPUTS_KEY};
+use crate::common::constants::{CONFIG_KEY, END_NODE_STREAM, INPUTS_KEY, INTERACTIVE_INPUT};
 use crate::common::exception::{build_error, build_error_with_params, BaseError, StatusCode};
 use crate::graph::error::{GraphError, GraphInterrupt};
-use crate::graph::executable::{AsyncAtomicNode, Executable};
+use crate::graph::executable::{AsyncAtomicNode, Executable, GraphStream, InputValue};
 use crate::graph::hooks::{self, events};
 use crate::graph::io::{ComponentAbility, NodeSpec};
 use crate::graph::pregel::base::{NodeCtx, NodeFn};
+use crate::graph::stream_actor::{end_frame, StreamCb, StreamTransform};
 use crate::session::constants::COMP_STREAM_CALL_TIMEOUT_KEY;
 use crate::session::internal::{BaseSession, BaseTraceAdapter, NodeSession};
+use crate::session::stream::OutputSchema;
 use crate::session::tracer::workflow_utils::{
     trace, trace_component_begin, trace_component_done, trace_component_inputs,
-    trace_component_outputs, trace_error, trace_interrupt,
+    trace_component_outputs, trace_component_stream_input, trace_component_stream_output,
+    trace_error, trace_interrupt,
 };
-use crate::session::utils::get_by_schema;
+use crate::session::utils::{extract_origin_key, get_by_schema, is_ref_path};
 use crate::store::checkpoint::CheckpointSession;
 
 /// Python `SUB_WORKFLOW_COMPONENT` (vertex.py:30) — components that get their
@@ -157,6 +204,53 @@ fn py_truthy(v: &Value) -> bool {
         Value::Array(a) => !a.is_empty(),
         Value::Object(o) => !o.is_empty(),
     }
+}
+
+/// Python `_collect_ref_source_ids` (vertex.py:33-62) — every component id
+/// referenced by a schema's `${comp_id...}` leaf strings (the leading segment
+/// of each origin key).
+fn collect_ref_source_ids(schema: &Value) -> BTreeSet<String> {
+    fn walk(obj: &Value, ids: &mut BTreeSet<String>) {
+        match obj {
+            Value::Object(map) => {
+                for v in map.values() {
+                    walk(v, ids);
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    walk(item, ids);
+                }
+            }
+            Value::String(s) if is_ref_path(s) => {
+                let origin = extract_origin_key(s);
+                if !origin.is_empty() {
+                    if let Some(first) = origin.split('.').next() {
+                        ids.insert(first.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut ids = BTreeSet::new();
+    walk(schema, &mut ids);
+    ids
+}
+
+/// Python's `isinstance(message, StreamSchemas)`
+/// (`OutputSchema | CustomSchema | TraceSchema`, vertex.py:636) relies on
+/// live-type knowledge; Rust chunks are `Value`s, so the passthrough
+/// recognises the `OutputSchema` wire shape (`type` string + `index` number
+/// + `payload`). The `CustomSchema`/`TraceSchema` passthrough shapes land
+/// with the component phase (C26).
+fn is_output_schema_shape(v: &Value) -> bool {
+    let Some(obj) = v.as_object() else {
+        return false;
+    };
+    obj.get("type").map(|t| t.is_string()).unwrap_or(false)
+        && obj.get("index").map(|i| i.is_u64()).unwrap_or(false)
+        && obj.contains_key("payload")
 }
 
 /// The per-node execution wrapper (Python `Vertex`, vertex.py:65).
@@ -398,7 +492,7 @@ impl Vertex {
     /// half (Python `call`).
     pub async fn call(&self, config: Option<Value>) -> Result<(), GraphError> {
         // 1. check whether init node or not
-        let (_session, executable) = self.require_init()?;
+        let (session, executable) = self.require_init()?;
         // 2. begin to execute node 'batch-in' abilities
         let is_subgraph = executable.graph_invoker();
         let call_ability: Vec<ComponentAbility> = self
@@ -498,8 +592,10 @@ impl Vertex {
                 &[("node_id", json!(self.node_id))],
             ));
         }
-        // Python: `actor_manager().mark_producer_done(node_id)` — restored
-        // with the ActorManager streaming surface (phase 4, C19).
+        // Python 705-706: mark this producer finished for stream consumers.
+        if let Some(actor_manager) = session.actor_manager() {
+            actor_manager.mark_producer_done(&self.node_id);
+        }
 
         // 4. streaming output sends an end tracer frame with empty outputs.
         self.trace_component_done().await;
@@ -788,49 +884,146 @@ impl Vertex {
                 );
                 Ok(())
             }
-            // STREAM/COLLECT/TRANSFORM need `_pre_stream`/`_post_stream`
-            // (actor-manager streaming) — C17/C18.
-            ability => Err(GraphError::Execution(build_error(
-                StatusCode::Error,
-                format!(
-                    "Component ability '{}' is not ported yet: it lands with the \
-                     streaming phases (C17/C18) of the vertex port.",
-                    ability.name()
-                ),
-            ))),
+            // Python `stream_strategy` (vertex.py:148-160).
+            ComponentAbility::Stream => {
+                let mut batch_inputs = self.pre_invoke().await?;
+                log::debug!(
+                    target: "openjiuwen::graph",
+                    "Prepare inputs for [{}] ability [{}], inputs={:?}, is_subgraph={}",
+                    self.node_id,
+                    ability.name(),
+                    batch_inputs,
+                    is_subgraph
+                );
+                if is_subgraph {
+                    batch_inputs = json!({
+                        INPUTS_KEY: batch_inputs,
+                        CONFIG_KEY: config.cloned().unwrap_or(Value::Null),
+                    });
+                }
+                let base: Arc<dyn BaseSession> = session;
+                let ctx = self
+                    .context
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.clone());
+                let result_iter = executable
+                    .on_stream(batch_inputs, base, ctx.as_ref())
+                    .await?;
+                self.post_stream(result_iter, ComponentAbility::Stream)
+                    .await?;
+                Ok(())
+            }
+            // Python `collect_strategy` (vertex.py:163-176). Python signals
+            // `event` right after `_pre_stream` so `stream_call`'s
+            // `await e.wait()` unblocks — the event plumbing lands with
+            // `stream_call` (phase 4, C19).
+            ComponentAbility::Collect => {
+                let mut collect_iter = self.pre_stream(ComponentAbility::Collect).await?;
+                // Sanitize End node COLLECT inputs from unexecuted branch
+                // components (vertex.py:168-173).
+                if self.is_end_node() {
+                    if let InputValue::Map(_) = collect_iter {
+                        let stream_schema = self.node_config_value(|c| {
+                            c.stream_io_configs
+                                .as_ref()
+                                .and_then(|io| io.inputs_schema.clone())
+                        });
+                        if let Some(schema) = stream_schema.filter(|s| s.is_object()) {
+                            self.sanitize_stream_node(&session, &mut collect_iter, &schema);
+                        }
+                    }
+                }
+                let base: Arc<dyn BaseSession> = session;
+                let ctx = self
+                    .context
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.clone());
+                let batch_output = executable
+                    .on_collect(collect_iter, base, ctx.as_ref())
+                    .await?;
+                let results = self.post_invoke(batch_output).await?;
+                log::debug!(
+                    target: "openjiuwen::graph",
+                    "Post-process inputs for [{}] ability [{}], outputs={:?}, is_subgraph={}",
+                    self.node_id,
+                    ability.name(),
+                    results,
+                    is_subgraph
+                );
+                Ok(())
+            }
+            // Python `transform_strategy` (vertex.py:178-191).
+            ComponentAbility::Transform => {
+                let mut transform_iter = self.pre_stream(ComponentAbility::Transform).await?;
+                // Sanitize End node TRANSFORM inputs from unexecuted branch
+                // components (vertex.py:183-188).
+                if self.is_end_node() {
+                    if let InputValue::Map(_) = transform_iter {
+                        let stream_schema = self.node_config_value(|c| {
+                            c.stream_io_configs
+                                .as_ref()
+                                .and_then(|io| io.inputs_schema.clone())
+                        });
+                        if let Some(schema) = stream_schema.filter(|s| s.is_object()) {
+                            self.sanitize_stream_node(&session, &mut transform_iter, &schema);
+                        }
+                    }
+                }
+                let base: Arc<dyn BaseSession> = session;
+                let ctx = self
+                    .context
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.clone());
+                let output_iter = executable
+                    .on_transform(transform_iter, base, ctx.as_ref())
+                    .await?;
+                self.post_stream(output_iter, ComponentAbility::Transform)
+                    .await?;
+                Ok(())
+            }
         }
     }
 
-    /// Python `_pre_invoke` (vertex.py:421-432) — C15 minimal form: trace
-    /// begin, read inputs by schema, trace inputs. The End-node sanitise
-    /// branch (429-430) lands in C17.
+    /// Python `_pre_invoke` (vertex.py:421-432): trace begin, read inputs by
+    /// schema (the transformer branch is unrepresentable through Value —
+    /// module docs), End-node sanitise (429-430), trace inputs.
     async fn pre_invoke(&self) -> Result<Value, GraphError> {
         self.trace_component_begin().await;
-        let (session, _executable) = self.require_init()?;
+        let (session, executable) = self.require_init()?;
         let inputs_schema = self
             .node_config_value(|c| c.io_configs.as_ref().and_then(|io| io.inputs_schema.clone()));
-        // Python: `get_inputs(schema) if schema is not None else None` (the
-        // transformer branch is unrepresentable through Value — module docs).
-        let inputs = match &inputs_schema {
+        // Python: `get_inputs(schema) if schema is not None else None`.
+        let mut inputs = match &inputs_schema {
             Some(schema) if !schema.is_null() => session
                 .state()
                 .get_inputs(schema)
                 .unwrap_or(Value::Null),
             _ => Value::Null,
         };
+        // Python 429-430: End nodes sanitise batch inputs (blank unexecuted
+        // branches + mix-mode template adjustment).
+        if self.is_end_node() && inputs.is_object() {
+            if let Some(schema) = inputs_schema.as_ref().filter(|s| s.is_object()) {
+                self.sanitize_end_node_inputs(&session, &*executable, &mut inputs, schema);
+            }
+        }
         self.trace_component_inputs(inputs.clone()).await;
         Ok(inputs)
     }
 
-    /// Python `_post_invoke` (vertex.py:542-567) — C15 minimal form: project
-    /// by outputs schema (dropping null-valued keys on non-End nodes),
-    /// `set_outputs`, trace outputs. The End mix-mode list-wrap/extend
-    /// (552-561) and `_clear_interactive` (566) land in C17.
+    /// Python `_post_invoke` (vertex.py:542-567): project by outputs schema
+    /// (dropping null-valued keys on non-End nodes), End mix-mode output
+    /// list-wrap + in-place extend against the previous outputs ("need
+    /// refactor merge state" upstream), `set_outputs`, trace outputs,
+    /// `_clear_interactive`.
     async fn post_invoke(&self, results: Value) -> Result<Value, GraphError> {
         let (session, _executable) = self.require_init()?;
         let outputs_schema = self
             .node_config_value(|c| c.io_configs.as_ref().and_then(|io| io.outputs_schema.clone()));
-        let results = match &outputs_schema {
+        let mut results = match &outputs_schema {
             Some(schema) if py_truthy(schema) => {
                 let mut projected = get_by_schema(schema, &results).unwrap_or(Value::Null);
                 // Python 548-549: non-End nodes drop None-valued outputs
@@ -844,11 +1037,42 @@ impl Vertex {
             }
             _ => results,
         };
-        // (End mix-mode extend → C17.)
+        // Python 550-561: End mix mode — wrap a non-list `output` into a
+        // list, then extend it in place with the previous outputs (new
+        // frames first, old appended).
+        let id_end_mix_mode = self.is_end_node() && self.has_call() && self.has_stream_call();
+        if py_truthy(&results) && results.is_object() && id_end_mix_mode {
+            if let Some(obj) = results.as_object_mut() {
+                if let Some(outputs) = obj.get("output").cloned() {
+                    if py_truthy(&outputs) && !outputs.is_array() {
+                        obj.insert("output".into(), Value::Array(vec![outputs]));
+                    }
+                }
+            }
+            let old_outputs = session
+                .state()
+                .get_outputs(Some(&self.node_id))
+                .unwrap_or(Value::Null);
+            let old_list = old_outputs
+                .as_object()
+                .and_then(|o| o.get("output"))
+                .and_then(|v| v.as_array().cloned());
+            if let Some(old_list) = old_list {
+                if let Some(new_list) = results
+                    .as_object_mut()
+                    .and_then(|o| o.get_mut("output"))
+                    .and_then(|v| v.as_array_mut())
+                {
+                    new_list.extend(old_list);
+                }
+            }
+        }
+        // Python 563-564: `if results is not None`.
         if !results.is_null() {
             session.state().set_outputs(results.clone());
         }
         self.trace_component_outputs(results.clone()).await;
+        self.clear_interactive(&session)?;
         Ok(results)
     }
 
@@ -868,6 +1092,466 @@ impl Vertex {
         let mut data = Map::new();
         data.insert(EXECUTED_NODES_KEY.to_string(), Value::Array(executed));
         state.update_and_commit_workflow_state(data);
+    }
+
+    // ---- End-node input sanitisation (vertex.py:438-528) ----
+
+    /// Python `_sanitize_end_node_inputs` (vertex.py:438-467): blank values
+    /// from unexecuted branch components, and in mix mode (batch + stream
+    /// sources expected) zero the template's data-source count when *all*
+    /// stream-side sources never executed, so the template renderer skips
+    /// its wait loop entirely.
+    fn sanitize_end_node_inputs(
+        &self,
+        session: &NodeSession,
+        executable: &dyn Executable,
+        inputs: &mut Value,
+        inputs_schema: &Value,
+    ) {
+        // Python: `template = getattr(self._executable, '_template', None)`;
+        // `template is None` -> nothing to adjust.
+        if executable.template_data_source_count().is_none() {
+            return;
+        }
+        self.sanitize_node(session, inputs, inputs_schema);
+        if !(self.has_call() && self.has_stream_call()) {
+            return;
+        }
+        let stream_schema = self.node_config_value(|c| {
+            c.stream_io_configs
+                .as_ref()
+                .and_then(|io| io.inputs_schema.clone())
+        });
+        // Python: `isinstance(stream_schema, dict) and stream_schema`.
+        let Some(stream_schema) = stream_schema.filter(|s| s.is_object() && py_truthy(s)) else {
+            return;
+        };
+        let stream_src_ids = collect_ref_source_ids(&stream_schema);
+        if !stream_src_ids.is_empty()
+            && !stream_src_ids
+                .iter()
+                .any(|sid| self.is_component_executed(session, sid))
+        {
+            executable.set_data_source_count(0);
+        }
+    }
+
+    /// Python `_sanitize_node` (vertex.py:492-514) over **batch** inputs
+    /// (`Value` leaves): recursive dict/list traversal keyed by the schema's
+    /// ref paths. Only the null-leaf branch of `_sanitize_leaf` is live here
+    /// — io-state values cannot be streams (module docs).
+    fn sanitize_node(&self, session: &NodeSession, inputs: &mut Value, schema: &Value) {
+        match (inputs, schema) {
+            (Value::Object(input_map), Value::Object(schema_map)) => {
+                for (key, value) in input_map.iter_mut() {
+                    // Python: `schema_value = inputs_schema.get(key, "")`.
+                    let schema_value = schema_map
+                        .get(key)
+                        .cloned()
+                        .unwrap_or(Value::String(String::new()));
+                    match value {
+                        Value::Object(_) if schema_value.is_object() => {
+                            self.sanitize_node(session, value, &schema_value)
+                        }
+                        Value::Array(_) if schema_value.is_array() => {
+                            self.sanitize_node(session, value, &schema_value)
+                        }
+                        _ => {
+                            if self.blank_unexecuted_leaf(session, value.is_null(), false, &schema_value)
+                            {
+                                *value = Value::String(String::new());
+                            }
+                        }
+                    }
+                }
+            }
+            (Value::Array(items), Value::Array(schema_items)) => {
+                // Python: `range(min(len(inputs), len(inputs_schema)))`.
+                for (value, schema_value) in
+                    items.iter_mut().zip(schema_items.iter())
+                {
+                    match value {
+                        Value::Object(_) | Value::Array(_) => {
+                            self.sanitize_node(session, value, schema_value)
+                        }
+                        _ => {
+                            if self
+                                .blank_unexecuted_leaf(session, value.is_null(), false, schema_value)
+                            {
+                                *value = Value::String(String::new());
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Python `_sanitize_node` over **stream-in** inputs
+    /// ([`InputValue`] leaves with parked streams, vertex.py:172-176/185-189
+    /// call sites): same traversal, full `_sanitize_leaf` behaviour — dead
+    /// streams are dropped (Python `await value.aclose()`; dropping the
+    /// boxed stream cancels it), still-pending streams are kept.
+    fn sanitize_stream_node(
+        &self,
+        session: &NodeSession,
+        inputs: &mut InputValue,
+        schema: &Value,
+    ) {
+        match (inputs, schema) {
+            (InputValue::Map(input_map), Value::Object(schema_map)) => {
+                for (key, value) in input_map.iter_mut() {
+                    let schema_value = schema_map
+                        .get(key)
+                        .cloned()
+                        .unwrap_or(Value::String(String::new()));
+                    match value {
+                        InputValue::Map(_) if schema_value.is_object() => {
+                            self.sanitize_stream_node(session, value, &schema_value)
+                        }
+                        InputValue::Array(_) if schema_value.is_array() => {
+                            self.sanitize_stream_node(session, value, &schema_value)
+                        }
+                        InputValue::Value(v) => {
+                            if self.blank_unexecuted_leaf(session, v.is_null(), false, &schema_value)
+                            {
+                                *value = InputValue::Value(Value::String(String::new()));
+                            }
+                        }
+                        InputValue::Stream(_) => {
+                            if self.blank_unexecuted_leaf(session, true, true, &schema_value) {
+                                *value = InputValue::Value(Value::String(String::new()));
+                            }
+                        }
+                        // Nested map/array against a mismatched schema leaf:
+                        // Python's `_sanitize_leaf` keeps a non-None,
+                        // non-generator value — kept here too.
+                        InputValue::Map(_) | InputValue::Array(_) => {}
+                    }
+                }
+            }
+            (InputValue::Array(items), Value::Array(schema_items)) => {
+                for (value, schema_value) in items.iter_mut().zip(schema_items.iter()) {
+                    match value {
+                        InputValue::Map(_) | InputValue::Array(_) => {
+                            self.sanitize_stream_node(session, value, schema_value)
+                        }
+                        InputValue::Value(v) => {
+                            if self.blank_unexecuted_leaf(session, v.is_null(), false, schema_value)
+                            {
+                                *value = InputValue::Value(Value::String(String::new()));
+                            }
+                        }
+                        InputValue::Stream(_) => {
+                            if self.blank_unexecuted_leaf(session, true, true, schema_value) {
+                                *value = InputValue::Value(Value::String(String::new()));
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Python `_sanitize_leaf`'s decision core (vertex.py:516-528): a null
+    /// or stream leaf whose ref-path source component never executed becomes
+    /// `""`. `proceed` is Python's `value is None or isinstance(value,
+    /// AsyncGenerator)` guard; `is_stream` gates the still-pending check
+    /// (stream sources may simply be late).
+    fn blank_unexecuted_leaf(
+        &self,
+        session: &NodeSession,
+        proceed: bool,
+        is_stream: bool,
+        ref_path: &Value,
+    ) -> bool {
+        if !proceed {
+            return false;
+        }
+        let Some(path) = ref_path.as_str() else {
+            return false;
+        };
+        if !is_ref_path(path) {
+            return false;
+        }
+        let origin_key = extract_origin_key(path);
+        if origin_key.is_empty() {
+            return false;
+        }
+        let comp_id = origin_key.split('.').next().unwrap_or("");
+        if self.is_component_executed(session, comp_id) {
+            return false;
+        }
+        if is_stream && self.is_stream_source_still_pending(session, comp_id) {
+            return false;
+        }
+        true
+    }
+
+    /// Python `_is_component_executed` (vertex.py:530-533).
+    fn is_component_executed(&self, session: &NodeSession, comp_id: &str) -> bool {
+        session
+            .state()
+            .get_workflow(&Value::String(EXECUTED_NODES_KEY.to_string()))
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .any(|v| v.as_str() == Some(comp_id))
+    }
+
+    /// Python `_is_stream_source_still_pending` (vertex.py:521-528): the
+    /// actor manager's probe decides whether an unexecuted stream source
+    /// may still deliver (keep the leaf) or is known inactive (blank it).
+    fn is_stream_source_still_pending(&self, session: &NodeSession, comp_id: &str) -> bool {
+        let Some(actor_manager) = session.actor_manager() else {
+            return false;
+        };
+        !actor_manager
+            .should_sanitize_stream_source(&self.node_id, comp_id)
+    }
+
+    /// Python `_clear_interactive` (vertex.py:655-658): null the interactive
+    /// input marker once the node consumed it.
+    fn clear_interactive(&self, session: &NodeSession) -> Result<(), GraphError> {
+        let key = Value::String(INTERACTIVE_INPUT.to_string());
+        if session
+            .state()
+            .get(&key)
+            .map(|v| py_truthy(&v))
+            .unwrap_or(false)
+        {
+            let mut data = Map::new();
+            data.insert(INTERACTIVE_INPUT.to_string(), Value::Null);
+            session.state().update(data).map_err(GraphError::Execution)?;
+        }
+        Ok(())
+    }
+
+    // ---- stream-in / stream-out pipeline (vertex.py:569-654) ----
+
+    /// Python `_pre_stream` (vertex.py:569-588): trace begin, then the actor
+    /// manager builds the stream input map for this consumer.
+    async fn pre_stream(&self, ability: ComponentAbility) -> Result<InputValue, GraphError> {
+        self.trace_component_begin().await;
+        let (session, executable) = self.require_init()?;
+        // Python crashes with `AttributeError` on a missing manager; the
+        // typed form reuses `stream_call`'s "queue manager is not
+        // initialized" error.
+        let actor_manager = session.actor_manager().ok_or_else(|| {
+            vertex_error(
+                StatusCode::GraphVertexStreamCallError,
+                "queue manager is not initialized",
+                &[("node_id", json!(self.node_id))],
+            )
+        })?;
+        let inputs_schema = self
+            .node_config_value(|c| {
+                c.stream_io_configs
+                    .as_ref()
+                    .and_then(|io| io.inputs_schema.clone())
+            })
+            // Python: `if not isinstance(inputs_schema, dict): None` (a
+            // non-dict schema is a live transformer — unrepresentable,
+            // module docs).
+            .filter(|s| s.is_object());
+        // Python gates on tracer *presence* here (`self._session.tracer()`),
+        // unlike `_trace_enable`'s handler-validity gate.
+        let enable_trace = session.tracer().is_some() && !executable.skip_trace();
+        let node_id = self.node_id.clone();
+        let cb: StreamCb = Arc::new(move |chunk| {
+            let session = Arc::clone(&session);
+            let node_id = node_id.clone();
+            Box::pin(async move {
+                log::debug!(
+                    target: "openjiuwen::graph",
+                    "Consume chunk of {}[{}]",
+                    node_id,
+                    ability.name()
+                );
+                if enable_trace {
+                    let adapter = BaseTraceAdapter::new(&*session);
+                    trace_component_stream_input(&adapter, chunk, false);
+                }
+            })
+        });
+        actor_manager
+            .consume(&self.node_id, ability, inputs_schema.as_ref(), Some(cb))
+            .await
+            .map_err(GraphError::Execution)
+    }
+
+    /// Python `_post_stream` (vertex.py:590-628): transform each chunk by
+    /// the stream outputs schema, process it (write/forward), send the end
+    /// frame, clear the interactive marker, and publish the component's
+    /// stream output if it exposes one.
+    async fn post_stream(
+        &self,
+        results_iter: GraphStream<Value>,
+        ability: ComponentAbility,
+    ) -> Result<(), GraphError> {
+        let (session, executable) = self.require_init()?;
+        let is_end_node = self.is_end_node();
+        let is_sub_graph = !session.parent_id().is_empty();
+        let output_schema = self.node_config_value(|c| {
+            c.stream_io_configs
+                .as_ref()
+                .and_then(|io| io.outputs_schema.clone())
+        });
+        // Python: a non-dict schema *is* the defined transformer — live
+        // callables are unrepresentable through `Value`, so object schemas
+        // take the default (schema) transformer and the rest pass chunks
+        // through (module docs).
+        let default_schema = output_schema.filter(|s| s.is_object());
+        let mut end_stream_index: u64 = 0;
+        let mut results_iter = results_iter;
+        while let Some(item) = results_iter.next().await {
+            let chunk = item.map_err(GraphError::Execution)?;
+            let message = match &default_schema {
+                Some(schema) if py_truthy(schema) => {
+                    StreamTransform::get_by_default_transformer(&chunk, schema)
+                }
+                _ => chunk,
+            };
+            log::debug!(
+                target: "openjiuwen::graph",
+                "Produce chunk[{}] from [{}] ability [{}], is_end_node={}, is_sub_graph={}",
+                end_stream_index,
+                self.node_id,
+                ability.name(),
+                is_end_node,
+                is_sub_graph
+            );
+            self.process_chunk(message, is_end_node, end_stream_index, is_sub_graph, ability)
+                .await?;
+            end_stream_index += 1;
+        }
+        // The end frame: sub-graph End nodes seal the aggregate stream,
+        // everyone else tells the manager this producer is done.
+        let actor_manager = session.actor_manager().ok_or_else(|| {
+            vertex_error(
+                StatusCode::GraphVertexStreamCallError,
+                "queue manager is not initialized",
+                &[("node_id", json!(self.node_id))],
+            )
+        })?;
+        if is_end_node && is_sub_graph {
+            let queue = actor_manager
+                .sub_workflow_stream()
+                .map_err(GraphError::Execution)?;
+            queue
+                .send(end_frame())
+                .await
+                .map_err(GraphError::Execution)?;
+        } else {
+            actor_manager
+                .end_message(&self.node_id, ability)
+                .await
+                .map_err(GraphError::Execution)?;
+        }
+        log::debug!(
+            target: "openjiuwen::graph",
+            "Produce 'END_FRAME' chunk of [{}] ability [{}], is_end_node={}, is_sub_graph={}",
+            self.node_id,
+            ability.name(),
+            is_end_node,
+            is_sub_graph
+        );
+        self.clear_interactive(&session)?;
+        // Python: `hasattr(executable, "get_stream_output")` probe (e.g.
+        // LLM, SubWorkflowComponent) — `result is not None` gates the write.
+        if let Some(result) = executable.stream_output() {
+            if !result.is_null() {
+                session.state().set_outputs(result);
+            }
+        }
+        Ok(())
+    }
+
+    /// Python `_process_chunk` (vertex.py:630-654): route one transformed
+    /// chunk — root End nodes frame it onto the output writer, sub-graph End
+    /// nodes forward the payload to the sub-workflow stream, everything else
+    /// goes to the actor manager's consumers.
+    async fn process_chunk(
+        &self,
+        message: Value,
+        is_end_node: bool,
+        end_stream_index: u64,
+        is_sub_graph: bool,
+        ability: ComponentAbility,
+    ) -> Result<(), GraphError> {
+        let (session, _executable) = self.require_init()?;
+        if is_end_node && !is_sub_graph {
+            // Python: `StreamSchemas` passthrough, else the END_NODE_STREAM
+            // frame (the `OutputSchema` wire shape).
+            let message_stream_data = if is_output_schema_shape(&message) {
+                message
+            } else {
+                json!({
+                    "type": END_NODE_STREAM,
+                    "index": end_stream_index,
+                    "payload": message,
+                })
+            };
+            self.trace_component_stream_output(message_stream_data.clone())
+                .await;
+            if let Some(writer) = session
+                .stream_writer_manager()
+                .and_then(|mgr| mgr.get_output_writer())
+            {
+                if let Some(map) = message_stream_data.as_object() {
+                    writer
+                        .write(OutputSchema::from_map(map))
+                        .await
+                        .map_err(GraphError::Execution)?;
+                }
+            }
+        } else if is_end_node && is_sub_graph {
+            // Python: `message.payload if isinstance(message, OutputSchema)
+            // else message` — bare payloads ride the sub-workflow stream.
+            let message_stream_data = if is_output_schema_shape(&message) {
+                message
+                    .as_object()
+                    .and_then(|o| o.get("payload"))
+                    .cloned()
+                    .unwrap_or(Value::Null)
+            } else {
+                message
+            };
+            self.trace_component_stream_output(message_stream_data.clone())
+                .await;
+            let actor_manager = session.actor_manager().ok_or_else(|| {
+                vertex_error(
+                    StatusCode::GraphVertexStreamCallError,
+                    "queue manager is not initialized",
+                    &[("node_id", json!(self.node_id))],
+                )
+            })?;
+            let queue = actor_manager
+                .sub_workflow_stream()
+                .map_err(GraphError::Execution)?;
+            // Data-frame wrap (module docs' wire convention).
+            queue
+                .send(OutputSchema::new("", 0, message_stream_data))
+                .await
+                .map_err(GraphError::Execution)?;
+        } else {
+            let first_frame = end_stream_index == 0;
+            self.trace_component_stream_output(message.clone()).await;
+            let actor_manager = session.actor_manager().ok_or_else(|| {
+                vertex_error(
+                    StatusCode::GraphVertexStreamCallError,
+                    "queue manager is not initialized",
+                    &[("node_id", json!(self.node_id))],
+                )
+            })?;
+            actor_manager
+                .produce(&self.node_id, message, ability, first_frame)
+                .await
+                .map_err(GraphError::Execution)?;
+        }
+        Ok(())
     }
 
     // ---- tracing (vertex.py:809-866) ----
@@ -930,6 +1614,17 @@ impl Vertex {
         if let Some(session) = self.node_session() {
             let adapter = BaseTraceAdapter::new(&*session);
             trace_component_outputs(&adapter, outputs);
+        }
+    }
+
+    /// Python `__trace_component_stream_output__` (vertex.py:827-830).
+    async fn trace_component_stream_output(&self, chunk: Value) {
+        if !self.trace_enable() {
+            return;
+        }
+        if let Some(session) = self.node_session() {
+            let adapter = BaseTraceAdapter::new(&*session);
+            trace_component_stream_output(&adapter, chunk);
         }
     }
 
@@ -1176,13 +1871,18 @@ impl AsyncAtomicNode for Vertex {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::constants::END_FRAME;
     use crate::graph::error::Interrupt;
     use crate::graph::pregel::config::PregelConfig;
+    use crate::graph::stream_actor::{not_sub_graph_error, ActorManager};
     use crate::session::callback::CallbackManager;
     use crate::session::internal::WorkflowSession;
-    use crate::session::state_traits::InMemoryState;
+    use crate::session::state_traits::{InMemoryState, State, WorkflowCommitState};
+    use crate::session::stream::StreamMode;
     use crate::session::stream_emitter::StreamWriterManager;
+    use crate::session::stream_emitter::{AsyncStreamQueue, StreamEmitter, StreamWriter};
     use crate::session::tracer::tracer::Tracer;
+    use tokio::sync::mpsc;
 
     // ---- fixtures (test_vertex_retry.py:_StubExecutable / _make_session) ----
 
@@ -1197,8 +1897,13 @@ mod tests {
         post_commit: bool,
         component_type: &'static str,
         delay_secs: Option<f64>,
+        /// Python `getattr(exe, "_template", None) is not None` — the C17
+        /// sanitize gate (only template-bearing components get adjusted).
+        has_template: bool,
         mix_set: AtomicBool,
         invoked: Mutex<Vec<Value>>,
+        /// `set_data_source_count` calls (the mix-mode zeroing probe).
+        data_source_counts: Mutex<Vec<usize>>,
     }
 
     impl StubExecutable {
@@ -1215,8 +1920,10 @@ mod tests {
                 post_commit: true,
                 component_type: "",
                 delay_secs: None,
+                has_template: false,
                 mix_set: AtomicBool::new(false),
                 invoked: Mutex::new(Vec::new()),
+                data_source_counts: Mutex::new(Vec::new()),
             }
         }
         fn arc(self) -> Arc<Self> {
@@ -1259,19 +1966,22 @@ mod tests {
         fn set_mix(&self) {
             self.mix_set.store(true, Ordering::SeqCst);
         }
+        // C17 sanitize probes: `Some` only for template-bearing components
+        // (Python `_template` attribute presence); `set_data_source_count`
+        // records for the mix-mode assertion.
+        fn template_data_source_count(&self) -> Option<usize> {
+            self.has_template.then_some(2)
+        }
+        fn set_data_source_count(&self, n: usize) {
+            self.data_source_counts.lock().expect("lock").push(n);
+        }
     }
 
-    /// `_make_session`: a real `WorkflowSession` whose config carries the
-    /// node's spec (Python: WorkflowConfig + WorkflowSpec + NodeSpec).
-    fn make_session(node_id: &str, spec: Value) -> Arc<WorkflowSession> {
+    /// `_make_session`'s builder (un-Arc'd — the Java-parity setters need
+    /// `&mut` before the session is shared).
+    fn build_session(node_id: &str, spec: Value) -> WorkflowSession {
         let state = Arc::new(InMemoryState::create_empty());
-        let session = Arc::new(WorkflowSession::new(
-            Some("test_wf"),
-            None,
-            None,
-            Some(state),
-            None,
-        ));
+        let session = WorkflowSession::new(Some("test_wf"), None, None, Some(state), None);
         session
             .config()
             .add_workflow_config(
@@ -1280,6 +1990,12 @@ mod tests {
             )
             .expect("add_workflow_config");
         session
+    }
+
+    /// `_make_session`: a real `WorkflowSession` whose config carries the
+    /// node's spec (Python: WorkflowConfig + WorkflowSpec + NodeSpec).
+    fn make_session(node_id: &str, spec: Value) -> Arc<WorkflowSession> {
+        Arc::new(build_session(node_id, spec))
     }
 
     /// The Python fixture's default spec: empty io configs, INVOKE, retries 0.
@@ -1564,17 +2280,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn call_errors_when_ability_not_ported() {
-        // A STREAM-declared vertex hits the C17/C18 not-yet-ported arm.
+    async fn call_errors_when_stream_ability_not_implemented() {
+        // A STREAM-declared vertex whose component never implemented
+        // `on_stream` surfaces the `Executable` default's not-implemented
+        // error (executable.py's NotImplementedError contract; the C15-era
+        // "not ported yet" strategy arm is gone — C17 wired the strategies).
         let exe = StubExecutable::echo();
         let vertex = make_vertex(
             "n9",
             json!({"abilities": ["stream"], "max_retries": 0}),
             exe.clone(),
         );
-        let err = vertex.call(None).await.expect_err("stream not ported");
+        let err = vertex.call(None)
+            .await
+            .expect_err("on_stream not implemented");
         assert!(
-            err.to_string().contains("not ported yet"),
+            err.to_string().contains("does not implement the on_stream method"),
             "{err}"
         );
     }
@@ -1963,5 +2684,872 @@ mod tests {
             panic!("expected Execution error, got {err:?}")
         };
         assert_eq!(e.params().get("node_id"), Some(&json!("uninit_node")));
+    }
+
+    // =====================================================================
+    // C17 — sanitize family / End mix-mode / stream pipeline
+    // (native Rust coverage; vertex.py has no unit tests for this surface)
+    // =====================================================================
+
+    // ---- C17 fixtures ----
+
+    /// Render an [`InputValue`] tree for assertions (streams are not `Clone`
+    /// — they summarize as `"<stream>"`).
+    fn summarize_input(v: &InputValue) -> Value {
+        match v {
+            InputValue::Value(x) => x.clone(),
+            InputValue::Stream(_) => json!("<stream>"),
+            InputValue::Map(m) => Value::Object(
+                m.iter()
+                    .map(|(k, v)| (k.clone(), summarize_input(v)))
+                    .collect(),
+            ),
+            InputValue::Array(a) => Value::Array(a.iter().map(summarize_input).collect()),
+        }
+    }
+
+    /// An [`InputValue`] map (Python's `rebuild_dict` shape: generator-or-
+    /// constant values keyed by the schema's leaves).
+    fn iv_map(entries: Vec<(&str, InputValue)>) -> InputValue {
+        InputValue::Map(entries.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+    }
+
+    /// A finite chunk stream parked at a map leaf (Python's `AsyncGenerator`).
+    fn const_stream(values: Vec<Value>) -> InputValue {
+        InputValue::Stream(Box::pin(futures::stream::iter(
+            values.into_iter().map(Ok::<_, BaseError>),
+        )))
+    }
+
+    /// A finite stream for `on_stream`/`on_transform` returns.
+    fn value_stream(values: Vec<Value>) -> GraphStream<Value> {
+        Box::pin(futures::stream::iter(
+            values.into_iter().map(Ok::<_, BaseError>),
+        ))
+    }
+
+    /// A streaming-aware stub (the `on_stream`/`on_collect`/`on_transform`
+    /// halves `StubExecutable` leaves to the trait defaults).
+    struct StreamStub {
+        /// `on_stream` batch inputs (Value — the batch-in side).
+        streamed: Mutex<Vec<Value>>,
+        /// Summarized `on_collect`/`on_transform` inputs (InputValue side).
+        collected: Mutex<Vec<Value>>,
+        collect_fn: Box<dyn Fn(InputValue) -> Result<Value, GraphError> + Send + Sync>,
+        transform_chunks: Vec<Value>,
+        stream_chunks: Vec<Value>,
+        stream_out: Option<Value>,
+    }
+
+    impl StreamStub {
+        fn new() -> Self {
+            Self {
+                streamed: Mutex::new(Vec::new()),
+                collected: Mutex::new(Vec::new()),
+                collect_fn: Box::new(|_| Ok(Value::Null)),
+                transform_chunks: Vec::new(),
+                stream_chunks: Vec::new(),
+                stream_out: None,
+            }
+        }
+        fn with_collect(
+            f: impl Fn(InputValue) -> Result<Value, GraphError> + Send + Sync + 'static,
+        ) -> Self {
+            let mut s = Self::new();
+            s.collect_fn = Box::new(f);
+            s
+        }
+        fn streamed(&self) -> Vec<Value> {
+            self.streamed.lock().expect("lock").clone()
+        }
+        fn collected(&self) -> Vec<Value> {
+            self.collected.lock().expect("lock").clone()
+        }
+    }
+
+    #[async_trait]
+    impl Executable for StreamStub {
+        async fn on_stream(
+            &self,
+            inputs: Value,
+            _session: Arc<dyn BaseSession>,
+            _ctx: Option<&Value>,
+        ) -> Result<GraphStream<Value>, GraphError> {
+            self.streamed.lock().expect("lock").push(inputs);
+            Ok(value_stream(self.stream_chunks.clone()))
+        }
+        async fn on_collect(
+            &self,
+            inputs: InputValue,
+            _session: Arc<dyn BaseSession>,
+            _ctx: Option<&Value>,
+        ) -> Result<Value, GraphError> {
+            self.collected.lock().expect("lock").push(summarize_input(&inputs));
+            (self.collect_fn)(inputs)
+        }
+        async fn on_transform(
+            &self,
+            inputs: InputValue,
+            _session: Arc<dyn BaseSession>,
+            _ctx: Option<&Value>,
+        ) -> Result<GraphStream<Value>, GraphError> {
+            self.collected.lock().expect("lock").push(summarize_input(&inputs));
+            Ok(value_stream(self.transform_chunks.clone()))
+        }
+        fn stream_output(&self) -> Option<Value> {
+            self.stream_out.clone()
+        }
+        fn class_name(&self) -> &str {
+            "StreamStub"
+        }
+    }
+
+    /// Recording [`ActorManager`] double: `consume` replays `make_consume`,
+    /// `sub_workflow_stream` fronts a real mpsc channel (or the Python
+    /// non-sub-graph error), everything else appends to a Vec.
+    struct MockActorManager {
+        make_consume: Box<dyn Fn() -> InputValue + Send + Sync>,
+        /// `should_sanitize_stream_source`'s answer per producer id (source
+        /// known inactive).
+        sanitize_verdict: Box<dyn Fn(&str) -> bool + Send + Sync>,
+        consumed: Mutex<Vec<(String, &'static str, Option<Value>)>>,
+        /// (producer_id, chunk, first_frame)
+        produced: Mutex<Vec<(String, Value, bool)>>,
+        end_messages: Mutex<Vec<(String, &'static str)>>,
+        marked_done: Mutex<Vec<String>>,
+        sanitize_probes: Mutex<Vec<(String, String)>>,
+        sub_sender: Option<mpsc::Sender<OutputSchema>>,
+        sub_closed: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl MockActorManager {
+        fn new(make_consume: Box<dyn Fn() -> InputValue + Send + Sync>) -> Self {
+            Self {
+                make_consume,
+                sanitize_verdict: Box::new(|_| false),
+                consumed: Mutex::new(Vec::new()),
+                produced: Mutex::new(Vec::new()),
+                end_messages: Mutex::new(Vec::new()),
+                marked_done: Mutex::new(Vec::new()),
+                sanitize_probes: Mutex::new(Vec::new()),
+                sub_sender: None,
+                sub_closed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            }
+        }
+        /// Set the per-producer "known inactive" verdict (default: never).
+        fn marking_source_inactive(
+            mut self,
+            f: impl Fn(&str) -> bool + Send + Sync + 'static,
+        ) -> Self {
+            self.sanitize_verdict = Box::new(f);
+            self
+        }
+        /// A sub-graph manager: `sub_workflow_stream` fronts `tx`.
+        fn with_sub_channel(mut self, tx: mpsc::Sender<OutputSchema>) -> Self {
+            self.sub_sender = Some(tx);
+            self
+        }
+        fn consumed(&self) -> Vec<(String, &'static str, Option<Value>)> {
+            self.consumed.lock().expect("lock").clone()
+        }
+        fn produced(&self) -> Vec<(String, Value, bool)> {
+            self.produced.lock().expect("lock").clone()
+        }
+        fn end_messages(&self) -> Vec<(String, &'static str)> {
+            self.end_messages.lock().expect("lock").clone()
+        }
+        fn marked_done(&self) -> Vec<String> {
+            self.marked_done.lock().expect("lock").clone()
+        }
+        fn sanitize_probes(&self) -> Vec<(String, String)> {
+            self.sanitize_probes.lock().expect("lock").clone()
+        }
+    }
+
+    #[async_trait]
+    impl ActorManager for MockActorManager {
+        fn shutdown(&self) {}
+        fn await_completion(&self) {}
+        fn sub_workflow_stream(&self) -> Result<AsyncStreamQueue, BaseError> {
+            match &self.sub_sender {
+                Some(tx) => Ok(AsyncStreamQueue::new(tx.clone(), self.sub_closed.clone())),
+                None => Err(not_sub_graph_error()),
+            }
+        }
+        fn mark_producer_done(&self, producer_id: &str) {
+            self.marked_done.lock().expect("lock").push(producer_id.to_string());
+        }
+        async fn produce(
+            &self,
+            producer_id: &str,
+            content: Value,
+            _ability: ComponentAbility,
+            first_frame: bool,
+        ) -> Result<(), BaseError> {
+            self.produced
+                .lock()
+                .expect("lock")
+                .push((producer_id.to_string(), content, first_frame));
+            Ok(())
+        }
+        async fn end_message(
+            &self,
+            producer_id: &str,
+            ability: ComponentAbility,
+        ) -> Result<(), BaseError> {
+            self.end_messages
+                .lock()
+                .expect("lock")
+                .push((producer_id.to_string(), ability.name()));
+            Ok(())
+        }
+        async fn consume(
+            &self,
+            consumer_id: &str,
+            ability: ComponentAbility,
+            schema: Option<&Value>,
+            _cb: Option<StreamCb>,
+        ) -> Result<InputValue, BaseError> {
+            self.consumed
+                .lock()
+                .expect("lock")
+                .push((consumer_id.to_string(), ability.name(), schema.cloned()));
+            Ok((self.make_consume)())
+        }
+        fn should_sanitize_stream_source(&self, consumer_id: &str, producer_id: &str) -> bool {
+            self.sanitize_probes
+                .lock()
+                .expect("lock")
+                .push((consumer_id.to_string(), producer_id.to_string()));
+            (self.sanitize_verdict)(producer_id)
+        }
+    }
+
+    /// `make_session` over a caller-built state (partitions staged through
+    /// `InMemoryState::create`); un-Arc'd for the `&mut` setters.
+    fn build_session_with_state(
+        node_id: &str,
+        spec: Value,
+        state: Arc<WorkflowCommitState>,
+    ) -> WorkflowSession {
+        let session = WorkflowSession::new(Some("test_wf"), None, None, Some(state), None);
+        session
+            .config()
+            .add_workflow_config(
+                "test_wf",
+                json!({"card": {"name": "test"}, "spec": {"comp_configs": {node_id: spec}}}),
+            )
+            .expect("add_workflow_config");
+        session
+    }
+
+    /// `make_vertex` over a caller-built session (actor-manager / writer
+    /// wiring that must precede `init`).
+    fn make_vertex_on(
+        node_id: &str,
+        session: Arc<dyn BaseSession>,
+        executable: Arc<dyn Executable>,
+    ) -> Vertex {
+        let vertex = Vertex::new(node_id, executable);
+        assert!(vertex.init(session, None));
+        vertex
+    }
+
+    /// A root vertex whose workflow session carries a mock actor manager.
+    fn make_stream_vertex(
+        node_id: &str,
+        spec: Value,
+        executable: Arc<dyn Executable>,
+        am: Arc<MockActorManager>,
+    ) -> Vertex {
+        let mut session = build_session(node_id, spec);
+        session.set_actor_manager(am);
+        make_vertex_on(node_id, Arc::new(session), executable)
+    }
+
+    /// A sub-graph vertex: `init` over a NodeSession parent, so the vertex
+    /// session inherits a non-empty `parent_id` (Python `is_sub_graph`).
+    fn make_sub_graph_vertex(
+        node_id: &str,
+        spec: Value,
+        executable: Arc<dyn Executable>,
+        am: Arc<MockActorManager>,
+    ) -> Vertex {
+        let mut session = build_session(node_id, spec);
+        session.set_actor_manager(am);
+        let outer: Arc<dyn BaseSession> = Arc::new(NodeSession::with_id(Arc::new(session), "outer"));
+        make_vertex_on(node_id, outer, executable)
+    }
+
+    /// Stage `executed_nodes` in the (shared) workflow partition.
+    fn stage_executed(vertex: &Vertex, ids: &[&str]) {
+        let session = vertex.node_session().expect("session");
+        let mut data = Map::new();
+        data.insert(
+            EXECUTED_NODES_KEY.to_string(),
+            Value::Array(ids.iter().map(|s| json!(s)).collect()),
+        );
+        session.state().update_and_commit_workflow_state(data);
+    }
+
+    // ---- _collect_ref_source_ids (vertex.py:33-62) ----
+
+    #[test]
+    fn collect_ref_source_ids_walks_nested_refs() {
+        let schema = json!({
+            "a": "${n1.output}",
+            "b": {"c": ["${n2.output}", "constant"], "d": "${n3.x.y}"},
+            "e": "not a ref",
+            "f": {"g": {"h": "${n4.out}"}}
+        });
+        let ids = collect_ref_source_ids(&schema);
+        assert_eq!(
+            ids,
+            BTreeSet::from(["n1".to_string(), "n2".to_string(), "n3".to_string(), "n4".to_string()])
+        );
+    }
+
+    // ---- _sanitize_node over batch inputs (vertex.py:492-514) ----
+
+    #[tokio::test]
+    async fn sanitize_node_blanks_only_unexecuted_ref_nulls() {
+        let exe = StubExecutable::echo();
+        let vertex = make_vertex("end_node", invoke_spec(), exe);
+        let session = vertex.node_session().expect("session");
+        let inputs = json!({
+            "gone": null,          // unexecuted ref source -> ""
+            "kept_executed": null, // executed source -> null kept
+            "kept_const": 1,       // non-null leaf -> kept
+            "kept_no_ref": null,   // null but schema not a ref -> kept
+            "nested": {"deep": null}
+        });
+        let schema = json!({
+            "gone": "${s1.x}",
+            "kept_executed": "${s2.y}",
+            "kept_const": "${s3.z}",
+            "kept_no_ref": "constant",
+            "nested": {"deep": "${s4.w}"}
+        });
+        stage_executed(&vertex, &["s2", "s3"]);
+        let mut inputs = inputs;
+        vertex.sanitize_node(&session, &mut inputs, &schema);
+        assert_eq!(
+            inputs,
+            json!({
+                "gone": "",
+                "kept_executed": null,
+                "kept_const": 1,
+                "kept_no_ref": null,
+                "nested": {"deep": ""}
+            })
+        );
+    }
+
+    #[test]
+    fn sanitize_node_zips_lists_at_min_length() {
+        let exe = StubExecutable::echo();
+        let vertex = make_vertex("end_node", invoke_spec(), exe);
+        let session = vertex.node_session().expect("session");
+        // schema list longer than inputs (extra ignored), nested arrays
+        // against array schemas recurse, mismatched shapes keep the leaf.
+        let mut inputs = json!([
+            {"a": null},
+            {"a": null},
+            {"b": 5}
+        ]);
+        let schema = json!([
+            {"a": "${s1.x}"},
+            {"a": "${s2.x}"},
+            {"a": "${s3.x}"},
+            {"a": "${s4.x}"}
+        ]);
+        vertex.sanitize_node(&session, &mut inputs, &schema);
+        assert_eq!(inputs, json!([{"a": ""}, {"a": ""}, {"b": 5}]));
+    }
+
+    // ---- _sanitize_node over stream-in inputs (vertex.py:172-176/185-189) ----
+
+    #[tokio::test]
+    async fn sanitize_stream_node_blanks_dead_streams_keeps_pending() {
+        // s1: unexecuted, manager says known-inactive -> dropped ("").
+        // s2: unexecuted, manager says still pending -> kept.
+        // s3: executed -> kept. s4: constant non-null -> kept.
+        // s5: null constant, unexecuted ref -> "".
+        let am = Arc::new(
+            MockActorManager::new(Box::new(|| InputValue::Value(Value::Null)))
+                .marking_source_inactive(|p| p == "s1"),
+        );
+        let spec = json!({"io_configs": {}, "abilities": ["collect"], "max_retries": 0});
+        let exe = Arc::new(StreamStub::new());
+        let vertex = make_stream_vertex("end_node", spec, exe, am.clone());
+        let session = vertex.node_session().expect("session");
+        let mut inputs = iv_map(vec![
+            ("dead", const_stream(vec![json!("x")])),
+            ("pending", const_stream(vec![json!("y")])),
+            ("executed", const_stream(vec![json!("z")])),
+            ("const", InputValue::Value(json!(7))),
+            ("null_const", InputValue::Value(Value::Null)),
+        ]);
+        let schema = json!({
+            "dead": "${s1.out}",
+            "pending": "${s2.out}",
+            "executed": "${s3.out}",
+            "const": "${s4.out}",
+            "null_const": "${s5.out}"
+        });
+        stage_executed(&vertex, &["s3"]);
+        vertex.sanitize_stream_node(&session, &mut inputs, &schema);
+        assert_eq!(
+            summarize_input(&inputs),
+            json!({
+                "dead": "",
+                "pending": "<stream>",
+                "executed": "<stream>",
+                "const": 7,
+                "null_const": ""
+            })
+        );
+        // both verdicts consulted the manager for (node, source)
+        assert_eq!(
+            am.sanitize_probes()
+                .into_iter()
+                .map(|(c, p)| (c, p))
+                .collect::<Vec<_>>(),
+            vec![
+                ("end_node".to_string(), "s1".to_string()),
+                ("end_node".to_string(), "s2".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn sanitize_stream_node_without_manager_treats_sources_inactive() {
+        // No actor manager: pending = false, so an unexecuted stream source is
+        // blanked (the C17 no-manager branch).
+        let exe = StubExecutable::echo();
+        let vertex = make_vertex("end_node", invoke_spec(), exe);
+        let session = vertex.node_session().expect("session");
+        let mut inputs = iv_map(vec![("a", const_stream(vec![json!(1)]))]);
+        let schema = json!({"a": "${s1.out}"});
+        vertex.sanitize_stream_node(&session, &mut inputs, &schema);
+        assert_eq!(summarize_input(&inputs), json!({"a": ""}));
+    }
+
+    // ---- _sanitize_end_node_inputs (vertex.py:438-467) ----
+
+    #[tokio::test]
+    async fn sanitize_end_node_inputs_without_template_is_noop() {
+        let mut stub = StubExecutable::with_fn(|inputs| Ok(inputs));
+        stub.has_template = false;
+        let exe = stub.arc();
+        let spec = json!({
+            "io_configs": {"inputs_schema": {"a": "${s1.x}"}},
+            "stream_io_configs": {"inputs_schema": {"t": "${s2.out}"}},
+            "abilities": ["invoke", "collect"],
+            "max_retries": 0
+        });
+        let vertex = make_vertex("end_node", spec, exe.clone());
+        let session = vertex.node_session().expect("session");
+        let mut inputs = json!({"a": null});
+        let schema = json!({"a": "${s1.x}"});
+        vertex.sanitize_end_node_inputs(&session, &*exe, &mut inputs, &schema);
+        assert_eq!(inputs, json!({"a": null})); // untouched
+        assert!(exe.data_source_counts.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn sanitize_end_node_inputs_mix_mode_zeroes_data_source_count() {
+        let mut stub = StubExecutable::with_fn(|inputs| Ok(inputs));
+        stub.has_template = true;
+        let exe = stub.arc();
+        let spec = json!({
+            "io_configs": {"inputs_schema": {"a": "${s1.x}"}},
+            "stream_io_configs": {"inputs_schema": {"t": "${s2.out}"}},
+            "abilities": ["invoke", "collect"],
+            "max_retries": 0
+        });
+        let vertex = make_vertex("end_node", spec, exe.clone());
+        let session = vertex.node_session().expect("session");
+        let mut inputs = json!({"a": null});
+        let schema = json!({"a": "${s1.x}"});
+        // neither s1 (batch) nor s2 (stream) executed -> template count zeroed
+        vertex.sanitize_end_node_inputs(&session, &*exe, &mut inputs, &schema);
+        assert_eq!(inputs, json!({"a": ""})); // batch blanking still ran
+        assert_eq!(*exe.data_source_counts.lock().unwrap(), vec![0]);
+    }
+
+    #[tokio::test]
+    async fn sanitize_end_node_inputs_executed_stream_source_keeps_count() {
+        let mut stub = StubExecutable::with_fn(|inputs| Ok(inputs));
+        stub.has_template = true;
+        let exe = stub.arc();
+        let spec = json!({
+            "io_configs": {"inputs_schema": {"a": "${s1.x}"}},
+            "stream_io_configs": {"inputs_schema": {"t": "${s2.out}"}},
+            "abilities": ["invoke", "collect"],
+            "max_retries": 0
+        });
+        let vertex = make_vertex("end_node", spec, exe.clone());
+        stage_executed(&vertex, &["s2"]);
+        let session = vertex.node_session().expect("session");
+        let mut inputs = json!({"a": null});
+        let schema = json!({"a": "${s1.x}"});
+        vertex.sanitize_end_node_inputs(&session, &*exe, &mut inputs, &schema);
+        assert_eq!(*exe.data_source_counts.lock().unwrap(), Vec::<usize>::new());
+    }
+
+    #[tokio::test]
+    async fn sanitize_end_node_inputs_non_mix_mode_skips_count_adjustment() {
+        let mut stub = StubExecutable::with_fn(|inputs| Ok(inputs));
+        stub.has_template = true;
+        let exe = stub.arc();
+        // invoke only -> has_stream_call false -> not mix mode
+        let spec = json!({
+            "io_configs": {"inputs_schema": {"a": "${s1.x}"}},
+            "stream_io_configs": {"inputs_schema": {"t": "${s2.out}"}},
+            "abilities": ["invoke"],
+            "max_retries": 0
+        });
+        let vertex = make_vertex("end_node", spec, exe.clone());
+        let session = vertex.node_session().expect("session");
+        let mut inputs = json!({"a": null});
+        let schema = json!({"a": "${s1.x}"});
+        vertex.sanitize_end_node_inputs(&session, &*exe, &mut inputs, &schema);
+        // sanitize_node ran (unexecuted ref blanked), count untouched
+        assert_eq!(inputs, json!({"a": ""}));
+        assert!(exe.data_source_counts.lock().unwrap().is_empty());
+    }
+
+    // ---- _post_invoke End mix-mode extend (vertex.py:550-561) ----
+
+    #[tokio::test]
+    async fn post_invoke_end_mix_mode_wraps_and_extends_old_last() {
+        // End node with batch + stream abilities: the first call wraps the
+        // non-list output; the second call wraps its own frame and appends
+        // the previous outputs AFTER it (new first, old appended).
+        let counter = Arc::new(AtomicI64::new(0));
+        let exe = Arc::new(StubExecutable::with_fn(move |_| {
+            let n = counter.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                Ok(json!({"output": {"a": 1}}))
+            } else {
+                Ok(json!({"output": {"b": 2}}))
+            }
+        }));
+        let spec = json!({"io_configs": {}, "abilities": ["invoke", "collect"], "max_retries": 0});
+        let vertex = make_vertex("end_node", spec, exe);
+        vertex.set_end_node(true);
+
+        // NodeFn path so each call's set_outputs is committed (atomic invoke).
+        NodeFn::call(&vertex, node_ctx()).await.expect("first call");
+        let session = vertex.node_session().expect("session");
+        assert_eq!(
+            session.state().get_outputs(Some("end_node")),
+            Some(json!({"output": [{"a": 1}]}))
+        );
+
+        NodeFn::call(&vertex, node_ctx()).await.expect("second call");
+        assert_eq!(
+            session.state().get_outputs(Some("end_node")),
+            Some(json!({"output": [{"b": 2}, {"a": 1}]}))
+        );
+    }
+
+    #[tokio::test]
+    async fn post_invoke_end_node_without_mix_mode_neither_wraps_nor_extends() {
+        let exe = StubExecutable::with_fn(|_| Ok(json!({"output": {"a": 1}}))).arc();
+        let spec = json!({"io_configs": {}, "abilities": ["invoke"], "max_retries": 0});
+        let vertex = make_vertex("end_node", spec, exe);
+        vertex.set_end_node(true);
+        let ctx = node_ctx();
+        NodeFn::call(&vertex, ctx).await.expect("call");
+        let session = vertex.node_session().expect("session");
+        // no stream ability -> not mix mode: the object output passes through
+        assert_eq!(
+            session.state().get_outputs(Some("end_node")),
+            Some(json!({"output": {"a": 1}}))
+        );
+    }
+
+    // ---- _clear_interactive (vertex.py:655-658) ----
+
+    #[tokio::test]
+    async fn clear_interactive_nulls_truthy_marker_only() {
+        let exe = StubExecutable::echo();
+        let vertex = make_vertex("end_node", invoke_spec(), exe);
+        let session = vertex.node_session().expect("session");
+        // stage a truthy marker in the (shared) comp partition and commit it
+        let mut data = Map::new();
+        data.insert(INTERACTIVE_INPUT.to_string(), json!({"question": "continue?"}));
+        session.state().update(data).expect("stage");
+        session.state().commit_cmp();
+        assert!(session
+            .state()
+            .get(&json!(INTERACTIVE_INPUT))
+            .is_some());
+
+        vertex.clear_interactive(&session).expect("clear");
+        let dump = session.state().dump();
+        // the null write is buffered under the node id (committed on flush)
+        assert_eq!(
+            dump["comp_state_updates"]["end_node"][0]["end_node"][INTERACTIVE_INPUT],
+            json!(null)
+        );
+
+        // absent marker -> no write at all
+        let vertex2 = make_vertex("end_node2", invoke_spec(), StubExecutable::echo());
+        let session2 = vertex2.node_session().expect("session");
+        vertex2.clear_interactive(&session2).expect("clear");
+        let dump2 = session2.state().dump();
+        assert!(dump2["comp_state_updates"].as_object().unwrap().is_empty());
+    }
+
+    // ---- _pre_stream (vertex.py:569-588) ----
+
+    #[tokio::test]
+    async fn pre_stream_consumes_with_schema_through_manager() {
+        let am = Arc::new(MockActorManager::new(Box::new(|| {
+            iv_map(vec![("text", const_stream(vec![json!("x")]))])
+        })));
+        let spec = json!({
+            "io_configs": {},
+            "stream_io_configs": {"inputs_schema": {"text": "${s1.out}"}},
+            "abilities": ["collect"],
+            "max_retries": 0
+        });
+        let exe = Arc::new(StreamStub::new());
+        let vertex = make_stream_vertex("n1", spec, exe, am.clone());
+        let inputs = vertex
+            .pre_stream(ComponentAbility::Collect)
+            .await
+            .expect("pre_stream");
+        assert_eq!(
+            summarize_input(&inputs),
+            json!({"text": "<stream>"})
+        );
+        assert_eq!(
+            am.consumed(),
+            vec![(
+                "n1".to_string(),
+                "collect",
+                Some(json!({"text": "${s1.out}"}))
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn pre_stream_without_manager_errors_typed() {
+        // Python crashes with AttributeError; Rust reuses stream_call's typed
+        // "queue manager is not initialized" error (module docs).
+        let spec = json!({"io_configs": {}, "abilities": ["collect"], "max_retries": 0});
+        let exe = Arc::new(StreamStub::new());
+        let vertex = make_vertex_on("n1", make_session("n1", spec), exe);
+        let err = match vertex.pre_stream(ComponentAbility::Collect).await {
+            Ok(_) => panic!("expected the no-manager error"),
+            Err(e) => e,
+        };
+        let GraphError::Execution(e) = &err else {
+            panic!("expected Execution error, got {err:?}")
+        };
+        assert_eq!(e.status(), StatusCode::GraphVertexStreamCallError);
+        assert!(e.message().contains("queue manager is not initialized"), "{e:?}");
+    }
+
+    // ---- _post_stream non-End (vertex.py:590-628) ----
+
+    #[tokio::test]
+    async fn post_stream_non_end_produces_chunks_then_end_message() {
+        let am = Arc::new(MockActorManager::new(Box::new(|| InputValue::Value(Value::Null))));
+        let io_state = serde_json::Map::from_iter([(
+            "src".to_string(),
+            json!({"a": 42}),
+        )]);
+        let state = Arc::new(InMemoryState::create(Some(io_state), None, None, None, None));
+        let spec = json!({
+            "io_configs": {"inputs_schema": {"q": "${src.a}"}},
+            "stream_io_configs": {"outputs_schema": {"out": "${a}"}},
+            "abilities": ["stream"],
+            "max_retries": 0
+        });
+        let mut stub = StreamStub::new();
+        stub.stream_chunks = vec![json!({"a": 1}), json!({"a": 2})];
+        let exe = Arc::new(stub);
+        let mut wf = build_session_with_state("n1", spec, state);
+        wf.set_actor_manager(am.clone());
+        let vertex = make_vertex_on("n1", Arc::new(wf), exe.clone());
+
+        vertex.call(None).await.expect("call");
+        // pre_invoke projected the staged io inputs into on_stream
+        assert_eq!(exe.streamed(), vec![json!({"q": 42})]);
+        // chunks projected by the stream outputs schema, first_frame on index 0
+        assert_eq!(
+            am.produced(),
+            vec![
+                ("n1".to_string(), json!({"out": 1}), true),
+                ("n1".to_string(), json!({"out": 2}), false),
+            ]
+        );
+        // the tail is end_message (non-End node), plus call()'s bookkeeping
+        assert_eq!(am.end_messages(), vec![("n1".to_string(), "stream")]);
+        assert_eq!(am.marked_done(), vec!["n1".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn transform_strategy_streams_chunks_and_publishes_output() {
+        let am = Arc::new(MockActorManager::new(Box::new(|| {
+            iv_map(vec![("text", const_stream(vec![json!("x")]))])
+        })));
+        let spec = json!({"io_configs": {}, "abilities": ["transform"], "max_retries": 0});
+        let mut stub = StreamStub::new();
+        stub.transform_chunks = vec![json!({"t": 1})];
+        stub.stream_out = Some(json!({"final": true}));
+        let exe = Arc::new(stub);
+        let vertex = make_stream_vertex("n1", spec, exe.clone(), am.clone());
+
+        vertex
+            .run_ability_strategy(ComponentAbility::Transform, false, None)
+            .await
+            .expect("transform");
+        // on_transform received the consumed map, chunks produced to consumers
+        assert_eq!(exe.collected(), vec![json!({"text": "<stream>"})]);
+        assert_eq!(
+            am.produced(),
+            vec![("n1".to_string(), json!({"t": 1}), true)]
+        );
+        assert_eq!(am.end_messages(), vec![("n1".to_string(), "transform")]);
+        // stream_output published into the node's outputs (the strategy call
+        // buffers like the engine's per-node run; commit to read it back)
+        let session = vertex.node_session().expect("session");
+        session.state().commit_cmp();
+        assert_eq!(session.state().get_outputs(None), Some(json!({"final": true})));
+    }
+
+    // ---- _post_stream End + sub-graph (vertex.py:596-612, 644-650) ----
+
+    #[tokio::test]
+    async fn post_stream_end_sub_graph_forwards_payloads_then_end_frame() {
+        let (tx, mut rx) = mpsc::channel(8);
+        let am = Arc::new(
+            MockActorManager::new(Box::new(|| InputValue::Value(Value::Null)))
+                .with_sub_channel(tx),
+        );
+        let spec = json!({"io_configs": {}, "abilities": ["transform"], "max_retries": 0});
+        let mut stub = StreamStub::new();
+        stub.transform_chunks = vec![json!({"a": 1}), json!({"a": 2})];
+        let exe = Arc::new(stub);
+        let vertex = make_sub_graph_vertex("end_node", spec, exe, am.clone());
+        vertex.set_end_node(true);
+
+        vertex
+            .run_ability_strategy(ComponentAbility::Transform, false, None)
+            .await
+            .expect("transform");
+        // data frames ride in payload with an empty type (wire convention),
+        // the end sentinel carries END_FRAME as its type
+        let f1 = rx.recv().await.expect("frame 1");
+        assert_eq!(f1.type_, "");
+        assert_eq!(f1.payload, json!({"a": 1}));
+        let f2 = rx.recv().await.expect("frame 2");
+        assert_eq!(f2.type_, "");
+        assert_eq!(f2.payload, json!({"a": 2}));
+        let end = rx.recv().await.expect("end frame");
+        assert_eq!(end.type_, END_FRAME);
+        assert_eq!(end.payload, Value::Null);
+        // the sub-graph End path never calls end_message
+        assert!(am.end_messages().is_empty());
+        assert!(am.marked_done().is_empty());
+    }
+
+    // ---- _process_chunk End + root (vertex.py:630-641) ----
+
+    #[tokio::test]
+    async fn process_chunk_end_root_frames_to_output_writer() {
+        let exe = StubExecutable::echo();
+        let spec = json!({"io_configs": {}, "abilities": ["collect"], "max_retries": 0});
+        // session with an output writer whose emitter fronts our receiver
+        let swm = Arc::new(StreamWriterManager::new(None));
+        let (emitter, mut rx) = StreamEmitter::new();
+        swm.add_writer(
+            StreamMode::Output,
+            StreamWriter::new(StreamMode::Output, Arc::new(emitter)),
+        );
+        let mut session = WorkflowSession::new(Some("test_wf"), None, None, None, None);
+        session
+            .config()
+            .add_workflow_config(
+                "test_wf",
+                json!({"card": {"name": "test"}, "spec": {"comp_configs": {"end_node": spec}}}),
+            )
+            .expect("add_workflow_config");
+        session.set_stream_writer_manager(swm);
+        let session = Arc::new(session);
+        let vertex = make_vertex_on("end_node", session, exe);
+        vertex.set_end_node(true);
+
+        // a bare chunk is framed as END_NODE_STREAM with its index
+        vertex
+            .process_chunk(json!({"x": 1}), true, 0, false, ComponentAbility::Collect)
+            .await
+            .expect("chunk 1");
+        let frame = rx.recv().await.expect("frame 1");
+        assert_eq!(frame.type_, END_NODE_STREAM);
+        assert_eq!(frame.index, 0);
+        assert_eq!(frame.payload, json!({"x": 1}));
+
+        // a chunk already in the OutputSchema wire shape passes through
+        vertex
+            .process_chunk(
+                json!({"type": "custom", "index": 5, "payload": "keep"}),
+                true,
+                3,
+                false,
+                ComponentAbility::Collect,
+            )
+            .await
+            .expect("chunk 2");
+        let frame = rx.recv().await.expect("frame 2");
+        assert_eq!(frame.type_, "custom");
+        assert_eq!(frame.index, 5);
+        assert_eq!(frame.payload, json!("keep"));
+    }
+
+    // ---- collect strategy end-to-end with End sanitize (vertex.py:163-176) ----
+
+    #[tokio::test]
+    async fn collect_strategy_sanitizes_end_node_stream_inputs() {
+        // End COLLECT: the consumed map's dead stream source is dropped before
+        // on_collect sees it (the manager marks s1 known-inactive).
+        let am = Arc::new(
+            MockActorManager::new(Box::new(|| {
+                iv_map(vec![("text", const_stream(vec![json!("x")]))])
+            }))
+            .marking_source_inactive(|_| true),
+        );
+        let spec = json!({
+            "io_configs": {},
+            "stream_io_configs": {"inputs_schema": {"text": "${s1.out}"}},
+            "abilities": ["collect"],
+            "max_retries": 0
+        });
+        let exe = Arc::new(StreamStub::with_collect(|iv| Ok(summarize_input(&iv))));
+        let vertex = make_stream_vertex("end_node", spec, exe.clone(), am.clone());
+        vertex.set_end_node(true);
+
+        vertex
+            .run_ability_strategy(ComponentAbility::Collect, false, None)
+            .await
+            .expect("collect");
+        // the stream leaf was replaced by "" before on_collect
+        assert_eq!(exe.collected(), vec![json!({"text": ""})]);
+        // the pending verdict consulted the manager for (end_node, s1)
+        assert_eq!(
+            am.sanitize_probes(),
+            vec![("end_node".to_string(), "s1".to_string())]
+        );
+        // on_collect's result went through post_invoke into the outputs
+        // (buffered by the direct strategy call; commit to read it back)
+        let session = vertex.node_session().expect("session");
+        session.state().commit_cmp();
+        assert_eq!(session.state().get_outputs(None), Some(json!({"text": ""})));
     }
 }

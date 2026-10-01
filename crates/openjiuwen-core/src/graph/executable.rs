@@ -19,7 +19,9 @@
 //! Python passes an `AsyncGenerator` **or** a plain dict into `on_collect` /
 //! `on_transform` (vertex sanitisation can replace the stream with a dict).
 //! Rust makes the shape explicit: [`InputValue`]. The design sketch listed it
-//! under C17, but the [`Executable`] signatures need it from day one.
+//! under C17, but the [`Executable`] signatures need it from day one; C17
+//! added the [`InputValue::Map`]/[`InputValue::Array`] variants for the
+//! stream input map (mixed generator/constant leaves, the enum's own docs).
 //!
 //! # Divergences (documented)
 //!
@@ -47,6 +49,7 @@
 //! - `ExecutableGraph::invoke` on a non-object `inputs`: Python's `.get` on a
 //!   non-dict raises `AttributeError`; Rust reads `None` from `as_object()`.
 
+use std::collections::BTreeMap;
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -71,11 +74,25 @@ pub type GraphStream<T> = Pin<Box<dyn Stream<Item = Result<T, BaseError>> + Send
 /// value after End-node sanitisation replaced the stream (Python: an
 /// `AsyncGenerator` or a `dict`, told apart by `isinstance`). No `Debug`:
 /// the stream variant holds a boxed stream.
+///
+/// Python's `on_collect`/`on_transform` actually receive the stream input
+/// *map* `StreamProcessor.generator` builds (`base.py:248-264`): the stream
+/// schema's nested shape with a parked `AsyncGenerator` at each `${ref}` leaf
+/// and constants elsewhere — a nested structure whose leaves are "stream or
+/// value". [`InputValue`] expresses exactly that: the [`InputValue::Map`] /
+/// [`InputValue::Array`] variants carry the nested shape and every leaf is
+/// itself an `InputValue` (a leaf that is neither map nor array).
 pub enum InputValue {
-    /// A plain (sanitised) payload — Python passed a `dict`.
+    /// A plain (sanitised) payload — Python passed a `dict` / constant.
     Value(Value),
     /// A streaming source — Python passed an `AsyncIterator`/`AsyncGenerator`.
     Stream(GraphStream<Value>),
+    /// A nested object leaf — Python's `rebuild_dict` dict with
+    /// generator-or-constant values. `BTreeMap` (not `serde_json::Map`):
+    /// the json map's iterators are hard-wired to `Value` leaves.
+    Map(BTreeMap<String, InputValue>),
+    /// A nested array leaf.
+    Array(Vec<InputValue>),
 }
 
 // ---- Executable (executable.py) ----
