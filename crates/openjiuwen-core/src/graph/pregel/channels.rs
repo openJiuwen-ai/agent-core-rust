@@ -39,7 +39,7 @@ use crate::graph::pregel::constants::END;
 /// Fires when it holds at least one message (Python `TriggerChannel`).
 ///
 /// "Any predecessor triggered" — the OR-join for ordinary edges.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct TriggerChannel {
     name: String,
     messages: Vec<Message>,
@@ -95,13 +95,17 @@ impl Channel for TriggerChannel {
             self.messages = messages.clone();
         }
     }
+
+    fn clone_box(&self) -> Box<dyn Channel> {
+        Box::new(self.clone())
+    }
 }
 
 // ---- BarrierChannel ----
 
 /// N→1 fan-in channel with CNF (AND-of-OR) readiness
 /// (Python `BarrierChannel`).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct BarrierChannel {
     name: String,
     expected_groups: Vec<HashSet<String>>,
@@ -197,6 +201,10 @@ impl Channel for BarrierChannel {
         if let ChannelSnapshot::Barrier { received } = snapshot {
             self.received = received.iter().cloned().collect();
         }
+    }
+
+    fn clone_box(&self) -> Box<dyn Channel> {
+        Box::new(self.clone())
     }
 }
 

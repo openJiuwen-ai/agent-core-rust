@@ -82,6 +82,18 @@ pub trait Channel: Send + Sync {
 
     /// Restore from a snapshot (Python `restore`).
     fn restore(&mut self, snapshot: &ChannelSnapshot);
+
+    /// Clone into a fresh boxed channel (Rust-only; no Python counterpart).
+    ///
+    /// Python's `PregelLoop` takes the graph's **live** channel list, so channel
+    /// state persists across runs of the same `Pregel`. Rust's `Pregel::run`
+    /// takes `&self` and cannot move the channels out, so the loop clones them
+    /// via this method instead — every run starts from the state the graph was
+    /// **built** with. Equivalent for every observable path: a run either
+    /// restores channel state from a checkpoint (resume) or starts from the
+    /// initial trigger (fresh), and cross-run continuity is the store's job,
+    /// not the channel's.
+    fn clone_box(&self) -> Box<dyn Channel>;
 }
 
 // ---- IRouter ----

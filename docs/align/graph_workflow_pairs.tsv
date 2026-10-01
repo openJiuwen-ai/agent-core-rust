@@ -23,7 +23,7 @@ graph/pregel/channels.py	graph/pregel/channels.rs	aligned
 graph/pregel/router.py	graph/pregel/router.rs	aligned
 graph/pregel/builder.py	graph/pregel/builder.rs	planned
 graph/pregel/task.py	graph/pregel/task.rs	aligned
-graph/pregel/engine.py	graph/pregel/engine.rs	planned
+graph/pregel/engine.py	graph/pregel/engine.rs	aligned
 
 # ===== graph/store（阶段 1/2）=====
 graph/store/base.py	graph/store/base.rs	aligned

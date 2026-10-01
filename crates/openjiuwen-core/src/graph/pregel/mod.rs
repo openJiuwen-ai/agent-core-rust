@@ -12,9 +12,10 @@
 //!   `ChannelManager`.
 //! - [`router`] — `StaticRouter` / `BarrierRouter` / `ConditionalRouter`.
 //! - [`task`] — `TaskExecutorPool` / `NodeTask` (one super-step's execution).
+//! - [`engine`] — `PregelLoop` (super-step loop) / `Pregel` (runnable graph).
 //!
-//! The remaining sub-modules (builder / engine) land in subsequent commits; see
-//! the porting design doc §11.7.
+//! The remaining sub-module (builder) lands in a subsequent commit; see the
+//! porting design doc §11.7.
 //!
 //! `Interrupt` / `GraphInterrupt` / `GraphError` live in [`crate::graph::error`]
 //! and are re-exported here for call-site convenience.
@@ -23,6 +24,7 @@ pub mod base;
 pub mod channels;
 pub mod config;
 pub mod constants;
+pub mod engine;
 pub mod message;
 pub mod router;
 pub mod task;
@@ -33,5 +35,6 @@ pub use crate::graph::error::{GraphError, GraphInterrupt, Interrupt};
 // Re-export the abstractions so `graph::pregel::X` reads like the Python package.
 pub use base::{Channel, ChannelSnapshot, IRouter, NodeCtx, NodeFn, NodeOutcome, PregelNode};
 pub use config::PregelConfig;
+pub use engine::{AfterStep, Pregel, PregelLoop, PregelRunOutcome};
 pub use message::Message;
 pub use task::{NodeTask, TaskExecutorPool};
