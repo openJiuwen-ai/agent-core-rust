@@ -27,7 +27,7 @@ graph/pregel/engine.py	graph/pregel/engine.rs	aligned
 
 # ===== graph/store（阶段 1/2）=====
 graph/store/base.py	graph/store/base.rs	aligned
-graph/store/inmemory.py	graph/store/inmemory.rs	planned
+graph/store/inmemory.py	graph/store/inmemory.rs	aligned
 graph/store/serde.py	-	noport
 
 # ===== graph 根（阶段 3/5）=====

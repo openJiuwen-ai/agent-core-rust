@@ -14,9 +14,11 @@
 //! The sync [`GraphStore`] trait here is the **session/checkpointer seam** and
 //! stays as-is. The async engine surface — Python's `Store` ABC, `GraphState`,
 //! `PendingNode`, `create_state` and the `GraphStore` logging decorator —
-//! lives in [`base`]; see that module's docs for the two-`GraphStore` note.
+//! lives in [`base`], with the in-memory implementation in [`inmemory`]; see
+//! those modules' docs for the two-`GraphStore` / two-`InMemoryStore` notes.
 
 pub mod base;
+pub mod inmemory;
 
 use std::collections::HashMap;
 use std::sync::Mutex;
