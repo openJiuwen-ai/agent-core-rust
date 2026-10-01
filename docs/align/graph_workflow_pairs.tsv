@@ -26,7 +26,7 @@ graph/pregel/task.py	graph/pregel/task.rs	planned
 graph/pregel/engine.py	graph/pregel/engine.rs	planned
 
 # ===== graph/store（阶段 1/2）=====
-graph/store/base.py	graph/store/base.rs	planned
+graph/store/base.py	graph/store/base.rs	aligned
 graph/store/inmemory.py	graph/store/inmemory.rs	planned
 graph/store/serde.py	-	noport
 

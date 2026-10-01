@@ -8,11 +8,23 @@
 //! - `GraphStoreState` (6-field struct) -> opaque `GraphStoreState(Value)`
 //!   newtype; the session/checkpointer stores/restores it opaquely and the
 //!   graph engine that interprets the fields stays Java.
+//!
+//! # Sync seam vs async engine surface
+//!
+//! The sync [`GraphStore`] trait here is the **session/checkpointer seam** and
+//! stays as-is. The async engine surface — Python's `Store` ABC, `GraphState`,
+//! `PendingNode`, `create_state` and the `GraphStore` logging decorator —
+//! lives in [`base`]; see that module's docs for the two-`GraphStore` note.
+
+pub mod base;
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 use serde_json::Value;
+
+// Engine-facing async surface (Python `graph.store.base`).
+pub use base::{create_state, GraphState, PendingError, PendingNode, Store};
 
 // ---- GraphStoreState (opaque Value newtype) ----
 
