@@ -31,6 +31,7 @@
 //! (`ComponentAbility` / `CompIOConfig`) live here in [`io`], not in `workflow`.
 
 pub mod error;
+pub mod hooks;
 pub mod pregel;
 pub mod store;
 pub mod stream_actor;
