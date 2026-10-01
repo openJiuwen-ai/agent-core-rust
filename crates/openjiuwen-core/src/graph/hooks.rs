@@ -107,9 +107,16 @@ mod tests {
     use serde_json::json;
     use std::sync::Mutex;
 
-    /// Records what it was asked to emit, and answers `query` from a scripted map.
+    /// Records what it was asked to emit, and answers `query` — but **only**
+    /// for the single event it was configured to answer. The hooks slot is
+    /// process-global (`OnceLock`), so a fixture that answered every query
+    /// would flip engine control flow in unrelated tests: the vertex retry
+    /// loop (C16) queries `component_error_recovery` /
+    /// `component_timeout_error` and treats any answer as "handler took
+    /// over". Engine event names must stay unanswered by fixtures.
     struct Recording {
         emitted: Mutex<Vec<String>>,
+        answer_event: &'static str,
         answer: Option<Value>,
     }
 
@@ -118,8 +125,12 @@ mod tests {
         async fn emit(&self, event: &str, _payload: EventPayload) {
             self.emitted.lock().expect("lock").push(event.to_string());
         }
-        async fn query(&self, _event: &str, _payload: EventPayload) -> Option<Value> {
-            self.answer.clone()
+        async fn query(&self, event: &str, _payload: EventPayload) -> Option<Value> {
+            if event == self.answer_event {
+                self.answer.clone()
+            } else {
+                None
+            }
         }
     }
 
@@ -140,8 +151,13 @@ mod tests {
 
     #[test]
     fn emit_reaches_installed_hooks() {
+        // A fixture-local event name: answering an engine event name here
+        // would poison the engine's own query paths in every later test
+        // (see `Recording`'s doc comment).
+        const FIXTURE_QUERY: &str = "fixture_query";
         let rec = Arc::new(Recording {
             emitted: Mutex::new(Vec::new()),
+            answer_event: FIXTURE_QUERY,
             answer: Some(json!({"recovered": true})),
         });
         install(rec.clone());
@@ -152,15 +168,22 @@ mod tests {
             .expect("rt");
         rt.block_on(async {
             emit(events::LOOP_STARTED, EventPayload::new()).await;
-            let v = query(events::COMPONENT_ERROR_RECOVERY, EventPayload::new())
+            let v = query(FIXTURE_QUERY, EventPayload::new())
                 .await
                 .expect("handler answered");
             assert_eq!(v["recovered"], json!(true));
+            // Engine control-flow events stay unanswered by the fixture.
+            assert!(
+                query(events::COMPONENT_ERROR_RECOVERY, EventPayload::new())
+                    .await
+                    .is_none()
+            );
         });
 
         // install is idempotent: the first installed Arc stays.
         let later = Arc::new(Recording {
             emitted: Mutex::new(Vec::new()),
+            answer_event: FIXTURE_QUERY,
             answer: None,
         });
         install(later.clone());

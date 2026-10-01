@@ -14,10 +14,12 @@
 //! | `_atomic_invoke` (418-419) | [`AsyncAtomicNode::atomic_invoke_impl`] impl | C15 |
 //! | `call` (660-709) | [`Vertex::call`] | C15 (`mark_producer_done` → phase 4, C19) |
 //! | `_run_executable` INVOKE strategy (129-146, 200-236) | [`Vertex::run_executable`] | C15 |
-//! | `_run_executable_with_retry` (238-287) | single-attempt arm only | C16 completes |
+//! | `_run_executable_with_retry` (238-287) | [`Vertex::run_executable_with_retry`] — full loop | C16 |
+//! | `_build_timeout_error` (289-330) | [`Vertex::build_timeout_error`] | C16 |
+//! | `_run_error_recovery` (332-362) | [`Vertex::run_error_recovery`] | C16 |
 //! | `_pre_invoke`/`_post_invoke` minimal (421-432, 542-567) | schema-dict path only | C15 (sanitize / mix-mode extend / `_clear_interactive` → C17) |
 //! | `_mark_node_executed`/`_is_component_executed` (530-540) | same | C15 |
-//! | trace helpers (809-866) | begin / inputs / outputs / done / error | C15 (`__trace_inner_error__` → C16, stream variants → C18) |
+//! | trace helpers (809-866) | begin / inputs / outputs / done / error / inner-error | C16 (stream variants → C18) |
 //! | `is_done`/`_stream_called`/`_stream_abilities`/`should_handle_message`/`reset` (711-716, 800-807, 868-876) | same | C15 |
 //! | `stream_call` (718-798) | — | C18 |
 //! | `_pre_stream`/`_post_stream`/`_process_chunk` (569-654) | — | C17/C18 |
@@ -61,10 +63,10 @@
 //!   `NodeFn` contract routes via routers, so the return value is dropped.
 //! - `NODE_ERROR`'s `error` payload: Python passes the live exception; Rust
 //!   serialises `{code, message}` (`BaseError` is not `Clone`).
-//! - `__trace_error__` receives any Python exception; the Rust tracer's
-//!   `trace_error` takes a `BaseError`, so interrupts are not traced at this
-//!   layer (the interaction layer records them), and the traced copy is
-//!   rebuilt from status+message.
+//! - `__trace_error__`'s `BaseError` form rebuilds the traced copy from
+//!   status+message (`BaseError` is not `Clone`); the interrupt form routes
+//!   through `trace_interrupt` (the `__trace_error__`/`GraphInterrupt`
+//!   bullet below).
 //! - `Vertex`'s error `node_id`/`timeout` kwargs ride in
 //!   `BaseError::params` (`build_error_with_params`); Python threads them as
 //!   `build_error` kwargs.
@@ -73,7 +75,32 @@
 //!   unrepresentable — Rust `on_*` signatures cannot raise foreign exceptions;
 //!   the `GraphError::Execution` arm keeps the logging, `Interrupt` keeps the
 //!   info-log + re-raise, and `Cancelled`/`RecursionLimit` (no Python
-//!   counterpart raised by `on_*`) propagate as ordinary errors.
+//!   counterpart raised by `on_*`) propagate as ordinary errors. The retry
+//!   tests therefore stand "plain exception" stubs in with an error that
+//!   already carries `WORKFLOW_COMPONENT_EXECUTION_ERROR` — the status the
+//!   Python wrap would have produced.
+//! - **Retry-loop error mapping** (vertex.py:246-285): `GraphInterrupt` is
+//!   never retried (re-raised) and [`GraphError::Cancelled`] likewise escapes
+//!   unretried — Python's `CancelledError` is a `BaseException`, uncaught by
+//!   `except (BaseError, Exception)`. [`GraphError::RecursionLimit`] falls
+//!   into the generic retry arm because Python's `RecursionError` *is* an
+//!   `Exception` subclass.
+//! - **Timeout inner-error trace**: on a retried timeout Python traces the
+//!   bare `asyncio.TimeoutError` (`str()` is the empty string); Rust has no
+//!   exception object and traces the wrapped `WORKFLOW_EXECUTION_TIMEOUT`
+//!   error instead — richer, and the only representable form.
+//! - **Hooks query protocol** (`_build_timeout_error`/`_run_error_recovery`):
+//!   Python passes the live error/session objects as `trigger_until` kwargs
+//!   and expects a live `BaseError`/recovery payload back. `EventPayload` is
+//!   JSON: the error serialises as `{code, message}` (the `NODE_ERROR` shape)
+//!   and the unrepresentable `session`/`cause` kwargs are omitted; a
+//!   `component_timeout_error` handler's answer supplies the custom error's
+//!   **message** (the status stays the framework default). The full
+//!   custom-error protocol lands with the phase-7 Runner bridge.
+//! - `__trace_error__` receives any Python exception and the tracer records
+//!   interrupts as an INTERRUPTED span (`trace_interrupt`); a multi-interrupt
+//!   [`GraphError::Interrupt`] collapses to its first value there — the
+//!   tracer's wrapper is single-valued (a Java-port limitation).
 //! - `__call__` on an uninitialized vertex: Python would `AttributeError` on
 //!   `None.post_commit()` (and again inside the except block); the typed form
 //!   returns the same `GRAPH_VERTEX_EXECUTION_ERROR` "node is not initialized"
@@ -89,7 +116,7 @@ use tokio::sync::oneshot;
 
 use crate::common::constants::{CONFIG_KEY, INPUTS_KEY};
 use crate::common::exception::{build_error, build_error_with_params, BaseError, StatusCode};
-use crate::graph::error::GraphError;
+use crate::graph::error::{GraphError, GraphInterrupt};
 use crate::graph::executable::{AsyncAtomicNode, Executable};
 use crate::graph::hooks::{self, events};
 use crate::graph::io::{ComponentAbility, NodeSpec};
@@ -97,8 +124,8 @@ use crate::graph::pregel::base::{NodeCtx, NodeFn};
 use crate::session::constants::COMP_STREAM_CALL_TIMEOUT_KEY;
 use crate::session::internal::{BaseSession, BaseTraceAdapter, NodeSession};
 use crate::session::tracer::workflow_utils::{
-    trace_component_begin, trace_component_done, trace_component_inputs, trace_component_outputs,
-    trace_error,
+    trace, trace_component_begin, trace_component_done, trace_component_inputs,
+    trace_component_outputs, trace_error, trace_interrupt,
 };
 use crate::session::utils::get_by_schema;
 use crate::store::checkpoint::CheckpointSession;
@@ -481,18 +508,186 @@ impl Vertex {
 
     // ---- execution core ----
 
-    /// Python `_run_executable_with_retry` (vertex.py:238-287) — **C15 ships
-    /// the `max_retries < 0` arm only**: one direct attempt. The retry loop,
-    /// timeout wrap (`WORKFLOW_EXECUTION_TIMEOUT`) and error recovery land in
-    /// C16; until then a failing attempt propagates exactly like Python's
-    /// no-handler recovery path (re-raise).
+    /// Python `_run_executable_with_retry` (vertex.py:238-287) — the full
+    /// loop.
+    ///
+    /// `max_retries` comes from the node spec (0 without one); a negative
+    /// budget means "execute once, no retry" (the direct arm, vertex.py:243).
+    /// Inside the loop a positive `timeout` wraps each attempt
+    /// (`asyncio.wait_for` → `tokio::time::timeout`); a timeout wraps into a
+    /// `WORKFLOW_EXECUTION_TIMEOUT` [`BaseError`] so the workflow-level
+    /// timeout handler cannot capture it (vertex.py:256-260), and is retried
+    /// like any other failure. Each retried failure logs a warning and traces
+    /// the inner error ([`Vertex::trace_inner_error`]); an exhausted budget
+    /// goes to [`Vertex::run_error_recovery`].
+    ///
+    /// Error-class mapping (module docs): interrupts and cancellation escape
+    /// unretried (Python's `except GraphInterrupt: raise` and
+    /// `CancelledError`-is-`BaseException`); everything else — including
+    /// [`GraphError::RecursionLimit`], whose Python counterpart
+    /// `RecursionError` is an `Exception` subclass — takes the generic arm.
     async fn run_executable_with_retry(
         &self,
         ability: ComponentAbility,
         is_subgraph: bool,
         config: Option<&Value>,
     ) -> Result<bool, GraphError> {
-        self.run_executable(ability, is_subgraph, config).await
+        let max_retries = self.node_config_value(|c| Some(c.max_retries)).unwrap_or(0);
+        let timeout = self.node_config_value(|c| Some(c.timeout)).unwrap_or(-1.0);
+
+        if max_retries < 0 {
+            return self.run_executable(ability, is_subgraph, config).await;
+        }
+
+        for attempt in 0..=(max_retries as usize) {
+            let outcome = if timeout < 0.0 {
+                self.run_executable(ability, is_subgraph, config).await
+            } else {
+                match tokio::time::timeout(
+                    std::time::Duration::from_secs_f64(timeout),
+                    self.run_executable(ability, is_subgraph, config),
+                )
+                .await
+                {
+                    Ok(res) => res,
+                    Err(_elapsed) => {
+                        // Wrap as a BaseError to prevent capture by the
+                        // workflow-level timeout handler (vertex.py:257).
+                        let wrapped =
+                            GraphError::Execution(self.build_timeout_error(timeout).await);
+                        if (attempt as i32) < max_retries {
+                            log::warn!(
+                                target: "openjiuwen::graph",
+                                "Node [{}] ability [{}] timed out on attempt {}/{}, will retry",
+                                self.node_id,
+                                ability.name(),
+                                attempt + 1,
+                                max_retries + 1
+                            );
+                            // Python traces the bare TimeoutError; Rust traces
+                            // the wrapped error (module docs).
+                            self.trace_inner_error(&wrapped).await;
+                            continue;
+                        }
+                        // All retries exhausted → error recovery
+                        return self.run_error_recovery(ability, wrapped).await;
+                    }
+                }
+            };
+            match outcome {
+                Ok(done) => return Ok(done),
+                // Never retried: GraphInterrupt (vertex.py:254-255) and
+                // cancellation (CancelledError is a BaseException).
+                Err(err @ (GraphError::Interrupt(_) | GraphError::Cancelled)) => return Err(err),
+                Err(e) => {
+                    if (attempt as i32) < max_retries {
+                        log::warn!(
+                            target: "openjiuwen::graph",
+                            "Node [{}] ability [{}] failed on attempt {}/{}, will retry: {}",
+                            self.node_id,
+                            ability.name(),
+                            attempt + 1,
+                            max_retries + 1,
+                            e
+                        );
+                        self.trace_inner_error(&e).await;
+                        continue;
+                    }
+                    // All retries exhausted → error recovery
+                    return self.run_error_recovery(ability, e).await;
+                }
+            }
+        }
+        // Python's trailing `return False` — every loop path returns, so this
+        // is unreachable; kept for shape parity.
+        Ok(false)
+    }
+
+    /// Python `_build_timeout_error` (vertex.py:289-330): ask the callback
+    /// framework for a custom timeout error first, else build the default
+    /// `WORKFLOW_EXECUTION_TIMEOUT`.
+    ///
+    /// Python hands the live `asyncio.TimeoutError` (`cause`) and the session
+    /// to the handler and expects a live `BaseError` back. `EventPayload` is
+    /// JSON, so the protocol here is: a handler answering with a Value
+    /// supplies the custom error's **message** (string form; the status stays
+    /// the framework default), and the unrepresentable `cause`/`session`
+    /// kwargs are omitted (module docs).
+    async fn build_timeout_error(&self, timeout: f64) -> BaseError {
+        let exception_config = self
+            .node_config_value(|c| c.exception_config.clone())
+            .and_then(|c| serde_json::to_value(&c).ok())
+            .unwrap_or(Value::Null);
+        let mut payload = Map::new();
+        payload.insert("timeout".to_string(), json!(timeout));
+        payload.insert("node_id".to_string(), json!(self.node_id));
+        payload.insert("exception_config".to_string(), exception_config);
+        if let Some(custom) = hooks::query(events::COMPONENT_TIMEOUT_ERROR, payload).await {
+            let message = match &custom {
+                Value::String(s) => s.clone(),
+                Value::Object(o) => o
+                    .get("message")
+                    .and_then(|m| m.as_str())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| custom.to_string()),
+                other => other.to_string(),
+            };
+            return build_error(StatusCode::WorkflowExecutionTimeout, message);
+        }
+        // Python: msg=None → the template renders against the kwargs params
+        // (`timeout`/`node_id`; the `cause` exception object is
+        // unrepresentable). An empty message selects the rendered form.
+        let params: HashMap<String, Value> = [
+            ("timeout", json!(timeout)),
+            ("node_id", json!(self.node_id)),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        build_error_with_params(StatusCode::WorkflowExecutionTimeout, String::new(), params)
+    }
+
+    /// Python `_run_error_recovery` (vertex.py:332-362) — the path after the
+    /// retry budget is exhausted.
+    ///
+    /// STREAM/TRANSFORM output is not recoverable (re-raise). INVOKE/COLLECT
+    /// query the callback framework's `component_error_recovery` handlers: a
+    /// handler result is fed through [`Vertex::post_invoke`] and absorbed
+    /// (`Ok(true)`); no framework, no handler, or a `None` answer re-raises
+    /// (Python's `raise error` tail). Handler exceptions are swallowed by the
+    /// hooks port itself (Python wraps the trigger in `try/except`).
+    async fn run_error_recovery(
+        &self,
+        ability: ComponentAbility,
+        error: GraphError,
+    ) -> Result<bool, GraphError> {
+        // STREAM / TRANSFORM: streaming output is not recoverable
+        if !matches!(ability, ComponentAbility::Invoke | ComponentAbility::Collect) {
+            return Err(error);
+        }
+        // Read exception config from node spec (set at workflow build time).
+        let exception_config = self
+            .node_config_value(|c| c.exception_config.clone())
+            .and_then(|c| serde_json::to_value(&c).ok())
+            .unwrap_or(Value::Null);
+        // Python passes the live error/session; the payload serialises the
+        // error (`{code, message}` — the NODE_ERROR shape) and omits the
+        // session (module docs).
+        let error_data = match &error {
+            GraphError::Execution(be) => json!({"code": be.code(), "message": be.message()}),
+            other => json!({"message": other.to_string()}),
+        };
+        let mut payload = Map::new();
+        payload.insert("error".to_string(), error_data);
+        payload.insert("node_id".to_string(), json!(self.node_id));
+        payload.insert("ability".to_string(), json!(ability.name()));
+        payload.insert("exception_config".to_string(), exception_config);
+        if let Some(result) = hooks::query(events::COMPONENT_ERROR_RECOVERY, payload).await {
+            self.post_invoke(result).await?;
+            return Ok(true);
+        }
+        // No framework / no handler / handler returned None → raise
+        Err(error)
     }
 
     /// Python `_run_executable` (vertex.py:114-236): mark executed, run the
@@ -749,23 +944,72 @@ impl Vertex {
         }
     }
 
-    /// Python `__trace_error__` (vertex.py:844-847) — BaseError form only
-    /// (module docs: interrupts are recorded by the interaction layer).
+    /// Python `__trace_error__` (vertex.py:844-847). Python's `__call__`
+    /// hands every `Exception` here — including `GraphInterrupt` (an
+    /// `Exception` subclass), which the tracer records as an INTERRUPTED
+    /// span rather than an error.
     async fn trace_error(&self, error: &GraphError) {
         if !self.trace_enable() {
             return;
         }
-        let GraphError::Execution(be) = error else {
+        let Some(session) = self.node_session() else {
             return;
+        };
+        match error {
+            // `BaseError` is not `Clone`; the traced copy is rebuilt from
+            // status+message (the fields the trace span records).
+            GraphError::Execution(be) => {
+                let copy = build_error(be.status(), be.message().to_string());
+                let adapter = BaseTraceAdapter::new(&*session);
+                trace_error(&adapter, copy);
+            }
+            // A multi-interrupt collapses to its first value — the tracer's
+            // wrapper is single-valued (module docs).
+            GraphError::Interrupt(interrupts) => {
+                let signal = interrupts
+                    .first()
+                    .map(|i| GraphInterrupt::with_value(i.clone()))
+                    .unwrap_or_default();
+                let adapter = BaseTraceAdapter::new(&*session);
+                trace_interrupt(&adapter, &signal);
+            }
+            _ => {}
+        }
+    }
+
+    /// Python `__trace_inner_error__` (vertex.py:849-860): record a retryable
+    /// failure on the component span — `inner_error` plus `current_time`, and
+    /// no `end_time` (the span stays open across retries).
+    async fn trace_inner_error(&self, error: &GraphError) {
+        if !self.trace_enable() {
+            return;
+        }
+        let inner_error_info = match error {
+            // Python's BaseError arm: the error's own code/message.
+            GraphError::Execution(be) => {
+                json!({"error_code": be.code(), "message": be.message()})
+            }
+            // Python's plain-Exception arm substitutes
+            // WORKFLOW_COMPONENT_EXECUTION_ERROR + str(e). Rust's typed
+            // surface has no foreign exceptions, so this arm fires only for
+            // the engine's own control-flow errors.
+            other => json!({
+                "error_code": StatusCode::WorkflowComponentExecutionError.code(),
+                "message": other.to_string(),
+            }),
         };
         let Some(session) = self.node_session() else {
             return;
         };
-        // `BaseError` is not `Clone`; the traced copy is rebuilt from
-        // status+message (the fields the trace span records).
-        let copy = build_error(be.status(), be.message().to_string());
+        let data = json!({
+            "inner_error": inner_error_info,
+            // Python `datetime.now(timezone.utc).isoformat()` — microsecond
+            // precision, explicit +00:00 offset.
+            "current_time": chrono::Utc::now()
+                .to_rfc3339_opts(chrono::SecondsFormat::Micros, false),
+        });
         let adapter = BaseTraceAdapter::new(&*session);
-        trace_error(&adapter, copy);
+        trace(&adapter, data);
     }
 
     // ---- small helpers ----
@@ -934,18 +1178,25 @@ mod tests {
     use super::*;
     use crate::graph::error::Interrupt;
     use crate::graph::pregel::config::PregelConfig;
+    use crate::session::callback::CallbackManager;
     use crate::session::internal::WorkflowSession;
     use crate::session::state_traits::InMemoryState;
+    use crate::session::stream_emitter::StreamWriterManager;
+    use crate::session::tracer::tracer::Tracer;
 
     // ---- fixtures (test_vertex_retry.py:_StubExecutable / _make_session) ----
 
     /// Records every `on_invoke` payload (the Python stub's AsyncMock).
+    /// `delay_secs` sleeps inside `on_invoke` before the payload fn runs —
+    /// the timeout-path stand-in for a slow component (the entry is recorded
+    /// before the sleep, so a timeout-cancelled attempt still counts).
     struct StubExecutable {
         invoke_fn: Box<dyn Fn(Value) -> Result<Value, GraphError> + Send + Sync>,
         skip_trace: bool,
         graph_invoker: bool,
         post_commit: bool,
         component_type: &'static str,
+        delay_secs: Option<f64>,
         mix_set: AtomicBool,
         invoked: Mutex<Vec<Value>>,
     }
@@ -963,6 +1214,7 @@ mod tests {
                 graph_invoker: false,
                 post_commit: true,
                 component_type: "",
+                delay_secs: None,
                 mix_set: AtomicBool::new(false),
                 invoked: Mutex::new(Vec::new()),
             }
@@ -984,6 +1236,9 @@ mod tests {
             _ctx: Option<&Value>,
         ) -> Result<Value, GraphError> {
             self.invoked.lock().expect("lock").push(inputs.clone());
+            if let Some(secs) = self.delay_secs {
+                tokio::time::sleep(std::time::Duration::from_secs_f64(secs)).await;
+            }
             (self.invoke_fn)(inputs)
         }
         fn skip_trace(&self) -> bool {
@@ -1032,6 +1287,40 @@ mod tests {
         json!({"io_configs": {}, "abilities": ["invoke"], "max_retries": 0})
     }
 
+    /// `_make_vertex`'s spec with a parameterised retry budget.
+    fn retry_spec(max_retries: i32) -> Value {
+        json!({"io_configs": {}, "abilities": ["invoke"], "max_retries": max_retries})
+    }
+
+    /// Python's `_flaky_invoke` — fails the first `fail_before` attempts with
+    /// a `WORKFLOW_COMPONENT_EXECUTION_ERROR` (the "RuntimeError" stand-in —
+    /// the status Python's `_run_executable` wrap produces; module docs),
+    /// then succeeds.
+    fn flaky(fail_before: i64, reason: &'static str) -> StubExecutable {
+        let counter = Arc::new(AtomicI64::new(0));
+        StubExecutable::with_fn(move |_| {
+            let n = counter.fetch_add(1, Ordering::SeqCst) + 1;
+            if n < fail_before {
+                Err(GraphError::Execution(build_error(
+                    StatusCode::WorkflowComponentExecutionError,
+                    reason,
+                )))
+            } else {
+                Ok(json!({"result": "ok"}))
+            }
+        })
+    }
+
+    /// Python's `AsyncMock(side_effect=...)` — every attempt fails.
+    fn always_fails(reason: &'static str) -> StubExecutable {
+        StubExecutable::with_fn(move |_| {
+            Err(GraphError::Execution(build_error(
+                StatusCode::WorkflowComponentExecutionError,
+                reason,
+            )))
+        })
+    }
+
     fn make_vertex(node_id: &str, spec: Value, executable: Arc<StubExecutable>) -> Vertex {
         let vertex = Vertex::new(node_id, executable);
         let session: Arc<dyn BaseSession> = make_session(node_id, spec);
@@ -1048,6 +1337,59 @@ mod tests {
             node_name: "test_node",
             version: 1,
         }
+    }
+
+    /// The Python tests' `session.set_tracer(MagicMock())` equivalent: a real
+    /// `Tracer` (root workflow handler registered by `init`, so
+    /// `workflow_handler_valid()` holds) wired onto the session before
+    /// `init`. The Python tests mock `TracerWorkflowUtils`; the Rust tests
+    /// let the real utils run and assert on the recorded span instead.
+    fn make_traced_vertex(
+        node_id: &str,
+        spec: Value,
+        executable: Arc<StubExecutable>,
+    ) -> (Vertex, Arc<Tracer>) {
+        let cm = Arc::new(CallbackManager::new());
+        let swm = Arc::new(StreamWriterManager::new(None));
+        let tracer = Arc::new(Tracer::new());
+        tracer.init(Arc::clone(&swm), Arc::clone(&cm));
+        let state = Arc::new(InMemoryState::create_empty());
+        let mut session = WorkflowSession::new(Some("test_wf"), None, None, Some(state), Some(cm));
+        session.set_tracer(Arc::clone(&tracer));
+        let session = Arc::new(session);
+        session
+            .config()
+            .add_workflow_config(
+                "test_wf",
+                json!({"card": {"name": "test"}, "spec": {"comp_configs": {node_id: spec}}}),
+            )
+            .expect("add_workflow_config");
+        let vertex = Vertex::new(node_id, executable);
+        assert!(vertex.init(session, None));
+        (vertex, tracer)
+    }
+
+    /// The component span a traced vertex records (NodeSession over a root
+    /// WorkflowSession: `executable_id = node_id`, `parent_id = ""`).
+    fn component_span(tracer: &Tracer, node_id: &str) -> crate::session::tracer::span::TraceWorkflowSpan {
+        tracer
+            .get_workflow_span(node_id, "")
+            .expect("component span recorded")
+    }
+
+    /// The `on_invoke_data` entries carrying an `inner_error` record (what
+    /// the Python tests read off the mocked `TracerWorkflowUtils.trace`).
+    fn inner_error_records(span: &crate::session::tracer::span::TraceWorkflowSpan) -> Vec<Value> {
+        span.base
+            .on_invoke_data
+            .as_ref()
+            .map(|list| {
+                list.iter()
+                    .filter(|d| d.get("inner_error").is_some())
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     // ---- init (vertex.py:87-112) ----
@@ -1237,6 +1579,256 @@ mod tests {
         );
     }
 
+    // ---- retry / timeout / recovery (vertex.py:238-362; test_vertex_retry.py) ----
+
+    #[tokio::test]
+    async fn call_succeeds_without_retry() {
+        // port of test_call_succeeds_without_retry
+        let exe = StubExecutable::with_fn(|_| Ok(json!({"result": "ok"}))).arc();
+        let vertex = make_vertex("test_node", retry_spec(0), exe.clone());
+        vertex.call(None).await.expect("call");
+        assert_eq!(exe.invoked().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn call_retries_on_exception_and_succeeds() {
+        // port of test_call_retries_on_exception_and_succeeds
+        let exe = flaky(3, "transient failure").arc();
+        let vertex = make_vertex("test_node", retry_spec(2), exe.clone());
+        vertex.call(None).await.expect("call");
+        assert_eq!(exe.invoked().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn call_retries_exhausted_raises() {
+        // port of test_call_retries_exhausted_raises — the propagated error
+        // carries WORKFLOW_COMPONENT_EXECUTION_ERROR (Python's wrap produces
+        // it; the Rust stand-in raises it directly — module docs), and both
+        // budgeted attempts ran before the raise.
+        let exe = always_fails("persistent failure").arc();
+        let vertex = make_vertex("test_node", retry_spec(1), exe.clone());
+        let err = vertex.call(None).await.expect_err("exhausted");
+        let GraphError::Execution(e) = &err else {
+            panic!("expected Execution error, got {err:?}")
+        };
+        assert_eq!(
+            e.code(),
+            StatusCode::WorkflowComponentExecutionError.code()
+        );
+        assert_eq!(exe.invoked().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn call_no_retry_when_max_retries_zero() {
+        // port of test_call_no_retry_when_max_retries_zero
+        let exe = always_fails("fail").arc();
+        let vertex = make_vertex("test_node", retry_spec(0), exe.clone());
+        let err = vertex.call(None).await.expect_err("no retry");
+        assert!(err.to_string().contains("fail"), "{err}");
+        assert_eq!(exe.invoked().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn call_base_error_retried() {
+        // port of test_call_base_error_retried — a BaseError retries like any
+        // other failure and the vertex still succeeds.
+        let exe = flaky(2, "retryable").arc();
+        let vertex = make_vertex("test_node", retry_spec(2), exe.clone());
+        vertex.call(None).await.expect("call");
+        assert_eq!(exe.invoked().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn call_timeout_wraps_and_retries_to_recovery() {
+        // Rust-side bonus (no Python counterpart in test_vertex_retry.py — a
+        // real-clock asyncio.wait_for test is too slow there): a slow
+        // component under a per-node timeout wraps into
+        // WORKFLOW_EXECUTION_TIMEOUT, retries once, then exhausts into
+        // recovery (no handler installed → re-raise).
+        let mut stub = StubExecutable::with_fn(|_| Ok(json!({"result": "ok"})));
+        stub.delay_secs = Some(30.0);
+        let exe = stub.arc();
+        let (vertex, tracer) = make_traced_vertex(
+            "test_node",
+            json!({"io_configs": {}, "abilities": ["invoke"], "max_retries": 1, "timeout": 0.1}),
+            exe.clone(),
+        );
+        let err = vertex.call(None).await.expect_err("timeout");
+        let GraphError::Execution(e) = &err else {
+            panic!("expected Execution error, got {err:?}")
+        };
+        assert_eq!(e.status(), StatusCode::WorkflowExecutionTimeout);
+        // both attempts entered on_invoke (entries are recorded before the
+        // sleep, so a timeout-cancelled attempt still counts)
+        assert_eq!(exe.invoked().len(), 2);
+        // the retried (first) attempt traced its inner error — the *wrapped*
+        // error (module docs: Python traces the bare TimeoutError). The
+        // exhausted attempt goes straight to recovery without a trace
+        // (vertex.py:271-272), so one record for max_retries=1.
+        let span = component_span(&tracer, "test_node");
+        let inner = inner_error_records(&span);
+        assert_eq!(inner.len(), 1);
+        for d in &inner {
+            assert_eq!(
+                d["inner_error"]["error_code"],
+                json!(StatusCode::WorkflowExecutionTimeout.code())
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn inner_error_traced_on_retry_with_runtime_error() {
+        // port of test_inner_error_traced_on_retry_with_runtime_error — the
+        // Python tests read the mocked TracerWorkflowUtils.trace; the Rust
+        // port asserts on the recorded component span.
+        let exe = flaky(3, "transient failure").arc();
+        let (vertex, tracer) = make_traced_vertex("test_node", retry_spec(2), exe.clone());
+        vertex.call(None).await.expect("call");
+        let span = component_span(&tracer, "test_node");
+        let inner = inner_error_records(&span);
+        assert_eq!(inner.len(), 2);
+        for d in &inner {
+            assert_eq!(
+                d["inner_error"]["error_code"],
+                json!(StatusCode::WorkflowComponentExecutionError.code())
+            );
+            assert!(d["inner_error"]["message"]
+                .as_str()
+                .expect("message string")
+                .contains("transient failure"));
+            assert!(d.get("current_time").is_some());
+        }
+    }
+
+    #[tokio::test]
+    async fn inner_error_traced_on_retry_with_base_error() {
+        // port of test_inner_error_traced_on_retry_with_base_error
+        let exe = flaky(2, "retryable").arc();
+        let (vertex, tracer) = make_traced_vertex("test_node", retry_spec(2), exe.clone());
+        vertex.call(None).await.expect("call");
+        let span = component_span(&tracer, "test_node");
+        let inner = inner_error_records(&span);
+        assert_eq!(inner.len(), 1);
+        let d = &inner[0];
+        assert_eq!(
+            d["inner_error"]["error_code"],
+            json!(StatusCode::WorkflowComponentExecutionError.code())
+        );
+        assert!(d["inner_error"]["message"]
+            .as_str()
+            .expect("message string")
+            .contains("retryable"));
+    }
+
+    #[tokio::test]
+    async fn inner_error_current_time_recorded_without_end_time() {
+        // port of test_inner_error_current_time_recorded_without_end_time
+        let exe = flaky(3, "transient failure").arc();
+        let (vertex, tracer) = make_traced_vertex("test_node", retry_spec(2), exe.clone());
+        vertex.call(None).await.expect("call");
+        let span = component_span(&tracer, "test_node");
+        let inner = inner_error_records(&span);
+        assert!(!inner.is_empty());
+        for d in &inner {
+            assert!(d.get("current_time").is_some());
+            // the span stays open across retries — no end_time in the record
+            assert!(d.get("end_time").is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn graph_interrupt_no_inner_error_traced() {
+        // port of test_graph_interrupt_no_inner_error_traced — via `call()`
+        // (the `__call__` trace_error path is never entered, matching the
+        // Python test's entry point).
+        let exe = StubExecutable::with_fn(|_| {
+            Err(GraphError::Interrupt(vec![Interrupt::new(json!(
+                "wait_user_inputs"
+            ))]))
+        })
+        .arc();
+        let (vertex, tracer) = make_traced_vertex("test_node", retry_spec(3), exe.clone());
+        let err = vertex.call(None).await.expect_err("interrupt propagates");
+        assert!(err.is_interrupt());
+        assert_eq!(exe.invoked().len(), 1);
+        let span = component_span(&tracer, "test_node");
+        // no inner_error record; trace_error not called (no span error)
+        assert!(inner_error_records(&span).is_empty());
+        assert!(span.base.error.is_none());
+    }
+
+    #[tokio::test]
+    async fn no_inner_error_traced_when_skip_trace() {
+        // port of test_no_inner_error_traced_when_skip_trace — skip_trace
+        // disables every trace helper, so no span is ever created.
+        let mut stub = flaky(3, "transient failure");
+        stub.skip_trace = true;
+        let (vertex, tracer) = make_traced_vertex("test_node", retry_spec(2), stub.arc());
+        vertex.call(None).await.expect("call");
+        assert!(tracer.get_workflow_span("test_node", "").is_none());
+    }
+
+    /// The Python tests' `vertex({"source_node_id": []}, None)` shape: a
+    /// non-post-commit stub through the NodeFn entry (where `__trace_error__`
+    /// fires), with a tracer wired.
+    async fn run_node_fn_traced(
+        spec: Value,
+        stub: StubExecutable,
+    ) -> (Result<(), GraphError>, Arc<Tracer>) {
+        let (vertex, tracer) = make_traced_vertex("test_node", spec, stub.arc());
+        let ctx = node_ctx();
+        let result = NodeFn::call(&vertex, ctx).await;
+        (result, tracer)
+    }
+
+    #[tokio::test]
+    async fn trace_error_recorded_when_max_retries_gt_zero() {
+        // port of test_trace_error_no_inner_error_when_max_retries_gt_zero —
+        // trace_error fires once the retries are exhausted (the Rust
+        // signature has no inner_error side-channel; the Python test asserts
+        // that kwarg's absence).
+        let mut stub = always_fails("persistent failure");
+        stub.post_commit = false;
+        let (result, tracer) = run_node_fn_traced(retry_spec(1), stub).await;
+        assert!(result.is_err());
+        let span = component_span(&tracer, "test_node");
+        assert!(span.base.error.is_some());
+    }
+
+    #[tokio::test]
+    async fn trace_error_recorded_when_max_retries_zero() {
+        // port of test_trace_error_no_inner_error_when_max_retries_zero
+        let mut stub = always_fails("fail");
+        stub.post_commit = false;
+        let (result, tracer) = run_node_fn_traced(retry_spec(0), stub).await;
+        assert!(result.is_err());
+        let span = component_span(&tracer, "test_node");
+        assert!(span.base.error.is_some());
+    }
+
+    #[tokio::test]
+    async fn trace_error_recorded_with_base_error() {
+        // port of test_trace_error_no_inner_error_with_base_error (the Rust
+        // stand-in raises the BaseError form directly)
+        let mut stub = always_fails("base error");
+        stub.post_commit = false;
+        let (result, tracer) = run_node_fn_traced(retry_spec(1), stub).await;
+        assert!(result.is_err());
+        let span = component_span(&tracer, "test_node");
+        assert!(span.base.error.is_some());
+    }
+
+    #[tokio::test]
+    async fn trace_error_not_recorded_when_retry_succeeds() {
+        // port of test_trace_error_not_called_when_retry_succeeds
+        let mut stub = flaky(2, "transient failure");
+        stub.post_commit = false;
+        let (result, tracer) = run_node_fn_traced(retry_spec(2), stub).await;
+        result.expect("retry succeeds");
+        let span = component_span(&tracer, "test_node");
+        assert!(span.base.error.is_none());
+    }
+
     // ---- NodeFn / __call__ (vertex.py:364-416) ----
 
     #[tokio::test]
@@ -1285,15 +1877,21 @@ mod tests {
 
     #[tokio::test]
     async fn node_fn_interrupt_propagates_and_counts() {
-        // single-shot C15 shape of test_graph_interrupt_not_retried:
-        // on_invoke raises GraphInterrupt → propagates, counted once.
+        // port of test_graph_interrupt_not_retried, through the NodeFn entry
+        // (subsumes Python's `call()`-only form; the `__call__` finally
+        // bookkeeping is asserted too).
         let exe = StubExecutable::with_fn(|_| {
             Err(GraphError::Interrupt(vec![Interrupt::new(json!(
                 "wait_user_inputs"
             ))]))
         })
         .arc();
-        let vertex = make_vertex("test_node", invoke_spec(), exe.clone());
+        // max_retries=3: the loop must still give up after ONE attempt.
+        let vertex = make_vertex(
+            "test_node",
+            json!({"io_configs": {}, "abilities": ["invoke"], "max_retries": 3}),
+            exe.clone(),
+        );
         let ctx = node_ctx();
         let err = NodeFn::call(&vertex, ctx)
             .await
