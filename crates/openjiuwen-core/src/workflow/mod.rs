@@ -1,15 +1,29 @@
-//! Workflow-layer interface surface sunk to Rust (Java `com.openjiuwen.core.workflow`).
+//! Workflow layer — Rust native port of `openjiuwen.core.workflow`.
 //!
-//! Minimal Rust realization of the workflow types the session/runner layer
-//! references. The session/runner layer depends only on the *interfaces* of
-//! these - the engine that consumes them stays Java (core-rust-sink R-2/R-3:
-//! workflow engine remains a Java thin-shell). Only the POJO / marker surface
-//! session/runner touches is sunk here.
+//! # Origin
 //!
-//! `WorkflowChunk` mirrors Java `core.workflow.WorkflowChunk`, which itself
-//! `extends StreamSchema` (Java `core.session.stream.StreamSchema`) - hence the
-//! cross-package `use crate::session::stream::StreamSchema` here, matching the
-//! Java import direction exactly.
+//! Initially this module held only the *POJO / marker surface* the session/runner
+//! layer referenced, while the engine stayed on the Java side. That was recorded
+//! in `core-rust-sink` as R-2/R-3, but the scope of that requirement was narrower
+//! than it reads: it covered the **JNI-side Java tree's two POJO classes**
+//! (`WorkflowCard` 201 lines + `WorkflowChunk` 15 lines), not the engine.
+//! See `openspec/changes/archive/2026-09-07-core-rust-sink/specs/core-rust-sink/spec.md`.
+//!
+//! This module is now being grown into the full workflow layer (see
+//! `openspec/changes/<date>-graph-workflow-rust-native/`). The upstream source of
+//! truth is the **Python** implementation (`openjiuwen/core/workflow`, v0.1.19);
+//! the Java port (`com.openjiuwen.core.workflow`, v0.1.12) is a *lossy* downstream
+//! copy — it dropped `max_retries`/`timeout` from `NodeSpec`, the
+//! `stream_source_groups` field, and multi-interrupt — so Java is used for
+//! cross-checking only.
+//!
+//! # Dependency rule
+//!
+//! `workflow` depends on `graph` (one-way). The only reverse-shaped edge — the
+//! `WorkflowChunk: StreamSchema` bound — is legitimate: it mirrors the upstream
+//! `core.workflow.WorkflowChunk extends core.session.stream.StreamSchema` import
+//! direction exactly. Executing-surface types (`ComponentAbility` /
+//! `CompIOConfig`) live in [`crate::graph::io`], not here.
 
 pub mod workflow_config;
 pub mod workflow_spec;

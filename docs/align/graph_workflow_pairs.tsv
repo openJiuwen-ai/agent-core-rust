@@ -1,0 +1,93 @@
+# graph / workflow 移植映射表（Python → Rust）
+#
+# 为什么单独一份: 既有 docs/align/java_rust_pairs.tsv 的基准是 openjiuwen_extension
+# （Java），而本批的实现来源是 **Python** `openjiuwen/core/{graph,workflow}`（v0.1.19）。
+# 两批文件不重叠，混进同一张表会污染既有 /loop 循环的进度统计。
+#
+# 列: python_rel <TAB> rust_rel <TAB> status
+#   python_rel — 相对 `openjiuwen/core/`（Python 基准仓）
+#   rust_rel   — 相对 `crates/openjiuwen-core/src/`（本仓）；`-` 表示无对应
+#   status     — planned   待实施
+#                aligned   已对齐（Rust 侧已实现并通过对应测试）
+#                superseded 被目录化替换（原单文件 → 新目录）
+#                noport    明确不移植（死代码/Java 特有/不可移植）
+#
+# 维护规则: 每完成一个 commit（见设计稿 §11.7），把对应行的 planned 改为 aligned。
+# 校验: `bash docs/align/validate_graph_workflow_pairs.sh`
+
+# ===== graph/pregel（阶段 1，自包含引擎）=====
+graph/pregel/constants.py	graph/pregel/constants.rs	planned
+graph/pregel/config.py	graph/pregel/config.rs	planned
+graph/pregel/base.py	graph/pregel/base.rs	planned
+graph/pregel/channels.py	graph/pregel/channels.rs	planned
+graph/pregel/router.py	graph/pregel/router.rs	planned
+graph/pregel/builder.py	graph/pregel/builder.rs	planned
+graph/pregel/task.py	graph/pregel/task.rs	planned
+graph/pregel/engine.py	graph/pregel/engine.rs	planned
+
+# ===== graph/store（阶段 1/2）=====
+graph/store/base.py	graph/store/base.rs	planned
+graph/store/inmemory.py	graph/store/inmemory.rs	planned
+graph/store/serde.py	-	noport
+
+# ===== graph 根（阶段 3/5）=====
+graph/executable.py	graph/executable.rs	planned
+graph/base.py	graph/executable.rs	planned
+graph/atomic_node.py	graph/executable.rs	planned
+graph/vertex.py	graph/vertex.rs	planned
+graph/graph.py	graph/graph.rs	planned
+graph/graph_state.py	-	noport
+
+# ===== graph/stream_actor（阶段 4）=====
+graph/stream_actor/base.py	graph/stream_actor/base.rs	planned
+graph/stream_actor/manager.py	graph/stream_actor/manager.rs	planned
+
+# ===== graph/visualization（阶段 8；Python 侧在 graph 下，Rust 侧归 workflow）=====
+graph/visualization/drawable.py	workflow/visualization/drawable.rs	planned
+
+# ===== Rust 侧新增（Python 无逐文件对应）=====
+-	graph/io.rs	planned
+-	graph/error.rs	planned
+-	graph/hooks.rs	planned
+-	graph/stream_topology.rs	planned
+
+# ===== 既有 Rust 骨架（被目录化替换）=====
+-	graph/pregel.rs	superseded
+-	graph/store.rs	superseded
+-	graph/stream_actor.rs	superseded
+
+# ===== workflow 根（阶段 6）=====
+workflow/base.py	workflow/base.rs	planned
+workflow/workflow_config.py	workflow/config.rs	planned
+workflow/workflow.py	workflow/workflow.rs	planned
+workflow/_workflow.py	workflow/engine.rs	planned
+-	workflow/workflow_config.rs	superseded
+-	workflow/workflow_spec.rs	superseded
+
+# ===== workflow/components（阶段 7）=====
+workflow/components/component.py	workflow/components/component.rs	planned
+workflow/components/base.py	workflow/components/base.rs	planned
+workflow/components/condition/condition.py	workflow/components/condition/condition.rs	planned
+workflow/components/condition/expression.py	workflow/components/condition/expression.rs	planned
+workflow/components/condition/array.py	workflow/components/condition/array.rs	planned
+workflow/components/condition/number.py	workflow/components/condition/number.rs	planned
+workflow/components/flow/start_comp.py	workflow/components/flow/start_comp.rs	planned
+workflow/components/flow/end_comp.py	workflow/components/flow/end_comp.rs	planned
+workflow/components/flow/branch_comp.py	workflow/components/flow/branch_comp.rs	planned
+workflow/components/flow/branch_router.py	workflow/components/flow/branch_router.rs	planned
+workflow/components/flow/workflow_comp.py	workflow/components/flow/workflow_comp.rs	planned
+workflow/components/flow/loop/loop_comp.py	workflow/components/flow/loop/loop_comp.rs	planned
+workflow/components/flow/loop/callback/loop_callback.py	workflow/components/flow/loop/callback/loop_callback.rs	planned
+workflow/components/flow/loop/callback/intermediate_loop_var.py	workflow/components/flow/loop/callback/intermediate_loop_var.rs	planned
+workflow/components/flow/loop/callback/output.py	workflow/components/flow/loop/callback/output.rs	planned
+workflow/components/llm/llm_comp.py	workflow/components/llm/llm_comp.rs	planned
+workflow/components/llm/questioner_comp.py	workflow/components/llm/questioner_comp.rs	planned
+workflow/components/llm/intent_detection_comp.py	workflow/components/llm/intent_detection_comp.rs	planned
+workflow/components/llm/react/react_component.py	workflow/components/llm/react/react_component.rs	planned
+workflow/components/llm/react/react_config.py	workflow/components/llm/react/react_config.rs	planned
+workflow/components/llm/react/react_executable.py	workflow/components/llm/react/react_executable.rs	planned
+workflow/components/resource/knowledge_retrieval_comp.py	workflow/components/resource/knowledge_retrieval_comp.rs	planned
+workflow/components/resource/memory_retrieval_comp.py	workflow/components/resource/memory_retrieval_comp.rs	planned
+workflow/components/resource/memory_write_comp.py	workflow/components/resource/memory_write_comp.rs	planned
+workflow/components/tool/tool_comp.py	workflow/components/tool/tool_comp.rs	planned
+workflow/components/tool/http/http_request_component.py	workflow/components/tool/http/http_request_component.rs	planned

@@ -1,17 +1,34 @@
-//! Graph-layer interface surface sunk to Rust (Java `com.openjiuwen.core.graph`).
+//! Graph engine — Rust native port of `openjiuwen.core.graph`.
 //!
-//! Minimal Rust realization of the graph types the session/runner layer
-//! references (Java `core.graph.pregel` + `core.graph.store` +
-//! `core.graph.stream_actor`). The session/runner layer depends only on the
-//! *interfaces* of these - the engines that consume them stay Java (core-rust-sink
-//! R-2/R-3: graph engine remains a Java thin-shell). Only the trait / POJO /
-//! constant surface session/runner touches is sunk here.
+//! # Origin
 //!
-//! Sub-modules mirror Java sub-packages:
-//! - [`pregel`] - `Interrupt` / `GraphInterrupt` (Java `core.graph.pregel`).
-//! - [`store`] - `GraphStore` / `GraphStoreState` / `InMemoryStore`
-//!   (Java `core.graph.store`).
-//! - [`stream_actor`] - `ActorManager` (Java `core.graph.stream_actor`).
+//! Initially this module held only the *interface surface* the session/runner
+//! layer referenced (`core.graph.pregel` + `core.graph.store` +
+//! `core.graph.stream_actor`), while the engine itself stayed on the Java side.
+//! That was recorded in `core-rust-sink` as R-2/R-3, but the scope of that
+//! requirement was narrower than it reads: it covered the **JNI-side Java tree's
+//! two POJO classes** (`WorkflowCard` + `WorkflowChunk`), not the engine.
+//! See `openspec/changes/archive/2026-09-07-core-rust-sink/specs/core-rust-sink/spec.md`.
+//!
+//! This module is now being grown into the full engine (see
+//! `openspec/changes/<date>-graph-workflow-rust-native/`). The upstream source of
+//! truth is the **Python** implementation (`openjiuwen/core/graph`, v0.1.19);
+//! the Java port (`com.openjiuwen.core.graph`, v0.1.12) is a *lossy* downstream
+//! copy — it dropped CNF barrier groups, `_resolve_barrier_groups`, vertex
+//! retry/timeout, and multi-interrupt — so Java is used for cross-checking only.
+//!
+//! # Layout
+//!
+//! Sub-modules mirror the upstream sub-packages:
+//! - [`pregel`] — BSP execution engine (`pregel/`).
+//! - [`store`] — graph state persistence (`store/`).
+//! - [`stream_actor`] — inter-node streaming (`stream_actor/`).
+//!
+//! # Dependency rule
+//!
+//! `graph` MUST NOT depend on `crate::workflow` (enforced by
+//! `tests/arch_graph_independence.rs`). The shared execution-surface types
+//! (`ComponentAbility` / `CompIOConfig`) live here in [`io`], not in `workflow`.
 
 pub mod pregel;
 pub mod store;
