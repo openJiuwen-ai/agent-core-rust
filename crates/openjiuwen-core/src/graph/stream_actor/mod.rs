@@ -1,10 +1,23 @@
-//! Actor-manager interface.
+//! Actor-manager interface and the stream-actor engine.
 //!
 //! Ported from `com.openjiuwen.core.graph.stream_actor.ActorManager` (concrete
 //! class in Java). The session layer holds `Option<Arc<dyn ActorManager>>` and
 //! calls `shutdown()` on teardown. The full concrete stream-actor engine
 //! (reverse graph, `StreamActor`s, virtual-thread pools) stays Java; only the
 //! lifecycle interface the session depends on is sunk.
+//!
+//! # Layout
+//!
+//! The single file became a directory (Python package layout, design §6):
+//!
+//! - this module — the vertex-facing surface landed with C17 (the
+//!   [`ActorManager`] trait + [`StreamTransform`] helpers; module docs below).
+//! - [`base`] — the actor engine itself (C18, `base.py`): [`StreamConsumer`],
+//!   [`StreamGraph`], [`StreamPayload`], [`StreamActor`]'s discard cascade and
+//!   task lifecycle, `base::StreamProcessor`'s queue → per-path routing state
+//!   machine, and the end-frame/producer-id frame helpers.
+//! - `manager` — the concrete [`ActorManager`] over a reverse stream graph
+//!   (C19, `manager.py`).
 //!
 //! # C17: the vertex-facing streaming surface
 //!
@@ -46,6 +59,10 @@ use crate::graph::io::ComponentAbility;
 use crate::session::stream_emitter::AsyncStreamQueue;
 use crate::session::utils::get_by_schema;
 use serde_json::Value;
+
+pub mod base;
+
+pub use base::{DoneCallback, StreamActor, StreamConsumer, StreamGraph, StreamPayload};
 
 /// Per-chunk callback handed to [`ActorManager::consume`] (Python
 /// `stream_callable`, vertex.py:580-585): the vertex logs each consumed chunk

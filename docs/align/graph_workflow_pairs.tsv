@@ -39,7 +39,7 @@ graph/graph.py	graph/graph.rs	planned
 graph/graph_state.py	-	noport
 
 # ===== graph/stream_actor（阶段 4）=====
-graph/stream_actor/base.py	graph/stream_actor/base.rs	planned
+graph/stream_actor/base.py	graph/stream_actor/base.rs	aligned
 graph/stream_actor/manager.py	graph/stream_actor/manager.rs	planned
 
 # ===== graph/visualization（阶段 8；Python 侧在 graph 下，Rust 侧归 workflow）=====
