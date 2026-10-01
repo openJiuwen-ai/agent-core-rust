@@ -41,6 +41,15 @@ fi
 echo
 
 while IFS=$'\t' read -r py rust st; do
+    # The TSV may be checked out with CRLF on Windows (git autocrlf); strip the
+    # stray CR and any trailing blanks so the status comparison is exact.
+    py="${py%$'\r'}"
+    rust="${rust%$'\r'}"
+    st="${st%$'\r'}"
+    py="${py%"${py##*[![:space:]]}"}"
+    rust="${rust%"${rust##*[![:space:]]}"}"
+    st="${st%"${st##*[![:space:]]}"}"
+
     # 跳过注释与空行
     case "${py:-}" in ''|'#'*) continue;; esac
     [ -n "${rust:-}" ] || { echo "✗ 列数不足: [$py]"; err=1; continue; }

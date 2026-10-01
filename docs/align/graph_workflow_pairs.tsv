@@ -16,11 +16,11 @@
 # 校验: `bash docs/align/validate_graph_workflow_pairs.sh`
 
 # ===== graph/pregel（阶段 1，自包含引擎）=====
-graph/pregel/constants.py	graph/pregel/constants.rs	planned
-graph/pregel/config.py	graph/pregel/config.rs	planned
-graph/pregel/base.py	graph/pregel/base.rs	planned
-graph/pregel/channels.py	graph/pregel/channels.rs	planned
-graph/pregel/router.py	graph/pregel/router.rs	planned
+graph/pregel/constants.py	graph/pregel/constants.rs	aligned
+graph/pregel/config.py	graph/pregel/config.rs	aligned
+graph/pregel/base.py	graph/pregel/base.rs	aligned
+graph/pregel/channels.py	graph/pregel/channels.rs	aligned
+graph/pregel/router.py	graph/pregel/router.rs	aligned
 graph/pregel/builder.py	graph/pregel/builder.rs	planned
 graph/pregel/task.py	graph/pregel/task.rs	planned
 graph/pregel/engine.py	graph/pregel/engine.rs	planned
