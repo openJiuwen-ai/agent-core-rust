@@ -20,6 +20,7 @@ pub mod channels;
 pub mod config;
 pub mod constants;
 pub mod message;
+pub mod router;
 
 // Re-export the error model (its canonical home is `crate::graph::error`).
 pub use crate::graph::error::{GraphError, GraphInterrupt, Interrupt};
