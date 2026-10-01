@@ -36,7 +36,7 @@ use super::{
 use crate::common::constants::INTERACTIVE_INPUT;
 use crate::common::exception::{build_error, build_error_with_kv, BaseError, StatusCode};
 use crate::store::kv::{BaseKVStore, RedisValue, SqliteKVStore, StoreError};
-use crate::graph::{GraphStore, GraphStoreState, TASK_STATUS_INTERRUPT};
+use crate::graph::{GraphState, GraphStore, GraphStoreState, TASK_STATUS_INTERRUPT};
 
 // ---- dump-type marker + blob-name constants (Java parity) ----
 
@@ -403,8 +403,9 @@ impl GraphStore for PersistenceGraphStore {
             return None;
         }
         let s = value_val.as_str()?;
-        let value: Value = serde_json::from_str(s).ok()?;
-        Some(GraphStoreState::new(value))
+        // structured since C13: the persisted payload is a `GraphState`
+        let state: GraphState = serde_json::from_str(s).ok()?;
+        Some(GraphStoreState::new(state))
     }
 
     fn save(&self, session_id: &str, ns: &str, state: GraphStoreState) {
@@ -1015,10 +1016,13 @@ mod tests {
         gs.save(
             "g1",
             "ns1",
-            GraphStoreState::new(serde_json::json!({"node": "a"})),
+            GraphStoreState::new(GraphState {
+                ns: "ns1".to_string(),
+                ..GraphState::default()
+            }),
         );
         let got = gs.get("g1", "ns1").expect("present");
-        assert_eq!(got.value()["node"], "a");
+        assert_eq!(got.value().ns, "ns1");
         gs.delete("g1", Some("ns1"));
         assert!(gs.get("g1", "ns1").is_none());
     }
@@ -1027,8 +1031,8 @@ mod tests {
     fn graph_store_delete_all_namespaces() {
         let cp = cp();
         let gs = cp.graph_store().unwrap();
-        gs.save("g2", "ns1", GraphStoreState::new(serde_json::json!({})));
-        gs.save("g2", "ns2", GraphStoreState::new(serde_json::json!({})));
+        gs.save("g2", "ns1", GraphStoreState::new(GraphState::default()));
+        gs.save("g2", "ns2", GraphStoreState::new(GraphState::default()));
         // delete(session, None) wipes all namespaces for the session.
         gs.delete("g2", None);
         assert!(gs.get("g2", "ns1").is_none());

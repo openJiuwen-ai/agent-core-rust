@@ -1066,10 +1066,13 @@ mod tests {
         gs.save(
             "g1",
             "ns1",
-            crate::graph::GraphStoreState::new(serde_json::json!({"v": 1})),
+            crate::graph::GraphStoreState::new(crate::graph::GraphState {
+                step: 1,
+                ..crate::graph::GraphState::default()
+            }),
         );
         let got = gs.get("g1", "ns1").expect("saved state present");
-        assert_eq!(got.value()["v"], 1);
+        assert_eq!(got.value().step, 1);
         gs.delete("g1", Some("ns1"));
         assert!(gs.get("g1", "ns1").is_none());
     }

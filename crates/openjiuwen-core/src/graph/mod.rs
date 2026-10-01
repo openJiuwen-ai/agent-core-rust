@@ -37,7 +37,9 @@ pub mod store;
 pub mod stream_actor;
 
 pub use error::{GraphError, GraphInterrupt, Interrupt};
-pub use store::{GraphStore, GraphStoreState, InMemoryStore};
+// `GraphState` flattened for the checkpoint consumers that already use the
+// `crate::graph::{GraphStore, GraphStoreState}` path (C13).
+pub use store::{GraphState, GraphStore, GraphStoreState, InMemoryStore};
 pub use stream_actor::ActorManager;
 
 // ---- PregelConstants (Python `core.graph.pregel.constants`) ----

@@ -660,7 +660,7 @@ mod migrate_tests {
 
     use crate::common::constants::INTERACTIVE_INPUT;
     use crate::common::exception::{BaseError, StatusCode, build_error};
-    use crate::graph::GraphStoreState;
+    use crate::graph::{GraphState, GraphStoreState};
     use super::inmemory::{InMemoryCheckpointer, InMemoryCheckpointerProvider};
     use super::{
         CheckpointSession, Checkpointer, CheckpointerConfig, CheckpointerFactory, CheckpointerProvider,
@@ -766,7 +766,10 @@ mod migrate_tests {
         gs.save(
             "session-1",
             "workflow-1",
-            GraphStoreState::new(json!({"k": "v"})),
+            GraphStoreState::new(GraphState {
+                ns: "workflow-1".to_string(),
+                ..GraphState::default()
+            }),
         );
 
         // Exception path: Rust saves the checkpoint and returns Ok (no rethrow).
@@ -797,7 +800,7 @@ mod migrate_tests {
         cp.post_workflow_execute(&session, None, Some(&err)).unwrap();
 
         let gs = cp.graph_store().expect("graph store");
-        gs.save("session-1", "workflow-1", GraphStoreState::new(json!({})));
+        gs.save("session-1", "workflow-1", GraphStoreState::new(GraphState::default()));
 
         cp.release("session-1").await.unwrap();
         assert!(gs.get("session-1", "workflow-1").is_none());
@@ -809,8 +812,8 @@ mod migrate_tests {
     fn graph_store_exposes_in_memory_store() {
         let cp = InMemoryCheckpointer::new();
         let gs = cp.graph_store().expect("graph store");
-        gs.save("g1", "ns1", GraphStoreState::new(json!({"v": 1})));
-        assert_eq!(gs.get("g1", "ns1").expect("saved").value()["v"], json!(1));
+        gs.save("g1", "ns1", GraphStoreState::new(GraphState { step: 1, ..GraphState::default() }));
+        assert_eq!(gs.get("g1", "ns1").expect("saved").value().step, 1);
     }
 
     // ========================================================================
