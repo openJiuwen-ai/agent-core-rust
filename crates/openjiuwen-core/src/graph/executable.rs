@@ -23,6 +23,14 @@
 //!
 //! # Divergences (documented)
 //!
+//! - **C15 revision of the C14 signatures**: every fallible method returns
+//!   `Result<_, GraphError>` (not `BaseError`). Python's `on_*` bodies raise
+//!   anything — `BaseError` subclasses *and* `GraphInterrupt` (components
+//!   call the interaction layer, which raises it for human-in-the-loop) — and
+//!   `BaseError` cannot carry an interrupt. `GraphError::Execution(BaseError)`
+//!   is the ordinary-error path (`From<BaseError>` keeps `?` working);
+//!   `GraphError::Interrupt` is the interrupt path (matches the design's own
+//!   retry sketch §5.5, which matches on `GraphError::Interrupt`).
 //! - `ExecutableGraph.stream`/`collect`/`transform` are `pass` bodies in
 //!   Python (silent `None`). Not ported as silent no-ops — the inherited
 //!   [`Executable`] defaults surface a loud not-implemented error instead.
@@ -48,6 +56,7 @@ use serde_json::{Map, Value};
 
 use crate::common::constants::{CONFIG_KEY, INPUTS_KEY};
 use crate::common::exception::{build_error, BaseError, StatusCode};
+use crate::graph::error::GraphError;
 use crate::graph::pregel::router::Selector;
 use crate::session::internal::BaseSession;
 
@@ -85,11 +94,11 @@ pub trait Executable: Send + Sync {
         _inputs: Value,
         _session: Arc<dyn BaseSession>,
         _ctx: Option<&Value>,
-    ) -> Result<Value, BaseError> {
+    ) -> Result<Value, GraphError> {
         Err(not_implemented::<Self>(
             "on_invoke",
             "inference",
-            "async fn on_invoke(&self, inputs: Value, session: Arc<dyn BaseSession>, ctx: Option<&Value>) -> Result<Value, BaseError>",
+            "async fn on_invoke(&self, inputs: Value, session: Arc<dyn BaseSession>, ctx: Option<&Value>) -> Result<Value, GraphError>",
         ))
     }
 
@@ -99,11 +108,11 @@ pub trait Executable: Send + Sync {
         _inputs: Value,
         _session: Arc<dyn BaseSession>,
         _ctx: Option<&Value>,
-    ) -> Result<GraphStream<Value>, BaseError> {
+    ) -> Result<GraphStream<Value>, GraphError> {
         Err(not_implemented::<Self>(
             "on_stream",
             "streaming",
-            "async fn on_stream(&self, inputs: Value, session: Arc<dyn BaseSession>, ctx: Option<&Value>) -> Result<GraphStream<Value>, BaseError>",
+            "async fn on_stream(&self, inputs: Value, session: Arc<dyn BaseSession>, ctx: Option<&Value>) -> Result<GraphStream<Value>, GraphError>",
         ))
     }
 
@@ -113,11 +122,11 @@ pub trait Executable: Send + Sync {
         _inputs: InputValue,
         _session: Arc<dyn BaseSession>,
         _ctx: Option<&Value>,
-    ) -> Result<Value, BaseError> {
+    ) -> Result<Value, GraphError> {
         Err(not_implemented::<Self>(
             "on_collect",
             "collection",
-            "async fn on_collect(&self, inputs: InputValue, session: Arc<dyn BaseSession>, ctx: Option<&Value>) -> Result<Value, BaseError>",
+            "async fn on_collect(&self, inputs: InputValue, session: Arc<dyn BaseSession>, ctx: Option<&Value>) -> Result<Value, GraphError>",
         ))
     }
 
@@ -127,11 +136,11 @@ pub trait Executable: Send + Sync {
         _inputs: InputValue,
         _session: Arc<dyn BaseSession>,
         _ctx: Option<&Value>,
-    ) -> Result<GraphStream<Value>, BaseError> {
+    ) -> Result<GraphStream<Value>, GraphError> {
         Err(not_implemented::<Self>(
             "on_transform",
             "transformation",
-            "async fn on_transform(&self, inputs: InputValue, session: Arc<dyn BaseSession>, ctx: Option<&Value>) -> Result<GraphStream<Value>, BaseError>",
+            "async fn on_transform(&self, inputs: InputValue, session: Arc<dyn BaseSession>, ctx: Option<&Value>) -> Result<GraphStream<Value>, GraphError>",
         ))
     }
 
@@ -154,6 +163,14 @@ pub trait Executable: Send + Sync {
 
     /// Python `component_type` (`executable.py:59`).
     fn component_type(&self) -> &str {
+        ""
+    }
+
+    /// Python `type(executable).__name__` (vertex.py:88 — the node type the
+    /// `NodeSession` records for trace metadata). Rust holds `dyn Executable`
+    /// so the concrete name cannot be read reflectively; overriding impls
+    /// return their class name (default `""`).
+    fn class_name(&self) -> &str {
         ""
     }
 
@@ -184,8 +201,8 @@ pub trait Executable: Send + Sync {
 /// (`executable.py:14-48`), with the class name spelled by
 /// `std::any::type_name` (full path — Rust has no bare class name) and the
 /// required-implementation line adapted to the Rust signature.
-fn not_implemented<T: ?Sized>(method: &str, what: &str, rust_sig: &str) -> BaseError {
-    build_error(
+fn not_implemented<T: ?Sized>(method: &str, what: &str, rust_sig: &str) -> GraphError {
+    GraphError::Execution(build_error(
         StatusCode::Error,
         format!(
             "Component '{}' does not implement the {method} method. \
@@ -193,7 +210,7 @@ fn not_implemented<T: ?Sized>(method: &str, what: &str, rust_sig: &str) -> BaseE
              Required implementation: {rust_sig}",
             std::any::type_name::<T>(),
         ),
-    )
+    ))
 }
 
 // ---- Router (base.py:33) ----
@@ -220,7 +237,7 @@ pub trait ExecutableGraph: Executable {
         &self,
         inputs: Value,
         session: Arc<dyn BaseSession>,
-    ) -> Result<Value, BaseError> {
+    ) -> Result<Value, GraphError> {
         let inner = inputs.as_object().and_then(|m| m.get(INPUTS_KEY)).cloned();
         let config = inputs.as_object().and_then(|m| m.get(CONFIG_KEY)).cloned();
         self._invoke(inner, session, config).await
@@ -232,7 +249,7 @@ pub trait ExecutableGraph: Executable {
         inputs: Option<Value>,
         session: Arc<dyn BaseSession>,
         config: Option<Value>,
-    ) -> Result<Value, BaseError>;
+    ) -> Result<Value, GraphError>;
 
     /// Python `interrupt` (base.py:25) — no-op hook.
     async fn interrupt(&self, _message: Value) {}
@@ -245,8 +262,13 @@ pub trait ExecutableGraph: Executable {
 /// (module docs).
 fn validate_session(
     session: Option<Arc<dyn BaseSession>>,
-) -> Result<Arc<dyn BaseSession>, BaseError> {
-    session.ok_or_else(|| build_error(StatusCode::GraphStateCommitError, "session is None"))
+) -> Result<Arc<dyn BaseSession>, GraphError> {
+    session.ok_or_else(|| {
+        GraphError::Execution(build_error(
+            StatusCode::GraphStateCommitError,
+            "session is None",
+        ))
+    })
 }
 
 /// Sync atomic node (Python `AtomicNode`, `atomic_node.py:25`): validate the
@@ -260,7 +282,7 @@ pub trait AtomicNode: Send + Sync {
         &self,
         session: Option<Arc<dyn BaseSession>>,
         kwargs: &Map<String, Value>,
-    ) -> Result<Value, BaseError> {
+    ) -> Result<Value, GraphError> {
         let session = validate_session(session)?;
         let result = self.atomic_invoke_impl(session.clone(), kwargs)?;
         session.state().commit_cmp();
@@ -272,7 +294,7 @@ pub trait AtomicNode: Send + Sync {
         &self,
         session: Arc<dyn BaseSession>,
         kwargs: &Map<String, Value>,
-    ) -> Result<Value, BaseError>;
+    ) -> Result<Value, GraphError>;
 }
 
 /// Async atomic node (Python `AsyncAtomicNode`, `atomic_node.py:38`) —
@@ -283,7 +305,7 @@ pub trait AsyncAtomicNode: Send + Sync {
         &self,
         session: Option<Arc<dyn BaseSession>>,
         kwargs: &Map<String, Value>,
-    ) -> Result<Value, BaseError> {
+    ) -> Result<Value, GraphError> {
         let session = validate_session(session)?;
         let result = self.atomic_invoke_impl(session.clone(), kwargs).await?;
         session.state().commit_cmp();
@@ -295,7 +317,7 @@ pub trait AsyncAtomicNode: Send + Sync {
         &self,
         session: Arc<dyn BaseSession>,
         kwargs: &Map<String, Value>,
-    ) -> Result<Value, BaseError>;
+    ) -> Result<Value, GraphError>;
 }
 
 #[cfg(test)]
@@ -477,8 +499,11 @@ mod tests {
             .on_invoke(json!({}), session, None)
             .await
             .expect_err("default on_invoke errors");
-        assert_eq!(err.status(), StatusCode::Error);
-        let msg = err.to_string();
+        let GraphError::Execution(e) = &err else {
+            panic!("expected an Execution error, got {err:?}")
+        };
+        assert_eq!(e.status(), StatusCode::Error);
+        let msg = e.to_string();
         assert!(
             msg.contains("does not implement the on_invoke method"),
             "{msg}"
@@ -533,7 +558,7 @@ mod tests {
             inputs: Option<Value>,
             _session: Arc<dyn BaseSession>,
             config: Option<Value>,
-        ) -> Result<Value, BaseError> {
+        ) -> Result<Value, GraphError> {
             self.seen.lock().expect("lock").push((inputs, config));
             Ok(json!({"ran": true}))
         }
@@ -596,7 +621,7 @@ mod tests {
             &self,
             _session: Arc<dyn BaseSession>,
             kwargs: &Map<String, Value>,
-        ) -> Result<Value, BaseError> {
+        ) -> Result<Value, GraphError> {
             self.record();
             Ok(Value::Object(kwargs.clone()))
         }
@@ -613,7 +638,7 @@ mod tests {
             &self,
             _session: Arc<dyn BaseSession>,
             kwargs: &Map<String, Value>,
-        ) -> Result<Value, BaseError> {
+        ) -> Result<Value, GraphError> {
             self.state.events.lock().expect("lock").push(self.label);
             Ok(Value::Object(kwargs.clone()))
         }
@@ -671,7 +696,10 @@ mod tests {
         let err = node
             .atomic_invoke(None, &Map::new())
             .expect_err("None session errors");
-        assert_eq!(err.status(), StatusCode::GraphStateCommitError);
+        let GraphError::Execution(e) = &err else {
+            panic!("expected an Execution error, got {err:?}")
+        };
+        assert_eq!(e.status(), StatusCode::GraphStateCommitError);
         assert!(err.to_string().contains("session is None"), "{err}");
     }
 
@@ -685,7 +713,10 @@ mod tests {
             .atomic_invoke(None, &Map::new())
             .await
             .expect_err("None session errors");
-        assert_eq!(err.status(), StatusCode::GraphStateCommitError);
+        let GraphError::Execution(e) = &err else {
+            panic!("expected an Execution error, got {err:?}")
+        };
+        assert_eq!(e.status(), StatusCode::GraphStateCommitError);
         assert!(err.to_string().contains("session is None"), "{err}");
     }
 
@@ -697,8 +728,11 @@ mod tests {
                 &self,
                 _session: Arc<dyn BaseSession>,
                 _kwargs: &Map<String, Value>,
-            ) -> Result<Value, BaseError> {
-                Err(build_error(StatusCode::Error, "boom"))
+            ) -> Result<Value, GraphError> {
+                Err(GraphError::Execution(build_error(
+                    StatusCode::Error,
+                    "boom",
+                )))
             }
         }
         let state = RecordingState::new();

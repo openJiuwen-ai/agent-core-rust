@@ -46,7 +46,7 @@ graph/stream_actor/manager.py	graph/stream_actor/manager.rs	planned
 graph/visualization/drawable.py	workflow/visualization/drawable.rs	planned
 
 # ===== Rust 侧新增（Python 无逐文件对应）=====
--	graph/io.rs	planned
+-	graph/io.rs	aligned
 -	graph/error.rs	aligned
 -	graph/hooks.rs	aligned
 -	graph/stream_topology.rs	planned

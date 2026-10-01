@@ -22,9 +22,12 @@
 //! Sub-modules mirror the upstream sub-packages:
 //! - [`executable`] — component contract (`Executable` + `ExecutableGraph` +
 //!   atomic nodes, `executable.py`/`base.py`/`atomic_node.py`).
+//! - [`io`] — execution-surface config types (`ComponentAbility`/`NodeSpec`;
+//!   Python keeps them under `workflow/`, the arch gate moves them here).
 //! - [`pregel`] — BSP execution engine (`pregel/`).
 //! - [`store`] — graph state persistence (`store/`).
 //! - [`stream_actor`] — inter-node streaming (`stream_actor/`).
+//! - [`vertex`] — per-node execution wrapper (`vertex.py`).
 //!
 //! # Dependency rule
 //!
@@ -35,9 +38,11 @@
 pub mod error;
 pub mod executable;
 pub mod hooks;
+pub mod io;
 pub mod pregel;
 pub mod store;
 pub mod stream_actor;
+pub mod vertex;
 
 pub use error::{GraphError, GraphInterrupt, Interrupt};
 // Component contract surface (C14): `Executable` + friends are re-exported at
@@ -46,10 +51,14 @@ pub use error::{GraphError, GraphInterrupt, Interrupt};
 pub use executable::{
     AsyncAtomicNode, AtomicNode, Executable, ExecutableGraph, GraphStream, InputValue, Router,
 };
+// Execution-surface types (C15; design D1 — placed in graph so the arch gate
+// holds; the workflow layer re-exports from here in phase 6).
+pub use io::{CompIOConfig, ComponentAbility, ExceptionConfig, NodeSpec};
 // `GraphState` flattened for the checkpoint consumers that already use the
 // `crate::graph::{GraphStore, GraphStoreState}` path (C13).
 pub use store::{GraphState, GraphStore, GraphStoreState, InMemoryStore};
 pub use stream_actor::ActorManager;
+pub use vertex::Vertex;
 
 // ---- PregelConstants (Python `core.graph.pregel.constants`) ----
 //

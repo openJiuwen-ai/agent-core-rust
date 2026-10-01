@@ -99,6 +99,28 @@ pub trait State: RecoverableState {
     fn update_workflow(&self, _data: Map<String, Value>) {}
     fn commit_cmp(&self) {}
     fn commit_workflow(&self) {}
+
+    // ---- component IO surface (Python `WorkflowStateCollection`: the vertex
+    // layer calls these unconditionally on `session.state()`; Python has no
+    // trait boundary so non-workflow states would AttributeError — Rust makes
+    // the same "not a workflow state -> skip" choice as the partition section
+    // above. `update_and_commit_workflow_state` mirrors the Python method of
+    // the same name; reads go through `get_workflow` with a string key
+    // (Python `get_workflow_state(key)`).
+    fn get_inputs(&self, _schema: &Value) -> Option<Value> {
+        None
+    }
+    fn get_inputs_by_transformer(
+        &self,
+        _transformer: &dyn Fn(&Map<String, Value>) -> Value,
+    ) -> Value {
+        Value::Null
+    }
+    fn set_outputs(&self, _results: Value) {}
+    fn get_outputs(&self, _output_node_id: Option<&str>) -> Option<Value> {
+        None
+    }
+    fn update_and_commit_workflow_state(&self, _data: Map<String, Value>) {}
 }
 
 // ---- State key constants (Java: `State` interface constants) ----
@@ -657,6 +679,31 @@ impl State for WorkflowStateCollection {
     fn commit_cmp(&self) {
         WorkflowStateCollection::commit_cmp(self);
     }
+
+    // ---- component IO overrides (same delegation pattern; the inherent
+    // bodies live just above). ----
+
+    fn get_inputs(&self, schema: &Value) -> Option<Value> {
+        WorkflowStateCollection::get_inputs(self, schema)
+    }
+    fn get_inputs_by_transformer(
+        &self,
+        transformer: &dyn Fn(&Map<String, Value>) -> Value,
+    ) -> Value {
+        WorkflowStateCollection::get_inputs_by_transformer(self, transformer)
+    }
+    fn set_outputs(&self, results: Value) {
+        WorkflowStateCollection::set_outputs(self, results)
+    }
+    fn get_outputs(&self, output_node_id: Option<&str>) -> Option<Value> {
+        WorkflowStateCollection::get_outputs(self, output_node_id)
+    }
+    fn update_and_commit_workflow_state(&self, data: Map<String, Value>) {
+        // WorkflowCommitState owns the inherent form; the collection does the
+        // same two steps on its own workflow partition.
+        let _ = self.workflow_state.update_by_id(&self.node_id, data);
+        self.workflow_state.commit(Some(&self.node_id));
+    }
 }
 
 // ============================= WorkflowCommitState ==========================
@@ -910,6 +957,28 @@ impl State for WorkflowCommitState {
     }
     fn commit_workflow(&self) {
         WorkflowCommitState::commit_workflow(self);
+    }
+
+    // ---- component IO overrides (delegate to `base`, mirroring the
+    // inherent `WorkflowCommitState` wrappers). ----
+
+    fn get_inputs(&self, schema: &Value) -> Option<Value> {
+        self.base.get_inputs(schema)
+    }
+    fn get_inputs_by_transformer(
+        &self,
+        transformer: &dyn Fn(&Map<String, Value>) -> Value,
+    ) -> Value {
+        self.base.get_inputs_by_transformer(transformer)
+    }
+    fn set_outputs(&self, results: Value) {
+        self.base.set_outputs(results)
+    }
+    fn get_outputs(&self, output_node_id: Option<&str>) -> Option<Value> {
+        self.base.get_outputs(output_node_id)
+    }
+    fn update_and_commit_workflow_state(&self, data: Map<String, Value>) {
+        WorkflowCommitState::update_and_commit_workflow_state(self, data)
     }
 }
 
