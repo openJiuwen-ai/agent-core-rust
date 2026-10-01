@@ -22,6 +22,7 @@
 //! Sub-modules mirror the upstream sub-packages:
 //! - [`executable`] — component contract (`Executable` + `ExecutableGraph` +
 //!   atomic nodes, `executable.py`/`base.py`/`atomic_node.py`).
+//! - [`graph`] — the user-facing graph assembler (`PregelGraph`, `graph.py`).
 //! - [`io`] — execution-surface config types (`ComponentAbility`/`NodeSpec`;
 //!   Python keeps them under `workflow/`, the arch gate moves them here).
 //! - [`pregel`] — BSP execution engine (`pregel/`).
@@ -40,6 +41,7 @@
 
 pub mod error;
 pub mod executable;
+pub mod graph;
 pub mod hooks;
 pub mod io;
 pub mod pregel;
@@ -64,6 +66,8 @@ pub use store::{GraphState, GraphStore, GraphStoreState, InMemoryStore};
 pub use stream_actor::{ActorManager, StreamActorManager};
 pub use stream_topology::StreamTopology;
 pub use vertex::Vertex;
+// The user-facing assembler (C20, `graph.py` part 1).
+pub use graph::{EdgeSource, PregelGraph};
 
 // ---- PregelConstants (Python `core.graph.pregel.constants`) ----
 //
