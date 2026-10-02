@@ -25,7 +25,7 @@
 //!   (replaces the Java-opaque `Value`-map skeleton) + `WorkflowConfig`; the
 //!   node-execution types (`CompIOConfig`/`ExceptionConfig`/`NodeSpec`)
 //!   re-export from [`crate::graph::io`].
-//! - `engine.rs` (C24/C25) — `_workflow.py`'s topology/ability machinery.
+//! - [`engine`] (C24/C25) — `_workflow.py`'s topology/ability machinery.
 //! - `workflow.rs` — `workflow.py`'s `Workflow` facade (C27/C28).
 //! - `components/` (C26, C29-C36) — the component library.
 //!
@@ -39,12 +39,17 @@
 
 pub mod base;
 pub mod config;
+pub mod engine;
 
 pub use base::{
     generate_workflow_key, WorkflowCard, WorkflowChunkType, WorkflowExecutionState, WorkflowOutput,
     WORKFLOW_DRAWABLE,
 };
 pub use config::{CompIOConfig, ExceptionConfig, NodeSpec, WorkflowConfig, WorkflowSpec};
+pub use engine::{
+    auto_complete_abilities, build_edge_topology, validate_edge_nodes, ConnectionType, EdgeTopology,
+    LoopNodes, NoLoopNodes,
+};
 
 /// Marker for the workflow-chunk union (Python
 /// `WorkflowChunk = Union[OutputSchema, CustomSchema, TraceSchema]`).
