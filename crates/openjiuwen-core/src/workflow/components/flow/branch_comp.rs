@@ -178,8 +178,12 @@ mod tests {
     use crate::graph::graph::PregelGraph;
     use crate::graph::{EdgeSource, Router};
     use crate::graph::pregel::router::Selector;
-    use crate::session::internal::NodeSession;
+    use crate::session::internal::{BaseSession, NodeSession, WorkflowSession};
+    use crate::workflow::base::{WorkflowCard, WorkflowOutput};
     use crate::workflow::components::condition::testing::mock_session;
+    use crate::workflow::components::{End, Start};
+    use crate::workflow::engine::AddWorkflowCompArgs;
+    use crate::workflow::workflow::Workflow;
     use std::collections::HashSet;
 
     #[test]
@@ -393,5 +397,195 @@ mod tests {
         // accepted the source.
         assert!(graph.get_nodes().contains_key("branch"));
         let _ = EdgeSource::Single("branch".to_string());
+    }
+
+    // ===== test_branch_comp.py e2e (`run_with_expression`) =====
+
+    /// `TestBranchComponent.run_with_expression` (`test_branch_comp.py:93-106`):
+    /// the four-node graph `start -> branch_component -[expr]-> print_inputs ->
+    /// end`.
+    ///
+    /// `print_inputs` is a bare [`Start`] node, and no static edge runs from the
+    /// branch component to it — the only path is the conditional edge the
+    /// component's `add_component` registered (`branch_comp.py:44`), so a
+    /// selected branch is what makes the graph reach `end` at all.
+    ///
+    /// The `is_sub` / `config` plumbing of the Python helper is absent here
+    /// because the Rust facade carries them on [`Workflow::invoke_sub`] rather
+    /// than as an `invoke` kwarg (see [`Workflow::invoke`]).
+    async fn run_with_expression(
+        expression: &str,
+        value: Value,
+    ) -> Result<WorkflowOutput, BaseError> {
+        let mut flow = Workflow::new(WorkflowCard::default());
+        flow.set_start_comp("start", &Start, Some(json!({"input": "${data}"})), None, None)
+            .expect("set start");
+
+        let branch = BranchComponent::new();
+        branch
+            .add_branch(
+                BranchCondition::Expression(expression.to_string()),
+                vec!["print_inputs"],
+                None,
+            )
+            .expect("add branch");
+        flow.add_workflow_comp("branch_component", &branch, AddWorkflowCompArgs::default())
+            .expect("add branch_component");
+
+        flow.add_workflow_comp(
+            "print_inputs",
+            &Start,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"data": "${start}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add print_inputs");
+
+        let end = End::new(None).expect("no conf");
+        flow.set_end_comp(
+            "end",
+            &end,
+            Some(json!({"end_out": "${print_inputs}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+
+        flow.add_connection(EdgeSource::Single("start".into()), "branch_component")
+            .expect("start -> branch_component");
+        flow.add_connection(EdgeSource::Single("print_inputs".into()), "end")
+            .expect("print_inputs -> end");
+
+        let session: Arc<dyn BaseSession> = Arc::new(WorkflowSession::new(
+            None,
+            None,
+            Some(&uuid::Uuid::new_v4().to_string()),
+            None,
+            None,
+        ));
+        flow.invoke(json!({"data": value}), session, None).await
+    }
+
+    /// The output of a graph that reached `end` through `print_inputs`: the end
+    /// node echoes its resolved inputs (`End()` with no conf), whose one entry
+    /// is the whole `print_inputs` output — a [`Start`] node echoes *its*
+    /// inputs, i.e. `{"input": <the value the start node was fed>}`.
+    fn reached_end(value: Value) -> Value {
+        json!({"output": {"end_out": {"data": {"input": value}}}})
+    }
+
+    #[tokio::test]
+    async fn e2e_expression_is_empty() {
+        // `test_branch_comp.py:108-125` (`test_expression_is_empty`).
+        // The empties: `None`, `[]`, `''`, `{}` — the branch matches, the graph
+        // runs to `end`.
+        for value in [json!(null), json!([]), json!(""), json!({})] {
+            let label = value.to_string();
+            let out = run_with_expression("is_empty(${start.input})", value.clone())
+                .await
+                .unwrap_or_else(|err| panic!("is_empty({label}) must succeed: {err}"));
+            assert_eq!(out.result, reached_end(value), "is_empty({label}) output");
+        }
+
+        // A number has no length: the *expression* fails, so `invoke` reports
+        // `EXPRESSION_EVAL_ERROR` (`test_branch_comp.py:113-116`).
+        let err = run_with_expression("is_empty(${start.input})", json!(0))
+            .await
+            .expect_err("is_empty(0)");
+        assert_eq!(err.code(), StatusCode::ExpressionEvalError.code());
+
+        // The same guard through the negation (`test_branch_comp.py:118-121`).
+        let err = run_with_expression("is_not_empty(${start.input})", json!(1.2))
+            .await
+            .expect_err("is_not_empty(1.2)");
+        assert_eq!(err.code(), StatusCode::ExpressionEvalError.code());
+
+        // Subscripted references reaching an empty element
+        // (`test_branch_comp.py:123-125`).
+        for (expression, value) in [
+            ("is_empty(${start.input}[0])", json!([null, "y"])),
+            ("is_empty(${start.input}['x'])", json!({"x": null})),
+            ("is_empty(${start.input}['x'][0])", json!({"x": [null]})),
+        ] {
+            let label = expression.to_string();
+            let out = run_with_expression(expression, value.clone())
+                .await
+                .unwrap_or_else(|err| panic!("{label} over {value} must succeed: {err}"));
+            assert_eq!(out.result, reached_end(value), "{label} output");
+        }
+    }
+
+    #[tokio::test]
+    async fn e2e_expression_is_not_empty() {
+        // `test_branch_comp.py:127-143` (`test_expression_is_not_empty`).
+        // Non-empties: `'x'`, `{'a': 'a'}`, `['a']`, `(1, 2)` — the last is a
+        // Python tuple; JSON has no tuple, so the list stands in for it.
+        for value in [
+            json!("x"),
+            json!({"a": "a"}),
+            json!(["a"]),
+            json!([1, 2]),
+        ] {
+            let label = value.to_string();
+            let out = run_with_expression("is_not_empty(${start.input})", value.clone())
+                .await
+                .unwrap_or_else(|err| panic!("is_not_empty({label}) must succeed: {err}"));
+            assert_eq!(out.result, reached_end(value), "is_not_empty({label}) output");
+        }
+
+        // `is_not_empty(None)` is *false*, so no branch matches and the router
+        // reports `COMPONENT_BRANCH_EXECUTION_ERROR` — a different code from the
+        // expression failures below (`test_branch_comp.py:132-134`).
+        let err = run_with_expression("is_not_empty(${start.input})", json!(null))
+            .await
+            .expect_err("is_not_empty(null)");
+        assert_eq!(
+            err.code(),
+            StatusCode::ComponentBranchExecutionError.code()
+        );
+
+        // A number is still an expression failure (`test_branch_comp.py:136-139`).
+        let err = run_with_expression("is_not_empty(${start.input})", json!(1.2))
+            .await
+            .expect_err("is_not_empty(1.2)");
+        assert_eq!(err.code(), StatusCode::ExpressionEvalError.code());
+
+        // Subscripted references reaching a non-empty element
+        // (`test_branch_comp.py:141-143`).
+        for (expression, value) in [
+            ("is_not_empty(${start.input}[0])", json!(["x", "y"])),
+            ("is_not_empty(${start.input}['x'])", json!({"x": "x"})),
+            ("is_not_empty(${start.input}['x'][0])", json!({"x": ["x"]})),
+        ] {
+            let label = expression.to_string();
+            let out = run_with_expression(expression, value.clone())
+                .await
+                .unwrap_or_else(|err| panic!("{label} over {value} must succeed: {err}"));
+            assert_eq!(out.result, reached_end(value), "{label} output");
+        }
+    }
+
+    #[tokio::test]
+    async fn e2e_expression_length() {
+        // `test_branch_comp.py:145-154` (`test_expression_length`).
+        // `length(x) == 0` for every empty shape; the Python tuple `()` is not
+        // representable in JSON and is the `[]` case already covered.
+        for value in [json!({}), json!([]), json!(""), json!(null)] {
+            let label = value.to_string();
+            let out = run_with_expression("length(${start.input}) == 0", value.clone())
+                .await
+                .unwrap_or_else(|err| panic!("length({label}) == 0 must succeed: {err}"));
+            assert_eq!(out.result, reached_end(value), "length({label}) output");
+        }
+
+        // `length(0)` — a number has no length (`test_branch_comp.py:146-149`).
+        let err = run_with_expression("length(${start.input}) == 0", json!(0))
+            .await
+            .expect_err("length(0)");
+        assert_eq!(err.code(), StatusCode::ExpressionEvalError.code());
     }
 }
