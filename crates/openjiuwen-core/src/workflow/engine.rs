@@ -1238,11 +1238,31 @@ impl BaseWorkflow {
     /// `spec_mut()` borrows all of `self` for as long as its return value
     /// lives, which would collide with `&self.graph`.
     pub fn auto_complete_abilities(&mut self) -> Result<(), BaseError> {
+        self.auto_complete_abilities_with(&NoLoopNodes)
+    }
+
+    /// The loop-shaped overload of [`BaseWorkflow::auto_complete_abilities`].
+    ///
+    /// `LoopGroup` (`loop_comp.py:150`) is itself a `BaseWorkflow` subclass, so
+    /// Python's polymorphic `self.auto_complete_abilities()` call resolves to
+    /// *its* override, which is the base method with the loop start/end node
+    /// lists visible — that is what rules 1-3 of the free function read. Rust
+    /// has no virtual dispatch, so the trait object is handed over explicitly.
+    ///
+    /// The caller holds the group behind `&self` (`Executable::on_invoke`), so
+    /// it cannot lend `&self` while `workflow_config` and `graph` are borrowed
+    /// mutably. It passes a lightweight snapshot implementing [`LoopNodes`]
+    /// instead — the two node id lists, which are plain `Vec<String>` fields on
+    /// the group; the free function only ever calls the two accessors.
+    pub fn auto_complete_abilities_with(
+        &mut self,
+        loop_nodes: &dyn LoopNodes,
+    ) -> Result<(), BaseError> {
         let spec = self
             .workflow_config
             .spec
             .get_or_insert_with(WorkflowSpec::default);
-        auto_complete_abilities(spec, &NoLoopNodes, &self.graph)
+        auto_complete_abilities(spec, loop_nodes, &self.graph)
     }
 
     /// Python `compile` (_workflow.py:293-311): the sub-workflow

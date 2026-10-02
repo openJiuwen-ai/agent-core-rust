@@ -122,6 +122,16 @@ pub trait State: RecoverableState {
     }
     fn update_and_commit_workflow_state(&self, _data: Map<String, Value>) {}
 
+    /// The io partition itself (Python `WorkflowStateCollection._io_state`
+    /// read directly by the loop machinery, `loop_comp.py:457`). `None` for
+    /// every state that is not a workflow state — Python would
+    /// `AttributeError` on the attribute access; the promoted-probe
+    /// convention keeps the same "not a workflow state -> absent" shape the
+    /// section above uses. C32.2.
+    fn io_state(&self) -> Option<&Arc<dyn CommitStateLike>> {
+        None
+    }
+
     // ---- full-commit surface (Python `WorkflowState.commit`/
     // `commit_user_inputs`, workflow_state.py:132/139; added for C22's graph
     // compile path — after_step commits all four partitions each super-step
@@ -717,6 +727,12 @@ impl State for WorkflowStateCollection {
         self.workflow_state.commit(Some(&self.node_id));
     }
 
+    /// Python `self._io_state` (`loop_comp.py:457`) — the field is public on
+    /// this struct, so the accessor is a plain borrow. C32.2.
+    fn io_state(&self) -> Option<&Arc<dyn CommitStateLike>> {
+        Some(&self.io_state)
+    }
+
     // ---- full-commit overrides (C22; delegate to the inherent methods). ----
 
     fn commit(&self) {
@@ -1000,6 +1016,13 @@ impl State for WorkflowCommitState {
     }
     fn update_and_commit_workflow_state(&self, data: Map<String, Value>) {
         WorkflowCommitState::update_and_commit_workflow_state(self, data)
+    }
+
+    /// Python `self._io_state` (`loop_comp.py:457`) — reached through the
+    /// delegated base (`WorkflowCommitState` composes the collection; Java
+    /// inherits the field). C32.2.
+    fn io_state(&self) -> Option<&Arc<dyn CommitStateLike>> {
+        Some(self.get_io_state())
     }
 
     // ---- full-commit overrides (C22; the inherent wrappers sit just above

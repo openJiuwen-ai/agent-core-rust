@@ -4,11 +4,11 @@
 //! The package is two Python modules plus a callback sub-package:
 //!
 //! - [`loop_comp`] — `loop_comp.py`: the ten types the loop package defines.
-//!   C32.1 lands the leaf half ([`LoopType`] / [`LoopInput`] /
+//!   C32.1 landed the leaf half ([`LoopType`] / [`LoopInput`] /
 //!   [`EmptyExecutable`] / [`PostLoopBody`] / [`LoopController`] /
-//!   [`LoopBreakComponent`] / [`LoopSetVariableComponent`]); C32.2 lands the
-//!   orchestration half (`LoopGroup`, `LoopComponent`,
-//!   `AdvancedLoopComponent`).
+//!   [`LoopBreakComponent`] / [`LoopSetVariableComponent`]); C32.2 adds the
+//!   orchestration half ([`LoopGroup`] / [`LoopComponent`] /
+//!   [`AdvancedLoopComponent`] + the five module constants).
 //! - [`callback`] — `loop/callback/`: the three `LoopCallback`
 //!   implementations the advanced loop component drives per stage.
 //!
@@ -25,6 +25,8 @@ pub mod loop_comp;
 
 pub use callback::{IntermediateLoopVarCallback, LoopCallback, LoopStage, OutputCallback};
 pub use loop_comp::{
-    EmptyExecutable, LoopBreakComponent, LoopController, LoopInput, LoopInputError,
-    LoopSetVariableComponent, LoopType, PostLoopBody,
+    AdvancedLoopComponent, EmptyExecutable, LoopBreakComponent, LoopComponent, LoopController,
+    LoopGroup, LoopInput, LoopInputError, LoopSetVariableComponent, LoopType, PostLoopBody,
+    BODY_NODE_ID, BROKEN, CONDITION_NODE_ID, FINISHED_STREAM_NODES, FIRST_IN_LOOP,
+    POST_BODY_NODE_ID,
 };

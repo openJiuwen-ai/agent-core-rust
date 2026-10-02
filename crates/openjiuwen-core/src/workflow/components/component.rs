@@ -289,7 +289,10 @@ pub trait ComponentExecutable: Send + Sync {
 /// Python `isinstance(session, NodeSession)` + `build_error(
 /// WORKFLOW_INNER_ORCHESTRATION_ERROR, reason=...)` (component.py:96-98 and
 /// siblings) — the probe is the promoted [`BaseSession::as_node_session`].
-fn require_node_session(session: &dyn BaseSession, reason: &str) -> Result<NodeSession, BaseError> {
+pub(crate) fn require_node_session(
+    session: &dyn BaseSession,
+    reason: &str,
+) -> Result<NodeSession, BaseError> {
     session.as_node_session().cloned().ok_or_else(|| {
         build_error_with_kv(
             StatusCode::WorkflowInnerOrchestrationError,
@@ -433,6 +436,17 @@ pub trait ComponentComposable: Send + Sync {
     fn as_loop_break_component(
         &self,
     ) -> Option<&crate::workflow::components::flow::r#loop::loop_comp::LoopBreakComponent> {
+        None
+    }
+
+    /// Promoted `isinstance(workflow_comp, LoopComponent)` (`loop_comp.py:79`)
+    /// — the probe `LoopGroup::add_workflow_comp` rejects nested loop
+    /// components through (`"cannot add 'LoopComponent' to a loop group."`).
+    /// Same convention as [`ComponentComposable::as_loop_break_component`].
+    /// C32.2.
+    fn as_loop_component(
+        &self,
+    ) -> Option<&crate::workflow::components::flow::r#loop::loop_comp::LoopComponent> {
         None
     }
 }

@@ -952,7 +952,11 @@ async fn drain_sub_workflow_stream(
 
 /// A registered workflow config as a serialized `Value`
 /// (`Config::add_workflow_config` takes the wire form).
-fn config_value(config: &WorkflowConfig) -> Result<Value, BaseError> {
+///
+/// `pub(crate)` for `LoopGroup::on_invoke` (`loop_comp.py:154-158`), which
+/// registers its own config on the loop session exactly the way
+/// `Workflow::invoke` does here. C32.2.
+pub(crate) fn config_value(config: &WorkflowConfig) -> Result<Value, BaseError> {
     serde_json::to_value(config).map_err(|e| {
         build_error(
             StatusCode::SessionError,

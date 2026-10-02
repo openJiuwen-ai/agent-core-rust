@@ -21,8 +21,8 @@
 //! - [`r#loop`] (C32) — `loop/`: the loop package. C32.1 lands the leaf half
 //!   ([`LoopType`] / [`LoopInput`], [`EmptyExecutable`], [`PostLoopBody`], the
 //!   [`LoopBreakComponent`] break channel, [`LoopSetVariableComponent`]) plus
-//!   the [`callback`](r#loop::callback) trio; C32.2 lands `LoopGroup` /
-//!   `LoopComponent` / `AdvancedLoopComponent`. (The module keeps Python's
+//!   the [`callback`](r#loop::callback) trio; C32.2 lands [`LoopGroup`] /
+//!   [`LoopComponent`] / [`AdvancedLoopComponent`]. (The module keeps Python's
 //!   directory name verbatim, hence the raw identifier.)
 //! - C33 — `workflow_comp.py` (`SubWorkflowComponent`).
 //!
@@ -39,8 +39,8 @@ pub use branch_comp::BranchComponent;
 pub use branch_router::{Branch, BranchCondition, BranchRouter, BranchTarget};
 pub use end_comp::{End, EndConfig};
 pub use r#loop::{
-    EmptyExecutable, IntermediateLoopVarCallback, LoopBreakComponent, LoopCallback, LoopController,
-    LoopInput, LoopInputError, LoopSetVariableComponent, LoopStage, LoopType, OutputCallback,
-    PostLoopBody,
+    AdvancedLoopComponent, EmptyExecutable, IntermediateLoopVarCallback, LoopBreakComponent,
+    LoopCallback, LoopComponent, LoopController, LoopGroup, LoopInput, LoopInputError,
+    LoopSetVariableComponent, LoopStage, LoopType, OutputCallback, PostLoopBody,
 };
 pub use start_comp::Start;

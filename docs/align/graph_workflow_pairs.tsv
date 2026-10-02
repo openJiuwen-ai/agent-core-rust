@@ -76,7 +76,7 @@ workflow/components/flow/end_comp.py	workflow/components/flow/end_comp.rs	aligne
 workflow/components/flow/branch_comp.py	workflow/components/flow/branch_comp.rs	aligned
 workflow/components/flow/branch_router.py	workflow/components/flow/branch_router.rs	aligned
 workflow/components/flow/workflow_comp.py	workflow/components/flow/workflow_comp.rs	planned
-workflow/components/flow/loop/loop_comp.py	workflow/components/flow/loop/loop_comp.rs	planned
+workflow/components/flow/loop/loop_comp.py	workflow/components/flow/loop/loop_comp.rs	aligned
 workflow/components/flow/loop/callback/loop_callback.py	workflow/components/flow/loop/callback/loop_callback.rs	aligned
 workflow/components/flow/loop/callback/intermediate_loop_var.py	workflow/components/flow/loop/callback/intermediate_loop_var.rs	aligned
 workflow/components/flow/loop/callback/output.py	workflow/components/flow/loop/callback/output.rs	aligned

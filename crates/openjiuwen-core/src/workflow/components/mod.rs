@@ -47,8 +47,8 @@ pub use condition::{
     FuncCondition, NumberCondition, NumberConditionInSession, DEFAULT_MAX_LOOP_NUMBER,
 };
 pub use flow::{
-    Branch, BranchComponent, BranchCondition, BranchRouter, BranchTarget, EmptyExecutable, End,
-    EndConfig, IntermediateLoopVarCallback, LoopBreakComponent, LoopCallback, LoopController,
-    LoopInput, LoopInputError, LoopSetVariableComponent, LoopStage, LoopType, OutputCallback,
-    PostLoopBody, Start,
+    AdvancedLoopComponent, Branch, BranchComponent, BranchCondition, BranchRouter, BranchTarget,
+    EmptyExecutable, End, EndConfig, IntermediateLoopVarCallback, LoopBreakComponent, LoopCallback,
+    LoopComponent, LoopController, LoopGroup, LoopInput, LoopInputError, LoopSetVariableComponent,
+    LoopStage, LoopType, OutputCallback, PostLoopBody, Start,
 };
