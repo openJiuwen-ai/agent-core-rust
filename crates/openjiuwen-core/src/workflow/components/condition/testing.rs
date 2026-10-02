@@ -44,6 +44,7 @@ struct Inner {
     update_calls: Vec<Map<String, Value>>,
     update_global_calls: Vec<Map<String, Value>>,
     commit_cmp_calls: usize,
+    commit_calls: usize,
 }
 
 /// A `State` that scripts its reads and records its writes.
@@ -110,6 +111,11 @@ impl RecordingState {
 
     pub fn commit_cmp_calls(&self) -> usize {
         self.inner.lock().expect("state lock").commit_cmp_calls
+    }
+
+    /// `commit()` calls (`loop_comp.py:326`, `intermediate_loop_var.py:22`).
+    pub fn commit_calls(&self) -> usize {
+        self.inner.lock().expect("state lock").commit_calls
     }
 }
 
@@ -194,17 +200,29 @@ impl State for RecordingState {
     fn commit_cmp(&self) {
         self.inner.lock().expect("state lock").commit_cmp_calls += 1;
     }
+
+    fn commit(&self) {
+        self.inner.lock().expect("state lock").commit_calls += 1;
+    }
 }
 
 /// The smallest `BaseSession` that satisfies the trait — a session id, a
 /// config, a callback manager and the [`RecordingState`].
+///
+/// `node_id` / `parent_id` are scripted ([`mock_session_with_node`]) for the
+/// loop callbacks, whose output format compares against `session.node_id()`
+/// (`output.py:33`) and whose set-variable component walks
+/// `parent()` (`loop_comp.py:271`).
 pub struct RecordingSession {
     session_id: String,
     workflow_id: String,
     agent_id: String,
+    node_id: Option<String>,
+    parent_id: String,
     config: Config,
     state: Arc<RecordingState>,
     callback_manager: CallbackManager,
+    parent: Option<Arc<dyn BaseSession>>,
 }
 
 impl CheckpointSession for RecordingSession {
@@ -257,19 +275,55 @@ impl BaseSession for RecordingSession {
     fn shared_state(&self) -> Arc<dyn State> {
         self.state.clone()
     }
+    fn node_id(&self) -> Option<&str> {
+        self.node_id.as_deref()
+    }
+    fn parent_id(&self) -> &str {
+        &self.parent_id
+    }
+    fn parent(&self) -> Option<Arc<dyn BaseSession>> {
+        self.parent.clone()
+    }
 }
 
 /// `MagicMock(spec=BaseSession)` + `Mock(spec=CommitState)`: the pair the
 /// Python suite holds as `self.mock_session` / `self.mock_state`.
 pub fn mock_session() -> (Arc<dyn BaseSession>, Arc<RecordingState>) {
+    recording_session(None, String::new(), None)
+}
+
+/// [`mock_session`] with the node identity scripted: `node_id` is what
+/// `BaseSession::node_id` answers and `parent_id` what `parent_id` answers
+/// (the loop callbacks read both — `output.py:33`, `loop_comp.py:455`).
+pub fn mock_session_with_node(node_id: &str) -> (Arc<dyn BaseSession>, Arc<RecordingState>) {
+    recording_session(Some(node_id.to_string()), String::new(), None)
+}
+
+/// [`mock_session_with_node`] plus a parent session (`loop_comp.py:271` reaches
+/// `getattr(session, "_inner").parent()`).
+pub fn mock_session_with_parent(
+    node_id: &str,
+    parent: Arc<dyn BaseSession>,
+) -> (Arc<dyn BaseSession>, Arc<RecordingState>) {
+    recording_session(Some(node_id.to_string()), String::new(), Some(parent))
+}
+
+fn recording_session(
+    node_id: Option<String>,
+    parent_id: String,
+    parent: Option<Arc<dyn BaseSession>>,
+) -> (Arc<dyn BaseSession>, Arc<RecordingState>) {
     let state = Arc::new(RecordingState::new());
     let session = Arc::new(RecordingSession {
         session_id: "session_id".to_string(),
         workflow_id: "workflow_id".to_string(),
         agent_id: "agent_id".to_string(),
+        node_id,
+        parent_id,
         config: Config::new(),
         state: state.clone(),
         callback_manager: CallbackManager::new(),
+        parent,
     });
     (session, state)
 }

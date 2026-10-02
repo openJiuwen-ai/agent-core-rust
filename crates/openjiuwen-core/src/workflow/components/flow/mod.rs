@@ -18,8 +18,13 @@
 //!   node — template rendering ([`TemplateProcessor`] /
 //!   [`TemplateBatchProcessor`]), batch and streaming abilities, and the
 //!   [`End::set_mix`] rendezvous.
-//! - C32-C33 — `loop/**` (`LoopComponent`), `workflow_comp.py`
-//!   (`SubWorkflowComponent`).
+//! - [`r#loop`] (C32) — `loop/`: the loop package. C32.1 lands the leaf half
+//!   ([`LoopType`] / [`LoopInput`], [`EmptyExecutable`], [`PostLoopBody`], the
+//!   [`LoopBreakComponent`] break channel, [`LoopSetVariableComponent`]) plus
+//!   the [`callback`](r#loop::callback) trio; C32.2 lands `LoopGroup` /
+//!   `LoopComponent` / `AdvancedLoopComponent`. (The module keeps Python's
+//!   directory name verbatim, hence the raw identifier.)
+//! - C33 — `workflow_comp.py` (`SubWorkflowComponent`).
 //!
 //! The sub-package split is 1:1 with the Python files (same names) so the
 //! alignment table in `docs/align/graph_workflow_pairs.tsv` maps row for row.
@@ -27,9 +32,15 @@
 pub mod branch_comp;
 pub mod branch_router;
 pub mod end_comp;
+pub mod r#loop;
 pub mod start_comp;
 
 pub use branch_comp::BranchComponent;
 pub use branch_router::{Branch, BranchCondition, BranchRouter, BranchTarget};
 pub use end_comp::{End, EndConfig};
+pub use r#loop::{
+    EmptyExecutable, IntermediateLoopVarCallback, LoopBreakComponent, LoopCallback, LoopController,
+    LoopInput, LoopInputError, LoopSetVariableComponent, LoopStage, LoopType, OutputCallback,
+    PostLoopBody,
+};
 pub use start_comp::Start;

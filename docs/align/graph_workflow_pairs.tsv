@@ -77,9 +77,9 @@ workflow/components/flow/branch_comp.py	workflow/components/flow/branch_comp.rs	
 workflow/components/flow/branch_router.py	workflow/components/flow/branch_router.rs	aligned
 workflow/components/flow/workflow_comp.py	workflow/components/flow/workflow_comp.rs	planned
 workflow/components/flow/loop/loop_comp.py	workflow/components/flow/loop/loop_comp.rs	planned
-workflow/components/flow/loop/callback/loop_callback.py	workflow/components/flow/loop/callback/loop_callback.rs	planned
-workflow/components/flow/loop/callback/intermediate_loop_var.py	workflow/components/flow/loop/callback/intermediate_loop_var.rs	planned
-workflow/components/flow/loop/callback/output.py	workflow/components/flow/loop/callback/output.rs	planned
+workflow/components/flow/loop/callback/loop_callback.py	workflow/components/flow/loop/callback/loop_callback.rs	aligned
+workflow/components/flow/loop/callback/intermediate_loop_var.py	workflow/components/flow/loop/callback/intermediate_loop_var.rs	aligned
+workflow/components/flow/loop/callback/output.py	workflow/components/flow/loop/callback/output.rs	aligned
 workflow/components/llm/llm_comp.py	workflow/components/llm/llm_comp.rs	planned
 workflow/components/llm/questioner_comp.py	workflow/components/llm/questioner_comp.rs	planned
 workflow/components/llm/intent_detection_comp.py	workflow/components/llm/intent_detection_comp.rs	planned

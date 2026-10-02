@@ -422,6 +422,19 @@ pub trait ComponentComposable: Send + Sync {
     /// `Arc::new(self.clone())` for self-executable components, a separate
     /// executable for config holders).
     fn to_executable(&self) -> Arc<dyn Executable>;
+
+    /// Promoted `isinstance(workflow_comp, LoopBreakComponent)`
+    /// (`loop_comp.py:81`) — the probe `LoopGroup::add_workflow_comp`
+    /// collects its break nodes through (design §5.4: `isinstance` becomes a
+    /// typed accessor so the loop package can be reached from this module
+    /// without a downcast). Same convention as
+    /// [`Selector::branch_targets`](crate::graph::pregel::router::Selector::branch_targets)
+    /// and [`BaseSession::as_node_session`](crate::session::internal::BaseSession::as_node_session).
+    fn as_loop_break_component(
+        &self,
+    ) -> Option<&crate::workflow::components::flow::r#loop::loop_comp::LoopBreakComponent> {
+        None
+    }
 }
 
 // ---- WorkflowComponent (component.py:272-293) ----
