@@ -15,6 +15,10 @@
 //!   (`_workflow.py:541-566`) and [`AddWorkflowCompArgs`] (the kwargs).
 //! - **C28**: `compile`/`invoke`/`stream` + `WorkflowSessions` — the other
 //!   `BaseWorkflow` half.
+//! - **C28.5**: [`execute_single_component`] (`_workflow.py:55-140`) — the
+//!   single-component runner, plus [`is_truthy`]/[`graph_error_to_base`]
+//!   relocated here from `workflow/workflow.rs` so both halves share one
+//!   definition (the dependency direction stays `workflow → engine`).
 //!
 //! The C24 rules arrived as free functions over [`WorkflowSpec`] before the
 //! struct existed; [`BaseWorkflow::compile`] (C28) will be a thin wrapper
@@ -63,13 +67,231 @@ use indexmap::IndexMap;
 use serde_json::{json, Value};
 
 use crate::common::exception::{build_error_full, build_error_with_kv, BaseError, StatusCode};
+use crate::graph::executable::Executable;
 use crate::graph::io::{CompIOConfig, ComponentAbility, ExceptionConfig, NodeSpec};
+use crate::graph::pregel::config::PregelConfig;
 use crate::graph::stream_actor::{StreamConsumer, StreamGraph};
-use crate::graph::{CompiledGraph, EdgeSource, PregelGraph, Router};
-use crate::session::internal::BaseSession;
+use crate::graph::{CompiledGraph, EdgeSource, GraphError, PregelGraph, Router, Vertex};
+use crate::session::interaction::InteractiveInput;
+use crate::session::internal::{BaseSession, NodeSession, WorkflowSession};
+use crate::store::checkpoint::{CheckpointSession, Checkpointer};
 use crate::workflow::base::WorkflowCard;
 use crate::workflow::components::ComponentComposable;
 use crate::workflow::config::{WorkflowConfig, WorkflowSpec};
+
+// ---- execute_single_component (_workflow.py:55-140) ----
+
+/// Python `execute_single_component` (`_workflow.py:55-140`): run **one**
+/// component outside any workflow graph — a bare [`Vertex`] over a session
+/// created on the spot.
+///
+/// Sequence (1:1 with Python): a [`WorkflowSession`] keyed by `component_id`
+/// → `pre_workflow_execute` → the caller's [`NodeSession`] + user-input seed →
+/// `executor.to_executable()` → `Vertex::new` + `init` → the ad-hoc node
+/// config → [`PregelConfig`] (the `InnerPregelConfig` shape when the
+/// executable is a sub-workflow invoker) → `vertex.call` with the Python
+/// `finally` (commit + `get_outputs` + `post_workflow_execute`, whose failure
+/// is swallowed) and the `GraphInterrupt` early-return.
+///
+/// A `GraphInterrupt` returns the first interrupt's value (Python
+/// `e.value[0].value`) after the `finally` has run; other graph errors go
+/// through [`graph_error_to_base`] — the same workflow-boundary mapping the
+/// [`Workflow`](crate::workflow::workflow::Workflow) facade uses.
+///
+/// # Divergences from Python
+///
+/// - **The node config is a [`NodeSpec`], attached via
+///   [`Vertex::set_node_config`]** (Python assigns `vertex._node_config` a
+///   duck-typed `SimpleNodeConfig`). Python's object is *partial*: it has
+///   `io_configs` / `abilities` / `max_retries` and nothing else, so its
+///   `timeout` falls back to the `getattr(..., -1.0)` default (Rust spells
+///   that `-1.0` explicitly), and a stream path would raise `AttributeError`
+///   on the missing `stream_io_configs`/`exception_config` (Rust: `None`).
+///   Unreachable here — the helper pins `abilities = [INVOKE]`.
+/// - **`type(executor).__name__`** (the node type the [`NodeSession`]
+///   records) becomes `executable.class_name()`: the component half
+///   ([`ComponentComposable`]) has no class-name probe, and for
+///   self-executable components the two are the same string.
+/// - **The session argument is `Arc<dyn BaseSession>`**, not Python's
+///   duck-typed carrier `Session` (`session/workflow.py:9`) — the port has no
+///   carrier type (see `workflow/workflow.rs`'s divergences); only
+///   `session_id()` is read.
+/// - **Input seeding is map-typed**: Python's `commit_user_inputs(inputs)`
+///   accepts any payload and stores a non-dict verbatim; the Rust state
+///   surface takes a `Map`, so a non-object `inputs` skips the seed. Every
+///   in-repo caller passes an object.
+/// - Python's `hasattr(executable, "graph_invoker")` probe has no Rust
+///   analogue (the trait always provides it) — called unconditionally, same
+///   choice as [`Vertex::init`]'s `set_mix` note.
+pub async fn execute_single_component(
+    component_id: &str,
+    session: Arc<dyn BaseSession>,
+    executor: &dyn ComponentComposable,
+    inputs: Value,
+    inputs_schema: Option<Value>,
+    outputs_schema: Option<Value>,
+    context: Option<Value>,
+) -> Result<Value, BaseError> {
+    // 1. WorkflowSession(workflow_id=component_id, parent=None,
+    //    session_id=session.get_session_id())
+    let parent_session_id = session.session_id().to_string();
+    let workflow_session = Arc::new(WorkflowSession::new(
+        Some(component_id),
+        None,
+        Some(&parent_session_id),
+        None,
+        None,
+    ));
+    // Python's `isinstance(inputs, InteractiveInput)` discriminator; the Rust
+    // `Option<&Value>` hook parameter encodes the same branch (see
+    // `Checkpointer::pre_workflow_execute`).
+    let interactive = InteractiveInput::is_serialized_shape(&inputs);
+    if let Some(checkpointer) = workflow_session.checkpointer().cloned() {
+        checkpointer.pre_workflow_execute(
+            workflow_session.as_ref(),
+            if interactive { Some(&inputs) } else { None },
+        )?;
+    }
+
+    // 2. NodeSession(workflow_session, component_id, type(executor).__name__)
+    let executable = executor.to_executable();
+    let node_session = Arc::new(NodeSession::with_type(
+        workflow_session.clone(),
+        component_id,
+        executable.class_name(),
+    ));
+    if !interactive {
+        if let Value::Object(map) = &inputs {
+            node_session.state().commit_user_inputs(map.clone());
+        }
+    }
+
+    // 3. Vertex(component_id, executable) + 4. vertex.init(node_session,
+    //    context) — a `False` init mirrors Python's `init` returning False
+    //    (`executable is None`, unrepresentable here) without aborting.
+    let vertex = Vertex::new(component_id, executable.clone());
+    vertex.init(node_session.clone(), context);
+
+    // 5. The ad-hoc node config (`SimpleNodeConfig`).
+    vertex.set_node_config(NodeSpec {
+        io_configs: Some(CompIOConfig {
+            inputs_schema,
+            outputs_schema,
+        }),
+        abilities: vec![ComponentAbility::Invoke],
+        max_retries: 0,
+        timeout: -1.0,
+        ..NodeSpec::default()
+    });
+
+    // 7. PregelConfig — `InnerPregelConfig` (with `parent_ns`) for a
+    //    sub-workflow invoker.
+    let config = PregelConfig {
+        session_id: Some(workflow_session.session_id().to_string()),
+        ns: Some(component_id.to_string()),
+        recursion_limit: Some(100),
+        parent_ns: executable
+            .graph_invoker()
+            .then(|| component_id.to_string()),
+    };
+    let config = serde_json::to_value(&config).map_err(|e| {
+        build_error_with_kv(
+            StatusCode::WorkflowInnerOrchestrationError,
+            "",
+            &[("reason", json!(e.to_string()))],
+        )
+    })?;
+
+    // 8. Execute the component. `except GraphInterrupt` returns the first
+    //    interrupt's value; `finally` still runs first (Python's `finally`
+    //    precedes the `except`'s `return`).
+    let mut interrupt_value: Option<Value> = None;
+    let outcome: Result<(), BaseError> = match vertex.call(Some(config)).await {
+        Ok(()) => Ok(()),
+        Err(GraphError::Interrupt(interrupts)) => {
+            interrupt_value = Some(
+                interrupts
+                    .into_iter()
+                    .next()
+                    .map(|i| i.0)
+                    .unwrap_or(Value::Null),
+            );
+            Ok(())
+        }
+        Err(e) => Err(graph_error_to_base(e)),
+    };
+
+    // 9. node_session.state().commit()
+    node_session.state().commit();
+    // 10. result = state().get_outputs(component_id); `result if result else
+    //     {}` is Python truthiness, not a null check.
+    let result = match node_session.state().get_outputs(Some(component_id)) {
+        Some(value) if is_truthy(&value) => value,
+        _ => json!({}),
+    };
+    // post_workflow_execute: Python wraps it in `try/except Exception: pass`.
+    if let Some(checkpointer) = workflow_session.checkpointer().cloned() {
+        let _ = checkpointer.post_workflow_execute(
+            workflow_session.as_ref(),
+            Some(&result),
+            outcome.as_ref().err(),
+        );
+    }
+
+    if let Some(value) = interrupt_value {
+        return Ok(value);
+    }
+    outcome?;
+    // return result.get(component_id)
+    Ok(result.get(component_id).cloned().unwrap_or(Value::Null))
+}
+
+/// Python truthiness for `Value` (`if results:` — an empty map/list/string and
+/// a zero/false/null are all falsy there). Lives here (the `_workflow.py` port)
+/// and is re-imported by `workflow/workflow.rs`, which needs the same test for
+/// the `workflow_final` gate.
+pub(crate) fn is_truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64().map(|f| f != 0.0).unwrap_or(true),
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(o) => !o.is_empty(),
+    }
+}
+
+/// [`GraphError`] → [`BaseError`] for the workflow boundary. The graph's own
+/// failures (`Execution`) pass through untouched — Python propagates the
+/// original exception; the control-flow variants (interrupt / cancel /
+/// recursion budget) have no Python exception twin to re-raise, so they map
+/// to `WORKFLOW_INNER_ORCHESTRATION_ERROR` (and the recursion budget to
+/// `WORKFLOW_EXECUTION_ERROR`, mirroring `_execute_with_timeout`'s
+/// `RecursionError` arm).
+///
+/// Shared by the [`Workflow`](crate::workflow::workflow::Workflow) facade and
+/// [`execute_single_component`]; lives in the `_workflow.py` port so both read
+/// the graph error through one mapping.
+pub(crate) fn graph_error_to_base(e: GraphError) -> BaseError {
+    match e {
+        GraphError::Execution(inner) => inner,
+        GraphError::RecursionLimit { current, max } => build_error_with_kv(
+            StatusCode::WorkflowExecutionError,
+            "",
+            &[(
+                "reason",
+                json!(format!(
+                    "Recursion limit of {max} reached at step {current}"
+                )),
+            )],
+        ),
+        other => build_error_with_kv(
+            StatusCode::WorkflowInnerOrchestrationError,
+            "",
+            &[("reason", json!(other.to_string()))],
+        ),
+    }
+}
 
 // ---- ConnectionType (_workflow.py:138) ----
 
@@ -804,6 +1026,14 @@ impl BaseWorkflow {
     /// goes through the construction methods).
     pub fn graph(&self) -> &PregelGraph {
         &self.graph
+    }
+
+    /// Python `reset` (`_workflow.py:333-334`) — `await self._graph.reset()`
+    /// (the workflow facade's `finally`, workflow.py:588). Rust's graph reset
+    /// is synchronous: it re-arms the per-node stream-done pairs and zeroes the
+    /// call counters, so there is no cancellation to await.
+    pub fn reset(&self) {
+        self.graph.reset();
     }
 
     /// `self._workflow_spec` — the spec inside the config, created empty on
@@ -1898,5 +2128,63 @@ mod tests {
             .expect("duplicate node must error");
         assert!(err.to_string().contains("already exist"), "{err}");
         assert!(spec_of(&wf).comp_configs.contains_key("c1"));
+    }
+
+    // ---- execute_single_component (_workflow.py:55-140) ----
+
+    /// `test_workflow.py:1633`'s `CustomComponent`: `invoke` ignores its
+    /// inputs and returns a fixed payload, so the assertion isolates the
+    /// helper's plumbing (vertex init → call → state → `get_outputs`).
+    #[derive(Clone)]
+    struct SingleComponent;
+
+    #[async_trait::async_trait]
+    impl crate::workflow::components::ComponentExecutable for SingleComponent {
+        async fn invoke(
+            &self,
+            _inputs: Value,
+            _session: crate::session::node_session_api::NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<Value, BaseError> {
+            Ok(json!({"result": "result"}))
+        }
+    }
+
+    impl ComponentComposable for SingleComponent {
+        fn to_executable(&self) -> Arc<dyn Executable> {
+            Arc::new(self.clone())
+        }
+    }
+
+    /// Stand-in for Python's carrier `create_workflow_session()`
+    /// (`session/workflow.py:50`) — the port has no carrier type (see
+    /// `workflow/workflow.rs`'s divergences); `execute_single_component` only
+    /// reads `session_id()`, so a bare [`WorkflowSession`] with a fresh UUID
+    /// (Python `str(uuid.uuid4())`) is the whole contract.
+    fn create_workflow_session() -> Arc<dyn BaseSession> {
+        Arc::new(WorkflowSession::new(
+            None,
+            None,
+            Some(&uuid::Uuid::new_v4().to_string()),
+            None,
+            None,
+        ))
+    }
+
+    #[tokio::test]
+    async fn execute_single_component_returns_the_components_output() {
+        // test_workflow.py:1633 test_single_component_execution, 1:1.
+        let result = execute_single_component(
+            "test_component",
+            create_workflow_session(),
+            &SingleComponent,
+            json!({"a": "测试输入", "b": "测试输入2"}),
+            Some(json!({"a": "${a}", "b": "${b}"})),
+            Some(json!({"result": "${result}"})),
+            None,
+        )
+        .await
+        .expect("execute_single_component");
+        assert_eq!(result, json!({"result": "result"}));
     }
 }

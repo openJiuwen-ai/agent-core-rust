@@ -471,6 +471,23 @@ impl Vertex {
         true
     }
 
+    /// Python's direct `vertex._node_config = <spec>` assignment — the one
+    /// write site outside [`Vertex::init`] (`_workflow.py:86-101`,
+    /// `execute_single_component` builds an ad-hoc `SimpleNodeConfig` and
+    /// attaches it after `init`). Rust keeps the field private (docs: the
+    /// parse path is `init`'s), so the assignment becomes a setter.
+    ///
+    /// Note the Python ordering quirk this preserves: the ability list read by
+    /// `init` (from the session's registered node config, default
+    /// `[INVOKE]`) is **not** re-read here — replacing `node_config` after
+    /// `init` only changes what the *call* paths consult (`max_retries`,
+    /// `timeout`, `io_configs`, `exception_config`).
+    pub fn set_node_config(&self, config: NodeSpec) {
+        if let Ok(mut g) = self.node_config.lock() {
+            *g = Some(config);
+        }
+    }
+
     // ---- state probes (vertex.py:711-716, 800-807) ----
 
     /// Python `_stream_abilities` (vertex.py:800-803).

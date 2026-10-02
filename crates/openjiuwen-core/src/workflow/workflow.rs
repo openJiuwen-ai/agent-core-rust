@@ -124,7 +124,7 @@ use crate::store::checkpoint::CheckpointSession;
 use crate::workflow::base::{WorkflowCard, WorkflowExecutionState, WorkflowOutput};
 use crate::workflow::components::ComponentComposable;
 use crate::workflow::config::{WorkflowConfig, WorkflowSpec};
-use crate::workflow::engine::{AddWorkflowCompArgs, BaseWorkflow};
+use crate::workflow::engine::{graph_error_to_base, is_truthy, AddWorkflowCompArgs, BaseWorkflow};
 
 /// A directed graph of components that process data (Python `Workflow`,
 /// workflow.py:98).
@@ -670,7 +670,7 @@ impl Workflow {
 
         // `_stream`'s finally (workflow.py:583-588).
         session.close();
-        self.internal.graph().reset();
+        self.internal.reset();
         outcome?;
 
         // Python then reports the run as finished and hands out the final
@@ -901,34 +901,6 @@ where
     }
 }
 
-/// [`GraphError`] → [`BaseError`] for the workflow boundary. The graph's own
-/// failures (`Execution`) pass through untouched — Python propagates the
-/// original exception; the control-flow variants (interrupt / cancel /
-/// recursion budget) have no Python exception twin to re-raise, so they map
-/// to `WORKFLOW_INNER_ORCHESTRATION_ERROR` (and the recursion budget to
-/// `WORKFLOW_EXECUTION_ERROR`, mirroring `_execute_with_timeout`'s
-/// `RecursionError` arm).
-fn graph_error_to_base(e: GraphError) -> BaseError {
-    match e {
-        GraphError::Execution(inner) => inner,
-        GraphError::RecursionLimit { current, max } => build_error_with_kv(
-            StatusCode::WorkflowExecutionError,
-            "",
-            &[(
-                "reason",
-                json!(format!(
-                    "Recursion limit of {max} reached at step {current}"
-                )),
-            )],
-        ),
-        other => build_error_with_kv(
-            StatusCode::WorkflowInnerOrchestrationError,
-            "",
-            &[("reason", json!(other.to_string()))],
-        ),
-    }
-}
-
 /// The sub-workflow stream receive loop (Python `_sub_invoke`/`_sub_stream`,
 /// workflow.py:600-612 / 634-646): pull frames until as many `END_FRAME`
 /// sentinels as the end component has stream abilities have arrived.
@@ -999,19 +971,6 @@ fn workflow_event_payload(card: &WorkflowCard, extra: &[(&str, Value)]) -> Event
         payload.insert((*key).to_string(), value.clone());
     }
     payload
-}
-
-/// Python truthiness for `Value` (`if results:` — an empty map/list/string and
-/// a zero/false/null are all falsy there).
-fn is_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().map(|f| f != 0.0).unwrap_or(true),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(o) => !o.is_empty(),
-    }
 }
 
 /// Seconds → milliseconds for the emitter's timeout parameters (`<= 0` means
@@ -1642,5 +1601,137 @@ mod tests {
             .await
             .expect("no timeout");
         assert_eq!(ok, 3);
+    }
+
+    // ---- mock nodes (tests/unit_tests/core/workflow/mock_nodes.py) ----
+
+    /// The identity pass-through shared by `mock_nodes.py`'s `MockStartNode`,
+    /// `MockEndNode` and `Node1` — all three override `invoke` with
+    /// `return inputs`. Their Python bases (`Start`/`End`) arrive with the
+    /// component library (C31/C32); nothing in these tests needs more than an
+    /// `[INVOKE]`-ability composable (the same default the engine applies to a
+    /// spec-less registration).
+    #[derive(Clone)]
+    struct IdentityNode;
+
+    #[async_trait::async_trait]
+    impl ComponentExecutable for IdentityNode {
+        async fn invoke(
+            &self,
+            inputs: Value,
+            _session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<Value, BaseError> {
+            Ok(inputs)
+        }
+    }
+
+    impl ComponentComposable for IdentityNode {
+        fn to_executable(&self) -> Arc<dyn Executable> {
+            Arc::new(self.clone())
+        }
+    }
+
+    /// `start -> a`, `start`/`a`/`end` all registered (`a -> end` is left to
+    /// each test) — the `test_workflow.py:1171/1200` setup, whose mocks are
+    /// three identity nodes.
+    fn identity_workflow() -> Workflow {
+        let node = IdentityNode;
+        let mut wf = Workflow::new(WorkflowCard::default());
+        wf.set_start_comp("start", &node, None, None, None)
+            .expect("set start");
+        wf.add_workflow_comp("a", &node, AddWorkflowCompArgs::default())
+            .expect("add a");
+        wf.set_end_comp("end", &node, None, None, None, None, None, None)
+            .expect("set end");
+        wf
+    }
+
+    /// Stand-in for Python's carrier `create_workflow_session()`
+    /// (`session/workflow.py:50`) — the port has no carrier type (module
+    /// divergences), so a bare [`WorkflowSession`] with a fresh UUID
+    /// (Python `str(uuid.uuid4())`) carries the only surface the invoke paths
+    /// read.
+    fn create_workflow_session() -> Arc<dyn BaseSession> {
+        Arc::new(WorkflowSession::new(
+            None,
+            None,
+            Some(&uuid::Uuid::new_v4().to_string()),
+            None,
+            None,
+        ))
+    }
+
+    #[tokio::test]
+    async fn invoke_reports_edge_nodes_that_were_never_registered() {
+        // test_workflow.py:1171 test_auto_complete_abilities_detects_
+        // unregistered_edge_nodes: the DFX check runs during invoke. Python
+        // injects the bad edge by mutating the private `spec.edges` ("to
+        // bypass add_connection validation"); Rust's `add_connection` performs
+        // the same checks Python's does — none of them about registration — so
+        // a plain add produces the same spec.
+        let mut wf = identity_workflow();
+        wf.add_connection(EdgeSource::Single("a".to_string()), "unregistered_node")
+            .expect("add_connection does not validate registration");
+        let err = wf
+            .invoke(json!({"a": 1}), create_workflow_session(), None)
+            .await
+            .err()
+            .expect("invoke must reject the dangling edge");
+        let msg = err.to_string();
+        assert!(msg.contains("unregistered_node"), "{msg}");
+        // "Should show registered components".
+        assert!(msg.contains("start"), "{msg}");
+        assert!(msg.contains("end"), "{msg}");
+    }
+
+    #[tokio::test]
+    async fn invoke_validates_unregistered_edge_nodes_on_both_ends() {
+        // test_workflow.py:1200 test_invoke_validates_unregistered_edge_nodes,
+        // 1:1 — unknown target, unknown source, then the same graph wired
+        // correctly runs.
+        let mut flow1 = identity_workflow();
+        flow1
+            .add_connection(EdgeSource::Single("start".to_string()), "a")
+            .expect("start -> a");
+        flow1
+            .add_connection(EdgeSource::Single("a".to_string()), "unknown_target")
+            .expect("no validation at add_connection time");
+        let err = flow1
+            .invoke(json!({"a": 1}), create_workflow_session(), None)
+            .await
+            .err()
+            .expect("unknown target must be rejected");
+        let msg = err.to_string();
+        assert!(msg.contains("unknown_target"), "{msg}");
+        assert!(msg.contains("start"), "{msg}");
+
+        let mut flow2 = identity_workflow();
+        flow2
+            .add_connection(EdgeSource::Single("unknown_source".to_string()), "a")
+            .expect("no validation at add_connection time");
+        flow2
+            .add_connection(EdgeSource::Single("a".to_string()), "end")
+            .expect("a -> end");
+        let err = flow2
+            .invoke(json!({"a": 1}), create_workflow_session(), None)
+            .await
+            .err()
+            .expect("unknown source must be rejected");
+        assert!(err.to_string().contains("unknown_source"), "{err}");
+
+        // Python: `result = await flow3.invoke(...); assert result is not None`.
+        let mut flow3 = identity_workflow();
+        flow3
+            .add_connection(EdgeSource::Single("start".to_string()), "a")
+            .expect("start -> a");
+        flow3
+            .add_connection(EdgeSource::Single("a".to_string()), "end")
+            .expect("a -> end");
+        let out = flow3
+            .invoke(json!({"a": 1}), create_workflow_session(), None)
+            .await
+            .expect("valid connections still run");
+        assert_eq!(out.state, WorkflowExecutionState::Completed);
     }
 }
