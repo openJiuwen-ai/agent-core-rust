@@ -16,7 +16,9 @@
 //! - [`questioner_comp`] (C34.4) — `questioner_comp.py`: [`QuestionerComponent`]
 //!   / [`QuestionerExecutable`] over the four-state questioner machine
 //!   ([`QuestionerState`]) and the `session.interact` suspension point.
-//! - C34.5 — `react/` (a thin ReAct facade over `duplexagent`).
+//! - [`react`] (C34.5) — `react/`: [`ReActAgentComp`] / [`ReActAgentCompExecutable`]
+//!   / [`ReActAgentCompConfig`] — a thin `ReActAgent` facade (the crate's only
+//!   `workflow → single_agent` consumer; see the structure rules §3/§4).
 //!
 //! The sub-package split is 1:1 with the Python files (same names) so the
 //! alignment table in `docs/align/graph_workflow_pairs.tsv` maps row for row.
@@ -24,6 +26,7 @@
 pub mod intent_detection_comp;
 pub mod llm_comp;
 pub mod questioner_comp;
+pub mod react;
 
 pub use intent_detection_comp::{
     AcceptLanguage, IntentDetectionCompConfig, IntentDetectionComponent, IntentDetectionExecutable,
@@ -37,3 +40,7 @@ pub use questioner_comp::{
     ExecutionStatus, FieldInfo, FieldType, QuestionerComponent, QuestionerConfig,
     QuestionerExecutable, QuestionerState, ResponseType,
 };
+// Python's `llm/__init__.py` is empty, so every `llm::…` re-export is this
+// port's convenience layer (the four sub-modules are re-exported alike);
+// `workflow/__init__.py` deliberately does **not** lift the react trio.
+pub use react::{ReActAgentComp, ReActAgentCompConfig, ReActAgentCompExecutable};

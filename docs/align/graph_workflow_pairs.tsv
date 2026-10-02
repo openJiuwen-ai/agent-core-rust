@@ -83,9 +83,9 @@ workflow/components/flow/loop/callback/output.py	workflow/components/flow/loop/c
 workflow/components/llm/llm_comp.py	workflow/components/llm/llm_comp.rs	aligned
 workflow/components/llm/questioner_comp.py	workflow/components/llm/questioner_comp.rs	aligned
 workflow/components/llm/intent_detection_comp.py	workflow/components/llm/intent_detection_comp.rs	aligned
-workflow/components/llm/react/react_component.py	workflow/components/llm/react/react_component.rs	planned
-workflow/components/llm/react/react_config.py	workflow/components/llm/react/react_config.rs	planned
-workflow/components/llm/react/react_executable.py	workflow/components/llm/react/react_executable.rs	planned
+workflow/components/llm/react/react_component.py	workflow/components/llm/react/react_component.rs	aligned
+workflow/components/llm/react/react_config.py	workflow/components/llm/react/react_config.rs	aligned
+workflow/components/llm/react/react_executable.py	workflow/components/llm/react/react_executable.rs	aligned
 workflow/components/resource/knowledge_retrieval_comp.py	workflow/components/resource/knowledge_retrieval_comp.rs	planned
 workflow/components/resource/memory_retrieval_comp.py	workflow/components/resource/memory_retrieval_comp.rs	planned
 workflow/components/resource/memory_write_comp.py	workflow/components/resource/memory_write_comp.rs	planned
