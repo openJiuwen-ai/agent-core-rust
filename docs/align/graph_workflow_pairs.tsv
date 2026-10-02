@@ -67,10 +67,10 @@ workflow/_workflow.py	workflow/engine.rs	aligned
 # ===== workflow/components（阶段 7）=====
 workflow/components/component.py	workflow/components/component.rs	aligned
 workflow/components/base.py	workflow/components/base.rs	aligned
-workflow/components/condition/condition.py	workflow/components/condition/condition.rs	planned
-workflow/components/condition/expression.py	workflow/components/condition/expression.rs	planned
-workflow/components/condition/array.py	workflow/components/condition/array.rs	planned
-workflow/components/condition/number.py	workflow/components/condition/number.rs	planned
+workflow/components/condition/condition.py	workflow/components/condition/condition.rs	aligned
+workflow/components/condition/expression.py	workflow/components/condition/expression.rs	aligned
+workflow/components/condition/array.py	workflow/components/condition/array.rs	aligned
+workflow/components/condition/number.py	workflow/components/condition/number.rs	aligned
 workflow/components/flow/start_comp.py	workflow/components/flow/start_comp.rs	planned
 workflow/components/flow/end_comp.py	workflow/components/flow/end_comp.rs	planned
 workflow/components/flow/branch_comp.py	workflow/components/flow/branch_comp.rs	planned

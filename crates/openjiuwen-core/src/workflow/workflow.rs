@@ -121,10 +121,10 @@ use crate::session::stream_emitter::StreamWriterManager;
 use crate::session::tracer::tracer::Tracer;
 use crate::session::tracer::workflow_utils::{trace_workflow_done, trace_workflow_start};
 use crate::store::checkpoint::CheckpointSession;
-use crate::workflow::base::{WorkflowCard, WorkflowExecutionState, WorkflowOutput};
+use crate::workflow::base::{is_truthy, WorkflowCard, WorkflowExecutionState, WorkflowOutput};
 use crate::workflow::components::ComponentComposable;
 use crate::workflow::config::{WorkflowConfig, WorkflowSpec};
-use crate::workflow::engine::{graph_error_to_base, is_truthy, AddWorkflowCompArgs, BaseWorkflow};
+use crate::workflow::engine::{graph_error_to_base, AddWorkflowCompArgs, BaseWorkflow};
 
 /// A directed graph of components that process data (Python `Workflow`,
 /// workflow.py:98).

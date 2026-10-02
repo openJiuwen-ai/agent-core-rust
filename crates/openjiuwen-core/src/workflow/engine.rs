@@ -16,9 +16,10 @@
 //! - **C28**: `compile`/`invoke`/`stream` + `WorkflowSessions` — the other
 //!   `BaseWorkflow` half.
 //! - **C28.5**: [`execute_single_component`] (`_workflow.py:55-140`) — the
-//!   single-component runner, plus [`is_truthy`]/[`graph_error_to_base`]
-//!   relocated here from `workflow/workflow.rs` so both halves share one
-//!   definition (the dependency direction stays `workflow → engine`).
+//!   single-component runner, plus [`graph_error_to_base`] relocated here from
+//!   `workflow/workflow.rs` so both halves share one definition (the dependency
+//!   direction stays `workflow → engine`). Its `is_truthy` helper then moved on
+//!   to `workflow/base.rs` when the condition components needed it (see there).
 //!
 //! The C24 rules arrived as free functions over [`WorkflowSpec`] before the
 //! struct existed; [`BaseWorkflow::compile`] (C28) will be a thin wrapper
@@ -75,7 +76,7 @@ use crate::graph::{CompiledGraph, EdgeSource, GraphError, PregelGraph, Router, V
 use crate::session::interaction::InteractiveInput;
 use crate::session::internal::{BaseSession, NodeSession, WorkflowSession};
 use crate::store::checkpoint::{CheckpointSession, Checkpointer};
-use crate::workflow::base::WorkflowCard;
+use crate::workflow::base::{is_truthy, WorkflowCard};
 use crate::workflow::components::ComponentComposable;
 use crate::workflow::config::{WorkflowConfig, WorkflowSpec};
 
@@ -244,21 +245,6 @@ pub async fn execute_single_component(
     outcome?;
     // return result.get(component_id)
     Ok(result.get(component_id).cloned().unwrap_or(Value::Null))
-}
-
-/// Python truthiness for `Value` (`if results:` — an empty map/list/string and
-/// a zero/false/null are all falsy there). Lives here (the `_workflow.py` port)
-/// and is re-imported by `workflow/workflow.rs`, which needs the same test for
-/// the `workflow_final` gate.
-pub(crate) fn is_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().map(|f| f != 0.0).unwrap_or(true),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(o) => !o.is_empty(),
-    }
 }
 
 /// [`GraphError`] → [`BaseError`] for the workflow boundary. The graph's own

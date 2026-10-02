@@ -60,6 +60,12 @@ rusqlite = { workspace = true }
 # libloading: dynamic plugin loading (plugin external cdylib path).
 libloading = "0.8"
 tiktoken-rs = "=0.6.0"
+# pest / pest_derive: the ExpressionCondition dialect grammar
+# (workflow/components/condition/expression.pest) — design D8, replacing
+# Python's ast pipeline. Pinned to 2.8 because 2.9 needs rustc 1.83 and the
+# workspace rust-version is 1.75.
+pest = "2.8"
+pest_derive = "2.8"
 
 [dev-dependencies]
 # serial_test: tests that mutate global singletons (RemoteClientFactory /

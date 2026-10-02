@@ -90,6 +90,25 @@ fn is_truthy_object(v: &Value) -> bool {
     v.as_object().map(|m| !m.is_empty()).unwrap_or(false)
 }
 
+/// Python truthiness for `Value` (`if results:` — an empty map/list/string and
+/// a zero/false/null are all falsy there).
+///
+/// Declared here rather than in `workflow/engine.rs` (its C28.5 home) so that
+/// `workflow/components/**` can reach it without an edge to the engine — the
+/// component layer sits *below* the engine (`_workflow.py`), and
+/// `ExpressionCondition` needs the same test for `&&`/`||`/`not`/`bool()`
+/// (`expression.py:379-383`).
+pub(crate) fn is_truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64().map(|f| f != 0.0).unwrap_or(true),
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(o) => !o.is_empty(),
+    }
+}
+
 // ---- WorkflowChunkType (base.py:32) ----
 
 /// Types of data chunks produced during workflow execution (Python

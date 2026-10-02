@@ -53,6 +53,11 @@ pub use components::{
     ComponentAbility, ComponentComposable, ComponentConfig, ComponentExecutable, ComponentHooks,
     ComponentState, NoComponentHooks, WorkflowComponent, WorkflowComponentMetadata, with_callbacks,
 };
+// Python `workflow/__init__.py` exports exactly these six conditions — the two
+// `…InSession` classes are reached through their module, as upstream.
+pub use components::{
+    AlwaysTrue, ArrayCondition, Condition, ExpressionCondition, FuncCondition, NumberCondition,
+};
 pub use config::{CompIOConfig, ExceptionConfig, NodeSpec, WorkflowConfig, WorkflowSpec};
 pub use engine::{
     auto_complete_abilities, build_edge_topology, complete_stream_source_groups,

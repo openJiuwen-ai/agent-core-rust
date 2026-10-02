@@ -11,9 +11,15 @@
 //!   [`ComponentComposable`], [`WorkflowComponent`], and the
 //!   [`with_callbacks`] decorator (Python's class-definition-time callback
 //!   AOP, re-encoded as an injected [`ComponentHooks`] trait — design §9.5).
-//! - C29-C36 — the concrete components (`start` / `end` / `llm` / `branch` /
-//!   `sub_workflow` / `loop` / `intent_detection` / `code` / `user` …), in
-//!   upstream dependency order (see the plan table in the handover doc).
+//! - [`condition`] (C29) — `components/condition/`: the predicate hierarchy
+//!   the branch router and the loop component evaluate
+//!   ([`Condition`], [`FuncCondition`], [`AlwaysTrue`], [`ArrayCondition`],
+//!   [`NumberCondition`], [`ExpressionCondition`]) plus the `pest` grammar that
+//!   replaces Python's `ast` pipeline (design D8).
+//! - C30-C36 — the remaining concrete components (`start` / `end` / `llm` /
+//!   `branch` / `sub_workflow` / `loop` / `intent_detection` / `code` /
+//!   `user` …), in upstream dependency order (see the plan table in the
+//!   handover doc).
 //!
 //! # Dependency direction
 //!
@@ -26,9 +32,14 @@
 
 pub mod base;
 pub mod component;
+pub mod condition;
 
 pub use base::{ComponentAbility, ComponentConfig, ComponentState, WorkflowComponentMetadata};
 pub use component::{
     workflow_events, with_callbacks, ComponentComposable, ComponentExecutable, ComponentHooks,
     ComponentIo, ComponentStreamIo, NoComponentHooks, WorkflowComponent,
+};
+pub use condition::{
+    AlwaysTrue, ArrayCondition, ArrayConditionInSession, CondResult, Condition, ExpressionCondition,
+    FuncCondition, NumberCondition, NumberConditionInSession, DEFAULT_MAX_LOOP_NUMBER,
 };
