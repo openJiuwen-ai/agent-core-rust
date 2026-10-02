@@ -28,6 +28,22 @@ use serde_json::{Map, Value};
 /// Engine event names (mirrors Python `WorkflowEvents` and the two
 /// `CallbackFramework` events the vertex layer queries).
 pub mod events {
+    /// Emitted when a workflow execution begins (Python
+    /// `WorkflowEvents.WORKFLOW_STARTED`; `workflow.py:527-531`). Payload:
+    /// `workflow_id` / `workflow_name` / `inputs`.
+    pub const WORKFLOW_STARTED: &str = "workflow_started";
+    /// Emitted after a workflow execution succeeds (Python
+    /// `WorkflowEvents.WORKFLOW_FINISHED`; `workflow.py:551-556`). Payload:
+    /// `workflow_id` / `workflow_name` / `outputs`.
+    pub const WORKFLOW_FINISHED: &str = "workflow_finished";
+    /// Emitted when a streaming workflow is cancelled (Python
+    /// `WorkflowEvents.WORKFLOW_CANCELLED`; `workflow.py:562-566`). Payload:
+    /// `workflow_id` / `workflow_name`.
+    pub const WORKFLOW_CANCELLED: &str = "workflow_cancelled";
+    /// Emitted when a workflow raises a `BaseError` (Python
+    /// `WorkflowEvents.WORKFLOW_ERROR`; `workflow.py:572-577`). Payload:
+    /// `workflow_id` / `workflow_name` / `error`.
+    pub const WORKFLOW_ERROR: &str = "workflow_error";
     /// Emitted before the super-step loop starts.
     pub const LOOP_STARTED: &str = "workflow_loop_started";
     /// Emitted after the super-step loop ends.

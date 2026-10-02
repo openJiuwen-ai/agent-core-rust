@@ -127,6 +127,15 @@ pub trait BaseSession: CheckpointSession {
     fn as_node_session(&self) -> Option<&NodeSession> {
         None
     }
+    /// The sub-workflow view of this session when it IS a
+    /// `SubWorkflowSession` (Python `isinstance(session, SubWorkflowSession)`
+    /// — the `Workflow.compile` nesting-depth gate, `_workflow.py:295-303`).
+    /// `None` for every other session; `as_node_session()`'s sibling in the
+    /// promoted-probe convention (a `SubWorkflowSession` answers BOTH, since
+    /// it composes a `NodeSession`) — C28.
+    fn as_sub_workflow_session(&self) -> Option<&SubWorkflowSession> {
+        None
+    }
     /// Node type (NodeSession only).
     fn node_type(&self) -> Option<&str> {
         None
@@ -548,6 +557,17 @@ impl BaseSession for SubWorkflowSession {
     fn node_id(&self) -> Option<&str> {
         self.node.node_id()
     }
+    /// Python `SubWorkflowSession extends NodeSession` (session/internal/
+    /// workflow.py:187) — the isinstance probe for the composed node view
+    /// answers `Some` here, unlike a bare node-less session (C28 fidelity fix;
+    /// C26 shipped the trait default).
+    fn as_node_session(&self) -> Option<&NodeSession> {
+        Some(&self.node)
+    }
+    /// Python `isinstance(session, SubWorkflowSession)` (`_workflow.py:295`).
+    fn as_sub_workflow_session(&self) -> Option<&SubWorkflowSession> {
+        Some(self)
+    }
     fn node_type(&self) -> Option<&str> {
         self.node.node_type()
     }
@@ -566,11 +586,21 @@ impl BaseSession for SubWorkflowSession {
 /// Workflow session. Mirrors Java `internal.WorkflowSession`. Owns its config
 /// (fresh; `config()` delegates to the parent when one is present), a
 /// `WorkflowCommitState`, callback manager, and the settable tracer /
-/// stream-writer-manager / actor-manager / workflow-id. Settable fields are
-/// PLAIN (not behind a `Mutex`) so the borrowed `BaseSession` accessors
-/// (`tracer() -> Option<&Tracer>` etc.) can return stable references; setters
-/// therefore take `&mut self` and must run before the session is `Arc`-shared
-/// (the engine constructs-then-shares, matching Java's field-mutation window).
+/// stream-writer-manager / actor-manager / workflow-id.
+///
+/// The tracer / stream-writer-manager fields are PLAIN (not behind a
+/// `Mutex`) so the borrowed `BaseSession` accessors (`tracer() ->
+/// Option<&Tracer>` etc.) can return stable references; those setters take
+/// `&mut self` and must run before the session is `Arc`-shared (the engine
+/// constructs-then-shares, matching Java's field-mutation window).
+///
+/// `actor_manager` is the exception: the actor manager is built FROM the
+/// session (`StreamActorManager::new(.., session: &Arc<dyn BaseSession>)`), so
+/// its setter necessarily runs after the session is already `Arc`-shared —
+/// and an outstanding `Weak` in the manager blocks `Arc::get_mut`. The field
+/// is therefore interior-mutable with a `&self` setter, mirroring
+/// [`SubWorkflowSession`] (and Java's `setActorManager`, which ignores a
+/// second call).
 pub struct WorkflowSession {
     session_id: String,
     parent: Option<Arc<dyn BaseSession>>,
@@ -579,7 +609,7 @@ pub struct WorkflowSession {
     callback_manager: Arc<CallbackManager>,
     stream_writer_manager: Option<Arc<StreamWriterManager>>,
     tracer: Option<Arc<Tracer>>,
-    actor_manager: Option<Arc<dyn ActorManager>>,
+    actor_manager: Mutex<Option<Arc<dyn ActorManager>>>,
     workflow_id: String,
     checkpointer: SharedCheckpointer,
 }
@@ -621,7 +651,7 @@ impl WorkflowSession {
             callback_manager,
             stream_writer_manager: None,
             tracer: None,
-            actor_manager: None,
+            actor_manager: Mutex::new(None),
             workflow_id: wf_id,
             checkpointer,
         }
@@ -662,13 +692,44 @@ impl WorkflowSession {
     pub fn set_tracer(&mut self, tracer: Arc<Tracer>) {
         self.tracer = Some(tracer);
     }
-    /// Java `setActorManager`.
-    pub fn set_actor_manager(&mut self, am: Arc<dyn ActorManager>) {
-        self.actor_manager = Some(am);
+    /// Java `setActorManager` (Python `WorkflowSession.set_actor_manager`,
+    /// session/internal/workflow.py:44-47): a second call is ignored — the
+    /// `&self` shape (not `&mut`) is what lets the engine install a manager
+    /// built from the already-`Arc`-shared session.
+    pub fn set_actor_manager(&self, am: Arc<dyn ActorManager>) {
+        if let Ok(mut m) = self.actor_manager.lock() {
+            if m.is_none() {
+                *m = Some(am);
+            }
+        }
     }
     /// Java `setWorkflowId`.
     pub fn set_workflow_id(&mut self, workflow_id: &str) {
         self.workflow_id = workflow_id.to_string();
+    }
+
+    // ---- Arc handles ----
+    //
+    // `BaseSession`'s borrowed accessors (`tracer() -> Option<&Tracer>`) are
+    // the trait surface; the engine's session wiring needs owned `Arc`s
+    // (`Tracer::init(swm: Arc<_>, cm: Arc<_>)`). These inherent accessors are
+    // the Rust-native way to lend the owned handles without cloning the
+    // manager itself. C28.
+
+    /// The callback manager as an `Arc` (`Tracer::init` needs one).
+    pub fn callback_manager_arc(&self) -> Arc<CallbackManager> {
+        self.callback_manager.clone()
+    }
+
+    /// The stream-writer manager as an `Arc` (`None` before
+    /// `set_stream_writer_manager`).
+    pub fn stream_writer_manager_arc(&self) -> Option<Arc<StreamWriterManager>> {
+        self.stream_writer_manager.clone()
+    }
+
+    /// The tracer as an `Arc` (`None` until `set_tracer`).
+    pub fn tracer_arc(&self) -> Option<Arc<Tracer>> {
+        self.tracer.clone()
     }
 }
 
@@ -725,10 +786,10 @@ impl BaseSession for WorkflowSession {
         self
     }
     fn actor_manager(&self) -> Option<Arc<dyn ActorManager>> {
-        self.actor_manager.clone()
+        self.actor_manager.lock().ok().and_then(|m| m.clone())
     }
     fn close(&self) {
-        if let Some(am) = &self.actor_manager {
+        if let Some(am) = self.actor_manager() {
             am.shutdown();
         }
     }

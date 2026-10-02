@@ -59,8 +59,8 @@ graph/visualization/drawable.py	workflow/visualization/drawable.rs	planned
 # ===== workflow 根（阶段 6）=====
 workflow/base.py	workflow/base.rs	aligned
 workflow/workflow_config.py	workflow/config.rs	aligned
-workflow/workflow.py	workflow/workflow.rs	planned
-workflow/_workflow.py	workflow/engine.rs	planned
+workflow/workflow.py	workflow/workflow.rs	aligned
+workflow/_workflow.py	workflow/engine.rs	aligned
 -	workflow/workflow_config.rs	superseded
 -	workflow/workflow_spec.rs	superseded
 

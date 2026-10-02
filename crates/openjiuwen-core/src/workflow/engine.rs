@@ -56,16 +56,17 @@
 //! - `sorted(...)` on the missing/registered sets → [`BTreeSet`] iteration;
 //!   the reason string mirrors Python's f-string list repr (`['a', 'b']`).
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use indexmap::IndexMap;
 use serde_json::{json, Value};
 
-use crate::common::exception::{build_error_with_kv, BaseError, StatusCode};
+use crate::common::exception::{build_error_full, build_error_with_kv, BaseError, StatusCode};
 use crate::graph::io::{CompIOConfig, ComponentAbility, ExceptionConfig, NodeSpec};
 use crate::graph::stream_actor::{StreamConsumer, StreamGraph};
-use crate::graph::{EdgeSource, PregelGraph, Router};
+use crate::graph::{CompiledGraph, EdgeSource, PregelGraph, Router};
+use crate::session::internal::BaseSession;
 use crate::workflow::base::WorkflowCard;
 use crate::workflow::components::ComponentComposable;
 use crate::workflow::config::{WorkflowConfig, WorkflowSpec};
@@ -1005,6 +1006,106 @@ impl BaseWorkflow {
             }
         }
         Ok(())
+    }
+
+    /// Python `auto_complete_abilities` (_workflow.py:337-345) — the method
+    /// wrapper over this module's [`auto_complete_abilities`] free function
+    /// (which already performs `_build_edge_topology` + `_validate_edge_nodes`
+    /// internally, exactly like the Python original).
+    ///
+    /// `BaseWorkflow` is never a loop group, so the loop-shape rules take
+    /// [`NoLoopNodes`]; the graph supplies barrier-group resolution
+    /// (`impl BarrierGroupResolver for PregelGraph`, this module).
+    ///
+    /// Field-level borrows instead of [`BaseWorkflow::spec_mut`] +
+    /// [`BaseWorkflow::graph`]: the spec and the graph are disjoint fields, but
+    /// `spec_mut()` borrows all of `self` for as long as its return value
+    /// lives, which would collide with `&self.graph`.
+    pub fn auto_complete_abilities(&mut self) -> Result<(), BaseError> {
+        let spec = self
+            .workflow_config
+            .spec
+            .get_or_insert_with(WorkflowSpec::default);
+        auto_complete_abilities(spec, &NoLoopNodes, &self.graph)
+    }
+
+    /// Python `compile` (_workflow.py:293-311): the sub-workflow
+    /// nesting-depth gate, then the graph compile wrapped as
+    /// `WORKFLOW_COMPILE_ERROR`.
+    ///
+    /// Divergences from Python (see the module doc):
+    ///
+    /// - The `isinstance(session, WorkflowSession) ->
+    ///   session.set_workflow_id(card.id)` branch is unreachable here: the
+    ///   workflow session is built *by* the workflow with the id already set
+    ///   (`_create_workflow_session`), and `&dyn BaseSession` carries no `&mut`
+    ///   setter to poke at. Python's `WorkflowSession.set_workflow_id` is a
+    ///   plain overwrite, and the value written is the same one the engine
+    ///   passed to its constructor.
+    /// - `self._session.set_session(session)` (the module's deferred
+    ///   ProxySession) is not ported.
+    /// - `cause=e` cannot ride along in [`build_error_full`]; Python's
+    ///   `reason=str(e)` already carries the message, so only the `cause` link
+    ///   (exception chaining) is lost.
+    /// - Python passes the `WorkflowCard` *object* as the `workflow` kwarg, so
+    ///   the rendered text is pydantic's model repr. Rust renders
+    ///   [`WorkflowCard::to_str`] (`id=..,name=..`) — the portable half of the
+    ///   same identity.
+    pub fn compile(
+        &mut self,
+        session: Arc<dyn BaseSession>,
+        context: Option<Value>,
+    ) -> Result<CompiledGraph, BaseError> {
+        if let Some(sub) = session.as_sub_workflow_session() {
+            let main_workflow_id = sub.main_workflow_id().to_string();
+            // Python: `if main_workflow_config and ...` — a missing main
+            // config skips the gate entirely.
+            if let Some(cfg) = session.config().get_workflow_config(&main_workflow_id) {
+                let max_depth = cfg
+                    .get("workflow_max_nesting_depth")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                if i64::from(sub.workflow_nesting_depth()) > max_depth {
+                    // Python: `workflow=main_workflow_config.card.to_str()`
+                    // (the main workflow's card, straight from its config).
+                    let card = cfg.get("card");
+                    let main_card_str = format!(
+                        "id={},name={}",
+                        card.and_then(|c| c.get("id"))
+                            .and_then(Value::as_str)
+                            .unwrap_or(""),
+                        card.and_then(|c| c.get("name"))
+                            .and_then(Value::as_str)
+                            .unwrap_or(""),
+                    );
+                    return Err(build_error_with_kv(
+                        StatusCode::WorkflowCompileError,
+                        "",
+                        &[
+                            (
+                                "reason",
+                                json!(format!(
+                                    "workflow nesting hierarchy is too big, must <= {max_depth}"
+                                )),
+                            ),
+                            ("workflow", json!(main_card_str)),
+                        ],
+                    ));
+                }
+            }
+        }
+        self.graph.compile(session, context).map_err(|e| {
+            let params: HashMap<String, Value> = [
+                ("reason".to_string(), json!(e.to_string())),
+                (
+                    "workflow".to_string(),
+                    json!(self.workflow_config.card.to_str()),
+                ),
+            ]
+            .into_iter()
+            .collect();
+            build_error_full(StatusCode::WorkflowCompileError, "", params, None)
+        })
     }
 }
 
