@@ -446,7 +446,7 @@ pub struct PersistenceCheckpointer {
     kv: Arc<dyn BaseKVStore>,
     agent_storage: PersistenceAgentStorage,
     workflow_storage: PersistenceWorkflowStorage,
-    graph_store: PersistenceGraphStore,
+    graph_store: Arc<PersistenceGraphStore>,
 }
 
 impl PersistenceCheckpointer {
@@ -454,7 +454,7 @@ impl PersistenceCheckpointer {
         Self {
             agent_storage: PersistenceAgentStorage::new(kv.clone()),
             workflow_storage: PersistenceWorkflowStorage::new(kv.clone()),
-            graph_store: PersistenceGraphStore::new(kv.clone()),
+            graph_store: Arc::new(PersistenceGraphStore::new(kv.clone())),
             kv,
         }
     }
@@ -670,8 +670,8 @@ impl Checkpointer for PersistenceCheckpointer {
         self.agent_storage.save(session)
     }
 
-    fn graph_store(&self) -> Option<&dyn GraphStore> {
-        Some(&self.graph_store)
+    fn graph_store(&self) -> Option<Arc<dyn GraphStore>> {
+        Some(self.graph_store.clone())
     }
 }
 

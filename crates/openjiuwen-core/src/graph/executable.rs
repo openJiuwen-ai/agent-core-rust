@@ -250,14 +250,24 @@ pub type Router = Arc<dyn Selector>;
 #[async_trait]
 pub trait ExecutableGraph: Executable {
     /// Python `invoke` (base.py:13).
+    ///
+    /// Python's `inputs.get(KEY)` conflates an absent key with a null value
+    /// (the main-workflow envelope sends `CONFIG_KEY: None` explicitly,
+    /// workflow.py:527), so a JSON `null` normalizes to `None` here too
+    /// (C22 fix — the first consumer, `CompiledGraph`, hit the difference).
     async fn invoke(
         &self,
         inputs: Value,
         session: Arc<dyn BaseSession>,
     ) -> Result<Value, GraphError> {
-        let inner = inputs.as_object().and_then(|m| m.get(INPUTS_KEY)).cloned();
-        let config = inputs.as_object().and_then(|m| m.get(CONFIG_KEY)).cloned();
-        self._invoke(inner, session, config).await
+        let envelope = |key: &str| {
+            inputs
+                .as_object()
+                .and_then(|m| m.get(key))
+                .and_then(|v| if v.is_null() { None } else { Some(v.clone()) })
+        };
+        self._invoke(envelope(INPUTS_KEY), session, envelope(CONFIG_KEY))
+            .await
     }
 
     /// Python abstract `_invoke` (base.py:29) — keeps the upstream name.

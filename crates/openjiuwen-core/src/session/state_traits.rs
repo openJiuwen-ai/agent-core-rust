@@ -121,6 +121,18 @@ pub trait State: RecoverableState {
         None
     }
     fn update_and_commit_workflow_state(&self, _data: Map<String, Value>) {}
+
+    // ---- full-commit surface (Python `WorkflowState.commit`/
+    // `commit_user_inputs`, workflow_state.py:132/139; added for C22's graph
+    // compile path — after_step commits all four partitions each super-step
+    // and `CompiledGraph` seeds user inputs. Same "not a workflow state ->
+    // skip" choice as the two sections above.) ----
+
+    /// Flush ALL four partitions (io / comp / global / workflow).
+    fn commit(&self) {}
+
+    /// Seed user inputs into the io + global partitions and commit.
+    fn commit_user_inputs(&self, _inputs: Map<String, Value>) {}
 }
 
 // ---- State key constants (Java: `State` interface constants) ----
@@ -704,6 +716,15 @@ impl State for WorkflowStateCollection {
         let _ = self.workflow_state.update_by_id(&self.node_id, data);
         self.workflow_state.commit(Some(&self.node_id));
     }
+
+    // ---- full-commit overrides (C22; delegate to the inherent methods). ----
+
+    fn commit(&self) {
+        WorkflowStateCollection::commit(self)
+    }
+    fn commit_user_inputs(&self, inputs: Map<String, Value>) {
+        WorkflowStateCollection::commit_user_inputs(self, inputs)
+    }
 }
 
 // ============================= WorkflowCommitState ==========================
@@ -979,6 +1000,16 @@ impl State for WorkflowCommitState {
     }
     fn update_and_commit_workflow_state(&self, data: Map<String, Value>) {
         WorkflowCommitState::update_and_commit_workflow_state(self, data)
+    }
+
+    // ---- full-commit overrides (C22; the inherent wrappers sit just above
+    // in the delegated-base block). ----
+
+    fn commit(&self) {
+        WorkflowCommitState::commit(self)
+    }
+    fn commit_user_inputs(&self, inputs: Map<String, Value>) {
+        WorkflowCommitState::commit_user_inputs(self, inputs)
     }
 }
 

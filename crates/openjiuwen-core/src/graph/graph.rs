@@ -43,9 +43,42 @@
 //!   fails in Python, so it returns `&mut Self` bare.
 //! - **`get_nodes` lends the map** instead of copying it (graph.py:100-101);
 //!   the shared borrow grants the same no-external-mutation guarantee.
-//! - The `pregel`/`checkpointer`/`session` fields are written and read from
-//!   `compile` (C22, graph.py:258-264); they sit `#[allow(dead_code)]` until
-//!   then.
+//! - **`_session` late binding (C22).** Python's `after_step` closure reads
+//!   `self._session` at call time (graph.py:244), so a re-`compile` with a new
+//!   session retargets the callback of the already-built engine. Rust
+//!   reproduces this with a shared `Arc<Mutex<Option<_>>>` slot both the
+//!   struct and the closure hold.
+//! - **`compile` returns `Result`** (graph.py:239 has no explicit error path,
+//!   but Python propagates builder `KeyError`s — unregistered branch sources —
+//!   naturally); the builder's typed errors take that path.
+//! - **`InteractiveInput` travels as its serialized shape** (C22). Python's
+//!   `isinstance(inputs, InteractiveInput)` (graph.py:327) has no Value-level
+//!   equivalent; the exact-two-key rule
+//!   ([`InteractiveInput::is_serialized_shape`]) is the discriminator
+//!   (documented divergence in `interaction.rs`).
+//! - **`_invoke` returns `Value::Null`** — Python's `_invoke` never returns
+//!   the run result either (implicit `None`, graph.py:315-350); the workflow
+//!   layer reads outputs from state (workflow.py:527-529).
+//! - **Exception propagation after `post_workflow_execute`.** Python's
+//!   in-memory checkpointer re-raises the exception out of the hook
+//!   (inmemory.py:89); the Rust hook saves and returns `Ok` (`BaseError` is
+//!   not `Clone`), so `CompiledGraph` propagates the held error itself after
+//!   the hook succeeds.
+//! - **Cancellation.** Python's outer `except CancelledError` posts
+//!   `({}, None)` and re-raises; Rust's `GraphError::Cancelled` arm does the
+//!   same. The Python debug log ("Pregel execution cancelled") maps to the
+//!   `log` facade.
+//! - **Non-object user inputs are skipped** in `commit_user_inputs`: the
+//!   typed surface takes a `Map`, where Python's root `WorkflowState` would
+//!   crash inside `update_by_id` on a non-dict (untested upstream edge).
+//! - **GraphStore wiring.** Python wraps the checkpointer's store in the
+//!   `GraphStore` logging decorator (store/base.py:75); the Rust bridge is
+//!   [`SyncStoreAdapter`] (the sync→async seam) and the decorator's get/save
+//!   logging rides the `log` facade elsewhere. A checkpointer without a graph
+//!   store maps to `None` (Python's built-ins always carry one).
+//! - **`compile`'s `**kwargs` narrows to `context`** — the only kwarg
+//!   `Vertex.init` reads (vertex.py:90); the workflow layer passes it
+//!   positionally (workflow.py:524).
 //! - **CNF determinism (C21).** Python's `_resolve_barrier_groups` iterates
 //!   hash-randomised sets (`all_predecessors`, `branch_groups`), so the
 //!   result *list order* is nondeterministic per process; Rust pins
@@ -64,16 +97,22 @@
 //!   non-nested topologies), and nested hoisting gets Rust-native coverage.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use indexmap::{IndexMap, IndexSet};
 use serde_json::{json, Value};
 
-use crate::common::exception::{build_error_with_kv, BaseError, StatusCode};
-use crate::graph::executable::{Executable, Router};
-use crate::graph::pregel::constants::{END, START};
-use crate::graph::pregel::Pregel;
+use crate::common::exception::{build_error, build_error_with_kv, BaseError, StatusCode};
+use crate::graph::error::{GraphError, Interrupt};
+use crate::graph::executable::{Executable, ExecutableGraph, Router};
+use crate::graph::pregel::constants::{END, MAX_RECURSIVE_LIMIT, START, TASK_STATUS_INTERRUPT};
+use crate::graph::pregel::{
+    AfterStep, BarrierSource, EdgeEnd, EdgeStart, NodeFn, Pregel, PregelBuilder, PregelConfig,
+    PregelLoop, PregelRunOutcome,
+};
+use crate::graph::store::{Store, SyncStoreAdapter};
 use crate::graph::vertex::Vertex;
+use crate::session::interaction::InteractiveInput;
 use crate::session::internal::BaseSession;
 use crate::store::checkpoint::SharedCheckpointer;
 
@@ -112,12 +151,11 @@ impl EdgeSource {
 
 /// The user-facing graph assembler (Python `PregelGraph`, graph.py:57).
 ///
-/// Nodes, edges and branches accumulate here until `compile` (C22) hands
-/// them to [`PregelBuilder`](crate::graph::pregel::PregelBuilder).
+/// Nodes, edges and branches accumulate here until [`PregelGraph::compile`]
+/// hands them to [`PregelBuilder`](crate::graph::pregel::PregelBuilder).
 pub struct PregelGraph {
     /// Python `self.pregel` — the compiled engine, reused across `compile`
-    /// calls (graph.py:60/258-264; populated in C22).
-    #[allow(dead_code)] // read from C22 (`compile`/`CompiledGraph`)
+    /// calls (graph.py:60/258-264).
     pregel: Option<Arc<Pregel>>,
     /// Python `self.edges` — raw `(source, target)` pairs in registration
     /// order (graph.py:61).
@@ -133,12 +171,12 @@ pub struct PregelGraph {
     /// Python `self.branch_targets` (graph.py:65) — feeds the CNF reduction
     /// (C21).
     branch_targets: IndexMap<String, HashSet<String>>,
-    /// Python `self.checkpointer` (graph.py:66; populated in C22).
-    #[allow(dead_code)] // read from C22 (`compile`)
+    /// Python `self.checkpointer` (graph.py:66) — captured at first compile.
     checkpointer: Option<SharedCheckpointer>,
-    /// Python `self._session` (graph.py:67; populated in C22).
-    #[allow(dead_code)] // read from C22 (`compile`)
-    session: Option<Arc<dyn BaseSession>>,
+    /// Python `self._session` (graph.py:67) — read at call time by
+    /// `after_step` (the late-binding divergence in the module docs), so it
+    /// is a shared slot instead of a plain field.
+    session: Arc<Mutex<Option<Arc<dyn BaseSession>>>>,
 }
 
 impl PregelGraph {
@@ -152,7 +190,7 @@ impl PregelGraph {
             branches: IndexMap::new(),
             branch_targets: IndexMap::new(),
             checkpointer: None,
-            session: None,
+            session: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -451,12 +489,348 @@ impl PregelGraph {
             result
         }
     }
+
+    // ---- compile (graph.py:239-307) ----
+
+    /// Python `compile` (graph.py:239-265) — init every vertex, then (first
+    /// call only) build the engine and capture the checkpointer; re-compiles
+    /// keep the built engine and rebind the after-step session slot.
+    ///
+    /// Returns `Result` where Python propagates builder `KeyError`s
+    /// (unregistered branch sources) implicitly — the module docs.
+    pub fn compile(
+        &mut self,
+        session: Arc<dyn BaseSession>,
+        context: Option<Value>,
+    ) -> Result<CompiledGraph, BaseError> {
+        for vertex in self.nodes.values() {
+            vertex.init(session.clone(), context.clone());
+        }
+
+        // `after_step` (graph.py:243-256) — commit the CURRENT session's
+        // state after each super-step (the late-binding slot), then the
+        // GRAPH_SUPER_STEP_END debug log. Python's `loop.config['ns']`
+        // indexes directly; the Rust field access cannot miss.
+        let slot = self.session.clone();
+        let after_step: AfterStep = Arc::new(move |loop_: &PregelLoop| {
+            if let Ok(guard) = slot.lock() {
+                if let Some(session) = guard.as_ref() {
+                    session.state().commit();
+                }
+            }
+            log::debug!(
+                target: "openjiuwen::graph",
+                "Finished to run graph super-step [{}], graph_id='{}', session_id='{}', \
+                 ns='{}', active_nodes={:?}",
+                loop_.step(),
+                loop_.config().ns.as_deref().unwrap_or(""),
+                loop_.config().session_id.as_deref().unwrap_or(""),
+                loop_.config().ns.as_deref().unwrap_or(""),
+                loop_.active_nodes()
+            );
+            Box::pin(async {})
+        });
+
+        let pregel: Arc<Pregel> = match &self.pregel {
+            Some(p) => p.clone(),
+            None => {
+                self.checkpointer = session.checkpointer().cloned();
+                // Python `GraphStore(checkpointer.graph_store())` — the
+                // logging decorator wrapping the checkpointer's store
+                // (module docs for the bridge/divergence).
+                let store: Option<Arc<dyn Store>> = self
+                    .checkpointer
+                    .as_ref()
+                    .and_then(|cp| cp.graph_store())
+                    .map(|gs| Arc::new(SyncStoreAdapter(gs)) as Arc<dyn Store>);
+                let built = Arc::new(self.compile_inner(store, Some(after_step))?);
+                self.pregel = Some(built.clone());
+                built
+            }
+        };
+        // Python `self._session = session` — both branches (graph.py:263/265).
+        if let Ok(mut guard) = self.session.lock() {
+            *guard = Some(session);
+        }
+        Ok(CompiledGraph {
+            pregel,
+            checkpointer: self.checkpointer.clone(),
+        })
+    }
+
+    /// Python `_compile` (graph.py:267-303) — three steps: collect barrier
+    /// sources per waits-target (a list source contributes one singleton
+    /// group **per element**), CNF-resolve the groups, then hand everything
+    /// to [`PregelBuilder`]. Renamed without the Python underscore prefix
+    /// (same as C21's `resolve_barrier_groups`).
+    fn compile_inner(
+        &self,
+        graph_store: Option<Arc<dyn Store>>,
+        step_callback: Option<AfterStep>,
+    ) -> Result<Pregel, BaseError> {
+        let mut edges: Vec<(EdgeSource, String)> = Vec::new();
+        // Python `sources: dict[str, list[set[str]]]`; `IndexMap` keeps
+        // first-encounter order (the C21 determinism divergence).
+        let mut sources: IndexMap<String, Vec<HashSet<String>>> = IndexMap::new();
+        let mut builder = PregelBuilder::new();
+        for (node_id, vertex) in &self.nodes {
+            let func: Arc<dyn NodeFn> = vertex.clone();
+            builder.add_node(node_id.clone(), func);
+        }
+
+        // Step 1 (graph.py:277-289): waits-targets collect their sources as
+        // singleton groups; everything else stays a plain edge.
+        for (source, target) in &self.edges {
+            if self.waits.contains(target) {
+                let groups = sources.entry(target.clone()).or_default();
+                match source {
+                    EdgeSource::Single(s) => groups.push(HashSet::from([s.clone()])),
+                    EdgeSource::Many(list) => {
+                        for s in list {
+                            groups.push(HashSet::from([s.clone()]));
+                        }
+                    }
+                }
+            } else {
+                edges.push((source.clone(), target.clone()));
+            }
+        }
+
+        // Step 2 (graph.py:291-295): resolve mutually exclusive predecessors
+        // into CNF OR-groups.
+        for (target, group_list) in sources.iter_mut() {
+            *group_list = self.resolve_barrier_groups(target, group_list.clone());
+        }
+
+        // Step 3 (graph.py:297-299): singleton groups degrade to bare
+        // senders; multi-element groups stay OR-groups.
+        for (target, groups) in &sources {
+            let start: Vec<BarrierSource> = groups
+                .iter()
+                .map(|g| match (g.len(), g.iter().next()) {
+                    (1, Some(only)) => BarrierSource::Single(only.clone()),
+                    _ => BarrierSource::Or(g.iter().cloned().collect()),
+                })
+                .collect();
+            builder.add_edge(EdgeStart::Barrier(start), EdgeEnd::Node(target.clone()))?;
+        }
+        // Plain edges pass through (graph.py:300-301). A list source (e.g.
+        // the synthetic `[START] → x` of `start_node`) becomes a barrier of
+        // singletons in the builder (builder.py:40-46) — same in both
+        // languages.
+        for (source, target) in &edges {
+            let start = match source {
+                EdgeSource::Single(s) => EdgeStart::Node(s.clone()),
+                EdgeSource::Many(list) => EdgeStart::Barrier(
+                    list.iter()
+                        .map(|s| BarrierSource::Single(s.clone()))
+                        .collect(),
+                ),
+            };
+            builder.add_edge(start, EdgeEnd::Node(target.clone()))?;
+        }
+        // Branch routers (graph.py:303-304; router names dropped — module
+        // docs).
+        for (start, routers) in &self.branches {
+            for router in routers {
+                builder.add_branch(start, router.clone())?;
+            }
+        }
+        Ok(builder.build(graph_store, step_callback))
+    }
+
+    /// Python `reset` (graph.py:305-307) — reset every vertex. Python is
+    /// `async` only to await the cancelled Future; the Rust [`Vertex::reset`]
+    /// subsumes that bookkeeping synchronously (vertex.rs docs).
+    pub fn reset(&self) {
+        for vertex in self.nodes.values() {
+            vertex.reset();
+        }
+    }
+}
+
+// ---- CompiledGraph (graph.py:310-358) ----
+
+/// The runnable graph `compile` returns (Python `CompiledGraph`,
+/// `ExecutableGraph` subclass) — the engine plus the checkpointer captured
+/// at first compile.
+pub struct CompiledGraph {
+    pregel: Arc<Pregel>,
+    /// Python types this non-Optional; `BaseSession::checkpointer` is
+    /// `Option` in Rust, so the pre/post hooks are skipped when absent.
+    checkpointer: Option<SharedCheckpointer>,
+}
+
+impl CompiledGraph {
+    /// Python `__init__(self, pregel, checkpointer)` (graph.py:312-315).
+    pub fn new(pregel: Arc<Pregel>, checkpointer: Option<SharedCheckpointer>) -> Self {
+        Self {
+            pregel,
+            checkpointer,
+        }
+    }
+}
+
+/// Python `{TASK_STATUS_INTERRUPT: e.value}` — `e.value` is
+/// `Interrupt | tuple[Interrupt, ...] | None`: one interrupt passes through
+/// bare, several become an array, none becomes null.
+fn interrupt_value(vs: Vec<Interrupt>) -> Value {
+    if vs.is_empty() {
+        Value::Null
+    } else if vs.len() == 1 {
+        // len==1 guarantees Some; the miss arm keeps it panic-free.
+        match vs.into_iter().next() {
+            Some(first) => first.into_value(),
+            None => Value::Null,
+        }
+    } else {
+        Value::Array(vs.into_iter().map(Interrupt::into_value).collect())
+    }
+}
+
+#[async_trait::async_trait]
+impl Executable for CompiledGraph {}
+
+#[async_trait::async_trait]
+impl ExecutableGraph for CompiledGraph {
+    /// Python `_invoke` (graph.py:315-350).
+    async fn _invoke(
+        &self,
+        inputs: Option<Value>,
+        session: Arc<dyn BaseSession>,
+        config: Option<Value>,
+    ) -> Result<Value, GraphError> {
+        let session_id = session.session_id().to_string();
+        let workflow_id = session.workflow_id().to_string();
+
+        // Python `is_main = config is None` (graph.py:320-322): a main run
+        // builds the default config; a sub-workflow run receives the caller's
+        // PregelConfig through the Value envelope (Python passes the live
+        // object through the invoke kwargs).
+        let (is_main, run_config): (bool, PregelConfig) = match config {
+            None => (
+                true,
+                PregelConfig {
+                    session_id: Some(session_id.clone()),
+                    ns: Some(workflow_id.clone()),
+                    recursion_limit: Some(MAX_RECURSIVE_LIMIT),
+                    parent_ns: None,
+                },
+            ),
+            Some(v) => match serde_json::from_value::<PregelConfig>(v) {
+                Ok(c) => (false, c),
+                Err(e) => {
+                    return Err(GraphError::Execution(build_error(
+                        StatusCode::Error,
+                        format!("invalid PregelConfig in invoke envelope: {e}"),
+                    )))
+                }
+            },
+        };
+
+        if is_main {
+            if let Some(cp) = &self.checkpointer {
+                cp.pre_workflow_execute(session.as_checkpoint_session(), inputs.as_ref())
+                    .map_err(GraphError::Execution)?;
+            }
+        }
+        // Python `if not isinstance(inputs, InteractiveInput)` — the shape
+        // discriminator stands in for isinstance (module docs). Python calls
+        // `commit_user_inputs(None)` on absent inputs and the impl
+        // early-returns; skipping here is the same observable behavior.
+        if let Some(v) = &inputs {
+            if !InteractiveInput::is_serialized_shape(v) {
+                if let Some(map) = v.as_object() {
+                    session.state().commit_user_inputs(map.clone());
+                }
+            }
+        }
+
+        let mut exception: Option<GraphError> = None;
+        let mut result: Option<Value> = None;
+        match self.pregel.run(Some(run_config)).await {
+            Ok(PregelRunOutcome::Completed) => {
+                result = Some(json!({}));
+            }
+            Ok(PregelRunOutcome::Interrupted(vs)) => {
+                result = Some(json!({ TASK_STATUS_INTERRUPT: interrupt_value(vs) }));
+            }
+            Err(GraphError::Cancelled) => {
+                // Python: the inner handler debug-logs + re-raises; the outer
+                // handler posts `({}, None)` and re-raises (graph.py:330-335,
+                // 344-348).
+                log::debug!(
+                    target: "openjiuwen::graph",
+                    "Pregel execution cancelled, session_id='{}', workflow_id='{}', cancelled=true",
+                    session_id,
+                    workflow_id
+                );
+                if is_main {
+                    if let Some(cp) = &self.checkpointer {
+                        cp.post_workflow_execute(
+                            session.as_checkpoint_session(),
+                            Some(&json!({})),
+                            None,
+                        )
+                        .map_err(GraphError::Execution)?;
+                    }
+                }
+                return Err(GraphError::Cancelled);
+            }
+            Err(e) => {
+                exception = Some(e);
+            }
+        }
+
+        // Python graph.py:337-341: `if is_main: post(...)` / `elif exception
+        // is not None: raise` — the non-main path does NOT post.
+        if is_main {
+            // The hook's BaseError view: `Execution` borrows the original;
+            // the other variants synthesize a summary error (Python passes
+            // the live exception object; the hook only tests presence).
+            let owned_exc: Option<BaseError> = match &exception {
+                Some(GraphError::Execution(_)) => None,
+                Some(other) => Some(build_error(StatusCode::Error, format!("{other}"))),
+                None => None,
+            };
+            let exc_ref: Option<&BaseError> = match &exception {
+                Some(GraphError::Execution(be)) => Some(be),
+                Some(_) => owned_exc.as_ref(),
+                None => None,
+            };
+            if let Some(cp) = &self.checkpointer {
+                cp.post_workflow_execute(
+                    session.as_checkpoint_session(),
+                    result.as_ref(),
+                    exc_ref,
+                )
+                .map_err(GraphError::Execution)?;
+                // Python's hook re-raises the saved exception (inmemory.py:89);
+                // the Rust hook returns Ok — the caller propagates (module
+                // docs).
+            }
+        }
+        // Covers both the non-main `raise exception` and the post-hook
+        // re-raise of the is_main path.
+        if let Some(e) = exception {
+            return Err(e);
+        }
+        // Python `_invoke` implicitly returns None — the run result goes only
+        // to `post_workflow_execute`; outputs are read from state
+        // (workflow.py:527-529). Faithful: `Value::Null`.
+        Ok(Value::Null)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::constants::{CONFIG_KEY, INPUTS_KEY};
     use crate::graph::pregel::router::FnSelector;
+    use crate::session::state_traits::{
+        InMemoryState, RecoverableState, State, WorkflowCommitState,
+    };
+    use serde_json::Map;
 
     /// Minimal `Executable` double — every `on_*` has an `Err` default
     /// (C14), and the assembly API never invokes the node.
@@ -471,6 +845,11 @@ mod tests {
 
     fn router() -> Router {
         Arc::new(FnSelector(|| vec!["b".to_string()]))
+    }
+
+    /// The CNF fixtures' branch router — always picks the "x" arm.
+    fn x_router() -> Router {
+        Arc::new(FnSelector(|| vec!["x".to_string()]))
     }
 
     /// `Result::expect_err` needs `&mut PregelGraph: Debug`; the C19
@@ -921,5 +1300,324 @@ mod tests {
         // b→end rides a barrier edge: not followed.
         assert_eq!(g.forward_reachable("b"), set(&["b"]));
         assert_eq!(g.forward_reachable("a"), set(&["a", "b"]));
+    }
+
+    // ---- C22: compile / CompiledGraph (graph.py:239-358) ----
+
+    /// A recording component: appends its node id to a shared trace when the
+    /// engine invokes it (the vertex's `post_invoke` writes the returned
+    /// value into state, so no explicit `set_outputs` is needed).
+    struct RecordingExecutable {
+        node_id: String,
+        trace: Arc<Mutex<Vec<String>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl Executable for RecordingExecutable {
+        async fn on_invoke(
+            &self,
+            _inputs: Value,
+            _session: Arc<dyn BaseSession>,
+            _ctx: Option<&Value>,
+        ) -> Result<Value, GraphError> {
+            if let Ok(mut t) = self.trace.lock() {
+                t.push(self.node_id.clone());
+            }
+            Ok(json!({ "node": self.node_id }))
+        }
+    }
+
+    fn recording(node_id: &str, trace: &Arc<Mutex<Vec<String>>>) -> Arc<dyn Executable> {
+        Arc::new(RecordingExecutable {
+            node_id: node_id.to_string(),
+            trace: trace.clone(),
+        })
+    }
+
+    fn trace_snapshot(trace: &Arc<Mutex<Vec<String>>>) -> Vec<String> {
+        trace.lock().expect("trace lock").clone()
+    }
+
+    /// Session double modeled on internal.rs's `TestBaseSession`, but with
+    /// `create_node_state` returning a real child state (WorkflowSession's
+    /// behavior, internal.rs:727-728) so per-node io partitions work —
+    /// `cfg(test)` items don't cross modules, hence the local copy.
+    struct GraphSession {
+        session_id: String,
+        workflow_id: String,
+        config: Arc<crate::session::config::Config>,
+        state: Arc<WorkflowCommitState>,
+        callback_manager: Arc<crate::session::callback::CallbackManager>,
+    }
+
+    impl GraphSession {
+        fn arc(id: &str) -> Arc<dyn BaseSession> {
+            Arc::new(Self {
+                session_id: id.to_string(),
+                workflow_id: id.to_string(),
+                config: Arc::new(crate::session::config::Config::new()),
+                state: Arc::new(InMemoryState::create_empty()),
+                callback_manager: Arc::new(crate::session::callback::CallbackManager::new()),
+            })
+        }
+    }
+
+    impl crate::store::checkpoint::CheckpointSession for GraphSession {
+        fn session_id(&self) -> &str {
+            &self.session_id
+        }
+        fn state_map(&self) -> Map<String, Value> {
+            self.state.get_state()
+        }
+        fn set_state_map(&self, state: Map<String, Value>) {
+            self.state.set_state(state)
+        }
+        fn update_state(&self, data: Map<String, Value>) -> Result<(), BaseError> {
+            self.state.update(data)
+        }
+        fn force_delete_workflow_state(&self) -> bool {
+            self.config.force_delete_workflow_state()
+        }
+        fn workflow_id(&self) -> &str {
+            &self.workflow_id
+        }
+    }
+
+    impl BaseSession for GraphSession {
+        fn tracer(&self) -> Option<&crate::session::tracer::tracer::Tracer> {
+            None
+        }
+        fn stream_writer_manager(&self) -> Option<&crate::session::stream_emitter::StreamWriterManager> {
+            None
+        }
+        fn callback_manager(&self) -> &crate::session::callback::CallbackManager {
+            &self.callback_manager
+        }
+        fn checkpointer(&self) -> Option<&SharedCheckpointer> {
+            None
+        }
+        fn config(&self) -> &crate::session::config::Config {
+            &self.config
+        }
+        fn state(&self) -> &dyn State {
+            &*self.state
+        }
+        fn shared_state(&self) -> Arc<dyn State> {
+            self.state.clone()
+        }
+        fn create_node_state(&self, node_id: &str, parent_id: &str) -> Option<Arc<dyn State>> {
+            Some(Arc::new(self.state.create_node_state(node_id, parent_id)))
+        }
+        fn as_checkpoint_session(&self) -> &dyn crate::store::checkpoint::CheckpointSession {
+            self
+        }
+    }
+
+    fn linear_graph(trace: &Arc<Mutex<Vec<String>>>) -> PregelGraph {
+        let mut g = PregelGraph::new();
+        g.add_node("a", recording("a", trace), false)
+            .expect("add_node");
+        g.start_node("a").expect("start_node");
+        g.end_node("a").expect("end_node");
+        g
+    }
+
+    #[test]
+    fn compile_inits_every_vertex() {
+        // has_call is false until init reads the node spec (vertex.py:97).
+        let trace: Arc<Mutex<Vec<String>>> = Arc::default();
+        let mut g = linear_graph(&trace);
+        assert!(!g.get_nodes()["a"].has_call());
+        g.compile(GraphSession::arc("s1"), None).expect("compile");
+        assert!(g.get_nodes()["a"].has_call());
+        assert_eq!(
+            g.get_nodes()["a"].component_ability(),
+            vec![crate::graph::io::ComponentAbility::Invoke]
+        );
+    }
+
+    #[test]
+    fn compile_rejects_unregistered_branch_source() {
+        // Python: builder.add_branch KeyErrors on an unregistered source —
+        // compile's typed error path (module docs).
+        let trace: Arc<Mutex<Vec<String>>> = Arc::default();
+        let mut g = linear_graph(&trace);
+        g.add_conditional_edges("ghost", router()).expect("add_conditional_edges");
+        let err = match g.compile(GraphSession::arc("s1"), None) {
+            Ok(_) => panic!("expected an error"),
+            Err(e) => e,
+        };
+        // The builder's attach_router error (builder.rs edge_invalid).
+        assert_eq!(err.status(), StatusCode::PregelGraphEdgeInvalid);
+    }
+
+    #[test]
+    fn recompile_reuses_pregel_and_rebinds_the_session_slot() {
+        // graph.py:258-264: the second compile keeps the built engine and
+        // only rebinds `self._session` (the late-binding slot).
+        let trace: Arc<Mutex<Vec<String>>> = Arc::default();
+        let mut g = linear_graph(&trace);
+        let s1 = GraphSession::arc("s1");
+        let c1 = g.compile(s1, None).expect("compile 1");
+        let s2 = GraphSession::arc("s2");
+        let c2 = g.compile(s2.clone(), None).expect("compile 2");
+        assert!(
+            Arc::ptr_eq(&c1.pregel, &c2.pregel),
+            "re-compile must reuse the built engine"
+        );
+        let slot = g.session.lock().expect("session lock");
+        let bound = slot.as_ref().expect("slot holds a session");
+        assert!(
+            Arc::ptr_eq(bound, &s2),
+            "the after_step slot must point at the newest session"
+        );
+    }
+
+    #[test]
+    fn reset_resets_every_vertex() {
+        // Python reset (graph.py:305-307) delegates to Vertex.reset; the
+        // per-vertex behavior is covered in vertex.rs — here just the loop.
+        let trace: Arc<Mutex<Vec<String>>> = Arc::default();
+        let g = linear_graph(&trace);
+        g.reset();
+        assert!(trace_snapshot(&trace).is_empty());
+    }
+
+    #[test]
+    fn interrupt_value_shapes_match_python() {
+        // None / bare Interrupt / tuple of Interrupts (base.py:18).
+        assert_eq!(interrupt_value(Vec::new()), Value::Null);
+        assert_eq!(
+            interrupt_value(vec![Interrupt::new(json!("stop"))]),
+            json!("stop")
+        );
+        assert_eq!(
+            interrupt_value(vec![
+                Interrupt::new(json!("a")),
+                Interrupt::new(json!("b"))
+            ]),
+            json!(["a", "b"])
+        );
+    }
+
+    #[tokio::test]
+    async fn invoke_rejects_a_non_object_config_envelope() {
+        // Python passes the config object through to pregel.run, where a
+        // non-dict crashes inner-config creation; the typed surface errors
+        // up front (module docs).
+        let trace: Arc<Mutex<Vec<String>>> = Arc::default();
+        let mut g = linear_graph(&trace);
+        let session = GraphSession::arc("wf-bad-cfg");
+        let compiled = g.compile(session.clone(), None).expect("compile");
+        let err = match compiled
+            .invoke(json!({INPUTS_KEY: null, CONFIG_KEY: 42}), session)
+            .await
+        {
+            Ok(_) => panic!("expected an error"),
+            Err(e) => e,
+        };
+        assert!(matches!(err, GraphError::Execution(_)));
+        assert!(trace_snapshot(&trace).is_empty(), "the graph must not run");
+    }
+
+    #[tokio::test]
+    async fn interactive_shape_inputs_skip_commit_user_inputs() {
+        // graph.py:327: an InteractiveInput resume does not seed the state.
+        let trace: Arc<Mutex<Vec<String>>> = Arc::default();
+        let mut g = linear_graph(&trace);
+        let session = GraphSession::arc("wf-ii");
+        let compiled = g.compile(session.clone(), None).expect("compile");
+        let ii = InteractiveInput::from_raw(json!("resume")).expect("interactive");
+        let out = compiled
+            .invoke(json!({INPUTS_KEY: ii.to_value(), CONFIG_KEY: null}), session)
+            .await
+            .expect("invoke");
+        assert_eq!(out, Value::Null);
+        // The node still ran; only the input commit is skipped.
+        assert_eq!(trace_snapshot(&trace), vec!["a".to_string()]);
+    }
+
+    /// ★ 里程碑（设计稿 §11.7.6）：Rust 能 compile + run 一张最简线性图，
+    /// 端到端跑通 —— PregelGraph 装配 → compile → CompiledGraph::invoke →
+    /// 真 Pregel 引擎执行 → outputs 落 state（workflow.py:527-529 的消费方式）。
+    #[tokio::test]
+    async fn milestone_compiles_and_runs_a_minimal_linear_graph_end_to_end() {
+        let trace: Arc<Mutex<Vec<String>>> = Arc::default();
+        let mut g = linear_graph(&trace);
+        let session = GraphSession::arc("wf-e2e");
+        let compiled = g.compile(session.clone(), None).expect("compile");
+        // The main-workflow envelope (workflow.py:527): config null → is_main.
+        let out = compiled
+            .invoke(json!({INPUTS_KEY: {"x": 1}, CONFIG_KEY: null}), session.clone())
+            .await
+            .expect("invoke");
+        // Python _invoke implicitly returns None (module docs).
+        assert_eq!(out, Value::Null);
+        assert_eq!(
+            trace_snapshot(&trace),
+            vec!["a".to_string()],
+            "the node ran exactly once"
+        );
+        // Outputs land in state under the node id — what after_step's commit
+        // flushed and what the workflow layer reads.
+        assert_eq!(session.state().get_outputs(Some("a")), Some(json!({"node": "a"})));
+    }
+
+    /// CNF through the real engine (C21's reduction wired by compile): a
+    /// branch's mutually-exclusive predecessors merge into one OR-group, so
+    /// the wait_for_all node fires after EITHER branch arm — not both.
+    #[tokio::test]
+    async fn compile_runs_branch_barrier_cnf_end_to_end() {
+        let trace: Arc<Mutex<Vec<String>>> = Arc::default();
+        let mut g = PregelGraph::new();
+        for (id, wait) in [("b1", false), ("x", false), ("y", false), ("c", true)] {
+            g.add_node(id, recording(id, &trace), wait).expect("add_node");
+        }
+        g.start_node("b1").expect("start_node");
+        g.add_conditional_edges("b1", x_router()).expect("add_conditional_edges");
+        g.register_branch_targets("b1", set(&["x", "y"]));
+        g.add_edge(EdgeSource::Single("x".to_string()), "c")
+            .expect("x→c");
+        g.add_edge(EdgeSource::Single("y".to_string()), "c")
+            .expect("y→c");
+        g.end_node("c").expect("end_node");
+
+        let session = GraphSession::arc("wf-cnf");
+        let compiled = g.compile(session, None).expect("compile");
+        compiled
+            .invoke(json!({INPUTS_KEY: null, CONFIG_KEY: null}), GraphSession::arc("wf-cnf"))
+            .await
+            .expect("invoke");
+        // router() picks "x"; the OR-group {x,y} is satisfied by x alone, so
+        // c runs (and y never does).
+        assert_eq!(trace_snapshot(&trace), vec!["b1", "x", "c"]);
+    }
+
+    /// The control case: without `register_branch_targets` there is no CNF
+    /// merge, x and y stay separate AND-groups, and c waits for a message
+    /// from y that never comes — the graph ends without running c.
+    #[tokio::test]
+    async fn barrier_without_cnf_waits_for_both_arms() {
+        let trace: Arc<Mutex<Vec<String>>> = Arc::default();
+        let mut g = PregelGraph::new();
+        for (id, wait) in [("b1", false), ("x", false), ("y", false), ("c", true)] {
+            g.add_node(id, recording(id, &trace), wait).expect("add_node");
+        }
+        g.start_node("b1").expect("start_node");
+        g.add_conditional_edges("b1", x_router()).expect("add_conditional_edges");
+        // NOTE: no register_branch_targets — no OR-group merge.
+        g.add_edge(EdgeSource::Single("x".to_string()), "c")
+            .expect("x→c");
+        g.add_edge(EdgeSource::Single("y".to_string()), "c")
+            .expect("y→c");
+        g.end_node("c").expect("end_node");
+
+        let session = GraphSession::arc("wf-barrier");
+        let compiled = g.compile(session, None).expect("compile");
+        compiled
+            .invoke(json!({INPUTS_KEY: null, CONFIG_KEY: null}), GraphSession::arc("wf-barrier"))
+            .await
+            .expect("invoke");
+        assert_eq!(trace_snapshot(&trace), vec!["b1", "x"]);
     }
 }

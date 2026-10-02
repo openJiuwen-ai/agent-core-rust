@@ -35,7 +35,7 @@ graph/executable.py	graph/executable.rs	aligned
 graph/base.py	graph/executable.rs	aligned
 graph/atomic_node.py	graph/executable.rs	aligned
 graph/vertex.py	graph/vertex.rs	aligned
-graph/graph.py	graph/graph.rs	planned
+graph/graph.py	graph/graph.rs	aligned
 graph/graph_state.py	-	noport
 
 # ===== graph/stream_actor（阶段 4）=====

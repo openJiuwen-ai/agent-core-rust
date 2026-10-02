@@ -47,7 +47,10 @@ pub struct InMemoryCheckpointer {
     /// `session_id -> {workflow_id}` (Java `sessionToWorkflowIds`).
     session_to_workflow_ids: Mutex<HashMap<String, HashSet<String>>>,
     /// Graph checkpoint store (Java `graphStore = new InMemoryStore()`).
-    graph_store: InMemoryStore,
+    /// `Arc` so [`Checkpointer::graph_store`] can hand out the shared
+    /// instance (C22; the field comment in the module docs still applies —
+    /// it is Java's `new InMemoryStore()`).
+    graph_store: Arc<InMemoryStore>,
 }
 
 impl InMemoryCheckpointer {
@@ -59,7 +62,7 @@ impl InMemoryCheckpointer {
             workflow_state_blobs: Mutex::new(HashMap::new()),
             workflow_update_blobs: Mutex::new(HashMap::new()),
             session_to_workflow_ids: Mutex::new(HashMap::new()),
-            graph_store: InMemoryStore::new(),
+            graph_store: Arc::new(InMemoryStore::new()),
         }
     }
 
@@ -642,8 +645,8 @@ impl Checkpointer for InMemoryCheckpointer {
         self.save_agent_state(session)
     }
 
-    fn graph_store(&self) -> Option<&dyn GraphStore> {
-        Some(&self.graph_store)
+    fn graph_store(&self) -> Option<Arc<dyn GraphStore>> {
+        Some(self.graph_store.clone())
     }
 }
 

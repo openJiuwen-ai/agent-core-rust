@@ -306,7 +306,14 @@ pub trait Checkpointer: Send + Sync {
     /// Graph store for workflow-graph checkpoints (Java `graphStore()`). Default
     /// `None` (backends without graph storage return no store); `InMemory` /
     /// `Persistence` override to return their graph store.
-    fn graph_store(&self) -> Option<&dyn GraphStore> {
+    ///
+    /// Returns an owned `Arc` (C22): the graph compile path wraps the store in
+    /// a `SyncStoreAdapter` that the engine holds across awaits — a borrow
+    /// cannot survive that. Python hands the store object to
+    /// `GraphStore(saver)` the same way (graph.py:261); a checkpointer
+    /// without graph storage maps to `None` there too (Python's built-ins all
+    /// carry one, so the `None` case is Rust-typed only).
+    fn graph_store(&self) -> Option<Arc<dyn GraphStore>> {
         None
     }
 }

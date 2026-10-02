@@ -66,8 +66,9 @@ pub use store::{GraphState, GraphStore, GraphStoreState, InMemoryStore};
 pub use stream_actor::{ActorManager, StreamActorManager};
 pub use stream_topology::StreamTopology;
 pub use vertex::Vertex;
-// The user-facing assembler (C20, `graph.py` part 1).
-pub use graph::{EdgeSource, PregelGraph};
+// The user-facing assembler (C20, `graph.py` part 1) + its runnable wrapper
+// (C22, `graph.py` part 3 — compile/CompiledGraph).
+pub use graph::{CompiledGraph, EdgeSource, PregelGraph};
 
 // ---- PregelConstants (Python `core.graph.pregel.constants`) ----
 //

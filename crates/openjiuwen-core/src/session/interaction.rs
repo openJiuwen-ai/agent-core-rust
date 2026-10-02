@@ -92,6 +92,39 @@ impl InteractiveInput {
     pub fn raw_inputs(&self) -> Option<&Value> {
         self.raw_inputs.as_ref()
     }
+
+    // ---- Value-envelope surface (C22) ----
+    //
+    // Python passes a live `InteractiveInput` object through the graph/
+    // workflow `invoke` envelope and discriminates it with `isinstance`
+    // (graph.py:327, workflow.py:747). The Rust envelope is a serde `Value`
+    // with no type tag, so the object travels as its serialized shape and
+    // the exact-two-key rule below is the discriminator. A plain inputs dict
+    // that happens to carry exactly `user_inputs` + `raw_inputs` is
+    // indistinguishable — accepted divergence (a typed object channel would
+    // change every `Executable` signature).
+
+    /// Serialize to the wire shape (always exactly `{user_inputs, raw_inputs}`
+    /// — serde emits both fields; `raw_inputs` may be null).
+    pub fn to_value(&self) -> Value {
+        serde_json::to_value(self).unwrap_or(Value::Null)
+    }
+
+    /// Whether `v` carries the serialized [`InteractiveInput`] shape — the
+    /// `isinstance` stand-in for Value envelopes.
+    pub fn is_serialized_shape(v: &Value) -> bool {
+        match v.as_object() {
+            Some(m) => {
+                m.len() == 2 && m.contains_key("user_inputs") && m.contains_key("raw_inputs")
+            }
+            None => false,
+        }
+    }
+
+    /// Parse back from the wire shape (round-trips [`Self::to_value`]).
+    pub fn from_value(v: Value) -> Option<Self> {
+        serde_json::from_value(v).ok()
+    }
 }
 
 /// Interaction output payload written to the stream + carried by interrupts.
@@ -831,6 +864,50 @@ mod tests {
         let err = ii.update("id", Value::Null).unwrap_err();
         assert_eq!(err.status(), StatusCode::InteractionInputInvalid);
         assert!(err.message().contains("value is none or node_id is none"));
+    }
+
+    // ---- Value-envelope surface (C22) ----
+
+    #[test]
+    fn interactive_input_value_roundtrip_and_shape() {
+        // Empty instance: both keys present, raw_inputs null.
+        let ii = InteractiveInput::new();
+        let v = ii.to_value();
+        assert_eq!(v, json!({"user_inputs": {}, "raw_inputs": null}));
+        assert!(InteractiveInput::is_serialized_shape(&v));
+        let back = InteractiveInput::from_value(v.clone()).unwrap();
+        assert_eq!(back.user_inputs().len(), 0);
+        assert_eq!(back.raw_inputs(), None);
+
+        // Bound form round-trips (raw_inputs and user_inputs are mutually
+        // exclusive — `update` rejects a raw conflict — so each form is
+        // exercised on its own instance).
+        let mut ii2 = InteractiveInput::new();
+        ii2.update("comp1", json!("v1")).unwrap();
+        let v2 = ii2.to_value();
+        assert!(InteractiveInput::is_serialized_shape(&v2));
+        let back2 = InteractiveInput::from_value(v2).unwrap();
+        assert_eq!(back2.raw_inputs(), None);
+        assert_eq!(back2.user_inputs().get("comp1"), Some(&json!("v1")));
+
+        let ii3 = InteractiveInput::from_raw(json!("first")).unwrap();
+        let v3 = ii3.to_value();
+        assert!(InteractiveInput::is_serialized_shape(&v3));
+        let back3 = InteractiveInput::from_value(v3).unwrap();
+        assert_eq!(back3.raw_inputs(), Some(&json!("first")));
+    }
+
+    #[test]
+    fn interactive_input_shape_detection_rejects_non_shapes() {
+        // Missing / extra keys, arrays, scalars — all not the shape.
+        assert!(!InteractiveInput::is_serialized_shape(&json!({"user_inputs": {}})));
+        assert!(!InteractiveInput::is_serialized_shape(
+            &json!({"user_inputs": {}, "raw_inputs": null, "extra": 1})
+        ));
+        assert!(!InteractiveInput::is_serialized_shape(&json!([])));
+        assert!(!InteractiveInput::is_serialized_shape(&Value::Null));
+        // A plain inputs dict does not collide.
+        assert!(!InteractiveInput::is_serialized_shape(&json!({"x": 1})));
     }
 
     #[test]
