@@ -17,6 +17,18 @@
 //! `stream_source_groups` field, and multi-interrupt — so Java is used for
 //! cross-checking only.
 //!
+//! # Layout (phase 6)
+//!
+//! - [`base`] — `workflow/base.py` (C23): `WorkflowCard`, chunk/state
+//!   vocabulary, `WorkflowOutput`, `generate_workflow_key`.
+//! - [`config`] — `workflow/workflow_config.py` (C23): typed `WorkflowSpec`
+//!   (replaces the Java-opaque `Value`-map skeleton) + `WorkflowConfig`; the
+//!   node-execution types (`CompIOConfig`/`ExceptionConfig`/`NodeSpec`)
+//!   re-export from [`crate::graph::io`].
+//! - `engine.rs` (C24/C25) — `_workflow.py`'s topology/ability machinery.
+//! - `workflow.rs` — `workflow.py`'s `Workflow` facade (C27/C28).
+//! - `components/` (C26, C29-C36) — the component library.
+//!
 //! # Dependency rule
 //!
 //! `workflow` depends on `graph` (one-way). The only reverse-shaped edge — the
@@ -25,18 +37,17 @@
 //! direction exactly. Executing-surface types (`ComponentAbility` /
 //! `CompIOConfig`) live in [`crate::graph::io`], not here.
 
-pub mod workflow_config;
-pub mod workflow_spec;
+pub mod base;
+pub mod config;
 
-pub use workflow_config::WorkflowConfig;
-pub use workflow_spec::WorkflowSpec;
+pub use base::{
+    generate_workflow_key, WorkflowCard, WorkflowChunkType, WorkflowExecutionState, WorkflowOutput,
+    WORKFLOW_DRAWABLE,
+};
+pub use config::{CompIOConfig, ExceptionConfig, NodeSpec, WorkflowConfig, WorkflowSpec};
 
-use crate::session::stream::StreamSchema;
-
-// ---- marker trait ----
-
-/// Marker for the workflow-chunk union (Java `WorkflowChunk extends StreamSchema`).
-/// `OutputSchema` / `TraceSchema` / `CustomSchema` (in `session::stream`) impl it;
-/// the union is expressed via this shared marker (mirrors the Python
+/// Marker for the workflow-chunk union (Python
 /// `WorkflowChunk = Union[OutputSchema, CustomSchema, TraceSchema]`).
-pub trait WorkflowChunk: StreamSchema {}
+/// `OutputSchema` / `TraceSchema` / `CustomSchema` (in `session::stream`) impl it.
+/// Declared in [`base`] since C23; path unchanged.
+pub use base::WorkflowChunk;
