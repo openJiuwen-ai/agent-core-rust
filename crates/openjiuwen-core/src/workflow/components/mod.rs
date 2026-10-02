@@ -16,9 +16,10 @@
 //!   ([`Condition`], [`FuncCondition`], [`AlwaysTrue`], [`ArrayCondition`],
 //!   [`NumberCondition`], [`ExpressionCondition`]) plus the `pest` grammar that
 //!   replaces Python's `ast` pipeline (design D8).
-//! - [`flow`] (C30) — `components/flow/`: the control-flow half
-//!   (`Start`, the `Branch` / `BranchRouter` / `BranchComponent` trio).
-//! - C31-C36 — the remaining concrete components (`end` / `sub_workflow` /
+//! - [`flow`] (C30/C31) — `components/flow/`: the control-flow half
+//!   (`Start`, the `Branch` / `BranchRouter` / `BranchComponent` trio, and the
+//!   `End` terminal node).
+//! - C32-C36 — the remaining concrete components (`sub_workflow` /
 //!   `loop` / `llm` / `intent_detection` / `resource` / `tool` …), in upstream
 //!   dependency order (see the plan table in the handover doc).
 //!
@@ -45,4 +46,4 @@ pub use condition::{
     AlwaysTrue, ArrayCondition, ArrayConditionInSession, CondResult, Condition, ExpressionCondition,
     FuncCondition, NumberCondition, NumberConditionInSession, DEFAULT_MAX_LOOP_NUMBER,
 };
-pub use flow::{Branch, BranchComponent, BranchCondition, BranchRouter, BranchTarget, Start};
+pub use flow::{Branch, BranchComponent, BranchCondition, BranchRouter, BranchTarget, End, EndConfig, Start};

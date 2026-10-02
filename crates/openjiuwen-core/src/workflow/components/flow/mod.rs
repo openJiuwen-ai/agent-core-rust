@@ -14,16 +14,22 @@
 //! - [`branch_comp`] (C30) — `branch_comp.py`: [`BranchComponent`], the
 //!   workflow-facing wrapper — branch validation, router registration, and the
 //!   `register_branch_targets` call the Python `hasattr` probe guarded.
-//! - C31-C33 — `end_comp.py` (`End`), `loop/**` (`LoopComponent`),
-//!   `workflow_comp.py` (`SubWorkflowComponent`).
+//! - [`end_comp`] (C31) — `end_comp.py`: [`End`] + [`EndConfig`], the terminal
+//!   node — template rendering ([`TemplateProcessor`] /
+//!   [`TemplateBatchProcessor`]), batch and streaming abilities, and the
+//!   [`End::set_mix`] rendezvous.
+//! - C32-C33 — `loop/**` (`LoopComponent`), `workflow_comp.py`
+//!   (`SubWorkflowComponent`).
 //!
 //! The sub-package split is 1:1 with the Python files (same names) so the
 //! alignment table in `docs/align/graph_workflow_pairs.tsv` maps row for row.
 
 pub mod branch_comp;
 pub mod branch_router;
+pub mod end_comp;
 pub mod start_comp;
 
 pub use branch_comp::BranchComponent;
 pub use branch_router::{Branch, BranchCondition, BranchRouter, BranchTarget};
+pub use end_comp::{End, EndConfig};
 pub use start_comp::Start;

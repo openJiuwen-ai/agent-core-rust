@@ -58,9 +58,12 @@ pub use components::{
 pub use components::{
     AlwaysTrue, ArrayCondition, Condition, ExpressionCondition, FuncCondition, NumberCondition,
 };
-// `components/flow` (C30) — Python `workflow/__init__.py:35-37,70` exports the
-// flow classes at the package root.
-pub use components::{Branch, BranchComponent, BranchCondition, BranchRouter, BranchTarget, Start};
+// `components/flow` (C30/C31) — Python `workflow/__init__.py:35-37,70,115-116`
+// exports the flow classes (`Start`, the branch trio, and `End`/`EndConfig`) at
+// the package root.
+pub use components::{
+    Branch, BranchComponent, BranchCondition, BranchRouter, BranchTarget, End, EndConfig, Start,
+};
 pub use config::{CompIOConfig, ExceptionConfig, NodeSpec, WorkflowConfig, WorkflowSpec};
 pub use engine::{
     auto_complete_abilities, build_edge_topology, complete_stream_source_groups,
