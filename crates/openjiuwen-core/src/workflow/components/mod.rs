@@ -16,12 +16,13 @@
 //!   ([`Condition`], [`FuncCondition`], [`AlwaysTrue`], [`ArrayCondition`],
 //!   [`NumberCondition`], [`ExpressionCondition`]) plus the `pest` grammar that
 //!   replaces Python's `ast` pipeline (design D8).
-//! - [`flow`] (C30/C31/C32) — `components/flow/`: the control-flow half
+//! - [`flow`] (C30/C31/C32/C33) — `components/flow/`: the control-flow half
 //!   (`Start`, the `Branch` / `BranchRouter` / `BranchComponent` trio, the
-//!   `End` terminal node, and the `loop` package's leaf half).
-//! - C32-C36 — the remaining concrete components (`sub_workflow` /
-//!   `llm` / `intent_detection` / `resource` / `tool` …), in upstream
-//!   dependency order (see the plan table in the handover doc).
+//!   `End` terminal node, the `loop` package, and the `SubWorkflowComponent`
+//!   holder).
+//! - C34-C36 — the remaining concrete components (`llm` / `intent_detection` /
+//!   `resource` / `tool` …), in upstream dependency order (see the plan table
+//!   in the handover doc).
 //!
 //! # Dependency direction
 //!
@@ -50,5 +51,6 @@ pub use flow::{
     AdvancedLoopComponent, Branch, BranchComponent, BranchCondition, BranchRouter, BranchTarget,
     EmptyExecutable, End, EndConfig, IntermediateLoopVarCallback, LoopBreakComponent, LoopCallback,
     LoopComponent, LoopController, LoopGroup, LoopInput, LoopInputError, LoopSetVariableComponent,
-    LoopStage, LoopType, OutputCallback, PostLoopBody, Start,
+    LoopStage, LoopType, OutputCallback, PostLoopBody, Start, SubWorkflowComponent,
+    SubWorkflowStreamState, SUB_WORKFLOW_COMPONENT,
 };

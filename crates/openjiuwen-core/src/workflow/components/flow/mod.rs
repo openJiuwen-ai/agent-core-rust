@@ -24,7 +24,8 @@
 //!   the [`callback`](r#loop::callback) trio; C32.2 lands [`LoopGroup`] /
 //!   [`LoopComponent`] / [`AdvancedLoopComponent`]. (The module keeps Python's
 //!   directory name verbatim, hence the raw identifier.)
-//! - C33 — `workflow_comp.py` (`SubWorkflowComponent`).
+//! - [`workflow_comp`] (C33) — `workflow_comp.py`: [`SubWorkflowComponent`] +
+//!   [`SubWorkflowStreamState`] — a workflow that runs as one node of another.
 //!
 //! The sub-package split is 1:1 with the Python files (same names) so the
 //! alignment table in `docs/align/graph_workflow_pairs.tsv` maps row for row.
@@ -34,6 +35,7 @@ pub mod branch_router;
 pub mod end_comp;
 pub mod r#loop;
 pub mod start_comp;
+pub mod workflow_comp;
 
 pub use branch_comp::BranchComponent;
 pub use branch_router::{Branch, BranchCondition, BranchRouter, BranchTarget};
@@ -44,3 +46,4 @@ pub use r#loop::{
     LoopSetVariableComponent, LoopStage, LoopType, OutputCallback, PostLoopBody,
 };
 pub use start_comp::Start;
+pub use workflow_comp::{SubWorkflowComponent, SubWorkflowStreamState, SUB_WORKFLOW_COMPONENT};
