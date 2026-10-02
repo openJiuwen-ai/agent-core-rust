@@ -71,10 +71,10 @@ workflow/components/condition/condition.py	workflow/components/condition/conditi
 workflow/components/condition/expression.py	workflow/components/condition/expression.rs	aligned
 workflow/components/condition/array.py	workflow/components/condition/array.rs	aligned
 workflow/components/condition/number.py	workflow/components/condition/number.rs	aligned
-workflow/components/flow/start_comp.py	workflow/components/flow/start_comp.rs	planned
+workflow/components/flow/start_comp.py	workflow/components/flow/start_comp.rs	aligned
 workflow/components/flow/end_comp.py	workflow/components/flow/end_comp.rs	planned
-workflow/components/flow/branch_comp.py	workflow/components/flow/branch_comp.rs	planned
-workflow/components/flow/branch_router.py	workflow/components/flow/branch_router.rs	planned
+workflow/components/flow/branch_comp.py	workflow/components/flow/branch_comp.rs	aligned
+workflow/components/flow/branch_router.py	workflow/components/flow/branch_router.rs	aligned
 workflow/components/flow/workflow_comp.py	workflow/components/flow/workflow_comp.rs	planned
 workflow/components/flow/loop/loop_comp.py	workflow/components/flow/loop/loop_comp.rs	planned
 workflow/components/flow/loop/callback/loop_callback.py	workflow/components/flow/loop/callback/loop_callback.rs	planned
