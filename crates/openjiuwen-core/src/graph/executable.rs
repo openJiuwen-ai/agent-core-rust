@@ -10,7 +10,7 @@
 //! | `executable.py:50-60` `skip_trace`/`graph_invoker`/`post_commit`/`component_type` | same defaults | |
 //! | `base.py:12` `ExecutableGraph` | [`ExecutableGraph`] | `invoke` unwraps `INPUTS_KEY`/`CONFIG_KEY`; abstract `_invoke` keeps the Python name |
 //! | `base.py:33` `Router` alias | [`Router`] | = `Arc<dyn Selector>` (the pregel abstraction, normalised to `Vec<String>`) |
-//! | `base.py:39` `Graph` ABC | — **not ported** | all-pass interface sketch; superseded by [`crate::graph::pregel::builder::PregelBuilder`] (C09) and the C20 `PregelGraph`. The design doc's `Graph` *trait* (§7.1) belongs to the graph-root phase |
+//! | `base.py:39` `Graph` ABC | [`crate::graph::base::Graph`] (C26) | initially left unported (superseded by [`crate::graph::pregel::builder::PregelBuilder`] (C09) and the C20 `PregelGraph`); pulled forward to `base.rs` when `workflow::components::ComponentComposable::add_component` needed the construction seam |
 //! | `atomic_node.py:25/38` `AtomicNode` / `AsyncAtomicNode` | [`AtomicNode`] / [`AsyncAtomicNode`] | kwargs → typed `session` + `&Map` payload (see trait docs) |
 //! | design §2.2 `GraphNodeState` | — **not ported** | Python v0.1.19 has no such type; design line "GraphNodeState.merge()" is marked Java-only dead code |
 //!

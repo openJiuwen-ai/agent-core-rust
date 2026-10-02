@@ -118,6 +118,15 @@ pub trait BaseSession: CheckpointSession {
     fn node_id(&self) -> Option<&str> {
         None
     }
+    /// The node-scoped view of this session when it IS a `NodeSession`
+    /// (Python `isinstance(session, NodeSession)` — the component layer's
+    /// session type-gate, `workflow/components/component.py:96,102,110,118`).
+    /// `None` for every non-node session. Promoted-probe convention (same
+    /// section as `node_id`); the returned handle is cheap to clone (all
+    /// `Arc`/`String` fields) — C26.
+    fn as_node_session(&self) -> Option<&NodeSession> {
+        None
+    }
     /// Node type (NodeSession only).
     fn node_type(&self) -> Option<&str> {
         None
@@ -380,6 +389,9 @@ impl BaseSession for NodeSession {
     }
     fn node_id(&self) -> Option<&str> {
         Some(&self.node_id)
+    }
+    fn as_node_session(&self) -> Option<&NodeSession> {
+        Some(self)
     }
     fn node_type(&self) -> Option<&str> {
         self.node_type.as_deref()

@@ -1,0 +1,34 @@
+//! Workflow component library — Rust port of
+//! `openjiuwen/core/workflow/components/` (v0.1.19).
+//!
+//! # Layout
+//!
+//! - [`base`] (C26) — `components/base.py`: `ComponentConfig` /
+//!   `ComponentState` / `WorkflowComponentMetadata` (+ the `ComponentAbility`
+//!   re-export from [`crate::graph::io`]).
+//! - [`component`] (C26) — `components/component.py`: the contract face —
+//!   [`ComponentExecutable`] (4 ability methods + the `on_*` wrapping hooks),
+//!   [`ComponentComposable`], [`WorkflowComponent`], and the
+//!   [`with_callbacks`] decorator (Python's class-definition-time callback
+//!   AOP, re-encoded as an injected [`ComponentHooks`] trait — design §9.5).
+//! - C29-C36 — the concrete components (`start` / `end` / `llm` / `branch` /
+//!   `sub_workflow` / `loop` / `intent_detection` / `code` / `user` …), in
+//!   upstream dependency order (see the plan table in the handover doc).
+//!
+//! # Dependency direction
+//!
+//! `components` → `graph` (the [`crate::graph::base::Graph`] construction
+//! seam and the [`Executable`](crate::graph::executable::Executable) surface).
+//! Python's `component.py` imports `runner.callback` directly; the structure
+//! rules forbid the `workflow` → `runner` edge, so the callback framework
+//! arrives as the [`ComponentHooks`] trait — the runner layer adapts it (see
+//! `component`'s module docs).
+
+pub mod base;
+pub mod component;
+
+pub use base::{ComponentAbility, ComponentConfig, ComponentState, WorkflowComponentMetadata};
+pub use component::{
+    workflow_events, with_callbacks, ComponentComposable, ComponentExecutable, ComponentHooks,
+    ComponentIo, ComponentStreamIo, NoComponentHooks, WorkflowComponent,
+};

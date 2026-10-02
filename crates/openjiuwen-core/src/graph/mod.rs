@@ -20,6 +20,9 @@
 //! # Layout
 //!
 //! Sub-modules mirror the upstream sub-packages:
+//! - [`base`] — the `Graph` construction contract (`Graph` ABC, `base.py:39`;
+//!   C26 — pulled forward from the graph-root phase for
+//!   `workflow::components::ComponentComposable::add_component`).
 //! - [`executable`] — component contract (`Executable` + `ExecutableGraph` +
 //!   atomic nodes, `executable.py`/`base.py`/`atomic_node.py`).
 //! - [`graph`] — the user-facing graph assembler (`PregelGraph`, `graph.py`).
@@ -39,6 +42,7 @@
 //! `tests/arch_graph_independence.rs`). The shared execution-surface types
 //! (`ComponentAbility` / `CompIOConfig`) live here in [`io`], not in `workflow`.
 
+pub mod base;
 pub mod error;
 pub mod executable;
 pub mod graph;
@@ -50,6 +54,7 @@ pub mod stream_actor;
 pub mod stream_topology;
 pub mod vertex;
 
+pub use base::Graph;
 pub use error::{GraphError, GraphInterrupt, Interrupt};
 // Component contract surface (C14): `Executable` + friends are re-exported at
 // the `graph::` root — the vertex/graph layers and the migrate crate consume

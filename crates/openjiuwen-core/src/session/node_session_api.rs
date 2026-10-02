@@ -131,6 +131,14 @@ impl NodeSessionApi {
         Self::new(inner, false)
     }
 
+    /// The stream-in flag the wrapper was built with (Python
+    /// `Session(session, stream_mode)`, node.py:14 — the interact guard reads
+    /// it; the component layer's `on_*` hooks set it per ability,
+    /// component.py:99/106/114/121). C26 accessor (Java `isStreamMode()`).
+    pub fn stream_mode(&self) -> bool {
+        self.stream_mode
+    }
+
     /// Java `getInner()`.
     pub fn inner(&self) -> &NodeSession {
         &self.inner

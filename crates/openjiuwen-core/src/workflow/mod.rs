@@ -27,7 +27,9 @@
 //!   re-export from [`crate::graph::io`].
 //! - [`engine`] (C24/C25) — `_workflow.py`'s topology/ability machinery.
 //! - `workflow.rs` — `workflow.py`'s `Workflow` facade (C27/C28).
-//! - `components/` (C26, C29-C36) — the component library.
+//! - [`components`] (C26, C29-C36) — the component library: the
+//!   `ComponentExecutable`/`ComponentComposable`/`WorkflowComponent` contract
+//!   + `with_callbacks` hooks seam now; the concrete components from C29.
 //!
 //! # Dependency rule
 //!
@@ -38,12 +40,17 @@
 //! `CompIOConfig`) live in [`crate::graph::io`], not here.
 
 pub mod base;
+pub mod components;
 pub mod config;
 pub mod engine;
 
 pub use base::{
     generate_workflow_key, WorkflowCard, WorkflowChunkType, WorkflowExecutionState, WorkflowOutput,
     WORKFLOW_DRAWABLE,
+};
+pub use components::{
+    ComponentAbility, ComponentComposable, ComponentConfig, ComponentExecutable, ComponentHooks,
+    ComponentState, NoComponentHooks, WorkflowComponent, WorkflowComponentMetadata, with_callbacks,
 };
 pub use config::{CompIOConfig, ExceptionConfig, NodeSpec, WorkflowConfig, WorkflowSpec};
 pub use engine::{
