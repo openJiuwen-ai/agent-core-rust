@@ -22,6 +22,7 @@ pub mod context;
 pub mod controller;
 pub mod duplexagent;
 pub mod graph;
+pub mod global_model_registry;
 pub mod global_tool_registry;
 pub mod models;
 pub mod operator;

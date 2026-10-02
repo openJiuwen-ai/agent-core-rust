@@ -14,6 +14,7 @@ pub mod runner_config;
 pub mod security;
 pub mod url_utils;
 pub mod utils;
+pub mod user_config;
 
 // —— tag 组平铺 re-export（与 std 无冲突）；result 三件套与 std 同名，
 //    保持子模块限定路径 common::result::{Result, Ok, Error}，不平铺 ——

@@ -37,6 +37,7 @@ pub mod base;
 pub mod component;
 pub mod condition;
 pub mod flow;
+pub mod llm;
 
 pub use base::{ComponentAbility, ComponentConfig, ComponentState, WorkflowComponentMetadata};
 pub use component::{
@@ -54,3 +55,6 @@ pub use flow::{
     LoopStage, LoopType, OutputCallback, PostLoopBody, Start, SubWorkflowComponent,
     SubWorkflowStreamState, SUB_WORKFLOW_COMPONENT,
 };
+// `components/llm` (C34) — Python `workflow/__init__.py:40` (`llm_comp` is
+// C34.2; C34.3/C34.4 add their classes to this list).
+pub use llm::{LLMCompConfig, LLMComponent};

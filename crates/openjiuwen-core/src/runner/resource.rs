@@ -1095,6 +1095,15 @@ impl crate::global_tool_registry::GlobalToolRegistry for ResourceMgr {
     }
 }
 
+/// Read-only model-query port impl — lets `global_model_registry` serve the
+/// same `ResourceMgr` instance without callers depending on `runner`
+/// (workflow's LLM components resolve `model_id` through the port).
+impl crate::global_model_registry::GlobalModelRegistry for ResourceMgr {
+    fn get_model(&self, id: &str) -> Option<Arc<crate::models::model::Model>> {
+        ResourceMgr::get_model(self, id)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

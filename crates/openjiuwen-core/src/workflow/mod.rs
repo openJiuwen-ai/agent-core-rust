@@ -64,6 +64,10 @@ pub use components::{
 pub use components::{
     Branch, BranchComponent, BranchCondition, BranchRouter, BranchTarget, End, EndConfig, Start,
 };
+// `components/llm` (C34) — Python `workflow/__init__.py:40,103-105` exports the
+// LLM pair at the package root (`_LLM_RELATED_COMPONENTS`); C34.3/C34.4 extend
+// this list.
+pub use components::{LLMCompConfig, LLMComponent};
 pub use config::{CompIOConfig, ExceptionConfig, NodeSpec, WorkflowConfig, WorkflowSpec};
 pub use engine::{
     auto_complete_abilities, build_edge_topology, complete_stream_source_groups,
