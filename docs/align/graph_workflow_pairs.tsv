@@ -81,7 +81,7 @@ workflow/components/flow/loop/callback/loop_callback.py	workflow/components/flow
 workflow/components/flow/loop/callback/intermediate_loop_var.py	workflow/components/flow/loop/callback/intermediate_loop_var.rs	aligned
 workflow/components/flow/loop/callback/output.py	workflow/components/flow/loop/callback/output.rs	aligned
 workflow/components/llm/llm_comp.py	workflow/components/llm/llm_comp.rs	aligned
-workflow/components/llm/questioner_comp.py	workflow/components/llm/questioner_comp.rs	planned
+workflow/components/llm/questioner_comp.py	workflow/components/llm/questioner_comp.rs	aligned
 workflow/components/llm/intent_detection_comp.py	workflow/components/llm/intent_detection_comp.rs	aligned
 workflow/components/llm/react/react_component.py	workflow/components/llm/react/react_component.rs	planned
 workflow/components/llm/react/react_config.py	workflow/components/llm/react/react_config.rs	planned

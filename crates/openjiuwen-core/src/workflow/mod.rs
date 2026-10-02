@@ -66,9 +66,12 @@ pub use components::{
 };
 // `components/llm` (C34) — Python `workflow/__init__.py:40,103-105` exports the
 // LLM pair at the package root (`_LLM_RELATED_COMPONENTS`); C34.3 adds the
-// intent pair, C34.4 the questioner pair.
+// intent pair, C34.4 the questioner trio (Python
+// `workflow/__init__.py:41-44` imports `QuestionerComponent` /
+// `QuestionerConfig` / `FieldInfo` — `FieldInfo` at `:108-110`).
 pub use components::{
-    IntentDetectionCompConfig, IntentDetectionComponent, LLMCompConfig, LLMComponent,
+    FieldInfo, IntentDetectionCompConfig, IntentDetectionComponent, LLMCompConfig, LLMComponent,
+    QuestionerComponent, QuestionerConfig,
 };
 pub use config::{CompIOConfig, ExceptionConfig, NodeSpec, WorkflowConfig, WorkflowSpec};
 pub use engine::{

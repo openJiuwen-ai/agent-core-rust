@@ -13,7 +13,9 @@
 //!   [`IntentDetectionComponent`] / [`IntentDetectionExecutable`], which carry
 //!   an embedded [`BranchRouter`](crate::workflow::components::flow::BranchRouter)
 //!   (`get_default_template` and the literal parser are free functions).
-//! - C34.4 — `questioner_comp.py` (event state machine + `session.interact`).
+//! - [`questioner_comp`] (C34.4) — `questioner_comp.py`: [`QuestionerComponent`]
+//!   / [`QuestionerExecutable`] over the four-state questioner machine
+//!   ([`QuestionerState`]) and the `session.interact` suspension point.
 //! - C34.5 — `react/` (a thin ReAct facade over `duplexagent`).
 //!
 //! The sub-package split is 1:1 with the Python files (same names) so the
@@ -21,9 +23,17 @@
 
 pub mod intent_detection_comp;
 pub mod llm_comp;
+pub mod questioner_comp;
 
 pub use intent_detection_comp::{
     AcceptLanguage, IntentDetectionCompConfig, IntentDetectionComponent, IntentDetectionExecutable,
     IntentDetectionInput, IntentDetectionOutput,
 };
 pub use llm_comp::{LLMCompConfig, LLMComponent, LLMExecutable, LLMExecutableState};
+// Python `workflow/__init__.py:41-44` exports exactly the trio
+// (`QuestionerComponent` / `QuestionerConfig` / `FieldInfo`) at the package
+// root; the rest is reached through the module, as upstream.
+pub use questioner_comp::{
+    ExecutionStatus, FieldInfo, FieldType, QuestionerComponent, QuestionerConfig,
+    QuestionerExecutable, QuestionerState, ResponseType,
+};

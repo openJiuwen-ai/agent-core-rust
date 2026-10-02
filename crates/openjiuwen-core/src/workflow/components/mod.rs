@@ -57,11 +57,11 @@ pub use flow::{
     SubWorkflowStreamState, SUB_WORKFLOW_COMPONENT,
 };
 // `components/llm` (C34) — Python `workflow/__init__.py:40` (`llm_comp` is
-// C34.2, `intent_detection_comp` C34.3; C34.4 adds its classes to this list).
+// C34.2, `intent_detection_comp` C34.3, `questioner_comp` C34.4).
 // `AcceptLanguage` rides along at the components root (Rust-only: it is a
 // public field type of `IntentDetectionCompConfig`, which Python spells as a
 // bare `Literal`).
 pub use llm::{
-    AcceptLanguage, IntentDetectionCompConfig, IntentDetectionComponent, LLMCompConfig,
-    LLMComponent,
+    AcceptLanguage, FieldInfo, IntentDetectionCompConfig, IntentDetectionComponent, LLMCompConfig,
+    LLMComponent, QuestionerComponent, QuestionerConfig,
 };
