@@ -482,7 +482,15 @@ pub fn get_by_schema_full(
                     _ => false,
                 };
                 if recurse {
-                    let v = get_by_schema_full(target_schema, data_ref, None, false)?;
+                    // Python assigns the recursive result verbatim
+                    // (`utils.py:99`) — an unresolvable ref yields `None` for
+                    // THAT key only and never aborts the sibling keys. (Was a
+                    // `?`, which nulled the whole projection; `test_end.py:28`
+                    // `{"query": "${a}", "response_node": "${response_mode}"}`
+                    // against `{"a": 1, "b": "haha"}` is the case that caught
+                    // it.)
+                    let v = get_by_schema_full(target_schema, data_ref, None, false)
+                        .unwrap_or(Value::Null);
                     result.insert(target_key.clone(), v);
                 } else {
                     // Literal (scalar, plain string, null).
@@ -494,7 +502,12 @@ pub fn get_by_schema_full(
         Value::Array(list_schema) => {
             let mut result = Vec::with_capacity(list_schema.len());
             for item in list_schema {
-                result.push(get_by_schema_full(item, data_ref, None, false)?);
+                // Python `result.append(get_by_schema(item, data, is_root=
+                // False))` (utils.py:106) — a `None` item is appended, not
+                // propagated.
+                result.push(
+                    get_by_schema_full(item, data_ref, None, false).unwrap_or(Value::Null),
+                );
             }
             Some(Value::Array(result))
         }
@@ -1026,10 +1039,12 @@ mod migrate_tests {
     fn get_by_schema_non_existent_ref() {
         let data = json!({"a": 1});
         let schema = json!({"missing": "${nope}"});
-        // Rust `get_by_schema` 在引用不存在时整个返回 `None`（经 `?` 传播），
-        // 而非 Java 的"解析为 null"。此处按 Rust 语义断言不 panic 且返回 None。
+        // Python `utils.py:99` is an unconditional assignment: an unresolvable
+        // ref resolves to `None` for that key, and the siblings survive. (The
+        // migration-era `?`-propagation asserted here made the whole projection
+        // `None`; corrected against `test_end.py:28`.)
         let result = get_by_schema(&schema, &data);
-        assert!(result.is_none());
+        assert_eq!(result, Some(json!({"missing": null})));
     }
 
     // ---- splitNestedPath ----
