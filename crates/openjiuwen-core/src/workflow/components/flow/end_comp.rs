@@ -2039,4 +2039,991 @@ mod tests {
         };
         assert!(streams.is_empty(), "every generator was drained");
     }
+
+    // =====================================================================
+    // e2e: `tests/unit_tests/core/component/test_end.py` (16 cases)
+    // =====================================================================
+    //
+    // Everything above tests [`End`] in isolation. The cases below are the 1:1
+    // port of `test_end.py`: each builds a real [`Workflow`] (`Start` -> ... ->
+    // `End`) and runs it through the facade. That is where the vertex's probe
+    // wiring (`set_mix`, `template_data_source_count`, `set_data_source_count`)
+    // and the `END_NODE_STREAM` framing actually get exercised — the unit tests
+    // above cannot reach either.
+    //
+    // The mock nodes follow `tests/unit_tests/core/workflow/mock_nodes.py`
+    // (`Node1` ¶30, `MockStreamCmp` ¶23, `StreamCompNode` ¶158,
+    // `ComputeComponent2` ¶324). `ComputeComponent2`'s `collect`/`transform`
+    // arms are exercised by `test_workflow.py`'s collector/transformer cases,
+    // not by `test_end.py`; only its `invoke`/`stream` arms are needed here.
+
+    use crate::common::constants::END_NODE_STREAM as END_STREAM_TYPE;
+    use crate::graph::EdgeSource;
+    use crate::session::internal::{BaseSession, WorkflowSession};
+    use crate::session::stream::{OutputSchema, StreamMode};
+    use crate::workflow::base::{WorkflowCard, WorkflowExecutionState};
+    use crate::workflow::components::{ComponentAbility, Start};
+    use crate::workflow::engine::AddWorkflowCompArgs;
+    use crate::workflow::workflow::Workflow;
+
+    /// `mock_nodes.py`'s `Node1` / `MockStartNode` / `MockEndNode` — `return
+    /// inputs` (`mock_nodes.py:30,38,47`).
+    #[derive(Clone)]
+    struct E2eIdentity;
+
+    #[async_trait]
+    impl ComponentExecutable for E2eIdentity {
+        async fn invoke(
+            &self,
+            inputs: Value,
+            _session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<Value, BaseError> {
+            Ok(inputs)
+        }
+    }
+
+    impl ComponentComposable for E2eIdentity {
+        fn to_executable(&self) -> Arc<dyn Executable> {
+            Arc::new(self.clone())
+        }
+    }
+
+    /// `mock_nodes.py`'s `MockStreamCmp` (`test_end.py:23-25`) and
+    /// `MockStreamNode` (`test_end.py:244-246`) — `stream` emits the resolved
+    /// inputs as its only frame.
+    #[derive(Clone)]
+    struct E2eStreamPassThrough;
+
+    #[async_trait]
+    impl ComponentExecutable for E2eStreamPassThrough {
+        async fn invoke(
+            &self,
+            inputs: Value,
+            _session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<Value, BaseError> {
+            Ok(inputs)
+        }
+
+        async fn stream(
+            &self,
+            inputs: Value,
+            _session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<GraphStream<Value>, BaseError> {
+            Ok(Box::pin(futures::stream::iter(vec![Ok(inputs)])))
+        }
+    }
+
+    impl ComponentComposable for E2eStreamPassThrough {
+        fn to_executable(&self) -> Arc<dyn Executable> {
+            Arc::new(self.clone())
+        }
+    }
+
+    /// Python `i * inputs["value"]` (`mock_nodes.py:165`) for the integer
+    /// payloads these cases use.
+    fn scale(value: &Value, i: i64) -> Value {
+        match value.as_i64() {
+            Some(v) => json!(i * v),
+            None => Value::Null,
+        }
+    }
+
+    /// Python `int(a) + int(b)` (`mock_nodes.py:341`).
+    fn plus(a: &Value, b: &Value) -> Value {
+        match (a.as_i64(), b.as_i64()) {
+            (Some(x), Some(y)) => json!(x + y),
+            _ => Value::Null,
+        }
+    }
+
+    /// `mock_nodes.py`'s `StreamCompNode` (`mock_nodes.py:158-166`): a `null`
+    /// input yields a bare `1`; otherwise `1..3` scaled frames.
+    #[derive(Clone, Copy)]
+    struct E2eStreamCounter;
+
+    #[async_trait]
+    impl ComponentExecutable for E2eStreamCounter {
+        async fn stream(
+            &self,
+            inputs: Value,
+            _session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<GraphStream<Value>, BaseError> {
+            let frames: Vec<Result<Value, BaseError>> = if inputs.is_null() {
+                vec![Ok(json!(1))]
+            } else {
+                let value = inputs.get("value").cloned().unwrap_or(Value::Null);
+                (1..3)
+                    .map(|i| Ok(json!({"value": scale(&value, i)})))
+                    .collect()
+            };
+            Ok(Box::pin(futures::stream::iter(frames)))
+        }
+    }
+
+    impl ComponentComposable for E2eStreamCounter {
+        fn to_executable(&self) -> Arc<dyn Executable> {
+            Arc::new(*self)
+        }
+    }
+
+    /// `mock_nodes.py`'s `ComputeComponent2` (`mock_nodes.py:324-378`), the
+    /// `invoke` + `stream` arms.
+    #[derive(Clone, Copy)]
+    struct E2eCompute2;
+
+    #[async_trait]
+    impl ComponentExecutable for E2eCompute2 {
+        async fn invoke(
+            &self,
+            inputs: Value,
+            _session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<Value, BaseError> {
+            let a = inputs.get("a").and_then(Value::as_i64).unwrap_or(0);
+            let b = inputs.get("b").and_then(Value::as_i64).unwrap_or(0);
+            Ok(json!({"result": a + b}))
+        }
+
+        async fn stream(
+            &self,
+            inputs: Value,
+            _session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<GraphStream<Value>, BaseError> {
+            let a = inputs.get("a").cloned().unwrap_or(Value::Null);
+            let b = inputs.get("b").cloned().unwrap_or(Value::Null);
+            let frames: Vec<Result<Value, BaseError>> = match &a {
+                Value::Array(items) => {
+                    let mut out = vec![Ok(json!({"b": b})), Ok(json!({"op": "+"}))];
+                    for item in items {
+                        out.push(Ok(json!({"a": item})));
+                        out.push(Ok(json!({"result": plus(item, &b)})));
+                    }
+                    out
+                }
+                _ => vec![
+                    Ok(json!({"a": a})),
+                    Ok(json!({"op": "+"})),
+                    Ok(json!({"b": b})),
+                    Ok(json!({"result": plus(&a, &b)})),
+                ],
+            };
+            Ok(Box::pin(futures::stream::iter(frames)))
+        }
+    }
+
+    impl ComponentComposable for E2eCompute2 {
+        fn to_executable(&self) -> Arc<dyn Executable> {
+            Arc::new(*self)
+        }
+    }
+
+    /// The carrier `create_workflow_session()` of `test_end.py` — a bare
+    /// session with a fresh UUID (the same stand-in the workflow.rs tests use).
+    fn e2e_session() -> Arc<dyn BaseSession> {
+        Arc::new(WorkflowSession::new(
+            None,
+            None,
+            Some(&uuid::Uuid::new_v4().to_string()),
+            None,
+            None,
+        ))
+    }
+
+    /// `create_workflow_session(envs={...})` (`test_end.py:287,324`) — the
+    /// envs are inherited by the workflow session the facade builds.
+    fn e2e_session_with_env(key: &str, value: Value) -> Arc<dyn BaseSession> {
+        let session = e2e_session();
+        session.config().set_env(key, value);
+        session
+    }
+
+    fn e2e_workflow() -> Workflow {
+        Workflow::new(WorkflowCard::default())
+    }
+
+    /// `flow.stream(..., stream_modes=[BaseStreamMode.OUTPUT])` collected into
+    /// a `Vec` (the crate's stream surface is callback-based).
+    async fn e2e_chunks(
+        flow: &mut Workflow,
+        inputs: Value,
+        session: Arc<dyn BaseSession>,
+    ) -> Vec<OutputSchema> {
+        let chunks: Arc<Mutex<Vec<OutputSchema>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = chunks.clone();
+        flow.stream(inputs, session, None, Some(vec![StreamMode::Output]), move |chunk| {
+            sink.lock().expect("lock").push(chunk);
+        })
+        .await
+        .expect("stream");
+        let out = chunks.lock().expect("lock").clone();
+        out
+    }
+
+    /// The `(type, index, payload)` triples `test_end.py` asserts on (the
+    /// `OutputSchema` carries no other field the cases care about).
+    fn e2e_frames(chunks: &[OutputSchema]) -> Vec<(&str, u32, Value)> {
+        chunks
+            .iter()
+            .map(|c| (c.type_.as_str(), c.index, c.payload.clone()))
+            .collect()
+    }
+
+    fn end_conf(template: &str) -> End {
+        End::new(Some(json!({"responseTemplate": template}))).expect("valid conf")
+    }
+
+    #[tokio::test]
+    async fn e2e_simple_template_workflow() {
+        // test_end.py:28-47 — start -> a -> end, the template variable resolved
+        // off the start node's outputs.
+        let mut flow = e2e_workflow();
+        flow.set_start_comp(
+            "start",
+            &Start,
+            Some(json!({
+                "query": "${a}",
+                "response_node": "${response_mode}",
+                "d": "${b}",
+            })),
+            None,
+            None,
+        )
+        .expect("set start");
+        flow.add_workflow_comp(
+            "a",
+            &E2eIdentity,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"aa": "${start.d}", "ac": "${start.d}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add a");
+        let end = end_conf("hello:{{end_input}}");
+        flow.set_end_comp(
+            "end",
+            &end,
+            Some(json!({"end_input": "${start.d}", "response_mode": "${start.response_node}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        flow.add_connection(EdgeSource::Single("start".into()), "a")
+            .expect("start -> a");
+        flow.add_connection(EdgeSource::Single("a".into()), "end")
+            .expect("a -> end");
+
+        let res = flow
+            .invoke(json!({"a": 1, "b": "haha"}), e2e_session(), None)
+            .await
+            .expect("invoke");
+        assert_eq!(res.result, json!({"response": "hello:haha"}));
+    }
+
+    #[tokio::test]
+    async fn e2e_end_invoke_template() {
+        // test_end.py:50-59 — `conf={"response_template": ...}` exercises the
+        // pydantic field-name alias.
+        let mut flow = e2e_workflow();
+        flow.set_start_comp(
+            "s",
+            &Start,
+            Some(json!({"query": "${user_inputs.query}", "content": "${user_inputs.content}"})),
+            None,
+            None,
+        )
+        .expect("set start");
+        let end = End::new(Some(json!({"response_template": "渲染结果:{{param1}},{{param2}}"})))
+            .expect("valid conf");
+        flow.set_end_comp(
+            "e",
+            &end,
+            Some(json!({"param1": "${s.query}", "param2": "${s.content}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        flow.add_connection(EdgeSource::Single("s".into()), "e")
+            .expect("s -> e");
+
+        let res = flow
+            .invoke(
+                json!({"user_inputs": {"query": "你好", "content": "杭州"}}),
+                e2e_session(),
+                None,
+            )
+            .await
+            .expect("invoke");
+        assert_eq!(res.result, json!({"response": "渲染结果:你好,杭州"}));
+    }
+
+    #[tokio::test]
+    async fn e2e_end_invoke_no_template() {
+        // test_end.py:62-70 — `conf={}` is "no template": the resolved inputs
+        // ride out under `output`.
+        let mut flow = e2e_workflow();
+        flow.set_start_comp(
+            "s",
+            &Start,
+            Some(json!({"query": "${user_inputs.query}", "content": "${user_inputs.content}"})),
+            None,
+            None,
+        )
+        .expect("set start");
+        let end = End::new(Some(json!({}))).expect("falsy conf");
+        flow.set_end_comp(
+            "e",
+            &end,
+            Some(json!({"param1": "${s.query}", "param2": "${s.content}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        flow.add_connection(EdgeSource::Single("s".into()), "e")
+            .expect("s -> e");
+
+        let res = flow
+            .invoke(
+                json!({"user_inputs": {"query": "你好", "content": "杭州"}}),
+                e2e_session(),
+                None,
+            )
+            .await
+            .expect("invoke");
+        assert_eq!(res.result, json!({"output": {"param1": "你好", "param2": "杭州"}}));
+    }
+
+    #[tokio::test]
+    async fn e2e_end_stream_template() {
+        // test_end.py:73-94 — streaming template: one `END_NODE_STREAM` frame
+        // per segment, the index carried by the component itself.
+        let mut flow = e2e_workflow();
+        flow.set_start_comp(
+            "s",
+            &Start,
+            Some(json!({"query": "${user_inputs.query}", "content": "${user_inputs.content}"})),
+            None,
+            None,
+        )
+        .expect("set start");
+        let end = end_conf("渲染结果:{{param1}},{{param2}}");
+        flow.set_end_comp(
+            "e",
+            &end,
+            Some(json!({"param1": "${s.query}", "param2": "${s.content}"})),
+            None,
+            None,
+            None,
+            Some("streaming"),
+            None,
+        )
+        .expect("set end");
+        flow.add_connection(EdgeSource::Single("s".into()), "e")
+            .expect("s -> e");
+
+        let chunks = e2e_chunks(
+            &mut flow,
+            json!({"user_inputs": {"query": "你好", "content": "杭州"}}),
+            e2e_session(),
+        )
+        .await;
+        assert_eq!(
+            e2e_frames(&chunks),
+            vec![
+                (END_STREAM_TYPE, 0, json!({"response": "渲染结果:"})),
+                (END_STREAM_TYPE, 1, json!({"response": "你好"})),
+                (END_STREAM_TYPE, 2, json!({"response": ","})),
+                (END_STREAM_TYPE, 3, json!({"response": "杭州"})),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn e2e_end_stream_no_template() {
+        // test_end.py:97-118 — the non-template streaming arm yields one
+        // `{"output": {key: value}}` dict per input key; those are NOT
+        // `OutputSchema`-shaped, so the vertex frames them with its own
+        // running index.
+        let mut flow = e2e_workflow();
+        flow.set_start_comp(
+            "s",
+            &Start,
+            Some(json!({"query": "${user_inputs.query}", "content": "${user_inputs.content}"})),
+            None,
+            None,
+        )
+        .expect("set start");
+        let end = End::new(Some(json!({}))).expect("falsy conf");
+        flow.set_end_comp(
+            "e",
+            &end,
+            Some(json!({"param1": "${s.query}", "param2": "${s.content}"})),
+            None,
+            None,
+            None,
+            Some("streaming"),
+            None,
+        )
+        .expect("set end");
+        flow.add_connection(EdgeSource::Single("s".into()), "e")
+            .expect("s -> e");
+
+        let chunks = e2e_chunks(
+            &mut flow,
+            json!({"user_inputs": {"query": "你好", "content": "杭州"}}),
+            e2e_session(),
+        )
+        .await;
+        assert_eq!(
+            e2e_frames(&chunks),
+            vec![
+                (END_STREAM_TYPE, 0, json!({"output": {"param1": "你好"}})),
+                (END_STREAM_TYPE, 1, json!({"output": {"param2": "杭州"}})),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn e2e_end_transform() {
+        // test_end.py:121-145 — a `[STREAM]` upstream node + `stream_connection`
+        // makes the end node a TRANSFORM: the frames match the template case.
+        let mut flow = e2e_workflow();
+        flow.set_start_comp(
+            "s",
+            &Start,
+            Some(json!({"query": "${user_inputs.query}", "content": "${user_inputs.content}"})),
+            None,
+            None,
+        )
+        .expect("set start");
+        flow.add_workflow_comp(
+            "n",
+            &E2eStreamPassThrough,
+            AddWorkflowCompArgs {
+                wait_for_all: Some(true),
+                inputs_schema: Some(json!({"param1": "${s.query}", "param2": "${s.content}"})),
+                comp_ability: Some(vec![ComponentAbility::Stream]),
+                ..Default::default()
+            },
+        )
+        .expect("add n");
+        let end = end_conf("渲染结果:{{param1}},{{param2}}");
+        flow.set_end_comp(
+            "e",
+            &end,
+            None,
+            None,
+            Some(json!({"param1": "${n.param1}", "param2": "${n.param2}"})),
+            None,
+            Some("streaming"),
+            None,
+        )
+        .expect("set end");
+        flow.add_connection(EdgeSource::Single("s".into()), "n")
+            .expect("s -> n");
+        flow.add_stream_connection("n", "e").expect("n =stream> e");
+
+        let chunks = e2e_chunks(
+            &mut flow,
+            json!({"user_inputs": {"query": "你好", "content": "杭州"}}),
+            e2e_session(),
+        )
+        .await;
+        assert_eq!(
+            e2e_frames(&chunks),
+            vec![
+                (END_STREAM_TYPE, 0, json!({"response": "渲染结果:"})),
+                (END_STREAM_TYPE, 1, json!({"response": "你好"})),
+                (END_STREAM_TYPE, 2, json!({"response": ","})),
+                (END_STREAM_TYPE, 3, json!({"response": "杭州"})),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn e2e_simple_output_schema_workflow() {
+        // test_end.py:148-168 — `End()` with no conf under a batch edge.
+        let mut flow = e2e_workflow();
+        flow.set_start_comp(
+            "start",
+            &Start,
+            Some(json!({
+                "query": "${a}",
+                "response_node": "${response_mode}",
+                "d": "${b}",
+            })),
+            None,
+            None,
+        )
+        .expect("set start");
+        flow.add_workflow_comp(
+            "a",
+            &E2eIdentity,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"aa": "${start.d}", "ac": "${start.d}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add a");
+        let end = End::new(None).expect("no conf");
+        flow.set_end_comp(
+            "end",
+            &end,
+            Some(json!({"end_input": "${start.d}", "response_mode": "${start.response_node}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        flow.add_connection(EdgeSource::Single("start".into()), "a")
+            .expect("start -> a");
+        flow.add_connection(EdgeSource::Single("a".into()), "end")
+            .expect("a -> end");
+
+        let res = flow
+            .invoke(json!({"a": 1, "b": "haha"}), e2e_session(), None)
+            .await
+            .expect("invoke");
+        assert_eq!(res.result, json!({"output": {"end_input": "haha"}}));
+    }
+
+    #[tokio::test]
+    async fn e2e_end_stream_workflow() {
+        // test_end.py:171-198 — `[STREAM]` counter node feeding the end node's
+        // STREAM ability; the variable frame carries the RAW value (`1`), not
+        // its string form.
+        let mut flow = e2e_workflow();
+        flow.set_start_comp(
+            "start",
+            &Start,
+            Some(json!({
+                "query": "${a}",
+                "response_node": "${response_mode}",
+                "d": "${a}",
+            })),
+            None,
+            None,
+        )
+        .expect("set start");
+        flow.add_workflow_comp(
+            "a",
+            &E2eStreamCounter,
+            AddWorkflowCompArgs {
+                wait_for_all: Some(true),
+                inputs_schema: Some(json!({"value": "${a}"})),
+                comp_ability: Some(vec![ComponentAbility::Stream]),
+                ..Default::default()
+            },
+        )
+        .expect("add a");
+        let end = end_conf("hello:{{end_input}}");
+        flow.set_end_comp(
+            "end",
+            &end,
+            Some(json!({"end_input": "${start.d}"})),
+            None,
+            None,
+            None,
+            Some("streaming"),
+            None,
+        )
+        .expect("set end");
+        flow.add_connection(EdgeSource::Single("start".into()), "a")
+            .expect("start -> a");
+        flow.add_stream_connection("a", "end").expect("a =stream> end");
+
+        let chunks = e2e_chunks(&mut flow, json!({"a": 1, "b": "haha"}), e2e_session()).await;
+        assert_eq!(
+            e2e_frames(&chunks),
+            vec![
+                (END_STREAM_TYPE, 0, json!({"response": "hello:"})),
+                (END_STREAM_TYPE, 1, json!({"response": 1})),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn e2e_end_batch_stream_workflow() {
+        // test_end.py:200-240 — `stream_inputs_schema` projects a per-path
+        // generator out of the upstream frames; the template drains it.
+        let mut flow = e2e_workflow();
+        flow.set_start_comp(
+            "start",
+            &Start,
+            Some(json!({
+                "query": "${a}",
+                "response_node": "${response_mode}",
+                "d": "${a}",
+            })),
+            None,
+            None,
+        )
+        .expect("set start");
+        flow.add_workflow_comp(
+            "a",
+            &E2eStreamCounter,
+            AddWorkflowCompArgs {
+                wait_for_all: Some(true),
+                inputs_schema: Some(json!({"value": "${a}"})),
+                comp_ability: Some(vec![ComponentAbility::Stream]),
+                ..Default::default()
+            },
+        )
+        .expect("add a");
+        let end = end_conf("hello:{{value}}");
+        flow.set_end_comp(
+            "end",
+            &end,
+            None,
+            None,
+            Some(json!({"value": "${a.value}"})),
+            None,
+            Some("streaming"),
+            None,
+        )
+        .expect("set end");
+        flow.add_connection(EdgeSource::Single("start".into()), "a")
+            .expect("start -> a");
+        flow.add_stream_connection("a", "end").expect("a =stream> end");
+
+        let chunks = e2e_chunks(&mut flow, json!({"a": 1, "b": "haha"}), e2e_session()).await;
+        assert_eq!(
+            e2e_frames(&chunks),
+            vec![
+                (END_STREAM_TYPE, 0, json!({"response": "hello:"})),
+                (END_STREAM_TYPE, 1, json!({"response": 1})),
+                (END_STREAM_TYPE, 2, json!({"response": 2})),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn e2e_end_no_streaming_no_template() {
+        // test_end.py:249-259 — no `response_mode`: the end node is
+        // `[INVOKE, COLLECT]`, and the collect arm drains each projected
+        // generator into a bare `{path: value}` chunk.
+        let mut flow = e2e_workflow();
+        flow.set_start_comp(
+            "start",
+            &Start,
+            Some(json!({"a": "${user_input.a}", "b": "${user_input.b}"})),
+            None,
+            None,
+        )
+        .expect("set start");
+        let end = End::new(None).expect("no conf");
+        flow.set_end_comp(
+            "end",
+            &end,
+            None,
+            None,
+            Some(json!({"a": "${stream.a}", "b": "${stream.b}"})),
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        flow.add_workflow_comp(
+            "stream",
+            &E2eStreamPassThrough,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"a": "${start.a}", "b": "${start.b}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add stream");
+        flow.add_connection(EdgeSource::Single("start".into()), "stream")
+            .expect("start -> stream");
+        flow.add_stream_connection("stream", "end")
+            .expect("stream =stream> end");
+
+        let res = flow
+            .invoke(json!({"user_input": {"a": 1, "b": 2}}), e2e_session(), None)
+            .await
+            .expect("invoke");
+        assert_eq!(res.result, json!({"output": [{"a": 1}, {"b": 2}]}));
+    }
+
+    #[tokio::test]
+    async fn e2e_end_template_001() {
+        // test_end.py:262-295 — streaming + unmatched `{{custom.result}}`: the
+        // static text is the first frame, and the short position timeout keeps
+        // the render from waiting for the variable that never arrives.
+        let mut flow = e2e_workflow();
+        flow.set_start_comp(
+            "start",
+            &Start,
+            Some(json!({"a": "${user_input.a}", "b": "${user_input.b}"})),
+            None,
+            None,
+        )
+        .expect("set start");
+        flow.add_workflow_comp(
+            "custom",
+            &E2eCompute2,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"a": "${start.a}", "b": "${start.b}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add custom");
+        let end = end_conf("输出:{{custom.result}}");
+        flow.set_end_comp("end", &end, None, None, None, None, Some("streaming"), None)
+            .expect("set end");
+        flow.add_connection(EdgeSource::Single("start".into()), "custom")
+            .expect("start -> custom");
+        flow.add_connection(EdgeSource::Single("custom".into()), "end")
+            .expect("custom -> end");
+
+        let session = e2e_session_with_env(
+            crate::session::constants::END_COMP_TEMPLATE_RENDER_POSITION_TIMEOUT_KEY,
+            json!(0.05),
+        );
+        let res = flow
+            .invoke(json!({"user_input": {"a": 1, "b": 2}}), session, None)
+            .await
+            .expect("invoke");
+        assert_eq!(res.state, WorkflowExecutionState::Completed);
+        let chunks = res.result.as_array().expect("chunks");
+        assert!(!chunks.is_empty(), "expected non-empty result");
+        assert_eq!(
+            chunks[0],
+            json!({"type": END_STREAM_TYPE, "index": 0, "payload": {"response": "输出:"}})
+        );
+    }
+
+    #[tokio::test]
+    async fn e2e_end_template_002() {
+        // test_end.py:298-333 — the same graph through `stream()`.
+        let mut flow = e2e_workflow();
+        flow.set_start_comp(
+            "start",
+            &Start,
+            Some(json!({"a": "${user_input.a}", "b": "${user_input.b}"})),
+            None,
+            None,
+        )
+        .expect("set start");
+        flow.add_workflow_comp(
+            "custom",
+            &E2eCompute2,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"a": "${start.a}", "b": "${start.b}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add custom");
+        let end = end_conf("输出是:{{custom.result}}");
+        flow.set_end_comp("end", &end, None, None, None, None, Some("streaming"), None)
+            .expect("set end");
+        flow.add_connection(EdgeSource::Single("start".into()), "custom")
+            .expect("start -> custom");
+        flow.add_connection(EdgeSource::Single("custom".into()), "end")
+            .expect("custom -> end");
+
+        let session = e2e_session_with_env(
+            crate::session::constants::END_COMP_TEMPLATE_RENDER_POSITION_TIMEOUT_KEY,
+            json!(0.05),
+        );
+        let chunks = e2e_chunks(&mut flow, json!({"user_input": {"a": 1, "b": 2}}), session).await;
+        assert!(!chunks.is_empty(), "expected at least one chunk");
+        assert_eq!(chunks[0].type_, END_STREAM_TYPE);
+        assert_eq!(chunks[0].payload["response"], json!("输出是:"));
+    }
+
+    #[tokio::test]
+    async fn e2e_end_template_013() {
+        // test_end.py:336-365 — non-streaming invoke: the workflow result holds
+        // the rendered response.
+        let mut flow = e2e_workflow();
+        flow.set_start_comp(
+            "start",
+            &Start,
+            Some(json!({"a": "${user_input.a}", "b": "${user_input.b}"})),
+            None,
+            None,
+        )
+        .expect("set start");
+        flow.add_workflow_comp(
+            "custom",
+            &E2eCompute2,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"a": "${start.a}", "b": "${start.b}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add custom");
+        let end = end_conf("输出:{{custom.result}}");
+        flow.set_end_comp("end", &end, None, None, None, None, None, None)
+            .expect("set end");
+        flow.add_connection(EdgeSource::Single("start".into()), "custom")
+            .expect("start -> custom");
+        flow.add_connection(EdgeSource::Single("custom".into()), "end")
+            .expect("custom -> end");
+
+        let res = flow
+            .invoke(json!({"user_input": {"a": 1, "b": 2}}), e2e_session(), None)
+            .await
+            .expect("invoke");
+        assert_eq!(res.state, WorkflowExecutionState::Completed);
+        assert_eq!(res.result, json!({"response": "输出:"}));
+    }
+
+    #[tokio::test]
+    async fn e2e_end_template_014() {
+        // test_end.py:368-402 — non-streaming mode consumed through `stream()`:
+        // the single chunk is the `workflow_final` frame.
+        let mut flow = e2e_workflow();
+        flow.set_start_comp(
+            "start",
+            &Start,
+            Some(json!({"a": "${user_input.a}", "b": "${user_input.b}"})),
+            None,
+            None,
+        )
+        .expect("set start");
+        flow.add_workflow_comp(
+            "custom",
+            &E2eCompute2,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"a": "${start.a}", "b": "${start.b}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add custom");
+        let end = end_conf("输出:{{custom.result}}");
+        flow.set_end_comp("end", &end, None, None, None, None, None, None)
+            .expect("set end");
+        flow.add_connection(EdgeSource::Single("start".into()), "custom")
+            .expect("start -> custom");
+        flow.add_connection(EdgeSource::Single("custom".into()), "end")
+            .expect("custom -> end");
+
+        let chunks = e2e_chunks(&mut flow, json!({"user_input": {"a": 1, "b": 2}}), e2e_session()).await;
+        assert!(!chunks.is_empty(), "expected at least one chunk");
+        assert_eq!(chunks[0].type_, "workflow_final");
+        assert_eq!(chunks[0].payload["response"], json!("输出:"));
+    }
+
+    #[tokio::test]
+    async fn e2e_end_template_017() {
+        // test_end.py:405-445 — `stream_inputs_schema` + stream(): every
+        // template variable resolves, and the collected result is the
+        // `workflow_final` frame.
+        let mut flow = e2e_workflow();
+        flow.set_start_comp(
+            "start",
+            &Start,
+            Some(json!({"a": "${user_input.a}", "b": "${user_input.b}"})),
+            None,
+            None,
+        )
+        .expect("set start");
+        flow.add_workflow_comp(
+            "custom",
+            &E2eCompute2,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"a": "${start.a}", "b": "${start.b}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add custom");
+        let end = end_conf("输出:{{a}}{{op}}{{b}}={{end_result}}");
+        flow.set_end_comp(
+            "end",
+            &end,
+            None,
+            None,
+            Some(json!({
+                "op": "${custom.op}",
+                "a": "${custom.a}",
+                "b": "${custom.b}",
+                "end_result": "${custom.result}",
+            })),
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        flow.add_connection(EdgeSource::Single("start".into()), "custom")
+            .expect("start -> custom");
+        flow.add_stream_connection("custom", "end")
+            .expect("custom =stream> end");
+
+        let chunks = e2e_chunks(
+            &mut flow,
+            json!({"user_input": {"a": 1, "b": 2, "op": "+"}}),
+            e2e_session(),
+        )
+        .await;
+        assert!(!chunks.is_empty(), "expected at least one chunk");
+        assert_eq!(chunks[0].type_, "workflow_final");
+        assert_eq!(chunks[0].payload["response"], json!("输出:1+2=3"));
+    }
+
+    #[tokio::test]
+    async fn e2e_end_template_019() {
+        // test_end.py:448-483 — the same graph through invoke().
+        let mut flow = e2e_workflow();
+        flow.set_start_comp(
+            "start",
+            &Start,
+            Some(json!({"a": "${user_input.a}", "b": "${user_input.b}"})),
+            None,
+            None,
+        )
+        .expect("set start");
+        flow.add_workflow_comp(
+            "custom",
+            &E2eCompute2,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"a": "${start.a}", "b": "${start.b}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add custom");
+        let end = end_conf("输出:{{a}}{{op}}{{b}}={{end_result}}");
+        flow.set_end_comp(
+            "end",
+            &end,
+            None,
+            None,
+            Some(json!({
+                "op": "${custom.op}",
+                "a": "${custom.a}",
+                "b": "${custom.b}",
+                "end_result": "${custom.result}",
+            })),
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        flow.add_connection(EdgeSource::Single("start".into()), "custom")
+            .expect("start -> custom");
+        flow.add_stream_connection("custom", "end")
+            .expect("custom =stream> end");
+
+        let res = flow
+            .invoke(json!({"user_input": {"a": 1, "b": 2, "op": "+"}}), e2e_session(), None)
+            .await
+            .expect("invoke");
+        assert_eq!(res.state, WorkflowExecutionState::Completed);
+        assert_eq!(res.result, json!({"response": "输出:1+2=3"}));
+    }
 }
