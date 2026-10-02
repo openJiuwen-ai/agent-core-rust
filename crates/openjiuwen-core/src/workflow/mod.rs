@@ -50,8 +50,8 @@ pub use base::{
     WORKFLOW_DRAWABLE,
 };
 pub use components::{
-    ComponentAbility, ComponentComposable, ComponentConfig, ComponentExecutable, ComponentHooks,
-    ComponentState, NoComponentHooks, WorkflowComponent, WorkflowComponentMetadata, with_callbacks,
+    with_callbacks, ComponentAbility, ComponentComposable, ComponentConfig, ComponentExecutable,
+    ComponentHooks, ComponentState, NoComponentHooks, WorkflowComponent, WorkflowComponentMetadata,
 };
 // Python `workflow/__init__.py` exports exactly these six conditions — the two
 // `…InSession` classes are reached through their module, as upstream.
@@ -65,14 +65,16 @@ pub use components::{
     Branch, BranchComponent, BranchCondition, BranchRouter, BranchTarget, End, EndConfig, Start,
 };
 // `components/llm` (C34) — Python `workflow/__init__.py:40,103-105` exports the
-// LLM pair at the package root (`_LLM_RELATED_COMPONENTS`); C34.3/C34.4 extend
-// this list.
-pub use components::{LLMCompConfig, LLMComponent};
+// LLM pair at the package root (`_LLM_RELATED_COMPONENTS`); C34.3 adds the
+// intent pair, C34.4 the questioner pair.
+pub use components::{
+    IntentDetectionCompConfig, IntentDetectionComponent, LLMCompConfig, LLMComponent,
+};
 pub use config::{CompIOConfig, ExceptionConfig, NodeSpec, WorkflowConfig, WorkflowSpec};
 pub use engine::{
     auto_complete_abilities, build_edge_topology, complete_stream_source_groups,
     validate_comp_ability, validate_comp_id, validate_edge, validate_edge_nodes, validate_schemas,
-    AddWorkflowCompArgs, BaseWorkflow, BarrierGroupResolver, ConnectionType, EdgeTopology,
+    AddWorkflowCompArgs, BarrierGroupResolver, BaseWorkflow, ConnectionType, EdgeTopology,
     IdentityResolver, LoopNodes, NoLoopNodes,
 };
 pub use workflow::Workflow;

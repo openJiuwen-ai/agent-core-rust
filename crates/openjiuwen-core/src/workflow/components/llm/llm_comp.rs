@@ -189,7 +189,10 @@ pub fn extract_content(chunk: &AssistantMessageChunk) -> String {
 // ---- python value helpers ----
 
 /// Python `str(value)` for the scalars the error messages interpolate.
-fn python_str(value: &Value) -> String {
+///
+/// `pub(crate)` since C34.3: `intent_detection_comp.rs` reads an LLM answer's
+/// `reason` through it (and keeps [`python_repr`] for the container case).
+pub(crate) fn python_str(value: &Value) -> String {
     match value {
         Value::Null => "None".to_string(),
         Value::Bool(true) => "True".to_string(),
@@ -201,7 +204,7 @@ fn python_str(value: &Value) -> String {
 }
 
 /// Python truthiness (`if not outputs_config:`, `if field_config.get("required", True):`).
-fn py_truthy(value: &Value) -> bool {
+pub(crate) fn py_truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
         Value::Bool(flag) => *flag,
@@ -232,13 +235,51 @@ fn python_type_name(value: &Value) -> &'static str {
 
 /// Python's `str()` of a list of strings (`['a', 'b']`) — the
 /// `missing required properties` body (`llm_comp.py:115`).
-fn python_list_repr(items: &[String]) -> String {
+pub(crate) fn python_list_repr(items: &[String]) -> String {
     let inner = items
         .iter()
         .map(|item| format!("'{}'", item))
         .collect::<Vec<_>>()
         .join(", ");
     format!("[{inner}]")
+}
+
+/// Python `str(value)` of a *container* — `repr`'s spelling: single-quoted
+/// strings, `True`/`False`/`None`, `{'a': 1, 'b': [2]}` (C34.3's
+/// `CLASS_KEY_MISSING_REASON_*` interpolates a whole parsed dict this way).
+///
+/// The escape rules are Python's for the plain-ASCII subset the LLM answers
+/// carry: a quote inside a single-quoted string is backslash-escaped, while a
+/// single quote inside a double-quoted one is not (Python switches its quoting
+/// in that case; the port keeps `'…'` and escapes). Non-ASCII is emitted raw
+/// where Python 3 also emits it raw for printable characters.
+pub(crate) fn python_repr(value: &Value) -> String {
+    match value {
+        Value::Null => "None".to_string(),
+        Value::Bool(true) => "True".to_string(),
+        Value::Bool(false) => "False".to_string(),
+        Value::Number(number) => number.to_string(),
+        Value::String(text) => format!("'{}'", text.replace('\\', "\\\\").replace('\'', "\\'")),
+        Value::Array(items) => {
+            let inner = items.iter().map(python_repr).collect::<Vec<_>>().join(", ");
+            format!("[{inner}]")
+        }
+        Value::Object(object) => {
+            // `repr` quotes the keys too: `{'a': 1}`.
+            let inner = object
+                .iter()
+                .map(|(key, item)| {
+                    format!(
+                        "'{}': {}",
+                        key.replace('\\', "\\\\").replace('\'', "\\'"),
+                        python_repr(item)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{{{inner}}}")
+        }
+    }
 }
 
 /// Python `json.dumps(value, ensure_ascii=False)` (default separators `", "` /

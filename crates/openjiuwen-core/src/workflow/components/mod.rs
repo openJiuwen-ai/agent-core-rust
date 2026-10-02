@@ -41,12 +41,13 @@ pub mod llm;
 
 pub use base::{ComponentAbility, ComponentConfig, ComponentState, WorkflowComponentMetadata};
 pub use component::{
-    workflow_events, with_callbacks, ComponentComposable, ComponentExecutable, ComponentHooks,
+    with_callbacks, workflow_events, ComponentComposable, ComponentExecutable, ComponentHooks,
     ComponentIo, ComponentStreamIo, NoComponentHooks, WorkflowComponent,
 };
 pub use condition::{
-    AlwaysTrue, ArrayCondition, ArrayConditionInSession, CondResult, Condition, ExpressionCondition,
-    FuncCondition, NumberCondition, NumberConditionInSession, DEFAULT_MAX_LOOP_NUMBER,
+    AlwaysTrue, ArrayCondition, ArrayConditionInSession, CondResult, Condition,
+    ExpressionCondition, FuncCondition, NumberCondition, NumberConditionInSession,
+    DEFAULT_MAX_LOOP_NUMBER,
 };
 pub use flow::{
     AdvancedLoopComponent, Branch, BranchComponent, BranchCondition, BranchRouter, BranchTarget,
@@ -56,5 +57,11 @@ pub use flow::{
     SubWorkflowStreamState, SUB_WORKFLOW_COMPONENT,
 };
 // `components/llm` (C34) — Python `workflow/__init__.py:40` (`llm_comp` is
-// C34.2; C34.3/C34.4 add their classes to this list).
-pub use llm::{LLMCompConfig, LLMComponent};
+// C34.2, `intent_detection_comp` C34.3; C34.4 adds its classes to this list).
+// `AcceptLanguage` rides along at the components root (Rust-only: it is a
+// public field type of `IntentDetectionCompConfig`, which Python spells as a
+// bare `Literal`).
+pub use llm::{
+    AcceptLanguage, IntentDetectionCompConfig, IntentDetectionComponent, LLMCompConfig,
+    LLMComponent,
+};

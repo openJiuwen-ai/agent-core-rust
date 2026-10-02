@@ -9,13 +9,21 @@
 //!   `JsonParser` / `OutputFormatter` / `LLMPromptFormatter` /
 //!   `LLMExecutableState`), whose static-method classes are free functions here
 //!   (same shape as `flow/end_comp.rs`'s `TemplateUtils` → `render_template`).
-//! - C34.3 — `intent_detection_comp.py` (an embedded `BranchRouter`).
+//! - [`intent_detection_comp`] (C34.3) — `intent_detection_comp.py`:
+//!   [`IntentDetectionComponent`] / [`IntentDetectionExecutable`], which carry
+//!   an embedded [`BranchRouter`](crate::workflow::components::flow::BranchRouter)
+//!   (`get_default_template` and the literal parser are free functions).
 //! - C34.4 — `questioner_comp.py` (event state machine + `session.interact`).
 //! - C34.5 — `react/` (a thin ReAct facade over `duplexagent`).
 //!
 //! The sub-package split is 1:1 with the Python files (same names) so the
 //! alignment table in `docs/align/graph_workflow_pairs.tsv` maps row for row.
 
+pub mod intent_detection_comp;
 pub mod llm_comp;
 
+pub use intent_detection_comp::{
+    AcceptLanguage, IntentDetectionCompConfig, IntentDetectionComponent, IntentDetectionExecutable,
+    IntentDetectionInput, IntentDetectionOutput,
+};
 pub use llm_comp::{LLMCompConfig, LLMComponent, LLMExecutable, LLMExecutableState};
