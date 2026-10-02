@@ -4,9 +4,10 @@
 //! - **C24 (this part)**: `EdgeTopology` + `build_edge_topology` +
 //!   `validate_edge_nodes` (DFX) + `auto_complete_abilities` skeleton + the
 //!   8 ability-inference rules (`_workflow.py:37-45, 336-443`).
-//! - **C25 (next)**: `complete_stream_source_groups` (`_workflow.py:445-475`
-//!   — ★ 漏掉就流式挂死) + `validate_comp_id`/`validate_comp_ability`/`_validate_edge`
-//!   helpers.
+//! - **C25**: `complete_stream_source_groups` (`_workflow.py:445-475`
+//!   — ★ 漏掉就流式挂死) + `validate_comp_id`/`validate_comp_ability`/`validate_edge`
+//!   helpers (`_workflow.py:486-533`), wired as `auto_complete_abilities`'s
+//!   fourth step via the [`BarrierGroupResolver`] trait.
 //! - **C26-C28**: the `BaseWorkflow` struct itself (component registration,
 //!   compile, `invoke`/`stream`).
 //!
@@ -50,13 +51,15 @@
 //! - `sorted(...)` on the missing/registered sets → [`BTreeSet`] iteration;
 //!   the reason string mirrors Python's f-string list repr (`['a', 'b']`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use indexmap::IndexMap;
 use serde_json::json;
 
 use crate::common::exception::{build_error_with_kv, BaseError, StatusCode};
 use crate::graph::io::ComponentAbility;
+use crate::graph::{EdgeSource, PregelGraph};
+use crate::workflow::base::WorkflowCard;
 use crate::workflow::config::WorkflowSpec;
 
 // ---- ConnectionType (_workflow.py:138) ----
@@ -335,15 +338,257 @@ pub fn add_ability_to_node(spec: &mut WorkflowSpec, comp_id: &str, ability: Comp
     }
 }
 
+// ---- BarrierGroupResolver (Python's duck-typed graph probe, _workflow.py:451) ----
+
+/// The CNF reduction `_complete_stream_source_groups` asks the graph for.
+///
+/// Python: `resolver = getattr(self._graph, "_resolve_barrier_groups", None)`
+/// — a duck-typed probe; a graph without the method skips the reduction and
+/// every producer stays a singleton group. Rust: this trait with the
+/// **identity default** reproduces "no reduction"; [`PregelGraph`] delegates
+/// to its C21 inherent method (workflow → graph is the allowed direction).
+pub trait BarrierGroupResolver {
+    /// Python `_resolve_barrier_groups(target_id, groups)`.
+    fn resolve_barrier_groups(
+        &self,
+        _target_id: &str,
+        source_list: Vec<HashSet<String>>,
+    ) -> Vec<HashSet<String>> {
+        source_list
+    }
+}
+
+/// The identity default, as a concrete type (plain workflows / tests).
+pub struct IdentityResolver;
+
+impl BarrierGroupResolver for IdentityResolver {}
+
+impl BarrierGroupResolver for PregelGraph {
+    fn resolve_barrier_groups(
+        &self,
+        target_id: &str,
+        source_list: Vec<HashSet<String>>,
+    ) -> Vec<HashSet<String>> {
+        // Inherent C21 method — the disambiguation idiom.
+        PregelGraph::resolve_barrier_groups(self, target_id, source_list)
+    }
+}
+
+// ---- complete_stream_source_groups (_workflow.py:445-475) ----
+
+/// Python `_complete_stream_source_groups` — **★ 漏掉就流式挂死** (skip it and
+/// every streaming consumer deadlocks waiting for its declared sources).
+///
+/// Builds `spec.stream_source_groups` aligned with the Pregel barrier groups:
+/// per consumer, the singleton producer groups go through the CNF reduction,
+/// then each reduced group expands to `"{producer_id}-{ability}"` keys for
+/// the producer's `STREAM`/`TRANSFORM` abilities — a singleton group emits
+/// **one group per ability**, a multi-producer group merges all keys into
+/// **one sorted group** (Python `sorted(...)`, keeping consumers
+/// order-insensitive within the group).
+pub fn complete_stream_source_groups(
+    spec: &mut WorkflowSpec,
+    topo: &EdgeTopology,
+    resolver: &dyn BarrierGroupResolver,
+) {
+    let mut source_groups: IndexMap<String, Vec<Vec<String>>> = IndexMap::new();
+    for (consumer_id, producer_ids) in &topo.target_stream_map {
+        // groups = [{producer_id} for producer_id in producer_ids]
+        let groups: Vec<HashSet<String>> = producer_ids
+            .iter()
+            .map(|p| HashSet::from([p.clone()]))
+            .collect();
+        let groups = resolver.resolve_barrier_groups(consumer_id, groups);
+
+        let mut stream_groups: Vec<Vec<String>> = Vec::new();
+        for group in groups {
+            if group.len() == 1 {
+                // Singleton group: each matching ability is its own group.
+                if let Some(producer_id) = group.iter().next() {
+                    if let Some(conf) = spec.comp_configs.get(producer_id) {
+                        for ability in &conf.abilities {
+                            if matches!(
+                                ability,
+                                ComponentAbility::Stream | ComponentAbility::Transform
+                            ) {
+                                stream_groups.push(vec![format!(
+                                    "{}-{}",
+                                    producer_id,
+                                    ability.name()
+                                )]);
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            // Multi-producer group: all keys merge into one sorted group.
+            let mut stream_group: Vec<String> = Vec::new();
+            for producer_id in &group {
+                if let Some(conf) = spec.comp_configs.get(producer_id) {
+                    for ability in &conf.abilities {
+                        if matches!(
+                            ability,
+                            ComponentAbility::Stream | ComponentAbility::Transform
+                        ) {
+                            stream_group.push(format!("{}-{}", producer_id, ability.name()));
+                        }
+                    }
+                }
+            }
+            if !stream_group.is_empty() {
+                stream_group.sort();
+                stream_groups.push(stream_group);
+            }
+        }
+
+        if !stream_groups.is_empty() {
+            source_groups.insert(consumer_id.clone(), stream_groups);
+        }
+    }
+    spec.stream_source_groups = source_groups;
+}
+
+// ---- id / ability / edge validation (_workflow.py:486-533) ----
+
+/// Python `_validate_comp_id` (_workflow.py:486-500): non-empty, ≤100 chars,
+/// `^[A-Za-z0-9_-]+$`.
+///
+/// Divergences: the `isinstance(str)` branch is unreachable over `&str` and
+/// is dropped; the regex is hand-rolled (pest arrives with C29's expression
+/// grammar — a character class does not need it).
+pub fn validate_comp_id(comp_id: &str, card: &WorkflowCard) -> Result<(), BaseError> {
+    let invalid = |reason: &str| {
+        build_error_with_kv(
+            StatusCode::WorkflowComponentIdInvalid,
+            "",
+            &[
+                ("comp_id", json!(comp_id)),
+                ("reason", json!(reason)),
+                ("workflow", json!(card.to_str())),
+            ],
+        )
+    };
+    if comp_id.is_empty() {
+        // Python: `not comp_id` catches None and "" — one reason string.
+        return Err(invalid("is None or empty"));
+    }
+    if comp_id.len() > 100 {
+        return Err(invalid("length must not between [1, 100]"));
+    }
+    if !comp_id
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return Err(invalid(
+            "only support letters (a–z, A–Z), digits (0–9), underscores (_) or hyphens (-)",
+        ));
+    }
+    Ok(())
+}
+
+/// Python `_validate_comp_ability` (_workflow.py:502-515): `TRANSFORM`/
+/// `COLLECT` components must set `wait_for_all`.
+///
+/// Python normalizes `wait_for_all` to `True` on first sight, so only an
+/// **explicit `Some(false)`** errors; `None` passes. The error template has
+/// an `ability={ability}` placeholder the Python call site never passes —
+/// it renders `ability=<missing:ability>` on both ends (upstream quirk,
+/// preserved).
+pub fn validate_comp_ability(
+    comp_id: &str,
+    abilities: Option<&[ComponentAbility]>,
+    wait_for_all: Option<bool>,
+    card: &WorkflowCard,
+) -> Result<(), BaseError> {
+    let Some(abilities) = abilities else {
+        return Ok(());
+    };
+    for ability in abilities {
+        if matches!(ability, ComponentAbility::Transform | ComponentAbility::Collect) {
+            // Python sets wait_for_all = True when None — later iterations
+            // see True, so `None` never errors.
+            if wait_for_all == Some(false) {
+                return Err(build_error_with_kv(
+                    StatusCode::WorkflowComponentAbilityInvalid,
+                    "",
+                    &[
+                        ("comp_id", json!(comp_id)),
+                        (
+                            "reason",
+                            json!("stream components (TRANSFORM/COLLECT) must set 'wait_for_all' to True"),
+                        ),
+                        ("workflow", json!(card.to_str())),
+                    ],
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Python `_validate_edge` (_workflow.py:517-533): the source side must be a
+/// non-empty id or a list of non-empty ids. `error_code` is the caller's
+/// (`add_connection` vs `add_stream_connection`).
+///
+/// Divergences: the two `isinstance` branches are unreachable over the typed
+/// [`EdgeSource`] and dropped; the empty-element reason keeps Python's
+/// **literal `{idx}`** (the upstream string is not an f-string — quirk
+/// preserved); the `src_comp_id`/`target_comp_id` kwargs exist but the
+/// `WORKFLOW_EDGE_INVALID` template reads `{src_cmp_id}`/`{target_cmp_id}`,
+/// so both ends render `<missing:src_cmp_id>` (same class of quirk).
+pub fn validate_edge(
+    src_comp_id: &EdgeSource,
+    target_comp_id: &str,
+    error_code: StatusCode,
+    card: &WorkflowCard,
+) -> Result<(), BaseError> {
+    let src_json = match src_comp_id {
+        EdgeSource::Single(s) => json!(s),
+        EdgeSource::Many(v) => json!(v),
+    };
+    let build = |reason: &str| {
+        build_error_with_kv(
+            error_code,
+            "",
+            &[
+                ("src_comp_id", src_json.clone()),
+                ("target_comp_id", json!(target_comp_id)),
+                ("reason", json!(reason)),
+                ("workflow", json!(card.to_str())),
+            ],
+        )
+    };
+    // Python `if not src_comp_id` — falsy "" and falsy [] share one branch.
+    let empty = match src_comp_id {
+        EdgeSource::Single(s) => s.is_empty(),
+        EdgeSource::Many(v) => v.is_empty(),
+    };
+    if empty {
+        return Err(build("src_comp_id cannot be empty or None"));
+    }
+    if let EdgeSource::Many(list) = src_comp_id {
+        for comp_id in list {
+            if comp_id.is_empty() {
+                return Err(build(
+                    "src_comp_id list contains empty or None value at index {idx}",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 // ---- auto_complete_abilities (_workflow.py:337-345) ----
 
 /// Python `auto_complete_abilities`: the DFX validation + the 8 inference
-/// rules, in Python's order (loop → stream → invoke). The fourth Python
-/// step, `complete_stream_source_groups`, lands in C25 (it needs the graph's
-/// `resolve_barrier_groups`).
+/// rules + the stream-source-group construction, in Python's order
+/// (loop → stream → invoke → source groups). `graph` is the CNF resolver
+/// probe (`getattr(self._graph, "_resolve_barrier_groups", None)`).
 pub fn auto_complete_abilities(
     spec: &mut WorkflowSpec,
     loop_nodes: &dyn LoopNodes,
+    graph: &dyn BarrierGroupResolver,
 ) -> Result<(), BaseError> {
     let topo = build_edge_topology(spec);
     validate_edge_nodes(spec, &topo)?;
@@ -351,15 +596,24 @@ pub fn auto_complete_abilities(
     complete_loop_node_abilities(spec, &topo, &user_provided, loop_nodes);
     complete_stream_node_abilities(spec, &topo, &user_provided);
     complete_invoke_abilities(spec, &topo, &user_provided);
-    // C25: self._complete_stream_source_groups(edge_topology) — ★ 漏掉就流式挂死.
+    // ★ 漏掉就流式挂死.
+    complete_stream_source_groups(spec, &topo, graph);
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::graph::executable::Executable;
+    use crate::graph::pregel::router::FnSelector;
     use crate::workflow::config::NodeSpec;
     use serde_json::json;
+    use std::sync::Arc;
+
+    /// A no-op executable — the graph fixture never runs it (only the
+    /// reduction's branch/edge metadata is read).
+    struct StubExecutable;
+    impl Executable for StubExecutable {}
 
     fn spec_with(nodes: &[&str], edges: &[(&str, &[&str])], stream_edges: &[(&str, &[&str])]) -> WorkflowSpec {
         let mut spec = WorkflowSpec::default();
@@ -629,17 +883,200 @@ mod tests {
     #[test]
     fn auto_complete_end_to_end_linear_stream_spec() {
         // start -connection-> p -stream-> c -connection-> end:
-        // p gets STREAM (rule 4) + INVOKE (rule 8); c gets COLLECT (rule 7).
+        // p gets STREAM (rule 4) + INVOKE (rule 8); c gets COLLECT (rule 7);
+        // c's declared source group is ["p-stream"].
         let mut spec = spec_with(
             &["start", "p", "c", "end"],
             &[("start", &["p"]), ("p", &["end"]), ("c", &["end"])],
             &[("p", &["c"])],
         );
         spec.start_nodes = vec!["start".to_string()];
-        auto_complete_abilities(&mut spec, &NoLoopNodes).expect("ok");
+        auto_complete_abilities(&mut spec, &NoLoopNodes, &IdentityResolver).expect("ok");
         assert_eq!(abilities_of(&spec, "p"), vec![ComponentAbility::Stream, ComponentAbility::Invoke]);
         assert_eq!(abilities_of(&spec, "c"), vec![ComponentAbility::Collect]);
         assert!(abilities_of(&spec, "start").is_empty());
         assert!(abilities_of(&spec, "end").is_empty());
+        assert_eq!(
+            spec.stream_source_groups.get("c"),
+            Some(&vec![vec!["p-stream".to_string()]])
+        );
+    }
+
+    // ---- C25 tests ----
+
+    #[test]
+    fn source_groups_singleton_producers_one_group_per_ability() {
+        // p declares STREAM + TRANSFORM → two singleton groups.
+        let mut spec = spec_with(&["p", "c"], &[], &[("p", &["c"])]);
+        spec.comp_configs.get_mut("p").unwrap().abilities =
+            vec![ComponentAbility::Stream, ComponentAbility::Transform];
+        let topo = build_edge_topology(&spec);
+        complete_stream_source_groups(&mut spec, &topo, &IdentityResolver);
+        assert_eq!(
+            spec.stream_source_groups.get("c"),
+            Some(&vec![
+                vec!["p-stream".to_string()],
+                vec!["p-transform".to_string()]
+            ])
+        );
+    }
+
+    #[test]
+    fn source_groups_non_stream_producers_are_omitted() {
+        // An INVOKE-only producer yields no groups for the consumer.
+        let mut spec = spec_with(&["p", "c"], &[], &[("p", &["c"])]);
+        spec.comp_configs.get_mut("p").unwrap().abilities = vec![ComponentAbility::Invoke];
+        let topo = build_edge_topology(&spec);
+        complete_stream_source_groups(&mut spec, &topo, &IdentityResolver);
+        assert!(spec.stream_source_groups.is_empty());
+    }
+
+    #[test]
+    fn source_groups_multi_producer_group_is_sorted_and_merged() {
+        // Two singleton groups that survive the identity resolver unchanged
+        // are NOT merged (each stays its own group) — merging is the
+        // resolver's job. A resolver returning one {q,p} group produces one
+        // sorted ["p-stream", "q-stream"] group (Python `sorted`).
+        struct Merge;
+        impl BarrierGroupResolver for Merge {
+            fn resolve_barrier_groups(
+                &self,
+                _target_id: &str,
+                mut source_list: Vec<HashSet<String>>,
+            ) -> Vec<HashSet<String>> {
+                let merged = source_list.drain(..).flatten().collect::<HashSet<_>>();
+                vec![merged]
+            }
+        }
+        let mut spec = spec_with(&["q", "p", "c"], &[], &[("q", &["c"]), ("p", &["c"])]);
+        spec.comp_configs.get_mut("q").unwrap().abilities = vec![ComponentAbility::Stream];
+        spec.comp_configs.get_mut("p").unwrap().abilities = vec![ComponentAbility::Stream];
+        let topo = build_edge_topology(&spec);
+        complete_stream_source_groups(&mut spec, &topo, &Merge);
+        assert_eq!(
+            spec.stream_source_groups.get("c"),
+            Some(&vec![vec![
+                "p-stream".to_string(),
+                "q-stream".to_string()
+            ]])
+        );
+    }
+
+    #[test]
+    fn source_groups_missing_producer_comp_config_is_skipped() {
+        // Python `comp_configs[pid]` would KeyError; Rust skips (module doc).
+        let mut spec = spec_with(&["c"], &[], &[("ghost", &["c"])]);
+        spec.comp_configs.insert("c".to_string(), NodeSpec::default());
+        let topo = build_edge_topology(&spec);
+        complete_stream_source_groups(&mut spec, &topo, &IdentityResolver);
+        assert!(spec.stream_source_groups.is_empty());
+    }
+
+    #[test]
+    fn source_groups_real_pregel_graph_resolves_cnf_or_group() {
+        // The real C21 reduction through the trait: b1 branches to {x, y},
+        // both stream into c → the OR-group {x,y} reduces the two singletons
+        // into one merged group ["x-stream", "y-stream"].
+        let mut g = PregelGraph::new();
+        for id in ["b1", "x", "y", "c"] {
+            let _ = g.add_node(id, Arc::new(StubExecutable), false);
+        }
+        let _ = g.start_node("b1");
+        let _ = g.add_conditional_edges("b1", Arc::new(FnSelector(|| vec!["x".to_string()])));
+        g.register_branch_targets("b1", HashSet::from(["x".to_string(), "y".to_string()]));
+        let _ = g.add_edge(EdgeSource::Single("x".to_string()), "c");
+        let _ = g.add_edge(EdgeSource::Single("y".to_string()), "c");
+
+        let mut spec = spec_with(&["b1", "x", "y", "c"], &[], &[("x", &["c"]), ("y", &["c"])]);
+        spec.comp_configs.get_mut("x").unwrap().abilities = vec![ComponentAbility::Stream];
+        spec.comp_configs.get_mut("y").unwrap().abilities = vec![ComponentAbility::Stream];
+        let topo = build_edge_topology(&spec);
+        complete_stream_source_groups(&mut spec, &topo, &g);
+        assert_eq!(
+            spec.stream_source_groups.get("c"),
+            Some(&vec![vec![
+                "x-stream".to_string(),
+                "y-stream".to_string()
+            ]])
+        );
+    }
+
+    #[test]
+    fn validate_comp_id_accepts_and_rejects_per_python() {
+        let card = WorkflowCard::default();
+        assert!(validate_comp_id("ok_id-1", &card).is_ok());
+        assert!(validate_comp_id("", &card).is_err());
+        assert!(validate_comp_id(&"a".repeat(101), &card).is_err());
+        // 100 chars is the inclusive boundary.
+        assert!(validate_comp_id(&"a".repeat(100), &card).is_ok());
+        // Space and dot fail the character class.
+        let err = validate_comp_id("bad id", &card).expect_err("reject");
+        assert!(err.to_string().contains("only support letters"), "{err}");
+        assert!(err.to_string().contains("bad id"), "{err}");
+    }
+
+    #[test]
+    fn validate_comp_ability_only_explicit_false_errors() {
+        let card = WorkflowCard::default();
+        let tf = [ComponentAbility::Transform];
+        // abilities None → Ok.
+        assert!(validate_comp_ability("c", None, Some(false), &card).is_ok());
+        // wait_for_all None → normalized True → Ok.
+        assert!(validate_comp_ability("c", Some(&tf), None, &card).is_ok());
+        // Explicit True → Ok.
+        assert!(validate_comp_ability("c", Some(&tf), Some(true), &card).is_ok());
+        // Explicit False → error; the template's {ability} placeholder is
+        // never passed upstream — <missing:ability> on both ends.
+        let err = validate_comp_ability("c", Some(&tf), Some(false), &card).expect_err("reject");
+        assert!(err.to_string().contains("wait_for_all"), "{err}");
+        assert!(err.to_string().contains("<missing:ability>"), "{err}");
+        // INVOKE is not stream-shaped — False is fine.
+        let inv = [ComponentAbility::Invoke];
+        assert!(validate_comp_ability("c", Some(&inv), Some(false), &card).is_ok());
+    }
+
+    #[test]
+    fn validate_edge_rejects_empty_sources() {
+        let card = WorkflowCard::default();
+        let code = StatusCode::WorkflowEdgeInvalid;
+        assert!(validate_edge(&EdgeSource::Single("s".to_string()), "t", code, &card).is_ok());
+        assert!(validate_edge(&EdgeSource::Many(vec!["s".to_string()]), "t", code, &card).is_ok());
+
+        // Single "" and Many [] share the "cannot be empty" branch.
+        for src in [EdgeSource::Single(String::new()), EdgeSource::Many(vec![])] {
+            let err = validate_edge(&src, "t", code, &card).expect_err("reject");
+            assert!(err.to_string().contains("src_comp_id cannot be empty or None"), "{err}");
+            // The kwargs/template name mismatch renders missing placeholders.
+            assert!(err.to_string().contains("<missing:src_cmp_id>"), "{err}");
+        }
+
+        // Empty element inside a list keeps the literal {idx} (not an
+        // f-string upstream).
+        let err = validate_edge(
+            &EdgeSource::Many(vec!["a".to_string(), String::new()]),
+            "t",
+            code,
+            &card,
+        )
+        .expect_err("reject");
+        assert!(
+            err.to_string()
+                .contains("src_comp_id list contains empty or None value at index {idx}"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn auto_complete_wires_source_groups_after_the_rules() {
+        // The C25-completed orchestration: rules fill abilities, then the
+        // source groups are built off the *inferred* STREAM ability.
+        let mut spec = spec_with(&["p", "c"], &[], &[("p", &["c"])]);
+        auto_complete_abilities(&mut spec, &NoLoopNodes, &IdentityResolver).expect("ok");
+        // p inferred STREAM (rule 6: stream out, not a start node) → its
+        // group appears for c.
+        assert_eq!(
+            spec.stream_source_groups.get("c"),
+            Some(&vec![vec!["p-stream".to_string()]])
+        );
     }
 }

@@ -410,7 +410,12 @@ impl PregelGraph {
     /// Ownership counts `(branch_id, target)` **pairs**, not distinct
     /// branches (graph.py:204/220-221): a predecessor reachable from two
     /// targets of the *same* branch is standalone, not OR-grouped.
-    fn resolve_barrier_groups(
+    ///
+    /// `pub(crate)`: Python reaches it duck-typed via
+    /// `getattr(self._graph, "_resolve_barrier_groups", None)`
+    /// (_workflow.py:451); the workflow layer's [`crate::workflow::engine::BarrierGroupResolver`]
+    /// impl for `PregelGraph` delegates here (C25).
+    pub(crate) fn resolve_barrier_groups(
         &self,
         _target_id: &str,
         source_list: Vec<HashSet<String>>,

@@ -47,8 +47,9 @@ pub use base::{
 };
 pub use config::{CompIOConfig, ExceptionConfig, NodeSpec, WorkflowConfig, WorkflowSpec};
 pub use engine::{
-    auto_complete_abilities, build_edge_topology, validate_edge_nodes, ConnectionType, EdgeTopology,
-    LoopNodes, NoLoopNodes,
+    auto_complete_abilities, build_edge_topology, complete_stream_source_groups,
+    validate_comp_ability, validate_comp_id, validate_edge, validate_edge_nodes,
+    BarrierGroupResolver, ConnectionType, EdgeTopology, IdentityResolver, LoopNodes, NoLoopNodes,
 };
 
 /// Marker for the workflow-chunk union (Python
