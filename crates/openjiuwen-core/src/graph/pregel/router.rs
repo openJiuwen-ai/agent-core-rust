@@ -99,6 +99,16 @@ impl IRouter for BarrierRouter {
 pub trait Selector: Send + Sync {
     /// Python `selector(output=None) -> str | list[str]`, normalised to a list.
     async fn select(&self) -> Result<Vec<String>, BaseError>;
+
+    /// Python `isinstance(router, BranchRouter)` + the `.all_targets` read
+    /// (`_workflow.py:272-278`) — the promoted-instanceof probe for the
+    /// branch topology. `None` for plain selectors; the branch router
+    /// (components/flow, C30) overrides with its full target set so the
+    /// workflow layer can register CNF branch targets when it has more than
+    /// one. C27.
+    fn branch_targets(&self) -> Option<std::collections::HashSet<String>> {
+        None
+    }
 }
 
 /// Adapter for a plain `Fn() -> Vec<String>` closure.

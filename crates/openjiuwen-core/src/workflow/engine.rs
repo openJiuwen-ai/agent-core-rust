@@ -8,12 +8,17 @@
 //!   — ★ 漏掉就流式挂死) + `validate_comp_id`/`validate_comp_ability`/`validate_edge`
 //!   helpers (`_workflow.py:486-533`), wired as `auto_complete_abilities`'s
 //!   fourth step via the [`BarrierGroupResolver`] trait.
-//! - **C26-C28**: the `BaseWorkflow` struct itself (component registration,
-//!   compile, `invoke`/`stream`).
+//! - **C27 (this part)**: [`BaseWorkflow`] — the engine struct's
+//!   construction half (`add_workflow_comp`/`start_comp`/`end_comp`/the three
+//!   edge adders, `_workflow.py:144-291`) with **增量双写** (every call
+//!   writes graph + spec + stream registry), plus `validate_schemas`
+//!   (`_workflow.py:541-566`) and [`AddWorkflowCompArgs`] (the kwargs).
+//! - **C28**: `compile`/`invoke`/`stream` + `WorkflowSessions` — the other
+//!   `BaseWorkflow` half.
 //!
-//! Python implements these as `BaseWorkflow` methods; the engine struct
-//! arrives in C26, so C24 keeps them as free functions over
-//! [`WorkflowSpec`] — the C26 method will be a thin wrapper.
+//! The C24 rules arrived as free functions over [`WorkflowSpec`] before the
+//! struct existed; [`BaseWorkflow::compile`] (C28) will be a thin wrapper
+//! around them.
 //!
 //! # The 8 rules (`_workflow.py:389-433`, design §8.2)
 //!
@@ -52,15 +57,18 @@
 //!   the reason string mirrors Python's f-string list repr (`['a', 'b']`).
 
 use std::collections::{BTreeSet, HashSet};
+use std::sync::Arc;
 
 use indexmap::IndexMap;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::common::exception::{build_error_with_kv, BaseError, StatusCode};
-use crate::graph::io::ComponentAbility;
-use crate::graph::{EdgeSource, PregelGraph};
+use crate::graph::io::{CompIOConfig, ComponentAbility, ExceptionConfig, NodeSpec};
+use crate::graph::stream_actor::{StreamConsumer, StreamGraph};
+use crate::graph::{EdgeSource, PregelGraph, Router};
 use crate::workflow::base::WorkflowCard;
-use crate::workflow::config::WorkflowSpec;
+use crate::workflow::components::ComponentComposable;
+use crate::workflow::config::{WorkflowConfig, WorkflowSpec};
 
 // ---- ConnectionType (_workflow.py:138) ----
 
@@ -601,11 +609,410 @@ pub fn auto_complete_abilities(
     Ok(())
 }
 
+// ---- validate_schemas (_workflow.py:541-566) ----
+
+/// Python `flatten_dict` (common/utils/dict_utils.py:39) reduced to its keys:
+/// walk nested dicts/lists to the leaves, key = dotted path with `[idx]`
+/// segments appended directly (`format_path`, dict_utils.py:14-27). Ordered
+/// (`Vec`, not a set): the duplicate-key check reports the **first** colliding
+/// key in walk order, which is Python's dict-iteration order. Private — the
+/// schema validation below is the only consumer.
+fn flatten_schema(value: &Value) -> Vec<String> {
+    fn walk(value: &Value, path: &mut String, out: &mut Vec<String>) {
+        match value {
+            Value::Object(map) => {
+                for (k, v) in map {
+                    let saved = path.len();
+                    if path.is_empty() {
+                        path.push_str(k);
+                    } else {
+                        path.push('.');
+                        path.push_str(k);
+                    }
+                    walk(v, path, out);
+                    path.truncate(saved);
+                }
+            }
+            Value::Array(items) => {
+                for (i, v) in items.iter().enumerate() {
+                    let saved = path.len();
+                    let seg = format!("[{i}]");
+                    path.push_str(&seg); // "[i]" never takes a dot separator
+                    walk(v, path, out);
+                    path.truncate(saved);
+                }
+            }
+            _ => out.push(path.clone()),
+        }
+    }
+    let mut out = Vec::new();
+    let mut path = String::new();
+    walk(value, &mut path, &mut out);
+    out
+}
+
+/// Python `_validate_schemas` (_workflow.py:541-566): the batch and stream
+/// input schemas must not share a flattened key (same for the output pair).
+/// The check only runs when **both** sides are dicts (`isinstance(..., dict)`)
+/// — a non-object [`Value`] (or `None`) skips it, exactly like Python's
+/// non-dict `Transformer` instance.
+///
+/// Quirk preserved: the input-side error carries `comp_id` + `reason` +
+/// `workflow`, the output-side error carries **only `reason`** (upstream
+/// forgot the kwargs — both ends render the same message).
+pub fn validate_schemas(
+    comp_id: &str,
+    inputs_schema: Option<&Value>,
+    outputs_schema: Option<&Value>,
+    stream_inputs_schema: Option<&Value>,
+    stream_outputs_schema: Option<&Value>,
+    card: &WorkflowCard,
+) -> Result<(), BaseError> {
+    if let (Some(Value::Object(_)), Some(Value::Object(_))) =
+        (inputs_schema, stream_inputs_schema)
+    {
+        let flat_inputs = flatten_schema(inputs_schema.unwrap());
+        let flat_stream = flatten_schema(stream_inputs_schema.unwrap());
+        for key in &flat_inputs {
+            if flat_stream.contains(key) {
+                return Err(build_error_with_kv(
+                    StatusCode::WorkflowComponentSchemaInvalid,
+                    "",
+                    &[
+                        ("comp_id", json!(comp_id)),
+                        (
+                            "reason",
+                            json!(format!(
+                                "duplicate key both exist in inputs_schema with stream_inputs_schema, key={key}"
+                            )),
+                        ),
+                        ("workflow", json!(card.to_str())),
+                    ],
+                ));
+            }
+        }
+    }
+    if let (Some(Value::Object(_)), Some(Value::Object(_))) =
+        (outputs_schema, stream_outputs_schema)
+    {
+        let flat_outputs = flatten_schema(outputs_schema.unwrap());
+        let flat_stream = flatten_schema(stream_outputs_schema.unwrap());
+        for key in &flat_outputs {
+            if flat_stream.contains(key) {
+                // Upstream omits comp_id/workflow here (only `reason`).
+                return Err(build_error_with_kv(
+                    StatusCode::WorkflowComponentSchemaInvalid,
+                    "",
+                    &[(
+                        "reason",
+                        json!(format!(
+                            "duplicate key both exist in outputs_schema with stream_outputs_schema, key={key}"
+                        )),
+                    )],
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+// ---- BaseWorkflow (_workflow.py:144-291) — construction half (C27) ----
+
+/// The kwargs of Python `add_workflow_comp` (_workflow.py:169-178) as one
+/// struct: 12 optional knobs would be unreadable positionally, and the facade
+/// (`Workflow::set_start_comp`/`set_end_comp`) fills only a few each. Defaults
+/// are Python's: `wait_for_all=None`, schemas `None`, `comp_ability=None`,
+/// `max_retries=0`, `timeout=-1.0`, `exception_config=None`, `name=None`.
+#[derive(Clone, Debug)]
+pub struct AddWorkflowCompArgs {
+    pub wait_for_all: Option<bool>,
+    pub inputs_schema: Option<Value>,
+    pub outputs_schema: Option<Value>,
+    pub stream_inputs_schema: Option<Value>,
+    pub stream_outputs_schema: Option<Value>,
+    pub comp_ability: Option<Vec<ComponentAbility>>,
+    pub max_retries: i32,
+    pub timeout: f64,
+    pub exception_config: Option<ExceptionConfig>,
+    pub name: Option<String>,
+}
+
+impl Default for AddWorkflowCompArgs {
+    fn default() -> Self {
+        Self {
+            wait_for_all: None,
+            inputs_schema: None,
+            outputs_schema: None,
+            stream_inputs_schema: None,
+            stream_outputs_schema: None,
+            comp_ability: None,
+            max_retries: 0,
+            timeout: -1.0,
+            exception_config: None,
+            name: None,
+        }
+    }
+}
+
+/// The workflow engine state (Python `BaseWorkflow`, _workflow.py:144): the
+/// graph + the config/spec + the stream-actor registry, mutated
+/// **incrementally** — every construction call dual-writes the graph and the
+/// spec (and the stream registry for stream edges).
+///
+/// C27 covers the construction half (`add_workflow_comp`/`start_comp`/
+/// `end_comp`/the three edge adders); `compile`/`invoke`/`stream` land with
+/// C28. Python fields NOT ported yet:
+/// - `_drawable` — env-gated visualization, phase 8 (C37).
+/// - `_session` (`ProxySession`) — the wrapper second trait layer
+///   (session/internal.rs deferral note); its consumers (`compile`'s
+///   `set_session`, the `BranchRouter` handoff) arrive with C28/C30.
+/// - `_workflow_spec` — Python aliases `config.spec` by reference; Rust
+///   reaches it through [`BaseWorkflow::spec_mut`] (`None` spec → an empty
+///   spec is created — Python would crash on `None[comp_id]`; no-panic
+///   divergence).
+pub struct BaseWorkflow {
+    graph: PregelGraph,
+    workflow_config: WorkflowConfig,
+    stream_actor: StreamGraph,
+}
+
+impl BaseWorkflow {
+    /// Python `BaseWorkflow(workflow_config, new_graph)` — the graph is
+    /// concrete [`PregelGraph`]: it is the ABC's only implementation
+    /// upstream, and the component seam stays the [`crate::graph::Graph`]
+    /// trait (`add_component` receives `&mut dyn Graph`).
+    pub fn new(workflow_config: WorkflowConfig, graph: PregelGraph) -> Self {
+        Self {
+            graph,
+            workflow_config,
+            stream_actor: StreamGraph::new(),
+        }
+    }
+
+    /// Python `config()`.
+    pub fn config(&self) -> &WorkflowConfig {
+        &self.workflow_config
+    }
+
+    /// Python `stream_actor()`.
+    pub fn stream_actor(&self) -> &StreamGraph {
+        &self.stream_actor
+    }
+
+    /// The graph (Python's private `_graph`, lent for inspection; mutation
+    /// goes through the construction methods).
+    pub fn graph(&self) -> &PregelGraph {
+        &self.graph
+    }
+
+    /// `self._workflow_spec` — the spec inside the config, created empty on
+    /// first write (see the struct docs for the divergence).
+    fn spec_mut(&mut self) -> &mut WorkflowSpec {
+        self.workflow_config
+            .spec
+            .get_or_insert_with(WorkflowSpec::default)
+    }
+
+    /// Python `add_workflow_comp` (_workflow.py:164-198): validate → write
+    /// the `NodeSpec` into the spec → register into the graph via
+    /// `add_component`. **增量双写**: spec and graph are both written; a
+    /// failing `add_component` leaves the spec entry in place (Python's
+    /// order — the spec write happens first).
+    pub fn add_workflow_comp(
+        &mut self,
+        comp_id: &str,
+        workflow_comp: &dyn ComponentComposable,
+        args: AddWorkflowCompArgs,
+    ) -> Result<(), BaseError> {
+        let card = self.workflow_config.card.clone();
+        validate_comp_id(comp_id, &card)?;
+        validate_schemas(
+            comp_id,
+            args.inputs_schema.as_ref(),
+            args.outputs_schema.as_ref(),
+            args.stream_inputs_schema.as_ref(),
+            args.stream_outputs_schema.as_ref(),
+            &card,
+        )?;
+        validate_comp_ability(
+            comp_id,
+            args.comp_ability.as_deref(),
+            args.wait_for_all,
+            &card,
+        )?;
+        let node_spec = NodeSpec {
+            io_configs: Some(CompIOConfig {
+                inputs_schema: args.inputs_schema,
+                outputs_schema: args.outputs_schema,
+            }),
+            stream_io_configs: Some(CompIOConfig {
+                inputs_schema: args.stream_inputs_schema,
+                outputs_schema: args.stream_outputs_schema,
+            }),
+            abilities: args.comp_ability.unwrap_or_default(),
+            max_retries: args.max_retries,
+            timeout: args.timeout,
+            exception_config: args.exception_config,
+            name: args.name,
+        };
+        self.spec_mut().comp_configs.insert(comp_id.to_string(), node_spec);
+        // Python: `if wait_for_all is None: wait_for_all = False` — AFTER
+        // validation (a None passing TRANSFORM/COLLECT registers as false,
+        // the local True inside _validate_comp_ability never escapes).
+        let wait_for_all = args.wait_for_all.unwrap_or(false);
+        workflow_comp.add_component(&mut self.graph, comp_id, wait_for_all)?;
+        Ok(())
+    }
+
+    /// Python `start_comp` (_workflow.py:200-209).
+    pub fn start_comp(&mut self, start_comp_id: &str) -> Result<(), BaseError> {
+        validate_comp_id(start_comp_id, &self.workflow_config.card)?;
+        self.graph.start_node(start_comp_id)?;
+        self.spec_mut().start_nodes.push(start_comp_id.to_string());
+        Ok(())
+    }
+
+    /// Python `end_comp` (_workflow.py:211-219).
+    pub fn end_comp(&mut self, end_comp_id: &str) -> Result<(), BaseError> {
+        validate_comp_id(end_comp_id, &self.workflow_config.card)?;
+        self.graph.end_node(end_comp_id)?;
+        Ok(())
+    }
+
+    /// Python `add_connection` (_workflow.py:221-239): a regular data edge —
+    /// graph + spec, the list and single branches unified (they are
+    /// character-for-character identical apart from the loop).
+    pub fn add_connection(
+        &mut self,
+        src_comp_id: EdgeSource,
+        target_comp_id: &str,
+    ) -> Result<(), BaseError> {
+        validate_edge(
+            &src_comp_id,
+            target_comp_id,
+            StatusCode::WorkflowEdgeInvalid,
+            &self.workflow_config.card,
+        )?;
+        self.graph.add_edge(src_comp_id.clone(), target_comp_id)?;
+        let target = target_comp_id.to_string();
+        let spec = self.spec_mut();
+        match src_comp_id {
+            EdgeSource::Single(src) => {
+                spec.edges.entry(src).or_default().push(target);
+            }
+            EdgeSource::Many(sources) => {
+                for source_id in sources {
+                    spec.edges.entry(source_id).or_default().push(target.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Python `add_stream_connection` (_workflow.py:241-253).
+    ///
+    /// ⚠️ **Known abstraction leak, preserved by design (§8.3)**: the graph
+    /// receives a **normal edge** — the graph itself never learns which edges
+    /// are stream edges; that topology lives only in
+    /// `spec.stream_edges` + the stream-actor registry. Do NOT add an
+    /// `EdgeKind` to the graph here.
+    ///
+    /// Divergence: Python's `get_nodes()[target]` raises a raw `KeyError`
+    /// when the target is not yet registered; Rust returns a typed error
+    /// (no-panic rule).
+    pub fn add_stream_connection(
+        &mut self,
+        src_comp_id: &str,
+        target_comp_id: &str,
+    ) -> Result<(), BaseError> {
+        validate_edge(
+            &EdgeSource::Single(src_comp_id.to_string()),
+            target_comp_id,
+            StatusCode::WorkflowStreamEdgeInvalid,
+            &self.workflow_config.card,
+        )?;
+        self.graph
+            .add_edge(EdgeSource::Single(src_comp_id.to_string()), target_comp_id)?;
+        let consumer: Arc<dyn StreamConsumer> = self
+            .graph
+            .get_nodes()
+            .get(target_comp_id)
+            .cloned()
+            .ok_or_else(|| {
+                // Divergence (Rust-only error, so the kwargs follow the
+                // WORKFLOW_STREAM_EDGE_INVALID template's placeholders).
+                build_error_with_kv(
+                    StatusCode::WorkflowStreamEdgeInvalid,
+                    "",
+                    &[
+                        ("src_cmp_id", json!(src_comp_id)),
+                        ("target_cmp_id", json!(target_comp_id)),
+                        (
+                            "reason",
+                            json!("stream connection target is not a registered component"),
+                        ),
+                        ("workflow", json!(self.workflow_config.card.to_str())),
+                    ],
+                )
+            })?;
+        self.stream_actor
+            .add_stream_consumer(consumer, target_comp_id);
+        let spec = self.spec_mut();
+        spec.stream_edges
+            .entry(src_comp_id.to_string())
+            .or_default()
+            .push(target_comp_id.to_string());
+        Ok(())
+    }
+
+    /// Python `add_conditional_connection` (_workflow.py:255-291).
+    ///
+    /// Divergences: the `isinstance(src, str)` / `not router` /
+    /// `isinstance(router, Callable)` arms are killed by static typing
+    /// (`src: &str`, [`Router`] is a non-null `Arc`); the
+    /// `isinstance(router, BranchRouter)` arm becomes the
+    /// [`Selector::branch_targets`] probe (the branch router overrides it,
+    /// C30) — when it reports more than one target the CNF branch targets
+    /// are registered. The `router.set_session(proxy)` handoff and the
+    /// `inspect.signature` session-aware plain-callable wrapper are deferred
+    /// with the `ProxySession`/`RouterSession` wrapper layer (C30): a
+    /// session-aware router implements [`Selector`] directly.
+    pub fn add_conditional_connection(
+        &mut self,
+        src_comp_id: &str,
+        router: Router,
+    ) -> Result<(), BaseError> {
+        if src_comp_id.is_empty() {
+            return Err(build_error_with_kv(
+                StatusCode::WorkflowConditionEdgeInvalid,
+                "",
+                &[
+                    ("src_comp_id", json!(src_comp_id)),
+                    (
+                        "reason",
+                        json!("src_comp_id cannot be empty or None"),
+                    ),
+                    ("workflow", json!(self.workflow_config.card.to_str())),
+                ],
+            ));
+        }
+        self.graph.add_conditional_edges(src_comp_id, router.clone())?;
+        // Python: only the BranchRouter arm registers targets.
+        if let Some(all_targets) = router.branch_targets() {
+            if all_targets.len() > 1 {
+                self.graph
+                    .register_branch_targets(src_comp_id, all_targets);
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::graph::executable::Executable;
-    use crate::graph::pregel::router::FnSelector;
+    use crate::graph::pregel::router::{FnSelector, Selector};
     use crate::workflow::config::NodeSpec;
     use serde_json::json;
     use std::sync::Arc;
@@ -1078,5 +1485,317 @@ mod tests {
             spec.stream_source_groups.get("c"),
             Some(&vec![vec!["p-stream".to_string()]])
         );
+    }
+
+    // ---- C27: validate_schemas (_workflow.py:541-566) ----
+
+    #[test]
+    fn flatten_schema_dots_objects_and_appends_array_indices() {
+        // flatten_dict/format_path (dict_utils.py:14-39): object segments
+        // take a dot, `[idx]` segments don't; order = walk order.
+        let v = json!({"a": {"b": 1, "c": 2}, "d": [10, {"e": 3}]});
+        assert_eq!(
+            flatten_schema(&v),
+            vec![
+                "a.b".to_string(),
+                "a.c".to_string(),
+                "d[0]".to_string(),
+                "d[1].e".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn validate_schemas_rejects_duplicate_input_key_with_full_kwargs() {
+        let card = WorkflowCard::default();
+        let inputs = json!({"x": {"y": 1}});
+        let stream_inputs = json!({"x": {"y": 2}});
+        let err = validate_schemas(
+            "c1",
+            Some(&inputs),
+            None,
+            Some(&stream_inputs),
+            None,
+            &card,
+        )
+        .err()
+        .expect("duplicate key must error");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("duplicate key both exist in inputs_schema with stream_inputs_schema, key=x.y"),
+            "{msg}"
+        );
+        // Input-side error carries all three kwargs — the template renders
+        // real values (Python quirk: the output-side error omits two).
+        assert!(msg.contains("component 'c1'"), "{msg}");
+        assert!(msg.contains(&format!("workflow='{}'", card.to_str())), "{msg}");
+    }
+
+    #[test]
+    fn validate_schemas_output_side_error_carries_only_reason() {
+        let card = WorkflowCard::default();
+        let outputs = json!({"dup": 1});
+        let stream_outputs = json!({"dup": 2});
+        let err = validate_schemas(
+            "c1",
+            None,
+            Some(&outputs),
+            None,
+            Some(&stream_outputs),
+            &card,
+        )
+        .err()
+        .expect("duplicate key must error");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("duplicate key both exist in outputs_schema with stream_outputs_schema, key=dup"),
+            "{msg}"
+        );
+        // Upstream forgot the comp_id/workflow kwargs on this arm — the
+        // template renders them as <missing:...> (observable on both ends).
+        assert!(msg.contains("<missing:comp_id>"), "{msg}");
+        assert!(msg.contains("<missing:workflow>"), "{msg}");
+    }
+
+    #[test]
+    fn validate_schemas_skips_when_either_side_is_not_an_object() {
+        // Python: `isinstance(..., dict)` on both sides — a non-dict (or
+        // absent) schema skips the check entirely.
+        let card = WorkflowCard::default();
+        let arr = json!([{"dup": 1}]);
+        assert!(validate_schemas("c1", Some(&arr), None, Some(&json!({"dup": 2})), None, &card).is_ok());
+        assert!(validate_schemas("c1", Some(&json!({"dup": 1})), None, None, None, &card).is_ok());
+        // Same flattened key in *disjoint* pairs is fine.
+        assert!(validate_schemas(
+            "c1",
+            Some(&json!({"dup": 1})),
+            Some(&json!({"dup": 1})),
+            Some(&json!({"other": 2})),
+            Some(&json!({"other": 2})),
+            &card,
+        )
+        .is_ok());
+    }
+
+    // ---- C27: BaseWorkflow construction (_workflow.py:164-291) ----
+
+    /// A ComponentComposable wrapping the module's StubExecutable —
+    /// construction never executes, it only registers.
+    struct StubComposable;
+
+    impl ComponentComposable for StubComposable {
+        fn to_executable(&self) -> Arc<dyn Executable> {
+            Arc::new(StubExecutable)
+        }
+    }
+
+    fn base_workflow() -> BaseWorkflow {
+        BaseWorkflow::new(WorkflowConfig::new(WorkflowCard::default()), PregelGraph::new())
+    }
+
+    fn spec_of(wf: &BaseWorkflow) -> &WorkflowSpec {
+        wf.config().spec.as_ref().expect("spec is Some after any write")
+    }
+
+    #[test]
+    fn add_workflow_comp_args_defaults_match_python() {
+        let a = AddWorkflowCompArgs::default();
+        assert_eq!(a.wait_for_all, None);
+        assert_eq!(a.max_retries, 0);
+        assert_eq!(a.timeout, -1.0);
+        assert!(a.inputs_schema.is_none()
+            && a.outputs_schema.is_none()
+            && a.stream_inputs_schema.is_none()
+            && a.stream_outputs_schema.is_none()
+            && a.comp_ability.is_none()
+            && a.exception_config.is_none()
+            && a.name.is_none());
+    }
+
+    #[test]
+    fn add_workflow_comp_dual_writes_spec_and_graph() {
+        let mut wf = base_workflow();
+        let args = AddWorkflowCompArgs {
+            inputs_schema: Some(json!({"q": 1})),
+            stream_outputs_schema: Some(json!({"r": 2})),
+            comp_ability: Some(vec![ComponentAbility::Stream]),
+            max_retries: 3,
+            timeout: 1.5,
+            name: Some("pretty".into()),
+            ..Default::default()
+        };
+        wf.add_workflow_comp("c1", &StubComposable, args).expect("add");
+
+        // Spec side: the NodeSpec with always-Some CompIOConfigs.
+        let spec = spec_of(&wf);
+        let ns = spec.comp_configs.get("c1").expect("spec.comp_configs[c1]");
+        let io = ns.io_configs.as_ref().expect("io_configs always Some");
+        assert_eq!(io.inputs_schema, Some(json!({"q": 1})));
+        assert_eq!(io.outputs_schema, None);
+        let sio = ns.stream_io_configs.as_ref().expect("stream_io_configs always Some");
+        assert_eq!(sio.outputs_schema, Some(json!({"r": 2})));
+        assert_eq!(ns.abilities, vec![ComponentAbility::Stream]);
+        assert_eq!(ns.max_retries, 3);
+        assert_eq!(ns.timeout, 1.5);
+        assert_eq!(ns.name.as_deref(), Some("pretty"));
+
+        // Graph side: the component registered as a node.
+        assert!(wf.graph().get_nodes().contains_key("c1"));
+    }
+
+    #[test]
+    fn add_workflow_comp_default_abilities_and_none_wait_for_all() {
+        // Python: `abilities=comp_ability if comp_ability is not None else []`
+        // and `if wait_for_all is None: wait_for_all = False` — a None
+        // wait_for_all registers as false (validation lets None through,
+        // the True rebinding inside _validate_comp_ability never escapes).
+        let mut wf = base_workflow();
+        wf.add_workflow_comp("c1", &StubComposable, AddWorkflowCompArgs::default())
+            .expect("add");
+        assert_eq!(spec_of(&wf).comp_configs["c1"].abilities, Vec::new());
+        assert!(wf.graph().get_nodes().contains_key("c1"));
+    }
+
+    #[test]
+    fn start_and_end_comp_dual_write() {
+        let mut wf = base_workflow();
+        wf.add_workflow_comp("a", &StubComposable, AddWorkflowCompArgs::default())
+            .expect("add a");
+        wf.add_workflow_comp("z", &StubComposable, AddWorkflowCompArgs::default())
+            .expect("add z");
+        wf.start_comp("a").expect("start");
+        wf.end_comp("z").expect("end");
+
+        // Spec: start_nodes appended (end has no spec-side record — Python
+        // marks only the graph vertex).
+        assert_eq!(spec_of(&wf).start_nodes, vec!["a".to_string()]);
+        // Graph: end flag on the vertex (start is a [START] edge, C20).
+        assert!(wf.graph().get_nodes()["z"].is_end_node());
+        assert!(!wf.graph().get_nodes()["a"].is_end_node());
+    }
+
+    #[test]
+    fn add_connection_dual_writes_single_and_many_sources() {
+        let mut wf = base_workflow();
+        for id in ["a", "b", "t"] {
+            wf.add_workflow_comp(id, &StubComposable, AddWorkflowCompArgs::default())
+                .expect("add");
+        }
+        wf.add_connection(EdgeSource::Single("a".into()), "t")
+            .expect("single");
+        wf.add_connection(EdgeSource::Many(vec!["a".into(), "b".into()]), "t")
+            .expect("many");
+
+        let spec = spec_of(&wf);
+        assert_eq!(
+            spec.edges.get("a"),
+            Some(&vec!["t".to_string(), "t".to_string()])
+        );
+        assert_eq!(spec.edges.get("b"), Some(&vec!["t".to_string()]));
+        // No duplicate of the target on the graph side is asserted here —
+        // the raw edge list is private; the spec is the workflow's record.
+    }
+
+    #[test]
+    fn add_stream_connection_writes_normal_edge_spec_and_stream_actor() {
+        let mut wf = base_workflow();
+        for id in ["p", "c"] {
+            wf.add_workflow_comp(id, &StubComposable, AddWorkflowCompArgs::default())
+                .expect("add");
+        }
+        wf.add_stream_connection("p", "c").expect("stream edge");
+
+        // Spec: stream_edges.
+        assert_eq!(
+            spec_of(&wf).stream_edges.get("p"),
+            Some(&vec!["c".to_string()])
+        );
+        // Regular edges stay empty — the graph got the edge, the spec keeps
+        // the two topologies disjoint (§8.3 leak note).
+        assert!(spec_of(&wf).edges.is_empty());
+        // Stream registry: the *vertex* of the target registered as consumer.
+        assert!(wf.stream_actor().get_node("c").is_some());
+        assert!(wf.stream_actor().get_node("p").is_none());
+    }
+
+    #[test]
+    fn add_stream_connection_unregistered_target_is_a_typed_error() {
+        // Python raises a raw KeyError here (get_nodes()[target]); Rust
+        // returns a typed error (no-panic rule, divergence note in the
+        // method docs).
+        let mut wf = base_workflow();
+        wf.add_workflow_comp("p", &StubComposable, AddWorkflowCompArgs::default())
+            .expect("add");
+        let err = wf
+            .add_stream_connection("p", "ghost")
+            .err()
+            .expect("unregistered target must error");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("stream connection target is not a registered component"),
+            "{msg}"
+        );
+        // The source/target kwargs render through the template placeholders.
+        assert!(msg.contains("source='p'"), "{msg}");
+        assert!(msg.contains("target='ghost'"), "{msg}");
+    }
+
+    #[test]
+    fn add_conditional_connection_empty_src_is_invalid() {
+        let mut wf = base_workflow();
+        let err = wf
+            .add_conditional_connection("", Arc::new(FnSelector(Vec::new)))
+            .err()
+            .expect("empty src must error");
+        assert!(
+            err.to_string()
+                .contains("src_comp_id cannot be empty or None"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn add_conditional_connection_registers_multi_target_branches_only() {
+        let mut wf = base_workflow();
+        // Plain selector: branch_targets() → None (default) → no CNF
+        // registration, but the router is accepted.
+        wf.add_conditional_connection("a", Arc::new(FnSelector(|| vec!["t1".into()])))
+            .expect("plain selector ok");
+        assert!(wf.graph().branch_targets_of("a").is_none());
+
+        // Branch-shaped selector: branch_targets() → Some({t1, t2}) → the
+        // CNF branch targets are registered (Python _workflow.py:272-278,
+        // the isinstance(router, BranchRouter) arm).
+        struct Branchy;
+        #[async_trait::async_trait]
+        impl Selector for Branchy {
+            async fn select(&self) -> Result<Vec<String>, BaseError> {
+                Ok(vec!["t1".into()])
+            }
+            fn branch_targets(&self) -> Option<HashSet<String>> {
+                Some(HashSet::from(["t1".to_string(), "t2".to_string()]))
+            }
+        }
+        wf.add_conditional_connection("b", Arc::new(Branchy))
+            .expect("branch selector ok");
+        assert_eq!(
+            wf.graph().branch_targets_of("b"),
+            Some(&HashSet::from(["t1".to_string(), "t2".to_string()]))
+        );
+    }
+
+    #[test]
+    fn add_workflow_comp_spec_survives_a_failed_graph_registration() {
+        // Python order: spec write happens BEFORE add_component — a failing
+        // graph registration (duplicate node id) leaves the spec entry.
+        let mut wf = base_workflow();
+        wf.add_workflow_comp("c1", &StubComposable, AddWorkflowCompArgs::default())
+            .expect("first");
+        let err = wf
+            .add_workflow_comp("c1", &StubComposable, AddWorkflowCompArgs::default())
+            .err()
+            .expect("duplicate node must error");
+        assert!(err.to_string().contains("already exist"), "{err}");
+        assert!(spec_of(&wf).comp_configs.contains_key("c1"));
     }
 }

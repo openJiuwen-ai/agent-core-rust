@@ -43,6 +43,7 @@ pub mod base;
 pub mod components;
 pub mod config;
 pub mod engine;
+pub mod workflow;
 
 pub use base::{
     generate_workflow_key, WorkflowCard, WorkflowChunkType, WorkflowExecutionState, WorkflowOutput,
@@ -55,9 +56,11 @@ pub use components::{
 pub use config::{CompIOConfig, ExceptionConfig, NodeSpec, WorkflowConfig, WorkflowSpec};
 pub use engine::{
     auto_complete_abilities, build_edge_topology, complete_stream_source_groups,
-    validate_comp_ability, validate_comp_id, validate_edge, validate_edge_nodes,
-    BarrierGroupResolver, ConnectionType, EdgeTopology, IdentityResolver, LoopNodes, NoLoopNodes,
+    validate_comp_ability, validate_comp_id, validate_edge, validate_edge_nodes, validate_schemas,
+    AddWorkflowCompArgs, BaseWorkflow, BarrierGroupResolver, ConnectionType, EdgeTopology,
+    IdentityResolver, LoopNodes, NoLoopNodes,
 };
+pub use workflow::Workflow;
 
 /// Marker for the workflow-chunk union (Python
 /// `WorkflowChunk = Union[OutputSchema, CustomSchema, TraceSchema]`).

@@ -261,6 +261,15 @@ impl PregelGraph {
         &self.nodes
     }
 
+    /// Read one entry of Python's public `branch_targets` attribute
+    /// (graph.py:65) — registered via
+    /// [`register_branch_targets`](PregelGraph::register_branch_targets);
+    /// the workflow layer's conditional-connection wiring (C27) reads it
+    /// back in tests.
+    pub fn branch_targets_of(&self, branch_node_id: &str) -> Option<&HashSet<String>> {
+        self.branch_targets.get(branch_node_id)
+    }
+
     /// Python `add_edge` (graph.py:103-120) — validate and record a raw edge
     /// (barrier semantics are resolved at compile time, C22).
     pub fn add_edge(
