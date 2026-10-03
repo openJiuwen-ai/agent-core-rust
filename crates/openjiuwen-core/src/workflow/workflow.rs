@@ -4799,4 +4799,231 @@ mod tests {
             json!({"array_result": [10, 11], "user_var": 22})
         );
     }
+
+    /// `mock_nodes.py:287` `AddTenNode` *with* its optional `check_map`
+    /// (`mock_nodes.py:299-301`): before returning `{"result": source + 10}` it
+    /// asserts each checked key equals the global it names — Python's
+    /// `generate_value` resolves a `"${ref}"` string through
+    /// `session.get_global_state(extract_origin_key(value))`. Only the
+    /// single-entry shape `{"check": "${s.a}"}` is exercised by the port, so
+    /// the fixture carries the key/path pair rather than a map.
+    ///
+    /// The assertion is the test's own: it pins that a node **inside** a loop
+    /// body can still read an **outer** node's output (`${s.a}`), which is the
+    /// point of `test_workflow.py`'s `check_map` here.
+    #[derive(Clone)]
+    struct CheckedAddTenNode {
+        key: String,
+        global_path: String,
+    }
+
+    #[async_trait::async_trait]
+    impl ComponentExecutable for CheckedAddTenNode {
+        async fn invoke(
+            &self,
+            inputs: Value,
+            session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<Value, BaseError> {
+            let expected = session
+                .get_global_state(&json!(self.global_path))
+                .unwrap_or(Value::Null);
+            assert_eq!(
+                inputs.get(&self.key).cloned().unwrap_or(Value::Null),
+                expected,
+                "check_map[{}] vs ${}",
+                self.key,
+                self.global_path
+            );
+            let source = inputs.get("source").and_then(Value::as_i64).unwrap_or(0);
+            Ok(json!({"result": source + 10}))
+        }
+    }
+
+    impl ComponentComposable for CheckedAddTenNode {
+        fn to_executable(&self) -> Arc<dyn Executable> {
+            Arc::new(self.clone())
+        }
+    }
+
+    /// `test_workflow.py:260 test_workflow_with_loop` — the loop body grown to
+    /// four nodes, one of which reads an **outer** node's output:
+    ///
+    /// ```text
+    /// s -> a -> l(1 -> 2 -> 3 -> 4) -> b -> e
+    /// ```
+    ///
+    /// Against the `test_workflow_with_interrupt.py:189` loop, three things are
+    /// new. `s` carries an `inputs_schema` (`{"a": "${input_number}"}`) instead
+    /// of being a bare identity, so its output is readable as `${s.a}` from
+    /// *inside* the body — which is exactly what node `1`'s `check_map`
+    /// (`CheckedAddTenNode`, `mock_nodes.py:287`) asserts every round, and what
+    /// the intermediate callback seeds `user_var` from. The body ends on a
+    /// fourth node `4: CommonNode({"index": "${l.index}"})`, whose value the
+    /// output callback appends per round as `index_collect` — so the loop's
+    /// outputs gain a third key, `index`, reporting the round counter.
+    ///
+    /// Both invokes use a **fresh session** (Python calls
+    /// `create_workflow_session()` per run), so neither resumes anything:
+    /// `[1, 2, 3]`/`input_number=1` → `{"array_result": [11, 12, 13],
+    /// "user_var": 31, "index": [0, 1, 2]}` and `[4, 5]`/`2` →
+    /// `{"array_result": [14, 15], "user_var": 22, "index": [0, 1]}`.
+    #[tokio::test]
+    async fn workflow_with_loop_reads_an_outer_node_and_collects_the_index() {
+        let mut group = LoopGroup::new();
+        group
+            .add_workflow_comp(
+                "1",
+                &CheckedAddTenNode {
+                    key: "check".to_string(),
+                    global_path: "s.a".to_string(),
+                },
+                AddWorkflowCompArgs {
+                    inputs_schema: Some(json!({"source": "${l.item}", "check": "${s.a}"})),
+                    ..Default::default()
+                },
+            )
+            .expect("add 1");
+        group
+            .add_workflow_comp(
+                "2",
+                &AddTenNode,
+                AddWorkflowCompArgs {
+                    inputs_schema: Some(json!({"source": "${l.user_var}"})),
+                    ..Default::default()
+                },
+            )
+            .expect("add 2");
+        let set_variable: Map<String, Value> =
+            serde_json::from_value(json!({"${l.user_var}": "${2.result}"})).expect("mapping");
+        group
+            .add_workflow_comp(
+                "3",
+                &LoopSetVariableComponent::new(set_variable).expect("set variable"),
+                AddWorkflowCompArgs::default(),
+            )
+            .expect("add 3");
+        group
+            .add_workflow_comp(
+                "4",
+                &CommonNode,
+                AddWorkflowCompArgs {
+                    inputs_schema: Some(json!({"index": "${l.index}"})),
+                    ..Default::default()
+                },
+            )
+            .expect("add 4");
+        // Python's `start_comp("1")` / `end_comp("4")`: `str` *appends*, so
+        // these are the two the port keeps.
+        group.start_comp("1").expect("start 1");
+        group.end_comp("4").expect("end 4");
+        for (source, target) in [("1", "2"), ("2", "3"), ("3", "4")] {
+            group
+                .add_connection(EdgeSource::Single(source.to_string()), target)
+                .expect("body connection");
+        }
+
+        let loop_comp = AdvancedLoopComponent::new(
+            Arc::new(group),
+            Arc::new(ArrayCondition::new(json!({"item": "${a.array}"}))),
+            Vec::new(),
+            vec![
+                Arc::new(OutputCallback::new(json!({
+                    "results": "${1.result}",
+                    "user_var": "${l.user_var}",
+                    "index_collect": "${4.index}"
+                }))),
+                Arc::new(IntermediateLoopVarCallback::new(
+                    json!({"user_var": "${s.a}"}),
+                )),
+            ],
+        )
+        .expect("advanced loop");
+
+        let mut flow = Workflow::new(WorkflowCard::default());
+        flow.set_start_comp(
+            "s",
+            &IdentityNode,
+            Some(json!({"a": "${input_number}"})),
+            None,
+            None,
+        )
+        .expect("set start");
+        flow.set_end_comp(
+            "e",
+            &IdentityNode,
+            Some(json!({
+                "array_result": "${b.array_result}",
+                "user_var": "${b.user_var}",
+                "index": "${l.index_collect}"
+            })),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        flow.add_workflow_comp(
+            "a",
+            &CommonNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"array": "${input_array}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add a");
+        flow.add_workflow_comp(
+            "b",
+            &CommonNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(
+                    json!({"array_result": "${l.results}", "user_var": "${l.user_var}"}),
+                ),
+                ..Default::default()
+            },
+        )
+        .expect("add b");
+        flow.add_workflow_comp(
+            "l",
+            &AdvancedLoopHandle(loop_comp),
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"input_number": "${input_number}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add l");
+        for (source, target) in [("s", "a"), ("a", "l"), ("l", "b"), ("b", "e")] {
+            flow.add_connection(EdgeSource::Single(source.to_string()), target)
+                .expect("connection");
+        }
+
+        let out = flow
+            .invoke(
+                json!({"input_array": [1, 2, 3], "input_number": 1}),
+                create_workflow_session(),
+                None,
+            )
+            .await
+            .expect("loop completes");
+        assert_eq!(out.state, WorkflowExecutionState::Completed);
+        assert_eq!(
+            out.result,
+            json!({"array_result": [11, 12, 13], "user_var": 31, "index": [0, 1, 2]})
+        );
+
+        let out = flow
+            .invoke(
+                json!({"input_array": [4, 5], "input_number": 2}),
+                create_workflow_session(),
+                None,
+            )
+            .await
+            .expect("loop completes");
+        assert_eq!(out.state, WorkflowExecutionState::Completed);
+        assert_eq!(
+            out.result,
+            json!({"array_result": [14, 15], "user_var": 22, "index": [0, 1]})
+        );
+    }
 }
