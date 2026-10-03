@@ -6018,4 +6018,114 @@ mod tests {
             vec![json!({"id": 1, "data": "1"}), json!({"id": 2, "data": "2"})]
         );
     }
+
+    /// `test_workflow.py:619 test_seq_exec_stream_workflow` — the same shape
+    /// with **two** [`StreamNode`]s in sequence: `start -> a -> b -> end`,
+    /// where `b` reads its inputs from `a` (`ba: "${a.aa}"`, `bc:
+    /// "${a.ac}"`), so the chain is genuinely sequential.
+    ///
+    /// Both nodes' frames carry their own `node_id`, and Python keeps a
+    /// per-node index (`index_dict`) so each node's frames are asserted in
+    /// order regardless of how the two nodes' frames interleave. The Rust test
+    /// does the same by grouping the custom frames by `payload["node_id"]` and
+    /// comparing each group against that node's expected list.
+    #[tokio::test]
+    async fn seq_exec_stream_workflow_keeps_each_nodes_frames_in_order() {
+        let mut flow = Workflow::new(WorkflowCard::default());
+        flow.set_start_comp(
+            "start",
+            &IdentityNode,
+            Some(json!({"a": "${a}", "b": "${b}", "c": 1, "d": [1, 2, 3]})),
+            None,
+            None,
+        )
+        .expect("set start");
+        flow.add_workflow_comp(
+            "a",
+            &StreamNode {
+                datas: vec![
+                    json!({"node_id": "a", "id": 1, "data": "1"}),
+                    json!({"node_id": "a", "id": 2, "data": "2"}),
+                ],
+            },
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"aa": "${start.a}", "ac": "${start.c}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add a");
+        flow.add_workflow_comp(
+            "b",
+            &StreamNode {
+                datas: vec![
+                    json!({"node_id": "b", "id": 1, "data": "1"}),
+                    json!({"node_id": "b", "id": 2, "data": "2"}),
+                ],
+            },
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"ba": "${a.aa}", "bc": "${a.ac}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add b");
+        flow.set_end_comp(
+            "end",
+            &IdentityNode,
+            Some(json!({"result": "${b.ba}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        for (source, target) in [("start", "a"), ("a", "b"), ("b", "end")] {
+            flow.add_connection(EdgeSource::Single(source.to_string()), target)
+                .expect("connection");
+        }
+
+        let chunks: Arc<Mutex<Vec<OutputSchema>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = chunks.clone();
+        flow.stream(
+            json!({"a": 1, "b": "haha"}),
+            create_workflow_session(),
+            None,
+            None,
+            move |chunk| {
+                sink.lock().expect("lock").push(chunk);
+            },
+        )
+        .await
+        .expect("stream completes");
+
+        let custom = chunks.lock().expect("lock").clone();
+        let custom: Vec<&Value> = custom
+            .iter()
+            .filter(|chunk| chunk.type_ == "custom")
+            .map(|chunk| &chunk.payload)
+            .collect();
+        for (node_id, expected) in [
+            (
+                "a",
+                vec![
+                    json!({"node_id": "a", "id": 1, "data": "1"}),
+                    json!({"node_id": "a", "id": 2, "data": "2"}),
+                ],
+            ),
+            (
+                "b",
+                vec![
+                    json!({"node_id": "b", "id": 1, "data": "1"}),
+                    json!({"node_id": "b", "id": 2, "data": "2"}),
+                ],
+            ),
+        ] {
+            let actual: Vec<Value> = custom
+                .iter()
+                .filter(|payload| payload["node_id"] == json!(node_id))
+                .map(|payload| (*payload).clone())
+                .collect();
+            assert_eq!(actual, expected, "frames of node {node_id}");
+        }
+    }
 }
