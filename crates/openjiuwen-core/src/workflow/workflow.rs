@@ -2044,6 +2044,53 @@ mod tests {
         }
     }
 
+    /// `mock_nodes.py:222` `TransformCompNode` — **stream in, stream out**: it
+    /// re-wraps every chunk of its `value` leaf as `{"value": chunk}`.
+    ///
+    /// Python's `try/except` around the per-chunk `yield` is a no-op guard
+    /// (nothing inside the `try` can raise) and its outer `except: raise`
+    /// simply propagates — both are type-excluded in the Rust port.
+    #[derive(Clone)]
+    struct TransformCompNode;
+
+    #[async_trait::async_trait]
+    impl ComponentExecutable for TransformCompNode {
+        async fn transform(
+            &self,
+            inputs: InputValue,
+            _session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<GraphStream<Value>, BaseError> {
+            // The fixture only ever sees the stream-map shape the engine
+            // builds, so the two "not a map" / "no value leaf" arms are
+            // unreachable; they return an execution error rather than
+            // panicking (no-panic rule).
+            let InputValue::Map(mut leaves) = inputs else {
+                return Err(build_error_with_kv(
+                    StatusCode::WorkflowComponentExecutionError,
+                    "",
+                    &[("reason", json!("transform inputs must be a map"))],
+                ));
+            };
+            let Some(InputValue::Stream(source)) = leaves.remove("value") else {
+                return Err(build_error_with_kv(
+                    StatusCode::WorkflowComponentExecutionError,
+                    "",
+                    &[("reason", json!("transform inputs need a 'value' stream"))],
+                ));
+            };
+            Ok(Box::pin(futures::StreamExt::map(source, |item| {
+                item.map(|chunk| json!({"value": chunk}))
+            })))
+        }
+    }
+
+    impl ComponentComposable for TransformCompNode {
+        fn to_executable(&self) -> Arc<dyn Executable> {
+            Arc::new(self.clone())
+        }
+    }
+
     /// `mock_nodes.py:287` `AddTenNode` — `{"result": source + 10}`. Python's
     /// `check_map` arm (an assertion helper) is not exercised by
     /// `test_workflow_with_branch`, so the port keeps only the arithmetic.
@@ -6847,5 +6894,88 @@ mod tests {
             .expect("workflow completes");
         assert_eq!(out.state, WorkflowExecutionState::Completed);
         assert_eq!(out.result, json!({"result1": idx * 3}));
+    }
+
+    /// `test_workflow.py:889 test_transform_workflow` — `start -> a --> b --> c
+    /// -> end`, i.e. the previous case with a `TRANSFORM` node spliced into the
+    /// stream chain: `a` (stream out) `--> b` (stream in/out) `--> c` (stream
+    /// in, sum out) `-> end`.
+    ///
+    /// `b` is a `TransformCompNode` (`comp_ability=[TRANSFORM]`,
+    /// `mock_nodes.py:222-243`): each chunk of its `value` leaf is re-wrapped
+    /// as `{"value": chunk}` and forwarded. The chunk count and their values
+    /// are unchanged, so `c` still sums `1 + 2` and the end node sees
+    /// `{"result": 3}` — the same assertion as the `STREAM -> COLLECT` case,
+    /// which is the point: a `TRANSFORM` hop is transparent to the values.
+    #[tokio::test]
+    async fn transform_workflow_passes_the_chunks_through_unchanged() {
+        let mut flow = Workflow::new(WorkflowCard::default());
+        flow.set_start_comp(
+            "start",
+            &IdentityNode,
+            Some(json!({"a": "${a}"})),
+            None,
+            None,
+        )
+        .expect("set start");
+        flow.add_workflow_comp(
+            "a",
+            &StreamCompNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"value": "${start.a}"})),
+                comp_ability: Some(vec![ComponentAbility::Stream]),
+                wait_for_all: Some(true),
+                ..Default::default()
+            },
+        )
+        .expect("add a");
+        flow.add_workflow_comp(
+            "b",
+            &TransformCompNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"value1": "${a.value}"})),
+                stream_inputs_schema: Some(json!({"value": "${a.value}"})),
+                comp_ability: Some(vec![ComponentAbility::Transform]),
+                wait_for_all: Some(true),
+                ..Default::default()
+            },
+        )
+        .expect("add b");
+        flow.add_workflow_comp(
+            "c",
+            &CollectCompNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"value1": "${b.value}"})),
+                stream_inputs_schema: Some(json!({"value": "${b.value}"})),
+                comp_ability: Some(vec![ComponentAbility::Collect]),
+                wait_for_all: Some(true),
+                ..Default::default()
+            },
+        )
+        .expect("add c");
+        flow.set_end_comp(
+            "end",
+            &IdentityNode,
+            Some(json!({"result": "${c.value}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        flow.add_connection(EdgeSource::Single("start".to_string()), "a")
+            .expect("start->a");
+        flow.add_stream_connection("a", "b").expect("a->b (stream)");
+        flow.add_stream_connection("b", "c").expect("b->c (stream)");
+        flow.add_connection(EdgeSource::Single("c".to_string()), "end")
+            .expect("c->end");
+
+        let out = flow
+            .invoke(json!({"a": 1}), create_workflow_session(), None)
+            .await
+            .expect("workflow completes");
+        assert_eq!(out.state, WorkflowExecutionState::Completed);
+        assert_eq!(out.result, json!({"result": 3}));
     }
 }
