@@ -1046,7 +1046,7 @@ mod tests {
     use crate::session::interaction::InteractiveInput;
     use crate::session::node_session_api::NodeSessionApi;
     use crate::store::checkpoint::{get_default_checkpointer, Checkpointer};
-    use crate::workflow::components::flow::{BranchCondition, BranchRouter};
+    use crate::workflow::components::flow::{BranchCondition, BranchRouter, SubWorkflowComponent};
     use crate::workflow::components::ComponentExecutable;
     use serde_json::json;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1961,7 +1961,11 @@ mod tests {
                 // `WORKFLOW_COMPONENT_EXECUTION_ERROR` (vertex.py:223-233).
                 // Rust `on_invoke` cannot raise a foreign exception, so the
                 // mock stands in with exactly that wrapped error — the
-                // documented divergence (vertex.rs module docs).
+                // documented divergence (vertex.rs module docs). The workflow
+                // name is read off the session (`NodeSession.get_workflow_id`)
+                // rather than pinned, which is what lets the same mock run
+                // *inside a sub-workflow* and still name the graph Python
+                // would name (`test_workflow_with_interrupt.py:132`).
                 return Err(build_error_with_kv(
                     StatusCode::WorkflowComponentExecutionError,
                     "",
@@ -1969,7 +1973,7 @@ mod tests {
                         ("comp", json!(self.node_id)),
                         ("ability", json!("invoke")),
                         ("reason", json!("value < 20")),
-                        ("workflow", json!("simple_workflow")),
+                        ("workflow", json!(session.workflow_id())),
                     ],
                 ));
             }
@@ -3013,6 +3017,140 @@ mod tests {
     // shapes (concurrent super-step / streaming façade / non-interactive
     // ability).
     // -----------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn sub_workflow_component_error_then_resume_keeps_the_inner_start_from_rerunning() {
+        // test_workflow_with_interrupt.py:132 test_workflow_comp — the error →
+        // checkpoint → resume path across a **sub-workflow** boundary. The
+        // outer graph is `start -> a(sub) -> end`, and the sub-workflow (card
+        // id `test_workflow_comp`) is `a1 -> a2 -> a3` where `a1` is the
+        // counting [`StartNode4Cp`] and `a2` the always-raising [`Node4Cp`].
+        //
+        // Both invokes fail; what the case pins is *whose* error survives
+        // (Python: `WORKFLOW_COMPONENT_EXECUTION_ERROR` naming `a2` and the
+        // SUB workflow id — the outer vertex re-raises a typed `BaseError`
+        // untouched, only the raw `StatusCode::Error` stand-in gets wrapped,
+        // `pregel/engine.rs:331-339`) and that the nested resume finds the sub
+        // graph's checkpoint: `a1` does NOT re-run (`runtime == 1`) while `a2`
+        // does (`runtime == 2`).
+        let sub_start = StartNode4Cp::new();
+        let sub_node = Node4Cp::new("a2");
+        let mut subflow = Workflow::new(WorkflowCard {
+            id: "test_workflow_comp".to_string(),
+            ..Default::default()
+        });
+        subflow
+            .set_start_comp(
+                "a1",
+                &sub_start,
+                Some(json!({"a": "${a}", "b": "${b}", "c": 1, "d": [1, 2, 3]})),
+                None,
+                None,
+            )
+            .expect("sub start");
+        subflow
+            .add_workflow_comp(
+                "a2",
+                &sub_node,
+                AddWorkflowCompArgs {
+                    inputs_schema: Some(json!({"aa": "${start.a}", "ac": "${start.c}"})),
+                    ..Default::default()
+                },
+            )
+            .expect("sub a2");
+        subflow
+            .set_end_comp(
+                "a3",
+                &IdentityNode,
+                Some(json!({"result": "${a.aa}"})),
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("sub end");
+        subflow
+            .add_connection(EdgeSource::Single("a1".to_string()), "a2")
+            .expect("a1 -> a2");
+        subflow
+            .add_connection(EdgeSource::Single("a2".to_string()), "a3")
+            .expect("a2 -> a3");
+
+        let sub_comp = SubWorkflowComponent::new(subflow, false);
+        let mut flow = Workflow::new(WorkflowCard::default());
+        flow.set_start_comp(
+            "start",
+            &IdentityNode,
+            Some(json!({"a": "${inputs.a}", "b": "${inputs.b}", "c": 1, "d": [1, 2, 3]})),
+            None,
+            None,
+        )
+        .expect("set start");
+        flow.add_workflow_comp(
+            "a",
+            &sub_comp,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"aa": "${start.a}", "ac": "${start.c}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add a");
+        flow.set_end_comp(
+            "end",
+            &IdentityNode,
+            Some(json!({"result": "${a.aa}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        flow.add_connection(EdgeSource::Single("start".to_string()), "a")
+            .expect("start -> a");
+        flow.add_connection(EdgeSource::Single("a".to_string()), "end")
+            .expect("a -> end");
+
+        let session_id = uuid::Uuid::new_v4().simple().to_string();
+        let err = flow
+            .invoke(
+                json!({"inputs": {"a": 1, "b": "haha"}}),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .err()
+            .expect("a2 raises");
+        assert_eq!(err.status(), StatusCode::WorkflowComponentExecutionError);
+        let msg = err.to_string();
+        assert!(
+            msg.contains("component 'a2' execute 'invoke' error"),
+            "{msg}"
+        );
+        assert!(msg.contains("reason='value < 20'"), "{msg}");
+        assert!(msg.contains("workflow='test_workflow_comp'"), "{msg}");
+        assert_eq!(sub_start.runtime(), 1);
+        assert_eq!(sub_node.runtime(), 1);
+
+        // Python sleeps 0.1s here (the checkpoint write is asynchronous); the
+        // port's checkpointing is synchronous, so the resume ordering is
+        // already established by the time `invoke` returns.
+        let err = flow
+            .invoke(
+                InteractiveInput::new().to_value(),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .err()
+            .expect("a2 raises again");
+        assert_eq!(err.status(), StatusCode::WorkflowComponentExecutionError);
+        let msg = err.to_string();
+        assert!(msg.contains("reason='value < 20'"), "{msg}");
+        assert_eq!(sub_start.runtime(), 1);
+        assert_eq!(sub_node.runtime(), 2);
+    }
 
     #[tokio::test]
     async fn concurrent_interactive_nodes_suspend_and_resume_in_one_super_step() {
