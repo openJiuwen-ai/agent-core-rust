@@ -24,7 +24,7 @@ pub(crate) mod utils;
 // —— 公开门面：session 对外只暴露下列条目（外部消费方 + 签名闭包）——
 
 // 会话构造与实体（session::session 削减为 session::）
-pub use self::session::{create_agent_session, Session};
+pub use self::session::{create_agent_session, create_workflow_session, Session};
 
 // 流式
 pub use stream::{OutputSchema, StreamMode, TraceSchema};

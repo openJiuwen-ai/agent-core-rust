@@ -6,12 +6,13 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::common::exception::BaseError;
-use crate::store::checkpoint::{CheckpointSession, Checkpointer, SharedCheckpointer};
 use crate::session::config::Config;
+use crate::session::internal::{BaseSession, WorkflowSession};
 use crate::session::session_api::SessionApi;
 use crate::session::state::SessionState;
 use crate::session::state_traits::{RecoverableState, State};
 use crate::session::stream::OutputSchema;
+use crate::store::checkpoint::{CheckpointSession, Checkpointer, SharedCheckpointer};
 
 /// Session — represents a single agent conversation session.
 ///
@@ -193,6 +194,28 @@ pub fn create_agent_session(session_id: Option<&str>, agent_id: Option<&str>) ->
     }
 }
 
+/// A **root workflow session** — the `session` argument of
+/// [`Workflow::invoke`](crate::workflow::Workflow::invoke) /
+/// [`Workflow::stream`](crate::workflow::Workflow::stream) for callers outside
+/// this crate (capi / jni / napi / py).
+///
+/// Python's equivalent is the carrier object `create_workflow_session()`
+/// (`session/workflow.py:50`), which the port does not model (see the module
+/// divergences in `workflow/engine.rs`): the invoke paths only ever read
+/// `session_id()`, `config()` and `state()` off it, so a bare
+/// [`WorkflowSession`](crate::session::internal::WorkflowSession) with no parent
+/// carries the whole surface. `None` leaves the id to `WorkflowSession::new`
+/// (a fresh UUID); the config it hands out is a fresh [`Config`], which is what
+/// seeding `_execute_timeout` and friends through
+/// [`Config`](crate::session::Config) needs.
+///
+/// The return type is `Arc<dyn BaseSession>` even though [`BaseSession`] stays
+/// crate-private: naming the trait is not part of the consumer contract, and
+/// the value is created and consumed in one expression on the caller's side.
+pub fn create_workflow_session(session_id: Option<&str>) -> Arc<dyn BaseSession> {
+    Arc::new(WorkflowSession::new(None, None, session_id, None, None))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,6 +250,34 @@ mod tests {
         let session = create_agent_session(Some("s2"), None);
         assert_eq!(session.get_session_id(), "s2");
         assert!(session.agent_id().is_none());
+    }
+
+    #[test]
+    fn create_workflow_session_carries_id_config_state() {
+        // `None` -> a fresh UUID (the `WorkflowSession::new` fallback), and two
+        // roots never collide.
+        let root = create_workflow_session(None);
+        let other = create_workflow_session(None);
+        assert!(!root.session_id().is_empty());
+        assert_ne!(root.session_id(), other.session_id());
+
+        // An explicit id round-trips, and the three accessors the workflow
+        // invoke paths read (`session_id()` / `config()` / `state()` -
+        // `workflow/engine.rs:139`) are all reachable off the trait object.
+        let named = create_workflow_session(Some("wf-root"));
+        assert_eq!(named.session_id(), "wf-root");
+        // Fresh `Config`, so nothing has registered a workflow config yet.
+        assert!(named.config().get_workflow_config("wf-root").is_none());
+        // Fresh state: a root session has no committed inputs/outputs.
+        assert!(named.state().get_outputs(None).is_none());
+        assert!(named.parent().is_none());
+
+        // The state is a real workflow state - seeding inputs commits, and the
+        // root of *another* session stays untouched (no shared parents here).
+        let mut inputs = Map::new();
+        inputs.insert("k".to_string(), serde_json::json!(1));
+        named.state().commit_user_inputs(inputs);
+        assert!(other.state().get_outputs(None).is_none());
     }
 
     #[tokio::test]
