@@ -13,6 +13,7 @@ pub(crate) mod function;
 pub(crate) mod mcp;
 pub(crate) mod service_api;
 pub(crate) mod tool_card;
+pub(crate) mod tool_exec_context;
 pub(crate) mod tool_info;
 
 // —— 公开门面清单（对外 API；原 foundation 时代 tools.rs 门面逐条平移）——
@@ -21,13 +22,20 @@ pub(crate) mod tool_info;
 pub use tool_card::{Tool, ToolCard};
 pub use tool_info::{McpToolInfo, ToolInfo};
 
+// 工具执行语境（Tool::invoke_with_context / cancel_with_context 签名面；
+// 类型本体 tool_exec_context，single_agent::runtime 原路径 re-export）
+pub use tool_exec_context::{
+    Cancellation, EventSink, ExecutionBackend, RunIdentity, RuntimeEvent, ToolExecutionContext,
+    WorkspaceBinding,
+};
+
 // 本地函数
 pub use function::LocalFunction;
 
 // MCP（mcp 根 + client/task 深路径拍平）
 pub use mcp::{
     create_client, create_client_with_task_view, generate_mcp_tool_id, McpClient, McpServerConfig,
-    McpTool, McpToolCard, McpToolResult, NO_TIMEOUT,
+    McpTaskToolHandle, McpTool, McpToolCard, McpToolResult, NO_TIMEOUT,
 };
 pub use mcp::client::sdk_mcp_client::set_request_timeout_override_seconds;
 pub use mcp::stdio_client::StdioMcpClient;

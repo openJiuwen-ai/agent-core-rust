@@ -6,7 +6,8 @@
 //! "公开门面清单"；原 llm 根 re-export 清单中门面未收录的条目已随合并裁撤，
 //! 仅保留 crate 内实际使用的浅路径别名。外部路径即 `openjiuwen_core::models::…`。
 //!
-//! `model_call_id_context` 为整模块放行（ThreadLocal set/get/clear），
+//! `model_call_id_context` 为整模块放行（task 作用域 set/get/clear，存储在
+//! `common::llm_task_scope`、随轮 scope 共入），
 //! 用法：`models::model_call_id_context::set(&id)`。
 
 // —— 子模块声明（pub(crate)：crate 内深路径可达；对外只走下方门面清单）——
@@ -29,7 +30,7 @@ pub(crate) mod prompt_template;
 pub(crate) mod tool_call;
 pub(crate) mod usage;
 
-// —— 整模块放行（ThreadLocal set/get/clear，外部路径 models::model_call_id_context）——
+// —— 整模块放行（task 作用域 set/get/clear，外部路径 models::model_call_id_context）——
 pub mod model_call_id_context;
 
 // —— crate 内浅路径/深别名（原 llm 根 backward-compat 组；仅保留实际使用者）——

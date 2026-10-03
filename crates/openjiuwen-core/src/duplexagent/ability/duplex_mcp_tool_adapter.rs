@@ -20,7 +20,9 @@ use serde_json::{Map, Value};
 use crate::common::exception::BaseError;
 use crate::duplexagent::async_tasks::api::mcp_async_task_prompt_config::McpAsyncTaskPromptConfig;
 use crate::duplexagent::async_tasks::api::mcp_async_task_result_sink::McpAsyncTaskResultSink;
-use crate::duplexagent::async_tasks::tool::async_mcp_tool::{AsyncMcpTool, AsyncTaskKwargs};
+use crate::duplexagent::async_tasks::tool::async_mcp_tool::{
+    invoke_mcp_task_tool, AsyncMcpTool, AsyncTaskKwargs,
+};
 use crate::duplexagent::base::duplex_host_agent::DuplexHostAgent;
 use crate::models::message::ToolMessage;
 use crate::models::tool_call::ToolCall;
@@ -212,7 +214,7 @@ impl DuplexMcpToolAdapter {
     /// Mirror Java `resolveDuplexMcpTool(tool)`: cache an `AsyncMcpTool` per
     /// tool card id.
     pub fn resolve_duplex_mcp_tool(&self, tool: &Arc<dyn Tool>) -> Arc<dyn Tool> {
-        if tool.as_async_mcp_tool().is_some() {
+        if tool.as_mcp_task_tool().is_some() {
             return Arc::clone(tool);
         }
         let Some(mcp_tool) = tool.as_mcp_tool() else {
@@ -430,8 +432,8 @@ pub async fn invoke_tool_direct(
     kwargs: AsyncTaskKwargs,
 ) -> Result<Value, BaseError> {
     let inputs = tool_args.clone();
-    if let Some(async_mcp) = tool.as_async_mcp_tool() {
-        async_mcp.invoke_with_kwargs(inputs, kwargs).await
+    if let Some(handle) = tool.as_mcp_task_tool() {
+        invoke_mcp_task_tool(handle, inputs, kwargs).await
     } else {
         tool.invoke(inputs).await
     }

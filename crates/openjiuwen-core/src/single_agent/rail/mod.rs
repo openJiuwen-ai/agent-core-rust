@@ -228,25 +228,10 @@ pub trait AgentRef: Send + Sync {
     }
 }
 
-/// Opaque session reference. Java holds `Session session`. Abstracted so
-/// the rail subsystem cargo-tests without a real `Session`.
-///
-/// Java rails downcast `ctx.getSession() instanceof AgentSessionApi` to reach
-/// the agent-session state surface (`get_state` / `update_state` / `session_id`).
-/// Rust has no runtime `instanceof`; instead the concrete [`AgentSessionApi`]
-/// implements this trait and overrides [`SessionRef::as_agent_session_api`] to
-/// return `Some(self)`. A rail that needs the session calls
-/// `ctx.session.and_then(|s| s.as_agent_session_api())`, which is a checked
-/// downcast that returns `None` for any non-agent session — preserving the
-/// Java semantics (operations are only meaningful on an agent session).
-pub trait SessionRef: Send + Sync {
-    /// Downcast this session reference to an [`AgentSessionApi`], or `None`
-    /// when the underlying session is not an agent session. Mirrors Java's
-    /// `session instanceof AgentSessionApi agentSession ? agentSession : null`.
-    fn as_agent_session_api(&self) -> Option<&crate::session::agent_session::AgentSessionApi> {
-        None
-    }
-}
+/// `SessionRef` 契约已下沉 `session::session_ref`（2026-09-30，§5.6）：契约
+/// 的 downcast 目标是 session 域类型，归属随目标；rail 侧原路径 re-export，
+/// `AgentCallbackContext.session` / 门面 / jni 消费方路径不变。
+pub use crate::session::SessionRef;
 
 /// Opaque model-context reference. Java holds `ModelContext context`.
 pub trait ModelContextRef: Send + Sync {

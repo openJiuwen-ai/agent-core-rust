@@ -2,6 +2,7 @@ pub mod constants;
 pub mod exception;
 pub mod result;
 pub mod tag_match_strategy;
+pub mod llm_task_scope;
 pub mod logging;
 pub mod reactive;
 pub mod gated_tool_call_keys;

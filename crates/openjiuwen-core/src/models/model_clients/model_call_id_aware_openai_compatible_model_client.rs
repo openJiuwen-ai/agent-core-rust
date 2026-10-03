@@ -15,7 +15,7 @@
 
 use serde_json::Value;
 
-use crate::duplexagent::schema::react_round_context;
+use crate::common::llm_task_scope;
 use crate::models::message::BaseMessage;
 use crate::models::model_call_id_context;
 use crate::models::model_request_config::ModelRequestConfig;
@@ -39,7 +39,7 @@ pub fn log_before_request_ready(
     // Log LLM request params (mirrors java `BaseModelClient.buildRequestParams`
     // "Before request chat model, LLM request params ready..." info log).
     let model_call_id = model_call_id_context::ensure_bound();
-    let task_id = react_round_context::current_task_id()
+    let task_id = llm_task_scope::current_task_id()
         .filter(|t| !t.trim().is_empty())
         .unwrap_or_else(|| "-".to_string());
     log::info!(
@@ -64,7 +64,7 @@ pub fn log_before_request_ready(
         target: "openjiuwen.llm",
         "{}",
         format_wire_in(
-            !react_round_context::is_background_completion_round(),
+            !llm_task_scope::is_background_completion_round(),
             model,
             provider,
             if wire_call_id.trim().is_empty() { "-" } else { &wire_call_id },

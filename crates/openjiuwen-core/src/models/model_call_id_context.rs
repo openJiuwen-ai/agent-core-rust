@@ -8,9 +8,13 @@
 //! Java backs this with a `ThreadLocal`, which does not survive tokio's
 //! work-stealing runtime: the LLM request is built after `.await` points that
 //! can move the future to another worker thread. The state therefore lives in
-//! the existing per-round `task_local!` (`ReactRoundContext`), and this module
-//! keeps java's flat `set`/`get`/`clear` API over it.
+//! the per-task `task_local!` in `common::llm_task_scope` (co-entered with the
+//! round scope by `ReactRoundContext::bind_task_scope`; 2026-09-30 §5.1 moved
+//! it out of `duplexagent` so this module carries no upward edge), and this
+//! module keeps java's flat `set`/`get`/`clear` API over it.
 
+use crate::common::llm_task_scope as scope;
+#[cfg(test)]
 use crate::duplexagent::schema::react_round_context as rrc;
 
 /// Callback `extra` / log field key (mirrors java `ModelCallIdContext.EXTRA_KEY`).
@@ -22,19 +26,19 @@ pub const EXTRA_KEY: &str = "model_call_id";
 /// calls `CURRENT.remove()` on blank input). A non-blank id is trimmed before
 /// storage.
 pub fn set(model_call_id: &str) {
-    rrc::set_model_call_id(model_call_id);
+    scope::set_model_call_id(model_call_id);
 }
 
 /// Get the current task scope's `model_call_id`, or an empty string if unset
 /// (matches java `ModelCallIdContext.get` which returns `""` for null).
 pub fn get() -> String {
-    rrc::current_model_call_id().unwrap_or_default()
+    scope::current_model_call_id().unwrap_or_default()
 }
 
 /// Clear the current task scope's `model_call_id` (matches java
 /// `ModelCallIdContext.clear`).
 pub fn clear() {
-    rrc::clear_model_call_id();
+    scope::clear_model_call_id();
 }
 
 /// Generate a fresh id in java's shape: uuid without dashes, first 12 chars

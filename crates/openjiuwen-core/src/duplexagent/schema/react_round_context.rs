@@ -1,11 +1,17 @@
 //! React round context: per-task-scope state bound for the duration of a
 //! ReAct round.
 //!
-//! Mirrors Java `ReactRoundContext` (static utility holding 7 `ThreadLocal`
+//! Mirrors Java `ReactRoundContext` (static utility holding `ThreadLocal`
 //! fields). Tokio's work-stealing runtime makes `thread_local!` unsound across
-//! `.await` points, so the 7 slots are ported as a single `task_local!`
+//! `.await` points, so the slots are ported as a single `task_local!`
 //! holding a `RefCell<ReactRoundState>` (one task-local, one struct - cleaner
-//! than 7 separate task-locals).
+//! than separate task-locals).
+//!
+//! Three cross-layer slots (task id / background flag / `model_call_id`) live
+//! in `common::llm_task_scope` instead — models-layer log tails and the FFI
+//! bridges read them without an upward edge (2026-09-30, §5.1). Both
+//! task-locals are entered together in [`bind_task_scope`]; outside it, their
+//! setters no-op and getters degrade defensively.
 //!
 //! The MCP async task progress slot holds a raw [`serde_json::Value`] until
 //! the strong `McpAsyncTaskProgressPayload` type is sunk (Phase 5); the async
@@ -41,10 +47,8 @@ pub const FORCE_FINISH_TA_ASSISTANT: &str = "force_finish_ta_assistant";
 /// default).
 #[derive(Default)]
 struct ReactRoundState {
-    task_id: Option<String>,
     stamp_round: Option<i32>,
     ua_turn_seq: Option<i32>,
-    bg_completion: bool,
     /// Mirrors Java `CURRENT_MERGE_SHARED_SESSION_HISTORY` (per-round slot):
     /// true only for true background completion or MCP terminal
     /// `continue_react` rounds; speak-only progress rounds stay isolated.
@@ -74,12 +78,6 @@ struct ReactRoundState {
     /// when `DuplexTaskScheduler` passes the TaskScoped session into
     /// `execute_ability`.
     task_scoped_session: Option<Arc<TaskScopedAgentSessionApi>>,
-    /// Id of the in-flight chat-model invocation, so the framework
-    /// `Before request chat model` log can carry the same `model_call_id` as
-    /// `[LLM-INPUT]` / `[LLM-OUTPUT]`. Java keeps this in a separate
-    /// `ModelCallIdContext` ThreadLocal; it lives here because the rust LLM
-    /// call crosses `.await` points onto other worker threads.
-    model_call_id: Option<String>,
     /// Serialized live transcript for the in-flight rail dispatch, so JNI rails
     /// get a non-null `ctx.getContext()`. Java passes the live `ModelContext`
     /// object into a per-invoke ctx; rust owns it behind `&mut` and cannot lend
@@ -116,18 +114,19 @@ where
         }
     }
     let _cleanup = Cleanup(task_id.clone());
-    let state = ReactRoundState {
-        task_id,
-        ..Default::default()
-    };
-    REACT_ROUND.scope(RefCell::new(state), future).await
+    // task_id / bg 标志 / model_call_id 三槽存于 `common::llm_task_scope`
+    // （2026-09-30 §5.1 下沉）：两个 task_local 是两套独立作用域栈，必须在此
+    // 同点共入，轮内 set/get 才能落到同一栈上。
+    let state = ReactRoundState::default();
+    REACT_ROUND.scope(
+        RefCell::new(state),
+        crate::common::llm_task_scope::bind_scope(task_id, future),
+    )
+    .await
 }
 
 pub fn current_task_id() -> Option<String> {
-    REACT_ROUND
-        .try_with(|c| c.borrow().task_id.clone())
-        .ok()
-        .flatten()
+    crate::common::llm_task_scope::current_task_id()
 }
 
 /// Alias of [`current_task_id`] - mirrors Java `currentHostTaskId`.
@@ -195,14 +194,11 @@ pub fn should_merge_shared_session_history() -> bool {
 }
 
 pub fn bind_background_completion_round(enabled: bool) {
-    let _ = with_state(|s| s.bg_completion = enabled);
+    crate::common::llm_task_scope::bind_background_completion_round(enabled);
 }
 
 pub fn is_background_completion_round() -> bool {
-    REACT_ROUND
-        .try_with(|c| c.borrow().bg_completion)
-        .ok()
-        .unwrap_or(false)
+    crate::common::llm_task_scope::is_background_completion_round()
 }
 
 pub fn bind_remote_delegation_progress_stage(stage: Option<&str>) {
@@ -223,23 +219,13 @@ pub fn get_remote_delegation_progress_stage() -> Option<String> {
 /// Bind the current chat-model invocation id; blank clears the slot - mirrors
 /// Java `ModelCallIdContext.set`.
 pub fn set_model_call_id(model_call_id: &str) {
-    let trimmed = model_call_id.trim();
-    let _ = with_state(|s| {
-        s.model_call_id = if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_string())
-        }
-    });
+    crate::common::llm_task_scope::set_model_call_id(model_call_id);
 }
 
 /// Current chat-model invocation id, or `None` outside a bound scope - mirrors
 /// Java `ModelCallIdContext.get` (which returns `""` for unset).
 pub fn current_model_call_id() -> Option<String> {
-    REACT_ROUND
-        .try_with(|c| c.borrow().model_call_id.clone())
-        .ok()
-        .flatten()
+    crate::common::llm_task_scope::current_model_call_id()
 }
 
 /// Bind the live transcript snapshot for the in-flight rail dispatch; blank
@@ -273,7 +259,7 @@ pub fn current_rail_context_messages() -> Option<String> {
 /// Clear the current chat-model invocation id - mirrors Java
 /// `ModelCallIdContext.clear`.
 pub fn clear_model_call_id() {
-    let _ = with_state(|s| s.model_call_id = None);
+    crate::common::llm_task_scope::clear_model_call_id();
 }
 
 pub fn bind_remote_delegation_progress_payload(payload: Option<RemoteDelegationProgressPayload>) {
@@ -384,6 +370,8 @@ pub fn current_task_scoped_session() -> Option<Arc<TaskScopedAgentSessionApi>> {
 /// `clearTaskScope`.
 pub fn clear_task_scope() {
     let _ = with_state(|s| *s = ReactRoundState::default());
+    // 下沉到 common 的三槽一并清（Java clearTaskScope 语义：清全部 task 槽）。
+    crate::common::llm_task_scope::clear_all();
 }
 
 #[cfg(test)]
