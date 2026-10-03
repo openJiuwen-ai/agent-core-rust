@@ -607,6 +607,19 @@ impl StreamWriterManager {
     /// Throws `STREAM_OUTPUT_FIRST_CHUNK_INTERVAL_TIMEOUT` if the first frame
     /// doesn't arrive in time, `STREAM_OUTPUT_CHUNK_INTERVAL_TIMEOUT` for a
     /// subsequent frame. Channel-close (no END_FRAME) ends the loop cleanly.
+    ///
+    /// **Send-ness**: the receiver is *taken out* of the manager for the
+    /// duration of the drain and put back on the way out — the same shape
+    /// [`Self::stream_iterator_with`] uses, and for the same reason. Holding the
+    /// `std::sync::MutexGuard` across `recv().await` (what this did before)
+    /// makes the returned future `!Send`, and that poisoning propagates through
+    /// every future that awaits it — notably [`crate::workflow::Workflow::invoke`],
+    /// which is why the workflow could not be driven from a spawned task (a
+    /// `tokio::spawn`ed node body, e.g. the FFI layers' callback components).
+    /// Putting the receiver back means a *concurrent* second caller now finds
+    /// the slot empty and returns immediately instead of blocking on the lock —
+    /// the manager is documented single-consumer (`take_receiver`), so the
+    /// difference is unobservable for a legal caller.
     pub async fn stream_output<F>(
         &self,
         first_frame_timeout_ms: i64,
@@ -617,53 +630,65 @@ impl StreamWriterManager {
     where
         F: FnMut(OutputSchema),
     {
-        let mut guard = self.receiver.lock().expect("receiver mutex poisoned");
-        let rx = match guard.as_mut() {
+        let mut rx = match self
+            .receiver
+            .lock()
+            .expect("receiver mutex poisoned")
+            .take()
+        {
             Some(rx) => rx,
             None => return Ok(()),
         };
-        let mut first_frame = true;
-        loop {
-            let to = if first_frame {
-                first_frame_timeout_ms
-            } else {
-                timeout_ms
-            };
-            let frame = if to <= 0 {
-                rx.recv().await
-            } else {
-                match tokio::time::timeout(Duration::from_millis(to as u64), rx.recv()).await {
-                    Ok(v) => v,
-                    Err(_) => {
-                        let status = if first_frame {
-                            StatusCode::StreamOutputFirstChunkIntervalTimeout
-                        } else {
-                            StatusCode::StreamOutputChunkIntervalTimeout
-                        };
-                        return Err(build_error_with_kv(
-                            status,
-                            "",
-                            &[
-                                ("timeout", Value::String(format_timeout_seconds(to))),
-                                ("reason", Value::String("".into())),
-                            ],
-                        ));
+        let outcome = async {
+            let mut first_frame = true;
+            loop {
+                let to = if first_frame {
+                    first_frame_timeout_ms
+                } else {
+                    timeout_ms
+                };
+                let frame = if to <= 0 {
+                    rx.recv().await
+                } else {
+                    match tokio::time::timeout(Duration::from_millis(to as u64), rx.recv()).await {
+                        Ok(v) => v,
+                        Err(_) => {
+                            let status = if first_frame {
+                                StatusCode::StreamOutputFirstChunkIntervalTimeout
+                            } else {
+                                StatusCode::StreamOutputChunkIntervalTimeout
+                            };
+                            return Err(build_error_with_kv(
+                                status,
+                                "",
+                                &[
+                                    ("timeout", Value::String(format_timeout_seconds(to))),
+                                    ("reason", Value::String("".into())),
+                                ],
+                            ));
+                        }
                     }
-                }
-            };
-            first_frame = false;
-            match frame {
-                None => break, // channel closed -> end
-                Some(f) if f.type_ == "end_frame" => {
-                    if need_close {
-                        self.stream_emitter.get_stream_queue().mark_closed();
+                };
+                first_frame = false;
+                match frame {
+                    None => break, // channel closed -> end
+                    Some(f) if f.type_ == "end_frame" => {
+                        if need_close {
+                            self.stream_emitter.get_stream_queue().mark_closed();
+                        }
+                        break;
                     }
-                    break;
+                    Some(f) => callback(f),
                 }
-                Some(f) => callback(f),
             }
+            Ok(())
         }
-        Ok(())
+        .await;
+        let mut guard = self.receiver.lock().expect("receiver mutex poisoned");
+        if guard.is_none() {
+            *guard = Some(rx);
+        }
+        outcome
     }
 
     /// Default-timeout `stream_output` (block forever both frames, close on end)

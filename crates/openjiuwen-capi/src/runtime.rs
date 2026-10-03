@@ -5,6 +5,15 @@ use crate::abi::OpenJiuwenRuntimeOptions;
 
 pub struct RuntimeInner {
     pub runtime: tokio::runtime::Runtime,
+    /// The runtime workflows execute on — **single-threaded**, deliberately.
+    ///
+    /// The engine schedules every node with `tokio::spawn`
+    /// (`graph/pregel/task.rs`), but a node body supplied by the C++ host reads
+    /// a **thread-local** `RunState` (`shim/src/component_bridge.cpp`) that only
+    /// `RunWorkflowShim`'s own thread pushes. A current-thread runtime keeps the
+    /// spawned tasks on the calling thread, so the shim's thread affinity holds.
+    /// See `crate::workflow`'s module docs, divergence 1.
+    pub workflow_runtime: tokio::runtime::Runtime,
     started: AtomicBool,
 }
 
@@ -18,8 +27,13 @@ impl RuntimeInner {
             }
         }
         let runtime = builder.build().map_err(|e| e.to_string())?;
+        let workflow_runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?;
         Ok(Self {
             runtime,
+            workflow_runtime,
             started: AtomicBool::new(false),
         })
     }
