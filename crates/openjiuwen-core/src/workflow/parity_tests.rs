@@ -5809,3 +5809,133 @@ async fn topology_b_if_path_renders_llm2_only() {
         "Output should contain LLM2 result, got: {rendered}"
     );
 }
+
+/// `test_workflow.py:2494 test_nested_branch_barrier_cnf_merge` — 嵌套分支的
+/// 出口必须在 `wait_for_all` 处**按 OR 合并**，而不是跨层 AND。
+///
+/// ```text
+/// start -> outer --if("inner")--> inner --if(val==1)--> a --+
+///               --if("direct")-> c -------------------------+-> merge -> end
+///                          inner --if(val==2)--> b --+
+/// ```
+///
+/// `outer`/`inner` 都是 [`BranchComponent`]，分支 id 省略（Python 两参调用），
+/// 目标写作裸节点名。`merge` 是 `wait_for_all=True` 的 [`CountNode`]：一次
+/// 运行只应触发**一次**，所以 `{"count": 1}` 既是结果也是断言——若屏障把
+/// `{a, b}` 或 `{inner, outer, c}` 当成 AND 组，`merge` 会等到永不出现的那
+/// 一路而卡死，或按父节点数重复触发。
+///
+/// 输入 `{"route": "inner", "val": 1}` 只有 `a` 会真正产出，`merge` 因此把
+/// `a`/`b`/`c` 看成一组的**首个到达**（OR 语义）。
+///
+/// 夹具映射：Python 的 `MockStartNode`/`Node1`/`MockEndNode` 三者
+/// `invoke` 都是恒等（`mock_nodes.py:32/49/40`，前两者分别继承
+/// `Start`/`MockNodeBase`），对应共享夹具 [`CommonNode`]；`MockEndNode` 覆写
+/// 了 `End.invoke` 直接回输入，所以结果**不带** `End` 的 `{"output": …}` 包装，
+/// 断言才写作裸 `{"count": 1}`。
+#[tokio::test]
+async fn nested_branch_barrier_cnf_merge_or_merges_nested_exits() {
+    let mut flow = Workflow::new(WorkflowCard::default());
+    flow.set_start_comp(
+        "start",
+        &CommonNode,
+        Some(json!({"route": "${route}", "val": "${val}"})),
+        None,
+        None,
+    )
+    .expect("set start");
+
+    let outer = BranchComponent::new();
+    outer
+        .add_branch(
+            BranchCondition::Expression("${start.route} == 'inner'".into()),
+            "inner",
+            None,
+        )
+        .expect("outer if inner");
+    outer
+        .add_branch(
+            BranchCondition::Expression("${start.route} == 'direct'".into()),
+            "c",
+            None,
+        )
+        .expect("outer if direct");
+
+    let inner = BranchComponent::new();
+    inner
+        .add_branch(
+            BranchCondition::Expression("${start.val} == 1".into()),
+            "a",
+            None,
+        )
+        .expect("inner if a");
+    inner
+        .add_branch(
+            BranchCondition::Expression("${start.val} == 2".into()),
+            "b",
+            None,
+        )
+        .expect("inner if b");
+
+    flow.add_workflow_comp("outer", &outer, AddWorkflowCompArgs::default())
+        .expect("add outer");
+    flow.add_workflow_comp("inner", &inner, AddWorkflowCompArgs::default())
+        .expect("add inner");
+    for (name, schema) in [
+        ("a", json!({"a": "${start.val}"})),
+        ("b", json!({"b": "${start.val}"})),
+        ("c", json!({"c": "${start.route}"})),
+    ] {
+        flow.add_workflow_comp(
+            name,
+            &CommonNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(schema),
+                ..Default::default()
+            },
+        )
+        .expect("add leaf");
+    }
+    flow.add_workflow_comp(
+        "merge",
+        &CountNode::new(),
+        AddWorkflowCompArgs {
+            wait_for_all: Some(true),
+            ..Default::default()
+        },
+    )
+    .expect("add merge");
+    flow.set_end_comp(
+        "end",
+        &CommonNode,
+        Some(json!({"count": "${merge.count}"})),
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("set end");
+
+    for (source, target) in [
+        ("start", "outer"),
+        ("a", "merge"),
+        ("b", "merge"),
+        ("c", "merge"),
+        ("merge", "end"),
+    ] {
+        flow.add_connection(EdgeSource::Single(source.to_string()), target)
+            .expect("connection");
+    }
+
+    let out = flow
+        .invoke(
+            json!({"route": "inner", "val": 1}),
+            create_workflow_session(),
+            None,
+        )
+        .await
+        .expect("workflow completes");
+    assert_eq!(out.state, WorkflowExecutionState::Completed);
+    assert_eq!(out.result, json!({"count": 1}));
+}
