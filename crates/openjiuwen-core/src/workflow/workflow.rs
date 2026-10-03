@@ -1879,6 +1879,18 @@ mod tests {
         }
     }
 
+    /// The suspended-run result Python spells out inline as
+    /// `[OutputSchema(type=INTERACTION, index=idx, payload=InteractionOutput(
+    /// id="a", value="Please enter any key"))]` — the INTERACTION chunk `a`'s
+    /// `interact` wrote before interrupting.
+    fn interaction_chunk(index: u32) -> Value {
+        json!([{
+            "type": INTERACTION,
+            "index": index,
+            "payload": {"id": "a", "value": "Please enter any key"},
+        }])
+    }
+
     /// The `start -> a -> end` graph `test_simple_interactive_workflow` builds
     /// (`test_workflow_with_interrupt.py:573-588`): `start` seeds the global,
     /// `a` is the interactive node, `end` is the identity `MockEndNode`.
@@ -1886,8 +1898,27 @@ mod tests {
         start: &StartNode4Cp,
         interactive: &A,
     ) -> Workflow {
+        interactive_workflow_with(
+            start,
+            interactive,
+            "test_simple_interactive_workflow",
+            json!({"result": "${a.aa}"}),
+        )
+    }
+
+    /// The same graph with the card id and the end component's `inputs_schema`
+    /// spelled out. The resume-family cases in `test_workflow_with_interrupt.py`
+    /// vary both: `:780`/`:824` keep `${a.aa}` (the interaction answer bound to
+    /// `a`), while `:873`/`:921`/`:970` project the whole `a` output with
+    /// `${a}` — the case whose third invoke returns the raw payload verbatim.
+    fn interactive_workflow_with<A: ComponentComposable>(
+        start: &StartNode4Cp,
+        interactive: &A,
+        card_id: &str,
+        end_schema: Value,
+    ) -> Workflow {
         let mut wf = Workflow::new(WorkflowCard {
-            id: "test_simple_interactive_workflow".to_string(),
+            id: card_id.to_string(),
             ..Default::default()
         });
         wf.set_start_comp(
@@ -1910,7 +1941,7 @@ mod tests {
         wf.set_end_comp(
             "end",
             &IdentityNode,
-            Some(json!({"result": "${a.aa}"})),
+            Some(end_schema),
             None,
             None,
             None,
@@ -1995,14 +2026,7 @@ mod tests {
             .await
             .expect("invoke");
         assert_eq!(out.state, WorkflowExecutionState::InputRequired);
-        assert_eq!(
-            out.result,
-            json!([{
-                "type": INTERACTION,
-                "index": 0,
-                "payload": {"id": "a", "value": "Please enter any key"},
-            }])
-        );
+        assert_eq!(out.result, interaction_chunk(0));
         assert_eq!(start.runtime(), 1);
     }
 
@@ -2046,14 +2070,7 @@ mod tests {
             .await
             .expect("resume invoke");
         assert_eq!(out.state, WorkflowExecutionState::InputRequired);
-        assert_eq!(
-            out.result,
-            json!([{
-                "type": INTERACTION,
-                "index": 1,
-                "payload": {"id": "a", "value": "Please enter any key"},
-            }])
-        );
+        assert_eq!(out.result, interaction_chunk(1));
         assert_eq!(start.runtime(), 1);
     }
 
@@ -2146,6 +2163,293 @@ mod tests {
         assert_eq!(err.status(), StatusCode::WorkflowComponentExecutionError);
         assert_eq!(start2.runtime(), 0);
         assert_eq!(node2.runtime(), 1);
+    }
+
+    #[tokio::test]
+    async fn interactive_workflow_resumes_from_raw_inputs_then_completes() {
+        // test_workflow_with_interrupt.py:780 test_simple_interactive_workflow_
+        // raw_input — three invokes on one session id. `InteractiveInput({...})`
+        // binds its argument to `raw_inputs` (the constructor's sole parameter
+        // IS the raw payload, `interactive_input.py:20-30`), so `recover` takes
+        // the *workflow partition* branch (`inmemory.py:475-478`) instead of
+        // appending to a node queue, and `WorkflowInteraction` then picks the
+        // value up as its `default_input` when the node first interacts.
+        let start = StartNode4Cp::new();
+        let mut wf = interactive_workflow_with(
+            &start,
+            &InteractiveNode4Cp,
+            "test_simple_interactive_workflow_raw_input",
+            json!({"result": "${a.aa}"}),
+        );
+        let session_id = uuid::Uuid::new_v4().simple().to_string();
+
+        let out = wf
+            .invoke(
+                json!({"inputs": {"a": 1, "b": "haha"}}),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .expect("first invoke");
+        assert_eq!(out.state, WorkflowExecutionState::InputRequired);
+        assert_eq!(out.result, interaction_chunk(0));
+
+        let user_input = InteractiveInput::from_raw(json!({"aa": "any key"})).expect("raw input");
+        let out = wf
+            .invoke(
+                user_input.to_value(),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .expect("resume invoke");
+        assert_eq!(out.state, WorkflowExecutionState::InputRequired);
+        assert_eq!(out.result, interaction_chunk(1));
+        assert_eq!(start.runtime(), 1);
+
+        // Third invoke: the raw payload rides the workflow partition, but the
+        // suspended run also wrote the node's queue back into its own partition
+        // (Java `initInteractiveInputs`), so the resumed node sees the value
+        // twice and its second `interact` returns instead of interrupting.
+        let out = wf
+            .invoke(
+                user_input.to_value(),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .expect("second resume");
+        assert_eq!(out.state, WorkflowExecutionState::Completed);
+        assert_eq!(out.result, json!({"result": "any key"}));
+    }
+
+    #[tokio::test]
+    async fn interactive_workflow_rejects_update_on_a_raw_inputs_envelope() {
+        // test_workflow_with_interrupt.py:824 test_simple_interactive_workflow_
+        // both_raw_input_update — same three-invoke flow as `:780`, preceded by
+        // the envelope's own guard: once `raw_inputs` is set, binding a node id
+        // is `INTERACTION_INPUT_INVALID` (`interactive_input.py:32-33`), so the
+        // raw payload stays the node-independent answer. (The guard is on
+        // [`InteractiveInput::update`]; the test lives here because the Python
+        // case asserts it mid-flow, before the resumes.)
+        let start = StartNode4Cp::new();
+        let mut wf = interactive_workflow_with(
+            &start,
+            &InteractiveNode4Cp,
+            "test_simple_interactive_workflow_both_raw_input_update",
+            json!({"result": "${a.aa}"}),
+        );
+        let session_id = uuid::Uuid::new_v4().simple().to_string();
+
+        let out = wf
+            .invoke(
+                json!({"inputs": {"a": 1, "b": "haha"}}),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .expect("first invoke");
+        assert_eq!(out.state, WorkflowExecutionState::InputRequired);
+        assert_eq!(out.result, interaction_chunk(0));
+
+        let mut user_input =
+            InteractiveInput::from_raw(json!({"aa": "any key"})).expect("raw input");
+        let err = user_input
+            .update("a", json!({"aa": "abc"}))
+            .err()
+            .expect("binding a node id on a raw-inputs envelope must be rejected");
+        assert_eq!(err.status(), StatusCode::InteractionInputInvalid);
+
+        let out = wf
+            .invoke(
+                user_input.to_value(),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .expect("resume invoke");
+        assert_eq!(out.state, WorkflowExecutionState::InputRequired);
+        assert_eq!(out.result, interaction_chunk(1));
+        assert_eq!(start.runtime(), 1);
+
+        let out = wf
+            .invoke(
+                user_input.to_value(),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .expect("second resume");
+        assert_eq!(out.state, WorkflowExecutionState::Completed);
+        assert_eq!(out.result, json!({"result": "any key"}));
+    }
+
+    #[tokio::test]
+    async fn interactive_workflow_completes_on_empty_list_or_string_raw_inputs() {
+        // test_workflow_with_interrupt.py:873 test_simple_interactive_workflow_
+        // raw_inputs_empty_str_list. An empty list and an empty string are both
+        // *present* raw inputs (`is not None`), so they take the workflow-
+        // partition branch and are delivered verbatim — the `end` component
+        // projects the whole `a` output (`${a}`), so the result is the empty
+        // payload itself. Python's `default_input is not None` gate keeps them
+        // as a one-element queue holding the empty value, not an empty queue.
+        let card_id = "test_simple_interactive_workflow_raw_inputs_empty_str_list";
+        for raw_inputs in [json!([]), json!("")] {
+            let start = StartNode4Cp::new();
+            let mut wf = interactive_workflow_with(
+                &start,
+                &InteractiveNode4Cp,
+                card_id,
+                json!({"result": "${a}"}),
+            );
+            let session_id = uuid::Uuid::new_v4().simple().to_string();
+
+            let out = wf
+                .invoke(
+                    json!({"inputs": {"a": 1, "b": "haha"}}),
+                    create_workflow_session_with_id(&session_id),
+                    None,
+                )
+                .await
+                .expect("first invoke");
+            assert_eq!(out.state, WorkflowExecutionState::InputRequired);
+            assert_eq!(out.result, interaction_chunk(0));
+
+            let user_input = InteractiveInput::from_raw(raw_inputs.clone()).expect("raw input");
+            let out = wf
+                .invoke(
+                    user_input.to_value(),
+                    create_workflow_session_with_id(&session_id),
+                    None,
+                )
+                .await
+                .expect("resume invoke");
+            assert_eq!(out.state, WorkflowExecutionState::InputRequired);
+            assert_eq!(out.result, interaction_chunk(1));
+            assert_eq!(start.runtime(), 1);
+
+            let out = wf
+                .invoke(
+                    user_input.to_value(),
+                    create_workflow_session_with_id(&session_id),
+                    None,
+                )
+                .await
+                .expect("second resume");
+            assert_eq!(out.state, WorkflowExecutionState::Completed);
+            assert_eq!(out.result, json!({"result": raw_inputs}));
+        }
+    }
+
+    #[tokio::test]
+    async fn interactive_workflow_completes_on_empty_list_or_string_user_inputs() {
+        // test_workflow_with_interrupt.py:921 test_simple_interactive_workflow_
+        // update_empty_str_list — the mirror case: the empty payload is bound to
+        // the node id instead of being raw, so `recover` appends it to `a`'s
+        // queue. The third invoke then sees two queued entries (one restored
+        // from the checkpoint, one appended by this resume) and completes.
+        let card_id = "test_simple_interactive_workflow_update_empty_str_list";
+        for raw_inputs in [json!([]), json!("")] {
+            let start = StartNode4Cp::new();
+            let mut wf = interactive_workflow_with(
+                &start,
+                &InteractiveNode4Cp,
+                card_id,
+                json!({"result": "${a}"}),
+            );
+            let session_id = uuid::Uuid::new_v4().simple().to_string();
+
+            let out = wf
+                .invoke(
+                    json!({"inputs": {"a": 1, "b": "haha"}}),
+                    create_workflow_session_with_id(&session_id),
+                    None,
+                )
+                .await
+                .expect("first invoke");
+            assert_eq!(out.state, WorkflowExecutionState::InputRequired);
+            assert_eq!(out.result, interaction_chunk(0));
+
+            let mut user_input = InteractiveInput::new();
+            user_input
+                .update("a", raw_inputs.clone())
+                .expect("empty payloads are not null");
+            let out = wf
+                .invoke(
+                    user_input.to_value(),
+                    create_workflow_session_with_id(&session_id),
+                    None,
+                )
+                .await
+                .expect("resume invoke");
+            assert_eq!(out.state, WorkflowExecutionState::InputRequired);
+            assert_eq!(out.result, interaction_chunk(1));
+            assert_eq!(start.runtime(), 1);
+
+            let out = wf
+                .invoke(
+                    user_input.to_value(),
+                    create_workflow_session_with_id(&session_id),
+                    None,
+                )
+                .await
+                .expect("second resume");
+            assert_eq!(out.state, WorkflowExecutionState::Completed);
+            assert_eq!(out.result, json!({"result": raw_inputs}));
+        }
+    }
+
+    #[tokio::test]
+    async fn interactive_workflow_with_an_empty_envelope_stays_input_required() {
+        // test_workflow_with_interrupt.py:970 test_simple_interactive_workflow_
+        // none. `InteractiveInput()` carries neither raw inputs nor node-bound
+        // entries, so `recover` restores the workflow but feeds the node
+        // nothing: `a`'s first `interact` interrupts again, at index 0 both
+        // times (the interaction cache keeps its cursor per run, and a run that
+        // never consumed anything starts over).
+        let start = StartNode4Cp::new();
+        let mut wf = interactive_workflow_with(
+            &start,
+            &InteractiveNode4Cp,
+            "test_simple_interactive_workflow_none",
+            json!({"result": "${a}"}),
+        );
+        let session_id = uuid::Uuid::new_v4().simple().to_string();
+
+        let out = wf
+            .invoke(
+                json!({"inputs": {"a": 1, "b": "haha"}}),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .expect("first invoke");
+        assert_eq!(out.state, WorkflowExecutionState::InputRequired);
+        assert_eq!(out.result, interaction_chunk(0));
+
+        let user_input = InteractiveInput::new();
+        let out = wf
+            .invoke(
+                user_input.to_value(),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .expect("resume invoke");
+        assert_eq!(out.state, WorkflowExecutionState::InputRequired);
+        assert_eq!(out.result, interaction_chunk(0));
+        assert_eq!(start.runtime(), 1);
+
+        let out = wf
+            .invoke(
+                user_input.to_value(),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .expect("second resume");
+        assert_eq!(out.state, WorkflowExecutionState::InputRequired);
+        assert_eq!(out.result, interaction_chunk(0));
     }
 
     #[tokio::test]
