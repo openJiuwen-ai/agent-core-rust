@@ -1048,8 +1048,8 @@ mod tests {
     use crate::store::checkpoint::{get_default_checkpointer, Checkpointer};
     use crate::workflow::components::flow::{
         AdvancedLoopComponent, BranchComponent, BranchCondition, BranchRouter,
-        IntermediateLoopVarCallback, LoopGroup, LoopSetVariableComponent, OutputCallback,
-        SubWorkflowComponent,
+        IntermediateLoopVarCallback, LoopComponent, LoopGroup, LoopSetVariableComponent,
+        OutputCallback, SubWorkflowComponent,
     };
     use crate::workflow::components::{ArrayCondition, ComponentComposable, ComponentExecutable};
     use serde_json::json;
@@ -4151,6 +4151,99 @@ mod tests {
 
         // Python's "重复执行" — the second cycle restarts the array with fresh
         // inputs on the same session: two rounds, so indexes 0,1,0,1.
+        drive_loop_interactive(
+            &mut flow,
+            &session_id,
+            json!({"input_array": [4, 5], "input_number": 2}),
+            &[1, 0, 1],
+            json!({"array_result": [14, 15], "user_var": null}),
+        )
+        .await;
+    }
+
+    /// `test_workflow_with_interrupt.py:417 test_workflow_with_loop_comp_interactive`
+    /// — the same graph, session and expected outputs as the `:268` case, but
+    /// the loop is built through the **declarative** [`LoopComponent`] wrapper
+    /// instead of a raw [`AdvancedLoopComponent`] plus two callbacks.
+    ///
+    /// That moves everything the `:268` case passed as constructor arguments
+    /// into the loop node's `inputs_schema`: `loop_type` / `loop_array`
+    /// (→ the condition), `intermediate_var` (→ the intermediate callback) and
+    /// `output_schema` (→ the output callback, as `LoopComponent::new`'s second
+    /// argument). The observable behavior is identical on purpose — this is the
+    /// one case in the file that pins the two construction paths against each
+    /// other.
+    #[tokio::test]
+    async fn workflow_with_loop_comp_interactive_matches_the_advanced_form() {
+        let mut group = LoopGroup::new();
+        group
+            .add_workflow_comp(
+                "1",
+                &AddTenNode,
+                AddWorkflowCompArgs {
+                    inputs_schema: Some(json!({"source": "${l.item}"})),
+                    ..Default::default()
+                },
+            )
+            .expect("add 1");
+        group
+            .add_workflow_comp(
+                "2",
+                &InteractiveNode4Cp,
+                AddWorkflowCompArgs {
+                    inputs_schema: Some(json!({"source": "${l.user_var}"})),
+                    ..Default::default()
+                },
+            )
+            .expect("add 2");
+        let set_variable: Map<String, Value> =
+            serde_json::from_value(json!({"${l.user_var}": "${2.result}"})).expect("mapping");
+        group
+            .add_workflow_comp(
+                "3",
+                &LoopSetVariableComponent::new(set_variable).expect("set variable"),
+                AddWorkflowCompArgs::default(),
+            )
+            .expect("add 3");
+        group.start_comp("1").expect("start 1");
+        group.end_comp("3").expect("end 3");
+        group
+            .add_connection(EdgeSource::Single("1".to_string()), "2")
+            .expect("1 -> 2");
+        group
+            .add_connection(EdgeSource::Single("2".to_string()), "3")
+            .expect("2 -> 3");
+
+        let loop_comp = LoopComponent::new(
+            Arc::new(group),
+            json!({"results": "${1.result}", "user_var": "${l.user_var}"}),
+        )
+        .expect("loop component");
+
+        let mut flow = loop_interactive_workflow(
+            "test_workflow_with_loop_interactive",
+            &loop_comp,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({
+                    "input_number": "${input_number}",
+                    "loop_type": "array",
+                    "loop_array": {"item": "${a.array}"},
+                    "intermediate_var": {"user_var": "${input_number}"},
+                })),
+                ..Default::default()
+            },
+        );
+
+        let session_id = uuid::Uuid::new_v4().simple().to_string();
+        drive_loop_interactive(
+            &mut flow,
+            &session_id,
+            json!({"input_array": [1, 2, 3], "input_number": 1}),
+            &[1, 0, 1, 0, 1],
+            json!({"array_result": [11, 12, 13], "user_var": null}),
+        )
+        .await;
+
         drive_loop_interactive(
             &mut flow,
             &session_id,
