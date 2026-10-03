@@ -55,10 +55,12 @@ pub mod visualization;
 pub mod workflow;
 
 // 测试专用子模块（不参与发布构建）：
-// - `test_fixtures`：`mock_nodes.py` 组件夹具与会话载体的**共享**落点，供
-//   `workflow.rs` 的 facade 单元测试与 `parity_tests` 的 Python 对位 e2e 同时使用。
-// - `parity_tests`：`test_workflow.py` 等**逐用例 1:1 对位**的 e2e（规则见该文件
-//   模块文档与方案 §6.1）。facade 自身的单元测试仍留在 `workflow.rs`。
+// - `test_fixtures`：`mock_nodes.py` 组件夹具与会话载体的**共享**落点——凡是
+//   被两个以上用例族共用的都放这里（`workflow.rs` 已不再需要夹具，但本文件
+//   保持为共享落点，避免下次搬迁又要把夹具拆两半）。
+// - `parity_tests`：`test_workflow.py` / `test_workflow_with_interrupt.py` 等
+//   **逐用例 1:1 对位**的 e2e（规则见该文件模块文档与方案 §6.1）。
+//   facade 自身的单元测试仍留在 `workflow.rs`。
 #[cfg(test)]
 pub(crate) mod parity_tests;
 #[cfg(test)]
