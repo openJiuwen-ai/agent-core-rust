@@ -1676,21 +1676,6 @@ mod tests {
 
     // ---- mock nodes (tests/unit_tests/core/workflow/mock_nodes.py) ----
 
-    /// `start -> a`, `start`/`a`/`end` all registered (`a -> end` is left to
-    /// each test) — the `test_workflow.py:1171/1200` setup, whose mocks are
-    /// three identity nodes.
-    fn identity_workflow() -> Workflow {
-        let node = IdentityNode;
-        let mut wf = Workflow::new(WorkflowCard::default());
-        wf.set_start_comp("start", &node, None, None, None)
-            .expect("set start");
-        wf.add_workflow_comp("a", &node, AddWorkflowCompArgs::default())
-            .expect("add a");
-        wf.set_end_comp("end", &node, None, None, None, None, None, None)
-            .expect("set end");
-        wf
-    }
-
     // -----------------------------------------------------------------------
     // test_workflow_with_interrupt.py — the checkpoint/interaction fixtures
     // (tests/unit_tests/core/workflow/mock_nodes.py:108-160)
@@ -2841,79 +2826,6 @@ mod tests {
         assert_eq!(out.state, WorkflowExecutionState::InputRequired);
         assert_eq!(out.result, interaction_chunk(0));
         assert_eq!(start.runtime(), 2);
-    }
-
-    #[tokio::test]
-    async fn invoke_reports_edge_nodes_that_were_never_registered() {
-        // test_workflow.py:1171 test_auto_complete_abilities_detects_
-        // unregistered_edge_nodes: the DFX check runs during invoke. Python
-        // injects the bad edge by mutating the private `spec.edges` ("to
-        // bypass add_connection validation"); Rust's `add_connection` performs
-        // the same checks Python's does — none of them about registration — so
-        // a plain add produces the same spec.
-        let mut wf = identity_workflow();
-        wf.add_connection(EdgeSource::Single("a".to_string()), "unregistered_node")
-            .expect("add_connection does not validate registration");
-        let err = wf
-            .invoke(json!({"a": 1}), create_workflow_session(), None)
-            .await
-            .err()
-            .expect("invoke must reject the dangling edge");
-        let msg = err.to_string();
-        assert!(msg.contains("unregistered_node"), "{msg}");
-        // "Should show registered components".
-        assert!(msg.contains("start"), "{msg}");
-        assert!(msg.contains("end"), "{msg}");
-    }
-
-    #[tokio::test]
-    async fn invoke_validates_unregistered_edge_nodes_on_both_ends() {
-        // test_workflow.py:1200 test_invoke_validates_unregistered_edge_nodes,
-        // 1:1 — unknown target, unknown source, then the same graph wired
-        // correctly runs.
-        let mut flow1 = identity_workflow();
-        flow1
-            .add_connection(EdgeSource::Single("start".to_string()), "a")
-            .expect("start -> a");
-        flow1
-            .add_connection(EdgeSource::Single("a".to_string()), "unknown_target")
-            .expect("no validation at add_connection time");
-        let err = flow1
-            .invoke(json!({"a": 1}), create_workflow_session(), None)
-            .await
-            .err()
-            .expect("unknown target must be rejected");
-        let msg = err.to_string();
-        assert!(msg.contains("unknown_target"), "{msg}");
-        assert!(msg.contains("start"), "{msg}");
-
-        let mut flow2 = identity_workflow();
-        flow2
-            .add_connection(EdgeSource::Single("unknown_source".to_string()), "a")
-            .expect("no validation at add_connection time");
-        flow2
-            .add_connection(EdgeSource::Single("a".to_string()), "end")
-            .expect("a -> end");
-        let err = flow2
-            .invoke(json!({"a": 1}), create_workflow_session(), None)
-            .await
-            .err()
-            .expect("unknown source must be rejected");
-        assert!(err.to_string().contains("unknown_source"), "{err}");
-
-        // Python: `result = await flow3.invoke(...); assert result is not None`.
-        let mut flow3 = identity_workflow();
-        flow3
-            .add_connection(EdgeSource::Single("start".to_string()), "a")
-            .expect("start -> a");
-        flow3
-            .add_connection(EdgeSource::Single("a".to_string()), "end")
-            .expect("a -> end");
-        let out = flow3
-            .invoke(json!({"a": 1}), create_workflow_session(), None)
-            .await
-            .expect("valid connections still run");
-        assert_eq!(out.state, WorkflowExecutionState::Completed);
     }
 
     // -----------------------------------------------------------------------

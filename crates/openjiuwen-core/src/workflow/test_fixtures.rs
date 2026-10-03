@@ -19,7 +19,10 @@ use crate::common::exception::{build_error_with_kv, BaseError, StatusCode};
 use crate::graph::executable::{Executable, GraphStream, InputValue};
 use crate::session::internal::{BaseSession, WorkflowSession};
 use crate::session::node_session_api::NodeSessionApi;
+use crate::workflow::base::WorkflowCard;
 use crate::workflow::components::{ComponentComposable, ComponentExecutable};
+use crate::workflow::engine::AddWorkflowCompArgs;
+use crate::workflow::workflow::Workflow;
 
 /// The identity pass-through shared by `mock_nodes.py`'s `MockStartNode`,
 /// `MockEndNode` and `Node1` — all three override `invoke` with
@@ -438,4 +441,19 @@ impl ComponentComposable for SlowNode {
     fn to_executable(&self) -> Arc<dyn Executable> {
         Arc::new(self.clone())
     }
+}
+
+/// `start -> a`, `start`/`a`/`end` 全部注册（`a -> end` 留给各用例）——
+/// `test_workflow.py:1171/1200` 的构图，三个节点都是 identity mock。
+
+pub(crate) fn identity_workflow() -> Workflow {
+    let node = IdentityNode;
+    let mut wf = Workflow::new(WorkflowCard::default());
+    wf.set_start_comp("start", &node, None, None, None)
+        .expect("set start");
+    wf.add_workflow_comp("a", &node, AddWorkflowCompArgs::default())
+        .expect("add a");
+    wf.set_end_comp("end", &node, None, None, None, None, None, None)
+        .expect("set end");
+    wf
 }
