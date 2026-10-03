@@ -1051,7 +1051,9 @@ mod tests {
         IntermediateLoopVarCallback, LoopComponent, LoopGroup, LoopSetVariableComponent,
         OutputCallback, SubWorkflowComponent,
     };
-    use crate::workflow::components::{ArrayCondition, ComponentComposable, ComponentExecutable};
+    use crate::workflow::components::{
+        ArrayCondition, ComponentComposable, ComponentExecutable, NumberCondition,
+    };
     use serde_json::json;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
@@ -4252,5 +4254,170 @@ mod tests {
             json!({"array_result": [14, 15], "user_var": null}),
         )
         .await;
+    }
+
+    /// `test_workflow.py:39 test_workflow_with_loop_number_condition` — the
+    /// count-driven sibling of `test_workflow_with_interrupt.py:189`, over the
+    /// module-level `create_workflow()` (`test_workflow.py:63-92`):
+    ///
+    /// ```text
+    /// s -> a -> l(1 -> 2 -> 3) -> b -> e
+    /// ```
+    ///
+    /// Three things differ from the array-driven loop. The body's `1` reads its
+    /// counter from `${l.index}` (`NumberCondition`'s round counter, 0-based)
+    /// instead of `${l.item}`; the running value lives in the **rooted**
+    /// intermediate variable `intermediate_loop_var.user_var`, so every
+    /// reference spells the root out — including `1`'s sibling `2`, the
+    /// `set_variable` target, and the output callback; and the condition is
+    /// `NumberCondition("${loop_number}")`, i.e. the round count is itself a
+    /// caller input.
+    ///
+    /// All three invokes run to `Completed`: `l.index` walks 0 → 1 → 2 (so `1`
+    /// yields 10, 11, 12) while `2` accumulates `input_number + 10 * round`
+    /// into `user_var` through `3`. Python's third invoke rebuilds the workflow
+    /// first, so this port does too — the expected values are identical to the
+    /// second invoke, the point being that a fresh graph reproduces them.
+    #[tokio::test]
+    async fn workflow_with_loop_number_condition_counts_rounds_and_accumulates() {
+        /// `test_workflow.py:63-92` `create_workflow()`.
+        fn number_loop_workflow() -> Workflow {
+            let mut group = LoopGroup::new();
+            group
+                .add_workflow_comp(
+                    "1",
+                    &AddTenNode,
+                    AddWorkflowCompArgs {
+                        inputs_schema: Some(json!({"source": "${l.index}"})),
+                        ..Default::default()
+                    },
+                )
+                .expect("add 1");
+            group
+                .add_workflow_comp(
+                    "2",
+                    &AddTenNode,
+                    AddWorkflowCompArgs {
+                        inputs_schema: Some(
+                            json!({"source": "${l.intermediate_loop_var.user_var}"}),
+                        ),
+                        ..Default::default()
+                    },
+                )
+                .expect("add 2");
+            let set_variable: Map<String, Value> = serde_json::from_value(
+                json!({"${l.intermediate_loop_var.user_var}": "${2.result}"}),
+            )
+            .expect("mapping");
+            group
+                .add_workflow_comp(
+                    "3",
+                    &LoopSetVariableComponent::new(set_variable).expect("set variable"),
+                    AddWorkflowCompArgs::default(),
+                )
+                .expect("add 3");
+            // Python's list form (`start_nodes(["1"])`), which *replaces* the
+            // start set rather than appending to it.
+            group.start_nodes(["1"]).expect("start 1");
+            group.end_nodes(["3"]).expect("end 3");
+            group
+                .add_connection(EdgeSource::Single("1".to_string()), "2")
+                .expect("1 -> 2");
+            group
+                .add_connection(EdgeSource::Single("2".to_string()), "3")
+                .expect("2 -> 3");
+
+            let loop_comp = AdvancedLoopComponent::new(
+                Arc::new(group),
+                Arc::new(NumberCondition::new(json!("${loop_number}"))),
+                Vec::new(),
+                vec![
+                    Arc::new(OutputCallback::new(json!({
+                        "results": "${1.result}",
+                        "user_var": "${l.intermediate_loop_var.user_var}"
+                    }))),
+                    Arc::new(
+                        IntermediateLoopVarCallback::new(json!({"user_var": "${input_number}"}))
+                            .with_root("intermediate_loop_var"),
+                    ),
+                ],
+            )
+            .expect("advanced loop");
+
+            let mut flow = Workflow::new(WorkflowCard {
+                id: "test_workflow_with_loop_number_condition".to_string(),
+                ..Default::default()
+            });
+            flow.set_start_comp("s", &IdentityNode, None, None, None)
+                .expect("set start");
+            flow.set_end_comp(
+                "e",
+                &IdentityNode,
+                Some(json!({"array_result": "${b.array_result}", "user_var": "${b.user_var}"})),
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("set end");
+            // Python registers `a` **without** an `inputs_schema`
+            // (`test_workflow.py:68`) — nothing reads its output, and the port
+            // must accept a spec-less registration on a non-start node too.
+            flow.add_workflow_comp("a", &CommonNode, AddWorkflowCompArgs::default())
+                .expect("add a");
+            flow.add_workflow_comp(
+                "b",
+                &CommonNode,
+                AddWorkflowCompArgs {
+                    inputs_schema: Some(
+                        json!({"array_result": "${l.results}", "user_var": "${l.user_var}"}),
+                    ),
+                    ..Default::default()
+                },
+            )
+            .expect("add b");
+            flow.add_workflow_comp(
+                "l",
+                &AdvancedLoopHandle(loop_comp),
+                AddWorkflowCompArgs {
+                    inputs_schema: Some(json!({"input_number": "${input_number}"})),
+                    ..Default::default()
+                },
+            )
+            .expect("add l");
+            for (source, target) in [("s", "a"), ("a", "l"), ("l", "b"), ("b", "e")] {
+                flow.add_connection(EdgeSource::Single(source.to_string()), target)
+                    .expect("connection");
+            }
+            flow
+        }
+
+        async fn run(flow: &mut Workflow, inputs: Value) -> Value {
+            // Python creates a fresh session per invoke, so no checkpoint
+            // carries between them.
+            let out = flow
+                .invoke(inputs, create_workflow_session(), None)
+                .await
+                .expect("loop completes");
+            assert_eq!(out.state, WorkflowExecutionState::Completed);
+            out.result
+        }
+
+        let mut flow = number_loop_workflow();
+        assert_eq!(
+            run(&mut flow, json!({"input_number": 1, "loop_number": 3})).await,
+            json!({"array_result": [10, 11, 12], "user_var": 31})
+        );
+        assert_eq!(
+            run(&mut flow, json!({"input_number": 2, "loop_number": 2})).await,
+            json!({"array_result": [10, 11], "user_var": 22})
+        );
+
+        let mut rebuilt = number_loop_workflow();
+        assert_eq!(
+            run(&mut rebuilt, json!({"input_number": 2, "loop_number": 2})).await,
+            json!({"array_result": [10, 11], "user_var": 22})
+        );
     }
 }
