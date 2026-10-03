@@ -3994,6 +3994,85 @@ mod tests {
         }
     }
 
+    /// `test_workflow.py:231 test_workflow_with_branch` — the **batch twin** of
+    /// the streamed case above: the same `start -> sw -> {a | b} -> end` graph
+    /// and the same branch conditions, run through `invoke` and asserted on
+    /// `result.result[...]` rather than on individual `OutputSchema` chunks.
+    ///
+    /// The two Python tests differ only in that (`test_workflow.py:231-256`
+    /// takes `Workflow()`'s default card where `test_workflow_with_interrupt.py:745`
+    /// names it, and one awaits `invoke` while the other iterates `stream`).
+    /// That is exactly what this pair pins: the branch component picks its
+    /// target from the input (`${a}`) identically on both faces.
+    #[tokio::test]
+    async fn workflow_with_branch_routes_the_same_on_the_invoke_face() {
+        let mut flow = Workflow::new(WorkflowCard::default());
+        flow.set_start_comp("start", &CommonNode, None, None, None)
+            .expect("set start");
+        flow.set_end_comp(
+            "end",
+            &CommonNode,
+            Some(json!({"a": "${a.result}", "b": "${b.result}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+
+        let sw = BranchComponent::new();
+        sw.add_branch(
+            BranchCondition::Expression("${a} <= 10".into()),
+            vec!["b"],
+            Some("1"),
+        )
+        .expect("branch 1");
+        sw.add_branch(
+            BranchCondition::Expression("${a} > 10".into()),
+            vec!["a"],
+            Some("2"),
+        )
+        .expect("branch 2");
+        flow.add_workflow_comp("sw", &sw, AddWorkflowCompArgs::default())
+            .expect("add sw");
+        flow.add_workflow_comp(
+            "a",
+            &CommonNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"result": "${a}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add a");
+        flow.add_workflow_comp(
+            "b",
+            &AddTenNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"source": "${a}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add b");
+        for (source, target) in [("start", "sw"), ("a", "end"), ("b", "end")] {
+            flow.add_connection(EdgeSource::Single(source.to_string()), target)
+                .expect("connection");
+        }
+
+        // The two arms, indexed exactly as Python does (`result.result["b"]`).
+        let out = flow
+            .invoke(json!({"a": 2}), create_workflow_session(), None)
+            .await
+            .expect("invoke with a=2");
+        assert_eq!(out.result["b"], json!(12));
+
+        let out = flow
+            .invoke(json!({"a": 15}), create_workflow_session(), None)
+            .await
+            .expect("invoke with a=15");
+        assert_eq!(out.result["a"], json!(15));
+    }
+
     // -----------------------------------------------------------------------
     // test_workflow_with_interrupt.py — the loop family nested in a
     // checkpointed workflow. Python reaches the loop **directly** through
