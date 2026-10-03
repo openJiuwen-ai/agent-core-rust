@@ -2091,6 +2091,158 @@ mod tests {
         }
     }
 
+    /// `mock_nodes.py:324` `ComputeComponent2` (executor at `:332`) — the four-
+    /// ability test component: `a + b` computed as a batch (`invoke`) or
+    /// announced field-by-field (`stream`), with a `collect` that sums the
+    /// `result` leaves of its stream inputs and a `transform` that re-emits
+    /// every stream leaf as one-key frames.
+    ///
+    /// Faithful to Python:
+    /// - `invoke` → `{"result": int(a) + int(b)}`.
+    /// - `stream` → the **scalar** arm only: `{"a": a}`, `{"op": "+"}`,
+    ///   `{"b": b}`, `{"result": a + b}`. Python's list arm (iterate `inputs.a`,
+    ///   emitting `b`/`op` first) is exercised by other cases and is left out
+    ///   until they are ported.
+    /// - `collect` → Python's `_iter_collect_field` with the `data_key ==
+    ///   "result"` filter: only `result` leaves contribute, a non-map leaf is
+    ///   treated as `result`; returns `{"result_collect": sum}`.
+    /// - `transform` → Python's `_iter_transform_field`: each leaf's chunks
+    ///   become one-key frames (`{data_key: chunk}`, or `{source_key: chunk}`
+    ///   for a non-map leaf).
+    ///
+    /// Divergence (documented): Python runs the per-leaf collectors as
+    /// concurrent tasks and yields in `asyncio.as_completed` order; the Rust
+    /// fixture drains the leaves sequentially and emits their frames in
+    /// declaration order. With single-chunk leaves — every ported case so far —
+    /// the two orders coincide.
+    #[derive(Clone)]
+    struct ComputeComponent2;
+
+    #[async_trait::async_trait]
+    impl ComponentExecutable for ComputeComponent2 {
+        async fn invoke(
+            &self,
+            inputs: Value,
+            _session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<Value, BaseError> {
+            let a = inputs.get("a").and_then(Value::as_i64).unwrap_or(0);
+            let b = inputs.get("b").and_then(Value::as_i64).unwrap_or(0);
+            Ok(json!({"result": a + b}))
+        }
+
+        async fn stream(
+            &self,
+            inputs: Value,
+            _session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<GraphStream<Value>, BaseError> {
+            let a = inputs.get("a").and_then(Value::as_i64).unwrap_or(0);
+            let b = inputs.get("b").and_then(Value::as_i64).unwrap_or(0);
+            let frames = vec![
+                json!({"a": a}),
+                json!({"op": "+"}),
+                json!({"b": b}),
+                json!({"result": a + b}),
+            ];
+            Ok(Box::pin(futures::stream::iter(
+                frames.into_iter().map(Ok::<_, BaseError>),
+            )))
+        }
+
+        async fn collect(
+            &self,
+            inputs: InputValue,
+            _session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<Value, BaseError> {
+            let InputValue::Map(leaves) = inputs else {
+                return Ok(json!({"result_collect": 0}));
+            };
+            let mut total = 0i64;
+            let mut iter = leaves.into_iter();
+            while let Some((_source_key, obj)) = iter.next() {
+                match obj {
+                    InputValue::Map(inner) => {
+                        let mut inner = inner.into_iter();
+                        while let Some((data_key, leaf)) = inner.next() {
+                            if data_key == "result" {
+                                if let InputValue::Stream(mut source) = leaf {
+                                    while let Some(item) =
+                                        futures::StreamExt::next(&mut source).await
+                                    {
+                                        if let Some(n) = item?.as_i64() {
+                                            total += n;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    InputValue::Stream(mut source) => {
+                        while let Some(item) = futures::StreamExt::next(&mut source).await {
+                            if let Some(n) = item?.as_i64() {
+                                total += n;
+                            }
+                        }
+                    }
+                    InputValue::Value(_) | InputValue::Array(_) => {}
+                }
+            }
+            Ok(json!({"result_collect": total}))
+        }
+
+        async fn transform(
+            &self,
+            inputs: InputValue,
+            _session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<GraphStream<Value>, BaseError> {
+            let InputValue::Map(leaves) = inputs else {
+                return Err(build_error_with_kv(
+                    StatusCode::WorkflowComponentExecutionError,
+                    "",
+                    &[("reason", json!("transform inputs must be a map"))],
+                ));
+            };
+            let mut frames: Vec<Value> = Vec::new();
+            let mut iter = leaves.into_iter();
+            while let Some((source_key, obj)) = iter.next() {
+                match obj {
+                    InputValue::Map(inner) => {
+                        let mut inner = inner.into_iter();
+                        while let Some((data_key, leaf)) = inner.next() {
+                            if let InputValue::Stream(mut source) = leaf {
+                                while let Some(item) = futures::StreamExt::next(&mut source).await {
+                                    let mut frame = serde_json::Map::new();
+                                    frame.insert(data_key.clone(), item?);
+                                    frames.push(Value::Object(frame));
+                                }
+                            }
+                        }
+                    }
+                    InputValue::Stream(mut source) => {
+                        while let Some(item) = futures::StreamExt::next(&mut source).await {
+                            let mut frame = serde_json::Map::new();
+                            frame.insert(source_key.clone(), item?);
+                            frames.push(Value::Object(frame));
+                        }
+                    }
+                    InputValue::Value(_) | InputValue::Array(_) => {}
+                }
+            }
+            Ok(Box::pin(futures::stream::iter(
+                frames.into_iter().map(Ok::<_, BaseError>),
+            )))
+        }
+    }
+
+    impl ComponentComposable for ComputeComponent2 {
+        fn to_executable(&self) -> Arc<dyn Executable> {
+            Arc::new(self.clone())
+        }
+    }
+
     /// `mock_nodes.py:287` `AddTenNode` — `{"result": source + 10}`. Python's
     /// `check_map` arm (an assertion helper) is not exercised by
     /// `test_workflow_with_branch`, so the port keeps only the arithmetic.
@@ -7069,5 +7221,120 @@ mod tests {
             .expect("workflow completes");
         assert_eq!(out.state, WorkflowExecutionState::Completed);
         assert_eq!(out.result, json!({"result": 3}));
+    }
+
+    /// `test_workflow.py:959 test_end_stream_with_parallel_stream_and_transform_inputs`
+    /// — a **streaming End node** fed by two producers at once: `A` (STREAM)
+    /// straight into the end node, and `B` (STREAM) into a `TRANSFORM` `C`
+    /// which forwards into the same end node.
+    ///
+    /// The end node carries an `stream_inputs_schema` whose two entries are
+    /// **nested objects** (`result_a: {a, op, b, result}` from `A`, `result_c:
+    /// {…}` from `C`), and `response_mode="streaming"` turns those into the
+    /// `END_NODE_STREAM` wire frames (`end_comp.rs:1022-1035`) — one frame per
+    /// streamed leaf, `{"output": {"<entry>.<leaf>": value}}`.
+    ///
+    /// `ComputeComponent2` announces `a + b` field by field (`a`, `op`, `b`,
+    /// `result`), so `1 + 2` streams out as four frames per producer and the
+    /// case asserts all eight, in order: `A`'s four first, then `C`'s four.
+    #[tokio::test]
+    async fn end_stream_with_parallel_stream_and_transform_inputs_yields_all_eight_frames() {
+        let mut flow = Workflow::new(WorkflowCard::default());
+        flow.set_start_comp(
+            "start_id",
+            &Start,
+            Some(json!({"a": "${user_inputs.a}", "b": "${user_inputs.b}"})),
+            None,
+            None,
+        )
+        .expect("set start");
+        flow.set_end_comp(
+            "end_id",
+            &End::default(),
+            None,
+            None,
+            Some(json!({
+                "result_a": {"a": "${A.a}", "op": "${A.op}", "b": "${A.b}", "result": "${A.result}"},
+                "result_c": {"a": "${C.a}", "op": "${C.op}", "b": "${C.b}", "result": "${C.result}"},
+            })),
+            None,
+            Some("streaming"),
+            None,
+        )
+        .expect("set end");
+
+        let component_inputs = json!({"a": "${start_id.a}", "b": "${start_id.b}"});
+        for id in ["A", "B"] {
+            flow.add_workflow_comp(
+                id,
+                &ComputeComponent2,
+                AddWorkflowCompArgs {
+                    inputs_schema: Some(component_inputs.clone()),
+                    comp_ability: Some(vec![ComponentAbility::Stream]),
+                    wait_for_all: Some(true),
+                    ..Default::default()
+                },
+            )
+            .expect("add stream producer");
+        }
+        flow.add_workflow_comp(
+            "C",
+            &ComputeComponent2,
+            AddWorkflowCompArgs {
+                stream_inputs_schema: Some(json!({
+                    "data": {"a": "${B.a}", "op": "${B.op}", "b": "${B.b}", "result": "${B.result}"},
+                })),
+                comp_ability: Some(vec![ComponentAbility::Transform]),
+                wait_for_all: Some(true),
+                ..Default::default()
+            },
+        )
+        .expect("add C");
+
+        flow.add_connection(EdgeSource::Single("start_id".to_string()), "A")
+            .expect("start->A");
+        flow.add_connection(EdgeSource::Single("start_id".to_string()), "B")
+            .expect("start->B");
+        flow.add_stream_connection("A", "end_id")
+            .expect("A->end (stream)");
+        flow.add_stream_connection("B", "C").expect("B->C (stream)");
+        flow.add_stream_connection("C", "end_id")
+            .expect("C->end (stream)");
+
+        let chunks: Arc<Mutex<Vec<OutputSchema>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = chunks.clone();
+        flow.stream(
+            json!({"user_inputs": {"a": 1, "b": 2}}),
+            create_workflow_session(),
+            None,
+            Some(vec![StreamMode::Output]),
+            move |chunk| {
+                sink.lock().expect("lock").push(chunk);
+            },
+        )
+        .await
+        .expect("stream completes");
+
+        let end_frames: Vec<Value> = chunks
+            .lock()
+            .expect("lock")
+            .iter()
+            .filter(|chunk| chunk.type_ == "end node stream")
+            .map(|chunk| chunk.payload.clone())
+            .collect();
+        let expected: Vec<Value> = [
+            ("result_a", "a", json!(1)),
+            ("result_a", "op", json!("+")),
+            ("result_a", "b", json!(2)),
+            ("result_a", "result", json!(3)),
+            ("result_c", "a", json!(1)),
+            ("result_c", "op", json!("+")),
+            ("result_c", "b", json!(2)),
+            ("result_c", "result", json!(3)),
+        ]
+        .into_iter()
+        .map(|(entry, leaf, value)| json!({"output": {format!("{entry}.{leaf}"): value}}))
+        .collect();
+        assert_eq!(end_frames, expected);
     }
 }
