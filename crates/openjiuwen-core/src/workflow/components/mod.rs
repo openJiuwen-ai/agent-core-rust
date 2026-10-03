@@ -6,6 +6,9 @@
 //! - [`base`] (C26) — `components/base.py`: `ComponentConfig` /
 //!   `ComponentState` / `WorkflowComponentMetadata` (+ the `ComponentAbility`
 //!   re-export from [`crate::graph::io`]).
+//! - [`callback_comp`] (C38.2a) — **Rust-only** (no upstream file): the
+//!   [`CallbackComponent`] / [`WorkflowNodeBody`] seam that lets a host
+//!   binding outside this crate register its own node body with the engine.
 //! - [`component`] (C26) — `components/component.py`: the contract face —
 //!   [`ComponentExecutable`] (4 ability methods + the `on_*` wrapping hooks),
 //!   [`ComponentComposable`], [`WorkflowComponent`], and the
@@ -43,6 +46,7 @@
 //! `component`'s module docs).
 
 pub mod base;
+pub mod callback_comp;
 pub mod component;
 pub mod condition;
 pub mod flow;
@@ -51,6 +55,11 @@ pub mod resource;
 pub mod tool;
 
 pub use base::{ComponentAbility, ComponentConfig, ComponentState, WorkflowComponentMetadata};
+// `components/callback_comp` (C38.2a) — **Rust-only**: the host-callback node
+// seam the FFI layers register their own nodes through. No Python counterpart,
+// so no upstream/`__init__` export line to mirror; it rides at the
+// `components` root (and `workflow` root) like any other component.
+pub use callback_comp::{CallbackComponent, WorkflowNodeBody};
 pub use component::{
     with_callbacks, workflow_events, ComponentComposable, ComponentExecutable, ComponentHooks,
     ComponentIo, ComponentStreamIo, NoComponentHooks, WorkflowComponent,

@@ -30,6 +30,10 @@
 //! - [`components`] (C26, C29-C36) — the component library: the
 //!   `ComponentExecutable`/`ComponentComposable`/`WorkflowComponent` contract
 //!   + `with_callbacks` hooks seam now; the concrete components from C29.
+//!   C38.2a adds the **Rust-only** [`CallbackComponent`] / [`WorkflowNodeBody`]
+//!   pair — the seam the FFI layers (whose node bodies stay on the host side)
+//!   register their own nodes through, since no crate outside this one can
+//!   implement the component traits.
 //! - [`visualization`] (C37) — the `Drawable` shadow graph. Re-homed from
 //!   Python's `graph/visualization/` (it imports `core.workflow`); nothing is
 //!   re-exported at the package root, exactly as upstream's empty
@@ -55,8 +59,9 @@ pub use base::{
     WORKFLOW_DRAWABLE,
 };
 pub use components::{
-    with_callbacks, ComponentAbility, ComponentComposable, ComponentConfig, ComponentExecutable,
-    ComponentHooks, ComponentState, NoComponentHooks, WorkflowComponent, WorkflowComponentMetadata,
+    with_callbacks, CallbackComponent, ComponentAbility, ComponentComposable, ComponentConfig,
+    ComponentExecutable, ComponentHooks, ComponentState, NoComponentHooks, WorkflowComponent,
+    WorkflowComponentMetadata, WorkflowNodeBody,
 };
 // Python `workflow/__init__.py` exports exactly these six conditions — the two
 // `…InSession` classes are reached through their module, as upstream.
