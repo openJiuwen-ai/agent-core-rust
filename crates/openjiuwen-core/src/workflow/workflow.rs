@@ -2968,6 +2968,126 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
+    // test_workflow.py:95 — the identity-mock basics
+    // -----------------------------------------------------------------------
+
+    /// `test_workflow.py:95 test_simple_workflow` — the two smallest shapes in
+    /// the file, both over the identity mocks (`MockStartNode` / `Node1` /
+    /// `MockEndNode` → [`IdentityNode`], `mock_nodes.py:32-55`).
+    ///
+    /// The chain (`start -> a -> end`) pins what a start node's
+    /// `inputs_schema` *is*: `{"a": "${a}", "b": "${b}", "c": 1, "d": [1, 2, 3]}`
+    /// fed `{"a": 1, "b": "haha"}` yields `{"a": 1, "b": "haha", "c": 1,
+    /// "d": [1, 2, 3]}` — the literals `c`/`d` pass through untouched — and one
+    /// single-key hop (`{"aa": "${start.a}", "ac": "${start.c}"}`) is enough to
+    /// carry it on to `end`'s `{"result": "${a.aa}"}`, so only `aa` survives.
+    ///
+    /// The second is the file's only "two parallel identity nodes onto one end
+    /// node" case: both `a1` and `a2` hang off `start`, and `end` is a fan-in
+    /// over `{"b1": "${a1.value}", "b2": "${a2.value}"}`.
+    #[tokio::test]
+    async fn simple_workflow_chain_and_fan_in() {
+        let node = IdentityNode;
+
+        // flow1: start -> a -> end.
+        let mut flow = Workflow::new(WorkflowCard::default());
+        flow.set_start_comp(
+            "start",
+            &node,
+            Some(json!({"a": "${a}", "b": "${b}", "c": 1, "d": [1, 2, 3]})),
+            None,
+            None,
+        )
+        .expect("set start");
+        flow.add_workflow_comp(
+            "a",
+            &node,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"aa": "${start.a}", "ac": "${start.c}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add a");
+        flow.set_end_comp(
+            "end",
+            &node,
+            Some(json!({"result": "${a.aa}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        flow.add_connection(EdgeSource::Single("start".to_string()), "a")
+            .expect("start -> a");
+        flow.add_connection(EdgeSource::Single("a".to_string()), "end")
+            .expect("a -> end");
+
+        let out = flow
+            .invoke(
+                json!({"a": 1, "b": "haha"}),
+                create_workflow_session(),
+                None,
+            )
+            .await
+            .expect("invoke flow1");
+        assert_eq!(out.result, json!({"result": 1}));
+
+        // flow2: start -> (a1 | a2) -> end.
+        let mut flow2 = Workflow::new(WorkflowCard::default());
+        flow2
+            .set_start_comp(
+                "start",
+                &node,
+                Some(json!({"a1": "${a1}", "a2": "${a2}"})),
+                None,
+                None,
+            )
+            .expect("set start");
+        for (id, source) in [("a1", "${start.a1}"), ("a2", "${start.a2}")] {
+            flow2
+                .add_workflow_comp(
+                    id,
+                    &node,
+                    AddWorkflowCompArgs {
+                        inputs_schema: Some(json!({"value": source})),
+                        ..Default::default()
+                    },
+                )
+                .expect("add fan-out node");
+        }
+        flow2
+            .set_end_comp(
+                "end",
+                &node,
+                Some(json!({"b1": "${a1.value}", "b2": "${a2.value}"})),
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("set end");
+        for (source, target) in [
+            ("start", "a1"),
+            ("start", "a2"),
+            ("a1", "end"),
+            ("a2", "end"),
+        ] {
+            flow2
+                .add_connection(EdgeSource::Single(source.to_string()), target)
+                .expect("connection");
+        }
+
+        let out = flow2
+            .invoke(json!({"a1": 1, "a2": 2}), create_workflow_session(), None)
+            .await
+            .expect("invoke flow2");
+        assert_eq!(out.result, json!({"b1": 1, "b2": 2}));
+    }
+
+    // -----------------------------------------------------------------------
     // test_workflow.py:135/167 — the conditional-edge pair
     //
     // Both cases run on Python's `MockStartNode` / `Node1` / `MockEndNode`
