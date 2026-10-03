@@ -6064,3 +6064,196 @@ async fn consumer_fast_than_producer_node_collects_both_streams_into_nine() {
     assert_eq!(collected.len(), 1, "{collected:?}");
     assert_eq!(collected[0].payload, json!({"output": {"final_result": 9}}));
 }
+
+/// `test_workflow.py:1929` `PrintInputsNode` — 把 `data` 叶子摊成 `"k:v"`
+/// 再以 `;;;` 连接；非 dict 的 `data` 原样返回。
+///
+/// 只被 `:1940` 使用，故留作本族本地夹具。Python 的 `f"{k}:{v}"` 对字符串值
+/// 渲染裸串、对数字渲染十进制，Rust 侧用 [`Value::to_string`]（JSON 标量的
+/// 数字/布尔与 `f"{v}"` 同形，字符串会带引号——本用例的 `v` 恒为数字）。
+#[derive(Clone)]
+struct PrintInputsNode;
+
+#[async_trait::async_trait]
+impl ComponentExecutable for PrintInputsNode {
+    async fn invoke(
+        &self,
+        inputs: Value,
+        _session: NodeSessionApi,
+        _ctx: Option<&Value>,
+    ) -> Result<Value, BaseError> {
+        let data = inputs.get("data").cloned().unwrap_or(Value::Null);
+        Ok(match data {
+            Value::Object(map) => Value::String(
+                map.iter()
+                    .map(|(key, value)| format!("{key}:{value}"))
+                    .collect::<Vec<String>>()
+                    .join(";;;"),
+            ),
+            other => other,
+        })
+    }
+}
+
+impl ComponentComposable for PrintInputsNode {
+    fn to_executable(&self) -> Arc<dyn Executable> {
+        Arc::new(self.clone())
+    }
+}
+
+/// `test_workflow.py:1940 test_loop_with_stream` — 环路的**数组循环**版本，
+/// 循环体就是 `:1888` 那张「消费者比生产者快」的键控流图，只是多了个
+/// `print` 收束节点。
+///
+/// ```text
+/// start -> loop -> end              loop body:
+///                                     A -batch-> B --------------+
+///                                     |                          +-- D -> print
+///                                     +--stream--> C -----------+
+/// ```
+///
+/// 每一轮的 `D.result_collect`（`C.result + B.result`）经 [`PrintInputsNode`]
+/// 摊成 `"final_result:<n>"`，被 `output_schema={"prints": "${print}"}` 逐轮
+/// 累积；两轮输入 `{"a": 1, "b": 2}` 与 `{"a": 3, "b": 1}` 分别得 9 与 12，
+/// 断言 `["final_result:9", "final_result:12"]`（Python `:1985`）。
+///
+/// 循环体的能力仍**全部由拓扑推导**（用例未给 `comp_ability`）：`A`/`B` =
+/// `[STREAM, INVOKE]`、`C` = `[TRANSFORM]`、`D` = `[COLLECT]`，与上一例同一套
+/// 规则，只是这次跑在 `LoopGroup` 自己的 spec 上。
+#[tokio::test]
+async fn loop_with_stream_collects_per_round_prints() {
+    let mut group = LoopGroup::new();
+    group
+        .add_workflow_comp(
+            "A",
+            &ComputeComponent2,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"a": "${loop.item.a}", "b": "${loop.item.b}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add A");
+    group
+        .add_workflow_comp(
+            "B",
+            &ComputeComponent2,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"a": "${A.result}", "b": "${A.result}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add B");
+    group
+        .add_workflow_comp(
+            "C",
+            &ComputeComponent2,
+            AddWorkflowCompArgs {
+                stream_inputs_schema: Some(json!({
+                    "a": "${A.a}", "op": "${A.op}", "b": "${A.b}", "result": "${A.result}",
+                })),
+                ..Default::default()
+            },
+        )
+        .expect("add C");
+    group
+        .add_workflow_comp(
+            "D",
+            &ComputeComponent2,
+            AddWorkflowCompArgs {
+                stream_inputs_schema: Some(json!({
+                    "data1": {
+                        "a": "${C.a}", "op": "${C.op}",
+                        "b": "${C.b}", "result": "${C.result}",
+                    },
+                    "data": {
+                        "a": "${B.a}", "op": "${B.op}",
+                        "b": "${B.b}", "result": "${B.result}",
+                    },
+                })),
+                ..Default::default()
+            },
+        )
+        .expect("add D");
+    group
+        .add_workflow_comp(
+            "print",
+            &PrintInputsNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"data": {"final_result": "${D.result_collect}"}})),
+                ..Default::default()
+            },
+        )
+        .expect("add print");
+
+    group.start_nodes(["A"]).expect("start A");
+    group
+        .add_connection(EdgeSource::Single("A".to_string()), "B")
+        .expect("A->B");
+    group
+        .add_stream_connection("A", "C")
+        .expect("A->C (stream)");
+    group
+        .add_stream_connection("B", "D")
+        .expect("B->D (stream)");
+    group
+        .add_stream_connection("C", "D")
+        .expect("C->D (stream)");
+    group
+        .add_connection(EdgeSource::Single("D".to_string()), "print")
+        .expect("D->print");
+    group.end_nodes(["print"]).expect("end print");
+
+    let loop_comp =
+        LoopComponent::new(Arc::new(group), json!({"prints": "${print}"})).expect("loop component");
+
+    let mut flow = Workflow::new(WorkflowCard::default());
+    flow.set_start_comp(
+        "start",
+        &Start,
+        Some(json!({"datas": "${inputs}"})),
+        None,
+        None,
+    )
+    .expect("set start");
+    flow.add_workflow_comp(
+        "loop",
+        &loop_comp,
+        AddWorkflowCompArgs {
+            inputs_schema: Some(json!({
+                "loop_type": "array",
+                "loop_array": {"item": "${start.datas}"},
+            })),
+            ..Default::default()
+        },
+    )
+    .expect("add loop");
+    flow.set_end_comp(
+        "end",
+        &End::new(Some(json!({}))).expect("End({})"),
+        Some(json!({"end_out": "${loop.prints}"})),
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("set end");
+    flow.add_connection(EdgeSource::Single("start".to_string()), "loop")
+        .expect("start->loop");
+    flow.add_connection(EdgeSource::Single("loop".to_string()), "end")
+        .expect("loop->end");
+
+    let out = flow
+        .invoke(
+            json!({"inputs": [{"a": 1, "b": 2}, {"a": 3, "b": 1}]}),
+            create_workflow_session(),
+            None,
+        )
+        .await
+        .expect("loop completes");
+    assert_eq!(out.state, WorkflowExecutionState::Completed);
+    assert_eq!(
+        out.result,
+        json!({"output": {"end_out": ["final_result:9", "final_result:12"]}})
+    );
+}
