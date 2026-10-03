@@ -6257,3 +6257,203 @@ async fn loop_with_stream_collects_per_round_prints() {
         json!({"output": {"end_out": ["final_result:9", "final_result:12"]}})
     );
 }
+
+/// `test_workflow.py:1556`（`test_sub_flow_stream_output` 内联的 `CustomComponent`）
+/// —— 同时具备 `invoke`（`{"result": a + b}`，`a` 缺席按 0）与 `stream`
+/// （逐帧出 `a`/`op`/`b`/`result`，帧间 0.1 s）。
+///
+/// Python 的 `_FRAME_DELAY` 在这里是硬编码的 0.1 s——它是 End 混合模式
+/// 渲染会合点的**配速**（同 C77 的 `SlowNode`），不是竞态屏障。
+#[derive(Clone)]
+struct SubFlowStreamComponent;
+
+#[async_trait::async_trait]
+impl ComponentExecutable for SubFlowStreamComponent {
+    async fn invoke(
+        &self,
+        inputs: Value,
+        _session: NodeSessionApi,
+        _ctx: Option<&Value>,
+    ) -> Result<Value, BaseError> {
+        let a = inputs.get("a").and_then(Value::as_i64).unwrap_or(0);
+        let b = inputs.get("b").and_then(Value::as_i64).unwrap_or(0);
+        Ok(json!({"result": a + b}))
+    }
+
+    async fn stream(
+        &self,
+        inputs: Value,
+        _session: NodeSessionApi,
+        _ctx: Option<&Value>,
+    ) -> Result<GraphStream<Value>, BaseError> {
+        let a = inputs.get("a").and_then(Value::as_i64).unwrap_or(0);
+        let b = inputs.get("b").and_then(Value::as_i64).unwrap_or(0);
+        let frames: Vec<(u64, Value)> = vec![
+            (100, json!({"a": a})),
+            (100, json!({"op": "+"})),
+            (100, json!({"b": b})),
+            (0, json!({"result": a + b})),
+        ];
+        let stream = async_stream::stream! {
+            for (delay, frame) in frames {
+                if delay > 0 {
+                    tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                }
+                yield Ok(frame);
+            }
+        };
+        Ok(Box::pin(stream))
+    }
+}
+
+impl ComponentComposable for SubFlowStreamComponent {
+    fn to_executable(&self) -> Arc<dyn Executable> {
+        Arc::new(self.clone())
+    }
+}
+
+/// `test_workflow.py:1555 test_sub_flow_stream_output` — 流式子工作流的输出
+/// 被外层**批量** End 收走：外层 End 只有 `stream_inputs_schema`、没有
+/// `response_mode`，于是按 `workflow.py:258-263` 拿到 `[INVOKE, COLLECT]`，
+/// `collect` 把 `${sub_flow.response}` 的每一帧收集成
+/// `{"output": [{path: frame}, …]}`。
+///
+/// ```text
+/// sub_start --> +--> custom_comp  - -stream- - +
+///               |                              +--> sub_end (模板, mix)
+///               +--> custom_comp1 -batch-------+
+///
+/// start -> sub_flow -stream-> end (INVOKE+COLLECT)
+/// ```
+///
+/// 内层 End 的模板 `输出:{{a}}{{op}}{{b}}={{result}};输出1:{{result1}}` 逐段
+/// 成帧：字面量 `输出:`、`{{a}}`=1、`{{op}}`=+、`{{b}}`=2、`=`、`{{result}}`=3、
+/// 字面量 `;输出1:`、`{{result1}}`=3（批量叶来自 `custom_comp1.result`）。外层
+/// `collect` 把这些帧按 `result` 叶子各包一层，得到 8 元素列表 —— 与 Python
+/// `:1631-1634` 的断言逐项同形。
+#[tokio::test]
+async fn sub_flow_stream_output_is_collected_by_the_outer_batch_end() {
+    // ---- inner flow: template End in mix mode (batch leaf + stream leaves).
+    let mut sub_flow = Workflow::new(WorkflowCard::default());
+    sub_flow
+        .set_start_comp(
+            "sub_start",
+            &Start,
+            Some(json!({"a": "${user_inputs.a}", "b": "${user_inputs.b}"})),
+            None,
+            None,
+        )
+        .expect("sub start");
+    sub_flow
+        .add_workflow_comp(
+            "custom_comp",
+            &SubFlowStreamComponent,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"a": "${sub_start.a}", "b": "${sub_start.b}"})),
+                comp_ability: Some(vec![ComponentAbility::Stream]),
+                wait_for_all: Some(true),
+                ..Default::default()
+            },
+        )
+        .expect("sub add custom_comp");
+    sub_flow
+        .add_workflow_comp(
+            "custom_comp1",
+            &SubFlowStreamComponent,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"a": "${sub_start.a}", "b": "${sub_start.b}"})),
+                ..Default::default()
+            },
+        )
+        .expect("sub add custom_comp1");
+    sub_flow
+        .set_end_comp(
+            "sub_end",
+            &End::new(Some(json!({
+                "responseTemplate": "输出:{{a}}{{op}}{{b}}={{result}};输出1:{{result1}}",
+            })))
+            .expect("End(template)"),
+            Some(json!({"result1": "${custom_comp1.result}"})),
+            None,
+            Some(json!({
+                "op": "${custom_comp.op}",
+                "a": "${custom_comp.a}",
+                "b": "${custom_comp.b}",
+                "result": "${custom_comp.result}",
+            })),
+            None,
+            Some("streaming"),
+            None,
+        )
+        .expect("sub end");
+    sub_flow
+        .add_connection(EdgeSource::Single("sub_start".to_string()), "custom_comp")
+        .expect("sub_start->custom_comp");
+    sub_flow
+        .add_connection(EdgeSource::Single("sub_start".to_string()), "custom_comp1")
+        .expect("sub_start->custom_comp1");
+    sub_flow
+        .add_stream_connection("custom_comp", "sub_end")
+        .expect("custom_comp->sub_end (stream)");
+    sub_flow
+        .add_connection(EdgeSource::Single("custom_comp1".to_string()), "sub_end")
+        .expect("custom_comp1->sub_end");
+
+    // ---- outer workflow: batch End that COLLECTs the sub-flow's stream.
+    let mut flow = Workflow::new(WorkflowCard::default());
+    flow.set_start_comp(
+        "start",
+        &Start,
+        Some(json!({"data": "${inputs}"})),
+        None,
+        None,
+    )
+    .expect("set start");
+    flow.add_workflow_comp(
+        "sub_flow",
+        &SubWorkflowComponent::new(sub_flow, false),
+        AddWorkflowCompArgs {
+            inputs_schema: Some(json!({"user_inputs": "${start.data}"})),
+            ..Default::default()
+        },
+    )
+    .expect("add sub_flow");
+    flow.set_end_comp(
+        "end",
+        &End::default(),
+        None,
+        None,
+        Some(json!({"result": "${sub_flow.response}"})),
+        None,
+        None,
+        None,
+    )
+    .expect("set end");
+    flow.add_connection(EdgeSource::Single("start".to_string()), "sub_flow")
+        .expect("start->sub_flow");
+    flow.add_stream_connection("sub_flow", "end")
+        .expect("sub_flow->end (stream)");
+
+    let out = flow
+        .invoke(
+            json!({"inputs": {"a": 1, "b": 2}}),
+            create_workflow_session(),
+            None,
+        )
+        .await
+        .expect("workflow completes");
+    assert_eq!(out.state, WorkflowExecutionState::Completed);
+    assert_eq!(
+        out.result,
+        json!({"output": [
+            {"result": "输出:"},
+            {"result": 1},
+            {"result": "+"},
+            {"result": 2},
+            {"result": "="},
+            {"result": 3},
+            {"result": ";输出1:"},
+            {"result": 3},
+        ]})
+    );
+}
