@@ -1048,8 +1048,8 @@ mod tests {
     use crate::store::checkpoint::{get_default_checkpointer, Checkpointer};
     use crate::workflow::components::flow::{
         AdvancedLoopComponent, BranchComponent, BranchCondition, BranchRouter,
-        IntermediateLoopVarCallback, LoopComponent, LoopGroup, LoopSetVariableComponent,
-        OutputCallback, SubWorkflowComponent,
+        IntermediateLoopVarCallback, LoopBreakComponent, LoopComponent, LoopGroup,
+        LoopSetVariableComponent, OutputCallback, SubWorkflowComponent,
     };
     use crate::workflow::components::{
         ArrayCondition, ComponentComposable, ComponentExecutable, NumberCondition,
@@ -5413,6 +5413,175 @@ mod tests {
                 inputs_schema: Some(json!({
                     "loop_type": "expression",
                     "bool_expression": "(${l.index} != ${loop_number})",
+                    "intermediate_var": {"user_var": "${input_number}"},
+                })),
+                ..Default::default()
+            },
+        )
+        .expect("add l");
+        for (source, target) in [("s", "a"), ("a", "l"), ("l", "b"), ("b", "e")] {
+            flow.add_connection(EdgeSource::Single(source.to_string()), target)
+                .expect("connection");
+        }
+
+        let out = flow
+            .invoke(
+                json!({"input_number": 2, "loop_number": 2}),
+                create_workflow_session(),
+                None,
+            )
+            .await
+            .expect("loop completes");
+        assert_eq!(out.state, WorkflowExecutionState::Completed);
+        assert_eq!(
+            out.result,
+            json!({"array_result": [10, 11], "user_var": 22})
+        );
+
+        let out = flow
+            .invoke(
+                json!({"input_number": 1, "loop_number": 3}),
+                create_workflow_session(),
+                None,
+            )
+            .await
+            .expect("loop completes");
+        assert_eq!(out.state, WorkflowExecutionState::Completed);
+        assert_eq!(
+            out.result,
+            json!({"array_result": [10, 11, 12], "user_var": 31})
+        );
+    }
+
+    /// `test_workflow.py:439 test_workflow_with_loop_component_always_true`
+    /// — the declarative `loop_type: "always_true"` form, which has no
+    /// condition of its own: the loop only stops because a body node is a
+    /// [`LoopBreakComponent`].
+    ///
+    /// The body grows two nodes past the three-node chain: `sw`, a
+    /// [`BranchComponent`] routing on `${l.index} >= ${loop_number} - 1` to
+    /// `4` (the break node) or on `${l.index} < ${loop_number} - 1` to `5`
+    /// (the group's end node), plus the `4 -> 5` edge. Both routes still reach
+    /// `5`, so every round runs `1 -> 2 -> 3`, only the last one also runs
+    /// `4` — which asks the controller to break and therefore ends the loop
+    /// after that round. The expected values are the same as in the number /
+    /// expression cases: two rounds give `[10, 11]` / `22`, three give
+    /// `[10, 11, 12]` / `31`.
+    #[tokio::test]
+    async fn workflow_with_loop_component_always_true_matches_the_advanced_form() {
+        let mut group = LoopGroup::new();
+        group
+            .add_workflow_comp(
+                "1",
+                &AddTenNode,
+                AddWorkflowCompArgs {
+                    inputs_schema: Some(json!({"source": "${l.index}"})),
+                    ..Default::default()
+                },
+            )
+            .expect("add 1");
+        group
+            .add_workflow_comp(
+                "2",
+                &AddTenNode,
+                AddWorkflowCompArgs {
+                    inputs_schema: Some(json!({"source": "${l.user_var}"})),
+                    ..Default::default()
+                },
+            )
+            .expect("add 2");
+        let set_variable: Map<String, Value> =
+            serde_json::from_value(json!({"${l.user_var}": "${2.result}"})).expect("mapping");
+        group
+            .add_workflow_comp(
+                "3",
+                &LoopSetVariableComponent::new(set_variable).expect("set variable"),
+                AddWorkflowCompArgs::default(),
+            )
+            .expect("add 3");
+
+        let sw = BranchComponent::new();
+        sw.add_branch(
+            BranchCondition::Expression("${l.index} >= ${loop_number} - 1".into()),
+            vec!["4"],
+            Some("1"),
+        )
+        .expect("branch 1");
+        sw.add_branch(
+            BranchCondition::Expression("${l.index} < ${loop_number} - 1".into()),
+            vec!["5"],
+            Some("2"),
+        )
+        .expect("branch 2");
+        group
+            .add_workflow_comp("sw", &sw, AddWorkflowCompArgs::default())
+            .expect("add sw");
+
+        group
+            .add_workflow_comp(
+                "4",
+                &LoopBreakComponent::new(),
+                AddWorkflowCompArgs::default(),
+            )
+            .expect("add 4");
+        group
+            .add_workflow_comp(
+                "5",
+                &CommonNode,
+                AddWorkflowCompArgs {
+                    inputs_schema: Some(json!({})),
+                    ..Default::default()
+                },
+            )
+            .expect("add 5");
+
+        group.start_nodes(["1"]).expect("start 1");
+        group.end_nodes(["5"]).expect("end 5");
+        for (source, target) in [("1", "2"), ("2", "3"), ("3", "sw"), ("4", "5")] {
+            group
+                .add_connection(EdgeSource::Single(source.to_string()), target)
+                .expect("body connection");
+        }
+
+        let loop_comp = LoopComponent::new(
+            Arc::new(group),
+            json!({"results": "${1.result}", "user_var": "${l.user_var}"}),
+        )
+        .expect("loop component");
+
+        let mut flow = Workflow::new(WorkflowCard::default());
+        flow.set_start_comp("s", &IdentityNode, None, None, None)
+            .expect("set start");
+        flow.set_end_comp(
+            "e",
+            &IdentityNode,
+            Some(json!({"array_result": "${b.array_result}", "user_var": "${b.user_var}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        flow.add_workflow_comp("a", &CommonNode, AddWorkflowCompArgs::default())
+            .expect("add a");
+        flow.add_workflow_comp(
+            "b",
+            &CommonNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(
+                    json!({"array_result": "${l.results}", "user_var": "${l.user_var}"}),
+                ),
+                ..Default::default()
+            },
+        )
+        .expect("add b");
+        flow.add_workflow_comp(
+            "l",
+            &loop_comp,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({
+                    "loop_type": "always_true",
                     "intermediate_var": {"user_var": "${input_number}"},
                 })),
                 ..Default::default()
