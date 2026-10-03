@@ -10,15 +10,20 @@
 //! `workflow/mod.rs`. Fixtures move here as the suites that share them grow;
 //! module-private helpers stay next to the tests that use them.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
-use crate::common::exception::{build_error_with_kv, BaseError, StatusCode};
+use crate::common::constants::INTERACTION;
+use crate::common::exception::{build_error, build_error_with_kv, BaseError, StatusCode};
+use std::sync::Mutex;
+
 use crate::graph::executable::{Executable, GraphStream, InputValue};
+use crate::graph::graph::EdgeSource;
 use crate::session::internal::{BaseSession, WorkflowSession};
 use crate::session::node_session_api::NodeSessionApi;
+use crate::session::stream::OutputSchema;
 use crate::workflow::base::WorkflowCard;
 use crate::workflow::components::{ComponentComposable, ComponentExecutable};
 use crate::workflow::engine::AddWorkflowCompArgs;
@@ -456,4 +461,577 @@ pub(crate) fn identity_workflow() -> Workflow {
     wf.set_end_comp("end", &node, None, None, None, None, None, None)
         .expect("set end");
     wf
+}
+
+// -----------------------------------------------------------------------
+// test_workflow_with_interrupt.py — the checkpoint/interaction fixtures
+// (tests/unit_tests/core/workflow/mock_nodes.py:108-160)
+// -----------------------------------------------------------------------
+
+/// `mock_nodes.py:108` `MockStartNode4Cp` — a `Start` that counts its runs
+/// and seeds the global `"a"` exactly once. A second run of the same node
+/// raises `"value is not None"`, which is how Python's cases assert that a
+/// resumed workflow does **not** re-run the start node.
+#[derive(Clone)]
+pub(crate) struct StartNode4Cp {
+    pub(crate) runtime: Arc<AtomicUsize>,
+}
+
+impl StartNode4Cp {
+    pub(crate) fn new() -> Self {
+        Self {
+            runtime: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+    pub(crate) fn runtime(&self) -> usize {
+        self.runtime.load(Ordering::Acquire)
+    }
+}
+
+#[async_trait::async_trait]
+impl ComponentExecutable for StartNode4Cp {
+    async fn invoke(
+        &self,
+        inputs: Value,
+        session: NodeSessionApi,
+        _ctx: Option<&Value>,
+    ) -> Result<Value, BaseError> {
+        self.runtime.fetch_add(1, Ordering::AcqRel);
+        // Python `if value is not None: raise Exception("value is not None")`
+        // — a projection that produced a null still counts as "not None"
+        // only when the key is absent, so nullness is the test.
+        if session
+            .get_global_state(&json!("a"))
+            .is_some_and(|v| !v.is_null())
+        {
+            return Err(build_error(StatusCode::Error, "value is not None"));
+        }
+        let mut update = Map::new();
+        update.insert("a".to_string(), json!(10));
+        session.update_global_state(update);
+        Ok(inputs)
+    }
+}
+
+impl ComponentComposable for StartNode4Cp {
+    fn to_executable(&self) -> Arc<dyn Executable> {
+        Arc::new(self.clone())
+    }
+}
+
+/// `mock_nodes.py:151` `InteractiveNode4Cp` — two `session.interact` calls,
+/// returning the second. The first call is the one that suspends the graph
+/// (Python's `GraphInterrupt` escaping `_run_executable`).
+#[derive(Clone)]
+pub(crate) struct InteractiveNode4Cp;
+
+#[async_trait::async_trait]
+impl ComponentExecutable for InteractiveNode4Cp {
+    async fn invoke(
+        &self,
+        _inputs: Value,
+        session: NodeSessionApi,
+        _ctx: Option<&Value>,
+    ) -> Result<Value, BaseError> {
+        session
+            .interact(json!("Please enter any key"))
+            .map_err(|error| BaseError::from(&error))?;
+        session
+            .interact(json!("Please enter any key"))
+            .map_err(|error| BaseError::from(&error))
+    }
+}
+
+impl ComponentComposable for InteractiveNode4Cp {
+    fn to_executable(&self) -> Arc<dyn Executable> {
+        Arc::new(self.clone())
+    }
+}
+
+/// `mock_nodes.py:162` `InteractiveNode4StreamCp` — one `interact`, then the
+/// answer re-emitted as a stream frame: Python
+/// `write_stream(OutputSchema(type="output", index=0, payload=(node_id,
+/// result)))`, a **tuple** payload (the port's `json!([node_id, result])`).
+/// The node's default ability is `INVOKE` — `write_stream` is legal there
+/// (unlike `interact` in a stream-only ability), it just needs the output
+/// writer the streaming session installs.
+#[derive(Clone)]
+pub(crate) struct InteractiveNode4StreamCp {
+    pub(crate) node_id: String,
+}
+
+#[async_trait::async_trait]
+impl ComponentExecutable for InteractiveNode4StreamCp {
+    async fn invoke(
+        &self,
+        _inputs: Value,
+        session: NodeSessionApi,
+        _ctx: Option<&Value>,
+    ) -> Result<Value, BaseError> {
+        let result = session
+            .interact(json!("Please enter any key"))
+            .map_err(|error| BaseError::from(&error))?;
+        session.write_stream(OutputSchema::new(
+            "output",
+            0,
+            json!([self.node_id, result.clone()]),
+        ))?;
+        Ok(result)
+    }
+}
+
+impl ComponentComposable for InteractiveNode4StreamCp {
+    fn to_executable(&self) -> Arc<dyn Executable> {
+        Arc::new(self.clone())
+    }
+}
+
+/// `mock_nodes.py:172` `InteractiveNode4Collect` — the same `interact` as
+/// [`InteractiveNode4Cp`], but reached through the `COLLECT` ability.
+/// Python's `Session.interact` guards on `self._stream_mode`
+/// (`node.py:43-46`) and raises `COMP_SESSION_INTERACT_ERROR`, which is what
+/// `test_collect_node_interactive_workflow` asserts; the port's guard is the
+/// same `NodeSessionApi` flag (see `component.rs`'s
+/// `collect`/`transform` → mode `true`).
+#[derive(Clone)]
+pub(crate) struct InteractiveNode4Collect;
+
+#[async_trait::async_trait]
+impl ComponentExecutable for InteractiveNode4Collect {
+    async fn collect(
+        &self,
+        _inputs: crate::graph::executable::InputValue,
+        session: NodeSessionApi,
+        _ctx: Option<&Value>,
+    ) -> Result<Value, BaseError> {
+        session
+            .interact(json!("Please enter any key"))
+            .map_err(|error| BaseError::from(&error))
+    }
+}
+
+impl ComponentComposable for InteractiveNode4Collect {
+    fn to_executable(&self) -> Arc<dyn Executable> {
+        Arc::new(self.clone())
+    }
+}
+
+/// `mock_nodes.py:308` `MockStreamNode` — `stream` yields its inputs
+/// verbatim (one frame). The upstream half of the STREAM → COLLECT pair
+/// `test_collect_node_interactive_workflow` builds.
+#[derive(Clone)]
+pub(crate) struct MockStreamNode;
+
+/// `mock_nodes.py:274` `CommonNode` — identity on `invoke`, and a `stream`
+/// that yields that same value once. Used for both the start node and the
+/// branch target in `test_workflow_with_branch` (`:745`), and as the end
+/// node there too (Python's `MockStartNode`/`MockEndNode` are both
+/// identity components).
+#[derive(Clone)]
+pub(crate) struct CommonNode;
+
+#[async_trait::async_trait]
+impl ComponentExecutable for CommonNode {
+    async fn invoke(
+        &self,
+        inputs: Value,
+        _session: NodeSessionApi,
+        _ctx: Option<&Value>,
+    ) -> Result<Value, BaseError> {
+        Ok(inputs)
+    }
+
+    async fn stream(
+        &self,
+        inputs: Value,
+        _session: NodeSessionApi,
+        _ctx: Option<&Value>,
+    ) -> Result<GraphStream<Value>, BaseError> {
+        let frames: Vec<Result<Value, BaseError>> = vec![Ok(inputs)];
+        Ok(Box::pin(futures::stream::iter(frames)))
+    }
+}
+
+impl ComponentComposable for CommonNode {
+    fn to_executable(&self) -> Arc<dyn Executable> {
+        Arc::new(self.clone())
+    }
+}
+
+/// `mock_nodes.py:287` `AddTenNode` — `{"result": source + 10}`. Python's
+/// `check_map` arm (an assertion helper) is not exercised by
+/// `test_workflow_with_branch`, so the port keeps only the arithmetic.
+#[derive(Clone)]
+pub(crate) struct AddTenNode;
+
+#[async_trait::async_trait]
+impl ComponentExecutable for AddTenNode {
+    async fn invoke(
+        &self,
+        inputs: Value,
+        _session: NodeSessionApi,
+        _ctx: Option<&Value>,
+    ) -> Result<Value, BaseError> {
+        let source = inputs.get("source").and_then(Value::as_i64).unwrap_or(0);
+        Ok(json!({"result": source + 10}))
+    }
+}
+
+impl ComponentComposable for AddTenNode {
+    fn to_executable(&self) -> Arc<dyn Executable> {
+        Arc::new(self.clone())
+    }
+}
+
+/// `mock_nodes.py:136` `AddTenNode4Cp` — `{"result": source + 10}`, but it
+/// raises `"inner error: <source>"` on every *other* call: the flag flips
+/// to `false` when it raises and back to `true` when it returns, so a
+/// resume finds the same node ready to succeed and the run after that
+/// finds it ready to raise again. That alternation is what walks
+/// `test_workflow_with_loop`'s `user_var` 1 → 11 → 21 → 31 across four
+/// invokes.
+#[derive(Clone)]
+pub(crate) struct AddTenNode4Cp {
+    pub(crate) node_id: String,
+    pub(crate) raise_exception: Arc<AtomicBool>,
+}
+
+impl AddTenNode4Cp {
+    pub(crate) fn new(node_id: &str) -> Self {
+        Self {
+            node_id: node_id.to_string(),
+            raise_exception: Arc::new(AtomicBool::new(true)),
+        }
+    }
+}
+
+/// Python's `str()` for the JSON scalars a loop variable can hold — the
+/// `"inner error: " + str(inputs["source"])` half of the mock above.
+pub(crate) fn python_str(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+#[async_trait::async_trait]
+impl ComponentExecutable for AddTenNode4Cp {
+    async fn invoke(
+        &self,
+        inputs: Value,
+        session: NodeSessionApi,
+        _ctx: Option<&Value>,
+    ) -> Result<Value, BaseError> {
+        let source = inputs.get("source").cloned().unwrap_or(Value::Null);
+        if self.raise_exception.swap(false, Ordering::AcqRel) {
+            // Python raises a plain `Exception("inner error: <source>")`;
+            // the vertex's generic-`Exception` arm wraps it into
+            // `WORKFLOW_COMPONENT_EXECUTION_ERROR` naming the component and
+            // its workflow (vertex.py:223-233) — the same documented
+            // divergence as `Node4Cp` above.
+            return Err(build_error_with_kv(
+                StatusCode::WorkflowComponentExecutionError,
+                "",
+                &[
+                    ("comp", json!(self.node_id)),
+                    ("ability", json!("invoke")),
+                    (
+                        "reason",
+                        json!(format!("inner error: {}", python_str(&source))),
+                    ),
+                    ("workflow", json!(session.workflow_id())),
+                ],
+            ));
+        }
+        self.raise_exception.store(true, Ordering::Release);
+        Ok(json!({"result": source.as_i64().unwrap_or(0) + 10}))
+    }
+}
+
+impl ComponentComposable for AddTenNode4Cp {
+    fn to_executable(&self) -> Arc<dyn Executable> {
+        Arc::new(self.clone())
+    }
+}
+
+#[async_trait::async_trait]
+impl ComponentExecutable for MockStreamNode {
+    async fn invoke(
+        &self,
+        inputs: Value,
+        _session: NodeSessionApi,
+        _ctx: Option<&Value>,
+    ) -> Result<Value, BaseError> {
+        Ok(inputs)
+    }
+
+    async fn stream(
+        &self,
+        inputs: Value,
+        _session: NodeSessionApi,
+        _ctx: Option<&Value>,
+    ) -> Result<GraphStream<Value>, BaseError> {
+        let frames: Vec<Result<Value, BaseError>> = vec![Ok(inputs)];
+        Ok(Box::pin(futures::stream::iter(frames)))
+    }
+}
+
+impl ComponentComposable for MockStreamNode {
+    fn to_executable(&self) -> Arc<dyn Executable> {
+        Arc::new(self.clone())
+    }
+}
+
+/// `mock_nodes.py:126` `Node4Cp` — counts its runs and raises `"value < 20"`
+/// whenever the seeded global `"a"` is below 20. `StartNode4Cp` sets `a` to
+/// 10, so this node always raises; the mock exists to drive the
+/// error→save→resume path.
+#[derive(Clone)]
+pub(crate) struct Node4Cp {
+    pub(crate) node_id: String,
+    pub(crate) runtime: Arc<AtomicUsize>,
+}
+
+impl Node4Cp {
+    pub(crate) fn new(node_id: &str) -> Self {
+        Self {
+            node_id: node_id.to_string(),
+            runtime: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+    pub(crate) fn runtime(&self) -> usize {
+        self.runtime.load(Ordering::Acquire)
+    }
+}
+
+#[async_trait::async_trait]
+impl ComponentExecutable for Node4Cp {
+    async fn invoke(
+        &self,
+        inputs: Value,
+        session: NodeSessionApi,
+        _ctx: Option<&Value>,
+    ) -> Result<Value, BaseError> {
+        self.runtime.fetch_add(1, Ordering::AcqRel);
+        let value = session.get_global_state(&json!("a")).unwrap_or(Value::Null);
+        if value.as_i64().unwrap_or(0) < 20 {
+            // Python raises a plain `Exception("value < 20")`, which the
+            // vertex's generic-`Exception` arm wraps into
+            // `WORKFLOW_COMPONENT_EXECUTION_ERROR` (vertex.py:223-233).
+            // Rust `on_invoke` cannot raise a foreign exception, so the
+            // mock stands in with exactly that wrapped error — the
+            // documented divergence (vertex.rs module docs). The workflow
+            // name is read off the session (`NodeSession.get_workflow_id`)
+            // rather than pinned, which is what lets the same mock run
+            // *inside a sub-workflow* and still name the graph Python
+            // would name (`test_workflow_with_interrupt.py:132`).
+            return Err(build_error_with_kv(
+                StatusCode::WorkflowComponentExecutionError,
+                "",
+                &[
+                    ("comp", json!(self.node_id)),
+                    ("ability", json!("invoke")),
+                    ("reason", json!("value < 20")),
+                    ("workflow", json!(session.workflow_id())),
+                ],
+            ));
+        }
+        Ok(inputs)
+    }
+}
+
+impl ComponentComposable for Node4Cp {
+    fn to_executable(&self) -> Arc<dyn Executable> {
+        Arc::new(self.clone())
+    }
+}
+
+/// One INTERACTION chunk — Python spells it
+/// `OutputSchema(type=INTERACTION, index=idx, payload=InteractionOutput(
+/// id=node_id, value="Please enter any key"))`. The `id` is the node whose
+/// `interact` wrote it (the suspended run's own node id), so the
+/// single-node fixtures below pin it to `"a"` and the concurrent case
+/// pairs one per suspended node.
+pub(crate) fn interaction_event(node_id: &str, index: u32) -> Value {
+    json!({
+        "type": INTERACTION,
+        "index": index,
+        "payload": {"id": node_id, "value": "Please enter any key"},
+    })
+}
+
+/// The suspended-run result of the single-interactive-node fixtures:
+/// `[OutputSchema(type=INTERACTION, index=idx, payload=InteractionOutput(
+/// id="a", value="Please enter any key"))]` — the INTERACTION chunk `a`'s
+/// `interact` wrote before interrupting.
+pub(crate) fn interaction_chunk(index: u32) -> Value {
+    json!([interaction_event("a", index)])
+}
+
+/// Python's `sorted(res.result, key=lambda x: x.payload.id)` — the
+/// concurrent cases compare a multi-node interaction result
+/// order-insensitively (the two nodes race in one super-step, so which
+/// chunk the engine emits first is not part of the contract).
+pub(crate) fn sorted_by_interaction_id(value: &Value) -> Vec<Value> {
+    let mut items: Vec<Value> = value.as_array().cloned().unwrap_or_default();
+    items.sort_by_key(|item| {
+        item.get("payload")
+            .and_then(|p| p.get("id"))
+            .and_then(|id| id.as_str())
+            .unwrap_or("")
+            .to_string()
+    });
+    items
+}
+
+/// The `start -> a -> end` graph `test_simple_interactive_workflow` builds
+/// (`test_workflow_with_interrupt.py:573-588`): `start` seeds the global,
+/// `a` is the interactive node, `end` is the identity `MockEndNode`.
+pub(crate) fn interactive_workflow<A: ComponentComposable>(
+    start: &StartNode4Cp,
+    interactive: &A,
+) -> Workflow {
+    interactive_workflow_with(
+        start,
+        interactive,
+        "test_simple_interactive_workflow",
+        json!({"result": "${a.aa}"}),
+    )
+}
+
+/// The same graph with the card id and the end component's `inputs_schema`
+/// spelled out. The resume-family cases in `test_workflow_with_interrupt.py`
+/// vary both: `:780`/`:824` keep `${a.aa}` (the interaction answer bound to
+/// `a`), while `:873`/`:921`/`:970` project the whole `a` output with
+/// `${a}` — the case whose third invoke returns the raw payload verbatim.
+pub(crate) fn interactive_workflow_with<A: ComponentComposable>(
+    start: &StartNode4Cp,
+    interactive: &A,
+    card_id: &str,
+    end_schema: Value,
+) -> Workflow {
+    let mut wf = Workflow::new(WorkflowCard {
+        id: card_id.to_string(),
+        ..Default::default()
+    });
+    wf.set_start_comp(
+        "start",
+        start,
+        Some(json!({"a": "${inputs.a}", "b": "${inputs.b}", "c": 1, "d": [1, 2, 3]})),
+        None,
+        None,
+    )
+    .expect("set start");
+    wf.add_workflow_comp(
+        "a",
+        interactive,
+        AddWorkflowCompArgs {
+            inputs_schema: Some(json!({"aa": "${start.a}", "ac": "${start.c}"})),
+            ..Default::default()
+        },
+    )
+    .expect("add a");
+    wf.set_end_comp(
+        "end",
+        &IdentityNode,
+        Some(end_schema),
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("set end");
+    wf.add_connection(EdgeSource::Single("start".to_string()), "a")
+        .expect("start -> a");
+    wf.add_connection(EdgeSource::Single("a".to_string()), "end")
+        .expect("a -> end");
+    wf
+}
+
+/// The `start -> a -> end` graph `test_simple_workflow` builds
+/// (`test_workflow_with_interrupt.py:115-136` `create_simple_workflow`):
+/// same wiring as [`interactive_workflow`] but `a` is a plain [`Node4Cp`]
+/// that raises instead of suspending. The card id is `simple_workflow`,
+/// which the error message carries.
+pub(crate) fn simple_checkpoint_workflow(start: &StartNode4Cp, node: &Node4Cp) -> Workflow {
+    let mut wf = Workflow::new(WorkflowCard {
+        id: "simple_workflow".to_string(),
+        ..Default::default()
+    });
+    wf.set_start_comp(
+        "start",
+        start,
+        Some(json!({"a": "${inputs.a}", "b": "${inputs.b}", "c": 1, "d": [1, 2, 3]})),
+        None,
+        None,
+    )
+    .expect("set start");
+    wf.add_workflow_comp(
+        "a",
+        node,
+        AddWorkflowCompArgs {
+            inputs_schema: Some(json!({"aa": "${start.a}", "ac": "${start.c}"})),
+            ..Default::default()
+        },
+    )
+    .expect("add a");
+    wf.set_end_comp(
+        "end",
+        &IdentityNode,
+        Some(json!({"result": "${a.aa}"})),
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("set end");
+    wf.add_connection(EdgeSource::Single("start".to_string()), "a")
+        .expect("start -> a");
+    wf.add_connection(EdgeSource::Single("a".to_string()), "end")
+        .expect("a -> end");
+    wf
+}
+
+/// `create_workflow_session(session_id=..., envs={...})` — the same carrier
+/// with config envs planted on it. `test_workflow_with_interrupt.py:1157`
+/// uses it for `FORCE_DEL_WORKFLOW_STATE_KEY`, which
+/// `pre_workflow_execute` reads to clear a lingering checkpoint instead of
+/// erroring (`inmemory.py:48-60`).
+pub(crate) fn create_workflow_session_with_envs(
+    session_id: &str,
+    envs: &[(&str, Value)],
+) -> Arc<dyn BaseSession> {
+    let session: Arc<dyn BaseSession> = Arc::new(WorkflowSession::new(
+        None,
+        None,
+        Some(session_id),
+        None,
+        None,
+    ));
+    for (key, value) in envs {
+        session.config().set_env(key, value.clone());
+    }
+    session
+}
+
+/// Run a workflow through `stream` and collect every chunk, mirroring
+/// Python's `async for chunk in flow.stream(...)` in the branch case.
+pub(crate) async fn stream_chunks(wf: &mut Workflow, inputs: Value) -> Vec<OutputSchema> {
+    let chunks: Arc<Mutex<Vec<OutputSchema>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = chunks.clone();
+    wf.stream(
+        inputs,
+        create_workflow_session(),
+        None,
+        None,
+        move |chunk| {
+            sink.lock().expect("lock").push(chunk);
+        },
+    )
+    .await
+    .expect("stream");
+    let collected = chunks.lock().expect("lock").clone();
+    collected
 }
