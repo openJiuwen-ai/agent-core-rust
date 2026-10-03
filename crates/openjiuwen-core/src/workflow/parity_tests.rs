@@ -25,8 +25,8 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Map, Value};
 
 use crate::common::constants::INTERACTION;
-use crate::common::exception::{BaseError, StatusCode};
-use crate::graph::executable::Executable;
+use crate::common::exception::{build_error_with_kv, BaseError, StatusCode};
+use crate::graph::executable::{Executable, GraphStream, InputValue};
 use crate::graph::graph::EdgeSource;
 use crate::graph::io::ComponentAbility;
 use crate::graph::pregel::router::SessionFnSelector;
@@ -4830,4 +4830,337 @@ async fn workflow_with_loop_break_stops_after_the_first_round() {
         .expect("loop completes");
     assert_eq!(out.state, WorkflowExecutionState::Completed);
     assert_eq!(out.result, json!({"array_result": [14], "user_var": 12}));
+}
+
+/// `test_workflow.py:1058 test_sub_workflow_mixed_batch_and_stream_output` —
+/// the C73 graph, but the dual-ability node lives inside a **sub workflow**
+/// (`SubWorkflowComponent`) whose streaming End feeds the outer streaming End.
+///
+/// The inner `flow` is exactly C73's shape (`start -> {A(stream), B(invoke)} ->
+/// C(transform+stream) -> end(streaming)`); the outer workflow is
+/// `s -> sub_flow -> e`, both Ends streaming, with the outer End's
+/// `stream_inputs_schema` reading the sub-workflow's `output` map as a single
+/// leaf. Python drains `stream_modes=[OUTPUT]` and asserts **8** frames in
+/// declaration order, each shaped `{"output": {"result": {"<leaf>": value}}}` —
+/// i.e. the inner End's eight leaves arrive nested under the outer `result`.
+#[tokio::test]
+async fn sub_workflow_mixed_batch_and_stream_output_nests_the_inner_end_frames() {
+    // ---- inner flow: C73's graph, `start -> A/B -> C -> end`, End streaming.
+    let mut sub_flow = Workflow::new(WorkflowCard::default());
+    sub_flow
+        .set_start_comp(
+            "start",
+            &Start,
+            Some(json!({"a": "${user_inputs.a}", "b": "${user_inputs.b}"})),
+            None,
+            None,
+        )
+        .expect("sub start");
+    let component_inputs = json!({"a": "${start.a}", "b": "${start.b}"});
+    sub_flow
+        .add_workflow_comp(
+            "A",
+            &ComputeComponent2,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(component_inputs.clone()),
+                comp_ability: Some(vec![ComponentAbility::Stream]),
+                wait_for_all: Some(true),
+                ..Default::default()
+            },
+        )
+        .expect("sub add A");
+    sub_flow
+        .add_workflow_comp(
+            "B",
+            &ComputeComponent2,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(component_inputs),
+                comp_ability: Some(vec![ComponentAbility::Invoke]),
+                wait_for_all: Some(true),
+                ..Default::default()
+            },
+        )
+        .expect("sub add B");
+    sub_flow
+        .add_workflow_comp(
+            "C",
+            &ComputeComponent2,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"a": "${B.result}", "b": "${B.result}"})),
+                stream_inputs_schema: Some(json!({
+                    "data": {
+                        "a_A": "${A.a}", "op_A": "${A.op}",
+                        "b_A": "${A.b}", "result_A": "${A.result}",
+                    },
+                })),
+                comp_ability: Some(vec![ComponentAbility::Transform, ComponentAbility::Stream]),
+                wait_for_all: Some(true),
+                ..Default::default()
+            },
+        )
+        .expect("sub add C");
+    sub_flow
+        .set_end_comp(
+            "end",
+            &End::default(),
+            None,
+            None,
+            Some(json!({
+                "a": "${C.a}", "op": "${C.op}", "b": "${C.b}", "result": "${C.result}",
+                "a_A": "${C.a_A}", "op_A": "${C.op_A}", "b_A": "${C.b_A}",
+                "result_A": "${C.result_A}",
+            })),
+            None,
+            Some("streaming"),
+            None,
+        )
+        .expect("sub end");
+    sub_flow
+        .add_connection(EdgeSource::Single("start".to_string()), "A")
+        .expect("start->A");
+    sub_flow
+        .add_connection(EdgeSource::Single("start".to_string()), "B")
+        .expect("start->B");
+    sub_flow
+        .add_stream_connection("A", "C")
+        .expect("A->C (stream)");
+    sub_flow
+        .add_connection(EdgeSource::Single("B".to_string()), "C")
+        .expect("B->C");
+    sub_flow
+        .add_stream_connection("C", "end")
+        .expect("C->end (stream)");
+
+    // ---- outer workflow: `s -> sub_flow -> e`, both Ends streaming.
+    let mut flow = Workflow::new(WorkflowCard::default());
+    flow.set_start_comp("s", &Start, Some(json!({"data": "${inputs}"})), None, None)
+        .expect("set start");
+    flow.add_workflow_comp(
+        "sub_flow",
+        &SubWorkflowComponent::new(sub_flow, false),
+        AddWorkflowCompArgs {
+            inputs_schema: Some(json!({"user_inputs": "${s.data}"})),
+            ..Default::default()
+        },
+    )
+    .expect("add sub_flow");
+    flow.set_end_comp(
+        "e",
+        &End::default(),
+        None,
+        None,
+        Some(json!({"result": "${sub_flow.output}"})),
+        None,
+        Some("streaming"),
+        None,
+    )
+    .expect("set end");
+    flow.add_connection(EdgeSource::Single("s".to_string()), "sub_flow")
+        .expect("s->sub_flow");
+    flow.add_stream_connection("sub_flow", "e")
+        .expect("sub_flow->e (stream)");
+
+    let chunks: Arc<Mutex<Vec<OutputSchema>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = chunks.clone();
+    flow.stream(
+        json!({"inputs": {"a": 1, "b": 2}}),
+        create_workflow_session(),
+        None,
+        Some(vec![StreamMode::Output]),
+        move |chunk| {
+            sink.lock().expect("lock").push(chunk);
+        },
+    )
+    .await
+    .expect("stream completes");
+
+    let end_frames: Vec<Value> = chunks
+        .lock()
+        .expect("lock")
+        .iter()
+        .filter(|chunk| chunk.type_ == "end node stream")
+        .map(|chunk| chunk.payload.clone())
+        .collect();
+    // Declaration order of the inner End's `stream_inputs_schema`; the inner
+    // leaves arrive nested under the outer End's single `result` leaf.
+    let expected: Vec<Value> = [
+        ("a", json!(3)),
+        ("op", json!("+")),
+        ("b", json!(3)),
+        ("result", json!(6)),
+        ("a_A", json!(1)),
+        ("op_A", json!("+")),
+        ("b_A", json!(2)),
+        ("result_A", json!(3)),
+    ]
+    .into_iter()
+    .map(|(leaf, value)| json!({"output": {"result": {leaf: value}}}))
+    .collect();
+    assert_eq!(end_frames.len(), 8, "{end_frames:?}");
+    for frame in &expected {
+        assert!(
+            end_frames.contains(frame),
+            "missing {frame:?} in {end_frames:?}"
+        );
+    }
+}
+
+/// `test_workflow.py:1114` `BranchMergeTransform` — a per-case TRANSFORM that
+/// merges its keyed input streams into one, tagging each chunk
+/// `"{key}:{value}"`. Python iterates `inputs.items()` (dict order = the
+/// `stream_inputs_schema` declaration order) and drains each stream in turn.
+#[derive(Clone)]
+struct BranchMergeTransform;
+
+#[async_trait::async_trait]
+impl ComponentExecutable for BranchMergeTransform {
+    async fn transform(
+        &self,
+        inputs: InputValue,
+        _session: NodeSessionApi,
+        _ctx: Option<&Value>,
+    ) -> Result<GraphStream<Value>, BaseError> {
+        let InputValue::Map(leaves) = inputs else {
+            return Err(build_error_with_kv(
+                StatusCode::WorkflowComponentExecutionError,
+                "",
+                &[("reason", json!("merge transform inputs must be a map"))],
+            ));
+        };
+        let mut parts: Vec<GraphStream<Value>> = Vec::new();
+        for (key, leaf) in leaves {
+            if let InputValue::Stream(source) = leaf {
+                parts.push(Box::pin(futures::StreamExt::map(source, move |item| {
+                    item.map(|chunk| json!({"value": format!("{key}:{}", python_str(&chunk))}))
+                })));
+            }
+        }
+        Ok(Box::pin(futures::StreamExt::flatten(
+            futures::stream::iter(parts),
+        )))
+    }
+}
+
+impl ComponentComposable for BranchMergeTransform {
+    fn to_executable(&self) -> Arc<dyn Executable> {
+        Arc::new(self.clone())
+    }
+}
+
+/// `test_workflow.py:1114 test_end_stream_with_mutually_exclusive_branch_stream_inputs`
+/// — a `BranchRouter` picks `A` or `B` from `${start_id.route}`; the two
+/// producers are **mutually exclusive**, so the merge TRANSFORM `C` sees only
+/// one live stream even though its `stream_inputs_schema` declares both keys.
+/// Python runs the graph twice and asserts two frames each time, the payload
+/// carrying the winning key's prefix (`a_value:` for route `A`, `b_value:`
+/// for route `B`) and the producer's 1/2 chunks.
+#[tokio::test]
+async fn end_stream_with_mutually_exclusive_branch_stream_inputs_picks_the_routed_producer() {
+    let build = || {
+        let mut flow = Workflow::new(WorkflowCard::default());
+        flow.set_start_comp(
+            "start_id",
+            &Start,
+            Some(json!({
+                "route": "${user_inputs.route}",
+                "a": "${user_inputs.a}",
+                "b": "${user_inputs.b}",
+            })),
+            None,
+            None,
+        )
+        .expect("set start");
+        let router = BranchRouter::new(false);
+        router
+            .add_branch(
+                BranchCondition::Expression("${start_id.route} == 'A'".into()),
+                "A",
+                Some("A"),
+            )
+            .expect("branch A");
+        router
+            .add_branch(
+                BranchCondition::Expression("${start_id.route} == 'B'".into()),
+                "B",
+                Some("B"),
+            )
+            .expect("branch B");
+        flow.add_conditional_connection("start_id", Arc::new(router))
+            .expect("conditional connection");
+        for name in ["A", "B"] {
+            flow.add_workflow_comp(
+                name,
+                &StreamCompNode,
+                AddWorkflowCompArgs {
+                    inputs_schema: Some(json!({"value": "${start_id.a}"})),
+                    comp_ability: Some(vec![ComponentAbility::Stream]),
+                    wait_for_all: Some(true),
+                    ..Default::default()
+                },
+            )
+            .expect("add producer");
+        }
+        flow.add_workflow_comp(
+            "C",
+            &BranchMergeTransform,
+            AddWorkflowCompArgs {
+                stream_inputs_schema: Some(json!({
+                    "b_value": "${B.value}",
+                    "a_value": "${A.value}",
+                })),
+                comp_ability: Some(vec![ComponentAbility::Transform]),
+                wait_for_all: Some(true),
+                ..Default::default()
+            },
+        )
+        .expect("add C");
+        flow.set_end_comp(
+            "end_id",
+            &End::default(),
+            None,
+            None,
+            Some(json!({"result": "${C.value}"})),
+            None,
+            Some("streaming"),
+            None,
+        )
+        .expect("set end");
+        flow.add_stream_connection("A", "C").expect("A->C (stream)");
+        flow.add_stream_connection("B", "C").expect("B->C (stream)");
+        flow.add_stream_connection("C", "end_id")
+            .expect("C->end (stream)");
+        flow
+    };
+
+    for (route, prefix) in [("A", "a_value"), ("B", "b_value")] {
+        let chunks: Arc<Mutex<Vec<OutputSchema>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = chunks.clone();
+        build()
+            .stream(
+                json!({"user_inputs": {"route": route, "a": 1, "b": 2}}),
+                create_workflow_session(),
+                None,
+                Some(vec![StreamMode::Output]),
+                move |chunk| {
+                    sink.lock().expect("lock").push(chunk);
+                },
+            )
+            .await
+            .expect("stream completes");
+        let payloads: Vec<Value> = chunks
+            .lock()
+            .expect("lock")
+            .iter()
+            .filter(|chunk| chunk.type_ == "end node stream")
+            .map(|chunk| chunk.payload.clone())
+            .collect();
+        assert_eq!(
+            payloads,
+            vec![
+                json!({"output": {"result": format!("{prefix}:1")}}),
+                json!({"output": {"result": format!("{prefix}:2")}}),
+            ],
+            "route {route}"
+        );
+    }
 }
