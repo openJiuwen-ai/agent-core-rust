@@ -99,4 +99,4 @@ workflow/components/resource/knowledge_retrieval_comp.py	workflow/components/res
 workflow/components/resource/memory_retrieval_comp.py	workflow/components/resource/memory_retrieval_comp.rs	aligned
 workflow/components/resource/memory_write_comp.py	workflow/components/resource/memory_write_comp.rs	aligned
 workflow/components/tool/tool_comp.py	workflow/components/tool/tool_comp.rs	aligned
-workflow/components/tool/http/http_request_component.py	workflow/components/tool/http/http_request_component.rs	planned
+workflow/components/tool/http/http_request_component.py	workflow/components/tool/http/http_request_component.rs	aligned

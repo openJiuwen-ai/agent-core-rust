@@ -7,10 +7,13 @@
 //!   any-local). `SSRF_PROTECT_ENABLED=false` disables the private-IP check
 //!   (mirrors Java's env override). Path-param placeholders (`{id}`) are
 //!   substituted before parsing so a templated URL does not trip the parser.
-//! - `get_global_proxy_url` / `get_global_proxies` / `should_bypass_proxy`:
-//!   resolve `HTTP_PROXY` / `HTTPS_PROXY` env vars (case-insensitive on both),
-//!   honoring `NO_PROXY` (comma/space/semicolon-separated, supports `*`,
-//!   suffix `.domain.com`, exact host, CIDR, IP equality).
+//! - `get_proxy_url` / `get_global_proxy_url` / `get_global_proxies` /
+//!   `should_bypass_proxy`: resolve `HTTP_PROXY` / `HTTPS_PROXY` env vars
+//!   (case-insensitive on both), honoring `NO_PROXY`
+//!   (comma/space/semicolon-separated, supports `*`, suffix `.domain.com`,
+//!   exact host, CIDR, IP equality). `get_proxy_url` (C36.2) adds the
+//!   caller-configured proxy ahead of the environment chain — the Python
+//!   `UrlUtils.get_proxy_url` the HTTP component calls.
 
 use std::net::IpAddr;
 
@@ -74,6 +77,47 @@ pub fn check_url_is_valid(url: &str) -> Result<(), BaseError> {
         }
     }
     Ok(())
+}
+
+/// Get the proxy URL for a target URL: the caller-configured proxy when it is
+/// a non-empty string, otherwise the same `HTTP_PROXY` / `HTTPS_PROXY` chain
+/// [`get_global_proxy_url`] walks; `None` when the target matches `NO_PROXY`.
+/// Mirrors Python `UrlUtils.get_proxy_url(url, configured_proxy)`
+/// (`common/security/url_utils.py:38-48`), which C36.2's HTTP component calls
+/// (`http_request_component.py:280`).
+///
+/// Python's `configured_proxy or os.getenv(...)` chain treats the empty string
+/// as absent, so an explicitly-empty `configured_proxy` falls through to the
+/// environment. The trailing `.strip()` is applied only when Python found a
+/// truthy candidate, so a whitespace-only value yields `Some("")` rather than
+/// `None` — the port keeps that (an empty proxy is what `reqwest::Proxy::all`
+/// would then reject, upstream's `aiohttp` likewise).
+pub fn get_proxy_url(url: &str, configured_proxy: Option<&str>) -> Option<String> {
+    if !url.is_empty() && should_bypass_proxy(url) {
+        return None;
+    }
+    let configured = configured_proxy.filter(|value| !value.is_empty());
+    if let Some(proxy) = configured {
+        return Some(proxy.trim().to_string());
+    }
+    if let Some(proxy) = read_proxy_env_raw() {
+        return Some(proxy.trim().to_string());
+    }
+    None
+}
+
+/// The `http_proxy` / `https_proxy` / uppercase chain, first *truthy* value
+/// wins — Python's `or` chain, so an empty string falls through to the next
+/// name and the value is returned unstripped (the caller strips).
+fn read_proxy_env_raw() -> Option<String> {
+    for name in ["http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"] {
+        if let Ok(v) = std::env::var(name) {
+            if !v.is_empty() {
+                return Some(v);
+            }
+        }
+    }
+    None
 }
 
 /// Get the global proxy URL from env vars, respecting NO_PROXY. Mirrors Java
@@ -521,5 +565,86 @@ mod tests {
         std::env::remove_var("https_proxy");
         std::env::remove_var("NO_PROXY");
         assert!(p.is_none(), "dot-suffix NO_PROXY should bypass subdomain");
+    }
+
+    // ---- get_proxy_url (Python UrlUtils.get_proxy_url, C36.2) ----
+
+    /// Clear every proxy env var so the assertions are not at the mercy of the
+    /// machine's shell (callers hold the guard and restore what they set).
+    fn clear_proxy_env() {
+        for name in ["http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"] {
+            std::env::remove_var(name);
+        }
+    }
+
+    #[test]
+    fn get_proxy_url_prefers_the_configured_proxy() {
+        let _g = _env_guard();
+        clear_proxy_env();
+        std::env::set_var("https_proxy", "http://env.proxy:1");
+        let p = get_proxy_url(
+            "https://api.example.com/",
+            Some("http://configured.proxy:2"),
+        );
+        clear_proxy_env();
+        assert_eq!(p.as_deref(), Some("http://configured.proxy:2"));
+    }
+
+    #[test]
+    fn get_proxy_url_falls_back_to_the_environment() {
+        let _g = _env_guard();
+        clear_proxy_env();
+        std::env::set_var("http_proxy", "http://env.proxy:1");
+        let p = get_proxy_url("https://api.example.com/", None);
+        clear_proxy_env();
+        assert_eq!(p.as_deref(), Some("http://env.proxy:1"));
+    }
+
+    /// Python's `configured_proxy or os.getenv(...)`: an empty configured value
+    /// is falsy and falls through to the environment.
+    #[test]
+    fn get_proxy_url_empty_configured_falls_through() {
+        let _g = _env_guard();
+        clear_proxy_env();
+        std::env::set_var("https_proxy", "http://env.proxy:1");
+        let p = get_proxy_url("https://api.example.com/", Some(""));
+        clear_proxy_env();
+        assert_eq!(p.as_deref(), Some("http://env.proxy:1"));
+    }
+
+    #[test]
+    fn get_proxy_url_none_when_nothing_is_set() {
+        let _g = _env_guard();
+        clear_proxy_env();
+        std::env::remove_var("NO_PROXY");
+        assert_eq!(get_proxy_url("https://api.example.com/", None), None);
+    }
+
+    /// The `NO_PROXY` check comes first: a configured proxy does not override
+    /// it (url_utils.py:41-42), matching `get_global_proxy_url`.
+    #[test]
+    fn get_proxy_url_no_proxy_wins_over_configured() {
+        let _g = _env_guard();
+        clear_proxy_env();
+        std::env::set_var("NO_PROXY", "example.com");
+        let p = get_proxy_url("https://example.com/", Some("http://configured.proxy:2"));
+        std::env::remove_var("NO_PROXY");
+        assert_eq!(p, None);
+    }
+
+    /// Python strips the chosen value (url_utils.py:47), including a
+    /// whitespace-only configured proxy, which strips to `Some("")`.
+    #[test]
+    fn get_proxy_url_strips_the_chosen_value() {
+        let _g = _env_guard();
+        clear_proxy_env();
+        assert_eq!(
+            get_proxy_url("https://api.example.com/", Some("  http://p:1  ")).as_deref(),
+            Some("http://p:1")
+        );
+        assert_eq!(
+            get_proxy_url("https://api.example.com/", Some("   ")).as_deref(),
+            Some("")
+        );
     }
 }

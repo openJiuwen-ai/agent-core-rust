@@ -81,9 +81,16 @@ pub use components::{
 pub use components::{
     ComponentKBConfig, KnowledgeRetrievalCompConfig, KnowledgeRetrievalComponent,
 };
-// `components/tool` (C36.1) — Python `workflow/__init__.py:55` exports exactly
-// the pair at the package root; C36.2 adds the 12 `tool/http` names
-// (`workflow/__init__.py:56-67`).
+// `components/tool` (C36) — Python `workflow/__init__.py:55` exports the pair
+// at the package root and `:56-67` the twelve `tool/http` names. `HTTPRequestComponent`
+// (C36.2) rides along; the Rust-only names of that package (`HttpHeaders`, the
+// four `Literal` enums, the typed request/response structs) are reached through
+// `components::tool::http` — upstream has no root-level name for them.
+pub use components::{
+    HTTPRequestComponent, HttpAdvancedOptionsConfig, HttpAuthConfig, HttpAuthType,
+    HttpComponentConfig, HttpContentType, HttpRateLimitConfig, HttpRequestBodyConfig,
+    HttpRequestParamConfig, HttpResponseFormat, HttpResponseHandlingConfig, HttpRetryConfig,
+};
 pub use components::{ToolComponent, ToolComponentConfig};
 pub use config::{CompIOConfig, ExceptionConfig, NodeSpec, WorkflowConfig, WorkflowSpec};
 pub use engine::{

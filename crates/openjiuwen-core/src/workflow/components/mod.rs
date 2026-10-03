@@ -28,7 +28,8 @@
 //!   injected traits (the module's own docs carry the rule).
 //! - [`tool`] (C36) — `components/tool/`: the `ToolComponent` node that runs an
 //!   injected [`Tool`](crate::tools::tool_card::Tool) and maps its result back
-//!   into the node's output dialect (C36.1), plus the `http` package C36.2.
+//!   into the node's output dialect (C36.1), plus the `http` package's
+//!   `HTTPRequestComponent` (C36.2).
 //! - C37-C39 — the remaining concrete components, in upstream dependency order
 //!   (see the plan table in the handover doc).
 //!
@@ -93,4 +94,12 @@ pub use resource::retrieval_backend::{
 // `workflow.rs` can name the pair in one hop (the resource-block arrangement).
 pub use tool::{
     ToolComponent, ToolComponentConfig, ToolComponentInput, ToolComponentOutput, ToolExecutable,
+};
+// `components/tool/http` (C36.2) — Python `workflow/__init__.py:56-67` lifts the
+// twelve names to the package root; they ride along here for the same one-hop
+// reason as the `tool_comp` pair above.
+pub use tool::{
+    HTTPRequestComponent, HttpAdvancedOptionsConfig, HttpAuthConfig, HttpAuthType,
+    HttpComponentConfig, HttpContentType, HttpRateLimitConfig, HttpRequestBodyConfig,
+    HttpRequestParamConfig, HttpResponseFormat, HttpResponseHandlingConfig, HttpRetryConfig,
 };
