@@ -1821,6 +1821,108 @@ mod tests {
         }
     }
 
+    /// `mock_nodes.py:162` `InteractiveNode4StreamCp` — one `interact`, then the
+    /// answer re-emitted as a stream frame: Python
+    /// `write_stream(OutputSchema(type="output", index=0, payload=(node_id,
+    /// result)))`, a **tuple** payload (the port's `json!([node_id, result])`).
+    /// The node's default ability is `INVOKE` — `write_stream` is legal there
+    /// (unlike `interact` in a stream-only ability), it just needs the output
+    /// writer the streaming session installs.
+    #[derive(Clone)]
+    struct InteractiveNode4StreamCp {
+        node_id: String,
+    }
+
+    #[async_trait::async_trait]
+    impl ComponentExecutable for InteractiveNode4StreamCp {
+        async fn invoke(
+            &self,
+            _inputs: Value,
+            session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<Value, BaseError> {
+            let result = session
+                .interact(json!("Please enter any key"))
+                .map_err(|error| BaseError::from(&error))?;
+            session.write_stream(OutputSchema::new(
+                "output",
+                0,
+                json!([self.node_id, result.clone()]),
+            ))?;
+            Ok(result)
+        }
+    }
+
+    impl ComponentComposable for InteractiveNode4StreamCp {
+        fn to_executable(&self) -> Arc<dyn Executable> {
+            Arc::new(self.clone())
+        }
+    }
+
+    /// `mock_nodes.py:172` `InteractiveNode4Collect` — the same `interact` as
+    /// [`InteractiveNode4Cp`], but reached through the `COLLECT` ability.
+    /// Python's `Session.interact` guards on `self._stream_mode`
+    /// (`node.py:43-46`) and raises `COMP_SESSION_INTERACT_ERROR`, which is what
+    /// `test_collect_node_interactive_workflow` asserts; the port's guard is the
+    /// same `NodeSessionApi` flag (see `component.rs`'s
+    /// `collect`/`transform` → mode `true`).
+    #[derive(Clone)]
+    struct InteractiveNode4Collect;
+
+    #[async_trait::async_trait]
+    impl ComponentExecutable for InteractiveNode4Collect {
+        async fn collect(
+            &self,
+            _inputs: crate::graph::executable::InputValue,
+            session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<Value, BaseError> {
+            session
+                .interact(json!("Please enter any key"))
+                .map_err(|error| BaseError::from(&error))
+        }
+    }
+
+    impl ComponentComposable for InteractiveNode4Collect {
+        fn to_executable(&self) -> Arc<dyn Executable> {
+            Arc::new(self.clone())
+        }
+    }
+
+    /// `mock_nodes.py:308` `MockStreamNode` — `stream` yields its inputs
+    /// verbatim (one frame). The upstream half of the STREAM → COLLECT pair
+    /// `test_collect_node_interactive_workflow` builds.
+    #[derive(Clone)]
+    struct MockStreamNode;
+
+    #[async_trait::async_trait]
+    impl ComponentExecutable for MockStreamNode {
+        async fn invoke(
+            &self,
+            inputs: Value,
+            _session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<Value, BaseError> {
+            Ok(inputs)
+        }
+
+        async fn stream(
+            &self,
+            inputs: Value,
+            _session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<GraphStream<Value>, BaseError> {
+            let frames: Vec<Result<Value, BaseError>> = vec![Ok(inputs)];
+            Ok(Box::pin(futures::stream::iter(frames)))
+        }
+    }
+
+    impl ComponentComposable for MockStreamNode {
+        fn to_executable(&self) -> Arc<dyn Executable> {
+            Arc::new(self.clone())
+        }
+    }
+
     /// `mock_nodes.py:126` `Node4Cp` — counts its runs and raises `"value < 20"`
     /// whenever the seeded global `"a"` is below 20. `StartNode4Cp` sets `a` to
     /// 10, so this node always raises; the mock exists to drive the
@@ -1881,16 +1983,42 @@ mod tests {
         }
     }
 
-    /// The suspended-run result Python spells out inline as
+    /// One INTERACTION chunk — Python spells it
+    /// `OutputSchema(type=INTERACTION, index=idx, payload=InteractionOutput(
+    /// id=node_id, value="Please enter any key"))`. The `id` is the node whose
+    /// `interact` wrote it (the suspended run's own node id), so the
+    /// single-node fixtures below pin it to `"a"` and the concurrent case
+    /// pairs one per suspended node.
+    fn interaction_event(node_id: &str, index: u32) -> Value {
+        json!({
+            "type": INTERACTION,
+            "index": index,
+            "payload": {"id": node_id, "value": "Please enter any key"},
+        })
+    }
+
+    /// The suspended-run result of the single-interactive-node fixtures:
     /// `[OutputSchema(type=INTERACTION, index=idx, payload=InteractionOutput(
     /// id="a", value="Please enter any key"))]` — the INTERACTION chunk `a`'s
     /// `interact` wrote before interrupting.
     fn interaction_chunk(index: u32) -> Value {
-        json!([{
-            "type": INTERACTION,
-            "index": index,
-            "payload": {"id": "a", "value": "Please enter any key"},
-        }])
+        json!([interaction_event("a", index)])
+    }
+
+    /// Python's `sorted(res.result, key=lambda x: x.payload.id)` — the
+    /// concurrent cases compare a multi-node interaction result
+    /// order-insensitively (the two nodes race in one super-step, so which
+    /// chunk the engine emits first is not part of the contract).
+    fn sorted_by_interaction_id(value: &Value) -> Vec<Value> {
+        let mut items: Vec<Value> = value.as_array().cloned().unwrap_or_default();
+        items.sort_by_key(|item| {
+            item.get("payload")
+                .and_then(|p| p.get("id"))
+                .and_then(|id| id.as_str())
+                .unwrap_or("")
+                .to_string()
+        });
+        items
     }
 
     /// The `start -> a -> end` graph `test_simple_interactive_workflow` builds
@@ -2878,5 +3006,290 @@ mod tests {
             .await
             .expect("invoke with b");
         assert_eq!(out.result, json!({"result1": null, "result2": "haha"}));
+    }
+
+    // -----------------------------------------------------------------------
+    // test_workflow_with_interrupt.py — interaction under the other run
+    // shapes (concurrent super-step / streaming façade / non-interactive
+    // ability).
+    // -----------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn concurrent_interactive_nodes_suspend_and_resume_in_one_super_step() {
+        // test_workflow_with_interrupt.py:687 test_simple_concurrent_
+        // interactive_workflow — `start` fans out into TWO interactive nodes
+        // in the same super-step, so one run yields one INTERACTION chunk per
+        // suspended node. Python compares order-insensitively
+        // (`sorted(..., key=lambda x: x.payload.id)`), reproduced by
+        // [`sorted_by_interaction_id`].
+        let start = StartNode4Cp::new();
+        let mut wf = Workflow::new(WorkflowCard {
+            id: "test_simple_concurrent_interactive_workflow".to_string(),
+            ..Default::default()
+        });
+        wf.set_start_comp(
+            "start",
+            &start,
+            Some(json!({"a": "${inputs.a}", "b": "${inputs.b}", "c": 1, "d": [1, 2, 3]})),
+            None,
+            None,
+        )
+        .expect("set start");
+        for node_id in ["a", "b"] {
+            wf.add_workflow_comp(
+                node_id,
+                &InteractiveNode4Cp,
+                AddWorkflowCompArgs {
+                    inputs_schema: Some(json!({"aa": "${start.a}", "ac": "${start.c}"})),
+                    ..Default::default()
+                },
+            )
+            .expect("add interactive node");
+        }
+        wf.set_end_comp(
+            "end",
+            &IdentityNode,
+            Some(json!({"result": ["${a.aa}", "${b.aa}"]})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        for (src, dst) in [("start", "a"), ("start", "b"), ("a", "end"), ("b", "end")] {
+            wf.add_connection(EdgeSource::Single(src.to_string()), dst)
+                .expect("connection");
+        }
+        let session_id = uuid::Uuid::new_v4().simple().to_string();
+
+        let out = wf
+            .invoke(
+                json!({"inputs": {"a": 1, "b": "haha"}}),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .expect("first invoke");
+        assert_eq!(out.state, WorkflowExecutionState::InputRequired);
+        assert_eq!(
+            sorted_by_interaction_id(&out.result),
+            sorted_by_interaction_id(&json!([
+                interaction_event("a", 0),
+                interaction_event("b", 0),
+            ]))
+        );
+
+        // Both nodes resume off the one envelope and both interrupt again, on
+        // their SECOND `interact` — index 1.
+        let mut user_input = InteractiveInput::new();
+        user_input
+            .update("a", json!({"aa": "any key a"}))
+            .expect("update a");
+        user_input
+            .update("b", json!({"aa": "any key b"}))
+            .expect("update b");
+        let out = wf
+            .invoke(
+                user_input.to_value(),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .expect("resume invoke");
+        assert_eq!(out.state, WorkflowExecutionState::InputRequired);
+        assert_eq!(
+            sorted_by_interaction_id(&out.result),
+            sorted_by_interaction_id(&json!([
+                interaction_event("a", 1),
+                interaction_event("b", 1),
+            ]))
+        );
+        assert_eq!(start.runtime(), 1);
+
+        let mut user_input = InteractiveInput::new();
+        user_input
+            .update("a", json!({"aa": "any key a"}))
+            .expect("update a");
+        user_input
+            .update("b", json!({"aa": "any key b"}))
+            .expect("update b");
+        let out = wf
+            .invoke(
+                user_input.to_value(),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .expect("second resume");
+        assert_eq!(out.state, WorkflowExecutionState::Completed);
+        assert_eq!(out.result, json!({"result": ["any key a", "any key b"]}));
+    }
+
+    #[tokio::test]
+    async fn streaming_interactive_workflow_emits_the_interaction_then_the_output_frame() {
+        // test_workflow_with_interrupt.py:610 test_simple_stream_interactive_
+        // workflow — the same suspension, observed through `stream`. The first
+        // run hands out the INTERACTION frame (the node's `interact` before it
+        // interrupts); the resumed run is asked for `[OUTPUT]` only and hands
+        // out the frame the node wrote after its answer.
+        let mut wf = Workflow::new(WorkflowCard {
+            id: "test_simple_stream_interactive_workflow".to_string(),
+            ..Default::default()
+        });
+        let start = StartNode4Cp::new();
+        wf.set_start_comp(
+            "start",
+            &start,
+            Some(json!({"a": "${inputs.a}", "b": "${inputs.b}", "c": 1, "d": [1, 2, 3]})),
+            None,
+            None,
+        )
+        .expect("set start");
+        let interactive = InteractiveNode4StreamCp {
+            node_id: "a".to_string(),
+        };
+        wf.add_workflow_comp(
+            "a",
+            &interactive,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"aa": "${start.a}", "ac": "${start.c}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add a");
+        wf.set_end_comp(
+            "end",
+            &IdentityNode,
+            Some(json!({"result": "${a.aa}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        wf.add_connection(EdgeSource::Single("start".to_string()), "a")
+            .expect("start -> a");
+        wf.add_connection(EdgeSource::Single("a".to_string()), "end")
+            .expect("a -> end");
+        let session_id = uuid::Uuid::new_v4().simple().to_string();
+
+        let chunks: Arc<Mutex<Vec<OutputSchema>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = chunks.clone();
+        wf.stream(
+            json!({"inputs": {"a": 1, "b": "haha"}}),
+            create_workflow_session_with_id(&session_id),
+            None,
+            None,
+            move |chunk| {
+                sink.lock().expect("lock").push(chunk);
+            },
+        )
+        .await
+        .expect("first stream");
+        let first = chunks.lock().expect("lock").clone();
+        let interaction = first
+            .iter()
+            .find(|chunk| chunk.type_ == INTERACTION)
+            .expect("the suspended run yields an INTERACTION frame");
+        assert_eq!(interaction.payload["id"], json!("a"));
+        assert_eq!(interaction.payload["value"], json!("Please enter any key"));
+
+        let mut user_input = InteractiveInput::new();
+        user_input
+            .update("a", json!({"aa": "any key"}))
+            .expect("update a");
+        let chunks: Arc<Mutex<Vec<OutputSchema>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = chunks.clone();
+        wf.stream(
+            user_input.to_value(),
+            create_workflow_session_with_id(&session_id),
+            None,
+            Some(vec![StreamMode::Output]),
+            move |chunk| {
+                sink.lock().expect("lock").push(chunk);
+            },
+        )
+        .await
+        .expect("resume stream");
+        let resumed = chunks.lock().expect("lock").clone();
+        let output = resumed
+            .iter()
+            .find(|chunk| chunk.type_ == "output")
+            .expect("the resumed run yields the node's output frame");
+        assert_eq!(output.payload[0], json!("a"));
+        assert_eq!(output.payload[1], json!({"aa": "any key"}));
+        assert_eq!(start.runtime(), 1);
+    }
+
+    #[tokio::test]
+    async fn interact_in_a_collect_ability_is_rejected() {
+        // test_workflow_with_interrupt.py:654 test_collect_node_interactive_
+        // workflow — `b` consumes `a`'s stream through the COLLECT ability, and
+        // COLLECT is one of the two abilities Python calls "streaming process"
+        // (`node.py:43-46`): `interact` there raises
+        // `COMP_SESSION_INTERACT_ERROR` (111005) instead of suspending. The
+        // engine re-raises it untouched — only the raw `StatusCode::Error`
+        // stand-in gets wrapped (`pregel/engine.rs:331-339`).
+        let node = IdentityNode;
+        let mut wf = Workflow::new(WorkflowCard::default());
+        wf.set_start_comp(
+            "start",
+            &node,
+            Some(json!({"a": "${inputs.a}", "b": "${inputs.b}", "c": 1, "d": [1, 2, 3]})),
+            None,
+            None,
+        )
+        .expect("set start");
+        wf.add_workflow_comp(
+            "a",
+            &MockStreamNode,
+            AddWorkflowCompArgs {
+                wait_for_all: Some(true),
+                inputs_schema: Some(json!({"aa": "${start.a}", "ac": "${start.c}"})),
+                comp_ability: Some(vec![ComponentAbility::Stream]),
+                ..Default::default()
+            },
+        )
+        .expect("add a");
+        wf.add_workflow_comp(
+            "b",
+            &InteractiveNode4Collect,
+            AddWorkflowCompArgs {
+                wait_for_all: Some(true),
+                inputs_schema: Some(json!({"aa1": "${a.aa}", "ac1": "${a.ac}"})),
+                stream_inputs_schema: Some(json!({"aa": "${a.aa}", "ac": "${a.ac}"})),
+                comp_ability: Some(vec![ComponentAbility::Collect]),
+                ..Default::default()
+            },
+        )
+        .expect("add b");
+        wf.set_end_comp(
+            "end",
+            &node,
+            Some(json!({"result": "${b.aa}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        wf.add_connection(EdgeSource::Single("start".to_string()), "a")
+            .expect("start -> a");
+        wf.add_stream_connection("a", "b").expect("a =stream> b");
+        wf.add_connection(EdgeSource::Single("b".to_string()), "end")
+            .expect("b -> end");
+
+        let error = wf
+            .invoke(
+                json!({"inputs": {"a": 1, "b": "haha"}}),
+                create_workflow_session(),
+                None,
+            )
+            .await
+            .expect_err("collect cannot interact");
+        assert_eq!(error.status(), StatusCode::CompSessionInteractError);
     }
 }
