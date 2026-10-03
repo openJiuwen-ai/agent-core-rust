@@ -54,6 +54,16 @@ pub mod engine;
 pub mod visualization;
 pub mod workflow;
 
+// 测试专用子模块（不参与发布构建）：
+// - `test_fixtures`：`mock_nodes.py` 组件夹具与会话载体的**共享**落点，供
+//   `workflow.rs` 的 facade 单元测试与 `parity_tests` 的 Python 对位 e2e 同时使用。
+// - `parity_tests`：`test_workflow.py` 等**逐用例 1:1 对位**的 e2e（规则见该文件
+//   模块文档与方案 §6.1）。facade 自身的单元测试仍留在 `workflow.rs`。
+#[cfg(test)]
+pub(crate) mod parity_tests;
+#[cfg(test)]
+pub(crate) mod test_fixtures;
+
 pub use base::{
     generate_workflow_key, WorkflowCard, WorkflowChunkType, WorkflowExecutionState, WorkflowOutput,
     WORKFLOW_DRAWABLE,
