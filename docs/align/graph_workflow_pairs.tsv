@@ -44,12 +44,14 @@ graph/stream_actor/manager.py	graph/stream_actor/manager.rs	aligned
 
 # ===== graph/visualization（阶段 8；Python 侧在 graph 下，Rust 侧归 workflow）=====
 # `visualization/__init__.py` 是空文件，四个 dataclass 各自逐文件对齐；
-# `to_mermaid*()` 的文本渲染（C37.2）与 `mermaid.ink` 的 PNG/SVG 不移植（见 mod.rs）。
+# `to_mermaid()` 的文本渲染落在 mermaid.rs（上游调用第三方 mermaid-py 0.8.3，
+# 本仓按字节复刻），`mermaid.ink` 的 PNG/SVG 不移植（见 mod.rs）。
 graph/visualization/drawable.py	workflow/visualization/drawable.rs	aligned
 graph/visualization/drawable_edge.py	workflow/visualization/drawable_edge.rs	aligned
 graph/visualization/drawable_graph.py	workflow/visualization/drawable_graph.rs	aligned
 graph/visualization/drawable_node.py	workflow/visualization/drawable_node.rs	aligned
 graph/visualization/drawable_subgraph_node.py	workflow/visualization/drawable_subgraph_node.rs	aligned
+-	workflow/visualization/mermaid.rs	aligned
 
 # ===== Rust 侧新增（Python 无逐文件对应）=====
 -	graph/io.rs	aligned

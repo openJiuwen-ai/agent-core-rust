@@ -18,11 +18,16 @@
 //!
 //! | Python | Rust |
 //! |---|---|
-//! | `drawable.py` | [`drawable`] |
+//! | `drawable.py` | [`drawable`] (+ the renderer in [`mermaid`]) |
 //! | `drawable_edge.py` | [`drawable_edge`] |
 //! | `drawable_graph.py` | [`drawable_graph`] |
 //! | `drawable_node.py` | [`drawable_node`] |
 //! | `drawable_subgraph_node.py` | [`drawable_subgraph_node`] |
+//!
+//! [`mermaid`] is Rust-only: upstream renders through the third-party
+//! `mermaid` package (`mermaid-py` 0.8.3) and keeps only a thin delegating
+//! class in `drawable.py` (`_MermaidDiagram`, `drawable.py:163-356`), so the
+//! port's byte-for-byte replacement of that package lives in its own file.
 //!
 //! Upstream's `visualization/__init__.py` is **empty** and
 //! `workflow/__init__.py` never imports the package (only `_workflow.py` does,
@@ -39,7 +44,7 @@
 //!    (`drawable.py:11-18,143-159`); Rust's text rendering needs no dependency
 //!    at all, so it is compiled in unconditionally and the PNG/SVG paths are
 //!    not ported (they would call the `mermaid.ink` service — design §10.1
-//!    forbids that runtime dependency). See [`drawable`] for the entry-point
+//!    forbids that runtime dependency). See [`mermaid`] for the entry-point
 //!    mapping.
 //! 2. **The branch-label plumbing crosses the layer boundary.** Python's
 //!    `DrawableBranchRouter` is a `graph/visualization` dataclass that
@@ -53,9 +58,11 @@ pub mod drawable_edge;
 pub mod drawable_graph;
 pub mod drawable_node;
 pub mod drawable_subgraph_node;
+pub mod mermaid;
 
 pub use drawable::Drawable;
 pub use drawable_edge::{DrawableBranchRouter, DrawableEdge};
 pub use drawable_graph::{DrawableGraph, DrawableGraphNode};
 pub use drawable_node::DrawableNode;
 pub use drawable_subgraph_node::DrawableSubgraphNode;
+pub use mermaid::ExpandSubgraph;

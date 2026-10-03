@@ -79,7 +79,7 @@ use crate::store::checkpoint::{CheckpointSession, Checkpointer};
 use crate::workflow::base::{is_truthy, workflow_drawable_enabled, WorkflowCard};
 use crate::workflow::components::ComponentComposable;
 use crate::workflow::config::{WorkflowConfig, WorkflowSpec};
-use crate::workflow::visualization::Drawable;
+use crate::workflow::visualization::{Drawable, ExpandSubgraph};
 
 // ---- execute_single_component (_workflow.py:55-140) ----
 
@@ -1037,6 +1037,25 @@ impl BaseWorkflow {
     /// when the engine was built with `WORKFLOW_DRAWABLE` off.
     pub fn drawable(&self) -> Option<&Drawable> {
         self.drawable.as_ref()
+    }
+
+    /// Python `to_mermaid` (`_workflow.py:317-321`): render the shadow graph,
+    /// or the empty string when the gate was off at construction.
+    ///
+    /// The empty-string arm short-circuits **before** any validation — upstream
+    /// returns `""` for `expand_subgraph=-1` too, whereas the gate-on path
+    /// raises (`mermaid.rs`, divergence 5). The `str | bytes` union of Python's
+    /// `draw` is split at [`Workflow::draw`], which is the only caller.
+    pub fn to_mermaid(
+        &self,
+        title: &str,
+        expand_subgraph: ExpandSubgraph,
+        enable_animation: bool,
+    ) -> Result<String, BaseError> {
+        match self.drawable.as_ref() {
+            Some(drawable) => drawable.to_mermaid(title, expand_subgraph, enable_animation),
+            None => Ok(String::new()),
+        }
     }
 
     /// The graph (Python's private `_graph`, lent for inspection; mutation

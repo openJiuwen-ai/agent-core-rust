@@ -27,8 +27,9 @@
 //! | `add_stream_connection` (295-309) | [`Workflow::add_stream_connection`] | |
 //! | `add_conditional_connection` (311-326) | [`Workflow::add_conditional_connection`] | |
 //! | `invoke` (328-416) | [`Workflow::invoke`] | execution + `WorkflowOutput` |
-//! | `stream` (418-476) | [`Workflow::stream`] | async generator → callback (see divergences) |
-//! | `_stream` (492-590) | `stream_internal` | the shared execution body |
+//! | `stream` (410-470) | [`Workflow::stream`] | async generator → callback (see divergences) |
+//! | `draw` (471-500) | [`Workflow::draw`] | `output_format` dropped (see divergences) |
+//! | `_stream` (501-592) | `stream_internal` | the shared execution body |
 //! | `_sub_invoke`/`_sub_stream` (592-652) | [`Workflow::invoke_sub`]/[`Workflow::stream_sub`] | `is_sub` kwarg → separate methods |
 //! | `_execute_with_timeout` (654-693) | `execute_with_timeout` | |
 //! | `_create_workflow_session` (707-746) | `create_workflow_session`/`create_sub_workflow_session` | the `is_sub` flag splits |
@@ -93,6 +94,13 @@
 //! - **`_is_streaming` is set-once** — Python sets it `True` inside the
 //!   `response_mode == "streaming"` branch and has no reset path; repeated
 //!   `set_end_comp` calls with a non-streaming mode don't clear it. Faithful.
+//! - **`draw` drops `output_format` and `**kwargs`** (`workflow.py:471-500`).
+//!   The `"png"`/`"svg"` arms render through the `mermaid.ink` web service
+//!   (`drawable.py:130-136,265-274`), which the port does not do (design
+//!   §10.1) — with the two image formats unported the `str | bytes` return
+//!   collapses to `Result<String, BaseError>`, and `**kwargs` existed only to
+//!   forward extra rendering options to them. The `"mermaid"` arm is
+//!   [`Workflow::draw`], which is [`BaseWorkflow::to_mermaid`] verbatim.
 //! - Chaining returns `Result<&mut Self, BaseError>` — Python raises, Rust
 //!   propagates (no-panic rule).
 
@@ -125,6 +133,7 @@ use crate::workflow::base::{is_truthy, WorkflowCard, WorkflowExecutionState, Wor
 use crate::workflow::components::ComponentComposable;
 use crate::workflow::config::{WorkflowConfig, WorkflowSpec};
 use crate::workflow::engine::{graph_error_to_base, AddWorkflowCompArgs, BaseWorkflow};
+use crate::workflow::visualization::ExpandSubgraph;
 
 /// A directed graph of components that process data (Python `Workflow`,
 /// workflow.py:98).
@@ -224,7 +233,8 @@ impl Workflow {
         workflow_comp: &dyn ComponentComposable,
         args: AddWorkflowCompArgs,
     ) -> Result<&mut Self, BaseError> {
-        self.internal.add_workflow_comp(comp_id, workflow_comp, args)?;
+        self.internal
+            .add_workflow_comp(comp_id, workflow_comp, args)?;
         Ok(self)
     }
 
@@ -269,8 +279,8 @@ impl Workflow {
                 comp_ability.push(ComponentAbility::Collect);
             }
         }
-        let wait_for_all =
-            comp_ability.contains(&ComponentAbility::Collect) || comp_ability.contains(&ComponentAbility::Transform);
+        let wait_for_all = comp_ability.contains(&ComponentAbility::Collect)
+            || comp_ability.contains(&ComponentAbility::Transform);
         let args = AddWorkflowCompArgs {
             wait_for_all: Some(wait_for_all),
             comp_ability: Some(comp_ability),
@@ -281,7 +291,8 @@ impl Workflow {
             name: name.map(str::to_string),
             ..Default::default()
         };
-        self.internal.add_workflow_comp(end_comp_id, component, args)?;
+        self.internal
+            .add_workflow_comp(end_comp_id, component, args)?;
         self.internal.end_comp(end_comp_id)?;
         self.end_comp_id = end_comp_id.to_string();
         Ok(self)
@@ -321,6 +332,24 @@ impl Workflow {
         self.internal
             .add_conditional_connection(src_comp_id, router)?;
         Ok(self)
+    }
+
+    // ===================== visualization (C37.2) =====================
+
+    /// Python `draw` (workflow.py:471-500): render the workflow structure as
+    /// Mermaid flowchart source.
+    ///
+    /// Python's `output_format` kwarg is not ported (only its `"mermaid"` arm
+    /// had a Rust counterpart — see the module divergences), so this is
+    /// [`BaseWorkflow::to_mermaid`] under Python's public name.
+    pub fn draw(
+        &self,
+        title: &str,
+        expand_subgraph: ExpandSubgraph,
+        enable_animation: bool,
+    ) -> Result<String, BaseError> {
+        self.internal
+            .to_mermaid(title, expand_subgraph, enable_animation)
     }
 
     // ===================== execution (C28) =====================
@@ -448,7 +477,14 @@ impl Workflow {
             .and_then(|v| v.as_f64());
         let (sub, manager) = self.create_sub_workflow_session(session)?;
         let result = self
-            .sub_invoke_inner(inputs, sub.clone(), manager, context, config, stream_timeout)
+            .sub_invoke_inner(
+                inputs,
+                sub.clone(),
+                manager,
+                context,
+                config,
+                stream_timeout,
+            )
             .await;
         // Python's `finally` (workflow.py:620-622).
         sub.close();
@@ -748,7 +784,9 @@ impl Workflow {
             None,
             None,
         );
-        workflow_session.config().set_envs(&session.config().get_envs());
+        workflow_session
+            .config()
+            .set_envs(&session.config().get_envs());
         self.internal.auto_complete_abilities()?;
         workflow_session
             .config()
@@ -857,9 +895,7 @@ impl Workflow {
                     ("inputs", inputs.clone()),
                     (
                         "reason",
-                        json!(format!(
-                            "input validation failed against schema: {e}"
-                        )),
+                        json!(format!("input validation failed against schema: {e}")),
                     ),
                     ("workflow", json!(self.card().to_str())),
                 ],
@@ -1083,7 +1119,11 @@ mod tests {
         // Spec: NodeSpec + start_nodes.
         let spec = spec_of(&wf);
         assert_eq!(
-            spec.comp_configs["s"].io_configs.as_ref().unwrap().inputs_schema,
+            spec.comp_configs["s"]
+                .io_configs
+                .as_ref()
+                .unwrap()
+                .inputs_schema,
             Some(json!({"q": 1}))
         );
         assert_eq!(spec.comp_configs["s"].name.as_deref(), Some("pretty"));
@@ -1146,7 +1186,11 @@ mod tests {
             )
             .expect("set end");
             assert!(wf.is_streaming(), "case {i} must be streaming");
-            assert_eq!(spec_of(&wf).comp_configs["e"].abilities, case.want, "case {i}");
+            assert_eq!(
+                spec_of(&wf).comp_configs["e"].abilities,
+                case.want,
+                "case {i}"
+            );
             assert_eq!(
                 comp.calls(),
                 vec![("e".to_string(), case.want_wait)],
@@ -1202,17 +1246,8 @@ mod tests {
         // set_end_comp keeps the flag.
         let mut wf = new_wf();
         let comp = RecordingComposable::new();
-        wf.set_end_comp(
-            "e1",
-            &comp,
-            None,
-            None,
-            None,
-            None,
-            Some("streaming"),
-            None,
-        )
-        .expect("first");
+        wf.set_end_comp("e1", &comp, None, None, None, None, Some("streaming"), None)
+            .expect("first");
         assert!(wf.is_streaming());
         wf.set_end_comp("e2", &comp, None, None, None, None, None, None)
             .expect("second");
@@ -1473,7 +1508,8 @@ mod tests {
             .expect("missing `q` must be rejected");
         assert_eq!(err.code(), StatusCode::WorkflowExecuteInputInvalid.code());
         assert!(
-            err.to_string().contains("input validation failed against schema"),
+            err.to_string()
+                .contains("input validation failed against schema"),
             "{err}"
         );
         // The valid shape goes through.
@@ -1551,7 +1587,10 @@ mod tests {
         // `session_id=session.get_session_id()`).
         assert_eq!(ws.session_id(), "outer");
         // Envs inherited.
-        assert_eq!(ws.config().get_env(WORKFLOW_EXECUTE_TIMEOUT), Some(json!(30)));
+        assert_eq!(
+            ws.config().get_env(WORKFLOW_EXECUTE_TIMEOUT),
+            Some(json!(30))
+        );
         // The config is registered under the card id.
         let cfg = ws
             .config()

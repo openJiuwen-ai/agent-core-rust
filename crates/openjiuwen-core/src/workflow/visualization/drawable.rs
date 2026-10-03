@@ -11,9 +11,9 @@
 //!   set_end_node 90-95                          set_end_node
 //!   set_break_node 97-102                       set_break_node
 //!   add_edge 104-124                            add_edge
-//!   to_mermaid 126-128                          — C37.2
-//!   to_mermaid_png 130-132                      — C37.2 / not ported
-//!   to_mermaid_svg 134-136                      — C37.2 / not ported
+//!   to_mermaid 126-128                          to_mermaid (delegates to `mermaid`)
+//!   to_mermaid_png 130-132                      — not ported (mermaid.ink)
+//!   to_mermaid_svg 134-136                      — not ported (mermaid.ink)
 //!   get_graph 138-140                           get_graph
 //! ```
 //!
@@ -268,6 +268,24 @@ impl Drawable {
     /// Python `get_graph` (`drawable.py:138-140`) — a clone (divergence 6).
     pub fn get_graph(&self) -> DrawableGraph {
         self.lock().graph.clone()
+    }
+
+    /// Python `to_mermaid` (`drawable.py:126-128`): render the shadow graph as
+    /// Mermaid flowchart source, delegating to [`super::mermaid`].
+    ///
+    /// The method lives here (not in `mermaid.rs`) because it is the only
+    /// caller that needs the locked [`DrawableState`], which is private to this
+    /// module. Python's no-`mermaid` stub raises `ImportError` from here when
+    /// the optional package is missing (`drawable.py:143-159`); the port has no
+    /// such state (`mermaid.rs`, divergence 1).
+    pub fn to_mermaid(
+        &self,
+        title: &str,
+        expand_subgraph: super::mermaid::ExpandSubgraph,
+        enable_animation: bool,
+    ) -> Result<String, BaseError> {
+        let state = self.lock();
+        super::mermaid::to_mermaid(&state.graph, title, expand_subgraph, enable_animation)
     }
 }
 
