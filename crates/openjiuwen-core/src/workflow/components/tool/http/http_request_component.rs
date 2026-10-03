@@ -7,35 +7,35 @@
 //!
 //! | Python | here |
 //! |---|---|
-//! | `HttpAuthType` (35-41) | [`HttpAuthType`] |
-//! | `HttpContentType` (44-50) | [`HttpContentType`] |
-//! | `HttpResponseFormat` (53-59) | [`HttpResponseFormat`] |
-//! | `HttpAuthConfig` (62-77) | [`HttpAuthConfig`] |
-//! | `HttpRequestBodyConfig` (80-86) | [`HttpRequestBodyConfig`] |
-//! | `HttpResponseHandlingConfig` (89-97) | [`HttpResponseHandlingConfig`] |
-//! | `HttpAdvancedOptionsConfig` (100-110) | [`HttpAdvancedOptionsConfig`] |
-//! | `HttpRetryConfig` (113-119) | [`HttpRetryConfig`] |
-//! | `HttpRateLimitConfig` (122-126) | [`HttpRateLimitConfig`] |
-//! | `HttpRequestParamConfig` (129-142) | [`HttpRequestParamConfig`] |
-//! | `HttpComponentConfig` (145-147) | [`HttpComponentConfig`] |
-//! | `TEXT_CONTENT_TYPES` (150-151) | [`TEXT_CONTENT_TYPES`] |
-//! | `invoke` (156-165) | [`HTTPRequestExecutable::invoke_impl`] |
-//! | `stream` / `collect` / `transform` (167-182) | the three trait methods |
-//! | `_resolve_placeholders` (184-190) | [`HTTPRequestExecutable::resolve_placeholders`] |
-//! | `_resolve_template_to_dict` (192-201) | [`HTTPRequestExecutable::resolve_template_to_dict`] |
-//! | `process_inputs` (203-253) | [`HTTPRequestExecutable::process_inputs`] |
-//! | `make_request` (255-352) | [`HTTPRequestExecutable::make_request`] |
-//! | `process_response` (354-419) | [`HTTPRequestExecutable::process_response`] |
-//! | `apply_authentication` (421-451) | [`HTTPRequestExecutable::apply_authentication`] |
-//! | `prepare_request_body` (453-479) | [`HTTPRequestExecutable::prepare_request_body`] |
-//! | `calculate_retry_delay` (481-494) | [`HTTPRequestExecutable::calculate_retry_delay`] |
-//! | `HTTPRequestComponent` (497-512) | [`HTTPRequestComponent`] |
-//! | `Literal["header","query","body"]` (71) | Rust-only [`HttpAuthLocation`] |
-//! | `Literal["full","on-success","on-error"]` (93) | Rust-only [`HttpResponseMode`] |
-//! | `Literal["fixed","exponential","linear"]` (118) | Rust-only [`HttpBackoffType`] |
-//! | `Literal["second","minute","hour"]` (125) | Rust-only [`HttpRateLimitUnit`] |
-//! | `SslUtils.*` (283-287) | [`crate::common::security`] |
-//! | `UrlUtils.get_proxy_url` (280) | [`crate::common::url_utils::get_proxy_url`] |
+//! | `HttpAuthType` (28-34) | [`HttpAuthType`] |
+//! | `HttpContentType` (37-43) | [`HttpContentType`] |
+//! | `HttpResponseFormat` (46-51) | [`HttpResponseFormat`] |
+//! | `HttpAuthConfig` (54-68) | [`HttpAuthConfig`] |
+//! | `HttpRequestBodyConfig` (71-77) | [`HttpRequestBodyConfig`] |
+//! | `HttpResponseHandlingConfig` (80-87) | [`HttpResponseHandlingConfig`] |
+//! | `HttpAdvancedOptionsConfig` (90-99) | [`HttpAdvancedOptionsConfig`] |
+//! | `HttpRetryConfig` (102-107) | [`HttpRetryConfig`] |
+//! | `HttpRateLimitConfig` (110-113) | [`HttpRateLimitConfig`] |
+//! | `HttpRequestParamConfig` (116-128) | [`HttpRequestParamConfig`] |
+//! | `HttpComponentConfig` (131-133) | [`HttpComponentConfig`] |
+//! | `TEXT_CONTENT_TYPES` (137-138) | [`TEXT_CONTENT_TYPES`] |
+//! | `invoke` (145-153) | [`HTTPRequestExecutable::invoke_impl`] |
+//! | `stream` / `collect` / `transform` (155-168) | the three trait methods |
+//! | `_resolve_placeholders` (170-176) | [`HTTPRequestExecutable::resolve_placeholders`] |
+//! | `_resolve_template_to_dict` (178-188) | [`HTTPRequestExecutable::resolve_template_to_dict`] |
+//! | `process_inputs` (190-238) | [`HTTPRequestExecutable::process_inputs`] |
+//! | `make_request` (240-354) | [`HTTPRequestExecutable::make_request`] |
+//! | `process_response` (356-418) | [`HTTPRequestExecutable::process_response`] |
+//! | `apply_authentication` (420-446) | [`HTTPRequestExecutable::apply_authentication`] |
+//! | `prepare_request_body` (448-476) | [`HTTPRequestExecutable::prepare_request_body`] |
+//! | `calculate_retry_delay` (478-492) | [`HTTPRequestExecutable::calculate_retry_delay`] |
+//! | `HTTPRequestComponent` (494-512) | [`HTTPRequestComponent`] |
+//! | `Literal["header","query","body"]` (63) | Rust-only [`HttpAuthLocation`] |
+//! | `Literal["full","on-success","on-error"]` (84) | Rust-only [`HttpResponseMode`] |
+//! | `Literal["fixed","exponential","linear"]` (107) | Rust-only [`HttpBackoffType`] |
+//! | `Literal["second","minute","hour"]` (113) | Rust-only [`HttpRateLimitUnit`] |
+//! | `SslUtils.*` (272-278) | [`crate::common::security`] |
+//! | `UrlUtils.get_proxy_url` (260) | [`crate::common::url_utils::get_proxy_url`] |
 //!
 //! The four `Literal[…]` field types become enums (the
 //! [`AcceptLanguage`](crate::workflow::components::llm::AcceptLanguage)
@@ -46,7 +46,7 @@
 //! 1. **`aiohttp` → `reqwest`.** `ClientSession` + `TCPConnector` become a
 //!    `reqwest::Client` built **per attempt** (upstream builds a fresh
 //!    connector inside the retry loop for the same reason — `make_request`
-//!    :275-287, and `test_http_component.py`'s retry test counts the
+//!    :270-281, and `test_http_component.py`'s retry test counts the
 //!    constructions). Everything the configures touches — SSL verification,
 //!    the proxy, the total timeout, `allow_redirects=False` — is applied to
 //!    that per-attempt builder. `reqwest` also reads the process proxy
@@ -74,7 +74,7 @@
 //!    uncaught; the port decodes lossily instead of inventing an error code.
 //! 5. **`multipart_form` carries its boundary in `Content-Type`.** Upstream
 //!    builds an `aiohttp.FormData` and then overwrites the header with the
-//!    bare string `multipart/form-data` (`prepare_request_body`, :470-473),
+//!    bare string `multipart/form-data` (`prepare_request_body`, :462-466),
 //!    which drops the boundary the body needs. The port builds the multipart
 //!    body itself (reqwest's `multipart` feature is not enabled) and sets
 //!    `multipart/form-data; boundary=<generated>`, i.e. the request a server
@@ -85,13 +85,13 @@
 //!    `inputs.get('body', {})` / `inputs.get('authentication', {})` verbatim
 //!    into the processed dict, and either then raises `AttributeError` when
 //!    `make_request` reads `.content_type` / `.type` off a plain dict
-//!    (:262-265, :430); only the *empty* dict survives (it is falsy). The port
+//!    (:248-249, 255, 424); only the *empty* dict survives (it is falsy). The port
 //!    parses a non-empty object into [`HttpRequestBodyConfig`] /
 //!    [`HttpAuthConfig`] (and an empty one yields the same "no body / no auth"
 //!    outcome), which is a strict superset of upstream's behaviour.
 //! 7. **`process_inputs` no longer mutates the shared config.** Upstream
 //!    assigns `body_config.json_data = …` on the config's own
-//!    [`HttpRequestBodyConfig`] (:225-227), so the resolved template leaks into
+//!    [`HttpRequestBodyConfig`] (:225-226), so the resolved template leaks into
 //!    the next invocation; the port resolves a clone.
 //! 8. **`ast.literal_eval` → [`parse_python_literal`].** The `{{key}}`
 //!    substitution renders values with Python's `str()` (containers as
@@ -109,7 +109,7 @@
 //!     `ignore_ssl_issues` and the request-level `timeout`); the fields stay
 //!     because they are part of the exported config surface.
 //! 11. **`timeout`'s pydantic bounds are not enforced at construction.**
-//!    `Field(default=60.0, ge=1.0, le=300.0)` (:141) has no channel through
+//!    `Field(default=60.0, ge=1.0, le=300.0)` (:127) has no channel through
 //!    serde; [`HttpRequestParamConfig::validate`] answers the same check for
 //!    callers that want it. Upstream's `HTTPRequestComponent(config)` never
 //!    fails, so neither does [`HTTPRequestComponent::new`].
@@ -146,7 +146,9 @@ use crate::workflow::components::component::{ComponentComposable, ComponentExecu
 use crate::workflow::components::llm::intent_detection_comp::parse_python_literal;
 use crate::workflow::components::llm::llm_comp::python_repr;
 
-/// Content types whose body is decoded to text (http_request_component.py:150).
+/// Content types whose body is decoded to text — a class attribute of
+/// `HTTPRequestExecutable` (http_request_component.py:137-138), not a module
+/// constant.
 pub const TEXT_CONTENT_TYPES: [&str; 5] = [
     "text/",
     "application/json",
@@ -156,7 +158,7 @@ pub const TEXT_CONTENT_TYPES: [&str; 5] = [
 ];
 
 /// `build_error(COMPONENT_TOOL_EXECUTION_ERROR, error_msg=…)` — the only error
-/// status this module raises (http_request_component.py:301/345).
+/// status this module raises (http_request_component.py:299-303, 348-352).
 fn execution_error(message: &str) -> BaseError {
     build_error_with_kv(
         StatusCode::ComponentToolExecutionError,
@@ -165,7 +167,7 @@ fn execution_error(message: &str) -> BaseError {
     )
 }
 
-/// Python `str(value)` for a `{{key}}` substitution (:189): scalars print bare,
+/// Python `str(value)` for a `{{key}}` substitution (:172-174): scalars print bare,
 /// containers as `repr` (`{'a': 1}`) — which is exactly what
 /// [`parse_python_literal`] reads back.
 fn template_str(value: &Value) -> String {
@@ -175,9 +177,9 @@ fn template_str(value: &Value) -> String {
     }
 }
 
-// ---- the three string enums (http_request_component.py:35-59) ----
+// ---- the three string enums (http_request_component.py:28-51) ----
 
-/// Python `HttpAuthType` (:35) — the exported `str` enum.
+/// Python `HttpAuthType` (:28) — the exported `str` enum.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HttpAuthType {
@@ -190,7 +192,7 @@ pub enum HttpAuthType {
     Aws,
 }
 
-/// Python `HttpContentType` (:44).
+/// Python `HttpContentType` (:37).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HttpContentType {
@@ -203,7 +205,7 @@ pub enum HttpContentType {
     Auto,
 }
 
-/// Python `HttpResponseFormat` (:53).
+/// Python `HttpResponseFormat` (:46).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HttpResponseFormat {
@@ -217,7 +219,7 @@ pub enum HttpResponseFormat {
 
 // ---- the four Literal field types (Rust-only enums, divergence preamble) ----
 
-/// Python `HttpAuthConfig.in_location` (`Literal["header","query","body"]`, :71).
+/// Python `HttpAuthConfig.in_location` (`Literal["header","query","body"]`, :63).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HttpAuthLocation {
@@ -228,7 +230,7 @@ pub enum HttpAuthLocation {
 }
 
 /// Python `HttpResponseHandlingConfig.response_mode`
-/// (`Literal["full","on-success","on-error"]`, :93).
+/// (`Literal["full","on-success","on-error"]`, :84).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HttpResponseMode {
     #[default]
@@ -241,7 +243,7 @@ pub enum HttpResponseMode {
 }
 
 /// Python `HttpRetryConfig.backoff_type`
-/// (`Literal["fixed","exponential","linear"]`, :118).
+/// (`Literal["fixed","exponential","linear"]`, :107).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HttpBackoffType {
@@ -251,7 +253,7 @@ pub enum HttpBackoffType {
     Linear,
 }
 
-/// Python `HttpRateLimitConfig.unit` (`Literal["second","minute","hour"]`, :125).
+/// Python `HttpRateLimitConfig.unit` (`Literal["second","minute","hour"]`, :113).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HttpRateLimitUnit {
@@ -261,9 +263,9 @@ pub enum HttpRateLimitUnit {
     Hour,
 }
 
-// ---- HttpAuthConfig (http_request_component.py:62-77) ----
+// ---- HttpAuthConfig (http_request_component.py:54-68) ----
 
-/// Python `HttpAuthConfig` (:62).
+/// Python `HttpAuthConfig` (:54).
 ///
 /// `Default` is hand-written because the field is `#[serde(default = "…")]`:
 /// a derive would answer `String::default()` and drop the pydantic `"Authorization"`.
@@ -322,12 +324,12 @@ impl Default for HttpAuthConfig {
     }
 }
 
-// ---- HttpRequestBodyConfig (http_request_component.py:80-86) ----
+// ---- HttpRequestBodyConfig (http_request_component.py:71-77) ----
 
-/// Python `HttpRequestBodyConfig` (:80).
+/// Python `HttpRequestBodyConfig` (:71).
 ///
 /// `json_data: Union[Dict[str, Any], str, None]` becomes `Option<Value>`: a
-/// [`Value::String`] is upstream's template branch (`process_inputs`, :224-227).
+/// [`Value::String`] is upstream's template branch (`process_inputs`, :225-226).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct HttpRequestBodyConfig {
     /// `content_type`, default `HttpContentType.JSON`.
@@ -350,9 +352,9 @@ pub struct HttpRequestBodyConfig {
     pub text_data: Option<String>,
 }
 
-// ---- HttpResponseHandlingConfig (http_request_component.py:89-97) ----
+// ---- HttpResponseHandlingConfig (http_request_component.py:80-87) ----
 
-/// Python `HttpResponseHandlingConfig` (:89).
+/// Python `HttpResponseHandlingConfig` (:80).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HttpResponseHandlingConfig {
     /// `response_format`, default `AUTODETECT`.
@@ -404,9 +406,9 @@ fn default_true() -> bool {
     true
 }
 
-// ---- HttpAdvancedOptionsConfig (http_request_component.py:100-110) ----
+// ---- HttpAdvancedOptionsConfig (http_request_component.py:90-99) ----
 
-/// Python `HttpAdvancedOptionsConfig` (:100).
+/// Python `HttpAdvancedOptionsConfig` (:90).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HttpAdvancedOptionsConfig {
     /// `follow_redirect`, default `True` (unread upstream — divergence 10).
@@ -508,9 +510,9 @@ fn default_retry_delay() -> i64 {
     1000
 }
 
-// ---- HttpRateLimitConfig (http_request_component.py:122-126) ----
+// ---- HttpRateLimitConfig (http_request_component.py:110-113) ----
 
-/// Python `HttpRateLimitConfig` (:122) — mirrored, never read (divergence 10).
+/// Python `HttpRateLimitConfig` (:110) — mirrored, never read (divergence 10).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HttpRateLimitConfig {
     /// `enabled`, default `False`.
@@ -538,11 +540,11 @@ fn default_requests_per_unit() -> i64 {
     1
 }
 
-// ---- HttpRequestParamConfig (http_request_component.py:129-142) ----
+// ---- HttpRequestParamConfig (http_request_component.py:116-128) ----
 
-/// Python `HttpRequestParamConfig.headers`: `Union[Dict[str, str], str]` (:132)
+/// Python `HttpRequestParamConfig.headers`: `Union[Dict[str, str], str]` (:119)
 /// — either a literal header map or a `{{key}}` template that resolves to one
-/// (`process_inputs`, :215-220).
+/// (`process_inputs`, :205-212).
 ///
 /// `HashMap` rather than `serde_json::Map`: the latter's methods and trait
 /// impls exist only for `String`-keyed `Value` maps, so it cannot carry a
@@ -562,7 +564,7 @@ impl Default for HttpHeaders {
     }
 }
 
-/// Python `HttpRequestParamConfig` (:129).
+/// Python `HttpRequestParamConfig` (:116).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HttpRequestParamConfig {
     /// `url` — required upstream (`Field(...)`).
@@ -622,7 +624,7 @@ impl Default for HttpRequestParamConfig {
 }
 
 impl HttpRequestParamConfig {
-    /// The pydantic `ge`/`le` pair on `timeout` (:141) — the check
+    /// The pydantic `ge`/`le` pair on `timeout` (:127) — the check
     /// `Field(default=60.0, ge=1.0, le=300.0)` performs at construction, which
     /// serde has no channel for (divergence 11).
     pub fn validate(&self) -> Result<(), BaseError> {
@@ -648,9 +650,9 @@ fn default_max_response_byte_size() -> i64 {
     10 * 1024 * 1024
 }
 
-// ---- HttpComponentConfig (http_request_component.py:145-147) ----
+// ---- HttpComponentConfig (http_request_component.py:131-133) ----
 
-/// Python `HttpComponentConfig` (:145) — a plain model, not a
+/// Python `HttpComponentConfig` (:131) — a plain model, not a
 /// `ComponentConfig` subclass, so there is no flattened `base` here.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct HttpComponentConfig {
@@ -662,7 +664,7 @@ pub struct HttpComponentConfig {
     pub metadata: Option<WorkflowComponentMetadata>,
 }
 
-// ---- the processed dict, typed (process_inputs, :203-253) ----
+// ---- the processed dict, typed (process_inputs, :190-238) ----
 
 /// The `processed` dict `process_inputs` returns, as a struct. `body` /
 /// `authentication` are `Option`s because both arms of upstream's
@@ -684,7 +686,7 @@ pub struct ProcessedParams {
     pub authentication: Option<HttpAuthConfig>,
 }
 
-/// The raw HTTP response `make_request` builds (:322-327), typed. `content` is
+/// The raw HTTP response `make_request` builds (:315-321), typed. `content` is
 /// text or bytes depending on the response's content type (divergence 3).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RawResponse {
@@ -718,9 +720,9 @@ pub enum RequestBody {
     Bytes(Vec<u8>),
 }
 
-// ---- HTTPRequestExecutable (http_request_component.py:149-494) ----
+// ---- HTTPRequestExecutable (http_request_component.py:136-492) ----
 
-/// Python `HTTPRequestExecutable` (:149).
+/// Python `HTTPRequestExecutable` (:136).
 pub struct HTTPRequestExecutable {
     /// Python `self.config`.
     config: HttpComponentConfig,
@@ -730,7 +732,7 @@ pub struct HTTPRequestExecutable {
 }
 
 impl HTTPRequestExecutable {
-    /// Python `__init__` (:153-155).
+    /// Python `__init__` (:140-143).
     pub fn new(config: HttpComponentConfig) -> Self {
         let request_params = config.request_params.clone();
         Self {
@@ -749,14 +751,14 @@ impl HTTPRequestExecutable {
         &self.request_params
     }
 
-    /// Python `invoke` (:156-165) — process, request, respond.
+    /// Python `invoke` (:145-153) — process, request, respond.
     async fn invoke_impl(&self, inputs: Value) -> Result<Value, BaseError> {
         let processed = self.process_inputs(&inputs);
         let response = self.make_request(&processed).await?;
         Ok(self.process_response(&response))
     }
 
-    /// Python `_resolve_placeholders` (:184-190): `{{key}}` → `str(value)` for
+    /// Python `_resolve_placeholders` (:170-176): `{{key}}` → `str(value)` for
     /// every top-level input key. A non-object `inputs` has no items upstream
     /// (`AttributeError`); the port leaves the template unchanged.
     pub fn resolve_placeholders(template: &str, inputs: &Value) -> String {
@@ -770,7 +772,7 @@ impl HTTPRequestExecutable {
         resolved
     }
 
-    /// Python `_resolve_template_to_dict` (:192-201): resolve, then
+    /// Python `_resolve_template_to_dict` (:178-188): resolve, then
     /// `ast.literal_eval`; anything that is not a dict → `{}`.
     pub fn resolve_template_to_dict(template: &str, inputs: &Value) -> Map<String, Value> {
         let resolved = Self::resolve_placeholders(template, inputs);
@@ -780,10 +782,10 @@ impl HTTPRequestExecutable {
         }
     }
 
-    /// Python `process_inputs` (:203-253) — merge the config with the inputs.
+    /// Python `process_inputs` (:190-238) — merge the config with the inputs.
     ///
     /// Upstream is `async` with no `await`; the port is sync. It also mutates
-    /// the config's body (`:225-227`); the port clones instead (divergence 7).
+    /// the config's body (`:225-226`); the port clones instead (divergence 7).
     pub fn process_inputs(&self, inputs: &Value) -> ProcessedParams {
         let params = &self.request_params;
 
@@ -851,7 +853,7 @@ impl HTTPRequestExecutable {
         }
     }
 
-    /// Python `make_request` (:255-352) — authentication, body, proxy, then the
+    /// Python `make_request` (:240-354) — authentication, body, proxy, then the
     /// retry loop around one request attempt.
     pub async fn make_request(&self, params: &ProcessedParams) -> Result<RawResponse, BaseError> {
         let mut headers = params.headers.clone();
@@ -920,7 +922,7 @@ impl HTTPRequestExecutable {
     }
 
     /// One request attempt with its own client — upstream's
-    /// `ClientSession(connector=…)` inside the loop (:275-287).
+    /// `ClientSession(connector=…)` inside the loop (:270-281).
     #[allow(clippy::too_many_arguments)]
     async fn attempt(
         &self,
@@ -934,7 +936,7 @@ impl HTTPRequestExecutable {
     ) -> Result<RawResponse, BaseError> {
         let url_is_https = url.to_lowercase().starts_with("https://");
         // `SslUtils.get_ssl_config("HTTP_SSL_VERIFY", "HTTP_SSL_CERT", ["false"], url_is_https)`
-        // (:284).
+        // (:273).
         let ssl = get_ssl_config("HTTP_SSL_VERIFY", "HTTP_SSL_CERT", &["false"], url_is_https);
         let mut builder =
             if ssl.ssl_verify && !self.request_params.advanced_options.ignore_ssl_issues {
@@ -943,7 +945,7 @@ impl HTTPRequestExecutable {
                 create_insecure_ssl_context()?
             };
 
-        // `allow_redirects=False` + `ClientTimeout(total=…)` (:295-297); the
+        // `allow_redirects=False` + `ClientTimeout(total=…)` (:288-289); the
         // redirect policy is `reqwest`'s analogue of the `aiohttp` flag.
         builder = builder
             .redirect(reqwest::redirect::Policy::none())
@@ -986,7 +988,7 @@ impl HTTPRequestExecutable {
             request = request.query(&query_pairs);
         }
 
-        // `data=request_body if method in ['POST','PUT','PATCH'] else None` (:293).
+        // `data=request_body if method in ['POST','PUT','PATCH'] else None` (:286).
         if matches!(method, "POST" | "PUT" | "PATCH") {
             if let Some(body) = request_body {
                 request = match body {
@@ -1016,7 +1018,7 @@ impl HTTPRequestExecutable {
         }
 
         // `async for chunk in response.content.iter_chunked(8192)` with the
-        // running size check (:289-303).
+        // running size check (:292-303).
         let mut content: Vec<u8> = Vec::new();
         let max_size = self.request_params.max_response_byte_size;
         let mut stream = response.bytes_stream();
@@ -1058,7 +1060,7 @@ impl HTTPRequestExecutable {
         })
     }
 
-    /// Python `process_response` (:354-419).
+    /// Python `process_response` (:356-418).
     pub fn process_response(&self, response: &RawResponse) -> Value {
         let status_code = response.status_code;
         let handling = &self.request_params.response_handling;
@@ -1132,7 +1134,7 @@ impl HTTPRequestExecutable {
         .into()
     }
 
-    /// Python `apply_authentication` (:421-451) — Basic / Bearer / ApiKey-header
+    /// Python `apply_authentication` (:420-446) — Basic / Bearer / ApiKey-header
     /// only; Digest and AWS are left to upstream's own "would require
     /// additional implementation" note.
     pub fn apply_authentication(
@@ -1173,7 +1175,7 @@ impl HTTPRequestExecutable {
         }
     }
 
-    /// Python `prepare_request_body` (:453-479) — `(body, content_type)`.
+    /// Python `prepare_request_body` (:448-476) — `(body, content_type)`.
     pub fn prepare_request_body(
         &self,
         body_config: Option<&HttpRequestBodyConfig>,
@@ -1248,7 +1250,7 @@ impl HTTPRequestExecutable {
         }
     }
 
-    /// Python `calculate_retry_delay` (:481-494), in seconds.
+    /// Python `calculate_retry_delay` (:478-492), in seconds.
     pub fn calculate_retry_delay(&self, retry_count: i64) -> f64 {
         let retry = &self.request_params.retry_config;
         let base_delay = retry.retry_delay as f64 / 1000.0;
@@ -1268,7 +1270,7 @@ impl HTTPRequestExecutable {
 }
 
 /// Python truthiness for the body-branch guards (`if body_config.json_data:`
-/// and friends, :463-477).
+/// and friends, :456-471).
 fn is_falsy(value: &Value) -> bool {
     match value {
         Value::Null => true,
@@ -1433,7 +1435,7 @@ fn parse_auth_config(value: &Value) -> Option<HttpAuthConfig> {
 
 #[async_trait]
 impl ComponentExecutable for HTTPRequestExecutable {
-    /// Python `invoke` (:156-165).
+    /// Python `invoke` (:145-153).
     async fn invoke(
         &self,
         inputs: Value,
@@ -1443,7 +1445,7 @@ impl ComponentExecutable for HTTPRequestExecutable {
         self.invoke_impl(inputs).await
     }
 
-    /// Python `stream` (:167-171) — one frame, `invoke`'s result.
+    /// Python `stream` (:155-158) — one frame, `invoke`'s result.
     async fn stream(
         &self,
         inputs: Value,
@@ -1454,7 +1456,7 @@ impl ComponentExecutable for HTTPRequestExecutable {
         Ok(Box::pin(futures::stream::iter(vec![Ok(result)])))
     }
 
-    /// Python `collect` (:173-177) — streaming inputs, batch output; both arms
+    /// Python `collect` (:160-163) — streaming inputs, batch output; both arms
     /// delegate to `invoke`.
     async fn collect(
         &self,
@@ -1465,7 +1467,7 @@ impl ComponentExecutable for HTTPRequestExecutable {
         self.invoke_impl(collapse_input(inputs).await).await
     }
 
-    /// Python `transform` (:179-182) — one frame, `invoke`'s result.
+    /// Python `transform` (:165-168) — one frame, `invoke`'s result.
     async fn transform(
         &self,
         inputs: InputValue,
@@ -1488,18 +1490,18 @@ impl ComponentExecutable for HTTPRequestExecutable {
     }
 }
 
-// ---- HTTPRequestComponent (http_request_component.py:497-512) ----
+// ---- HTTPRequestComponent (http_request_component.py:494-512) ----
 
-/// Python `HTTPRequestComponent` (:497).
+/// Python `HTTPRequestComponent` (:494).
 pub struct HTTPRequestComponent {
     /// Python's `self.__config` (name-mangled upstream for rule G.CLS.11).
     config: HttpComponentConfig,
-    /// Python `self._executable` — the memoized `executable` property (:507-510).
+    /// Python `self._executable` — the memoized `executable` property (:505-509).
     executable: Mutex<Option<Arc<HTTPRequestExecutable>>>,
 }
 
 impl HTTPRequestComponent {
-    /// Python `__init__` (:498-500).
+    /// Python `__init__` (:495-498).
     pub fn new(config: HttpComponentConfig) -> Self {
         Self {
             config,
@@ -1507,12 +1509,12 @@ impl HTTPRequestComponent {
         }
     }
 
-    /// Python `config` property (:502-505).
+    /// Python `config` property (:500-503).
     pub fn config(&self) -> &HttpComponentConfig {
         &self.config
     }
 
-    /// Python `executable` property (:507-510) — memoized, so repeated reads
+    /// Python `executable` property (:505-509) — memoized, so repeated reads
     /// hand back the same instance.
     pub fn executable(&self) -> Arc<HTTPRequestExecutable> {
         let mut guard = self.executable.lock().unwrap_or_else(|e| e.into_inner());
@@ -1523,7 +1525,7 @@ impl HTTPRequestComponent {
 }
 
 impl ComponentComposable for HTTPRequestComponent {
-    /// Python `to_executable` (:512) — unlike the `executable` property this
+    /// Python `to_executable` (:511-512) — unlike the `executable` property this
     /// one is *not* memoized, exactly as upstream.
     fn to_executable(&self) -> Arc<dyn Executable> {
         Arc::new(HTTPRequestExecutable::new(self.config.clone()))
@@ -1545,7 +1547,7 @@ mod tests {
     // ---- test doubles ----
 
     /// A loopback HTTP/1.1 responder standing in for the `aiohttp` session the
-    /// Python tests patch out (`test_http_component.py:112-127`). Each accepted
+    /// Python tests patch out (`test_http_component.py:146-152, 255-261`). Each accepted
     /// connection is answered with the next scripted response (the last one
     /// repeats) and its request head is recorded, so a test can assert both how
     /// many attempts were made and what was on the wire — the `TCPConnector`
@@ -1660,7 +1662,7 @@ mod tests {
     // ---- the imported-module tests (test_http_component.py / _comprehensive) ----
 
     /// `test_component_creation` / `test_basic_get_request`
-    /// (test_http_component.py:31, comprehensive:29).
+    /// (test_http_component.py:33, comprehensive:22).
     #[test]
     fn component_creation_keeps_the_config() {
         let component = HTTPRequestComponent::new(config(params("https://httpbin.org/get", "GET")));
@@ -1672,7 +1674,7 @@ mod tests {
     }
 
     /// `test_executable_creation` / `test_executable_methods`
-    /// (test_http_component.py:55, comprehensive:139).
+    /// (test_http_component.py:57, comprehensive:155).
     #[test]
     fn executable_creation_and_memoization() {
         let component = HTTPRequestComponent::new(config(params("https://httpbin.org/get", "GET")));
@@ -1695,8 +1697,8 @@ mod tests {
         ));
     }
 
-    /// `test_post_request_with_body` (comprehensive:50) and the body dialects
-    /// of `prepare_request_body` (:453-479).
+    /// `test_post_request_with_body` (comprehensive:43) and the body dialects
+    /// of `prepare_request_body` (:448-476).
     #[test]
     fn prepare_request_body_covers_every_content_type() {
         let executable = HTTPRequestExecutable::new(config(params("http://x/y", "POST")));
@@ -1797,8 +1799,8 @@ mod tests {
         );
     }
 
-    /// `test_authentication_config` (comprehensive:79) and
-    /// `apply_authentication` (:421-451).
+    /// `test_authentication_config` (comprehensive:68) and
+    /// `apply_authentication` (:420-446).
     #[test]
     fn apply_authentication_covers_the_supported_types() {
         let executable = HTTPRequestExecutable::new(config(params("http://x/y", "GET")));
@@ -1863,7 +1865,7 @@ mod tests {
         assert!(headers.is_empty());
     }
 
-    /// `test_advanced_options` (comprehensive:101) and `test_response_handling`
+    /// `test_advanced_options` (comprehensive:94) and `test_response_handling`
     /// (comprehensive:128): the two configs' field defaults.
     #[test]
     fn config_defaults_match_the_pydantic_fields() {
@@ -1913,7 +1915,7 @@ mod tests {
     }
 
     /// The `response_mode` spellings are the `Literal` strings, hyphens
-    /// included (:93).
+    /// included (:84).
     #[test]
     fn response_mode_spellings_are_the_literal_strings() {
         assert_eq!(
@@ -1948,7 +1950,7 @@ mod tests {
         assert_eq!(auth.api_key.as_deref(), Some("k"));
     }
 
-    /// `process_inputs` (:203-253): placeholder resolution, the input-side
+    /// `process_inputs` (:190-238): placeholder resolution, the input-side
     /// overrides, and the config-side defaults.
     #[test]
     fn process_inputs_merges_config_and_inputs() {
@@ -1992,7 +1994,7 @@ mod tests {
     }
 
     /// The template-string `headers` arm plus `_resolve_template_to_dict`
-    /// (:192-201), including Python's `repr` spelling of the substituted
+    /// (:178-188), including Python's `repr` spelling of the substituted
     /// container (`test_http_component.py::test_http_comp_013`).
     #[test]
     fn headers_template_resolves_python_containers() {
@@ -2037,7 +2039,7 @@ mod tests {
         assert_eq!(dict.get("a"), Some(&json!(1)));
     }
 
-    /// `calculate_retry_delay` (:481-494).
+    /// `calculate_retry_delay` (:478-492).
     #[test]
     fn calculate_retry_delay_covers_the_three_backoffs() {
         let mut executable = HTTPRequestExecutable::new(config(params("http://x/y", "GET")));
@@ -2060,7 +2062,7 @@ mod tests {
         assert_eq!(executable.calculate_retry_delay(3), 4.0);
     }
 
-    /// `process_response` (:354-419): success/failure flags, autodetect, the
+    /// `process_response` (:356-418): success/failure flags, autodetect, the
     /// property extraction and the three `response_mode`s.
     #[test]
     fn process_response_covers_the_shapes() {
@@ -2171,7 +2173,7 @@ mod tests {
         assert_eq!(custom.process_response(&redirect)["ok"], json!(true));
     }
 
-    /// `test_timeout_validation`'s pydantic bounds (:141, divergence 11).
+    /// `test_timeout_validation`'s pydantic bounds (:127, divergence 11).
     #[test]
     fn request_timeout_bounds_are_validated_on_demand() {
         assert!(params("http://x/y", "GET").validate().is_ok());
@@ -2186,7 +2188,7 @@ mod tests {
     // ---- real requests against the loopback responder ----
 
     /// `test_start_http_request_end_in_workflow`
-    /// (test_http_component.py:76-141): a GET through the whole component.
+    /// (test_http_component.py:82-168): a GET through the whole component.
     #[tokio::test]
     async fn get_request_returns_the_processed_response() {
         local_env();
@@ -2218,7 +2220,7 @@ mod tests {
     }
 
     /// The POST path: the body reaches the wire only for POST/PUT/PATCH
-    /// (:293), and query parameters are appended.
+    /// (:286), and query parameters are appended.
     #[tokio::test]
     async fn post_request_sends_the_body_and_query() {
         local_env();
@@ -2254,7 +2256,7 @@ mod tests {
         assert!(request.ends_with(r#"{"key":"value"}"#), "{request}");
     }
 
-    /// A GET does not send the body, even when one is configured (:293).
+    /// A GET does not send the body, even when one is configured (:286).
     #[tokio::test]
     async fn get_request_omits_the_body() {
         local_env();
@@ -2279,7 +2281,7 @@ mod tests {
     }
 
     /// `test_retry_count_and_timeout_session_handling`
-    /// (test_http_component.py:158-283): 1 initial attempt + 2 retries, each
+    /// (test_http_component.py:170-276): 1 initial attempt + 2 retries, each
     /// with its own connector (here: its own client).
     #[tokio::test]
     async fn retry_loop_rebuilds_the_client_for_every_attempt() {
@@ -2318,7 +2320,7 @@ mod tests {
     }
 
     /// The retry loop's other arm: a transport-level failure is retried, then
-    /// re-raised as `HTTP request failed: …` (:335-351).
+    /// re-raised as `HTTP request failed: …` (:337-352).
     #[tokio::test]
     async fn transport_failure_retries_then_reports_the_wrapped_error() {
         local_env();
@@ -2351,7 +2353,7 @@ mod tests {
     }
 
     /// No retry configured → one attempt, and the failure surfaces the same
-    /// way (:335-351's `else` arm on the first pass).
+    /// way (:337-352's `else` arm on the first pass).
     #[tokio::test]
     async fn a_disabled_retry_config_means_one_attempt() {
         local_env();
@@ -2373,7 +2375,7 @@ mod tests {
     }
 
     /// An oversized body trips `max_response_byte_size` mid-stream, and the
-    /// error is the wrapped `HTTP request failed: …` (:295-303, :344-350).
+    /// error is the wrapped `HTTP request failed: …` (:292-303, :346-352).
     #[tokio::test]
     async fn oversized_response_is_reported() {
         local_env();
@@ -2399,7 +2401,7 @@ mod tests {
     }
 
     /// Basic auth reaches the wire, and the inputs' `headers` merge over the
-    /// config's (:215-220, :421-451).
+    /// config's (:205-212, :420-446).
     #[tokio::test]
     async fn authentication_and_input_headers_reach_the_wire() {
         local_env();
@@ -2433,7 +2435,7 @@ mod tests {
     }
 
     /// `stream` / `collect` / `transform` all delegate to `invoke`
-    /// (:167-182).
+    /// (:155-168).
     #[tokio::test]
     async fn stream_collect_and_transform_delegate_to_invoke() {
         local_env();
@@ -2474,7 +2476,7 @@ mod tests {
     }
 
     /// The end-to-end wiring the Python suite's workflow test covers
-    /// (test_http_component.py:76-141), through the component's
+    /// (test_http_component.py:82-168), through the component's
     /// `ComponentComposable` face.
     #[test]
     fn component_wiring_registers_the_node() {

@@ -15,7 +15,10 @@
 //!   `make_request`'s plain dicts;
 //! - [`HTTPRequestExecutable`], `HTTPRequestComponent`'s separate
 //!   `to_executable()` result (`http_request_component.py:507-512`);
-//! - [`TEXT_CONTENT_TYPES`], the module-level constant (`:150`).
+//! - [`TEXT_CONTENT_TYPES`], the constant held as a class attribute of
+//!   `HTTPRequestExecutable` (`http_request_component.py:137-138`) — Rust has
+//!   no class namespace to hang it on, so it is a module constant here and the
+//!   component's doc records the move.
 
 pub mod http_request_component;
 
