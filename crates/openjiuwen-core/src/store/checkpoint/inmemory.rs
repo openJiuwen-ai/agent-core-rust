@@ -41,8 +41,9 @@ pub struct InMemoryCheckpointer {
     /// `session_id -> workflow_id -> state map` (Java `InMemoryWorkflowStorage.stateBlobs`).
     workflow_state_blobs: Mutex<HashMap<String, HashMap<String, Map<String, Value>>>>,
     /// `session_id -> workflow_id -> pending updates` (Java `stateUpdatesBlobs`).
-    /// Populated only when the session exposes a `WorkflowCommitState` (workflow
-    /// sessions, landed in a later commit); agent sessions leave it empty.
+    /// Populated only when the session exposes pending commit buffers
+    /// (`CheckpointSession::state_updates_map` returning `Some` — the workflow
+    /// session types, C42); agent sessions leave it empty.
     workflow_update_blobs: Mutex<HashMap<String, HashMap<String, Map<String, Value>>>>,
     /// `session_id -> {workflow_id}` (Java `sessionToWorkflowIds`).
     session_to_workflow_ids: Mutex<HashMap<String, HashSet<String>>>,
@@ -102,7 +103,10 @@ impl InMemoryCheckpointer {
 
     // ---- state-map channel helpers (Java InMemoryWorkflowStorage) ----
 
-    /// Save the workflow state map keyed by `(session_id, workflow_id)`.
+    /// Save the workflow state map + pending commit updates keyed by
+    /// `(session_id, workflow_id)` (Python `WorkflowStorage.save`,
+    /// `checkpointer/inmemory.py:456-466`: two blobs, the assembled state and
+    /// `state().get_updates()`).
     fn save_workflow_state(&self, session: &dyn CheckpointSession) -> Result<(), BaseError> {
         let session_id = session.session_id().to_string();
         let workflow_id = session.workflow_id().to_string();
@@ -116,9 +120,18 @@ impl InMemoryCheckpointer {
                 .or_default()
                 .insert(workflow_id.clone(), state);
         }
-        // Updates (Java `stateUpdatesBlobs`) require a `WorkflowCommitState` to
-        // read pending commit updates; detection of that lands with the workflow
-        // session types (later commit). The state map alone is saved here.
+        // Second blob - `None` for a session whose state keeps no commit
+        // buffers (Python's falsy-blob skip makes the two agree).
+        if let Some(updates) = session.state_updates_map() {
+            let mut store = self
+                .workflow_update_blobs
+                .lock()
+                .map_err(|e| build_error(StatusCode::SessionError, format!("wf_upd lock: {e}")))?;
+            store
+                .entry(session_id.clone())
+                .or_default()
+                .insert(workflow_id.clone(), updates);
+        }
         let mut ids = self
             .session_to_workflow_ids
             .lock()
@@ -142,6 +155,28 @@ impl InMemoryCheckpointer {
         };
         if let Some(state) = state {
             session.set_state_map(state);
+        }
+        Ok(())
+    }
+
+    /// Restore the pending commit updates for `(session_id, workflow_id)`
+    /// (Python `WorkflowStorage.recover`'s tail, `inmemory.py:493-496`:
+    /// `session.state().set_updates(state_updates)`).
+    fn recover_workflow_updates(&self, session: &dyn CheckpointSession) -> Result<(), BaseError> {
+        let session_id = session.session_id().to_string();
+        let workflow_id = session.workflow_id().to_string();
+        let updates = {
+            let store = self
+                .workflow_update_blobs
+                .lock()
+                .map_err(|e| build_error(StatusCode::SessionError, format!("wf_upd lock: {e}")))?;
+            store
+                .get(&session_id)
+                .and_then(|m| m.get(&workflow_id))
+                .cloned()
+        };
+        if let Some(updates) = updates {
+            session.set_state_updates_map(updates);
         }
         Ok(())
     }
@@ -470,18 +505,21 @@ impl Checkpointer for InMemoryCheckpointer {
             ids.entry(session_id.clone()).or_default();
         }
 
-        if inputs.is_some() {
-            // Restore the workflow state map. The interactive-input processing
-            // (Java `processInteractiveInputs`) and pending-updates restore need
-            // `NodeSession` + `WorkflowCommitState` detection, which land with
-            // the workflow session types in a later commit; deferred here.
-            self.recover_workflow_state(session)?;
-            log::warn!(
-                "InMemoryCheckpointer.pre_workflow_execute: interactive-input processing deferred \
-                 (NodeSession lands in a later commit); session={}, workflow={}",
+        // Interactive resume: Python `WorkflowStorage.recover`
+        // (`checkpointer/inmemory.py:468-497`) - restore the state map, route
+        // the `InteractiveInput` back into state, then restore the pending
+        // commit updates (in that order; the routing commits, so the updates
+        // must land after it to survive).
+        if let Some(inputs) = inputs {
+            log::debug!(
+                "InMemoryCheckpointer.pre_workflow_execute: restoring workflow session, \
+                 session={}, workflow={}",
                 session_id,
                 workflow_id
             );
+            self.recover_workflow_state(session)?;
+            session.seed_interactive_inputs(inputs)?;
+            self.recover_workflow_updates(session)?;
             return Ok(());
         }
 

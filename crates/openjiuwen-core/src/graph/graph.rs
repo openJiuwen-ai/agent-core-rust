@@ -756,7 +756,16 @@ impl ExecutableGraph for CompiledGraph {
 
         if is_main {
             if let Some(cp) = &self.checkpointer {
-                cp.pre_workflow_execute(session.as_checkpoint_session(), inputs.as_ref())
+                // Python `pre_workflow_execute(session, inputs)` inspects the
+                // *live* `inputs` and resumes only for an `InteractiveInput`
+                // (`inmemory.py:44-46`); every other input takes the
+                // "checkpoint lingers -> force-clear or error" branch. The
+                // shape discriminator stands in for `isinstance` (module docs),
+                // so a plain inputs dict must reach the hook as `None`.
+                let interactive = inputs
+                    .as_ref()
+                    .filter(|v| InteractiveInput::is_serialized_shape(v));
+                cp.pre_workflow_execute(session.as_checkpoint_session(), interactive)
                     .map_err(GraphError::Execution)?;
             }
         }

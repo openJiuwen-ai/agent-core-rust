@@ -143,6 +143,30 @@ pub trait State: RecoverableState {
 
     /// Seed user inputs into the io + global partitions and commit.
     fn commit_user_inputs(&self, _inputs: Map<String, Value>) {}
+
+    // ---- pending-commit surface (C42; Python `WorkflowCommitState.get_updates`
+    // / `set_updates`, `workflow_state.py:170-185`). The checkpointer's
+    // interactive-resume path only ever holds a `&dyn State` (a sub-workflow
+    // session's `state()`), so the two `CommitStateLike` primitives of the same
+    // name are promoted here. Same "not a workflow state -> absent" convention
+    // as the sections above: `None` / no-op for every other state.
+    //
+    // A `None` return means "this state keeps no pending-commit buffers".
+    // Python's `save` stores the serialized updates only when the blob is
+    // truthy, so a state without the attribute (agent) and one with empty
+    // buffers agree on the persisted shape.
+
+    /// Pending commit updates across the four partitions, keyed by the four
+    /// `*_STATE_UPDATES_KEY`s (Python `WorkflowCommitState.get_updates()`,
+    /// `workflow_state.py:170-176`). `None` when the state has no commit
+    /// buffers.
+    fn get_updates(&self) -> Option<Map<String, Value>> {
+        None
+    }
+
+    /// Replace the pending commit updates (Python
+    /// `WorkflowCommitState.set_updates`, `workflow_state.py:178-185`).
+    fn set_updates(&self, _updates: Map<String, Value>) {}
 }
 
 // ---- State key constants (Java: `State` interface constants) ----
@@ -1033,6 +1057,19 @@ impl State for WorkflowCommitState {
     }
     fn commit_user_inputs(&self, inputs: Map<String, Value>) {
         WorkflowCommitState::commit_user_inputs(self, inputs)
+    }
+
+    // ---- pending-commit surface (C42): the trait form of the inherent
+    // `get_updates` / `set_updates` above, reached through `session.state()`
+    // when the checkpointer holds only a `&dyn State`. The `WorkflowCommitState::`
+    // path form picks the inherent methods (they are declared on the concrete
+    // type, which wins over the trait's).
+
+    fn get_updates(&self) -> Option<Map<String, Value>> {
+        Some(WorkflowCommitState::get_updates(self))
+    }
+    fn set_updates(&self, updates: Map<String, Value>) {
+        WorkflowCommitState::set_updates(self, updates)
     }
 }
 

@@ -17,11 +17,13 @@
 //! recoverable regardless of the marker value.
 //!
 //! ## Deferrals
-//! `processInteractiveInputs` (needs `NodeSession`) and the
-//! `WorkflowCommitState` pending-updates save/restore (needs `CommitStateLike`
-//! detection from `&dyn State`) land with the workflow session types in a
-//! later commit. The state map is saved/restored now; updates + interactive
-//! input are no-ops until then (logged).
+//! `processInteractiveInputs` (the per-node queue fan-out on the *agent*
+//! side) is not ported. The workflow side is complete: the state pair and the
+//! pending-commit updates pair both round-trip, and a resumed
+//! `InteractiveInput` is routed back into the session's state through the
+//! [`CheckpointSession::seed_interactive_inputs`] seam (C42) - which is where
+//! the per-node queue fan-out lives, on the workflow session types rather than
+//! in this storage layer.
 
 use std::sync::Arc;
 
@@ -213,9 +215,9 @@ impl Storage for PersistenceAgentStorage {
 /// `session_id:workflow:workflow_id:workflow_state_blobs[_dump_type]` and
 /// `...:workflow_update_blobs[_dump_type]`.
 ///
-/// Pending-updates save/restore is deferred (needs `CommitStateLike` detection
-/// from `&dyn State`); the four keys are still written/cleared for parity so a
-/// later commit can fill in the updates payload without a key-schema change.
+/// All four keys carry real payloads: the state pair always, the updates pair
+/// whenever the session's state keeps pending-commit buffers (workflow-scoped
+/// sessions - the same condition Python's falsy-blob check encodes).
 pub struct PersistenceWorkflowStorage {
     kv: Arc<dyn BaseKVStore>,
 }
@@ -258,13 +260,15 @@ impl PersistenceWorkflowStorage {
         )
     }
 
-    /// Save the workflow state map (Java `save(session)`). Pending updates are
-    /// deferred (needs `CommitStateLike`); the update-blob keys are NOT written
-    /// until that lands.
+    /// Save the workflow state map + pending commit updates (Python
+    /// `WorkflowStorage.save`, `checkpointer/inmemory.py:456-466`). The
+    /// updates pair is skipped for a session whose state keeps no commit
+    /// buffers (Python skips the falsy blob).
     pub fn save(&self, session: &dyn CheckpointSession) -> Result<(), BaseError> {
         let session_id = session.session_id();
         let workflow_id = session.workflow_id();
         let state = session.state_map();
+        let updates = session.state_updates_map();
         let pipeline = self.kv.pipeline().map_err(map_store_err)?;
         pipeline.set(
             Self::state_dump_key(session_id, workflow_id),
@@ -274,16 +278,29 @@ impl PersistenceWorkflowStorage {
             Self::state_blob_key(session_id, workflow_id),
             RedisValue::from_string(state_map_to_json(&state)),
         );
+        if let Some(updates) = updates {
+            pipeline.set(
+                Self::updates_dump_key(session_id, workflow_id),
+                RedisValue::from_string(RUST_SERIALIZED),
+            );
+            pipeline.set(
+                Self::updates_blob_key(session_id, workflow_id),
+                RedisValue::from_string(state_map_to_json(&updates)),
+            );
+        }
         let _ = pipeline.execute();
         Ok(())
     }
 
-    /// Recover the workflow state map (Java `recover(session, inputs)`).
-    /// `processInteractiveInputs` + pending-updates restore are deferred.
+    /// Recover the workflow state map, route a resumed `InteractiveInput`
+    /// back into state, then restore the pending commit updates (Python
+    /// `WorkflowStorage.recover`, `checkpointer/inmemory.py:468-497` - the
+    /// order matters: the routing commits, so the updates must be restored
+    /// after it to survive).
     pub fn recover(
         &self,
         session: &dyn CheckpointSession,
-        _inputs: Option<&Value>,
+        inputs: Option<&Value>,
     ) -> Result<(), BaseError> {
         let session_id = session.session_id();
         let workflow_id = session.workflow_id();
@@ -293,21 +310,18 @@ impl PersistenceWorkflowStorage {
         pipeline.get(Self::updates_dump_key(session_id, workflow_id));
         pipeline.get(Self::updates_blob_key(session_id, workflow_id));
         let results = pipeline.execute();
-        // results[1] = state blob; results[3] = updates blob (deferred).
+        // results[1] = state blob; results[3] = updates blob.
         if results.len() != 4 {
             return Ok(());
         }
         if let Some(map) = parse_state_map(&results[1]) {
             session.set_state_map(map);
         }
-        // Interactive-input processing + updates restore deferred (later commit).
-        if _inputs.is_some() {
-            log::warn!(
-                "PersistenceWorkflowStorage.recover: interactive-input processing deferred \
-                 (NodeSession lands in a later commit); session={}, workflow={}",
-                session_id,
-                workflow_id
-            );
+        if let Some(inputs) = inputs {
+            session.seed_interactive_inputs(inputs)?;
+        }
+        if let Some(updates) = parse_state_map(&results[3]) {
+            session.set_state_updates_map(updates);
         }
         Ok(())
     }
@@ -818,6 +832,10 @@ mod tests {
         workflow_id: String,
         config: Config,
         state: SessionState,
+        /// C42: the pending-commit buffer the persistence leg dumps/reloads
+        /// (Python `WorkflowStorage.save`/`recover`). `None` unless a test
+        /// stages one.
+        updates: std::sync::Mutex<Option<Map<String, Value>>>,
     }
 
     impl TestSession {
@@ -828,6 +846,7 @@ mod tests {
                 workflow_id: session_id.to_string(),
                 config: Config::new(),
                 state: SessionState::new(),
+                updates: std::sync::Mutex::new(None),
             }
         }
         fn new_workflow(session_id: &str, workflow_id: &str) -> Self {
@@ -837,6 +856,7 @@ mod tests {
                 workflow_id: workflow_id.to_string(),
                 config: Config::new(),
                 state: SessionState::new(),
+                updates: std::sync::Mutex::new(None),
             }
         }
     }
@@ -856,6 +876,19 @@ mod tests {
         }
         fn force_delete_workflow_state(&self) -> bool {
             self.config.force_delete_workflow_state()
+        }
+        fn state_updates_map(&self) -> Option<Map<String, Value>> {
+            self.updates.lock().ok().and_then(|u| u.clone())
+        }
+        fn set_state_updates_map(&self, updates: Map<String, Value>) {
+            if let Ok(mut u) = self.updates.lock() {
+                *u = Some(updates);
+            }
+        }
+        fn seed_interactive_inputs(&self, inputs: &Value) -> Result<(), BaseError> {
+            let mut m = Map::new();
+            m.insert(INTERACTIVE_INPUT.to_string(), inputs.clone());
+            self.state.update(m)
         }
         fn workflow_id(&self) -> &str {
             &self.workflow_id
@@ -1005,6 +1038,35 @@ mod tests {
         let exc = build_error(StatusCode::SessionError, "boom");
         cp.post_workflow_execute(&sess, None, Some(&exc)).unwrap();
         assert!(cp.session_exists_sync("w4"));
+    }
+
+    // ---- C42: the pending-commit updates blob round-trips through the KV ----
+
+    #[test]
+    fn workflow_updates_blob_round_trips_across_interrupt_resume() {
+        let cp = cp();
+        let sess = TestSession::new_workflow("w-upd", "wf-1");
+        cp.pre_workflow_execute(&sess, None).unwrap();
+        let mut updates = Map::new();
+        updates.insert(
+            "global_state_updates".to_string(),
+            serde_json::json!({"n": [{"x": 1}]}),
+        );
+        sess.set_state_updates_map(updates);
+        let exc = build_error(StatusCode::SessionError, "boom");
+        cp.post_workflow_execute(&sess, None, Some(&exc)).unwrap();
+
+        let restored = TestSession::new_workflow("w-upd", "wf-1");
+        cp.pre_workflow_execute(
+            &restored,
+            Some(&serde_json::json!({"user_inputs": {}, "raw_inputs": "go"})),
+        )
+        .unwrap();
+        let restored_updates = restored.state_updates_map().expect("updates restored");
+        assert_eq!(
+            restored_updates.get("global_state_updates"),
+            Some(&serde_json::json!({"n": [{"x": 1}]}))
+        );
     }
 
     // ---- graph store ----

@@ -2840,7 +2840,12 @@ mod tests {
             },
         );
         let (node, state) = node_with_state();
-        state.set_get_return(json!(["明天"]));
+        // `_get_latest_human_feedback` issues `response_num + 1` interacts
+        // (questioner_comp.py:714) and the Python `Session` caches its
+        // `_interaction` (node.py:45-46), so the queue must hold that many
+        // entries - `_idx` accumulates across the two calls instead of
+        // restarting. The last entry is what `_query` keeps.
+        state.set_get_return(json!(["今天", "明天"]));
         let error = handler
             .handle(&json!({"query": "明天"}), &node, None)
             .await

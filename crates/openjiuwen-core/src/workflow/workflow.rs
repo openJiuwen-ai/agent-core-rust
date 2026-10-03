@@ -66,8 +66,11 @@
 //! - **`InteractiveInput` guard** (`_validate_inputs`): Python skips schema
 //!   validation when `inputs` is an `InteractiveInput` instance. `Value` is
 //!   untyped — there is no Rust analogue of that runtime class — so the guard
-//!   is dropped (an interactive resume that carries a query payload validates
-//!   like any other input).
+//!   keys off the `{user_inputs, raw_inputs}` wire shape instead
+//!   ([`InteractiveInput::is_serialized_shape`]), the same stand-in the
+//!   checkpointer hook's `isinstance(inputs, InteractiveInput)` gate uses
+//!   (`graph.rs`). A resumed interactive payload is therefore not validated
+//!   against the workflow's input schema; a plain inputs dict still is.
 //! - **Session tracer inheritance**: Python's `WorkflowSession.__init__` copies
 //!   `parent.tracer()` and `create_workflow_session` only builds a `Tracer`
 //!   when none came down (`elif trace_id: update_trace_id`). The Rust
@@ -121,6 +124,7 @@ use crate::graph::{CompiledGraph, EdgeSource, ExecutableGraph, Router, StreamTop
 use crate::session::constants::{
     WORKFLOW_EXECUTE_TIMEOUT, WORKFLOW_STREAM_FIRST_FRAME_TIMEOUT, WORKFLOW_STREAM_FRAME_TIMEOUT,
 };
+use crate::session::interaction::InteractiveInput;
 use crate::session::internal::{
     BaseSession, BaseTraceAdapter, NodeSession, SubWorkflowSession, WorkflowSession,
 };
@@ -887,6 +891,15 @@ impl Workflow {
             Some(schema) => schema,
             None => return Ok(()),
         };
+        // Python `_validate_inputs` (workflow.py:746) guards the schema check
+        // with `not isinstance(inputs, InteractiveInput)`: a resumed
+        // interactive payload is a `{user_inputs, raw_inputs}` envelope, not a
+        // query, so validating it against the workflow's input schema would
+        // always fail. The wire shape stands in for `isinstance` (module docs)
+        // - the same discriminator the checkpointer hook uses.
+        if InteractiveInput::is_serialized_shape(inputs) {
+            return Ok(());
+        }
         if let Err(e) = format_with_schema_skip_validate(inputs, schema, skip_validate) {
             return Err(build_error_with_kv(
                 StatusCode::WorkflowExecuteInputInvalid,
@@ -1029,6 +1042,7 @@ mod tests {
     use crate::graph::base::Graph;
     use crate::graph::executable::{Executable, GraphStream};
     use crate::graph::pregel::router::{FnSelector, SessionFnSelector};
+    use crate::session::interaction::InteractiveInput;
     use crate::session::node_session_api::NodeSessionApi;
     use crate::workflow::components::flow::{BranchCondition, BranchRouter};
     use crate::workflow::components::ComponentExecutable;
@@ -1805,6 +1819,66 @@ mod tests {
         }
     }
 
+    /// `mock_nodes.py:126` `Node4Cp` — counts its runs and raises `"value < 20"`
+    /// whenever the seeded global `"a"` is below 20. `StartNode4Cp` sets `a` to
+    /// 10, so this node always raises; the mock exists to drive the
+    /// error→save→resume path.
+    #[derive(Clone)]
+    struct Node4Cp {
+        node_id: String,
+        runtime: Arc<AtomicUsize>,
+    }
+
+    impl Node4Cp {
+        fn new(node_id: &str) -> Self {
+            Self {
+                node_id: node_id.to_string(),
+                runtime: Arc::new(AtomicUsize::new(0)),
+            }
+        }
+        fn runtime(&self) -> usize {
+            self.runtime.load(Ordering::Acquire)
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ComponentExecutable for Node4Cp {
+        async fn invoke(
+            &self,
+            inputs: Value,
+            session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<Value, BaseError> {
+            self.runtime.fetch_add(1, Ordering::AcqRel);
+            let value = session.get_global_state(&json!("a")).unwrap_or(Value::Null);
+            if value.as_i64().unwrap_or(0) < 20 {
+                // Python raises a plain `Exception("value < 20")`, which the
+                // vertex's generic-`Exception` arm wraps into
+                // `WORKFLOW_COMPONENT_EXECUTION_ERROR` (vertex.py:223-233).
+                // Rust `on_invoke` cannot raise a foreign exception, so the
+                // mock stands in with exactly that wrapped error — the
+                // documented divergence (vertex.rs module docs).
+                return Err(build_error_with_kv(
+                    StatusCode::WorkflowComponentExecutionError,
+                    "",
+                    &[
+                        ("comp", json!(self.node_id)),
+                        ("ability", json!("invoke")),
+                        ("reason", json!("value < 20")),
+                        ("workflow", json!("simple_workflow")),
+                    ],
+                ));
+            }
+            Ok(inputs)
+        }
+    }
+
+    impl ComponentComposable for Node4Cp {
+        fn to_executable(&self) -> Arc<dyn Executable> {
+            Arc::new(self.clone())
+        }
+    }
+
     /// The `start -> a -> end` graph `test_simple_interactive_workflow` builds
     /// (`test_workflow_with_interrupt.py:573-588`): `start` seeds the global,
     /// `a` is the interactive node, `end` is the identity `MockEndNode`.
@@ -1827,6 +1901,51 @@ mod tests {
         wf.add_workflow_comp(
             "a",
             interactive,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"aa": "${start.a}", "ac": "${start.c}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add a");
+        wf.set_end_comp(
+            "end",
+            &IdentityNode,
+            Some(json!({"result": "${a.aa}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        wf.add_connection(EdgeSource::Single("start".to_string()), "a")
+            .expect("start -> a");
+        wf.add_connection(EdgeSource::Single("a".to_string()), "end")
+            .expect("a -> end");
+        wf
+    }
+
+    /// The `start -> a -> end` graph `test_simple_workflow` builds
+    /// (`test_workflow_with_interrupt.py:115-136` `create_simple_workflow`):
+    /// same wiring as [`interactive_workflow`] but `a` is a plain [`Node4Cp`]
+    /// that raises instead of suspending. The card id is `simple_workflow`,
+    /// which the error message carries.
+    fn simple_checkpoint_workflow(start: &StartNode4Cp, node: &Node4Cp) -> Workflow {
+        let mut wf = Workflow::new(WorkflowCard {
+            id: "simple_workflow".to_string(),
+            ..Default::default()
+        });
+        wf.set_start_comp(
+            "start",
+            start,
+            Some(json!({"a": "${inputs.a}", "b": "${inputs.b}", "c": 1, "d": [1, 2, 3]})),
+            None,
+            None,
+        )
+        .expect("set start");
+        wf.add_workflow_comp(
+            "a",
+            node,
             AddWorkflowCompArgs {
                 inputs_schema: Some(json!({"aa": "${start.a}", "ac": "${start.c}"})),
                 ..Default::default()
@@ -1885,6 +2004,148 @@ mod tests {
             }])
         );
         assert_eq!(start.runtime(), 1);
+    }
+
+    #[tokio::test]
+    async fn simple_interactive_workflow_resumes_and_interrupts_again() {
+        // test_workflow_with_interrupt.py:568 test_simple_interactive_workflow,
+        // resume half (lines 598-608): the caller answers `a`'s first interact
+        // (`user_input.update(interaction_id, {"aa": "any key"})`), the second
+        // invoke resumes the checkpointed workflow — the start node is NOT
+        // re-run (`start_node.runtime == 1`) — `a` consumes the queued answer
+        // and its *second* `interact` suspends again, this time at index 1.
+        //
+        // This is the C42 path: `recover` restores the state blob, the resumed
+        // `InteractiveInput` is routed onto `a`'s per-node queue, and the
+        // pending-node retry restarts only `a`.
+        let start = StartNode4Cp::new();
+        let mut wf = interactive_workflow(&start, &InteractiveNode4Cp);
+        let session_id = uuid::Uuid::new_v4().simple().to_string();
+
+        let out = wf
+            .invoke(
+                json!({"inputs": {"a": 1, "b": "haha"}}),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .expect("first invoke");
+        assert_eq!(out.state, WorkflowExecutionState::InputRequired);
+
+        // `interaction_id = res.result[0].payload.id` == "a".
+        let mut user_input = InteractiveInput::new();
+        user_input
+            .update("a", json!({"aa": "any key"}))
+            .expect("update a");
+        let out = wf
+            .invoke(
+                user_input.to_value(),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .expect("resume invoke");
+        assert_eq!(out.state, WorkflowExecutionState::InputRequired);
+        assert_eq!(
+            out.result,
+            json!([{
+                "type": INTERACTION,
+                "index": 1,
+                "payload": {"id": "a", "value": "Please enter any key"},
+            }])
+        );
+        assert_eq!(start.runtime(), 1);
+    }
+
+    #[tokio::test]
+    async fn plain_reinvoke_on_lingering_checkpoint_is_rejected() {
+        // Python `InMemoryCheckpointer.pre_workflow_execute` (inmemory.py:44-73)
+        // resumes the checkpoint ONLY for an `InteractiveInput`; every other
+        // input on a session whose checkpoint lingers takes the
+        // "force-clear-or-error" branch. The graph call site gates on the wire
+        // shape (the `isinstance` stand-in), so a plain inputs dict re-invoke
+        // errors rather than silently re-running the workflow.
+        let start = StartNode4Cp::new();
+        let mut wf = interactive_workflow(&start, &InteractiveNode4Cp);
+        let session_id = uuid::Uuid::new_v4().simple().to_string();
+
+        let out = wf
+            .invoke(
+                json!({"inputs": {"a": 1, "b": "haha"}}),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .expect("first invoke");
+        assert_eq!(out.state, WorkflowExecutionState::InputRequired);
+
+        let err = wf
+            .invoke(
+                json!({"inputs": {"a": 1, "b": "haha"}}),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .err()
+            .expect("plain re-invoke must be rejected");
+        assert_eq!(
+            err.status(),
+            StatusCode::CheckpointerPreWorkflowExecutionError
+        );
+    }
+
+    #[tokio::test]
+    async fn simple_workflow_errors_then_resumes_without_rerunning_start() {
+        // test_workflow_with_interrupt.py:88 test_simple_workflow.
+        //
+        // First invoke: plain inputs, `a` raises, `invoke` reports
+        // `WORKFLOW_COMPONENT_EXECUTION_ERROR` naming the component, the
+        // reason and the workflow.
+        let start = StartNode4Cp::new();
+        let node = Node4Cp::new("a");
+        let mut wf = simple_checkpoint_workflow(&start, &node);
+        let session_id = uuid::Uuid::new_v4().simple().to_string();
+
+        let err = wf
+            .invoke(
+                json!({"inputs": {"a": 1, "b": "haha"}}),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .err()
+            .expect("a raises");
+        assert_eq!(err.status(), StatusCode::WorkflowComponentExecutionError);
+        let msg = err.to_string();
+        assert!(
+            msg.contains("component 'a' execute 'invoke' error"),
+            "{msg}"
+        );
+        assert!(msg.contains("reason='value < 20'"), "{msg}");
+        assert!(msg.contains("workflow='simple_workflow'"), "{msg}");
+        assert_eq!(start.runtime(), 1);
+        assert_eq!(node.runtime(), 1);
+
+        // Second: a *fresh* workflow object (its own counters) re-invoked with
+        // an empty `InteractiveInput` on the same session id. The checkpoint
+        // restores the executed-node bookkeeping, so `start` is NOT re-run
+        // (`start2.runtime == 0`) while `a` runs again (`node2.runtime == 1`)
+        // and raises the same error.
+        let start2 = StartNode4Cp::new();
+        let node2 = Node4Cp::new("a");
+        let mut wf2 = simple_checkpoint_workflow(&start2, &node2);
+        let err = wf2
+            .invoke(
+                InteractiveInput::new().to_value(),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .err()
+            .expect("a raises again");
+        assert_eq!(err.status(), StatusCode::WorkflowComponentExecutionError);
+        assert_eq!(start2.runtime(), 0);
+        assert_eq!(node2.runtime(), 1);
     }
 
     #[tokio::test]
