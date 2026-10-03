@@ -5939,3 +5939,128 @@ async fn nested_branch_barrier_cnf_merge_or_merges_nested_exits() {
     assert_eq!(out.state, WorkflowExecutionState::Completed);
     assert_eq!(out.result, json!({"count": 1}));
 }
+
+/// `test_workflow.py:1888 test_consumer_fast_than_producer_node` —
+/// “消费者比生产者快”的一张图，只靠 `stream_inputs_schema` 的**键控流**把两个
+/// 生产者汇到同一个 COLLECT 消费者。
+///
+/// ```text
+/// start_id -> A -batch-> B ------------------+
+///             |                              +-- D -> end_id
+///             +--stream--> C ---------------+
+///               (A --stream--> C, B/C --stream--> D)
+/// ```
+///
+/// 四项能力**全部由拓扑推导**（用例未给 `comp_ability`，本移植同此）：
+/// `A`/`B` 各得 `[STREAM, INVOKE]`（既有批量入、又有批量出，且都出流边），
+/// `C` 得 `[TRANSFORM]`（只吃流、只出流），`D` 得 `[COLLECT]`（吃两条流、出批量）。
+/// 这正是 `_complete_stream_node_abilities` / `_complete_invoke_abilities`
+/// 的判定结果（`_workflow.py:409-437`），也是"消费者快"的来源：`D` 不等
+/// 两个生产者，而是各自按 `result` 叶子收集。
+///
+/// `D` 的 `stream_inputs_schema` 是**嵌套**的——`data1` 收 `C` 的四个叶子、
+/// `data` 收 `B` 的四个叶子；`ComputeExecutor2.collect` 只对 `result` 叶子求和：
+/// `C.result = 3`（来自 `A.result = 1+2`）、`B.result = 6`（`3+3`），故 9。
+///
+/// 断言与 Python 同形（`:1934-1936`）：输出流**恰一帧**，载荷
+/// `{"output": {"final_result": 9}}`——`End()` 无 `responseTemplate`，
+/// 所以发的是 `output` 包装而非 `response`。
+#[tokio::test]
+async fn consumer_fast_than_producer_node_collects_both_streams_into_nine() {
+    let mut flow = Workflow::new(WorkflowCard::default());
+    flow.set_start_comp(
+        "start_id",
+        &Start,
+        Some(json!({"a": "${user_inputs.a}", "b": "${user_inputs.b}"})),
+        None,
+        None,
+    )
+    .expect("set start");
+    flow.set_end_comp(
+        "end_id",
+        &End::default(),
+        Some(json!({"final_result": "${D.result_collect}"})),
+        None,
+        None,
+        None,
+        Some("streaming"),
+        None,
+    )
+    .expect("set end");
+
+    flow.add_workflow_comp(
+        "A",
+        &ComputeComponent2,
+        AddWorkflowCompArgs {
+            inputs_schema: Some(json!({"a": "${start_id.a}", "b": "${start_id.b}"})),
+            ..Default::default()
+        },
+    )
+    .expect("add A");
+    flow.add_workflow_comp(
+        "B",
+        &ComputeComponent2,
+        AddWorkflowCompArgs {
+            inputs_schema: Some(json!({"a": "${A.result}", "b": "${A.result}"})),
+            ..Default::default()
+        },
+    )
+    .expect("add B");
+    flow.add_workflow_comp(
+        "C",
+        &ComputeComponent2,
+        AddWorkflowCompArgs {
+            stream_inputs_schema: Some(json!({
+                "a": "${A.a}", "op": "${A.op}", "b": "${A.b}", "result": "${A.result}",
+            })),
+            ..Default::default()
+        },
+    )
+    .expect("add C");
+    flow.add_workflow_comp(
+        "D",
+        &ComputeComponent2,
+        AddWorkflowCompArgs {
+            stream_inputs_schema: Some(json!({
+                "data1": {
+                    "a": "${C.a}", "op": "${C.op}",
+                    "b": "${C.b}", "result": "${C.result}",
+                },
+                "data": {
+                    "a": "${B.a}", "op": "${B.op}",
+                    "b": "${B.b}", "result": "${B.result}",
+                },
+            })),
+            ..Default::default()
+        },
+    )
+    .expect("add D");
+
+    flow.add_connection(EdgeSource::Single("start_id".to_string()), "A")
+        .expect("start_id->A");
+    flow.add_connection(EdgeSource::Single("A".to_string()), "B")
+        .expect("A->B");
+    flow.add_stream_connection("A", "C").expect("A->C (stream)");
+    flow.add_stream_connection("B", "D").expect("B->D (stream)");
+    flow.add_stream_connection("C", "D").expect("C->D (stream)");
+    flow.add_connection(EdgeSource::Single("D".to_string()), "end_id")
+        .expect("D->end_id");
+
+    let chunks: Arc<Mutex<Vec<OutputSchema>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = chunks.clone();
+    flow.stream(
+        json!({"user_inputs": {"a": 1, "b": 2}}),
+        create_workflow_session(),
+        None,
+        Some(vec![StreamMode::Output]),
+        move |chunk| {
+            sink.lock().expect("lock").push(chunk);
+        },
+    )
+    .await
+    .expect("stream completes");
+
+    let collected = chunks.lock().expect("lock");
+    assert_eq!(collected.len(), 1, "{collected:?}");
+    assert_eq!(collected[0].payload, json!({"output": {"final_result": 9}}));
+}
