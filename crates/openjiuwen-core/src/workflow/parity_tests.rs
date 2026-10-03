@@ -31,7 +31,7 @@ use crate::graph::executable::{Executable, GraphStream, InputValue};
 use crate::graph::graph::EdgeSource;
 use crate::graph::io::ComponentAbility;
 use crate::graph::pregel::router::SessionFnSelector;
-use crate::session::constants::FORCE_DEL_WORKFLOW_STATE_KEY;
+use crate::session::constants::{FORCE_DEL_WORKFLOW_STATE_KEY, WORKFLOW_EXECUTE_TIMEOUT_ENV_KEY};
 use crate::session::interaction::InteractiveInput;
 use crate::session::internal::BaseSession;
 use crate::session::node_session_api::NodeSessionApi;
@@ -6551,4 +6551,152 @@ async fn executor_single_interrupt_component_suspends_then_resumes_with_raw_inpu
     assert!(!result["inputs"].is_null());
     assert_eq!(result["result"], json!({"a": "shanghai"}));
     assert_eq!(result["inputs"], json!({"a": "测试输入", "b": "测试输入2"}));
+}
+
+// ---------------------------------------------------------------------------
+// C84: 两个交互流节点逐个恢复（test_workflow.py:1847）
+// ---------------------------------------------------------------------------
+
+/// `test_workflow.py:1835`'s `TransformNode` / `:1841`'s `TransformNode2`: a
+/// node whose only ability is `stream` — one `session.interact`, and the answer
+/// re-emitted as the frame payload `{question: <answer>}`. The two nodes differ
+/// only in the prompt, so the port parameterises it.
+#[derive(Clone)]
+struct TransformNode {
+    prompt: &'static str,
+}
+
+#[async_trait::async_trait]
+impl ComponentExecutable for TransformNode {
+    async fn stream(
+        &self,
+        _inputs: Value,
+        session: NodeSessionApi,
+        _ctx: Option<&Value>,
+    ) -> Result<GraphStream<Value>, BaseError> {
+        let result = session
+            .interact(json!(self.prompt))
+            .map_err(|error| BaseError::from(&error))?;
+        Ok(Box::pin(futures::stream::iter(std::iter::once(Ok(
+            json!({"question": result}),
+        )))))
+    }
+}
+
+impl ComponentComposable for TransformNode {
+    fn to_executable(&self) -> Arc<dyn Executable> {
+        Arc::new(self.clone())
+    }
+}
+
+/// `workflow.stream(...)` with `stream_modes=[OUTPUT]`, collecting every chunk
+/// the caller would see (`async for chunk in workflow.stream(...)`).
+async fn stream_all_chunks(
+    wf: &mut Workflow,
+    inputs: Value,
+    session: Arc<dyn BaseSession>,
+) -> Vec<OutputSchema> {
+    let chunks: Arc<Mutex<Vec<OutputSchema>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = chunks.clone();
+    wf.stream(
+        inputs,
+        session,
+        None,
+        Some(vec![StreamMode::Output]),
+        move |chunk| sink.lock().unwrap().push(chunk),
+    )
+    .await
+    .expect("workflow stream");
+    let collected = chunks.lock().unwrap().clone();
+    collected
+}
+
+/// `test_workflow.py:1847 test_two_iterative_node_and_recover_each`, 1:1 —
+/// `start` fans out to two **stream-only** interactive nodes (`quest1` asks
+/// "输入1", `quest2` asks "输入2") whose frames both land on a streaming `End`
+/// rendering `####result1={{result1}}, result2={{result2}}####`.
+///
+/// Three `stream` runs on the same session: (1) nothing queued → `quest1`
+/// interrupts; (2) `quest1` answered → `quest2` interrupts; (3) `quest2`
+/// answered → the run completes.
+///
+/// The third run's chunks are the fidelity crux: only `quest2` re-runs (the
+/// pending-node retry of the restored checkpoint), so `result1` has **no**
+/// frames — the `{{result1}}` slot contributes zero frames and only the
+/// template's literal segments survive around it, while `{{result2}}` renders
+/// `quest2`'s dict payload:
+/// `"####result1="`, `", result2="`, `{"question": "bb"}`, `"####"`.
+#[tokio::test]
+async fn two_iterative_nodes_recover_each_and_the_end_streams_the_rendered_template() {
+    let mut wf = Workflow::new(WorkflowCard {
+        id: "test".to_string(),
+        ..Default::default()
+    });
+    wf.set_start_comp("start", &Start, None, None, None)
+        .expect("set start");
+    wf.add_workflow_comp(
+        "quest1",
+        &TransformNode { prompt: "输入1" },
+        AddWorkflowCompArgs::default(),
+    )
+    .expect("add quest1");
+    wf.add_workflow_comp(
+        "quest2",
+        &TransformNode { prompt: "输入2" },
+        AddWorkflowCompArgs::default(),
+    )
+    .expect("add quest2");
+    let end = End::new(Some(
+        json!({"responseTemplate": "####result1={{result1}}, result2={{result2}}####"}),
+    ))
+    .expect("end comp");
+    wf.set_end_comp(
+        "end",
+        &end,
+        None,
+        None,
+        Some(json!({"result1": "${quest1}", "result2": "${quest2}"})),
+        None,
+        Some("streaming"),
+        None,
+    )
+    .expect("set end");
+    wf.add_connection(EdgeSource::Single("start".to_string()), "quest1")
+        .expect("start->quest1");
+    wf.add_connection(EdgeSource::Single("start".to_string()), "quest2")
+        .expect("start->quest2");
+    wf.add_stream_connection("quest1", "end")
+        .expect("quest1->end");
+    wf.add_stream_connection("quest2", "end")
+        .expect("quest2->end");
+
+    let timeout =
+        || create_workflow_session_with_envs("1", &[(WORKFLOW_EXECUTE_TIMEOUT_ENV_KEY, json!(10))]);
+
+    // 1. Nothing queued: the first interactive node suspends.
+    stream_all_chunks(&mut wf, json!({}), timeout()).await;
+
+    // 2. Answer `quest1` — `quest2` then suspends.
+    let mut inputs = InteractiveInput::new();
+    inputs.update("quest1", json!("aa")).expect("update quest1");
+    stream_all_chunks(&mut wf, inputs.to_value(), timeout()).await;
+
+    // 3. Answer `quest2` — the run completes.
+    let mut inputs = InteractiveInput::new();
+    inputs.update("quest2", json!("bb")).expect("update quest2");
+    let chunks = stream_all_chunks(&mut wf, inputs.to_value(), timeout()).await;
+
+    assert_eq!(
+        chunks,
+        vec![
+            OutputSchema::new("end node stream", 0, json!({"response": "####result1="})),
+            OutputSchema::new("end node stream", 1, json!({"response": ", result2="})),
+            OutputSchema::new(
+                "end node stream",
+                2,
+                json!({"response": {"question": "bb"}})
+            ),
+            OutputSchema::new("end node stream", 3, json!({"response": "####"})),
+        ]
+    );
 }
