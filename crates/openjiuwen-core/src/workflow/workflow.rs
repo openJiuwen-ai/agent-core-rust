@@ -6978,4 +6978,96 @@ mod tests {
         assert_eq!(out.state, WorkflowExecutionState::Completed);
         assert_eq!(out.result, json!({"result": 3}));
     }
+
+    /// `test_workflow.py:914 test_five_transform_workflow` — `start -> a --> b
+    /// --> c --> d --> e --> f --> g -> end`: the previous case with **five**
+    /// `TRANSFORM` nodes chained instead of one.
+    ///
+    /// Every hop re-wraps each chunk as `{"value": chunk}`, so the payload is
+    /// unchanged down the whole chain and `g` (the `CollectCompNode`) still sums
+    /// `1 + 2 == 3`. The point of the case is that a long chain of stream hops
+    /// neither drops nor reorders a chunk — six stream edges in series.
+    #[tokio::test]
+    async fn five_transform_workflow_keeps_the_chunks_along_the_whole_chain() {
+        let mut flow = Workflow::new(WorkflowCard::default());
+        flow.set_start_comp(
+            "start",
+            &IdentityNode,
+            Some(json!({"a": "${a}"})),
+            None,
+            None,
+        )
+        .expect("set start");
+        flow.add_workflow_comp(
+            "a",
+            &StreamCompNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"value": "${start.a}"})),
+                comp_ability: Some(vec![ComponentAbility::Stream]),
+                wait_for_all: Some(true),
+                ..Default::default()
+            },
+        )
+        .expect("add a");
+        // b -> c -> d -> e -> f, each a TRANSFORM reading the previous hop.
+        for (id, source) in [("b", "a"), ("c", "b"), ("d", "c"), ("e", "d"), ("f", "e")] {
+            flow.add_workflow_comp(
+                id,
+                &TransformCompNode,
+                AddWorkflowCompArgs {
+                    inputs_schema: Some(json!({"value1": format!("${{{source}.value}}")})),
+                    stream_inputs_schema: Some(json!({"value": format!("${{{source}.value}}")})),
+                    comp_ability: Some(vec![ComponentAbility::Transform]),
+                    wait_for_all: Some(true),
+                    ..Default::default()
+                },
+            )
+            .expect("add transform hop");
+        }
+        flow.add_workflow_comp(
+            "g",
+            &CollectCompNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"value1": "${f.value}"})),
+                stream_inputs_schema: Some(json!({"value": "${f.value}"})),
+                comp_ability: Some(vec![ComponentAbility::Collect]),
+                wait_for_all: Some(true),
+                ..Default::default()
+            },
+        )
+        .expect("add g");
+        flow.set_end_comp(
+            "end",
+            &IdentityNode,
+            Some(json!({"result": "${g.value}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        flow.add_connection(EdgeSource::Single("start".to_string()), "a")
+            .expect("start->a");
+        for (source, target) in [
+            ("a", "b"),
+            ("b", "c"),
+            ("c", "d"),
+            ("d", "e"),
+            ("e", "f"),
+            ("f", "g"),
+        ] {
+            flow.add_stream_connection(source, target)
+                .expect("stream hop");
+        }
+        flow.add_connection(EdgeSource::Single("g".to_string()), "end")
+            .expect("g->end");
+
+        let out = flow
+            .invoke(json!({"a": 1}), create_workflow_session(), None)
+            .await
+            .expect("workflow completes");
+        assert_eq!(out.state, WorkflowExecutionState::Completed);
+        assert_eq!(out.result, json!({"result": 3}));
+    }
 }
