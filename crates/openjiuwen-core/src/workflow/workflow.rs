@@ -3088,6 +3088,186 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
+    // test_workflow.py:189 — wait_for_all semantics
+    // -----------------------------------------------------------------------
+
+    /// `mock_nodes.py:60` `CountNode` — counts its own runs and returns
+    /// `{"count": n}`. The count *is* the assertion for the `wait_for_all`
+    /// case: a fan-in that fires once reports 1, one that re-fires per parent
+    /// reports more. Python's `self.node_id` is only ever read inside a
+    /// `logger.info`, so the port drops the field.
+    #[derive(Clone)]
+    struct CountNode {
+        times: Arc<AtomicUsize>,
+    }
+
+    impl CountNode {
+        fn new() -> Self {
+            Self {
+                times: Arc::new(AtomicUsize::new(0)),
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ComponentExecutable for CountNode {
+        async fn invoke(
+            &self,
+            _inputs: Value,
+            _session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<Value, BaseError> {
+            let count = self.times.fetch_add(1, Ordering::AcqRel) + 1;
+            Ok(json!({"count": count}))
+        }
+    }
+
+    impl ComponentComposable for CountNode {
+        fn to_executable(&self) -> Arc<dyn Executable> {
+            Arc::new(self.clone())
+        }
+    }
+
+    /// `mock_nodes.py:71` `SlowNode` — sleeps `_wait` seconds, then passes its
+    /// inputs through. The sleep is what makes the `wait_for_all` case
+    /// observable: it holds `a1` pending long enough for `b`/`c`/`d` to
+    /// complete first, so `collect` sees its parents arrive in two waves.
+    #[derive(Clone)]
+    struct SlowNode {
+        wait: std::time::Duration,
+    }
+
+    #[async_trait::async_trait]
+    impl ComponentExecutable for SlowNode {
+        async fn invoke(
+            &self,
+            inputs: Value,
+            _session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<Value, BaseError> {
+            tokio::time::sleep(self.wait).await;
+            Ok(inputs)
+        }
+    }
+
+    impl ComponentComposable for SlowNode {
+        fn to_executable(&self) -> Arc<dyn Executable> {
+            Arc::new(self.clone())
+        }
+    }
+
+    /// `test_workflow.py:189 test_workflow_with_wait_for_all` — the same graph
+    /// run twice, once per `wait_for_all` value:
+    ///
+    /// ```text
+    /// start -> a -> a1(SlowNode, 1s)  ┐
+    ///          b                      ├─> collect(CountNode) -> end
+    ///          c                      │
+    ///          d                      ┘
+    /// ```
+    ///
+    /// `collect` is a four-way fan-in with no declared `inputs_schema`, so its
+    /// own output is the only thing it reports: how many times it ran.
+    /// `wait_for_all=true` gates it on all four parents → one run → `1`;
+    /// `false` lets each parent fire it → `a1`'s one-second sleep splits the
+    /// arrivals into two waves → `2`. Both end at `end`'s
+    /// `{"result": "${collect.count}"}`.
+    ///
+    /// Python feeds `start` a **callable** `inputs_schema`
+    /// (`start_input_transformer`, `test_workflow.py:196-199`) whose body is
+    /// exactly `state.get({"a": "${a}", "b": "${b}", "c": "${c}",
+    /// "d": "${d}"})`. The port spells that same dict out literally: the
+    /// transformer branch of `pre_invoke` is unrepresentable through a
+    /// `serde_json::Value` (`graph/vertex.rs:1064-1079`, module docs), and for
+    /// this callable the two forms resolve identically.
+    #[tokio::test]
+    async fn workflow_with_wait_for_all_gates_the_fan_in_node() {
+        let identity = IdentityNode;
+        for wait_for_all in [true, false] {
+            let mut flow = Workflow::new(WorkflowCard::default());
+            flow.set_start_comp(
+                "start",
+                &identity,
+                Some(json!({"a": "${a}", "b": "${b}", "c": "${c}", "d": "${d}"})),
+                None,
+                None,
+            )
+            .expect("set start");
+            for id in ["a", "b", "c", "d"] {
+                flow.add_workflow_comp(
+                    id,
+                    &identity,
+                    AddWorkflowCompArgs {
+                        inputs_schema: Some(json!({id: format!("${{start.{id}}}")})),
+                        ..Default::default()
+                    },
+                )
+                .expect("add start child");
+            }
+            flow.add_workflow_comp(
+                "a1",
+                &SlowNode {
+                    wait: std::time::Duration::from_secs(1),
+                },
+                AddWorkflowCompArgs {
+                    inputs_schema: Some(json!({"a": "${a.a}"})),
+                    ..Default::default()
+                },
+            )
+            .expect("add a1");
+            flow.add_workflow_comp(
+                "collect",
+                &CountNode::new(),
+                AddWorkflowCompArgs {
+                    wait_for_all: Some(wait_for_all),
+                    ..Default::default()
+                },
+            )
+            .expect("add collect");
+            flow.set_end_comp(
+                "end",
+                &identity,
+                Some(json!({"result": "${collect.count}"})),
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("set end");
+            for (source, target) in [
+                ("start", "a"),
+                ("start", "b"),
+                ("start", "c"),
+                ("start", "d"),
+                ("a", "a1"),
+                ("a1", "collect"),
+                ("b", "collect"),
+                ("c", "collect"),
+                ("d", "collect"),
+                ("collect", "end"),
+            ] {
+                flow.add_connection(EdgeSource::Single(source.to_string()), target)
+                    .expect("connection");
+            }
+
+            let out = flow
+                .invoke(
+                    json!({"a": 1, "b": 2, "c": 3, "d": 4}),
+                    create_workflow_session(),
+                    None,
+                )
+                .await
+                .expect("invoke");
+            assert_eq!(
+                out.result,
+                json!({"result": if wait_for_all { 1 } else { 2 }}),
+                "wait_for_all={wait_for_all}"
+            );
+        }
+    }
+
+    // -----------------------------------------------------------------------
     // test_workflow.py:135/167 — the conditional-edge pair
     //
     // Both cases run on Python's `MockStartNode` / `Node1` / `MockEndNode`
