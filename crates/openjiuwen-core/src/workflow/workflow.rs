@@ -1046,7 +1046,9 @@ mod tests {
     use crate::session::interaction::InteractiveInput;
     use crate::session::node_session_api::NodeSessionApi;
     use crate::store::checkpoint::{get_default_checkpointer, Checkpointer};
-    use crate::workflow::components::flow::{BranchCondition, BranchRouter, SubWorkflowComponent};
+    use crate::workflow::components::flow::{
+        BranchComponent, BranchCondition, BranchRouter, SubWorkflowComponent,
+    };
     use crate::workflow::components::ComponentExecutable;
     use serde_json::json;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1894,6 +1896,67 @@ mod tests {
     /// `test_collect_node_interactive_workflow` builds.
     #[derive(Clone)]
     struct MockStreamNode;
+
+    /// `mock_nodes.py:274` `CommonNode` — identity on `invoke`, and a `stream`
+    /// that yields that same value once. Used for both the start node and the
+    /// branch target in `test_workflow_with_branch` (`:745`), and as the end
+    /// node there too (Python's `MockStartNode`/`MockEndNode` are both
+    /// identity components).
+    #[derive(Clone)]
+    struct CommonNode;
+
+    #[async_trait::async_trait]
+    impl ComponentExecutable for CommonNode {
+        async fn invoke(
+            &self,
+            inputs: Value,
+            _session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<Value, BaseError> {
+            Ok(inputs)
+        }
+
+        async fn stream(
+            &self,
+            inputs: Value,
+            _session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<GraphStream<Value>, BaseError> {
+            let frames: Vec<Result<Value, BaseError>> = vec![Ok(inputs)];
+            Ok(Box::pin(futures::stream::iter(frames)))
+        }
+    }
+
+    impl ComponentComposable for CommonNode {
+        fn to_executable(&self) -> Arc<dyn Executable> {
+            Arc::new(self.clone())
+        }
+    }
+
+    /// `mock_nodes.py:287` `AddTenNode` — `{"result": source + 10}`. Python's
+    /// `check_map` arm (an assertion helper) is not exercised by
+    /// `test_workflow_with_branch`, so the port keeps only the arithmetic.
+    #[derive(Clone)]
+    struct AddTenNode;
+
+    #[async_trait::async_trait]
+    impl ComponentExecutable for AddTenNode {
+        async fn invoke(
+            &self,
+            inputs: Value,
+            _session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<Value, BaseError> {
+            let source = inputs.get("source").and_then(Value::as_i64).unwrap_or(0);
+            Ok(json!({"result": source + 10}))
+        }
+    }
+
+    impl ComponentComposable for AddTenNode {
+        fn to_executable(&self) -> Arc<dyn Executable> {
+            Arc::new(self.clone())
+        }
+    }
 
     #[async_trait::async_trait]
     impl ComponentExecutable for MockStreamNode {
@@ -3429,5 +3492,130 @@ mod tests {
             .await
             .expect_err("collect cannot interact");
         assert_eq!(error.status(), StatusCode::CompSessionInteractError);
+    }
+
+    // -----------------------------------------------------------------------
+    // test_workflow_with_interrupt.py — branch routing over a streamed run.
+    // -----------------------------------------------------------------------
+
+    /// Run a workflow through `stream` and collect every chunk, mirroring
+    /// Python's `async for chunk in flow.stream(...)` in the branch case.
+    async fn stream_chunks(wf: &mut Workflow, inputs: Value) -> Vec<OutputSchema> {
+        let chunks: Arc<Mutex<Vec<OutputSchema>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = chunks.clone();
+        wf.stream(
+            inputs,
+            create_workflow_session(),
+            None,
+            None,
+            move |chunk| {
+                sink.lock().expect("lock").push(chunk);
+            },
+        )
+        .await
+        .expect("stream");
+        let collected = chunks.lock().expect("lock").clone();
+        collected
+    }
+
+    #[tokio::test]
+    async fn branch_component_stream_route_takes_the_add_ten_arm_or_the_identity_arm() {
+        // test_workflow_with_interrupt.py:745 test_workflow_with_branch — two
+        // streamed runs of the same graph, the branch component picking the
+        // target from the *input* (`${a}`):
+        //
+        // - `{"a": 2}`  → `${a} <= 10` → `b` (`AddTenNode`) → end sees `b.result
+        //   == 12`.
+        // - `{"a": 15}` → `${a} > 10`  → `a` (`CommonNode`) → end sees
+        //   `a.result == 15`.
+        //
+        // Python asserts on EVERY `OutputSchema` chunk (`chuck.payload.get(...)
+        // == …`); the port asserts the same over the collected chunks.
+        let mut flow = Workflow::new(WorkflowCard {
+            id: "test_workflow_with_branch".to_string(),
+            ..Default::default()
+        });
+        flow.set_start_comp("start", &CommonNode, None, None, None)
+            .expect("set start");
+        flow.set_end_comp(
+            "end",
+            &CommonNode,
+            Some(json!({"a": "${a.result}", "b": "${b.result}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+
+        let sw = BranchComponent::new();
+        sw.add_branch(
+            BranchCondition::Expression("${a} <= 10".into()),
+            vec!["b"],
+            Some("1"),
+        )
+        .expect("branch 1");
+        sw.add_branch(
+            BranchCondition::Expression("${a} > 10".into()),
+            vec!["a"],
+            Some("2"),
+        )
+        .expect("branch 2");
+        flow.add_workflow_comp("sw", &sw, AddWorkflowCompArgs::default())
+            .expect("add sw");
+        flow.add_workflow_comp(
+            "a",
+            &CommonNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"result": "${a}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add a");
+        flow.add_workflow_comp(
+            "b",
+            &AddTenNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"source": "${a}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add b");
+        flow.add_connection(EdgeSource::Single("start".to_string()), "sw")
+            .expect("start -> sw");
+        flow.add_connection(EdgeSource::Single("a".to_string()), "end")
+            .expect("a -> end");
+        flow.add_connection(EdgeSource::Single("b".to_string()), "end")
+            .expect("b -> end");
+
+        // Python's loop skips the `TraceSchema` chunks (its `isinstance`
+        // branch only prints them); the port filters on the same framing
+        // (`StreamMode::Trace.mode()` is the `type` a trace frame carries).
+        let chunks = stream_chunks(&mut flow, json!({"a": 2})).await;
+        let outputs: Vec<&OutputSchema> = chunks
+            .iter()
+            .filter(|chunk| chunk.type_ != StreamMode::Trace.mode())
+            .collect();
+        assert!(
+            !outputs.is_empty(),
+            "the run yields at least one output chunk"
+        );
+        for chunk in outputs {
+            assert_eq!(chunk.payload.get("b"), Some(&json!(12)), "{chunk:?}");
+        }
+
+        let chunks = stream_chunks(&mut flow, json!({"a": 15})).await;
+        let outputs: Vec<&OutputSchema> = chunks
+            .iter()
+            .filter(|chunk| chunk.type_ != StreamMode::Trace.mode())
+            .collect();
+        assert!(
+            !outputs.is_empty(),
+            "the run yields at least one output chunk"
+        );
+        for chunk in outputs {
+            assert_eq!(chunk.payload.get("a"), Some(&json!(15)), "{chunk:?}");
+        }
     }
 }
