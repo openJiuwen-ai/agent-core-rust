@@ -20,9 +20,14 @@
 //!   (`Start`, the `Branch` / `BranchRouter` / `BranchComponent` trio, the
 //!   `End` terminal node, the `loop` package, and the `SubWorkflowComponent`
 //!   holder).
-//! - C34-C36 — the remaining concrete components (`llm` / `intent_detection` /
-//!   `resource` / `tool` …), in upstream dependency order (see the plan table
-//!   in the handover doc).
+//! - [`llm`] (C34) — `components/llm/`: the LLM-backed components
+//!   ([`LLMComponent`], [`IntentDetectionComponent`], [`QuestionerComponent`])
+//!   plus the `react` package ([`ReActAgentComp`]).
+//! - [`resource`] (C35) — `components/resource/`: the RAG / memory
+//!   components, whose upstream `retrieval` and `memory` subsystems arrive as
+//!   injected traits (the module's own docs carry the rule).
+//! - C36 — `components/tool/`, then the remaining concrete components, in
+//!   upstream dependency order (see the plan table in the handover doc).
 //!
 //! # Dependency direction
 //!
@@ -38,6 +43,7 @@ pub mod component;
 pub mod condition;
 pub mod flow;
 pub mod llm;
+pub mod resource;
 
 pub use base::{ComponentAbility, ComponentConfig, ComponentState, WorkflowComponentMetadata};
 pub use component::{
@@ -64,4 +70,17 @@ pub use flow::{
 pub use llm::{
     AcceptLanguage, FieldInfo, IntentDetectionCompConfig, IntentDetectionComponent, LLMCompConfig,
     LLMComponent, QuestionerComponent, QuestionerConfig,
+};
+// `components/resource` (C35) — Python `workflow/__init__.py:51-53` re-exports
+// the knowledge-retrieval trio at the `workflow` package root (and not the
+// memory pair, whose modules load only through the `resource` package); the
+// trio rides along here so `workflow.rs` can name it in one hop.
+pub use resource::knowledge_retrieval_comp::{
+    ComponentKBConfig, KnowledgeRetrievalCompConfig, KnowledgeRetrievalComponent,
+    KnowledgeRetrievalExecutable, KnowledgeRetrievalInput, KnowledgeRetrievalOutput,
+};
+pub use resource::retrieval_backend::{
+    DistanceMetric, EmbeddingConfig, KnowledgeBaseConfig, KnowledgeBaseHandle,
+    KnowledgeBaseIndexType, KnowledgeBaseRequest, KnowledgeRetrievalBackend,
+    MultiKBRetrievalResult, RetrievalConfig, StoreType, VectorStoreConfig,
 };

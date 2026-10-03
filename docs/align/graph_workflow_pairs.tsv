@@ -86,7 +86,12 @@ workflow/components/llm/intent_detection_comp.py	workflow/components/llm/intent_
 workflow/components/llm/react/react_component.py	workflow/components/llm/react/react_component.rs	aligned
 workflow/components/llm/react/react_config.py	workflow/components/llm/react/react_config.rs	aligned
 workflow/components/llm/react/react_executable.py	workflow/components/llm/react/react_executable.rs	aligned
-workflow/components/resource/knowledge_retrieval_comp.py	workflow/components/resource/knowledge_retrieval_comp.rs	planned
+workflow/components/resource/knowledge_retrieval_comp.py	workflow/components/resource/knowledge_retrieval_comp.rs	aligned
+# Rust-only: `retrieval` 子系统的被 mock 接缝（`create_vector_store` /
+# `OpenAIEmbedding` / `SimpleKnowledgeBase` / `retrieve_multi_kb_with_source`）
+# 收敛成的注入 trait + 数据模型。上游没有对应文件——它对应的是
+# `openjiuwen/core/retrieval/`（84 文件，不移植），见结构规则 §3。
+-	workflow/components/resource/retrieval_backend.rs	aligned
 workflow/components/resource/memory_retrieval_comp.py	workflow/components/resource/memory_retrieval_comp.rs	planned
 workflow/components/resource/memory_write_comp.py	workflow/components/resource/memory_write_comp.rs	planned
 workflow/components/tool/tool_comp.py	workflow/components/tool/tool_comp.rs	planned

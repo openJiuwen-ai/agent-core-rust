@@ -73,6 +73,14 @@ pub use components::{
     FieldInfo, IntentDetectionCompConfig, IntentDetectionComponent, LLMCompConfig, LLMComponent,
     QuestionerComponent, QuestionerConfig,
 };
+// `components/resource` (C35) — Python `workflow/__init__.py:51-53` exports the
+// knowledge-retrieval trio at the package root. The memory pair
+// (`memory_write_comp` / `memory_retrieval_comp`) is *not* re-exported upstream
+// (it is reached through the `resource` package's own modules) and so is not
+// re-exported here — import the modules for those.
+pub use components::{
+    ComponentKBConfig, KnowledgeRetrievalCompConfig, KnowledgeRetrievalComponent,
+};
 pub use config::{CompIOConfig, ExceptionConfig, NodeSpec, WorkflowConfig, WorkflowSpec};
 pub use engine::{
     auto_complete_abilities, build_edge_topology, complete_stream_source_groups,
