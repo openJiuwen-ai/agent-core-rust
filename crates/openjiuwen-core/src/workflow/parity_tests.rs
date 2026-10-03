@@ -5164,3 +5164,144 @@ async fn end_stream_with_mutually_exclusive_branch_stream_inputs_picks_the_route
         );
     }
 }
+
+/// `test_workflow.py:1430 test_workflow_with_loop_component_multi_abilities`
+/// — a loop body whose round output is consumed **twice at once**: once as a
+/// batch edge and once as a stream edge into a collect node.
+///
+/// ```text
+/// s -> l -> e            l's body:
+///                        1 --> 2 - -+
+///                        |         +--> 4
+///                        +-- 3 - -+
+/// ```
+///
+/// The body's `1` is a plain identity (`CommonNode`), so both of its faces
+/// carry the same value: the batch edge `1 -> 2` hands `{"result": item}` to
+/// `2`, and the **stream** edge `1 =stream> 3` hands the same `result` leaf to
+/// `3` — a `CollectCompNode` (`comp_ability=[collect]`) whose
+/// `stream_inputs_schema {"value": "${1.result}"}` makes each chunk a raw
+/// number, so `3` sums the round's single item back into `{"value": item}`.
+/// `4` merges the two faces as `result1` (batch) / `result2` (stream) and the
+/// loop's output callback accumulates one entry per round for each.
+///
+/// Because `1.result`, `2.result` and `3.value` all reduce to the item, both
+/// loops over `[1, 2, 3]` return the same `[1, 2, 3]` — which is exactly what
+/// the Python assertion pins (`result1` proves the batch face ran, `result2`
+/// proves the collect face did).
+#[tokio::test]
+async fn workflow_with_loop_component_multi_abilities_collects_and_forwards_each_round() {
+    let mut group = LoopGroup::new();
+    group
+        .add_workflow_comp(
+            "1",
+            &CommonNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"result": "${l.item}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add 1");
+    group
+        .add_workflow_comp(
+            "2",
+            &CommonNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"result": "${1.result}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add 2");
+    group
+        .add_workflow_comp(
+            "3",
+            &CollectCompNode,
+            AddWorkflowCompArgs {
+                stream_inputs_schema: Some(json!({"value": "${1.result}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add 3");
+    group
+        .add_workflow_comp(
+            "4",
+            &CommonNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"result1": "${2.result}", "result2": "${3.value}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add 4");
+    group.start_comp("1").expect("start 1");
+    group.end_comp("4").expect("end 4");
+    group
+        .add_connection(EdgeSource::Single("1".to_string()), "2")
+        .expect("1 -> 2");
+    group.add_stream_connection("1", "3").expect("1 =stream> 3");
+    group
+        .add_connection(EdgeSource::Single("2".to_string()), "4")
+        .expect("2 -> 4");
+    group
+        .add_connection(EdgeSource::Single("3".to_string()), "4")
+        .expect("3 -> 4");
+
+    let loop_comp = LoopComponent::new(
+        Arc::new(group),
+        json!({"result1": "${4.result1}", "result2": "${4.result2}"}),
+    )
+    .expect("loop component");
+
+    let mut flow = Workflow::new(WorkflowCard {
+        id: "test_workflow_with_loop_component_multi_abilities".to_string(),
+        ..Default::default()
+    });
+    flow.set_start_comp(
+        "s",
+        &IdentityNode,
+        Some(json!({"a": "${input_array}"})),
+        None,
+        None,
+    )
+    .expect("set start");
+    flow.set_end_comp(
+        "e",
+        &IdentityNode,
+        Some(json!({"result1": "${l.result1}", "result2": "${l.result2}"})),
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("set end");
+    flow.add_workflow_comp(
+        "l",
+        &loop_comp,
+        AddWorkflowCompArgs {
+            inputs_schema: Some(json!({
+                "loop_type": "array",
+                "loop_array": {"item": "${s.a}"},
+            })),
+            ..Default::default()
+        },
+    )
+    .expect("add l");
+    flow.add_connection(EdgeSource::Single("s".to_string()), "l")
+        .expect("s -> l");
+    flow.add_connection(EdgeSource::Single("l".to_string()), "e")
+        .expect("l -> e");
+
+    let out = flow
+        .invoke(
+            json!({"input_array": [1, 2, 3]}),
+            create_workflow_session(),
+            None,
+        )
+        .await
+        .expect("loop completes");
+    assert_eq!(out.state, WorkflowExecutionState::Completed);
+    assert_eq!(
+        out.result,
+        json!({"result1": [1, 2, 3], "result2": [1, 2, 3]})
+    );
+}
