@@ -128,6 +128,21 @@ pub trait Tool: Send + Sync {
     fn as_mcp_task_tool(&self) -> Option<&crate::tools::mcp::McpTaskToolHandle> {
         None
     }
+
+    /// Promoted `isinstance(tool, RestfulApi)` — the switch
+    /// `ToolExecutable._post_process_tool_result` reads its result dialect
+    /// through (`tool_comp.py:92`). Default `false`; `RestfulApi` overrides to
+    /// `true`.
+    ///
+    /// **Answers a `bool`, not the type**: `RestfulApi` lives in the
+    /// crate-private `tools::service_api` subtree (the `tools` facade does not
+    /// export it), and lending a crate-private type out of a public trait
+    /// method would leak it. The `as_mcp_tool` shape above is available because
+    /// `McpTool` is public. The caller only needs the branch choice, which is
+    /// exactly what `isinstance` gave upstream. (C36.1)
+    fn is_restful_api(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

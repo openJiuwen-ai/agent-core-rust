@@ -81,6 +81,10 @@ pub use components::{
 pub use components::{
     ComponentKBConfig, KnowledgeRetrievalCompConfig, KnowledgeRetrievalComponent,
 };
+// `components/tool` (C36.1) — Python `workflow/__init__.py:55` exports exactly
+// the pair at the package root; C36.2 adds the 12 `tool/http` names
+// (`workflow/__init__.py:56-67`).
+pub use components::{ToolComponent, ToolComponentConfig};
 pub use config::{CompIOConfig, ExceptionConfig, NodeSpec, WorkflowConfig, WorkflowSpec};
 pub use engine::{
     auto_complete_abilities, build_edge_topology, complete_stream_source_groups,

@@ -26,8 +26,11 @@
 //! - [`resource`] (C35) — `components/resource/`: the RAG / memory
 //!   components, whose upstream `retrieval` and `memory` subsystems arrive as
 //!   injected traits (the module's own docs carry the rule).
-//! - C36 — `components/tool/`, then the remaining concrete components, in
-//!   upstream dependency order (see the plan table in the handover doc).
+//! - [`tool`] (C36) — `components/tool/`: the `ToolComponent` node that runs an
+//!   injected [`Tool`](crate::tools::tool_card::Tool) and maps its result back
+//!   into the node's output dialect (C36.1), plus the `http` package C36.2.
+//! - C37-C39 — the remaining concrete components, in upstream dependency order
+//!   (see the plan table in the handover doc).
 //!
 //! # Dependency direction
 //!
@@ -44,6 +47,7 @@ pub mod condition;
 pub mod flow;
 pub mod llm;
 pub mod resource;
+pub mod tool;
 
 pub use base::{ComponentAbility, ComponentConfig, ComponentState, WorkflowComponentMetadata};
 pub use component::{
@@ -83,4 +87,10 @@ pub use resource::retrieval_backend::{
     DistanceMetric, EmbeddingConfig, KnowledgeBaseConfig, KnowledgeBaseHandle,
     KnowledgeBaseIndexType, KnowledgeBaseRequest, KnowledgeRetrievalBackend,
     MultiKBRetrievalResult, RetrievalConfig, StoreType, VectorStoreConfig,
+};
+// `components/tool` (C36.1) — Python `workflow/__init__.py:55` re-exports the
+// pair at the `workflow` package root; the I/O models ride along here so
+// `workflow.rs` can name the pair in one hop (the resource-block arrangement).
+pub use tool::{
+    ToolComponent, ToolComponentConfig, ToolComponentInput, ToolComponentOutput, ToolExecutable,
 };
