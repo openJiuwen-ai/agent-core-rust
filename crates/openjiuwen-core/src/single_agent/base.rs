@@ -15,6 +15,16 @@ use crate::single_agent::rail::{
 };
 use crate::single_agent::skills::GitHubTree;
 
+/// Factory that produces a fresh agent instance (mirrors Java
+/// `Supplier<Agent>` / Python `AgentProvider`, i.e. the zero-arg callable
+/// convention the registries actually store).
+///
+/// Lives here — next to [`BaseAgent`] and [`AgentCard`] — rather than in
+/// `runner::resource` where it was first needed: the only types it names are
+/// this layer's, and the `GlobalAgentRegistry` port (a lower layer) has to
+/// spell the factory type without naming `crate::runner`.
+pub type AgentFactory = Arc<dyn Fn() -> Box<dyn BaseAgent> + Send + Sync>;
+
 /// Base agent trait — the core interface for all agents.
 ///
 /// Rust port of Java `com.openjiuwen.core.singleagent.BaseAgent` (abstract

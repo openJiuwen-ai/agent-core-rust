@@ -89,10 +89,9 @@ impl Runner {
         RESOURCE_MGR
             .get_or_init(|| {
                 let mgr = Arc::new(RwLock::new(ResourceMgr::new()));
-                // 单实例两槽：global_tool_registry / global_model_registry 与
+                // 单次三槽：global_resource_registry 的 tools/models/agents 视图与
                 // 本函数持同一 Arc，端口读路径与 runner 写路径看到同一份注册表。
-                crate::global_tool_registry::init(mgr.clone());
-                crate::global_model_registry::init(mgr.clone());
+                crate::global_resource_registry::init(mgr.clone());
                 mgr
             })
             .clone()
@@ -154,8 +153,9 @@ impl Runner {
         Self::started_flag().store(true, Ordering::SeqCst);
 
         // Initialize the resource manager (java start() builds resourceMgr):
-        // also installs the global_tool_registry port slot, so port consumers
-        // are safe even when the host never calls `Runner::global()` directly.
+        // also installs the global_resource_registry port slots, so port
+        // consumers are safe even when the host never calls `Runner::global()`
+        // directly.
         Self::global();
 
         // Register the built-in checkpointer providers once per process, so

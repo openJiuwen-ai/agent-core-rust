@@ -205,8 +205,14 @@ fn remove_tagged_entry<T>(
 
 /// Factory that produces a fresh agent instance (mirrors Java
 /// `Supplier<Agent>`). Each `runAgent` call invokes the factory to obtain an
-/// owned agent; the registry itself never invokes it - dispatch (step 2) does.
-pub type AgentFactory = Arc<dyn Fn() -> Box<dyn BaseAgent> + Send + Sync>;
+/// owned agent; the registry itself never invokes it (except
+/// `GlobalAgentRegistry::get_agent`, which is the Python `get_agent`
+/// "build an instance" path) - dispatch (step 2) does.
+///
+/// Defined in `single_agent::base` (next to `BaseAgent` / `AgentCard`) and
+/// re-exported here so `runner`'s existing paths keep working; the port file
+/// must spell the type without naming `crate::runner`.
+pub use crate::single_agent::base::AgentFactory;
 
 /// A registered agent: its identity card + the factory that builds instances.
 #[derive(Clone)]
@@ -1074,9 +1080,9 @@ impl Default for ResourceMgr {
 }
 
 
-/// Read-only tool-query port impl — lets `global_tool_registry` serve the
+/// Tool-view port impl — lets `global_resource_registry::tools` serve the
 /// same `ResourceMgr` instance without callers depending on `runner`.
-impl crate::global_tool_registry::GlobalToolRegistry for ResourceMgr {
+impl crate::global_resource_registry::GlobalToolRegistry for ResourceMgr {
     fn get_tool(&self, name: &str) -> Option<Arc<dyn Tool>> {
         ResourceMgr::get_tool(self, name)
     }
@@ -1093,14 +1099,32 @@ impl crate::global_tool_registry::GlobalToolRegistry for ResourceMgr {
     fn get_mcp_tool(&self, tool_name: &str, server_id: &str) -> Option<Arc<dyn Tool>> {
         ResourceMgr::get_mcp_tool(self, tool_name, server_id)
     }
+
+    fn add_tool_with_tag(&mut self, tool: Arc<dyn Tool>, tag: &str) {
+        ResourceMgr::add_tool_with_tag(self, tool, tag)
+    }
 }
 
-/// Read-only model-query port impl — lets `global_model_registry` serve the
+/// Model-view port impl — lets `global_resource_registry::models` serve the
 /// same `ResourceMgr` instance without callers depending on `runner`
 /// (workflow's LLM components resolve `model_id` through the port).
-impl crate::global_model_registry::GlobalModelRegistry for ResourceMgr {
+impl crate::global_resource_registry::GlobalModelRegistry for ResourceMgr {
     fn get_model(&self, id: &str) -> Option<Arc<crate::models::model::Model>> {
         ResourceMgr::get_model(self, id)
+    }
+}
+
+/// Agent-view port impl — the multi_agent registration/resolution面. Same
+/// `ResourceMgr`, third view: `add_agent` writes the `agents` slot,
+/// `get_agent` builds an instance out of the stored card + factory (Python
+/// `ResourceMgr.get_agent` is likewise the "give me an agent instance" path).
+impl crate::global_resource_registry::GlobalAgentRegistry for ResourceMgr {
+    fn add_agent(&mut self, card: AgentCard, factory: AgentFactory, tag: &str) {
+        ResourceMgr::add_agent(self, card, factory, tag)
+    }
+
+    fn get_agent(&self, id: &str) -> Option<Box<dyn BaseAgent>> {
+        ResourceMgr::get_agent_by_id(self, id).map(|entry| entry.build())
     }
 }
 

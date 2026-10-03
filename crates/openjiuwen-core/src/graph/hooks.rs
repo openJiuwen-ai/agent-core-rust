@@ -10,15 +10,16 @@
 //! back into `runner`") the graph engine cannot depend on it directly.
 //!
 //! So the engine talks to this port instead, and `Runner` installs a bridge.
-//! This mirrors the existing `crate::global_tool_registry` precedent (a
-//! process-global slot, `OnceLock` + idempotent install).
+//! This mirrors the `crate::global_resource_registry` precedent (process-global
+//! slots, `OnceLock` + idempotent install, `None` when uninstalled).
 //!
-//! # Difference from `global_tool_registry`
+//! # Difference from `global_resource_registry`
 //!
-//! [`hooks`] returns `None` when nothing is installed, whereas
-//! `global_tool_registry::global()` panics. The engine must be able to run in
-//! unit tests without a `Runner`, so "no hooks" is a normal state that falls
-//! back to defaults — not an error.
+//! None in kind — both return `None` when nothing is installed. (Before the
+//! multi_agent batch, `global_tool_registry::global()` was the one port that
+//! panicked; it was unified to `Option` in that batch, M02.) The engine must be
+//! able to run in unit tests without a `Runner`, so "no hooks" is a normal
+//! state that falls back to defaults — not an error.
 
 use std::sync::{Arc, OnceLock};
 
@@ -86,8 +87,8 @@ static HOOKS: OnceLock<Arc<dyn GraphHooks>> = OnceLock::new();
 
 /// The installed hooks, or `None` if none were installed.
 ///
-/// Unlike `global_tool_registry::global()`, this does **not** panic: the engine
-/// treats "no hooks" as "no observers" and takes its default path.
+/// Same shape as `global_resource_registry`'s views: the engine treats "no
+/// hooks" as "no observers" and takes its default path.
 pub fn hooks() -> Option<Arc<dyn GraphHooks>> {
     HOOKS.get().cloned()
 }
@@ -95,7 +96,7 @@ pub fn hooks() -> Option<Arc<dyn GraphHooks>> {
 /// Install the hooks (idempotent — repeats are ignored).
 ///
 /// Called by `Runner` during initialization, alongside
-/// `global_tool_registry::init`.
+/// `global_resource_registry::init`.
 pub fn install(hooks: Arc<dyn GraphHooks>) {
     let _ = HOOKS.set(hooks);
 }

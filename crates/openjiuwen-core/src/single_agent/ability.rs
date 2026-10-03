@@ -411,11 +411,18 @@ impl AbilityManager for BaseAbilityManager {
             let tool: Option<Arc<dyn Tool>> = if let Some(t) = self.tool_instances.get(tool_name) {
                 Some(Arc::clone(t))
             } else if self.allow_global_tools {
-                // Hold the read guard only long enough to clone the Arc, then
-                // drop it before invoking (never await while holding the lock).
-                let mgr = crate::global_tool_registry::global();
-                let guard = mgr.read().await;
-                guard.get_tool(tool_name)
+                // `None` = no runner started yet — Python's `Runner.resource_mgr`
+                // unset. Same shape as "tool not in the registry": fall through
+                // to the caller's "Tool '<name>' not found" branch.
+                match crate::global_tool_registry::global() {
+                    Some(mgr) => {
+                        // Hold the read guard only long enough to clone the Arc,
+                        // then drop it before invoking (never await under the lock).
+                        let guard = mgr.read().await;
+                        guard.get_tool(tool_name)
+                    }
+                    None => None,
+                }
             } else {
                 None
             };
@@ -501,13 +508,19 @@ impl AbilityManager for BaseAbilityManager {
         let tool: Option<Arc<dyn Tool>> = if let Some(t) = self.tool_instances.get(tool_name) {
             Some(Arc::clone(t))
         } else if self.allow_global_tools {
-            let mgr = crate::global_tool_registry::global();
-            let guard = mgr.read().await;
-            // java honors a `tag` for tagged lookups; the rust ResourceMgr
-            // `get_tool` is name-only (tag dispatch not sunk), so the tag is
-            // documented-ignored here.
-            let _ = tag;
-            guard.get_tool(tool_name)
+            // `None` = no runner started yet; same as "not registered", so the
+            // caller's `Ability not found in resource_mgr` error below covers it.
+            match crate::global_tool_registry::global() {
+                Some(mgr) => {
+                    let guard = mgr.read().await;
+                    // java honors a `tag` for tagged lookups; the rust ResourceMgr
+                    // `get_tool` is name-only (tag dispatch not sunk), so the tag is
+                    // documented-ignored here.
+                    let _ = tag;
+                    guard.get_tool(tool_name)
+                }
+                None => None,
+            }
         } else {
             None
         };
