@@ -1937,6 +1937,41 @@ mod tests {
         }
     }
 
+    /// `mock_nodes.py:81` `StreamNode` — emits each of `datas` as a **custom**
+    /// stream frame and then returns its inputs unchanged.
+    ///
+    /// Python paces the frames with a 5 ms `asyncio.sleep` so a live consumer
+    /// can interleave (its own comment notes the pacing is never asserted on,
+    /// only the chunks and their order). The Rust test collects chunks in the
+    /// sink inside the same task, so emission order already *is* the delivery
+    /// order and the sleep would only slow the suite down.
+    #[derive(Clone)]
+    struct StreamNode {
+        datas: Vec<Value>,
+    }
+
+    #[async_trait::async_trait]
+    impl ComponentExecutable for StreamNode {
+        async fn invoke(
+            &self,
+            inputs: Value,
+            session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<Value, BaseError> {
+            for data in &self.datas {
+                let frame = data.as_object().cloned().unwrap_or_default();
+                session.write_custom_stream(frame)?;
+            }
+            Ok(inputs)
+        }
+    }
+
+    impl ComponentComposable for StreamNode {
+        fn to_executable(&self) -> Arc<dyn Executable> {
+            Arc::new(self.clone())
+        }
+    }
+
     /// `mock_nodes.py:287` `AddTenNode` — `{"result": source + 10}`. Python's
     /// `check_map` arm (an assertion helper) is not exercised by
     /// `test_workflow_with_branch`, so the port keeps only the arithmetic.
@@ -5905,5 +5940,82 @@ mod tests {
             .expect("loop completes");
         assert_eq!(out.state, WorkflowExecutionState::Completed);
         assert_eq!(out.result, json!({"array_result": [14], "user_var": 12}));
+    }
+
+    /// `test_workflow.py:586 test_simple_stream_workflow` — the first of the
+    /// custom-streaming family. `start -> a -> end`, where `a` is a
+    /// [`StreamNode`] that writes its two `datas` entries as custom frames
+    /// while `invoke` runs.
+    ///
+    /// Python iterates `flow.stream(...)` with **no** `stream_modes`
+    /// argument and filters on `isinstance(chunk, CustomSchema)`, asserting
+    /// each frame in order: `{"id": 1, "data": "1"}` then `{"id": 2, "data":
+    /// "2"}`. The default mode set is Output + Trace + Custom, so the custom
+    /// writer exists; the Rust test asks for the same default (`None`) and
+    /// filters frames on the `"custom"` type, which is the tag
+    /// [`NodeSessionApi::write_custom_stream`] puts on them.
+    #[tokio::test]
+    async fn simple_stream_workflow_yields_the_nodes_custom_frames_in_order() {
+        let mut flow = Workflow::new(WorkflowCard::default());
+        flow.set_start_comp(
+            "start",
+            &IdentityNode,
+            Some(json!({"a": "${a}", "b": "${b}", "c": 1, "d": [1, 2, 3]})),
+            None,
+            None,
+        )
+        .expect("set start");
+        flow.add_workflow_comp(
+            "a",
+            &StreamNode {
+                datas: vec![json!({"id": 1, "data": "1"}), json!({"id": 2, "data": "2"})],
+            },
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"aa": "${start.a}", "ac": "${start.c}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add a");
+        flow.set_end_comp(
+            "end",
+            &IdentityNode,
+            Some(json!({"result": "${a.aa}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        for (source, target) in [("start", "a"), ("a", "end")] {
+            flow.add_connection(EdgeSource::Single(source.to_string()), target)
+                .expect("connection");
+        }
+
+        let chunks: Arc<Mutex<Vec<OutputSchema>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = chunks.clone();
+        flow.stream(
+            json!({"a": 1, "b": "haha"}),
+            create_workflow_session(),
+            None,
+            None,
+            move |chunk| {
+                sink.lock().expect("lock").push(chunk);
+            },
+        )
+        .await
+        .expect("stream completes");
+
+        let custom: Vec<Value> = chunks
+            .lock()
+            .expect("lock")
+            .iter()
+            .filter(|chunk| chunk.type_ == "custom")
+            .map(|chunk| chunk.payload.clone())
+            .collect();
+        assert_eq!(
+            custom,
+            vec![json!({"id": 1, "data": "1"}), json!({"id": 2, "data": "2"})]
+        );
     }
 }
