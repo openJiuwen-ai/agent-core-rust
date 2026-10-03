@@ -88,6 +88,7 @@ use std::time::Duration;
 
 use async_stream::stream;
 use async_trait::async_trait;
+use indexmap::IndexMap;
 use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio::sync::{Mutex as TokioMutex, Notify};
@@ -628,10 +629,10 @@ impl StreamProcessor {
     /// Falsy schema → the empty map (Python `if not schema: return {}`).
     pub fn generator(&self, schema: Option<&Value>, cb: Option<StreamCb>) -> InputValue {
         let Some(schema) = schema else {
-            return InputValue::Map(BTreeMap::new());
+            return InputValue::Map(IndexMap::new());
         };
         self.build_stream_input(schema, &mut Vec::new(), &cb)
-            .unwrap_or(InputValue::Map(BTreeMap::new()))
+            .unwrap_or(InputValue::Map(IndexMap::new()))
     }
 
     /// The `extract_leaf_nodes` → `_create_generator` → `rebuild_dict`
@@ -646,7 +647,7 @@ impl StreamProcessor {
     ) -> Option<InputValue> {
         match schema {
             Value::Object(map) => {
-                let mut built = BTreeMap::new();
+                let mut built = IndexMap::new();
                 for (key, value) in map {
                     path.push(key.clone());
                     if let Some(input) = self.build_stream_input(value, path, cb) {

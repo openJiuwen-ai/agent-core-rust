@@ -18,11 +18,11 @@
 //!   The Rust trait returns `Result`, so every one of those becomes
 //!   [`condition_error`](super::condition::condition_error) carrying the
 //!   Python message text verbatim.
-//! - Key iteration order is Python insertion order upstream and
-//!   `serde_json::Map`'s sorted order here (the crate-wide divergence noted in
-//!   `session/state_traits.rs`). Only observable when *several* arrays run dry
-//!   at the same index — the early `False` is the same either way, and the
-//!   emitted update map is compared as a dict.
+//! - Key iteration order is Python insertion order, and `serde_json::Map` is
+//!   `IndexMap`-backed here (the workspace enables `serde_json`'s
+//!   `preserve_order`), so the two agree. It could only be observable when
+//!   *several* arrays run dry at the same index — the early `False` is the
+//!   same either way, and the emitted update map is compared as a dict.
 
 use std::sync::Arc;
 

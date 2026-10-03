@@ -32,9 +32,11 @@
 //! - **`dict` → `IndexMap`.** Python's insertion order is load-bearing: the
 //!   renderer allocates `node_N` ids by walking `graph.nodes.values()`
 //!   (`drawable.py:248`, `:281`), so node numbering follows insertion order.
-//!   `serde_json::Map` is `BTreeMap`-backed and would sort the keys
-//!   alphabetically; `IndexMap` is the crate's existing dict-insertion-order
-//!   carrier (`workflow_config.py`'s maps use it for the same reason).
+//!   `serde_json::Map` is `IndexMap`-backed now that the workspace enables
+//!   `serde_json`'s `preserve_order`, but `nodes` is a typed map holding
+//!   `DrawableNode` values, not a `Value` leaf — so it still carries the order
+//!   with the crate's dedicated dict-insertion-order carrier, as the other
+//!   typed maps (`workflow_config.py`'s) do.
 
 use indexmap::IndexMap;
 

@@ -2244,12 +2244,15 @@ mod tests {
 
         let request = server.last_request();
         let head = request.split("\r\n\r\n").next().unwrap_or_default();
-        // `serde_json::Map` is a `BTreeMap` here, so the keys arrive sorted;
-        // array values repeat the key in order. Spaces are `+` (both
-        // `serde_urlencoded` and `yarl`, which `aiohttp` routes `params=`
-        // through, form-encode the query that way).
+        // Key order is Python's: `serde_json`'s `preserve_order` feature makes
+        // `Value::Object` an `IndexMap`, so the query keeps the declared order
+        // — Python hands the dict straight to `aiohttp`'s `params=` (:284),
+        // which `yarl` renders in dict insertion order. Array values repeat
+        // the key in order. Spaces are `+` (both `serde_urlencoded` and
+        // `yarl`, which `aiohttp` routes `params=` through, form-encode the
+        // query that way).
         assert!(
-            head.starts_with("POST /post?list=1&list=2&q=hello+world HTTP/1.1"),
+            head.starts_with("POST /post?q=hello+world&list=1&list=2 HTTP/1.1"),
             "{head}"
         );
         assert!(head.contains("content-type: application/json"), "{head}");

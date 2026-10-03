@@ -24,16 +24,16 @@ use super::model_call_id_build_request_params::format_wire_in;
 /// order (`role` → `content` → `tool_calls` → `tool_call_id` → `name` →
 /// `reasoning_content`), as a JSON **string**.
 ///
-/// The ordering matters beyond cosmetics: `serde_json`'s default `Map` is a
-/// `BTreeMap`, so `Value` / `json!` output sorts keys alphabetically
-/// (`content` before `role`), while Java's
-/// `BaseModelClient.convertMessagesToDict` uses a `LinkedHashMap` and emits
-/// `role` first. The demo-eval-log-parser extracts the user message from
-/// `Before request chat model` logs with the regex `"role":"user","content":...`
-/// — it matches only when `role` precedes `content`, so alphabetical output
-/// yields `(no user message)`. Deriving `Serialize` on these structs and
-/// writing straight to a string (bypassing `serde_json::Value`) preserves
-/// declaration order.
+/// The ordering matters beyond cosmetics: the
+/// `BaseModelClient.convertMessagesToDict` reference uses a `LinkedHashMap` and
+/// emits `role` first, and the demo-eval-log-parser extracts the user message
+/// from `Before request chat model` logs with the regex
+/// `"role":"user","content":...` — it matches only when `role` precedes
+/// `content`. `serde_json::Map` is `IndexMap`-backed workspace-wide
+/// (`preserve_order`), so `Value` / `json!` would keep insertion order too;
+/// deriving `Serialize` on these structs and writing straight to a string
+/// (bypassing `serde_json::Value`) is kept because it pins the field order at
+/// the type level, independent of that feature.
 /// Convert messages to the OpenAI-compatible request `messages` array —
 /// mirrors java `BaseModelClient.convertMessagesToDict`.
 ///
@@ -1134,9 +1134,10 @@ mod tests {
     #[test]
     fn messages_to_log_json_keeps_java_field_order() {
         // Java `BaseModelClient.convertMessagesToDict` emits `role` before
-        // `content` (LinkedHashMap insertion order). serde_json's default
-        // BTreeMap would sort `content` first; the demo log parser's
-        // `"role":"user","content":...` regex depends on this order.
+        // `content` (LinkedHashMap insertion order), which the demo log
+        // parser's `"role":"user","content":...` regex depends on. The derive
+        // pins that order at the type level rather than relying on
+        // `serde_json::Map`'s insertion order.
         let msg = BaseMessage {
             role: "user".to_string(),
             content: serde_json::Value::String("导航去陆家嘴".to_string()),

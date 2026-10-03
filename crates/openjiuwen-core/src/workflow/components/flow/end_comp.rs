@@ -68,9 +68,9 @@
 //!   renderer) always drain to the end.
 //! - **`extract_leaf_nodes` is re-expressed over [`InputValue`]**
 //!   (`leaf_nodes`): falsy leaves are dropped at *every* depth (Python's
-//!   `if not data`, dict_utils.py:64), and the walk order is the `BTreeMap`'s
-//!   key order where Python uses dict insertion order (a C17-level choice of
-//!   [`InputValue`], not this file's).
+//!   `if not data`, dict_utils.py:64), and the walk order is the schema's
+//!   **declaration order** — [`InputValue::Map`] is insertion-ordered to
+//!   match Python's dict (see [`crate::graph::executable`]).
 //! - **`string.Template.safe_substitute`** (472-482) is re-implemented as a
 //!   hand scanner ([`safe_substitute`]) rather than through `regex`: same
 //!   `$name` / `${name}` / `$$` grammar with ASCII identifiers. Substituted
@@ -992,7 +992,7 @@ enum InputLeaf {
 /// Python `dict_utils.extract_leaf_nodes` over the streaming input tree:
 /// recurse maps/arrays, drop every falsy leaf (`if not data`, dict_utils.py:64
 /// — including `0`, `""`, `false`, `{}`, `[]`), and key the result by
-/// [`format_path`]. Order is the `BTreeMap`'s (module docs).
+/// [`format_path`]. Order is the schema's declaration order (module docs).
 fn leaf_nodes(input: InputValue, path: &mut Vec<String>, out: &mut Vec<(String, InputLeaf)>) {
     match input {
         InputValue::Value(value) => {
@@ -1394,7 +1394,7 @@ impl WorkflowComponent for End {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
+    use indexmap::IndexMap;
 
     use crate::session::internal::NodeSession;
     use crate::workflow::components::condition::testing::mock_session;
@@ -1786,7 +1786,7 @@ mod tests {
         // end_comp.py:163-171, `test_end.py:~250` (no streaming/no template):
         // the leaves of the streaming input become `{path: value}` frames.
         let end = End::default();
-        let inputs = InputValue::Map(BTreeMap::from([
+        let inputs = InputValue::Map(IndexMap::from([
             ("a".to_string(), InputValue::Value(json!(1))),
             ("b".to_string(), InputValue::Value(json!(2))),
         ]));
@@ -1811,13 +1811,13 @@ mod tests {
         let end = End::default();
         let stream_input: GraphStream<Value> =
             Box::pin(futures::stream::iter(vec![Ok(json!(1)), Ok(json!(2))]));
-        let inputs = InputValue::Map(BTreeMap::from([
+        let inputs = InputValue::Map(IndexMap::from([
             ("zero".to_string(), InputValue::Value(json!(0))),
             ("blank".to_string(), InputValue::Value(json!(""))),
             ("empty".to_string(), InputValue::Value(json!({}))),
             (
                 "nested".to_string(),
-                InputValue::Map(BTreeMap::from([(
+                InputValue::Map(IndexMap::from([(
                     "inner".to_string(),
                     InputValue::Value(json!("kept")),
                 )])),
@@ -1849,7 +1849,7 @@ mod tests {
         let end = end_with_template("渲染结果:{{param1}},{{param2}}");
         let param1: GraphStream<Value> =
             Box::pin(futures::stream::iter(vec![Ok(json!("你好"))]));
-        let inputs = InputValue::Map(BTreeMap::from([
+        let inputs = InputValue::Map(IndexMap::from([
             ("param1".to_string(), InputValue::Stream(param1)),
             ("param2".to_string(), InputValue::Value(json!("杭州"))),
         ]));
@@ -1878,7 +1878,7 @@ mod tests {
     async fn collect_without_template_gathers_the_chunks() {
         // end_comp.py:193-202, `test_end.py:245` (no streaming/no template).
         let end = End::default();
-        let inputs = InputValue::Map(BTreeMap::from([
+        let inputs = InputValue::Map(IndexMap::from([
             ("a".to_string(), InputValue::Value(json!(1))),
             ("b".to_string(), InputValue::Value(json!(2))),
         ]));
@@ -1886,23 +1886,23 @@ mod tests {
         assert_eq!(out, json!({"output": [{"a": 1}, {"b": 2}]}));
 
         // A generator leaf contributes one chunk per frame, in order, and the
-        // chunk order follows the `BTreeMap` walk (`const` < `value`; Python's
-        // dict insertion order, module docs).
+        // leaf walk follows the schema's declaration order (`value` before
+        // `const`, matching Python's dict insertion order — module docs).
         let value: GraphStream<Value> =
             Box::pin(futures::stream::iter(vec![Ok(json!(1)), Ok(json!(2))]));
-        let inputs = InputValue::Map(BTreeMap::from([
+        let inputs = InputValue::Map(IndexMap::from([
             ("value".to_string(), InputValue::Stream(value)),
             ("const".to_string(), InputValue::Value(json!("x"))),
         ]));
         let out = end.collect(inputs, node_api(&[]), None).await.expect("collect");
         assert_eq!(
             out,
-            json!({"output": [{"const": "x"}, {"value": 1}, {"value": 2}]})
+            json!({"output": [{"value": 1}, {"value": 2}, {"const": "x"}]})
         );
 
         // No leaves at all still wraps an empty chunk list.
         let out = end
-            .collect(InputValue::Map(BTreeMap::new()), node_api(&[]), None)
+            .collect(InputValue::Map(IndexMap::new()), node_api(&[]), None)
             .await
             .expect("collect");
         assert_eq!(out, json!({"output": []}));
@@ -1912,7 +1912,7 @@ mod tests {
     async fn collect_with_template_renders_the_batch_response() {
         // end_comp.py:191-192: collect routes through the batch renderer.
         let end = end_with_template("输出:{{a}}{{op}}{{b}}={{result}}");
-        let inputs = InputValue::Map(BTreeMap::from([
+        let inputs = InputValue::Map(IndexMap::from([
             ("a".to_string(), InputValue::Value(json!(1))),
             ("op".to_string(), InputValue::Value(json!("+"))),
             ("b".to_string(), InputValue::Value(json!(2))),
@@ -1996,11 +1996,11 @@ mod tests {
         // `End.transform`'s input shape: the generators move to the side table
         // keyed by `format_path`, the skeleton keeps the structure.
         let frames: GraphStream<Value> = Box::pin(futures::stream::iter(vec![Ok(json!(7))]));
-        let inputs = RenderInputs::from_input_value(InputValue::Map(BTreeMap::from([
+        let inputs = RenderInputs::from_input_value(InputValue::Map(IndexMap::from([
             ("n".to_string(), InputValue::Stream(frames)),
             (
                 "a".to_string(),
-                InputValue::Map(BTreeMap::from([(
+                InputValue::Map(IndexMap::from([(
                     "b".to_string(),
                     InputValue::Value(json!(1)),
                 )])),
@@ -2028,7 +2028,7 @@ mod tests {
         // render never took.
         let frames: GraphStream<Value> =
             Box::pin(futures::stream::iter(vec![Ok(json!(1)), Ok(json!(2))]));
-        let mut inputs = RenderInputs::from_input_value(InputValue::Map(BTreeMap::from([(
+        let mut inputs = RenderInputs::from_input_value(InputValue::Map(IndexMap::from([(
             "value".to_string(),
             InputValue::Stream(frames),
         )])));

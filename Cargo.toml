@@ -21,7 +21,12 @@ rust-version = "1.75"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# preserve_order: 让 `Value::Object` 用 IndexMap 而不是 BTreeMap，保住**插入序**
+# ——Python 的 `dict` 有序，而 schema（`inputs_schema`/`stream_inputs_schema`）
+# 的键序是**可观测行为**：流式 `End` 逐叶出帧的顺序就是 schema 的声明序
+# （`test_workflow.py:959`）。不启用时 `json!{...}` 构造即被字典序排掉，信息
+# 不可恢复。与下面 indexmap 的注释同一动机。
+serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["full"] }
 # tokio-util: CancellationToken —— 图引擎的协作式取消。
 # Python 用 asyncio.Task.cancel()（CancelledError 在 await 点抛出）；Rust 由

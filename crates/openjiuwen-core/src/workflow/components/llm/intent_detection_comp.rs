@@ -62,10 +62,10 @@
 //!   class, `['分类0', '分类1']` for the category list) — the one place in this
 //!   package where Python's `repr` matters, hence the dedicated helper rather
 //!   than `llm_comp.rs`'s JSON-container fallback.
-//! - **`serde_json::Map` is a `BTreeMap`** → the dumped output object is
-//!   key-sorted (`category_name`, `classification_id`, `reason`) where pydantic
-//!   emits declaration order (same divergence as `llm_comp.rs` /
-//!   `models/prompt.rs`).
+//! - **`serde_json::Map` is `IndexMap`-backed** (the workspace enables
+//!   `serde_json`'s `preserve_order`) → the dumped output object keeps
+//!   insertion order, so the fields land in declaration order just as
+//!   pydantic's `model_dump` emits them.
 //! - **Logging.** Python's `workflow_logger.info(..., event_type=…, metadata={…})`
 //!   becomes `log::info!(target: "openjiuwen::workflow", …)` with the event and
 //!   metadata flattened into the message (C34.2's convention; the crate has no
@@ -489,8 +489,8 @@ impl Default for IntentDetectionOutput {
 
 impl IntentDetectionOutput {
     /// Python `model_dump(exclude_defaults=True)` (intent_detection_comp.py:333):
-    /// only the fields differing from the model defaults, key-sorted (the
-    /// `BTreeMap` divergence).
+    /// only the fields differing from the model defaults, in insertion order
+    /// (`serde_json::Map` is `IndexMap`-backed).
     pub fn model_dump_exclude_defaults(&self) -> Value {
         let defaults = Self::default();
         let mut map = Map::new();

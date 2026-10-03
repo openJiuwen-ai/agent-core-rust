@@ -12,8 +12,9 @@
 //! each method placed in the trait that *declares* it (inherited methods are
 //! not repeated in subtrait impls).
 //!
-//! Map type: `serde_json::Map` (BTreeMap-backed; see `utils.rs` for the
-//! documented key-order divergence from Java's `LinkedHashMap`). `synchronized`
+//! Map type: `serde_json::Map` (`IndexMap`-backed — the workspace enables
+//! `serde_json`'s `preserve_order`, so key order is insertion order, as Java's
+//! `LinkedHashMap` and Python's `dict` are; see `utils.rs`). `synchronized`
 //! -> `Mutex` interior mutability; all trait methods take `&self`. Java's
 //! `deepCopy`/`deepCopyMap` collapse to `Value`/`Map::clone` (serde Clone is
 //! recursive deep copy).

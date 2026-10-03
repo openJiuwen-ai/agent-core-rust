@@ -49,11 +49,11 @@
 //!   config {'type': 1} is invalid") render as JSON here, and
 //!   `json.dumps(schema, ensure_ascii=False)` is reproduced by
 //!   [`python_json_dumps`] (separators `", "` / `": "`, no ASCII escaping).
-//! - **`serde_json::Map` is a `BTreeMap`** → the "first field" of a one-field
+//! - **`serde_json::Map` is `IndexMap`-backed** (the workspace enables
+//!   `serde_json`'s `preserve_order`) → the "first field" of a one-field
 //!   `output_config` (`_format_text_response`'s `next(iter(...))`) is the
-//!   smallest key rather than the insertion-first key, and generated schemas /
-//!   prompt-embedded JSON come out key-sorted (same divergence as
-//!   `models/prompt.rs`).
+//!   insertion-first key, as Python's `dict` yields, and generated schemas /
+//!   prompt-embedded JSON keep insertion order.
 //! - **`json.loads` → `serde_json::from_str`.** Python's decoder accepts
 //!   `NaN`/`Infinity`; serde_json does not (they become a parse error).
 //!   `key not in properties` is a JSON-object key test — Python's `in` would

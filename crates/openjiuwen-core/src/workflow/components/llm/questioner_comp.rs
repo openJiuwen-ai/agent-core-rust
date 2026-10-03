@@ -93,8 +93,9 @@
 //! - **`int(str)` / `float(str)`**: Python accepts `"+25"`, `"1_000"` and
 //!   surrounding whitespace; the port trims and uses Rust's `str::parse`, which
 //!   accepts `"+25"` but not `"1_000"` (an underscore literal is Python-only).
-//! - **Key order**: `serde_json::Map` is a `BTreeMap`, so every produced dict is
-//!   key-sorted where Python keeps insertion order (the crate-wide divergence).
+//! - **Key order**: `serde_json::Map` is `IndexMap`-backed (the workspace
+//!   enables `serde_json`'s `preserve_order`), so every produced dict keeps
+//!   insertion order exactly as Python's `dict` does.
 //! - **Persisted state shape**: `QuestionerState.serialize()` is JSON, so
 //!   `status` is the string `"start"`/`"user_interact"`/`"end"` (upstream's
 //!   `model_dump()` keeps the `Enum` member). [`QuestionerState::deserialize`]
@@ -666,7 +667,7 @@ impl QuestionerQuery {
 pub struct QuestionerInput {
     /// `query` — defaulted to `""` when absent.
     pub query: QuestionerQuery,
-    /// The `extra='allow'` keys, in key order (the `BTreeMap` divergence).
+    /// The `extra='allow'` keys — insertion order, as Python's `dict` keeps.
     pub extra: Map<String, Value>,
 }
 

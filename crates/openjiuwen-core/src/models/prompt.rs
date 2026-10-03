@@ -43,11 +43,12 @@
 //!   unreachable in Rust and [`PromptTemplate::to_messages`] is infallible.
 //! - **`str(value)` of a container is Python's `repr`.** `[[{'role': 'user', ...}]]`
 //!   renders with single quotes and `True`/`None`, exactly as Python's
-//!   `str()` does for containers (test_template_assemble.py:152). The one gap
-//!   left is dict key order: `serde_json::Map` is a `BTreeMap` (sorted) while
-//!   Python preserves insertion order, and float formatting uses Rust's
-//!   shortest-round-trip form (`1e20` → `100000000000000000000`, Python
-//!   `1e+20`).
+//!   `str()` does for containers (test_template_assemble.py:152). Dict key
+//!   order matches too: with `serde_json`'s `preserve_order` feature
+//!   `Value::Object` is an `IndexMap`, i.e. insertion order, as Python's
+//!   `dict` is (workspace `Cargo.toml`). The one gap left is float formatting,
+//!   which uses Rust's shortest-round-trip form (`1e20` →
+//!   `100000000000000000000`, Python `1e+20`).
 //! - **Placeholder discovery keeps Python's quirk.** A placeholder is found by
 //!   stripping the captured text (`{{ x }}` → key `x`) but replaced by the
 //!   *stripped* literal (`{{x}}`), so a spaced placeholder is discovered yet
@@ -682,9 +683,9 @@ mod tests {
     #[test]
     fn a_container_value_renders_as_python_repr() {
         // test_template_assemble.py:204-211 — `str([{...}])` keeps single quotes.
-        // Key order diverges: `serde_json::Map` is a `BTreeMap`, so the keys of
-        // the nested dict come out sorted (`{'content': …, 'role': …}`) instead
-        // of in Python's insertion order (module divergences).
+        // Key order is Python's: `serde_json`'s `preserve_order` feature makes
+        // `Value::Object` an `IndexMap`, so the nested dict renders in
+        // insertion order exactly as a Python `dict` does.
         let template = PromptTemplate::new("`#system#`math`#user#`{{memory}}");
         let formatted = format_value(
             &template,
@@ -692,15 +693,15 @@ mod tests {
         );
         assert_eq!(
             formatted.text(),
-            Some("`#system#`math`#user#`[{'content': '你是谁', 'role': 'user'}]")
+            Some("`#system#`math`#user#`[{'role': 'user', 'content': '你是谁'}]")
         );
-        // With keys already in sorted order the rendering is Python's verbatim.
-        let sorted = format_value(
+        // The other declaration order renders as declared, not sorted.
+        let content_first = format_value(
             &template,
             json!({"memory": [{"content": "你是谁", "role": "user"}]}),
         );
         assert_eq!(
-            sorted.text(),
+            content_first.text(),
             Some("`#system#`math`#user#`[{'content': '你是谁', 'role': 'user'}]")
         );
     }

@@ -53,12 +53,12 @@
 //! - `ExecutableGraph::invoke` on a non-object `inputs`: Python's `.get` on a
 //!   non-dict raises `AttributeError`; Rust reads `None` from `as_object()`.
 
-use std::collections::BTreeMap;
 use std::pin::Pin;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use futures::Stream;
+use indexmap::IndexMap;
 use serde_json::{Map, Value};
 
 use crate::common::constants::{CONFIG_KEY, INPUTS_KEY};
@@ -92,9 +92,11 @@ pub enum InputValue {
     /// A streaming source — Python passed an `AsyncIterator`/`AsyncGenerator`.
     Stream(GraphStream<Value>),
     /// A nested object leaf — Python's `rebuild_dict` dict with
-    /// generator-or-constant values. `BTreeMap` (not `serde_json::Map`):
-    /// the json map's iterators are hard-wired to `Value` leaves.
-    Map(BTreeMap<String, InputValue>),
+    /// generator-or-constant values. `IndexMap` (not `serde_json::Map`): the
+    /// json map's iterators are hard-wired to `Value` leaves. Insertion-ordered
+    /// because Python's dict is — the schema's key order is observable (a
+    /// streaming `End` emits one frame per leaf, in declaration order).
+    Map(IndexMap<String, InputValue>),
     /// A nested array leaf.
     Array(Vec<InputValue>),
 }

@@ -5,14 +5,13 @@
 //! extraction, schema-driven projection, container extension). All functions
 //! are pure — no shared state, no locks. Thread-safety is the caller's job.
 //!
-//! Map type note: Java uses `LinkedHashMap` (insertion-ordered). We use
-//! `serde_json::Map` (BTreeMap-backed, since `serde_json` is built without
-//! `preserve_order`). JSON object key order therefore differs from Java
-//! (alphabetical vs insertion), but key/value semantics are identical.
-//! Order is not semantically meaningful for any consumer (templates resolve
-//! by key; state is a key bag). Enabling `preserve_order` workspace-wide
-//! would risk the 1021 existing tests' serialization assumptions, so we
-//! accept the documented divergence.
+//! Map type note: Java uses `LinkedHashMap` (insertion-ordered) and Python's
+//! `dict` is insertion-ordered too. We use `serde_json::Map`, which is
+//! `IndexMap`-backed because the workspace builds `serde_json` with the
+//! `preserve_order` feature — so JSON object key order is insertion order,
+//! matching both upstreams. Order is not semantically meaningful for any
+//! consumer here (templates resolve by key; state is a key bag), but parity is
+//! free with that feature on.
 
 use std::mem;
 use std::sync::OnceLock;
