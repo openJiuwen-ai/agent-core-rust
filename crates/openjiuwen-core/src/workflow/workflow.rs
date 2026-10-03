@@ -1042,8 +1042,10 @@ mod tests {
     use crate::graph::base::Graph;
     use crate::graph::executable::{Executable, GraphStream};
     use crate::graph::pregel::router::{FnSelector, SessionFnSelector};
+    use crate::session::constants::FORCE_DEL_WORKFLOW_STATE_KEY;
     use crate::session::interaction::InteractiveInput;
     use crate::session::node_session_api::NodeSessionApi;
+    use crate::store::checkpoint::{get_default_checkpointer, Checkpointer};
     use crate::workflow::components::flow::{BranchCondition, BranchRouter};
     use crate::workflow::components::ComponentExecutable;
     use serde_json::json;
@@ -2450,6 +2452,176 @@ mod tests {
             .expect("second resume");
         assert_eq!(out.state, WorkflowExecutionState::InputRequired);
         assert_eq!(out.result, interaction_chunk(0));
+    }
+
+    /// `create_workflow_session(session_id=..., envs={...})` — the same carrier
+    /// with config envs planted on it. `test_workflow_with_interrupt.py:1157`
+    /// uses it for `FORCE_DEL_WORKFLOW_STATE_KEY`, which
+    /// `pre_workflow_execute` reads to clear a lingering checkpoint instead of
+    /// erroring (`inmemory.py:48-60`).
+    fn create_workflow_session_with_envs(
+        session_id: &str,
+        envs: &[(&str, Value)],
+    ) -> Arc<dyn BaseSession> {
+        let session: Arc<dyn BaseSession> = Arc::new(WorkflowSession::new(
+            None,
+            None,
+            Some(session_id),
+            None,
+            None,
+        ));
+        for (key, value) in envs {
+            session.config().set_env(key, value.clone());
+        }
+        session
+    }
+
+    #[tokio::test]
+    async fn interactive_workflow_checkpointer_tracks_both_channels_until_completion() {
+        // test_workflow_with_interrupt.py:1018 test_simple_interactive_workflow_
+        // checkpointer — the three-invoke flow from `:568`, with the
+        // checkpointer's own surface asserted at each stop: the graph store
+        // holds a snapshot while the run is suspended and both channels are gone
+        // once the workflow completes (`post_workflow_execute` clears them).
+        let workflow_id = "test_simple_interactive_workflow_checkpointer";
+        let start = StartNode4Cp::new();
+        let mut wf = interactive_workflow_with(
+            &start,
+            &InteractiveNode4Cp,
+            workflow_id,
+            json!({"result": "${a.aa}"}),
+        );
+        let session_id = uuid::Uuid::new_v4().simple().to_string();
+        let cp = get_default_checkpointer();
+
+        let out = wf
+            .invoke(
+                json!({"inputs": {"a": 1, "b": "haha"}}),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .expect("first invoke");
+        assert_eq!(out.state, WorkflowExecutionState::InputRequired);
+        assert_eq!(out.result, interaction_chunk(0));
+        let store = cp
+            .graph_store()
+            .expect("default checkpointer has a graph store");
+        assert!(
+            store.get(&session_id, workflow_id).is_some(),
+            "a suspended run keeps its graph snapshot"
+        );
+        assert!(cp.session_exists(&session_id).await.expect("exists"));
+
+        let mut user_input = InteractiveInput::new();
+        user_input
+            .update("a", json!({"aa": "any key"}))
+            .expect("update a");
+        let out = wf
+            .invoke(
+                user_input.to_value(),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .expect("resume invoke");
+        assert_eq!(out.state, WorkflowExecutionState::InputRequired);
+        assert_eq!(out.result, interaction_chunk(1));
+        assert_eq!(start.runtime(), 1);
+        assert!(store.get(&session_id, workflow_id).is_some());
+        assert!(cp.session_exists(&session_id).await.expect("exists"));
+
+        let out = wf
+            .invoke(
+                user_input.to_value(),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .expect("second resume");
+        assert_eq!(out.state, WorkflowExecutionState::Completed);
+        assert_eq!(out.result, json!({"result": "any key"}));
+        // Completed -> the checkpoint is dropped from both channels.
+        assert!(store.get(&session_id, workflow_id).is_none());
+        assert!(!cp.session_exists(&session_id).await.expect("exists"));
+    }
+
+    #[tokio::test]
+    async fn interactive_workflow_checkpointer_release_clears_both_channels() {
+        // test_workflow_with_interrupt.py:1080 test_simple_interactive_workflow_
+        // checkpointer_manual_release — a suspended run holds both channels, and
+        // `release(session_id)` (Java `Checkpointer.release`) wipes the graph
+        // snapshot and the state map together, without completing the workflow.
+        let workflow_id = "test_simple_interactive_workflow_checkpointer";
+        let start = StartNode4Cp::new();
+        let mut wf = interactive_workflow_with(
+            &start,
+            &InteractiveNode4Cp,
+            workflow_id,
+            json!({"result": "${a.aa}"}),
+        );
+        let session_id = uuid::Uuid::new_v4().simple().to_string();
+        let cp = get_default_checkpointer();
+
+        let out = wf
+            .invoke(
+                json!({"inputs": {"a": 1, "b": "haha"}}),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .expect("first invoke");
+        assert_eq!(out.state, WorkflowExecutionState::InputRequired);
+        let store = cp
+            .graph_store()
+            .expect("default checkpointer has a graph store");
+        assert!(store.get(&session_id, workflow_id).is_some());
+        assert!(cp.session_exists(&session_id).await.expect("exists"));
+
+        cp.release(&session_id).await.expect("release");
+        assert!(store.get(&session_id, workflow_id).is_none());
+        assert!(!cp.session_exists(&session_id).await.expect("exists"));
+    }
+
+    #[tokio::test]
+    async fn plain_reinvoke_with_force_delete_restarts_from_the_start_node() {
+        // test_workflow_with_interrupt.py:1124 test_simple_interactive_workflow_
+        // clear_checkpointer — the counterpart of
+        // `plain_reinvoke_on_lingering_checkpoint_is_rejected`: the same plain
+        // re-invoke, but the carrier carries `FORCE_DEL_WORKFLOW_STATE_KEY=true`,
+        // so `pre_workflow_execute` takes the force-clear branch instead of
+        // erroring. The checkpoint is dropped, so the workflow genuinely starts
+        // over — `start_node.runtime == 2`, and the run suspends at index 0
+        // again.
+        let start = StartNode4Cp::new();
+        let mut wf = interactive_workflow(&start, &InteractiveNode4Cp);
+        let session_id = uuid::Uuid::new_v4().simple().to_string();
+
+        let out = wf
+            .invoke(
+                json!({"inputs": {"a": 1, "b": "haha"}}),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .expect("first invoke");
+        assert_eq!(out.state, WorkflowExecutionState::InputRequired);
+        assert_eq!(start.runtime(), 1);
+
+        let out = wf
+            .invoke(
+                json!({"inputs": {"a": 1, "b": "haha"}}),
+                create_workflow_session_with_envs(
+                    &session_id,
+                    &[(FORCE_DEL_WORKFLOW_STATE_KEY, json!(true))],
+                ),
+                None,
+            )
+            .await
+            .expect("force-delete re-invoke");
+        assert_eq!(out.state, WorkflowExecutionState::InputRequired);
+        assert_eq!(out.result, interaction_chunk(0));
+        assert_eq!(start.runtime(), 2);
     }
 
     #[tokio::test]
