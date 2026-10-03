@@ -1047,11 +1047,13 @@ mod tests {
     use crate::session::node_session_api::NodeSessionApi;
     use crate::store::checkpoint::{get_default_checkpointer, Checkpointer};
     use crate::workflow::components::flow::{
-        BranchComponent, BranchCondition, BranchRouter, SubWorkflowComponent,
+        AdvancedLoopComponent, BranchComponent, BranchCondition, BranchRouter,
+        IntermediateLoopVarCallback, LoopGroup, LoopSetVariableComponent, OutputCallback,
+        SubWorkflowComponent,
     };
-    use crate::workflow::components::ComponentExecutable;
+    use crate::workflow::components::{ArrayCondition, ComponentComposable, ComponentExecutable};
     use serde_json::json;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     /// A no-op executable — construction never runs it.
@@ -1953,6 +1955,77 @@ mod tests {
     }
 
     impl ComponentComposable for AddTenNode {
+        fn to_executable(&self) -> Arc<dyn Executable> {
+            Arc::new(self.clone())
+        }
+    }
+
+    /// `mock_nodes.py:136` `AddTenNode4Cp` — `{"result": source + 10}`, but it
+    /// raises `"inner error: <source>"` on every *other* call: the flag flips
+    /// to `false` when it raises and back to `true` when it returns, so a
+    /// resume finds the same node ready to succeed and the run after that
+    /// finds it ready to raise again. That alternation is what walks
+    /// `test_workflow_with_loop`'s `user_var` 1 → 11 → 21 → 31 across four
+    /// invokes.
+    #[derive(Clone)]
+    struct AddTenNode4Cp {
+        node_id: String,
+        raise_exception: Arc<AtomicBool>,
+    }
+
+    impl AddTenNode4Cp {
+        fn new(node_id: &str) -> Self {
+            Self {
+                node_id: node_id.to_string(),
+                raise_exception: Arc::new(AtomicBool::new(true)),
+            }
+        }
+    }
+
+    /// Python's `str()` for the JSON scalars a loop variable can hold — the
+    /// `"inner error: " + str(inputs["source"])` half of the mock above.
+    fn python_str(value: &Value) -> String {
+        match value {
+            Value::String(text) => text.clone(),
+            other => other.to_string(),
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ComponentExecutable for AddTenNode4Cp {
+        async fn invoke(
+            &self,
+            inputs: Value,
+            session: NodeSessionApi,
+            _ctx: Option<&Value>,
+        ) -> Result<Value, BaseError> {
+            let source = inputs.get("source").cloned().unwrap_or(Value::Null);
+            if self.raise_exception.swap(false, Ordering::AcqRel) {
+                // Python raises a plain `Exception("inner error: <source>")`;
+                // the vertex's generic-`Exception` arm wraps it into
+                // `WORKFLOW_COMPONENT_EXECUTION_ERROR` naming the component and
+                // its workflow (vertex.py:223-233) — the same documented
+                // divergence as `Node4Cp` above.
+                return Err(build_error_with_kv(
+                    StatusCode::WorkflowComponentExecutionError,
+                    "",
+                    &[
+                        ("comp", json!(self.node_id)),
+                        ("ability", json!("invoke")),
+                        (
+                            "reason",
+                            json!(format!("inner error: {}", python_str(&source))),
+                        ),
+                        ("workflow", json!(session.workflow_id())),
+                    ],
+                ));
+            }
+            self.raise_exception.store(true, Ordering::Release);
+            Ok(json!({"result": source.as_i64().unwrap_or(0) + 10}))
+        }
+    }
+
+    impl ComponentComposable for AddTenNode4Cp {
         fn to_executable(&self) -> Arc<dyn Executable> {
             Arc::new(self.clone())
         }
@@ -3617,5 +3690,247 @@ mod tests {
         for chunk in outputs {
             assert_eq!(chunk.payload.get("a"), Some(&json!(15)), "{chunk:?}");
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // test_workflow_with_interrupt.py — the loop family nested in a
+    // checkpointed workflow. Python reaches the loop **directly** through
+    // `AdvancedLoopComponent` (`:189` / `:268`), so the port wires the same
+    // component into the outer graph instead of going through the declarative
+    // `LoopComponent` wrapper.
+    // -----------------------------------------------------------------------
+
+    /// Python's `AdvancedLoopComponent` is a `ComponentComposable` whose
+    /// default `to_executable` returns `self` — the class *is* an `Executable`
+    /// (`loop_comp.py:339`). The Rust [`AdvancedLoopComponent`] hands out
+    /// `Arc<Self>` from its constructor and implements [`Executable`] directly,
+    /// so there is no `ComponentComposable` impl that could clone an `Arc` out
+    /// of a bare `&self`; this one-field adapter reproduces exactly what
+    /// Python's default does (hand the graph the same shared instance).
+    struct AdvancedLoopHandle(Arc<AdvancedLoopComponent>);
+
+    impl ComponentComposable for AdvancedLoopHandle {
+        fn to_executable(&self) -> Arc<dyn Executable> {
+            self.0.clone()
+        }
+    }
+
+    /// `test_workflow_with_interrupt.py:189` `test_workflow_with_loop` — the
+    /// error → checkpoint → resume path through a **loop body**:
+    ///
+    /// ```text
+    /// s -> a -> l(1 -> 2 -> 3) -> b -> e
+    /// ```
+    ///
+    /// `l` is an [`AdvancedLoopComponent`] over the group
+    /// `1: AddTenNode("${l.item}") -> 2: AddTenNode4Cp("${l.user_var}") ->
+    /// 3: LoopSetVariable("${l.user_var}" = "${2.result}")`, driven by
+    /// `ArrayCondition({"item": "${a.array}"})` over `input_array`, with the
+    /// output callback publishing `{results, user_var}` and the intermediate
+    /// callback seeding `user_var` from the loop node's `input_number`.
+    ///
+    /// Seven invokes on one session: because `2` raises on every other call and
+    /// the loop body is its own pregel graph, each failing invoke checkpoints
+    /// *inside* the body (node `1` does not re-run) and the next one continues
+    /// from there. That walks `user_var` 1 → 11 → 21 → 31 for `[1, 2, 3]`, then
+    /// 2 → 12 → 22 for the second cycle `[4, 5]` / `input_number=2`.
+    #[tokio::test]
+    async fn workflow_with_loop_resumes_the_body_from_its_nested_checkpoint() {
+        let mut group = LoopGroup::new();
+        group
+            .add_workflow_comp(
+                "1",
+                &AddTenNode,
+                AddWorkflowCompArgs {
+                    inputs_schema: Some(json!({"source": "${l.item}"})),
+                    ..Default::default()
+                },
+            )
+            .expect("add 1");
+        group
+            .add_workflow_comp(
+                "2",
+                &AddTenNode4Cp::new("2"),
+                AddWorkflowCompArgs {
+                    inputs_schema: Some(json!({"source": "${l.user_var}"})),
+                    ..Default::default()
+                },
+            )
+            .expect("add 2");
+        let set_variable: Map<String, Value> =
+            serde_json::from_value(json!({"${l.user_var}": "${2.result}"})).expect("mapping");
+        group
+            .add_workflow_comp(
+                "3",
+                &LoopSetVariableComponent::new(set_variable).expect("set variable"),
+                AddWorkflowCompArgs::default(),
+            )
+            .expect("add 3");
+        group.start_comp("1").expect("start 1");
+        group.end_comp("3").expect("end 3");
+        group
+            .add_connection(EdgeSource::Single("1".to_string()), "2")
+            .expect("1 -> 2");
+        group
+            .add_connection(EdgeSource::Single("2".to_string()), "3")
+            .expect("2 -> 3");
+
+        let loop_comp = AdvancedLoopComponent::new(
+            Arc::new(group),
+            Arc::new(ArrayCondition::new(json!({"item": "${a.array}"}))),
+            Vec::new(),
+            vec![
+                Arc::new(OutputCallback::new(
+                    json!({"results": "${1.result}", "user_var": "${l.user_var}"}),
+                )),
+                Arc::new(IntermediateLoopVarCallback::new(
+                    json!({"user_var": "${input_number}"}),
+                )),
+            ],
+        )
+        .expect("advanced loop");
+
+        let mut flow = Workflow::new(WorkflowCard {
+            id: "test_workflow_with_loop".to_string(),
+            ..Default::default()
+        });
+        flow.set_start_comp("s", &IdentityNode, None, None, None)
+            .expect("set start");
+        flow.set_end_comp(
+            "e",
+            &IdentityNode,
+            Some(json!({"array_result": "${b.array_result}", "user_var": "${b.user_var}"})),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("set end");
+        flow.add_workflow_comp(
+            "a",
+            &CommonNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"array": "${input_array}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add a");
+        flow.add_workflow_comp(
+            "b",
+            &CommonNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(
+                    json!({"array_result": "${l.results}", "user_var": "${l.user_var}"}),
+                ),
+                ..Default::default()
+            },
+        )
+        .expect("add b");
+        flow.add_workflow_comp(
+            "l",
+            &AdvancedLoopHandle(loop_comp),
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"input_number": "${input_number}"})),
+                ..Default::default()
+            },
+        )
+        .expect("add l");
+        for (source, target) in [("s", "a"), ("a", "l"), ("l", "b"), ("b", "e")] {
+            flow.add_connection(EdgeSource::Single(source.to_string()), target)
+                .expect("connection");
+        }
+
+        // Python's four assertions all read the same shape: the workflow error
+        // names the body node `2` and starts `workflow='` with the loop's
+        // enclosing workflow (the tail is deliberately left unpinned upstream).
+        let assert_inner_error = |err: BaseError, reason: &str| {
+            assert_eq!(err.status(), StatusCode::WorkflowComponentExecutionError);
+            let msg = err.to_string();
+            assert!(
+                msg.contains(&format!(
+                    "component '2' execute 'invoke' error, reason='inner error: {reason}', \
+                     workflow='"
+                )),
+                "{msg}"
+            );
+        };
+
+        let session_id = uuid::Uuid::new_v4().simple().to_string();
+        let err = flow
+            .invoke(
+                json!({"input_array": [1, 2, 3], "input_number": 1}),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .err()
+            .expect("2 raises");
+        assert_inner_error(err, "1");
+
+        for reason in ["11", "21"] {
+            let err = flow
+                .invoke(
+                    InteractiveInput::new().to_value(),
+                    create_workflow_session_with_id(&session_id),
+                    None,
+                )
+                .await
+                .err()
+                .expect("2 raises again");
+            assert_inner_error(err, reason);
+        }
+
+        let out = flow
+            .invoke(
+                InteractiveInput::new().to_value(),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .expect("loop completes");
+        assert_eq!(out.state, WorkflowExecutionState::Completed);
+        assert_eq!(
+            out.result,
+            json!({"array_result": [11, 12, 13], "user_var": 31})
+        );
+
+        // The second cycle restarts the array with fresh inputs on the same
+        // session: `[4, 5]` with `input_number=2` walks 2 → 12 → 22.
+        let err = flow
+            .invoke(
+                json!({"input_array": [4, 5], "input_number": 2}),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .err()
+            .expect("2 raises");
+        assert_inner_error(err, "2");
+
+        let err = flow
+            .invoke(
+                InteractiveInput::new().to_value(),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .err()
+            .expect("2 raises again");
+        assert_inner_error(err, "12");
+
+        let out = flow
+            .invoke(
+                InteractiveInput::new().to_value(),
+                create_workflow_session_with_id(&session_id),
+                None,
+            )
+            .await
+            .expect("loop completes");
+        assert_eq!(out.state, WorkflowExecutionState::Completed);
+        assert_eq!(
+            out.result,
+            json!({"array_result": [14, 15], "user_var": 22})
+        );
     }
 }
