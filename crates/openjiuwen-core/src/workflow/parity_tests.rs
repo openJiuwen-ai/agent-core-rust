@@ -5305,3 +5305,164 @@ async fn workflow_with_loop_component_multi_abilities_collects_and_forwards_each
         json!({"result1": [1, 2, 3], "result2": [1, 2, 3]})
     );
 }
+
+/// `test_workflow.py:1512 test_sub_flow_multi_stream_output` — a **streaming
+/// sub-workflow invoked as a batch**, whose frames come back as one
+/// `{"stream": [...]}` dict.
+///
+/// ```text
+/// sub_start --> +--> sub_a (slow invoke) - - +
+///               |                           +--> sub_end (streaming)
+///               +--> sub_b (stream) - - - - +
+///
+/// start -> sub_flow -> end
+/// ```
+///
+/// The inner End declares a batch leaf (`result_a`) and a stream leaf
+/// (`result_b`), so it emits one frame per leaf: the stream leaf first, then
+/// the batch leaf (the 100 ms `sub_a` invoke keeps that order stable, as in
+/// Python; the frame order is unchanged with a zero wait, so the wait is
+/// pacing, not a race guard). Because the inner End sits under a
+/// **sub**-graph, `vertex.py:647` sends each frame's *payload* (not the whole
+/// `OutputSchema`) into the sub-workflow queue, which is why the collected
+/// entries are `{"output": {...}}` dicts; `Workflow::_sub_invoke`
+/// (`workflow.py:600-618`) then hands them back as `dict(stream=messages)`
+/// instead of reading the end node's state.
+///
+/// The outer End is a plain batch node whose single leaf is a **bare node
+/// reference** — `inputs_schema {"result": "${sub_flow}"}`. That resolves
+/// through `get_by_schema` to `io_state["sub_flow"]`, the node's whole io
+/// subtree, not just its outputs: the sub-workflow runs on a `NodeSession`
+/// whose `executable_id` is `sub_flow`, so its user inputs land at
+/// `sub_flow.query` (`commit_user_inputs` wraps them under the node id) and
+/// its inner nodes' outputs at `sub_flow.<inner>`. Python's assertion indexes
+/// straight through to `["stream"]` for exactly that reason; this port does
+/// the same.
+///
+/// The outer stream is therefore exactly **one** frame, carrying the inner
+/// End's two frames under `result.stream`.
+#[tokio::test]
+async fn sub_flow_multi_stream_output_returns_the_frames_as_one_stream_dict() {
+    // ---- inner flow: streaming End with one batch + one stream leaf.
+    let mut sub_flow = Workflow::new(WorkflowCard::default());
+    sub_flow
+        .set_start_comp(
+            "sub_start",
+            &Start,
+            Some(json!({"out": "${query}"})),
+            None,
+            None,
+        )
+        .expect("sub start");
+    sub_flow
+        .add_workflow_comp(
+            "sub_a",
+            &SlowNode {
+                wait: std::time::Duration::from_millis(100),
+            },
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"out": "${sub_start.out}"})),
+                ..Default::default()
+            },
+        )
+        .expect("sub add sub_a");
+    sub_flow
+        .add_workflow_comp(
+            "sub_b",
+            &CommonNode,
+            AddWorkflowCompArgs {
+                inputs_schema: Some(json!({"out": "${sub_start.out}"})),
+                comp_ability: Some(vec![ComponentAbility::Stream]),
+                ..Default::default()
+            },
+        )
+        .expect("sub add sub_b");
+    sub_flow
+        .set_end_comp(
+            "sub_end",
+            &End::default(),
+            Some(json!({"result_a": "${sub_a.out}"})),
+            None,
+            Some(json!({"result_b": "${sub_b.out}"})),
+            None,
+            Some("streaming"),
+            None,
+        )
+        .expect("sub end");
+    sub_flow
+        .add_connection(EdgeSource::Single("sub_start".to_string()), "sub_a")
+        .expect("sub_start->sub_a");
+    sub_flow
+        .add_connection(EdgeSource::Single("sub_start".to_string()), "sub_b")
+        .expect("sub_start->sub_b");
+    sub_flow
+        .add_connection(EdgeSource::Single("sub_a".to_string()), "sub_end")
+        .expect("sub_a->sub_end");
+    sub_flow
+        .add_stream_connection("sub_b", "sub_end")
+        .expect("sub_b->sub_end (stream)");
+
+    // ---- outer workflow: `start -> sub_flow -> end`, all batch.
+    let mut flow = Workflow::new(WorkflowCard::default());
+    flow.set_start_comp(
+        "start",
+        &Start,
+        Some(json!({"out": "${query}"})),
+        None,
+        None,
+    )
+    .expect("set start");
+    flow.add_workflow_comp(
+        "sub_flow",
+        &SubWorkflowComponent::new(sub_flow, false),
+        AddWorkflowCompArgs {
+            inputs_schema: Some(json!({"query": "${start.out}"})),
+            ..Default::default()
+        },
+    )
+    .expect("add sub_flow");
+    flow.set_end_comp(
+        "end",
+        &End::default(),
+        Some(json!({"result": "${sub_flow}"})),
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("set end");
+    flow.add_connection(EdgeSource::Single("start".to_string()), "sub_flow")
+        .expect("start->sub_flow");
+    flow.add_connection(EdgeSource::Single("sub_flow".to_string()), "end")
+        .expect("sub_flow->end");
+
+    let chunks: Arc<Mutex<Vec<OutputSchema>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = chunks.clone();
+    flow.stream(
+        json!({"query": "hello"}),
+        create_workflow_session(),
+        None,
+        Some(vec![StreamMode::Output]),
+        move |chunk| {
+            sink.lock().expect("lock").push(chunk);
+        },
+    )
+    .await
+    .expect("stream completes");
+
+    let payloads: Vec<Value> = chunks
+        .lock()
+        .expect("lock")
+        .iter()
+        .map(|chunk| chunk.payload.clone())
+        .collect();
+    assert_eq!(payloads.len(), 1);
+    assert_eq!(
+        payloads[0]["output"]["result"]["stream"],
+        json!([
+            {"output": {"result_b": "hello"}},
+            {"output": {"result_a": "hello"}},
+        ])
+    );
+}
